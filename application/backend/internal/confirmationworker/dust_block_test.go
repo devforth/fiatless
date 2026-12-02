@@ -17,6 +17,7 @@ import (
 	"fiatless/internal/chainsync/scan"
 	chaintron "fiatless/internal/chainsync/tron"
 	"fiatless/internal/testutil"
+	"fiatless/pkg/chainhash"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"
@@ -32,14 +33,21 @@ type forkingNode[O any] struct {
 	payload []O
 	stamp   func(O, string, uint64) O
 	prefix  string
-	started time.Time
+	// When set, block hashes take this family's spelling (pkg/chainhash), as its source writes them, not prefix + hex.
+	protocol chainhash.Protocol
+	started  time.Time
 }
 
 func (n *forkingNode[O]) hash(position uint64) string {
+	value := position + 0xa0a0000
 	if n.fork == "b" && position >= 12 {
-		return fmt.Sprintf("%s%064x", n.prefix, position+0xb0b0000)
+		value = position + 0xb0b0000
 	}
-	return fmt.Sprintf("%s%064x", n.prefix, position+0xa0a0000)
+	if n.protocol != "" {
+		hash, _ := chainhash.Block(n.protocol, fmt.Sprintf("%064x", value))
+		return hash
+	}
+	return fmt.Sprintf("%s%064x", n.prefix, value)
 }
 
 func (n *forkingNode[O]) envelope(position uint64) scan.BlockEnvelope[O] {

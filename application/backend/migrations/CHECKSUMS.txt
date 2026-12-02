@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 193 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 194 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
 # on a database already past a version never runs it), so the
-# NEXT repair starts at version 194.
+# NEXT repair starts at version 195.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -287,6 +287,8 @@ d9504cfa6ccd992dbfa21643f9db88a5ba30f7d1b8e2c2232f674e6e3adfade8  18_tron_hashes
 47e3be73cbe382936e1b288af70d1fbec93c79ed8e1d7ecca18e1a1cacd64120  192_a_halted_network_starts_over_with_this_seed.up.sql
 df8759464d7d41b789389ee8affc7b92ac66d3bce7e7c2e4c3792dee85c45d93  193_a_treasury_used_before_fiatless_is_named.down.sql
 58bf29c9aa1e36a84da4a18d72d7b68e841e18ff3504053126faa0ee668b4435  193_a_treasury_used_before_fiatless_is_named.up.sql
+56fe2c1ab42aea04e4180bd406acf9bc744f77bd023274a7d3b94af0ce8d919f  194_bitcoin_and_solana_hashes_take_their_native_spelling.down.sql
+d3250e9b1116981ad90ca5ec112e81613bb9d160a13265e8dd70394202aeecef  194_bitcoin_and_solana_hashes_take_their_native_spelling.up.sql
 53d6a6115319ff32e4ceb25c3916f68d5bab18c07468d9de258ec2f4a557d235  19_console_roles_carry_their_own_permissions.down.sql
 a4d3c0b22db003c76485e62732443e388ce0d54cc0c442c5c9ddfd968d6c5bd7  19_console_roles_carry_their_own_permissions.up.sql
 e22634768cea3b87c088b2f620a75a62731ed66579fda4ec922a62745be7060d  1_networks_assets_projects_wallets.down.sql

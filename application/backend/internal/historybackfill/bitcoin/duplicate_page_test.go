@@ -79,10 +79,10 @@ func TestADuplicatePageDeliversTheSameRowsOnce(t *testing.T) {
 	confirmBitcoinTransactions(t, db, networkID)
 	drainBitcoinCoinIngester(t, db, networkID)
 
-	assertBitcoinCoin(t, db, networkID, "0x"+testHash(firstSeed), 0, coinState{
+	assertBitcoinCoin(t, db, networkID, testHash(firstSeed), 0, coinState{
 		rows: 1, amountSat: firstSat, status: "available",
 	})
-	assertBitcoinCoin(t, db, networkID, "0x"+testHash(secondSeed), 0, coinState{
+	assertBitcoinCoin(t, db, networkID, testHash(secondSeed), 0, coinState{
 		rows: 1, amountSat: secondSat, status: "available",
 	})
 

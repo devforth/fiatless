@@ -1,14 +1,16 @@
 package solana
 
 import (
-	"bytes"
+	"encoding/hex"
 	"math/rand/v2"
 	"strings"
 	"testing"
 
 	solanaaddress "fiatless/pkg/blockchains/solana/address"
+	"fiatless/pkg/chainhash"
 
 	btcbase58 "github.com/btcsuite/btcd/address/v2/base58"
+	solanago "github.com/gagliardetto/solana-go"
 )
 
 const base58Alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
@@ -49,7 +51,7 @@ func randomText(random *rand.Rand) string {
 	return b.String()
 }
 
-// Settlement joins on the address ingestion wrote, so the faster base58 must spell every key as btcd did.
+// Settlement joins on the address and hash ingestion wrote, so the faster base58 must spell every one as btcd does.
 func TestTheDecodersBase58AgreesWithBtcdOnEveryInput(t *testing.T) {
 	random := rand.New(rand.NewPCG(24, 7))
 	for range 200_000 {
@@ -68,16 +70,26 @@ func TestTheDecodersBase58AgreesWithBtcdOnEveryInput(t *testing.T) {
 			t.Fatalf("text %q: got %q, %v; btcd %q, accepted %v", text, got, err, want, accepted)
 		}
 	}
-	for _, length := range []int{signatureBytes, blockhashBytes} {
-		for range 100_000 {
-			value := randomBytes(random, length)
-			for _, text := range []string{btcbase58.Encode(value), randomText(random)} {
-				old := btcbase58.Decode(text)
-				oldAccepted := len(old) == length
-				got, err := decodeHash(text, length)
-				if (err == nil) != oldAccepted || (oldAccepted && !bytes.Equal(got, old)) {
-					t.Fatalf("hash %q of %d bytes: got %x, %v; btcd %x", text, length, got, err, old)
-				}
+	// The source spells block hashes with solana-go and the outbound lanes signatures, ingestion with pkg/chainhash.
+	for range 100_000 {
+		var hash solanago.Hash
+		var signature solanago.Signature
+		copy(hash[:], randomBytes(random, len(hash)))
+		copy(signature[:], randomBytes(random, len(signature)))
+		if !allZero(hash[:]) {
+			got, err := normalizeHash("block hash", hex.EncodeToString(hash[:]), chainhash.Block)
+			if again, againErr := normalizeHash("block hash", hash.String(), chainhash.Block); err != nil ||
+				againErr != nil || got != hash.String() || again != got {
+				t.Fatalf("block hash %x: solana-go %q, ingestion %q (%v) and %q (%v)", hash[:], hash, got, err, again,
+					againErr)
+			}
+		}
+		if !allZero(signature[:]) {
+			got, err := NormalizeSignature(hex.EncodeToString(signature[:]))
+			if again, againErr := NormalizeSignature(signature.String()); err != nil || againErr != nil ||
+				got != signature.String() || again != got {
+				t.Fatalf("signature %x: solana-go %q, ingestion %q (%v) and %q (%v)", signature[:], signature, got, err,
+					again, againErr)
 			}
 		}
 	}

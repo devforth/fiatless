@@ -59,4 +59,4 @@ Beside each amount and credit, `usd_rate` is the asset's USD reference rate as `
 
 `listTransactions` filters by `wallet_id`, `external_id`, `network`, `asset`, `status`, `type` and more; `network` and `asset` take a code or an id. With `external_id` it lists the transactions of one customer's addresses, on every network unless `network` names one, and with `wallet_id` those of one customer address. `type` set to `payment` lists the payments `transaction.*` events announce, so it finds one whose events you missed.
 
-On XRPL, `tx_hash` is the hash as XRPL nodes and explorers name it: 64 uppercase hex characters, with no 0x. Filter `listTransactions` by `tx_hash` as the API spells it.
+`tx_hash` is the hash as its network's nodes and explorers name it: 0x and 64 lowercase hex characters on an EVM network, 64 lowercase hex characters on Tron and Bitcoin, 64 uppercase hex characters on XRPL, and the transaction's first signature in base58 on Solana. Look a payment up on its explorer, or filter `listTransactions` by `tx_hash`, with it as the API spells it.

@@ -382,7 +382,7 @@ func seedBitcoinProvenance(
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, ?, 'confirmed', ?, 1, 'count', ?, ?, 0, 100,
 			now(), now(), false, now(), now())`,
-		chainTxID, blockchainID, "0x"+strings.Repeat("44", 32), blockID, position,
+		chainTxID, blockchainID, strings.Repeat("44", 32), blockID, position,
 		blockHash, policyID, bitcoinLaneConfirmations, bitcoinLaneConfirmations)
 	return blockID, chainTxID
 }
@@ -397,7 +397,7 @@ func fundBitcoinTreasury(
 			id, blockchain_id, txid, vout, address, script_pubkey, amount_sat,
 			observed_block_id, observed_position, chain_transaction_id, status
 		) VALUES (?, ?, ?, 0, ?, ?, 900000, ?, ?, ?, 'available')`,
-		uuid.New(), blockchainID, "0x"+bitcoinNonPalindromicTxID, treasury, script,
+		uuid.New(), blockchainID, bitcoinNonPalindromicTxID, treasury, script,
 		blockID, bitcoinProvenancePosition, chainTxID)
 }
 
@@ -476,7 +476,7 @@ func observeBitcoinSpend(
 			address, amount, raw_amount, kind
 		) VALUES (?, ?, ?, ?, 0, ?, ?, (-0.005)::numeric, '-0.005', 'balance_delta')`,
 		uuid.New(), blockchainID, eventID,
-		"in:0x"+bitcoinNonPalindromicTxID+":0", assetID, treasury)
+		"in:"+bitcoinNonPalindromicTxID+":0", assetID, treasury)
 	testutil.RecordPayoutTransfer(t, db, txID)
 
 	ingester, err := bitcoinutxo.NewIngester(
@@ -521,17 +521,17 @@ func (n *bitcoinForkNode) fork(position uint64, depth uint64) {
 
 func (n *bitcoinForkNode) hashAt(position uint64) string {
 	if position == 0 {
-		return "0x" + bitcoinSignetGenesisHash
+		return bitcoinSignetGenesisHash
 	}
 	if n.salt > 0 && position >= n.forkFrom {
-		return fmt.Sprintf("0x%064x", 0x9000+position+n.salt*0x10000)
+		return fmt.Sprintf("%064x", 0x9000+position+n.salt*0x10000)
 	}
-	return fmt.Sprintf("0x%064x", 0x1000+position)
+	return fmt.Sprintf("%064x", 0x1000+position)
 }
 
-// Core spells hashes without the storage prefix.
+// Core spells hashes as they are stored.
 func (n *bitcoinForkNode) nodeHash(position uint64) string {
-	return strings.TrimPrefix(n.hashAt(position), "0x")
+	return n.hashAt(position)
 }
 
 func (n *bitcoinForkNode) BlockCount(context.Context) (uint64, error) { return n.head, nil }

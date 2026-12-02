@@ -14,7 +14,7 @@ import (
 func TestAnAmbiguousSendWhoseOriginalConfirmsIsAdopted(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 
 	execution := f.claim(t)
 	sent, err := f.store.PrepareSignedTransaction(
@@ -33,7 +33,7 @@ func TestAnAmbiguousSendWhoseOriginalConfirmsIsAdopted(t *testing.T) {
 		t.Fatalf("withdrawal is %s after an unknown send, want queued", got)
 	}
 
-	f.observeSpend(t, sent.TxID, []string{"0x" + nonPalindromicTxID + ":0"})
+	f.observeSpend(t, sent.TxID, []string{nonPalindromicTxID + ":0"})
 
 	// A fresh signing must fail: no active reservation, and the schema refuses other coins.
 	stranded := f.claim(t)
@@ -94,7 +94,7 @@ func TestAnAmbiguousSendWhoseOriginalConfirmsIsAdopted(t *testing.T) {
 func TestAConflictedRetryStillAdoptsTheOriginal(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 
 	first := f.claim(t)
 	original, err := f.store.PrepareSignedTransaction(
@@ -127,7 +127,7 @@ func TestAConflictedRetryStillAdoptsTheOriginal(t *testing.T) {
 		t.Fatalf("second broadcast: %v", err)
 	}
 
-	f.observeSpend(t, original.TxID, []string{"0x" + nonPalindromicTxID + ":0"})
+	f.observeSpend(t, original.TxID, []string{nonPalindromicTxID + ":0"})
 
 	if err := f.worker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10}).
 		ProcessNext(context.Background()); err != nil {
@@ -157,7 +157,7 @@ func TestAConflictedRetryStillAdoptsTheOriginal(t *testing.T) {
 func TestACheaperRetryKeepsTheDearerFeeHeldAndTheOriginalSettles(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	ctx := context.Background()
 
 	// Two answers lost, the second cheaper than the first; the first is the one that lands.
@@ -205,7 +205,7 @@ func TestACheaperRetryKeepsTheDearerFeeHeldAndTheOriginalSettles(t *testing.T) {
 		t.Fatalf("second broadcast: %v", err)
 	}
 
-	f.observeSpend(t, original.TxID, []string{"0x" + nonPalindromicTxID + ":0"})
+	f.observeSpend(t, original.TxID, []string{nonPalindromicTxID + ":0"})
 	worker := f.worker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
 	if err := worker.ProcessNext(ctx); err != nil {
 		t.Fatalf("adopt the original: %v", err)
@@ -221,7 +221,7 @@ func TestACheaperRetryKeepsTheDearerFeeHeldAndTheOriginalSettles(t *testing.T) {
 	}
 
 	// Settlement takes the oldest consumed reservation first, so a stuck one would block this one too.
-	f.fund(t, "0x"+nonPalindromicTxID, 1, 400_000)
+	f.fund(t, nonPalindromicTxID, 1, 400_000)
 	later := f.seedWithdrawal(t, "0.001")
 	claimed := f.claim(t)
 	if claimed.Lease.WithdrawalID != later {
@@ -235,7 +235,7 @@ func TestACheaperRetryKeepsTheDearerFeeHeldAndTheOriginalSettles(t *testing.T) {
 		func(context.Context, []byte) (SendOutcome, string, error) { return SendAccepted, sent.TxID, nil }); err != nil {
 		t.Fatalf("later broadcast: %v", err)
 	}
-	f.observeSpend(t, sent.TxID, []string{"0x" + nonPalindromicTxID + ":1"})
+	f.observeSpend(t, sent.TxID, []string{nonPalindromicTxID + ":1"})
 	if err := worker.SettleNext(ctx); err != nil {
 		t.Fatalf("settle the later payout: %v", err)
 	}
@@ -247,7 +247,7 @@ func TestACheaperRetryKeepsTheDearerFeeHeldAndTheOriginalSettles(t *testing.T) {
 func TestAdoptionLeavesALiveSigningAlone(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 
 	execution, err := f.store.Claim(context.Background(), "worker-that-is-alive",
 		[]uuid.UUID{f.blockchainID}, 5*time.Minute)
@@ -259,7 +259,7 @@ func TestAdoptionLeavesALiveSigningAlone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
-	f.observeSpend(t, sent.TxID, []string{"0x" + nonPalindromicTxID + ":0"})
+	f.observeSpend(t, sent.TxID, []string{nonPalindromicTxID + ":0"})
 
 	if _, err := f.store.AdoptLandedTransaction(
 		context.Background(), []uuid.UUID{f.blockchainID}); !errors.Is(err, ErrNothingLanded) {
@@ -274,7 +274,7 @@ func TestAdoptionLeavesALiveSigningAlone(t *testing.T) {
 func TestAdoptionRefusesATransactionThisWithdrawalDidNotSign(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 
 	execution := f.claim(t)
 	if _, err := f.store.PrepareSignedTransaction(
@@ -286,7 +286,7 @@ func TestAdoptionRefusesATransactionThisWithdrawalDidNotSign(t *testing.T) {
 		t.Fatalf("requeue: %v", err)
 	}
 
-	f.observeSpend(t, "0x"+strings.Repeat("9f", 32), []string{"0x" + nonPalindromicTxID + ":0"})
+	f.observeSpend(t, strings.Repeat("9f", 32), []string{nonPalindromicTxID + ":0"})
 
 	if _, err := f.store.AdoptLandedTransaction(
 		context.Background(), []uuid.UUID{f.blockchainID}); !errors.Is(err, ErrNothingLanded) {
@@ -317,7 +317,7 @@ func (f *outboundFixture) awaitLapsedSigningLease(t *testing.T) {
 
 func TestAnExpiredSigningWhoseTransactionLandedIsAdoptedAndSettlesOnce(t *testing.T) {
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 
 	// Short enough to lapse for real, long enough to sign under.
 	execution, err := f.store.Claim(context.Background(), "worker-that-dies",
@@ -331,7 +331,7 @@ func TestAnExpiredSigningWhoseTransactionLandedIsAdoptedAndSettlesOnce(t *testin
 		t.Fatalf("prepare: %v", err)
 	}
 	f.awaitLapsedSigningLease(t)
-	f.observeSpend(t, sent.TxID, []string{"0x" + nonPalindromicTxID + ":0"})
+	f.observeSpend(t, sent.TxID, []string{nonPalindromicTxID + ":0"})
 
 	// The store call, not the worker: the worker would requeue the expired lease first and test only the queued branch.
 	adopted, err := f.store.AdoptLandedTransaction(

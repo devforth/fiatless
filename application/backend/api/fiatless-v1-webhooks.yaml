@@ -595,6 +595,7 @@ components:
         tx_hash:
           type: string
           minLength: 1
+          description: The transaction's hash, spelled as getTransaction spells it, the way its network's explorers name it.
         status:
           type: string
           enum: [pending, confirmed, reverted]

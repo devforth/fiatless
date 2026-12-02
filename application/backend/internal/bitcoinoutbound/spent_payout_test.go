@@ -15,7 +15,7 @@ import (
 	"gorm.io/gorm"
 )
 
-const foreignSpend = "0x9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e"
+const foreignSpend = "9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e"
 
 // Signs and broadcasts the fixture's payout as the lane does; returns its coin reservation.
 func (f *outboundFixture) broadcastPayout(t *testing.T) uuid.UUID {
@@ -46,7 +46,7 @@ func TestAPayoutWhoseCoinAnotherTransactionSpentEndsThroughTheSpentCoinsDoor(t *
 	t.Parallel()
 	f := newOutboundFixture(t)
 	ctx := context.Background()
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	f.observeSpend(t, foreignSpend, f.spentOutpoints(t, f.broadcastPayout(t)))
 	var out bytes.Buffer
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
@@ -105,8 +105,8 @@ func TestAPayoutWhoseCoinAnotherTransactionSpentEndsThroughTheSpentCoinsDoor(t *
 func TestTheSpentCoinsDoorGivesBackTheCoinsNoTransactionSpent(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 300_000)
-	f.fund(t, "0x"+strings.Repeat("7c", 32), 0, 300_000)
+	f.fund(t, nonPalindromicTxID, 0, 300_000)
+	f.fund(t, strings.Repeat("7c", 32), 0, 300_000)
 	reservation := f.broadcastPayout(t)
 	f.observeSpend(t, foreignSpend, f.spentOutpoints(t, reservation)[:1])
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
@@ -143,9 +143,9 @@ func TestTheSpentCoinsDoorEndsAQueuedOrStrandedPayoutButNotOneALiveClaimHolds(t 
 	for name, lease := range map[string]time.Duration{"queued between sends": 0, "a claim that died": 2 * time.Second} {
 		t.Run(name, func(t *testing.T) {
 			f := newOutboundFixture(t)
-			f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+			f.fund(t, nonPalindromicTxID, 0, 900_000)
 			f.signAndLoseTheAnswer(t)
-			f.observeSpend(t, foreignSpend, []string{"0x" + nonPalindromicTxID + ":0"})
+			f.observeSpend(t, foreignSpend, []string{nonPalindromicTxID + ":0"})
 			f.due(t)
 			claim := f.claim(t)
 			_, err := f.failSpent(t, true)
@@ -179,7 +179,7 @@ func TestTheSpentCoinsDoorEndsAQueuedOrStrandedPayoutButNotOneALiveClaimHolds(t 
 func TestACoinTheNodeTakesForgetsItWasCalledMissing(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	coin := f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	coin := f.fund(t, nonPalindromicTxID, 0, 900_000)
 	mustExec(t, f.db, `UPDATE bitcoin_utxos SET node_missing_since_position = 1 WHERE id = ?`, coin)
 	f.broadcastPayout(t)
 	if got := f.scalar(t, `SELECT status || '/' || COALESCE(node_missing_since_position::text, '-')
@@ -230,7 +230,7 @@ func TestTheSpentCoinsDoorRefusesWithoutAForeignConfirmedSpend(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newOutboundFixture(t)
-			f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+			f.fund(t, nonPalindromicTxID, 0, 900_000)
 			reservation := f.broadcastPayout(t)
 			if tc.spend != nil {
 				tc.spend(t, f, reservation)
@@ -308,11 +308,11 @@ func TestNothingGoesBackForCoinsSpentElsewhereWithoutTheForeignSpend(t *testing.
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newOutboundFixture(t)
-			f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
-			f.fund(t, "0x"+strings.Repeat("7c", 32), 0, 300_000)
+			f.fund(t, nonPalindromicTxID, 0, 900_000)
+			f.fund(t, strings.Repeat("7c", 32), 0, 300_000)
 			reservation := f.broadcastPayout(t)
 			// A coin the payout did not take went to a foreign spend: that proves nothing about the payout.
-			f.observeSpend(t, foreignSpend, []string{"0x" + strings.Repeat("7c", 32) + ":0"})
+			f.observeSpend(t, foreignSpend, []string{strings.Repeat("7c", 32) + ":0"})
 			testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 				if err := runtime.Transaction(tc.release(f, reservation)); err == nil ||
 					!strings.Contains(err.Error(), tc.refusal) {

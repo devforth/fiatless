@@ -3,7 +3,6 @@
 package solana
 
 import (
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
@@ -14,9 +13,9 @@ import (
 	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/pkg/chainhash"
 
 	solanago "github.com/gagliardetto/solana-go"
-	"github.com/gagliardetto/solana-go/base58"
 	"github.com/google/uuid"
 )
 
@@ -26,9 +25,6 @@ const (
 	EventKindTransactionFee = "solana_transaction_fee"
 
 	nativeDecimals = 9
-
-	signatureBytes = 64
-	blockhashBytes = 32
 )
 
 var (
@@ -114,11 +110,11 @@ func (d *Decoder) Decode(observation Observation) (scan.DecodedTransaction, erro
 			"%w: decoder is not initialized", ErrInvalidConfiguration)
 	}
 
-	txHash, err := normalizeHash("transaction signature", observation.Signature, signatureBytes)
+	txHash, err := normalizeHash("transaction signature", observation.Signature, chainhash.Transaction)
 	if err != nil {
 		return scan.DecodedTransaction{}, err
 	}
-	blockHash, err := normalizeHash("block hash", observation.BlockHash, blockhashBytes)
+	blockHash, err := normalizeHash("block hash", observation.BlockHash, chainhash.Block)
 	if err != nil {
 		return scan.DecodedTransaction{}, err
 	}
@@ -481,40 +477,16 @@ func NormalizeAddress(value string) (string, error) {
 	return parsed.String(), nil
 }
 
-// Stored as 0x-hex; base58 input cannot collide with hex, being shorter.
-func normalizeHash(label, value string, byteLength int) (string, error) {
-	trimmed := strings.TrimSpace(value)
-	if trimmed == "" {
+// Stored as Solana spells it, base58 (pkg/chainhash); 0x-hex input is read too.
+func normalizeHash(label, value string, spell func(chainhash.Protocol, string) (string, error)) (string, error) {
+	if strings.TrimSpace(value) == "" {
 		return "", observationError(label + " is empty")
 	}
-	raw, err := decodeHash(trimmed, byteLength)
+	hash, err := spell(chainhash.Solana, value)
 	if err != nil {
 		return "", observationError(fmt.Sprintf("%s: %v", label, err))
 	}
-	if allZero(raw) {
-		return "", observationError(label + " is the zero value")
-	}
-	return "0x" + hex.EncodeToString(raw), nil
-}
-
-func decodeHash(value string, byteLength int) ([]byte, error) {
-	candidate := strings.TrimPrefix(value, "0x")
-	if len(candidate) == byteLength*2 {
-		if raw, err := hex.DecodeString(strings.ToLower(candidate)); err == nil {
-			return raw, nil
-		}
-	}
-	if strings.HasPrefix(value, "0x") {
-		return nil, fmt.Errorf("0x-prefixed value is not %d hexadecimal bytes", byteLength)
-	}
-	raw, err := base58.Decode(value)
-	if err != nil || len(raw) == 0 {
-		return nil, fmt.Errorf("value is neither %d-byte hex nor base58", byteLength)
-	}
-	if len(raw) != byteLength {
-		return nil, fmt.Errorf("base58 value decodes to %d bytes, want %d", len(raw), byteLength)
-	}
-	return raw, nil
+	return hash, nil
 }
 
 func parseAtomic(field, value string) (*big.Int, error) {
@@ -555,5 +527,5 @@ func allZero(value []byte) bool {
 
 // Shared with the outbound lane so settlement joins on exactly what ingestion wrote.
 func NormalizeSignature(value string) (string, error) {
-	return normalizeHash("transaction signature", value, signatureBytes)
+	return normalizeHash("transaction signature", value, chainhash.Transaction)
 }

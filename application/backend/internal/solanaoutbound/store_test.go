@@ -1,10 +1,10 @@
 package solanaoutbound
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -152,7 +152,7 @@ const pastExpiry = 100_101 + rewindMargin
 
 func (f *fixture) seedCheckpoint(t *testing.T) {
 	t.Helper()
-	hash := hexBlockhash(testBlockhash)
+	hash := testBlockhash
 	blockID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (
@@ -171,12 +171,6 @@ func (f *fixture) seedCheckpoint(t *testing.T) {
 			now(), clock_timestamp(), false, 0, now(), now())`,
 		uuid.New(), f.blockchainID, watermarkSlot+1, blockID, hash,
 		watermarkSlot, hash)
-}
-
-// Solana rows hold 0x-hex.
-func hexBlockhash(blockhash string) string {
-	raw := solana.MustHashFromBase58(blockhash)
-	return "0x" + hex.EncodeToString(raw[:])
 }
 
 // The scanner reads every block up to height, one height each past its parent's as it requires, and holds the last
@@ -201,7 +195,7 @@ func (f *fixture) readNextBlock(t *testing.T, height uint64) string {
 	t.Helper()
 	digest := sha256.Sum256(fmt.Appendf(nil, "block at height %d", height))
 	blockhash := solana.HashFromBytes(digest[:]).String()
-	blockID, hash := uuid.New(), hexBlockhash(blockhash)
+	blockID, hash := uuid.New(), blockhash
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
@@ -366,10 +360,11 @@ func TestASolanaWithdrawalSignsAndNormalisesItsSignature(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
-	// 64 bytes of signature is 128 hex characters plus the 0x prefix.
-	if len(prepared.TxHash) != 130 || !strings.HasPrefix(prepared.TxHash, "0x") ||
-		prepared.TxHash != strings.ToLower(prepared.TxHash) {
-		t.Fatalf("tx hash %q is not a 0x-prefixed lowercase 64-byte signature", prepared.TxHash)
+	// Stored as the node and every explorer name it: the signer's base58 signature.
+	signature := make([]byte, 64)
+	signature[0], signature[63] = 1, 0x7f
+	if prepared.TxHash != base58.Encode(signature) {
+		t.Fatalf("tx hash %q is not the signer's base58 signature %q", prepared.TxHash, base58.Encode(signature))
 	}
 	if f.signer.seen.Blockhash != testBlockhash {
 		t.Fatalf("signed against blockhash %q, want the one from the window", f.signer.seen.Blockhash)
@@ -664,14 +659,14 @@ func (f *fixture) observeVerdict(
 	t *testing.T, txHash string, feeLamports int64, succeeded, moved bool,
 ) {
 	t.Helper()
-	blockHash := "0x" + strings.Repeat("8c", 32)
+	blockHash := solana.HashFromBytes(bytes.Repeat([]byte{0x8c}, 32)).String()
 	blockID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
 		) VALUES (?, ?, 11, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
-		blockID, f.blockchainID, blockHash, "0x"+strings.Repeat("8d", 32))
+		blockID, f.blockchainID, blockHash, solana.HashFromBytes(bytes.Repeat([]byte{0x8d}, 32)).String())
 	var policyID uuid.UUID
 	var required, version int
 	if err := f.db.Raw(`

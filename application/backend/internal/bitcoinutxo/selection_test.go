@@ -24,7 +24,7 @@ func p2wpkhScript(seed byte) []byte {
 func candidate(amountSat int64, vout uint32) Candidate {
 	return Candidate{
 		ID:           uuid.New(),
-		TxID:         "0x" + repeat("ab", 32),
+		TxID:         repeat("ab", 32),
 		Vout:         vout,
 		Address:      "bc1qexample",
 		ScriptPubKey: p2wpkhScript(0x11),

@@ -25,7 +25,7 @@ func TestABitcoinPayoutOfThePayableFigurePassesPreparation(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newOutboundFixture(t)
-			f.fund(t, "0x"+nonPalindromicTxID, 0, coinSat)
+			f.fund(t, nonPalindromicTxID, 0, coinSat)
 			f.adjust(t, "debit", "0.995")
 			metaID := uuid.New()
 			mustExec(t, f.db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,

@@ -75,7 +75,7 @@ func TestARecoveryMempoolReadingItsShareCutsReadsOnNextCycle(t *testing.T) {
 	mustExec(t, f.db, `DELETE FROM recovery_nonce_readings`)
 	fourth := f.scalar(t, `SELECT txid || ':' || vout FROM bitcoin_utxos WHERE address = ?
 		ORDER BY amount_sat DESC, id OFFSET ? LIMIT 1`, f.treasury, 3*mempoolReadingPage+7)
-	stranger := "0x" + strings.Repeat("e2", 32)
+	stranger := strings.Repeat("e2", 32)
 	node.spenders, node.asked = map[string]string{fourth: stranger}, 0
 	cycle()
 	cycle()

@@ -127,7 +127,7 @@ func TestTheNodesDryRunDecidesEveryBitcoinSendOfCommittedBytes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newOutboundFixture(t)
-			f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+			f.fund(t, nonPalindromicTxID, 0, 900_000)
 			node := &dryRunNode{reason: tc.reason, err: tc.err, reader: f.db}
 
 			var cycleErr error
@@ -162,7 +162,7 @@ func shownTxID(t *testing.T, raw []byte) string {
 	if err := shown.Deserialize(bytes.NewReader(raw)); err != nil {
 		t.Fatalf("the node was shown no transaction: %v", err)
 	}
-	return "0x" + shown.TxHash().String()
+	return shown.TxHash().String()
 }
 
 // The node, or a provider in front of it, sends on the bytes it was shown: they land, and the payout settles on them,
@@ -172,8 +172,8 @@ func TestBytesTheNodeWasShownLandAsTheirPayoutsOnlyPayment(t *testing.T) {
 	for _, reason := range []string{"min relay fee not met, 100 < 141", "dust"} {
 		t.Run(reason, func(t *testing.T) {
 			f := newOutboundFixture(t)
-			f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
-			f.fund(t, "0x"+strings.Repeat("7c", 32), 0, 800_000)
+			f.fund(t, nonPalindromicTxID, 0, 900_000)
+			f.fund(t, strings.Repeat("7c", 32), 0, 800_000)
 			node := &dryRunNode{reason: reason}
 			f.asRuntime(t, node, &stubFees{rate: 10}, func(worker *Worker) { f.cycles(t, worker, 1) })
 			reservation := uuid.MustParse(f.scalar(t, `SELECT id::text FROM bitcoin_utxo_reservations
@@ -218,8 +218,8 @@ func TestBytesTheNodeWasShownLandAsTheirPayoutsOnlyPayment(t *testing.T) {
 func TestAPayoutTheNodeRefusesEndsOnceASelfSpendOfOneOfItsCoinsConfirms(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 300_000)
-	f.fund(t, "0x"+strings.Repeat("7c", 32), 0, 300_000)
+	f.fund(t, nonPalindromicTxID, 0, 300_000)
+	f.fund(t, strings.Repeat("7c", 32), 0, 300_000)
 	node := &dryRunNode{reason: "dust"}
 	f.asRuntime(t, node, &stubFees{rate: 10}, func(worker *Worker) { f.cycles(t, worker, 1) })
 	reservation := uuid.MustParse(f.scalar(t, `SELECT id::text FROM bitcoin_utxo_reservations
@@ -250,7 +250,7 @@ func TestAPayoutTheNodeRefusesEndsOnceASelfSpendOfOneOfItsCoinsConfirms(t *testi
 func TestABitcoinPayoutTheNodeKeepsRefusingIsParkedWithItsCoins(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	node := &dryRunNode{reason: "dust"}
 	if failures := f.resendCycles(t, node, 10, 12); len(failures) != 0 {
 		t.Fatalf("the cycles failed: %v", failures)
@@ -277,7 +277,7 @@ func TestABitcoinCoinTheNodeStillCallsMissingSixBlocksAfterItFirstDidIsRefused(t
 	for blocks, want := range map[int64]string{5: dryRunLater, 6: dryRunRefused} {
 		t.Run(fmt.Sprintf("%d blocks after", blocks), func(t *testing.T) {
 			f := newOutboundFixture(t)
-			f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+			f.fund(t, nonPalindromicTxID, 0, 900_000)
 			// The coin confirmed at 5, seven blocks before the node first calls it missing.
 			f.scannerAt(t, 12)
 			node := &dryRunNode{reason: "missing-inputs"}
@@ -304,7 +304,7 @@ func TestAnOldMissingAnswerStartsTheWaitAgain(t *testing.T) {
 	for age, want := range map[int64]string{11: dryRunRefused, 12: dryRunLater} {
 		t.Run(fmt.Sprintf("%d blocks old", age), func(t *testing.T) {
 			f := newOutboundFixture(t)
-			f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+			f.fund(t, nonPalindromicTxID, 0, 900_000)
 			f.scannerAt(t, 12)
 			f.asRuntime(t, &dryRunNode{reason: "missing-inputs"}, &stubFees{rate: 10}, func(worker *Worker) {
 				f.cycles(t, worker, 1)
@@ -331,7 +331,7 @@ func (n *spentCoinNode) TestMempoolAccept(_ context.Context, raw []byte) (string
 		return "", err
 	}
 	for _, input := range tx.TxIn {
-		if "0x"+input.PreviousOutPoint.Hash.String() == n.spent {
+		if input.PreviousOutPoint.Hash.String() == n.spent {
 			return "missing-inputs", nil
 		}
 	}
@@ -349,9 +349,9 @@ func (n *spentCoinNode) SendRaw(context.Context, []byte) (SendOutcome, string, e
 func TestACoinSpentOutsideMakesItsPayoutWaitForTheIngester(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	spent := "0x" + nonPalindromicTxID
+	spent := nonPalindromicTxID
 	f.fund(t, spent, 0, 900_000) // the largest, so the first payout selects it
-	f.fund(t, "0x"+strings.Repeat("7c", 32), 0, 800_000)
+	f.fund(t, strings.Repeat("7c", 32), 0, 800_000)
 	second := f.seedWithdrawal(t, "0.005")
 	f.scannerAt(t, 12)
 	node := &spentCoinNode{spent: spent}
@@ -388,7 +388,7 @@ func TestACoinSpentOutsideMakesItsPayoutWaitForTheIngester(t *testing.T) {
 func TestTheBitcoinDryRunIsTheVersionTheLaneRecordsAndSends(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	node := &dryRunNode{}
 	f.asRuntime(t, node, &stubFees{rate: 10}, func(worker *Worker) { f.cycles(t, worker, 1) })
 
@@ -419,7 +419,7 @@ func TestADearerBitcoinVersionTheNodeRefusesWaitsOverTheSameCoins(t *testing.T) 
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newOutboundFixture(t)
-			f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+			f.fund(t, nonPalindromicTxID, 0, 900_000)
 			node := &dryRunNode{sendErr: errors.New("post to node: context deadline exceeded")}
 			f.resendCycles(t, node, 10, 1)
 
@@ -435,7 +435,7 @@ func TestADearerBitcoinVersionTheNodeRefusesWaitsOverTheSameCoins(t *testing.T) 
 					len(node.dryRuns), len(node.sends))
 			}
 			// The first version, which the node may hold, lands.
-			f.observeSpend(t, shownTxID(t, node.sends[0]), []string{"0x" + nonPalindromicTxID + ":0"})
+			f.observeSpend(t, shownTxID(t, node.sends[0]), []string{nonPalindromicTxID + ":0"})
 			node.reason = ""
 			f.asRuntime(t, node, &stubFees{rate: 11}, func(worker *Worker) {
 				f.cycles(t, worker, 1)
@@ -456,7 +456,7 @@ func TestABitcoinAssetTheNodeRefusedIsPayableAgainOnceAPayoutOfItPasses(t *testi
 	t.Parallel()
 	f := newOutboundFixture(t)
 	for vout, sats := range []int64{900_000, 800_000, 700_000, 650_000, 600_000} {
-		f.fund(t, "0x"+nonPalindromicTxID, vout, sats)
+		f.fund(t, nonPalindromicTxID, vout, sats)
 	}
 	metaID := uuid.New()
 	mustExec(t, f.db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,

@@ -16,8 +16,8 @@ const injectedRefusal = "the ledger refuses this settlement"
 func TestARefusedBitcoinSettlementDoesNotHoldBackThePayoutsBehindIt(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
-	f.fund(t, "0x"+nonPalindromicTxID, 1, 400_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 1, 400_000)
 	refusedID := f.withdrawalID
 	send := func() string {
 		t.Helper()
@@ -46,8 +46,8 @@ func TestARefusedBitcoinSettlementDoesNotHoldBackThePayoutsBehindIt(t *testing.T
 		t.Fatalf("refused,later payouts hold coins %s, want 0,1", coins)
 	}
 	// The refused payout's spend is ingested first, so its reservation is the oldest consumed one.
-	f.observeSpend(t, refusedTx, []string{"0x" + nonPalindromicTxID + ":0"})
-	f.observeSpend(t, laterTx, []string{"0x" + nonPalindromicTxID + ":1"})
+	f.observeSpend(t, refusedTx, []string{nonPalindromicTxID + ":0"})
+	f.observeSpend(t, laterTx, []string{nonPalindromicTxID + ":1"})
 	mustExec(t, f.db, `
 		CREATE FUNCTION test_refuse_settlement() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN

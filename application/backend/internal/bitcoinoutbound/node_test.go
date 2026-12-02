@@ -58,7 +58,7 @@ func TestSendErrorClassification(t *testing.T) {
 func TestTheMempoolReadingMapsEachOutpointToItsOwnAnswer(t *testing.T) {
 	t.Parallel()
 	first, second, spender := strings.Repeat("a1", 32), strings.Repeat("b2", 32), strings.Repeat("c3", 32)
-	asked := []Outpoint{{TxID: "0x" + first, Vout: 0}, {TxID: "0x" + second, Vout: 3}}
+	asked := []Outpoint{{TxID: first, Vout: 0}, {TxID: second, Vout: 3}}
 	answer := func(txid string, vout uint32, spender string) string {
 		if spender != "" {
 			spender = fmt.Sprintf(`,"spendingtxid":%q`, spender)
@@ -69,7 +69,7 @@ func TestTheMempoolReadingMapsEachOutpointToItsOwnAnswer(t *testing.T) {
 		answers []string
 		want    string
 	}{
-		"each outpoint its own answer":   {[]string{answer(first, 0, ""), answer(second, 3, spender)}, "0x" + spender},
+		"each outpoint its own answer":   {[]string{answer(first, 0, ""), answer(second, 3, spender)}, spender},
 		"no outpoint spent":              {[]string{answer(first, 0, ""), answer(second, 3, "")}, ""},
 		"one outpoint answered twice":    {[]string{answer(first, 0, ""), answer(first, 0, "")}, "refused"},
 		"one outpoint left out":          {[]string{answer(first, 0, ""), answer(first, 1, "")}, "refused"},
@@ -77,7 +77,10 @@ func TestTheMempoolReadingMapsEachOutpointToItsOwnAnswer(t *testing.T) {
 		"answers out of the order asked": {[]string{answer(second, 3, spender), answer(first, 0, "")}, "refused"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			requests := make(chan string, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				requests <- string(body)
 				_, _ = io.WriteString(w, `{"result":[`+strings.Join(tc.answers, ",")+`],"error":null,"id":1}`)
 			}))
 			t.Cleanup(server.Close)
@@ -90,6 +93,11 @@ func TestTheMempoolReadingMapsEachOutpointToItsOwnAnswer(t *testing.T) {
 				t.Fatal(err)
 			}
 			spenders, err := node.MempoolSpenders(context.Background(), asked)
+			// Core takes each coin by its txid as Core spells it, bare hex.
+			if request := <-requests; !strings.Contains(request, `{"txid":"`+first+`","vout":0}`) ||
+				!strings.Contains(request, `{"txid":"`+second+`","vout":3}`) {
+				t.Fatalf("the node was asked %s, want each outpoint's bare txid", request)
+			}
 			got := strings.Join(spenders, ",")
 			if err != nil {
 				got = "refused"

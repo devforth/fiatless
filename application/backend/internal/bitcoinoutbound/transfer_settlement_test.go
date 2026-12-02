@@ -39,7 +39,7 @@ func TestABitcoinPayoutSettlesOnlyOnAnOutputOfItsAmountToItsDestination(t *testi
 		t.Run(test.outcome, func(t *testing.T) {
 			f := newOutboundFixture(t)
 			f.credited = "0"
-			f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+			f.fund(t, nonPalindromicTxID, 0, 900_000)
 			execution := f.claim(t)
 			prepared, err := f.store.PrepareSignedTransaction(context.Background(), execution.Lease, f.signer, f.request())
 			if err != nil {

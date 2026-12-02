@@ -48,8 +48,8 @@ func (f *ingestFixture) transaction(
 	t.Helper()
 	position := f.nextPosition
 	f.nextPosition++
-	txHash := "0x" + strings.Repeat(txByte, 32)
-	blockHash := "0x" + strings.Repeat(txByte, 31) + "bb"
+	txHash := strings.Repeat(txByte, 32)
+	blockHash := strings.Repeat(txByte, 31) + "bb"
 
 	blockID := uuid.New()
 	testutil.MustExec(t, f.db, `
@@ -57,7 +57,7 @@ func (f *ingestFixture) transaction(
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
-		blockID, f.blockchainID, position, blockHash, "0x"+strings.Repeat("22", 32))
+		blockID, f.blockchainID, position, blockHash, strings.Repeat("22", 32))
 
 	var policyHead struct {
 		PolicyID uuid.UUID `gorm:"column:policy_id"`
@@ -253,7 +253,7 @@ func TestARevertedTransactionDoesNotStallTheLane(t *testing.T) {
 // Includes a spend of an output created in the same window.
 func TestASpendMarksOurCoinSpent(t *testing.T) {
 	f := newIngestFixture(t)
-	fundingHash := "0x" + strings.Repeat("aa", 32)
+	fundingHash := strings.Repeat("aa", 32)
 	f.transaction(t, "aa", "confirmed", map[string]string{"out:0": ownedAddress + "|0.005"})
 	f.transaction(t, "bb", "confirmed", map[string]string{
 		fmt.Sprintf("in:%s:0", fundingHash): ownedAddress + "|-0.005",
@@ -280,7 +280,7 @@ func TestASpendMarksOurCoinSpent(t *testing.T) {
 		t.Fatalf("read the spent coin: %v", err)
 	}
 	if spent.Status != "spent" || spent.SpentByTxID == nil ||
-		*spent.SpentByTxID != "0x"+strings.Repeat("bb", 32) {
+		*spent.SpentByTxID != strings.Repeat("bb", 32) {
 		t.Fatalf("funding coin is %s spent by %v", spent.Status, spent.SpentByTxID)
 	}
 	if got := f.availableCount(t); got != 1 {
@@ -359,7 +359,7 @@ func TestObservingTheSpendRetiresTheReservation(t *testing.T) {
 		t.Fatalf("reserve: %v", err)
 	}
 
-	fundingHash := "0x" + strings.Repeat("aa", 32)
+	fundingHash := strings.Repeat("aa", 32)
 	f.transaction(t, "bb", "confirmed", map[string]string{
 		fmt.Sprintf("in:%s:0", fundingHash): ownedAddress + "|-0.005",
 	})
@@ -405,7 +405,7 @@ func TestAPartlySpentReservationStaysLive(t *testing.T) {
 	}
 
 	f.transaction(t, "bb", "confirmed", map[string]string{
-		fmt.Sprintf("in:%s:0", "0x"+strings.Repeat("aa", 32)): ownedAddress + "|-0.003",
+		fmt.Sprintf("in:%s:0", strings.Repeat("aa", 32)): ownedAddress + "|-0.003",
 	})
 	if _, err := f.ingester(t).RunOnce(context.Background()); err != nil {
 		t.Fatalf("ingest the partial spend: %v", err)

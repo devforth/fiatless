@@ -28,7 +28,7 @@ func (n *recordingNode) TestMempoolAccept(context.Context, []byte) (string, erro
 func TestABitcoinSigningThatCommittedUnseenGoesOutOnlyAsItsOwnBytes(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	execution := f.claim(t)
 	prepared, err := f.store.PrepareSignedTransaction(context.Background(), execution.Lease, f.signer, f.request())
 	if err != nil {
@@ -74,7 +74,7 @@ func (f *outboundFixture) cutAtTheCoinLock(t *testing.T) {
 func TestACycleCutByItsDeadlineStillReleasesItsClaim(t *testing.T) {
 	t.Run("a payout", func(t *testing.T) {
 		f := newOutboundFixture(t)
-		f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+		f.fund(t, nonPalindromicTxID, 0, 900_000)
 		f.cutAtTheCoinLock(t)
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -91,7 +91,7 @@ func TestACycleCutByItsDeadlineStillReleasesItsClaim(t *testing.T) {
 
 	t.Run("a consolidation", func(t *testing.T) {
 		f := newOutboundFixture(t)
-		f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
+		f.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
 		f.cutAtTheCoinLock(t)
 		worker := f.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 1})
 		if err := worker.OpenSweep(context.Background(), f.sweepNetwork(), f.sweepSettings()); err != nil {
@@ -144,7 +144,7 @@ func TestACycleCutByItsDeadlineStillReleasesItsClaim(t *testing.T) {
 
 	t.Run("a consolidation released", func(t *testing.T) {
 		f := newOutboundFixture(t)
-		f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
+		f.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
 		worker := f.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 1})
 		if err := worker.OpenSweep(context.Background(), f.sweepNetwork(), f.sweepSettings()); err != nil {
 			t.Fatalf("open a run: %v", err)

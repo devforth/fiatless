@@ -22,7 +22,7 @@ func (f *outboundFixture) dustStorm(t *testing.T, address string, count int, sat
 			effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
 			current_confirmation_count, remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at)
-		SELECT md5(? || i)::uuid, blockchain_id, '0x' || encode(sha256((? || i)::bytea), 'hex'), inclusion_block_id,
+		SELECT md5(? || i)::uuid, blockchain_id, encode(sha256((? || i)::bytea), 'hex'), inclusion_block_id,
 		       inclusion_position, inclusion_block_hash, 'confirmed', effective_policy_id, effective_policy_version,
 		       'count', 1, 1, 0, 100, now() - interval '1 hour', now(), false, now() - interval '1 hour', now()
 		  FROM chain_transactions, generate_series(1, ?) AS i WHERE id = ?`, address, address, count, f.chainTxID)
@@ -30,7 +30,7 @@ func (f *outboundFixture) dustStorm(t *testing.T, address string, count int, sat
 		INSERT INTO bitcoin_utxos (
 			id, blockchain_id, txid, vout, address, script_pubkey, amount_sat,
 			observed_block_id, observed_position, chain_transaction_id, status, created_at, updated_at)
-		SELECT gen_random_uuid(), model.blockchain_id, '0x' || encode(sha256((? || i)::bytea), 'hex'), 0,
+		SELECT gen_random_uuid(), model.blockchain_id, encode(sha256((? || i)::bytea), 'hex'), 0,
 		       model.address, model.script_pubkey, ?, model.observed_block_id, model.observed_position,
 		       md5(? || i)::uuid, 'available', now() - interval '1 hour', now()
 		  FROM (SELECT * FROM bitcoin_utxos WHERE blockchain_id = ? AND address = ? LIMIT 1) AS model,
@@ -55,7 +55,7 @@ func TestACycleReservesItsCoinsUnderADustStorm(t *testing.T) {
 
 	t.Run("a consolidation takes its coins", func(t *testing.T) {
 		f := newOutboundFixture(t)
-		_, address := f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
+		_, address := f.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
 		f.freezeYoungStatistics(t)
 		f.dustStorm(t, address, 156_000, 300)
 		worker := f.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 1})
@@ -83,7 +83,7 @@ func TestACycleReservesItsCoinsUnderADustStorm(t *testing.T) {
 		}
 		// The treasury's real coin pays none of them, and its dust only costs (580 sat a coin at 10 sat/vB). On statistics
 		// that saw only the real coin, a gate read once per payout passed the budget.
-		f.fund(t, "0x"+nonPalindromicTxID, 0, 100_000)
+		f.fund(t, nonPalindromicTxID, 0, 100_000)
 		f.freezeYoungStatistics(t)
 		f.dustStorm(t, f.treasury, 156_000, 330)
 		worker := f.worker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
@@ -103,7 +103,7 @@ func TestACycleReservesItsCoinsUnderADustStorm(t *testing.T) {
 
 	t.Run("the treasury overview prices the coins past the treasury's dust", func(t *testing.T) {
 		f := newOutboundFixture(t)
-		f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+		f.fund(t, nonPalindromicTxID, 0, 900_000)
 		metaID := uuid.New()
 		mustExec(t, f.db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
 			metaID, f.treasury, f.blockchainID)
@@ -142,7 +142,7 @@ func TestACycleReservesItsCoinsUnderADustStorm(t *testing.T) {
 
 	t.Run("a payout is claimed and funded past the treasury's dust", func(t *testing.T) {
 		f := newOutboundFixture(t)
-		f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+		f.fund(t, nonPalindromicTxID, 0, 900_000)
 		f.freezeYoungStatistics(t)
 		f.dustStorm(t, f.treasury, 156_000, 330)
 		worker := f.worker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})

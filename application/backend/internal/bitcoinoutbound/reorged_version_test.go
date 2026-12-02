@@ -20,7 +20,7 @@ import (
 func TestAReorganisedOutVersionThePayoutDoesNotRecordOpensNoCase(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	first, second := f.twoVersions(t)
 
 	if err := f.rewind(t, f.detectedIn(t, 20, first.TxID)); err != nil {
@@ -29,7 +29,7 @@ func TestAReorganisedOutVersionThePayoutDoesNotRecordOpensNoCase(t *testing.T) {
 	if got, want := f.reorgState(t), "broadcast tx="+second.TxID+" cases= account=active"; got != want {
 		t.Fatalf("after the rewind the payout is %q, want %q", got, want)
 	}
-	f.observeSpend(t, second.TxID, []string{"0x" + nonPalindromicTxID + ":0"})
+	f.observeSpend(t, second.TxID, []string{nonPalindromicTxID + ":0"})
 	f.settleAsRuntime(t)
 	if got, want := f.reorgState(t), "confirmed tx="+second.TxID+" cases= account=active"; got != want {
 		t.Fatalf("after the recorded version landed the payout is %q, want %q", got, want)
@@ -40,7 +40,7 @@ func TestAReorganisedOutVersionThePayoutDoesNotRecordOpensNoCase(t *testing.T) {
 func TestAnotherVersionReorganisedOutBesideAnOpenCaseLeavesTheCase(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	first, second := f.twoVersions(t)
 
 	if err := f.rewind(t, f.detectedIn(t, 20, second.TxID)); err != nil {
@@ -58,7 +58,7 @@ func TestAnotherVersionReorganisedOutBesideAnOpenCaseLeavesTheCase(t *testing.T)
 func TestSettlingByAnotherVersionEndsTheRecordedVersionsReorgCase(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	first, second := f.twoVersions(t)
 
 	if err := f.rewind(t, f.detectedIn(t, 20, second.TxID)); err != nil {
@@ -69,7 +69,7 @@ func TestSettlingByAnotherVersionEndsTheRecordedVersionsReorgCase(t *testing.T) 
 		t.Fatalf("after the recorded version was reverted the payout is %q, want %q", got, want)
 	}
 	// The other version spends the same coin, so the recorded one can never land.
-	f.observeSpend(t, first.TxID, []string{"0x" + nonPalindromicTxID + ":0"})
+	f.observeSpend(t, first.TxID, []string{nonPalindromicTxID + ":0"})
 	f.settleAsRuntime(t)
 	if got, want := f.reorgState(t), "confirmed tx="+first.TxID+
 		" cases=resolved:"+codeOtherVersionConfirmed+":"+second.TxID+" account=active"; got != want {
@@ -96,7 +96,7 @@ func TestSettlingByAnotherVersionEndsTheRecordedVersionsReorgCase(t *testing.T) 
 	}
 
 	// Nothing is left frozen: a later payout with its own coin goes out.
-	f.fund(t, "0x"+nonPalindromicTxID, 1, 400_000)
+	f.fund(t, nonPalindromicTxID, 1, 400_000)
 	later := f.seedWithdrawal(t, "0.001")
 	worker := f.worker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
 	if err := worker.ProcessNext(context.Background()); err != nil {
@@ -143,12 +143,12 @@ func (f *outboundFixture) twoVersions(t *testing.T) (first, second PreparedTrans
 // What the chain-neutral scanner writes for a detected transaction: a canonical block, the row and a live event.
 func (f *outboundFixture) detectedIn(t *testing.T, position int, txHash string) uuid.UUID {
 	t.Helper()
-	blockID, blockHash := uuid.New(), fmt.Sprintf("0x%s%02x", strings.Repeat("d", 62), position)
+	blockID, blockHash := uuid.New(), fmt.Sprintf("%s%02x", strings.Repeat("d", 62), position)
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'provisional', now(), now())`,
-		blockID, f.blockchainID, position, blockHash, "0x"+strings.Repeat("78", 32))
+		blockID, f.blockchainID, position, blockHash, strings.Repeat("78", 32))
 	var policyID uuid.UUID
 	if err := f.db.Raw(`SELECT policy_id FROM confirmation_policy_heads WHERE blockchain_id = ?`,
 		f.blockchainID).Row().Scan(&policyID); err != nil {

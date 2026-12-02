@@ -81,8 +81,8 @@ func seedConsolidation(t *testing.T) consolidationFixture {
 	t.Helper()
 	fixture := seedBitcoinUTXOFixture(t)
 	coins := map[string]int64{
-		"0x" + strings.Repeat("a1", 32): 400_000,
-		"0x" + strings.Repeat("b2", 32): 600_000,
+		strings.Repeat("a1", 32): 400_000,
+		strings.Repeat("b2", 32): 600_000,
 	}
 	for txid, sats := range coins {
 		if err := fixture.insertUTXO(txid, 0, sats); err != nil {
@@ -105,7 +105,7 @@ func TestAConsolidationSignsOverExactlyItsReservedCoins(t *testing.T) {
 	fixture := seedConsolidation(t)
 	if _, err := fixture.signSweep(t, sweepIntent{
 		runID: fixture.runID, reservationID: fixture.reservationID,
-		txid:       "0x" + strings.Repeat("c3", 32),
+		txid:       strings.Repeat("c3", 32),
 		inputCount: fixture.inputCount, inputTotalSat: fixture.totalSat,
 		treasurySat: 995_000, feeSat: 5_000, vsize: 400,
 	}); err != nil {
@@ -118,7 +118,7 @@ func TestAConsolidationCannotLeaveReservedCoinsBehind(t *testing.T) {
 	fixture := seedConsolidation(t)
 	_, err := fixture.signSweep(t, sweepIntent{
 		runID: fixture.runID, reservationID: fixture.reservationID,
-		txid:       "0x" + strings.Repeat("c3", 32),
+		txid:       strings.Repeat("c3", 32),
 		inputCount: 1, inputTotalSat: 400_000,
 		treasurySat: 395_000, feeSat: 5_000, vsize: 200,
 	})
@@ -130,7 +130,7 @@ func TestAConsolidationCannotInventInputValue(t *testing.T) {
 	fixture := seedConsolidation(t)
 	_, err := fixture.signSweep(t, sweepIntent{
 		runID: fixture.runID, reservationID: fixture.reservationID,
-		txid:       "0x" + strings.Repeat("c3", 32),
+		txid:       strings.Repeat("c3", 32),
 		inputCount: fixture.inputCount, inputTotalSat: 9_000_000,
 		treasurySat: 8_995_000, feeSat: 5_000, vsize: 400,
 	})
@@ -143,7 +143,7 @@ func TestAConsolidationBalancesToTheSatoshi(t *testing.T) {
 	fixture := seedConsolidation(t)
 	_, err := fixture.signSweep(t, sweepIntent{
 		runID: fixture.runID, reservationID: fixture.reservationID,
-		txid:       "0x" + strings.Repeat("c3", 32),
+		txid:       strings.Repeat("c3", 32),
 		inputCount: fixture.inputCount, inputTotalSat: fixture.totalSat,
 		// One satoshi unaccounted for.
 		treasurySat: 994_999, feeSat: 5_000, vsize: 400,
@@ -156,7 +156,7 @@ func TestAConsolidationCannotCostMoreThanItMoves(t *testing.T) {
 	fixture := seedConsolidation(t)
 	_, err := fixture.signSweep(t, sweepIntent{
 		runID: fixture.runID, reservationID: fixture.reservationID,
-		txid:       "0x" + strings.Repeat("c3", 32),
+		txid:       strings.Repeat("c3", 32),
 		inputCount: fixture.inputCount, inputTotalSat: fixture.totalSat,
 		treasurySat: 400_000, feeSat: 600_000, vsize: 400,
 	})
@@ -169,7 +169,7 @@ func TestAConsolidationMeetsTheRelayFloor(t *testing.T) {
 	fixture := seedConsolidation(t)
 	_, err := fixture.signSweep(t, sweepIntent{
 		runID: fixture.runID, reservationID: fixture.reservationID,
-		txid:       "0x" + strings.Repeat("c3", 32),
+		txid:       strings.Repeat("c3", 32),
 		inputCount: fixture.inputCount, inputTotalSat: fixture.totalSat,
 		treasurySat: 999_900, feeSat: 100, vsize: 400,
 	})
@@ -179,7 +179,7 @@ func TestAConsolidationMeetsTheRelayFloor(t *testing.T) {
 func TestASweepRunCannotClaimAWithdrawalsCoins(t *testing.T) {
 	t.Parallel()
 	fixture := seedBitcoinUTXOFixture(t)
-	txid := "0x" + strings.Repeat("d4", 32)
+	txid := strings.Repeat("d4", 32)
 	if err := fixture.insertUTXO(txid, 0, 500_000); err != nil {
 		t.Fatalf("mint a coin: %v", err)
 	}
@@ -199,7 +199,7 @@ func TestASweepRunThatHasSentMustNameItsCoins(t *testing.T) {
 		t.Fatalf("a claim into signing with no coins yet was refused: %v", err)
 	}
 
-	txid := "0x" + strings.Repeat("e5", 32)
+	txid := strings.Repeat("e5", 32)
 	if err := fixture.insertUTXO(txid, 0, 500_000); err != nil {
 		t.Fatalf("mint a coin: %v", err)
 	}
@@ -215,7 +215,7 @@ func TestASweepRunThatHasSentMustNameItsCoins(t *testing.T) {
 func TestOnlyOneConsolidationRunsAtATime(t *testing.T) {
 	t.Parallel()
 	fixture := seedConsolidation(t)
-	second := "0x" + strings.Repeat("f6", 32)
+	second := strings.Repeat("f6", 32)
 	if err := fixture.insertUTXO(second, 0, 300_000); err != nil {
 		t.Fatalf("mint a coin: %v", err)
 	}
@@ -231,7 +231,7 @@ func TestSignedSweepCoinsCannotBeHandedBack(t *testing.T) {
 	fixture := seedConsolidation(t)
 	if _, err := fixture.signSweep(t, sweepIntent{
 		runID: fixture.runID, reservationID: fixture.reservationID,
-		txid:       "0x" + strings.Repeat("c3", 32),
+		txid:       strings.Repeat("c3", 32),
 		inputCount: fixture.inputCount, inputTotalSat: fixture.totalSat,
 		treasurySat: 995_000, feeSat: 5_000, vsize: 400,
 	}); err != nil {
@@ -260,7 +260,7 @@ func TestSignedSweepCoinsCannotBeHandedBack(t *testing.T) {
 		       spent_by_txid = ?, spent_at = clock_timestamp(),
 		       updated_at = clock_timestamp()
 		 WHERE blockchain_id = ? AND status = 'available'`,
-		"0x"+strings.Repeat("c3", 32), fixture.blockchainID).Error; err != nil {
+		strings.Repeat("c3", 32), fixture.blockchainID).Error; err != nil {
 		t.Fatalf("observe the coins spent: %v", err)
 	}
 	if err := fixture.db.Exec(`
@@ -293,7 +293,7 @@ func TestASweepIntentIsImmutable(t *testing.T) {
 	fixture := seedConsolidation(t)
 	if _, err := fixture.signSweep(t, sweepIntent{
 		runID: fixture.runID, reservationID: fixture.reservationID,
-		txid:       "0x" + strings.Repeat("c3", 32),
+		txid:       strings.Repeat("c3", 32),
 		inputCount: fixture.inputCount, inputTotalSat: fixture.totalSat,
 		treasurySat: 995_000, feeSat: 5_000, vsize: 400,
 	}); err != nil {
@@ -309,14 +309,14 @@ func TestASweepIntentIsImmutable(t *testing.T) {
 	assertRefusedBecause(t, err, "immutable")
 }
 
-// A node answers in bare hex; accepting both spellings would give one transaction two identities.
+// Stored as a node answers, bare lowercase hex; accepting another spelling would give one transaction two identities.
 func TestATxidMustBeThisDeploymentsSpelling(t *testing.T) {
 	t.Parallel()
 	fixture := seedConsolidation(t)
 	for name, txid := range map[string]string{
-		"bare hex":  strings.Repeat("c3", 32),
-		"uppercase": "0x" + strings.ToUpper(strings.Repeat("c3", 32)),
-		"truncated": "0x" + strings.Repeat("c3", 20),
+		"0x-prefixed": "0x" + strings.Repeat("c3", 32),
+		"uppercase":   strings.ToUpper(strings.Repeat("c3", 32)),
+		"truncated":   strings.Repeat("c3", 20),
 	} {
 		_, err := fixture.signSweep(t, sweepIntent{
 			runID: fixture.runID, reservationID: fixture.reservationID, txid: txid,
@@ -348,7 +348,7 @@ func assertRefusedBecause(t *testing.T, err error, fragments ...string) {
 func TestASweepLinkIsImmutable(t *testing.T) {
 	t.Parallel()
 	fixture := seedConsolidation(t)
-	txid := "0x" + strings.Repeat("c3", 32)
+	txid := strings.Repeat("c3", 32)
 	intentID, err := fixture.signSweep(t, sweepIntent{
 		runID: fixture.runID, reservationID: fixture.reservationID, txid: txid,
 		inputCount: fixture.inputCount, inputTotalSat: fixture.totalSat,

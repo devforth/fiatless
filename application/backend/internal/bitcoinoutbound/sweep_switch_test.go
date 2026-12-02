@@ -35,8 +35,8 @@ func (o sweepNow) QueueSessionsNow(ctx context.Context, _ uuid.UUID) error {
 // The network page's answers for a lane with no policy rows or sessions of its own, read as the backend's role.
 func TestTheNetworkPageReadsBitcoinsMinimumItsRunsAndItsLastSweep(t *testing.T) {
 	fixture := newOutboundFixture(t)
-	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
-	fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
+	fixture.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
+	fixture.fundDeposit(t, 22, strings.Repeat("b2", 32), 0, 600_000)
 	settings := fixture.sweepSettings()
 	worker := fixture.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
 	ctx := context.Background()
@@ -178,7 +178,7 @@ func (f *outboundFixture) runsInFlight(t *testing.T) string {
 func TestAScheduledOpenWaitsWhileAutoSweepIsOffAndSweepNowDoesNot(t *testing.T) {
 	t.Parallel()
 	fixture := newOutboundFixture(t)
-	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
+	fixture.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
 	worker := fixture.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
 	ctx := context.Background()
 
@@ -226,7 +226,7 @@ func TestTheScheduledOpenPollsAndTheNetworksIntervalPacesIt(t *testing.T) {
 func TestAScheduledOpenWaitsOutTheIntervalAndSweepNowDoesNot(t *testing.T) {
 	t.Parallel()
 	fixture := newOutboundFixture(t)
-	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
+	fixture.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
 	worker := fixture.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
 	ctx := context.Background()
 	pace := func(minutes any) {
@@ -269,8 +269,8 @@ func TestAScheduledOpenWaitsOutTheIntervalAndSweepNowDoesNot(t *testing.T) {
 // single run spends each coin once.
 func TestSweepNowRacingTheScheduledOpenLeavesOneRunThatSpendsEachCoinOnce(t *testing.T) {
 	fixture := newOutboundFixture(t)
-	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
-	fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
+	fixture.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
+	fixture.fundDeposit(t, 22, strings.Repeat("b2", 32), 0, 600_000)
 	node := &stubNode{outcome: SendAccepted}
 	worker := fixture.sweepWorker(t, node, &stubFees{rate: 10})
 	ctx := context.Background()

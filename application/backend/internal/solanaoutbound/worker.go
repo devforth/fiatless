@@ -2,10 +2,8 @@ package solanaoutbound
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"fiatless/internal/outbound"
@@ -74,13 +72,13 @@ func ScannedWindow(ctx context.Context, db *gorm.DB, networkID uuid.UUID) (Block
 	if result.Error != nil {
 		return BlockhashWindow{}, fmt.Errorf("read the Solana scanner's newest block: %w", result.Error)
 	}
-	raw, err := hex.DecodeString(strings.TrimPrefix(newest.Hash, "0x"))
-	if result.RowsAffected != 1 || newest.Height == nil || *newest.Height <= 0 || err != nil || len(raw) != 32 {
+	blockhash, err := solana.HashFromBase58(newest.Hash)
+	if result.RowsAffected != 1 || newest.Height == nil || *newest.Height <= 0 || err != nil {
 		return BlockhashWindow{}, ErrBlockhashUnscanned
 	}
 	height := uint64(*newest.Height)
 	return BlockhashWindow{
-		Blockhash: solana.HashFromBytes(raw).String(), CurrentHeight: height,
+		Blockhash: blockhash.String(), CurrentHeight: height,
 		LastValidBlockHeight: height + maxBlockhashWindow,
 	}, nil
 }

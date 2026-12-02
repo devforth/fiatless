@@ -435,7 +435,7 @@ func (a *Adapter) verifyIndexNetwork(ctx context.Context, boundary historybackfi
 	return nil
 }
 
-// Esplora returns bare hex; the stored boundary hash may be 0x-prefixed.
+// Esplora and the node answer bare hex, as the boundary is stored; case says nothing.
 func bareHash(hash string) string {
-	return strings.TrimPrefix(strings.ToLower(strings.TrimSpace(hash)), "0x")
+	return strings.ToLower(strings.TrimSpace(hash))
 }

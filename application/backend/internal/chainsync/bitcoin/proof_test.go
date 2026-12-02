@@ -318,7 +318,7 @@ func TestAProvenBlockIsReadFromItsOwnBytes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a proven block was refused: %v", err)
 	}
-	if len(read) != 3 || read[0].TxID != "0x"+block.txs[0].TxHash().String() || !read[0].IsCoinbase {
+	if len(read) != 3 || read[0].TxID != block.txs[0].TxHash().String() || !read[0].IsCoinbase {
 		t.Fatalf("read %d transactions: %+v", len(read), read)
 	}
 	want := []Output{{Index: 0, Address: signetTaproot, ValueSat: 70_000}, {Index: 1, Address: signetP2PKH, ValueSat: 29_000}}

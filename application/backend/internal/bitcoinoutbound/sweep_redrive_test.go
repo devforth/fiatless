@@ -44,8 +44,8 @@ func (f *outboundFixture) heldConsolidationOn(
 	t *testing.T, store *Store, node Node, fees FeeSource,
 ) (*Worker, uuid.UUID) {
 	t.Helper()
-	f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
-	f.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
+	f.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
+	f.fundDeposit(t, 22, strings.Repeat("b2", 32), 0, 600_000)
 	worker := f.sweepWorkerOn(t, store, node, fees)
 	if err := worker.OpenSweep(context.Background(), f.sweepNetwork(), f.sweepSettings()); err != nil {
 		t.Fatalf("open a sweep: %v", err)
@@ -166,7 +166,7 @@ func TestADroppedConsolidationIsSentAgainUntilTheChainHasIt(t *testing.T) {
 			t.Fatalf("resent %d times before the interval passed", len(node.wires)-1)
 		}
 		fixture.rebroadcastDue(t, runID)
-		fixture.fundDeposit(t, 23, "0x"+strings.Repeat("c4", 32), 0, 700_000)
+		fixture.fundDeposit(t, 23, strings.Repeat("c4", 32), 0, 700_000)
 		for cycle := 0; cycle < 3; cycle++ {
 			fixture.sweepCycles(t, worker, 1)
 			if err := worker.LinkSweeps(ctx, fixture.sweepSettings()); err != nil {
@@ -408,8 +408,8 @@ func TestAStaleConsolidationIsRepricedWhenTheEstimateRises(t *testing.T) {
 // Refused on every send, the bytes never left the node: at the budget's end the coins go back and the slot frees.
 func TestAConsolidationEveryNodeRefusedGivesItsCoinsBack(t *testing.T) {
 	fixture := newOutboundFixture(t)
-	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
-	fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
+	fixture.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
+	fixture.fundDeposit(t, 22, strings.Repeat("b2", 32), 0, 600_000)
 	node := &scriptedNode{outcome: SendRejected, err: errors.New("non-mandatory-script-verify-flag")}
 	ctx := context.Background()
 	settings := fixture.sweepSettings()
@@ -490,7 +490,7 @@ func TestAConsolidationThatMayHaveBeenSentKeepsItsCoinsPastItsBudget(t *testing.
 
 	node.outcome, node.err = SendRejected, errors.New("mempool min fee not met")
 	// A new deposit gives the open task a run to open, had it retired this one.
-	fixture.fundDeposit(t, 23, "0x"+strings.Repeat("c4", 32), 0, 700_000)
+	fixture.fundDeposit(t, 23, strings.Repeat("c4", 32), 0, 700_000)
 	for cycle := 0; cycle < fixture.maxSweepAttempts(t, runID)+3; cycle++ {
 		fixture.lapseSweepLease(t, runID)
 		if err := worker.OpenSweep(context.Background(), fixture.sweepNetwork(), fixture.sweepSettings()); err != nil {
@@ -521,7 +521,7 @@ func TestAConsolidationWhoseCoinWentElsewhereGivesTheRestBack(t *testing.T) {
 			}
 			worker, runID := fixture.heldConsolidation(t, node, &stubFees{rate: 10})
 			coins := fixture.reservedCoins(t)
-			fixture.observeSpend(t, "0x"+strings.Repeat("9e", 32), []string{coins[0].outpoint})
+			fixture.observeSpend(t, strings.Repeat("9e", 32), []string{coins[0].outpoint})
 
 			if sent != SendAccepted {
 				fixture.lapseSweepLease(t, runID)
@@ -617,7 +617,7 @@ func TestTheReleaseGuardAdmitsOnlyAConsolidationThatCannotLand(t *testing.T) {
 		fixture := newOutboundFixture(t)
 		_, runID := fixture.heldConsolidation(t,
 			&scriptedNode{outcome: SendAccepted}, &stubFees{rate: 10})
-		fixture.observeSpend(t, "0x"+strings.Repeat("9e", 32), []string{fixture.reservedCoins(t)[0].outpoint})
+		fixture.observeSpend(t, strings.Repeat("9e", 32), []string{fixture.reservedCoins(t)[0].outpoint})
 		if err := release(t, fixture, runID); err != nil {
 			t.Fatalf("coins of a consolidation that can no longer land were kept: %v", err)
 		}
@@ -628,8 +628,8 @@ func TestTheReleaseGuardAdmitsOnlyAConsolidationThatCannotLand(t *testing.T) {
 func TestARecoveredSendIsNeverRecordedAsRefused(t *testing.T) {
 	t.Parallel()
 	fixture := newOutboundFixture(t)
-	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
-	fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
+	fixture.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
+	fixture.fundDeposit(t, 22, strings.Repeat("b2", 32), 0, 600_000)
 	ctx := context.Background()
 	worker := fixture.sweepWorker(t,
 		&scriptedNode{outcome: SendRejected, err: errors.New("mempool min fee not met")}, &stubFees{rate: 10})
@@ -686,7 +686,7 @@ func TestAnExhaustedRunWithoutCoinsGivesTheSlotBack(t *testing.T) {
 	for _, state := range []string{"queued", "signing"} {
 		t.Run(state, func(t *testing.T) {
 			fixture := newOutboundFixture(t)
-			fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
+			fixture.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
 			worker := fixture.sweepWorker(t, &scriptedNode{outcome: SendAccepted}, &stubFees{rate: 10})
 			ctx := context.Background()
 			if err := worker.OpenSweep(ctx, fixture.sweepNetwork(), fixture.sweepSettings()); err != nil {

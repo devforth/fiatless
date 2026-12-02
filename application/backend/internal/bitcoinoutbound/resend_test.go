@@ -89,7 +89,7 @@ func TestAnUnansweredBitcoinSendGoesOutAgain(t *testing.T) {
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			f := newOutboundFixture(t)
-			f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+			f.fund(t, nonPalindromicTxID, 0, 900_000)
 			node := &wireNode{outcome: SendAmbiguous, err: errors.New("post to node: context deadline exceeded")}
 			f.resendCycles(t, node, 10, 1)
 
@@ -112,7 +112,7 @@ func TestAnUnansweredBitcoinSendGoesOutAgain(t *testing.T) {
 func TestAnUnansweredResendSpendsNoAttempt(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	node := &wireNode{outcome: SendAmbiguous, err: errors.New("connection reset by peer")}
 	f.resendCycles(t, node, 10, 15)
 	if got := f.payoutState(t); got != "queued 1/10 send_outcome_unknown intents=1 holds=2 coin=reserved cases=0" {
@@ -143,7 +143,7 @@ func TestAResendTheNodeRefusesOverItsOwnStateSpendsNoAttempt(t *testing.T) {
 	} {
 		t.Run(refusal.err.Error(), func(t *testing.T) {
 			f := newOutboundFixture(t)
-			f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+			f.fund(t, nonPalindromicTxID, 0, 900_000)
 			node := &wireNode{outcome: SendRejected, err: refusal.err}
 			f.resendCycles(t, node, 10, 12)
 			if got, want := f.payoutState(t),
@@ -182,7 +182,7 @@ func TestARisingEstimateUnderTheNodesFloorSpendsNoAttempt(t *testing.T) {
 	} {
 		t.Run(refusal.code, func(t *testing.T) {
 			f := newOutboundFixture(t)
-			f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+			f.fund(t, nonPalindromicTxID, 0, 900_000)
 			node := &wireNode{outcome: SendRejected, err: refusal.err}
 			for rate := int64(10); rate < 22; rate++ {
 				if failures := f.resendCycles(t, node, rate, 1); len(failures) != 0 {
@@ -218,7 +218,7 @@ func TestARisingEstimateUnderTheNodesFloorSpendsNoAttempt(t *testing.T) {
 func TestAResendOfBytesThatNoLongerMatchTheirDigestIsRefused(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	node := &wireNode{outcome: SendAmbiguous, err: errors.New("connection reset by peer")}
 	f.resendCycles(t, node, 10, 1)
 	// Intents are immutable; this throwaway database may corrupt one.
@@ -240,7 +240,7 @@ func TestAFeeRiseTheHeldCoinsCannotPayResendsTheSignedBytes(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
 	// 113 vB at 10 sat/vB is 1130 sat; the 1200 left over pays 10 but not 11.
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 501_200)
+	f.fund(t, nonPalindromicTxID, 0, 501_200)
 	node := &wireNode{outcome: SendRejected, err: errors.New("-26: mempool min fee not met, 1130 < 1695")}
 	f.resendCycles(t, node, 10, 1)
 	node.outcome, node.err = SendAccepted, nil
@@ -259,7 +259,7 @@ func TestAFeeRiseTheHeldCoinsCannotPayResendsTheSignedBytes(t *testing.T) {
 func TestAFeeRiseTheLedgerCannotHoldResendsTheSignedBytes(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	node := &wireNode{outcome: SendAmbiguous, err: errors.New("connection reset by peer")}
 	f.resendCycles(t, node, 10, 1)
 	// 0.00502 left: the 0.005 and its 1560 sat fee at 10 sat/vB, but not 3120 sat at 20.
@@ -281,7 +281,7 @@ func TestAHigherRateThatSignsTheSameBytesSendsTheStoredOnes(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
 	// 1500 left over: no change at 10 or 11 sat/vB, so both versions would pay 1500.
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 501_500)
+	f.fund(t, nonPalindromicTxID, 0, 501_500)
 	node := &wireNode{outcome: SendAmbiguous, err: errors.New("connection reset by peer")}
 	f.resendCycles(t, node, 10, 1)
 	node.outcome, node.err = SendAccepted, nil
@@ -300,7 +300,7 @@ func TestAHigherRateThatSignsTheSameBytesSendsTheStoredOnes(t *testing.T) {
 func TestABitcoinPayoutIsSignedAgainOnlyAboveEveryRate(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	node := &wireNode{outcome: SendAmbiguous, err: errors.New("connection reset by peer")}
 	f.resendCycles(t, node, 20, 1)
 	f.resendCycles(t, node, 25, 1)
@@ -322,7 +322,7 @@ func TestABitcoinPayoutIsSignedAgainOnlyAboveEveryRate(t *testing.T) {
 func TestAResendTheNodeRefusesSpendsItsAttempt(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	node := &wireNode{outcome: SendRejected, err: errors.New("-26: non-mandatory-script-verify-flag")}
 	f.resendCycles(t, node, 10, 12)
 	if got := f.payoutState(t); got != "queued 10/10 "+codeSignedAttemptsExhausted+" intents=1 holds=2 coin=reserved cases=1" {
@@ -336,7 +336,7 @@ func TestAResendTheNodeRefusesSpendsItsAttempt(t *testing.T) {
 // A re-send cut short by a crash is a stranded send like any other: recovery sends the same bytes.
 func TestARecoveredResendSendsTheSameBytes(t *testing.T) {
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	first := f.signAndLoseTheAnswer(t)
 	f.retryDue(t)
 	// Short enough to lapse for real, long enough to open the send under.
@@ -424,7 +424,7 @@ func (f *outboundFixture) recordAttempt(t *testing.T, attemptID uuid.UUID, statu
 func TestTheSchemaRefundsOnlyTheBackPressureAClaimsOwnSendRecorded(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	const refused = "withdrawal attempt count may change only on a fenced signing claim or a no-send refund"
 
 	unanswered := f.claim(t)
@@ -500,7 +500,7 @@ func TestTheSchemaRefundsOnlyTheBackPressureAClaimsOwnSendRecorded(t *testing.T)
 // Only Bitcoin's versions spend one set of coins; any other intent is sent under the claim that signed it.
 func TestOnlyABitcoinIntentIsSentUnderALaterClaim(t *testing.T) {
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	first := f.claim(t)
 	foreignIntent := uuid.New()
 	mustExec(t, f.db, `

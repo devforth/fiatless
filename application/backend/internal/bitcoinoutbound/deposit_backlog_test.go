@@ -25,7 +25,7 @@ func (f *outboundFixture) agedCoins(t *testing.T, address string, count int, sat
 			effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
 			current_confirmation_count, remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at)
-		SELECT ?, blockchain_id, '0x' || encode(sha256(?::text::bytea), 'hex'), inclusion_block_id, inclusion_position,
+		SELECT ?, blockchain_id, encode(sha256(?::text::bytea), 'hex'), inclusion_block_id, inclusion_position,
 		       inclusion_block_hash, 'confirmed', effective_policy_id, effective_policy_version, 'count', 1, 1, 0, 100,
 		       stamp.at, now(), false, stamp.at, now()
 		  FROM chain_transactions, (SELECT now() - make_interval(secs => ?) AS at) AS stamp
@@ -34,7 +34,7 @@ func (f *outboundFixture) agedCoins(t *testing.T, address string, count int, sat
 		INSERT INTO bitcoin_utxos (
 			id, blockchain_id, txid, vout, address, script_pubkey, amount_sat,
 			observed_block_id, observed_position, chain_transaction_id, status, created_at, updated_at)
-		SELECT gen_random_uuid(), model.blockchain_id, '0x' || encode(sha256(gen_random_uuid()::text::bytea), 'hex'), 0,
+		SELECT gen_random_uuid(), model.blockchain_id, encode(sha256(gen_random_uuid()::text::bytea), 'hex'), 0,
 		       model.address, model.script_pubkey, ?, model.observed_block_id, model.observed_position, ?,
 		       'available', now() - make_interval(secs => ?), now()
 		  FROM (SELECT * FROM bitcoin_utxos WHERE blockchain_id = ? AND address = ? LIMIT 1) AS model,
@@ -50,7 +50,7 @@ func (f *outboundFixture) revertedCoin(t *testing.T, address string, ago time.Du
 			id, blockchain_id, tx_hash, state, effective_policy_id, effective_policy_version, confirmation_mode,
 			required_confirmation_count, current_confirmation_count, remaining_confirmation_count, progress_percent,
 			confirmed_at, reverted_at, confirmation_calculated_at, scanner_stale, created_at, updated_at)
-		SELECT ?, blockchain_id, '0x' || encode(sha256(?::text::bytea), 'hex'), 'reverted', effective_policy_id,
+		SELECT ?, blockchain_id, encode(sha256(?::text::bytea), 'hex'), 'reverted', effective_policy_id,
 		       effective_policy_version, 'count', 1, 0, 1, 0, stamp.at, stamp.at, now(), false, stamp.at, now()
 		  FROM chain_transactions, (SELECT now() - make_interval(secs => ?) AS at) AS stamp
 		 WHERE id = ?`, creator, creator.String(), ago.Seconds(), f.chainTxID)
@@ -58,7 +58,7 @@ func (f *outboundFixture) revertedCoin(t *testing.T, address string, ago time.Du
 		INSERT INTO bitcoin_utxos (
 			id, blockchain_id, txid, vout, address, script_pubkey, amount_sat,
 			observed_block_id, observed_position, chain_transaction_id, status, created_at, updated_at)
-		SELECT gen_random_uuid(), blockchain_id, '0x' || encode(sha256(?::text::bytea), 'hex'), 0, address,
+		SELECT gen_random_uuid(), blockchain_id, encode(sha256(?::text::bytea), 'hex'), 0, address,
 		       script_pubkey, 400000, observed_block_id, observed_position, ?, 'available',
 		       now() - make_interval(secs => ?), now()
 		  FROM bitcoin_utxos WHERE blockchain_id = ? AND address = ? LIMIT 1`,
@@ -133,17 +133,17 @@ func TestTheDepositBacklogCountsBitcoinCoinsNoConsolidationTook(t *testing.T) {
 	ctx := context.Background()
 	t.Run("a network whose lane never opened a run reports nothing", func(t *testing.T) {
 		f := newOutboundFixture(t)
-		_, address := f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
+		_, address := f.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
 		f.agedCoins(t, address, 1, 400_000, 3*time.Hour, 3*time.Hour)
 		f.requireBacklog(t, 0)
 	})
 
 	t.Run("a coin no run took is owed from its confirmation; the treasury's coins and old ones are not", func(t *testing.T) {
 		f := newOutboundFixture(t)
-		_, address := f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
+		_, address := f.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
 		f.agedCoins(t, address, 1, 400_000, 3*time.Hour, 3*time.Hour)
 		f.agedCoins(t, address, 1, 400_000, 8*24*time.Hour, 8*24*time.Hour)
-		f.fund(t, "0x"+strings.Repeat("c3", 32), 0, 900_000)
+		f.fund(t, strings.Repeat("c3", 32), 0, 900_000)
 		f.agedCoins(t, f.treasury, 1, 900_000, 5*time.Hour, 5*time.Hour)
 		// A coin whose transaction a reorg reverted is no deposit: no run ever takes it.
 		f.revertedCoin(t, address, 6*time.Hour)
@@ -163,7 +163,7 @@ func TestTheDepositBacklogCountsBitcoinCoinsNoConsolidationTook(t *testing.T) {
 
 	t.Run("a run with room begun since left the dust it did not take on purpose", func(t *testing.T) {
 		f := newOutboundFixture(t)
-		_, address := f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
+		_, address := f.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
 		f.agedCoins(t, address, 3, 300, 3*time.Hour, 3*time.Hour)
 		f.sweepCycles(t, f.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 20}), 1)
 		if got := f.scalar(t, `SELECT input_count::text FROM bitcoin_sweep_intents WHERE blockchain_id = ?`,
@@ -179,7 +179,7 @@ func TestTheDepositBacklogCountsBitcoinCoinsNoConsolidationTook(t *testing.T) {
 	t.Run("a run that took a full transaction leaves the rest owed", func(t *testing.T) {
 		f := newOutboundFixture(t)
 		// Larger than the aged coins, so a full run always takes it and an aged coin is the one left owed.
-		_, address := f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 60_000)
+		_, address := f.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 60_000)
 		f.agedCoins(t, address, 200, 50_000, 3*time.Hour, 3*time.Hour)
 		f.sweepCycles(t, f.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 2}), 1)
 		if got := f.scalar(t, `SELECT input_count::text FROM bitcoin_sweep_intents WHERE blockchain_id = ?`,
@@ -195,7 +195,7 @@ func TestTheDepositBacklogCountsBitcoinCoinsNoConsolidationTook(t *testing.T) {
 func TestTheDepositBacklogFitsTheScrapeUnderADustStorm(t *testing.T) {
 	testutil.Budget(t)
 	f := newOutboundFixture(t)
-	_, address := f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
+	_, address := f.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
 	// Statistics of the network before the storm and its history: they say every table here is tiny.
 	mustExec(t, f.db, `ANALYZE`)
 	f.agedCoins(t, address, 156_000, 300, time.Hour, time.Hour)
@@ -206,7 +206,7 @@ func TestTheDepositBacklogFitsTheScrapeUnderADustStorm(t *testing.T) {
 			effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
 			current_confirmation_count, remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at)
-		SELECT gen_random_uuid(), blockchain_id, '0x' || encode(sha256(i::text::bytea), 'hex'), inclusion_block_id,
+		SELECT gen_random_uuid(), blockchain_id, encode(sha256(i::text::bytea), 'hex'), inclusion_block_id,
 		       inclusion_position, inclusion_block_hash, 'confirmed', effective_policy_id, effective_policy_version,
 		       'count', 1, 1, 0, 100, now(), now(), false, now(), now()
 		  FROM chain_transactions, generate_series(1, 2000) AS i WHERE id = ?`, f.chainTxID)

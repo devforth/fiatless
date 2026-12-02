@@ -65,7 +65,7 @@ func TestAThousandPayoutsWaitPastAHundredAndFiftyThousandPostings(t *testing.T) 
 	for range 999 {
 		f.seedWithdrawal(t, "0.005")
 	}
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 100_000)
+	f.fund(t, nonPalindromicTxID, 0, 100_000)
 	f.dustPostings(t, 150_000)
 	worker := f.worker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
 
@@ -100,7 +100,7 @@ func TestAThousandPayoutsWaitPastAHundredAndFiftyThousandPostings(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	f.fund(t, "0x"+nonPalindromicTxID, 1, 900_000)
+	f.fund(t, nonPalindromicTxID, 1, 900_000)
 	ctx, cancel = context.WithTimeout(context.Background(), budget)
 	defer cancel()
 	started = time.Now()
@@ -119,7 +119,7 @@ func TestAThousandPayoutsWaitPastAHundredAndFiftyThousandPostings(t *testing.T) 
 func TestEveryLedgerReaderReadsThePostedTotalByKey(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	f.dustPostings(t, 3)
 	f.walletMetaID = uuid.New()
 	mustExec(t, f.db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,

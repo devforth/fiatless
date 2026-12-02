@@ -20,7 +20,7 @@ import (
 func TestAPayoutHeldByTheFeeCeilingNamesItAndGoesOnceItFits(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	underfunded := f.seedWithdrawal(t, "50")
 	mustExec(t, f.db, `UPDATE withdrawals SET last_error = 'treasury_funds_insufficient', last_error_at = now()
 	                    WHERE id = ?`, underfunded)
@@ -50,7 +50,7 @@ func TestAPayoutHeldByTheFeeCeilingNamesItAndGoesOnceItFits(t *testing.T) {
 func TestARetryScheduledPayoutKeepsItsReasonThroughAFeeCeilingEpisode(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	retried := f.seedWithdrawal(t, "0.005")
 	mustExec(t, f.db, `UPDATE withdrawals SET last_error = ?, last_error_at = now(),
 		next_attempt_at = now() + interval '1 hour' WHERE id = ?`, codeNodeRejected, retried)
@@ -96,7 +96,7 @@ func TestARetryScheduledPayoutKeepsItsReasonThroughAFeeCeilingEpisode(t *testing
 func TestAConsolidationHeldByTheFeeCeilingWaitsWithoutFailingTheLane(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
+	f.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
 	node := &scriptedNode{outcome: SendAccepted}
 	fees := &stubFees{err: fmt.Errorf("%w: node estimated 1999 sat/vB, ceiling is 500", bitcoinutxo.ErrFeeRateOutOfPolicy)}
 	worker := f.sweepWorkerOn(t, f.store, node, fees)

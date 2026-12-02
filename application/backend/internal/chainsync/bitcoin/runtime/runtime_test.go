@@ -292,7 +292,7 @@ func TestRuntimeProvisionsAndIngestsToAConfirmedBalance(t *testing.T) {
 		t.Fatalf("run Bitcoin live task: %v", err)
 	}
 
-	spendHash := "0x" + txHash(0xdd)
+	spendHash := txHash(0xdd)
 	var transaction models.ChainTransaction
 	if err := db.First(&transaction,
 		"blockchain_id = ? AND tx_hash = ?", blockchainID, spendHash).Error; err != nil {
@@ -373,7 +373,7 @@ func spendState(t *testing.T, db *gorm.DB) string {
 	t.Helper()
 	var state string
 	if err := db.Raw(`SELECT state || '/' || required_confirmation_count FROM chain_transactions WHERE tx_hash = ?`,
-		"0x"+txHash(0xdd)).Scan(&state).Error; err != nil {
+		txHash(0xdd)).Scan(&state).Error; err != nil {
 		t.Fatal(err)
 	}
 	return state

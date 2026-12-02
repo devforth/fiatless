@@ -135,14 +135,7 @@ func classifySendError(err error) (SendOutcome, string, error) {
 	}
 }
 
-// bitcoin_transaction_intents_txid_check requires 0x-prefixed lowercase; Core returns bare hex.
+// Core answers bare hex, the spelling bitcoin_transaction_intents stores (pkg/chainhash).
 func normalizeNodeTxID(txID string) string {
-	trimmed := strings.ToLower(strings.TrimSpace(txID))
-	if trimmed == "" {
-		return ""
-	}
-	if strings.HasPrefix(trimmed, "0x") {
-		return trimmed
-	}
-	return "0x" + trimmed
+	return strings.ToLower(strings.TrimSpace(txID))
 }

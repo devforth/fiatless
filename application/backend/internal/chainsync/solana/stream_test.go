@@ -2,7 +2,6 @@ package solana
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -266,7 +265,7 @@ func TestAPanickingTransactionIsPassedOnlyByItsEntryForThatBlock(t *testing.T) {
 	head := `"blockhash":"` + streamedBlockhash + `","previousBlockhash":"` + streamedParent + `",`
 	panicking := solanago.Signature{2, 1}
 	at := blockRef{position: 100, blockhash: solanago.MustHashFromBase58(streamedBlockhash)}
-	at.hash = "0x" + hex.EncodeToString(at.blockhash[:])
+	at.hash = at.blockhash.String()
 	for _, test := range []struct {
 		name, pass string
 		passed     bool

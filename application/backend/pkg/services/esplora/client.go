@@ -75,7 +75,7 @@ func (c *Client) ListAddressTransactions(
 	}
 	path := "/address/" + url.PathEscape(address) + "/txs/chain"
 	if trimmed := strings.TrimSpace(lastSeenTxID); trimmed != "" {
-		path += "/" + url.PathEscape(strings.TrimPrefix(trimmed, "0x"))
+		path += "/" + url.PathEscape(trimmed)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
 	if err != nil {

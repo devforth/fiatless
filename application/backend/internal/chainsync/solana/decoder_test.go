@@ -1,6 +1,7 @@
 package solana
 
 import (
+	"encoding/hex"
 	"errors"
 	"strconv"
 	"strings"
@@ -296,25 +297,22 @@ func TestDecodeIgnoresUnallowlistedMints(t *testing.T) {
 	}
 }
 
-func TestDecodeNormalizesIdentifiersToHex(t *testing.T) {
+// Solana's own spelling, base58, as the node and every explorer name them; hex input is one identity with it.
+func TestDecodeSpellsIdentifiersInBase58(t *testing.T) {
 	decoder, _, _ := testDecoder(t)
-	fromBase58, err := decoder.Decode(transfer())
+	observation := transfer()
+	fromBase58, err := decoder.Decode(observation)
 	if err != nil {
 		t.Fatalf("decode base58 identifiers: %v", err)
 	}
-	if !strings.HasPrefix(fromBase58.TxHash, "0x") || len(fromBase58.TxHash) != 2+128 {
-		t.Fatalf("tx hash = %q, want 0x + 128 hex characters", fromBase58.TxHash)
-	}
-	if !strings.HasPrefix(fromBase58.BlockHash, "0x") || len(fromBase58.BlockHash) != 2+64 {
-		t.Fatalf("block hash = %q, want 0x + 64 hex characters", fromBase58.BlockHash)
-	}
-	if strings.ToLower(fromBase58.TxHash) != fromBase58.TxHash {
-		t.Fatalf("tx hash %q is not lowercase", fromBase58.TxHash)
+	if fromBase58.TxHash != observation.Signature || fromBase58.BlockHash != observation.BlockHash {
+		t.Fatalf("identifiers = %s / %s, want the node's base58 %s / %s",
+			fromBase58.TxHash, fromBase58.BlockHash, observation.Signature, observation.BlockHash)
 	}
 
 	rehashed := transfer()
-	rehashed.Signature = strings.ToUpper(strings.TrimPrefix(fromBase58.TxHash, "0x"))
-	rehashed.BlockHash = fromBase58.BlockHash
+	rehashed.Signature = strings.ToUpper(hex.EncodeToString(fill(64, 1)))
+	rehashed.BlockHash = "0x" + hex.EncodeToString(fill(32, 1|0x40))
 	fromHex, err := decoder.Decode(rehashed)
 	if err != nil {
 		t.Fatalf("decode hex identifiers: %v", err)
@@ -488,12 +486,10 @@ func TestNormalizeSignatureBase58Vectors(t *testing.T) {
 			"00090e171c252a333841464f545d626b70797e878c959aa3a8b1b6bfc4cdd2dbe0e9eef7fc050a131821262f343d424b50595e676c757a838891969fa4adb2bb"},
 	} {
 		t.Run(v.name, func(t *testing.T) {
-			got, err := NormalizeSignature(v.base58)
-			if err != nil {
-				t.Fatalf("normalize %q: %v", v.base58, err)
-			}
-			if got != "0x"+v.hex {
-				t.Fatalf("normalized to %s, want 0x%s", got, v.hex)
+			for _, input := range []string{v.base58, "0x" + v.hex} {
+				if got, err := NormalizeSignature(input); err != nil || got != v.base58 {
+					t.Fatalf("normalized %q to %q, %v; want %s", input, got, err, v.base58)
+				}
 			}
 		})
 	}

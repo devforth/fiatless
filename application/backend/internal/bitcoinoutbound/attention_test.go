@@ -32,7 +32,7 @@ func (f *outboundFixture) signAndLoseTheAnswer(t *testing.T) PreparedTransaction
 
 func TestExhaustedSignedAttemptsAreFencedAndKeepEveryHold(t *testing.T) {
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	f.signAndLoseTheAnswer(t)
 
 	// Lower the ceiling instead of writing the count: the schema refuses a count change outside a claim.
@@ -108,10 +108,10 @@ func TestExhaustedSignedAttemptsAreFencedAndKeepEveryHold(t *testing.T) {
 func TestAConfirmedConflictingSpendIsFencedRatherThanFailed(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	f.signAndLoseTheAnswer(t)
 
-	f.observeSpend(t, "0x"+strings.Repeat("9f", 32), []string{"0x" + nonPalindromicTxID + ":0"})
+	f.observeSpend(t, strings.Repeat("9f", 32), []string{nonPalindromicTxID + ":0"})
 
 	if err := f.worker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10}).
 		ProcessNext(context.Background()); err != nil {
@@ -137,13 +137,13 @@ func TestAConfirmedConflictingSpendIsFencedRatherThanFailed(t *testing.T) {
 func TestFencingNeverPreemptsAnAdoptableWithdrawal(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	sent := f.signAndLoseTheAnswer(t)
 
 	mustExec(t, f.db, `
 		UPDATE withdrawals SET max_attempts = attempt_count, updated_at = clock_timestamp()
 		 WHERE id = ?`, f.withdrawalID)
-	f.observeSpend(t, sent.TxID, []string{"0x" + nonPalindromicTxID + ":0"})
+	f.observeSpend(t, sent.TxID, []string{nonPalindromicTxID + ":0"})
 
 	if _, err := f.store.ParkUnresolvableSigning(
 		context.Background(), []uuid.UUID{f.blockchainID}, "worker-1",
@@ -160,7 +160,7 @@ func TestFencingNeverPreemptsAnAdoptableWithdrawal(t *testing.T) {
 func TestFencingIgnoresAWithdrawalThatNeverSigned(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	execution := f.claim(t)
 	if err := f.store.ReleaseClaim(
 		context.Background(), execution.Lease, 0, CodeSigningFailed); err != nil {

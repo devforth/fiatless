@@ -12,6 +12,7 @@ import (
 	"gorm.io/gorm"
 
 	chainbitcoin "fiatless/internal/chainsync/bitcoin"
+	"fiatless/pkg/chainhash"
 )
 
 type Purpose string
@@ -396,20 +397,9 @@ func validateReserveRequest(request ReserveRequest) error {
 	return nil
 }
 
-// The CHECK on bitcoin_utxos.spent_by_txid requires this 0x-prefixed lowercase spelling.
+// The CHECK on bitcoin_utxos.spent_by_txid requires this spelling, the one the decoder writes.
 func validHash(hash string) bool {
-	if len(hash) != 66 || !strings.HasPrefix(hash, "0x") {
-		return false
-	}
-	for _, character := range hash[2:] {
-		switch {
-		case character >= '0' && character <= '9',
-			character >= 'a' && character <= 'f':
-		default:
-			return false
-		}
-	}
-	return true
+	return chainhash.ValidTransaction(chainhash.Bitcoin, hash)
 }
 
 func isUniqueViolation(err error, constraint string) bool {

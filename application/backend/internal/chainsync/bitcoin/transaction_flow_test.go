@@ -28,7 +28,7 @@ func TestTransactionFlowPreservesAllInputsOutputsAndExactAmounts(t *testing.T) {
 		}
 		fmt.Fprintf(w, `{"result":%s}`, transaction)
 	})
-	flow, err := client.TransactionFlow(context.Background(), "0x"+txHash, "0x"+blockHash)
+	flow, err := client.TransactionFlow(context.Background(), txHash, blockHash)
 	if err != nil {
 		t.Fatal(err)
 	}

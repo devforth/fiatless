@@ -86,7 +86,7 @@ func TestRealMainnetHeadersAcrossARetargetMeetTheCheckpoint(t *testing.T) {
 	}
 	source := provenSource(t, newProvenNode(before, checkpoint), &chaincfg.MainNetParams)
 	for _, block := range []*testBlock{before, checkpoint} {
-		if header, err := source.Header(context.Background(), block.height); err != nil || header.Hash != "0x"+block.hash() {
+		if header, err := source.Header(context.Background(), block.height); err != nil || header.Hash != block.hash() {
 			t.Fatalf("mainnet's real block %d = %+v, %v; want it proven", block.height, header, err)
 		}
 	}
@@ -165,11 +165,11 @@ func TestRealSignetBlocksStillProve(t *testing.T) {
 	source := provenSource(t, newProvenNode(first, second, third), &chaincfg.SigNetParams)
 	for _, block := range []*testBlock{second, third} {
 		read, err := readBlock(source, block.height)
-		if err != nil || len(read) != 1 || !read[0].IsCoinbase || read[0].BlockHash != "0x"+block.hash() {
+		if err != nil || len(read) != 1 || !read[0].IsCoinbase || read[0].BlockHash != block.hash() {
 			t.Fatalf("signet's real block %d = %+v, %v; want its coinbase read as proven", block.height, read, err)
 		}
 	}
-	if header, err := source.Header(context.Background(), 2014); err != nil || header.Hash != "0x"+first.hash() {
+	if header, err := source.Header(context.Background(), 2014); err != nil || header.Hash != first.hash() {
 		t.Fatalf("signet's header 2014 = %+v, %v", header, err)
 	}
 	// Every network proves its anchor: a header under an invented parent is refused on signet too.

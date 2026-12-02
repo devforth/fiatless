@@ -78,6 +78,6 @@ export async function annotateNetworks(rows: Record<string, unknown>[], adminfor
     row._chain_network = chain?.network ?? null;
     // The network's own coin: a fee is paid in it, whatever asset the row moved.
     row._native_symbol = chain?.symbol ?? null;
-    row[EXPLORER_TX_ANNOTATION] = explorerTxUrl(chain?.explorer, row.tx_hash, chain?.code);
+    row[EXPLORER_TX_ANNOTATION] = explorerTxUrl(chain?.explorer, row.tx_hash);
   }
 }

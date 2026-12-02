@@ -84,11 +84,11 @@ func seedBitcoinSigningFixture(t *testing.T) bitcoinSigningFixture {
 	owner := "bitcoin-outbound-test"
 	fence := claimOutboundWithdrawal(t, f.db, withdrawalID, owner)
 
-	if err := f.insertUTXO("0x"+strings.Repeat("aa", 32), 0, 900_000); err != nil {
+	if err := f.insertUTXO(strings.Repeat("aa", 32), 0, 900_000); err != nil {
 		t.Fatalf("insert a coin: %v", err)
 	}
 	reservationID := f.reserveCoins(t, "withdrawal", &withdrawalID, map[string]int64{
-		"0x" + strings.Repeat("aa", 32): 900_000,
+		strings.Repeat("aa", 32): 900_000,
 	})
 	return bitcoinSigningFixture{
 		bitcoinUTXOFixture: f, withdrawalID: withdrawalID,
@@ -99,7 +99,7 @@ func seedBitcoinSigningFixture(t *testing.T) bitcoinSigningFixture {
 func (f bitcoinSigningFixture) intent(seed byte, txByte string) bitcoinIntent {
 	return bitcoinIntent{
 		withdrawalID: f.withdrawalID, reservationID: f.reservationID,
-		txid: "0x" + strings.Repeat(txByte, 32), generation: int64(seed),
+		txid: strings.Repeat(txByte, 32), generation: int64(seed),
 		fence: f.fence, owner: f.owner,
 		inputCount: 1, inputTotalSat: 900_000,
 		recipientSat: 500_000, changeSat: 390_000, feeSat: 10_000,
@@ -173,13 +173,13 @@ func TestSigningDifferentCoinsForOneWithdrawalIsRefused(t *testing.T) {
 	if err := f.signIntent(t, f.intent(1, "b1")); err != nil {
 		t.Fatalf("first signing: %v", err)
 	}
-	f.consumeReservation(t, f.reservationID, "0x"+strings.Repeat("b1", 32))
+	f.consumeReservation(t, f.reservationID, strings.Repeat("b1", 32))
 
-	if err := f.insertUTXO("0x"+strings.Repeat("cc", 32), 0, 900_000); err != nil {
+	if err := f.insertUTXO(strings.Repeat("cc", 32), 0, 900_000); err != nil {
 		t.Fatalf("insert a second coin: %v", err)
 	}
 	second := f.reserveCoins(t, "withdrawal", &f.withdrawalID, map[string]int64{
-		"0x" + strings.Repeat("cc", 32): 900_000,
+		strings.Repeat("cc", 32): 900_000,
 	})
 
 	intent := f.intent(2, "b2")
@@ -229,7 +229,7 @@ func TestSignedCoinsCannotBeReleased(t *testing.T) {
 		t.Fatalf("held coins = %d, want the reservation intact", got)
 	}
 
-	f.consumeReservation(t, f.reservationID, "0x"+strings.Repeat("b1", 32))
+	f.consumeReservation(t, f.reservationID, strings.Repeat("b1", 32))
 }
 
 func TestABitcoinIntentIsImmutable(t *testing.T) {

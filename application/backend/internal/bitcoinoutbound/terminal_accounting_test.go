@@ -74,7 +74,7 @@ func (f *outboundFixture) terminalAccounting(t *testing.T) terminalAccounting {
 func TestARejectedSendReachesTerminalAccounting(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 
 	first := f.claim(t)
 	rejected, err := f.store.PrepareSignedTransaction(
@@ -109,7 +109,7 @@ func TestARejectedSendReachesTerminalAccounting(t *testing.T) {
 		t.Fatalf("accept the second send: %v", err)
 	}
 
-	f.observeSpend(t, accepted.TxID, []string{"0x" + nonPalindromicTxID + ":0"})
+	f.observeSpend(t, accepted.TxID, []string{nonPalindromicTxID + ":0"})
 	if err := f.store.SettleNext(context.Background(), "settler"); err != nil {
 		t.Fatalf("settle the re-signed withdrawal: %v", err)
 	}
@@ -125,8 +125,8 @@ func TestARejectedSendReachesTerminalAccounting(t *testing.T) {
 func TestACrashedConsolidationReachesTerminalAccounting(t *testing.T) {
 	t.Parallel()
 	fixture := newOutboundFixture(t)
-	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
-	fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
+	fixture.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
+	fixture.fundDeposit(t, 22, strings.Repeat("b2", 32), 0, 600_000)
 
 	settings := fixture.sweepSettings()
 	node := &probeNode{db: fixture.db}

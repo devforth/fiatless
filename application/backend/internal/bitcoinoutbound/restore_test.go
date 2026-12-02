@@ -107,7 +107,7 @@ func TestARestoredBitcoinPayoutSettlesOnTheTransferThatPaidItAndIsNeverSentAgain
 			func(t *testing.T) {
 				f := newOutboundFixture(t)
 				ctx := context.Background()
-				coinTxID := "0x" + strings.Repeat("ab", 32)
+				coinTxID := strings.Repeat("ab", 32)
 				f.fund(t, coinTxID, 0, 900_000)
 				mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET next_position = 100, observed_position = 99
 					WHERE blockchain_id = ?`, f.blockchainID)
@@ -147,7 +147,7 @@ func TestARestoredBitcoinPayoutSettlesOnTheTransferThatPaidItAndIsNeverSentAgain
 					t.Fatalf("premise: the restored payout is %s", got)
 				}
 				// A larger coin received after the send: the restored lane would pay with it, beside the old one.
-				restored.fund(t, "0x"+strings.Repeat("cd", 32), 1, 2_000_000)
+				restored.fund(t, strings.Repeat("cd", 32), 1, 2_000_000)
 				if err := restored.runtime(t, func(runtime *gorm.DB) error {
 					_, err := ops.BeginRecovery(ctx, runtime, ops.BeginRecoveryRequest{
 						RecoveryPoint: point, Operator: "bob", Reason: "restored from the dump before the send"})
@@ -246,7 +246,7 @@ func TestTheMatchDoorRefusesABitcoinPayoutQueuedBetweenSends(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
 	ctx := context.Background()
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	f.signAndLoseTheAnswer(t)
 	const state = `
 		SELECT w.status || ' ' || w.attempt_count || ' ' ||
@@ -264,7 +264,7 @@ func TestTheMatchDoorRefusesABitcoinPayoutQueuedBetweenSends(t *testing.T) {
 	}
 	err := f.runtime(t, func(runtime *gorm.DB) error {
 		_, err := ops.MatchRecoveredPayout(ctx, runtime, ops.MatchRecoveredPayoutRequest{
-			WithdrawalID: f.withdrawalID, TxHash: "0x" + strings.Repeat("9e", 32), Operator: "alice", Reason: "checked"})
+			WithdrawalID: f.withdrawalID, TxHash: strings.Repeat("9e", 32), Operator: "alice", Reason: "checked"})
 		return err
 	})
 	var refusal *ops.RecoveryRefusal
@@ -283,15 +283,15 @@ func TestTheMatchDoorRefusesABitcoinPayoutQueuedBetweenSends(t *testing.T) {
 func TestTheLedgerRefusesARecoveredBitcoinFeeAnotherSendersCoinHelpedPay(t *testing.T) {
 	f := newOutboundFixture(t)
 	ctx := context.Background()
-	coin := "0x" + strings.Repeat("ab", 32)
+	coin := strings.Repeat("ab", 32)
 	f.fund(t, coin, 0, 900_000)
 	mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET next_position = 100, observed_position = 99
 		WHERE blockchain_id = ?`, f.blockchainID)
 	foreign, _ := taprootAddress(t, testKey(9))
-	paid := "0x" + strings.Repeat("5e", 32)
+	paid := strings.Repeat("5e", 32)
 	f.landPaid(t, paid, []consolidationCoin{
 		{outpoint: coin + ":0", address: f.treasury, sats: 900_000},
-		{outpoint: "0x" + strings.Repeat("f0", 32) + ":3", address: foreign, sats: 100_000},
+		{outpoint: strings.Repeat("f0", 32) + ":3", address: foreign, sats: 100_000},
 	}, 1_500)
 	transaction, err := uuid.Parse(f.scalar(t, `SELECT id::text FROM chain_transactions WHERE tx_hash = ?`, paid))
 	if err != nil {
@@ -348,7 +348,7 @@ func TestARecoveredBitcoinTransferAnotherSendersCoinWentIntoIsRefused(t *testing
 	t.Parallel()
 	f := newOutboundFixture(t)
 	ctx := context.Background()
-	coin := "0x" + strings.Repeat("ab", 32)
+	coin := strings.Repeat("ab", 32)
 	f.fund(t, coin, 0, 900_000)
 	mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET next_position = 100, observed_position = 99
 		WHERE blockchain_id = ?`, f.blockchainID)
@@ -358,10 +358,10 @@ func TestARecoveredBitcoinTransferAnotherSendersCoinWentIntoIsRefused(t *testing
 	}
 	foreign, _ := taprootAddress(t, testKey(9))
 	third, _ := taprootAddress(t, testKey(10))
-	paid := "0x" + strings.Repeat("5e", 32)
+	paid := strings.Repeat("5e", 32)
 	spend := f.landSpend(t, paid, []consolidationCoin{
 		{outpoint: coin + ":0", address: f.treasury, sats: 900_000},
-		{outpoint: "0x" + strings.Repeat("f0", 32) + ":3", address: foreign, sats: 100_000},
+		{outpoint: strings.Repeat("f0", 32) + ":3", address: foreign, sats: 100_000},
 	}, []treasuryOutput{
 		{address: f.scalar(t, `SELECT destination_address FROM withdrawals WHERE id = ?`, f.withdrawalID), sats: 500_000},
 		{address: f.treasury, sats: 398_500}, {address: third, sats: 100_000},
@@ -405,8 +405,8 @@ func TestRecoveryStatusNamesAConsolidationTheOldInstanceSentAfterThePoint(t *tes
 			if counted {
 				f.openTreasuryBranch(t)
 			}
-			f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
-			f.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
+			f.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
+			f.fundDeposit(t, 22, strings.Repeat("b2", 32), 0, 600_000)
 			worker := f.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
 			if err := worker.OpenSweep(ctx, f.sweepNetwork(), settings); err != nil {
 				t.Fatalf("open: %v", err)
@@ -523,7 +523,7 @@ func (f *outboundFixture) treasuryCoins(t *testing.T, count int) {
 	mustExec(t, f.db, `
 		INSERT INTO bitcoin_utxos (id, blockchain_id, txid, vout, address, script_pubkey, amount_sat,
 		                           observed_block_id, observed_position, chain_transaction_id, status)
-		SELECT gen_random_uuid(), ?, '0x' || lpad(to_hex(n), 64, '0'), 0, ?, ?, 10000 + n, ?, 5, ?, 'available'
+		SELECT gen_random_uuid(), ?, lpad(to_hex(n), 64, '0'), 0, ?, ?, 10000 + n, ?, 5, ?, 'available'
 		  FROM generate_series(1, ?) AS n`, f.blockchainID, f.treasury, f.script, f.blockID, f.chainTxID, count)
 }
 
@@ -543,7 +543,7 @@ func TestTheRecoveryMempoolReadingReadsEveryTreasuryCoinOnceIngested(t *testing.
 		t.Fatal(err)
 	}
 	f.ingest(t)
-	stranger, smallest := "0x"+strings.Repeat("e1", 32), "0x"+strings.Repeat("0", 63)+"1:0"
+	stranger, smallest := strings.Repeat("e1", 32), strings.Repeat("0", 63)+"1:0"
 	node := &mempoolNode{spenders: map[string]string{smallest: stranger, reserved: own.TxID}}
 	// As the api's role reads and records it.
 	read := func() string {
@@ -687,7 +687,7 @@ func TestTheRecoveryMempoolReadingResumesWhereItStopped(t *testing.T) {
 	// A stranger's transaction spends a coin of the second page.
 	second := f.scalar(t, `SELECT txid || ':' || vout FROM bitcoin_utxos WHERE address = ?
 		ORDER BY amount_sat DESC, id OFFSET ? LIMIT 1`, f.treasury, mempoolReadingPage+1)
-	stranger := &cuttingNode{pages: 1_000, spenders: map[string]string{second: "0x" + strings.Repeat("e1", 32)}}
+	stranger := &cuttingNode{pages: 1_000, spenders: map[string]string{second: strings.Repeat("e1", 32)}}
 	if spender, err := f.store.ReadRecoveryMempool(ctx, f.blockchainID, stranger, from); err != nil ||
 		spender == "" || stranger.asked != mempoolReadingPage {
 		t.Fatalf("resumed past the first page: spender %q (%v) after %d coins, want the stranger on the next page",
@@ -760,7 +760,7 @@ func TestAResumedRecoveryMempoolReadingReadsACoinReleasedWhileItWaited(t *testin
 		mustExec(t, tx, `UPDATE bitcoin_utxos SET status = 'available', reserved_by_reservation_id = NULL
 			WHERE txid || ':' || vout = ?`, last)
 	})
-	stranger := "0x" + strings.Repeat("e2", 32)
+	stranger := strings.Repeat("e2", 32)
 	spender, err := f.store.ReadRecoveryMempool(ctx, f.blockchainID,
 		&pausingNode{spenders: map[string]string{last: stranger}}, from)
 	if err != nil || spender != stranger {
@@ -785,7 +785,7 @@ func (n *stalledNode) MempoolSpenders(ctx context.Context, _ []Outpoint) ([]stri
 // the claim no time and the cycle failed. Now the reading stops at its budget and the cycle runs on.
 func TestTheRecoveryMempoolReadingLeavesTheCycleItsTime(t *testing.T) {
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+strings.Repeat("ab", 32), 0, 900_000)
+	f.fund(t, strings.Repeat("ab", 32), 0, 900_000)
 	if _, err := ops.BeginRecovery(context.Background(), f.db, ops.BeginRecoveryRequest{
 		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
 		t.Fatal(err)

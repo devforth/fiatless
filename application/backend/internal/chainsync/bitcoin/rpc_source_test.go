@@ -210,13 +210,13 @@ func TestSourceNormalizesEveryHashIdentically(t *testing.T) {
 	if !reflect.DeepEqual(header, envelope.Header()) {
 		t.Fatalf("header %#v does not match the envelope's %#v", header, envelope.Header())
 	}
-	if header.Hash != "0x"+bareHash(0xa1) || header.ParentHash != "0x"+bareHash(0xa0) {
+	if header.Hash != bareHash(0xa1) || header.ParentHash != bareHash(0xa0) {
 		t.Fatalf("header hashes = %s / %s", header.Hash, header.ParentHash)
 	}
 	if !header.BlockTime.Equal(time.Unix(blockTimeUnix, 0).UTC()) {
 		t.Fatalf("block time = %s", header.BlockTime)
 	}
-	if envelope.Observations[0].TxID != "0x"+bareHash(0xc0) {
+	if envelope.Observations[0].TxID != bareHash(0xc0) {
 		t.Fatalf("transaction id = %s", envelope.Observations[0].TxID)
 	}
 }
@@ -227,7 +227,7 @@ func TestSourceReportsObservedHeadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read Bitcoin heads: %v", err)
 	}
-	if heads.Observed.Position != 800_000 || heads.Observed.Hash != "0x"+bareHash(0xa1) {
+	if heads.Observed.Position != 800_000 || heads.Observed.Hash != bareHash(0xa1) {
 		t.Fatalf("observed head = %#v", heads.Observed)
 	}
 	if heads.Safe != nil || heads.Finalized != nil {

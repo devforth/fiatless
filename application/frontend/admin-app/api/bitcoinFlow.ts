@@ -24,10 +24,9 @@ function recordIdValid(resource: TransactionResource, id: string): boolean {
   return parts.length === 3 && parts.every(isUuid);
 }
 
+// As Core spells a txid, and the backend stores it.
 function bitcoinHash(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const hash = value.replace(/^0x/i, "");
-  return /^[0-9a-f]{64}$/i.test(hash) ? hash.toLowerCase() : null;
+  return typeof value === "string" && /^[0-9a-f]{64}$/.test(value) ? value : null;
 }
 
 /** Only contract fields leave the proxy, including on a visible side. */
@@ -108,7 +107,7 @@ export function initBitcoinFlowApi(
           tx_hash: record.tx_hash,
           blockchain_id: blockchainId,
           network: chain.network,
-          ...(family.code === "bitcoin" && explorerTxUrl(chain.explorer_url, record.tx_hash, "bitcoin") ? { explorer_url: chain.explorer_url } : {}),
+          ...(family.code === "bitcoin" && explorerTxUrl(chain.explorer_url, record.tx_hash) ? { explorer_url: chain.explorer_url } : {}),
           inputs_visible: sessionCan(req.adminUser, fieldKey(resource, SIDE_FIELDS[resource].inputs)),
           outputs_visible: sessionCan(req.adminUser, fieldKey(resource, SIDE_FIELDS[resource].outputs)),
           inputs: [] as BitcoinFlowEntry[],

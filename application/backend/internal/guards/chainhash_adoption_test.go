@@ -2,8 +2,6 @@ package guards
 
 import (
 	"regexp"
-	"sort"
-	"strings"
 	"testing"
 
 	"fiatless/internal/testutil"
@@ -12,73 +10,32 @@ import (
 	"gorm.io/gorm"
 )
 
-// Which families store pkg/chainhash's spelling. Converting one means changing pkg/chainhash, this
-// table and the family's CHECK, then purging and rescanning rows whose keys embed the old spelling. Tron, Solana and
-// XRPL send through signed_transaction_intents, which checks no spelling of theirs since the old sweep engine's intent
-// tables left (migration 184).
-var chainhashAdoption = []struct {
-	protocol          chainhash.Protocol
-	table, constraint string
-	stored            string
-	why               string
+// The CHECKs that pin one family's hash spelling, each to pkg/chainhash's pattern for it: every family stores that
+// spelling. Tron, Solana and XRPL send through signed_transaction_intents, which checks no spelling of theirs since the
+// old sweep engine's intent tables left (migration 184); EVM's is the shared intent guard's, read below.
+var chainhashPins = []struct {
+	protocol   chainhash.Protocol
+	constraint string
 }{
-	{
-		protocol:   chainhash.Bitcoin,
-		table:      "bitcoin_transaction_intents",
-		constraint: "bitcoin_transaction_intents_txid_check",
-		stored:     `^0x[0-9a-f]{64}$`,
-		why: "internal/historybackfill/bitcoin/adapter.go bareHash() says outright that " +
-			"\"the canonical scanner stores 0x-prefixed hashes on every chain\"",
-	},
-	// EVM is checked below: its CHECK on the shared intent table also carries other families' arms.
+	{chainhash.Bitcoin, "bitcoin_transaction_intents_txid_check"},
+	{chainhash.Bitcoin, "bitcoin_sweep_intents_txid_check"},
+	{chainhash.Bitcoin, "bitcoin_sweep_transaction_links_tx_hash_check"},
+	{chainhash.Bitcoin, "ck_bitcoin_utxos_txid"},
+	{chainhash.Bitcoin, "ck_bitcoin_utxos_spent_txid"},
 }
 
-// Both ways: a converted family must match pkg/chainhash, and an unconverted one must still differ.
 func TestChainhashAdoptionIsExactlyWhatTheSchemaEnforces(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
-	var converted, pending []string
-	for _, family := range chainhashAdoption {
-		declared, ok := chainhash.TransactionPattern(family.protocol)
+	for _, pin := range chainhashPins {
+		declared, ok := chainhash.TransactionPattern(pin.protocol)
 		if !ok {
-			t.Fatalf("pkg/chainhash no longer declares a pattern for %s", family.protocol)
+			t.Fatalf("pkg/chainhash no longer declares a pattern for %s", pin.protocol)
 		}
-
-		enforced := constraintRegexes(t, db, family.constraint)
-		if len(enforced) == 0 {
-			t.Fatalf("%s.%s enforces no regex at all", family.table, family.constraint)
+		if enforced := constraintRegexes(t, db, pin.constraint); len(enforced) != 1 || enforced[0] != declared {
+			t.Errorf("%s enforces %v, want chainhash's %s spelling %q alone", pin.constraint, enforced, pin.protocol,
+				declared)
 		}
-		if !contains(enforced, family.stored) {
-			t.Fatalf("%s enforces %v, but this table says it stores %q; "+
-				"the schema moved and this list did not",
-				family.constraint, enforced, family.stored)
-		}
-
-		if family.stored == declared {
-			converted = append(converted, string(family.protocol))
-			if family.why != "" {
-				t.Errorf("%s is converted -- %s enforces chainhash's own pattern %q -- "+
-					"but this list still explains why it is not: %q",
-					family.protocol, family.constraint, declared, family.why)
-			}
-			continue
-		}
-		pending = append(pending, string(family.protocol))
-		if family.why == "" {
-			t.Errorf("%s stores %q where chainhash declares %q and no reason is recorded",
-				family.protocol, family.stored, declared)
-		}
-	}
-
-	sort.Strings(converted)
-	sort.Strings(pending)
-	if got, want := strings.Join(converted, ","), ""; got != want {
-		t.Errorf("converted families = %q, want %q -- if a family just converted, "+
-			"move it and update this expectation; if one regressed, that is a bug",
-			got, want)
-	}
-	if got, want := strings.Join(pending, ","), "bitcoin"; got != want {
-		t.Errorf("unconverted families = %q, want %q", got, want)
 	}
 
 	declared, ok := chainhash.TransactionPattern(chainhash.EVM)

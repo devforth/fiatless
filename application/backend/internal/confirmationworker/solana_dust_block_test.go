@@ -14,6 +14,7 @@ import (
 	"fiatless/internal/chainsync/scan"
 	chainsolana "fiatless/internal/chainsync/solana"
 	"fiatless/internal/testutil"
+	"fiatless/pkg/chainhash"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -89,7 +90,7 @@ func TestASolanaBlockOfDustToCustomersCommitsAndConfirmsInsideItsLanes(t *testin
 		})
 	}
 	node := &forkingNode[chainsolana.Observation]{tip: 10, fork: "a", at: map[string]uint64{"a": 12},
-		payload: payload, prefix: "0x",
+		payload: payload, protocol: chainhash.Solana,
 		stamp: func(observation chainsolana.Observation, hash string, position uint64) chainsolana.Observation {
 			observation.BlockHash, observation.Slot = hash, position
 			return observation

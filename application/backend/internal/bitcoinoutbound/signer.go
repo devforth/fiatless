@@ -126,8 +126,8 @@ func (s *TreasurySigner) SignReserved(plan SigningPlan) (SignedTransaction, erro
 	}
 	return SignedTransaction{
 		Wire: wireBytes,
-		// Core's txid is the display form; stored 0x-prefixed and lowercase.
-		TxID:     "0x" + strings.ToLower(tx.TxHash().String()),
+		// Core's display form, bare lowercase hex: the spelling the scanner stores (pkg/chainhash).
+		TxID:     tx.TxHash().String(),
 		SHA256:   sha256.Sum256(wireBytes),
 		VSize:    txsize.TransactionVBytes(inputScripts, outputScripts),
 		InputSat: inputSat,
@@ -153,9 +153,9 @@ func (s *TreasurySigner) keyFor(addr string) (*btcec.PrivateKey, error) {
 	return key, nil
 }
 
-// Strip 0x only: chainhash parses the display form, and reversing again names a different outpoint.
+// The stored txid is the display form chainhash parses; reversing it again names a different outpoint.
 func outpointOf(txID string, vout uint32) (wire.OutPoint, error) {
-	hash, err := chainhash.NewHashFromStr(strings.TrimPrefix(txID, "0x"))
+	hash, err := chainhash.NewHashFromStr(txID)
 	if err != nil {
 		return wire.OutPoint{}, fmt.Errorf("parse outpoint %s: %w", txID, err)
 	}

@@ -101,7 +101,7 @@ func newOutboundFixture(t *testing.T) *outboundFixture {
 // A withdrawal reservation is refused without exactly one healthy canonical checkpoint.
 func (f *outboundFixture) seedCheckpoint(t *testing.T) {
 	t.Helper()
-	hash := "0x" + strings.Repeat("1", 64)
+	hash := strings.Repeat("1", 64)
 	blockID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (
@@ -150,14 +150,14 @@ func (f *outboundFixture) seedAccount(t *testing.T) {
 
 func (f *outboundFixture) seedProvenance(t *testing.T) (uuid.UUID, uuid.UUID) {
 	t.Helper()
-	blockHash := "0x" + strings.Repeat("22", 32)
+	blockHash := strings.Repeat("22", 32)
 	blockID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
 		) VALUES (?, ?, 5, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
-		blockID, f.blockchainID, blockHash, "0x"+strings.Repeat("33", 32))
+		blockID, f.blockchainID, blockHash, strings.Repeat("33", 32))
 
 	var policyID uuid.UUID
 	if err := f.db.Raw(`
@@ -175,7 +175,7 @@ func (f *outboundFixture) seedProvenance(t *testing.T) (uuid.UUID, uuid.UUID) {
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
 		) VALUES (?, ?, ?, ?, 5, ?, 'confirmed', ?, 1, 'count', 1, 1, 0, 100,
 			now(), now(), false, now(), now())`,
-		chainTxID, f.blockchainID, "0x"+strings.Repeat("44", 32), blockID, blockHash, policyID)
+		chainTxID, f.blockchainID, strings.Repeat("44", 32), blockID, blockHash, policyID)
 	return blockID, chainTxID
 }
 
@@ -245,7 +245,7 @@ func mustExec(t *testing.T, db *gorm.DB, query string, args ...any) {
 func TestABitcoinWithdrawalSignsAndBroadcasts(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 
 	execution := f.claim(t)
 	if execution.AmountSat != 500_000 {
@@ -307,7 +307,7 @@ func TestABitcoinWithdrawalSignsAndBroadcasts(t *testing.T) {
 func TestARejectedSendRequeuesAndKeepsTheCoins(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 
 	execution := f.claim(t)
 	prepared, err := f.store.PrepareSignedTransaction(
@@ -338,9 +338,9 @@ func TestARejectedSendRequeuesAndKeepsTheCoins(t *testing.T) {
 func TestARetrySpendsTheSameCoins(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	// A second coin, so the retry could choose differently.
-	f.fund(t, "0x"+strings.Repeat("5a", 32), 0, 5_000_000)
+	f.fund(t, strings.Repeat("5a", 32), 0, 5_000_000)
 
 	execution := f.claim(t)
 	prepared, err := f.store.PrepareSignedTransaction(
@@ -395,7 +395,7 @@ func (f *outboundFixture) reservedOutpoints(t *testing.T, reservationID uuid.UUI
 func TestAnUnknownSendAlsoRequeues(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 
 	execution := f.claim(t)
 	prepared, err := f.store.PrepareSignedTransaction(
@@ -425,7 +425,7 @@ func TestAnUnknownSendAlsoRequeues(t *testing.T) {
 
 func TestACrashAfterSendingIsRecovered(t *testing.T) {
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 
 	// Short enough to lapse in the test; the schema refuses shortening a lease afterwards.
 	execution, err := f.store.Claim(context.Background(), "worker-that-dies",
@@ -472,7 +472,7 @@ func TestACrashAfterSendingIsRecovered(t *testing.T) {
 	}
 
 	// And it settles to the same terminal accounting as a payout that never crashed.
-	f.observeSpend(t, prepared.TxID, []string{"0x" + nonPalindromicTxID + ":0"})
+	f.observeSpend(t, prepared.TxID, []string{nonPalindromicTxID + ":0"})
 	if err := f.store.SettleNext(context.Background(), "settler"); err != nil {
 		t.Fatalf("settle the recovered withdrawal: %v", err)
 	}
@@ -483,7 +483,7 @@ func TestACrashAfterSendingIsRecovered(t *testing.T) {
 
 func TestACrashBeforeSigningIsRequeued(t *testing.T) {
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 
 	execution, err := f.store.Claim(context.Background(), "worker-that-dies",
 		[]uuid.UUID{f.blockchainID}, 2*time.Second)
@@ -515,7 +515,7 @@ func TestACrashBeforeSigningIsRequeued(t *testing.T) {
 // nothing else to claim.
 func TestAStrandedLastAttemptIsRequeuedWithNothingElseToClaim(t *testing.T) {
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	if _, err := f.store.Claim(context.Background(), "worker-that-dies",
 		[]uuid.UUID{f.blockchainID}, 2*time.Second); err != nil {
 		t.Fatalf("claim: %v", err)
@@ -549,7 +549,7 @@ func TestALiveSigningLeaseIsNotStolen(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newOutboundFixture(t)
-			f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+			f.fund(t, nonPalindromicTxID, 0, 900_000)
 
 			execution := f.claim(t)
 			if signed {
@@ -613,7 +613,7 @@ func TestSigningRefusesAnUnfundedTreasury(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
 	// Exactly the payment, nothing for the fee: past the claim gate (amount only), refused by signing.
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 500_000)
+	f.fund(t, nonPalindromicTxID, 0, 500_000)
 
 	execution := f.claim(t)
 	_, err := f.store.PrepareSignedTransaction(
@@ -669,7 +669,7 @@ func (f *outboundFixture) worker(t *testing.T, node Node, fees FeeSource) *Worke
 func TestAFailedSigningReleasesTheClaim(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	// Past the gate, refused by signing: this key is not the network's bound signer.
 	other, _ := taprootAddress(t, testKey(2))
 	f.signer = testSigner(t, testKey(2), other)
@@ -707,14 +707,14 @@ func (f *outboundFixture) recordSpend(t *testing.T, spendHash string, outpoints 
 	f.spends++
 	position := 9 + f.spends
 	// The block hash must differ from the spending txid but stay well-formed.
-	blockHash := fmt.Sprintf("0x%s%02x", strings.Repeat("c", 62), f.spends)
+	blockHash := fmt.Sprintf("%s%02x", strings.Repeat("c", 62), f.spends)
 	blockID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
-		blockID, f.blockchainID, position, blockHash, "0x"+strings.Repeat("77", 32))
+		blockID, f.blockchainID, position, blockHash, strings.Repeat("77", 32))
 
 	var policyID uuid.UUID
 	if err := f.db.Raw(`
@@ -789,7 +789,7 @@ func TestSettlementKeysOnTheCoinsNotTheRecordedHash(t *testing.T) {
 	t.Parallel()
 	// Bitcoin settles without a fee effect: no address pays the fee, so the proof is the scanner's recorded fee.
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 
 	first := f.claim(t)
 	attemptOne, err := f.store.PrepareSignedTransaction(
@@ -826,7 +826,7 @@ func TestSettlementKeysOnTheCoinsNotTheRecordedHash(t *testing.T) {
 	if attemptOne.TxID == attemptTwo.TxID {
 		t.Fatal("the two attempts must be different transactions for this test to mean anything")
 	}
-	f.observeSpend(t, attemptOne.TxID, []string{"0x" + nonPalindromicTxID + ":0"})
+	f.observeSpend(t, attemptOne.TxID, []string{nonPalindromicTxID + ":0"})
 
 	if err := f.store.SettleNext(context.Background(), "settler-1"); err != nil {
 		t.Fatalf("settle: %v", err)
@@ -865,7 +865,7 @@ func TestSettlementKeysOnTheCoinsNotTheRecordedHash(t *testing.T) {
 func TestSettlementRefusesASpendItDidNotSign(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 
 	execution := f.claim(t)
 	prepared, err := f.store.PrepareSignedTransaction(
@@ -880,7 +880,7 @@ func TestSettlementRefusesASpendItDidNotSign(t *testing.T) {
 		t.Fatalf("broadcast: %v", err)
 	}
 
-	f.observeSpend(t, "0x"+strings.Repeat("9f", 32), []string{"0x" + nonPalindromicTxID + ":0"})
+	f.observeSpend(t, strings.Repeat("9f", 32), []string{nonPalindromicTxID + ":0"})
 
 	err = f.store.SettleNext(context.Background(), "settler-1")
 	if !errors.Is(err, ErrUnrecognisedSpend) {
@@ -905,9 +905,9 @@ func (f *outboundFixture) spentOutpoints(t *testing.T, reservationID uuid.UUID) 
 func TestEveryBitcoinWithdrawalSettlesNotJustTheFirst(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
-	f.fund(t, "0x"+nonPalindromicTxID, 1, 900_000)
-	f.fund(t, "0x"+nonPalindromicTxID, 2, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 1, 900_000)
+	f.fund(t, nonPalindromicTxID, 2, 900_000)
 
 	withdrawalID := f.withdrawalID
 	for round := 1; round <= 3; round++ {
@@ -957,8 +957,8 @@ func TestEveryBitcoinWithdrawalSettlesNotJustTheFirst(t *testing.T) {
 func TestAReservationSpentByTwoTransactionsIsRefused(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 300_000)
-	f.fund(t, "0x"+nonPalindromicTxID, 1, 300_000)
+	f.fund(t, nonPalindromicTxID, 0, 300_000)
+	f.fund(t, nonPalindromicTxID, 1, 300_000)
 
 	execution := f.claim(t)
 	prepared, err := f.store.PrepareSignedTransaction(
@@ -979,7 +979,7 @@ func TestAReservationSpentByTwoTransactionsIsRefused(t *testing.T) {
 	}
 
 	f.observeSpend(t, prepared.TxID, outpoints[:1])
-	f.observeSpend(t, "0x"+strings.Repeat("9f", 32), outpoints[1:])
+	f.observeSpend(t, strings.Repeat("9f", 32), outpoints[1:])
 
 	err = f.store.SettleNext(context.Background(), "settler-1")
 	if !errors.Is(err, ErrUnrecognisedSpend) {
@@ -1014,7 +1014,7 @@ func (n *acknowledgingNode) TestMempoolAccept(context.Context, []byte) (string, 
 
 func TestRecoveryCompletesWhenTheNodeAlreadyHasTheTransaction(t *testing.T) {
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 
 	execution, err := f.store.Claim(context.Background(), "worker-that-dies",
 		[]uuid.UUID{f.blockchainID}, 5*time.Second)

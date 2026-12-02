@@ -10,7 +10,7 @@ const ASSET_ID = "10000000-0000-4000-8000-000000000003";
 const BLOCKCHAIN_ID = "10000000-0000-4000-8000-000000000004";
 const FAMILY_ID = "10000000-0000-4000-8000-000000000005";
 const MOVEMENT_ID = `${WALLET_ID}:${ASSET_ID}:${CANONICAL_ID}`;
-const TX_HASH = `0x${"a".repeat(64)}`;
+const TX_HASH = "a".repeat(64);
 const EXPLORER = "https://mempool.space/signet/tx/{{tx_id}}";
 const session = (permissions: string[]) => ({ permissions, dbUser: { role: "operator" } });
 type Handler = (req: unknown, res: unknown) => Promise<void>;
@@ -221,12 +221,21 @@ test("a payment reads its own record and reveals each side only by its own payme
 });
 
 test("upstream identity mismatches fail closed without disclosing any transaction side", async () => {
-  for (const mismatch of [{ tx_hash: `0x${"c".repeat(64)}` }, { blockchain_id: FAMILY_ID }]) {
+  for (const mismatch of [{ tx_hash: "c".repeat(64) }, { blockchain_id: FAMILY_ID }]) {
     const c = consoleWith({ payload: { ...payload(), ...mismatch } });
     const answer = await c.call();
     assert.equal(answer.status, 502);
     assert.match(answer.body.error, /inconsistent/);
     assert.ok(!JSON.stringify(answer.body).includes("private"));
+  }
+});
+
+test("a txid spelled other than Core spells it is no Bitcoin txid", async () => {
+  for (const tx_hash of [`0x${TX_HASH}`, TX_HASH.toUpperCase()]) {
+    const c = consoleWith({ record: { id: MOVEMENT_ID, chain_transaction_id: CANONICAL_ID, blockchain_id: BLOCKCHAIN_ID, tx_hash } });
+    const answer = await c.call();
+    assert.equal(answer.status, 503, tx_hash);
+    assert.deepEqual(c.requests, []);
   }
 });
 

@@ -11,7 +11,7 @@ import (
 func TestAPayoutIntentNamesTheTreasuryBinding(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	execution := f.claim(t)
 	if _, err := f.store.PrepareSignedTransaction(
 		context.Background(), execution.Lease, f.signer, f.request()); err != nil {

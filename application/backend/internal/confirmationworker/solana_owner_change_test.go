@@ -12,6 +12,7 @@ import (
 	"fiatless/internal/chainsync/scan"
 	chainsolana "fiatless/internal/chainsync/solana"
 	"fiatless/internal/testutil"
+	"fiatless/pkg/chainhash"
 
 	solanago "github.com/gagliardetto/solana-go"
 	"github.com/google/uuid"
@@ -115,12 +116,20 @@ func (f solanaCustomers) transaction(
 	t *testing.T, position uint64, signature byte, keys []string, pre, post []chainsolana.TokenBalance,
 ) canonical.Transaction {
 	t.Helper()
-	blockHash := fmt.Sprintf("0x%064x", position)
+	// As the scanner stores a block hash: base58.
+	spelled := func(position uint64) string {
+		hash, err := chainhash.Block(chainhash.Solana, fmt.Sprintf("%064x", position))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hash
+	}
+	blockHash := spelled(position)
 	blockID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
 		VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'provisional')`,
-		blockID, f.blockchainID, position, blockHash, fmt.Sprintf("0x%064x", position-1))
+		blockID, f.blockchainID, position, blockHash, spelled(position-1))
 	decoder, err := chainsolana.NewDecoder(chainsolana.Asset{ChainAssetID: f.native, Decimals: 9},
 		map[string]chainsolana.Asset{f.mint: {ChainAssetID: f.token, Decimals: 6}})
 	if err != nil {

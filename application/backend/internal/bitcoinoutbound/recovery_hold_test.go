@@ -17,7 +17,7 @@ import (
 func TestABitcoinConsolidationIsNotClaimedWhileARecoveryIsOpen(t *testing.T) {
 	fixture := newOutboundFixture(t)
 	ctx := context.Background()
-	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
+	fixture.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
 	worker := fixture.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
 	if err := worker.OpenSweep(ctx, fixture.sweepNetwork(), fixture.sweepSettings()); err != nil {
 		t.Fatalf("open a sweep: %v", err)
@@ -50,7 +50,7 @@ func TestABitcoinConsolidationIsNotClaimedWhileARecoveryIsOpen(t *testing.T) {
 func TestABitcoinConsolidationIsNotClaimedWhilePayoutSendsAreHeld(t *testing.T) {
 	fixture := newOutboundFixture(t)
 	ctx := context.Background()
-	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("b2", 32), 0, 400_000)
+	fixture.fundDeposit(t, 21, strings.Repeat("b2", 32), 0, 400_000)
 	worker := fixture.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
 	if err := worker.OpenSweep(ctx, fixture.sweepNetwork(), fixture.sweepSettings()); err != nil {
 		t.Fatalf("open a sweep: %v", err)

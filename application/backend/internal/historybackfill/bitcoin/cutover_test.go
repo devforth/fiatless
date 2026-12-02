@@ -111,7 +111,7 @@ func seedCutoverCheckpoint(
 ) {
 	t.Helper()
 	now := time.Now().UTC()
-	hash := "0x" + bareHash
+	hash := bareHash
 	lag := int64(0)
 	if err := db.Omit(clause.Associations).Create(&models.ChainSyncCheckpoint{
 		ID: uuid.New(), BlockchainID: networkID, Stream: chainbitcoin.Stream,

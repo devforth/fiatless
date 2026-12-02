@@ -8,6 +8,7 @@ import (
 	"fiatless/internal/bitcoinutxo"
 	btcaddress "fiatless/pkg/blockchains/bitcoin/address"
 	"fiatless/pkg/blockchains/kernel"
+	spelling "fiatless/pkg/chainhash"
 
 	btcaddr "github.com/btcsuite/btcd/address/v2"
 	"github.com/btcsuite/btcd/btcec/v2"
@@ -63,7 +64,7 @@ func TestTheSignedTransactionSpendsTheExactOutpoints(t *testing.T) {
 	recipient, recipientScript := taprootAddress(t, testKey(2))
 	_ = recipient
 
-	fundingTxID := "0x" + nonPalindromicTxID
+	fundingTxID := nonPalindromicTxID
 	coin := bitcoinutxo.Candidate{
 		ID: uuid.New(), TxID: fundingTxID, Vout: 3,
 		Address: treasury, ScriptPubKey: script, AmountSat: 900_000,
@@ -78,7 +79,7 @@ func TestTheSignedTransactionSpendsTheExactOutpoints(t *testing.T) {
 		t.Fatalf("SignReserved: %v", err)
 	}
 
-	wantHash, err := chainhash.NewHashFromStr(strings.TrimPrefix(fundingTxID, "0x"))
+	wantHash, err := chainhash.NewHashFromStr(fundingTxID)
 	if err != nil {
 		t.Fatalf("parse the funding txid: %v", err)
 	}
@@ -107,7 +108,7 @@ func TestTheTxIDIsInThisDeploymentsSpelling(t *testing.T) {
 
 	signed, err := signer.SignReserved(SigningPlan{
 		Coins: []bitcoinutxo.Candidate{{
-			ID: uuid.New(), TxID: "0x" + nonPalindromicTxID, Vout: 0,
+			ID: uuid.New(), TxID: nonPalindromicTxID, Vout: 0,
 			Address: treasury, ScriptPubKey: script, AmountSat: 900_000,
 		}},
 		RecipientScript: recipientScript, RecipientSat: 500_000,
@@ -116,9 +117,9 @@ func TestTheTxIDIsInThisDeploymentsSpelling(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SignReserved: %v", err)
 	}
-	if len(signed.TxID) != 66 || !strings.HasPrefix(signed.TxID, "0x") ||
-		signed.TxID != strings.ToLower(signed.TxID) {
-		t.Fatalf("txid %q is not 0x-prefixed lowercase 32 bytes", signed.TxID)
+	// Core's display form, the spelling the scanner stores: bare lowercase hex.
+	if stored, err := spelling.Transaction(spelling.Bitcoin, signed.TxID); err != nil || stored != signed.TxID {
+		t.Fatalf("txid %q is not the scanner's spelling %q (%v)", signed.TxID, stored, err)
 	}
 }
 
@@ -131,7 +132,7 @@ func TestTheFeeIsReportedFromTheBuiltTransaction(t *testing.T) {
 
 	signed, err := signer.SignReserved(SigningPlan{
 		Coins: []bitcoinutxo.Candidate{{
-			ID: uuid.New(), TxID: "0x" + nonPalindromicTxID, Vout: 0,
+			ID: uuid.New(), TxID: nonPalindromicTxID, Vout: 0,
 			Address: treasury, ScriptPubKey: script, AmountSat: 900_000,
 		}},
 		RecipientScript: recipientScript, RecipientSat: 500_000,
@@ -158,7 +159,7 @@ func TestACoinTheSignerCannotSpendIsRefused(t *testing.T) {
 
 	_, err := signer.SignReserved(SigningPlan{
 		Coins: []bitcoinutxo.Candidate{{
-			ID: uuid.New(), TxID: "0x" + nonPalindromicTxID, Vout: 0,
+			ID: uuid.New(), TxID: nonPalindromicTxID, Vout: 0,
 			Address: foreign, ScriptPubKey: script, AmountSat: 900_000,
 		}},
 		RecipientScript: recipientScript, RecipientSat: 500_000,
@@ -190,7 +191,7 @@ func TestSignedInputsOptIntoReplaceByFee(t *testing.T) {
 
 	signed, err := signer.SignReserved(SigningPlan{
 		Coins: []bitcoinutxo.Candidate{{
-			ID: uuid.New(), TxID: "0x" + nonPalindromicTxID, Vout: 0,
+			ID: uuid.New(), TxID: nonPalindromicTxID, Vout: 0,
 			Address: treasury, ScriptPubKey: script, AmountSat: 900_000,
 		}},
 		RecipientScript: recipientScript, RecipientSat: 500_000,
@@ -221,7 +222,7 @@ func verifyEveryInput(t *testing.T, wireBytes []byte, coins []bitcoinutxo.Candid
 	}
 	byOutpoint := map[wire.OutPoint]*wire.TxOut{}
 	for _, coin := range coins {
-		hash, err := chainhash.NewHashFromStr(strings.TrimPrefix(coin.TxID, "0x"))
+		hash, err := chainhash.NewHashFromStr(coin.TxID)
 		if err != nil {
 			t.Fatalf("parse %s: %v", coin.TxID, err)
 		}
@@ -295,7 +296,7 @@ func TestTheFeeEstimateCoversWhatWasBuiltForEveryOwnedForm(t *testing.T) {
 				address, script := ownedAddress(t, key, inputForm)
 				keys[address] = key
 				coins = append(coins, bitcoinutxo.Candidate{
-					ID: uuid.New(), TxID: "0x" + nonPalindromicTxID, Vout: uint32(index),
+					ID: uuid.New(), TxID: nonPalindromicTxID, Vout: uint32(index),
 					Address: address, ScriptPubKey: script,
 					AmountSat: 100_000 * int64(index+2),
 				})

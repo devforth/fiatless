@@ -41,8 +41,8 @@ func TestEachChangeThatGivesAConfirmedTransactionLateWorkQueuesIt(t *testing.T) 
 				mustExec(t, f.db, `
 					INSERT INTO bitcoin_sweep_transaction_links (id, run_id, sweep_intent_id, chain_transaction_id,
 						blockchain_id, tx_hash, address, is_treasury, linked_by, linked_at, created_at)
-					SELECT gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), id, blockchain_id, tx_hash, ?, true,
-					       'late-work-test', now(), now()
+					SELECT gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), id, blockchain_id,
+					       regexp_replace(tx_hash, '^0x', ''), ?, true, 'late-work-test', now(), now()
 					  FROM chain_transactions WHERE id = ?`, f.treasuryAddress, f.transactionID)
 			},
 		},

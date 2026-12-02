@@ -14,7 +14,7 @@ import (
 func TestAStrangersMalformedObservationDoesNotFailTheWallet(t *testing.T) {
 	stranger := chainbitcoin.Observation{
 		TxID: testHash(7), TransactionIndex: 2,
-		BlockHash: "0x" + testHash(144), BlockNumber: 900,
+		BlockHash: testHash(144), BlockNumber: 900,
 		BlockTime: time.Unix(1700000000, 0).UTC(),
 		Inputs: []chainbitcoin.Input{{
 			PrevTxID: testHash(60), PrevVout: 0, Address: foreignAddress, ValueSat: 900_000,
@@ -34,7 +34,7 @@ func TestAStrangersMalformedObservationDoesNotFailTheWallet(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a stranger's malformed transaction failed the wallet: %v", err)
 	}
-	if batch := batchOf(t, page); len(batch.Transactions) != 1 || batch.Transactions[0].TxHash != "0x"+testHash(1) {
+	if batch := batchOf(t, page); len(batch.Transactions) != 1 || batch.Transactions[0].TxHash != testHash(1) {
 		t.Fatalf("imported %+v, want exactly this wallet's deposit", batch.Transactions)
 	}
 }

@@ -495,9 +495,8 @@ paths:
           in: query
           required: false
           description: >-
-            The hash as `tx_hash` spells it. On XRPL that is the 64
-            uppercase hex characters XRPL nodes and explorers name it by,
-            with no `0x`.
+            The hash as `tx_hash` spells it, which is how its network's nodes
+            and explorers name it.
           schema:
             type: string
             minLength: 1
@@ -2080,6 +2079,11 @@ components:
           type: string
           minLength: 1
           maxLength: 512
+          description: >-
+            The transaction's hash as its network's nodes and explorers name
+            it: `0x` and 64 lowercase hex characters on an EVM network, 64
+            lowercase hex characters on Tron and Bitcoin, 64 uppercase hex
+            characters on XRPL, and the first signature in base58 on Solana.
         amounts:
           type: array
           description: >-
@@ -2133,7 +2137,9 @@ components:
             Solana, the ledger index on XRPL. Null while none is known.
         block_hash:
           type: [string, 'null']
-          description: The hash of that block or ledger; null while none is known.
+          description: >-
+            The hash of that block or ledger, spelled as its network's nodes
+            name it (base58 on Solana); null while none is known.
         confirmations:
           $ref: '#/components/schemas/Confirmation'
         fee:

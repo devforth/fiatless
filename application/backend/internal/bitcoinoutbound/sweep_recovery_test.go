@@ -71,8 +71,8 @@ func (f *outboundFixture) consumeSweepReservation(t *testing.T, txID string) {
 func TestAConsolidationRecordsItsBytesAndItsAttemptBeforeSending(t *testing.T) {
 	t.Parallel()
 	fixture := newOutboundFixture(t)
-	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
-	fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
+	fixture.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
+	fixture.fundDeposit(t, 22, strings.Repeat("b2", 32), 0, 600_000)
 
 	settings := fixture.sweepSettings()
 	node := &probeNode{db: fixture.db}
@@ -124,8 +124,8 @@ func (f *outboundFixture) sweepWire(t *testing.T) []byte {
 func TestACrashedConsolidationSendIsAdoptedFromTheChain(t *testing.T) {
 	t.Parallel()
 	fixture := newOutboundFixture(t)
-	first, firstAddress := fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
-	_, secondAddress := fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
+	first, firstAddress := fixture.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
+	_, secondAddress := fixture.fundDeposit(t, 22, strings.Repeat("b2", 32), 0, 600_000)
 	_ = first
 
 	settings := fixture.sweepSettings()
@@ -235,8 +235,8 @@ func TestACrashedConsolidationSendIsAdoptedFromTheChain(t *testing.T) {
 func TestACrashedConsolidationResendsItsExactBytes(t *testing.T) {
 	t.Parallel()
 	fixture := newOutboundFixture(t)
-	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
-	fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
+	fixture.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
+	fixture.fundDeposit(t, 22, strings.Repeat("b2", 32), 0, 600_000)
 
 	settings := fixture.sweepSettings()
 	node := &probeNode{db: fixture.db}
@@ -288,8 +288,8 @@ func TestACrashedConsolidationResendsItsExactBytes(t *testing.T) {
 func TestARefusedConsolidationRecordsItsRefusal(t *testing.T) {
 	t.Parallel()
 	fixture := newOutboundFixture(t)
-	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
-	fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
+	fixture.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
+	fixture.fundDeposit(t, 22, strings.Repeat("b2", 32), 0, 600_000)
 
 	settings := fixture.sweepSettings()
 	node := &stubNode{outcome: SendRejected, err: errors.New("min relay fee not met")}

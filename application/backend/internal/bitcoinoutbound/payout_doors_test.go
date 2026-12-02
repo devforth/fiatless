@@ -35,7 +35,7 @@ func (f *outboundFixture) setAside(t *testing.T, withdrawalID uuid.UUID) {
 func TestARulingOnASetAsidePayoutSettlesItOnTheNextPass(t *testing.T) {
 	f := newOutboundFixture(t)
 	f.credited = "0"
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	execution := f.claim(t)
 	prepared, err := f.store.PrepareSignedTransaction(context.Background(), execution.Lease, f.signer, f.request())
 	if err != nil {
@@ -79,7 +79,7 @@ func TestARulingOnASetAsidePayoutSettlesItOnTheNextPass(t *testing.T) {
 func TestThePayoutDoorNeverFailsABitcoinPayoutThatSigned(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	execution := f.claim(t)
 	prepared, err := f.store.PrepareSignedTransaction(context.Background(), execution.Lease, f.signer, f.request())
 	if err != nil {

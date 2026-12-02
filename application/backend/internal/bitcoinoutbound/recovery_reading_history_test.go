@@ -23,11 +23,11 @@ import (
 // block below the UTXO ingester's cursor, and the replay cursor pulled back to that block in the page's transaction.
 func (f *outboundFixture) historyPage(t *testing.T, txid string, position, sats int64) {
 	t.Helper()
-	blockID, blockHash := uuid.New(), fmt.Sprintf("0x%062x%02x", 0xa8, position)
+	blockID, blockHash := uuid.New(), fmt.Sprintf("%062x%02x", 0xa8, position)
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
 		VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized')`,
-		blockID, f.blockchainID, position, blockHash, "0x"+strings.Repeat("a9", 32))
+		blockID, f.blockchainID, position, blockHash, strings.Repeat("a9", 32))
 	var policyID uuid.UUID
 	if err := f.db.Raw(`SELECT policy_id FROM confirmation_policy_heads WHERE blockchain_id = ?`,
 		f.blockchainID).Row().Scan(&policyID); err != nil {
@@ -134,13 +134,13 @@ func TestTheRecoveryMempoolReadingWaitsForTheHistoryTheIngesterOwes(t *testing.T
 			ctx := context.Background()
 			f.treasuryCoins(t, 3)
 			// A coin the live ingester read: the restored lane would pay with it, beside the old database's send.
-			f.fund(t, "0x"+strings.Repeat("cd", 32), 1, 2_000_000)
+			f.fund(t, strings.Repeat("cd", 32), 1, 2_000_000)
 			if _, err := ops.BeginRecovery(ctx, f.db, ops.BeginRecoveryRequest{
 				RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
 				t.Fatal(err)
 			}
 			f.ingest(t)
-			history, stranger := "0x"+strings.Repeat("a7", 32), "0x"+strings.Repeat("e9", 32)
+			history, stranger := strings.Repeat("a7", 32), strings.Repeat("e9", 32)
 			f.historyPage(t, history, 3, 900_000)
 			f.pastTheRecoveryWindow(t)
 			// The old database spent the history's coin in a transaction still in the mempool.
@@ -277,7 +277,7 @@ func TestAResumedRecoveryMempoolReadingStartsOverWhenTheTreasurysHistoryMoves(t 
 				return
 			}
 			// The history's coin is the treasury's largest: it sorts before the first page.
-			history, stranger := "0x"+strings.Repeat("a7", 32), "0x"+strings.Repeat("e9", 32)
+			history, stranger := strings.Repeat("a7", 32), strings.Repeat("e9", 32)
 			f.historyPage(t, history, 3, 900_000)
 			if moved == "a history page lands" {
 				waiting := &cuttingNode{pages: 1_000}
@@ -333,7 +333,7 @@ func TestTheRecoveryMempoolReadingIsNotRecordedOverHistoryThatMovedWhileItRead(t
 			f.pastTheRecoveryWindow(t)
 			node := &besideNode{beside: func() {
 				if moved == "a history page lands" {
-					f.historyPage(t, "0x"+strings.Repeat("a7", 32), 3, 900_000)
+					f.historyPage(t, strings.Repeat("a7", 32), 3, 900_000)
 					return
 				}
 				f.treasuryWalked(t)
@@ -354,7 +354,7 @@ func (f *outboundFixture) dustCoins(t *testing.T, count int, sats int64) {
 	mustExec(t, f.db, `
 		INSERT INTO bitcoin_utxos (id, blockchain_id, txid, vout, address, script_pubkey, amount_sat,
 		                           observed_block_id, observed_position, chain_transaction_id, status)
-		SELECT gen_random_uuid(), ?, '0x' || lpad(to_hex(n), 64, '0'), 0, ?, ?, ?, ?, 5, ?, 'available'
+		SELECT gen_random_uuid(), ?, lpad(to_hex(n), 64, '0'), 0, ?, ?, ?, ?, 5, ?, 'available'
 		  FROM generate_series(1, ?) AS n`, f.blockchainID, f.treasury, f.script, sats, f.blockID, f.chainTxID, count)
 }
 

@@ -39,16 +39,14 @@ func bareHash(seed byte) string {
 	return string(out)
 }
 
-func prefixedHash(seed byte) string { return "0x" + bareHash(seed) }
-
 func TestDecodeTwoInTwoOutBalancesAndChargesFee(t *testing.T) {
 	decoder, assetID := testDecoder(t)
 	decoded, err := decoder.Decode(Observation{
-		TxID: prefixedHash(1), BlockHash: prefixedHash(2),
+		TxID: bareHash(1), BlockHash: bareHash(2),
 		BlockNumber: 800_000, TransactionIndex: 4,
 		Inputs: []Input{
-			{PrevTxID: prefixedHash(10), PrevVout: 0, Address: p2pkhAddress, ValueSat: 100_000},
-			{PrevTxID: prefixedHash(11), PrevVout: 3, Address: bech32Address, ValueSat: 50_000},
+			{PrevTxID: bareHash(10), PrevVout: 0, Address: p2pkhAddress, ValueSat: 100_000},
+			{PrevTxID: bareHash(11), PrevVout: 3, Address: bech32Address, ValueSat: 50_000},
 		},
 		Outputs: []Output{
 			{Index: 0, Address: p2shAddress, ValueSat: 120_000},
@@ -97,8 +95,8 @@ func TestDecodeTwoInTwoOutBalancesAndChargesFee(t *testing.T) {
 	expected := []struct {
 		key, address, raw, display string
 	}{
-		{"in:" + prefixedHash(10) + ":0", p2pkhAddress, "-100000", "-0.001"},
-		{"in:" + prefixedHash(11) + ":3", bech32Address, "-50000", "-0.0005"},
+		{"in:" + bareHash(10) + ":0", p2pkhAddress, "-100000", "-0.001"},
+		{"in:" + bareHash(11) + ":3", bech32Address, "-50000", "-0.0005"},
 		{"out:0", p2shAddress, "120000", "0.0012"},
 		{"out:1", bech32MAddress, "25000", "0.00025"},
 	}
@@ -123,7 +121,7 @@ func TestDecodeTwoInTwoOutBalancesAndChargesFee(t *testing.T) {
 func TestDecodeCoinbaseCreditsOnlyAndChargesNoFee(t *testing.T) {
 	decoder, _ := testDecoder(t)
 	decoded, err := decoder.Decode(Observation{
-		TxID: prefixedHash(3), BlockHash: prefixedHash(2),
+		TxID: bareHash(3), BlockHash: bareHash(2),
 		BlockNumber: 800_000, TransactionIndex: 0, IsCoinbase: true,
 		Outputs: []Output{
 			{Index: 0, Address: bech32Address, ValueSat: 312_500_000},
@@ -149,9 +147,9 @@ func TestDecodeCoinbaseCreditsOnlyAndChargesNoFee(t *testing.T) {
 func TestDecodeAddresslessOutputStillCountsTowardTheFee(t *testing.T) {
 	decoder, _ := testDecoder(t)
 	decoded, err := decoder.Decode(Observation{
-		TxID: prefixedHash(4), BlockHash: prefixedHash(2), BlockNumber: 800_001,
+		TxID: bareHash(4), BlockHash: bareHash(2), BlockNumber: 800_001,
 		Inputs: []Input{
-			{PrevTxID: prefixedHash(12), PrevVout: 1, Address: p2pkhAddress, ValueSat: 100_000},
+			{PrevTxID: bareHash(12), PrevVout: 1, Address: p2pkhAddress, ValueSat: 100_000},
 		},
 		Outputs: []Output{
 			{Index: 0, Address: "  ", ValueSat: 60_000}, // no decodable address
@@ -174,9 +172,9 @@ func TestDecodeAddresslessOutputStillCountsTowardTheFee(t *testing.T) {
 func TestDecodeDoesNotCaseFoldAddresses(t *testing.T) {
 	decoder, _ := testDecoder(t)
 	decoded, err := decoder.Decode(Observation{
-		TxID: prefixedHash(5), BlockHash: prefixedHash(2), BlockNumber: 800_002,
+		TxID: bareHash(5), BlockHash: bareHash(2), BlockNumber: 800_002,
 		Inputs: []Input{
-			{PrevTxID: prefixedHash(13), PrevVout: 0, Address: p2shAddress, ValueSat: 10_000},
+			{PrevTxID: bareHash(13), PrevVout: 0, Address: p2shAddress, ValueSat: 10_000},
 		},
 		Outputs: []Output{{Index: 0, Address: p2pkhAddress, ValueSat: 9_000}},
 	})
@@ -209,13 +207,13 @@ func TestDecodeNormalizesBareHexHashes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode bare-hex hashes: %v", err)
 	}
-	if decoded.TxHash != prefixedHash(6) {
-		t.Fatalf("tx hash = %s, want %s", decoded.TxHash, prefixedHash(6))
+	if decoded.TxHash != bareHash(6) {
+		t.Fatalf("tx hash = %s, want %s", decoded.TxHash, bareHash(6))
 	}
-	if decoded.BlockHash != prefixedHash(2) {
-		t.Fatalf("block hash = %s, want %s", decoded.BlockHash, prefixedHash(2))
+	if decoded.BlockHash != bareHash(2) {
+		t.Fatalf("block hash = %s, want %s", decoded.BlockHash, bareHash(2))
 	}
-	if want := "in:" + prefixedHash(14) + ":2"; decoded.Events[0].Effects[0].EffectKey != want {
+	if want := "in:" + bareHash(14) + ":2"; decoded.Events[0].Effects[0].EffectKey != want {
 		t.Fatalf("effect key = %s, want %s", decoded.Events[0].Effects[0].EffectKey, want)
 	}
 }
@@ -223,9 +221,9 @@ func TestDecodeNormalizesBareHexHashes(t *testing.T) {
 func TestDecodeRejectsInconsistentObservations(t *testing.T) {
 	decoder, _ := testDecoder(t)
 	base := Observation{
-		TxID: prefixedHash(7), BlockHash: prefixedHash(2), BlockNumber: 800_004,
+		TxID: bareHash(7), BlockHash: bareHash(2), BlockNumber: 800_004,
 		Inputs: []Input{
-			{PrevTxID: prefixedHash(15), PrevVout: 0, Address: p2pkhAddress, ValueSat: 10_000},
+			{PrevTxID: bareHash(15), PrevVout: 0, Address: p2pkhAddress, ValueSat: 10_000},
 		},
 		Outputs: []Output{{Index: 0, Address: p2shAddress, ValueSat: 9_000}},
 	}
@@ -236,7 +234,7 @@ func TestDecodeRejectsInconsistentObservations(t *testing.T) {
 	}{
 		{"duplicate outpoint", func(o *Observation) {
 			o.Inputs = append(o.Inputs, Input{
-				PrevTxID: prefixedHash(15), PrevVout: 0,
+				PrevTxID: bareHash(15), PrevVout: 0,
 				Address: p2pkhAddress, ValueSat: 10_000,
 			})
 		}},
@@ -283,11 +281,11 @@ func TestNewDecoderRequiresANativeAsset(t *testing.T) {
 func TestAnUnattributableInputDoesNotHaltTheScanner(t *testing.T) {
 	decoder, _ := testDecoder(t)
 	observation := Observation{
-		TxID: prefixedHash(31), BlockHash: prefixedHash(2), BlockNumber: 800_009,
+		TxID: bareHash(31), BlockHash: bareHash(2), BlockNumber: 800_009,
 	}
 	observation.Inputs = []Input{
-		{PrevTxID: prefixedHash(21), PrevVout: 0, Address: "", ValueSat: 10_000},
-		{PrevTxID: prefixedHash(22), PrevVout: 1, Address: p2pkhAddress, ValueSat: 10_000},
+		{PrevTxID: bareHash(21), PrevVout: 0, Address: "", ValueSat: 10_000},
+		{PrevTxID: bareHash(22), PrevVout: 1, Address: p2pkhAddress, ValueSat: 10_000},
 	}
 	observation.Outputs = []Output{{Index: 0, Address: p2shAddress, ValueSat: 19_000}}
 
@@ -314,9 +312,9 @@ func TestAnUnattributableInputDoesNotHaltTheScanner(t *testing.T) {
 func TestAZeroValueOutputIsNotAnError(t *testing.T) {
 	decoder, _ := testDecoder(t)
 	observation := Observation{
-		TxID: prefixedHash(32), BlockHash: prefixedHash(2), BlockNumber: 800_010,
+		TxID: bareHash(32), BlockHash: bareHash(2), BlockNumber: 800_010,
 		Inputs: []Input{
-			{PrevTxID: prefixedHash(15), PrevVout: 0, Address: p2pkhAddress, ValueSat: 10_000},
+			{PrevTxID: bareHash(15), PrevVout: 0, Address: p2pkhAddress, ValueSat: 10_000},
 		},
 		Outputs: []Output{
 			{Index: 0, Address: p2shAddress, ValueSat: 9_000},

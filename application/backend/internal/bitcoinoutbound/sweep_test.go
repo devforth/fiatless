@@ -114,13 +114,13 @@ func (f *outboundFixture) sweepSettings() SweepSettings {
 func TestAConsolidationGathersDepositCoinsIntoTheTreasury(t *testing.T) {
 	t.Parallel()
 	fixture := newOutboundFixture(t)
-	_, firstAddress := fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
-	_, secondAddress := fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
+	_, firstAddress := fixture.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
+	_, secondAddress := fixture.fundDeposit(t, 22, strings.Repeat("b2", 32), 0, 600_000)
 	if firstAddress == secondAddress {
 		t.Fatal("the two deposit fixtures derived one address; the test proves nothing")
 	}
 	// A treasury coin too, to prove it is left alone.
-	fixture.fund(t, "0x"+strings.Repeat("c3", 32), 0, 900_000)
+	fixture.fund(t, strings.Repeat("c3", 32), 0, 900_000)
 
 	settings := fixture.sweepSettings()
 	node := &stubNode{outcome: SendAccepted}
@@ -181,8 +181,8 @@ func TestAConsolidationGathersDepositCoinsIntoTheTreasury(t *testing.T) {
 func TestASweepLinksItsTreasuryBeforeConfirmation(t *testing.T) {
 	t.Parallel()
 	fixture := newOutboundFixture(t)
-	_, firstAddress := fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
-	_, secondAddress := fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
+	_, firstAddress := fixture.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
+	_, secondAddress := fixture.fundDeposit(t, 22, strings.Repeat("b2", 32), 0, 600_000)
 
 	settings := fixture.sweepSettings()
 	node := &stubNode{outcome: SendAccepted}
@@ -266,8 +266,8 @@ func (f *outboundFixture) observeDetected(t *testing.T, txHash string) uuid.UUID
 
 func TestASweepSettlesOnlyOnceItsCoinsAreGone(t *testing.T) {
 	fixture := newOutboundFixture(t)
-	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
-	fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
+	fixture.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
+	fixture.fundDeposit(t, 22, strings.Repeat("b2", 32), 0, 600_000)
 
 	settings := fixture.sweepSettings()
 	worker := fixture.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
@@ -325,7 +325,7 @@ func TestASweepSettlesOnlyOnceItsCoinsAreGone(t *testing.T) {
 func TestNoSweepOpensOverCoinsBelowTheMinimum(t *testing.T) {
 	t.Parallel()
 	fixture := newOutboundFixture(t)
-	_, address := fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 15_000)
+	_, address := fixture.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 15_000)
 	settings := fixture.sweepSettings()
 	settings.MinimumSweepSat = 100_000
 	worker := fixture.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
@@ -355,7 +355,7 @@ func TestNoSweepOpensOverCoinsBelowTheMinimum(t *testing.T) {
 func TestASweepWithNoDepositCoinsIsQuiet(t *testing.T) {
 	fixture := newOutboundFixture(t)
 	// Only a treasury coin, which the sweep must ignore.
-	fixture.fund(t, "0x"+strings.Repeat("c3", 32), 0, 900_000)
+	fixture.fund(t, strings.Repeat("c3", 32), 0, 900_000)
 
 	settings := fixture.sweepSettings()
 	node := &stubNode{outcome: SendAccepted}
@@ -379,7 +379,7 @@ func TestASweepWithNoDepositCoinsIsQuiet(t *testing.T) {
 func TestOnlyOneSweepRunsPerNetwork(t *testing.T) {
 	t.Parallel()
 	fixture := newOutboundFixture(t)
-	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
+	fixture.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
 	settings := fixture.sweepSettings()
 	worker := fixture.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
 
@@ -399,8 +399,8 @@ func TestOnlyOneSweepRunsPerNetwork(t *testing.T) {
 func TestARefusedSweepKeepsItsCoins(t *testing.T) {
 	t.Parallel()
 	fixture := newOutboundFixture(t)
-	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
-	fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
+	fixture.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
+	fixture.fundDeposit(t, 22, strings.Repeat("b2", 32), 0, 600_000)
 
 	settings := fixture.sweepSettings()
 	node := &stubNode{outcome: SendRejected, err: errors.New("min relay fee not met")}
@@ -420,8 +420,8 @@ func TestARefusedSweepKeepsItsCoins(t *testing.T) {
 
 func TestAConsolidationRetrySpendsTheSameCoins(t *testing.T) {
 	fixture := newOutboundFixture(t)
-	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
-	fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
+	fixture.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
+	fixture.fundDeposit(t, 22, strings.Repeat("b2", 32), 0, 600_000)
 
 	settings := fixture.sweepSettings()
 	worker := fixture.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
@@ -488,7 +488,7 @@ func TestAConsolidationRetrySpendsTheSameCoins(t *testing.T) {
 func TestASweepRefusesAMismatchedTreasury(t *testing.T) {
 	t.Parallel()
 	fixture := newOutboundFixture(t)
-	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
+	fixture.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
 	settings := fixture.sweepSettings()
 	worker := fixture.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
 	if err := worker.OpenSweep(context.Background(), fixture.sweepNetwork(), settings); err != nil {
@@ -514,7 +514,7 @@ func TestASweepRefusesAMismatchedTreasury(t *testing.T) {
 func TestConsolidationSelectionExcludesTheTreasury(t *testing.T) {
 	t.Parallel()
 	fixture := newOutboundFixture(t)
-	fixture.fund(t, "0x"+strings.Repeat("c3", 32), 0, 900_000)
+	fixture.fund(t, strings.Repeat("c3", 32), 0, 900_000)
 
 	err := fixture.db.Transaction(func(tx *gorm.DB) error {
 		_, reserveErr := bitcoinutxo.ReserveConsolidationTx(
@@ -536,7 +536,7 @@ func TestOnlyWalletsWhoseHistoryCompletedAreConsolidated(t *testing.T) {
 	t.Parallel()
 	fixture := newOutboundFixture(t)
 	ctx, settings := context.Background(), fixture.sweepSettings()
-	_, pending := fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 600_000)
+	_, pending := fixture.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 600_000)
 	mustExec(t, fixture.db, `
 		UPDATE deposit_wallets SET history_sync_status = 'pending', history_sync_completed_at = NULL
 		 WHERE address = ?`, pending)
@@ -549,7 +549,7 @@ func TestOnlyWalletsWhoseHistoryCompletedAreConsolidated(t *testing.T) {
 		t.Fatalf("%s runs opened over a wallet whose history is pending, want none", got)
 	}
 
-	_, completed := fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 400_000)
+	_, completed := fixture.fundDeposit(t, 22, strings.Repeat("b2", 32), 0, 400_000)
 	fixture.sweepCycles(t, worker, 1)
 	if got := fixture.scalar(t, `
 		SELECT string_agg(address, ',') FROM bitcoin_utxos WHERE blockchain_id = ? AND status = 'reserved'`,
@@ -566,7 +566,7 @@ func (f *outboundFixture) moreDepositCoins(t *testing.T, address string, count i
 			id, blockchain_id, txid, vout, address, script_pubkey, amount_sat,
 			observed_block_id, observed_position, chain_transaction_id, status)
 		SELECT gen_random_uuid(), model.blockchain_id,
-		       '0x' || encode(sha256(gen_random_uuid()::text::bytea), 'hex'), 0,
+		       encode(sha256(gen_random_uuid()::text::bytea), 'hex'), 0,
 		       model.address, model.script_pubkey, ?,
 		       model.observed_block_id, model.observed_position, model.chain_transaction_id, 'available'
 		  FROM (SELECT * FROM bitcoin_utxos WHERE blockchain_id = ? AND address = ? LIMIT 1) AS model,
@@ -591,7 +591,7 @@ func (f *outboundFixture) sweepCycles(t *testing.T, worker *Worker, cycles int) 
 func TestMoreDepositCoinsThanOneTransactionHoldsStillConsolidate(t *testing.T) {
 	t.Parallel()
 	fixture := newOutboundFixture(t)
-	_, address := fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 50_000)
+	_, address := fixture.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 50_000)
 	fixture.moreDepositCoins(t, address, 200, 50_000)
 	node := &stubNode{outcome: SendAccepted}
 	fixture.sweepCycles(t, fixture.sweepWorker(t, node, &stubFees{rate: 2}), 1)
@@ -612,7 +612,7 @@ func TestMoreDepositCoinsThanOneTransactionHoldsStillConsolidate(t *testing.T) {
 func TestDustCannotCrowdOutARealDeposit(t *testing.T) {
 	t.Parallel()
 	fixture := newOutboundFixture(t)
-	_, address := fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 100_000)
+	_, address := fixture.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 100_000)
 	fixture.moreDepositCoins(t, address, 201, 300)
 	node := &stubNode{outcome: SendAccepted}
 	fixture.sweepCycles(t, fixture.sweepWorker(t, node, &stubFees{rate: 20}), 1)
@@ -632,7 +632,7 @@ func TestDustCannotCrowdOutARealDeposit(t *testing.T) {
 func TestARunOpenOverDustAloneIsRetiredBelowTheMinimum(t *testing.T) {
 	t.Parallel()
 	fixture := newOutboundFixture(t)
-	_, address := fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 300)
+	_, address := fixture.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 300)
 	fixture.moreDepositCoins(t, address, 3, 300)
 	mustExec(t, fixture.db, `
 		INSERT INTO bitcoin_sweep_runs (id, blockchain_id, chain_asset_id, status, treasury_address, next_attempt_at,
@@ -667,7 +667,7 @@ func TestARunOpenOverDustAloneIsRetiredBelowTheMinimum(t *testing.T) {
 func TestWaitingForMoreCoinsNeverExhaustsTheSweepLane(t *testing.T) {
 	t.Parallel()
 	fixture := newOutboundFixture(t)
-	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 100_500)
+	fixture.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 100_500)
 
 	settings := fixture.sweepSettings()
 	settings.MinimumSweepSat = 100_000
@@ -709,7 +709,7 @@ func TestWaitingForMoreCoinsNeverExhaustsTheSweepLane(t *testing.T) {
 			"be free, or the lane retires itself while deposits accumulate", cycles+1, got)
 	}
 
-	fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 9_000_000)
+	fixture.fundDeposit(t, 22, strings.Repeat("b2", 32), 0, 9_000_000)
 	if err := worker.SweepNext(context.Background(), settings); err != nil {
 		t.Fatalf("the lane could not act once the coins were worth moving: %v", err)
 	}

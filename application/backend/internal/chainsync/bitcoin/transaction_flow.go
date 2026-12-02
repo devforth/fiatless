@@ -54,7 +54,7 @@ func (c *NodeClient) TransactionFlow(ctx context.Context, txHash, blockHash stri
 	}
 
 	var partial *TransactionFlow
-	raw, err := c.Call(ctx, "getrawtransaction", strings.TrimPrefix(txHash, "0x"), 2, strings.TrimPrefix(blockHash, "0x"))
+	raw, err := c.Call(ctx, "getrawtransaction", txHash, 2, blockHash)
 	if err == nil {
 		var transaction flowTransaction
 		if err := json.Unmarshal(raw, &transaction); err != nil {
@@ -78,7 +78,7 @@ func (c *NodeClient) TransactionFlow(ctx context.Context, txHash, blockHash stri
 	// Read a transaction at a time: only the one asked for is kept.
 	var returnedHash string
 	var found *rpcTransaction
-	err = c.StreamBlock(ctx, strings.TrimPrefix(blockHash, "0x"), func(stream *httpclient.JSONStream) error {
+	err = c.StreamBlock(ctx, blockHash, func(stream *httpclient.JSONStream) error {
 		return stream.Fields(func(key string) error {
 			switch key {
 			case "hash":
@@ -87,7 +87,7 @@ func (c *NodeClient) TransactionFlow(ctx context.Context, txHash, blockHash stri
 				return stream.Array(func() error {
 					transaction, err := readTransaction(stream, true, true)
 					if err == nil && found == nil &&
-						strings.TrimPrefix(strings.ToLower(transaction.TxID), "0x") == strings.TrimPrefix(txHash, "0x") {
+						strings.ToLower(transaction.TxID) == txHash {
 						found = &transaction
 					}
 					return err
@@ -144,7 +144,7 @@ func transactionFlowOf(transaction rpcTransaction, expectedHash string) (Transac
 			if err != nil || vin.Vout == nil {
 				return TransactionFlow{}, errors.New("Bitcoin input has no valid previous outpoint")
 			}
-			input.TxID, input.Vout = strings.TrimPrefix(prevHash, "0x"), vin.Vout
+			input.TxID, input.Vout = prevHash, vin.Vout
 			if vin.Prevout != nil {
 				input.Address = vin.Prevout.ScriptPubKey.Address
 				input.ScriptType = vin.Prevout.ScriptPubKey.Type

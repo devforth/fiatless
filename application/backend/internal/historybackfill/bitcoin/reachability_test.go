@@ -108,23 +108,23 @@ func TestAPreCutoverWalletReachesItsExactOutpoints(t *testing.T) {
 		t.Fatalf("coins = %+v, want the two pre-cutover deposits; a UTXO chain "+
 			"cannot spend a balance, only outpoints", coins)
 	}
-	consumed, ok := coins["0x"+testHash(1)+":0"]
+	consumed, ok := coins[testHash(1)+":0"]
 	if !ok {
 		t.Fatalf("coins %+v hold no outpoint for the deposit at height 900", coins)
 	}
-	if consumed.Status != "spent" || consumed.SpentBy == nil || *consumed.SpentBy != "0x"+testHash(3) {
+	if consumed.Status != "spent" || consumed.SpentBy == nil || *consumed.SpentBy != testHash(3) {
 		t.Fatalf("the pre-cutover deposit is %+v, want spent by %s: this coin was "+
 			"taken before the cutover and holding it available offers the signer "+
-			"money that no longer exists", consumed, "0x"+testHash(3))
+			"money that no longer exists", consumed, testHash(3))
 	}
-	held, ok := coins["0x"+testHash(2)+":0"]
+	held, ok := coins[testHash(2)+":0"]
 	if !ok {
 		t.Fatalf("coins %+v hold no outpoint for the deposit at height 800", coins)
 	}
 	if held.Status != "available" || held.AmountSat != 400_000 {
 		t.Fatalf("the unspent pre-cutover deposit is %+v, want 400000 sat available", held)
 	}
-	if _, above := coins["0x"+testHash(9)+":0"]; above {
+	if _, above := coins[testHash(9)+":0"]; above {
 		t.Fatal("a coin above the frozen boundary was imported by history as well " +
 			"as scanned live")
 	}
@@ -459,7 +459,7 @@ func seedDepositWallet(
 func seedLiveCheckpoint(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
 	t.Helper()
 	now := time.Now().UTC()
-	hash := "0x" + testHash(9)
+	hash := testHash(9)
 	position := int64(1000)
 	lag := int64(0)
 	if err := db.Omit(clause.Associations).Create(&models.ChainSyncCheckpoint{

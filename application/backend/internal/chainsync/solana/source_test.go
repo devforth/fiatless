@@ -2,7 +2,6 @@ package solana
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -275,7 +274,7 @@ func TestHeadsAreTheLatestBlockhashsBlockInOneCall(t *testing.T) {
 	if heads.Observed.Position != 100 {
 		t.Fatalf("observed head = %d, want the newest slot with a block", heads.Observed.Position)
 	}
-	expected := "0x" + hex.EncodeToString(fill(32, 0x10))
+	expected := solanago.HashFromBytes(fill(32, 0x10)).String()
 	if heads.Observed.Hash != expected {
 		t.Fatalf("observed hash = %q, want %q", heads.Observed.Hash, expected)
 	}

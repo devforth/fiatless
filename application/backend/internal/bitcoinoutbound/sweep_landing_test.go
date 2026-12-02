@@ -248,8 +248,8 @@ func TestALostAcceptanceNeverGivesTheCoinsBack(t *testing.T) {
 		t.Run("on attempt "+strconv.Itoa(race), func(t *testing.T) {
 			f := newOutboundFixture(t)
 			ctx, settings := context.Background(), f.sweepSettings()
-			f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
-			f.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
+			f.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
+			f.fundDeposit(t, 22, strings.Repeat("b2", 32), 0, 600_000)
 			nodeA := &switchNode{current: floorRefusal()}
 			replicaA := f.sweepReplica(t, nodeA)
 			if err := replicaA.OpenSweep(ctx, f.sweepNetwork(), settings); err != nil {
@@ -328,8 +328,8 @@ func TestASendInsideItsLeaseIsLeftToItsWorker(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
 	ctx, settings := context.Background(), f.sweepSettings()
-	f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
-	f.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
+	f.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
+	f.fundDeposit(t, 22, strings.Repeat("b2", 32), 0, 600_000)
 	nodeB := &stubNode{outcome: SendAccepted}
 	replicaB := f.sweepReplica(t, nodeB)
 	var errB error
@@ -356,8 +356,8 @@ func TestARetiredRunsVersionThatLandsAnywayIsCredited(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
 	ctx, settings := context.Background(), f.sweepSettings()
-	f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
-	f.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
+	f.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
+	f.fundDeposit(t, 22, strings.Repeat("b2", 32), 0, 600_000)
 	replica := f.sweepReplica(t, floorRefusal())
 	runID, coins := f.retiredEverySendRefused(t, replica)
 	version := f.onlyVersion(t, runID)
@@ -393,8 +393,8 @@ func TestTheLiveRunThatSignedTheSameBytesTakesTheLink(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
 	ctx, settings := context.Background(), f.sweepSettings()
-	f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
-	f.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
+	f.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
+	f.fundDeposit(t, 22, strings.Repeat("b2", 32), 0, 600_000)
 	node := &switchNode{current: floorRefusal()}
 	replica := f.sweepReplica(t, node)
 	retired, _ := f.retiredEverySendRefused(t, replica)
@@ -435,8 +435,8 @@ func TestAMalleatedTwinRetiresTheRunWhoseVersionItReplaced(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
 	ctx, settings := context.Background(), f.sweepSettings()
-	f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
-	f.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
+	f.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
+	f.fundDeposit(t, 22, strings.Repeat("b2", 32), 0, 600_000)
 	replica := f.sweepReplica(t, &stubNode{outcome: SendAccepted})
 	if err := replica.OpenSweep(ctx, f.sweepNetwork(), settings); err != nil {
 		t.Fatalf("open: %v", err)
@@ -455,7 +455,7 @@ func TestAMalleatedTwinRetiresTheRunWhoseVersionItReplaced(t *testing.T) {
 	if err := f.rewind(t, detected); err != nil {
 		t.Fatalf("rewind: %v", err)
 	}
-	twin := "0x" + strings.Repeat("5e", 32)
+	twin := strings.Repeat("5e", 32)
 	f.landVersion(t, twin, coins, version.TreasurySat)
 	f.drainAsRuntime(t, f.runtimePool(t))
 

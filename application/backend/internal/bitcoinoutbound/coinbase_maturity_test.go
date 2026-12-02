@@ -72,20 +72,20 @@ func (f *outboundFixture) coinbaseAt(t *testing.T, coin uuid.UUID, position int6
 func TestAConsolidationLeavesACoinbaseCoinOutUntilItIsAHundredBlocksDeep(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	ordinary := "0x" + strings.Repeat("a1", 32)
+	ordinary := strings.Repeat("a1", 32)
 	f.fundDeposit(t, 21, ordinary, 0, 400_000)
 	// The scanner's tip is 199: a coin at 100 is exactly 100 blocks deep, one at 101 a block short.
 	const next = 200
 	node := &maturityNode{immature: map[string]bool{}, spent: map[string]int{}}
-	want := map[string]int{ordinary[2:] + ":0": 1}
+	want := map[string]int{ordinary + ":0": 1}
 	for index, position := range []int64{70, 100, 101, 130, 160, 190} {
-		txid := "0x" + strings.Repeat(fmt.Sprintf("c%d", index), 32)
+		txid := strings.Repeat(fmt.Sprintf("c%d", index), 32)
 		coin, _ := f.fundDeposit(t, byte(30+index), txid, 0, 600_000+int64(index)*10_000)
 		f.coinbaseAt(t, coin, position)
 		if next-position < 100 {
-			node.immature[txid[2:]+":0"] = true
+			node.immature[txid+":0"] = true
 		} else {
-			want[txid[2:]+":0"] = 1
+			want[txid+":0"] = 1
 		}
 	}
 	f.scannerAt(t, next)
@@ -110,7 +110,7 @@ func TestAConsolidationLeavesACoinbaseCoinOutUntilItIsAHundredBlocksDeep(t *test
 func TestOnlyImmatureCoinbaseCoinsOpenNoConsolidation(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	coin, _ := f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
+	coin, _ := f.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
 	f.coinbaseAt(t, coin, 5)
 	f.scannerAt(t, 104)
 	worker := f.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
@@ -137,7 +137,7 @@ func TestATreasuryCoinbaseCoinPaysOutOnlyOnceItMatures(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newOutboundFixture(t)
-			f.coinbaseAt(t, f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000), 5)
+			f.coinbaseAt(t, f.fund(t, nonPalindromicTxID, 0, 900_000), 5)
 			f.scannerAt(t, testCase.next)
 			mustExec(t, f.db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
 				uuid.New(), f.treasury, f.blockchainID)

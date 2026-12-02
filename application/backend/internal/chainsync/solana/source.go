@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +17,7 @@ import (
 
 	"fiatless/internal/chainsync/scan"
 	solanaclient "fiatless/pkg/blockchains/solana/client"
+	"fiatless/pkg/chainhash"
 	"fiatless/pkg/httpclient"
 
 	solanago "github.com/gagliardetto/solana-go"
@@ -182,7 +182,7 @@ type RPCSourceConfig struct {
 	Clock func() time.Time
 	// Commitment defaults to finalized; `processed` is not legal for getBlock.
 	Commitment solanarpc.CommitmentType
-	// Signature to block hash, both 0x-hex: unreadable transactions an operator proved touch no tracked address.
+	// Signature to block hash, both base58: unreadable transactions an operator proved touch no tracked address.
 	PassUnreadable map[string]string
 }
 
@@ -219,7 +219,7 @@ func ParsePassUnreadable(value string) (map[string]string, error) {
 		position++
 		signature, blockHash, _ := strings.Cut(entry, "@")
 		normalizedSignature, signatureErr := NormalizeSignature(signature)
-		normalizedBlock, blockErr := normalizeHash("block hash", blockHash, blockhashBytes)
+		normalizedBlock, blockErr := normalizeHash("block hash", blockHash, chainhash.Block)
 		if signatureErr != nil || blockErr != nil {
 			// By position, never quoted: /readyz shows it unauthenticated, and a value pasted by mistake may be a key.
 			return nil, fmt.Errorf("entry %d is not <signature>@<block hash> (%v): correct it and recreate the api "+
@@ -240,7 +240,7 @@ func (s *RPCSource) Heads(ctx context.Context) (scan.Heads, error) {
 	if latest == nil || latest.Value == nil || latest.Context.Slot == 0 || allZero(latest.Value.Blockhash[:]) {
 		return scan.Heads{}, errors.New("the Solana node answered getLatestBlockhash with no slot or no blockhash")
 	}
-	head := scan.Head{Position: latest.Context.Slot, Hash: "0x" + hex.EncodeToString(latest.Value.Blockhash[:])}
+	head := scan.Head{Position: latest.Context.Slot, Hash: latest.Value.Blockhash.String()}
 	heads := scan.Heads{Observed: head, ObservedAt: s.clock().UTC()}
 	if s.commitment == solanarpc.CommitmentFinalized {
 		finalized := head
@@ -406,8 +406,7 @@ func (s *RPCSource) readBlock(
 			if lists++; lists > 1 || stream.peek() == 'n' {
 				return notOneList(position)
 			}
-			at := blockRef{position: position, blockhash: block.Blockhash,
-				hash: "0x" + hex.EncodeToString(block.Blockhash[:])}
+			at := blockRef{position: position, blockhash: block.Blockhash, hash: block.Blockhash.String()}
 			return s.readTransactions(stream, at, &count, visit)
 		}
 		return stream.Skip()
@@ -472,7 +471,7 @@ type renderedTokenBalance struct {
 type blockRef struct {
 	position  uint64
 	blockhash solanago.Hash
-	// 0x-hex, as stored.
+	// base58, as stored.
 	hash string
 }
 
@@ -849,8 +848,8 @@ func blockHeaderOf(position uint64, block *solanarpc.GetBlockResult) (scan.Block
 	}
 	header := scan.BlockHeader{
 		Position:   position,
-		Hash:       "0x" + hex.EncodeToString(block.Blockhash[:]),
-		ParentHash: "0x" + hex.EncodeToString(block.PreviousBlockhash[:]),
+		Hash:       block.Blockhash.String(),
+		ParentHash: block.PreviousBlockhash.String(),
 		BlockTime:  time.Unix(int64(*block.BlockTime), 0).UTC(),
 	}
 	if block.BlockHeight != nil {

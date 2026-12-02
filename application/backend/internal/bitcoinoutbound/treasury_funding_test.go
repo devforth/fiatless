@@ -91,12 +91,12 @@ func (f *outboundFixture) landSpend(
 	t.Helper()
 	f.spends++
 	position := 60 + f.spends
-	blockHash := "0x" + strings.Repeat("e", 62) + strconv.FormatInt(int64(10+f.spends), 16)
+	blockHash := strings.Repeat("e", 62) + strconv.FormatInt(int64(10+f.spends), 16)
 	blockID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
 		VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized')`,
-		blockID, f.blockchainID, position, blockHash, "0x"+strings.Repeat("f", 64))
+		blockID, f.blockchainID, position, blockHash, strings.Repeat("f", 64))
 	var policyID uuid.UUID
 	if err := f.db.Raw(`SELECT policy_id FROM confirmation_policy_heads WHERE blockchain_id = ?`,
 		f.blockchainID).Row().Scan(&policyID); err != nil {
@@ -198,9 +198,9 @@ func TestABitcoinSpendOfAReservedCoinIsDebitedAndRaised(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newOutboundFixture(t)
 			f.openTreasuryBranch(t)
-			coinTxID := "0x" + nonPalindromicTxID
+			coinTxID := nonPalindromicTxID
 			prepared := f.signPayout(t, coinTxID)
-			txid := "0x" + strings.Repeat("7c", 32)
+			txid := strings.Repeat("7c", 32)
 			if ours {
 				txid = prepared.TxID
 			}
@@ -243,12 +243,12 @@ func TestAnOutsideSpendOfAReservedAndAnUnreservedCoinDebitsBoth(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
 	f.openTreasuryBranch(t)
-	reserved := "0x" + nonPalindromicTxID
+	reserved := nonPalindromicTxID
 	f.signPayout(t, reserved)
-	unreserved := "0x" + strings.Repeat("d4", 32)
+	unreserved := strings.Repeat("d4", 32)
 	f.fund(t, unreserved, 1, 5_000_000)
 	outside, _ := taprootAddress(t, testKey(9))
-	spend := f.landSpend(t, "0x"+strings.Repeat("6b", 32),
+	spend := f.landSpend(t, strings.Repeat("6b", 32),
 		[]consolidationCoin{
 			{outpoint: reserved + ":0", address: f.treasury, sats: 900_000},
 			{outpoint: unreserved + ":1", address: f.treasury, sats: 5_000_000},
@@ -272,10 +272,10 @@ func TestAnOutsideSpendOfAReservedAndAnUnreservedCoinDebitsBoth(t *testing.T) {
 func TestABacklogSpendOfAReservedCoinPostsAtTheCatchUp(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	reserved := "0x" + nonPalindromicTxID
+	reserved := nonPalindromicTxID
 	f.signPayout(t, reserved)
 	outside, _ := taprootAddress(t, testKey(9))
-	spend := f.landSpend(t, "0x"+strings.Repeat("6b", 32),
+	spend := f.landSpend(t, strings.Repeat("6b", 32),
 		[]consolidationCoin{{outpoint: reserved + ":0", address: f.treasury, sats: 900_000}},
 		[]treasuryOutput{{address: outside, sats: 890_000}})
 	f.openTreasuryBranch(t)
@@ -296,8 +296,8 @@ func TestABacklogSpendOfAReservedCoinPostsAtTheCatchUp(t *testing.T) {
 func TestAnOutsideConsolidationOfCoinsOurSweepReservedNetsToItsFee(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
-	f.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
+	f.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
+	f.fundDeposit(t, 22, strings.Repeat("b2", 32), 0, 600_000)
 	f.openTreasuryBranch(t)
 	settings := f.sweepSettings()
 	worker := f.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
@@ -307,7 +307,7 @@ func TestAnOutsideConsolidationOfCoinsOurSweepReservedNetsToItsFee(t *testing.T)
 	if err := worker.SweepNext(context.Background(), settings); err != nil {
 		t.Fatalf("run the consolidation: %v", err)
 	}
-	spend := f.landSpend(t, "0x"+strings.Repeat("5e", 32), f.reservedCoins(t),
+	spend := f.landSpend(t, strings.Repeat("5e", 32), f.reservedCoins(t),
 		[]treasuryOutput{{address: f.treasury, sats: 990_000}})
 	// As the live writer stores it: the active deposit wallets own their inputs, and the transaction is visible.
 	mustExec(t, f.db, `
@@ -406,8 +406,8 @@ func TestAConsolidationItsLaneWouldRefuseIsNotLinkedByTheConfirmingStep(t *testi
 // inputs and the transaction is visible. Unconfirmed and unlinked.
 func (f *outboundFixture) landConsolidation(t *testing.T) (*Worker, SweepSettings, uuid.UUID, int64) {
 	t.Helper()
-	f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
-	f.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
+	f.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
+	f.fundDeposit(t, 22, strings.Repeat("b2", 32), 0, 600_000)
 	settings := f.sweepSettings()
 	worker := f.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
 	if err := worker.OpenSweep(context.Background(), f.sweepNetwork(), settings); err != nil {
@@ -490,8 +490,8 @@ func unannouncedAmounts(t *testing.T, db *gorm.DB, transactionID uuid.UUID) []ma
 func TestAConsolidationIsNeverTheTreasuryBranchsEvenWhenItsHashIsSpelledDifferently(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
-	f.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
+	f.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
+	f.fundDeposit(t, 22, strings.Repeat("b2", 32), 0, 600_000)
 	f.openTreasuryBranch(t)
 
 	settings := f.sweepSettings()

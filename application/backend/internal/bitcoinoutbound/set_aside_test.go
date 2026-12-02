@@ -18,7 +18,7 @@ import (
 func TestABitcoinSettlementTheLedgerKeepsRefusingIsSetAside(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	refusedID := f.withdrawalID
 	execution := f.claim(t)
 	prepared, err := f.store.PrepareSignedTransaction(context.Background(), execution.Lease, f.signer, f.request())
@@ -29,7 +29,7 @@ func TestABitcoinSettlementTheLedgerKeepsRefusingIsSetAside(t *testing.T) {
 		func(context.Context, []byte) (SendOutcome, string, error) { return SendAccepted, prepared.TxID, nil }); err != nil {
 		t.Fatalf("broadcast: %v", err)
 	}
-	f.observeSpend(t, prepared.TxID, []string{"0x" + nonPalindromicTxID + ":0"})
+	f.observeSpend(t, prepared.TxID, []string{nonPalindromicTxID + ":0"})
 	mustExec(t, f.db, `
 		CREATE FUNCTION test_refuse_settlement() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN
@@ -77,7 +77,7 @@ func TestABitcoinSettlementTheLedgerKeepsRefusingIsSetAsideAndTheOthersSettle(t 
 		payouts = append(payouts, f.seedWithdrawal(t, "0.005"))
 	}
 	for vout := range payouts {
-		f.fund(t, "0x"+nonPalindromicTxID, vout, 900_000)
+		f.fund(t, nonPalindromicTxID, vout, 900_000)
 	}
 	poison := payouts[3]
 	for range payouts {

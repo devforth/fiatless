@@ -1,13 +1,14 @@
 package solanaoutbound
 
 import (
+	"bytes"
 	"context"
 	"strconv"
-	"strings"
 	"testing"
 
 	"fiatless/internal/testutil"
 
+	"github.com/gagliardetto/solana-go"
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 )
@@ -15,14 +16,14 @@ import (
 // One landing per block: the payout's transfer and fee, and the rent where its CreateIdempotent opened the account.
 func (f *fixture) landAt(t *testing.T, txHash string, position int64, openedAccount bool) {
 	t.Helper()
-	blockHash := "0x" + strings.Repeat("9"+strconv.FormatInt(position%10, 10), 32)
+	blockHash := solana.HashFromBytes(bytes.Repeat([]byte{0x90 + byte(position%10)}, 32)).String()
 	blockID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
-		blockID, f.blockchainID, position, blockHash, "0x"+strings.Repeat("8d", 32))
+		blockID, f.blockchainID, position, blockHash, solana.HashFromBytes(bytes.Repeat([]byte{0x8d}, 32)).String())
 	feeDisplay := decimal.NewFromInt(testFee).Shift(-lamportDecimals).String()
 	txID := uuid.New()
 	mustExec(t, f.db, `

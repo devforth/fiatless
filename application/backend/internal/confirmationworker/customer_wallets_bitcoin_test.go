@@ -70,12 +70,12 @@ func TestABitcoinPayoutBatchIntoACustomerAddressNamesNobody(t *testing.T) {
 				VALUES (?, ?, ?, 1)`, depositID, blockchainID, native)
 
 			const position = 100
-			blockHash := "0x" + strings.Repeat("4b", 32)
+			blockHash := strings.Repeat("4b", 32)
 			blockID := uuid.New()
 			mustExec(t, db, `
 				INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
 				VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'provisional')`,
-				blockID, blockchainID, position, blockHash, "0x"+strings.Repeat("4c", 32))
+				blockID, blockchainID, position, blockHash, strings.Repeat("4c", 32))
 			decoder, err := chainbitcoin.NewDecoder(chainbitcoin.Asset{ChainAssetID: native})
 			if err != nil {
 				t.Fatal(err)

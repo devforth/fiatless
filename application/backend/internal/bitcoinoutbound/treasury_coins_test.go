@@ -39,7 +39,7 @@ func TestTheTreasurysCoinsAreReadLargestFirstByAddress(t *testing.T) {
 	for range 49 {
 		f.seedWithdrawal(t, "0.005")
 	}
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 100_000)
+	f.fund(t, nonPalindromicTxID, 0, 100_000)
 	f.walletMetaID = uuid.New()
 	mustExec(t, f.db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
 		f.walletMetaID, f.treasury, f.blockchainID)
@@ -98,7 +98,7 @@ func TestTheTreasurysCoinsAreReadLargestFirstByAddress(t *testing.T) {
 	}
 
 	// A coin that funds one: its selection reads at most the window it locks.
-	f.fund(t, "0x"+nonPalindromicTxID, 1, 900_000)
+	f.fund(t, nonPalindromicTxID, 1, 900_000)
 	ctx, cancel := context.WithTimeout(context.Background(), LeaseDuration/4)
 	defer cancel()
 	if err := f.db.Transaction(func(tx *gorm.DB) error {

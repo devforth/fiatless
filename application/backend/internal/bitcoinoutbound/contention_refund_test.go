@@ -84,7 +84,7 @@ func TestABitcoinPayoutThatLosesCoinRacesToAnotherReplicaKeepsItsAttempts(t *tes
 
 	for round := 1; round <= 10; round++ {
 		// One coin funds one 0.005 payout and its fee, not two.
-		f.fund(t, fmt.Sprintf("0x%064x", 0x1000+round), 0, 900_000)
+		f.fund(t, fmt.Sprintf("%064x", 0x1000+round), 0, 900_000)
 		competitor := f.seedWithdrawal(t, "0.005")
 		// The payout's retry delay is still running, so replica A's claim takes the competitor.
 		mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = clock_timestamp() + interval '1 hour' WHERE id = ?`,
@@ -135,7 +135,7 @@ func TestABitcoinPayoutThatLosesCoinRacesToAnotherReplicaKeepsItsAttempts(t *tes
 	if _, err := reaper.FailExhausted(ctx, []uuid.UUID{f.blockchainID}, 50); err != nil {
 		t.Fatalf("reap: %v", err)
 	}
-	f.fund(t, fmt.Sprintf("0x%064x", 0x2000), 0, 900_000)
+	f.fund(t, fmt.Sprintf("%064x", 0x2000), 0, 900_000)
 	if err := replicaB.ProcessNext(ctx); err != nil {
 		t.Fatalf("pay the payout: %v", err)
 	}

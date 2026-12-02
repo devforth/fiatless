@@ -12,6 +12,7 @@ import (
 	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/pkg/chainhash"
 
 	"github.com/google/uuid"
 )
@@ -234,27 +235,16 @@ func (d *Decoder) fee(
 	return &amount, &raw, nil
 }
 
-// The RPC returns bare hex; Bitcoin hashes are stored 0x-prefixed.
+// Stored as Core spells it, bare lowercase hex (pkg/chainhash), transaction and block hashes alike.
 func normalizeHash(label, value string) (string, error) {
-	trimmed := strings.TrimSpace(value)
-	if trimmed == "" {
+	if strings.TrimSpace(value) == "" {
 		return "", fmt.Errorf("%w: %s is empty", ErrInvalidObservation, label)
 	}
-	trimmed = strings.TrimPrefix(trimmed, "0x")
-	if len(trimmed) != 64 {
-		return "", fmt.Errorf(
-			"%w: %s is %d hex characters, want 64", ErrInvalidObservation, label, len(trimmed))
+	hash, err := chainhash.Transaction(chainhash.Bitcoin, value)
+	if err != nil {
+		return "", fmt.Errorf("%w: %s: %v", ErrInvalidObservation, label, err)
 	}
-	lowered := strings.ToLower(trimmed)
-	for _, r := range lowered {
-		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
-			return "", fmt.Errorf("%w: %s is not hexadecimal", ErrInvalidObservation, label)
-		}
-	}
-	if lowered == strings.Repeat("0", 64) {
-		return "", fmt.Errorf("%w: %s is the zero hash", ErrInvalidObservation, label)
-	}
-	return "0x" + lowered, nil
+	return hash, nil
 }
 
 // Never fold case: base58check is case-significant.

@@ -9,7 +9,7 @@ import (
 func TestADustBitcoinPayoutFailsByNameAtItsFirstClaim(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	next := f.withdrawalID
 	mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = clock_timestamp() + interval '1 hour' WHERE id = ?`, next)
 	// 100 sat to a taproot address, whose dust limit is 330.

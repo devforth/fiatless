@@ -21,8 +21,8 @@ func (f *outboundFixture) quietBlock(t *testing.T, position int64, afterOpening 
 		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
 		SELECT ?, ?, ?, ?, ?, hold.opened_at + ?::interval, 'canonical', 'finalized'
 		  FROM recovery_holds AS hold WHERE hold.accepted_at IS NULL`,
-		uuid.New(), f.blockchainID, position, fmt.Sprintf("0x%062x%02x", 0xb7, position),
-		"0x"+strings.Repeat("b8", 32), afterOpening)
+		uuid.New(), f.blockchainID, position, fmt.Sprintf("%062x%02x", 0xb7, position),
+		strings.Repeat("b8", 32), afterOpening)
 }
 
 // Before: the reading became due only once the UTXO ingester's cursor passed a block of the recovery's first minutes, and
@@ -65,9 +65,9 @@ func TestTheRecoveryMempoolReadingRunsOnAQuietNetwork(t *testing.T) {
 					       model.effective_policy_id, model.effective_policy_version, 'count', 1, 0, 1, 0, now(), false
 					  FROM chain_transactions AS model
 					  JOIN chain_blocks AS block ON block.blockchain_id = model.blockchain_id AND block.position = 7
-					 WHERE model.id = ?`, pending, "0x"+strings.Repeat("c8", 32), f.chainTxID)
+					 WHERE model.id = ?`, pending, strings.Repeat("c8", 32), f.chainTxID)
 			default:
-				f.historyPage(t, "0x"+strings.Repeat("c7", 32), 7, 50_000)
+				f.historyPage(t, strings.Repeat("c7", 32), 7, 50_000)
 				mustExec(t, f.db, `UPDATE chain_blocks SET block_time = (SELECT opened_at FROM recovery_holds) +
 					interval '2 minutes' WHERE blockchain_id = ? AND position = 7`, f.blockchainID)
 			}
@@ -146,7 +146,7 @@ func TestTheRecoveryReadingsDueRuleReadsOnlyWhatTheIngesterDoesNotHold(t *testin
 	}
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		SELECT gen_random_uuid(), ?, 5 + i, '0x' || lpad(to_hex(3103784960 + i), 64, '0'), '0x' || repeat('b8', 32),
+		SELECT gen_random_uuid(), ?, 5 + i, lpad(to_hex(3103784960 + i), 64, '0'), repeat('b8', 32),
 		       hold.opened_at - interval '1 minute', 'canonical', 'finalized'
 		  FROM recovery_holds AS hold, generate_series(1, ?) AS i WHERE hold.accepted_at IS NULL`,
 		f.blockchainID, quiet)
@@ -160,7 +160,7 @@ func TestTheRecoveryReadingsDueRuleReadsOnlyWhatTheIngesterDoesNotHold(t *testin
 				current_confirmation_count, remaining_confirmation_count, progress_percent, confirmed_at,
 				confirmation_calculated_at, scanner_stale)
 			SELECT gen_random_uuid(), model.blockchain_id,
-			       '0x' || encode(sha256((?::boolean::text || i)::bytea), 'hex'), block.id, block.position,
+			       encode(sha256((?::boolean::text || i)::bytea), 'hex'), block.id, block.position,
 			       block.block_hash, CASE WHEN ? THEN 'confirmed' ELSE 'detected' END, model.effective_policy_id,
 			       model.effective_policy_version, 'count', 1, CASE WHEN ? THEN 1 ELSE 0 END,
 			       CASE WHEN ? THEN 0 ELSE 1 END, CASE WHEN ? THEN 100 ELSE 0 END,

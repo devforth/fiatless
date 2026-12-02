@@ -284,7 +284,7 @@ func seedTwoBitcoinVersions(t *testing.T) versionsLane {
 		lane.txids[index] = version.TxID
 		lane.txJSON[index] = fmt.Sprintf(`{"txid":%q,"vin":[{"txid":%q,"vout":0,"prevout":{"value":%s,`+
 			`"scriptPubKey":{"address":%q,"type":"witness_v1_taproot","hex":%q}}}],"vout":[%s]}`,
-			strings.TrimPrefix(version.TxID, "0x"), bitcoinNonPalindromicTxID, satoshisAsBTC(900_000), treasury,
+			version.TxID, bitcoinNonPalindromicTxID, satoshisAsBTC(900_000), treasury,
 			hex.EncodeToString(script), outputs)
 	}
 	if got := lane.payout(t); got != "broadcast tx="+lane.txids[1]+" cases= account=active" {
@@ -381,7 +381,7 @@ func (l versionsLane) paysAgain(t *testing.T) {
 		INSERT INTO bitcoin_utxos (id, blockchain_id, txid, vout, address, script_pubkey, amount_sat,
 			observed_block_id, observed_position, chain_transaction_id, status)
 		VALUES (?, ?, ?, 1, ?, ?, 900000, ?, ?, ?, 'available')`,
-		uuid.New(), l.blockchainID, "0x"+bitcoinNonPalindromicTxID, l.treasury, l.script,
+		uuid.New(), l.blockchainID, bitcoinNonPalindromicTxID, l.treasury, l.script,
 		l.provenance[0], bitcoinProvenancePosition, l.provenance[1])
 	later := seedBitcoinWithdrawal(t, l.db, l.blockchainID, l.assetID)
 	if err := l.worker.ProcessNext(t.Context()); err != nil {

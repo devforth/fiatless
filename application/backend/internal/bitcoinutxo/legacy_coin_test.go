@@ -28,7 +28,7 @@ func TestALegacyCoinIsNeverSelected(t *testing.T) {
 			id, blockchain_id, txid, vout, address, script_pubkey, amount_sat,
 			observed_block_id, observed_position, chain_transaction_id, status
 		) VALUES (?, ?, ?, 0, 'mrtqBgZxsCKR6iq1XATsMG9B7zy8p4imXV', ?, 5000000, ?, 1, ?, 'available')`,
-		legacy, f.blockchainID, "0x"+strings.Repeat("ee", 32), p2pkhScript(0x44), f.blockID, f.chainTxID)
+		legacy, f.blockchainID, strings.Repeat("ee", 32), p2pkhScript(0x44), f.blockID, f.chainTxID)
 
 	if _, err := store.Reserve(context.Background(), f.consolidationRequest(500_000, "worker-1")); !errors.Is(err, ErrInsufficientFunds) {
 		t.Fatalf("legacy coins alone = %v, want ErrInsufficientFunds", err)

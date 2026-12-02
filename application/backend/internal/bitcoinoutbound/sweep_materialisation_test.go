@@ -35,14 +35,14 @@ func (f *outboundFixture) observeConsolidation(
 	t.Helper()
 	f.spends++
 	position := 40 + f.spends
-	blockHash := fmt.Sprintf("0x%s%02x", strings.Repeat("d", 62), f.spends)
+	blockHash := fmt.Sprintf("%s%02x", strings.Repeat("d", 62), f.spends)
 	blockID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
-		blockID, f.blockchainID, position, blockHash, "0x"+strings.Repeat("88", 32))
+		blockID, f.blockchainID, position, blockHash, strings.Repeat("88", 32))
 
 	var policyID uuid.UUID
 	if err := f.db.Raw(`
@@ -153,8 +153,8 @@ func (f *outboundFixture) reservedCoins(t *testing.T) []consolidationCoin {
 func TestAConsolidationMaterialisesItsDebitsAndOneTreasuryCredit(t *testing.T) {
 	t.Parallel()
 	fixture := newOutboundFixture(t)
-	fixture.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
-	fixture.fundDeposit(t, 22, "0x"+strings.Repeat("b2", 32), 0, 600_000)
+	fixture.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
+	fixture.fundDeposit(t, 22, strings.Repeat("b2", 32), 0, 600_000)
 
 	settings := fixture.sweepSettings()
 	node := &stubNode{outcome: SendAccepted}

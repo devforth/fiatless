@@ -12,7 +12,7 @@ import (
 
 func coin(seed byte, sats int64) Candidate {
 	return Candidate{
-		ID: uuid.New(), TxID: "0x" + strings.Repeat("ab", 32),
+		ID: uuid.New(), TxID: strings.Repeat("ab", 32),
 		Vout: uint32(seed), Address: "tb1qdeposit", ScriptPubKey: p2wpkhScript(seed),
 		AmountSat: sats,
 	}

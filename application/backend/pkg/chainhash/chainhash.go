@@ -1,6 +1,6 @@
 // Package chainhash declares each chain's native hash spelling: evm 0x-lower, tron and bitcoin bare lower, xrpl bare
-// UPPER, solana base58. EVM, Tron and XRPL rows store it: Bitcoin and Solana rows hold 0x-hex, as
-// guards' TestChainhashAdoptionIsExactlyWhatTheSchemaEnforces pins.
+// UPPER, solana base58. Every family's rows store it, as guards' TestChainhashAdoptionIsExactlyWhatTheSchemaEnforces
+// pins where a CHECK names the family.
 package chainhash
 
 import (

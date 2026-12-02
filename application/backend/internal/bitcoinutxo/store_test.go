@@ -47,14 +47,14 @@ func newFixture(t *testing.T) fixture {
 		t.Fatalf("provision the canonical Bitcoin configuration: %v", err)
 	}
 
-	blockHash := "0x" + strings.Repeat("11", 32)
+	blockHash := strings.Repeat("11", 32)
 	blockID := uuid.New()
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
 		) VALUES (?, ?, 1, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
-		blockID, blockchainID, blockHash, "0x"+strings.Repeat("22", 32))
+		blockID, blockchainID, blockHash, strings.Repeat("22", 32))
 
 	var policyHead struct {
 		PolicyID uuid.UUID `gorm:"column:policy_id"`
@@ -76,7 +76,7 @@ func newFixture(t *testing.T) fixture {
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
 		) VALUES (?, ?, ?, ?, 1, ?, 'confirmed', ?, 1, 'count', 1, 1, 0, 100,
 			now(), now(), false, now(), now())`,
-		chainTxID, blockchainID, "0x"+strings.Repeat("33", 32), blockID,
+		chainTxID, blockchainID, strings.Repeat("33", 32), blockID,
 		blockHash, policyHead.PolicyID)
 
 	return fixture{db: db, blockchainID: blockchainID, blockID: blockID, chainTxID: chainTxID}
@@ -90,7 +90,7 @@ func (f fixture) addCoin(t *testing.T, txidByte string, vout int, sats int64) uu
 			id, blockchain_id, txid, vout, address, script_pubkey, amount_sat,
 			observed_block_id, observed_position, chain_transaction_id, status
 		) VALUES (?, ?, ?, ?, 'bc1qtestaddress', ?, ?, ?, 1, ?, 'available')`,
-		id, f.blockchainID, "0x"+strings.Repeat(txidByte, 32), vout,
+		id, f.blockchainID, strings.Repeat(txidByte, 32), vout,
 		p2wpkhScript(0x11), sats, f.blockID, f.chainTxID)
 	return id
 }
@@ -311,7 +311,7 @@ func TestASpentCoinRecordsTheReservationItWasSpentUnder(t *testing.T) {
 		       spent_at = clock_timestamp(),
 		       updated_at = clock_timestamp()
 		 WHERE id = ? AND status <> 'spent'`,
-		"0x"+strings.Repeat("ee", 32), coin)
+		strings.Repeat("ee", 32), coin)
 
 	var spentUnder *uuid.UUID
 	if err := f.db.Raw(`

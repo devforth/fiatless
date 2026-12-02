@@ -221,7 +221,7 @@ func provisionBitcoinSweepLane(t *testing.T, addressType, prefix string) bitcoin
 		lane.deposits = append(lane.deposits, address)
 		registerBitcoinDepositWallet(t, db, networkID, address, index)
 
-		txid := fmt.Sprintf("0x%064x", 0xa100+index)
+		txid := fmt.Sprintf("%064x", 0xa100+index)
 		script := lane.prevoutScript(t, address)
 		fundBitcoinDepositCoin(t, db, networkID, txid, address, script,
 			bitcoinSweepDepositSat, blockID, chainTxID)
@@ -270,10 +270,10 @@ func bitcoinHighestWalletIndex(t *testing.T, db *gorm.DB, metaID uuid.UUID) int 
 	return highest
 }
 
-// Stored txids are "0x" plus Core's reversed-hex display form.
+// Stored txids are Core's reversed-hex display form.
 func bitcoinOutpoint(t *testing.T, txid string, vout uint32) wire.OutPoint {
 	t.Helper()
-	hash, err := chainhash.NewHashFromStr(strings.TrimPrefix(txid, "0x"))
+	hash, err := chainhash.NewHashFromStr(txid)
 	if err != nil {
 		t.Fatalf("parse txid %q: %v", txid, err)
 	}
@@ -305,14 +305,14 @@ func seedBitcoinCoinProvenance(
 	t *testing.T, db *gorm.DB, networkID uuid.UUID,
 ) (uuid.UUID, uuid.UUID) {
 	t.Helper()
-	blockHash := "0x" + strings.Repeat("22", 32)
+	blockHash := strings.Repeat("22", 32)
 	blockID := uuid.New()
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
 		) VALUES (?, ?, 5, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
-		blockID, networkID, blockHash, "0x"+strings.Repeat("33", 32))
+		blockID, networkID, blockHash, strings.Repeat("33", 32))
 
 	// Read, not hardcoded: a CHECK ties the confirmation snapshot to the policy it names.
 	var policyID uuid.UUID
@@ -335,7 +335,7 @@ func seedBitcoinCoinProvenance(
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
 		) VALUES (?, ?, ?, ?, 5, ?, 'confirmed', ?, ?, 'count', ?, ?, 0, 100,
 			now(), now(), false, now(), now())`,
-		chainTxID, networkID, "0x"+strings.Repeat("44", 32), blockID, blockHash,
+		chainTxID, networkID, strings.Repeat("44", 32), blockID, blockHash,
 		policyID, version, required, required)
 	return blockID, chainTxID
 }

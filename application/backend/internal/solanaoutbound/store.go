@@ -270,7 +270,7 @@ func (s *Store) PrepareSignedTransaction(
 		if encoded == "" || signature == "" {
 			return outbound.Signed{}, fmt.Errorf("%w: signer returned no transaction or signature", ErrSigningFailed)
 		}
-		// Ingestion's normaliser: Solana reports base58, the database stores 0x-hex.
+		// Ingestion's normaliser: settlement joins on exactly what the scanner writes.
 		txHash, err := chainsolana.NormalizeSignature(signature)
 		if err != nil {
 			return outbound.Signed{}, fmt.Errorf("%w: %v", ErrSigningFailed, err)

@@ -88,7 +88,7 @@ func TestABitcoinTransactionPayingTheMostCustomerOutputsCommitsAndConfirmsInside
 			Index: uint32(index), Address: customer(index + 1), ValueSat: paid})
 	}
 	node := &forkingNode[chainbitcoin.Observation]{tip: 10, fork: "a", at: map[string]uint64{"a": 12},
-		payload: []chainbitcoin.Observation{payment}, prefix: "0x",
+		payload: []chainbitcoin.Observation{payment},
 		stamp: func(observation chainbitcoin.Observation, hash string, position uint64) chainbitcoin.Observation {
 			observation.BlockHash, observation.BlockNumber = hash, position
 			return observation

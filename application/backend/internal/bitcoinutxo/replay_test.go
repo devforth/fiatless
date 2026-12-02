@@ -74,7 +74,7 @@ func (f *ingestFixture) at(
 	return id, written
 }
 
-func hashOf(txByte string) string { return "0x" + strings.Repeat(txByte, 32) }
+func hashOf(txByte string) string { return strings.Repeat(txByte, 32) }
 
 // coinState holds a pointer, so compare strings, not structs.
 func describe(coin coinState) string {

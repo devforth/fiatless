@@ -17,7 +17,7 @@ import (
 func TestABitcoinPayoutSaysConfirmingFromItsInclusionAndConfirmedAtTheDepth(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	prepared, err := f.store.PrepareSignedTransaction(context.Background(), f.claim(t).Lease, f.signer, f.request())
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
@@ -26,7 +26,7 @@ func TestABitcoinPayoutSaysConfirmingFromItsInclusionAndConfirmedAtTheDepth(t *t
 		func(context.Context, []byte) (SendOutcome, string, error) { return SendAccepted, "node-1", nil }); err != nil {
 		t.Fatalf("broadcast: %v", err)
 	}
-	spent := []string{"0x" + nonPalindromicTxID + ":0"}
+	spent := []string{nonPalindromicTxID + ":0"}
 	f.recordSpend(t, prepared.TxID, spent)
 	f.setDepth(t, prepared.TxID, "detected")
 	f.passAsRuntime(t)
@@ -86,7 +86,7 @@ func (f *outboundFixture) setDepth(t *testing.T, txHash, state string) {
 func TestABitcoinPayoutAReorgTookAfterItsInclusionSettlesByTheVersionThatLands(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	first, second := f.twoVersions(t)
 
 	included := f.detectedIn(t, 20, second.TxID)
@@ -104,7 +104,7 @@ func TestABitcoinPayoutAReorgTookAfterItsInclusionSettlesByTheVersionThatLands(t
 		t.Fatalf("after the reorg the payout is %q, want %q and unlinked", got, want)
 	}
 
-	f.observeSpend(t, first.TxID, []string{"0x" + nonPalindromicTxID + ":0"})
+	f.observeSpend(t, first.TxID, []string{nonPalindromicTxID + ":0"})
 	f.settleAsRuntime(t)
 	if got, want := f.reorgState(t), "confirmed tx="+first.TxID+
 		" cases=resolved:"+codeOtherVersionConfirmed+":"+second.TxID+" account=active"; got != want {

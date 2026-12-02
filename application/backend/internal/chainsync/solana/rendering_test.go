@@ -203,14 +203,14 @@ func TestAPassSkipsOnlyItsUnreadableTransactionInItsBlock(t *testing.T) {
 }
 
 func signatureHex(seed byte) string {
-	signature, _ := NormalizeSignature(solanago.Signature{seed}.String())
-	return signature
+	signature := solanago.Signature{seed}
+	return "0x" + hex.EncodeToString(signature[:])
 }
 
 func TestAPassEntryMustNameASignatureAndABlock(t *testing.T) {
 	signature, hash := solanago.Signature{5}.String(), solanago.Hash{6}.String()
 	passed, err := ParsePassUnreadable(" " + signature + "@" + hash + " ,, ")
-	if err != nil || len(passed) != 1 || passed[signatureHex(5)] != "0x06"+strings.Repeat("00", 31) {
+	if err != nil || len(passed) != 1 || passed[signature] != hash {
 		t.Fatalf("pass = %v, %v", passed, err)
 	}
 	for _, entry := range []string{

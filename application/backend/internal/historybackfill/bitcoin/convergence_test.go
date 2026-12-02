@@ -139,7 +139,7 @@ func seedLiveBlock(
 			status, finality, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, ?, 'canonical', 'finalized', now(), now())`,
 		blockID, networkID, position,
-		"0x"+testHash(byte(position)), "0x"+testHash(byte(position-1)),
+		testHash(byte(position)), testHash(byte(position-1)),
 		time.Unix(1700000000, 0).UTC()).Error; err != nil {
 		t.Fatalf("seed the live scanner's block: %v", err)
 	}
@@ -310,7 +310,7 @@ func seedLiveBlockAt(
 			status, finality, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, ?, 'canonical', 'provisional', now(), now())`,
 		blockID, networkID, position, hash,
-		"0x"+testHash(byte(position-1)), blockTime).Error; err != nil {
+		testHash(byte(position-1)), blockTime).Error; err != nil {
 		t.Fatalf("seed the live block: %v", err)
 	}
 	return blockID
@@ -337,7 +337,7 @@ func TestTheCoinSetConvergesWhateverLaneImportedIt(t *testing.T) {
 	confirmBitcoinTransactions(t, db, networkID)
 
 	drainBitcoinCoinIngester(t, db, networkID)
-	outpoint := "0x" + testHash(depositSeed)
+	outpoint := testHash(depositSeed)
 	assertBitcoinCoin(t, db, networkID, outpoint, 0, coinState{
 		rows: 1, amountSat: depositSat, status: "available",
 	})

@@ -3,9 +3,10 @@ package solanaoutbound
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
+
+	chainsolana "fiatless/internal/chainsync/solana"
 
 	"github.com/gagliardetto/solana-go"
 	associatedtokenaccount "github.com/gagliardetto/solana-go/programs/associated-token-account"
@@ -72,7 +73,7 @@ func (s SignedSweep) WireBytes() []byte { return append([]byte(nil), s.wire...) 
 
 func (s SignedSweep) SHA256() [sha256.Size]byte { return s.digest }
 
-// The first signature as 0x-prefixed lowercase hex, the spelling ingestion writes; base58 never joins.
+// The first signature as ingestion spells it (base58), so settlement joins on it.
 func (s SignedSweep) TxHash() string { return s.txHash }
 
 // from_address is the authority, not the fee payer: the trigger matches it to the allocated deposit wallet.
@@ -163,10 +164,14 @@ func BuildSignedSweep(
 	if err != nil {
 		return SignedSweep{}, fmt.Errorf("serialise the Solana consolidation: %w", err)
 	}
+	txHash, err := chainsolana.NormalizeSignature(signatures[0].String())
+	if err != nil {
+		return SignedSweep{}, fmt.Errorf("%w: %v", ErrInvalidSweep, err)
+	}
 	return SignedSweep{
 		wire:      wire,
 		digest:    sha256.Sum256(wire),
-		txHash:    "0x" + hex.EncodeToString(signatures[0][:]),
+		txHash:    txHash,
 		feePayer:  plan.Treasury,
 		source:    plan.Source,
 		blockhash: plan.Blockhash,

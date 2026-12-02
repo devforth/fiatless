@@ -2,8 +2,9 @@ package solanaoutbound
 
 import (
 	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
+
+	chainsolana "fiatless/internal/chainsync/solana"
 
 	bin "github.com/gagliardetto/binary"
 	"github.com/gagliardetto/solana-go"
@@ -12,7 +13,7 @@ import (
 // Every field is a claim; only the bytes cannot have drifted from what was signed.
 type PersistedSweepEvidence struct {
 	WireBytes []byte
-	// First signature as 0x-prefixed lowercase hex.
+	// First signature, as ingestion spells it (base58).
 	TxHash               string
 	SHA256               [sha256.Size]byte
 	FeePayer             string
@@ -70,8 +71,8 @@ func VerifyPersistedSweep(evidence PersistedSweepEvidence) (VerifiedSweep, error
 	// Index 1 is the authority only because signers come first and the count is pinned at two.
 	source := transaction.Message.AccountKeys[1].String()
 
-	hash := "0x" + hex.EncodeToString(transaction.Signatures[0][:])
-	if evidence.TxHash != hash {
+	hash, err := chainsolana.NormalizeSignature(transaction.Signatures[0].String())
+	if err != nil || evidence.TxHash != hash {
 		return VerifiedSweep{}, fmt.Errorf(
 			"%w: the persisted hash is not the first signature of the persisted bytes",
 			ErrInvalidSweep)

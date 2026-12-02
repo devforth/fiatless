@@ -81,7 +81,7 @@ func TestABitcoinPayoutTheLedgerCannotCoverFailsOnItsFirstAttempt(t *testing.T) 
 		t.Run(name, func(t *testing.T) {
 			f := newOutboundFixture(t)
 			if coinSat > 0 {
-				f.fund(t, "0x"+nonPalindromicTxID, 0, coinSat)
+				f.fund(t, nonPalindromicTxID, 0, coinSat)
 			}
 			// 1 BTC less 0.999: short of the 0.005 payout.
 			f.adjust(t, "debit", "0.999")
@@ -113,7 +113,7 @@ func TestABitcoinPayoutTheTreasuryCannotFundWithItsFeeWaitsUnclaimed(t *testing.
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newOutboundFixture(t)
-			f.fund(t, "0x"+nonPalindromicTxID, 0, testCase.coinSat)
+			f.fund(t, nonPalindromicTxID, 0, testCase.coinSat)
 			node := &stubNode{outcome: SendAccepted}
 			f.asRuntime(t, node, &stubFees{rate: 10}, func(worker *Worker) {
 				f.cycles(t, worker, 3)
@@ -129,7 +129,7 @@ func TestABitcoinPayoutTheTreasuryCannotFundWithItsFeeWaitsUnclaimed(t *testing.
 func TestAFeeEstimateOutageSpendsNoAttempt(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	fees := &stubFees{err: errors.New("estimatesmartfee: Insufficient data")}
 	f.asRuntime(t, &stubNode{outcome: SendAccepted}, fees, func(worker *Worker) {
 		for cycle := 0; cycle < 12; cycle++ {
@@ -153,7 +153,7 @@ func TestAFeeEstimateOutageSpendsNoAttempt(t *testing.T) {
 func TestARequeuedBitcoinPayoutKeepsItsHoldsWhenTheLedgerFallsShort(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	execution := f.claim(t)
 	prepared, err := f.store.PrepareSignedTransaction(
 		context.Background(), execution.Lease, f.signer, f.request())
@@ -222,7 +222,7 @@ func freezeOnClaim(t *testing.T, db *gorm.DB) (stop func()) {
 func TestABitcoinPayoutWhoseAccountIsFrozenWaitsUnclaimedAndPaysOnceItThaws(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	f.setFrozen(t, true)
 	node := &stubNode{outcome: SendAccepted}
 	f.asRuntime(t, node, &stubFees{rate: 10}, func(worker *Worker) {
@@ -242,7 +242,7 @@ func TestABitcoinPayoutWhoseAccountIsFrozenWaitsUnclaimedAndPaysOnceItThaws(t *t
 func TestABitcoinPayoutFrozenAfterItsClaimIsDeferredAndWaits(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	stop := freezeOnClaim(t, f.db)
 	node := &stubNode{outcome: SendAccepted}
 	f.asRuntime(t, node, &stubFees{rate: 10}, func(worker *Worker) {
@@ -273,7 +273,7 @@ func TestABitcoinPayoutFrozenAfterItsClaimIsDeferredAndWaits(t *testing.T) {
 func TestABitcoinPayoutTheReservationGuardRefusesAfterItsClaimSpendsNoAttempt(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	stop := testutil.FallBehindAtReservation(t, f.db)
 	node := &stubNode{outcome: SendAccepted}
 	f.asRuntime(t, node, &stubFees{rate: 10}, func(worker *Worker) {

@@ -1,6 +1,7 @@
 package confirmationworker
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -654,7 +655,7 @@ func seedSolanaNetwork(t *testing.T, spl bool) *solanaReorgFixture {
 
 func seedSolanaCheckpoint(t *testing.T, fixture *solanaReorgFixture) {
 	t.Helper()
-	hash := "0x" + strings.Repeat("1", 64)
+	hash := solanago.HashFromBytes(bytes.Repeat([]byte{0x11}, 32)).String()
 	blockID := uuid.New()
 	mustExec(t, fixture.db, `
 		INSERT INTO chain_blocks (
@@ -740,14 +741,14 @@ func observeSolanaInclusion(
 	t *testing.T, fixture *solanaReorgFixture, txHash string, feeLamports int64, succeeded bool,
 ) uuid.UUID {
 	t.Helper()
-	blockHash := "0x" + strings.Repeat("8c", 32)
+	blockHash := solanago.HashFromBytes(bytes.Repeat([]byte{0x8c}, 32)).String()
 	blockID := uuid.New()
 	mustExec(t, fixture.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
 		) VALUES (?, ?, 11, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
-		blockID, fixture.blockchainID, blockHash, "0x"+strings.Repeat("8d", 32))
+		blockID, fixture.blockchainID, blockHash, solanago.HashFromBytes(bytes.Repeat([]byte{0x8d}, 32)).String())
 
 	policyID, required, version := confirmationPolicyHead(t, fixture.db, fixture.blockchainID)
 	feeDisplay := decimal.NewFromInt(feeLamports).Shift(-solanaDecimals).String()

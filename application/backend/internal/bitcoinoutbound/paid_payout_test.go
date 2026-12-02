@@ -14,7 +14,7 @@ import (
 	"gorm.io/gorm"
 )
 
-const paidElsewhere = "0x7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c"
+const paidElsewhere = "7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c"
 
 // Signs the payout over coins and hands it to a node, which takes it: a broadcast payout holding its coins.
 func (f *outboundFixture) broadcastSigned(t *testing.T, coins ...string) {
@@ -95,7 +95,7 @@ func TestAPayoutAnotherTransactionPaidIsConfirmedOnItAndCountedOnce(t *testing.T
 	t.Parallel()
 	f := newOutboundFixture(t)
 	f.openTreasuryBranch(t)
-	coin := "0x" + nonPalindromicTxID
+	coin := nonPalindromicTxID
 	f.broadcastSigned(t, coin)
 	spend := f.paidBy(t, paidElsewhere, []consolidationCoin{{outpoint: coin + ":0", address: f.treasury, sats: 900_000}},
 		398_000)
@@ -158,7 +158,7 @@ func TestAPayoutAnotherTransactionPaidIsConfirmedOnItAndCountedOnce(t *testing.T
 func TestTheSpentCoinsDoorPostsAPayingSpendTheLedgerHasNotCounted(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	coin := "0x" + nonPalindromicTxID
+	coin := nonPalindromicTxID
 	f.broadcastSigned(t, coin)
 	spend := f.paidBy(t, paidElsewhere, []consolidationCoin{{outpoint: coin + ":0", address: f.treasury, sats: 900_000}},
 		398_000)
@@ -183,7 +183,7 @@ func TestTheSpentCoinsDoorPostsAPayingSpendTheLedgerHasNotCounted(t *testing.T) 
 func TestTheSpentCoinsDoorPostsNothingACountCounted(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	coin := "0x" + nonPalindromicTxID
+	coin := nonPalindromicTxID
 	f.broadcastSigned(t, coin)
 	spend := f.paidBy(t, paidElsewhere, []consolidationCoin{{outpoint: coin + ":0", address: f.treasury, sats: 900_000}},
 		398_000)
@@ -211,7 +211,7 @@ func TestTheSpentCoinsDoorPostsNothingACountCounted(t *testing.T) {
 func TestAQueuedPayoutPaidByHandWithOneOfItsCoinsSettles(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	first, second := "0x"+nonPalindromicTxID, "0x"+strings.Repeat("7d", 32)
+	first, second := nonPalindromicTxID, strings.Repeat("7d", 32)
 	f.fund(t, first, 0, 300_000)
 	f.fund(t, second, 0, 299_999)
 	f.signAndLoseTheAnswer(t)
@@ -219,7 +219,7 @@ func TestAQueuedPayoutPaidByHandWithOneOfItsCoinsSettles(t *testing.T) {
 		 FROM withdrawals WHERE id = ?`, f.withdrawalID); got != "queued/2" {
 		t.Fatalf("premise: the payout is %s, want queued holding both coins", got)
 	}
-	other := "0x" + strings.Repeat("d4", 32)
+	other := strings.Repeat("d4", 32)
 	f.fund(t, other, 1, 400_000)
 	spend := f.paidBy(t, paidElsewhere, []consolidationCoin{
 		{outpoint: first + ":0", address: f.treasury, sats: 300_000},
@@ -264,7 +264,7 @@ func TestAQueuedPayoutPaidByHandWithOneOfItsCoinsSettles(t *testing.T) {
 func TestTheSettlingDoorRefusesWithoutAPayingSpend(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	coin := "0x" + nonPalindromicTxID
+	coin := nonPalindromicTxID
 	f.broadcastSigned(t, coin)
 	var refusal *ops.SpentPayoutRefusal
 	if _, err := f.settleSpent(t, true); !errors.As(err, &refusal) || refusal.Code != ops.SpenderNotProvenPaid {
@@ -299,7 +299,7 @@ func TestTheSettlingDoorRefusesWithoutAPayingSpend(t *testing.T) {
 func TestTheSchemaConfirmsAPayoutOnlyOnTheSpendThatPaidIt(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	coin := "0x" + nonPalindromicTxID
+	coin := nonPalindromicTxID
 	f.broadcastSigned(t, coin)
 	f.paidBy(t, paidElsewhere, []consolidationCoin{{outpoint: coin + ":0", address: f.treasury, sats: 900_000}}, 398_000)
 	for code, refused := range map[string]string{
@@ -321,7 +321,7 @@ func TestTheSchemaConfirmsAPayoutOnlyOnTheSpendThatPaidIt(t *testing.T) {
 
 	// One coin went to a spend that paid someone else and the other to one that paid the destination: never failed.
 	both := newOutboundFixture(t)
-	second := "0x" + strings.Repeat("7d", 32)
+	second := strings.Repeat("7d", 32)
 	both.broadcastSigned(t, coin, second)
 	both.observeSpend(t, foreignSpend, []string{coin + ":0"})
 	both.paidBy(t, paidElsewhere, []consolidationCoin{{outpoint: second + ":0", address: both.treasury,

@@ -2,7 +2,6 @@ package runtime_test
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -182,7 +181,7 @@ func nodeRendering(t *testing.T, transaction *solanago.Transaction) *solanarpc.D
 func signatureHash(seed byte) string {
 	var signature solanago.Signature
 	signature[0], signature[63] = seed, seed
-	return "0x" + hex.EncodeToString(signature[:])
+	return signature.String()
 }
 
 func seedNetwork(t *testing.T, db *gorm.DB) uuid.UUID {

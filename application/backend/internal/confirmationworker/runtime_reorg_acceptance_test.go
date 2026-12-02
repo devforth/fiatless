@@ -21,6 +21,7 @@ import (
 	xrplruntime "fiatless/internal/chainsync/xrpl/runtime"
 	"fiatless/internal/confirmationworker"
 	"fiatless/internal/tasks"
+	"fiatless/pkg/chainhash"
 	api "fiatless/pkg/proto/tron/api"
 	core "fiatless/pkg/proto/tron/core"
 
@@ -522,21 +523,19 @@ func (n *solanaForkNode) GetBlockWithOpts(
 	return block, nil
 }
 
-// Stored hashes are 0x-hex, not Solana's base58; feeding base58 back would fake a fork.
+// A stored hash (base58, as the scanner writes it) or a hex literal: one block either way.
 func solanaHash(t *testing.T, hash string) solanago.Hash {
 	if t != nil {
 		t.Helper()
 	}
-	raw, err := hex.DecodeString(strings.TrimPrefix(hash, "0x"))
-	if err != nil || len(raw) != 32 {
+	canonical, err := chainhash.Block(chainhash.Solana, hash)
+	if err != nil {
 		if t == nil {
-			panic("solana hash " + hash + " is not 32 hex bytes")
+			panic("solana hash " + hash + " is not a block hash: " + err.Error())
 		}
-		t.Fatalf("block hash %q is not 32 hex bytes: %v", hash, err)
+		t.Fatalf("block hash %q: %v", hash, err)
 	}
-	var value solanago.Hash
-	copy(value[:], raw)
-	return value
+	return solanago.MustHashFromBase58(canonical)
 }
 
 func xrplReorgConfig(owner string) xrplruntime.Config {
@@ -960,11 +959,9 @@ func (n *solanaForkNode) reappear(t *testing.T, orphaned orphanedTransaction, de
 
 func solanaSignature(t *testing.T, hash string) solanago.Signature {
 	t.Helper()
-	raw, err := hex.DecodeString(strings.TrimPrefix(hash, "0x"))
-	if err != nil || len(raw) != 64 {
-		t.Fatalf("Solana tx hash %q is not 64 hex bytes: %v", hash, err)
+	signature, err := solanago.SignatureFromBase58(hash)
+	if err != nil {
+		t.Fatalf("Solana tx hash %q is not a base58 signature: %v", hash, err)
 	}
-	var signature solanago.Signature
-	copy(signature[:], raw)
 	return signature
 }

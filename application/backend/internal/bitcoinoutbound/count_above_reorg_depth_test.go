@@ -90,35 +90,35 @@ func (f *outboundFixture) settledConsolidation(t *testing.T) (runID uuid.UUID, t
 // 1 under a scanner following five-deep reorgs: no runtime following that reorg composes there now.
 func TestNoBitcoinRuntimeFollowsAReorgAsDeepAsTheCount(t *testing.T) {
 	t.Parallel()
-	const coin = "0x" + nonPalindromicTxID + ":0"
+	const coin = nonPalindromicTxID + ":0"
 	for _, finding := range []struct {
 		name string
 		// Reaches the state the reorg harmed and reads it, with what it must read.
 		reach func(t *testing.T, f *outboundFixture) (got, want string)
 	}{
 		{"BV-1 a settled version whose sibling then lands", func(t *testing.T, f *outboundFixture) (string, string) {
-			f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+			f.fund(t, nonPalindromicTxID, 0, 900_000)
 			_, second := f.twoVersions(t)
 			f.observeSpend(t, second.TxID, []string{coin})
 			f.settleAsRuntime(t)
 			return f.reorgState(t), "confirmed tx=" + second.TxID + " cases= account=active"
 		}},
 		{"BV-2 a settled cheaper version", func(t *testing.T, f *outboundFixture) (string, string) {
-			f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+			f.fund(t, nonPalindromicTxID, 0, 900_000)
 			first, _ := f.twoVersions(t)
 			f.observeSpend(t, first.TxID, []string{coin})
 			f.settleAsRuntime(t)
 			return f.reorgState(t), "confirmed tx=" + first.TxID + " cases= account=active"
 		}},
 		{"BV-3 a version ingested before it settled", func(t *testing.T, f *outboundFixture) (string, string) {
-			f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+			f.fund(t, nonPalindromicTxID, 0, 900_000)
 			_, second := f.twoVersions(t)
 			f.observeSpend(t, second.TxID, []string{coin})
 			return f.scalar(t, `SELECT status || ' by ' || spent_by_txid FROM bitcoin_utxos WHERE txid = ? AND vout = 0`,
-				"0x"+nonPalindromicTxID), "spent by " + second.TxID
+				nonPalindromicTxID), "spent by " + second.TxID
 		}},
 		{"BV-4 a payout over a version's change", func(t *testing.T, f *outboundFixture) (string, string) {
-			f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+			f.fund(t, nonPalindromicTxID, 0, 900_000)
 			first, _ := f.twoVersions(t)
 			f.observeSpend(t, first.TxID, []string{coin})
 			mustExec(t, f.db, `
@@ -135,7 +135,7 @@ func TestNoBitcoinRuntimeFollowsAReorgAsDeepAsTheCount(t *testing.T) {
 				 WHERE w.id = ?`, f.withdrawalID), "broadcast over " + first.TxID + ":1"
 		}},
 		{"BV-5 a version the ingester passed", func(t *testing.T, f *outboundFixture) (string, string) {
-			f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+			f.fund(t, nonPalindromicTxID, 0, 900_000)
 			_, second := f.twoVersions(t)
 			f.observeSpend(t, second.TxID, []string{coin})
 			return f.scalar(t, `SELECT (cursor.next_position > landed.inclusion_position)::text

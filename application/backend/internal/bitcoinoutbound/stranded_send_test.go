@@ -40,7 +40,7 @@ func (n *lateRefusalNode) TestMempoolAccept(context.Context, []byte) (string, er
 // slow original's refusal can never be recorded over bytes a node took.
 func TestAStrandedPayoutSendIsClosedBeforeItGoesOutAgain(t *testing.T) {
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	dying, err := f.store.Claim(context.Background(), "worker-that-dies", []uuid.UUID{f.blockchainID},
 		1500*time.Millisecond)
 	if err != nil {
@@ -77,7 +77,7 @@ func TestAStrandedPayoutSendIsClosedBeforeItGoesOutAgain(t *testing.T) {
 // The slow original's late answer is another replica's to record: its worker logs it and the cycle succeeds.
 func TestALateAnswerToAClosedPayoutSendFailsNoCycle(t *testing.T) {
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	dying, err := f.store.Claim(context.Background(), "worker-that-dies", []uuid.UUID{f.blockchainID},
 		1500*time.Millisecond)
 	if err != nil {

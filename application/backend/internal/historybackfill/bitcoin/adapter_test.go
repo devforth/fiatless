@@ -27,7 +27,7 @@ const (
 	treasuryAddress = "tb1qqvpsxqcrqvpsxqcrqvpsxqcrqvpsxqcr7mrzn4"
 )
 
-// testHash is bare hex like Esplora; the canonical side is 0x-prefixed, and fixtures keep them apart.
+// testHash is bare lowercase hex, as Esplora and the canonical side both spell it.
 func testHash(seed byte) string {
 	raw := make([]byte, 32)
 	raw[31] = seed
@@ -129,8 +129,8 @@ func blockWith(
 	position uint64, observations ...chainbitcoin.Observation,
 ) scan.BlockEnvelope[chainbitcoin.Observation] {
 	return scan.BlockEnvelope[chainbitcoin.Observation]{
-		Position: position, Hash: "0x" + testHash(byte(position)),
-		ParentHash: "0x" + testHash(byte(position-1)),
+		Position: position, Hash: testHash(byte(position)),
+		ParentHash: testHash(byte(position - 1)),
 		BlockTime:  time.Unix(1700000000, 0).UTC(),
 		Observations: append(
 			[]chainbitcoin.Observation{coinbase(position)}, observations...),
@@ -141,7 +141,7 @@ func blockWith(
 func coinbase(position uint64) chainbitcoin.Observation {
 	return chainbitcoin.Observation{
 		TxID: testHash(byte(200 + position%50)), TransactionIndex: 0,
-		BlockHash: "0x" + testHash(byte(position)), BlockNumber: position,
+		BlockHash: testHash(byte(position)), BlockNumber: position,
 		BlockTime: time.Unix(1700000000, 0).UTC(), IsCoinbase: true,
 		Outputs: []chainbitcoin.Output{{Index: 0, Address: foreignAddress, ValueSat: 5_000_000_000}},
 	}
@@ -150,7 +150,7 @@ func coinbase(position uint64) chainbitcoin.Observation {
 func deposit(position uint64, seed byte, valueSat int64) chainbitcoin.Observation {
 	return chainbitcoin.Observation{
 		TxID: testHash(seed), TransactionIndex: 1,
-		BlockHash: "0x" + testHash(byte(position)), BlockNumber: position,
+		BlockHash: testHash(byte(position)), BlockNumber: position,
 		BlockTime: time.Unix(1700000000, 0).UTC(),
 		Inputs: []chainbitcoin.Input{{
 			PrevTxID: testHash(seed + 100), PrevVout: 0,
@@ -163,7 +163,7 @@ func deposit(position uint64, seed byte, valueSat int64) chainbitcoin.Observatio
 func spend(position uint64, seed, fundingSeed byte, valueSat int64) chainbitcoin.Observation {
 	return chainbitcoin.Observation{
 		TxID: testHash(seed), TransactionIndex: 1,
-		BlockHash: "0x" + testHash(byte(position)), BlockNumber: position,
+		BlockHash: testHash(byte(position)), BlockNumber: position,
 		BlockTime: time.Unix(1700000000, 0).UTC(),
 		Inputs: []chainbitcoin.Input{{
 			PrevTxID: testHash(fundingSeed), PrevVout: 0,
@@ -179,7 +179,7 @@ func boundaryJSON(t *testing.T, position int64) historybackfill.Boundary {
 	t.Helper()
 	raw, err := json.Marshal(map[string]any{
 		"position":           position,
-		"block_hash":         "0x" + testHash(9),
+		"block_hash":         testHash(9),
 		"checkpoint_id":      uuid.New().String(),
 		"checkpoint_version": 1,
 		"checkpoint_stream":  "live:bitcoin:canonical:v1",
@@ -307,12 +307,12 @@ func TestTheImportProducesOutpointsNotMovements(t *testing.T) {
 	}
 	keys := effectKeys(batchOf(t, page))
 
-	creation := "0x" + testHash(1) + " out:0"
+	creation := testHash(1) + " out:0"
 	if keys[creation] != walletAddress {
 		t.Fatalf("effects %v carry no %q for this wallet; without the exact outpoint "+
 			"the coin can never enter bitcoin_utxos", keys, creation)
 	}
-	consumption := "0x" + testHash(3) + " in:0x" + testHash(1) + ":0"
+	consumption := testHash(3) + " in:" + testHash(1) + ":0"
 	if keys[consumption] != walletAddress {
 		t.Fatalf("effects %v carry no %q; a pre-cutover spend that is not imported "+
 			"leaves the wallet holding money the chain already took", keys, consumption)
@@ -495,7 +495,7 @@ func TestTheIndexNeverSuppliesTheContents(t *testing.T) {
 func TestOnlyThisWalletsTransactionsAreImported(t *testing.T) {
 	stranger := chainbitcoin.Observation{
 		TxID: testHash(7), TransactionIndex: 2,
-		BlockHash: "0x" + testHash(144), BlockNumber: 900,
+		BlockHash: testHash(144), BlockNumber: 900,
 		BlockTime: time.Unix(1700000000, 0).UTC(),
 		Inputs: []chainbitcoin.Input{{
 			PrevTxID: testHash(60), PrevVout: 0,
@@ -522,7 +522,7 @@ func TestOnlyThisWalletsTransactionsAreImported(t *testing.T) {
 	if len(batch.Transactions) != 1 {
 		t.Fatalf("imported %d transactions, want only this wallet's", len(batch.Transactions))
 	}
-	if batch.Transactions[0].TxHash != "0x"+testHash(1) {
+	if batch.Transactions[0].TxHash != testHash(1) {
 		t.Fatalf("imported %s, want this wallet's deposit", batch.Transactions[0].TxHash)
 	}
 }
@@ -531,7 +531,7 @@ func TestABoundaryFromAnotherStreamIsRefused(t *testing.T) {
 	adapter, blockchainID := newTestAdapter(t, &stubDiscovery{}, &stubBlocks{})
 	job := testJob(t, blockchainID, 1000, nil)
 	raw, err := json.Marshal(map[string]any{
-		"position": 1000, "block_hash": "0x" + testHash(9),
+		"position": 1000, "block_hash": testHash(9),
 		"checkpoint_id": uuid.New().String(), "checkpoint_version": 1,
 		"checkpoint_stream": "live:evm:canonical:v1",
 	})

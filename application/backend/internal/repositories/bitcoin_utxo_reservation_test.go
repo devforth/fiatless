@@ -16,7 +16,7 @@ import (
 func TestOneOutpointIsOneRow(t *testing.T) {
 	t.Parallel()
 	fixture := seedBitcoinUTXOFixture(t)
-	txid := "0x" + strings.Repeat("a1", 32)
+	txid := strings.Repeat("a1", 32)
 
 	if err := fixture.insertUTXO(txid, 0, 100_000); err != nil {
 		t.Fatalf("the first coin was refused: %v", err)
@@ -36,7 +36,7 @@ func TestOneOutpointIsOneRow(t *testing.T) {
 func TestAnOutpointCanOnlyBeReservedOnce(t *testing.T) {
 	t.Parallel()
 	fixture := seedBitcoinUTXOFixture(t)
-	txid := "0x" + strings.Repeat("b2", 32)
+	txid := strings.Repeat("b2", 32)
 	if err := fixture.insertUTXO(txid, 0, 250_000); err != nil {
 		t.Fatal(err)
 	}
@@ -55,8 +55,8 @@ func TestAnOutpointCanOnlyBeReservedOnce(t *testing.T) {
 func TestACoinAndItsReservationAgreeOnStatus(t *testing.T) {
 	t.Parallel()
 	fixture := seedBitcoinUTXOFixture(t)
-	subject := "0x" + strings.Repeat("c3", 32)
-	other := "0x" + strings.Repeat("c4", 32)
+	subject := strings.Repeat("c3", 32)
+	other := strings.Repeat("c4", 32)
 	if err := fixture.insertUTXO(subject, 0, 10_000); err != nil {
 		t.Fatal(err)
 	}
@@ -93,8 +93,8 @@ func TestACoinAndItsReservationAgreeOnStatus(t *testing.T) {
 func TestACoinCannotPointAtATerminalReservation(t *testing.T) {
 	t.Parallel()
 	fixture := seedBitcoinUTXOFixture(t)
-	held := "0x" + strings.Repeat("d1", 32)
-	free := "0x" + strings.Repeat("d2", 32)
+	held := strings.Repeat("d1", 32)
+	free := strings.Repeat("d2", 32)
 	if err := fixture.insertUTXO(held, 0, 11_000); err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestACoinCannotPointAtATerminalReservation(t *testing.T) {
 func TestTheOutpointAndItsValueAreImmutable(t *testing.T) {
 	t.Parallel()
 	fixture := seedBitcoinUTXOFixture(t)
-	txid := "0x" + strings.Repeat("d4", 32)
+	txid := strings.Repeat("d4", 32)
 	if err := fixture.insertUTXO(txid, 0, 77_000); err != nil {
 		t.Fatal(err)
 	}
@@ -164,11 +164,11 @@ func TestTheOutpointAndItsValueAreImmutable(t *testing.T) {
 func TestASpentCoinCannotComeBack(t *testing.T) {
 	t.Parallel()
 	fixture := seedBitcoinUTXOFixture(t)
-	txid := "0x" + strings.Repeat("e5", 32)
+	txid := strings.Repeat("e5", 32)
 	if err := fixture.insertUTXO(txid, 0, 5_000); err != nil {
 		t.Fatal(err)
 	}
-	spender := "0x" + strings.Repeat("f6", 32)
+	spender := strings.Repeat("f6", 32)
 	if err := fixture.db.Exec(`
 		UPDATE bitcoin_utxos
 		   SET status = 'spent', spent_by_txid = ?, spent_at = clock_timestamp(),
@@ -193,7 +193,7 @@ func TestASpentCoinCannotComeBack(t *testing.T) {
 func TestAReservationCannotOutliveItsCoins(t *testing.T) {
 	t.Parallel()
 	fixture := seedBitcoinUTXOFixture(t)
-	txid := "0x" + strings.Repeat("a7", 32)
+	txid := strings.Repeat("a7", 32)
 	if err := fixture.insertUTXO(txid, 0, 30_000); err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +241,7 @@ func TestAReservationCannotOutliveItsCoins(t *testing.T) {
 func TestReservationTotalsMustEqualItsCoins(t *testing.T) {
 	t.Parallel()
 	fixture := seedBitcoinUTXOFixture(t)
-	txid := "0x" + strings.Repeat("b8", 32)
+	txid := strings.Repeat("b8", 32)
 	if err := fixture.insertUTXO(txid, 0, 40_000); err != nil {
 		t.Fatal(err)
 	}
@@ -276,14 +276,14 @@ func TestAWithdrawalGetsAtMostOneActiveReservation(t *testing.T) {
 	fixture := seedBitcoinUTXOFixture(t)
 	withdrawal := fixture.seedWithdrawal(t)
 
-	first := "0x" + strings.Repeat("c9", 32)
+	first := strings.Repeat("c9", 32)
 	if err := fixture.insertUTXO(first, 0, 60_000); err != nil {
 		t.Fatal(err)
 	}
 	fixture.reserveCoins(t, "withdrawal", &withdrawal, map[string]int64{first: 60_000})
 
 	// Individually valid in every other way: only the partial unique index refuses it.
-	second := "0x" + strings.Repeat("ca", 32)
+	second := strings.Repeat("ca", 32)
 	if err := fixture.insertUTXO(second, 0, 70_000); err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +358,7 @@ func TestTheUTXOSetRequiresProvenance(t *testing.T) {
 			id, blockchain_id, txid, vout, address, script_pubkey, amount_sat,
 			observed_position, status
 		) VALUES (?, ?, ?, 0, 'bc1qtest', '\x0014'::bytea, 1000, 1, 'available')`,
-		uuid.New(), fixture.blockchainID, "0x"+strings.Repeat("db", 32),
+		uuid.New(), fixture.blockchainID, strings.Repeat("db", 32),
 	).Error
 	if err == nil {
 		t.Fatal("a coin was inserted with no block or transaction provenance")
@@ -369,16 +369,16 @@ func TestTheUTXOSetRequiresProvenance(t *testing.T) {
 	}
 }
 
-// Bitcoin txids are stored 0x-prefixed lowercase; another spelling would be a second identity for one coin.
+// Bitcoin txids are stored as Core spells them, bare lowercase; another spelling would be a second identity for one coin.
 func TestTheTxidStaysOnOneSpelling(t *testing.T) {
 	t.Parallel()
 	fixture := seedBitcoinUTXOFixture(t)
 	bare := strings.Repeat("ab", 32)
 	for name, txid := range map[string]string{
-		"bare hex":      bare,
-		"uppercase":     "0x" + strings.ToUpper(bare),
-		"truncated":     "0x" + strings.Repeat("ab", 31),
-		"the zero hash": "0x" + strings.Repeat("00", 32),
+		"0x-prefixed":   "0x" + bare,
+		"uppercase":     strings.ToUpper(bare),
+		"truncated":     strings.Repeat("ab", 31),
+		"the zero hash": strings.Repeat("00", 32),
 	} {
 		err := fixture.insertUTXO(txid, 0, 1000)
 		if err == nil {
@@ -388,7 +388,7 @@ func TestTheTxidStaysOnOneSpelling(t *testing.T) {
 			t.Fatalf("a %s txid was refused by %q, want ck_bitcoin_utxos_txid: %v", name, got, err)
 		}
 	}
-	if err := fixture.insertUTXO("0x"+bare, 0, 1000); err != nil {
+	if err := fixture.insertUTXO(bare, 0, 1000); err != nil {
 		t.Fatalf("the canonical spelling was refused: %v", err)
 	}
 }
@@ -425,14 +425,14 @@ func seedBitcoinUTXOFixture(t *testing.T) bitcoinUTXOFixture {
 		t.Fatalf("provision the canonical Bitcoin configuration: %v", err)
 	}
 
-	blockHash := "0x" + strings.Repeat("11", 32)
+	blockHash := strings.Repeat("11", 32)
 	blockID := uuid.New()
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
 			status, finality, created_at, updated_at
 		) VALUES (?, ?, 1, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
-		blockID, blockchainID, blockHash, "0x"+strings.Repeat("22", 32))
+		blockID, blockchainID, blockHash, strings.Repeat("22", 32))
 
 	var policyHead struct {
 		PolicyID uuid.UUID `gorm:"column:policy_id"`
@@ -454,7 +454,7 @@ func seedBitcoinUTXOFixture(t *testing.T) bitcoinUTXOFixture {
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
 		) VALUES (?, ?, ?, ?, 1, ?, 'confirmed', ?, 1, 'count', 1, 1, 0, 100,
 			now(), now(), false, now(), now())`,
-		chainTxID, blockchainID, "0x"+strings.Repeat("33", 32), blockID,
+		chainTxID, blockchainID, strings.Repeat("33", 32), blockID,
 		blockHash, policyHead.PolicyID)
 
 	return bitcoinUTXOFixture{

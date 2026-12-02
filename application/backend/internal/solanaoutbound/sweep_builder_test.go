@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"fiatless/pkg/chainhash"
+
 	bin "github.com/gagliardetto/binary"
 	solanago "github.com/gagliardetto/solana-go"
 	associatedtokenaccount "github.com/gagliardetto/solana-go/programs/associated-token-account"
@@ -247,13 +249,12 @@ func assertSweepIdentity(
 	t *testing.T, signed SignedSweep, decoded decodedSweep, treasury, source *KeySigner,
 ) {
 	t.Helper()
-	want := "0x" + strings.ToLower(hexOf(decoded.transaction.Signatures[0][:]))
+	want := decoded.transaction.Signatures[0].String()
 	if signed.TxHash() != want {
 		t.Fatalf("the recorded identity is %q, want %q", signed.TxHash(), want)
 	}
-	if len(signed.TxHash()) != 130 {
-		t.Fatalf("a Solana identity is 0x plus 128 hex characters, got %d",
-			len(signed.TxHash()))
+	if !chainhash.ValidTransaction(chainhash.Solana, signed.TxHash()) {
+		t.Fatalf("a Solana identity is its first signature in base58, got %q", signed.TxHash())
 	}
 
 	identity := signed.ProtocolIdentity()

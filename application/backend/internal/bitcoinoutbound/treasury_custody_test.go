@@ -15,7 +15,7 @@ import (
 // A consolidation that landed at block 6 with the treasury's credit, and nothing linked yet.
 func (f *outboundFixture) landedConsolidation(t *testing.T) *Worker {
 	t.Helper()
-	f.fundDeposit(t, 21, "0x"+strings.Repeat("a1", 32), 0, 400_000)
+	f.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
 	settings := f.sweepSettings()
 	worker := f.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
 	if err := worker.OpenSweep(context.Background(), f.sweepNetwork(), settings); err != nil {
@@ -27,11 +27,11 @@ func (f *outboundFixture) landedConsolidation(t *testing.T) *Worker {
 	txid := f.scalar(t, `SELECT txid FROM bitcoin_sweep_intents WHERE blockchain_id = ?`, f.blockchainID)
 	credit := f.scalar(t, `
 		SELECT trim_scale(treasury_sat::numeric / 100000000)::text FROM bitcoin_sweep_intents WHERE txid = ?`, txid)
-	blockID, blockHash, transactionID, eventID := uuid.New(), "0x"+strings.Repeat("66", 32), uuid.New(), uuid.New()
+	blockID, blockHash, transactionID, eventID := uuid.New(), strings.Repeat("66", 32), uuid.New(), uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
 		VALUES (?, ?, 6, ?, ?, now(), 'canonical', 'finalized')`,
-		blockID, f.blockchainID, blockHash, "0x"+strings.Repeat("22", 32))
+		blockID, f.blockchainID, blockHash, strings.Repeat("22", 32))
 	mustExec(t, f.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state,

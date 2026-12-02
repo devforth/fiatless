@@ -46,7 +46,7 @@ func assertPostgresRefusal(t *testing.T, err error, code, message string) {
 
 func TestAnAcceptedBitcoinSendThatNeverLandsIsFencedOnceAttemptsRunOut(t *testing.T) {
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	f.acceptedSend(t)
 	mustExec(t, f.db, `
 		UPDATE withdrawals SET max_attempts = attempt_count, updated_at = clock_timestamp()
@@ -82,7 +82,7 @@ func TestAnAcceptedBitcoinSendThatNeverLandsIsFencedOnceAttemptsRunOut(t *testin
 func TestAnAcceptedBitcoinSendThatNeverLandsCannotBeRequeuedUntilTheSchemaAdmitsIt(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	f.fund(t, "0x"+nonPalindromicTxID, 0, 900_000)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	f.acceptedSend(t)
 	networks := []uuid.UUID{f.blockchainID}
 	ctx := context.Background()

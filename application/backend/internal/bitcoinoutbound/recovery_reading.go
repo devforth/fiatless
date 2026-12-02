@@ -33,7 +33,7 @@ func (n *NodeRPC) MempoolSpenders(ctx context.Context, outpoints []Outpoint) ([]
 	}
 	asked := make([]map[string]any, 0, len(outpoints))
 	for _, outpoint := range outpoints {
-		asked = append(asked, map[string]any{"txid": strings.TrimPrefix(outpoint.TxID, "0x"), "vout": outpoint.Vout})
+		asked = append(asked, map[string]any{"txid": outpoint.TxID, "vout": outpoint.Vout})
 	}
 	raw, err := n.client.Call(ctx, "gettxspendingprevout", asked)
 	if err != nil {
@@ -52,7 +52,7 @@ func (n *NodeRPC) MempoolSpenders(ctx context.Context, outpoints []Outpoint) ([]
 	for index, answer := range answers {
 		// Core answers each outpoint where it was asked: one repeated or left out would read as unspent.
 		if asked := outpoints[index]; answer.Vout == nil || *answer.Vout != asked.Vout ||
-			!strings.EqualFold(strings.TrimPrefix(answer.TxID, "0x"), strings.TrimPrefix(asked.TxID, "0x")) {
+			!strings.EqualFold(answer.TxID, asked.TxID) {
 			return nil, fmt.Errorf("bitcoin gettxspendingprevout answered for another outpoint than %s:%d at %d",
 				asked.TxID, asked.Vout, index)
 		}
