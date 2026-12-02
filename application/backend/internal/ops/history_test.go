@@ -254,19 +254,19 @@ func seedHistoryOpsNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
 		&models.Blockchain{ID: networkID, ChainID: chainID, Name: "History Net",
 			Symbol: "HIS", Network: models.BlockchainNetwork(models.SolanaDevnet)},
 		&models.AssetAllowlistRevision{BlockchainID: networkID, Revision: 1,
-			Manifest:   datatypes.JSON([]byte(`[{"asset_id":"` + assetID.String() + `"}]`)),
-			AssetCount: 1, ContentHash: "sha256:hist-" + networkID.String(),
-			CreatedBy: "history-ops-test", ActivatedAt: now, CreatedAt: now},
+			Manifest:    datatypes.JSON([]byte(`[{"asset_id":"` + assetID.String() + `"}]`)),
+			ContentHash: "sha256:hist-" + networkID.String(),
+			CreatedBy:   "history-ops-test", ActivatedAt: now, CreatedAt: now},
 		&models.CanonicalAsset{ID: assetID, CoinID: coinID, BlockchainID: networkID,
 			AssetKey: "native", Standard: models.AssetStandardNative,
 			AmountModel: "atomic_integer", Decimals: &decimals,
 			Identity:           datatypes.JSON([]byte(`{"kind":"native"}`)),
-			RegisteredRevision: 1, CreatedAt: now, UpdatedAt: now},
+			RegisteredRevision: 1, CreatedAt: now},
 		// The requested-asset trigger reads chain_asset_states; without an active deposit-enabled row it refuses misleadingly.
 		&models.ChainAssetState{ChainAssetID: assetID, BlockchainID: networkID,
 			State: models.ChainAssetStateActive, DepositEnabled: true,
-			AllowlistRevision: 1, VerifiedPosition: &verified,
-			Verification: datatypes.JSON([]byte(`{"test":true}`))},
+			VerifiedPosition: &verified,
+			Verification:     datatypes.JSON([]byte(`{"test":true}`))},
 	} {
 		if err := db.Omit(clause.Associations).Create(row).Error; err != nil {
 			t.Fatalf("seed %T: %v", row, err)
@@ -339,9 +339,9 @@ func seedHistoryOpsWallet(
 	}
 	if err := db.Exec(`
 		INSERT INTO deposit_wallet_requested_assets (
-			deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision
+			deposit_wallet_id, blockchain_id, chain_asset_id
 		)
-		SELECT ?, ?, asset.id, 1 FROM chain_assets AS asset
+		SELECT ?, ?, asset.id FROM chain_assets AS asset
 		WHERE asset.blockchain_id = ? AND asset.asset_key = 'native'
 	`, walletID, networkID, networkID).Error; err != nil {
 		t.Fatalf("seed requested asset: %v", err)
@@ -385,10 +385,10 @@ func seedHistoryOpsStreamJob(
 		return tx.Exec(`
 			INSERT INTO history_backfill_job_assets (
 				history_backfill_job_id, deposit_wallet_id, blockchain_id,
-				chain_asset_id, allowlist_revision
+				chain_asset_id
 			)
 			SELECT ?, requested.deposit_wallet_id, requested.blockchain_id,
-			       requested.chain_asset_id, requested.allowlist_revision
+			       requested.chain_asset_id
 			FROM deposit_wallet_requested_assets AS requested
 			WHERE requested.deposit_wallet_id = ?
 		`, jobID, walletID).Error

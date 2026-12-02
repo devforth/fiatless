@@ -117,6 +117,15 @@ func TestAdmitAndEnableMakesATokenUsable(t *testing.T) {
 	if audits != 2 {
 		t.Fatalf("expected an audit row per action, got %d", audits)
 	}
+	// The asset's state keeps no block hash: the enable's audit is its one stored copy.
+	var hash string
+	if err := db.Raw(`SELECT COALESCE(after_state->>'verified_block_hash', '') FROM audit_events
+		WHERE target_id = ? AND action = 'chain_asset.enable'`, admitted.ChainAssetID.String()).Scan(&hash).Error; err != nil {
+		t.Fatal(err)
+	}
+	if enabled.VerifiedHash == "" || hash != enabled.VerifiedHash {
+		t.Fatalf("the enable's audit holds block hash %q, want the verified %q", hash, enabled.VerifiedHash)
+	}
 }
 
 func TestEnableRefusesAnAssetNobodyAdmitted(t *testing.T) {

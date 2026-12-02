@@ -46,13 +46,13 @@ func requestERC20(t *testing.T, fixture *enrollmentFixture, walletID uuid.UUID) 
 	mustCreate(t, fixture.db, &models.ChainAssetState{
 		ChainAssetID: assetID, BlockchainID: fixture.blockchainID,
 		State: models.ChainAssetStateActive, DepositEnabled: true,
-		WithdrawEnabled: true, AllowlistRevision: 1,
+		WithdrawEnabled:  true,
 		VerifiedPosition: &verifiedPosition,
 		Verification:     datatypes.JSON([]byte(`{"test":true}`)),
 	})
 	mustCreate(t, fixture.db, &models.DepositWalletRequestedAsset{
 		DepositWalletID: walletID, BlockchainID: fixture.blockchainID,
-		ChainAssetID: assetID, AllowlistRevision: 1, CreatedAt: time.Now().UTC(),
+		ChainAssetID: assetID, CreatedAt: time.Now().UTC(),
 	})
 }
 

@@ -140,7 +140,7 @@ func AdmitCanonicalAsset(
 
 		if err := insertAllowlistRevision(tx, allowlistRevisionRow{
 			BlockchainID: normalized.BlockchainID, Revision: revision,
-			Manifest: manifest, AssetCount: len(entries), ContentHash: contentHash,
+			Manifest: manifest, ContentHash: contentHash,
 			CreatedBy: normalized.Owner, ActivatedAt: now, Now: now,
 		}); err != nil {
 			return err
@@ -291,7 +291,6 @@ type allowlistRevisionRow struct {
 	BlockchainID uuid.UUID
 	Revision     int64
 	Manifest     datatypes.JSON
-	AssetCount   int
 	ContentHash  string
 	CreatedBy    string
 	ActivatedAt  time.Time
@@ -301,8 +300,7 @@ type allowlistRevisionRow struct {
 func insertAllowlistRevision(tx *gorm.DB, row allowlistRevisionRow) error {
 	// No ON CONFLICT: a collision means another admission won the race.
 	result := tx.Create(&models.AssetAllowlistRevision{
-		BlockchainID: row.BlockchainID, Revision: row.Revision,
-		Manifest: row.Manifest, AssetCount: row.AssetCount,
+		BlockchainID: row.BlockchainID, Revision: row.Revision, Manifest: row.Manifest,
 		ContentHash: row.ContentHash, CreatedBy: row.CreatedBy,
 		ActivatedAt: row.ActivatedAt, CreatedAt: row.Now,
 	})
@@ -326,7 +324,7 @@ func insertAdmittedAsset(
 		Standard:    models.AssetStandard(asset.Asset.Standard().String()),
 		AmountModel: asset.AmountModel, Decimals: admittedDecimals(asset),
 		Identity: datatypes.JSON(asset.Asset.IdentityJSON()), RegisteredRevision: revision,
-		CreatedAt: now, UpdatedAt: now,
+		CreatedAt: now,
 	}).Error; err != nil {
 		return fmt.Errorf("create canonical asset %s: %w", assetKey, err)
 	}
@@ -336,9 +334,8 @@ func insertAdmittedAsset(
 		ChainAssetID: chainAssetID, BlockchainID: asset.BlockchainID,
 		State: models.ChainAssetStatePendingValidation, ReasonCode: &reason,
 		DepositEnabled: false, WithdrawEnabled: false,
-		AllowlistRevision: revision,
-		Verification:      datatypes.JSON([]byte(`{"source":"asset_admission_v1"}`)),
-		CreatedAt:         now, UpdatedAt: now,
+		Verification: datatypes.JSON([]byte(`{"source":"asset_admission_v1"}`)),
+		CreatedAt:    now, UpdatedAt: now,
 	}).Error; err != nil {
 		return fmt.Errorf("create chain asset state %s: %w", assetKey, err)
 	}

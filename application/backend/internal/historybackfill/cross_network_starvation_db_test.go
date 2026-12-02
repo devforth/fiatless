@@ -21,9 +21,9 @@ func TestAPoisonedWalletCannotStarveTheOtherNetworksOfTheSamePass(t *testing.T) 
 	ctx := context.Background()
 	base := time.Now().UTC().Add(-time.Hour)
 
-	// Oldest, so the scan reaches it first; its revision-2 asset is a retryable failure that persists.
-	poisoned := fixture.seedWallet(t, "poisoned-network-a", base, 0)
-	requestRevisionTwoAsset(t, fixture, poisoned)
+	// Oldest, so the scan reaches it first; its retryable failure persists.
+	poisoned := fixture.seedWallet(t, "poisoned-network-a", base, 1)
+	poisonWalletEnrollment(t, fixture, poisoned)
 
 	healthy := fixture.seedWalletOn(t, second, "healthy-network-b", base.Add(time.Second), 1)
 
@@ -37,7 +37,7 @@ func TestAPoisonedWalletCannotStarveTheOtherNetworksOfTheSamePass(t *testing.T) 
 
 	result, err := enqueuer.EnqueueExistingWallets(
 		ctx, fixture.db, []uuid.UUID{fixture.blockchainID, second.blockchainID}, 5)
-	if err == nil || !strings.Contains(err.Error(), "history_allowlist_not_scanner_ready") {
+	if err == nil || !strings.Contains(err.Error(), "poisoned wallet") {
 		t.Fatalf("pass error = %v, want the poisoned wallet's retryable reason "+
 			"reported rather than swallowed", err)
 	}
@@ -82,7 +82,7 @@ func (f *enrollmentFixture) secondNetwork(t *testing.T) enrollmentNetwork {
 	})
 	mustCreate(t, f.db, &models.AssetAllowlistRevision{
 		BlockchainID: blockchainID, Revision: 1,
-		Manifest: datatypes.JSON([]byte(`[]`)), AssetCount: 0,
+		Manifest:    datatypes.JSON([]byte(`[]`)),
 		ContentHash: fmt.Sprintf("sha256:enroll2-%s-1", blockchainID),
 		CreatedBy:   "enrollment-test", ActivatedAt: now,
 	})
@@ -98,7 +98,7 @@ func (f *enrollmentFixture) secondNetwork(t *testing.T) enrollmentNetwork {
 	mustCreate(t, f.db, &models.ChainAssetState{
 		ChainAssetID: assetID, BlockchainID: blockchainID,
 		State: models.ChainAssetStateActive, DepositEnabled: true,
-		WithdrawEnabled: true, AllowlistRevision: 1,
+		WithdrawEnabled:  true,
 		VerifiedPosition: &verifiedPosition,
 		Verification:     datatypes.JSON([]byte(`{"test":true}`)),
 	})
@@ -121,7 +121,7 @@ func (f *enrollmentFixture) secondNetwork(t *testing.T) enrollmentNetwork {
 
 func (f *enrollmentFixture) seedWalletOn(
 	t *testing.T, network enrollmentNetwork,
-	label string, createdAt time.Time, assetRevision int64,
+	label string, createdAt time.Time, requests int64,
 ) uuid.UUID {
 	t.Helper()
 	f.index++
@@ -141,11 +141,11 @@ func (f *enrollmentFixture) seedWalletOn(
 		MaxAttempts:       5, RequestedBy: "enrollment-test",
 		CompletedAt: &createdAt, CreatedAt: createdAt, UpdatedAt: createdAt,
 	})
-	if assetRevision > 0 {
+	if requests > 0 {
 		mustCreate(t, f.db, &models.DepositWalletRequestedAsset{
 			DepositWalletID: walletID, BlockchainID: network.blockchainID,
-			ChainAssetID: network.assetID, AllowlistRevision: assetRevision,
-			CreatedAt: createdAt,
+			ChainAssetID: network.assetID,
+			CreatedAt:    createdAt,
 		})
 	}
 	return walletID

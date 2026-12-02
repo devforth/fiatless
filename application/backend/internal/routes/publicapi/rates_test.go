@@ -72,9 +72,9 @@ func TestRatesReadPersistedDataWhenCollectionIsDisabledAndExpireAtReadTime(t *te
 	now := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
 	price := decimal.RequireFromString("9007199254740993.123456789")
 	store := &fakeRateStore{now: now, observations: []rates.Observation{
-		{CoinCode: "btc", Provider: "bitfinex", Instrument: "tBTCUSD", QuoteCurrency: "USD", Price: price, SourceUpdatedAt: &now, ReceivedAt: now},
-		{CoinCode: "btc", Provider: "btse", Instrument: "BTC-USD", QuoteCurrency: "USD", Price: price, ReceivedAt: now},
-		{CoinCode: "btc", Provider: "kraken", Instrument: "XBTUSD", QuoteCurrency: "USD", Price: price, SourceUpdatedAt: &now, ReceivedAt: now},
+		{CoinCode: "btc", Provider: "bitfinex", Instrument: "tBTCUSD", Price: price, SourceUpdatedAt: &now, ReceivedAt: now},
+		{CoinCode: "btc", Provider: "btse", Instrument: "BTC-USD", Price: price, ReceivedAt: now},
+		{CoinCode: "btc", Provider: "kraken", Instrument: "XBTUSD", Price: price, SourceUpdatedAt: &now, ReceivedAt: now},
 	}}
 	policy := rates.DefaultPolicy()
 	handler := NewRatesHandler(store, policy, false)

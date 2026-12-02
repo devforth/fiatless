@@ -58,7 +58,7 @@ func TestTheConfirmationPolicyDoorRecordsTheKeyAndRefusesAnAmbiguousBody(t *test
 	head := func() string {
 		var value string
 		if err := db.Raw(`SELECT head.policy_version || '/' || policy.required_confirmation_count || '/' ||
-			       policy.created_by || '/' || head.activated_by
+			       policy.created_by
 			  FROM confirmation_policy_heads AS head JOIN confirmation_policies AS policy ON policy.id = head.policy_id
 			 WHERE head.blockchain_id = ?`, tron).Row().Scan(&value); err != nil {
 			t.Fatal(err)
@@ -86,8 +86,8 @@ func TestTheConfirmationPolicyDoorRecordsTheKeyAndRefusesAnAmbiguousBody(t *test
 	if err := set(`{"required_confirmation_count": 30, "change_reason": "raise Nile to 30"}`); err != nil {
 		t.Fatalf("set the policy: %v", err)
 	}
-	if got := head(); got != "2/30/operator:policy-key/operator:policy-key" {
-		t.Fatalf("the policy reads %s, want version 2 at 30 created and activated by operator:policy-key", got)
+	if got := head(); got != "2/30/operator:policy-key" {
+		t.Fatalf("the policy reads %s, want version 2 at 30 created by operator:policy-key", got)
 	}
 	rows := doorAuditRows(t, db, "confirmation_policy.configure", tron.String())
 	if len(rows) != 1 || rows[0].ActorID != "operator:policy-key" ||

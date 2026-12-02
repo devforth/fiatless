@@ -14,7 +14,6 @@ type ChainRuntimeIdentity struct {
 	ActivatedAt  time.Time
 	CreatedBy    string
 	ChangeReason string
-	CreatedAt    time.Time
 	Blockchain   Blockchain `gorm:"foreignKey:BlockchainID"`
 }
 

@@ -15,10 +15,10 @@ import (
 // treasury read as underfunded. That mint's payouts now wait unclaimed as a node wait; SOL and the other mint pay.
 func TestAMintTheNodeDoesNotAnswerHoldsOnlyItsOwnPayouts(t *testing.T) {
 	f, tokens := newSPLFixtureOf(t, 2)
-	paid, unread := f.withdrawalID, f.seedWithdrawalOf(t, tokens[1].assetID, 2, destinationPubkey, "1", "wallet_owner")
+	paid, unread := f.withdrawalID, f.seedWithdrawalOf(t, tokens[1].assetID, destinationPubkey, "1", "wallet_owner")
 	// Past the project's 100: the ledger's answer needs no node, so it still fails by name at once.
-	uncovered := f.seedWithdrawalOf(t, tokens[1].assetID, 2, destinationPubkey, "500", "wallet_owner")
-	sol := f.seedWithdrawalOf(t, f.nativeAssetID, 1, destinationPubkey, "0.5", "address")
+	uncovered := f.seedWithdrawalOf(t, tokens[1].assetID, destinationPubkey, "500", "wallet_owner")
+	sol := f.seedWithdrawalOf(t, f.nativeAssetID, destinationPubkey, "0.5", "address")
 	node := &treasuryNode{treasury: fundedTreasury, tokens: 1_000_000_000,
 		tokenErrs: map[string]error{tokens[1].mint: errors.New("429 Too Many Requests")}}
 	state := func(id uuid.UUID) string {

@@ -442,7 +442,7 @@ func seedAdmissionNetwork(t *testing.T, db *gorm.DB, chain admissionChain) uuid.
 	}
 	if err := db.Omit(clause.Associations).Create(&models.AssetAllowlistRevision{
 		BlockchainID: chain.networkID, Revision: 1,
-		Manifest: datatypes.JSON([]byte(`[]`)), AssetCount: 0,
+		Manifest:    datatypes.JSON([]byte(`[]`)),
 		ContentHash: "sha256:admission-" + chain.networkID.String(),
 		CreatedBy:   "public-asset-admission-test", ActivatedAt: time.Now().UTC(),
 	}).Error; err != nil {
@@ -462,7 +462,7 @@ func seedAdmissionNetwork(t *testing.T, db *gorm.DB, chain admissionChain) uuid.
 	if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
 		ChainAssetID: assetID, BlockchainID: chain.networkID,
 		State: models.ChainAssetStateActive, DepositEnabled: true,
-		WithdrawEnabled: true, AllowlistRevision: 1,
+		WithdrawEnabled:  true,
 		VerifiedPosition: &verifiedPosition,
 		Verification:     datatypes.JSON([]byte(`{"test":true}`)),
 	}).Error; err != nil {

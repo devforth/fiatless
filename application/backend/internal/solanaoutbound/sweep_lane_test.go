@@ -136,10 +136,10 @@ func (s *sweepFixture) sweep(t *testing.T, asset uuid.UUID, amount string, maxFe
 	id := uuid.New()
 	mustExec(t, s.db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision, kind, source_wallet_id, source_address,
+			id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
 			max_fee_atomic, amount, raw_amount, destination_type, destination_address, fee_policy, status,
 			max_attempts, next_attempt_at, requested_by, created_at, updated_at
-		) SELECT ?, state.blockchain_id, state.chain_asset_id, state.allowlist_revision, 'sweep', ?, ?, ?,
+		) SELECT ?, state.blockchain_id, state.chain_asset_id, 'sweep', ?, ?, ?,
 		         ?::numeric, ?, 'address', ?, 'normal', 'queued', 20, clock_timestamp(), 'solana-test',
 		         clock_timestamp(), clock_timestamp()
 		    FROM chain_asset_states AS state WHERE state.chain_asset_id = ?`,
@@ -324,7 +324,7 @@ func TestASolanaSweepWaitsUnclaimedWhileTheFeePayerIsShort(t *testing.T) {
 				mustExec(t, s.db, `DELETE FROM withdrawals WHERE id = ?`, id)
 				id = s.sweep(t, s.token.assetID, "25", sweepFee+destinationRentLamports)
 			} else {
-				s.withdrawalID = s.seedWithdrawal(t, s.nativeAssetID, 1, destinationPubkey)
+				s.withdrawalID = s.seedWithdrawal(t, s.nativeAssetID, destinationPubkey)
 				s.held(t, scannedHeight, scannedHeight+maxBlockhashWindow)
 			}
 			s.node.treasury.Lamports = uint64(treasuryRentExemptLamports + tc.needs - 1)
@@ -357,7 +357,7 @@ func TestASolanaSweepThatLostTheFeePayersRoomGoesBackRefunded(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newSweepFixture(t)
-			s.withdrawalID = s.seedWithdrawal(t, s.nativeAssetID, 1, destinationPubkey)
+			s.withdrawalID = s.seedWithdrawal(t, s.nativeAssetID, destinationPubkey)
 			asset, amount := s.nativeAssetID, "1.5"
 			if tc.rent > 0 {
 				asset, amount, s.node.rent = s.token.assetID, "25", tc.rent
@@ -554,7 +554,7 @@ func TestEachSolanaInstanceLeavesTheOthersKindsAlone(t *testing.T) {
 			treasury.reads)
 	}
 
-	payout := s.seedWithdrawal(t, s.nativeAssetID, 1, destinationPubkey)
+	payout := s.seedWithdrawal(t, s.nativeAssetID, destinationPubkey)
 	s.asRuntime(t, treasury, func(_ *Store, worker *Worker) {
 		if err := worker.ProcessNext(context.Background()); err != nil {
 			t.Fatal(err)

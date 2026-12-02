@@ -37,8 +37,6 @@ func TestTheStaleUnsignedPlanExitsDownRestoresWhatItReplacesVerbatim(t *testing.
 func TestTheNativeShortageReturnFreesOnlyTheRefusalItCounted(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	err := db.Transaction(func(tx *gorm.DB) error {
-		// The return reads the set-aside status 184 drops: on the version before it.
-		beforeOldSweepSchemaDrop(t, tx)
 		coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 		suffix := blockchainID.String()[:8]
 		mustExec(t, tx, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Tronix', 'TRX')`,
@@ -54,6 +52,8 @@ func TestTheNativeShortageReturnFreesOnlyTheRefusalItCounted(t *testing.T) {
 		}}, "shortage-return-test"); err != nil {
 			t.Fatalf("provision the network: %v", err)
 		}
+		// The return reads the set-aside status 184 drops: on the version before it, the network provisioned first.
+		beforeOldSweepSchemaDrop(t, tx)
 		var assetID uuid.UUID
 		if err := tx.Raw(`SELECT id FROM chain_assets WHERE blockchain_id = ? AND standard = 'native'`, blockchainID).
 			Row().Scan(&assetID); err != nil {

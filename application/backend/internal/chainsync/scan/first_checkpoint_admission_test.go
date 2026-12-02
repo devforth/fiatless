@@ -2,7 +2,9 @@ package scan
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,6 +25,8 @@ type firstCheckpoint struct {
 	coinID         uuid.UUID
 	blockchainID   uuid.UUID
 	source         *fakeSource
+	decoder        Decoder[testObservation]
+	writer         Writer
 	scanner        *Scanner[testObservation]
 	reloads        []int64
 }
@@ -62,21 +66,28 @@ func newFirstCheckpoint(t *testing.T) *firstCheckpoint {
 		blocks:      map[uint64]BlockEnvelope[testObservation]{1: emptyBlock(1, testHash(1), testHash(0))},
 		blockErrors: map[uint64]error{}, headerCalls: map[uint64]int{}, blockCalls: map[uint64]int{},
 	}
-	scanner, err := NewScanner(runtime, Source[testObservation](source), Decoder[testObservation](decoder), writer, Config{
-		Stream: testStream, BlockchainID: blockchainID, AllowlistRevision: 1,
+	f := &firstCheckpoint{owner: db, runtime: runtime, coinID: coinID, blockchainID: blockchainID,
+		source: source, decoder: decoder, writer: writer}
+	f.scanner = f.compose(t, 1)
+	return f
+}
+
+// A scanner as a process composes one: pinned to the revision its assets loaded at, reloading on adoption.
+func (f *firstCheckpoint) compose(t *testing.T, revision int64) *Scanner[testObservation] {
+	t.Helper()
+	scanner, err := NewScanner(f.runtime, Source[testObservation](f.source), f.decoder, f.writer, Config{
+		Stream: testStream, BlockchainID: f.blockchainID, AllowlistRevision: revision,
 		Owner: "first-checkpoint", Provider: "test-rpc", LeaseDuration: time.Minute,
 		MaxReorgDepth: 8, AddressMode: canonical.AddressCaseInsensitive,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &firstCheckpoint{owner: db, runtime: runtime, coinID: coinID, blockchainID: blockchainID,
-		source: source, scanner: scanner}
 	scanner.SetReloader(func(_ context.Context, revision int64) (Decoder[testObservation], error) {
 		f.reloads = append(f.reloads, revision)
-		return decoder, nil
+		return f.decoder, nil
 	})
-	return f
+	return scanner
 }
 
 func (f *firstCheckpoint) admit() (provisioning.AdmissionResult, error) {
@@ -241,5 +252,36 @@ func TestAnAdmissionRacingTheFirstCheckpointAdoptsIt(t *testing.T) {
 	if got := f.checkpointRevision(t); got != 2 || admitted.Revision != 2 || admitted.Adoption.CheckpointsMoved != 1 {
 		t.Fatalf("checkpoint at revision %d after admission %+v; want 2, adopted by the admission", got, admitted)
 	}
+	f.requireFirstBlockAt(t, 2)
+}
+
+// A restart loads its assets at revision 1; an admission adopts 2 on the stored checkpoint before the restart reads
+// it. The process still provisions the network, and its first claim adopts 2.
+func TestARestartProvisionsACheckpointAnAdmissionMovedOn(t *testing.T) {
+	f := newFirstCheckpoint(t)
+	if _, err := ProvisionAll(context.Background(), f.scanner); err != nil {
+		t.Fatalf("provision the network: %v", err)
+	}
+	restarted := f.compose(t, 1)
+	admitted, err := f.admit()
+	if err != nil || admitted.Revision != 2 || admitted.Adoption.CheckpointsMoved != 1 {
+		t.Fatalf("admission during the restart = %+v, %v; want revision 2 adopted on the checkpoint", admitted, err)
+	}
+	// One that cannot reload would decode 2 with 1's decoder; one past the checkpoint has a revision it never adopted.
+	bare := f.compose(t, 1)
+	bare.SetReloader(nil)
+	for _, refused := range []struct {
+		scanner *Scanner[testObservation]
+		want    string
+	}{{bare, "revision is 2, configured 1"}, {f.compose(t, 3), "revision is 2, configured 3"}} {
+		if _, err := ProvisionAll(context.Background(), refused.scanner); !errors.Is(err, ErrInvalidConfiguration) ||
+			!strings.Contains(err.Error(), refused.want) {
+			t.Fatalf("provisioning = %v; want refused with %q", err, refused.want)
+		}
+	}
+	if _, err := ProvisionAll(context.Background(), restarted); err != nil {
+		t.Fatalf("the restart provisions = %v; want the network up at the revision the admission adopted", err)
+	}
+	f.scanner = restarted
 	f.requireFirstBlockAt(t, 2)
 }

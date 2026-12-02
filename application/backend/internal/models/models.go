@@ -70,7 +70,6 @@ type Blockchain struct {
 	ExplorerURL string
 	Meta        *datatypes.JSON `gorm:"type:jsonb"`
 	CreatedAt   time.Time
-	UpdatedAt   time.Time
 	Chain       Chain `gorm:"foreignKey:ChainID"`
 }
 

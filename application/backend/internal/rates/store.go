@@ -30,7 +30,6 @@ type observationRow struct {
 	CoinCode        string
 	Provider        *string
 	Instrument      *string
-	QuoteCurrency   *string
 	Price           *decimal.Decimal
 	SourceUpdatedAt *time.Time
 	ReceivedAt      *time.Time
@@ -41,8 +40,7 @@ type observationRow struct {
 const observationSQL = `
 	WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
 	SELECT db_time.now, coin.id AS coin_id, coin.code AS coin_code,
-	       observation.provider, observation.instrument,
-	       observation.quote_currency, observation.price,
+	       observation.provider, observation.instrument, observation.price,
 	       observation.source_updated_at, observation.received_at,
 	       COALESCE(state.enabled, true) AS enabled
 	  FROM coins coin
@@ -75,13 +73,11 @@ func readObservations(db *gorm.DB, coinCodes []string) ([]observationRow, error)
 }
 
 func (row observationRow) observation() (Observation, bool) {
-	if row.Provider == nil || row.Price == nil || row.ReceivedAt == nil ||
-		row.Instrument == nil || row.QuoteCurrency == nil {
+	if row.Provider == nil || row.Price == nil || row.ReceivedAt == nil || row.Instrument == nil {
 		return Observation{}, false
 	}
 	return Observation{
-		CoinCode: row.CoinCode, Provider: *row.Provider, Instrument: *row.Instrument,
-		QuoteCurrency: *row.QuoteCurrency, Price: *row.Price,
+		CoinCode: row.CoinCode, Provider: *row.Provider, Instrument: *row.Instrument, Price: *row.Price,
 		SourceUpdatedAt: row.SourceUpdatedAt, ReceivedAt: *row.ReceivedAt,
 		Disabled: row.Enabled != nil && !*row.Enabled,
 	}, true

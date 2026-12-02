@@ -738,8 +738,7 @@ func ProjectBalances(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]E
 	if err := db.WithContext(ctx).Raw(`
 		WITH canonical_network_health AS (
 			-- The payout reservation guard's own scanner rule, for every family.
-			SELECT network.id AS blockchain_id, public.canonical_checkpoint_admits_spend(network.id,
-			           `+sqlfrag.LatestActivatedAllowlistRevision("network.id")+`) AS healthy
+			SELECT network.id AS blockchain_id, public.canonical_checkpoint_admits_spend(network.id) AS healthy
 			  FROM (SELECT ?::uuid AS id) AS network
 		),
 		balance_assets AS (
@@ -1296,9 +1295,8 @@ var withdrawalWaitingReason = `CASE WHEN withdrawal.status = 'queued' THEN CASE
 	THEN 'reorg_in_progress'
 	-- An operator recovering the database after a restore, or holding payout sends: none goes out until it ends.
 	WHEN (SELECT public.recovery_hold_open()) OR NOT ` + sqlfrag.NoPayoutSendHold + ` THEN 'network_unavailable'
-	-- The scanner rule at the payout's revision, and no step this long: nothing scans the network, such as one left
-	-- out at startup.
-	WHEN public.canonical_checkpoint_admits_spend(withdrawal.blockchain_id, withdrawal.allowlist_revision) IS NOT TRUE
+	-- The scanner rule, and no step this long: nothing scans the network, such as one left out at startup.
+	WHEN public.canonical_checkpoint_admits_spend(withdrawal.blockchain_id) IS NOT TRUE
 	  OR NOT EXISTS (
 	    SELECT 1 FROM chain_sync_checkpoints AS checkpoint
 	     WHERE checkpoint.blockchain_id = withdrawal.blockchain_id
@@ -1581,8 +1579,7 @@ func (s *SQLExternalAPIStore) createDepositWallet(ctx context.Context, claim Ide
 		if err != nil {
 			return err
 		}
-		assetRevisions, err := loadDepositAssetRevisions(tx, params.NetworkID, params.AssetIDs, s.runtimeAssetCapabilities)
-		if err != nil {
+		if err := checkDepositAssets(tx, params.NetworkID, params.AssetIDs, s.runtimeAssetCapabilities); err != nil {
 			return err
 		}
 		// A restored database could hand out again an index it issued after its point.
@@ -1640,11 +1637,10 @@ func (s *SQLExternalAPIStore) createDepositWallet(ctx context.Context, claim Ide
 		}
 		for _, assetID := range params.AssetIDs {
 			requested := models.DepositWalletRequestedAsset{
-				DepositWalletID:   walletID,
-				BlockchainID:      params.NetworkID,
-				ChainAssetID:      assetID,
-				AllowlistRevision: assetRevisions[assetID],
-				CreatedAt:         now,
+				DepositWalletID: walletID,
+				BlockchainID:    params.NetworkID,
+				ChainAssetID:    assetID,
+				CreatedAt:       now,
 			}
 			if err := tx.Omit(clause.Associations).Create(&requested).Error; err != nil {
 				return err
@@ -1835,7 +1831,6 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, claim 
 			ID:                 resourceID,
 			BlockchainID:       asset.NetworkID,
 			ChainAssetID:       params.AssetID,
-			AllowlistRevision:  asset.AllowlistRevision,
 			Amount:             params.Amount,
 			RawAmount:          canonicalAmount,
 			DestinationType:    withdrawaldestination.DestinationTypeFor(asset.Standard),
@@ -1990,42 +1985,34 @@ func chainFamily(chainCode string) string {
 	return chainCode
 }
 
-func loadDepositAssetRevisions(tx *gorm.DB, networkID uuid.UUID, assetIDs []uuid.UUID, runtimeCapabilities map[runtimeAssetCapabilityKey]RuntimeAssetCapability) (map[uuid.UUID]int64, error) {
-	revisions := make(map[uuid.UUID]int64, len(assetIDs))
+func checkDepositAssets(tx *gorm.DB, networkID uuid.UUID, assetIDs []uuid.UUID, runtimeCapabilities map[runtimeAssetCapabilityKey]RuntimeAssetCapability) error {
 	if len(assetIDs) == 0 {
-		return revisions, nil
+		return nil
 	}
-	type row struct {
-		ID                uuid.UUID
-		Standard          models.AssetStandard
-		AllowlistRevision int64
-	}
-	var rows []row
+	var standards []models.AssetStandard
 	if err := tx.Table("chain_assets AS asset").
-		Select("asset.id, asset.standard, state.allowlist_revision").
 		Joins(`JOIN chain_asset_states AS state
 			ON state.chain_asset_id = asset.id
 			AND state.blockchain_id = asset.blockchain_id`).
 		Where(`asset.blockchain_id = ? AND asset.id IN ?
 			AND state.state = 'active' AND state.deposit_enabled`, networkID, assetIDs).
-		Scan(&rows).Error; err != nil {
-		return nil, err
+		Pluck("asset.standard", &standards).Error; err != nil {
+		return err
 	}
-	if len(rows) != len(assetIDs) {
-		return nil, &FieldError{Field: "assets", Message: "an asset in assets is not on this network or takes no deposits",
+	if len(standards) != len(assetIDs) {
+		return &FieldError{Field: "assets", Message: "an asset in assets is not on this network or takes no deposits",
 			Err: ErrAssetUnavailable}
 	}
-	for _, row := range rows {
+	for _, standard := range standards {
 		capability := runtimeCapabilities[runtimeAssetCapabilityKey{
 			networkID: networkID,
-			standard:  row.Standard,
+			standard:  standard,
 		}]
 		if !capability.DepositEnabled {
-			return nil, fmt.Errorf("%w: deposit asset runtime", ErrAssetUnavailable)
+			return fmt.Errorf("%w: deposit asset runtime", ErrAssetUnavailable)
 		}
-		revisions[row.ID] = row.AllowlistRevision
 	}
-	return revisions, nil
+	return nil
 }
 
 // An asset naming no asset, or one that is not active on a network this install runs: one answer for both.
@@ -2033,23 +2020,21 @@ var unknownPayoutAsset = &FieldError{Field: "asset", Message: "asset names no ac
 	Err: ErrAssetUnavailable}
 
 type withdrawalAsset struct {
-	NetworkID         uuid.UUID
-	ChainCode         string
-	AssetCode         string
-	Network           models.BlockchainNetwork
-	Standard          models.AssetStandard
-	AmountModel       ledger.AmountModel
-	Decimals          *int
-	AllowlistRevision int64
-	WithdrawEnabled   bool
+	NetworkID       uuid.UUID
+	ChainCode       string
+	AssetCode       string
+	Network         models.BlockchainNetwork
+	Standard        models.AssetStandard
+	AmountModel     ledger.AmountModel
+	Decimals        *int
+	WithdrawEnabled bool
 }
 
 func loadWithdrawalAsset(tx *gorm.DB, assetID uuid.UUID, enabledNetworkIDs []uuid.UUID, runtimeCapabilities map[runtimeAssetCapabilityKey]RuntimeAssetCapability) (withdrawalAsset, error) {
 	var asset withdrawalAsset
 	result := tx.Table("chain_assets AS asset").
 		Select(`asset.blockchain_id AS network_id, chain.code AS chain_code, coin.code AS asset_code,
-			blockchain.network, asset.standard, asset.amount_model, asset.decimals,
-			state.allowlist_revision, state.withdraw_enabled`).
+			blockchain.network, asset.standard, asset.amount_model, asset.decimals, state.withdraw_enabled`).
 		Joins(`JOIN chain_asset_states AS state
 			ON state.chain_asset_id = asset.id
 			AND state.blockchain_id = asset.blockchain_id`).

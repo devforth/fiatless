@@ -100,8 +100,8 @@ func rotateCountPolicy(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, versio
 		t.Fatalf("write the next confirmation policy: %v", err)
 	}
 	result := db.Exec(`
-		UPDATE confirmation_policy_heads SET policy_id = ?, policy_version = ?, activated_at = ?, updated_at = ?
-		 WHERE blockchain_id = ?`, policyID, version, now, now, blockchainID)
+		UPDATE confirmation_policy_heads SET policy_id = ?, policy_version = ?
+		 WHERE blockchain_id = ?`, policyID, version, blockchainID)
 	if result.Error != nil || result.RowsAffected != 1 {
 		t.Fatalf("move the policy head: %v (%d rows)", result.Error, result.RowsAffected)
 	}

@@ -271,8 +271,8 @@ func requestCreditedAsset(tx *gorm.DB, depositWalletID, networkID, assetID uuid.
 		return err
 	}
 	if err := tx.Exec(`
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-		SELECT ?, state.blockchain_id, state.chain_asset_id, state.allowlist_revision
+		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+		SELECT ?, state.blockchain_id, state.chain_asset_id
 		  FROM chain_asset_states AS state
 		 WHERE state.chain_asset_id = ? AND state.blockchain_id = ? AND state.state = 'active' AND state.deposit_enabled
 		ON CONFLICT (deposit_wallet_id, chain_asset_id) DO NOTHING`, depositWalletID, assetID, networkID).Error; err != nil {

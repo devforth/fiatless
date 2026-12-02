@@ -98,11 +98,10 @@ func newestActivatedRevision(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) 
 func publishAndAdopt(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, revision int64) {
 	t.Helper()
 	var head struct {
-		Manifest   datatypes.JSON `gorm:"column:manifest"`
-		AssetCount int            `gorm:"column:asset_count"`
+		Manifest datatypes.JSON `gorm:"column:manifest"`
 	}
 	if err := db.Raw(`
-		SELECT manifest, asset_count FROM asset_allowlist_revisions
+		SELECT manifest FROM asset_allowlist_revisions
 		 WHERE blockchain_id = ? ORDER BY revision DESC LIMIT 1
 	`, blockchainID).Scan(&head).Error; err != nil {
 		t.Fatalf("read the live manifest: %v", err)
@@ -110,7 +109,7 @@ func publishAndAdopt(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, revision
 	now := time.Now().UTC()
 	if err := db.Omit(clause.Associations).Create(&models.AssetAllowlistRevision{
 		BlockchainID: blockchainID, Revision: revision,
-		Manifest: head.Manifest, AssetCount: head.AssetCount,
+		Manifest:    head.Manifest,
 		ContentHash: fmt.Sprintf("sha256:adoption:%d", revision),
 		CreatedBy:   "adoption-test", ActivatedAt: now, CreatedAt: now.Add(-time.Second),
 	}).Error; err != nil {
@@ -157,7 +156,9 @@ func TestAdoptingARevisionRebuildsTheHistoryLane(t *testing.T) {
 	}
 	source.header = source.block.Header()
 
+	// How often the runtime loaded its assets, and the revision it loaded last.
 	var loads int
+	var loaded int64
 	loadAssets := func(context.Context) (chainruntime.Assets[stubObservation], error) {
 		loads++
 		history, err := chainruntime.ComposeHistory(
@@ -178,9 +179,9 @@ func TestAdoptingARevisionRebuildsTheHistoryLane(t *testing.T) {
 		if err != nil {
 			return chainruntime.Assets[stubObservation]{}, err
 		}
+		loaded = newestActivatedRevision(t, db, blockchainID)
 		return chainruntime.Assets[stubObservation]{
-			Revision: newestActivatedRevision(t, db, blockchainID),
-			Decoder:  stubDecoder{}, History: history,
+			Revision: loaded, Decoder: stubDecoder{}, History: history,
 		}, nil
 	}
 
@@ -215,8 +216,8 @@ func TestAdoptingARevisionRebuildsTheHistoryLane(t *testing.T) {
 		t.Fatal("the provisioned bundle composes no history lane, so this test " +
 			"could not tell a replaced history lane from an absent one")
 	}
-	if bundle.Revision() != 1 {
-		t.Fatalf("the provisioned bundle decodes revision %d, want 1", bundle.Revision())
+	if loaded != 1 {
+		t.Fatalf("the provisioned bundle decodes revision %d, want 1", loaded)
 	}
 
 	publishAndAdopt(t, db, blockchainID, 2)
@@ -226,9 +227,8 @@ func TestAdoptingARevisionRebuildsTheHistoryLane(t *testing.T) {
 		t.Fatalf("the tick that should have adopted revision 2 failed: %v", err)
 	}
 
-	if bundle.Revision() != 2 {
-		t.Fatalf("the scanner still decodes revision %d after the checkpoint adopted 2",
-			bundle.Revision())
+	if loaded != 2 {
+		t.Fatalf("the scanner still decodes revision %d after the checkpoint adopted 2", loaded)
 	}
 	if loads != 2 {
 		t.Fatalf("the loader ran %d times; the adopted revision was not loaded", loads)

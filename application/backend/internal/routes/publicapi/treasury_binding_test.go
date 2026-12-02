@@ -121,9 +121,9 @@ func TestAResetNetworkStartedOverWaitsForTheApisRestart(t *testing.T) {
 	network := seedBoundNetwork(t, db)
 	block, hash := uuid.New(), strings.Repeat("ab", 32)
 	testutil.MustExec(t, db, `
-		INSERT INTO asset_allowlist_revisions (blockchain_id, revision, manifest, asset_count, content_hash, created_by,
+		INSERT INTO asset_allowlist_revisions (blockchain_id, revision, manifest, content_hash, created_by,
 			activated_at, created_at)
-		VALUES (?, 1, '[]'::jsonb, 0, 'sha256:reset-network', 'reset-network-test', clock_timestamp(), clock_timestamp())`,
+		VALUES (?, 1, '[]'::jsonb, 'sha256:reset-network', 'reset-network-test', clock_timestamp(), clock_timestamp())`,
 		network)
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)

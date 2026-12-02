@@ -118,8 +118,8 @@ func TestAnAddressActivatedAfterItWasPaidIsRaised(t *testing.T) {
 		) VALUES (?, ?, ?, 'customer-e5', 'evm_hex', 'evm_hex', ?, 'active', NULL, now(), 'listing-test')`,
 		depositID, f.blockchainID, walletID, address)
 	mustExec(t, f.db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-		VALUES (?, ?, ?, 1)`, depositID, f.blockchainID, f.native)
+		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+		VALUES (?, ?, ?)`, depositID, f.blockchainID, f.native)
 	f.raise(t)
 	if got, want := f.arrivals(t), []string{"customer-e5 token 9 open"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("after the wallet is active, incidents = %q, want %q", got, want)

@@ -20,7 +20,6 @@ import (
 type withdrawalGuardRow struct {
 	blockchainID uuid.UUID
 	assetID      uuid.UUID
-	revision     int64
 	amount       string
 	destination  string
 }
@@ -29,13 +28,12 @@ type withdrawalGuardRow struct {
 func insertWithdrawalUnderGuard(db *gorm.DB, row withdrawalGuardRow) error {
 	return db.Exec(`
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision,
+			id, blockchain_id, chain_asset_id,
 			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at, external_id
-		) VALUES (?, ?, ?, ?, ?::numeric, ?, 'address', ?,
+		) VALUES (?, ?, ?, ?::numeric, ?, 'address', ?,
 			'normal', 'queued', now(), 'asset-guard-test', now(), now(), gen_random_uuid()::text)`,
-		uuid.New(), row.blockchainID, row.assetID, row.revision,
-		row.amount, row.amount, row.destination).Error
+		uuid.New(), row.blockchainID, row.assetID, row.amount, row.amount, row.destination).Error
 }
 
 func requireWithdrawalAccepted(
@@ -63,7 +61,7 @@ func requireChainAssetDecimals(t *testing.T, db *gorm.DB, assetID uuid.UUID, wan
 	}
 }
 
-func TestWithdrawalAssetGuardRefusesAForeignStaleOrOverpreciseWithdrawal(t *testing.T) {
+func TestWithdrawalAssetGuardRefusesAForeignOrOverpreciseWithdrawal(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
@@ -81,17 +79,12 @@ func TestWithdrawalAssetGuardRefusesAForeignStaleOrOverpreciseWithdrawal(t *test
 	valid := withdrawalGuardRow{
 		blockchainID: fixture.BlockchainID,
 		assetID:      fixture.TokenAssetID,
-		revision:     1,
 		amount:       "0.000001",
 		destination:  "destination-address",
 	}
 
 	foreign := valid
 	foreign.blockchainID = siblingBlockchainID
-
-	stale := valid
-	// Not 0: that would hit withdrawals_allowlist_revision_check, a different fence.
-	stale.revision = 2
 
 	overprecise := valid
 	overprecise.amount = "0.00000001"
@@ -106,11 +99,6 @@ func TestWithdrawalAssetGuardRefusesAForeignStaleOrOverpreciseWithdrawal(t *test
 			name: "the asset belongs to another network", broken: foreign,
 			sqlState: "23503",
 			fragment: "withdrawal asset does not belong to requested blockchain",
-		},
-		{
-			name: "the allowlist revision is stale", broken: stale,
-			sqlState: "23514",
-			fragment: "withdrawal allowlist revision is stale",
 		},
 		{
 			name: "the amount is finer than the asset", broken: overprecise,
@@ -165,7 +153,6 @@ func TestWithdrawalAssetGuardRefusesAnAssetThatIsNotWithdrawable(t *testing.T) {
 	valid := withdrawalGuardRow{
 		blockchainID: fixture.BlockchainID,
 		assetID:      fixture.TokenAssetID,
-		revision:     1,
 		amount:       "0.000001",
 		destination:  "destination-address",
 	}
@@ -215,7 +202,6 @@ type xrplIssuedGuardFixture struct {
 	db           *gorm.DB
 	blockchainID uuid.UUID
 	assetID      uuid.UUID
-	revision     int64
 }
 
 const xrplGuardIssuer = "r9cZA1mLK5R5Am25ArfXFmqgNwjZgnfk59"
@@ -276,7 +262,7 @@ func seedXRPLIssuedGuardFixture(t *testing.T) xrplIssuedGuardFixture {
 
 	return xrplIssuedGuardFixture{
 		db: db, blockchainID: blockchainID,
-		assetID: admitted.ChainAssetID, revision: admitted.Revision,
+		assetID: admitted.ChainAssetID,
 	}
 }
 
@@ -287,8 +273,7 @@ func TestWithdrawalAssetGuardHoldsTheXRPLCanonicalRange(t *testing.T) {
 
 	row := func(amount string) withdrawalGuardRow {
 		return withdrawalGuardRow{
-			blockchainID: fixture.blockchainID, assetID: fixture.assetID,
-			revision: fixture.revision, amount: amount,
+			blockchainID: fixture.blockchainID, assetID: fixture.assetID, amount: amount,
 			destination: xrplDestination,
 		}
 	}
@@ -349,10 +334,10 @@ func TestWithdrawalAssetGuardRefusesAnAmountModelItCannotEvaluate(t *testing.T) 
 		return db.Exec(`
 			INSERT INTO chain_assets (
 				id, blockchain_id, asset_key, standard, amount_model, decimals,
-				identity, registered_revision, coin_id, created_at, updated_at
+				identity, registered_revision, coin_id, created_at
 			) SELECT ?, blockchain_id, ?, 'evm_erc20', ?, 8,
 			       '{"contract_address":"0x2222222222222222222222222222222222222222"}'::jsonb,
-			       registered_revision, coin_id, now(), now()
+			       registered_revision, coin_id, now()
 			  FROM chain_assets WHERE id = ?`,
 			unknownAssetID, unknownKey, unknownModel, fixture.NativeAssetID).Error
 	}
@@ -371,16 +356,15 @@ func TestWithdrawalAssetGuardRefusesAnAmountModelItCannotEvaluate(t *testing.T) 
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_asset_states (
 			chain_asset_id, blockchain_id, state, deposit_enabled,
-			withdraw_enabled, allowlist_revision,
+			withdraw_enabled,
 			verified_position, verification, created_at, updated_at
-		) VALUES (?, ?, 'active', false, true, 1, 0,
+		) VALUES (?, ?, 'active', false, true, 0,
 			'{"test":true}'::jsonb, now(), now())`,
 		unknownAssetID, fixture.BlockchainID)
 
 	valid := withdrawalGuardRow{
 		blockchainID: fixture.BlockchainID,
 		assetID:      fixture.TokenAssetID,
-		revision:     1,
 		amount:       "0.000001",
 		destination:  "destination-address",
 	}

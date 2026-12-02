@@ -111,10 +111,10 @@ func (f *sweepFixture) sweep(
 	id := uuid.New()
 	testutil.MustExec(t, db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision, kind, source_wallet_id, source_address,
+			id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
 			max_fee_atomic, after_withdrawal_id, amount, raw_amount, destination_type, destination_address, fee_policy,
 			status, next_attempt_at, max_attempts, requested_by)
-		VALUES (?, ?, ?, 1, 'sweep', ?, ?, ?::numeric, ?, ?::numeric, ?, 'address', ?, 'normal', 'queued',
+		VALUES (?, ?, ?, 'sweep', ?, ?, ?::numeric, ?, ?::numeric, ?, 'address', ?, 'normal', 'queued',
 			clock_timestamp() - INTERVAL '1 minute', 20, 'evm-sweep-test')`,
 		id, f.blockchainID, asset, source.walletID, source.address, maxFee, after, amount, amount, f.treasury)
 	return id
@@ -129,9 +129,9 @@ func (f *sweepFixture) toppedUpSweep(
 	if err := f.db.Transaction(func(tx *gorm.DB) error {
 		testutil.MustExec(t, tx, `
 			INSERT INTO withdrawals (
-				id, blockchain_id, chain_asset_id, allowlist_revision, kind, amount, raw_amount, destination_type,
+				id, blockchain_id, chain_asset_id, kind, amount, raw_amount, destination_type,
 				destination_address, fee_policy, status, next_attempt_at, max_attempts, requested_by)
-			VALUES (?, ?, ?, 1, 'gas_top_up', ?::numeric, ?, 'address', ?, 'normal', 'queued',
+			VALUES (?, ?, ?, 'gas_top_up', ?::numeric, ?, 'address', ?, 'normal', 'queued',
 				clock_timestamp() - INTERVAL '2 minutes', 10, 'evm-sweep-test')`,
 			topUp, f.blockchainID, f.nativeAssetID, gas, gas, source.address)
 		sweep = f.sweep(t, tx, source, f.tokenAssetID, tokens, maxFee, &topUp)

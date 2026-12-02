@@ -34,7 +34,6 @@ func seedTronMainWallet(t *testing.T, db *gorm.DB, networkID uuid.UUID) (metaID,
 	mustSeed(t, db, &models.ChainRuntimeIdentity{
 		BlockchainID: networkID, Namespace: "tron", Reference: "2b6653dc",
 		ActivatedAt: now, CreatedBy: "main-wallet-test", ChangeReason: "main wallet fixture",
-		CreatedAt: now,
 	})
 	return metaID, walletID
 }

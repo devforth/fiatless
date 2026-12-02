@@ -90,8 +90,8 @@ func seedConfirming(t *testing.T, confirmations int64) *fixture {
 		f.token, f.network, "evm_erc20:"+strings.ToLower(tokenContract), strings.ToLower(tokenContract), tokenCoinID)
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_asset_states (
-			chain_asset_id, blockchain_id, state, allowlist_revision, verified_position, verification, deposit_enabled
-		) VALUES (?, ?, 'active', 1, 0, '{"source":"test"}', true)`, f.token, f.network)
+			chain_asset_id, blockchain_id, state, verified_position, verification, deposit_enabled
+		) VALUES (?, ?, 'active', 0, '{"source":"test"}', true)`, f.token, f.network)
 	testutil.MustExec(t, db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
 		f.metaID, treasuryAddress, f.network)
 	testutil.MustExec(t, db, `
@@ -121,8 +121,8 @@ func (f *fixture) addDepositWalletWithID(t *testing.T, id uuid.UUID, address, hi
 		          CASE WHEN ? = 'completed' THEN now() END)`,
 		id, f.network, id, fmt.Sprintf("customer-%d", f.wallet), address, history, history)
 	testutil.MustExec(t, f.db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-		SELECT ?, blockchain_id, chain_asset_id, allowlist_revision FROM chain_asset_states WHERE chain_asset_id = ?`,
+		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+		SELECT ?, blockchain_id, chain_asset_id FROM chain_asset_states WHERE chain_asset_id = ?`,
 		id, f.token)
 	return id
 }
@@ -143,8 +143,8 @@ func (f *fixture) addQuietWallets(t *testing.T, count int) {
 		) SELECT id, ?, id, 'quiet-' || address, 'default', 'default', address, 'active', NULL, now(), 'recon test',
 		         'completed', now() FROM made`, f.metaID, count, f.network)
 	testutil.MustExec(t, f.db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-		SELECT deposit.id, deposit.blockchain_id, ?, 1 FROM deposit_wallets AS deposit
+		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+		SELECT deposit.id, deposit.blockchain_id, ? FROM deposit_wallets AS deposit
 		 WHERE deposit.blockchain_id = ? AND deposit.external_id LIKE 'quiet-%'`, f.token, f.network)
 }
 
@@ -349,12 +349,12 @@ func (f *fixture) addToken(t *testing.T, state string, requested bool) uuid.UUID
 		id, f.network, "evm_erc20:"+contract, contract, coinID)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_asset_states (
-			chain_asset_id, blockchain_id, state, allowlist_revision, verified_position, verification, deposit_enabled
-		) VALUES (?, ?, 'active', 1, 0, '{"source":"test"}', true)`, id, f.network)
+			chain_asset_id, blockchain_id, state, verified_position, verification, deposit_enabled
+		) VALUES (?, ?, 'active', 0, '{"source":"test"}', true)`, id, f.network)
 	if requested {
 		testutil.MustExec(t, f.db, `
-			INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-			VALUES (?, ?, ?, 1)`, f.deposit, f.network, id)
+			INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+			VALUES (?, ?, ?)`, f.deposit, f.network, id)
 	}
 	if state != "active" {
 		testutil.MustExec(t, f.db, `

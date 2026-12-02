@@ -63,7 +63,7 @@ func newCanonicalWriterNetwork(t *testing.T, db *gorm.DB, prefix string) canonic
 		assetID,
 	)))
 	if err := db.Omit(clause.Associations).Create(&models.AssetAllowlistRevision{
-		BlockchainID: blockchainID, Revision: 1, Manifest: manifest, AssetCount: 1,
+		BlockchainID: blockchainID, Revision: 1, Manifest: manifest,
 		ContentHash: "sha256:" + uuid.NewString(), CreatedBy: "canonical-writer-test",
 		ActivatedAt: now, CreatedAt: now,
 	}).Error; err != nil {
@@ -74,7 +74,7 @@ func newCanonicalWriterNetwork(t *testing.T, db *gorm.DB, prefix string) canonic
 		ID: assetID, CoinID: coinID, BlockchainID: blockchainID, AssetKey: "native",
 		Standard: models.AssetStandardNative, AmountModel: ledger.AmountModelAtomicInteger,
 		Decimals: &decimals, Identity: datatypes.JSON([]byte(`{"kind":"native"}`)),
-		RegisteredRevision: 1, CreatedAt: now, UpdatedAt: now,
+		RegisteredRevision: 1, CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed canonical writer asset: %v", err)
 	}
@@ -82,8 +82,8 @@ func newCanonicalWriterNetwork(t *testing.T, db *gorm.DB, prefix string) canonic
 	if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
 		ChainAssetID: assetID, BlockchainID: blockchainID, State: models.ChainAssetStateActive,
 		DepositEnabled: true, WithdrawEnabled: true,
-		AllowlistRevision: 1, VerifiedPosition: &verified,
-		Verification: datatypes.JSON([]byte(`{"test":true}`)), CreatedAt: now, UpdatedAt: now,
+		VerifiedPosition: &verified,
+		Verification:     datatypes.JSON([]byte(`{"test":true}`)), CreatedAt: now, UpdatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed canonical writer asset state: %v", err)
 	}
@@ -99,8 +99,7 @@ func newCanonicalWriterNetwork(t *testing.T, db *gorm.DB, prefix string) canonic
 	}
 	if err := db.Omit(clause.Associations).Create(&models.ConfirmationPolicyHead{
 		BlockchainID: blockchainID, PolicyID: policyID, PolicyVersion: 1,
-		ActivatedBy: "canonical-writer-test", ActivationReason: "initial policy",
-		ActivatedAt: now, CreatedAt: now, UpdatedAt: now,
+		CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed canonical writer policy head: %v", err)
 	}
@@ -175,7 +174,7 @@ func (network canonicalWriterNetwork) seedWallet(
 	}
 	if err := network.db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
 		DepositWalletID: depositID, BlockchainID: network.blockchainID,
-		ChainAssetID: network.assetID, AllowlistRevision: 1, CreatedAt: now,
+		ChainAssetID: network.assetID, CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed canonical writer requested asset: %v", err)
 	}
@@ -284,7 +283,7 @@ func TestCanonicalWriterExactReplayPolicyAndNetworkOwnershipIsolation(t *testing
 		primary.assetID,
 	)))
 	if err := db.Omit(clause.Associations).Create(&models.AssetAllowlistRevision{
-		BlockchainID: primary.blockchainID, Revision: 2, Manifest: revisionTwoManifest, AssetCount: 1,
+		BlockchainID: primary.blockchainID, Revision: 2, Manifest: revisionTwoManifest,
 		ContentHash: "sha256:" + uuid.NewString(), CreatedBy: "canonical-writer-test",
 		ActivatedAt: revisionTwoTime, CreatedAt: revisionTwoTime,
 	}).Error; err != nil {
@@ -396,7 +395,7 @@ func TestCanonicalWriterPreservesWithdrawalRoleWhenOwnershipAddsDepositRole(t *t
 	}
 	if err := db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
 		DepositWalletID: depositID, BlockchainID: network.blockchainID,
-		ChainAssetID: network.assetID, AllowlistRevision: 1, CreatedAt: now,
+		ChainAssetID: network.assetID, CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("attach requested asset: %v", err)
 	}
@@ -563,7 +562,7 @@ func TestCanonicalWriterRefusesATagPolicyHead(t *testing.T) {
 		VALUES (?, ?, 2, 'finalized_tag', 'finalized', 'canonical-writer-test', 'a tag head', now(), now())`,
 		tagID, network.blockchainID)
 	testutil.MustExec(t, db, `
-		UPDATE confirmation_policy_heads SET policy_id = ?, policy_version = 2, updated_at = now()
+		UPDATE confirmation_policy_heads SET policy_id = ?, policy_version = 2
 		 WHERE blockchain_id = ?`, tagID, network.blockchainID)
 	writer, err := canonical.NewWriter(db)
 	if err != nil {

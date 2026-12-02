@@ -32,7 +32,6 @@ const (
 	nativeAssetKey     = "native"
 	nativeIdentityJSON = `{"kind":"native"}`
 	defaultOwner       = "fiatless-provisioning"
-	activationReason   = "initial activation"
 	seedLock           = "fiatless:canonical-provisioning"
 )
 
@@ -108,7 +107,7 @@ func seedNetwork(tx *gorm.DB, network Network, owner string) error {
 	if err != nil {
 		return err
 	}
-	// Database time: readers select activated_at <= their clock.
+	// Database time, as every stamp the database compares.
 	now, err := dbclock.Transaction(tx)
 	if err != nil {
 		return fmt.Errorf("read database time for provisioning: %w", err)
@@ -119,7 +118,7 @@ func seedNetwork(tx *gorm.DB, network Network, owner string) error {
 			BlockchainID: network.BlockchainID,
 			Namespace:    network.Namespace,
 			Reference:    network.Reference,
-			ActivatedAt:  now, CreatedBy: owner, ChangeReason: provisioningReason, CreatedAt: now,
+			ActivatedAt:  now, CreatedBy: owner, ChangeReason: provisioningReason,
 		}); err != nil {
 		return fmt.Errorf("runtime identity: %w", err)
 	}
@@ -134,7 +133,7 @@ func seedNetwork(tx *gorm.DB, network Network, owner string) error {
 	if err := createIfAbsent(tx, &models.AssetAllowlistRevision{}, "blockchain_id = ? AND revision = ?", network.BlockchainID, 1,
 		&models.AssetAllowlistRevision{
 			BlockchainID: network.BlockchainID, Revision: 1, Manifest: datatypes.JSON(manifest),
-			AssetCount: 1, ContentHash: contentHash, CreatedBy: owner, ActivatedAt: now, CreatedAt: now,
+			ContentHash: contentHash, CreatedBy: owner, ActivatedAt: now, CreatedAt: now,
 		}); err != nil {
 		return fmt.Errorf("allowlist revision: %w", err)
 	}
@@ -144,7 +143,7 @@ func seedNetwork(tx *gorm.DB, network Network, owner string) error {
 			AssetKey: nativeAssetKey, Standard: models.AssetStandardNative,
 			AmountModel: ledger.AmountModelAtomicInteger, Decimals: &decimals,
 			Identity: datatypes.JSON([]byte(nativeIdentityJSON)), RegisteredRevision: 1,
-			CreatedAt: now, UpdatedAt: now,
+			CreatedAt: now,
 		}); err != nil {
 		return fmt.Errorf("canonical native asset: %w", err)
 	}
@@ -158,8 +157,7 @@ func seedNetwork(tx *gorm.DB, network Network, owner string) error {
 		&models.ChainAssetState{
 			ChainAssetID: assetID, BlockchainID: network.BlockchainID,
 			State:          models.ChainAssetStateActive,
-			DepositEnabled: true, WithdrawEnabled: true,
-			AllowlistRevision: 1, VerifiedPosition: &verifiedPosition,
+			DepositEnabled: true, WithdrawEnabled: true, VerifiedPosition: &verifiedPosition,
 			Verification: datatypes.JSON(verificationJSON(verification)),
 			CreatedAt:    now, UpdatedAt: now,
 		}); err != nil {
@@ -182,9 +180,7 @@ func seedNetwork(tx *gorm.DB, network Network, owner string) error {
 	}
 	if err := createIfAbsent(tx, &models.ConfirmationPolicyHead{}, "blockchain_id = ?", network.BlockchainID,
 		&models.ConfirmationPolicyHead{
-			BlockchainID: network.BlockchainID, PolicyID: policyID, PolicyVersion: 1,
-			ActivatedBy: owner, ActivationReason: activationReason,
-			ActivatedAt: now, CreatedAt: now, UpdatedAt: now,
+			BlockchainID: network.BlockchainID, PolicyID: policyID, PolicyVersion: 1, CreatedAt: now,
 		}); err != nil {
 		return fmt.Errorf("confirmation policy head: %w", err)
 	}

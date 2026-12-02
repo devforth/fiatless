@@ -99,7 +99,6 @@ type AssetAllowlistRevision struct {
 	BlockchainID uuid.UUID      `gorm:"type:uuid;primaryKey"`
 	Revision     int64          `gorm:"primaryKey"`
 	Manifest     datatypes.JSON `gorm:"type:jsonb;not null"`
-	AssetCount   int
 	ContentHash  string
 	CreatedBy    string
 	ActivatedAt  time.Time

@@ -42,8 +42,8 @@ func (f *outboundFixture) openTreasuryBranch(t *testing.T) {
 		}
 		return tx.Exec(`
 			INSERT INTO history_backfill_job_assets (
-				history_backfill_job_id, deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision
-			) VALUES (?, NULL, ?, ?, 1)`, jobID, f.blockchainID, f.assetID).Error
+				history_backfill_job_id, deposit_wallet_id, blockchain_id, chain_asset_id
+			) VALUES (?, NULL, ?, ?)`, jobID, f.blockchainID, f.assetID).Error
 	}); err != nil {
 		t.Fatalf("seed the treasury's walk: %v", err)
 	}

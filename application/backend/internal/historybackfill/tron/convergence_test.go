@@ -164,21 +164,21 @@ func seedTronNetwork(t *testing.T, db *gorm.DB) (networkID, assetID uuid.UUID) {
 	})
 	mustSeed(t, db, &models.Blockchain{
 		ID: networkID, ChainID: chainID, Name: "Tron Nile", Symbol: "TRX",
-		Network: models.BlockchainNetwork(models.TronTestnetNile), CreatedAt: now, UpdatedAt: now,
+		Network: models.BlockchainNetwork(models.TronTestnetNile), CreatedAt: now,
 	})
 	// The writer refuses an effect whose asset is absent from the revision, and revisions are immutable.
 	mustSeed(t, db, &models.AssetAllowlistRevision{
 		BlockchainID: networkID, Revision: 1,
-		Manifest:   datatypes.JSON([]byte(`[{"asset_id":"` + assetID.String() + `"}]`)),
-		AssetCount: 1, ContentHash: "sha256:tron-history-" + networkID.String(),
-		CreatedBy: "tron-convergence-test", ActivatedAt: now, CreatedAt: now,
+		Manifest:    datatypes.JSON([]byte(`[{"asset_id":"` + assetID.String() + `"}]`)),
+		ContentHash: "sha256:tron-history-" + networkID.String(),
+		CreatedBy:   "tron-convergence-test", ActivatedAt: now, CreatedAt: now,
 	})
 	decimals := 6
 	mustSeed(t, db, &models.CanonicalAsset{
 		ID: assetID, CoinID: coinID, BlockchainID: networkID, AssetKey: "native",
 		Standard: models.AssetStandardNative, AmountModel: ledger.AmountModelAtomicInteger,
 		Decimals: &decimals, Identity: datatypes.JSON([]byte(`{"kind":"native"}`)),
-		RegisteredRevision: 1, CreatedAt: now, UpdatedAt: now,
+		RegisteredRevision: 1, CreatedAt: now,
 	})
 	// The canonical writer refuses every batch, even an empty one, without an active confirmation policy.
 	policyID := uuid.New()
@@ -191,15 +191,14 @@ func seedTronNetwork(t *testing.T, db *gorm.DB) (networkID, assetID uuid.UUID) {
 	})
 	mustSeed(t, db, &models.ConfirmationPolicyHead{
 		BlockchainID: networkID, PolicyID: policyID, PolicyVersion: 1,
-		ActivatedBy: "tron-convergence-test", ActivationReason: "tron convergence fixture",
-		ActivatedAt: now, CreatedAt: now, UpdatedAt: now,
+		CreatedAt: now,
 	})
 	verified := int64(1)
 	mustSeed(t, db, &models.ChainAssetState{
 		ChainAssetID: assetID, BlockchainID: networkID,
 		State: models.ChainAssetStateActive, DepositEnabled: true,
-		AllowlistRevision: 1, VerifiedPosition: &verified,
-		Verification: datatypes.JSON([]byte(`{"test":true}`)),
+		VerifiedPosition: &verified,
+		Verification:     datatypes.JSON([]byte(`{"test":true}`)),
 	})
 	return networkID, assetID
 }
@@ -230,7 +229,7 @@ func seedTronWallet(
 	})
 	mustSeed(t, db, &models.DepositWalletRequestedAsset{
 		DepositWalletID: walletID, BlockchainID: networkID,
-		ChainAssetID: assetID, AllowlistRevision: 1, CreatedAt: now,
+		ChainAssetID: assetID, CreatedAt: now,
 	})
 	return walletID
 }

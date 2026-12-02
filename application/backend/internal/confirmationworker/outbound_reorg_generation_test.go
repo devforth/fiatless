@@ -627,23 +627,20 @@ func seedSolanaNetwork(t *testing.T, spl bool) *solanaReorgFixture {
 	seedSolanaCheckpoint(t, fixture)
 	seedProjectAssetAccount(t, db, blockchainID, nativeAssetID, "solana-reorg-test")
 
-	revision := int64(1)
 	if spl {
 		fixture.assetID = seedSPLAsset(t, fixture)
 		seedProjectAssetAccount(t, db, blockchainID, fixture.assetID, "solana-reorg-test")
-		revision = 2
 	}
 	fixture.withdrawalID = uuid.New()
 	mustExec(t, db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision,
+			id, blockchain_id, chain_asset_id,
 			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, max_attempts, next_attempt_at, requested_by,
 			created_at, updated_at, external_id
-		) VALUES (?, ?, ?, ?, 2.5, '2.5', 'address', ?,
+		) VALUES (?, ?, ?, 2.5, '2.5', 'address', ?,
 			'normal', 'queued', 10, now(), 'solana-reorg-test', now(), now(), gen_random_uuid()::text)`,
-		fixture.withdrawalID, blockchainID, fixture.assetID,
-		revision, solanaDestinationPubkey)
+		fixture.withdrawalID, blockchainID, fixture.assetID, solanaDestinationPubkey)
 
 	store, err := solanaoutbound.NewStore(db)
 	if err != nil {
@@ -711,9 +708,9 @@ func seedSPLAsset(t *testing.T, fixture *solanaReorgFixture) uuid.UUID {
 	sum := sha256.Sum256(manifest)
 	mustExec(t, fixture.db, `
 		INSERT INTO asset_allowlist_revisions (
-			blockchain_id, revision, manifest, asset_count, content_hash,
+			blockchain_id, revision, manifest, content_hash,
 			created_by, activated_at, created_at
-		) VALUES (?, 2, ?::jsonb, 2, ?, 'solana-reorg-test', now(), now() - interval '1 second')`,
+		) VALUES (?, 2, ?::jsonb, ?, 'solana-reorg-test', now(), now() - interval '1 second')`,
 		fixture.blockchainID, string(manifest), hex.EncodeToString(sum[:]))
 	mustExec(t, fixture.db, `
 		INSERT INTO chain_assets (
@@ -725,9 +722,9 @@ func seedSPLAsset(t *testing.T, fixture *solanaReorgFixture) uuid.UUID {
 	mustExec(t, fixture.db, `
 		INSERT INTO chain_asset_states (
 			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
-			allowlist_revision, verified_position, verification,
+			verified_position, verification,
 			created_at, updated_at
-		) VALUES (?, ?, 'active', true, true, 2, ?,
+		) VALUES (?, ?, 'active', true, true, ?,
 			'{"source":"test"}'::jsonb, now(), now())`,
 		tokenID, fixture.blockchainID, solanaWatermarkSlot)
 	mustExec(t, fixture.db, `
@@ -945,11 +942,11 @@ func seedXRPLNetwork(t *testing.T) *xrplReorgFixture {
 	withdrawalID := uuid.New()
 	mustExec(t, db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision,
+			id, blockchain_id, chain_asset_id,
 			amount, raw_amount, destination_type, destination_address,
 			destination_tag, fee_policy, status, max_attempts, next_attempt_at,
 			requested_by, created_at, updated_at, external_id
-		) VALUES (?, ?, ?, 1, 12.5, '12.5', 'address', ?,
+		) VALUES (?, ?, ?, 12.5, '12.5', 'address', ?,
 			42, 'normal', 'queued', 10, now(), 'xrpl-reorg-test', now(), now(), gen_random_uuid()::text)`,
 		withdrawalID, blockchainID, assetID, xrplDestinationAddress)
 
@@ -1136,10 +1133,10 @@ func seedTronNetwork(t *testing.T) tronReorgFixture {
 	// Principal and fee differ, so a reversal posted to the wrong role cannot pass.
 	mustExec(t, db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision,
+			id, blockchain_id, chain_asset_id,
 			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at, external_id
-		) VALUES (?, ?, ?, 1, 2.5, '2.5', 'address', ?,
+		) VALUES (?, ?, ?, 2.5, '2.5', 'address', ?,
 			'normal', 'queued', now(), 'tron-reorg-test', now(), now(), gen_random_uuid()::text)`,
 		withdrawalID, blockchainID, assetID, destination.String())
 

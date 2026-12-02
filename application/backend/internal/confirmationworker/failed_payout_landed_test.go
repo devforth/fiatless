@@ -37,10 +37,10 @@ func TestAFailedPayoutWhoseOwnBytesLandIsNamedOnEveryFamily(t *testing.T) {
 			withdrawalID := uuid.New()
 			mustExec(t, f.db, `
 				INSERT INTO withdrawals (
-					id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
+					id, blockchain_id, chain_asset_id, amount, raw_amount,
 					destination_type, destination_address, fee_policy, status, max_attempts, next_attempt_at,
 					requested_by, created_at, updated_at, external_id
-				) VALUES (?, ?, ?, 1, 2.5, '2.5', 'address', ?, 'normal', 'queued', 10, now(),
+				) VALUES (?, ?, ?, 2.5, '2.5', 'address', ?, 'normal', 'queued', 10, now(),
 					'failed-landing-test', now(), now(), gen_random_uuid()::text)`, withdrawalID, f.blockchainID, f.assetID, f.network.foreign)
 			// Its lane claims and signs it, recording the hash before any send, then fails it on its proof.
 			var fence int64

@@ -108,7 +108,7 @@ func (h *Handler) SetConfirmationPolicy(w http.ResponseWriter, r *http.Request) 
 			return err
 		}
 
-		// Database time: readers select activated_at <= their clock.
+		// Database time, as every stamp the database compares.
 		now, err := dbclock.Transaction(tx)
 		if err != nil {
 			return apperr.E(apperr.Internal, "could not read the database clock", err)
@@ -126,14 +126,7 @@ func (h *Handler) SetConfirmationPolicy(w http.ResponseWriter, r *http.Request) 
 		}
 		if err := tx.Model(&models.ConfirmationPolicyHead{}).
 			Where("blockchain_id = ?", blockchainID).
-			Updates(map[string]any{
-				"policy_id":         policyID,
-				"policy_version":    version,
-				"activated_by":      operator,
-				"activation_reason": reason,
-				"activated_at":      now,
-				"updated_at":        now,
-			}).Error; err != nil {
+			Updates(map[string]any{"policy_id": policyID, "policy_version": version}).Error; err != nil {
 			return apperr.E(apperr.Internal, "could not activate the new confirmation policy", err)
 		}
 		if err := repositories.RecordOperatorAudit(tx, operator, "confirmation_policy.configure", "blockchain",

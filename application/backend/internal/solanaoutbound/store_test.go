@@ -80,7 +80,7 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := newNetworkFixture(t)
-	f.withdrawalID = f.seedWithdrawal(t, f.assetID, 1, destinationPubkey)
+	f.withdrawalID = f.seedWithdrawal(t, f.assetID, destinationPubkey)
 	return f
 }
 
@@ -266,11 +266,9 @@ func (f *fixture) creditAccount(
 		amount, amount, auditID)
 }
 
-func (f *fixture) seedWithdrawal(
-	t *testing.T, assetID uuid.UUID, revision int64, destination string,
-) uuid.UUID {
+func (f *fixture) seedWithdrawal(t *testing.T, assetID uuid.UUID, destination string) uuid.UUID {
 	t.Helper()
-	return f.seedWithdrawalOf(t, assetID, revision, destination, "2.5", f.destinationType())
+	return f.seedWithdrawalOf(t, assetID, destination, "2.5", f.destinationType())
 }
 
 // Both spellings mean an owner address, which the SPL derivation depends on.
@@ -282,35 +280,29 @@ func (f *fixture) destinationType() string {
 }
 
 func (f *fixture) seedWithdrawalOf(
-	t *testing.T, assetID uuid.UUID, revision int64,
-	destination, amount, destinationType string,
+	t *testing.T, assetID uuid.UUID, destination, amount, destinationType string,
 ) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision,
+			id, blockchain_id, chain_asset_id,
 			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, max_attempts, next_attempt_at, requested_by,
 			created_at, updated_at, external_id
-		) VALUES (?, ?, ?, ?, ?::numeric, ?, ?, ?,
+		) VALUES (?, ?, ?, ?::numeric, ?, ?, ?,
 			'normal', 'queued', 10, now(), 'solana-test', now(), now(), gen_random_uuid()::text)`,
-		id, f.blockchainID, assetID, revision,
-		amount, amount, destinationType, destination)
+		id, f.blockchainID, assetID, amount, amount, destinationType, destination)
 	return id
 }
 
 // Replaces rather than adds: Claim takes the oldest queued row, so a second one would go unexercised.
 func (f *fixture) replaceWithdrawal(t *testing.T, amount string) {
 	t.Helper()
-	var revision int64
-	if err := f.db.Raw(`
-		DELETE FROM withdrawals WHERE id = ? RETURNING allowlist_revision
-	`, f.withdrawalID).Row().Scan(&revision); err != nil {
+	if err := f.db.Exec(`DELETE FROM withdrawals WHERE id = ?`, f.withdrawalID).Error; err != nil {
 		t.Fatalf("replace the fixture withdrawal: %v", err)
 	}
-	f.withdrawalID = f.seedWithdrawalOf(
-		t, f.assetID, revision, destinationPubkey, amount, f.destinationType())
+	f.withdrawalID = f.seedWithdrawalOf(t, f.assetID, destinationPubkey, amount, f.destinationType())
 }
 
 func (f *fixture) claim(t *testing.T) *Execution {

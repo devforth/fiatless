@@ -128,7 +128,7 @@ func seedProjectionFailureBalance(t *testing.T, fixture scannerFixture) *reposit
 	assetState := models.ChainAssetState{
 		ChainAssetID: fixture.assetID, BlockchainID: fixture.blockchainID,
 		State: models.ChainAssetStateActive, DepositEnabled: true,
-		WithdrawEnabled: true, AllowlistRevision: 1,
+		WithdrawEnabled:  true,
 		VerifiedPosition: &verifiedPosition,
 		Verification:     datatypes.JSON([]byte(`{"projection_failure_test":true}`)),
 	}
@@ -150,7 +150,7 @@ func seedProjectionFailureBalance(t *testing.T, fixture scannerFixture) *reposit
 		},
 		&models.DepositWalletRequestedAsset{
 			DepositWalletID: walletID, BlockchainID: fixture.blockchainID,
-			ChainAssetID: fixture.assetID, AllowlistRevision: 1, CreatedAt: now,
+			ChainAssetID: fixture.assetID, CreatedAt: now,
 		},
 	}
 	for _, row := range rows {

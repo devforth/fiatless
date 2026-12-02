@@ -312,7 +312,7 @@ func TestOutboundBroadcastAttemptsRequireFreshDBTimeLease(t *testing.T) {
 		ExternalID:   testutil.NewExternalID(),
 		ID:           uuid.New(),
 		BlockchainID: fixture.BlockchainID, ChainAssetID: fixture.TokenAssetID,
-		AllowlistRevision: 1, Amount: amount, RawAmount: amount.String(),
+		Amount: amount, RawAmount: amount.String(),
 		DestinationType:    models.WithdrawalDestinationAddress,
 		DestinationAddress: "0x52908400098527886e0f7030069857d2e4169ee7",
 		FeePolicy:          models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusQueued,

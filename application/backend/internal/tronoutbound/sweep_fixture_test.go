@@ -129,10 +129,10 @@ func (f sweepFixture) sweep(t *testing.T, db *gorm.DB, row sweepRow) uuid.UUID {
 	id := uuid.New()
 	mustExec(t, db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision, kind, source_wallet_id, source_address,
+			id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
 			max_fee_atomic, after_withdrawal_id, amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, next_attempt_at, max_attempts, requested_by, created_at, updated_at
-		) SELECT ?, state.blockchain_id, state.chain_asset_id, state.allowlist_revision, 'sweep', ?, ?, ?, ?,
+		) SELECT ?, state.blockchain_id, state.chain_asset_id, 'sweep', ?, ?, ?, ?,
 		         ?::numeric, ?, 'address', ?, 'normal', 'queued', clock_timestamp(), 20, 'tron-sweep-test',
 		         clock_timestamp(), clock_timestamp()
 		    FROM chain_asset_states AS state WHERE state.chain_asset_id = ?`,
@@ -149,10 +149,10 @@ func (f sweepFixture) toppedUpSweep(
 	if err := f.db.Transaction(func(tx *gorm.DB) error {
 		mustExec(t, tx, `
 			INSERT INTO withdrawals (
-				id, blockchain_id, chain_asset_id, allowlist_revision, kind, amount, raw_amount, destination_type,
+				id, blockchain_id, chain_asset_id, kind, amount, raw_amount, destination_type,
 				destination_address, fee_policy, status, next_attempt_at, max_attempts, requested_by, created_at,
 				updated_at
-			) SELECT ?, state.blockchain_id, state.chain_asset_id, state.allowlist_revision, 'gas_top_up', ?::numeric, ?,
+			) SELECT ?, state.blockchain_id, state.chain_asset_id, 'gas_top_up', ?::numeric, ?,
 			         'address', ?, 'normal', 'queued', clock_timestamp(), 10, 'tron-sweep-test', clock_timestamp(),
 			         clock_timestamp()
 			    FROM chain_asset_states AS state WHERE state.chain_asset_id = ?`, topUp, gas, gas, deposit, f.assetID)

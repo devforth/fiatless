@@ -41,8 +41,8 @@ func (f *plannerFixture) manyDustWallets(t *testing.T, node *plannerEVMNode, cou
 		  FROM wallets AS wallet WHERE wallet.meta_id = ? AND wallet."index" >= 1000`, f.network, f.meta)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id,
-		       allowlist_revision, created_at)
-		SELECT deposit.id, deposit.blockchain_id, ?, 1, now() - interval '1 minute'
+		       created_at)
+		SELECT deposit.id, deposit.blockchain_id, ?, now() - interval '1 minute'
 		  FROM deposit_wallets AS deposit WHERE deposit.blockchain_id = ?`, f.native, f.network)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_transactions (id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,

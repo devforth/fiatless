@@ -54,9 +54,9 @@ func seedStartOverNetwork(t *testing.T, db *gorm.DB) startOverNetwork {
 		) VALUES (?, ?, ?, 'customer-1', 'default', 'default', ?, 'active', NULL, now(), 'start over test', 'completed',
 		          now())`, n.deposit, id, n.deposit, customer)
 	exec(`
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision,
+		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id,
 			created_at)
-		SELECT ?, blockchain_id, chain_asset_id, allowlist_revision, clock_timestamp() FROM chain_asset_states
+		SELECT ?, blockchain_id, chain_asset_id, clock_timestamp() FROM chain_asset_states
 		 WHERE chain_asset_id = ?`, n.deposit, asset)
 	hash := func(position int) string { return fmt.Sprintf("%s%056d", suffix, position) }
 	for position := 4; position <= 5; position++ {
@@ -107,10 +107,10 @@ func seedStartOverNetwork(t *testing.T, db *gorm.DB) startOverNetwork {
 		          now(), now())`, uuid.New(), account, id, asset, audit)
 	exec(`
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount, destination_type,
+			id, blockchain_id, chain_asset_id, amount, raw_amount, destination_type,
 			destination_address, fee_policy, status, requested_by, external_id, completed_at, next_attempt_at, failure_code,
 			failure_message, failure_retryable
-		) VALUES (?, ?, ?, 1, 1.5, '1.5', 'address', 'TQ5NMqJjhpQGK7YJbESKtNCo86PJ89ujio', 'normal', 'failed',
+		) VALUES (?, ?, ?, 1.5, '1.5', 'address', 'TQ5NMqJjhpQGK7YJbESKtNCo86PJ89ujio', 'normal', 'failed',
 		          'start-over-test', ?, now(), NULL, 'test_failed', 'failed for the test', false)`,
 		uuid.New(), id, asset, n.payoutReference)
 	exec(`
@@ -134,8 +134,8 @@ func seedStartOverNetwork(t *testing.T, db *gorm.DB) startOverNetwork {
 		}
 		return tx.Exec(`
 			INSERT INTO history_backfill_job_assets (history_backfill_job_id, deposit_wallet_id, blockchain_id,
-				chain_asset_id, allowlist_revision)
-			VALUES (?, NULL, ?, ?, 1)`, job, id, asset).Error
+				chain_asset_id)
+			VALUES (?, NULL, ?, ?)`, job, id, asset).Error
 	}); err != nil {
 		t.Fatalf("seed the treasury's walk: %v", err)
 	}
@@ -265,9 +265,9 @@ func TestStartingOverRemovesEveryRowOfTheNetworkAndNoOtherNetworksRow(t *testing
 	for network, reference := range map[uuid.UUID]string{gone.id: gone.payoutReference, kept.id: kept.payoutReference} {
 		err := db.Exec(`
 			INSERT INTO withdrawals (
-				id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount, destination_type,
+				id, blockchain_id, chain_asset_id, amount, raw_amount, destination_type,
 				destination_address, fee_policy, status, requested_by, external_id
-			) SELECT gen_random_uuid(), ?, chain_asset_id, 1, 1.5, '1.5', 'address', 'TQ5NMqJjhpQGK7YJbESKtNCo86PJ89ujio',
+			) SELECT gen_random_uuid(), ?, chain_asset_id, 1.5, '1.5', 'address', 'TQ5NMqJjhpQGK7YJbESKtNCo86PJ89ujio',
 			         'normal', 'queued', 'start-over-test', ? FROM chain_asset_states WHERE blockchain_id = ? LIMIT 1`,
 			network, reference, network).Error
 		testutil.RequireRefusal(t, err, "23505", "uq_withdrawals_external_id", "a retried payout reference")

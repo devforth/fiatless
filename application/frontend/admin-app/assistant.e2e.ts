@@ -164,8 +164,8 @@ before(async () => {
     INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
       VALUES ('11111111-0000-4000-8000-00000000c4a1', 'e2e-chain', 'E2E Chain', 'E2E', '11111111-0000-4000-8000-00000000c011', true);
     INSERT INTO blockchains (id, chain_id, name, symbol, network) VALUES ('${network}', '11111111-0000-4000-8000-00000000c4a1', 'E2E testnet', 'E2E', 'testnet');
-    INSERT INTO asset_allowlist_revisions (blockchain_id, revision, manifest, asset_count, content_hash, created_by, activated_at)
-      VALUES ('${network}', 1, '[]', 0, 'e2e-empty', 'assistant e2e', now());
+    INSERT INTO asset_allowlist_revisions (blockchain_id, revision, manifest, content_hash, created_by, activated_at)
+      VALUES ('${network}', 1, '[]', 'e2e-empty', 'assistant e2e', now());
     INSERT INTO chain_sync_checkpoints (id, blockchain_id, stream, next_position, allowlist_revision, last_error)
       VALUES ('11111111-0000-4000-8000-0000000c4ec0', '${network}', 'canonical', 0, 1, ${literal(INJECTED_ERROR)});
     INSERT INTO wallet_meta (id, main_wallet, last_index, blockchain_id) VALUES ('11111111-0000-4000-8000-0000000ae7a0', '${TREASURY_ADDRESS}', 0, '${network}');

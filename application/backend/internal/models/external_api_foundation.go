@@ -137,25 +137,22 @@ type CanonicalAsset struct {
 	Identity           datatypes.JSON `gorm:"type:jsonb;not null"`
 	RegisteredRevision int64
 	CreatedAt          time.Time
-	UpdatedAt          time.Time
 }
 
 func (CanonicalAsset) TableName() string { return "chain_assets" }
 
 type ChainAssetState struct {
-	ChainAssetID      uuid.UUID `gorm:"type:uuid;primaryKey"`
-	BlockchainID      uuid.UUID `gorm:"type:uuid"`
-	State             ChainAssetLifecycleState
-	ReasonCode        *string
-	DepositEnabled    bool
-	WithdrawEnabled   bool
-	AllowlistRevision int64
-	VerifiedPosition  *int64
-	VerifiedBlockHash *string
-	Verification      datatypes.JSON `gorm:"type:jsonb;not null"`
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
-	Asset             CanonicalAsset `gorm:"foreignKey:ChainAssetID,BlockchainID;references:ID,BlockchainID"`
+	ChainAssetID     uuid.UUID `gorm:"type:uuid;primaryKey"`
+	BlockchainID     uuid.UUID `gorm:"type:uuid"`
+	State            ChainAssetLifecycleState
+	ReasonCode       *string
+	DepositEnabled   bool
+	WithdrawEnabled  bool
+	VerifiedPosition *int64
+	Verification     datatypes.JSON `gorm:"type:jsonb;not null"`
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	Asset            CanonicalAsset `gorm:"foreignKey:ChainAssetID,BlockchainID;references:ID,BlockchainID"`
 }
 
 type DepositWallet struct {
@@ -194,18 +191,16 @@ type DepositWallet struct {
 }
 
 type DepositWalletRequestedAsset struct {
-	DepositWalletID   uuid.UUID `gorm:"type:uuid;primaryKey"`
-	BlockchainID      uuid.UUID `gorm:"type:uuid"`
-	ChainAssetID      uuid.UUID `gorm:"type:uuid;primaryKey"`
-	AllowlistRevision int64
-	CreatedAt         time.Time
+	DepositWalletID uuid.UUID `gorm:"type:uuid;primaryKey"`
+	BlockchainID    uuid.UUID `gorm:"type:uuid"`
+	ChainAssetID    uuid.UUID `gorm:"type:uuid;primaryKey"`
+	CreatedAt       time.Time
 }
 
 type Withdrawal struct {
-	ID                 uuid.UUID `gorm:"type:uuid;primaryKey"`
-	BlockchainID       uuid.UUID `gorm:"type:uuid"`
-	ChainAssetID       uuid.UUID `gorm:"type:uuid"`
-	AllowlistRevision  int64
+	ID                 uuid.UUID      `gorm:"type:uuid;primaryKey"`
+	BlockchainID       uuid.UUID      `gorm:"type:uuid"`
+	ChainAssetID       uuid.UUID      `gorm:"type:uuid"`
 	Kind               WithdrawalKind `gorm:"type:varchar(16);default:payout"`
 	SourceWalletID     *uuid.UUID     `gorm:"type:uuid"`
 	SourceAddress      *string

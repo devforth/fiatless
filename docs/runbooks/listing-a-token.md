@@ -267,22 +267,12 @@ Bitcoin has no tokens.
    (TestAHistoryJobFrozenAtAListingWaitsForTheScannerToAdoptIt). Solana's and
    XRPL's lanes have no such wait yet.
 
-   A customer address still queued when the listing lands activates as
-   before: activation accepts a requested asset pinned at an earlier revision
-   while the network's current revision still lists it, and refuses one the
-   current revision dropped (`requested_asset_revision_changed`). A pin above
-   the current revision is refused the same way.
-
-   A deposit wallet created before the admission keeps its requested assets
-   pinned at the revision it was created under. Its history is walked at the
-   scanner's revision, which still lists them, so its first enrollment and a
+   A deposit wallet created before the admission keeps the assets it
+   requested. Its history is walked at the scanner's revision, which lists
+   every asset a wallet accepts, since a revision only adds assets and the
+   admission adopted it, so its first enrollment and a
    `fiatless history-resume` after a failed walk both enqueue it as before
-   (TestAWalletPinnedBeforeATokenAdmissionIsStillWalked in `internal/ops`).
-   Only a requested asset ahead of the scanner waits, retryably, as
-   `history_allowlist_not_scanner_ready`. One the scanner's revision does not
-   list fails the wallet at once as `history_asset_not_in_manifest`; only a
-   hand-edited allowlist can do that, and `fiatless history-resume` requeues
-   the wallet once a revision lists the asset again.
+   (TestAWalletCreatedBeforeATokenAdmissionIsStillWalked in `internal/ops`).
 
 4. **Enable.** `POST /api/v1/blockchains/{blockchain_id}/assets/{chain_asset_id}/enable`
    with `{"deposit","withdraw","verified_by","reason"}` — at least

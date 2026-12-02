@@ -63,13 +63,10 @@ func confirmPayoutChain(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, requi
 		       now(), now()
 		  FROM confirmation_policies WHERE blockchain_id = ?`, policyID, blockchainID, required, blockchainID)
 	testutil.MustExec(t, db, `
-		INSERT INTO confirmation_policy_heads (
-			blockchain_id, policy_id, policy_version, activated_by, activation_reason, activated_at)
-		SELECT blockchain_id, id, version, 'consumed-payout-test', 'confirmation depth', now()
-		  FROM confirmation_policies WHERE id = ?
+		INSERT INTO confirmation_policy_heads (blockchain_id, policy_id, policy_version)
+		SELECT blockchain_id, id, version FROM confirmation_policies WHERE id = ?
 		ON CONFLICT (blockchain_id) DO UPDATE
-		   SET policy_id = EXCLUDED.policy_id, policy_version = EXCLUDED.policy_version,
-		       activated_at = EXCLUDED.activated_at, updated_at = now()`, policyID)
+		   SET policy_id = EXCLUDED.policy_id, policy_version = EXCLUDED.policy_version`, policyID)
 	testutil.MustExec(t, db, `
 		UPDATE chain_sync_checkpoints AS checkpoint
 		   SET next_position = ? + 1, last_block_id = block.id, last_block_hash = block.block_hash,

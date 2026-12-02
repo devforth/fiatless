@@ -120,15 +120,14 @@ func (f *issuedFixture) seedIssuedWithdrawal(t *testing.T, amount string) uuid.U
 	id := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision,
+			id, blockchain_id, chain_asset_id,
 			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, max_attempts, next_attempt_at,
 			requested_by, created_at, updated_at, external_id
-		) VALUES (?, ?, ?, ?, ?::numeric, ?, 'address', ?,
+		) VALUES (?, ?, ?, ?::numeric, ?, 'address', ?,
 			'normal', 'queued', 10, now(), 'xrpl-test',
 			now() - interval '1 hour', now() - interval '1 hour', gen_random_uuid()::text)`,
-		id, f.blockchainID, f.issuedAssetID, f.revision,
-		amount, amount, destinationAddress)
+		id, f.blockchainID, f.issuedAssetID, amount, amount, destinationAddress)
 	return id
 }
 

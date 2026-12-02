@@ -248,7 +248,7 @@ func TestAnUnreadableLineStopsNoOtherCustodyAndNoPayout(t *testing.T) {
 	for _, lane := range []string{"observer", "payout lane"} {
 		t.Run(lane, func(t *testing.T) {
 			f := newIssuedFixture(t, false)
-			eur, revision := f.admitIssued(t, "EUR", issuerAddress)
+			eur, _ := f.admitIssued(t, "EUR", issuerAddress)
 			// The lines are read in asset order: the first one read fails.
 			failing, failingID, other := "USD", f.issuedAssetID, eur
 			if bytes.Compare(eur[:], f.issuedAssetID[:]) < 0 {
@@ -259,12 +259,12 @@ func TestAnUnreadableLineStopsNoOtherCustodyAndNoPayout(t *testing.T) {
 			payout := uuid.New()
 			mustExec(t, f.db, `
 				INSERT INTO withdrawals (
-					id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
+					id, blockchain_id, chain_asset_id, amount, raw_amount,
 					destination_type, destination_address, destination_tag, fee_policy, status, max_attempts,
 					next_attempt_at, requested_by, created_at, updated_at, external_id
-				) VALUES (?, ?, ?, ?, 12.5, '12.5', 'address', ?, 42, 'normal', 'queued', 10,
+				) VALUES (?, ?, ?, 12.5, '12.5', 'address', ?, 42, 'normal', 'queued', 10,
 					now(), 'xrpl-test', now(), now(), gen_random_uuid()::text)`,
-				payout, f.blockchainID, f.assetID, revision, destinationAddress)
+				payout, f.blockchainID, f.assetID, destinationAddress)
 			node := lineFailingNode{currency: failing, issuedNode: &issuedNode{
 				account: AccountState{Sequence: 7, ValidatedLedger: 900, BalanceDrops: 50_000_000, OwnerCount: 1},
 				line:    TrustLine{Present: true, Balance: "7", Limit: "100", ObservedLedger: 950},

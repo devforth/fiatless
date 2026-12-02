@@ -63,7 +63,7 @@ func newCanonicalHistoryPageFixture(t *testing.T) canonicalHistoryPageFixture {
 		return tx.Omit(clause.Associations).Create(&models.HistoryBackfillJobAsset{
 			HistoryBackfillJobID: jobID, DepositWalletID: deposit.ID,
 			BlockchainID: network.blockchainID, ChainAssetID: network.assetID,
-			AllowlistRevision: 1, CreatedAt: now,
+			CreatedAt: now,
 		}).Error
 	}); err != nil {
 		t.Fatalf("seed canonical history job: %v", err)

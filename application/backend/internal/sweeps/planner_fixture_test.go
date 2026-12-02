@@ -161,8 +161,8 @@ func newPlannerFixture(t *testing.T, seed plannerSeed) *plannerFixture {
 			seed.tokenDecimals, identity, seed.token)
 		testutil.MustExec(t, db, `
 			INSERT INTO chain_asset_states (chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
-			       allowlist_revision, verified_position, verification)
-			VALUES (?, ?, 'active', true, true, 1, 0, '{"source":"test"}'::jsonb)`, f.token, network)
+			       verified_position, verification)
+			VALUES (?, ?, 'active', true, true, 0, '{"source":"test"}'::jsonb)`, f.token, network)
 		f.policy(t, f.token, "1", "0")
 	}
 	if seed.fund == "" {
@@ -266,8 +266,8 @@ func (f *plannerFixture) wallet(t *testing.T, assets ...uuid.UUID) (uuid.UUID, s
 	for _, asset := range assets {
 		testutil.MustExec(t, f.db, `
 			INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id,
-			       allowlist_revision, created_at)
-			VALUES (?, ?, ?, 1, now() - interval '1 minute')`, deposit, f.network, asset)
+			       created_at)
+			VALUES (?, ?, ?, now() - interval '1 minute')`, deposit, f.network, asset)
 	}
 	return deposit, address
 }
@@ -545,10 +545,10 @@ func (f *plannerFixture) move(t *testing.T, tx *gorm.DB, kind string, asset, wal
 		source, sourceAddress, fee, destination = nil, nil, nil, address
 	}
 	testutil.MustExec(t, tx, `
-		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, allowlist_revision, kind, source_wallet_id,
+		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, kind, source_wallet_id,
 		       source_address, max_fee_atomic, after_withdrawal_id, amount, raw_amount, destination_type,
 		       destination_address, fee_policy, status, next_attempt_at, max_attempts, requested_by)
-		VALUES (?, ?, ?, 1, ?, ?, ?, ?::numeric, ?, 1, '1', 'address', ?, 'normal', 'queued', now(), 20, 'planner-test')`,
+		VALUES (?, ?, ?, ?, ?, ?, ?::numeric, ?, 1, '1', 'address', ?, 'normal', 'queued', now(), 20, 'planner-test')`,
 		id, f.network, asset, kind, source, sourceAddress, fee, after, destination)
 	return id
 }

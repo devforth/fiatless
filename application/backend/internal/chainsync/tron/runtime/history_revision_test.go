@@ -57,9 +57,6 @@ func TestAHistoryJobFrozenAtAListingWaitsForTheScannerToAdoptIt(t *testing.T) {
 	}, tronassets.Binding()); err != nil {
 		t.Fatalf("admit and adopt a TRC-20: %v", err)
 	}
-	if bundle.Revision() != 1 {
-		t.Fatalf("premise: the scanner reads revision %d before its next tick, want 1", bundle.Revision())
-	}
 
 	type jobRow struct {
 		Status       string
@@ -88,9 +85,6 @@ func TestAHistoryJobFrozenAtAListingWaitsForTheScannerToAdoptIt(t *testing.T) {
 
 	// The live scanner's next tick adopts revision 2 and rebuilds the history lane on its decoder.
 	_ = bundle.Tasks()[0].Do(ctx)
-	if bundle.Revision() != 2 {
-		t.Fatalf("the scanner reads revision %d after its tick, want 2", bundle.Revision())
-	}
 	status := func() models.DepositHistorySyncStatus {
 		t.Helper()
 		var deposit models.DepositWallet

@@ -2,17 +2,15 @@ package historybackfill_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
-	"fiatless/internal/assets"
 	"fiatless/internal/historybackfill"
-	"fiatless/internal/ledger"
-	"fiatless/internal/models"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
-	"gorm.io/datatypes"
 )
 
 // The poison is per-wallet and retryable, so it stays in the pending set pass after pass.
@@ -21,9 +19,9 @@ func TestARetryablePoisonCannotStarveTheEnrollmentQueue(t *testing.T) {
 	ctx := context.Background()
 	base := time.Now().UTC().Add(-time.Hour)
 
-	// Oldest, so it heads the scan; its asset is admitted at revision 2 while the scanner is still at 1.
-	poisoned := fixture.seedWallet(t, "poisoned-retryable", base, 0)
-	requestRevisionTwoAsset(t, fixture, poisoned)
+	// Oldest, so it heads the scan.
+	poisoned := fixture.seedWallet(t, "poisoned-retryable", base, 1)
+	poisonWalletEnrollment(t, fixture, poisoned)
 	healthy := []uuid.UUID{
 		fixture.seedWallet(t, "healthy-a", base.Add(time.Second), 1),
 		fixture.seedWallet(t, "healthy-b", base.Add(2*time.Second), 1),
@@ -32,7 +30,7 @@ func TestARetryablePoisonCannotStarveTheEnrollmentQueue(t *testing.T) {
 	enqueuer := fixture.enqueuer(t)
 	result, err := enqueuer.EnqueueExistingWallets(
 		ctx, fixture.db, []uuid.UUID{fixture.blockchainID}, 5)
-	if err == nil || !strings.Contains(err.Error(), "history_allowlist_not_scanner_ready") {
+	if err == nil || !strings.Contains(err.Error(), "poisoned wallet") {
 		t.Fatalf("first pass error = %v, want the poisoned wallet's retryable reason", err)
 	}
 	if result.Processed != len(healthy) {
@@ -54,7 +52,7 @@ func TestARetryablePoisonCannotStarveTheEnrollmentQueue(t *testing.T) {
 	latecomer := fixture.seedWallet(t, "latecomer", base.Add(3*time.Second), 1)
 	second, err := enqueuer.EnqueueExistingWallets(
 		ctx, fixture.db, []uuid.UUID{fixture.blockchainID}, 5)
-	if err == nil || !strings.Contains(err.Error(), "history_allowlist_not_scanner_ready") {
+	if err == nil || !strings.Contains(err.Error(), "poisoned wallet") {
 		t.Fatalf("second pass error = %v, want the poison to still be reported", err)
 	}
 	if second.Processed != 1 {
@@ -77,7 +75,7 @@ func TestARetryablePoisonCannotStarveTheEnrollmentQueue(t *testing.T) {
 			"a wallet left at pending with a spent budget is invisible to every "+
 			"operator view", state.SyncStatus)
 	}
-	if state.FailureCode == nil || *state.FailureCode != "history_allowlist_not_scanner_ready" {
+	if state.FailureCode == nil || *state.FailureCode != "history_enrollment_failed" {
 		t.Fatalf("poisoned wallet failure code = %v, want the reason an operator "+
 			"has to act on", state.FailureCode)
 	}
@@ -92,33 +90,15 @@ func TestARetryablePoisonCannotStarveTheEnrollmentQueue(t *testing.T) {
 	}
 }
 
-// Fails only this wallet, retryably: the scanner stays at revision 1. The asset itself is admitted
-// at 2 because the database refuses a requested revision that differs from its asset's.
-func requestRevisionTwoAsset(t *testing.T, fixture *enrollmentFixture, walletID uuid.UUID) {
+// Fails only this wallet's enrollment, retryably, as any database refusal of its job does.
+func poisonWalletEnrollment(t *testing.T, fixture *enrollmentFixture, walletID uuid.UUID) {
 	t.Helper()
-	canonical, err := assets.NewEVMERC20("0x00000000000000000000000000000000000000AD")
-	if err != nil {
-		t.Fatalf("build the canonical identity: %v", err)
-	}
-	decimals := 6
-	assetID := uuid.New()
-	mustCreate(t, fixture.db, &models.CanonicalAsset{
-		ID: assetID, CoinID: fixture.coinID, BlockchainID: fixture.blockchainID,
-		AssetKey: string(canonical.Key()), Standard: models.AssetStandardEVMERC20,
-		AmountModel: ledger.AmountModelAtomicInteger, Decimals: &decimals,
-		Identity:           datatypes.JSON(canonical.IdentityJSON()),
-		RegisteredRevision: 2,
-	})
-	verifiedPosition := int64(1)
-	mustCreate(t, fixture.db, &models.ChainAssetState{
-		ChainAssetID: assetID, BlockchainID: fixture.blockchainID,
-		State: models.ChainAssetStateActive, DepositEnabled: true,
-		WithdrawEnabled: true, AllowlistRevision: 2,
-		VerifiedPosition: &verifiedPosition,
-		Verification:     datatypes.JSON([]byte(`{"test":true}`)),
-	})
-	mustCreate(t, fixture.db, &models.DepositWalletRequestedAsset{
-		DepositWalletID: walletID, BlockchainID: fixture.blockchainID,
-		ChainAssetID: assetID, AllowlistRevision: 2, CreatedAt: time.Now().UTC(),
-	})
+	testutil.MustExec(t, fixture.db, fmt.Sprintf(`
+		CREATE FUNCTION poison_history_enrollment() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+		    IF NEW.deposit_wallet_id = '%s' THEN RAISE EXCEPTION 'poisoned wallet'; END IF;
+		    RETURN NEW;
+		END $$`, walletID))
+	testutil.MustExec(t, fixture.db, `CREATE TRIGGER poison_history_enrollment BEFORE INSERT ON history_backfill_jobs
+		FOR EACH ROW EXECUTE FUNCTION poison_history_enrollment()`)
 }

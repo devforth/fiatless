@@ -313,7 +313,7 @@ func TestARateFromEveryProviderMatchesTheSpec(t *testing.T) {
 	store := &fakeRateStore{now: now}
 	for _, provider := range []string{"kraken", "bitfinex", "bitstamp", "gemini", "btse"} {
 		store.observations = append(store.observations, rates.Observation{
-			CoinCode: "btc", Provider: provider, Instrument: "BTCUSD", QuoteCurrency: "USD",
+			CoinCode: "btc", Provider: provider, Instrument: "BTCUSD",
 			Price: price, SourceUpdatedAt: &now, ReceivedAt: now,
 		})
 	}

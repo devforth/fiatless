@@ -89,13 +89,12 @@ func TouchesAddress(decoded scan.DecodedTransaction, address string) bool {
 }
 
 type HistoryAssetRow struct {
-	ChainAssetID      uuid.UUID            `gorm:"column:chain_asset_id"`
-	AllowlistRevision int64                `gorm:"column:allowlist_revision"`
-	AssetKey          string               `gorm:"column:asset_key"`
-	Standard          models.AssetStandard `gorm:"column:standard"`
-	AmountModel       ledger.AmountModel   `gorm:"column:amount_model"`
-	Decimals          *int                 `gorm:"column:decimals"`
-	Identity          datatypes.JSON       `gorm:"column:identity"`
+	ChainAssetID uuid.UUID            `gorm:"column:chain_asset_id"`
+	AssetKey     string               `gorm:"column:asset_key"`
+	Standard     models.AssetStandard `gorm:"column:standard"`
+	AmountModel  ledger.AmountModel   `gorm:"column:amount_model"`
+	Decimals     *int                 `gorm:"column:decimals"`
+	Identity     datatypes.JSON       `gorm:"column:identity"`
 }
 
 // Reads the job's frozen snapshot, never the live allowlist. Empty is refused: walking nothing
@@ -106,8 +105,7 @@ func LoadHistoryAssetRows(ctx context.Context, db *gorm.DB, job Job) ([]HistoryA
 	}
 	var rows []HistoryAssetRow
 	err := db.WithContext(ctx).Raw(`
-		SELECT snapshot.chain_asset_id, snapshot.allowlist_revision,
-		       asset.asset_key, asset.standard, asset.amount_model,
+		SELECT snapshot.chain_asset_id, asset.asset_key, asset.standard, asset.amount_model,
 		       asset.decimals, asset.identity
 		  FROM history_backfill_job_assets AS snapshot
 		  JOIN chain_assets AS asset
@@ -123,10 +121,9 @@ func LoadHistoryAssetRows(ctx context.Context, db *gorm.DB, job Job) ([]HistoryA
 	if len(rows) == 0 {
 		return nil, errors.New("history job has no immutable assets")
 	}
-	// A requested asset keeps its pinned revision, which may trail the job's.
 	for _, row := range rows {
-		if row.ChainAssetID == uuid.Nil || row.AllowlistRevision > job.AllowlistRevision {
-			return nil, errors.New("history asset row has an invalid identity or revision")
+		if row.ChainAssetID == uuid.Nil {
+			return nil, errors.New("history asset row has an invalid identity")
 		}
 	}
 	return rows, nil

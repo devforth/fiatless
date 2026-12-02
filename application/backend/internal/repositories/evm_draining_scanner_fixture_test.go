@@ -98,20 +98,13 @@ func adoptDrainAllowlist(t *testing.T, db *gorm.DB, asset outboundAssetFixture) 
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Omit(clause.Associations).Create(&models.AssetAllowlistRevision{
 			BlockchainID: asset.BlockchainID, Revision: drainRevision,
-			Manifest: datatypes.JSON([]byte(manifest)), AssetCount: 2,
+			Manifest:    datatypes.JSON([]byte(manifest)),
 			ContentHash: "sha256:" + uuid.NewString(), CreatedBy: "drain-test", ActivatedAt: now, CreatedAt: now,
 		}).Error; err != nil {
 			return err
 		}
-		for _, statement := range []string{
-			`UPDATE chain_asset_states SET allowlist_revision = ?, updated_at = clock_timestamp() WHERE blockchain_id = ?`,
-			`UPDATE chain_sync_checkpoints SET allowlist_revision = ?, updated_at = clock_timestamp() WHERE blockchain_id = ?`,
-		} {
-			if err := tx.Exec(statement, drainRevision, asset.BlockchainID).Error; err != nil {
-				return err
-			}
-		}
-		return nil
+		return tx.Exec(`UPDATE chain_sync_checkpoints SET allowlist_revision = ?, updated_at = clock_timestamp()
+			WHERE blockchain_id = ?`, drainRevision, asset.BlockchainID).Error
 	}); err != nil {
 		t.Fatalf("adopt the two-asset allowlist: %v", err)
 	}
@@ -131,8 +124,7 @@ func seedDrainPolicy(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) uuid.UUI
 	}
 	if err := db.Omit(clause.Associations).Create(&models.ConfirmationPolicyHead{
 		BlockchainID: blockchainID, PolicyID: policy.ID, PolicyVersion: 1,
-		ActivatedBy: "drain-test", ActivationReason: "test policy",
-		ActivatedAt: now, CreatedAt: now, UpdatedAt: now,
+		CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("create the drain policy head: %v", err)
 	}
@@ -250,7 +242,7 @@ func (f *drainFixture) queuePayout(t *testing.T, amount string) models.Withdrawa
 	withdrawal := models.Withdrawal{
 		ExternalID: testutil.NewExternalID(),
 		ID:         uuid.New(), BlockchainID: f.asset.BlockchainID, ChainAssetID: f.asset.NativeAssetID,
-		AllowlistRevision: drainRevision, Amount: exact, RawAmount: exact.String(),
+		Amount: exact, RawAmount: exact.String(),
 		DestinationType:    models.WithdrawalDestinationAddress,
 		DestinationAddress: common.HexToAddress("0x52908400098527886e0f7030069857d2e4169ee7").Hex(),
 		FeePolicy:          models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusQueued,

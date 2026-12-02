@@ -412,14 +412,14 @@ func TestAnIssuedPayoutsFeeComesOffWhatOtherPayoutsHold(t *testing.T) {
 	inFlight := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision,
+			id, blockchain_id, chain_asset_id,
 			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, max_attempts, next_attempt_at,
 			requested_by, created_at, updated_at, external_id
-		) VALUES (?, ?, ?, ?, 0.000001, '0.000001', 'address', ?,
+		) VALUES (?, ?, ?, 0.000001, '0.000001', 'address', ?,
 			'normal', 'queued', 10, now(), 'xrpl-test',
 			now() - interval '2 hours', now() - interval '2 hours', gen_random_uuid()::text)`,
-		inFlight, f.blockchainID, f.issuedAssetID, f.revision, destinationAddress)
+		inFlight, f.blockchainID, f.issuedAssetID, destinationAddress)
 	claimed, err := f.store.Claim(context.Background(), "issued-worker",
 		[]uuid.UUID{f.blockchainID}, 5*time.Minute)
 	if err != nil || claimed.Lease.WithdrawalID != inFlight {

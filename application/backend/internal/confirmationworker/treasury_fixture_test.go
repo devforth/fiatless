@@ -354,8 +354,8 @@ func completeTreasuryWalk(
 		for _, asset := range assets {
 			if err := tx.Exec(`
 				INSERT INTO history_backfill_job_assets (
-					history_backfill_job_id, deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision
-				) VALUES (?, NULL, ?, ?, ?)`, jobID, blockchainID, asset, revision).Error; err != nil {
+					history_backfill_job_id, deposit_wallet_id, blockchain_id, chain_asset_id
+				) VALUES (?, NULL, ?, ?)`, jobID, blockchainID, asset).Error; err != nil {
 				return err
 			}
 		}
@@ -573,9 +573,9 @@ func (f *treasuryFixture) token(t *testing.T, key string, revision int64) uuid.U
 	if revision > 1 {
 		mustExec(t, f.db, `
 			INSERT INTO asset_allowlist_revisions (
-				blockchain_id, revision, manifest, asset_count, content_hash, created_by, activated_at
+				blockchain_id, revision, manifest, content_hash, created_by, activated_at
 			) VALUES (?, ?, jsonb_build_array(jsonb_build_object('asset_id', ?::text),
-			          jsonb_build_object('asset_id', ?::text)), 2, ?, 'treasury-funding-test', now())
+			          jsonb_build_object('asset_id', ?::text)), ?, 'treasury-funding-test', now())
 			ON CONFLICT DO NOTHING`,
 			f.blockchainID, revision, f.assetID, id, fmt.Sprintf("sha256:treasury-%s-%d", f.blockchainID, revision))
 	}
@@ -593,9 +593,9 @@ func (f *treasuryFixture) reserve(t *testing.T, amount string) error {
 	withdrawalID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
+			id, blockchain_id, chain_asset_id, amount, raw_amount,
 			destination_type, destination_address, fee_policy, status, next_attempt_at, requested_by, external_id
-		) VALUES (?, ?, ?, 1, ?::numeric, ?, 'address', ?, 'normal', 'queued',
+		) VALUES (?, ?, ?, ?::numeric, ?, 'address', ?, 'normal', 'queued',
 			clock_timestamp(), 'treasury-funding-test', gen_random_uuid()::text)`,
 		withdrawalID, f.blockchainID, f.assetID, amount, amount, f.network.foreign)
 	mustExec(t, f.db, `

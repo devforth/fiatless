@@ -45,9 +45,9 @@ func TestAnIssuedCurrencyOnAnUnprovenXRPLTreasuryCanBeCounted(t *testing.T) {
 		usd, f.blockchainID, f.coinID, "xrpl:USD:"+issuer, issuer)
 	mustExec(t, f.db, `
 		INSERT INTO chain_asset_states (
-			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled, allowlist_revision,
+			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
 			verified_position, verification
-		) VALUES (?, ?, 'active', true, true, 1, 0, '{"source": "test"}')`, usd, f.blockchainID)
+		) VALUES (?, ?, 'active', true, true, 0, '{"source": "test"}')`, usd, f.blockchainID)
 
 	// XRP arrived before the oldest ledger the node returns; the walk found only the later 400 spent.
 	f.record(t, treasuryTransaction{position: 30, effects: []treasuryEffect{

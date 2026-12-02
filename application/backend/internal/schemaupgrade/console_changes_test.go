@@ -233,9 +233,9 @@ func (f *liveFixture) queueWithdrawal(t *testing.T, tx *gorm.DB) uuid.UUID {
 	id := uuid.New()
 	write(t, tx, 1, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
+			id, blockchain_id, chain_asset_id, amount, raw_amount,
 			destination_type, destination_address, fee_policy, status, next_attempt_at, requested_by, external_id
-		) VALUES (?, ?, ?, 1, 1, '1', 'address', 'TConsoLiveTestPayoutDestination123',
+		) VALUES (?, ?, ?, 1, '1', 'address', 'TConsoLiveTestPayoutDestination123',
 		          'normal', 'queued', clock_timestamp(), 'console-live-test', gen_random_uuid()::text)`,
 		id, f.blockchainID, f.assetID)
 	return id
@@ -247,10 +247,10 @@ func (f *liveFixture) queueSweep(t *testing.T, tx *gorm.DB) uuid.UUID {
 	id := uuid.New()
 	write(t, tx, 1, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision, kind, source_wallet_id, source_address,
+			id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
 			max_fee_atomic, amount, raw_amount, destination_type, destination_address, fee_policy, status,
 			next_attempt_at, requested_by
-		) VALUES (?, ?, ?, 1, 'sweep', ?, ?, 1000, 1, '1', 'address', ?, 'normal', 'queued', clock_timestamp(),
+		) VALUES (?, ?, ?, 'sweep', ?, ?, 1000, 1, '1', 'address', ?, 'normal', 'queued', clock_timestamp(),
 		          'console-live-test')`,
 		id, f.blockchainID, f.assetID, f.depositID, f.depositAddress, f.walletAddress)
 	return id
@@ -420,10 +420,10 @@ func liveTables(f *liveFixture) []liveTable {
 		return liveWrite{"the collector records a price of " + price, runtime, func(t *testing.T, tx *gorm.DB) {
 			write(t, tx, 1, `
 				INSERT INTO market_rate_observations (
-					coin_id, provider, quote_currency, instrument, price, source_updated_at, received_at
-				) VALUES (?, 'bitstamp', 'USD', 'LIVEUSD', ?, NULL, clock_timestamp())
+					coin_id, provider, instrument, price, source_updated_at, received_at
+				) VALUES (?, 'bitstamp', 'LIVEUSD', ?, NULL, clock_timestamp())
 				ON CONFLICT (coin_id, provider) DO UPDATE
-				   SET quote_currency = EXCLUDED.quote_currency, instrument = EXCLUDED.instrument,
+				   SET instrument = EXCLUDED.instrument,
 				       price = EXCLUDED.price, source_updated_at = EXCLUDED.source_updated_at,
 				       received_at = EXCLUDED.received_at
 				 WHERE market_rate_observations.received_at < EXCLUDED.received_at`, f.coinID, price)

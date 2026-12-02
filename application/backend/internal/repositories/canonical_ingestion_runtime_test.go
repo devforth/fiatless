@@ -60,7 +60,7 @@ func newCanonicalIngestFixture(t *testing.T) canonicalIngestFixture {
 	}
 	if err := db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
 		DepositWalletID: walletID, BlockchainID: asset.NetworkID,
-		ChainAssetID: asset.AssetID, AllowlistRevision: 1,
+		ChainAssetID: asset.AssetID,
 	}).Error; err != nil {
 		t.Fatalf("seed requested history asset: %v", err)
 	}
@@ -106,7 +106,6 @@ func (f canonicalIngestFixture) insertHistoryJob(t *testing.T, stream string, in
 		return tx.Omit(clause.Associations).Create(&models.HistoryBackfillJobAsset{
 			HistoryBackfillJobID: id, DepositWalletID: f.walletID,
 			BlockchainID: f.blockchainID, ChainAssetID: f.assetID,
-			AllowlistRevision: 1,
 		}).Error
 	})
 	if includeAsset && err != nil {
@@ -144,7 +143,7 @@ func TestCanonicalHistoryJobOwnershipAndImmutableAssetSnapshot(t *testing.T) {
 		}
 		return tx.Omit(clause.Associations).Create(&models.HistoryBackfillJobAsset{
 			HistoryBackfillJobID: unbounded.ID, DepositWalletID: fixture.walletID,
-			BlockchainID: fixture.blockchainID, ChainAssetID: fixture.assetID, AllowlistRevision: 1,
+			BlockchainID: fixture.blockchainID, ChainAssetID: fixture.assetID,
 		}).Error
 	})
 	var refused *pgconn.PgError
@@ -159,7 +158,7 @@ func TestCanonicalHistoryJobOwnershipAndImmutableAssetSnapshot(t *testing.T) {
 	}
 	if err := fixture.db.Model(&models.HistoryBackfillJobAsset{}).
 		Where("history_backfill_job_id = ?", jobID).
-		Update("allowlist_revision", 2).Error; err == nil || !strings.Contains(err.Error(), "immutable") {
+		Update("created_at", time.Now()).Error; err == nil || !strings.Contains(err.Error(), "immutable") {
 		t.Fatalf("history asset mutation error = %v", err)
 	}
 

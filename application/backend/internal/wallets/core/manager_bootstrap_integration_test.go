@@ -66,13 +66,20 @@ func createWallet(db *gorm.DB, manager *core.Manager[*derivedWallet], id uuid.UU
 func seedBlockchains(t *testing.T, db *gorm.DB, count int) []uuid.UUID {
 	t.Helper()
 
+	coinID := uuid.New()
+	if err := db.Omit(clause.Associations).Create(&models.Coin{
+		ID: coinID, Code: "wallet-bootstrap-" + coinID.String(), Name: "Wallet bootstrap coin", Symbol: "WBT",
+	}).Error; err != nil {
+		t.Fatalf("seed native coin: %v", err)
+	}
 	chainID := uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.Chain{
-		ID:       chainID,
-		Code:     "wallet-bootstrap-" + uuid.NewString(),
-		Name:     "Wallet bootstrap integration test",
-		Symbol:   "WBT",
-		IsActive: true,
+		ID:           chainID,
+		Code:         "wallet-bootstrap-" + uuid.NewString(),
+		Name:         "Wallet bootstrap integration test",
+		Symbol:       "WBT",
+		NativeCoinID: &coinID,
+		IsActive:     true,
 	}).Error; err != nil {
 		t.Fatalf("seed chain: %v", err)
 	}

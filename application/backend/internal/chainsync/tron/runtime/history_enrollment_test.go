@@ -171,7 +171,7 @@ func seedActiveTronWallet(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) uui
 	}
 	if err := db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
 		DepositWalletID: walletID, BlockchainID: blockchainID,
-		ChainAssetID: asset.ID, AllowlistRevision: asset.Revision, CreatedAt: now,
+		ChainAssetID: asset.ID, CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed requested asset: %v", err)
 	}

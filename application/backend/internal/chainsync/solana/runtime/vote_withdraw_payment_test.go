@@ -104,8 +104,8 @@ func TestASOLPaymentFromAVoteAccountIsCredited(t *testing.T) {
 		t.Fatalf("seed the deposit wallet: %v", err)
 	}
 	if err := db.Exec(`
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-		VALUES (?, ?, ?, 1)`, depositID, blockchainID, native).Error; err != nil {
+		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+		VALUES (?, ?, ?)`, depositID, blockchainID, native).Error; err != nil {
 		t.Fatalf("seed the requested SOL asset: %v", err)
 	}
 

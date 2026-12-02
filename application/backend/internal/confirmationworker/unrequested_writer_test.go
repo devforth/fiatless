@@ -137,8 +137,8 @@ func TestAPaymentWrittenWhileAnAcceptRequestsTheAssetNamesTheWallet(t *testing.T
 	t.Cleanup(func() { held.Rollback() })
 	mustExec(t, held, `SELECT pg_advisory_xact_lock(unrequested_arrival_naming_key(?, ?))`, f.customers["t1"], f.native)
 	mustExec(t, held, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-		VALUES (?, ?, ?, 1)`, f.customers["t1"], f.blockchainID, f.native)
+		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+		VALUES (?, ?, ?)`, f.customers["t1"], f.blockchainID, f.native)
 
 	writer, written := runtimeConnection(t, f.db), make(chan error, 1)
 	go func() {
@@ -317,8 +317,8 @@ func TestTheReconciliationRaisesWhatTheLedgerCountsAboveTheChain(t *testing.T) {
 	f.confirm(t, 101, t1, spend)
 	// What such an accept left: the coin requested and the 10 named, the spend not.
 	mustExec(t, f.db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-		VALUES (?, ?, ?, 1)`, f.customers["t1"], f.blockchainID, f.native)
+		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+		VALUES (?, ?, ?)`, f.customers["t1"], f.blockchainID, f.native)
 	mustExec(t, f.db, `UPDATE chain_effects SET wallet_id = ? WHERE address = ? AND chain_asset_id = ? AND amount > 0`,
 		f.wallets["t1"], t1, f.native)
 	mustExec(t, f.db, `

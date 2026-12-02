@@ -158,7 +158,7 @@ func TestATokenPayoutWaitsUntilTheTreasuryCanPayTheFeeAndTheAccountRent(t *testi
 func TestAnotherPayoutsHoldsComeOffTheTreasuryHeadroom(t *testing.T) {
 	f := newFixture(t)
 	first := f.withdrawalID
-	second := f.seedWithdrawal(t, f.assetID, 1, destinationPubkey)
+	second := f.seedWithdrawal(t, f.assetID, destinationPubkey)
 	treasury := fundedTreasury
 	treasury.Lamports = 2*(payoutLamports+testFee) + treasuryKeeps - 1
 	node := &treasuryNode{treasury: treasury}
@@ -347,10 +347,10 @@ func (f *fixture) holdSweepFee(t *testing.T, lamports int64) {
 	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO withdrawals (
-				id, blockchain_id, chain_asset_id, allowlist_revision, kind, source_wallet_id, source_address,
+				id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
 				max_fee_atomic, amount, raw_amount, destination_type, destination_address, fee_policy, status,
 				next_attempt_at, requested_by)
-			SELECT ?, wallet.blockchain_id, ?, 1, 'sweep', wallet.id, wallet.address, ?, 1, '1', 'address',
+			SELECT ?, wallet.blockchain_id, ?, 'sweep', wallet.id, wallet.address, ?, 1, '1', 'address',
 			       signer.main_address, 'normal', 'queued', clock_timestamp() + interval '1 hour', 'solana-sweep-test'
 			  FROM deposit_wallets AS wallet
 			  JOIN chain_signer_bindings AS signer ON signer.blockchain_id = wallet.blockchain_id

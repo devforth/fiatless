@@ -73,8 +73,8 @@ func admitTRC20(
 	now := time.Now().UTC()
 	revision := models.AssetAllowlistRevision{
 		BlockchainID: blockchainID, Revision: 2, Manifest: datatypes.JSON(manifest),
-		AssetCount: 2, ContentHash: hex.EncodeToString(sum[:]),
-		CreatedBy: "trc20-admission-test", ActivatedAt: now, CreatedAt: now.Add(-time.Second),
+		ContentHash: hex.EncodeToString(sum[:]),
+		CreatedBy:   "trc20-admission-test", ActivatedAt: now, CreatedAt: now.Add(-time.Second),
 	}
 	if err := db.Create(&revision).Error; err != nil {
 		t.Fatalf("publish superseding revision: %v", err)
@@ -266,8 +266,8 @@ func TestRuntimeRefusesAnUnsupportedAssetStandard(t *testing.T) {
 	now := time.Now().UTC()
 	if err := db.Create(&models.AssetAllowlistRevision{
 		BlockchainID: blockchainID, Revision: 2, Manifest: datatypes.JSON(manifest),
-		AssetCount: 2, ContentHash: hex.EncodeToString(sum[:]),
-		CreatedBy: "trc20-admission-test", ActivatedAt: now, CreatedAt: now.Add(-time.Second),
+		ContentHash: hex.EncodeToString(sum[:]),
+		CreatedBy:   "trc20-admission-test", ActivatedAt: now, CreatedAt: now.Add(-time.Second),
 	}).Error; err != nil {
 		t.Fatalf("publish foreign-standard revision: %v", err)
 	}

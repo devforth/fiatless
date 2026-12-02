@@ -523,16 +523,16 @@ func seedHistoryNetwork(
 	}
 	if err := db.Omit(clause.Associations).Create(&models.Blockchain{
 		ID: networkID, ChainID: chainID, Name: name, Symbol: symbol,
-		Network: network, CreatedAt: now, UpdatedAt: now,
+		Network: network, CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed blockchain: %v", err)
 	}
 	// Revisions are immutable and the writer refuses unlisted assets, so the asset is in the manifest from the start.
 	if err := db.Omit(clause.Associations).Create(&models.AssetAllowlistRevision{
 		BlockchainID: networkID, Revision: 1,
-		Manifest:   datatypes.JSON(nativeManifest(assetID, decimals)),
-		AssetCount: 1, ContentHash: "sha256:history-" + networkID.String(),
-		CreatedBy: "history-enrollment-test", ActivatedAt: now, CreatedAt: now,
+		Manifest:    datatypes.JSON(nativeManifest(assetID, decimals)),
+		ContentHash: "sha256:history-" + networkID.String(),
+		CreatedBy:   "history-enrollment-test", ActivatedAt: now, CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed allowlist revision: %v", err)
 	}
@@ -540,7 +540,7 @@ func seedHistoryNetwork(
 		ID: assetID, CoinID: coinID, BlockchainID: networkID, AssetKey: "native",
 		Standard: models.AssetStandardNative, AmountModel: "atomic_integer",
 		Decimals: &decimals, Identity: datatypes.JSON([]byte(`{"kind":"native"}`)),
-		RegisteredRevision: 1, CreatedAt: now, UpdatedAt: now,
+		RegisteredRevision: 1, CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed native asset: %v", err)
 	}
@@ -548,8 +548,8 @@ func seedHistoryNetwork(
 	if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
 		ChainAssetID: assetID, BlockchainID: networkID,
 		State: models.ChainAssetStateActive, DepositEnabled: true,
-		AllowlistRevision: 1, VerifiedPosition: &verified,
-		Verification: datatypes.JSON([]byte(`{"test":true}`)),
+		VerifiedPosition: &verified,
+		Verification:     datatypes.JSON([]byte(`{"test":true}`)),
 	}).Error; err != nil {
 		t.Fatalf("seed asset state: %v", err)
 	}
@@ -565,9 +565,7 @@ func seedHistoryNetwork(
 	}
 	if err := db.Omit(clause.Associations).Create(&models.ConfirmationPolicyHead{
 		BlockchainID: networkID, PolicyID: policyID, PolicyVersion: 1,
-		ActivatedBy:      "history-enrollment-test",
-		ActivationReason: "history enrollment fixture",
-		ActivatedAt:      now, CreatedAt: now, UpdatedAt: now,
+		CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed confirmation policy head: %v", err)
 	}
@@ -621,7 +619,7 @@ func seedActiveDepositWallet(
 	}
 	if err := db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
 		DepositWalletID: walletID, BlockchainID: networkID,
-		ChainAssetID: asset.ID, AllowlistRevision: 1, CreatedAt: now,
+		ChainAssetID: asset.ID, CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed requested asset: %v", err)
 	}

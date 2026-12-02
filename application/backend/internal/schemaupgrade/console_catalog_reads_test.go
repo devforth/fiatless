@@ -23,8 +23,8 @@ func TestTheConsoleListsEveryAssetsDeploymentsAsItsOwnRole(t *testing.T) {
 	f := seedBalanceFixture(t, "tron", "2b6653dc", "TConsoleCatalogTreasury0000000001")
 	token := f.tokenCoin(t, "USDC")
 	mustExec(t, f.db, `
-		INSERT INTO chain_asset_states (chain_asset_id, blockchain_id, state, reason_code, allowlist_revision)
-		SELECT ?, blockchain_id, 'pending_validation', 'admitted_pending_validation', allowlist_revision
+		INSERT INTO chain_asset_states (chain_asset_id, blockchain_id, state, reason_code)
+		SELECT ?, blockchain_id, 'pending_validation', 'admitted_pending_validation'
 		  FROM chain_asset_states WHERE chain_asset_id = ?`, token, f.assetID)
 	mustExec(t, f.db, `
 		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, created_by, change_reason)
@@ -137,9 +137,9 @@ func TestTheConsoleReadsEachPriceSourceAsTheRateStoreDoes(t *testing.T) {
 	}
 	observe := func(coinID uuid.UUID, provider, instrument, price string) {
 		mustExec(t, db, `
-			INSERT INTO market_rate_observations (coin_id, provider, quote_currency, instrument, price, source_updated_at,
+			INSERT INTO market_rate_observations (coin_id, provider, instrument, price, source_updated_at,
 			                                      received_at)
-			VALUES (?, ?, 'USD', ?, ?::numeric, now() - interval '30 seconds', now() - interval '29 seconds')`,
+			VALUES (?, ?, ?, ?::numeric, now() - interval '30 seconds', now() - interval '29 seconds')`,
 			coinID, provider, instrument, price)
 	}
 	observe(btc, "kraken", "XXBTZUSD", "96004.500000000000000001")

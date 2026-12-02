@@ -68,7 +68,7 @@ func (p *heldProvider) Fetch(ctx context.Context, assets []rates.Asset) ([]rates
 	now := time.Now().UTC()
 	traded := now.Add(-time.Second)
 	return []rates.Observation{{CoinCode: assets[0].CoinCode, Provider: p.name, Instrument: p.instrument,
-		QuoteCurrency: "USD", Price: decimal.RequireFromString(p.price), SourceUpdatedAt: &traded, ReceivedAt: now}}, nil
+		Price: decimal.RequireFromString(p.price), SourceUpdatedAt: &traded, ReceivedAt: now}}, nil
 }
 
 // RATES-ALL-STALE: one run polled every provider and waited for the slowest, so a hung venue held the rest's refresh.

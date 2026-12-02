@@ -28,8 +28,7 @@ func LoadEVMRuntimeIdentity(ctx context.Context, db *gorm.DB, blockchainID uuid.
 
 	var identity models.ChainRuntimeIdentity
 	result := db.WithContext(ctx).Raw(`
-		SELECT blockchain_id, namespace, reference, activated_at,
-		       created_by, change_reason, created_at
+		SELECT blockchain_id, namespace, reference, activated_at, created_by, change_reason
 		FROM chain_runtime_identities
 		WHERE blockchain_id = ?
 	`, blockchainID).Scan(&identity)

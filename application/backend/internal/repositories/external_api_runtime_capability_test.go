@@ -187,7 +187,7 @@ func TestExternalAPIRuntimeDisablePreservesCompletedIdempotencyReplay(t *testing
 	assertCommandArtifactCounts(t, db, before)
 }
 
-// A listing moved the asset to revision 2 after this process started: both commands are taken, pinned at 2.
+// A listing published revision 2 after this process started: both commands are taken.
 func TestExternalAPITakesAnAssetALaterListingMoved(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
@@ -195,17 +195,12 @@ func TestExternalAPITakesAnAssetALaterListingMoved(t *testing.T) {
 
 	if err := db.Exec(`
 		INSERT INTO asset_allowlist_revisions (
-			blockchain_id, revision, manifest, asset_count, content_hash,
+			blockchain_id, revision, manifest, content_hash,
 			created_by, activated_at, created_at
-		) VALUES (?, 2, '[]'::jsonb, 0, 'sha256:revision-gate', 'revision-gate-test',
+		) VALUES (?, 2, '[]'::jsonb, 'sha256:revision-gate', 'revision-gate-test',
 			clock_timestamp(), clock_timestamp())
 	`, fixture.NetworkID).Error; err != nil {
 		t.Fatalf("publish the superseding revision: %v", err)
-	}
-	if err := db.Exec(`
-		UPDATE chain_asset_states SET allowlist_revision = 2, updated_at = clock_timestamp()
-		 WHERE chain_asset_id = ?`, fixture.AssetID).Error; err != nil {
-		t.Fatalf("adopt the superseding revision: %v", err)
 	}
 	store, err := repositories.NewExternalAPIStore(
 		repositories.NewSQLBlockchainRepository(db),
@@ -220,7 +215,7 @@ func TestExternalAPITakesAnAssetALaterListingMoved(t *testing.T) {
 		t.Fatalf("construct the external API store: %v", err)
 	}
 
-	wallet, err := store.CreateDepositWallet(
+	_, err = store.CreateDepositWallet(
 		context.Background(),
 		externalClaim("listed-revision-wallet-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
@@ -230,7 +225,7 @@ func TestExternalAPITakesAnAssetALaterListingMoved(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a deposit wallet for an asset a later listing moved: %v", err)
 	}
-	withdrawal, err := store.CreateQueuedWithdrawal(
+	_, err = store.CreateQueuedWithdrawal(
 		context.Background(),
 		externalClaim("listed-revision-withdrawal-"+uuid.NewString()),
 		repositories.CreateWithdrawalParams{
@@ -242,15 +237,6 @@ func TestExternalAPITakesAnAssetALaterListingMoved(t *testing.T) {
 		})
 	if err != nil {
 		t.Fatalf("a withdrawal of an asset a later listing moved: %v", err)
-	}
-	var pins []int64
-	if err := db.Raw(`SELECT allowlist_revision FROM deposit_wallet_requested_assets WHERE deposit_wallet_id = ?
-		UNION ALL SELECT allowlist_revision FROM withdrawals WHERE id = ?`,
-		wallet.ResourceID, withdrawal.ResourceID).Scan(&pins).Error; err != nil {
-		t.Fatal(err)
-	}
-	if len(pins) != 2 || pins[0] != 2 || pins[1] != 2 {
-		t.Fatalf("the wallet's asset and the withdrawal are pinned at %v, want both at the asset's 2", pins)
 	}
 }
 
@@ -297,7 +283,7 @@ func seedRuntimeCapabilityStandards(
 		if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
 			ChainAssetID: assetID, BlockchainID: fixture.NetworkID,
 			State: models.ChainAssetStateActive, DepositEnabled: true,
-			WithdrawEnabled: true, AllowlistRevision: 1,
+			WithdrawEnabled:  true,
 			VerifiedPosition: &verifiedPosition,
 			Verification:     datatypes.JSON([]byte(`{"fixture":true}`)),
 		}).Error; err != nil {
@@ -447,7 +433,7 @@ func seedSweepEnabledERC20(
 	if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
 		ChainAssetID: assetID, BlockchainID: fixture.NetworkID,
 		State: models.ChainAssetStateActive, DepositEnabled: true,
-		WithdrawEnabled: true, AllowlistRevision: 1,
+		WithdrawEnabled:  true,
 		VerifiedPosition: &verifiedPosition,
 		Verification:     datatypes.JSON([]byte(`{"fixture":true}`)),
 	}).Error; err != nil {

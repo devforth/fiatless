@@ -79,16 +79,12 @@ type ConfirmationPolicy struct {
 
 // Moving the head does not affect transactions that already captured a policy snapshot.
 type ConfirmationPolicyHead struct {
-	BlockchainID     uuid.UUID `gorm:"type:uuid;primaryKey"`
-	PolicyID         uuid.UUID `gorm:"type:uuid"`
-	PolicyVersion    int64
-	ActivatedBy      string
-	ActivationReason string
-	ActivatedAt      time.Time
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
-	Blockchain       Blockchain         `gorm:"foreignKey:BlockchainID"`
-	Policy           ConfirmationPolicy `gorm:"foreignKey:PolicyID,PolicyVersion,BlockchainID;references:ID,Version,BlockchainID"`
+	BlockchainID  uuid.UUID `gorm:"type:uuid;primaryKey"`
+	PolicyID      uuid.UUID `gorm:"type:uuid"`
+	PolicyVersion int64
+	CreatedAt     time.Time
+	Blockchain    Blockchain         `gorm:"foreignKey:BlockchainID"`
+	Policy        ConfirmationPolicy `gorm:"foreignKey:PolicyID,PolicyVersion,BlockchainID;references:ID,Version,BlockchainID"`
 }
 
 // Count is the only mode written: the count fields are set and the phases stay nil.

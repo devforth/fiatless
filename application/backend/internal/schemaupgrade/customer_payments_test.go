@@ -50,8 +50,8 @@ func seedPaymentFixture(t *testing.T, namespace, reference, treasury, depositAdd
 		f.depositID, f.blockchainID, f.depositWalletID, f.customer, depositAddress)
 	// The customer asked for the native asset: only a requested asset is a payment.
 	mustExec(t, f.db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-		SELECT ?, blockchain_id, chain_asset_id, allowlist_revision FROM chain_asset_states WHERE chain_asset_id = ?`,
+		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+		SELECT ?, blockchain_id, chain_asset_id FROM chain_asset_states WHERE chain_asset_id = ?`,
 		f.depositID, f.assetID)
 	return f
 }

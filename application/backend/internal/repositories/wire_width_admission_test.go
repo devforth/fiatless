@@ -61,7 +61,7 @@ func TestAPayoutPastItsChainsWireWidthIsRefusedAtRequestTime(t *testing.T) {
 				verified := int64(1)
 				if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
 					ChainAssetID: asset, BlockchainID: fixture.NetworkID, State: models.ChainAssetStateActive,
-					DepositEnabled: true, WithdrawEnabled: true, AllowlistRevision: 1, VerifiedPosition: &verified,
+					DepositEnabled: true, WithdrawEnabled: true, VerifiedPosition: &verified,
 					Verification: datatypes.JSON([]byte(`{"test":true}`)),
 				}).Error; err != nil {
 					t.Fatal(err)

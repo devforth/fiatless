@@ -25,9 +25,16 @@ func seedChainEventFoundationParents(t *testing.T, db *gorm.DB) (uuid.UUID, uuid
 	}).Error; err != nil {
 		t.Fatalf("seed coin: %v", err)
 	}
+	nativeID := uuid.New()
+	if err := db.Omit(clause.Associations).Create(&models.Coin{
+		ID: nativeID, Code: "xrp-foundation-" + nativeID.String(), Name: "XRP", Symbol: "XRP",
+	}).Error; err != nil {
+		t.Fatalf("seed native coin: %v", err)
+	}
 	chainID := uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.Chain{
 		ID: chainID, Code: "xrpl-foundation-" + chainID.String(), Name: "XRPL", Symbol: "XRP", IsActive: true,
+		NativeCoinID: &nativeID,
 	}).Error; err != nil {
 		t.Fatalf("seed chain: %v", err)
 	}
@@ -58,7 +65,6 @@ func seedAllowlistAndXRPLAsset(t *testing.T, db *gorm.DB, blockchainID, coinID u
 		BlockchainID: blockchainID,
 		Revision:     1,
 		Manifest:     manifest,
-		AssetCount:   1,
 		ContentHash:  "sha256:foundation-revision-1",
 		CreatedBy:    "chain-event-foundation-test",
 		ActivatedAt:  time.Now().UTC(),
@@ -290,7 +296,6 @@ func TestAssetAllowlistRevisionCannotBeMutated(t *testing.T) {
 		BlockchainID: blockchainID,
 		Revision:     1,
 		Manifest:     datatypes.JSON([]byte(`[]`)),
-		AssetCount:   0,
 		ContentHash:  "sha256:immutable-foundation",
 		CreatedBy:    "chain-event-foundation-test",
 		ActivatedAt:  time.Now().UTC(),

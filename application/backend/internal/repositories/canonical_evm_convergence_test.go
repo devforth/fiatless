@@ -126,7 +126,7 @@ func seedCanonicalEVMToken(t *testing.T, network canonicalWriterNetwork) (uuid.U
 		network.assetID, tokenID, contract, contract,
 	)))
 	if err := network.db.Omit(clause.Associations).Create(&models.AssetAllowlistRevision{
-		BlockchainID: network.blockchainID, Revision: 2, Manifest: manifest, AssetCount: 2,
+		BlockchainID: network.blockchainID, Revision: 2, Manifest: manifest,
 		ContentHash: "sha256:" + uuid.NewString(), CreatedBy: "evm-convergence-test",
 		ActivatedAt: now, CreatedAt: now,
 	}).Error; err != nil {
@@ -138,7 +138,7 @@ func seedCanonicalEVMToken(t *testing.T, network canonicalWriterNetwork) (uuid.U
 		AssetKey: "evm:erc20:" + contract, Standard: models.AssetStandardEVMERC20,
 		AmountModel: ledger.AmountModelAtomicInteger, Decimals: &decimals,
 		Identity:           datatypes.JSON([]byte(`{"contract_address":"` + contract + `"}`)),
-		RegisteredRevision: 2, CreatedAt: now, UpdatedAt: now,
+		RegisteredRevision: 2, CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed EVM convergence token: %v", err)
 	}

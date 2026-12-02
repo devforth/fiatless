@@ -11,8 +11,8 @@ import (
 func TestAggregationDoesNotMaintainAnAssetAllowlist(t *testing.T) {
 	now := time.Now().UTC()
 	observations := []Observation{
-		{CoinCode: "new-admin-coin", Provider: "kraken", Instrument: "NEWUSD", QuoteCurrency: "USD", Price: decimal.NewFromInt(100), ReceivedAt: now, SourceUpdatedAt: &now},
-		{CoinCode: "new-admin-coin", Provider: "bitfinex", Instrument: "tNEWUSD", QuoteCurrency: "USD", Price: decimal.NewFromInt(101), ReceivedAt: now, SourceUpdatedAt: &now},
+		{CoinCode: "new-admin-coin", Provider: "kraken", Instrument: "NEWUSD", Price: decimal.NewFromInt(100), ReceivedAt: now, SourceUpdatedAt: &now},
+		{CoinCode: "new-admin-coin", Provider: "bitfinex", Instrument: "tNEWUSD", Price: decimal.NewFromInt(101), ReceivedAt: now, SourceUpdatedAt: &now},
 	}
 	if got := Aggregate("new-admin-coin", observations, now, DefaultPolicy()); got.Status != "fresh" {
 		t.Fatalf("a dynamic coin was rejected by aggregation: %+v", got)

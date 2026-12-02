@@ -110,8 +110,8 @@ func seedNetwork(t *testing.T, network family) *fixture {
 		network.tokenKey, network.token, tokenCoinID)
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_asset_states (
-			chain_asset_id, blockchain_id, state, allowlist_revision, verified_position, verification
-		) VALUES (?, ?, 'active', 1, 0, '{"source":"test"}')`, f.token, f.networkID)
+			chain_asset_id, blockchain_id, state, verified_position, verification
+		) VALUES (?, ?, 'active', 0, '{"source":"test"}')`, f.token, f.networkID)
 	metaID := uuid.New()
 	testutil.MustExec(t, db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
 		metaID, network.treasury, f.networkID)
@@ -140,8 +140,8 @@ func (f *fixture) addToken(t *testing.T, identity, state string) uuid.UUID {
 	}
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_asset_states (
-			chain_asset_id, blockchain_id, state, reason_code, allowlist_revision, verified_position, verification
-		) VALUES (?, ?, ?, ?, 1, ?, '{"source":"test"}')`, id, f.networkID, state, reason, verified)
+			chain_asset_id, blockchain_id, state, reason_code, verified_position, verification
+		) VALUES (?, ?, ?, ?, ?, '{"source":"test"}')`, id, f.networkID, state, reason, verified)
 	return id
 }
 

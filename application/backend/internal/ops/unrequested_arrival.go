@@ -353,8 +353,8 @@ func acceptArrival(tx *gorm.DB, target arrivalTarget, requested bool) (arrivalDe
 	var decision arrivalDecision
 	if !requested {
 		if err := tx.Exec(`
-			INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-			SELECT ?, state.blockchain_id, state.chain_asset_id, state.allowlist_revision
+			INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+			SELECT ?, state.blockchain_id, state.chain_asset_id
 			  FROM chain_asset_states AS state
 			 WHERE state.chain_asset_id = ? AND state.blockchain_id = ?`, target.DepositWalletID, target.ChainAssetID,
 			target.NetworkID).Error; err != nil {

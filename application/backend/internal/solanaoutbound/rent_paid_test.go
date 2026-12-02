@@ -70,7 +70,7 @@ func (f *fixture) landAt(t *testing.T, txHash string, position int64, openedAcco
 func TestTwoTokenPayoutsToOneNewOwnerPostItsRentOnce(t *testing.T) {
 	f := newSPLFixture(t)
 	first := f.withdrawalID
-	second := f.seedWithdrawalOf(t, f.assetID, 2, destinationPubkey, "1", "wallet_owner")
+	second := f.seedWithdrawalOf(t, f.assetID, destinationPubkey, "1", "wallet_owner")
 	node := &treasuryNode{treasury: fundedTreasury, rent: destinationRentLamports, tokens: 1_000_000_000}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
 		for cycle := 0; cycle < 2; cycle++ {

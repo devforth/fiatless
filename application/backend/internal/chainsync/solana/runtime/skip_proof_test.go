@@ -155,8 +155,8 @@ func seedSOLDepositWallet(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, cus
 			address, status, next_attempt_at, completed_at, requested_by
 		  ) VALUES (?, ?, ?, 'skip-proof-customer', 'solana_base58', 'solana_base58', ?, 'active', NULL, now(), 'test')`,
 			[]any{depositID, blockchainID, customerWallet, customer}},
-		{`INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-		  VALUES (?, ?, ?, 1)`, []any{depositID, blockchainID, native}},
+		{`INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+		  VALUES (?, ?, ?)`, []any{depositID, blockchainID, native}},
 	} {
 		if err := db.Exec(statement.sql, statement.args...).Error; err != nil {
 			t.Fatalf("seed the deposit wallet: %v", err)

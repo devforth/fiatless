@@ -103,7 +103,6 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			Symbol:      "TRX",
 			Network:     "MAINNET",
 			CreatedAt:   time.Now(),
-			UpdatedAt:   time.Now(),
 			ExplorerURL: "https://tronscan.org/#/transaction/{{tx_id}}",
 		},
 		{
@@ -112,7 +111,6 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			Symbol:      "TRX",
 			Network:     "NILE",
 			CreatedAt:   time.Now(),
-			UpdatedAt:   time.Now(),
 			ExplorerURL: "https://nile.tronscan.org/#/transaction/{{tx_id}}",
 		},
 		{
@@ -121,7 +119,6 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			Symbol:      "ETH",
 			Network:     "SEPOLIA",
 			CreatedAt:   time.Now(),
-			UpdatedAt:   time.Now(),
 			ExplorerURL: "https://sepolia.etherscan.io/tx/{{tx_id}}",
 		},
 		{
@@ -130,7 +127,6 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			Symbol:      "ETH",
 			Network:     "MAINNET",
 			CreatedAt:   time.Now(),
-			UpdatedAt:   time.Now(),
 			ExplorerURL: "https://etherscan.io/tx/{{tx_id}}",
 		},
 		{
@@ -139,7 +135,6 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			Symbol:      "BSC",
 			Network:     "TESTNET",
 			CreatedAt:   time.Now(),
-			UpdatedAt:   time.Now(),
 			ExplorerURL: "https://testnet.bscscan.com/tx/{{tx_id}}",
 		},
 		{
@@ -148,7 +143,6 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			Symbol:      "BSC",
 			Network:     "MAINNET",
 			CreatedAt:   time.Now(),
-			UpdatedAt:   time.Now(),
 			ExplorerURL: "https://bscscan.com/tx/{{tx_id}}",
 		},
 		{
@@ -157,7 +151,6 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			Symbol:      "BTC",
 			Network:     "MAINNET",
 			CreatedAt:   time.Now(),
-			UpdatedAt:   time.Now(),
 			ExplorerURL: "https://mempool.space/tx/{{tx_id}}",
 		},
 		{
@@ -166,7 +159,6 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			Symbol:      "BTC",
 			Network:     "SIGNET",
 			CreatedAt:   time.Now(),
-			UpdatedAt:   time.Now(),
 			ExplorerURL: "https://mempool.space/signet/tx/{{tx_id}}",
 		},
 		{
@@ -175,7 +167,6 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			Symbol:      "SOL",
 			Network:     "MAINNET",
 			CreatedAt:   time.Now(),
-			UpdatedAt:   time.Now(),
 			ExplorerURL: "https://solscan.io/tx/{{tx_id}}",
 		},
 		{
@@ -184,7 +175,6 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			Symbol:      "SOL",
 			Network:     "DEVNET",
 			CreatedAt:   time.Now(),
-			UpdatedAt:   time.Now(),
 			ExplorerURL: "https://solscan.io/tx/{{tx_id}}?cluster=devnet",
 		},
 		{
@@ -193,7 +183,6 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			Symbol:      "XRP",
 			Network:     "MAINNET",
 			CreatedAt:   time.Now(),
-			UpdatedAt:   time.Now(),
 			ExplorerURL: "https://livenet.xrpl.org/transactions/{{tx_id}}",
 		},
 		{
@@ -202,7 +191,6 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			Symbol:      "XRP",
 			Network:     "TESTNET",
 			CreatedAt:   time.Now(),
-			UpdatedAt:   time.Now(),
 			ExplorerURL: "https://testnet.xrpl.org/transactions/{{tx_id}}",
 		},
 	}

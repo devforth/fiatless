@@ -12,19 +12,16 @@ import (
 	"gorm.io/gorm"
 )
 
-// What adoption writes when a token is admitted: a newer activated revision, and the checkpoint and every
-// asset state moved to it. The payouts keep the revision they were created under.
+// What adoption writes when a token is admitted: a newer revision, and the checkpoint moved to it.
 func adoptANewerRevision(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) {
 	t.Helper()
 	testutil.MustExec(t, db, `
 		INSERT INTO asset_allowlist_revisions (
-			blockchain_id, revision, manifest, asset_count, content_hash, created_by, activated_at, created_at)
-		VALUES (?, 2, '[]'::jsonb, 0, ?, 'evm-admission-test', CURRENT_TIMESTAMP - interval '1 second',
+			blockchain_id, revision, manifest, content_hash, created_by, activated_at, created_at)
+		VALUES (?, 2, '[]'::jsonb, ?, 'evm-admission-test', CURRENT_TIMESTAMP - interval '1 second',
 		        CURRENT_TIMESTAMP - interval '1 second')`,
 		blockchainID, "sha256:admission-revision-2-"+blockchainID.String())
 	testutil.MustExec(t, db, `UPDATE chain_sync_checkpoints SET allowlist_revision = 2,
-		updated_at = clock_timestamp() WHERE blockchain_id = ?`, blockchainID)
-	testutil.MustExec(t, db, `UPDATE chain_asset_states SET allowlist_revision = 2,
 		updated_at = clock_timestamp() WHERE blockchain_id = ?`, blockchainID)
 }
 

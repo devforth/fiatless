@@ -62,7 +62,6 @@ func seedOutboundAssetFixtureNamed(t *testing.T, db *gorm.DB, code, namespace st
 		BlockchainID: blockchainID,
 		Revision:     1,
 		Manifest:     datatypes.JSON([]byte(`[]`)),
-		AssetCount:   0,
 		ContentHash:  "sha256:outbound-" + blockchainID.String(),
 		CreatedBy:    "outbound-safety-test",
 		ActivatedAt:  time.Now().UTC(),
@@ -106,7 +105,7 @@ func seedOutboundAssetFixtureNamed(t *testing.T, db *gorm.DB, code, namespace st
 		state := models.ChainAssetState{
 			ChainAssetID: assetID, BlockchainID: blockchainID,
 			State: models.ChainAssetStateActive, DepositEnabled: true,
-			WithdrawEnabled: true, AllowlistRevision: 1,
+			WithdrawEnabled:  true,
 			VerifiedPosition: &verifiedPosition,
 			Verification:     datatypes.JSON([]byte(`{"test":true}`)),
 		}
@@ -127,8 +126,8 @@ func seedRuntimeIdentity(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, name
 	t.Helper()
 	if err := db.Exec(`
 		INSERT INTO chain_runtime_identities (
-			blockchain_id, namespace, reference, activated_at, created_by, change_reason, created_at
-		) VALUES (?, ?, ?, now(), 'repositories-test', 'test fixture', now())`,
+			blockchain_id, namespace, reference, activated_at, created_by, change_reason
+		) VALUES (?, ?, ?, now(), 'repositories-test', 'test fixture')`,
 		blockchainID, namespace, reference).Error; err != nil {
 		t.Fatalf("seed the %s runtime identity: %v", namespace, err)
 	}
@@ -250,7 +249,7 @@ func createOutboundWithdrawal(
 		ExternalID:   testutil.NewExternalID(),
 		ID:           uuid.New(),
 		BlockchainID: fixture.BlockchainID, ChainAssetID: assetID,
-		AllowlistRevision: 1, Amount: exact, RawAmount: exact.String(),
+		Amount: exact, RawAmount: exact.String(),
 		DestinationType:    models.WithdrawalDestinationAddress,
 		DestinationAddress: "0x52908400098527886e0f7030069857d2e4169ee7",
 		FeePolicy:          models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusQueued,

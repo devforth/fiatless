@@ -180,7 +180,7 @@ func TestASOLPayoutShortOfItsFeeIsNeverMarkedAsWaitingForTheTreasury(t *testing.
 	f.adjust(t, f.assetID, "debit", "97.499995001")
 	mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = clock_timestamp() + interval '1 hour'
 		WHERE id = ?`, f.withdrawalID)
-	small := f.seedWithdrawalOf(t, f.assetID, 1, destinationPubkey, "1", "address")
+	small := f.seedWithdrawalOf(t, f.assetID, destinationPubkey, "1", "address")
 	treasury := fundedTreasury
 	treasury.Lamports = 1_000_000_000 + testFee + treasuryKeeps - 1
 	f.asRuntime(t, &treasuryNode{treasury: treasury}, func(_ *Store, worker *Worker) {
@@ -311,7 +311,7 @@ func TestAnotherSPLPayoutsHoldComesOffTheTreasuryTokenBalance(t *testing.T) {
 		f.splRequest(100_000, 100_100, destinationRentLamports)); err != nil {
 		t.Fatalf("prepare the first SPL payout: %v", err)
 	}
-	second := f.seedWithdrawal(t, f.assetID, 2, destinationPubkey)
+	second := f.seedWithdrawal(t, f.assetID, destinationPubkey)
 	// Either payout fits in 4 tokens, both do not.
 	node := &treasuryNode{treasury: fundedTreasury, tokens: 4_000_000, rent: destinationRentLamports}
 	f.asRuntime(t, node, func(store *Store, worker *Worker) {

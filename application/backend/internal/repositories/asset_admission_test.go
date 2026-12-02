@@ -132,7 +132,7 @@ func TestAdmitAssetPublishesASupersedingSnapshot(t *testing.T) {
 	}
 
 	if err := fixture.db.Exec(`
-		UPDATE asset_allowlist_revisions SET asset_count = 99
+		UPDATE asset_allowlist_revisions SET content_hash = 'rewritten'
 		 WHERE blockchain_id = ? AND revision = 1
 	`, fixture.blockchainID).Error; err == nil {
 		t.Fatal("a published allowlist revision was mutable")
@@ -154,9 +154,6 @@ func TestAdmittedAssetIsInertUntilEnabled(t *testing.T) {
 	if state.State != models.ChainAssetStatePendingValidation ||
 		state.DepositEnabled || state.WithdrawEnabled {
 		t.Fatalf("admitted asset is not inert: %+v", state)
-	}
-	if state.AllowlistRevision != admitted.Revision {
-		t.Fatalf("state revision = %d, want %d", state.AllowlistRevision, admitted.Revision)
 	}
 }
 
@@ -340,17 +337,6 @@ func TestAdmissionAdoptsTheRevisionAtomically(t *testing.T) {
 	if admitted.Adoption.CheckpointsMoved != 1 {
 		t.Fatalf("adoption = %+v, want one checkpoint moved", admitted.Adoption)
 	}
-
-	var stale int64
-	if err := fixture.db.Raw(`
-		SELECT count(*) FROM chain_asset_states
-		 WHERE blockchain_id = ? AND allowlist_revision <> 2
-	`, fixture.blockchainID).Scan(&stale).Error; err != nil {
-		t.Fatal(err)
-	}
-	if stale != 0 {
-		t.Fatalf("%d asset states left behind at the old revision", stale)
-	}
 }
 
 func TestAdmissionRefusesWhileAScannerHoldsTheLease(t *testing.T) {
@@ -473,48 +459,6 @@ func TestAnAdmissionNeverMakesTheScannerWait(t *testing.T) {
 	}
 	if got := fixture.checkpointRevision(t, checkpoint); got != 2 {
 		t.Fatalf("checkpoint revision = %d, want 2", got)
-	}
-}
-
-// A wallet activation share-locks its assets' states and then locks the checkpoint. An admission waits for the states
-// before it takes the checkpoint, so the activation never waits on it.
-func TestAnAdmissionQueuesBehindAWalletActivation(t *testing.T) {
-	t.Parallel()
-	fixture := newAdmissionFixture(t)
-	checkpoint := fixture.seedCheckpoint(t, "live:evm:canonical:v1")
-
-	activation := fixture.db.Begin()
-	defer activation.Rollback()
-	testutil.MustExec(t, activation, `
-		SELECT 1 FROM chain_asset_states WHERE blockchain_id = ? ORDER BY chain_asset_id FOR SHARE`,
-		fixture.blockchainID)
-
-	admitted, runtime := fixture.admitConcurrently(t, "0xcccc000000000000000000000000000000000000")
-	waitForSweepReservationLockWait(t, runtime, "chain_asset_states")
-	// Under deadlock_timeout: a wait here is the deadlock forming.
-	testutil.MustExec(t, activation, `SET LOCAL lock_timeout = '200ms'`)
-	if err := activation.Exec(`SELECT id FROM chain_sync_checkpoints WHERE id = ? FOR UPDATE`, checkpoint).
-		Error; err != nil {
-		t.Fatalf("the activation waited on the admission's checkpoint lock: %v", err)
-	}
-	if err := activation.Commit().Error; err != nil {
-		t.Fatalf("commit the wallet activation: %v", err)
-	}
-
-	if err := <-admitted; err != nil {
-		t.Fatalf("an admission queued behind a wallet activation: %v", err)
-	}
-	if got := fixture.checkpointRevision(t, checkpoint); got != 2 {
-		t.Fatalf("checkpoint revision = %d, want 2", got)
-	}
-	var revisions int64
-	if err := fixture.db.Raw(`
-		SELECT count(*) FROM asset_allowlist_revisions WHERE blockchain_id = ?
-	`, fixture.blockchainID).Scan(&revisions).Error; err != nil {
-		t.Fatal(err)
-	}
-	if revisions != 2 {
-		t.Fatalf("revisions = %d, want the seeded one and one admission", revisions)
 	}
 }
 

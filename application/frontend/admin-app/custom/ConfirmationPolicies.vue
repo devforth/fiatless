@@ -24,9 +24,9 @@
       <Evidence v-if="head" title="History">
         <dl class="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1">
           <dt class="text-consoleTextDim">Version</dt><dd>{{ head.policy_version }}</dd>
-          <dt class="text-consoleTextDim">Activated by</dt><dd class="break-words">{{ head.activated_by || '—' }}</dd>
+          <dt class="text-consoleTextDim">Activated by</dt><dd class="break-words">{{ head.created_by || '—' }}</dd>
           <dt class="text-consoleTextDim">Activated at</dt><dd>{{ formatConsoleDateTime(head.activated_at) || '—' }}</dd>
-          <dt class="text-consoleTextDim">Reason</dt><dd class="whitespace-pre-wrap break-words">{{ head.activation_reason || '—' }}</dd>
+          <dt class="text-consoleTextDim">Reason</dt><dd class="whitespace-pre-wrap break-words">{{ head.change_reason || '—' }}</dd>
           <dt class="text-consoleTextDim">Policy ID</dt><dd class="break-all font-mono">{{ head.policy_id }}</dd>
         </dl>
       </Evidence>
@@ -54,7 +54,8 @@ onMounted(() => setPageTitle("Confirmation policy"));
 
 // The list moved into Networks; this page is the "Change" target for one network.
 type Policy = { version: number; required_confirmation_count: number | null };
-type Head = { policy_id: string; policy_version: number; activated_by: string; activated_at: string; activation_reason: string };
+// Who, when and why are the policy row's, joined in by the resource.
+type Head = { policy_id: string; policy_version: number; created_by: string | null; activated_at: string | null; change_reason: string | null };
 
 const core = useCoreStore();
 const route = useRoute();

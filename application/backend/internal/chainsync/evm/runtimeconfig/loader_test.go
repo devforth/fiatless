@@ -66,7 +66,7 @@ func newNetworkFixture(t *testing.T) networkFixture {
 		assetID,
 	)
 	if err := db.Omit(clause.Associations).Create(&models.AssetAllowlistRevision{
-		BlockchainID: blockchainID, Revision: 1, Manifest: datatypes.JSON([]byte(manifest)), AssetCount: 1,
+		BlockchainID: blockchainID, Revision: 1, Manifest: datatypes.JSON([]byte(manifest)),
 		ContentHash: "runtime-config-" + uuid.NewString(), CreatedBy: "runtime-config-test",
 		ActivatedAt: now, CreatedAt: now,
 	}).Error; err != nil {
@@ -78,7 +78,7 @@ func newNetworkFixture(t *testing.T) networkFixture {
 		AssetKey: "native", Standard: models.AssetStandardNative,
 		AmountModel: ledger.AmountModelAtomicInteger, Decimals: &decimals,
 		Identity: datatypes.JSON([]byte(`{"kind":"native"}`)), RegisteredRevision: 1,
-		CreatedAt: now, UpdatedAt: now,
+		CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -109,8 +109,7 @@ func (fixture networkFixture) addPolicy(
 	}
 	head := models.ConfirmationPolicyHead{
 		BlockchainID: fixture.blockchainID, PolicyID: policyID, PolicyVersion: 1,
-		ActivatedBy: "runtime-config-test", ActivationReason: "runtime preflight fixture",
-		ActivatedAt: activation, CreatedAt: createdAt, UpdatedAt: createdAt,
+		CreatedAt: createdAt,
 	}
 	if err := fixture.db.Omit(clause.Associations).Create(&head).Error; err != nil {
 		t.Fatal(err)

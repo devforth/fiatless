@@ -364,8 +364,7 @@ func lockPreparationAccounts(tx *gorm.DB, execution Execution) (map[uuid.UUID]uu
 }
 
 func lockPreparationAdmission(tx *gorm.DB, execution Execution) error {
-	checkpoint, err := lockCaughtUpCanonicalCheckpoint(tx, execution.BlockchainID)
-	if err != nil {
+	if err := lockCaughtUpCanonicalCheckpoint(tx, execution.BlockchainID); err != nil {
 		return err
 	}
 	var row struct {
@@ -387,7 +386,6 @@ func lockPreparationAdmission(tx *gorm.DB, execution Execution) error {
 		   AND asset_state.blockchain_id = asset.blockchain_id
 		   AND asset_state.state = 'active'
 		   AND (withdrawal.kind = 'sweep' OR asset_state.withdraw_enabled)
-		   AND asset_state.allowlist_revision >= withdrawal.allowlist_revision
 		  JOIN chain_assets AS native_asset
 		    ON native_asset.blockchain_id = withdrawal.blockchain_id
 		   AND native_asset.coin_id = configured_chain.native_coin_id
@@ -397,7 +395,6 @@ func lockPreparationAdmission(tx *gorm.DB, execution Execution) error {
 		   AND native_state.blockchain_id = native_asset.blockchain_id
 		   AND native_state.state = 'active'
 		   AND (withdrawal.kind = 'sweep' OR native_state.withdraw_enabled)
-		   AND native_state.allowlist_revision >= withdrawal.allowlist_revision
 		 WHERE withdrawal.id = ?
 		   AND withdrawal.blockchain_id = ?
 		   AND withdrawal.chain_asset_id = ?
@@ -405,11 +402,9 @@ func lockPreparationAdmission(tx *gorm.DB, execution Execution) error {
 		   AND withdrawal.lease_owner = ?
 		   AND withdrawal.lease_fencing_token = ?
 		   AND withdrawal.lease_expires_at > clock_timestamp()
-		   AND withdrawal.allowlist_revision <= ?
 		 FOR SHARE OF configured_chain, asset_state, native_state
 	`, execution.Lease.WithdrawalID, execution.BlockchainID,
-		execution.ChainAssetID, execution.Lease.Owner, execution.Lease.FencingToken,
-		checkpoint.Revision).Scan(&row)
+		execution.ChainAssetID, execution.Lease.Owner, execution.Lease.FencingToken).Scan(&row)
 	if result.Error != nil {
 		return fmt.Errorf("lock current EVM preparation admission: %w", result.Error)
 	}

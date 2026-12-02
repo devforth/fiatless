@@ -86,8 +86,8 @@ func publishRevision2(
 	now := time.Now().UTC()
 	if err := db.Create(&models.AssetAllowlistRevision{
 		BlockchainID: blockchainID, Revision: 2, Manifest: datatypes.JSON(manifest),
-		AssetCount: 2, ContentHash: hex.EncodeToString(sum[:]),
-		CreatedBy: "spl-admission-test", ActivatedAt: now, CreatedAt: now.Add(-time.Second),
+		ContentHash: hex.EncodeToString(sum[:]),
+		CreatedBy:   "spl-admission-test", ActivatedAt: now, CreatedAt: now.Add(-time.Second),
 	}).Error; err != nil {
 		t.Fatalf("publish superseding revision: %v", err)
 	}

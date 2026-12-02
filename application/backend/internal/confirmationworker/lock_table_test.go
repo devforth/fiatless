@@ -808,8 +808,8 @@ func TestTheNamingKeyUpgradeWaitsForADecisionInFlight(t *testing.T) {
 	mustExec(t, held, `SELECT id FROM unrequested_arrival_incidents WHERE deposit_wallet_id = ?`, f.customers["t1"])
 	mustExec(t, held, `SELECT pg_advisory_xact_lock(unrequested_arrival_naming_key(?, ?))`, f.customers["t1"], f.native)
 	mustExec(t, held, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-		VALUES (?, ?, ?, 1)`, f.customers["t1"], f.blockchainID, f.native)
+		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+		VALUES (?, ?, ?)`, f.customers["t1"], f.blockchainID, f.native)
 
 	upgraded := make(chan error, 1)
 	go func() { upgraded <- f.db.Exec(migrationFile(t, namingKeyMigration)).Error }()

@@ -75,7 +75,7 @@ func TestProvisionedCheckpointBoundaryIsImmediatelyHistoryAdapterValid(t *testin
 		`[{"asset_id":"` + assetID.String() + `","asset_key":"native","standard":"native",` +
 			`"amount_model":"atomic_integer","decimals":18,"identity":{"kind":"native"}}]`))
 	revision := models.AssetAllowlistRevision{
-		BlockchainID: blockchainID, Revision: 1, Manifest: manifest, AssetCount: 1,
+		BlockchainID: blockchainID, Revision: 1, Manifest: manifest,
 		ContentHash: "sha256:" + assetID.String(), CreatedBy: "evm-boundary-test",
 		ActivatedAt: now, CreatedAt: now.Add(-time.Second),
 	}

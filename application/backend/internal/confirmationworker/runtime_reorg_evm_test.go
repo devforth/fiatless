@@ -179,15 +179,15 @@ func seedEVMNetwork(
 	confirmationworker.MustExec(t, db, `
 		INSERT INTO chain_runtime_identities (
 			blockchain_id, namespace, reference, activated_at,
-			created_by, change_reason, created_at
+			created_by, change_reason
 		) VALUES (?, 'eip155', ?, now() - interval '1 minute',
-			'evm-reorg-test', 'test runtime identity', now() - interval '2 minutes')`,
+			'evm-reorg-test', 'test runtime identity')`,
 		blockchainID, strconv.FormatInt(evmLaneChainID, 10))
 	confirmationworker.MustExec(t, db, `
 		INSERT INTO asset_allowlist_revisions (
-			blockchain_id, revision, manifest, asset_count, content_hash,
+			blockchain_id, revision, manifest, content_hash,
 			created_by, activated_at, created_at
-		) VALUES (?, 1, ?::jsonb, 1, ?, 'evm-reorg-test',
+		) VALUES (?, 1, ?::jsonb, ?, 'evm-reorg-test',
 			now() - interval '1 minute', now() - interval '2 minutes')`,
 		blockchainID, fmt.Sprintf(
 			`[{"asset_id":"%s","asset_key":"native","standard":"native",`+
@@ -196,16 +196,16 @@ func seedEVMNetwork(
 	confirmationworker.MustExec(t, db, `
 		INSERT INTO chain_assets (
 			id, coin_id, blockchain_id, asset_key, standard, amount_model,
-			decimals, identity, registered_revision, created_at, updated_at
+			decimals, identity, registered_revision, created_at
 		) VALUES (?, ?, ?, 'native', 'native', 'atomic_integer', 18,
-			'{"kind":"native"}'::jsonb, 1, now(), now())`,
+			'{"kind":"native"}'::jsonb, 1, now())`,
 		assetID, coinID, blockchainID)
 	confirmationworker.MustExec(t, db, `
 		INSERT INTO chain_asset_states (
 			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
-			allowlist_revision, verified_position, verification,
+			verified_position, verification,
 			created_at, updated_at
-		) VALUES (?, ?, 'active', true, true, 1, 1,
+		) VALUES (?, ?, 'active', true, true, 1,
 			'{"test":true}'::jsonb, now(), now())`, assetID, blockchainID)
 	confirmationworker.MustExec(t, db, `
 		INSERT INTO chain_signer_bindings (
@@ -225,11 +225,8 @@ func seedEVMNetwork(
 			now() - interval '1 minute', now() - interval '2 minutes')`,
 		policyID, blockchainID, evmLaneConfirmations)
 	confirmationworker.MustExec(t, db, `
-		INSERT INTO confirmation_policy_heads (
-			blockchain_id, policy_id, policy_version, activated_by,
-			activation_reason, activated_at, created_at, updated_at
-		) VALUES (?, ?, 1, 'evm-reorg-test', 'test policy head',
-			now() - interval '1 minute', now() - interval '2 minutes', now())`, blockchainID, policyID)
+		INSERT INTO confirmation_policy_heads (blockchain_id, policy_id, policy_version, created_at)
+		VALUES (?, ?, 1, now() - interval '2 minutes')`, blockchainID, policyID)
 
 	confirmationworker.SeedProjectAssetAccount(t, db, blockchainID, assetID, "evm-reorg-test")
 	seedHealthyEVMCheckpoint(t, db, node, blockchainID)
@@ -266,11 +263,11 @@ func seedEVMWithdrawal(t *testing.T, db *gorm.DB, blockchainID, assetID uuid.UUI
 	// Principal and fee differ, so a reversal posted to the wrong role cannot pass.
 	confirmationworker.MustExec(t, db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision,
+			id, blockchain_id, chain_asset_id,
 			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, max_attempts, next_attempt_at, requested_by,
 			created_at, updated_at, external_id
-		) VALUES (?, ?, ?, 1, 2.5, '2.5',
+		) VALUES (?, ?, ?, 2.5, '2.5',
 			'address', ?, 'normal', 'queued', 10, now() - interval '1 minute',
 			'evm-reorg-test', now(), now(), gen_random_uuid()::text)`,
 		withdrawalID, blockchainID, assetID,

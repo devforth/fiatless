@@ -113,9 +113,9 @@ func TestAHistoryJobWithoutADepositWalletMustBeTheMainWallet(t *testing.T) {
 			return tx.Exec(`
 				INSERT INTO history_backfill_job_assets (
 					history_backfill_job_id, deposit_wallet_id, blockchain_id,
-					chain_asset_id, allowlist_revision
-				) VALUES (?, NULL, ?, ?, ?)`,
-				jobID, f.blockchainID, f.assetID, f.revision).Error
+					chain_asset_id
+				) VALUES (?, NULL, ?, ?)`,
+				jobID, f.blockchainID, f.assetID).Error
 		})
 	}
 	if err := insert(f.walletID); err != nil {

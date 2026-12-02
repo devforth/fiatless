@@ -70,7 +70,6 @@ type Execution struct {
 	AssetContract      *string
 	NativeChainAssetID uuid.UUID
 	NativeDecimals     uint32
-	AllowlistRevision  int64
 
 	Amount             string
 	AmountAtomic       string
@@ -226,7 +225,6 @@ func (s *Store) claim(
 				  JOIN chain_sync_checkpoints AS checkpoint
 				    ON checkpoint.blockchain_id = withdrawal.blockchain_id
 				   AND checkpoint.stream = 'live:evm:canonical:v1'
-				   AND checkpoint.allowlist_revision >= withdrawal.allowlist_revision
 				   AND `+sqlfrag.HealthyCheckpoint+`
 				 CROSS JOIN db_time
 				 WHERE withdrawal.status = 'queued'
@@ -238,14 +236,11 @@ func (s *Store) claim(
 				   AND withdrawal.destination_memo IS NULL
 				   AND asset_state.state = 'active'
 				   AND (withdrawal.kind = 'sweep' OR asset_state.withdraw_enabled)
-				   AND asset_state.allowlist_revision >= withdrawal.allowlist_revision
-				   AND checkpoint.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("withdrawal.blockchain_id")+`
 				   AND asset.standard IN ('native', 'evm_erc20')
 				   AND asset.amount_model = 'atomic_integer'
 				   AND asset.decimals IS NOT NULL
 				   AND native_state.state = 'active'
 				   AND (withdrawal.kind = 'sweep' OR native_state.withdraw_enabled)
-				   AND native_state.allowlist_revision >= withdrawal.allowlist_revision
 				   -- A sweep signs only while its asset's policy row is enabled.
 				   AND (withdrawal.kind <> 'sweep' OR EXISTS (
 				       SELECT 1 FROM chain_sweep_policies AS policy
@@ -433,7 +428,6 @@ type executionRow struct {
 	AssetContract      *string   `gorm:"column:asset_contract"`
 	NativeAssetID      uuid.UUID `gorm:"column:native_asset_id"`
 	NativeDecimals     int       `gorm:"column:native_decimals"`
-	AllowlistRevision  int64     `gorm:"column:allowlist_revision"`
 	Amount             string    `gorm:"column:amount"`
 	DestinationType    string    `gorm:"column:destination_type"`
 	DestinationAddress string    `gorm:"column:destination_address"`
@@ -479,7 +473,6 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		       END AS asset_contract,
 		       native_asset.id AS native_asset_id,
 		       native_asset.decimals AS native_decimals,
-		       withdrawal.allowlist_revision,
 		       withdrawal.raw_amount AS amount,
 		       withdrawal.destination_type,
 		       withdrawal.destination_address,
@@ -590,8 +583,7 @@ func (row executionRow) execution(lease Lease) (Execution, error) {
 		AssetStandard: standard, AssetDecimals: uint32(row.AssetDecimals),
 		AssetIdentityJSON: row.AssetIdentityJSON, AssetContract: row.AssetContract,
 		NativeChainAssetID: row.NativeAssetID, NativeDecimals: uint32(row.NativeDecimals),
-		AllowlistRevision: row.AllowlistRevision,
-		Amount:            amount.String(), AmountAtomic: atomic.String(),
+		Amount: amount.String(), AmountAtomic: atomic.String(),
 		DestinationType:    models.WithdrawalDestinationType(row.DestinationType),
 		DestinationAddress: row.DestinationAddress, DestinationTag: row.DestinationTag,
 		DestinationMemo: row.DestinationMemo, FeePolicy: models.WithdrawalFeePolicy(row.FeePolicy),

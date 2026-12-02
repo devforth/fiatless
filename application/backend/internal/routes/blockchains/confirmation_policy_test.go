@@ -106,7 +106,7 @@ func TestTheDoorKeepsABitcoinCountAboveTheReorgDepth(t *testing.T) {
 	}
 }
 
-// Readers select activated_at <= their clock: a host ahead of the database would hide the new policy.
+// A CHECK holds activated_at at or after the server-defaulted created_at: a host behind the database is refused.
 func TestTheDoorActivatesAPolicyOnTheDatabaseClock(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	tron := seedPolicyNetwork(t, db, "tron", "0x2b6653dc", string(models.TronTestnetNile), 19)
@@ -143,12 +143,9 @@ func TestTheDoorActivatesAPolicyOnTheDatabaseClock(t *testing.T) {
 	var stamps struct {
 		PolicyActivatedAt time.Time `gorm:"column:policy_activated_at"`
 		PolicyCreatedAt   time.Time `gorm:"column:policy_created_at"`
-		HeadActivatedAt   time.Time `gorm:"column:head_activated_at"`
-		HeadUpdatedAt     time.Time `gorm:"column:head_updated_at"`
 	}
 	if err := db.Raw(`
-		SELECT policy.activated_at AS policy_activated_at, policy.created_at AS policy_created_at,
-		       head.activated_at AS head_activated_at, head.updated_at AS head_updated_at
+		SELECT policy.activated_at AS policy_activated_at, policy.created_at AS policy_created_at
 		  FROM confirmation_policy_heads AS head
 		  JOIN confirmation_policies AS policy ON policy.id = head.policy_id
 		 WHERE head.blockchain_id = ? AND policy.version = 2`, tron).Scan(&stamps).Error; err != nil {
@@ -162,7 +159,6 @@ func TestTheDoorActivatesAPolicyOnTheDatabaseClock(t *testing.T) {
 	}
 	for name, at := range map[string]time.Time{
 		"policy activated_at": stamps.PolicyActivatedAt, "policy created_at": stamps.PolicyCreatedAt,
-		"head activated_at": stamps.HeadActivatedAt, "head updated_at": stamps.HeadUpdatedAt,
 		"response activated_at": response.ActivatedAt,
 	} {
 		if !at.Equal(started) {

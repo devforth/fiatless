@@ -24,9 +24,9 @@ func seedQueuedPayout(t *testing.T, db *gorm.DB, blockchainID, assetID uuid.UUID
 	id := uuid.New()
 	testutil.MustExec(t, db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
+			id, blockchain_id, chain_asset_id, amount, raw_amount,
 			destination_type, destination_address, fee_policy, status, requested_by, created_at, external_id
-		) VALUES (?, ?, ?, 1, 1.5, '1.5', 'address', 'TQ5NMqJjhpQGK7YJbESKtNCo86PJ89ujio',
+		) VALUES (?, ?, ?, 1.5, '1.5', 'address', 'TQ5NMqJjhpQGK7YJbESKtNCo86PJ89ujio',
 		          'normal', 'queued', 'fail-payout-test', now() - make_interval(secs => ?), gen_random_uuid()::text)`,
 		id, blockchainID, assetID, age.Seconds())
 	return id

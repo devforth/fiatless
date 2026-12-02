@@ -73,8 +73,8 @@ func TestAWalletsNetworkAndReferenceReplayItsCreate(t *testing.T) {
 		'evm_erc20', 'atomic_integer', 6, '{"contract_address": "0x1212121212121212121212121212121212121212"}', 1)`,
 		token, fixture.NetworkID, coin)
 	testutil.MustExec(t, db, `INSERT INTO chain_asset_states (chain_asset_id, blockchain_id, state, deposit_enabled,
-		withdraw_enabled, allowlist_revision, verified_position, verification)
-		VALUES (?, ?, 'active', true, true, 1, 0, '{"source": "test"}')`, token, fixture.NetworkID)
+		withdraw_enabled, verified_position, verification)
+		VALUES (?, ?, 'active', true, true, 0, '{"source": "test"}')`, token, fixture.NetworkID)
 	if later, err := create("all", true); err != nil || !slices.Contains(assetsOf(later), "later-token") {
 		t.Fatalf("the all-assets address after a token was turned on = %+v, %v; want it listed", later, err)
 	}
@@ -91,7 +91,7 @@ func TestAWalletsNetworkAndReferenceReplayItsCreate(t *testing.T) {
 
 	// An operator accepts the token at the listed address: the address lists it, and the first request still replays.
 	testutil.MustExec(t, db, `INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id,
-		chain_asset_id, allowlist_revision, created_at) VALUES (?, ?, ?, 1, clock_timestamp())`,
+		chain_asset_id, created_at) VALUES (?, ?, ?, clock_timestamp())`,
 		first.ResourceID, fixture.NetworkID, token)
 	accepted, err := create("listed", false, fixture.AssetID)
 	if err != nil || accepted.StatusCode != 200 || !slices.Contains(assetsOf(accepted), "later-token") ||

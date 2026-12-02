@@ -224,7 +224,7 @@ FROM blockchains
 WHERE id = :'blockchain_id'::uuid;
 
 SELECT blockchain_id, namespace, reference, activated_at,
-       created_by, change_reason, created_at
+       created_by, change_reason
 FROM chain_runtime_identities
 WHERE blockchain_id = :'blockchain_id'::uuid
    OR (namespace = 'eip155' AND reference = :'eip155_reference');
@@ -245,8 +245,8 @@ review; any different row is a stop condition, not an invitation to update it.
 
 A network needs no insert: its first start writes the identity, built-in and
 console-added alike, in both modes (section 4). The template is for review of
-a row written by hand. It validates the EIP-155 reference before inserting. It uses one
-database timestamp for activation and creation. The final aggregate assertion
+a row written by hand. It validates the EIP-155 reference before inserting. It stamps
+activation with the database's time. The final aggregate assertion
 deliberately divides by a runtime row count; a zero count aborts the transaction
 under `ON_ERROR_STOP` without relying on a planner-folded constant expression.
 
@@ -282,10 +282,10 @@ WITH input AS (
 )
 INSERT INTO chain_runtime_identities (
     blockchain_id, namespace, reference, activated_at,
-    created_by, change_reason, created_at
+    created_by, change_reason
 )
 SELECT blockchain_id, namespace, reference, activated_at,
-       actor, reason, activated_at
+       actor, reason
 FROM valid;
 
 SELECT 1::bigint / COUNT(*) AS exact_identity_inserted
@@ -306,8 +306,7 @@ Post-commit verification:
 ```sql
 SELECT blockchain_id,
        namespace || ':' || reference AS caip2_id,
-       activated_at, created_by, change_reason, created_at,
-       activated_at <= CURRENT_TIMESTAMP AS active
+       activated_at, created_by, change_reason
 FROM chain_runtime_identities
 WHERE blockchain_id = :'blockchain_id'::uuid;
 ```
@@ -365,7 +364,7 @@ no node.
 
 ## 3. Inspect the allowlist; do not mutate it
 
-The runtime chooses the newest activated revision, then validates every
+The runtime chooses the newest revision, then validates every
 manifest entry against `chain_assets`. A built-in network's revision 1, its
 native coin alone, is written by its first start, and so is a console-added
 network's (section 4); each token admission publishes the next revision
@@ -373,22 +372,21 @@ network's (section 4); each token admission publishes the next revision
 
 ```sql
 WITH active AS MATERIALIZED (
-    SELECT blockchain_id, revision, manifest, asset_count,
+    SELECT blockchain_id, revision, manifest,
            content_hash, created_by, activated_at, created_at
     FROM asset_allowlist_revisions
     WHERE blockchain_id = :'blockchain_id'::uuid
-      AND activated_at <= CURRENT_TIMESTAMP
     ORDER BY revision DESC
     LIMIT 1
 )
-SELECT blockchain_id, revision, asset_count,
+SELECT blockchain_id, revision,
        jsonb_array_length(manifest) AS manifest_count,
        content_hash, created_by, activated_at, created_at,
        jsonb_pretty(manifest) AS manifest
 FROM active;
 ```
 
-Expected: one row, a positive revision, `asset_count = manifest_count`, a
+Expected: one row, a positive revision, a `manifest_count` of at least one, a
 non-empty content hash and actor, and exactly one canonical native entry.
 Current EVM runtime admission accepts only `native` and `evm_erc20` entries.
 
@@ -399,7 +397,6 @@ WITH active AS MATERIALIZED (
     SELECT blockchain_id, revision, manifest
     FROM asset_allowlist_revisions
     WHERE blockchain_id = :'blockchain_id'::uuid
-      AND activated_at <= CURRENT_TIMESTAMP
     ORDER BY revision DESC
     LIMIT 1
 ), entries AS (
@@ -469,8 +466,7 @@ SELECT pg_advisory_xact_lock(
     hashtextextended(:'blockchain_id' || ':confirmation-policy', 0)
 );
 
-SELECT blockchain_id, policy_id, policy_version,
-       activated_by, activation_reason, activated_at
+SELECT blockchain_id, policy_id, policy_version
 FROM confirmation_policy_heads
 WHERE blockchain_id = :'blockchain_id'::uuid
 FOR UPDATE;
@@ -498,15 +494,9 @@ SELECT policy_id, blockchain_id, policy_version, 'count', required_count,
        actor, reason, activated_at, activated_at
 FROM input;
 
-WITH activation AS (SELECT clock_timestamp() AS at)
 UPDATE confirmation_policy_heads
 SET policy_id = :'policy_id'::uuid,
-    policy_version = :'policy_version'::bigint,
-    activated_by = :'actor',
-    activation_reason = :'reason',
-    activated_at = activation.at,
-    updated_at = activation.at
-FROM activation
+    policy_version = :'policy_version'::bigint
 WHERE blockchain_id = :'blockchain_id'::uuid
   AND policy_id = :'expected_policy_id'::uuid
   AND policy_version = :'expected_policy_version'::bigint;
@@ -525,8 +515,7 @@ Post-change verification:
 ```sql
 SELECT head.blockchain_id, head.policy_id, head.policy_version,
        policy.mode, policy.required_confirmation_count,
-       head.activated_by, head.activation_reason, head.activated_at,
-       policy.created_by, policy.change_reason
+       policy.created_by, policy.change_reason, policy.activated_at
 FROM confirmation_policy_heads AS head
 JOIN confirmation_policies AS policy
   ON policy.id = head.policy_id
@@ -1306,15 +1295,15 @@ In the completed allocation transaction verify:
 - the checkpoint was healthy and locked;
 - its frozen boundary is `H = next_position - 1` with the exact hash/version;
 - one `evm_node` / `evm_history` job exists, holding both requested assets;
-- every job has the same allowlist revision and immutable requested-asset rows;
+- every job carries the scanner's allowlist revision and immutable requested-asset rows;
 - the wallet is visible to live parsing only after that transaction commits;
 - history never selects a block above `H`.
 
 Run bounded existing-wallet enrollment until it reports `remaining=0`. One bad
 wallet may stop a pass after earlier wallets committed; investigate the exact
 wallet and rerun rather than bulk-updating statuses. A wallet created before a
-token admission is walked at the scanner's revision, and its job's asset rows
-keep the older revision the wallet pinned.
+token admission is walked at the scanner's revision, which lists every asset it
+accepts.
 
 Useful read-only checks:
 
@@ -1328,7 +1317,7 @@ WHERE blockchain_id = :'blockchain_id'::uuid
 ORDER BY deposit_wallet_id, provider, stream, generation;
 
 SELECT history_backfill_job_id, deposit_wallet_id,
-       blockchain_id, chain_asset_id, allowlist_revision
+       blockchain_id, chain_asset_id
 FROM history_backfill_job_assets
 WHERE blockchain_id = :'blockchain_id'::uuid
 ORDER BY history_backfill_job_id, chain_asset_id;

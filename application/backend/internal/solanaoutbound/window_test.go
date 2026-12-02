@@ -29,7 +29,7 @@ func (s planSigner) Sign(plan TransferPlan) (string, string, error) {
 // first's, and signs its own once the scanner holds a newer block.
 func TestTwoPayoutsAlikeUnderABlockhashThatHasNotMovedNeverShareBytes(t *testing.T) {
 	f := newFixture(t)
-	twin := f.seedWithdrawal(t, f.assetID, 1, destinationPubkey)
+	twin := f.seedWithdrawal(t, f.assetID, destinationPubkey)
 	node := &treasuryNode{treasury: fundedTreasury}
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		store, err := NewStore(runtime)

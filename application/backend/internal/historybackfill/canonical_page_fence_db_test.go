@@ -29,7 +29,7 @@ func TestTheHistoryPageFenceRefusesWhatItCannotCheck(t *testing.T) {
 	})
 	mustCreate(t, fixture.db, &models.ConfirmationPolicyHead{
 		BlockchainID: fixture.blockchainID, PolicyID: policyID, PolicyVersion: 1,
-		ActivatedBy: "fence-test", ActivationReason: "fence fixture", ActivatedAt: now, CreatedAt: now, UpdatedAt: now,
+		CreatedAt: now,
 	})
 	hash := "0x" + strings.Repeat("cd", 32)
 	mustCreate(t, fixture.db, &models.ChainBlock{

@@ -35,6 +35,8 @@ type provisionIdentity struct {
 	stream            string
 	blockchainID      uuid.UUID
 	allowlistRevision int64
+	// The scanner reloads its decoder on a newer revision (SetReloader), as its claim does.
+	canAdopt bool
 }
 
 // Unexported methods: only a real *Scanner can be provisioned.
@@ -44,8 +46,11 @@ type ProvisionScanner interface {
 }
 
 func (s *Scanner[O]) provisionIdentity() provisionIdentity {
+	s.mu.RLock()
+	canAdopt := s.reload != nil
+	s.mu.RUnlock()
 	identity := provisionIdentity{db: s.db, stream: s.config.Stream,
-		blockchainID: s.config.BlockchainID, allowlistRevision: s.config.AllowlistRevision}
+		blockchainID: s.config.BlockchainID, allowlistRevision: s.config.AllowlistRevision, canAdopt: canAdopt}
 	if s.source == nil {
 		identity.db = nil
 	}
@@ -406,7 +411,9 @@ func validateExistingProvisionedCheckpoint(
 	identity provisionIdentity,
 	checkpoint models.ChainSyncCheckpoint,
 ) error {
-	if checkpoint.AllowlistRevision != identity.allowlistRevision {
+	// An admission since this process loaded its assets moved the checkpoint on: the first claim adopts it.
+	if checkpoint.AllowlistRevision < identity.allowlistRevision ||
+		checkpoint.AllowlistRevision > identity.allowlistRevision && !identity.canAdopt {
 		return fmt.Errorf("%w: checkpoint allowlist revision is %d, configured %d", ErrInvalidConfiguration, checkpoint.AllowlistRevision, identity.allowlistRevision)
 	}
 	// No scanner_lag: a reorg fence or a halt clears it, and only the scanner's next step sets it again.

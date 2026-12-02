@@ -179,8 +179,8 @@ func TestAPaymentsEventsAreWrittenInStatementsThatDoNotGrowWithThem(t *testing.T
 
 	// Requested now: writing the same block again names the stored deposit effects and refreshes the observations.
 	testutil.MustExec(t, f.db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-		VALUES (?, ?, ?, ?)`, f.depositID, f.blockchainID, f.assetID, f.revision)
+		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+		VALUES (?, ?, ?)`, f.depositID, f.blockchainID, f.assetID)
 	second := first.Add(10 * time.Second)
 	var rewrites []int
 	for _, transaction := range []Transaction{small, large} {
@@ -240,9 +240,9 @@ func TestAPaymentToAnAddressTwoCustomersHoldIsRefused(t *testing.T) {
 		) VALUES (?, ?, ?, 'bulk-twin', 'evm_hex', 'evm_hex', ?, 'active', NULL, now(), 'bulk-write-test')`,
 		twinDeposit, f.blockchainID, twin, strings.ToLower(f.deposit))
 	testutil.MustExec(t, f.db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-		VALUES (?, ?, ?, ?), (?, ?, ?, ?)`, f.depositID, f.blockchainID, f.assetID, f.revision,
-		twinDeposit, f.blockchainID, f.assetID, f.revision)
+		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+		VALUES (?, ?, ?), (?, ?, ?)`, f.depositID, f.blockchainID, f.assetID,
+		twinDeposit, f.blockchainID, f.assetID)
 	writer, err := NewWriter(f.db, WithAddressMode(f.blockchainID, AddressCaseInsensitive))
 	if err != nil {
 		t.Fatal(err)

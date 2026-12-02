@@ -63,7 +63,7 @@ func newEnrollmentFixture(t *testing.T) *enrollmentFixture {
 	for _, revision := range []int64{1, 2} {
 		mustCreate(t, db, &models.AssetAllowlistRevision{
 			BlockchainID: blockchainID, Revision: revision,
-			Manifest: datatypes.JSON([]byte(`[]`)), AssetCount: 0,
+			Manifest:    datatypes.JSON([]byte(`[]`)),
 			ContentHash: fmt.Sprintf("sha256:enroll-%s-%d", blockchainID, revision),
 			CreatedBy:   "enrollment-test", ActivatedAt: now,
 		})
@@ -80,7 +80,7 @@ func newEnrollmentFixture(t *testing.T) *enrollmentFixture {
 	mustCreate(t, db, &models.ChainAssetState{
 		ChainAssetID: assetID, BlockchainID: blockchainID,
 		State: models.ChainAssetStateActive, DepositEnabled: true,
-		WithdrawEnabled: true, AllowlistRevision: 1,
+		WithdrawEnabled:  true,
 		VerifiedPosition: &verifiedPosition, Verification: datatypes.JSON([]byte(`{"test":true}`)),
 	})
 
@@ -105,8 +105,8 @@ func newEnrollmentFixture(t *testing.T) *enrollmentFixture {
 	}
 }
 
-// assetRevision <= 0 seeds a wallet with no requested assets.
-func (f *enrollmentFixture) seedWallet(t *testing.T, label string, createdAt time.Time, assetRevision int64) uuid.UUID {
+// requests <= 0 seeds a wallet with no requested asset.
+func (f *enrollmentFixture) seedWallet(t *testing.T, label string, createdAt time.Time, requests int64) uuid.UUID {
 	t.Helper()
 	f.index++
 	walletID := uuid.New()
@@ -125,10 +125,10 @@ func (f *enrollmentFixture) seedWallet(t *testing.T, label string, createdAt tim
 		MaxAttempts:       5, RequestedBy: "enrollment-test",
 		CompletedAt: &createdAt, CreatedAt: createdAt, UpdatedAt: createdAt,
 	})
-	if assetRevision > 0 {
+	if requests > 0 {
 		mustCreate(t, f.db, &models.DepositWalletRequestedAsset{
 			DepositWalletID: walletID, BlockchainID: f.blockchainID,
-			ChainAssetID: f.assetID, AllowlistRevision: assetRevision, CreatedAt: createdAt,
+			ChainAssetID: f.assetID, CreatedAt: createdAt,
 		})
 	}
 	return walletID

@@ -185,8 +185,8 @@ func (f adoptionFixture) seedTRC20Payout(t *testing.T) trc20Payout {
 	mustExec(t, f.db, `
 		INSERT INTO chain_asset_states (
 			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
-			allowlist_revision, verified_position, verification
-		) VALUES (?, ?, 'active', true, true, 1, 0, '{"source":"test"}'::jsonb)`,
+			verified_position, verification
+		) VALUES (?, ?, 'active', true, true, 0, '{"source":"test"}'::jsonb)`,
 		payout.assetID, f.blockchainID)
 	mustExec(t, f.db, `
 		INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id, status, metadata)
@@ -216,10 +216,10 @@ func (f adoptionFixture) seedPayout(t *testing.T, assetID uuid.UUID, amount stri
 	withdrawalID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision,
+			id, blockchain_id, chain_asset_id,
 			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at, external_id
-		) SELECT ?, blockchain_id, ?, 1, ?::numeric, ?, 'address', destination_address,
+		) SELECT ?, blockchain_id, ?, ?::numeric, ?, 'address', destination_address,
 			'normal', 'queued', now(), 'tron-treasury-test', clock_timestamp(), clock_timestamp(), gen_random_uuid()::text
 		    FROM withdrawals WHERE id = ?`,
 		withdrawalID, assetID, amount, amount, f.withdrawalID)
@@ -597,10 +597,10 @@ func TestTenLostTreasuryRacesSpendNoAttempt(t *testing.T) {
 		competitor := uuid.New()
 		mustExec(t, f.db, `
 			INSERT INTO withdrawals (
-				id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
+				id, blockchain_id, chain_asset_id, amount, raw_amount,
 				destination_type, destination_address, fee_policy, status, next_attempt_at, requested_by,
 				created_at, updated_at, external_id
-			) VALUES (?, ?, ?, 1, 2.5, '2.5', 'address', ?, 'normal', 'queued', now(),
+			) VALUES (?, ?, ?, 2.5, '2.5', 'address', ?, 'normal', 'queued', now(),
 				'tron-treasury-test', now() - make_interval(mins => ?), now() - make_interval(mins => ?), gen_random_uuid()::text)`,
 			competitor, f.blockchainID, f.assetID, destination, 60-round, 60-round)
 		// The earlier rounds' competitors hold theirs; this reading funds one more payout, never two.
@@ -657,9 +657,9 @@ func (f adoptionFixture) holdTopUpFee(t *testing.T, sun int64) {
 	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO withdrawals (
-				id, blockchain_id, chain_asset_id, allowlist_revision, kind, amount, raw_amount, destination_type,
+				id, blockchain_id, chain_asset_id, kind, amount, raw_amount, destination_type,
 				destination_address, fee_policy, status, next_attempt_at, tx_hash, broadcast_at, requested_by)
-			SELECT ?, wallet.blockchain_id, ?, 1, 'gas_top_up', 1, '1', 'address', wallet.address, 'normal',
+			SELECT ?, wallet.blockchain_id, ?, 'gas_top_up', 1, '1', 'address', wallet.address, 'normal',
 			       'broadcast', NULL, repeat('e', 64), now(), 'tron-top-up-test'
 			  FROM deposit_wallets AS wallet WHERE wallet.id = ?`, topUp, f.assetID, wallet)
 	})
@@ -684,10 +684,10 @@ func (f adoptionFixture) holdDepositFee(t *testing.T, sun int64) {
 	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO withdrawals (
-				id, blockchain_id, chain_asset_id, allowlist_revision, kind, source_wallet_id, source_address,
+				id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
 				max_fee_atomic, amount, raw_amount, destination_type, destination_address, fee_policy, status,
 				next_attempt_at, tx_hash, broadcast_at, requested_by)
-			SELECT ?, wallet.blockchain_id, ?, 1, 'sweep', wallet.id, wallet.address, ?, 1, '1', 'address',
+			SELECT ?, wallet.blockchain_id, ?, 'sweep', wallet.id, wallet.address, ?, 1, '1', 'address',
 			       signer.main_address, 'normal', 'broadcast', NULL, repeat('d', 64), now(), 'tron-sweep-test'
 			  FROM deposit_wallets AS wallet
 			  JOIN chain_signer_bindings AS signer ON signer.blockchain_id = wallet.blockchain_id

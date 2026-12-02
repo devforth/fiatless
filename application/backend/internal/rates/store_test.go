@@ -165,7 +165,7 @@ func rateExec(t *testing.T, db *gorm.DB, sql string, args ...any) {
 
 func rateObservation(provider, price string) Observation {
 	return Observation{
-		CoinCode: "btc", Provider: provider, Instrument: "XXBTZUSD", QuoteCurrency: "USD",
+		CoinCode: "btc", Provider: provider, Instrument: "XXBTZUSD",
 		Price: decimal.RequireFromString(price), ReceivedAt: time.Now().UTC(),
 	}
 }
@@ -629,9 +629,6 @@ func TestStorePricesHaveRestrictedGrantsAndDatabaseConstraints(t *testing.T) {
 				t.Fatalf("database accepts invalid price %s", value)
 			}
 		}
-		if err := db.Exec(`UPDATE market_rate_observations SET quote_currency = 'USDT'`).Error; err == nil {
-			t.Fatal("database accepts USDT as a USD quote")
-		}
 		if err := db.Exec(`DELETE FROM market_rate_observations`).Error; err == nil {
 			t.Fatal("runtime can delete observations")
 		}
@@ -837,7 +834,7 @@ func ratePricedProviders(prices map[string]string) []Provider {
 				now := time.Now().UTC()
 				stamp := now.Add(-time.Second)
 				return []Observation{{CoinCode: "btc", Provider: name, Instrument: instruments[name],
-					QuoteCurrency: "USD", Price: decimal.RequireFromString(price),
+					Price:           decimal.RequireFromString(price),
 					SourceUpdatedAt: &stamp, ReceivedAt: now}}, nil
 			}})
 	}

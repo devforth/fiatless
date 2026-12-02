@@ -32,7 +32,7 @@ func TestATokenOnlyTronWalletCompletesItsHistory(t *testing.T) {
 			walletID := seedTronWallet(t, db, networkID, tokenID)
 			if withTRX {
 				mustSeed(t, db, &models.DepositWalletRequestedAsset{DepositWalletID: walletID, BlockchainID: networkID,
-					ChainAssetID: nativeID, AllowlistRevision: 1, CreatedAt: time.Now().UTC()})
+					ChainAssetID: nativeID, CreatedAt: time.Now().UTC()})
 			}
 			seedTronLiveCheckpoint(t, db, networkID)
 			enrollTronWallet(t, db, networkID, walletID)
@@ -138,10 +138,10 @@ func seedTronNetworkWithToken(t *testing.T, db *gorm.DB, identity string) (netwo
 	mustSeed(t, db, &models.Chain{ID: chainID, Code: "tron-token-only-" + uuid.NewString(), Name: "Tron",
 		Symbol: "TRX", NativeCoinID: &coinID, IsActive: true, CreatedAt: now, UpdatedAt: now})
 	mustSeed(t, db, &models.Blockchain{ID: networkID, ChainID: chainID, Name: "Tron Nile", Symbol: "TRX",
-		Network: models.BlockchainNetwork(models.TronTestnetNile), CreatedAt: now, UpdatedAt: now})
+		Network: models.BlockchainNetwork(models.TronTestnetNile), CreatedAt: now})
 	mustSeed(t, db, &models.AssetAllowlistRevision{BlockchainID: networkID, Revision: 1,
-		Manifest:   datatypes.JSON(`[{"asset_id":"` + nativeID.String() + `"},{"asset_id":"` + tokenID.String() + `"}]`),
-		AssetCount: 2, ContentHash: "sha256:tron-token-only-" + networkID.String(), CreatedBy: "token-only-test",
+		Manifest:    datatypes.JSON(`[{"asset_id":"` + nativeID.String() + `"},{"asset_id":"` + tokenID.String() + `"}]`),
+		ContentHash: "sha256:tron-token-only-" + networkID.String(), CreatedBy: "token-only-test",
 		ActivatedAt: now, CreatedAt: now})
 	token, err := assets.NewTronTRC20(usdtContract)
 	if err != nil {
@@ -155,11 +155,10 @@ func seedTronNetworkWithToken(t *testing.T, db *gorm.DB, identity string) (netwo
 			Identity: datatypes.JSON(`{"contract_address":"` + identity + `"}`)},
 	} {
 		asset.CoinID, asset.BlockchainID, asset.Decimals = coinID, networkID, &six
-		asset.AmountModel, asset.RegisteredRevision, asset.CreatedAt, asset.UpdatedAt =
-			ledger.AmountModelAtomicInteger, 1, now, now
+		asset.AmountModel, asset.RegisteredRevision, asset.CreatedAt = ledger.AmountModelAtomicInteger, 1, now
 		mustSeed(t, db, &asset)
 		mustSeed(t, db, &models.ChainAssetState{ChainAssetID: asset.ID, BlockchainID: networkID,
-			State: models.ChainAssetStateActive, DepositEnabled: true, AllowlistRevision: 1,
+			State: models.ChainAssetStateActive, DepositEnabled: true,
 			VerifiedPosition: &verified, Verification: datatypes.JSON(`{"test":true}`)})
 	}
 	policyID, required := uuid.New(), int64(1)
@@ -167,8 +166,7 @@ func seedTronNetworkWithToken(t *testing.T, db *gorm.DB, identity string) (netwo
 		Mode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &required, CreatedBy: "token-only-test",
 		ChangeReason: "token-only fixture", ActivatedAt: now, CreatedAt: now})
 	mustSeed(t, db, &models.ConfirmationPolicyHead{BlockchainID: networkID, PolicyID: policyID, PolicyVersion: 1,
-		ActivatedBy: "token-only-test", ActivationReason: "token-only fixture",
-		ActivatedAt: now, CreatedAt: now, UpdatedAt: now})
+		CreatedAt: now})
 	return networkID, nativeID, tokenID
 }
 

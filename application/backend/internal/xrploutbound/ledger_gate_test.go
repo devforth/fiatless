@@ -39,11 +39,11 @@ func (f *fixture) seedPayout(t *testing.T, amount string) uuid.UUID {
 	id := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision,
+			id, blockchain_id, chain_asset_id,
 			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, max_attempts, next_attempt_at,
 			requested_by, created_at, updated_at, external_id
-		) VALUES (?, ?, ?, 1, ?::numeric, ?, 'address', ?,
+		) VALUES (?, ?, ?, ?::numeric, ?, 'address', ?,
 			'normal', 'queued', 10, now(), 'xrpl-test', now(), now(), gen_random_uuid()::text)`,
 		id, f.blockchainID, f.assetID, amount, amount, destinationAddress)
 	return id

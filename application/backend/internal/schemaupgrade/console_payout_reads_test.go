@@ -44,11 +44,11 @@ func (f *paymentFixture) withdrawalOf(
 		mustExec(t, tx, `
 			WITH stamp AS (SELECT now() - make_interval(secs => ?) AS created)
 			INSERT INTO withdrawals (
-				id, blockchain_id, chain_asset_id, allowlist_revision, kind, source_wallet_id, source_address,
+				id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
 				max_fee_atomic, external_id, amount, raw_amount, destination_type, destination_address, fee_policy,
 				status, next_attempt_at, last_error, last_error_at, chain_transaction_id, tx_hash, broadcast_at,
 				failure_code, failure_message, failure_retryable, completed_at, requested_by, created_at, updated_at)
-			SELECT ?, ?, ?, ?, ?, ?, ?, ?::numeric, ?, 1, '1', 'address', ?, 'normal', ?,
+			SELECT ?, ?, ?, ?, ?, ?, ?::numeric, ?, 1, '1', 'address', ?, 'normal', ?,
 			       CASE WHEN ? = 'queued' THEN stamp.created END, NULLIF(?, ''),
 			       CASE WHEN ? <> '' THEN stamp.created END,
 			       landed.id, landed.tx_hash, CASE WHEN landed.id IS NOT NULL THEN stamp.created END,
@@ -58,7 +58,7 @@ func (f *paymentFixture) withdrawalOf(
 			       CASE WHEN ? IN ('failed', 'confirmed') THEN now() END,
 			       'console payout reads test', stamp.created, now()
 			  FROM stamp LEFT JOIN chain_transactions AS landed ON landed.id = ?`,
-			createdAgo.Seconds(), id, f.blockchainID, f.assetID, f.revision, kind, wallet, source, maxFee, reference,
+			createdAgo.Seconds(), id, f.blockchainID, f.assetID, kind, wallet, source, maxFee, reference,
 			destination, status, status, lastError, lastError, status, status, status, status, landed)
 	})
 	return id
@@ -141,15 +141,15 @@ func TestTheConsolesPayoutReadsWalkNoInternalMove(t *testing.T) {
 	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
 		mustExec(t, tx, `
 			INSERT INTO withdrawals (
-				id, blockchain_id, chain_asset_id, allowlist_revision, kind, source_wallet_id, source_address,
+				id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
 				max_fee_atomic, amount, raw_amount, destination_type, destination_address, fee_policy, status,
 				next_attempt_at, failure_code, failure_message, failure_retryable, completed_at, requested_by,
 				created_at, updated_at)
-			SELECT gen_random_uuid(), ?, ?, ?, 'sweep', ?, ?, 1, 1, '1', 'address', ?, 'normal', 'failed', NULL,
+			SELECT gen_random_uuid(), ?, ?, 'sweep', ?, ?, 1, 1, '1', 'address', ?, 'normal', 'failed', NULL,
 			       'sweep_stale', 'console payout scale test', false, now(), 'console payout scale test',
 			       now() - interval '1 minute', now()
 			  FROM generate_series(1, ?)`,
-			f.blockchainID, f.assetID, f.revision, f.depositID, f.depositAddress, f.walletAddress, moves)
+			f.blockchainID, f.assetID, f.depositID, f.depositAddress, f.walletAddress, moves)
 	})
 	mustExec(t, f.db, `ANALYZE withdrawals`)
 	day := func(offset int) string { return time.Now().UTC().AddDate(0, 0, offset).Format(time.DateOnly) }

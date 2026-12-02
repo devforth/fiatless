@@ -84,8 +84,7 @@ func (l *SQLAssetLoader) LoadHistoryAssets(ctx context.Context, job historybackf
 		// Every fee is native: a token-only job decodes it too, and proves no native balance.
 		var nativeRows []historybackfill.HistoryAssetRow
 		if err := l.db.WithContext(ctx).Raw(`
-			SELECT asset.id AS chain_asset_id, revision.revision AS allowlist_revision,
-				asset.asset_key, asset.standard, asset.amount_model,
+			SELECT asset.id AS chain_asset_id, asset.asset_key, asset.standard, asset.amount_model,
 				asset.decimals, asset.identity
 			FROM asset_allowlist_revisions AS revision
 			JOIN chain_assets AS asset
@@ -106,8 +105,7 @@ func (l *SQLAssetLoader) LoadHistoryAssets(ctx context.Context, job historybackf
 			return AssetSnapshot{}, errors.New("EVM token history revision has no unique native fee asset")
 		}
 		row := nativeRows[0]
-		if row.ChainAssetID == uuid.Nil || row.AllowlistRevision != job.AllowlistRevision ||
-			row.AssetKey != "native" || row.Standard != models.AssetStandardNative ||
+		if row.ChainAssetID == uuid.Nil || row.AssetKey != "native" || row.Standard != models.AssetStandardNative ||
 			row.AmountModel != ledger.AmountModelAtomicInteger || row.Decimals == nil ||
 			*row.Decimals < 0 || *row.Decimals > 255 {
 			return AssetSnapshot{}, errors.New("EVM token history native fee asset is invalid")

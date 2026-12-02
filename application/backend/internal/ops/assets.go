@@ -287,12 +287,10 @@ func EnableAsset(ctx context.Context, db *gorm.DB, request EnableAssetRequest) (
 		updated := tx.Exec(`
 			UPDATE chain_asset_states
 			   SET state = 'active', reason_code = NULL,
-			       deposit_enabled = ?, withdraw_enabled = ?,
-			       verified_position = ?, verified_block_hash = ?,
+			       deposit_enabled = ?, withdraw_enabled = ?, verified_position = ?,
 			       verification = ?::jsonb, updated_at = clock_timestamp()
 			 WHERE chain_asset_id = ? AND blockchain_id = ? AND state <> 'active'
-		`, request.Deposit, request.Withdraw,
-			position, nullableString(hash), string(verification),
+		`, request.Deposit, request.Withdraw, position, string(verification),
 			request.ChainAssetID, request.BlockchainID)
 		if updated.Error != nil {
 			return fmt.Errorf("activate asset: %w", updated.Error)
@@ -310,6 +308,7 @@ func EnableAsset(ctx context.Context, db *gorm.DB, request EnableAssetRequest) (
 			After: map[string]any{
 				"state": "active", "deposit_enabled": request.Deposit,
 				"withdraw_enabled": request.Withdraw, "verified_position": position,
+				"verified_block_hash": nullableString(hash),
 			},
 			Metadata: map[string]any{
 				"reason": request.Reason, "verification_source": request.VerificationSource,

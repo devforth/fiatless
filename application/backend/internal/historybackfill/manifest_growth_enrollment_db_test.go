@@ -32,7 +32,6 @@ func seedWalkedTreasury(t *testing.T, fixture *enrollmentFixture, walkedAt int64
 		BlockchainID: fixture.blockchainID, Revision: 3,
 		Manifest: datatypes.JSON([]byte(fmt.Sprintf(
 			`[{"asset_id":%q},{"asset_id":%q}]`, fixture.assetID, tokenID))),
-		AssetCount:  2,
 		ContentHash: fmt.Sprintf("sha256:enroll-%s-3", fixture.blockchainID),
 		CreatedBy:   "enrollment-test", ActivatedAt: now,
 	})
@@ -60,8 +59,8 @@ func seedWalkedTreasury(t *testing.T, fixture *enrollmentFixture, walkedAt int64
 		return tx.Exec(`
 			INSERT INTO history_backfill_job_assets (
 				history_backfill_job_id, deposit_wallet_id, blockchain_id, chain_asset_id,
-				allowlist_revision, created_at
-			) VALUES (?, NULL, ?, ?, ?, ?)`, walkedJob, fixture.blockchainID, fixture.assetID, walkedAt, now).Error
+				created_at
+			) VALUES (?, NULL, ?, ?, ?)`, walkedJob, fixture.blockchainID, fixture.assetID, now).Error
 	}); err != nil {
 		t.Fatalf("seed the treasury's completed walk: %v", err)
 	}

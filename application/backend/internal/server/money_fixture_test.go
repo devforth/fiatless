@@ -135,8 +135,8 @@ func (n *moneyNetwork) depositWallet(t *testing.T) moneyWallet {
 		          now() - interval '1 hour', now())`,
 		wallet.depositID, n.blockchainID, wallet.walletID, "customer-"+wallet.depositID.String(), wallet.address)
 	mustSeed(t, n.db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-		SELECT ?, blockchain_id, chain_asset_id, allowlist_revision FROM chain_asset_states WHERE chain_asset_id = ?`,
+		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+		SELECT ?, blockchain_id, chain_asset_id FROM chain_asset_states WHERE chain_asset_id = ?`,
 		wallet.depositID, n.assetID)
 	return wallet
 }
@@ -224,11 +224,11 @@ func (n *moneyNetwork) payout(t *testing.T, status string, createdAgo, broadcast
 	mustSeed(t, n.db, `
 		WITH stamp AS (SELECT now() - make_interval(secs => ?) AS at)
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
+			id, blockchain_id, chain_asset_id, amount, raw_amount,
 			destination_type, destination_address, fee_policy, status, max_attempts, next_attempt_at,
 			requested_by, created_at, updated_at, external_id
 		)
-		SELECT ?, ?, state.chain_asset_id, state.allowlist_revision, 1, '1', 'address', ?, 'normal',
+		SELECT ?, ?, state.chain_asset_id, 1, '1', 'address', ?, 'normal',
 		       'queued', 10, stamp.at, 'money not moving test', stamp.at, stamp.at, gen_random_uuid()::text
 		  FROM stamp, chain_asset_states AS state
 		 WHERE state.chain_asset_id = ?`,
@@ -349,10 +349,10 @@ func (n *moneyNetwork) endedSweep(
 		testutil.MustExec(t, tx, `
 			WITH stamp AS (SELECT now() - make_interval(secs => ?) AS at)
 			INSERT INTO withdrawals (
-				id, blockchain_id, chain_asset_id, allowlist_revision, kind, source_wallet_id, source_address,
+				id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
 				max_fee_atomic, amount, raw_amount, destination_type, destination_address, fee_policy, status,
 				max_attempts, next_attempt_at, requested_by, created_at, updated_at)
-			SELECT ?, ?, state.chain_asset_id, state.allowlist_revision, 'sweep', ?, ?, 21000, 1, '1', 'address', ?,
+			SELECT ?, ?, state.chain_asset_id, 'sweep', ?, ?, 21000, 1, '1', 'address', ?,
 			       'normal', 'queued', 20, stamp.at, 'money test', stamp.at, stamp.at
 			  FROM stamp, chain_asset_states AS state
 			 WHERE state.chain_asset_id = ?`,
@@ -458,11 +458,11 @@ func (n *moneyNetwork) history(t *testing.T, size int) {
 	testutil.WithTriggersDisabled(t, n.db, "withdrawals", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO withdrawals (
-				id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
+				id, blockchain_id, chain_asset_id, amount, raw_amount,
 				destination_type, destination_address, fee_policy, status, max_attempts, next_attempt_at,
 				failure_code, failure_message, failure_retryable, requested_by, completed_at, created_at, updated_at, external_id
 			)
-			SELECT md5(? || ':payout:' || i)::uuid, ?, state.chain_asset_id, state.allowlist_revision,
+			SELECT md5(? || ':payout:' || i)::uuid, ?, state.chain_asset_id,
 			       1, '1', 'address', ?, 'normal', 'failed', 10, NULL, 'money_test', 'money history', false,
 			       'money history', now() - interval '30 days', now() - interval '31 days', now() - interval '30 days', gen_random_uuid()::text
 			  FROM generate_series(1, ?) AS i, chain_asset_states AS state
@@ -484,11 +484,11 @@ func (n *moneyNetwork) history(t *testing.T, size int) {
 	testutil.WithTriggersDisabled(t, n.db, "withdrawals", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO withdrawals (
-				id, blockchain_id, chain_asset_id, allowlist_revision, kind, source_wallet_id, source_address,
+				id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
 				max_fee_atomic, amount, raw_amount, destination_type, destination_address, fee_policy, status,
 				max_attempts, next_attempt_at, tx_hash, broadcast_at, chain_transaction_id, completed_at, requested_by,
 				created_at, updated_at)
-			SELECT md5(? || ':swept:' || i)::uuid, ?, state.chain_asset_id, state.allowlist_revision, 'sweep',
+			SELECT md5(? || ':swept:' || i)::uuid, ?, state.chain_asset_id, 'sweep',
 			       md5(? || ':deposit:' || i)::uuid, `+address+`, 21000, 20, '20', 'address', ?, 'normal', 'confirmed',
 			       20, NULL, '0x' || lpad(to_hex(1000000 + i), 64, '0'), now() - interval '30 days',
 			       md5(? || ':tx:' || i)::uuid, now() - interval '30 days', 'money history',

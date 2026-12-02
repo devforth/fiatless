@@ -56,7 +56,7 @@ func requireConfirmations(t *testing.T, fixture scannerFixture, count int64) {
 		t.Fatal(err)
 	}
 	if err := fixture.db.Model(&models.ConfirmationPolicyHead{}).Where("blockchain_id = ?", fixture.blockchainID).
-		Updates(map[string]any{"policy_version": version, "activated_at": now, "updated_at": now}).Error; err != nil {
+		Update("policy_version", version).Error; err != nil {
 		t.Fatal(err)
 	}
 }

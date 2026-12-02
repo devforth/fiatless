@@ -345,10 +345,10 @@ func TestAPayoutReferenceIsUniqueAndFixed(t *testing.T) {
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		for name, write := range map[string]struct{ statement, refusal string }{
 			"a second payout of the reference": {`
-				INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, allowlist_revision, amount,
+				INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount,
 				    raw_amount, destination_type, destination_address, fee_policy, status, next_attempt_at,
 				    requested_by, external_id)
-				SELECT gen_random_uuid(), blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
+				SELECT gen_random_uuid(), blockchain_id, chain_asset_id, amount, raw_amount,
 				       destination_type, destination_address, fee_policy, status, next_attempt_at, requested_by,
 				       'order-99'
 				  FROM withdrawals WHERE id = '` + created.ResourceID.String() + `'`, "uq_withdrawals_external_id"},
@@ -359,10 +359,10 @@ func TestAPayoutReferenceIsUniqueAndFixed(t *testing.T) {
 			                         WHERE id = '` + created.ResourceID.String() + `'`,
 				"withdrawal command identity is immutable"},
 			"a blank reference": {`
-				INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, allowlist_revision, amount,
+				INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount,
 				    raw_amount, destination_type, destination_address, fee_policy, status, next_attempt_at,
 				    requested_by, external_id)
-				SELECT gen_random_uuid(), blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
+				SELECT gen_random_uuid(), blockchain_id, chain_asset_id, amount, raw_amount,
 				       destination_type, destination_address, fee_policy, status, next_attempt_at, requested_by, ' '
 				  FROM withdrawals WHERE id = '` + created.ResourceID.String() + `'`, "withdrawals_external_id_check"},
 		} {

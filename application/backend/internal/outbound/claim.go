@@ -27,7 +27,6 @@ const (
 
 // FOR SHARE, not FOR UPDATE: settlement and reorg lock the withdrawal FOR UPDATE and must not wait on signing.
 // assetPredicate is spliced in as SQL: package-level constants only, never input.
-// A revision only adds assets, so a payout pinned to an earlier one stays payable while its asset is enabled.
 // A sweep signs only while its asset's policy row is enabled, locked like the asset's state: an off waits for it.
 func ExecutionSource(assetPredicate string) string {
 	return `
@@ -41,7 +40,6 @@ func ExecutionSource(assetPredicate string) string {
 		    ON asset_state.chain_asset_id = asset.id
 		   AND asset_state.state = 'active'
 		   AND (withdrawal.kind = 'sweep' OR asset_state.withdraw_enabled)
-		   AND asset_state.allowlist_revision >= withdrawal.allowlist_revision
 		  JOIN chain_assets AS native_asset
 		    ON native_asset.blockchain_id = withdrawal.blockchain_id
 		   AND native_asset.coin_id = chain.native_coin_id
@@ -108,12 +106,11 @@ const claimScannerReady = `EXISTS (
 	SELECT 1 FROM chain_sync_checkpoints AS checkpoint
 	 WHERE checkpoint.blockchain_id = candidate.blockchain_id
 	   AND checkpoint.stream ~ '^live:[a-z0-9-]+:canonical:v1$'
-	   AND checkpoint.allowlist_revision >= candidate.allowlist_revision
 	   AND ` + sqlfrag.HealthyCheckpoint + `)`
 
 // A due payout the claim's scanner, recovery or repeat gate holds back is back-pressure, not an idle lane: named at
-// INFO. One pass: the scanner gate is asked once per network and revision, and the repeat hold reads its incidents
-// once (sqlfrag.NoRepeatHold).
+// INFO. One pass: the scanner gate is asked once per network, and the repeat hold reads its incidents once
+// (sqlfrag.NoRepeatHold).
 func (s *Store) nameHeldPayouts(ctx context.Context, networkIDs []uuid.UUID, sweeps bool) {
 	ctx, cancel := RecordContext(ctx)
 	defer cancel()
@@ -128,10 +125,9 @@ func (s *Store) nameHeldPayouts(ctx context.Context, networkIDs []uuid.UUID, swe
 		SELECT candidate.blockchain_id, bool_or(NOT `+claimScannerReady+`) AS scanner,
 		       bool_or(candidate.repeats) AS repeats,
 		       NOT `+sqlfrag.NoRecoveryHold+` AS recovery, NOT `+sqlfrag.NoPayoutSendHold+` AS sends
-		  FROM (SELECT candidate.blockchain_id, candidate.allowlist_revision,
-		               bool_or(NOT `+NoRepeatHold("candidate")+`) AS repeats
+		  FROM (SELECT candidate.blockchain_id, bool_or(NOT `+NoRepeatHold("candidate")+`) AS repeats
 		          FROM `+claimDue+ClaimedKinds("candidate", sweeps)+`
-		         GROUP BY candidate.blockchain_id, candidate.allowlist_revision) AS candidate
+		         GROUP BY candidate.blockchain_id) AS candidate
 		 GROUP BY candidate.blockchain_id
 		 ORDER BY candidate.blockchain_id`, s.lane.Namespace, networkIDs).Scan(&held).Error; err != nil {
 		applog.L().Warn("could not read what holds a payout back", "lane", s.lane.Name, "error", err)

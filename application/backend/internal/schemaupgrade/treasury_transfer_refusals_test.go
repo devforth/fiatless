@@ -28,8 +28,6 @@ func TestARefusalMarkOnACustodyReadingMovesWithItsTime(t *testing.T) {
 	rolledBack := errors.New("rolled back")
 
 	err := db.Transaction(func(tx *gorm.DB) error {
-		beforeOldSweepSchemaDrop(t, tx)
-		mustExec(t, tx, migrationBody(t, transferRefusals+".down.sql"))
 		coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 		mustExec(t, tx, `INSERT INTO coins (id, code, name, symbol) VALUES (?, 'trm', 'Refusal Mark', 'TRM')`,
 			coinID)
@@ -43,6 +41,9 @@ func TestARefusalMarkOnACustodyReadingMovesWithItsTime(t *testing.T) {
 		}}, "refusal-mark-test"); err != nil {
 			t.Fatalf("provision the network: %v", err)
 		}
+		// Provisioned on today's schema, which the rollbacks carry back, past their evidence guards.
+		beforeOldSweepSchemaDrop(t, tx)
+		mustExec(t, tx, evidenceGuard.ReplaceAllString(migrationBody(t, transferRefusals+".down.sql"), ""))
 		mustExec(t, tx, `
 			INSERT INTO treasury_custody (blockchain_id, chain_asset_id, position, source, treasury_balance)
 			SELECT ?, id, 7, 'node', 5 FROM chain_assets WHERE blockchain_id = ? AND standard = 'native'`,

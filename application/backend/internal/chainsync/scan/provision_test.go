@@ -63,7 +63,7 @@ func newProvisionFixture(
 			assetID.String(),
 		)))
 		revision := models.AssetAllowlistRevision{
-			BlockchainID: blockchainID, Revision: 1, Manifest: manifest, AssetCount: 1,
+			BlockchainID: blockchainID, Revision: 1, Manifest: manifest,
 			ContentHash: "sha256:" + assetID.String(), CreatedBy: "provision-test",
 			ActivatedAt: now, CreatedAt: now.Add(-time.Second),
 		}

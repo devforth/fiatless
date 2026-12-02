@@ -247,7 +247,7 @@ func seedOutboundLifecycleFixture(t *testing.T) preparationFixture {
 	)))
 	createModel(t, db, &models.AssetAllowlistRevision{
 		BlockchainID: blockchainID, Revision: outboundLifecycleRevision,
-		Manifest: manifest, AssetCount: 1, ContentHash: "sha256:outbound-lifecycle-" + blockchainID.String(),
+		Manifest: manifest, ContentHash: "sha256:outbound-lifecycle-" + blockchainID.String(),
 		CreatedBy: "outbound-lifecycle-test", ActivatedAt: now.Add(-time.Minute), CreatedAt: createdAt,
 	})
 	decimals := 18
@@ -261,13 +261,13 @@ func seedOutboundLifecycleFixture(t *testing.T) preparationFixture {
 	createModel(t, db, &models.ChainAssetState{
 		ChainAssetID: nativeAssetID, BlockchainID: blockchainID,
 		State: models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
-		AllowlistRevision: outboundLifecycleRevision, VerifiedPosition: &verifiedPosition,
-		Verification: datatypes.JSON([]byte(`{"test":true}`)),
+		VerifiedPosition: &verifiedPosition,
+		Verification:     datatypes.JSON([]byte(`{"test":true}`)),
 	})
 	createModel(t, db, &models.ChainRuntimeIdentity{
 		BlockchainID: blockchainID, Namespace: "eip155", Reference: "8453",
 		ActivatedAt: now.Add(-time.Minute), CreatedBy: "outbound-lifecycle-test",
-		ChangeReason: "test runtime identity", CreatedAt: createdAt,
+		ChangeReason: "test runtime identity",
 	})
 	createModel(t, db, &models.ChainSignerBinding{
 		BlockchainID: blockchainID, SignerProfile: "outbound-lifecycle-test",
@@ -285,8 +285,7 @@ func seedOutboundLifecycleFixture(t *testing.T) preparationFixture {
 	})
 	createModel(t, db, &models.ConfirmationPolicyHead{
 		BlockchainID: blockchainID, PolicyID: policyID, PolicyVersion: 1,
-		ActivatedBy: "outbound-lifecycle-test", ActivationReason: "initial test policy",
-		ActivatedAt: now.Add(-time.Minute), CreatedAt: createdAt, UpdatedAt: createdAt,
+		CreatedAt: createdAt,
 	})
 	store, err := NewStore(db)
 	if err != nil {

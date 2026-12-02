@@ -265,13 +265,6 @@ func (b *Bundle[O]) currentHistory() *History {
 	return b.history
 }
 
-func (b *Bundle[O]) Revision() int64 {
-	if !b.Ready() || b.scanner == nil {
-		return 0
-	}
-	return b.scanner.Revision()
-}
-
 func (b *Bundle[O]) Ready() bool { return b != nil && b.provisioned }
 
 func (b *Bundle[O]) NetworkID() uuid.UUID {

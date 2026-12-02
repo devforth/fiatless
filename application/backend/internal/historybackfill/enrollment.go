@@ -149,10 +149,8 @@ type enrollmentCheckpoint struct {
 }
 
 type enrollmentAsset struct {
-	ChainAssetID      uuid.UUID            `gorm:"column:chain_asset_id"`
-	AllowlistRevision int64                `gorm:"column:allowlist_revision"`
-	Standard          models.AssetStandard `gorm:"column:standard"`
-	Listed            bool                 `gorm:"column:listed"`
+	ChainAssetID uuid.UUID            `gorm:"column:chain_asset_id"`
+	Standard     models.AssetStandard `gorm:"column:standard"`
 }
 
 // The main wallet (treasury, DepositWalletID uuid.Nil) needs history too: it is mostly outbound,
@@ -242,12 +240,13 @@ func (b frozenBoundary) enqueue(tx *gorm.DB, target historyTarget) error {
 	}
 	plan, checkpoint, capturedAt := b.plan, b.checkpoint, b.capturedAt
 
-	// The main wallet takes the whole manifest at the scanner's revision, so history and live agree.
+	// The main wallet takes the whole manifest at the scanner's revision, so history and live agree; the scanner's
+	// revision lists every asset an address accepts, since a revision only adds assets and admission adopts it.
 	var assets []enrollmentAsset
 	var assetsErr error
 	if target.isMainWallet() {
 		assetsErr = tx.Raw(`
-			SELECT asset.id AS chain_asset_id, revision.revision AS allowlist_revision, asset.standard
+			SELECT asset.id AS chain_asset_id, asset.standard
 			FROM asset_allowlist_revisions AS revision
 			CROSS JOIN LATERAL jsonb_array_elements(revision.manifest) AS item
 			JOIN chain_assets AS asset
@@ -259,15 +258,7 @@ func (b frozenBoundary) enqueue(tx *gorm.DB, target historyTarget) error {
 		`, target.BlockchainID, checkpoint.AllowlistRevision).Scan(&assets).Error
 	} else {
 		assetsErr = tx.Raw(`
-			SELECT requested.chain_asset_id, requested.allowlist_revision, asset.standard,
-			       EXISTS (
-			           SELECT 1
-			             FROM asset_allowlist_revisions AS revision
-			            CROSS JOIN LATERAL jsonb_array_elements(revision.manifest) AS item
-			            WHERE revision.blockchain_id = requested.blockchain_id
-			              AND revision.revision = ?
-			              AND item->>'asset_id' = requested.chain_asset_id::text
-			       ) AS listed
+			SELECT requested.chain_asset_id, asset.standard
 			FROM deposit_wallet_accepted_assets AS requested
 			JOIN chain_assets AS asset
 			  ON asset.id = requested.chain_asset_id
@@ -275,7 +266,7 @@ func (b frozenBoundary) enqueue(tx *gorm.DB, target historyTarget) error {
 			WHERE requested.deposit_wallet_id = ? AND requested.blockchain_id = ?
 			ORDER BY requested.chain_asset_id
 			FOR SHARE OF asset
-		`, checkpoint.AllowlistRevision, target.DepositWalletID, target.BlockchainID).Scan(&assets).Error
+		`, target.DepositWalletID, target.BlockchainID).Scan(&assets).Error
 	}
 	if assetsErr != nil {
 		return fmt.Errorf("lock assets for history enqueue: %w", assetsErr)
@@ -284,23 +275,6 @@ func (b frozenBoundary) enqueue(tx *gorm.DB, target historyTarget) error {
 		return &SafeError{
 			Code: "history_assets_unavailable", PublicMessage: "No requested assets are available for wallet history synchronization.",
 			Retryable: false,
-		}
-	}
-	// Requested assets stay pinned at the wallet's creation revision; the job walks at the scanner's.
-	for _, asset := range assets {
-		if asset.AllowlistRevision > checkpoint.AllowlistRevision {
-			return &SafeError{
-				Code:          "history_allowlist_not_scanner_ready",
-				PublicMessage: "Wallet history is waiting for the live scanner to activate the requested asset revision.",
-				Retryable:     true,
-			}
-		}
-		if asset.AllowlistRevision < checkpoint.AllowlistRevision && !asset.Listed {
-			return &SafeError{
-				Code:          "history_asset_not_in_manifest",
-				PublicMessage: "A requested asset is missing from the live scanner's asset allowlist.",
-				Retryable:     false,
-			}
 		}
 	}
 
@@ -346,11 +320,9 @@ func (b frozenBoundary) enqueue(tx *gorm.DB, target historyTarget) error {
 		for _, asset := range selected {
 			if err := tx.Exec(`
 				INSERT INTO history_backfill_job_assets (
-					history_backfill_job_id, deposit_wallet_id, blockchain_id,
-					chain_asset_id, allowlist_revision, created_at
-				) VALUES (?, ?, ?, ?, ?, ?)
-			`, jobID, depositWalletID, target.BlockchainID, asset.ChainAssetID,
-				asset.AllowlistRevision, capturedAt).Error; err != nil {
+					history_backfill_job_id, deposit_wallet_id, blockchain_id, chain_asset_id, created_at
+				) VALUES (?, ?, ?, ?, ?)
+			`, jobID, depositWalletID, target.BlockchainID, asset.ChainAssetID, capturedAt).Error; err != nil {
 				return fmt.Errorf("snapshot wallet history asset for %s: %w", stream.stream, err)
 			}
 		}

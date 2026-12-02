@@ -30,11 +30,12 @@ func seedConfirmationBlockchain(t *testing.T, db *gorm.DB, prefix, network strin
 
 	chainID := uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.Chain{
-		ID:       chainID,
-		Code:     prefix + "-chain-" + chainID.String(),
-		Name:     prefix,
-		Symbol:   strings.ToUpper(prefix),
-		IsActive: true,
+		ID:           chainID,
+		Code:         prefix + "-chain-" + chainID.String(),
+		Name:         prefix,
+		Symbol:       strings.ToUpper(prefix),
+		NativeCoinID: &coinID,
+		IsActive:     true,
 	}).Error; err != nil {
 		t.Fatalf("seed %s chain: %v", prefix, err)
 	}
@@ -59,7 +60,6 @@ func seedConfirmationAllowlist(t *testing.T, db *gorm.DB, blockchainID uuid.UUID
 		BlockchainID: blockchainID,
 		Revision:     1,
 		Manifest:     datatypes.JSON([]byte(`[]`)),
-		AssetCount:   0,
 		ContentHash:  "sha256:confirmation-" + blockchainID.String(),
 		CreatedBy:    "confirmation-persistence-test",
 		ActivatedAt:  time.Now().UTC(),
@@ -139,14 +139,10 @@ func TestConfirmationPersistenceTronFiveOfNineteen(t *testing.T) {
 
 	headActivatedAt := time.Now().UTC()
 	head := models.ConfirmationPolicyHead{
-		BlockchainID:     blockchainID,
-		PolicyID:         policyID,
-		PolicyVersion:    3,
-		ActivatedBy:      "ops@example.test",
-		ActivationReason: "Tron mainnet confirmation default",
-		ActivatedAt:      headActivatedAt,
-		CreatedAt:        headActivatedAt,
-		UpdatedAt:        headActivatedAt,
+		BlockchainID:  blockchainID,
+		PolicyID:      policyID,
+		PolicyVersion: 3,
+		CreatedAt:     headActivatedAt,
 	}
 	if err := db.Omit(clause.Associations).Create(&head).Error; err != nil {
 		t.Fatalf("create confirmation policy head: %v", err)
@@ -265,16 +261,11 @@ func TestConfirmationPoliciesAreImmutableAndHeadIsSingleMutableSelector(t *testi
 		nil,
 	)
 
-	headActivatedAt := time.Now().UTC()
 	head := models.ConfirmationPolicyHead{
-		BlockchainID:     blockchainID,
-		PolicyID:         policyID,
-		PolicyVersion:    1,
-		ActivatedBy:      "first-actor",
-		ActivationReason: "initial confirmation policy",
-		ActivatedAt:      headActivatedAt,
-		CreatedAt:        headActivatedAt,
-		UpdatedAt:        headActivatedAt,
+		BlockchainID:  blockchainID,
+		PolicyID:      policyID,
+		PolicyVersion: 1,
+		CreatedAt:     time.Now().UTC(),
 	}
 	if err := db.Omit(clause.Associations).Create(&head).Error; err != nil {
 		t.Fatalf("create initial policy head: %v", err)
@@ -302,21 +293,13 @@ func TestConfirmationPoliciesAreImmutableAndHeadIsSingleMutableSelector(t *testi
 
 	duplicateHead := head
 	duplicateHead.PolicyVersion = 2
-	duplicateHead.ActivatedBy = "duplicate-actor"
 	if err := db.Omit(clause.Associations).Create(&duplicateHead).Error; err == nil {
 		t.Fatal("second active policy head for one blockchain unexpectedly succeeded")
 	}
 
-	now := time.Now().UTC()
 	if err := db.Model(&models.ConfirmationPolicyHead{}).
 		Where("blockchain_id = ?", blockchainID).
-		Updates(map[string]any{
-			"policy_version":    2,
-			"activated_by":      "rotation-actor",
-			"activation_reason": "increase required confirmations",
-			"activated_at":      now,
-			"updated_at":        now,
-		}).Error; err != nil {
+		Update("policy_version", 2).Error; err != nil {
 		t.Fatalf("move mutable policy head to version 2: %v", err)
 	}
 
@@ -324,8 +307,8 @@ func TestConfirmationPoliciesAreImmutableAndHeadIsSingleMutableSelector(t *testi
 	if err := db.First(&gotHead, "blockchain_id = ?", blockchainID).Error; err != nil {
 		t.Fatalf("reload policy head: %v", err)
 	}
-	if gotHead.PolicyID != policyID || gotHead.PolicyVersion != 2 || gotHead.ActivatedBy != "rotation-actor" {
-		t.Fatalf("updated policy head = %+v, want policy %s/2 by rotation-actor", gotHead, policyID)
+	if gotHead.PolicyID != policyID || gotHead.PolicyVersion != 2 {
+		t.Fatalf("updated policy head = %+v, want policy %s/2", gotHead, policyID)
 	}
 
 	tx := newDetectedCountTransaction(blockchainID, policyID, 1, 19, "immutable-policy-snapshot")

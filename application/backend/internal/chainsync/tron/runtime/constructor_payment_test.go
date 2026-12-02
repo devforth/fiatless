@@ -103,7 +103,7 @@ func TestTRXAConstructorPaysToACustomerIsCredited(t *testing.T) {
 	native := provisioning.DeriveCanonicalAssetID(blockchainID, "native")
 	if err := db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
 		DepositWalletID: depositID, BlockchainID: blockchainID, ChainAssetID: native,
-		AllowlistRevision: 1, CreatedAt: now,
+		CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed requested TRX: %v", err)
 	}

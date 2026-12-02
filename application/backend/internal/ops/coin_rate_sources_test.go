@@ -33,7 +33,7 @@ func (p *askedProvider) Fetch(_ context.Context, assets []rates.Asset) ([]rates.
 	for _, asset := range assets {
 		poll = append(poll, asset.CoinCode+":"+asset.Instrument)
 		observations = append(observations, rates.Observation{
-			CoinCode: asset.CoinCode, Provider: "kraken", Instrument: asset.Instrument, QuoteCurrency: "USD",
+			CoinCode: asset.CoinCode, Provider: "kraken", Instrument: asset.Instrument,
 			Price: decimal.NewFromInt(65000), ReceivedAt: now, SourceUpdatedAt: &now,
 		})
 	}

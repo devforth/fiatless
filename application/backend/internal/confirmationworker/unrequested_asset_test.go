@@ -62,8 +62,8 @@ func seedEtherOnlyCustomer(t *testing.T, f evmCustomers) (string, uuid.UUID) {
 		) VALUES (?, ?, ?, 'customer-c3', 'evm_hex', 'evm_hex', ?, 'active', NULL, now(), 'unrequested-asset-test')`,
 		depositID, f.blockchainID, walletID, address)
 	mustExec(t, f.db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-		VALUES (?, ?, ?, 1)`, depositID, f.blockchainID, f.native)
+		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+		VALUES (?, ?, ?)`, depositID, f.blockchainID, f.native)
 	return address, depositID
 }
 

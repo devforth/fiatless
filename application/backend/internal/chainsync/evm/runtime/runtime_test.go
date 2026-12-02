@@ -252,13 +252,13 @@ func seedRuntimeNetwork(
 	if err := db.Omit(clause.Associations).Create(&models.Blockchain{
 		ID: blockchainID, ChainID: logicalChainID, Name: "Runtime EVM Network", Symbol: "RUN",
 		Network:   models.BlockchainNetwork("RUNTIME_" + strings.ToUpper(uuid.NewString())),
-		CreatedAt: now, UpdatedAt: now,
+		CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed runtime blockchain: %v", err)
 	}
 	if err := db.Omit(clause.Associations).Create(&models.ChainRuntimeIdentity{
 		BlockchainID: blockchainID, Namespace: "eip155", Reference: strconv.FormatInt(evmChainID, 10),
-		ActivatedAt: now, CreatedBy: "runtime-test", ChangeReason: "runtime identity fixture", CreatedAt: now,
+		ActivatedAt: now, CreatedBy: "runtime-test", ChangeReason: "runtime identity fixture",
 	}).Error; err != nil {
 		t.Fatalf("seed runtime identity: %v", err)
 	}
@@ -268,7 +268,7 @@ func seedRuntimeNetwork(
 	)
 	if err := db.Omit(clause.Associations).Create(&models.AssetAllowlistRevision{
 		BlockchainID: blockchainID, Revision: 1, Manifest: datatypes.JSON([]byte(manifest)),
-		AssetCount: 1, ContentHash: "runtime-" + uuid.NewString(), CreatedBy: "runtime-test",
+		ContentHash: "runtime-" + uuid.NewString(), CreatedBy: "runtime-test",
 		ActivatedAt: now, CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed runtime allowlist: %v", err)
@@ -278,7 +278,7 @@ func seedRuntimeNetwork(
 		ID: assetID, CoinID: coinID, BlockchainID: blockchainID, AssetKey: "native",
 		Standard: models.AssetStandardNative, AmountModel: ledger.AmountModelAtomicInteger,
 		Decimals: &decimals, Identity: datatypes.JSON([]byte(`{"kind":"native"}`)),
-		RegisteredRevision: 1, CreatedAt: now, UpdatedAt: now,
+		RegisteredRevision: 1, CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed runtime native asset: %v", err)
 	}
@@ -307,8 +307,7 @@ func seedRuntimeNetwork(
 	}
 	if err := db.Omit(clause.Associations).Create(&models.ConfirmationPolicyHead{
 		BlockchainID: blockchainID, PolicyID: policyID, PolicyVersion: 1,
-		ActivatedBy: "runtime-test", ActivationReason: "runtime composition fixture",
-		ActivatedAt: now, CreatedAt: now, UpdatedAt: now,
+		CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed runtime confirmation policy head: %v", err)
 	}
@@ -1001,7 +1000,7 @@ func seedRuntimeDepositWallet(
 	if assetRevision > 0 {
 		if err := db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
 			DepositWalletID: walletID, BlockchainID: blockchainID, ChainAssetID: assetID,
-			AllowlistRevision: assetRevision, CreatedAt: createdAt,
+			CreatedAt: createdAt,
 		}).Error; err != nil {
 			t.Fatalf("seed requested asset: %v", err)
 		}
@@ -1027,7 +1026,7 @@ func TestComposedHistoryTaskDrainsAlreadyCreatedJobsWhenAnEnrollmentFails(t *tes
 	if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
 		ChainAssetID: fixture.assetID, BlockchainID: blockchainID,
 		State: models.ChainAssetStateActive, DepositEnabled: true,
-		WithdrawEnabled: true, AllowlistRevision: 1,
+		WithdrawEnabled:  true,
 		VerifiedPosition: &verified, Verification: datatypes.JSON([]byte(`{"test":true}`)),
 	}).Error; err != nil {
 		t.Fatalf("admit the native asset for deposits: %v", err)

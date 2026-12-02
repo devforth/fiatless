@@ -183,7 +183,7 @@ func TestASolanaAssetTheNodeRefusedIsPayableAgainOnceAPayoutOfItPasses(t *testin
 
 	// A node that will not run the dry run sends the next payout unchecked, which proves nothing about the refusal.
 	node.dryRun, node.dryRunErr = nil, fmt.Errorf("%w: rpc error -32601", errNoDryRun)
-	f.withdrawalID = f.seedWithdrawal(t, f.assetID, 1, destinationPubkey)
+	f.withdrawalID = f.seedWithdrawal(t, f.assetID, destinationPubkey)
 	run()
 	if got := f.dryRunOutcome(t, f.withdrawalID, node); got != "broadcast/1/-/1/1" {
 		t.Fatalf("the payout past a node that will not run the dry run is %s, want sent", got)
@@ -193,7 +193,7 @@ func TestASolanaAssetTheNodeRefusedIsPayableAgainOnceAPayoutOfItPasses(t *testin
 	}
 
 	node.dryRunErr = nil
-	f.withdrawalID = f.seedWithdrawal(t, f.assetID, 1, destinationPubkey)
+	f.withdrawalID = f.seedWithdrawal(t, f.assetID, destinationPubkey)
 	run()
 	if got := f.dryRunOutcome(t, f.withdrawalID, node); got != "broadcast/1/-/1/2" {
 		t.Fatalf("the next payout is %s, want sent", got)

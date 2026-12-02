@@ -116,7 +116,6 @@ func TestAdmissionsLandBesideBackToBackWalletActivations(t *testing.T) {
 		var behind int64
 		if err := f.db.Raw(`
 			SELECT (SELECT count(*) FROM chain_sync_checkpoints WHERE blockchain_id = @b AND allowlist_revision <> 6) +
-			       (SELECT count(*) FROM chain_asset_states WHERE blockchain_id = @b AND allowlist_revision <> 6) +
 			       (SELECT 6 - count(*) FROM asset_allowlist_revisions WHERE blockchain_id = @b)`,
 			map[string]any{"b": f.blockchainID}).Scan(&behind).Error; err != nil {
 			t.Fatal(err)
@@ -127,9 +126,9 @@ func TestAdmissionsLandBesideBackToBackWalletActivations(t *testing.T) {
 	}
 }
 
-// A payout's send gate key-shares the checkpoint and then share-locks the asset states, the reverse of an admission.
-// The payout waits on the admission first, so a deadlock would cost the payout; the admission must give way instead.
-func TestAPayoutHoldingTheCheckpointNeverLosesADeadlockToAnAdmission(t *testing.T) {
+// A payout's send gate key-shares the checkpoint and then share-locks the asset states. An admission waiting for the
+// checkpoint holds no asset state, so the payout's lock is granted at once and no deadlock can cost it.
+func TestAPayoutHoldingTheCheckpointNeverWaitsOnAnAdmission(t *testing.T) {
 	t.Parallel()
 	f := newAdmissionFixture(t)
 	checkpoint := f.seedCheckpoint(t, "live:evm:canonical:v1")
@@ -168,25 +167,19 @@ func TestAPayoutHoldingTheCheckpointNeverLosesADeadlockToAnAdmission(t *testing.
 	case err := <-admitted:
 		t.Fatalf("the admission ended before it locked the checkpoint: %v", err)
 	}
-	shared := make(chan error, 1)
-	go func() {
-		shared <- payout.Exec(`SELECT 1 FROM chain_asset_states WHERE blockchain_id = ?
-			ORDER BY chain_asset_id FOR SHARE`, f.blockchainID).Error
-	}()
-	waitForSweepReservationLockWait(t, observer, "ORDER BY chain_asset_id FOR SHARE")
-	close(proceed)
-
-	if err := <-shared; err != nil {
-		t.Fatalf("the payout lost its asset-state lock to an admission: %v", err)
+	// Under deadlock_timeout: a wait here is the deadlock forming.
+	testutil.MustExec(t, payout, `SET LOCAL lock_timeout = '200ms'`)
+	if err := payout.Exec(`SELECT 1 FROM chain_asset_states WHERE blockchain_id = ?
+		ORDER BY chain_asset_id FOR SHARE`, f.blockchainID).Error; err != nil {
+		t.Fatalf("the payout waited on the admission for its asset states: %v", err)
 	}
+	close(proceed)
+	waitForSweepReservationLockWait(t, observer, "lease_expires_at, halted_at")
 	if err := payout.Commit().Error; err != nil {
 		t.Fatalf("commit the payout: %v", err)
 	}
 	if err := <-admitted; err != nil {
-		t.Fatalf("the admission that gave way: %v", err)
-	}
-	if checkpointLocks < 2 {
-		t.Fatalf("the admission locked the checkpoint %d times; it never gave way, so no deadlock formed", checkpointLocks)
+		t.Fatalf("the admission behind the payout: %v", err)
 	}
 	if got := f.checkpointRevision(t, checkpoint); got != 2 {
 		t.Fatalf("checkpoint revision = %d, want 2", got)

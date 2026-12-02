@@ -24,18 +24,18 @@ func TestThePayoutsListAnswersEveryFilterSearchAndSortAtScale(t *testing.T) {
 	seed := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount, destination_type,
+			id, blockchain_id, chain_asset_id, amount, raw_amount, destination_type,
 			destination_address, fee_policy, status, next_attempt_at, requested_by, created_at, updated_at, external_id
-		) VALUES (?, ?, ?, 1, 1, '1', 'address', 'TConsoLiveTestPayoutDestination123', 'normal', 'queued',
+		) VALUES (?, ?, ?, 1, '1', 'address', 'TConsoLiveTestPayoutDestination123', 'normal', 'queued',
 		          clock_timestamp(), 'console-scale-seed', clock_timestamp(), clock_timestamp(), gen_random_uuid()::text)`, seed, f.blockchainID, f.assetID)
 	// Statistics from before the payouts, kept there: autovacuum is off for the table the list reads.
 	mustExec(t, f.db, `ANALYZE withdrawals`)
 	mustExec(t, f.db, `ALTER TABLE withdrawals SET (autovacuum_enabled = false)`)
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount, destination_type,
+			id, blockchain_id, chain_asset_id, amount, raw_amount, destination_type,
 			destination_address, fee_policy, status, next_attempt_at, requested_by, external_id, created_at, updated_at
-		) SELECT gen_random_uuid(), blockchain_id, chain_asset_id, allowlist_revision, g % 997 + 1, (g % 997 + 1)::text,
+		) SELECT gen_random_uuid(), blockchain_id, chain_asset_id, g % 997 + 1, (g % 997 + 1)::text,
 		         destination_type, 'TScaleDestination' || lpad(g::text, 17, '0'), fee_policy, 'queued', clock_timestamp(),
 		         'console-scale-test', 'refund-' || g, clock_timestamp() - make_interval(mins => g),
 		         clock_timestamp() - make_interval(mins => g)
@@ -50,14 +50,14 @@ func TestThePayoutsListAnswersEveryFilterSearchAndSortAtScale(t *testing.T) {
 	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
 		mustExec(t, tx, `
 			INSERT INTO withdrawals (
-				id, blockchain_id, chain_asset_id, allowlist_revision, kind, source_wallet_id, source_address,
+				id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
 				max_fee_atomic, amount, raw_amount, destination_type, destination_address, fee_policy, status,
 				next_attempt_at, failure_code, failure_message, failure_retryable, completed_at, requested_by,
 				created_at, updated_at)
-			SELECT gen_random_uuid(), ?, ?, ?, 'sweep', ?, ?, 1, 1, '1', 'address', ?, 'normal', 'failed', NULL,
+			SELECT gen_random_uuid(), ?, ?, 'sweep', ?, ?, 1, 1, '1', 'address', ?, 'normal', 'failed', NULL,
 			       'sweep_stale', 'a scale test', false, now(), 'console-scale-moves', now(), now()
 			  FROM generate_series(1, ?)`,
-			f.blockchainID, f.assetID, f.revision, f.depositID, f.depositAddress, f.walletAddress, moves)
+			f.blockchainID, f.assetID, f.depositID, f.depositAddress, f.walletAddress, moves)
 	})
 
 	day := time.Now().UTC().AddDate(0, 0, -30).Truncate(24 * time.Hour)

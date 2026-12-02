@@ -33,8 +33,8 @@ func TestTheSpendRuleRefusesANetworkNothingScans(t *testing.T) {
 			VALUES (?, ?, 'Rule Chain', 'RC', ?, true)`, chainID, code, coinID)
 		mustExec(t, db, `INSERT INTO blockchains (id, chain_id, name, symbol, network)
 			VALUES (?, ?, 'Rule network', 'RC', 'testnet')`, blockchainID, chainID)
-		mustExec(t, db, `INSERT INTO asset_allowlist_revisions (blockchain_id, revision, manifest, asset_count,
-			content_hash, created_by, activated_at) VALUES (?, 1, '[]', 0, ?, 'spend-rule-test', now())`,
+		mustExec(t, db, `INSERT INTO asset_allowlist_revisions (blockchain_id, revision, manifest,
+			content_hash, created_by, activated_at) VALUES (?, 1, '[]', ?, 'spend-rule-test', now())`,
 			blockchainID, "sha256:rule-"+blockchainID.String())
 		return blockchainID
 	}
@@ -68,7 +68,7 @@ func TestTheSpendRuleRefusesANetworkNothingScans(t *testing.T) {
 		{"two lanes", twice, false},
 	} {
 		var admits bool
-		if err := db.Raw(`SELECT public.canonical_checkpoint_admits_spend(?, 1)`, tc.network).Row().
+		if err := db.Raw(`SELECT public.canonical_checkpoint_admits_spend(?)`, tc.network).Row().
 			Scan(&admits); err != nil {
 			t.Fatal(err)
 		}
@@ -92,7 +92,7 @@ func TestAnAccountNonceStateNeedsAnEVMIdentity(t *testing.T) {
 			VALUES (?, ?, 'Nonce network', 'NC', 'testnet')`, blockchainID, chainID)
 		if namespace != "" {
 			mustExec(t, db, `INSERT INTO chain_runtime_identities (blockchain_id, namespace, reference, activated_at,
-				created_by, change_reason, created_at) VALUES (?, ?, ?, now(), 'nonce-rule-test', 'fixture', now())`,
+				created_by, change_reason) VALUES (?, ?, ?, now(), 'nonce-rule-test', 'fixture')`,
 				blockchainID, namespace, blockchainID.String()[:8])
 		}
 		return blockchainID

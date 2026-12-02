@@ -63,13 +63,13 @@ func newHealthFixture(t *testing.T, db *gorm.DB, label string) healthFixture {
 	if err := db.Omit(clause.Associations).Create(&models.Blockchain{
 		ID: blockchainID, ChainID: chainID, Name: "Health Network", Symbol: "HLT",
 		Network:   models.BlockchainNetwork("HEALTH_" + strings.ToUpper(uuid.NewString())),
-		CreatedAt: now.Add(-3 * time.Minute), UpdatedAt: now.Add(-3 * time.Minute),
+		CreatedAt: now.Add(-3 * time.Minute),
 	}).Error; err != nil {
 		t.Fatalf("seed health blockchain: %v", err)
 	}
 	if err := db.Omit(clause.Associations).Create(&models.AssetAllowlistRevision{
 		BlockchainID: blockchainID, Revision: 1, Manifest: datatypes.JSON([]byte(`[]`)),
-		AssetCount: 0, ContentHash: "health-allowlist-" + uuid.NewString(), CreatedBy: "watchdog-test",
+		ContentHash: "health-allowlist-" + uuid.NewString(), CreatedBy: "watchdog-test",
 		ActivatedAt: now.Add(-2 * time.Minute), CreatedAt: now.Add(-3 * time.Minute),
 	}).Error; err != nil {
 		t.Fatalf("seed health allowlist: %v", err)

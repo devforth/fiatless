@@ -186,7 +186,7 @@ func seedSolanaSPLAsset(t *testing.T, db *gorm.DB, networkID uuid.UUID) uuid.UUI
 	if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
 		ChainAssetID: assetID, BlockchainID: networkID,
 		State: models.ChainAssetStateActive, DepositEnabled: true,
-		WithdrawEnabled: true, AllowlistRevision: admissionRevision,
+		WithdrawEnabled:  true,
 		VerifiedPosition: &verifiedPosition,
 		Verification:     datatypes.JSON([]byte(`{"test":true}`)),
 	}).Error; err != nil {

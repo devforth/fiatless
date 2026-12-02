@@ -72,7 +72,6 @@ func seedExternalAssetFixture(t *testing.T, db *gorm.DB, chainCode string, decim
 		BlockchainID: networkID,
 		Revision:     1,
 		Manifest:     datatypes.JSON([]byte(`[]`)),
-		AssetCount:   0,
 		ContentHash:  "sha256:external-" + networkID.String(),
 		CreatedBy:    "external-api-test",
 		ActivatedAt:  time.Now().UTC(),
@@ -99,8 +98,8 @@ func seedExternalAssetFixture(t *testing.T, db *gorm.DB, chainCode string, decim
 	if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
 		ChainAssetID: assetID, BlockchainID: networkID,
 		State: models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
-		AllowlistRevision: 1, VerifiedPosition: &verifiedPosition,
-		Verification: datatypes.JSON([]byte(`{"test":true}`)),
+		VerifiedPosition: &verifiedPosition,
+		Verification:     datatypes.JSON([]byte(`{"test":true}`)),
 	}).Error; err != nil {
 		t.Fatalf("seed external asset state: %v", err)
 	}
@@ -114,8 +113,8 @@ func seedCountHead(t *testing.T, db *gorm.DB, networkID uuid.UUID, required int6
 	createConfirmationPolicy(t, db, policyID, networkID, 1, models.ConfirmationPolicyModeCount, &required, nil)
 	now := time.Now().UTC()
 	if err := db.Omit(clause.Associations).Create(&models.ConfirmationPolicyHead{
-		BlockchainID: networkID, PolicyID: policyID, PolicyVersion: 1, ActivatedBy: "external-api-test",
-		ActivationReason: "a listed network", ActivatedAt: now, CreatedAt: now, UpdatedAt: now,
+		BlockchainID: networkID, PolicyID: policyID, PolicyVersion: 1,
+		CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("create the confirmation head: %v", err)
 	}
@@ -229,7 +228,7 @@ func seedBalanceWallet(
 	for _, assetID := range assetIDs {
 		if err := db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
 			DepositWalletID: walletID, BlockchainID: networkID,
-			ChainAssetID: assetID, AllowlistRevision: 1, CreatedAt: now,
+			ChainAssetID: assetID, CreatedAt: now,
 		}).Error; err != nil {
 			t.Fatalf("seed balance wallet asset %s: %v", assetID, err)
 		}
@@ -719,8 +718,8 @@ func TestExternalAPIFailureProjectionUsesOnlySafeStructuredFields(t *testing.T) 
 	failedWithdrawal := models.Withdrawal{
 		ExternalID: testutil.NewExternalID(),
 		ID:         uuid.New(), BlockchainID: fixture.NetworkID,
-		ChainAssetID: fixture.AssetID, AllowlistRevision: 1,
-		Amount: testutil.MustParseExactAmount("1"), RawAmount: "1",
+		ChainAssetID: fixture.AssetID,
+		Amount:       testutil.MustParseExactAmount("1"), RawAmount: "1",
 		DestinationType: models.WithdrawalDestinationAddress, DestinationAddress: "bc1psafefailure",
 		FeePolicy: models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusFailed,
 		MaxAttempts: 10, LastError: &rawError, LastErrorAt: &now,
@@ -758,7 +757,7 @@ func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 	}
 	requested := models.DepositWalletRequestedAsset{
 		DepositWalletID: guardWalletID, BlockchainID: fixture.NetworkID,
-		ChainAssetID: fixture.AssetID, AllowlistRevision: 1,
+		ChainAssetID: fixture.AssetID,
 	}
 	if err := db.Omit(clause.Associations).Create(&requested).Error; err == nil {
 		t.Fatal("quarantined deposit asset unexpectedly attached")
@@ -772,20 +771,6 @@ func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatalf("reactivate asset: %v", err)
 	}
-	if err := db.Omit(clause.Associations).Create(&models.AssetAllowlistRevision{
-		BlockchainID: fixture.NetworkID, Revision: 2,
-		Manifest: datatypes.JSON([]byte(`[]`)), AssetCount: 0,
-		ContentHash: "sha256:external-revision-2-" + fixture.NetworkID.String(),
-		CreatedBy:   "external-api-stale-test", ActivatedAt: now,
-	}).Error; err != nil {
-		t.Fatalf("create second allowlist revision: %v", err)
-	}
-	staleRequested := requested
-	staleRequested.AllowlistRevision = 2
-	if err := db.Omit(clause.Associations).Create(&staleRequested).Error; err == nil {
-		t.Fatal("deposit asset with a stale allowlist revision unexpectedly attached")
-	}
-
 	otherNetwork := seedExternalAssetFixture(t, db, "tron", durablePtr(6), ledger.AmountModelAtomicInteger)
 	crossChainRequested := requested
 	crossChainRequested.BlockchainID = otherNetwork.NetworkID
@@ -796,8 +781,8 @@ func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 	invalidWithdrawalLease := models.Withdrawal{
 		ExternalID: testutil.NewExternalID(),
 		ID:         uuid.New(), BlockchainID: fixture.NetworkID,
-		ChainAssetID: fixture.AssetID, AllowlistRevision: 1,
-		Amount: testutil.MustParseExactAmount("1"), RawAmount: "1",
+		ChainAssetID: fixture.AssetID,
+		Amount:       testutil.MustParseExactAmount("1"), RawAmount: "1",
 		DestinationType: models.WithdrawalDestinationAddress, DestinationAddress: "bc1pinvalidlease",
 		FeePolicy: models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusQueued,
 		MaxAttempts: 10, NextAttemptAt: &now,
@@ -826,8 +811,8 @@ func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 	valid := models.Withdrawal{
 		ExternalID: testutil.NewExternalID(),
 		ID:         uuid.New(), BlockchainID: fixture.NetworkID,
-		ChainAssetID: fixture.AssetID, AllowlistRevision: 1,
-		Amount: testutil.MustParseExactAmount("1"), RawAmount: "1",
+		ChainAssetID: fixture.AssetID,
+		Amount:       testutil.MustParseExactAmount("1"), RawAmount: "1",
 		DestinationType: models.WithdrawalDestinationAddress, DestinationAddress: "bc1pguard",
 		FeePolicy: models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusConfirming,
 		ChainTransactionID: &chainTransaction.ID, TxHash: durablePtr(chainTransaction.TxHash),

@@ -144,10 +144,10 @@ func TestAPayoutQueuedBehindARepeatedOneIsClaimed(t *testing.T) {
 	seedOutflowIncident(t, fixture, storeDestination, "1.25", "1250000")
 	behind := uuid.New()
 	testutil.MustExec(t, fixture.db, `
-		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
+		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount, raw_amount,
 		                         destination_type, destination_address, fee_policy, status, next_attempt_at,
 		                         requested_by, max_attempts, external_id)
-		SELECT ?, blockchain_id, chain_asset_id, 1, 2, '2', 'address', destination_address, 'normal',
+		SELECT ?, blockchain_id, chain_asset_id, 2, '2', 'address', destination_address, 'normal',
 		       'queued', next_attempt_at + interval '1 second', requested_by, 10, gen_random_uuid()::text
 		  FROM withdrawals WHERE id = ?`, behind, fixture.withdrawalIDs[0])
 	if execution, err := fixture.store.claimAllNetworks(t.Context(), "behind-worker", time.Minute); err != nil ||

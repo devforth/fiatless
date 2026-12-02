@@ -63,7 +63,7 @@ func newHistoryActivationFixture(t *testing.T) historyActivationFixture {
 	}
 	if err := db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
 		DepositWalletID: walletID, BlockchainID: asset.NetworkID,
-		ChainAssetID: asset.AssetID, AllowlistRevision: 1, CreatedAt: now,
+		ChainAssetID: asset.AssetID, CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -115,8 +115,8 @@ func (f historyActivationFixture) addWallet(t *testing.T, index uint32) uuid.UUI
 		        'history-test')`,
 		walletID, f.blockchainID, walletID, "history-wallet-"+walletID.String(), address)
 	testutil.MustExec(t, f.db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-		VALUES (?, ?, ?, 1)`, walletID, f.blockchainID, f.assetID)
+		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+		VALUES (?, ?, ?)`, walletID, f.blockchainID, f.assetID)
 	testutil.SetCreationFloor(t, f.db, walletID)
 	return walletID
 }

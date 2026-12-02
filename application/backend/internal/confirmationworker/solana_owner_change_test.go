@@ -61,9 +61,9 @@ func seedSolanaCustomers(t *testing.T) solanaCustomers {
 	// The revision must list the mint, or the writer refuses every token effect.
 	mustExec(t, db, `
 		INSERT INTO asset_allowlist_revisions (
-			blockchain_id, revision, manifest, asset_count, content_hash, created_by, activated_at
+			blockchain_id, revision, manifest, content_hash, created_by, activated_at
 		) VALUES (?, 1, jsonb_build_array(jsonb_build_object('asset_id', ?::text),
-		          jsonb_build_object('asset_id', ?::text)), 2, ?, 'owner-change-test', now())`,
+		          jsonb_build_object('asset_id', ?::text)), ?, 'owner-change-test', now())`,
 		f.blockchainID, f.native, f.token, "sha256:owner-change-"+suffix)
 	if err := provisioning.Seed(t.Context(), db, []provisioning.Network{{
 		BlockchainID: f.blockchainID, Namespace: "solana", Reference: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
@@ -79,9 +79,9 @@ func seedSolanaCustomers(t *testing.T) solanaCustomers {
 		f.token, f.blockchainID, coinID, identity.Key().String(), string(identity.IdentityJSON()))
 	mustExec(t, db, `
 		INSERT INTO chain_asset_states (
-			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled, allowlist_revision,
+			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
 			verified_position, verification
-		) VALUES (?, ?, 'active', true, true, 1, 0, '{"source": "test"}')`, f.token, f.blockchainID)
+		) VALUES (?, ?, 'active', true, true, 0, '{"source": "test"}')`, f.token, f.blockchainID)
 
 	metaID := uuid.New()
 	mustExec(t, db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
@@ -104,8 +104,8 @@ func seedSolanaCustomers(t *testing.T) solanaCustomers {
 			depositID, f.blockchainID, walletID, address)
 		for _, asset := range []uuid.UUID{f.native, f.token} {
 			mustExec(t, db, `
-				INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-				VALUES (?, ?, ?, 1)`, depositID, f.blockchainID, asset)
+				INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+				VALUES (?, ?, ?)`, depositID, f.blockchainID, asset)
 		}
 	}
 	return f

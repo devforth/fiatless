@@ -7,7 +7,6 @@ import (
 
 	"fiatless/internal/bitcoinutxo"
 	"fiatless/internal/repositories"
-	"fiatless/internal/sqlfrag"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
@@ -221,8 +220,7 @@ var overviewSQL = `
 	         WHERE refusal.blockchain_id = asset.blockchain_id AND refusal.chain_asset_id = asset.id) AS refused_at,
 	       asset.standard IN ('evm_erc20', 'tron_trc20') AS token,
 	       (asset.standard = 'xrpl_issued' AND asset.identity ->> 'issuer' = signer.main_address) AS unlimited,
-	       public.canonical_checkpoint_admits_spend(meta.blockchain_id,
-	           ` + sqlfrag.LatestActivatedAllowlistRevision("meta.blockchain_id") + `) AS scanner_admits,
+	       public.canonical_checkpoint_admits_spend(meta.blockchain_id) AS scanner_admits,
 	       (SELECT public.recovery_hold_open()) AS recovery_held
 	  FROM wallet_meta AS meta
 	  JOIN blockchains AS chain ON chain.id = meta.blockchain_id

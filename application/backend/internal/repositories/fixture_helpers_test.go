@@ -177,15 +177,9 @@ func newSweepDepositWallet(t *testing.T, db *gorm.DB, fixture outboundAssetFixtu
 		t.Fatalf("create deposit wallet: %v", err)
 	}
 	for _, assetID := range []uuid.UUID{fixture.NativeAssetID, fixture.TokenAssetID} {
-		// The asset's adopted revision: 1 until a test adopts another, after which an older one is refused as stale.
-		var revision int64
-		if err := db.Raw(`SELECT allowlist_revision FROM chain_asset_states WHERE chain_asset_id = ?`, assetID).
-			Scan(&revision).Error; err != nil {
-			t.Fatalf("read the asset's allowlist revision: %v", err)
-		}
 		if err := db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
 			DepositWalletID: wallet.ID, BlockchainID: fixture.BlockchainID,
-			ChainAssetID: assetID, AllowlistRevision: revision, CreatedAt: createdAt,
+			ChainAssetID: assetID, CreatedAt: createdAt,
 		}).Error; err != nil {
 			t.Fatalf("create sweep requested asset: %v", err)
 		}
@@ -232,7 +226,7 @@ func ensureSweepFixtureEnabled(t *testing.T, db *gorm.DB, fixture outboundAssetF
 	runtimeIdentity := models.ChainRuntimeIdentity{
 		BlockchainID: fixture.BlockchainID, Namespace: "eip155", Reference: "8453",
 		ActivatedAt: now, CreatedBy: "sweep-foundation-test",
-		ChangeReason: "test fixture", CreatedAt: now,
+		ChangeReason: "test fixture",
 	}
 	if err := db.Clauses(clause.OnConflict{DoNothing: true}).
 		Omit(clause.Associations).Create(&runtimeIdentity).Error; err != nil {

@@ -39,8 +39,8 @@ func seedTokenOnlyCustomer(t *testing.T, f evmCustomers) (string, uuid.UUID) {
 		) VALUES (?, ?, ?, 'customer-d4', 'evm_hex', 'evm_hex', ?, 'active', NULL, now(), 'unrequested-arrival-test')`,
 		depositID, f.blockchainID, walletID, address)
 	mustExec(t, f.db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-		VALUES (?, ?, ?, 1)`, depositID, f.blockchainID, f.token)
+		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+		VALUES (?, ?, ?)`, depositID, f.blockchainID, f.token)
 	return address, depositID
 }
 
@@ -75,15 +75,14 @@ func seedUnrequestedOn(t *testing.T, reference string) unrequestedFixture {
 		    FROM chain_assets WHERE id = ?`, f.second, "evm:erc20:"+f.secondContract, f.secondContract, f.token)
 	mustExec(t, f.db, `
 		INSERT INTO chain_asset_states (
-			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled, allowlist_revision,
+			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
 			verified_position, verification
-		) VALUES (?, ?, 'active', true, true, 1, 0, '{"source": "test"}')`, f.second, f.blockchainID)
+		) VALUES (?, ?, 'active', true, true, 0, '{"source": "test"}')`, f.second, f.blockchainID)
 	// Revision 1 lists it, as one listed beside the first token would.
 	testutil.WithTriggersDisabled(t, f.db, "asset_allowlist_revisions", func(tx *gorm.DB) {
 		mustExec(t, tx, `
 			UPDATE asset_allowlist_revisions
-			   SET manifest = manifest || jsonb_build_array(jsonb_build_object('asset_id', ?::text)),
-			       asset_count = asset_count + 1
+			   SET manifest = manifest || jsonb_build_array(jsonb_build_object('asset_id', ?::text))
 			 WHERE blockchain_id = ? AND revision = 1`, f.second, f.blockchainID)
 	})
 	return f
@@ -245,7 +244,7 @@ func (f unrequestedFixture) admit(t *testing.T, asset uuid.UUID) {
 	mustExec(t, f.db, `
 		UPDATE chain_asset_states
 		   SET state = 'pending_validation', reason_code = 'admitted_pending_validation', deposit_enabled = false,
-		       withdraw_enabled = false, verified_position = NULL, verified_block_hash = NULL
+		       withdraw_enabled = false, verified_position = NULL
 		 WHERE chain_asset_id = ?`, asset)
 }
 

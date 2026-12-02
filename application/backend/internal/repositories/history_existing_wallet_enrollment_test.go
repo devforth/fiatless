@@ -45,7 +45,7 @@ func addExistingWalletERC20Asset(t *testing.T, fixture historyActivationFixture)
 		AssetKey: "evm:erc20:" + contract, Standard: models.AssetStandardEVMERC20,
 		AmountModel: ledger.AmountModelAtomicInteger, Decimals: &decimals,
 		Identity:           datatypes.JSON([]byte(`{"contract_address":"` + contract + `"}`)),
-		RegisteredRevision: 1, CreatedAt: now, UpdatedAt: now,
+		RegisteredRevision: 1, CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func addExistingWalletERC20Asset(t *testing.T, fixture historyActivationFixture)
 	if err := fixture.db.Omit(clause.Associations).Create(&models.ChainAssetState{
 		ChainAssetID: assetID, BlockchainID: fixture.blockchainID,
 		State: models.ChainAssetStateActive, DepositEnabled: true,
-		WithdrawEnabled: true, AllowlistRevision: 1,
+		WithdrawEnabled:  true,
 		VerifiedPosition: &verifiedPosition,
 		Verification:     datatypes.JSON([]byte(`{"test":"existing-wallet-cutover"}`)),
 		CreatedAt:        now, UpdatedAt: now,
@@ -62,7 +62,7 @@ func addExistingWalletERC20Asset(t *testing.T, fixture historyActivationFixture)
 	}
 	if err := fixture.db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
 		DepositWalletID: fixture.walletID, BlockchainID: fixture.blockchainID,
-		ChainAssetID: assetID, AllowlistRevision: 1, CreatedAt: now,
+		ChainAssetID: assetID, CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func seedActiveHistoryStatusWallet(
 	}
 	if err := fixture.db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
 		DepositWalletID: walletID, BlockchainID: fixture.blockchainID,
-		ChainAssetID: fixture.assetID, AllowlistRevision: 1, CreatedAt: createdAt,
+		ChainAssetID: fixture.assetID, CreatedAt: createdAt,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -192,12 +192,12 @@ func TestExistingWalletEnrollmentFreezesRequestedEVMStreamsAndIsIdempotent(t *te
 		if err := fixture.db.Where("history_backfill_job_id = ?", job.ID).Find(&snapshots).Error; err != nil {
 			t.Fatal(err)
 		}
-		revisions := map[uuid.UUID]int64{}
+		assets := map[uuid.UUID]bool{}
 		for _, snapshot := range snapshots {
-			revisions[snapshot.ChainAssetID] = snapshot.AllowlistRevision
+			assets[snapshot.ChainAssetID] = true
 		}
-		if len(snapshots) != 2 || revisions[fixture.assetID] != 1 || revisions[tokenID] != 1 {
-			t.Fatalf("%s asset snapshots = %#v, want the native and the token asset at revision 1", job.Stream, snapshots)
+		if len(snapshots) != 2 || !assets[fixture.assetID] || !assets[tokenID] {
+			t.Fatalf("%s asset snapshots = %#v, want the native and the token asset", job.Stream, snapshots)
 		}
 	}
 

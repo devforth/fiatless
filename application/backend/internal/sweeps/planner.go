@@ -138,7 +138,6 @@ type plannedNetwork struct {
 type plannedBlock struct {
 	Position int64  `gorm:"column:position"`
 	Hash     string `gorm:"column:block_hash"`
-	Revision int64  `gorm:"column:allowlist_revision"`
 }
 
 type plannedAsset struct {
@@ -250,7 +249,7 @@ func (p *Planner) network(ctx context.Context, networkID uuid.UUID) (plannedNetw
 func (p *Planner) reference(ctx context.Context, network plannedNetwork) (plannedBlock, bool, error) {
 	var block plannedBlock
 	result := p.db.WithContext(ctx).Raw(`
-		SELECT block.position, block.block_hash, checkpoint.allowlist_revision
+		SELECT block.position, block.block_hash
 		  FROM chain_sync_checkpoints AS checkpoint
 		  JOIN confirmation_policy_heads AS head ON head.blockchain_id = checkpoint.blockchain_id
 		  JOIN confirmation_policies AS policy
@@ -321,10 +320,8 @@ func (p *Planner) assets(ctx context.Context, network plannedNetwork, block plan
 		 WHERE asset.blockchain_id = ? AND asset.standard IN ?
 		   AND asset.amount_model = 'atomic_integer' AND asset.decimals IS NOT NULL
 		   AND state.state = 'active'
-		   -- The scanner decodes the asset already: the ledger holds all its credits.
-		   AND state.allowlist_revision <= ?
 		 ORDER BY asset.standard = 'native', asset.id`,
-		network.ID, SweepableStandards(), block.Revision).Scan(&assets).Error; err != nil {
+		network.ID, SweepableStandards()).Scan(&assets).Error; err != nil {
 		return nil, fmt.Errorf("read the network's sweepable assets: %w", err)
 	}
 	policies := p.policies.Current()
@@ -723,7 +720,7 @@ func (p *Planner) queue(tx *gorm.DB, network plannedNetwork, asset plannedAsset,
 	return append(queued, id), nil
 }
 
-// One queued row at the asset's current revision; a row a live one at the address already holds is errInFlight.
+// One queued row; a row a live one at the address already holds is errInFlight.
 func (p *Planner) insert(
 	tx *gorm.DB, networkID, assetID uuid.UUID, kind models.WithdrawalKind, atomic *big.Int, decimals int,
 	destination string, source *enrolled, maxFee *big.Int, after *uuid.UUID, attempts int,
@@ -745,10 +742,10 @@ func (p *Planner) insert(
 	result := tx.Exec(`
 		WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision, kind, source_wallet_id, source_address,
+			id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
 			max_fee_atomic, after_withdrawal_id, amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, next_attempt_at, max_attempts, requested_by, created_at, updated_at)
-		SELECT ?, state.blockchain_id, state.chain_asset_id, state.allowlist_revision, ?, ?, ?, ?::numeric, ?,
+		SELECT ?, state.blockchain_id, state.chain_asset_id, ?, ?, ?, ?::numeric, ?,
 		       ?::numeric, ?, 'address', ?, 'normal', 'queued', db_time.now, ?, ?, db_time.now, db_time.now
 		  FROM db_time, chain_asset_states AS state
 		 WHERE state.chain_asset_id = ? AND state.blockchain_id = ?

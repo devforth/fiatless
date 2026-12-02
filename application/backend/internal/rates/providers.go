@@ -284,7 +284,7 @@ func (p *httpRateProvider) observation(code, instrument string, raw json.RawMess
 		return Observation{}, &ProviderError{Code: "invalid_response"}
 	}
 	observation := Observation{CoinCode: code, Provider: p.name, Instrument: instrument,
-		QuoteCurrency: "USD", Price: price, SourceUpdatedAt: updated, ReceivedAt: received}
+		Price: price, SourceUpdatedAt: updated, ReceivedAt: received}
 	if ValidateObservation(observation, received) != nil {
 		return Observation{}, &ProviderError{Code: "invalid_response"}
 	}

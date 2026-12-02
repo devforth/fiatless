@@ -212,8 +212,8 @@ func newNodeStateFixture(t *testing.T, config evmruntime.Config) *nodeStateFixtu
 	if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
 		ChainAssetID: network.assetID, BlockchainID: blockchainID,
 		State: models.ChainAssetStateActive, DepositEnabled: true,
-		AllowlistRevision: 1, VerifiedPosition: &verified,
-		Verification: datatypes.JSON([]byte(`{"test":true}`)),
+		VerifiedPosition: &verified,
+		Verification:     datatypes.JSON([]byte(`{"test":true}`)),
 	}).Error; err != nil {
 		t.Fatalf("admit the native asset for deposits: %v", err)
 	}
@@ -287,7 +287,7 @@ func (f *nodeStateFixture) allocate(t *testing.T, afterCreation func(common.Addr
 	}
 	if err := f.db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
 		DepositWalletID: walletID, BlockchainID: f.blockchainID, ChainAssetID: f.assetID,
-		AllowlistRevision: revision, CreatedAt: now,
+		CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("request the native asset: %v", err)
 	}
@@ -670,8 +670,8 @@ func TestOneWalkRelinksATokenRecordedBeforeTheWallet(t *testing.T) {
 	wallet := f.allocate(t, func(common.Address) {
 		testutil.MustExec(t, f.db, `
 			INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id,
-			                                              allowlist_revision, created_at)
-			SELECT id, blockchain_id, ?, 2, created_at FROM deposit_wallets WHERE blockchain_id = ?
+			                                              created_at)
+			SELECT id, blockchain_id, ?, created_at FROM deposit_wallets WHERE blockchain_id = ?
 		`, token, f.blockchainID)
 	})
 	var unlinked int64

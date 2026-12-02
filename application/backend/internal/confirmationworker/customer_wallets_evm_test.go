@@ -62,9 +62,9 @@ func seedEVMCustomersOn(t *testing.T, reference string) evmCustomers {
 	// Provisioning keeps a revision that exists, so revision 1 lists the token too.
 	mustExec(t, db, `
 		INSERT INTO asset_allowlist_revisions (
-			blockchain_id, revision, manifest, asset_count, content_hash, created_by, activated_at
+			blockchain_id, revision, manifest, content_hash, created_by, activated_at
 		) VALUES (?, 1, jsonb_build_array(jsonb_build_object('asset_id', ?::text),
-		          jsonb_build_object('asset_id', ?::text)), 2, ?, 'own-spend-test', now())`,
+		          jsonb_build_object('asset_id', ?::text)), ?, 'own-spend-test', now())`,
 		f.blockchainID, f.native, f.token, "sha256:own-spend-"+suffix)
 	if err := provisioning.Seed(t.Context(), db, []provisioning.Network{{
 		BlockchainID: f.blockchainID, Namespace: "eip155", Reference: reference, NativeDecimals: 18,
@@ -79,9 +79,9 @@ func seedEVMCustomersOn(t *testing.T, reference string) evmCustomers {
 		f.token, f.blockchainID, coinID, "evm:erc20:"+f.contract, f.contract)
 	mustExec(t, db, `
 		INSERT INTO chain_asset_states (
-			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled, allowlist_revision,
+			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
 			verified_position, verification
-		) VALUES (?, ?, 'active', true, true, 1, 0, '{"source": "test"}')`, f.token, f.blockchainID)
+		) VALUES (?, ?, 'active', true, true, 0, '{"source": "test"}')`, f.token, f.blockchainID)
 
 	metaID := uuid.New()
 	mustExec(t, db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
@@ -106,8 +106,8 @@ func seedEVMCustomersOn(t *testing.T, reference string) evmCustomers {
 			wallet.deposit, f.blockchainID, wallet.id, "customer-"+strings.ToLower(wallet.address[2:4]), wallet.address)
 		for _, asset := range []uuid.UUID{f.native, f.token} {
 			mustExec(t, db, `
-				INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-				VALUES (?, ?, ?, 1)`, wallet.deposit, f.blockchainID, asset)
+				INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+				VALUES (?, ?, ?)`, wallet.deposit, f.blockchainID, asset)
 		}
 	}
 	return f

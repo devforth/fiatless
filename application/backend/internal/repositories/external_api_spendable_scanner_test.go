@@ -3,7 +3,6 @@ package repositories_test
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 
@@ -50,10 +49,10 @@ func TestABalanceIsSpendableExactlyWhenItsScannerAdmitsAPayout(t *testing.T) {
 		}
 		network.withdrawalID = uuid.New()
 		testutil.MustExec(t, db, `
-			INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
+			INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount, raw_amount,
 			                         destination_type, destination_address, fee_policy, status, max_attempts,
 			                         next_attempt_at, requested_by, external_id)
-			SELECT ?, asset.blockchain_id, asset.id, asset.registered_revision, 1, '1', 'address',
+			SELECT ?, asset.blockchain_id, asset.id, 1, '1', 'address',
 			       'scanner-gate-destination', 'normal', 'queued', 10, clock_timestamp(), 'scanner-gate-test', gen_random_uuid()::text
 			  FROM chain_assets AS asset WHERE asset.id = ?`, network.withdrawalID, network.fixture.NativeAssetID)
 		testutil.MustExec(t, db, `
@@ -188,10 +187,10 @@ func seedPayableTreasury(t *testing.T, db *gorm.DB) spendGateFixture {
 func (f spendGateFixture) queue(t *testing.T) {
 	t.Helper()
 	testutil.MustExec(t, f.db, `
-		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
+		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount, raw_amount,
 		                         destination_type, destination_address, fee_policy, status, max_attempts,
 		                         next_attempt_at, requested_by, external_id)
-		SELECT ?, state.blockchain_id, state.chain_asset_id, state.allowlist_revision, 1, '1', 'address',
+		SELECT ?, state.blockchain_id, state.chain_asset_id, 1, '1', 'address',
 		       'payable-treasury-destination', 'normal', 'queued', 10, clock_timestamp(), 'payable-treasury-test', gen_random_uuid()::text
 		  FROM chain_asset_states AS state WHERE state.chain_asset_id = ?`, f.withdrawalID, f.assetID)
 }
@@ -218,44 +217,6 @@ func requirePayoutReads(t *testing.T, payout spendGateFixture, admits bool) {
 	if got := payout.waitingReason(t); (got == "network_unavailable") == admits {
 		t.Fatalf("the new payout waits as %q; the fence admits it: %t", got, admits)
 	}
-}
-
-// A payout made now carries the network's newest revision, which the guard refuses until the scanner adopts it: the
-// balance and the treasury page read that revision too, not the one an older payout was made under.
-func TestABalanceIsNotSpendableUntilItsScannerAdoptsTheNetworksRevision(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	payout := seedPayableTreasury(t, db)
-	requireReads := func(t *testing.T, admits bool) {
-		t.Helper()
-		requirePayoutReads(t, payout, admits)
-		err := payout.reserve()
-		if want := map[bool]string{true: spendGateAdmitted, false: spendGateCheckpointError}[admits]; err == nil ||
-			!strings.Contains(err.Error(), want) {
-			t.Fatalf("the new payout's reservation answered %v, want %q", err, want)
-		}
-	}
-
-	// The network activates a revision; the asset's state and so a new payout carry it, the scanner does not yet.
-	var revision int64
-	if err := db.Raw(`
-		INSERT INTO asset_allowlist_revisions (blockchain_id, revision, manifest, asset_count, content_hash, created_by,
-		                                       activated_at, created_at)
-		SELECT blockchain_id, max(revision) + 1, '[]'::jsonb, 0, 'sha256:unadopted-revision', 'revision-test',
-		       clock_timestamp(), clock_timestamp()
-		  FROM asset_allowlist_revisions WHERE blockchain_id = ? GROUP BY blockchain_id
-		RETURNING revision`, payout.blockchainID).Scan(&revision).Error; err != nil || revision < 2 {
-		t.Fatalf("publish the next revision: %d, %v", revision, err)
-	}
-	testutil.MustExec(t, db, `
-		UPDATE chain_asset_states SET allowlist_revision = ?, updated_at = clock_timestamp() WHERE chain_asset_id = ?`,
-		revision, payout.assetID)
-	payout.queue(t)
-	requireReads(t, false)
-
-	testutil.SetCheckpoint(t, db, payout.blockchainID, familyStreams["tron"],
-		fmt.Sprintf("allowlist_revision = %d", revision))
-	requireReads(t, true)
 }
 
 // A restore's recovery holds every payout claim until the operator accepts it: the balance, the treasury page and the
@@ -307,10 +268,10 @@ func TestATokenIsNotSpendableWhileItsNetworksFeeAccountIsFrozen(t *testing.T) {
 	fixture.credit(t, db, fixture.TokenAssetID, "10")
 	payout := spendGateFixture{db: db, withdrawalID: uuid.New()}
 	testutil.MustExec(t, db, `
-		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount,
+		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount, raw_amount,
 		                         destination_type, destination_address, fee_policy, status, max_attempts,
 		                         next_attempt_at, requested_by, external_id)
-		VALUES (?, ?, ?, 1, 1, '1', 'address', 'fee-freeze-destination', 'normal', 'queued', 10,
+		VALUES (?, ?, ?, 1, '1', 'address', 'fee-freeze-destination', 'normal', 'queued', 10,
 		        clock_timestamp(), 'fee-freeze-test', gen_random_uuid()::text)`, payout.withdrawalID, fixture.BlockchainID, fixture.TokenAssetID)
 	requireBalance(t, runtimeBalances(t, db, fixture.BlockchainID)[fixture.TokenAssetID], "10", "10", true)
 

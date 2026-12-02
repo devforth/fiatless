@@ -50,10 +50,10 @@ func TestASweepIsPaidByTheTransferFromItsDepositAddress(t *testing.T) {
 	sweep := uuid.New()
 	testutil.MustExec(t, f.db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision, kind, source_wallet_id, source_address,
+			id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
 			max_fee_atomic, amount, raw_amount, destination_type, destination_address, fee_policy, status,
 			next_attempt_at, requested_by)
-		VALUES (?, ?, ?, 1, 'sweep', ?, ?, 1100000, 2.5, '2.5', 'address', ?, 'normal', 'queued', now(), 'sweep-test')`,
+		VALUES (?, ?, ?, 'sweep', ?, ?, 1100000, 2.5, '2.5', 'address', ?, 'normal', 'queued', now(), 'sweep-test')`,
 		sweep, f.blockchainID, f.assetID, wallet, deposit, f.signer.Address())
 	txHash := strings.Repeat("ab", 32)
 	testutil.WithTriggersDisabled(t, f.db, "signed_transaction_intents", func(tx *gorm.DB) {

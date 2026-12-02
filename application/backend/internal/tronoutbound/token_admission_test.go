@@ -14,8 +14,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// Admitting a token moves the checkpoint and every asset state to a new revision; a payout pinned to the
-// earlier one keeps its asset, so it is claimed, reserved and sent like any other.
+// Admitting a token moves the checkpoint to a new revision; a payout queued before it keeps its asset, so it is
+// claimed, reserved and sent like any other.
 func TestAPayoutQueuedBeforeATokenAdmissionIsStillPaid(t *testing.T) {
 	t.Parallel()
 	f := newAdoptionFixture(t)
@@ -51,9 +51,8 @@ func TestAPayoutQueuedBeforeATokenAdmissionIsStillPaid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("admit a token: %v", err)
 	}
-	if admitted.Revision != 2 || admitted.Adoption.CheckpointsMoved != 1 ||
-		f.scalar(t, `SELECT allowlist_revision FROM withdrawals WHERE id = ?`, f.withdrawalID) != 1 {
-		t.Fatalf("admission %+v did not move the checkpoint past the payout's revision 1", admitted)
+	if admitted.Revision != 2 || admitted.Adoption.CheckpointsMoved != 1 {
+		t.Fatalf("admission %+v did not move the checkpoint to revision 2", admitted)
 	}
 
 	node.trx = plentySun

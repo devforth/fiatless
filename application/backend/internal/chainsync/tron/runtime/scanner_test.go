@@ -103,7 +103,7 @@ func newTronScannerFixture(t *testing.T) tronScannerFixture {
 			Network: models.BlockchainNetwork(models.TronTestnetNile),
 		},
 		&models.AssetAllowlistRevision{
-			BlockchainID: blockchainID, Revision: 1, AssetCount: 1,
+			BlockchainID: blockchainID, Revision: 1,
 			Manifest: datatypes.JSON([]byte(
 				`[{"asset_id":"` + assetID.String() + `","asset_key":"native","standard":"native",` +
 					`"amount_model":"atomic_integer","decimals":6,"identity":{"kind":"native"}}]`)),
@@ -124,8 +124,7 @@ func newTronScannerFixture(t *testing.T) tronScannerFixture {
 		},
 		&models.ConfirmationPolicyHead{
 			BlockchainID: blockchainID, PolicyID: policyID, PolicyVersion: 1,
-			ActivatedBy: "tron-live-test", ActivationReason: "test policy",
-			CreatedAt: now.Add(-time.Second), UpdatedAt: now, ActivatedAt: now,
+			CreatedAt: now.Add(-time.Second),
 		},
 	}
 	for _, row := range rows {

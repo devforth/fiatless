@@ -35,11 +35,11 @@ func seedSpendGateFixture(t *testing.T) spendGateFixture {
 	withdrawalID := uuid.New()
 	if err := db.Exec(`
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision,
+			id, blockchain_id, chain_asset_id,
 			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, requested_by, created_at, updated_at, external_id
 		) VALUES (
-			?, ?, ?, 1, 1, '1', 'address', 'destination-address',
+			?, ?, ?, 1, '1', 'address', 'destination-address',
 			'normal', 'queued', 'spend-gate-test', now(), now(), gen_random_uuid()::text
 		)
 	`, withdrawalID, fixture.BlockchainID,
@@ -139,8 +139,8 @@ func TestSpendGateRefusesACanonicalNetworkWithNoCheckpoint(t *testing.T) {
 	fixture.exec(t, `
 		INSERT INTO chain_runtime_identities (
 			blockchain_id, namespace, reference, activated_at,
-			created_by, change_reason, created_at
-		) VALUES (?, 'tron', '0xcd8690dc', now(), 'spend-gate-test', 'test', now())
+			created_by, change_reason
+		) VALUES (?, 'tron', '0xcd8690dc', now(), 'spend-gate-test', 'test')
 		ON CONFLICT (blockchain_id) DO NOTHING
 	`, fixture.blockchainID)
 	fixture.exec(t, `DELETE FROM chain_sync_checkpoints WHERE blockchain_id = ?`,
@@ -263,7 +263,7 @@ func TestSpendGateRefusesANetworkNothingScans(t *testing.T) {
 			Symbol: "BTC", Network: models.BlockchainNetwork(models.BitcoinMainnet),
 		},
 		&models.AssetAllowlistRevision{
-			BlockchainID: blockchainID, Revision: 1, AssetCount: 1,
+			BlockchainID: blockchainID, Revision: 1,
 			Manifest: datatypes.JSON([]byte(
 				`[{"asset_id":"` + assetID.String() + `","asset_key":"native","standard":"native",` +
 					`"amount_model":"atomic_integer","decimals":8,"identity":{"kind":"native"}}]`)),
@@ -279,7 +279,7 @@ func TestSpendGateRefusesANetworkNothingScans(t *testing.T) {
 		&models.ChainAssetState{
 			ChainAssetID: assetID, BlockchainID: blockchainID,
 			State: models.ChainAssetStateActive, DepositEnabled: true,
-			WithdrawEnabled: true, AllowlistRevision: 1,
+			WithdrawEnabled:  true,
 			VerifiedPosition: &verifiedPosition,
 			Verification:     datatypes.JSON([]byte(`{"source":"spend-gate-test"}`)),
 		},
@@ -296,11 +296,11 @@ func TestSpendGateRefusesANetworkNothingScans(t *testing.T) {
 	}
 	if err := db.Exec(`
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision,
+			id, blockchain_id, chain_asset_id,
 			amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, requested_by, created_at, updated_at, external_id
 		) VALUES (
-			?, ?, ?, 1, 1, '1', 'address', 'destination-address',
+			?, ?, ?, 1, '1', 'address', 'destination-address',
 			'normal', 'queued', 'spend-gate-test', now(), now(), gen_random_uuid()::text
 		)
 	`, withdrawalID, blockchainID, assetID).Error; err != nil {

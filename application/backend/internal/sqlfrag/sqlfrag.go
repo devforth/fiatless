@@ -293,14 +293,3 @@ SELECT sweep.blockchain_id::text AS network_id,
 // One ? for the network id: admissions hold it shared, and a scanner starts a step only if it can take it alone.
 // Both sides must compute it identically, so it never changes.
 const AdmissionLockKey = `hashtextextended('fiatless:asset_admission:' || ?::text, 0)`
-
-// A revision is live once committed.
-func LatestActivatedAllowlistRevision(blockchainExpr string) string {
-	return `(
-		SELECT revision.revision
-		  FROM asset_allowlist_revisions AS revision
-		 WHERE revision.blockchain_id = ` + blockchainExpr + `
-		 ORDER BY revision.revision DESC
-		 LIMIT 1
-	)`
-}

@@ -89,9 +89,9 @@ func TestUpgradingRaisesWhatAlreadyArrivedUnrequested(t *testing.T) {
 		    FROM chain_assets WHERE id = ?`, inactive, f.assetID)
 	mustExec(t, f.db, `
 		INSERT INTO chain_asset_states (
-			chain_asset_id, blockchain_id, state, reason_code, deposit_enabled, withdraw_enabled, allowlist_revision,
+			chain_asset_id, blockchain_id, state, reason_code, deposit_enabled, withdraw_enabled,
 			verification
-		) SELECT ?, blockchain_id, 'pending_validation', 'awaiting_verification', false, false, allowlist_revision,
+		) SELECT ?, blockchain_id, 'pending_validation', 'awaiting_verification', false, false,
 		         '{"source": "test"}'
 		    FROM chain_asset_states WHERE chain_asset_id = ?`, inactive, f.assetID)
 	token := f.transfer(t, address, "9", "TUnrequestedUpgradeOutsider000001")

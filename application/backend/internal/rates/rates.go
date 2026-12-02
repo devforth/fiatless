@@ -59,8 +59,7 @@ type Observation struct {
 	CoinCode   string `json:"code"`
 	Provider   string `json:"provider"`
 	Instrument string `json:"instrument"`
-	// Always USD (the CHECK on market_rate_observations); the price's name says so.
-	QuoteCurrency   string          `json:"-"`
+	// Always USD: the price's name says so.
 	Price           decimal.Decimal `json:"price_usd"`
 	SourceUpdatedAt *time.Time      `json:"source_updated_at"`
 	ReceivedAt      time.Time       `json:"received_at"`
@@ -163,7 +162,7 @@ func validPrice(price decimal.Decimal) bool {
 }
 
 func ValidateObservation(o Observation, now time.Time) error {
-	if !ValidCoinCode(o.CoinCode) || o.QuoteCurrency != "USD" || !SupportedProvider(o.Provider) {
+	if !ValidCoinCode(o.CoinCode) || !SupportedProvider(o.Provider) {
 		return errors.New("unsupported rate identity")
 	}
 	if o.Instrument == "" || len(o.Instrument) > 64 || !validPrice(o.Price) {

@@ -66,8 +66,8 @@ func TestABitcoinPayoutBatchIntoACustomerAddressNamesNobody(t *testing.T) {
 				) VALUES (?, ?, ?, 'customer-btc', 'p2wpkh', 'p2wpkh', ?, 'active', NULL, now(), 'own-spend-test')`,
 				depositID, blockchainID, customerWalletID, customer)
 			mustExec(t, db, `
-				INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-				VALUES (?, ?, ?, 1)`, depositID, blockchainID, native)
+				INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+				VALUES (?, ?, ?)`, depositID, blockchainID, native)
 
 			const position = 100
 			blockHash := strings.Repeat("4b", 32)

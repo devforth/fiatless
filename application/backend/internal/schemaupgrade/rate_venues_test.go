@@ -44,10 +44,12 @@ func TestTheRateVenueRepairRetiresCoinrankingAndKeepsTheEvidence(t *testing.T) {
 		mustExec(t, db, `INSERT INTO market_rate_provider_polls (provider, fence, next_poll_at, last_attempt_at)
 			VALUES (?, 1, now(), now())`, provider)
 	}
+	// The quote currency a later version drops, by default: the INSERT audit reads today's schema.
+	mustExec(t, db, `ALTER TABLE market_rate_observations ALTER COLUMN quote_currency SET DEFAULT 'USD'`)
 	mustExec(t, db, `INSERT INTO market_rate_observations
-		(coin_id, provider, quote_currency, instrument, price, source_updated_at, received_at) VALUES
-		(?, 'kraken', 'USD', 'XXBTZUSD', 60712.8, now(), now()),
-		(?, 'coinranking', 'USD', 'Qwsogvtv82FCd', 60690.1, NULL, now())`, btc, btc)
+		(coin_id, provider, instrument, price, source_updated_at, received_at) VALUES
+		(?, 'kraken', 'XXBTZUSD', 60712.8, now(), now()),
+		(?, 'coinranking', 'Qwsogvtv82FCd', 60690.1, NULL, now())`, btc, btc)
 	mustExec(t, db, `INSERT INTO market_rate_source_states
 		(coin_id, provider, enabled, reason, observed_price, peer_median, deviation_bps, changed_by) VALUES
 		(?, 'kraken', false, 'outlier', 63210, 60712.8, 412, 'collector'),

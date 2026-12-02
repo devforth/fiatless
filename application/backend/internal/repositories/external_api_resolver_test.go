@@ -200,7 +200,7 @@ func seedCatalogAssets(t *testing.T, db *gorm.DB, assets map[string]catalogAsset
 		if !revisions[asset.network] {
 			revisions[asset.network] = true
 			if err := db.Omit(clause.Associations).Create(&models.AssetAllowlistRevision{
-				BlockchainID: asset.network, Revision: 1, Manifest: datatypes.JSON(`[]`), AssetCount: 0,
+				BlockchainID: asset.network, Revision: 1, Manifest: datatypes.JSON(`[]`),
 				ContentHash: "sha256:resolver-" + asset.network.String(), CreatedBy: "resolver-test",
 				ActivatedAt: time.Now().UTC(),
 			}).Error; err != nil {
@@ -219,7 +219,7 @@ func seedCatalogAssets(t *testing.T, db *gorm.DB, assets map[string]catalogAsset
 		verified := int64(0)
 		if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
 			ChainAssetID: ids[name], BlockchainID: asset.network, State: models.ChainAssetStateActive,
-			AllowlistRevision: 1, VerifiedPosition: &verified, Verification: datatypes.JSON(`{"source":"resolver-test"}`),
+			VerifiedPosition: &verified, Verification: datatypes.JSON(`{"source":"resolver-test"}`),
 		}).Error; err != nil {
 			t.Fatalf("seed %s's state: %v", name, err)
 		}

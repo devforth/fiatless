@@ -286,11 +286,11 @@ func (s *Store) finish(ctx context.Context, claim pollClaim, observations []Obse
 		for code, observation := range valid {
 			if err := tx.Exec(`
 				INSERT INTO market_rate_observations (
-					coin_id, provider, quote_currency, instrument, price,
+					coin_id, provider, instrument, price,
 					source_updated_at, received_at
-				) VALUES (?, ?, ?, ?, ?, ?, ?)
+				) VALUES (?, ?, ?, ?, ?, ?)
 				ON CONFLICT (coin_id, provider) DO UPDATE
-				   SET quote_currency = EXCLUDED.quote_currency, instrument = EXCLUDED.instrument,
+				   SET instrument = EXCLUDED.instrument,
 				       price = EXCLUDED.price, source_updated_at = EXCLUDED.source_updated_at,
 				       received_at = EXCLUDED.received_at
 				 WHERE market_rate_observations.instrument <> EXCLUDED.instrument OR CASE
@@ -298,7 +298,7 @@ func (s *Store) finish(ctx context.Context, claim pollClaim, observations []Obse
 				        EXCLUDED.source_updated_at > market_rate_observations.source_updated_at
 				   ELSE EXCLUDED.received_at > market_rate_observations.received_at
 				 END
-			`, coinIDs[code], claim.Provider, observation.QuoteCurrency,
+			`, coinIDs[code], claim.Provider,
 				observation.Instrument, observation.Price, observation.SourceUpdatedAt, observation.ReceivedAt).Error; err != nil {
 				return err
 			}

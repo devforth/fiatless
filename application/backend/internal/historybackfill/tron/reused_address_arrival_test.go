@@ -24,10 +24,8 @@ func TestAReusedAddressAcceptsOnlyTheTRXItStillHolds(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, nativeID, tokenID := seedTronNetworkWithToken(t, db, usdtContract)
 	testutil.MustExec(t, db, `
-		INSERT INTO chain_runtime_identities (blockchain_id, namespace, reference, activated_at, created_by, change_reason,
-		                                      created_at)
-		VALUES (?, 'tron', 'nile', clock_timestamp(), 'reused-address', 'runtime identity',
-		        clock_timestamp() - interval '1 s')`,
+		INSERT INTO chain_runtime_identities (blockchain_id, namespace, reference, activated_at, created_by, change_reason)
+		VALUES (?, 'tron', 'nile', clock_timestamp(), 'reused-address', 'runtime identity')`,
 		networkID)
 	walletID := seedTronWallet(t, db, networkID, tokenID)
 	seedTronLiveCheckpoint(t, db, networkID)

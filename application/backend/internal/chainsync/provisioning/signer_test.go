@@ -256,7 +256,7 @@ func TestProvisioningActivatesOnTheDatabaseClock(t *testing.T) {
 		SELECT 'runtime identity' AS name, activated_at AS at FROM chain_runtime_identities WHERE blockchain_id = @id
 		UNION ALL SELECT 'allowlist revision', activated_at FROM asset_allowlist_revisions WHERE blockchain_id = @id
 		UNION ALL SELECT 'confirmation policy', activated_at FROM confirmation_policies WHERE blockchain_id = @id
-		UNION ALL SELECT 'policy head', activated_at FROM confirmation_policy_heads WHERE blockchain_id = @id
+		UNION ALL SELECT 'policy head', created_at FROM confirmation_policy_heads WHERE blockchain_id = @id
 		UNION ALL SELECT 'signer binding', activated_at FROM chain_signer_bindings WHERE blockchain_id = @id
 	`, map[string]any{"id": blockchainID}).Scan(&stamps).Error; err != nil {
 		t.Fatal(err)
@@ -266,7 +266,7 @@ func TestProvisioningActivatesOnTheDatabaseClock(t *testing.T) {
 	}
 	for _, stamp := range stamps {
 		if !stamp.At.Equal(started) {
-			t.Errorf("%s activated_at = %s, want the database time %s", stamp.Name, stamp.At.UTC(), started.UTC())
+			t.Errorf("%s stamped %s, want the database time %s", stamp.Name, stamp.At.UTC(), started.UTC())
 		}
 	}
 }

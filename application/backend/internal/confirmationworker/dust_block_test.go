@@ -313,8 +313,8 @@ func seedCustomers(t *testing.T, f evmCustomers, prefix string, n int, assets ..
 		requested[index] = asset.String()
 	}
 	mustExec(t, f.db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-		SELECT deposit.id, deposit.blockchain_id, asset, 1
+		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+		SELECT deposit.id, deposit.blockchain_id, asset
 		  FROM deposit_wallets AS deposit CROSS JOIN unnest(?::uuid[]) AS asset
 		 WHERE deposit.address = ANY(?::text[])`, "{"+strings.Join(requested, ",")+"}", addresses)
 	return customers

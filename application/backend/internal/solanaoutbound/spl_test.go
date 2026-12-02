@@ -41,7 +41,7 @@ func newSPLFixtureOf(t *testing.T, count int) (*fixture, []splToken) {
 	f := newNetworkFixture(t)
 	listedTokens := f.listSPL(t, count)
 	f.assetID, f.mint = listedTokens[0].assetID, listedTokens[0].mint
-	f.withdrawalID = f.seedWithdrawal(t, f.assetID, 2, destinationPubkey)
+	f.withdrawalID = f.seedWithdrawal(t, f.assetID, destinationPubkey)
 	return f, listedTokens
 }
 
@@ -89,10 +89,10 @@ func (f *fixture) listSPL(t *testing.T, count int) []splToken {
 	sum := sha256.Sum256(manifest)
 	mustExec(t, f.db, `
 		INSERT INTO asset_allowlist_revisions (
-			blockchain_id, revision, manifest, asset_count, content_hash,
+			blockchain_id, revision, manifest, content_hash,
 			created_by, activated_at, created_at
-		) VALUES (?, 2, ?::jsonb, ?, ?, 'solana-test', now(), now() - interval '1 second')`,
-		f.blockchainID, string(manifest), len(entries), hex.EncodeToString(sum[:]))
+		) VALUES (?, 2, ?::jsonb, ?, 'solana-test', now(), now() - interval '1 second')`,
+		f.blockchainID, string(manifest), hex.EncodeToString(sum[:]))
 	var listedTokens []splToken
 	for _, token := range tokens {
 		mustExec(t, f.db, `
@@ -104,9 +104,9 @@ func (f *fixture) listSPL(t *testing.T, count int) []splToken {
 		mustExec(t, f.db, `
 			INSERT INTO chain_asset_states (
 				chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
-				allowlist_revision, verified_position, verification,
+				verified_position, verification,
 				created_at, updated_at
-			) VALUES (?, ?, 'active', true, true, 2, ?,
+			) VALUES (?, ?, 'active', true, true, ?,
 				'{"source":"test"}'::jsonb, now(), now())`,
 			token.assetID, f.blockchainID, watermarkSlot)
 		listedTokens = append(listedTokens, token.splToken)

@@ -192,20 +192,20 @@ func seedRaceTronNetwork(t *testing.T, db *gorm.DB, confirmations int64) (networ
 	})
 	mustSeed(t, db, &models.Blockchain{
 		ID: networkID, ChainID: chainID, Name: "Tron Nile", Symbol: "TRX",
-		Network: models.BlockchainNetwork(models.TronTestnetNile), CreatedAt: now, UpdatedAt: now,
+		Network: models.BlockchainNetwork(models.TronTestnetNile), CreatedAt: now,
 	})
 	mustSeed(t, db, &models.AssetAllowlistRevision{
 		BlockchainID: networkID, Revision: 1,
-		Manifest:   datatypes.JSON([]byte(`[{"asset_id":"` + assetID.String() + `"}]`)),
-		AssetCount: 1, ContentHash: "sha256:tron-race-" + networkID.String(),
-		CreatedBy: "history-race-test", ActivatedAt: now, CreatedAt: now,
+		Manifest:    datatypes.JSON([]byte(`[{"asset_id":"` + assetID.String() + `"}]`)),
+		ContentHash: "sha256:tron-race-" + networkID.String(),
+		CreatedBy:   "history-race-test", ActivatedAt: now, CreatedAt: now,
 	})
 	decimals := 6
 	mustSeed(t, db, &models.CanonicalAsset{
 		ID: assetID, CoinID: coinID, BlockchainID: networkID, AssetKey: "native",
 		Standard: models.AssetStandardNative, AmountModel: ledger.AmountModelAtomicInteger,
 		Decimals: &decimals, Identity: datatypes.JSON([]byte(`{"kind":"native"}`)),
-		RegisteredRevision: 1, CreatedAt: now, UpdatedAt: now,
+		RegisteredRevision: 1, CreatedAt: now,
 	})
 	policyID := uuid.New()
 	mustSeed(t, db, &models.ConfirmationPolicy{
@@ -215,20 +215,18 @@ func seedRaceTronNetwork(t *testing.T, db *gorm.DB, confirmations int64) (networ
 	})
 	mustSeed(t, db, &models.ConfirmationPolicyHead{
 		BlockchainID: networkID, PolicyID: policyID, PolicyVersion: 1,
-		ActivatedBy: "history-race-test", ActivationReason: "history race fixture",
-		ActivatedAt: now, CreatedAt: now, UpdatedAt: now,
+		CreatedAt: now,
 	})
 	verified := int64(1)
 	mustSeed(t, db, &models.ChainAssetState{
 		ChainAssetID: assetID, BlockchainID: networkID,
 		State: models.ChainAssetStateActive, DepositEnabled: true,
-		AllowlistRevision: 1, VerifiedPosition: &verified,
-		Verification: datatypes.JSON([]byte(`{"test":true}`)),
+		VerifiedPosition: &verified,
+		Verification:     datatypes.JSON([]byte(`{"test":true}`)),
 	})
 	testutil.MustExec(t, db, `
-		INSERT INTO chain_runtime_identities (blockchain_id, namespace, reference, activated_at, created_by, change_reason,
-		                                      created_at)
-		VALUES (?, 'tron', 'nile', clock_timestamp(), 'history-race-test', 'runtime identity', clock_timestamp() - interval '1 s')`,
+		INSERT INTO chain_runtime_identities (blockchain_id, namespace, reference, activated_at, created_by, change_reason)
+		VALUES (?, 'tron', 'nile', clock_timestamp(), 'history-race-test', 'runtime identity')`,
 		networkID)
 	return networkID, assetID
 }

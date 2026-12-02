@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"gorm.io/gorm"
+
+	"fiatless/internal/testutil"
 )
 
 const sweepCapabilityFoldSlug = "_an_asset_sweeps_while_its_policy_row_is_enabled."
@@ -48,8 +50,8 @@ func TestTheSweepCapabilityFoldKeepsEveryAssetBothWays(t *testing.T) {
 	token := f.tokenCoin(t, "USDC")
 	mustExec(t, f.db, `
 		INSERT INTO chain_asset_states (chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
-		       allowlist_revision, verified_position, verification)
-		SELECT ?, blockchain_id, 'active', true, true, allowlist_revision, 0, '{"source":"test"}'::jsonb
+		       verified_position, verification)
+		SELECT ?, blockchain_id, 'active', true, true, 0, '{"source":"test"}'::jsonb
 		  FROM chain_asset_states WHERE chain_asset_id = ?`, token, f.assetID)
 	for _, asset := range []any{f.assetID, token} {
 		mustExec(t, f.db, `
@@ -58,9 +60,11 @@ func TestTheSweepCapabilityFoldKeepsEveryAssetBothWays(t *testing.T) {
 			VALUES (?, ?, 1, 'ops@example.com', 'sweep it')`, asset, f.blockchainID)
 	}
 	mustExec(t, f.db, `UPDATE chain_sweep_policies SET enabled = false WHERE chain_asset_id = ?`, token)
-	down, _ := migrationFileBySlug(t, sweepCapabilityFoldSlug, "down")
+	down, version := migrationFileBySlug(t, sweepCapabilityFoldSlug, "down")
 	up, _ := migrationFileBySlug(t, sweepCapabilityFoldSlug, "up")
 	err := f.db.Transaction(func(tx *gorm.DB) error {
+		// The fold's own version first: a later rollback restores the columns its rollback reads.
+		mustExec(t, tx, evidenceGuard.ReplaceAllString(testutil.ConcatenatedDownMigrationsFrom(t, uint64(version)+1), ""))
 		mustExec(t, tx, evidenceGuard.ReplaceAllString(migrationBody(t, down), ""))
 		var rolled []string
 		if err := tx.Raw(`

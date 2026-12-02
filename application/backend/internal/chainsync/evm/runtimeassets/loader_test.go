@@ -64,7 +64,7 @@ func newRuntimeAssetNetwork(t *testing.T) runtimeAssetNetwork {
 	}
 	manifest := nativeManifest(nativeID, 18)
 	if err := db.Omit(clause.Associations).Create(&models.AssetAllowlistRevision{
-		BlockchainID: blockchainID, Revision: 1, Manifest: datatypes.JSON([]byte(manifest)), AssetCount: 1,
+		BlockchainID: blockchainID, Revision: 1, Manifest: datatypes.JSON([]byte(manifest)),
 		ContentHash: "runtime-assets-1-" + uuid.NewString(), CreatedBy: "runtime-assets-test",
 		ActivatedAt: now, CreatedAt: now,
 	}).Error; err != nil {
@@ -76,7 +76,7 @@ func newRuntimeAssetNetwork(t *testing.T) runtimeAssetNetwork {
 		AssetKey: "native", Standard: models.AssetStandardNative,
 		AmountModel: ledger.AmountModelAtomicInteger, Decimals: &decimals,
 		Identity: datatypes.JSON([]byte(`{"kind":"native"}`)), RegisteredRevision: 1,
-		CreatedAt: now, UpdatedAt: now,
+		CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func (network runtimeAssetNetwork) addTokenRevision(t *testing.T, revision int64
 	)
 	if err := network.db.Omit(clause.Associations).Create(&models.AssetAllowlistRevision{
 		BlockchainID: network.blockchainID, Revision: revision,
-		Manifest: datatypes.JSON([]byte(manifest)), AssetCount: 2,
+		Manifest:    datatypes.JSON([]byte(manifest)),
 		ContentHash: fmt.Sprintf("runtime-assets-%d-%s", revision, uuid.NewString()),
 		CreatedBy:   "runtime-assets-test", ActivatedAt: now, CreatedAt: now,
 	}).Error; err != nil {
@@ -116,7 +116,7 @@ func (network runtimeAssetNetwork) addTokenRevision(t *testing.T, revision int64
 		AssetKey: "evm:erc20:" + contract, Standard: models.AssetStandardEVMERC20,
 		AmountModel: ledger.AmountModelAtomicInteger, Decimals: &decimals,
 		Identity:           datatypes.JSON([]byte(`{"contract_address":"` + contract + `"}`)),
-		RegisteredRevision: revision, CreatedAt: now, UpdatedAt: now,
+		RegisteredRevision: revision, CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestLoadRejectsEVMRevisionWithoutNativeAsset(t *testing.T) {
 		tokenID, contract, contract,
 	)
 	if err := network.db.Omit(clause.Associations).Create(&models.AssetAllowlistRevision{
-		BlockchainID: network.blockchainID, Revision: 2, Manifest: datatypes.JSON([]byte(manifest)), AssetCount: 1,
+		BlockchainID: network.blockchainID, Revision: 2, Manifest: datatypes.JSON([]byte(manifest)),
 		ContentHash: "runtime-assets-no-native-" + uuid.NewString(), CreatedBy: "runtime-assets-test",
 		ActivatedAt: now, CreatedAt: now,
 	}).Error; err != nil {
@@ -174,7 +174,7 @@ func TestLoadRejectsEVMRevisionWithoutNativeAsset(t *testing.T) {
 		AssetKey: "evm:erc20:" + contract, Standard: models.AssetStandardEVMERC20,
 		AmountModel: ledger.AmountModelAtomicInteger, Decimals: &decimals,
 		Identity:           datatypes.JSON([]byte(`{"contract_address":"` + contract + `"}`)),
-		RegisteredRevision: 2, CreatedAt: now, UpdatedAt: now,
+		RegisteredRevision: 2, CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}

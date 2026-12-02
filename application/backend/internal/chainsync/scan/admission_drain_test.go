@@ -224,8 +224,7 @@ func admitBesideADrainingScanner(t *testing.T, read time.Duration) {
 	}
 	if err := db.Raw(`
 		SELECT (SELECT count(*) FROM asset_allowlist_revisions WHERE blockchain_id = @b) AS revisions,
-		       (SELECT count(*) FROM chain_sync_checkpoints WHERE blockchain_id = @b AND allowlist_revision <> 7) +
-		       (SELECT count(*) FROM chain_asset_states WHERE blockchain_id = @b AND allowlist_revision <> 7) AS behind`,
+		       (SELECT count(*) FROM chain_sync_checkpoints WHERE blockchain_id = @b AND allowlist_revision <> 7) AS behind`,
 		map[string]any{"b": blockchainID}).Scan(&catalog).Error; err != nil {
 		t.Fatal(err)
 	}

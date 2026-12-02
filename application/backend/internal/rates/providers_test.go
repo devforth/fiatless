@@ -73,7 +73,7 @@ func TestKrakenProviderUsesUSDTradesAndExactTimestamp(t *testing.T) {
 		t.Fatalf("Kraken results=%d requests=%d error=%v", len(observations), len(seen), err)
 	}
 	for _, observation := range observations {
-		if observation.Provider != "kraken" || observation.QuoteCurrency != "USD" ||
+		if observation.Provider != "kraken" ||
 			observation.Price.String() != "0.998765432109876543" || observation.SourceUpdatedAt == nil ||
 			!observation.SourceUpdatedAt.Equal(time.Unix(stamp, 123456789)) || observation.ReceivedAt.Before(before) {
 			t.Fatalf("incorrect observation: %+v", observation)
@@ -99,7 +99,7 @@ func TestBitfinexProviderPreservesNumericPricesAndStablecoinMappings(t *testing.
 		t.Fatalf("Bitfinex results=%d requests=%d error=%v", len(observations), requests, err)
 	}
 	for _, observation := range observations {
-		if observation.CoinCode != want[observation.Instrument] || observation.Provider != "bitfinex" || observation.QuoteCurrency != "USD" ||
+		if observation.CoinCode != want[observation.Instrument] || observation.Provider != "bitfinex" ||
 			observation.Price.String() != "0.998765432109876543" || observation.SourceUpdatedAt == nil ||
 			!observation.SourceUpdatedAt.Equal(time.UnixMilli(stamp)) {
 			t.Fatalf("incorrect observation: %+v", observation)
@@ -131,7 +131,7 @@ func TestBTSEProviderReadsTheNewestTradeOfTheExactPair(t *testing.T) {
 		t.Fatalf("BTSE results=%d requests=%d error=%v", len(observations), len(seen), err)
 	}
 	for _, observation := range observations {
-		if observation.Provider != "btse" || observation.QuoteCurrency != "USD" ||
+		if observation.Provider != "btse" ||
 			observation.Price.String() != "60712.75908044" || observation.SourceUpdatedAt == nil ||
 			!observation.SourceUpdatedAt.Equal(time.UnixMilli(milliseconds)) {
 			t.Fatalf("incorrect BTSE observation: %+v", observation)
@@ -426,7 +426,7 @@ func TestBitstampProviderReadsQuotedSecondsFromTheLastHour(t *testing.T) {
 		t.Fatalf("Bitstamp results=%d requests=%d error=%v", len(observations), len(seen), err)
 	}
 	for _, observation := range observations {
-		if observation.Provider != "bitstamp" || observation.QuoteCurrency != "USD" ||
+		if observation.Provider != "bitstamp" ||
 			observation.Price.String() != "79666.51" || observation.SourceUpdatedAt == nil ||
 			!observation.SourceUpdatedAt.Equal(time.Unix(seconds, 0)) || observation.ReceivedAt.Before(before) {
 			t.Fatalf("incorrect Bitstamp observation: %+v", observation)
@@ -452,7 +452,7 @@ func TestGeminiProviderReadsMillisecondTradeTimestamps(t *testing.T) {
 		t.Fatalf("Gemini results=%d requests=%d error=%v", len(observations), len(seen), err)
 	}
 	for _, observation := range observations {
-		if observation.Provider != "gemini" || observation.QuoteCurrency != "USD" ||
+		if observation.Provider != "gemini" ||
 			observation.Price.String() != "79682.39" || observation.SourceUpdatedAt == nil ||
 			!observation.SourceUpdatedAt.Equal(time.UnixMilli(milliseconds)) {
 			t.Fatalf("incorrect Gemini observation: %+v", observation)

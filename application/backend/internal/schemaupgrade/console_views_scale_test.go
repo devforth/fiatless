@@ -130,8 +130,8 @@ func seedAirdrops(t *testing.T, customers, airdrops, history int) (*paymentFixtu
 		       'console scale test'
 		  FROM made`, meta, customers, f.blockchainID)
 	mustExec(t, f.db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-		SELECT deposit.id, state.blockchain_id, state.chain_asset_id, state.allowlist_revision
+		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+		SELECT deposit.id, state.blockchain_id, state.chain_asset_id
 		  FROM deposit_wallets AS deposit JOIN chain_asset_states AS state ON state.chain_asset_id = ?
 		 WHERE deposit.external_id LIKE 'many-%'`, f.assetID)
 	// Statistics from before the airdrops: the customers analyzed, nothing written since.

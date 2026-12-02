@@ -56,8 +56,8 @@ func seedTronCustomersUnanalyzed(t *testing.T, f tronUnrequested, n int) []strin
 		       'active', NULL, now(), 'many-test'
 		  FROM made`, meta, "{"+strings.Join(addresses, ",")+"}", f.blockchainID)
 	mustExec(t, f.db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-		SELECT id, blockchain_id, ?, 1 FROM deposit_wallets WHERE external_id LIKE 'many-%'`, f.native)
+		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+		SELECT id, blockchain_id, ? FROM deposit_wallets WHERE external_id LIKE 'many-%'`, f.native)
 	return topics
 }
 
@@ -108,8 +108,8 @@ func TestAWriteToManyAddressesWaitsForAnAcceptAtOneOfThemAndNamesOnlyIt(t *testi
 	t.Cleanup(func() { held.Rollback() })
 	mustExec(t, held, `SELECT pg_advisory_xact_lock(unrequested_arrival_naming_key(?, ?))`, f.customers["t2"], f.token)
 	mustExec(t, held, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-		VALUES (?, ?, ?, 1)`, f.customers["t2"], f.blockchainID, f.token)
+		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+		VALUES (?, ?, ?)`, f.customers["t2"], f.blockchainID, f.token)
 
 	writer, written := runtimeConnection(t, f.db), make(chan error, 1)
 	go func() {

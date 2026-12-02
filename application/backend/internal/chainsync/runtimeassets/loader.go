@@ -68,9 +68,8 @@ type manifestEntry struct {
 }
 
 type revisionRow struct {
-	Revision   int64
-	Manifest   datatypes.JSON
-	AssetCount int
+	Revision int64
+	Manifest datatypes.JSON
 }
 
 // An unknown standard fails closed; a quarantined one is named in Excluded.
@@ -100,7 +99,7 @@ func Load(
 	}
 	var revision revisionRow
 	result := db.WithContext(ctx).Raw(`
-		SELECT revision, manifest, asset_count
+		SELECT revision, manifest
 		FROM asset_allowlist_revisions
 		WHERE blockchain_id = ?
 		ORDER BY revision DESC
@@ -112,7 +111,7 @@ func Load(
 	if result.RowsAffected != 1 || revision.Revision <= 0 {
 		return Snapshot{}, errors.New("runtime has no activated allowlist revision")
 	}
-	entries, err := decodeManifest(revision.Manifest, revision.AssetCount)
+	entries, err := decodeManifest(revision.Manifest)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -193,7 +192,7 @@ func Load(
 	return snapshot, nil
 }
 
-func decodeManifest(raw []byte, expectedCount int) ([]manifestEntry, error) {
+func decodeManifest(raw []byte) ([]manifestEntry, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	var entries []manifestEntry
@@ -203,7 +202,7 @@ func decodeManifest(raw []byte, expectedCount int) ([]manifestEntry, error) {
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return nil, errors.New("runtime allowlist manifest contains trailing JSON")
 	}
-	if entries == nil || expectedCount != len(entries) || len(entries) == 0 {
+	if len(entries) == 0 {
 		return nil, errors.New("runtime allowlist manifest count is invalid")
 	}
 	for index, entry := range entries {

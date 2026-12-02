@@ -18,11 +18,10 @@ var (
 type AdoptionResult struct {
 	Revision         int64
 	CheckpointsMoved int
-	AssetStatesMoved int
 }
 
-// Callers hold the network lock and publish in the same transaction: gates compare against both
-// the checkpoint's revision and the newest one, and a restart cannot repair the split.
+// Callers hold the network lock and publish in the same transaction: the scanner decodes at its checkpoint's
+// revision, so a published revision no checkpoint adopted would go unread until a restart.
 func adoptWithinTransaction(
 	tx *gorm.DB,
 	blockchainID uuid.UUID,
@@ -39,16 +38,9 @@ func adoptWithinTransaction(
 			"%w: network has no allowlist revision", ErrInvalidAdmission)
 	}
 
-	// Under deadlock_timeout for the rest of the attempt: a payout's send gate locks the checkpoint before the states,
-	// so in a cycle this side times out and runs again first.
+	// A payout's send gate holds the checkpoint key-shared while it broadcasts: this side times out and runs again.
 	if err := tx.Exec(`SET LOCAL lock_timeout = '500ms'`).Error; err != nil {
 		return AdoptionResult{}, fmt.Errorf("bound the adoption's lock waits: %w", err)
-	}
-	// States before the checkpoint, in id order, as wallet activation takes them.
-	if err := tx.Exec(`
-		SELECT 1 FROM chain_asset_states WHERE blockchain_id = ? ORDER BY chain_asset_id FOR NO KEY UPDATE
-	`, blockchainID).Error; err != nil {
-		return AdoptionResult{}, fmt.Errorf("lock asset states for adoption: %w", err)
 	}
 	// All or nothing: moving some checkpoints and not others is the split this prevents.
 	type checkpointRow struct {
@@ -102,19 +94,5 @@ func adoptWithinTransaction(
 		}
 		moved++
 	}
-
-	// A state left at revision N stops being selectable for withdrawal or sweep once N+1 activates.
-	states := tx.Exec(`
-		UPDATE chain_asset_states
-		   SET allowlist_revision = ?, updated_at = ?
-		 WHERE blockchain_id = ? AND allowlist_revision <> ?
-	`, target, now, blockchainID, target)
-	if states.Error != nil {
-		return AdoptionResult{}, fmt.Errorf("adopt revision on asset states: %w", states.Error)
-	}
-
-	return AdoptionResult{
-		Revision: target, CheckpointsMoved: moved,
-		AssetStatesMoved: int(states.RowsAffected),
-	}, nil
+	return AdoptionResult{Revision: target, CheckpointsMoved: moved}, nil
 }

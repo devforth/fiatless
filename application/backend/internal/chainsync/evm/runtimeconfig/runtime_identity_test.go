@@ -150,9 +150,6 @@ func TestChainRuntimeIdentityRequiresCanonicalAuditEvidence(t *testing.T) {
 	}{
 		{name: "missing actor", mutate: func(identity *models.ChainRuntimeIdentity) { identity.CreatedBy = " " }},
 		{name: "missing reason", mutate: func(identity *models.ChainRuntimeIdentity) { identity.ChangeReason = "" }},
-		{name: "activation before creation", mutate: func(identity *models.ChainRuntimeIdentity) {
-			identity.ActivatedAt = identity.CreatedAt.Add(-time.Second)
-		}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -246,7 +243,7 @@ func runtimeIdentityRecord(
 	return models.ChainRuntimeIdentity{
 		BlockchainID: blockchainID, Namespace: namespace, Reference: reference,
 		ActivatedAt: activatedAt, CreatedBy: "runtime-identity-test",
-		ChangeReason: "explicit protocol identity fixture", CreatedAt: createdAt,
+		ChangeReason: "explicit protocol identity fixture",
 	}
 }
 
@@ -261,7 +258,7 @@ func insertSiblingBlockchain(t *testing.T, db *gorm.DB, existingID uuid.UUID) uu
 	sibling := models.Blockchain{
 		ID: blockchainID, ChainID: existing.ChainID, Name: "Runtime Identity Sibling", Symbol: "RIS",
 		Network:   models.BlockchainNetwork("RID_" + strings.ToUpper(uuid.NewString()[:8])),
-		CreatedAt: now, UpdatedAt: now,
+		CreatedAt: now,
 	}
 	if err := db.Omit(clause.Associations).Create(&sibling).Error; err != nil {
 		t.Fatalf("insert sibling blockchain: %v", err)

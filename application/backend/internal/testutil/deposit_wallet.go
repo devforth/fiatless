@@ -38,9 +38,8 @@ func SeedDepositWallet(t *testing.T, db *gorm.DB, networkID uuid.UUID, externalI
 		walletID, networkID, walletID, externalID, address)
 	for _, asset := range assets {
 		requested := db.Exec(`
-			INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id,
-			       allowlist_revision, created_at)
-			SELECT ?, state.blockchain_id, state.chain_asset_id, state.allowlist_revision, clock_timestamp()
+			INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, created_at)
+			SELECT ?, state.blockchain_id, state.chain_asset_id, clock_timestamp()
 			  FROM chain_asset_states AS state WHERE state.chain_asset_id = ? AND state.blockchain_id = ?`,
 			walletID, asset, networkID)
 		if requested.Error != nil || requested.RowsAffected != 1 {

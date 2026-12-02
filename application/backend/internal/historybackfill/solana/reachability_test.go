@@ -131,16 +131,16 @@ func seedSolanaNetwork(t *testing.T, db *gorm.DB) (networkID, assetID uuid.UUID)
 	}
 	if err := db.Omit(clause.Associations).Create(&models.Blockchain{
 		ID: networkID, ChainID: chainID, Name: "Solana Devnet", Symbol: "SOL",
-		Network: models.BlockchainNetwork(models.SolanaDevnet), CreatedAt: now, UpdatedAt: now,
+		Network: models.BlockchainNetwork(models.SolanaDevnet), CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed blockchain: %v", err)
 	}
 	// The writer refuses an effect whose asset is absent from the revision, and revisions are immutable.
 	if err := db.Omit(clause.Associations).Create(&models.AssetAllowlistRevision{
 		BlockchainID: networkID, Revision: 1,
-		Manifest:   datatypes.JSON([]byte(`[{"asset_id":"` + assetID.String() + `"}]`)),
-		AssetCount: 1, ContentHash: "sha256:solana-history-" + networkID.String(),
-		CreatedBy: "history-reachability-test", ActivatedAt: now, CreatedAt: now,
+		Manifest:    datatypes.JSON([]byte(`[{"asset_id":"` + assetID.String() + `"}]`)),
+		ContentHash: "sha256:solana-history-" + networkID.String(),
+		CreatedBy:   "history-reachability-test", ActivatedAt: now, CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed allowlist revision: %v", err)
 	}
@@ -149,7 +149,7 @@ func seedSolanaNetwork(t *testing.T, db *gorm.DB) (networkID, assetID uuid.UUID)
 		ID: assetID, CoinID: coinID, BlockchainID: networkID, AssetKey: "native",
 		Standard: models.AssetStandardNative, AmountModel: ledger.AmountModelAtomicInteger,
 		Decimals: &decimals, Identity: datatypes.JSON([]byte(`{"kind":"native"}`)),
-		RegisteredRevision: 1, CreatedAt: now, UpdatedAt: now,
+		RegisteredRevision: 1, CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed native asset: %v", err)
 	}
@@ -166,9 +166,7 @@ func seedSolanaNetwork(t *testing.T, db *gorm.DB) (networkID, assetID uuid.UUID)
 	}
 	if err := db.Omit(clause.Associations).Create(&models.ConfirmationPolicyHead{
 		BlockchainID: networkID, PolicyID: policyID, PolicyVersion: 1,
-		ActivatedBy:      "history-reachability-test",
-		ActivationReason: "history reachability fixture",
-		ActivatedAt:      now, CreatedAt: now, UpdatedAt: now,
+		CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed confirmation policy head: %v", err)
 	}
@@ -176,8 +174,8 @@ func seedSolanaNetwork(t *testing.T, db *gorm.DB) (networkID, assetID uuid.UUID)
 	if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
 		ChainAssetID: assetID, BlockchainID: networkID,
 		State: models.ChainAssetStateActive, DepositEnabled: true,
-		AllowlistRevision: 1, VerifiedPosition: &verified,
-		Verification: datatypes.JSON([]byte(`{"test":true}`)),
+		VerifiedPosition: &verified,
+		Verification:     datatypes.JSON([]byte(`{"test":true}`)),
 	}).Error; err != nil {
 		t.Fatalf("seed asset state: %v", err)
 	}
@@ -216,7 +214,7 @@ func seedDepositWallet(
 	}
 	if err := db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
 		DepositWalletID: walletID, BlockchainID: networkID,
-		ChainAssetID: assetID, AllowlistRevision: 1, CreatedAt: now,
+		ChainAssetID: assetID, CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed requested asset: %v", err)
 	}

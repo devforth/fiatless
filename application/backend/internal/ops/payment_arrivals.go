@@ -663,8 +663,8 @@ func acceptPaymentArrivals(
 	}
 	if len(unrequested) > 0 {
 		if err := tx.Exec(`
-			INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-			SELECT wanted.id, state.blockchain_id, state.chain_asset_id, state.allowlist_revision
+			INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+			SELECT wanted.id, state.blockchain_id, state.chain_asset_id
 			  FROM unnest(?::uuid[]) AS wanted (id)
 			  JOIN chain_asset_states AS state ON state.chain_asset_id = ? AND state.blockchain_id = ?`,
 			uuidArray(unrequested), seen.ChainAssetID, seen.NetworkID).Error; err != nil {

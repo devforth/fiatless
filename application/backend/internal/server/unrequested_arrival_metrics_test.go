@@ -44,9 +44,9 @@ func TestAnUnrequestedArrivalReachesTheMetricsAndAnAcceptedOneTheSweepAlert(t *t
 	                 VALUES (?, ?, 'Unrequested arrival metrics', 'ETH', 'testnet')`, blockchainID, chainID)
 	mustSeed(t, db, `
 		INSERT INTO asset_allowlist_revisions (
-			blockchain_id, revision, manifest, asset_count, content_hash, created_by, activated_at
+			blockchain_id, revision, manifest, content_hash, created_by, activated_at
 		) VALUES (?, 1, jsonb_build_array(jsonb_build_object('asset_id', ?::text),
-		          jsonb_build_object('asset_id', ?::text)), 2, ?, 'metrics-test', now())`,
+		          jsonb_build_object('asset_id', ?::text)), ?, 'metrics-test', now())`,
 		blockchainID, native, token, "sha256:unrequested-"+suffix)
 	if err := provisioning.Seed(t.Context(), db, []provisioning.Network{{
 		BlockchainID: blockchainID, Namespace: "eip155", Reference: "97", NativeDecimals: 18,
@@ -61,9 +61,9 @@ func TestAnUnrequestedArrivalReachesTheMetricsAndAnAcceptedOneTheSweepAlert(t *t
 		token, blockchainID, coinID, "evm:erc20:"+contract, contract)
 	mustSeed(t, db, `
 		INSERT INTO chain_asset_states (
-			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled, allowlist_revision,
+			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
 			verified_position, verification
-		) VALUES (?, ?, 'active', true, true, 1, 0, '{"source": "test"}')`, token, blockchainID)
+		) VALUES (?, ?, 'active', true, true, 0, '{"source": "test"}')`, token, blockchainID)
 	metaID := uuid.New()
 	mustSeed(t, db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`, metaID, treasury,
 		blockchainID)
@@ -87,8 +87,8 @@ func TestAnUnrequestedArrivalReachesTheMetricsAndAnAcceptedOneTheSweepAlert(t *t
 			) VALUES (?, ?, ?, ?, 'evm_hex', 'evm_hex', ?, 'active', NULL, now(), 'metrics-test', 'completed', now())`,
 			wallet.id, blockchainID, wallet.id, "customer-"+strings.ToLower(wallet.address[2:4]), wallet.address)
 		mustSeed(t, db, `
-			INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-			VALUES (?, ?, ?, 1)`, wallet.id, blockchainID, wallet.requested)
+			INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+			VALUES (?, ?, ?)`, wallet.id, blockchainID, wallet.requested)
 	}
 	// Both assets are swept, so DepositsNotSwept would see a credited deposit of either.
 	for _, asset := range []uuid.UUID{native, token} {

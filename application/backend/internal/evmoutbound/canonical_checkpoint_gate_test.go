@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fiatless/internal/models"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
@@ -242,6 +243,48 @@ func TestInitialSendAuthorizationDeniesNewRevisionThatDisablesSignedAsset(t *tes
 	}
 }
 
+// A prepared payout whose token, or the native coin that pays its fee, was switched off since is not sent.
+func TestASendOfAnAssetSwitchedOffSinceItsPreparationIsDenied(t *testing.T) {
+	t.Parallel()
+	for name, asset := range map[string]func(preparationFixture) uuid.UUID{
+		"token":    func(f preparationFixture) uuid.UUID { return f.tokenAssetID },
+		"fee coin": func(f preparationFixture) uuid.UUID { return f.nativeAssetID },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fixture, prepared := prepareCanonicalSendAuthorization(t)
+			switchOffPayouts(t, fixture, asset(fixture))
+			invoked := false
+			err := fixture.store.WithCanonicalSendAuthorization(
+				t.Context(), prepared.canonicalSendRequest(fixture.blockchainID),
+				func(context.Context) error { invoked = true; return nil },
+			)
+			if !errors.Is(err, ErrCanonicalSendAdmissionDenied) || invoked {
+				t.Fatalf("a send whose %s was switched off = invoked:%t err:%v", name, invoked, err)
+			}
+		})
+	}
+}
+
+// A reconciliation case is claimed only while its network's scanner is healthy, as a payout is.
+func TestAReconciliationWaitsForAHealthyScanner(t *testing.T) {
+	t.Parallel()
+	fixture, prepared := prepareCanonicalSendAuthorization(t)
+	if err := fixture.store.MarkBroadcastAmbiguous(t.Context(), prepared, "seed_scanner_wait_reconciliation"); err != nil {
+		t.Fatal(err)
+	}
+	testutil.SetCheckpoint(t, fixture.db, fixture.blockchainID, "live:evm:canonical:v1", "scanner_stale = true")
+	if _, err := fixture.store.claimReconciliationAllNetworks(t.Context(), "scanner-wait", time.Minute); !errors.Is(err,
+		ErrNoReconciliationWork) {
+		t.Fatalf("a reconciliation under a stale scanner = %v, want it left unclaimed", err)
+	}
+	testutil.SetCheckpoint(t, fixture.db, fixture.blockchainID, "live:evm:canonical:v1", "scanner_stale = false")
+	lease, err := fixture.store.claimReconciliationAllNetworks(t.Context(), "scanner-wait", time.Minute)
+	if err != nil || lease.CaseID == uuid.Nil {
+		t.Fatalf("the reconciliation once its scanner is healthy = %+v, %v", lease, err)
+	}
+}
+
 func TestReconciliationSendAuthorizationDeniesNewRevisionThatDisablesSignedAsset(t *testing.T) {
 	t.Parallel()
 	fixture, prepared := prepareCanonicalSendAuthorization(t)
@@ -276,13 +319,13 @@ func promoteCanonicalSendDisabledRevision(t *testing.T, fixture preparationFixtu
 	now := databaseTime(t, fixture.db)
 	createModel(t, fixture.db, &models.AssetAllowlistRevision{
 		BlockchainID: fixture.blockchainID, Revision: 2,
-		Manifest: datatypes.JSON([]byte(`[]`)), AssetCount: 0,
+		Manifest:    datatypes.JSON([]byte(`[]`)),
 		ContentHash: "sha256:canonical-send-disabled-" + fixture.blockchainID.String(),
 		CreatedBy:   "canonical-send-revision-test", ActivatedAt: now,
 	})
 	result := fixture.db.Model(&models.ChainAssetState{}).
 		Where("blockchain_id = ?", fixture.blockchainID).
-		Updates(map[string]any{"allowlist_revision": int64(2), "withdraw_enabled": false, "updated_at": now})
+		Updates(map[string]any{"withdraw_enabled": false, "updated_at": now})
 	if result.Error != nil || result.RowsAffected != 2 {
 		t.Fatalf("disable signed assets at revision 2: rows=%d err=%v", result.RowsAffected, result.Error)
 	}

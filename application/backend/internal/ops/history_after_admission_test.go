@@ -194,8 +194,8 @@ func seedAdmissionNetwork(t *testing.T, family admissionFamily) admissionNetwork
 		t.Fatalf("record the history floor: %v", err)
 	}
 	if err := db.Exec(`
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-		VALUES (?, ?, ?, 1)`, depositID, blockchainID,
+		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+		VALUES (?, ?, ?)`, depositID, blockchainID,
 		provisioning.DeriveCanonicalAssetID(blockchainID, "native")).Error; err != nil {
 		t.Fatalf("seed the requested asset: %v", err)
 	}
@@ -286,24 +286,21 @@ type admissionHistoryState struct {
 	Status    string  `gorm:"column:history_sync_status"`
 	Code      *string `gorm:"column:history_sync_failure_code"`
 	Sweepable bool    `gorm:"column:sweepable"`
-	// The newest job's revision and its snapshot's pinned revision.
-	JobRevision   *int64 `gorm:"column:job_revision"`
-	AssetRevision *int64 `gorm:"column:asset_revision"`
+	// The newest job's revision, and whether its snapshot holds the requested asset.
+	JobRevision *int64 `gorm:"column:job_revision"`
+	Requested   bool   `gorm:"column:requested"`
 }
 
 func (s admissionHistoryState) String() string {
-	code, job, asset := "-", "-", "-"
+	code, job := "-", "-"
 	if s.Code != nil {
 		code = *s.Code
 	}
 	if s.JobRevision != nil {
 		job = fmt.Sprint(*s.JobRevision)
 	}
-	if s.AssetRevision != nil {
-		asset = fmt.Sprint(*s.AssetRevision)
-	}
-	return fmt.Sprintf("status=%s code=%s sweepable=%t newest job at revision %s, its asset pinned at %s",
-		s.Status, code, s.Sweepable, job, asset)
+	return fmt.Sprintf("status=%s code=%s sweepable=%t newest job at revision %s, holding the requested asset %t",
+		s.Status, code, s.Sweepable, job, s.Requested)
 }
 
 func (n admissionNetwork) state(t *testing.T) admissionHistoryState {
@@ -313,13 +310,16 @@ func (n admissionNetwork) state(t *testing.T) admissionHistoryState {
 	if err := n.db.Raw(`
 		SELECT deposit.history_sync_status, deposit.history_sync_failure_code,
 		       (deposit.status = 'active' AND deposit.history_sync_status = 'completed') AS sweepable,
-		       newest.allowlist_revision AS job_revision, snapshot.allowlist_revision AS asset_revision
+		       newest.allowlist_revision AS job_revision, snapshot.chain_asset_id IS NOT NULL AS requested
 		  FROM deposit_wallets AS deposit
 		  LEFT JOIN LATERAL (
 		       SELECT job.id, job.allowlist_revision FROM history_backfill_jobs AS job
 		        WHERE job.deposit_wallet_id = deposit.id
 		        ORDER BY job.generation DESC LIMIT 1) AS newest ON TRUE
-		  LEFT JOIN history_backfill_job_assets AS snapshot ON snapshot.history_backfill_job_id = newest.id
+		  LEFT JOIN history_backfill_job_assets AS snapshot
+		    ON snapshot.history_backfill_job_id = newest.id
+		   AND snapshot.chain_asset_id IN (SELECT chain_asset_id FROM deposit_wallet_requested_assets
+		                                    WHERE deposit_wallet_id = deposit.id)
 		 WHERE deposit.id = ?`, n.depositID).Scan(&state).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -329,10 +329,9 @@ func (n admissionNetwork) state(t *testing.T) admissionHistoryState {
 func (n admissionNetwork) requireWalkedAt(t *testing.T, revision int64) {
 	t.Helper()
 	state := n.state(t)
-	if state.JobRevision == nil || *state.JobRevision != revision ||
-		state.AssetRevision == nil || *state.AssetRevision != 1 {
+	if state.JobRevision == nil || *state.JobRevision != revision || !state.Requested {
 		t.Fatalf("after the enrollment pass: %s; want a job at the scanner's revision %d "+
-			"whose requested asset keeps its pin at revision 1", state, revision)
+			"holding the asset the wallet requested", state, revision)
 	}
 	n.walk(t, true)
 	if state = n.state(t); !state.Sweepable {
@@ -340,7 +339,7 @@ func (n admissionNetwork) requireWalkedAt(t *testing.T, revision int64) {
 	}
 }
 
-func TestAWalletPinnedBeforeATokenAdmissionIsStillWalked(t *testing.T) {
+func TestAWalletCreatedBeforeATokenAdmissionIsStillWalked(t *testing.T) {
 	for _, family := range admissionFamilies {
 		t.Run(family.name+"/resumed after an admission", func(t *testing.T) {
 			n := seedAdmissionNetwork(t, family)

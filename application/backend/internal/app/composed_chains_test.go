@@ -93,7 +93,7 @@ func TestAReplicaCannotLowerAFamilyAnotherIsRaising(t *testing.T) {
 			return raising.Create(&models.ChainRuntimeIdentity{
 				BlockchainID: constants.GetBitcoinBlockchainID(models.BitcoinSignet),
 				Namespace:    "bip122", Reference: signetGenesis, ActivatedAt: now,
-				CreatedBy: "replica-a", ChangeReason: "first provisioning", CreatedAt: now,
+				CreatedBy: "replica-a", ChangeReason: "first provisioning",
 			}).Error
 		},
 		func() error {

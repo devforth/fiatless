@@ -59,7 +59,7 @@ func seedPreparationNetwork(t *testing.T, db *gorm.DB, reference string) prepara
 	})
 	createModel(t, db, &models.AssetAllowlistRevision{
 		BlockchainID: blockchainID, Revision: 1,
-		Manifest: datatypes.JSON([]byte(`[]`)), AssetCount: 0,
+		Manifest:    datatypes.JSON([]byte(`[]`)),
 		ContentHash: "sha256:prepare-" + blockchainID.String(), CreatedBy: "evm-prepare-test",
 		ActivatedAt: createdAt,
 	})
@@ -91,7 +91,7 @@ func seedPreparationNetwork(t *testing.T, db *gorm.DB, reference string) prepara
 		createModel(t, db, &models.ChainAssetState{
 			ChainAssetID: assetID, BlockchainID: blockchainID,
 			State: models.ChainAssetStateActive, DepositEnabled: true,
-			WithdrawEnabled: true, AllowlistRevision: 1,
+			WithdrawEnabled:  true,
 			VerifiedPosition: &verifiedPosition,
 			Verification:     datatypes.JSON([]byte(`{"test":true}`)),
 		})
@@ -99,7 +99,7 @@ func seedPreparationNetwork(t *testing.T, db *gorm.DB, reference string) prepara
 	createModel(t, db, &models.ChainRuntimeIdentity{
 		BlockchainID: blockchainID, Namespace: "eip155", Reference: reference,
 		ActivatedAt: now.Add(-time.Minute), CreatedBy: "evm-prepare-test",
-		ChangeReason: "test runtime identity", CreatedAt: createdAt,
+		ChangeReason: "test runtime identity",
 	})
 	createModel(t, db, &models.ChainSignerBinding{
 		BlockchainID: blockchainID, SignerProfile: "evm-prepare-test",
@@ -136,7 +136,7 @@ func createPreparationWithdrawal(
 		ExternalID:   testutil.NewExternalID(),
 		ID:           uuid.New(),
 		BlockchainID: fixture.blockchainID, ChainAssetID: assetID,
-		AllowlistRevision: 1, Amount: exact, RawAmount: exact.String(),
+		Amount: exact, RawAmount: exact.String(),
 		DestinationType: models.WithdrawalDestinationAddress, DestinationAddress: storeDestination,
 		FeePolicy: models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusQueued,
 		MaxAttempts: 10, NextAttemptAt: &readyAt, RequestedBy: "evm-prepare-test",
@@ -509,6 +509,43 @@ func TestStorePrepareSignedAttemptExpiredAndStaleLeasesRollBack(t *testing.T) {
 			assertNoPreparationEvidence(t, fixture, withdrawalID)
 		})
 	}
+}
+
+// A payout whose token, or the native coin that pays its fee, was switched off since its claim is not prepared.
+func TestStorePrepareSignedAttemptRefusesAnAssetSwitchedOffSinceItsClaim(t *testing.T) {
+	t.Parallel()
+	for name, asset := range map[string]func(preparationFixture) uuid.UUID{
+		"token":    func(f preparationFixture) uuid.UUID { return f.tokenAssetID },
+		"fee coin": func(f preparationFixture) uuid.UUID { return f.nativeAssetID },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fixture := seedPreparationFixture(t)
+			withdrawalID := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1")
+			fundPreparationAccount(t, fixture, fixture.tokenAssetID, "10")
+			fundPreparationAccount(t, fixture, fixture.nativeAssetID, "1")
+			execution := claimPreparationWithdrawal(t, fixture, withdrawalID, 2*time.Minute)
+			switchOffPayouts(t, fixture, asset(fixture))
+			_, err := fixture.store.PrepareSignedAttempt(
+				t.Context(), execution.Lease, testWallet(t, strings.Repeat("1", 64)),
+				SignedAttemptEstimate{
+					ObservedPendingNonce: 0, GasLimit: 65_000,
+					MaxPriorityFeePerGas: big.NewInt(1), MaxFeePerGas: big.NewInt(2),
+					ProviderID: preparationProviderID,
+				},
+			)
+			if !errors.Is(err, ErrLeaseLost) {
+				t.Fatalf("preparing a payout whose %s was switched off = %v, want it not admitted", name, err)
+			}
+			assertNoPreparationEvidence(t, fixture, withdrawalID)
+		})
+	}
+}
+
+func switchOffPayouts(t *testing.T, fixture preparationFixture, assetID uuid.UUID) {
+	t.Helper()
+	testutil.MustExec(t, fixture.db, `UPDATE chain_asset_states SET withdraw_enabled = false, updated_at = clock_timestamp()
+		WHERE chain_asset_id = ? AND blockchain_id = ?`, assetID, fixture.blockchainID)
 }
 
 func TestStorePrepareSignedAttemptBlocksReservationsAfterCheckpointFence(t *testing.T) {

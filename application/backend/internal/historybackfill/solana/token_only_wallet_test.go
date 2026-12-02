@@ -99,10 +99,10 @@ func seedSolanaNetworkWithMint(t *testing.T, db *gorm.DB, mint string) (networkI
 	seed(&models.Chain{ID: chainID, Code: "solana-token-only-" + uuid.NewString(), Name: "Solana", Symbol: "SOL",
 		NativeCoinID: &coinID, IsActive: true, CreatedAt: now, UpdatedAt: now})
 	seed(&models.Blockchain{ID: networkID, ChainID: chainID, Name: "Solana Devnet", Symbol: "SOL",
-		Network: models.BlockchainNetwork(models.SolanaDevnet), CreatedAt: now, UpdatedAt: now})
+		Network: models.BlockchainNetwork(models.SolanaDevnet), CreatedAt: now})
 	seed(&models.AssetAllowlistRevision{BlockchainID: networkID, Revision: 1,
-		Manifest:   datatypes.JSON(`[{"asset_id":"` + nativeID.String() + `"},{"asset_id":"` + tokenID.String() + `"}]`),
-		AssetCount: 2, ContentHash: "sha256:solana-token-only-" + networkID.String(), CreatedBy: "token-only-test",
+		Manifest:    datatypes.JSON(`[{"asset_id":"` + nativeID.String() + `"},{"asset_id":"` + tokenID.String() + `"}]`),
+		ContentHash: "sha256:solana-token-only-" + networkID.String(), CreatedBy: "token-only-test",
 		ActivatedAt: now, CreatedAt: now})
 	token, err := assets.NewSolanaFungible(string(assets.SolanaOriginalTokenProgram), usdcMint)
 	if err != nil {
@@ -117,10 +117,10 @@ func seedSolanaNetworkWithMint(t *testing.T, db *gorm.DB, mint string) (networkI
 				`","mint":"` + mint + `"}`)},
 	} {
 		asset.CoinID, asset.BlockchainID, asset.AmountModel = coinID, networkID, ledger.AmountModelAtomicInteger
-		asset.RegisteredRevision, asset.CreatedAt, asset.UpdatedAt = 1, now, now
+		asset.RegisteredRevision, asset.CreatedAt = 1, now
 		seed(&asset)
 		seed(&models.ChainAssetState{ChainAssetID: asset.ID, BlockchainID: networkID,
-			State: models.ChainAssetStateActive, DepositEnabled: true, AllowlistRevision: 1,
+			State: models.ChainAssetStateActive, DepositEnabled: true,
 			VerifiedPosition: &verified, Verification: datatypes.JSON(`{"test":true}`)})
 	}
 	policyID, required := uuid.New(), int64(1)
@@ -128,7 +128,6 @@ func seedSolanaNetworkWithMint(t *testing.T, db *gorm.DB, mint string) (networkI
 		Mode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &required, CreatedBy: "token-only-test",
 		ChangeReason: "token-only fixture", ActivatedAt: now, CreatedAt: now})
 	seed(&models.ConfirmationPolicyHead{BlockchainID: networkID, PolicyID: policyID, PolicyVersion: 1,
-		ActivatedBy: "token-only-test", ActivationReason: "token-only fixture",
-		ActivatedAt: now, CreatedAt: now, UpdatedAt: now})
+		CreatedAt: now})
 	return networkID, tokenID
 }

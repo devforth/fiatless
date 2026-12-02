@@ -102,9 +102,9 @@ func TestTheSidebarBadgesCountOnlyWhatWaitsForAPerson(t *testing.T) {
 		id := uuid.New()
 		mustExec(t, f.db, `
 			INSERT INTO withdrawals (
-				id, blockchain_id, chain_asset_id, allowlist_revision, amount, raw_amount, destination_type,
+				id, blockchain_id, chain_asset_id, amount, raw_amount, destination_type,
 				destination_address, fee_policy, status, next_attempt_at, requested_by, created_at, updated_at, external_id
-			) VALUES (?, ?, ?, 1, 1, '1', 'address', 'TConsoLiveTestPayoutDestination123', 'normal', 'queued',
+			) VALUES (?, ?, ?, 1, '1', 'address', 'TConsoLiveTestPayoutDestination123', 'normal', 'queued',
 			          clock_timestamp(), 'console-badge-test', clock_timestamp() - interval '3 days',
 			          clock_timestamp() - interval '3 days', gen_random_uuid()::text)`, id, f.blockchainID, f.assetID)
 		mustExec(t, f.db, `

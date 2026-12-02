@@ -1,7 +1,34 @@
 import { AdminForthDataTypes } from "adminforth";
-import type { AdminForthResourceInput } from "adminforth";
+import type { AdminForthResourceInput, AfterDataSourceResponseFunction } from "adminforth";
 
-// The console's role cannot read confirmation_policies; ConfirmationPolicies.vue shows the rule from the backend instead.
+// The head is the network's pointer: who activated its version, why and when are that policy row's.
+export const HEAD_POLICY_SQL = `
+  SELECT policy.id::text AS policy_id, policy.version, policy.created_by, policy.change_reason, policy.activated_at
+    FROM public.confirmation_policies AS policy
+    JOIN unnest($1::uuid[], $2::bigint[]) AS head(policy_id, policy_version)
+      ON policy.id = head.policy_id AND policy.version = head.policy_version`;
+
+export const annotatePolicy: AfterDataSourceResponseFunction = async ({ response, adminforth }) => {
+  const rows: Record<string, unknown>[] = Array.isArray(response) ? response : [];
+  if (rows.length === 0) return { ok: true };
+  try {
+    const found = await adminforth.resource("confirmation_policy_heads").dataConnector.client.query(HEAD_POLICY_SQL,
+      [rows.map((row) => String(row.policy_id)), rows.map((row) => String(row.policy_version))]);
+    const policies = new Map<string, Record<string, unknown>>(
+      found.rows.map((policy: Record<string, unknown>) => [`${policy.policy_id}/${policy.version}`, policy]));
+    for (const row of rows) {
+      const policy = policies.get(`${row.policy_id}/${row.policy_version}`);
+      row.created_by = policy?.created_by ?? null;
+      row.change_reason = policy?.change_reason ?? null;
+      row.activated_at = policy?.activated_at ?? null;
+    }
+  } catch (error: unknown) {
+    // The head still renders; only who, why and when are missing.
+    console.error(`confirmation policy read failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  return { ok: true };
+};
+
 export default {
   dataSource: "maindb",
   table: "confirmation_policy_heads",
@@ -16,17 +43,21 @@ export default {
         : (blockchain?.label ?? blockchain?.pk ?? "unknown chain");
     return `${name} · v${record.policy_version}`;
   },
+  hooks: {
+    list: { afterDatasourceResponse: annotatePolicy },
+    show: { afterDatasourceResponse: annotatePolicy },
+  },
   options: {
     allowedActions: {
       create: false,
       edit: false,
       delete: false,
     },
-    defaultSort: { columnName: "activated_at", direction: "desc" },
+    defaultSort: { columnName: "created_at", direction: "desc" },
     showFieldGroups: [
       { groupName: "Active policy", columns: ["blockchain_id", "policy_version"] },
-      { groupName: "Activation", columns: ["activated_by", "activated_at", "activation_reason"] },
-      { groupName: "Record references", columns: ["policy_id", "created_at", "updated_at"] },
+      { groupName: "Activation", columns: ["created_by", "activated_at", "change_reason"] },
+      { groupName: "Record references", columns: ["policy_id", "created_at"] },
     ],
   },
   columns: [
@@ -49,30 +80,29 @@ export default {
       type: AdminForthDataTypes.STRING,
     },
     {
-      name: "activated_by",
+      name: "created_by",
       label: "Activated by",
+      virtual: true,
       type: AdminForthDataTypes.STRING,
+      showIn: { list: true, show: true, filter: false, create: false, edit: false },
     },
     {
-      name: "activation_reason",
+      name: "change_reason",
       label: "Activation reason",
+      virtual: true,
       type: AdminForthDataTypes.TEXT,
-      showIn: { show: true, list: false },
+      showIn: { list: false, show: true, filter: false, create: false, edit: false },
     },
     {
       name: "activated_at",
       label: "Activated at",
+      virtual: true,
       type: AdminForthDataTypes.DATETIME,
+      showIn: { list: true, show: true, filter: false, create: false, edit: false },
     },
     {
       name: "created_at",
       label: "Created at",
-      type: AdminForthDataTypes.DATETIME,
-      showIn: { show: true, list: false },
-    },
-    {
-      name: "updated_at",
-      label: "Updated at",
       type: AdminForthDataTypes.DATETIME,
       showIn: { show: true, list: false },
     },

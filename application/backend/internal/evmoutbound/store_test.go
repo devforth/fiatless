@@ -83,7 +83,7 @@ func seedStoreFixture(t *testing.T, options fixtureOptions) storeFixture {
 	})
 	createModel(t, db, &models.AssetAllowlistRevision{
 		BlockchainID: blockchainID, Revision: 1,
-		Manifest: datatypes.JSON([]byte(`[]`)), AssetCount: 0,
+		Manifest:    datatypes.JSON([]byte(`[]`)),
 		ContentHash: "sha256:store-" + blockchainID.String(), CreatedBy: "evm-store-test",
 		ActivatedAt: createdAt,
 	})
@@ -115,7 +115,7 @@ func seedStoreFixture(t *testing.T, options fixtureOptions) storeFixture {
 		createModel(t, db, &models.ChainAssetState{
 			ChainAssetID: assetID, BlockchainID: blockchainID,
 			State: models.ChainAssetStateActive, DepositEnabled: true,
-			WithdrawEnabled: true, AllowlistRevision: 1,
+			WithdrawEnabled:  true,
 			VerifiedPosition: &verifiedPosition,
 			Verification:     datatypes.JSON([]byte(`{"test":true}`)),
 		})
@@ -126,7 +126,7 @@ func seedStoreFixture(t *testing.T, options fixtureOptions) storeFixture {
 	createModel(t, db, &models.ChainRuntimeIdentity{
 		BlockchainID: blockchainID, Namespace: "eip155", Reference: reference,
 		ActivatedAt: runtimeActive, CreatedBy: "evm-store-test",
-		ChangeReason: "test runtime identity", CreatedAt: createdAt,
+		ChangeReason: "test runtime identity",
 	})
 	createModel(t, db, &models.ChainSignerBinding{
 		BlockchainID: blockchainID, SignerProfile: "evm-store-test",
@@ -204,8 +204,7 @@ func createStoreWithdrawal(t *testing.T, db *gorm.DB, fixture storeFixture) uuid
 		ExternalID:   testutil.NewExternalID(),
 		ID:           uuid.New(),
 		BlockchainID: fixture.blockchainID, ChainAssetID: fixture.tokenAssetID,
-		AllowlistRevision: 1,
-		Amount:            testutil.MustParseExactAmount("1.25"), RawAmount: "1.25",
+		Amount: testutil.MustParseExactAmount("1.25"), RawAmount: "1.25",
 		DestinationType:    models.WithdrawalDestinationAddress,
 		DestinationAddress: storeDestination,
 		FeePolicy:          models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusQueued,
@@ -477,36 +476,13 @@ func TestStoreClaimRequiresCurrentWithdrawableAssets(t *testing.T) {
 		{
 			name: "withdrawal asset disabled",
 			change: func(t *testing.T, fixture storeFixture) {
-				updateAssetState(t, fixture.db, fixture.tokenAssetID, false, 1)
+				updateAssetState(t, fixture.db, fixture.tokenAssetID, false)
 			},
 		},
 		{
 			name: "native fee asset disabled",
 			change: func(t *testing.T, fixture storeFixture) {
-				updateAssetState(t, fixture.db, fixture.nativeAssetID, false, 1)
-			},
-		},
-		{
-			name: "newer activated allowlist revision",
-			change: func(t *testing.T, fixture storeFixture) {
-				createModel(t, fixture.db, &models.AssetAllowlistRevision{
-					BlockchainID: fixture.blockchainID, Revision: 2,
-					Manifest: datatypes.JSON([]byte(`[]`)), AssetCount: 0,
-					ContentHash: "sha256:store-activated-revision-2-" + fixture.blockchainID.String(),
-					CreatedBy:   "evm-store-test", ActivatedAt: databaseTime(t, fixture.db),
-				})
-			},
-		},
-		{
-			name: "pinned allowlist revision is stale",
-			change: func(t *testing.T, fixture storeFixture) {
-				createModel(t, fixture.db, &models.AssetAllowlistRevision{
-					BlockchainID: fixture.blockchainID, Revision: 2,
-					Manifest: datatypes.JSON([]byte(`[]`)), AssetCount: 0,
-					ContentHash: "sha256:store-revision-2-" + fixture.blockchainID.String(),
-					CreatedBy:   "evm-store-test", ActivatedAt: databaseTime(t, fixture.db),
-				})
-				updateAssetState(t, fixture.db, fixture.tokenAssetID, true, 2)
+				updateAssetState(t, fixture.db, fixture.nativeAssetID, false)
 			},
 		},
 	} {
@@ -673,13 +649,13 @@ func addNonceAllocation(t *testing.T, fixture storeFixture, lease Lease) uuid.UU
 	return allocation.ID
 }
 
-func updateAssetState(t *testing.T, db *gorm.DB, assetID uuid.UUID, withdrawEnabled bool, revision int64) {
+func updateAssetState(t *testing.T, db *gorm.DB, assetID uuid.UUID, withdrawEnabled bool) {
 	t.Helper()
 	result := db.Exec(`
 		UPDATE chain_asset_states
-		   SET withdraw_enabled = ?, allowlist_revision = ?, updated_at = clock_timestamp()
+		   SET withdraw_enabled = ?, updated_at = clock_timestamp()
 		 WHERE chain_asset_id = ?
-	`, withdrawEnabled, revision, assetID)
+	`, withdrawEnabled, assetID)
 	if result.Error != nil {
 		t.Fatalf("update asset state: %v", result.Error)
 	}

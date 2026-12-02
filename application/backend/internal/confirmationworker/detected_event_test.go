@@ -103,8 +103,8 @@ func seedDetectedNetwork(t *testing.T, family detectedFamily, required int64) *d
 		) VALUES (?, ?, ?, 'customer-42', ?, ?, ?, 'active', NULL, now(), 'detected-test')`,
 		n.deposit, n.blockchainID, walletID, family.addressType, family.addressType, family.customer)
 	mustExec(t, n.db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-		VALUES (?, ?, ?, 1)`, n.deposit, n.blockchainID, n.native)
+		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+		VALUES (?, ?, ?)`, n.deposit, n.blockchainID, n.native)
 	takeDetections(t, n.db)
 	return n
 }
@@ -393,8 +393,7 @@ func raisePolicy(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, required int
 		policyID, blockchainID, required)
 	mustExec(t, db, `
 		UPDATE confirmation_policy_heads
-		   SET policy_id = ?, policy_version = 2, activated_by = 'detected-test', activation_reason = 'detected test',
-		       activated_at = now(), updated_at = now()
+		   SET policy_id = ?, policy_version = 2
 		 WHERE blockchain_id = ?`, policyID, blockchainID)
 }
 

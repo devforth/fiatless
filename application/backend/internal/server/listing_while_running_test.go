@@ -606,26 +606,23 @@ func TestAListedTokenIsPaidAndCreditedWithoutARestart(t *testing.T) {
 		}
 	}
 	for _, payout := range []struct {
-		what     string
-		id       uuid.UUID
-		revision int64
+		what string
+		id   uuid.UUID
 	}{
-		{"the BNB payout created before the listing", before, 1},
-		{"the BNB payout created after it", bnb, admitted.Revision},
-		{"the USDC payout", token, admitted.Revision},
+		{"the BNB payout created before the listing", before},
+		{"the BNB payout created after it", bnb},
+		{"the USDC payout", token},
 	} {
 		var row struct {
-			Status            string
-			AllowlistRevision int64
-			LastError         *string
+			Status    string
+			LastError *string
 		}
-		if err := owner.Raw(`SELECT status, allowlist_revision, last_error FROM withdrawals WHERE id = ?`,
+		if err := owner.Raw(`SELECT status, last_error FROM withdrawals WHERE id = ?`,
 			payout.id).Scan(&row).Error; err != nil {
 			t.Fatal(err)
 		}
-		if row.Status != string(models.WithdrawalStatusConfirmed) || row.AllowlistRevision != payout.revision {
-			t.Fatalf("%s is %s at revision %d (last error %v), want confirmed at revision %d",
-				payout.what, row.Status, row.AllowlistRevision, row.LastError, payout.revision)
+		if row.Status != string(models.WithdrawalStatusConfirmed) {
+			t.Fatalf("%s is %s (last error %v), want confirmed", payout.what, row.Status, row.LastError)
 		}
 	}
 }

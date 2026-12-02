@@ -216,8 +216,8 @@ func TestAnAcceptIsNotHeldUpByASpendTheLedgerWillCount(t *testing.T) {
 	t1 := f.addresses["t1"]
 	f.confirm(t, 100, f.stranger, trxTransfer(t1, "10000000"))
 	mustExec(t, f.db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-		VALUES (?, ?, ?, 1)`, f.customers["t1"], f.blockchainID, f.native)
+		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+		VALUES (?, ?, ?)`, f.customers["t1"], f.blockchainID, f.native)
 	f.write(t, 101, t1, trxTransfer(f.stranger, "3000000"))
 
 	if resolved, decided, err := f.resolve(t, "t1", ops.ArrivalAccept); err != nil || !decided || resolved.Amount != "10" {

@@ -75,8 +75,8 @@ func TestABitcoinTransactionPayingTheMostCustomerOutputsCommitsAndConfirmsInside
 		       'wide-payment-test'
 		  FROM wallets WHERE meta_id = ? AND "index" > 0`, blockchainID, metaID)
 	mustExec(t, db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, allowlist_revision)
-		SELECT id, ?, ?, 1 FROM deposit_wallets WHERE blockchain_id = ?`, blockchainID, native, blockchainID)
+		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
+		SELECT id, ?, ? FROM deposit_wallets WHERE blockchain_id = ?`, blockchainID, native, blockchainID)
 
 	const paid = 330
 	payment := chainbitcoin.Observation{TxID: strings.Repeat("ab", 32), Inputs: []chainbitcoin.Input{{

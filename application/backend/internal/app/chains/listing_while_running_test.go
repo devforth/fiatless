@@ -2,7 +2,6 @@ package chains
 
 import (
 	"context"
-	"slices"
 	"sync/atomic"
 	"testing"
 
@@ -117,7 +116,7 @@ func TestAListingWhileRunningKeepsItsNetworkOpen(t *testing.T) {
 			native := nativeAssetID(token.networkID)
 			listed := listWhileRunning(t, db, token)
 
-			// Before the scanner's next tick: the commands take both assets, pinned at the listing's revision.
+			// Before the scanner's next tick: the commands take both assets.
 			for label, assetID := range map[string]uuid.UUID{"native": native, "token": listed} {
 				if err := createListedPayout(store, assetID, token.destination, token.name+"-payout-"+label); err != nil {
 					t.Fatalf("%s %s payout right after the listing: %v", token.name, label, err)
@@ -126,14 +125,14 @@ func TestAListingWhileRunningKeepsItsNetworkOpen(t *testing.T) {
 					t.Fatalf("%s %s deposit wallet right after the listing: %v", token.name, label, err)
 				}
 			}
-			var pins []int64
-			if err := db.Raw(`SELECT allowlist_revision FROM withdrawals WHERE blockchain_id = @network
-				UNION ALL SELECT allowlist_revision FROM deposit_wallet_requested_assets WHERE blockchain_id = @network`,
-				map[string]any{"network": token.networkID}).Scan(&pins).Error; err != nil {
+			var taken int64
+			if err := db.Raw(`SELECT (SELECT count(*) FROM withdrawals WHERE blockchain_id = @network) +
+				(SELECT count(*) FROM deposit_wallet_requested_assets WHERE blockchain_id = @network)`,
+				map[string]any{"network": token.networkID}).Scan(&taken).Error; err != nil {
 				t.Fatal(err)
 			}
-			if len(pins) != 4 || slices.ContainsFunc(pins, func(pin int64) bool { return pin != 2 }) {
-				t.Fatalf("%s payouts and wallets pinned at %v, want four at the listing's revision 2", token.name, pins)
+			if taken != 4 {
+				t.Fatalf("%s took %d payouts and requested assets, want four", token.name, taken)
 			}
 
 			live, ok := taskNamed(token.chain.(TaskProvider).Tasks(), token.liveTask)

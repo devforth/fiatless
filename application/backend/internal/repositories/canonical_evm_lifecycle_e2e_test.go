@@ -462,11 +462,10 @@ func seedLifecycleDeposit(
 		t.Fatalf("seed lifecycle deposit for %s: %v", address, err)
 	}
 	if err := db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
-		DepositWalletID:   walletID,
-		BlockchainID:      network.blockchainID,
-		ChainAssetID:      network.assetID,
-		AllowlistRevision: 1,
-		CreatedAt:         now,
+		DepositWalletID: walletID,
+		BlockchainID:    network.blockchainID,
+		ChainAssetID:    network.assetID,
+		CreatedAt:       now,
 	}).Error; err != nil {
 		t.Fatalf("seed lifecycle requested asset: %v", err)
 	}

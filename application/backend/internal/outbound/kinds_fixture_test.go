@@ -72,8 +72,8 @@ func newKindsFixture(t *testing.T) *kindsFixture {
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_asset_states (
 			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
-			allowlist_revision, verified_position, verification
-		) VALUES (?, ?, 'active', true, true, 1, 0, '{"source":"test"}'::jsonb)`, f.token, f.network)
+			verified_position, verification
+		) VALUES (?, ?, 'active', true, true, 0, '{"source":"test"}'::jsonb)`, f.token, f.network)
 	f.nativeAccount, f.tokenAccount = f.fund(t, f.native), f.fund(t, f.token)
 	for _, asset := range []uuid.UUID{f.native, f.token} {
 		testutil.MustExec(t, db, `
@@ -165,10 +165,10 @@ func (f *kindsFixture) insert(t *testing.T, db *gorm.DB, row kindsRow) uuid.UUID
 	}
 	testutil.MustExec(t, db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, allowlist_revision, kind, source_wallet_id, source_address,
+			id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
 			max_fee_atomic, after_withdrawal_id, amount, raw_amount, destination_type, destination_address,
 			fee_policy, status, attempt_count, requested_by, created_at, updated_at, external_id
-		) SELECT ?, state.blockchain_id, state.chain_asset_id, state.allowlist_revision, ?, ?, ?,
+		) SELECT ?, state.blockchain_id, state.chain_asset_id, ?, ?, ?,
 		         ?::numeric, ?, ?::numeric, ?, 'address', ?, 'normal', 'queued', ?, 'kinds-test',
 		         clock_timestamp(), clock_timestamp(), CASE WHEN ? = 'payout' THEN gen_random_uuid()::text END
 		    FROM chain_asset_states AS state WHERE state.chain_asset_id = ?`,

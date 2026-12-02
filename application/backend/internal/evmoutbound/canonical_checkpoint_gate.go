@@ -90,11 +90,10 @@ func (s *Store) WithCanonicalSendAuthorization(
 	)
 	defer cancel()
 	return s.db.WithContext(authorizationContext).Transaction(func(tx *gorm.DB) error {
-		checkpoint, err := lockCaughtUpCanonicalCheckpoint(tx, request.BlockchainID)
-		if err != nil {
+		if err := lockCaughtUpCanonicalCheckpoint(tx, request.BlockchainID); err != nil {
 			return err
 		}
-		admission, err := lockCanonicalSendAdmission(tx, checkpoint, request)
+		admission, err := lockCanonicalSendAdmission(tx, request)
 		if err != nil {
 			return err
 		}
@@ -113,32 +112,25 @@ func (s *Store) WithCanonicalSendAuthorization(
 	})
 }
 
-type canonicalCheckpointAuthorization struct {
-	ID       uuid.UUID `gorm:"column:id"`
-	Revision int64     `gorm:"column:allowlist_revision"`
-}
-
-func lockCaughtUpCanonicalCheckpoint(
-	tx *gorm.DB,
-	blockchainID uuid.UUID,
-) (canonicalCheckpointAuthorization, error) {
-	var checkpoint canonicalCheckpointAuthorization
+func lockCaughtUpCanonicalCheckpoint(tx *gorm.DB, blockchainID uuid.UUID) error {
+	var checkpoint struct {
+		ID uuid.UUID `gorm:"column:id"`
+	}
 	result := tx.Raw(`
-		SELECT checkpoint.id, checkpoint.allowlist_revision
+		SELECT checkpoint.id
 		  FROM chain_sync_checkpoints AS checkpoint
 		 WHERE checkpoint.blockchain_id = ?
 		   AND checkpoint.stream = 'live:evm:canonical:v1'
-		   AND checkpoint.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("checkpoint.blockchain_id")+`
 		   AND `+sqlfrag.HealthyCheckpoint+`
 		 FOR KEY SHARE
 	`, blockchainID).Scan(&checkpoint)
 	if result.Error != nil {
-		return canonicalCheckpointAuthorization{}, fmt.Errorf("authorize canonical EVM network send: %w", result.Error)
+		return fmt.Errorf("authorize canonical EVM network send: %w", result.Error)
 	}
-	if result.RowsAffected != 1 || checkpoint.ID == uuid.Nil || checkpoint.Revision <= 0 {
-		return canonicalCheckpointAuthorization{}, ErrCanonicalCheckpointUnavailable
+	if result.RowsAffected != 1 || checkpoint.ID == uuid.Nil {
+		return ErrCanonicalCheckpointUnavailable
 	}
-	return checkpoint, nil
+	return nil
 }
 
 type canonicalSendAdmission struct {
@@ -164,11 +156,7 @@ func (admission canonicalSendAdmission) accountIDs() []uuid.UUID {
 	return accountIDs
 }
 
-func lockCanonicalSendAdmission(
-	tx *gorm.DB,
-	checkpoint canonicalCheckpointAuthorization,
-	request CanonicalSendRequest,
-) (canonicalSendAdmission, error) {
+func lockCanonicalSendAdmission(tx *gorm.DB, request CanonicalSendRequest) (canonicalSendAdmission, error) {
 	isInitial := request.ReconciliationCaseID == uuid.Nil
 	var admission canonicalSendAdmission
 	result := tx.Raw(`
@@ -224,7 +212,6 @@ func lockCanonicalSendAdmission(
 		   AND asset_state.blockchain_id = asset.blockchain_id
 		   AND asset_state.state = 'active'
 		   AND (withdrawal.kind = 'sweep' OR asset_state.withdraw_enabled)
-		   AND asset_state.allowlist_revision >= withdrawal.allowlist_revision
 		  JOIN chain_assets AS native_asset
 		    ON native_asset.blockchain_id = withdrawal.blockchain_id
 		   AND native_asset.coin_id = configured_chain.native_coin_id
@@ -236,7 +223,6 @@ func lockCanonicalSendAdmission(
 		   AND native_state.blockchain_id = native_asset.blockchain_id
 		   AND native_state.state = 'active'
 		   AND (withdrawal.kind = 'sweep' OR native_state.withdraw_enabled)
-		   AND native_state.allowlist_revision >= withdrawal.allowlist_revision
 		  JOIN withdrawal_reservations AS fee
 		    ON fee.id = ?
 		   AND fee.reservation_token = ?
@@ -271,7 +257,6 @@ func lockCanonicalSendAdmission(
 		   AND withdrawal.status = 'signing'
 		   AND withdrawal.tx_hash IS NULL
 		   AND withdrawal.broadcast_at IS NULL
-		   AND withdrawal.allowlist_revision <= ?
 		   -- As outbound.ExecutionSource holds it: the asset's state, then its enabled policy row.
 		   AND (withdrawal.kind <> 'sweep' OR EXISTS (
 		       SELECT 1 FROM chain_asset_states AS swept_state
@@ -281,7 +266,6 @@ func lockCanonicalSendAdmission(
 		        WHERE swept_state.chain_asset_id = withdrawal.chain_asset_id
 		          AND swept_state.blockchain_id = withdrawal.blockchain_id
 		          FOR SHARE))
-		   AND asset_state.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("withdrawal.blockchain_id")+`
 		   AND (
 		       configured_chain.code IN ('ethereum', 'bsc') OR
 		       (configured_chain.code = 'evm-' || runtime.reference AND
@@ -330,7 +314,7 @@ func lockCanonicalSendAdmission(
 		request.MaximumFeeAmount, request.BroadcastAttemptID, request.BroadcastAttemptToken,
 		request.SignedTransactionIntentID, request.WithdrawalID, request.BlockchainID,
 		request.NonceAllocationID, request.WithdrawalFencingToken,
-		checkpoint.Revision, isInitial, broadcastAttemptInitialSafeContext, isInitial,
+		isInitial, broadcastAttemptInitialSafeContext, isInitial,
 		request.ReconciliationCaseID, request.ReconciliationFencingToken,
 		reconciliationRebroadcastStartedContext).Scan(&admission)
 	if result.Error != nil {

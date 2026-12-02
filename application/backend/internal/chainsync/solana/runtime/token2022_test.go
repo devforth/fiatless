@@ -62,8 +62,8 @@ func publishRevisionWithTokens(
 	now := time.Now().UTC()
 	if err := db.Create(&models.AssetAllowlistRevision{
 		BlockchainID: blockchainID, Revision: 2, Manifest: datatypes.JSON(manifest),
-		AssetCount: len(entries), ContentHash: hex.EncodeToString(sum[:]),
-		CreatedBy: "token-2022-quarantine-test", ActivatedAt: now,
+		ContentHash: hex.EncodeToString(sum[:]),
+		CreatedBy:   "token-2022-quarantine-test", ActivatedAt: now,
 		CreatedAt: now.Add(-time.Second),
 	}).Error; err != nil {
 		t.Fatalf("publish superseding revision: %v", err)

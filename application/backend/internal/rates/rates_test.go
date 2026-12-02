@@ -19,13 +19,11 @@ func TestAggregateRequiresFreshIndependentAgreement(t *testing.T) {
 	observation := func(provider, price string, age time.Duration) Observation {
 		stamp := now.Add(-age)
 		return Observation{CoinCode: "btc", Provider: provider, Instrument: "BTC/USD",
-			QuoteCurrency: "USD", Price: decimal.RequireFromString(price),
+			Price:           decimal.RequireFromString(price),
 			SourceUpdatedAt: &stamp, ReceivedAt: now}
 	}
 	unknownTime := observation("btse", "101", 0)
 	unknownTime.SourceUpdatedAt = nil
-	wrongQuote := observation("bitfinex", "101", 0)
-	wrongQuote.QuoteCurrency = "USDT"
 	for _, tc := range []struct {
 		name   string
 		input  []Observation
@@ -45,7 +43,6 @@ func TestAggregateRequiresFreshIndependentAgreement(t *testing.T) {
 		{"unknown trade time never votes", []Observation{observation("kraken", "100", time.Second), unknownTime}, "degraded", "100", 1},
 		{"unknown time display only", []Observation{unknownTime}, "degraded", "101", 1},
 		{"future source excluded", []Observation{observation("kraken", "100", -time.Minute), observation("bitfinex", "101", time.Second)}, "degraded", "101", 1},
-		{"USDT is not USD", []Observation{observation("kraken", "100", time.Second), wrongQuote}, "degraded", "100", 1},
 		{"no data", nil, "unavailable", "", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -68,8 +65,8 @@ func TestAggregatePreservesPricePrecisionAndExpiry(t *testing.T) {
 	now := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
 	first, second := now.Add(-time.Minute), now.Add(-30*time.Second)
 	input := []Observation{
-		{CoinCode: "trx", Provider: "kraken", Instrument: "TRXUSD", QuoteCurrency: "USD", Price: decimal.RequireFromString("0.123456789012345678901234"), SourceUpdatedAt: &first, ReceivedAt: now},
-		{CoinCode: "trx", Provider: "bitfinex", Instrument: "tTRXUSD", QuoteCurrency: "USD", Price: decimal.RequireFromString("0.123456789012345678901236"), SourceUpdatedAt: &second, ReceivedAt: now},
+		{CoinCode: "trx", Provider: "kraken", Instrument: "TRXUSD", Price: decimal.RequireFromString("0.123456789012345678901234"), SourceUpdatedAt: &first, ReceivedAt: now},
+		{CoinCode: "trx", Provider: "bitfinex", Instrument: "tTRXUSD", Price: decimal.RequireFromString("0.123456789012345678901236"), SourceUpdatedAt: &second, ReceivedAt: now},
 	}
 	result := Aggregate("trx", input, now, DefaultPolicy())
 	if result.Price == nil || result.Price.String() != "0.123456789012345678901235" ||
@@ -103,7 +100,7 @@ func TestParsePriceRejectsUnsafeNumbers(t *testing.T) {
 func rateAt(now time.Time, provider, price string) Observation {
 	stamp := now.Add(-time.Second)
 	return Observation{CoinCode: "btc", Provider: provider, Instrument: "XXBTZUSD",
-		QuoteCurrency: "USD", Price: decimal.RequireFromString(price),
+		Price:           decimal.RequireFromString(price),
 		SourceUpdatedAt: &stamp, ReceivedAt: now}
 }
 
@@ -227,7 +224,7 @@ func TestAPriceStaysFreshUntilItsSlowestProviderPollsAgain(t *testing.T) {
 	now := time.Date(2026, 11, 26, 1, 18, 30, 0, time.UTC)
 	seen := func(provider, instrument, price string, traded, received time.Duration) Observation {
 		trade := now.Add(-traded)
-		return Observation{CoinCode: "usdc", Provider: provider, Instrument: instrument, QuoteCurrency: "USD",
+		return Observation{CoinCode: "usdc", Provider: provider, Instrument: instrument,
 			Price: decimal.RequireFromString(price), SourceUpdatedAt: &trade, ReceivedAt: now.Add(-received)}
 	}
 	measured := []Observation{

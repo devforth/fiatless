@@ -36,8 +36,6 @@ func TestTheHealthyRuleAcceptsALagOnlyInsideTheConfirmationCount(t *testing.T) {
 		{name: "stale", lag: lagOf(0), set: `scanner_stale = true`},
 		{name: "halted", lag: lagOf(0), set: `halted_at = now(), halt_reason = 'test halt'`},
 		{name: "a failed step", lag: lagOf(0), set: `last_error = 'read_block_failed'`},
-		{name: "a count not yet active", lag: lagOf(1), policy: seedFutureCountPolicy},
-		{name: "a count version not yet active", lag: lagOf(1), policy: seedFutureCountVersion},
 		{name: "a policy that confirms by tag", lag: lagOf(1), policy: seedSafeTagPolicy},
 		{name: "a tag policy at the head", lag: lagOf(0), policy: seedSafeTagPolicy, healthy: true},
 	}
@@ -137,44 +135,26 @@ func TestTheRuntimeRoleCanAskTheLagRule(t *testing.T) {
 
 func lagOf(lag int64) *int64 { return &lag }
 
-func seedFutureCountPolicy(t *testing.T, fixture spendGateFixture) {
-	t.Helper()
-	seedSpendGatePolicy(t, fixture, models.ConfirmationPolicy{
-		Mode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: lagOf(drainRequired),
-	}, 0, time.Hour)
-}
-
-func seedFutureCountVersion(t *testing.T, fixture spendGateFixture) {
-	t.Helper()
-	seedSpendGatePolicy(t, fixture, models.ConfirmationPolicy{
-		Mode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: lagOf(drainRequired),
-	}, time.Hour, 0)
-}
-
 func seedSafeTagPolicy(t *testing.T, fixture spendGateFixture) {
 	t.Helper()
 	safe := models.ConfirmationPhaseSafe
 	seedSpendGatePolicy(t, fixture, models.ConfirmationPolicy{
 		Mode: models.ConfirmationPolicyModeSafeTag, TargetPhase: &safe,
-	}, 0, 0)
+	})
 }
 
-// The delays put the policy version's and the head's activation in the future.
-func seedSpendGatePolicy(
-	t *testing.T, fixture spendGateFixture, policy models.ConfirmationPolicy, policyDelay, headDelay time.Duration,
-) {
+func seedSpendGatePolicy(t *testing.T, fixture spendGateFixture, policy models.ConfirmationPolicy) {
 	t.Helper()
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	policy.ID, policy.BlockchainID, policy.Version = uuid.New(), fixture.blockchainID, 1
 	policy.CreatedBy, policy.ChangeReason = "lag-test", "test policy"
-	policy.CreatedAt, policy.ActivatedAt = now, now.Add(policyDelay)
+	policy.CreatedAt, policy.ActivatedAt = now, now
 	if err := fixture.db.Omit(clause.Associations).Create(&policy).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := fixture.db.Omit(clause.Associations).Create(&models.ConfirmationPolicyHead{
 		BlockchainID: fixture.blockchainID, PolicyID: policy.ID, PolicyVersion: 1,
-		ActivatedBy: "lag-test", ActivationReason: "test policy",
-		ActivatedAt: now.Add(headDelay), CreatedAt: now, UpdatedAt: now,
+		CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}

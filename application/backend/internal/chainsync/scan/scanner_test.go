@@ -165,7 +165,7 @@ func newScannerFixtureWith(
 	}
 	manifest := datatypes.JSON([]byte(fmt.Sprintf(`[{"asset_id":%q,"asset_key":"native","standard":"native","amount_model":"atomic_integer","decimals":18,"identity":{"kind":"native"}}]`, assetID.String())))
 	revision := models.AssetAllowlistRevision{
-		BlockchainID: blockchainID, Revision: 1, Manifest: manifest, AssetCount: 1,
+		BlockchainID: blockchainID, Revision: 1, Manifest: manifest,
 		ContentHash: "sha256:" + assetID.String(), CreatedBy: "evm-live-test",
 		ActivatedAt: now, CreatedAt: now.Add(-time.Second),
 	}
@@ -194,8 +194,7 @@ func newScannerFixtureWith(
 	}
 	head := models.ConfirmationPolicyHead{
 		BlockchainID: blockchainID, PolicyID: policyID, PolicyVersion: 1,
-		ActivatedBy: "evm-live-test", ActivationReason: "test policy",
-		CreatedAt: now.Add(-time.Second), UpdatedAt: now, ActivatedAt: now,
+		CreatedAt: now.Add(-time.Second),
 	}
 	if err := db.Omit(clause.Associations).Create(&head).Error; err != nil {
 		t.Fatalf("seed live scanner policy head: %v", err)
