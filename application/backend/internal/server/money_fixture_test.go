@@ -74,7 +74,7 @@ func seedMoneyNetwork(t *testing.T, db *gorm.DB, reference string) *moneyNetwork
 		VALUES (?, ?, 'Money not moving', 'MNY', 'testnet')`, blockchainID, chainID)
 	if err := provisioning.Seed(context.Background(), db, []provisioning.Network{{
 		BlockchainID: blockchainID, Namespace: "eip155", Reference: reference,
-		NativeDecimals: 6, RequiredConfirmations: moneyConfirmations, SweepEnabled: true,
+		NativeDecimals: 6, RequiredConfirmations: moneyConfirmations,
 		ProvisioningReason: "money not moving test", VerificationSource: "test",
 	}}, "money-not-moving-test"); err != nil {
 		t.Fatalf("provision the network: %v", err)

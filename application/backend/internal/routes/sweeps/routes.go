@@ -38,6 +38,24 @@ type Runner interface {
 
 var _ Runner = (*sweeprules.Planner)(nil)
 
+// A lane this process left out: the network page names why, and Sweep now refuses it as lane_disabled.
+type SkippedLane interface{ SweepLaneSkipped() string }
+
+// A lane whose network's payouts spend only what it sweeps in (Bitcoin's): its Auto sweep may not be turned off.
+type PayoutsNeedAutoSweep interface{ PayoutsNeedAutoSweep() bool }
+
+// The network's lane, or why none runs here ("" with no lane at all).
+func (h *Handler) lane(networkID uuid.UUID) (SessionOpener, string) {
+	opener, ok := h.openers[networkID]
+	if skipped, left := opener.(SkippedLane); left {
+		return nil, skipped.SweepLaneSkipped()
+	}
+	if !ok {
+		return nil, ""
+	}
+	return opener, ""
+}
+
 // A network absent from openers has no lane here; an opener that is also a Runner answers through RunNow. minimums: a
 // lane's native minimum kept in its own setting instead of a policy row.
 type Handler struct {
@@ -118,7 +136,9 @@ type Asset struct {
 type AssetsResponse struct {
 	NetworkID   uuid.UUID `json:"network_id"`
 	LaneEnabled bool      `json:"lane_enabled"`
-	AutoSweep   bool      `json:"auto_sweep"`
+	// Why no lane runs for the network in this process, when it was left out for a reason; null otherwise.
+	LaneReason *string `json:"lane_reason"`
+	AutoSweep  bool    `json:"auto_sweep"`
 	// Auto sweep's pace; null opens a pass on every tick of the lane.
 	IntervalMinutes *int64     `json:"interval_minutes"`
 	OpensNow        bool       `json:"opens_now"`
@@ -151,6 +171,7 @@ const (
 	reasonNativePolicyFirst = "native_policy_required"
 	reasonTokenPolicies     = "token_policies_remain"
 	reasonNoSweepPolicy     = "no_sweep_policy"
+	reasonPayoutsNeedSweep  = "payouts_need_auto_sweep"
 )
 
 // How many of a network's newest sweeps the list answers.
@@ -184,8 +205,11 @@ func (h *Handler) SweepNow(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	const noLane = "no sweep lane runs for this network in this process; nothing here would sweep it"
-	opener, ok := h.openers[payload.NetworkID]
-	if !ok {
+	opener, skipped := h.lane(payload.NetworkID)
+	if opener == nil && skipped != "" {
+		return refuse(w, r, reasonLaneDisabled, noLane+": "+skipped)
+	}
+	if opener == nil {
 		return refuse(w, r, reasonLaneDisabled, noLane)
 	}
 	answer := SweepNowResponse{NetworkID: payload.NetworkID, Queued: []uuid.UUID{}, Reasons: []SweepReason{}}
@@ -319,7 +343,8 @@ func (h *Handler) ListAssets(w http.ResponseWriter, r *http.Request) error {
 	assets := make([]Asset, 0)
 	result := h.db.WithContext(r.Context()).Raw(`
 		SELECT asset.id, asset.asset_key, asset.standard, coin.symbol, coin.name,
-		       state.state, state.sweep_enabled, state.updated_at,
+		       state.state, COALESCE(policy.enabled AND state.state = 'active', false) AS sweep_enabled,
+		       state.updated_at,
 		       policy.minimum_sweep_amount::text AS minimum_sweep_amount,
 		       policy.retain_amount::text AS retain_amount,
 		       CASE WHEN policy.created_by = ? THEN 'default' WHEN policy.created_by IS NOT NULL THEN 'set' END
@@ -338,13 +363,14 @@ func (h *Handler) ListAssets(w http.ResponseWriter, r *http.Request) error {
 	if result.Error != nil {
 		return apperr.E(apperr.Internal, "could not list the network's assets", result.Error)
 	}
-	// A lane that keeps its own native minimum shows it where a policy would be.
+	// A lane that keeps its own native minimum shows it where a policy would be, and sweeps it while it runs.
 	if minimum, kept := h.minimums[networkID]; kept {
 		for index := range assets {
 			if assets[index].Standard == "native" && assets[index].MinimumSweepAmount == nil {
 				retain, source := "0", "default"
 				assets[index].MinimumSweepAmount, assets[index].RetainAmount = &minimum, &retain
 				assets[index].Source = &source
+				assets[index].SweepEnabled = assets[index].State == "active"
 			}
 		}
 	}
@@ -368,9 +394,14 @@ func (h *Handler) ListAssets(w http.ResponseWriter, r *http.Request) error {
 	`, networkID, networkID, networkID, networkID).Scan(&state).Error; err != nil {
 		return apperr.E(apperr.Internal, "could not read the network's sweeping", err)
 	}
-	_, laneEnabled := h.openers[networkID]
+	opener, skipped := h.lane(networkID)
+	laneEnabled := opener != nil
+	var laneReason *string
+	if skipped != "" {
+		laneReason = &skipped
+	}
 	return utils.RespondWithJSON(w, http.StatusOK, AssetsResponse{
-		NetworkID: networkID, LaneEnabled: laneEnabled, AutoSweep: state.AutoSweep,
+		NetworkID: networkID, LaneEnabled: laneEnabled, LaneReason: laneReason, AutoSweep: state.AutoSweep,
 		IntervalMinutes: state.IntervalMinutes, OpensNow: laneEnabled, LastSweepAt: state.LastSweepAt, Assets: assets,
 	})
 }
@@ -396,6 +427,14 @@ func (h *Handler) SetNetworkSwitch(w http.ResponseWriter, r *http.Request) error
 		return apperr.E(apperr.Internal, "sweep control plane is unavailable", nil)
 	}
 	operator := "operator:" + principal.KeyID()
+	// CONSOLE-23: the treasury such payouts spend fills only by this lane's sweeps.
+	if opener, _ := h.lane(networkID); payload.Enabled != nil && !*payload.Enabled {
+		if coupled, ok := opener.(PayoutsNeedAutoSweep); ok && coupled.PayoutsNeedAutoSweep() {
+			return refuse(w, r, reasonPayoutsNeedSweep, "this network's payouts spend only its treasury, which "+
+				"only its sweeps fill: with Auto sweep off every payout would fail while deposits stay unswept. "+
+				"Turn payouts off first (BITCOIN_OUTBOUND_ENABLED) and recreate the api")
+		}
+	}
 	var switched ops.SweepSwitch
 	if payload.IntervalMinutes != nil {
 		switched, err = ops.SetSweepInterval(r.Context(), h.db, ops.SetSweepIntervalRequest{

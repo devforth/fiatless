@@ -77,10 +77,10 @@ func (s *Store) dueSweeps(ctx context.Context, networkIDs []uuid.UUID, reorgDept
 		       COALESCE(state.next_nonce, 0)::text AS cursor,
 		       confirmed.id AS block_id, confirmed.position AS block_position, confirmed.block_hash,
 		       sunk.id AS sunk_id, sunk.position AS sunk_position, sunk.block_hash AS sunk_hash,
-		       -- A policy stands only on an active asset that sweeps (migration 33); the treasury is the one still bound.
+		       -- Its asset's policy row is enabled (MONEY-1); the treasury is the one still bound.
 		       EXISTS (SELECT 1 FROM chain_sweep_policies AS policy
 		                WHERE policy.chain_asset_id = withdrawal.chain_asset_id
-		                  AND policy.blockchain_id = withdrawal.blockchain_id)
+		                  AND policy.blockchain_id = withdrawal.blockchain_id AND policy.enabled)
 		       AND EXISTS (SELECT 1 FROM chain_signer_bindings AS signer
 		                    WHERE signer.blockchain_id = withdrawal.blockchain_id
 		                      AND signer.main_address = withdrawal.destination_address) AS admitted

@@ -201,6 +201,7 @@ func TestUpgradingSumsEachAddresssAndTreasurysHistory(t *testing.T) {
 		    actual_address_type, address, status, next_attempt_at, completed_at, requested_by)
 		VALUES (?, ?, ?, 'upgrade-customer', 'default', 'default', 'TCustodyUpgradeCustomer000000001', 'active', NULL,
 		        now(), 'custody-totals-test')`, deposit, f.blockchainID, wallet)
+	// At this version the policy still stands on the asset's sweep capability, which 189 folds into the row.
 	if err := f.db.Transaction(func(tx *gorm.DB) error {
 		mustExec(t, tx, `UPDATE chain_asset_states SET sweep_enabled = true WHERE chain_asset_id = ?`, f.assetID)
 		return tx.Exec(`

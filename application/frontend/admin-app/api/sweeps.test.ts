@@ -491,7 +491,8 @@ test("the Auto sweep switch renders only for custom:sweeps.run and posts its ver
   assert.match(view, /<Dialog v-if="state\.lane_enabled"/);
   assert.match(view, /role="switch" :aria-checked="state\.auto_sweep" aria-label="Auto sweep"/);
   assert.match(view, /disabled\s+aria-describedby="auto-sweep-not-running"/);
-  assert.match(view, />Not running in this deployment</);
+  // OPS-1: a lane left out names why (custom/sweeps.ts notRunningText).
+  assert.match(view, />\{\{ notRunningText\(state\.lane_reason\) \}\}</);
   assert.match(view, /setSweepSwitch\(props\.networkId, !props\.state\.auto_sweep, reason\.value\)/);
   assert.match(view, /disabled: pending\.value \|\| !reason\.value\.trim\(\)/, "the switch posts without a reason");
 });

@@ -102,7 +102,7 @@ func New(
 		},
 	}, chainruntime.Network{
 		BlockchainID: network.BlockchainID, Reference: network.Reference,
-		Signer: network.Signer, OperatorOwnsSweep: true,
+		Signer: network.Signer,
 	}, config.shared())
 }
 

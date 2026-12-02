@@ -86,7 +86,7 @@ func TestATronscanOfAnotherNetworkLeavesTheSweepLaneComposed(t *testing.T) {
 	}))
 	t.Cleanup(index.Close)
 	chain, err := provisionTronChain(t, db, startTronCompositionNode(t, tronruntime.NileReference), map[string]string{
-		"TRONSCAN_BASE_URL": index.URL + "/path-secret", "TRON_SWEEP_ENABLED": "true",
+		"TRONSCAN_BASE_URL": index.URL + "/path-secret",
 	})
 	if err != nil {
 		t.Fatalf("a Tronscan of another network took Tron down: %v", err)

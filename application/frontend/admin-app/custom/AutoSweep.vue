@@ -40,7 +40,8 @@
         <span aria-hidden="true" :class="track"><span :class="knob"></span></span>
       </button>
       <!-- A phone's bar keeps its buttons in view; the switch still reads this out, and Details says Not running. -->
-      <span id="auto-sweep-not-running" class="text-sm text-consoleTextDim max-sm:hidden">Not running in this deployment</span>
+      <span id="auto-sweep-not-running" class="text-sm text-consoleTextDim max-sm:hidden"
+        :title="state.lane_reason ?? undefined">{{ notRunningText(state.lane_reason) }}</span>
     </template>
   </div>
 </template>
@@ -49,7 +50,7 @@
 import { computed, ref } from "vue";
 import { Dialog, Input } from "@/afcl";
 import { can } from "./can";
-import { intervalText, setSweepInterval, setSweepSwitch, type SweepState } from "./sweeps";
+import { intervalText, notRunningText, setSweepInterval, setSweepSwitch, type SweepState } from "./sweeps";
 
 // `state` is the parent's read of /sweeps/assets; the parent re-reads it on "changed" and on the sweeps topic.
 const props = defineProps<{ networkId: string; adminUser?: unknown; state: SweepState | null }>();

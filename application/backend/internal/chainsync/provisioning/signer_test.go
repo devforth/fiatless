@@ -39,14 +39,12 @@ func networkFixture(t *testing.T) (*gorm.DB, uuid.UUID) {
 	return db, blockchainID
 }
 
-func networkWith(
-	blockchainID uuid.UUID, signer *provisioning.SignerBinding, sweep bool,
-) provisioning.Network {
+func networkWith(blockchainID uuid.UUID, signer *provisioning.SignerBinding) provisioning.Network {
 	return provisioning.Network{
 		BlockchainID: blockchainID, Namespace: "tron", Reference: "0x2b6653dc",
 		NativeDecimals: 6, RequiredConfirmations: 19,
 		ProvisioningReason: "signer test", VerificationSource: "test",
-		Signer: signer, SweepEnabled: sweep,
+		Signer: signer,
 	}
 }
 
@@ -63,7 +61,7 @@ func testnetBinding() *provisioning.SignerBinding {
 func TestTheFirstStartBindsTheTreasuryItsSeedDerives(t *testing.T) {
 	db, blockchainID := networkFixture(t)
 	if err := provisioning.Seed(context.Background(), db,
-		[]provisioning.Network{networkWith(blockchainID, testnetBinding(), false)},
+		[]provisioning.Network{networkWith(blockchainID, testnetBinding())},
 		"test-owner"); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -88,7 +86,7 @@ func TestTheFirstStartBindsTheTreasuryItsSeedDerives(t *testing.T) {
 
 	// Idempotent: provisioning runs on every startup.
 	if err := provisioning.Seed(context.Background(), db,
-		[]provisioning.Network{networkWith(blockchainID, testnetBinding(), false)},
+		[]provisioning.Network{networkWith(blockchainID, testnetBinding())},
 		"test-owner"); err != nil {
 		t.Fatalf("re-seed with an identical binding: %v", err)
 	}
@@ -106,7 +104,7 @@ func TestAStoredTreasuryAnotherSeedDerivesHaltsItsNetwork(t *testing.T) {
 		t.Fatalf("a network nothing bound yet is halted: %v, %v", halt, err)
 	}
 	if err := provisioning.Seed(context.Background(), db,
-		[]provisioning.Network{networkWith(blockchainID, testnetBinding(), false)}, "test-owner"); err != nil {
+		[]provisioning.Network{networkWith(blockchainID, testnetBinding())}, "test-owner"); err != nil {
 		t.Fatalf("seed the original binding: %v", err)
 	}
 	another := testnetBinding()
@@ -145,7 +143,7 @@ func TestAStoredTreasuryAnotherSeedDerivesHaltsItsNetwork(t *testing.T) {
 func TestAChangedCustodyIdentityIsRefused(t *testing.T) {
 	db, blockchainID := networkFixture(t)
 	if err := provisioning.Seed(context.Background(), db,
-		[]provisioning.Network{networkWith(blockchainID, testnetBinding(), false)},
+		[]provisioning.Network{networkWith(blockchainID, testnetBinding())},
 		"test-owner"); err != nil {
 		t.Fatalf("seed the original binding: %v", err)
 	}
@@ -168,7 +166,7 @@ func TestAChangedCustodyIdentityIsRefused(t *testing.T) {
 		drifted := testnetBinding()
 		mutate(drifted)
 		err := provisioning.Seed(context.Background(), db,
-			[]provisioning.Network{networkWith(blockchainID, drifted, false)}, "test-owner")
+			[]provisioning.Network{networkWith(blockchainID, drifted)}, "test-owner")
 		if !errors.Is(err, provisioning.ErrSignerBindingMismatch) {
 			t.Fatalf("%s: got %v, want ErrSignerBindingMismatch", name, err)
 		}
@@ -187,44 +185,13 @@ func TestAChangedCustodyIdentityIsRefused(t *testing.T) {
 func TestANetworkWithoutASignerIsDepositOnly(t *testing.T) {
 	db, blockchainID := networkFixture(t)
 	if err := provisioning.Seed(context.Background(), db,
-		[]provisioning.Network{networkWith(blockchainID, nil, false)}, "test-owner"); err != nil {
+		[]provisioning.Network{networkWith(blockchainID, nil)}, "test-owner"); err != nil {
 		t.Fatalf("seed without a signer: %v", err)
 	}
 	var count int64
 	db.Model(&models.ChainSignerBinding{}).Where("blockchain_id = ?", blockchainID).Count(&count)
 	if count != 0 {
 		t.Fatal("a network with no configured signer got a binding anyway")
-	}
-}
-
-// Check-then-insert alone would keep sweep_enabled false if sweeping is enabled after first boot.
-func TestSweepEnabledIsProvisionedAndReconciled(t *testing.T) {
-	db, blockchainID := networkFixture(t)
-	assetID := provisioning.DeriveCanonicalAssetID(blockchainID, "native")
-
-	if err := provisioning.Seed(context.Background(), db,
-		[]provisioning.Network{networkWith(blockchainID, nil, false)}, "test-owner"); err != nil {
-		t.Fatalf("seed with sweeping off: %v", err)
-	}
-	if sweepEnabled(t, db, assetID) {
-		t.Fatal("sweeping was enabled without being asked for")
-	}
-
-	if err := provisioning.Seed(context.Background(), db,
-		[]provisioning.Network{networkWith(blockchainID, nil, true)}, "test-owner"); err != nil {
-		t.Fatalf("re-seed with sweeping on: %v", err)
-	}
-	if !sweepEnabled(t, db, assetID) {
-		t.Fatal("sweep_enabled was not reconciled on an existing asset state; " +
-			"the lane would run and select nothing")
-	}
-
-	if err := provisioning.Seed(context.Background(), db,
-		[]provisioning.Network{networkWith(blockchainID, nil, false)}, "test-owner"); err != nil {
-		t.Fatalf("re-seed with sweeping off: %v", err)
-	}
-	if sweepEnabled(t, db, assetID) {
-		t.Fatal("sweep_enabled stayed on after being turned off")
 	}
 }
 
@@ -243,7 +210,7 @@ func TestAnInvalidBindingIsRefusedBeforeItReachesTheSchema(t *testing.T) {
 		binding := testnetBinding()
 		mutate(binding)
 		err := provisioning.Seed(context.Background(), db,
-			[]provisioning.Network{networkWith(blockchainID, binding, false)}, "test-owner")
+			[]provisioning.Network{networkWith(blockchainID, binding)}, "test-owner")
 		if err == nil {
 			t.Fatalf("%s was accepted", name)
 		}
@@ -274,7 +241,7 @@ func TestProvisioningActivatesOnTheDatabaseClock(t *testing.T) {
 	// The process clock moves on; the transaction's database time does not.
 	testutil.MustExec(t, outer, "SELECT pg_sleep(0.05)")
 	if err := provisioning.Seed(context.Background(), outer,
-		[]provisioning.Network{networkWith(blockchainID, testnetBinding(), false)}, "test-owner"); err != nil {
+		[]provisioning.Network{networkWith(blockchainID, testnetBinding())}, "test-owner"); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
 	if err := outer.Commit().Error; err != nil {
@@ -302,13 +269,4 @@ func TestProvisioningActivatesOnTheDatabaseClock(t *testing.T) {
 			t.Errorf("%s activated_at = %s, want the database time %s", stamp.Name, stamp.At.UTC(), started.UTC())
 		}
 	}
-}
-
-func sweepEnabled(t *testing.T, db *gorm.DB, assetID uuid.UUID) bool {
-	t.Helper()
-	var state models.ChainAssetState
-	if err := db.First(&state, "chain_asset_id = ?", assetID).Error; err != nil {
-		t.Fatalf("load the asset state: %v", err)
-	}
-	return state.SweepEnabled
 }

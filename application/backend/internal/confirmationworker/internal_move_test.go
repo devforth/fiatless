@@ -49,9 +49,17 @@ func seedMoveNetwork(t *testing.T, network treasuryNetwork, protocol string) *mo
 		Row().Scan(&m.depositID); err != nil {
 		t.Fatal(err)
 	}
-	mustExec(t, f.db, `
-		UPDATE chain_asset_states SET withdraw_enabled = true, sweep_enabled = true WHERE chain_asset_id = ?`, f.assetID)
+	mustExec(t, f.db, `UPDATE chain_asset_states SET withdraw_enabled = true WHERE chain_asset_id = ?`, f.assetID)
+	m.swept(t, f.assetID)
 	return m
+}
+
+// The asset's policy row, enabled: what admits its sweeps.
+func (m *moveFixture) swept(t *testing.T, asset uuid.UUID) {
+	t.Helper()
+	mustExec(t, m.db, `
+		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, created_by, change_reason)
+		VALUES (?, ?, 1, 'move-test', 'test')`, asset, m.blockchainID)
 }
 
 // An address as effects store it.
@@ -90,9 +98,10 @@ func (m *moveFixture) token(t *testing.T) uuid.UUID {
 		id, m.blockchainID, m.coinID, "token:"+contract, standard, contract)
 	mustExec(t, m.db, `
 		INSERT INTO chain_asset_states (
-			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled, sweep_enabled, allowlist_revision,
+			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled, allowlist_revision,
 			verified_position, verification
-		) VALUES (?, ?, 'active', true, true, true, 1, 0, '{"source": "test"}')`, id, m.blockchainID)
+		) VALUES (?, ?, 'active', true, true, 1, 0, '{"source": "test"}')`, id, m.blockchainID)
+	m.swept(t, id)
 	return id
 }
 

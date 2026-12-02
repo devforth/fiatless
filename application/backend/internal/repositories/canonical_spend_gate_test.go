@@ -279,7 +279,7 @@ func TestSpendGateRefusesANetworkNothingScans(t *testing.T) {
 		&models.ChainAssetState{
 			ChainAssetID: assetID, BlockchainID: blockchainID,
 			State: models.ChainAssetStateActive, DepositEnabled: true,
-			WithdrawEnabled: true, SweepEnabled: false, AllowlistRevision: 1,
+			WithdrawEnabled: true, AllowlistRevision: 1,
 			VerifiedPosition: &verifiedPosition,
 			Verification:     datatypes.JSON([]byte(`{"source":"spend-gate-test"}`)),
 		},

@@ -267,25 +267,13 @@ func readSecretFile(path string) (raw []byte, refused string, err error) {
 	return raw, "", err
 }
 
-// Unset or empty (production.env.reference leaves it empty), a sweep lane is on wherever it may run: mainnet refuses
-// Bitcoin's, Solana's and XRPL's until their re-acceptance, so there they stay off unless set.
-var sweepOnWhenUnset = map[string]bool{
-	"EVM_SWEEP_ENABLED": true, "TRON_SWEEP_ENABLED": true,
-	"BITCOIN_SWEEP_ENABLED": false, "SOLANA_SWEEP_ENABLED": false, "XRPL_SWEEP_ENABLED": false,
-}
-
 // go-envconfig's error names the Go field and quotes the value, which may be a key pasted into the wrong setting:
 // name the setting being read when it failed, and its form.
 func ReadSettings(ctx context.Context, target any) error {
 	var setting string
 	lookup := envconfig.LookuperFunc(func(key string) (string, bool) {
 		setting = key
-		value, set := os.LookupEnv(key)
-		if onMainnet, listed := sweepOnWhenUnset[key]; listed && value == "" &&
-			(onMainnet || Mode(os.Getenv("MODE")) != ModeMainnet) {
-			return "true", true
-		}
-		return value, set
+		return os.LookupEnv(key)
 	})
 	err := envconfig.ProcessWith(ctx, &envconfig.Config{Target: target, Lookuper: lookup})
 	if err == nil {

@@ -203,9 +203,9 @@ func seedEVMNetwork(
 	confirmationworker.MustExec(t, db, `
 		INSERT INTO chain_asset_states (
 			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
-			sweep_enabled, allowlist_revision, verified_position, verification,
+			allowlist_revision, verified_position, verification,
 			created_at, updated_at
-		) VALUES (?, ?, 'active', true, true, false, 1, 1,
+		) VALUES (?, ?, 'active', true, true, 1, 1,
 			'{"test":true}'::jsonb, now(), now())`, assetID, blockchainID)
 	confirmationworker.MustExec(t, db, `
 		INSERT INTO chain_signer_bindings (

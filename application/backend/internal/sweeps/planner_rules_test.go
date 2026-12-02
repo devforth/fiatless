@@ -522,6 +522,96 @@ func TestARefusedRowNeverStopsAPass(t *testing.T) {
 	}
 }
 
+// MONEY-1: an asset sweeps while its policy row is enabled; a person's off keeps the row and plans nothing, by tick or
+// by Sweep now, until it is on again.
+func TestAPolicyRowSwitchedOffPlansNothing(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newPlannerFixture(t, evmPlannerSeed())
+	node := newPlannerEVMNode(f.seed.treasury)
+	planner := f.planner(t, f.evmFamily(node))
+	wallet, address := f.wallet(t, f.native)
+	f.credit(t, wallet, f.native, "25")
+	node.native[common.HexToAddress(address)] = ether(25)
+	swept := func() bool { return len(rowsFrom(f.rows(t), wallet, "sweep")) == 1 }
+
+	testutil.MustExec(t, f.db, `UPDATE chain_sweep_policies SET enabled = false WHERE chain_asset_id = ?`, f.native)
+	if err := planner.Tick(ctx); err != nil || swept() {
+		t.Fatalf("a pass over a row switched off: %v, rows %+v", err, f.rows(t))
+	}
+	if _, err := planner.RunNow(ctx, f.network); err != nil || swept() {
+		t.Fatalf("Sweep now over a row switched off: %v, rows %+v", err, f.rows(t))
+	}
+	// The pass never reads an off asset, not only its write: no node call is spent pricing its wallets.
+	if node.reads != 0 {
+		t.Fatalf("passes over a row switched off priced its wallet %d times, want none", node.reads)
+	}
+	testutil.MustExec(t, f.db, `UPDATE chain_sweep_policies SET enabled = true WHERE chain_asset_id = ?`, f.native)
+	if err := planner.Tick(ctx); err != nil || !swept() {
+		t.Fatalf("a pass once the row is on again: %v, rows %+v", err, f.rows(t))
+	}
+}
+
+// A node read that switches the asset's row off first: a person's off landing while the pass prices its wallet.
+type switchingOffNode struct {
+	*plannerEVMNode
+	off func()
+}
+
+func (n switchingOffNode) BalanceAtCanonicalHash(ctx context.Context, address common.Address, block common.Hash) (
+	*big.Int, error,
+) {
+	n.off()
+	return n.plannerEVMNode.BalanceAtCanonicalHash(ctx, address, block)
+}
+
+// MONEY-1: the pass read the row on, then a person switched it off while the wallet was priced. The write holds the
+// row FOR SHARE and finds it off, so nothing is queued.
+func TestARowSwitchedOffWhileItsWalletIsPricedQueuesNothing(t *testing.T) {
+	t.Parallel()
+	f := newPlannerFixture(t, evmPlannerSeed())
+	node := newPlannerEVMNode(f.seed.treasury)
+	wallet, address := f.wallet(t, f.native)
+	f.credit(t, wallet, f.native, "25")
+	node.native[common.HexToAddress(address)] = ether(25)
+	family := f.evmFamily(node)
+	family.Node = switchingOffNode{plannerEVMNode: node, off: func() {
+		testutil.MustExec(t, f.db, `UPDATE chain_sweep_policies SET enabled = false WHERE chain_asset_id = ?`, f.native)
+	}}
+	outcome, err := f.planner(t, family).RunNow(context.Background(), f.network)
+	if err != nil || node.reads == 0 || len(rowsFrom(f.rows(t), wallet, "sweep")) != 0 ||
+		outcome.Reasons[ReasonWaiting] != 1 {
+		t.Fatalf("a row switched off mid-pass: %+v (%v) after %d reads, rows %+v", outcome, err, node.reads, f.rows(t))
+	}
+}
+
+// The pass reads its policies, then its assets: an off landing between the two keeps the asset out of the pass, so no
+// node call is spent pricing its wallets.
+func TestAnOffAfterThePassReadItsPoliciesPricesNothing(t *testing.T) {
+	t.Parallel()
+	f := newPlannerFixture(t, evmPlannerSeed())
+	node := newPlannerEVMNode(f.seed.treasury)
+	planner := f.planner(t, f.evmFamily(node))
+	wallet, address := f.wallet(t, f.native)
+	f.credit(t, wallet, f.native, "25")
+	node.native[common.HexToAddress(address)] = ether(25)
+	switched := false
+	// The policies' refresh ends with the switches' read.
+	if err := f.runtime.Callback().Row().After("gorm:row").Register("test:off-after-the-refresh", func(tx *gorm.DB) {
+		if !switched && strings.Contains(tx.Statement.SQL.String(), "FROM chain_sweep_switches WHERE blockchain_id IN") {
+			switched = true
+			testutil.MustExec(t, f.db, `UPDATE chain_sweep_policies SET enabled = false WHERE chain_asset_id = ?`, f.native)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	outcome, err := planner.RunNow(context.Background(), f.network)
+	if err != nil || !switched || node.reads != 0 || len(rowsFrom(f.rows(t), wallet, "sweep")) != 0 {
+		t.Fatalf("an off after the policies' read: %+v (%v), switched %t, %d reads, rows %+v", outcome, err, switched,
+			node.reads, f.rows(t))
+	}
+}
+
 // SWEEP-INTERVAL: auto sweep plans a network once per interval, and not at all while off; Sweep now passes both.
 func TestAnIntervalPacesAutoSweepButNotSweepNow(t *testing.T) {
 	t.Parallel()

@@ -275,17 +275,14 @@ func (c *tronChain) buildSweepLane(bundle *tronruntime.Bundle) (*tronoutbound.Sw
 	networkID := bundle.NetworkID()
 	reference := c.canonicalReference()
 	// Decide without the database first: a chain whose Init never ran has none.
-	if !c.cfg.Sweep.Enabled || c.halt != nil {
+	if c.halt != nil {
 		return nil, nil, nil
 	}
 	if c.grpcClient == nil {
 		return nil, nil, errors.New("Tron sweeping requires an initialized node client")
 	}
-	if err := refuseUnpolicedSweepAssets(c.deps.DB, networkID, "Tron"); err != nil {
-		return nil, nil, err
-	}
-	// The bundle parameter, not c.bundle: Provision assigns that only after this returns. On when unset, the lane is
-	// left out and named on /readyz rather than taking the chain's deposits down with it.
+	// The bundle parameter, not c.bundle: Provision assigns that only after this returns. The lane is left out and
+	// named on /readyz and the network page rather than taking the chain's deposits down with it.
 	if err := tronSweepHistoryGate(bundle.HasHistory()); err != nil {
 		c.sweepSkipped = err.Error()
 		applog.L().Error("Tron sweep lane skipped", "reason", c.sweepSkipped)
@@ -601,7 +598,7 @@ func (c *tronChain) SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener {
 	if c.bundle == nil {
 		return nil
 	}
-	return plannerOpeners(c.sweepPlanner, c.bundle.NetworkID())
+	return plannerOpeners(c.sweepPlanner, c.sweepSkipped, c.bundle.NetworkID())
 }
 
 func (c *tronChain) TokenDescribers() map[uuid.UUID]tokenmeta.Describer {
@@ -805,7 +802,7 @@ func publicEndpoint(address string) bool {
 func tronSweepHistoryGate(hasHistory bool) error {
 	if !hasHistory {
 		return errors.New(
-			"TRON_SWEEP_ENABLED=true but no Tron history lane is composed: the sweep lane selects only deposit " +
+			"no Tron history lane is composed: the sweep lane selects only deposit " +
 				"wallets the node's freshness probe certified, and none runs here")
 	}
 	return nil

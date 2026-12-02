@@ -226,7 +226,7 @@ func evmCapabilityChain(
 	return &evmChain{
 		cfg: evmConfig{
 			Mode:  config.ModeTestnet,
-			Sweep: validEVMSweepConfig(),
+			Sweep: evmSweepConfig{},
 		},
 		// Provision sets it from the bundle before it composes the lanes.
 		sweepReorgDepth: 64,

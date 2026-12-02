@@ -50,7 +50,7 @@ func newKindsFixture(t *testing.T) *kindsFixture {
 		f.network, chain, string(models.TronTestnetNile))
 	if err := provisioning.Seed(context.Background(), db, []provisioning.Network{{
 		BlockchainID: f.network, Namespace: "tron", Reference: "0x" + suffix,
-		NativeDecimals: 6, RequiredConfirmations: 1, SweepEnabled: true,
+		NativeDecimals: 6, RequiredConfirmations: 1,
 		ProvisioningReason: "kinds test", VerificationSource: "test",
 	}}, "kinds-test"); err != nil {
 		t.Fatalf("provision the network: %v", err)
@@ -71,9 +71,9 @@ func newKindsFixture(t *testing.T) *kindsFixture {
 		f.token, f.network, tokenCoin, "tron:trc20:"+kindsToken, kindsToken)
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_asset_states (
-			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled, sweep_enabled,
+			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
 			allowlist_revision, verified_position, verification
-		) VALUES (?, ?, 'active', true, true, true, 1, 0, '{"source":"test"}'::jsonb)`, f.token, f.network)
+		) VALUES (?, ?, 'active', true, true, 1, 0, '{"source":"test"}'::jsonb)`, f.token, f.network)
 	f.nativeAccount, f.tokenAccount = f.fund(t, f.native), f.fund(t, f.token)
 	for _, asset := range []uuid.UUID{f.native, f.token} {
 		testutil.MustExec(t, db, `

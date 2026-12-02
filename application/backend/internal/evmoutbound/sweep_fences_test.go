@@ -29,9 +29,9 @@ func TestASweepFollowsItsAssetsSweepingAndPolicyNotItsPayouts(t *testing.T) {
 		"payouts off": {
 			changes: []string{`UPDATE chain_asset_states SET withdraw_enabled = false WHERE blockchain_id = ?`},
 			want:    "broadcast/1/"},
-		// The schema takes sweeping off only with the policy.
-		"sweeping off": {changes: []string{`DELETE FROM chain_sweep_policies WHERE blockchain_id = ?`,
-			`UPDATE chain_asset_states SET sweep_enabled = false WHERE blockchain_id = ?`}, want: ended},
+		// MONEY-1: a person's off keeps the row and switches it off.
+		"sweeping off": {changes: []string{`UPDATE chain_sweep_policies SET enabled = false WHERE blockchain_id = ?`},
+			want: ended},
 		"its policy removed": {
 			changes: []string{`DELETE FROM chain_sweep_policies WHERE blockchain_id = ?`}, want: ended},
 	} {

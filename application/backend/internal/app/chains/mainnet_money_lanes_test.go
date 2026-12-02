@@ -39,7 +39,6 @@ func TestMainnetComposesThePilotMoneyLanes(t *testing.T) {
 			"BSC_NODE_URL":         evmCompositionNodeFor(t, 56),
 			"BSC_RPS":              "50",
 			"EVM_OUTBOUND_ENABLED": "true",
-			"EVM_SWEEP_ENABLED":    "true",
 		}, config.ModeMainnet)
 		if err := chain.Provision(context.Background()); err != nil {
 			t.Fatalf("mainnet Ethereum and BSC refused their money lanes: %v", err)
@@ -55,22 +54,20 @@ func TestMainnetComposesThePilotMoneyLanes(t *testing.T) {
 		requireMainnetMoneyLanes(t, owner, chain, "0x742d35Cc6634C0532925a3b844Bc454e4438f44e", ethereum, bsc)
 	})
 
-	// A treasury the operator funds by hand pays out without a sweep lane, as on testnet.
-	t.Run("ethereum payouts without sweeping", func(t *testing.T) {
+	// OPS-1: the sweep lane composes with no setting; a network's Auto sweep row is the only off.
+	t.Run("ethereum sweeps with no setting", func(t *testing.T) {
 		owner := testutil.NewPostgresDB(t)
 		seedBuiltinBindingNetworks(t, owner)
 		ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
 		auditMainnetEVM(t, owner, map[uuid.UUID]int64{ethereum: 1})
 		chain := loadEVMChain(t, runtimeRoleDB(t, owner), evmCompositionNodeFor(t, 1), map[string]string{
 			"EVM_OUTBOUND_ENABLED": "true",
-			// On when unset (config.ReadSettings): turned off by hand.
-			"EVM_SWEEP_ENABLED": "false",
 		}, config.ModeMainnet)
 		if err := chain.Provision(context.Background()); err != nil {
-			t.Fatalf("mainnet Ethereum refused payouts without a sweep lane: %v", err)
+			t.Fatalf("mainnet Ethereum refused its money lanes: %v", err)
 		}
-		if chain.withdrawalWorker == nil || chain.sweepWorker != nil {
-			t.Fatalf("composed payouts=%v sweeping=%v, want payouts alone",
+		if chain.withdrawalWorker == nil || chain.sweepWorker == nil {
+			t.Fatalf("composed payouts=%v sweeping=%v, want both",
 				chain.withdrawalWorker != nil, chain.sweepWorker != nil)
 		}
 	})
@@ -85,7 +82,6 @@ func TestMainnetComposesThePilotMoneyLanes(t *testing.T) {
 			"TRON_SOLIDITY_NODE_ADDRESS": node,
 			"TRONSCAN_BASE_URL":          "http://127.0.0.1:1",
 			"TRON_OUTBOUND_ENABLED":      "true",
-			"TRON_SWEEP_ENABLED":         "true",
 		}
 		first := loadTronChain(t, db, node, environment, config.ModeMainnet)
 		seedSignerBinding(t, owner, networkID, first)

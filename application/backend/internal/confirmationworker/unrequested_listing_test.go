@@ -66,7 +66,7 @@ func TestAnAssetActiveAgainRaisesWhatArrivedWhileItWasNot(t *testing.T) {
 			return
 		}
 		mustExec(t, f.db, `UPDATE chain_asset_states SET state = 'quarantined', reason_code = 'delisted_by_operator',
-		                    deposit_enabled = false, withdraw_enabled = false, sweep_enabled = false
+		                    deposit_enabled = false, withdraw_enabled = false
 		                    WHERE chain_asset_id = ?`, f.second)
 	}
 	quarantine("quarantined")

@@ -8,13 +8,15 @@ import { CONSOLE_API_BASE, onMainnet, requireAction } from "./fiatless.js";
 export const COINS_SQL = `SELECT id, code, name, symbol FROM public.coins ORDER BY symbol, code`;
 
 // Each asset on this mode's networks; sweeping counts only while the network's auto sweep is on. Not chains.is_active:
-// composition raises it, so it would hide what was provisioned without composing (a test, the review harness).
+// composition raises it, so it would hide what was provisioned without composing (a test, the review harness). An asset
+// sweeps on its enabled policy row; Bitcoin's native, which keeps its minimum in its own setting, while it is active.
 export const DEPLOYMENTS_SQL = `
   SELECT deployment.chain_asset_id AS id, deployment.coin_id, deployment.blockchain_id AS network_id,
          network.name AS network_name, network.network, family.code AS chain_code,
          deployment.standard, deployment.decimals, deployment.identity, deployment.state,
          deployment.deposit_enabled AS deposit, deployment.withdraw_enabled AS withdraw,
-         deployment.sweep_enabled AND NOT EXISTS (
+         (deployment.sweep_enabled OR (family.code = 'bitcoin' AND deployment.standard = 'native'
+                                        AND deployment.state = 'active')) AND NOT EXISTS (
            SELECT 1 FROM public.chain_sweep_switches AS switch
             WHERE switch.blockchain_id = deployment.blockchain_id AND NOT switch.enabled) AS sweep
     FROM public.chain_asset_deployments AS deployment

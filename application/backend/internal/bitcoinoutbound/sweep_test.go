@@ -108,7 +108,7 @@ func (f *outboundFixture) sweepNetwork() SweepNetwork {
 }
 
 func (f *outboundFixture) sweepSettings() SweepSettings {
-	return SweepSettings{Enabled: true, MinimumSweepSat: 10_000}
+	return SweepSettings{MinimumSweepSat: 10_000}
 }
 
 func TestAConsolidationGathersDepositCoinsIntoTheTreasury(t *testing.T) {

@@ -297,7 +297,7 @@ func seedRuntimeCapabilityStandards(
 		if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
 			ChainAssetID: assetID, BlockchainID: fixture.NetworkID,
 			State: models.ChainAssetStateActive, DepositEnabled: true,
-			WithdrawEnabled: true, SweepEnabled: true, AllowlistRevision: 1,
+			WithdrawEnabled: true, AllowlistRevision: 1,
 			VerifiedPosition: &verifiedPosition,
 			Verification:     datatypes.JSON([]byte(`{"fixture":true}`)),
 		}).Error; err != nil {
@@ -447,7 +447,7 @@ func seedSweepEnabledERC20(
 	if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
 		ChainAssetID: assetID, BlockchainID: fixture.NetworkID,
 		State: models.ChainAssetStateActive, DepositEnabled: true,
-		WithdrawEnabled: true, SweepEnabled: true, AllowlistRevision: 1,
+		WithdrawEnabled: true, AllowlistRevision: 1,
 		VerifiedPosition: &verifiedPosition,
 		Verification:     datatypes.JSON([]byte(`{"fixture":true}`)),
 	}).Error; err != nil {

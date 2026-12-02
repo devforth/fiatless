@@ -92,7 +92,6 @@ func TestAnUnrequestedArrivalReachesTheMetricsAndAnAcceptedOneTheSweepAlert(t *t
 	}
 	// Both assets are swept, so DepositsNotSwept would see a credited deposit of either.
 	for _, asset := range []uuid.UUID{native, token} {
-		mustSeed(t, db, `UPDATE chain_asset_states SET sweep_enabled = true WHERE chain_asset_id = ?`, asset)
 		mustSeed(t, db, `
 			INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, created_by, change_reason)
 			VALUES (?, ?, 1, 'metrics-test', 'pilot assets are swept')`, asset, blockchainID)
@@ -174,8 +173,9 @@ func TestAnUnrequestedArrivalReachesTheMetricsAndAnAcceptedOneTheSweepAlert(t *t
 		return rendered
 	}
 	open := fmt.Sprintf(`fiatless_unrequested_arrivals_open{network="eth-%s",network_id="%s"} `, suffix, blockchainID)
-	unswept := fmt.Sprintf(`fiatless_deposit_unswept_seconds{asset_id="%s",network="eth-%s",network_id="%s"}`, token,
-		suffix, blockchainID)
+	unswept := fmt.Sprintf(
+		`fiatless_deposit_unswept_seconds{asset_id="%s",auto_sweep="on",network="eth-%s",network_id="%s"}`,
+		token, suffix, blockchainID)
 	if rendered := render(); !strings.Contains(rendered, open+"2\n") || strings.Contains(rendered, unswept) {
 		t.Fatalf("want two open incidents and no unswept token deposit before the accept:\n%s", rendered)
 	}

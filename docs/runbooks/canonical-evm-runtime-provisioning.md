@@ -34,9 +34,9 @@ enable a mainnet network.
 - `MODE` must be exactly `testnet` or `mainnet`. It is the one root authority
   for every chain; no chain-specific setting may override it. Configuration is
   validated before opening the database and is revalidated by `App.New`.
-- `EVM_OUTBOUND_ENABLED` and `EVM_SWEEP_ENABLED` compose on mainnet
-  as on testnet; payouts without a sweep lane draw on a treasury you fund
-  yourself. Mainnet mounts no sweep route, so its sweep policies are set with
+- `EVM_OUTBOUND_ENABLED` composes payouts on mainnet as on testnet, and the
+  sweep lane composes with no setting; a network's Auto sweep is its only
+  off, and payouts with it off draw on a treasury you fund yourself. Mainnet mounts no sweep route, so its sweep policies are set with
   `fiatless set-sweep-policy` (`listing-a-token.md`, Sweeping). Canonical provisioning occurs before
   wallet allocation is composed. The admitted task set must contain only the
   exact `canonical-evm-*` plan described below.
@@ -109,7 +109,7 @@ Record a redacted environment manifest and resolve every shared setting listed
 below in your own sign-off record. At minimum:
 
 - set `MODE=mainnet` for a mainnet activation;
-- record `EVM_SWEEP_ENABLED` and `EVM_OUTBOUND_ENABLED`. Payouts and sweeps
+- record `EVM_OUTBOUND_ENABLED`. Payouts and sweeps
   price their transfers within each network's fee policy, immutable revisions
   in `evm_fee_policies`, the newest read at each start. A built-in network's
   first revision is its compiled default, written at its first start (Ethereum
@@ -1349,7 +1349,7 @@ approved.
 During the controlled window:
 
 1. deploy the reviewed manifest with exact `MODE=mainnet`,
-   the reviewed `EVM_SWEEP_ENABLED` and `EVM_OUTBOUND_ENABLED`, each network's
+   the reviewed `EVM_OUTBOUND_ENABLED`, each network's
    confirmation depth setting where set (section 4), all shared canonical values, and the
    complete intended built-in/dynamic network set, including the two
    deployment-owned dynamic catalogs;

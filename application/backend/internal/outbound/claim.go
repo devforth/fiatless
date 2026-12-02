@@ -28,7 +28,7 @@ const (
 // FOR SHARE, not FOR UPDATE: settlement and reorg lock the withdrawal FOR UPDATE and must not wait on signing.
 // assetPredicate is spliced in as SQL: package-level constants only, never input.
 // A revision only adds assets, so a payout pinned to an earlier one stays payable while its asset is enabled.
-// A sweep signs only while its asset's policy stands, locked like the asset's state.
+// A sweep signs only while its asset's policy row is enabled, locked like the asset's state: an off waits for it.
 func ExecutionSource(assetPredicate string) string {
 	return `
 		  FROM withdrawals AS withdrawal
@@ -40,7 +40,7 @@ func ExecutionSource(assetPredicate string) string {
 		  JOIN chain_asset_states AS asset_state
 		    ON asset_state.chain_asset_id = asset.id
 		   AND asset_state.state = 'active'
-		   AND CASE WHEN withdrawal.kind = 'sweep' THEN asset_state.sweep_enabled ELSE asset_state.withdraw_enabled END
+		   AND (withdrawal.kind = 'sweep' OR asset_state.withdraw_enabled)
 		   AND asset_state.allowlist_revision >= withdrawal.allowlist_revision
 		  JOIN chain_assets AS native_asset
 		    ON native_asset.blockchain_id = withdrawal.blockchain_id
@@ -59,7 +59,7 @@ func ExecutionSource(assetPredicate string) string {
 		       SELECT 1 FROM chain_asset_states AS swept_state
 		         JOIN chain_sweep_policies AS policy
 		           ON policy.chain_asset_id = swept_state.chain_asset_id
-		          AND policy.blockchain_id = swept_state.blockchain_id
+		          AND policy.blockchain_id = swept_state.blockchain_id AND policy.enabled
 		        WHERE swept_state.chain_asset_id = withdrawal.chain_asset_id
 		          AND swept_state.blockchain_id = withdrawal.blockchain_id
 		          FOR SHARE))

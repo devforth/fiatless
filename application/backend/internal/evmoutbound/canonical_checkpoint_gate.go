@@ -223,8 +223,7 @@ func lockCanonicalSendAdmission(
 		    ON asset_state.chain_asset_id = asset.id
 		   AND asset_state.blockchain_id = asset.blockchain_id
 		   AND asset_state.state = 'active'
-		   AND CASE WHEN withdrawal.kind = 'sweep' THEN asset_state.sweep_enabled
-		            ELSE asset_state.withdraw_enabled END
+		   AND (withdrawal.kind = 'sweep' OR asset_state.withdraw_enabled)
 		   AND asset_state.allowlist_revision >= withdrawal.allowlist_revision
 		  JOIN chain_assets AS native_asset
 		    ON native_asset.blockchain_id = withdrawal.blockchain_id
@@ -273,6 +272,15 @@ func lockCanonicalSendAdmission(
 		   AND withdrawal.tx_hash IS NULL
 		   AND withdrawal.broadcast_at IS NULL
 		   AND withdrawal.allowlist_revision <= ?
+		   -- As outbound.ExecutionSource holds it: the asset's state, then its enabled policy row.
+		   AND (withdrawal.kind <> 'sweep' OR EXISTS (
+		       SELECT 1 FROM chain_asset_states AS swept_state
+		         JOIN chain_sweep_policies AS policy
+		           ON policy.chain_asset_id = swept_state.chain_asset_id
+		          AND policy.blockchain_id = swept_state.blockchain_id AND policy.enabled
+		        WHERE swept_state.chain_asset_id = withdrawal.chain_asset_id
+		          AND swept_state.blockchain_id = withdrawal.blockchain_id
+		          FOR SHARE))
 		   AND asset_state.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("withdrawal.blockchain_id")+`
 		   AND (
 		       configured_chain.code IN ('ethereum', 'bsc') OR

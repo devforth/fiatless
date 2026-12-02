@@ -109,7 +109,9 @@ func custodyTotalsCheck(marker string) (string, error) {
 const owedFromHistory = `
 SELECT credit.id
   FROM chain_effects AS credit
+  -- A row switched off owes nothing; before version 189 a row had no switch and owed while present.
   JOIN chain_sweep_policies AS policy ON policy.chain_asset_id = credit.chain_asset_id
+   AND to_jsonb(policy) ->> 'enabled' IS DISTINCT FROM 'false'
   JOIN deposit_wallets AS deposit ON deposit.wallet_id = credit.wallet_id
   JOIN chain_events AS event ON event.id = credit.event_id AND event.blockchain_id = credit.blockchain_id
   JOIN chain_transactions AS chain_tx ON chain_tx.id = event.chain_transaction_id

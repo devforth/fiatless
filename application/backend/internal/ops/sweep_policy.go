@@ -148,13 +148,11 @@ func setSweepPolicy(
 			Standard     string    `gorm:"column:standard"`
 			Decimals     *int      `gorm:"column:decimals"`
 			State        string    `gorm:"column:state"`
-			SweepEnabled bool      `gorm:"column:sweep_enabled"`
 			Namespace    string    `gorm:"column:namespace"`
 		}
 		found := tx.Raw(`
 			SELECT asset_state.blockchain_id, asset.asset_key, asset.standard,
-			       asset.decimals, asset_state.state, asset_state.sweep_enabled,
-			       identity.namespace
+			       asset.decimals, asset_state.state, identity.namespace
 			  FROM chain_asset_states AS asset_state
 			  JOIN chain_assets AS asset
 			    ON asset.id = asset_state.chain_asset_id
@@ -188,7 +186,7 @@ func setSweepPolicy(
 			}
 		}
 
-		// A token sweep is funded by a native leg; KEY SHARE stops a concurrent removal of the native policy.
+		// A token sweep is funded by a native leg; SHARE waits out the native's off, an UPDATE KEY SHARE never sees.
 		if asset.Standard != string(models.AssetStandardNative) {
 			var nativePolicies []uuid.UUID
 			if err := tx.Raw(`
@@ -197,8 +195,8 @@ func setSweepPolicy(
 				  JOIN chain_assets AS native
 				    ON native.id = policy.chain_asset_id
 				   AND native.blockchain_id = policy.blockchain_id
-				 WHERE policy.blockchain_id = ? AND native.standard = 'native'
-				   FOR KEY SHARE OF policy
+				 WHERE policy.blockchain_id = ? AND native.standard = 'native' AND policy.enabled
+				   FOR SHARE OF policy
 			`, asset.BlockchainID).Scan(&nativePolicies).Error; err != nil {
 				return fmt.Errorf("check the native sweep policy: %w", err)
 			}
@@ -217,29 +215,21 @@ func setSweepPolicy(
 		var before struct {
 			Minimum *string `gorm:"column:minimum_sweep_amount"`
 			Retain  *string `gorm:"column:retain_amount"`
+			Enabled bool    `gorm:"column:enabled"`
 		}
 		if err := tx.Raw(`
 			SELECT minimum_sweep_amount::text AS minimum_sweep_amount,
-			       retain_amount::text AS retain_amount
+			       retain_amount::text AS retain_amount, enabled
 			  FROM chain_sweep_policies WHERE chain_asset_id = ?
 		`, request.ChainAssetID).Scan(&before).Error; err != nil {
 			return fmt.Errorf("load the current sweep policy: %w", err)
 		}
 
-		// The capability first: the policy's trigger refuses a row on an asset without it.
-		if !asset.SweepEnabled {
-			if err := tx.Exec(`
-				UPDATE chain_asset_states
-				   SET sweep_enabled = TRUE, updated_at = clock_timestamp()
-				 WHERE chain_asset_id = ?
-			`, request.ChainAssetID).Error; err != nil {
-				return fmt.Errorf("grant the sweep capability: %w", err)
-			}
-		}
-		// A default never overwrites: two replicas racing write one row and one audit row.
+		// A default never overwrites: two replicas racing write one row and one audit row. A person's set turns a row
+		// that was switched off back on.
 		conflict := `ON CONFLICT (chain_asset_id) DO UPDATE
 			   SET minimum_sweep_amount = EXCLUDED.minimum_sweep_amount,
-			       retain_amount = EXCLUDED.retain_amount,
+			       retain_amount = EXCLUDED.retain_amount, enabled = true,
 			       created_by = EXCLUDED.created_by,
 			       change_reason = EXCLUDED.change_reason`
 		actorType := ""
@@ -270,7 +260,7 @@ func setSweepPolicy(
 			TargetType: "chain_asset",
 			TargetID:   request.ChainAssetID.String(),
 			Before: map[string]any{
-				"sweep_enabled":        asset.SweepEnabled,
+				"sweep_enabled":        before.Enabled,
 				"minimum_sweep_amount": before.Minimum,
 				"retain_amount":        before.Retain,
 			},
@@ -332,6 +322,7 @@ func RemoveSweepPolicy(
 			Minimum      string    `gorm:"column:minimum_sweep_amount"`
 			Retain       string    `gorm:"column:retain_amount"`
 		}
+		// The row locked before the tokens are read: a token's set waits on it FOR SHARE.
 		found := tx.Raw(`
 			SELECT policy.blockchain_id, asset.asset_key, asset.standard,
 			       policy.minimum_sweep_amount::text AS minimum_sweep_amount,
@@ -341,7 +332,7 @@ func RemoveSweepPolicy(
 			    ON asset.id = asset_state.chain_asset_id
 			   AND asset.blockchain_id = asset_state.blockchain_id
 			  JOIN chain_sweep_policies AS policy
-			    ON policy.chain_asset_id = asset_state.chain_asset_id
+			    ON policy.chain_asset_id = asset_state.chain_asset_id AND policy.enabled
 			 WHERE asset_state.chain_asset_id = ?
 			   FOR UPDATE OF asset_state, policy
 		`, request.ChainAssetID).Scan(&policy)
@@ -360,7 +351,7 @@ func RemoveSweepPolicy(
 				  JOIN chain_assets AS token
 				    ON token.id = token_policy.chain_asset_id
 				   AND token.blockchain_id = token_policy.blockchain_id
-				 WHERE token_policy.blockchain_id = ? AND token.standard <> 'native'
+				 WHERE token_policy.blockchain_id = ? AND token.standard <> 'native' AND token_policy.enabled
 				 ORDER BY token.asset_key
 			`, policy.BlockchainID).Scan(&tokens).Error; err != nil {
 				return fmt.Errorf("check token sweep policies: %w", err)
@@ -370,17 +361,10 @@ func RemoveSweepPolicy(
 			}
 		}
 
-		// The policy first: its trigger refuses withdrawing the capability under it.
-		if err := tx.Exec(`DELETE FROM chain_sweep_policies WHERE chain_asset_id = ?`,
+		// Off keeps the row and its amounts: a person's set turns it back on.
+		if err := tx.Exec(`UPDATE chain_sweep_policies SET enabled = false WHERE chain_asset_id = ?`,
 			request.ChainAssetID).Error; err != nil {
-			return fmt.Errorf("delete the sweep policy: %w", err)
-		}
-		if err := tx.Exec(`
-			UPDATE chain_asset_states
-			   SET sweep_enabled = FALSE, updated_at = clock_timestamp()
-			 WHERE chain_asset_id = ?
-		`, request.ChainAssetID).Error; err != nil {
-			return fmt.Errorf("withdraw the sweep capability: %w", err)
+			return fmt.Errorf("switch the sweep policy off: %w", err)
 		}
 		// A person's decision: the network's default never puts the policy back.
 		if err := tx.Exec(`

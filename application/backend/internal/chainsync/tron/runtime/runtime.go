@@ -108,7 +108,7 @@ func New(db *gorm.DB, rpc tron.RPC, network Network, config Config) (*Bundle, er
 		},
 	}, chainruntime.Network{
 		BlockchainID: network.BlockchainID, Reference: network.Reference,
-		Signer: network.Signer, OperatorOwnsSweep: true,
+		Signer: network.Signer,
 	}, config.shared())
 	if err != nil {
 		return nil, err

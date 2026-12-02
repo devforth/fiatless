@@ -97,7 +97,7 @@ func seedExternalAssetFixture(t *testing.T, db *gorm.DB, chainCode string, decim
 	verifiedPosition := int64(1)
 	if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
 		ChainAssetID: assetID, BlockchainID: networkID,
-		State: models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true, SweepEnabled: true,
+		State: models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
 		AllowlistRevision: 1, VerifiedPosition: &verifiedPosition,
 		Verification: datatypes.JSON([]byte(`{"test":true}`)),
 	}).Error; err != nil {
@@ -751,7 +751,7 @@ func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 	leaseExpiresAt := now.Add(time.Minute)
 	if err := db.Model(&models.ChainAssetState{}).Where("chain_asset_id = ?", fixture.AssetID).Updates(map[string]any{
 		"state": models.ChainAssetStateQuarantined, "reason_code": "test_quarantine",
-		"deposit_enabled": false, "withdraw_enabled": false, "sweep_enabled": false,
+		"deposit_enabled": false, "withdraw_enabled": false,
 	}).Error; err != nil {
 		t.Fatalf("quarantine asset: %v", err)
 	}
@@ -766,7 +766,7 @@ func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 	verifiedPosition := int64(2)
 	if err := db.Model(&models.ChainAssetState{}).Where("chain_asset_id = ?", fixture.AssetID).Updates(map[string]any{
 		"state": models.ChainAssetStateActive, "reason_code": nil,
-		"deposit_enabled": true, "withdraw_enabled": true, "sweep_enabled": true,
+		"deposit_enabled": true, "withdraw_enabled": true,
 		"verified_position": verifiedPosition,
 	}).Error; err != nil {
 		t.Fatalf("reactivate asset: %v", err)

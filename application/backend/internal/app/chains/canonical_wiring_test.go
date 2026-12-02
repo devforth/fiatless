@@ -5,11 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/uuid"
 	"github.com/sethvargo/go-envconfig"
 	"gorm.io/gorm"
 
-	"fiatless/internal/bitcoinoutbound"
 	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
 	solanaruntime "fiatless/internal/chainsync/solana/runtime"
 	xrplruntime "fiatless/internal/chainsync/xrpl/runtime"
@@ -141,35 +139,6 @@ func TestCanonicalReferencesFollowTheProcessMode(t *testing.T) {
 				t.Fatal("mainnet and testnet share a CAIP-2 reference")
 			}
 		})
-	}
-}
-
-func TestMainnetBitcoinRefusesWithdrawalsWithoutASweep(t *testing.T) {
-	t.Parallel()
-	networkID := uuid.New()
-	chain := &bitcoinChain{cfg: bitcoinConfig{
-		Mode:     config.ModeMainnet,
-		Outbound: bitcoinoutbound.TaskConfig{Enabled: true},
-	}}
-	_, _, err := chain.buildSweepWorker(networkID, nil)
-	if err == nil {
-		t.Fatal("mainnet Bitcoin accepted withdrawals with no consolidation lane")
-	}
-	if !strings.Contains(err.Error(), "BITCOIN_SWEEP_ENABLED") {
-		t.Fatalf("refused with %q, which does not name the setting to change", err)
-	}
-
-	testnet := &bitcoinChain{cfg: bitcoinConfig{
-		Mode:     config.ModeTestnet,
-		Outbound: bitcoinoutbound.TaskConfig{Enabled: true},
-	}}
-	if _, _, err := testnet.buildSweepWorker(networkID, nil); err != nil {
-		t.Fatalf("testnet Bitcoin was forced to sweep: %v", err)
-	}
-
-	depositOnly := &bitcoinChain{cfg: bitcoinConfig{Mode: config.ModeMainnet}}
-	if _, _, err := depositOnly.buildSweepWorker(networkID, nil); err != nil {
-		t.Fatalf("a mainnet deposit-only deployment was refused: %v", err)
 	}
 }
 

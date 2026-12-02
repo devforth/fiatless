@@ -42,8 +42,6 @@ func SeedEVMCanonical(ctx context.Context, db *gorm.DB, networks []Network, owne
 			RequiredConfirmations: network.RequiredConfirmations,
 			ProvisioningReason:    provisioningReason,
 			VerificationSource:    verificationSource,
-			// The operator owns the sweep capability; a reconcile would undo their policy.
-			OperatorOwnsSweep: true,
 		})
 	}
 	return shared.Seed(ctx, db, sharedNetworks, owner)

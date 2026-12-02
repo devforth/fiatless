@@ -49,6 +49,8 @@ export type SweepAsset = {
 export type SweepState = {
   network_id: string;
   lane_enabled: boolean;
+  // Why this deployment left the network's lane out, when it did for a reason (no history lane).
+  lane_reason: string | null;
   auto_sweep: boolean;
   // Auto sweep's pace in minutes; null opens a pass on every tick.
   interval_minutes: number | null;
@@ -138,6 +140,12 @@ export async function setSweepSwitch(networkId: string, enabled: boolean, reason
 export async function setSweepInterval(networkId: string, minutes: number, reason: string): Promise<SweepSwitchAnswer> {
   return answerOf(await fetch(`/admin/api/sweeps/networks/${encodeURIComponent(networkId)}/interval`,
     postJSON({ interval_minutes: minutes, reason })));
+}
+
+/** Why Auto sweep cannot run here, in a few words: the backend's reason up to its first colon, or the deployment. */
+export function notRunningText(reason: string | null | undefined): string {
+  const lead = reason?.split(":")[0]?.trim();
+  return lead ? `Not running: ${lead}` : "Not running in this deployment";
 }
 
 /** Auto sweep's pace in words: "No interval" when none is set. */

@@ -126,7 +126,7 @@ var operatorOperationBodies = map[string]openAPIBodies{
 		"200": sweeps.AssetPolicyResponse{}, "409": doorRefusal{},
 	}},
 	"setAutoSweep": {request: sweeps.SetNetworkSwitchRequest{}, responses: map[string]any{
-		"200": sweeps.NetworkSwitchResponse{},
+		"200": sweeps.NetworkSwitchResponse{}, "409": doorRefusal{},
 	}},
 	"listKnownEVMChains": {nilSlices: true, responses: map[string]any{
 		"200": blockchains.GetAvailableEVMChainsResponse{},

@@ -110,7 +110,7 @@ func newPlannerFixture(t *testing.T, seed plannerSeed) *plannerFixture {
 	if err := provisioning.Seed(context.Background(), db, []provisioning.Network{{
 		BlockchainID: network, Namespace: seed.namespace, Reference: seed.reference,
 		NativeDecimals: seed.nativeDecimals, RequiredConfirmations: 1, ProvisioningReason: "planner test",
-		VerificationSource: "test", SweepEnabled: true,
+		VerificationSource: "test",
 	}}, "planner-test"); err != nil {
 		t.Fatalf("provision %s: %v", seed.name, err)
 	}
@@ -161,8 +161,8 @@ func newPlannerFixture(t *testing.T, seed plannerSeed) *plannerFixture {
 			seed.tokenDecimals, identity, seed.token)
 		testutil.MustExec(t, db, `
 			INSERT INTO chain_asset_states (chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
-			       sweep_enabled, allowlist_revision, verified_position, verification)
-			VALUES (?, ?, 'active', true, true, true, 1, 0, '{"source":"test"}'::jsonb)`, f.token, network)
+			       allowlist_revision, verified_position, verification)
+			VALUES (?, ?, 'active', true, true, 1, 0, '{"source":"test"}'::jsonb)`, f.token, network)
 		f.policy(t, f.token, "1", "0")
 	}
 	if seed.fund == "" {

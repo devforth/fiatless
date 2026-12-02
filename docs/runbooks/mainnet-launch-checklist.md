@@ -4,8 +4,9 @@ What a mainnet deployment needs beyond
 [production-deploy-and-rollback.md](production-deploy-and-rollback.md), for
 the networks this release pays out on: Tron (TRX, USDT), Ethereum (ETH, USDT,
 USDC) and BSC (BNB, USDT, USDC), each with deposits, payouts and sweeping.
-This release refuses Bitcoin, XRPL and Solana payouts and sweeping on mainnet
-(section 10); this checklist leaves their settings unset.
+Bitcoin, XRPL and Solana pay out and sweep on mainnet as on their test networks,
+but have not yet been run against mainnet nodes (section 10); this checklist
+leaves their settings unset.
 
 On a fresh database, sections 1 to 7 in order bring the three networks up.
 Each item says what to set, what checks it, and what happens if it is missed.
@@ -239,9 +240,7 @@ Add these to the `api`'s environment, with the seeds:
 ```sh
 BSC_RPS=25
 TRON_OUTBOUND_ENABLED=true
-TRON_SWEEP_ENABLED=true
 EVM_OUTBOUND_ENABLED=true
-EVM_SWEEP_ENABLED=true
 ```
 
 `BSC_RPS=25` is the node rate section 1 asks for BSC. Unset, it is 10: the
@@ -269,8 +268,10 @@ change is audited, and transactions already detected keep the depth they were
 detected under. Below a chain's finality (Ethereum 64, BSC 3, Tron 19) a reorg
 can take back a deposit that was already credited.
 
-The four switches run payouts and sweeping on mainnet as on testnet. EVM
-payouts and sweeps spend within each network's fee limits: Ethereum starts at
+The two switches run payouts on mainnet as on testnet. Sweeping takes no
+setting: it runs on every network, and a network's **Auto sweep** (its page in
+the console) is its only off (section 6). EVM payouts and sweeps spend within
+each network's fee limits: Ethereum starts at
 200,000 gas, 50 gwei and 0.005 ETH a payout, BSC at 200,000 gas, 5 gwei and
 0.001 BNB, written at its first start. Review them on each network's page
 (Fee limits) and change them there; a change applies at the next start. Tron
@@ -590,8 +591,10 @@ value than its primary.
 - **Seeds held in the process.** The `api` holds each network's seed
   (section 2); no external signer (MPC, an HSM or a signing service) is
   supported yet.
-- **Bitcoin, XRPL and Solana payouts and sweeping.** Refused on mainnet, so
-  those networks run deposit-only there; a later release lifts the refusal for
-  each once it passes its own testnet re-acceptance.
+- **Bitcoin, XRPL and Solana payouts and sweeping.** They run on mainnet as on
+  their test networks, and have passed acceptance on those test networks only:
+  run your own funded cycles on mainnet before you hold real funds there. On
+  Bitcoin, Auto sweep stays on while payouts run, since payouts spend only the
+  treasury its sweeps fill.
 - **An independent security review.** None has been done yet; plan your own
   review of the money paths before you hold real funds.

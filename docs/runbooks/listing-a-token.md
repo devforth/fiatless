@@ -167,7 +167,8 @@ LaneFailingEveryCycle pages) and the network's deposits wait until it can.
 ## Verifying
 
 ```sql
-SELECT state, deposit_enabled, withdraw_enabled, sweep_enabled,
+SELECT state, deposit_enabled, withdraw_enabled,
+       (SELECT enabled FROM chain_sweep_policies WHERE chain_asset_id = '<id>') AS sweep_enabled,
        verified_position, verification->>'source'
   FROM chain_asset_states WHERE chain_asset_id = '<id>';
 
@@ -328,10 +329,10 @@ A policy set, changed or removed applies at the planner's next pass, with no
 restart. A sweep already queued keeps the amounts it was planned with; the next
 pass plans the asset's other wallets under the new policy, reading each from the
 node, so a change over many wallets takes as many passes as the node's rate
-needs (see `lane-backlog-alerts.md`, **DepositsNotSwept**, item 10). The
-family's sweep lane must be on (`EVM_SWEEP_ENABLED`, `TRON_SWEEP_ENABLED`,
-`SOLANA_SWEEP_ENABLED`, `XRPL_SWEEP_ENABLED`). Bitcoin sweeps by its own configuration and takes no
-policy.
+needs (see `lane-backlog-alerts.md`, **DepositsNotSwept**, item 10). Every
+family's sweep lane runs with no setting; the network's Auto sweep must be on.
+Switching a policy off keeps its amounts for when it is set again. Bitcoin
+sweeps by its own minimum and takes no policy.
 
 ## Turning a token off
 

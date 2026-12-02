@@ -3,6 +3,7 @@ package chains
 import (
 	"cmp"
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -11,24 +12,13 @@ import (
 	"fiatless/internal/tasks"
 )
 
-// *_SWEEP_ENABLED composes a family's sweep instance and planner. PollInterval: tests only.
+// A family's sweep instance and planner compose wherever its chain does; a network's Auto sweep row is the only
+// on and off. PollInterval: tests only.
 type (
-	evmSweepConfig struct {
-		Enabled      bool `env:"EVM_SWEEP_ENABLED, default=false"`
-		PollInterval time.Duration
-	}
-	tronSweepConfig struct {
-		Enabled      bool `env:"TRON_SWEEP_ENABLED, default=false"`
-		PollInterval time.Duration
-	}
-	solanaSweepConfig struct {
-		Enabled      bool `env:"SOLANA_SWEEP_ENABLED, default=false"`
-		PollInterval time.Duration
-	}
-	xrplSweepConfig struct {
-		Enabled      bool `env:"XRPL_SWEEP_ENABLED, default=false"`
-		PollInterval time.Duration
-	}
+	evmSweepConfig    struct{ PollInterval time.Duration }
+	tronSweepConfig   struct{ PollInterval time.Duration }
+	solanaSweepConfig struct{ PollInterval time.Duration }
+	xrplSweepConfig   struct{ PollInterval time.Duration }
 )
 
 const (
@@ -54,12 +44,28 @@ func (o plannerSweepOpener) QueueSessionsNow(ctx context.Context, networkID uuid
 	return err
 }
 
-func plannerOpeners(planner *sweeps.Planner, networkIDs ...uuid.UUID) map[uuid.UUID]SweepSessionOpener {
-	if planner == nil {
+// A network whose sweep lane this process left out, and why: Sweep now refuses it and the network page names it.
+type skippedSweepLane string
+
+var errSweepLaneSkipped = errors.New("this network's sweep lane is left out of this process")
+
+func (skippedSweepLane) QueueSessionsNow(context.Context, uuid.UUID) error {
+	return errSweepLaneSkipped
+}
+
+func (s skippedSweepLane) SweepLaneSkipped() string { return string(s) }
+
+// The planner's networks, or the one network whose lane was left out with a reason.
+func plannerOpeners(planner *sweeps.Planner, skipped string, networkIDs ...uuid.UUID) map[uuid.UUID]SweepSessionOpener {
+	if planner == nil && skipped == "" {
 		return nil
 	}
 	openers := make(map[uuid.UUID]SweepSessionOpener, len(networkIDs))
 	for _, id := range networkIDs {
+		if planner == nil {
+			openers[id] = skippedSweepLane(skipped)
+			continue
+		}
 		openers[id] = plannerSweepOpener{planner}
 	}
 	return openers

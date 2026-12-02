@@ -248,10 +248,13 @@ func ensureSweepFixtureEnabled(t *testing.T, db *gorm.DB, fixture outboundAssetF
 		Omit(clause.Associations).Create(&binding).Error; err != nil {
 		t.Fatalf("create sweep signer binding: %v", err)
 	}
-	result := db.Model(&models.ChainAssetState{}).
-		Where("blockchain_id = ? AND chain_asset_id IN ?", fixture.BlockchainID,
-			[]uuid.UUID{fixture.NativeAssetID, fixture.TokenAssetID}).
-		Updates(map[string]any{"sweep_enabled": true, "updated_at": now})
+	// Each asset's policy row, enabled: what admits its sweeps.
+	result := db.Exec(`
+		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, created_by, change_reason)
+		SELECT chain_asset_id, blockchain_id, 1, 'sweep-foundation-test', 'test fixture' FROM chain_asset_states
+		 WHERE blockchain_id = ? AND chain_asset_id IN ?
+		ON CONFLICT (chain_asset_id) DO UPDATE SET enabled = true`, fixture.BlockchainID,
+		[]uuid.UUID{fixture.NativeAssetID, fixture.TokenAssetID})
 	if result.Error != nil || result.RowsAffected != 2 {
 		t.Fatalf("enable sweep fixture: rows=%d err=%v", result.RowsAffected, result.Error)
 	}

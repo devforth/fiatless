@@ -2329,10 +2329,13 @@ A confirmed deposit of an asset with a sweep policy has waited six hours, and
 no sweep of its wallet and asset created since it confirmed has confirmed, nor
 has the planner since found the wallet empty or below its minimum. A sweep the
 chain included and failed moved nothing, so it does not count.
-`fiatless_deposit_unswept_seconds{network_id, asset_id}` is the age of the
-oldest such deposit since its transaction confirmed. The money is in
+`fiatless_deposit_unswept_seconds{network_id, asset_id, auto_sweep}` is the age
+of the oldest such deposit since its transaction confirmed. The money is in
 custody, but payouts spend the treasury only, so deposits that never reach it
-starve them later.
+starve them later. A network whose **Auto sweep** a person turned off reads
+`auto_sweep="off"` and does not alert: it sweeps nothing on purpose, and the
+gauge still shows its age. An asset whose sweep policy is switched off owes no
+sweep at all.
 
 The gauge reads deposits from the last 7 days only: an older one drops out, so
 an alert that clears after a week with no new deposit is not resolved.
@@ -2442,7 +2445,7 @@ SELECT coin.txid, coin.vout, coin.address, coin.amount_sat, creator.confirmed_at
 
 Read the newest runs with the query under **BitcoinConsolidationStalled**: runs
 that each take 200 coins mean the backlog outgrows the lane; none recently
-means `BITCOIN_SWEEP_ENABLED` is off or the lane fails (`task_health` for
+means the network's **Auto sweep** is off or the lane fails (`task_health` for
 `canonical-bitcoin-sweep-*`).
 
 On EVM, Tron, Solana and XRPL, this names each deposit not swept with its
@@ -2481,9 +2484,9 @@ verdict in `sweep_verdicts` when it queues nothing. Causes, cheapest first:
    asset has no sweep policy (the built-in assets get a default one;
    `fiatless set-sweep-policy` sets another, and the next pass reads it with no
    restart), or no planner runs: its `-sweep-planner` task is missing from
-   `task_health` because the family's `*_SWEEP_ENABLED` is off, or `/readyz`
-   names the network after `sweeping nothing on these networks`. A network with
-   an Auto sweep interval is planned at most that often.
+   `task_health`, and `/readyz` names the network after `sweeping nothing on
+   these networks` with why (the network page says it too). A network with an
+   Auto sweep interval is planned at most that often.
 3. The planner looked and queued nothing. **Sweep now** on the network page
    (`POST /api/v1/sweeps/sessions`) runs a pass past the switch and the
    interval, never past the fresh-address rule, and answers what it queued and,

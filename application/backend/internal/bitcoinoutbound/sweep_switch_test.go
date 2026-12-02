@@ -215,7 +215,7 @@ func TestAScheduledOpenWaitsWhileAutoSweepIsOffAndSweepNowDoesNot(t *testing.T) 
 // The open asks at the lane's poll and the network's interval paces it: a fixed 15-minute tick would hold a shorter one.
 func TestTheScheduledOpenPollsAndTheNetworksIntervalPacesIt(t *testing.T) {
 	t.Parallel()
-	for _, task := range (&Worker{}).SweepTasks(SweepNetwork{}, SweepSettings{Enabled: true}) {
+	for _, task := range (&Worker{}).SweepTasks(SweepNetwork{}, SweepSettings{}) {
 		if task.Name == "canonical-bitcoin-sweep-open" && *task.CycleDelay != sweepPollInterval {
 			t.Fatalf("the open ticks every %s, want the lane's %s poll", *task.CycleDelay, sweepPollInterval)
 		}

@@ -135,7 +135,8 @@ SELECT count(*)
    AND event.blockchain_id = credit.blockchain_id AND event.status = 'canonical'
    AND event.finality IN ('confirmed', 'finalized')
    AND chain_tx.blockchain_id = credit.blockchain_id AND chain_tx.state = 'confirmed'
-   AND EXISTS (SELECT 1 FROM chain_sweep_policies AS policy WHERE policy.chain_asset_id = credit.chain_asset_id)
+   AND EXISTS (SELECT 1 FROM chain_sweep_policies AS policy
+                WHERE policy.chain_asset_id = credit.chain_asset_id AND policy.enabled)
    AND NOT EXISTS (
        SELECT 1 FROM withdrawals AS sweep
         WHERE sweep.source_wallet_id = deposit.id AND sweep.chain_asset_id = credit.chain_asset_id
@@ -263,6 +264,7 @@ type unsweptRow struct {
 	NetworkID string  `gorm:"column:network_id"`
 	AssetID   string  `gorm:"column:asset_id"`
 	Seconds   float64 `gorm:"column:seconds"`
+	AutoSweep string  `gorm:"column:auto_sweep"`
 }
 
 type unsweptReads struct {
@@ -327,9 +329,10 @@ func (c *metricsCollector) readUnswept(running chan struct{}) {
 // A credit is handled once a sweep of its wallet and asset created after it confirmed has confirmed, or the planner later
 // found the wallet empty or below its minimum: unswept_deposit_credits (migration 180) keeps the ones that are not, so each
 // asset's oldest is read by index. Bitcoin, which has no sweep policies, follows as its own arm.
-const unsweptDepositsQuery = `
+var unsweptDepositsQuery = `
 SELECT policy.blockchain_id::text AS network_id, policy.chain_asset_id::text AS asset_id,
-       extract(epoch FROM clock_timestamp() - oldest.confirmed_at) AS seconds
+       extract(epoch FROM clock_timestamp() - oldest.confirmed_at) AS seconds,` +
+	unsweptAutoSweep("policy.blockchain_id") + `
   FROM chain_sweep_policies AS policy
  CROSS JOIN LATERAL (
       SELECT credit.confirmed_at FROM unswept_deposit_credits AS credit
@@ -338,8 +341,18 @@ SELECT policy.blockchain_id::text AS network_id, policy.chain_asset_id::text AS 
          AND credit.credited_at > now() - interval '` + unsweptCreditWindow + `'
        ORDER BY credit.confirmed_at
        LIMIT 1) AS oldest
-UNION ALL` + sqlfrag.BitcoinUnsweptDeposits + `
+UNION ALL
+SELECT bitcoin.*,` + unsweptAutoSweep("bitcoin.network_id::uuid") + `
+  FROM (` + sqlfrag.BitcoinUnsweptDeposits + `) AS bitcoin
  LIMIT %d`
+
+// Off while a person has the network's Auto sweep off: DepositsNotSwept leaves that network out (S11).
+func unsweptAutoSweep(network string) string {
+	return `
+       CASE WHEN EXISTS (SELECT 1 FROM chain_sweep_switches AS switch
+                          WHERE switch.blockchain_id = ` + network + ` AND NOT switch.enabled)
+            THEN 'off' ELSE 'on' END AS auto_sweep`
+}
 
 // On chain means in a block; any transaction the payout signed counts, as Bitcoin versions spend the same coins.
 const unlandedPayoutsQuery = `
@@ -491,8 +504,9 @@ func (c *metricsCollector) collectMoneyNotMoving(ctx context.Context) ([]metrics
 			name: "fiatless_deposit_unswept_seconds", kind: "gauge",
 			help: "Seconds since the oldest confirmed deposit of a swept asset that no sweep has confirmed since, nor " +
 				"the planner found empty or below its minimum, or on Bitcoin a deposit coin no consolidation took; " +
-				"only deposits from the last " + unsweptCreditWindow + " are read.",
-			labels: map[string]string{"network_id": row.NetworkID, "asset_id": row.AssetID},
+				"only deposits from the last " + unsweptCreditWindow + " are read. auto_sweep is off while a " +
+				"person has the network's Auto sweep off.",
+			labels: map[string]string{"network_id": row.NetworkID, "asset_id": row.AssetID, "auto_sweep": row.AutoSweep},
 			value:  row.Seconds,
 		})
 	}

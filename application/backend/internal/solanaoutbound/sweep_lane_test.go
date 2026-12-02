@@ -109,7 +109,6 @@ func newSweepFixture(t *testing.T) *sweepFixture {
 	s.fixture = newNetworkFixtureFor(t, s.treasury.Address())
 	s.token = s.listSPL(t, 1)[0]
 	for _, asset := range []uuid.UUID{s.nativeAssetID, s.token.assetID} {
-		mustExec(t, s.db, `UPDATE chain_asset_states SET sweep_enabled = true WHERE chain_asset_id = ?`, asset)
 		mustExec(t, s.db, `
 			INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount,
 			       created_by, change_reason)

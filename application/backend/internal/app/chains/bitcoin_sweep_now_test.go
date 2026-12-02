@@ -21,14 +21,14 @@ func TestTheComposedBitcoinLaneOpensNowShowsItsMinimumAndHonoursTheSwitch(t *tes
 	seedBuiltinBindingNetworks(t, db)
 	node := newBitcoinNodeServer(t, bitcoinruntime.SignetReference)
 	chain := newBitcoinContainmentChain(t, db, config.ModeTestnet, node.URL, map[string]string{
-		"BITCOIN_OUTBOUND_ENABLED": "true", "BITCOIN_SWEEP_ENABLED": "true", "BITCOIN_SWEEP_MINIMUM_SAT": "150000",
+		"BITCOIN_OUTBOUND_ENABLED": "true", "BITCOIN_SWEEP_MINIMUM_SAT": "150000",
 	})
 	ctx := context.Background()
 	if err := chain.Provision(ctx); err != nil {
 		t.Fatalf("provision testnet Bitcoin: %v", err)
 	}
 	if chain.sweepWorker == nil {
-		t.Fatal("BITCOIN_SWEEP_ENABLED=true composed no lane, so this proves nothing")
+		t.Fatal("Bitcoin composed no consolidation lane, so this proves nothing")
 	}
 	networkID := chain.sweepNetwork.BlockchainID
 	if minimum := chain.SweepMinimums()[networkID]; minimum != "0.0015" {

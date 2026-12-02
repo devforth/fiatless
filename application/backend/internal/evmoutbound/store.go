@@ -237,8 +237,7 @@ func (s *Store) claim(
 				   AND withdrawal.destination_tag IS NULL
 				   AND withdrawal.destination_memo IS NULL
 				   AND asset_state.state = 'active'
-				   AND CASE WHEN withdrawal.kind = 'sweep' THEN asset_state.sweep_enabled
-				            ELSE asset_state.withdraw_enabled END
+				   AND (withdrawal.kind = 'sweep' OR asset_state.withdraw_enabled)
 				   AND asset_state.allowlist_revision >= withdrawal.allowlist_revision
 				   AND checkpoint.allowlist_revision = `+sqlfrag.LatestActivatedAllowlistRevision("withdrawal.blockchain_id")+`
 				   AND asset.standard IN ('native', 'evm_erc20')
@@ -247,11 +246,11 @@ func (s *Store) claim(
 				   AND native_state.state = 'active'
 				   AND (withdrawal.kind = 'sweep' OR native_state.withdraw_enabled)
 				   AND native_state.allowlist_revision >= withdrawal.allowlist_revision
-				   -- A sweep signs only while its asset's policy stands.
+				   -- A sweep signs only while its asset's policy row is enabled.
 				   AND (withdrawal.kind <> 'sweep' OR EXISTS (
 				       SELECT 1 FROM chain_sweep_policies AS policy
 				        WHERE policy.chain_asset_id = withdrawal.chain_asset_id
-				          AND policy.blockchain_id = withdrawal.blockchain_id))
+				          AND policy.blockchain_id = withdrawal.blockchain_id AND policy.enabled))
 				   AND native_asset.amount_model = 'atomic_integer'
 				   AND native_asset.decimals IS NOT NULL
 				   AND runtime.namespace = 'eip155'

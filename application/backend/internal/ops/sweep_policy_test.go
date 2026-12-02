@@ -42,7 +42,7 @@ func sweepState(t *testing.T, db *gorm.DB, assetID uuid.UUID) string {
 	t.Helper()
 	var state string
 	if err := db.Raw(`
-		SELECT asset_state.sweep_enabled::text || ' ' ||
+		SELECT COALESCE(policy.enabled, false)::text || ' ' ||
 		       COALESCE(policy.minimum_sweep_amount::text, '-') || ' ' ||
 		       COALESCE(policy.retain_amount::text, '-')
 		  FROM chain_asset_states AS asset_state
@@ -211,14 +211,23 @@ func TestRemoveSweepPolicyTakesTheCapabilityWithIt(t *testing.T) {
 	if err != nil || auditID == uuid.Nil {
 		t.Fatalf("remove the token policy: audit=%s err=%v", auditID, err)
 	}
-	if got := sweepState(t, db, tokenID); got != "false - -" {
-		t.Fatalf("after removal the token is %q, want no capability and no policy", got)
+	// MONEY-1: off keeps the row and its amounts.
+	if got := sweepState(t, db, tokenID); got != "false 1 0" {
+		t.Fatalf("after removal the token is %q, want its row kept and switched off", got)
+	}
+	if _, err := removePolicy(db, tokenID); !errors.Is(err, ErrNoSweepPolicy) {
+		t.Fatalf("switching off a row already off returned %v, want ErrNoSweepPolicy", err)
 	}
 	if _, err := removePolicy(db, nativeID); err != nil {
 		t.Fatalf("remove the native policy once no token needs it: %v", err)
 	}
-	if got := sweepState(t, db, nativeID); got != "false - -" {
-		t.Fatalf("after removal the native asset is %q, want nothing left", got)
+	if got := sweepState(t, db, nativeID); got != "false 10 0" {
+		t.Fatalf("after removal the native asset is %q, want its row kept and switched off", got)
+	}
+	// A person's set turns a row that was off back on.
+	setPolicy(t, db, nativeID, "12")
+	if got := sweepState(t, db, nativeID); got != "true 12 0" {
+		t.Fatalf("after a new set the native asset is %q, want its row on with the new minimum", got)
 	}
 
 	var removed int64
@@ -234,7 +243,8 @@ func TestRemoveSweepPolicyTakesTheCapabilityWithIt(t *testing.T) {
 	}
 }
 
-// The removal holds the native policy uncommitted; the token check must wait, then see it gone.
+// The native's off holds its row switched off, uncommitted: a plain UPDATE, which KEY SHARE would not wait for. The
+// token check must wait, then see it off.
 func TestATokenPolicyCannotLandWhileItsNativePolicyIsRemoved(t *testing.T) {
 	db := testutilDB(t)
 	blockchainID, tokenID := listedUSDT(t, db)
@@ -243,12 +253,8 @@ func TestATokenPolicyCannotLandWhileItsNativePolicyIsRemoved(t *testing.T) {
 
 	removal := db.Begin()
 	defer removal.Rollback()
-	if err := removal.Exec(`DELETE FROM chain_sweep_policies WHERE chain_asset_id = ?`,
+	if err := removal.Exec(`UPDATE chain_sweep_policies SET enabled = false WHERE chain_asset_id = ?`,
 		nativeID).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := removal.Exec(`UPDATE chain_asset_states SET sweep_enabled = false
-		WHERE chain_asset_id = ?`, nativeID).Error; err != nil {
 		t.Fatal(err)
 	}
 
@@ -267,7 +273,7 @@ func TestATokenPolicyCannotLandWhileItsNativePolicyIsRemoved(t *testing.T) {
 		if err := db.Raw(`
 			SELECT count(*) FROM pg_stat_activity
 			 WHERE wait_event_type = 'Lock' AND datname = current_database()
-			   AND query ILIKE '%FOR KEY SHARE OF policy%'`).Scan(&waiting).Error; err != nil {
+			   AND query ILIKE '%FOR SHARE OF policy%'`).Scan(&waiting).Error; err != nil {
 			t.Fatal(err)
 		}
 		if waiting > 0 {
@@ -295,6 +301,60 @@ func TestATokenPolicyCannotLandWhileItsNativePolicyIsRemoved(t *testing.T) {
 	}
 }
 
+// The other order: a token's set holds its native's row FOR SHARE, its own row written and uncommitted. The native's
+// off locks that row before it reads the tokens, so it waits, then sees the token and refuses.
+func TestANativePolicyCannotBeSwitchedOffWhileATokenPolicyLands(t *testing.T) {
+	db := testutilDB(t)
+	blockchainID, tokenID := listedUSDT(t, db)
+	nativeID := nativeAssetID(t, db, blockchainID)
+	setPolicy(t, db, nativeID, "10")
+
+	landing := db.Begin()
+	defer landing.Rollback()
+	testutil.MustExec(t, landing, `
+		SELECT 1 FROM chain_sweep_policies WHERE chain_asset_id = ? AND enabled FOR SHARE`, nativeID)
+	testutil.MustExec(t, landing, `
+		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, created_by, change_reason)
+		VALUES (?, ?, 1, 'treasury@example.com', 'racing the off')`, tokenID, blockchainID)
+
+	result := make(chan error, 1)
+	go func() {
+		_, err := removePolicy(db, nativeID)
+		result <- err
+	}()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var waiting int64
+		if err := db.Raw(`
+			SELECT count(*) FROM pg_stat_activity
+			 WHERE wait_event_type = 'Lock' AND datname = current_database()`).Scan(&waiting).Error; err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			break
+		}
+		select {
+		case err := <-result:
+			t.Fatalf("the native's off did not wait for the token's set: err=%v", err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the native's off never blocked on the token's set")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := landing.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-result; !errors.Is(err, ErrNativeSweepHasTokens) {
+		t.Fatalf("after the token's set committed, the native's off returned %v, want ErrNativeSweepHasTokens", err)
+	}
+	if got := sweepState(t, db, nativeID); got != "true 10 0" {
+		t.Fatalf("the native asset is %q, want its row still on", got)
+	}
+}
+
 // Everything else here runs as the schema owner; the console door writes as fiatless_runtime.
 func TestTheSweepPolicyDoorRunsAsTheRoleItActuallyHas(t *testing.T) {
 	db := testutilDB(t)
@@ -312,8 +372,8 @@ func TestTheSweepPolicyDoorRunsAsTheRoleItActuallyHas(t *testing.T) {
 	if got := sweepState(t, db, nativeID); got != "true 10 0" {
 		t.Fatalf("the native asset is %q, want its policy", got)
 	}
-	if got := sweepState(t, db, tokenID); got != "false - -" {
-		t.Fatalf("the token is %q, want its policy removed", got)
+	if got := sweepState(t, db, tokenID); got != "false 2 0" {
+		t.Fatalf("the token is %q, want its row kept and switched off", got)
 	}
 }
 
@@ -358,8 +418,8 @@ func TestSweepPoliciesAreSetAndRemovedFromATerminal(t *testing.T) {
 	if got := sweepState(t, db, nativeID); got != "true 10 0" {
 		t.Fatalf("the native asset is %q, want its policy", got)
 	}
-	if got := sweepState(t, db, tokenID); got != "false - -" {
-		t.Fatalf("the token is %q, want its policy removed", got)
+	if got := sweepState(t, db, tokenID); got != "false 1 0.5" {
+		t.Fatalf("the token is %q, want its row kept and switched off", got)
 	}
 	var audited int64
 	if err := db.Raw(`

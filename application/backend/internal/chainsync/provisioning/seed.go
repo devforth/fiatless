@@ -47,17 +47,6 @@ type Network struct {
 
 	// Optional, but without it no withdrawal is admitted (an inner join in admission).
 	Signer *SignerBinding
-
-	// Every sweep claim requires chain_asset_states.sweep_enabled, which defaults to false.
-	SweepEnabled bool
-
-	// Created off and never reconciled: an operator grants it with a sweep policy.
-	// Bitcoin keeps the reconcile, driven by BITCOIN_SWEEP_ENABLED.
-	OperatorOwnsSweep bool
-}
-
-func (network Network) provisionedSweep() bool {
-	return network.SweepEnabled && !network.OperatorOwnsSweep
 }
 
 func DeriveCanonicalAssetID(blockchainID uuid.UUID, assetKey string) uuid.UUID {
@@ -170,17 +159,11 @@ func seedNetwork(tx *gorm.DB, network Network, owner string) error {
 			ChainAssetID: assetID, BlockchainID: network.BlockchainID,
 			State:          models.ChainAssetStateActive,
 			DepositEnabled: true, WithdrawEnabled: true,
-			SweepEnabled:      network.provisionedSweep(),
 			AllowlistRevision: 1, VerifiedPosition: &verifiedPosition,
 			Verification: datatypes.JSON(verificationJSON(verification)),
 			CreatedAt:    now, UpdatedAt: now,
 		}); err != nil {
 		return fmt.Errorf("asset lifecycle state: %w", err)
-	}
-	if !network.OperatorOwnsSweep {
-		if err := reconcileSweepCapability(tx, assetID, network.SweepEnabled); err != nil {
-			return fmt.Errorf("asset sweep capability: %w", err)
-		}
 	}
 
 	if err := seedSignerBinding(tx, network.BlockchainID, network.Signer, owner); err != nil {
@@ -280,20 +263,4 @@ func firstNonBlank(values ...string) string {
 		}
 	}
 	return ""
-}
-
-// Only sweep_enabled: deposit/withdraw flags belong to admission and quarantine, and a restart must
-// not reopen an asset an operator closed. Active assets only (ck_chain_asset_states_capabilities).
-func reconcileSweepCapability(tx *gorm.DB, assetID uuid.UUID, enabled bool) error {
-	result := tx.Model(&models.ChainAssetState{}).
-		Where("chain_asset_id = ? AND state = ? AND sweep_enabled <> ?",
-			assetID, models.ChainAssetStateActive, enabled).
-		Updates(map[string]any{
-			"sweep_enabled": enabled,
-			"updated_at":    gorm.Expr("CURRENT_TIMESTAMP"),
-		})
-	if result.Error != nil {
-		return fmt.Errorf("set sweep_enabled=%t on asset %s: %w", enabled, assetID, result.Error)
-	}
-	return nil
 }

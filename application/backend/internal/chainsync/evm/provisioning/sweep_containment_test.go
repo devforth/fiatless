@@ -10,6 +10,7 @@ import (
 	"fiatless/internal/models"
 )
 
+// An asset sweeps only on its policy row, which provisioning never writes.
 func TestSeedEVMCanonicalKeepsSweepingDisabled(t *testing.T) {
 	db := seededDB(t)
 	sepolia := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
@@ -23,13 +24,14 @@ func TestSeedEVMCanonicalKeepsSweepingDisabled(t *testing.T) {
 			t.Fatalf("seed attempt %d: %v", attempt, err)
 		}
 
-		var state models.ChainAssetState
+		var policies int64
 		assetID := chainprovisioning.DeriveCanonicalAssetID(sepolia, "native")
-		if err := db.First(&state, "chain_asset_id = ?", assetID).Error; err != nil {
-			t.Fatalf("load asset state after attempt %d: %v", attempt, err)
+		if err := db.Raw(`SELECT count(*) FROM chain_sweep_policies WHERE chain_asset_id = ?`, assetID).
+			Scan(&policies).Error; err != nil {
+			t.Fatalf("read the sweep policies after attempt %d: %v", attempt, err)
 		}
-		if state.SweepEnabled {
-			t.Fatalf("sweep_enabled after attempt %d = true, want false", attempt)
+		if policies != 0 {
+			t.Fatalf("provisioning wrote %d sweep policies after attempt %d, want none", policies, attempt)
 		}
 	}
 }

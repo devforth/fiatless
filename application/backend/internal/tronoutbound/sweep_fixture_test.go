@@ -49,8 +49,6 @@ func newSweepFixture(t *testing.T) sweepFixture {
 
 func (f sweepFixture) sweepable(t *testing.T, asset uuid.UUID) {
 	t.Helper()
-	mustExec(t, f.db, `UPDATE chain_asset_states SET sweep_enabled = true, updated_at = clock_timestamp()
-		WHERE chain_asset_id = ?`, asset)
 	mustExec(t, f.db, `
 		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount,
 		       created_by, change_reason)

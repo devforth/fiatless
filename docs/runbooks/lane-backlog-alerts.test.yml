@@ -289,6 +289,24 @@ tests:
               summary: "A gas_top_up broadcast more than an hour ago is in no block on network bsc."
               runbook: docs/runbooks/lane-backlog-alerts.md#sweepnotonchain
 
+  # S11: a deposit unswept 6 hours tickets after 15 more minutes, unless a person turned its network's Auto sweep off.
+  - interval: 1m
+    input_series:
+      - series: 'fiatless_deposit_unswept_seconds{auto_sweep="on", network="tron", network_id="n1", asset_id="a1", job="fiatless", instance="api-1"}'
+        values: '21000+60x40'
+      - series: 'fiatless_deposit_unswept_seconds{auto_sweep="off", network="bsc", network_id="n2", asset_id="a2", job="fiatless", instance="api-1"}'
+        values: '21000+60x40'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: DepositsNotSwept
+      - eval_time: 30m
+        alertname: DepositsNotSwept
+        exp_alerts:
+          - exp_labels: {auto_sweep: "on", network: tron, network_id: n1, asset_id: a1, job: fiatless, instance: api-1, severity: ticket}
+            exp_annotations:
+              summary: "A deposit on network tron has waited 6 hours for a sweep."
+              runbook: docs/runbooks/lane-backlog-alerts.md#depositsnotswept
+
   # A customer address whose key derives another address pages at once, naming its network.
   - interval: 1m
     input_series:

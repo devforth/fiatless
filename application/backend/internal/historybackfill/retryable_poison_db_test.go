@@ -113,7 +113,7 @@ func requestRevisionTwoAsset(t *testing.T, fixture *enrollmentFixture, walletID 
 	mustCreate(t, fixture.db, &models.ChainAssetState{
 		ChainAssetID: assetID, BlockchainID: fixture.blockchainID,
 		State: models.ChainAssetStateActive, DepositEnabled: true,
-		WithdrawEnabled: true, SweepEnabled: true, AllowlistRevision: 2,
+		WithdrawEnabled: true, AllowlistRevision: 2,
 		VerifiedPosition: &verifiedPosition,
 		Verification:     datatypes.JSON([]byte(`{"test":true}`)),
 	})

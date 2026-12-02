@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { answerOf, intervalText, sweepMark, sweepNowText, sweepWhat, SweepRefusedError, type SweepRow } from "./sweeps.js";
+import { answerOf, intervalText, notRunningText, sweepMark, sweepNowText, sweepWhat, SweepRefusedError, type SweepRow } from "./sweeps.js";
 
 const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
@@ -19,6 +19,14 @@ test("a sweep refusal is the backend's envelope: its code is the reason, its mes
     { message: "Your role does not hold custom:sweeps.run" });
   await assert.rejects(answerOf(new Response("bad gateway", { status: 502 })), { message: "The request failed with status 502" });
   assert.deepEqual(await answerOf(answer(200, { sessions: [] })), { sessions: [] });
+});
+
+// OPS-1: a lane left out for a reason names it in a few words; with none, the deployment runs no lane.
+test("a lane left out says why in a few words", () => {
+  assert.equal(notRunningText("no wallet-history lane is composed: every deposit wallet stays pending"),
+    "Not running: no wallet-history lane is composed");
+  assert.equal(notRunningText(null), "Not running in this deployment");
+  assert.equal(notRunningText(""), "Not running in this deployment");
 });
 
 // SWEEP-INTERVAL: the pace in the fewest words, none set reading as no interval.

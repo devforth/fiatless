@@ -1022,7 +1022,9 @@ paths:
         `needs_minimum` lists the assets that still sweep nothing until a
         person sets their minimum. Or sets Auto sweep's interval instead:
         a pass for an asset opens only once its newest one started that many
-        minutes ago, 0 clears it, and Sweep now ignores it.
+        minutes ago, 0 clears it, and Sweep now ignores it. Off is refused
+        (`payouts_need_auto_sweep`) where the network's payouts spend only
+        what its sweeps bring in (Bitcoin with payouts on).
       x-required-scopes: [admin:sweep]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -1057,6 +1059,15 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: Turning Auto sweep off was refused; `error.code` says why.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SweepRefusal'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -3011,6 +3022,7 @@ components:
                 - native_policy_required
                 - token_policies_remain
                 - no_sweep_policy
+                - payouts_need_auto_sweep
             message:
               type: string
               minLength: 1
@@ -3163,7 +3175,7 @@ components:
     SweepAssets:
       type: object
       additionalProperties: false
-      required: [network_id, lane_enabled, auto_sweep, interval_minutes, opens_now, last_sweep_at, assets]
+      required: [network_id, lane_enabled, lane_reason, auto_sweep, interval_minutes, opens_now, last_sweep_at, assets]
       properties:
         network_id:
           type: string
@@ -3171,6 +3183,11 @@ components:
         lane_enabled:
           type: boolean
           description: A sweep lane runs for this network in this process.
+        lane_reason:
+          type: [string, 'null']
+          description: |
+            Why this process left the network's sweep lane out, when it did
+            for a reason (no wallet-history lane runs); null otherwise.
         auto_sweep:
           type: boolean
           description: The network's Auto sweep switch.

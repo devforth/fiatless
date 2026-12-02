@@ -16,9 +16,11 @@ import (
 	"fiatless/internal/testutil"
 )
 
-func unsweptSeries(n *moneyNetwork) string {
-	return fmt.Sprintf(`fiatless_deposit_unswept_seconds{asset_id="%s",network="%s",network_id="%s"}`, n.assetID,
-		n.code(), n.blockchainID)
+func unsweptSeries(n *moneyNetwork) string { return unsweptSeriesWith(n, "on") }
+
+func unsweptSeriesWith(n *moneyNetwork, autoSweep string) string {
+	return fmt.Sprintf(`fiatless_deposit_unswept_seconds{asset_id="%s",auto_sweep="%s",network="%s",network_id="%s"}`,
+		n.assetID, autoSweep, n.code(), n.blockchainID)
 }
 
 // A control deposit an hour old that nothing handles, so each case's value says whether its own deposit counted.
@@ -34,6 +36,26 @@ func TestTheUnsweptGaugeAgesADepositNoSweepHasHandled(t *testing.T) {
 		db, n := policed(t)
 		n.deposit(t, n.depositWallet(t), 3*time.Hour)
 		requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), (3 * time.Hour).Seconds(), ageSlack)
+	})
+
+	// S11: still aged, labelled off, so DepositsNotSwept leaves out a network a person stopped sweeping.
+	t.Run("a network whose Auto sweep is off is labelled off", func(t *testing.T) {
+		db, n := policed(t)
+		testutil.MustExec(t, db, `
+			INSERT INTO chain_sweep_switches (blockchain_id, enabled, changed_by, change_reason)
+			VALUES (?, false, 'ops@example.com', 'paused')`, n.blockchainID)
+		rendered := renderAsRuntime(t, db, nil)
+		requireGauge(t, rendered, unsweptSeriesWith(n, "off"), time.Hour.Seconds(), ageSlack)
+		requireNoGauge(t, rendered, unsweptSeries(n))
+	})
+
+	// MONEY-1: a policy row switched off owes no sweep.
+	t.Run("a policy row switched off owes nothing", func(t *testing.T) {
+		db, n := policed(t)
+		testutil.MustExec(t, db, `UPDATE chain_sweep_policies SET enabled = false WHERE chain_asset_id = ?`, n.assetID)
+		requireNoGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n))
+		testutil.MustExec(t, db, `UPDATE chain_sweep_policies SET enabled = true WHERE chain_asset_id = ?`, n.assetID)
+		requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), time.Hour.Seconds(), ageSlack)
 	})
 
 	for name, handle := range map[string]func(*testing.T, *moneyNetwork, moneyWallet){

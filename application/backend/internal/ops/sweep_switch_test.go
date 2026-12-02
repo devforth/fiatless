@@ -108,8 +108,8 @@ func TestARemovedPolicyIsNeverWrittenBackByTheDefault(t *testing.T) {
 			t.Fatalf("tick %d wrote %d defaults over a person's removal", tick, written)
 		}
 	}
-	if got := sweepState(t, db, tokenID); got != "false - -" {
-		t.Fatalf("the removed token is %q, want no capability and no policy", got)
+	if got := sweepState(t, db, tokenID); got != "false 1 0" {
+		t.Fatalf("the removed token is %q, want its default row kept and switched off", got)
 	}
 	if tokens := autoSweepAudits(t, db, tokenID); tokens != 1 {
 		t.Fatalf("%d default audit rows for the token, want only the one before the removal", tokens)
@@ -125,7 +125,7 @@ func TestARemovedPolicyIsNeverWrittenBackByTheDefault(t *testing.T) {
 	if _, err := removePolicy(db, tokenID); err != nil {
 		t.Fatal(err)
 	}
-	if written := reconcile(t, db, blockchainID); written != 0 || sweepState(t, db, tokenID) != "false - -" {
+	if written := reconcile(t, db, blockchainID); written != 0 || sweepState(t, db, tokenID) != "false 3 0" {
 		t.Fatalf("after the second removal a tick wrote %d", written)
 	}
 }
@@ -140,10 +140,6 @@ func TestTwoReplicasWritingADefaultLeaveOneRowAndOneAuditRow(t *testing.T) {
 	defer first.Rollback()
 	if err := first.Exec(`SELECT 1 FROM chain_asset_states WHERE chain_asset_id = ? FOR UPDATE`, nativeID).
 		Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := first.Exec(`UPDATE chain_asset_states SET sweep_enabled = TRUE WHERE chain_asset_id = ?`,
-		nativeID).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := first.Exec(`

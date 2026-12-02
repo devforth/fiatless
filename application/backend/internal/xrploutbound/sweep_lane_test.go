@@ -106,7 +106,6 @@ func sweepFixtureOn(t *testing.T, base *fixture) *sweepFixture {
 		unread:  map[string]error{},
 		reserve: NetworkReserve{BaseDrops: 1_000_000, IncrementDrops: 200_000},
 	}
-	mustExec(t, s.db, `UPDATE chain_asset_states SET sweep_enabled = true WHERE chain_asset_id = ?`, s.assetID)
 	mustExec(t, s.db, `
 		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount,
 		       created_by, change_reason)
@@ -480,7 +479,6 @@ func TestASweepTheLaneCannotSignAsPlannedIsNeverSigned(t *testing.T) {
 				       reason)
 				VALUES (?, ?, false, 'test', 'fixture issuer')`, s.blockchainID, issuerAddress)
 			issued, _ := s.admitIssued(t, "USD", issuerAddress)
-			mustExec(t, s.db, `UPDATE chain_asset_states SET sweep_enabled = true WHERE chain_asset_id = ?`, issued)
 			mustExec(t, s.db, `
 				INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount,
 				       created_by, change_reason)
@@ -520,6 +518,12 @@ func TestASweepTheLaneCannotSignAsPlannedIsNeverSigned(t *testing.T) {
 		{"its policy removed", func(t *testing.T, s *sweepFixture) uuid.UUID {
 			id := s.sweep(t, sweepAmount, sweepFeeDrops)
 			mustExec(t, s.db, `DELETE FROM chain_sweep_policies WHERE chain_asset_id = ?`, s.assetID)
+			return id
+		}},
+		// MONEY-1: a person's off keeps the row, which then admits no signing.
+		{"its policy switched off", func(t *testing.T, s *sweepFixture) uuid.UUID {
+			id := s.sweep(t, sweepAmount, sweepFeeDrops)
+			mustExec(t, s.db, `UPDATE chain_sweep_policies SET enabled = false WHERE chain_asset_id = ?`, s.assetID)
 			return id
 		}},
 	} {

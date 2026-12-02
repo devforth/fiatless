@@ -26,7 +26,9 @@ func TestTheConsoleListsEveryAssetsDeploymentsAsItsOwnRole(t *testing.T) {
 		INSERT INTO chain_asset_states (chain_asset_id, blockchain_id, state, reason_code, allowlist_revision)
 		SELECT ?, blockchain_id, 'pending_validation', 'admitted_pending_validation', allowlist_revision
 		  FROM chain_asset_states WHERE chain_asset_id = ?`, token, f.assetID)
-	mustExec(t, f.db, `UPDATE chain_asset_states SET sweep_enabled = true WHERE chain_asset_id = ?`, f.assetID)
+	mustExec(t, f.db, `
+		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, created_by, change_reason)
+		VALUES (?, ?, 1, 'ops@example.com', 'sweep the native coin')`, f.assetID, f.blockchainID)
 	mainnetNetwork, mainnetAsset := catalogNetwork(t, f.db, "MAINNET")
 	deployments := consoleSQL(t, "api/catalog.ts", "DEPLOYMENTS_SQL")
 
@@ -66,6 +68,13 @@ func TestTheConsoleListsEveryAssetsDeploymentsAsItsOwnRole(t *testing.T) {
 		t.Errorf("columns = %v", columns)
 	}
 
+	// MONEY-1: the policy row switched off is the asset's sweeping off.
+	mustExec(t, f.db, `UPDATE chain_sweep_policies SET enabled = false WHERE chain_asset_id = ?`, f.assetID)
+	if read(false)[f.assetID]["sweep"] != false {
+		t.Error("an asset whose policy row is off still sweeps")
+	}
+	mustExec(t, f.db, `UPDATE chain_sweep_policies SET enabled = true WHERE chain_asset_id = ?`, f.assetID)
+
 	// A person turned auto sweep off: the asset keeps its minimum and stops sweeping.
 	mustExec(t, f.db, `
 		INSERT INTO chain_sweep_switches (blockchain_id, enabled, changed_by, change_reason)
@@ -80,6 +89,18 @@ func TestTheConsoleListsEveryAssetsDeploymentsAsItsOwnRole(t *testing.T) {
 	}
 	if _, listed := read(false)[mainnetAsset]; listed {
 		t.Error("a testnet console lists a mainnet network's asset")
+	}
+	// MONEY-1: Bitcoin keeps its native minimum in its own setting, so its active native sweeps with no policy row.
+	if read(true)[mainnetAsset]["sweep"] != false {
+		t.Error("an asset with no policy row sweeps")
+	}
+	// A chain's code is fixed once written; the fixture's chain stands in for Bitcoin's.
+	testutil.WithTriggersDisabled(t, f.db, "chains", func(tx *gorm.DB) {
+		mustExec(t, tx, `UPDATE chains SET code = 'bitcoin' WHERE id = (SELECT chain_id FROM blockchains WHERE id = ?)`,
+			mainnetNetwork)
+	})
+	if read(true)[mainnetAsset]["sweep"] != true {
+		t.Error("Bitcoin's active native does not sweep by its own minimum")
 	}
 	// Provisioned but not composed here (no runtime raised the chain), as a test or the review harness leaves it.
 	mustExec(t, f.db, `UPDATE chains SET is_active = false WHERE id = (SELECT chain_id FROM blockchains WHERE id = ?)`,

@@ -359,8 +359,9 @@ groups:
       - alert: DepositsNotSwept
         # A confirmed deposit of an asset with a sweep policy that no sweep has confirmed since, nor the planner
         # found empty or below its minimum, or a Bitcoin deposit coin no consolidation took. Six hours is a default;
-        # tune it to the deployment's policies and fee ceilings.
-        expr: fiatless_deposit_unswept_seconds > 21600
+        # tune it to the deployment's policies and fee ceilings. A network whose Auto sweep a person turned off
+        # sweeps nothing on purpose, so it is left out.
+        expr: fiatless_deposit_unswept_seconds{auto_sweep="on"} > 21600
         for: 15m
         labels:
           severity: ticket

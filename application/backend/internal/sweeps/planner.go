@@ -316,9 +316,11 @@ func (p *Planner) assets(ctx context.Context, network plannedNetwork, block plan
 		  FROM chain_assets AS asset
 		  JOIN chain_asset_states AS state
 		    ON state.chain_asset_id = asset.id AND state.blockchain_id = asset.blockchain_id
+		  JOIN chain_sweep_policies AS policy
+		    ON policy.chain_asset_id = asset.id AND policy.blockchain_id = asset.blockchain_id AND policy.enabled
 		 WHERE asset.blockchain_id = ? AND asset.standard IN ?
 		   AND asset.amount_model = 'atomic_integer' AND asset.decimals IS NOT NULL
-		   AND state.state = 'active' AND state.sweep_enabled
+		   AND state.state = 'active'
 		   -- The scanner decodes the asset already: the ledger holds all its credits.
 		   AND state.allowlist_revision <= ?
 		 ORDER BY asset.standard = 'native', asset.id`,
@@ -644,7 +646,7 @@ func (p *Planner) write(
 		}
 		if err := tx.Raw(`
 			SELECT minimum_sweep_amount::text AS minimum_sweep_amount, retain_amount::text AS retain_amount
-			  FROM chain_sweep_policies WHERE chain_asset_id = ? AND blockchain_id = ?
+			  FROM chain_sweep_policies WHERE chain_asset_id = ? AND blockchain_id = ? AND enabled
 			   FOR SHARE`, asset.ID, network.ID).Scan(&held).Error; err != nil {
 			return fmt.Errorf("hold the sweep policy: %w", err)
 		}

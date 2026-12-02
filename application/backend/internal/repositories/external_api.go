@@ -572,7 +572,6 @@ func (s *SQLExternalAPIStore) ListAssets(ctx context.Context, query AssetListQue
 			state.state,
 			state.deposit_enabled,
 			state.withdraw_enabled,
-			state.sweep_enabled,
 			asset.created_at
 		`).
 		Joins("JOIN coins AS coin ON coin.id = asset.coin_id").
@@ -610,7 +609,8 @@ func (s *SQLExternalAPIStore) ListAssets(ctx context.Context, query AssetListQue
 		// A missing capability is all false: it fails closed.
 		records[i].DepositEnabled = records[i].DepositEnabled && capability.DepositEnabled
 		records[i].WithdrawEnabled = records[i].WithdrawEnabled && capability.WithdrawalEnabled
-		records[i].SweepEnabled = records[i].SweepEnabled && capability.SweepEnabled &&
+		// The lane's live keys: an active asset's enabled policy row, or a family's own (Bitcoin's native).
+		records[i].SweepEnabled = records[i].State == models.ChainAssetStateActive && capability.SweepEnabled &&
 			capability.sweepsAsset(records[i].AssetKey)
 	}
 	return records, nil

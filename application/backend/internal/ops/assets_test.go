@@ -72,7 +72,7 @@ func TestAdmitAndEnableMakesATokenUsable(t *testing.T) {
 	if err := db.Raw(`
 		SELECT count(*) FROM chain_asset_states
 		 WHERE chain_asset_id = ? AND state = 'pending_validation'
-		   AND NOT deposit_enabled AND NOT withdraw_enabled AND NOT sweep_enabled
+		   AND NOT deposit_enabled AND NOT withdraw_enabled
 	`, admitted.ChainAssetID).Scan(&inert).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,9 @@ func TestAdmitAndEnableMakesATokenUsable(t *testing.T) {
 	if err := db.Raw(`
 		SELECT count(*) FROM chain_asset_states
 		 WHERE chain_asset_id = ? AND state = 'active' AND reason_code IS NULL
-		   AND deposit_enabled AND withdraw_enabled AND NOT sweep_enabled
+		   AND deposit_enabled AND withdraw_enabled
+		   AND NOT EXISTS (SELECT 1 FROM chain_sweep_policies AS policy
+		                    WHERE policy.chain_asset_id = chain_asset_states.chain_asset_id)
 		   AND verified_position = ?
 		   AND verification->>'source' = 'tronscan+issuer'
 	`, admitted.ChainAssetID, enabled.VerifiedPosition).Scan(&active).Error; err != nil {
@@ -210,8 +212,9 @@ func TestTheDepositDoorTurnsOnOnlyAnActiveAssetsDeposits(t *testing.T) {
 	}
 	var state string
 	if err := db.Raw(`SELECT state || ' deposit=' || deposit_enabled || ' withdraw=' || withdraw_enabled ||
-	                         ' sweep=' || sweep_enabled
-	                    FROM chain_asset_states WHERE chain_asset_id = ?`, admitted.ChainAssetID).
+	                         ' sweep=' || EXISTS (SELECT 1 FROM chain_sweep_policies AS policy
+	                                               WHERE policy.chain_asset_id = asset_state.chain_asset_id)
+	                    FROM chain_asset_states AS asset_state WHERE chain_asset_id = ?`, admitted.ChainAssetID).
 		Row().Scan(&state); err != nil || state != "active deposit=true withdraw=true sweep=false" {
 		t.Fatalf("after the door the asset is %q (%v), want deposits on and nothing else changed", state, err)
 	}
@@ -326,7 +329,7 @@ func TestARestartLeavesADeliberatelyClosedAssetAlone(t *testing.T) {
 	if err := db.Exec(`
 		UPDATE chain_asset_states
 		   SET state = 'quarantined', reason_code = 'operator_closed',
-		       deposit_enabled = false, withdraw_enabled = false, sweep_enabled = false
+		       deposit_enabled = false, withdraw_enabled = false
 		 WHERE chain_asset_id = ?`, nativeID).Error; err != nil {
 		t.Fatal(err)
 	}

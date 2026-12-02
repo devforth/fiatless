@@ -150,7 +150,7 @@ here` until it restarts too.
 - Deposits: `POST /api/v1/wallets` with the new network id allocates an
   address the scanner credits. Withdrawals follow `EVM_OUTBOUND_ENABLED`: while
   it is on, the network pays out within its own fee limits (item 9). Sweeping needs
-  `EVM_SWEEP_ENABLED` and the asset's sweep policy.
+  the asset's sweep policy and the network's Auto sweep on.
 
 ## Undo
 

@@ -110,7 +110,7 @@ func TestAMainnetProcessNeverShowsItsSeed(t *testing.T) {
 
 	// Not vacuous: each source carries what it exists to say.
 	for label, want := range map[string]string{
-		"GET /readyz":         "BITCOIN_OUTBOUND_ENABLED=true is refused on mainnet",
+		"GET /readyz":         "Bitcoin requires BITCOIN_HISTORY_INDEX_URL",
 		"database":            *allocated.Address,
 		"process log":         "canonical EVM runtime provisioned",
 		"GET /api/v1/metrics": "fiatless_",

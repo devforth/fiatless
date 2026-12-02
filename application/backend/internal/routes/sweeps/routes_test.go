@@ -58,7 +58,6 @@ func seedNetwork(t *testing.T, db *gorm.DB, reference string) network {
 	if err := provisioning.Seed(context.Background(), db, []provisioning.Network{{
 		BlockchainID: networkID, Namespace: "tron", Reference: reference, NativeDecimals: 6,
 		RequiredConfirmations: 1, ProvisioningReason: "sweep route test", VerificationSource: "test",
-		SweepEnabled: true,
 		Signer: &provisioning.SignerBinding{Profile: "local", DerivationScheme: "bip44", CoinType: 195,
 			MainAddress: testTreasury, MainDerivationPath: "m/44'/195'/0'/0/0", ChangeReason: "sweep route test"},
 	}}, "sweep-route-test"); err != nil {
@@ -69,6 +68,10 @@ func seedNetwork(t *testing.T, db *gorm.DB, reference string) network {
 		Row().Scan(&n.native); err != nil {
 		t.Fatalf("read the native asset: %v", err)
 	}
+	// The native's policy row, enabled: what admits its sweeps.
+	testutil.MustExec(t, db, `
+		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, created_by, change_reason)
+		VALUES (?, ?, 1, 'sweep-route-test', 'test')`, n.native, networkID)
 	for index := range 3 {
 		id := testutil.SeedDepositWallet(t, db, networkID, fmt.Sprintf("sweep-route-%d", index), n.native)
 		var address string
@@ -298,6 +301,69 @@ func TestSweepNowRunsThePlannerPastItsSwitch(t *testing.T) {
 	if status != http.StatusOK || len(answer["queued"].([]any)) != 0 ||
 		fmt.Sprint(answer["reasons"]) != fmt.Sprint(want) || composed.opened != 0 {
 		t.Fatalf("Sweep now through the planner: %d %v, want it waiting for the scanner", status, answer)
+	}
+}
+
+// A Bitcoin-like lane: its network's payouts spend only what its sweeps bring in.
+type coupledOpener struct {
+	opener
+	payouts bool
+}
+
+func (o *coupledOpener) PayoutsNeedAutoSweep() bool { return o.payouts }
+
+// A lane this process left out, and why.
+type skippedLane string
+
+func (skippedLane) QueueSessionsNow(context.Context, uuid.UUID) error { return errors.New("left out") }
+
+func (s skippedLane) SweepLaneSkipped() string { return string(s) }
+
+// CONSOLE-23: Auto sweep stays on while the network's payouts need it; with payouts off a person may turn it off.
+func TestAutoSweepStaysOnWhilePayoutsNeedIt(t *testing.T) {
+	t.Parallel()
+	n := seedNetwork(t, testutil.NewPostgresDB(t), nile)
+	path, off := "/api/v1/sweeps/networks/"+n.id.String(), `{"enabled":false,"reason":"fee spike"}`
+	switchedOff := func() int64 {
+		var count int64
+		if err := n.db.Raw(`SELECT count(*) FROM chain_sweep_switches WHERE blockchain_id = ? AND NOT enabled`, n.id).
+			Scan(&count).Error; err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	coupled := &coupledOpener{payouts: true}
+	handler := sweeps.NewHandler(n.db, map[uuid.UUID]sweeps.SessionOpener{n.id: coupled}, nil)
+	if status, body := serve(t, handler, http.MethodPost, path, off); status != http.StatusConflict ||
+		errorCode(body) != "payouts_need_auto_sweep" || switchedOff() != 0 {
+		t.Fatalf("Auto sweep off under payouts: %d %v, %d switched off", status, body, switchedOff())
+	}
+	coupled.payouts = false
+	if status, body := serve(t, handler, http.MethodPost, path, off); status != http.StatusOK || switchedOff() != 1 {
+		t.Fatalf("Auto sweep off with payouts off: %d %v, %d switched off", status, body, switchedOff())
+	}
+}
+
+// OPS-1: a lane left out for a reason is named on the network page, and Sweep now refuses it with that reason.
+func TestALaneLeftOutIsNamedAndSweepNowRefusesIt(t *testing.T) {
+	t.Parallel()
+	n := seedNetwork(t, testutil.NewPostgresDB(t), nile)
+	const reason = "no wallet-history lane is composed"
+	handler := sweeps.NewHandler(n.db, map[uuid.UUID]sweeps.SessionOpener{n.id: skippedLane(reason)}, nil)
+	assets := "/api/v1/sweeps/assets?network_id=" + n.id.String()
+	if status, body := serve(t, handler, http.MethodGet, assets, ""); status != http.StatusOK ||
+		body["lane_enabled"] != false || body["lane_reason"] != reason {
+		t.Fatalf("the network page of a lane left out: %d %v", status, body)
+	}
+	status, body := serve(t, handler, http.MethodPost, "/api/v1/sweeps/sessions", `{"network_id":"`+n.id.String()+`"}`)
+	detail, _ := body["error"].(map[string]any)
+	if message, _ := detail["message"].(string); status != http.StatusConflict ||
+		errorCode(body) != "lane_disabled" || !strings.Contains(message, reason) {
+		t.Fatalf("Sweep now on a lane left out: %d %v", status, body)
+	}
+	if status, body := serve(t, sweeps.NewHandler(n.db, nil, nil), http.MethodGet, assets, ""); status !=
+		http.StatusOK || body["lane_enabled"] != false || body["lane_reason"] != nil {
+		t.Fatalf("the network page with no lane at all: %d %v", status, body)
 	}
 }
 

@@ -559,8 +559,10 @@ func liveTables(f *liveFixture) []liveTable {
 			// A sweep or a gas top-up is heard as an internal move, never as a payout.
 			table: "internal_moves",
 			setup: func(t *testing.T) {
-				mustExec(t, f.db, `UPDATE chain_asset_states SET sweep_enabled = TRUE, updated_at = clock_timestamp()
-					WHERE chain_asset_id = ?`, f.assetID)
+				mustExec(t, f.db, `
+					INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, created_by,
+					       change_reason)
+					VALUES (?, ?, 1, 'console-live-test', 'a sweep needs its asset swept')`, f.assetID, f.blockchainID)
 				mustExec(t, f.db, `
 					INSERT INTO chain_signer_bindings (blockchain_id, signer_profile, derivation_scheme, coin_type,
 					       main_address, main_derivation_path, activated_at, created_by, change_reason, created_at)
@@ -714,16 +716,12 @@ func liveTables(f *liveFixture) []liveTable {
 		},
 		{
 			table: "chain_sweep_policies",
-			// The policy's own trigger wants the capability first, as the door grants it.
-			setup: func(t *testing.T) {
-				mustExec(t, f.db, `UPDATE chain_asset_states SET sweep_enabled = TRUE, updated_at = clock_timestamp()
-					WHERE chain_asset_id = ?`, f.assetID)
-			},
 			changes: []liveWrite{
 				policy("1"),
 				policy("2"),
-				{"an operator removes it", runtime, func(t *testing.T, tx *gorm.DB) {
-					write(t, tx, 1, `DELETE FROM chain_sweep_policies WHERE chain_asset_id = ?`, f.assetID)
+				{"an operator switches it off", runtime, func(t *testing.T, tx *gorm.DB) {
+					write(t, tx, 1, `UPDATE chain_sweep_policies SET enabled = false, updated_at = clock_timestamp()
+						WHERE chain_asset_id = ?`, f.assetID)
 				}},
 			},
 		},

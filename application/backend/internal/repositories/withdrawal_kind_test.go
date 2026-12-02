@@ -26,8 +26,10 @@ func seedKindFixture(t *testing.T) kindFixture {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
 	network := seedOutboundAssetFixture(t, db)
-	testutil.MustExec(t, db, `UPDATE chain_asset_states SET sweep_enabled = true, updated_at = clock_timestamp()
-		WHERE blockchain_id = ?`, network.BlockchainID)
+	testutil.MustExec(t, db, `
+		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, created_by, change_reason)
+		SELECT chain_asset_id, blockchain_id, 1, 'kind-test', 'test' FROM chain_asset_states WHERE blockchain_id = ?`,
+		network.BlockchainID)
 	treasury := "0x" + strings.Repeat("7a", 20)
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_signer_bindings (blockchain_id, signer_profile, derivation_scheme, coin_type, main_address,
@@ -382,13 +384,15 @@ func TestAnInternalMoveAnnouncesNothing(t *testing.T) {
 	}
 }
 
-// A sweep needs its asset swept and a payout its asset paid out; neither needs the other's switch.
+// A sweep needs its asset's policy row enabled (MONEY-1) and a payout its asset paid out; neither needs the other's.
 func TestASweepAsksTheSweepSwitchAndAPayoutTheWithdrawSwitch(t *testing.T) {
 	t.Parallel()
 	f := seedKindFixture(t)
 	setState := func(withdraw, sweep bool) {
-		testutil.MustExec(t, f.db, `UPDATE chain_asset_states SET withdraw_enabled = ?, sweep_enabled = ?,
-			updated_at = clock_timestamp() WHERE chain_asset_id = ?`, withdraw, sweep, f.network.TokenAssetID)
+		testutil.MustExec(t, f.db, `UPDATE chain_asset_states SET withdraw_enabled = ?,
+			updated_at = clock_timestamp() WHERE chain_asset_id = ?`, withdraw, f.network.TokenAssetID)
+		testutil.MustExec(t, f.db, `UPDATE chain_sweep_policies SET enabled = ? WHERE chain_asset_id = ?`,
+			sweep, f.network.TokenAssetID)
 	}
 	setState(false, true)
 	f.mustInsert(t, f.sweep())
@@ -402,6 +406,19 @@ func TestASweepAsksTheSweepSwitchAndAPayoutTheWithdrawSwitch(t *testing.T) {
 	testutil.RequireRefusal(t, err, "23514", "withdrawal asset is not active for withdrawals", "a sweep of an asset "+
 		"not swept")
 	f.mustInsert(t, f.payout())
+
+	// A quarantine keeps the person's row and admits no sweep.
+	setState(false, true)
+	testutil.MustExec(t, f.db, `UPDATE chain_asset_states SET state = 'quarantined', reason_code = 'test_quarantine',
+		deposit_enabled = false, updated_at = clock_timestamp() WHERE chain_asset_id = ?`, f.network.TokenAssetID)
+	_, err = f.insert(f.db, f.sweepFrom(other, address))
+	testutil.RequireRefusal(t, err, "23514", "withdrawal asset is not active for withdrawals", "a sweep of a "+
+		"quarantined asset")
+	var kept int64
+	if err := f.db.Raw(`SELECT count(*) FROM chain_sweep_policies WHERE chain_asset_id = ? AND enabled`,
+		f.network.TokenAssetID).Scan(&kept).Error; err != nil || kept != 1 {
+		t.Fatalf("a quarantine left %d enabled rows (%v), want the person's row kept", kept, err)
+	}
 }
 
 // A signing sweep holds its deposit address's lane, a signing payout the treasury's.

@@ -235,9 +235,10 @@ func (h *harness) asset(t *testing.T, chainAssetID string) assetRow {
 	t.Helper()
 	var found assetRow
 	result := h.db.Raw(`
-		SELECT state, deposit_enabled, withdraw_enabled, sweep_enabled, verified_position,
-		       verification->>'source' AS source
-		  FROM chain_asset_states WHERE chain_asset_id = ?`, chainAssetID).Scan(&found)
+		SELECT state, deposit_enabled, withdraw_enabled, verified_position, verification->>'source' AS source,
+		       EXISTS (SELECT 1 FROM chain_sweep_policies AS policy
+		                WHERE policy.chain_asset_id = asset_state.chain_asset_id AND policy.enabled) AS sweep_enabled
+		  FROM chain_asset_states AS asset_state WHERE chain_asset_id = ?`, chainAssetID).Scan(&found)
 	if result.Error != nil || result.RowsAffected != 1 {
 		t.Fatalf("load asset %s: rows=%d err=%v", chainAssetID, result.RowsAffected, result.Error)
 	}

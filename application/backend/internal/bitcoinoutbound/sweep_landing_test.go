@@ -46,7 +46,7 @@ func (f *outboundFixture) sweepReplica(t *testing.T, node Node) *Worker {
 		t.Fatal(err)
 	}
 	worker, err := NewWorker(store, node, &stubFees{rate: 10}, f.sweepSigner(t),
-		SweepSettings{Enabled: true}.SweepWorkerConfig(f.blockchainID))
+		SweepSettings{}.SweepWorkerConfig(f.blockchainID))
 	if err != nil {
 		t.Fatal(err)
 	}

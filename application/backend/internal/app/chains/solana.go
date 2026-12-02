@@ -8,6 +8,7 @@ import (
 	solana_rpc "github.com/gagliardetto/solana-go/rpc"
 	"github.com/google/uuid"
 
+	"fiatless/internal/applog"
 	"fiatless/internal/chainsync/provisioning"
 	chainsolana "fiatless/internal/chainsync/solana"
 	solanaruntime "fiatless/internal/chainsync/solana/runtime"
@@ -64,6 +65,8 @@ type solanaChain struct {
 	reads *solana_rpc.Client
 
 	sweepAssetKeys func() []string
+	// Why the sweep lane was left out, named on /readyz and the network page; empty when it composed.
+	sweepSkipped string
 
 	// Set when the bound treasury is not this seed's: no address, payout or sweep, named on /readyz.
 	halt *provisioning.TreasuryHalt
@@ -130,17 +133,18 @@ func (c *solanaChain) buildSweepLane(
 ) (*solanaoutbound.SweepWorker, *sweeps.Planner, error) {
 	reference := c.canonicalReference()
 	// Decide without the database first: a chain whose Init never ran has none.
-	if !c.cfg.Sweep.Enabled || c.halt != nil {
+	if c.halt != nil {
 		return nil, nil, nil
 	}
-	if c.cfg.Mode == config.ModeMainnet {
-		return nil, nil, refuseUnacceptedMainnetLane("SOLANA_SWEEP_ENABLED", "Solana", "devnet")
+	// Left out and named, not refused: the chain's deposits and payouts run on.
+	if !hasHistory {
+		c.sweepSkipped = "no wallet-history lane is composed: every deposit wallet stays at history_sync_status " +
+			"'pending' without it and the planner plans only 'completed' ones, so the lane would sweep nothing"
+		applog.L().Error("Solana sweep lane skipped", "reason", c.sweepSkipped)
+		return nil, nil, nil
 	}
 	if c.manager == nil {
 		return nil, nil, errors.New("Solana consolidation requires an initialized wallet manager")
-	}
-	if err := refuseUnpolicedSweepAssets(c.deps.DB, networkID, "Solana"); err != nil {
-		return nil, nil, err
 	}
 	policies, err := solanaSweepPolicyChain.livePolicies(context.Background(), c.deps.DB,
 		[]sweeps.PolicyNetwork{solanaSweepPolicyChain.network(networkID, 0, reference)})
@@ -148,13 +152,6 @@ func (c *solanaChain) buildSweepLane(
 		return nil, nil, err
 	}
 	c.sweepAssetKeys = func() []string { return policies.AssetKeys(networkID) }
-	if !hasHistory {
-		return nil, nil, errors.New(
-			"Solana consolidation requires the wallet-history lane: every deposit " +
-				"wallet stays at history_sync_status = 'pending' without it, and the " +
-				"sweep planner plans only 'completed', so the lane would sweep " +
-				"nothing and report success")
-	}
 	store, err := solanaoutbound.NewStore(c.deps.DB)
 	if err != nil {
 		return nil, nil, err
@@ -237,9 +234,6 @@ func (c *solanaChain) historySources() (historysolana.Discovery, historysolana.B
 func (c *solanaChain) buildWithdrawalWorker(networkID uuid.UUID) (*solanaoutbound.Worker, error) {
 	if !c.cfg.Outbound.Enabled || c.halt != nil {
 		return nil, nil
-	}
-	if c.cfg.Mode == config.ModeMainnet {
-		return nil, refuseUnacceptedMainnetLane("SOLANA_OUTBOUND_ENABLED", "Solana", "devnet")
 	}
 	if c.manager == nil {
 		return nil, errors.New("Solana withdrawals require an initialized wallet manager")
@@ -413,7 +407,14 @@ func (c *solanaChain) SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener {
 	if c.bundle == nil {
 		return nil
 	}
-	return plannerOpeners(c.sweepPlanner, c.bundle.NetworkID())
+	return plannerOpeners(c.sweepPlanner, c.sweepSkipped, c.bundle.NetworkID())
+}
+
+func (c *solanaChain) SkippedSweeps() []string {
+	if c.sweepSkipped == "" {
+		return nil
+	}
+	return []string{"network solana:" + c.canonicalReference() + ": " + c.sweepSkipped}
 }
 
 func (c *solanaChain) TokenDescribers() map[uuid.UUID]tokenmeta.Describer {
@@ -442,6 +443,7 @@ func (c *solanaChain) TreasuryHalts() []provisioning.TreasuryHalt { return haltL
 var (
 	_ PublicAssetCapabilityProvider = (*solanaChain)(nil)
 	_ SweepSessionOpenerProvider    = (*solanaChain)(nil)
+	_ SweepSkipReporter             = (*solanaChain)(nil)
 	_ TokenDescriberProvider        = (*solanaChain)(nil)
 	_ tokenReaderOpener             = (*solanaChain)(nil)
 	_ TreasuryHaltReporter          = (*solanaChain)(nil)

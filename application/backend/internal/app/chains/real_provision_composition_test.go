@@ -117,7 +117,7 @@ func TestSolanaSweepsComposeOnThePayoutLaneThroughRealStartup(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
-	chain, err := provisionSolanaChain(t, db, solanaCompositionNode(t), map[string]string{"SOLANA_SWEEP_ENABLED": "true"})
+	chain, err := provisionSolanaChain(t, db, solanaCompositionNode(t), nil)
 	if err != nil {
 		t.Fatalf("provision testnet Solana with sweeping on: %v", err)
 	}

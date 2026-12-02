@@ -6,9 +6,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/google/uuid"
-	"gorm.io/gorm"
-
 	"fiatless/internal/chainsync/evm/runtimeconfig"
 	"fiatless/internal/config"
 	"fiatless/internal/wallets/walletmgr"
@@ -127,45 +124,4 @@ func (s seedSetting) refusal() error {
 			"environment", s.setting)
 	}
 	return s.problem()
-}
-
-func refuseUnpolicedSweepAssets(db *gorm.DB, blockchainID uuid.UUID, chain string) error {
-	var unpoliced []struct {
-		ID       uuid.UUID `gorm:"column:id"`
-		AssetKey string    `gorm:"column:asset_key"`
-	}
-	if err := db.Raw(`
-		SELECT asset.id, asset.asset_key
-		  FROM chain_assets AS asset
-		  JOIN chain_asset_states AS asset_state
-		    ON asset_state.chain_asset_id = asset.id
-		   AND asset_state.blockchain_id = asset.blockchain_id
-		 WHERE asset.blockchain_id = ?
-		   AND asset_state.state = 'active'
-		   AND asset_state.sweep_enabled
-		   AND NOT EXISTS (
-		       SELECT 1 FROM chain_sweep_policies AS policy
-		        WHERE policy.chain_asset_id = asset_state.chain_asset_id
-		          AND policy.blockchain_id = asset_state.blockchain_id)
-		 ORDER BY asset.asset_key
-	`, blockchainID).Scan(&unpoliced).Error; err != nil {
-		// /readyz shows this unauthenticated; the statement logger already logged err.
-		return fmt.Errorf("the database did not answer which %s assets on %s carry the sweep capability with no "+
-			"sweep policy; its error is in the api log as \"database statement failed\": fix the database, then "+
-			"recreate the api", chain, blockchainID)
-	}
-	if len(unpoliced) == 0 {
-		return nil
-	}
-	asset := unpoliced[0]
-	// remove-sweep-policy needs a policy to remove; both modes mount the console's door.
-	return fmt.Errorf(
-		"asset %q (chain asset %s) on %s carries the sweep capability but has no sweep policy, so the "+
-			"planner can never select it while the merchant API advertises consolidation for it. Enter a sweep "+
-			"policy for it from the operator console or with the command below, which gives the capability its "+
-			"threshold, then recreate the api:\n"+
-			"  fiatless set-sweep-policy -asset %s -minimum <amount> -retain 0 -operator <name> -reason <why>\n"+
-			"To stop sweeping it instead, remove that policy afterwards:\n"+
-			"  fiatless remove-sweep-policy -asset %s -operator <name> -reason <why>",
-		asset.AssetKey, asset.ID, chain, asset.ID, asset.ID)
 }

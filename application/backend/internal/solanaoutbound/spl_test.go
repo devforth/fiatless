@@ -104,9 +104,9 @@ func (f *fixture) listSPL(t *testing.T, count int) []splToken {
 		mustExec(t, f.db, `
 			INSERT INTO chain_asset_states (
 				chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
-				sweep_enabled, allowlist_revision, verified_position, verification,
+				allowlist_revision, verified_position, verification,
 				created_at, updated_at
-			) VALUES (?, ?, 'active', true, true, false, 2, ?,
+			) VALUES (?, ?, 'active', true, true, 2, ?,
 				'{"source":"test"}'::jsonb, now(), now())`,
 			token.assetID, f.blockchainID, watermarkSlot)
 		listedTokens = append(listedTokens, token.splToken)

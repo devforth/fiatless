@@ -348,9 +348,10 @@ func TestTheAdversarialAdmissionMatrixOnMainnet(t *testing.T) {
 				if capability.Standard == models.AssetStandardNative {
 					nativeDeposits = capability.DepositEnabled
 				}
-				if capability.WithdrawalEnabled || capability.SweepEnabled {
-					t.Fatalf("mainnet %s advertised a money lane its deposit-only "+
-						"configuration did not compose: %#v", chain.name, capability)
+				// Sweeping composes with no setting (OPS-1); payouts only when asked for.
+				if capability.WithdrawalEnabled {
+					t.Fatalf("mainnet %s advertised a payout lane its configuration did not compose: %#v",
+						chain.name, capability)
 				}
 			}
 			// Native only: SPL and XRPL issued deposits correctly say no on every mode.
@@ -461,7 +462,7 @@ func seedAdmissionNetwork(t *testing.T, db *gorm.DB, chain admissionChain) uuid.
 	if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
 		ChainAssetID: assetID, BlockchainID: chain.networkID,
 		State: models.ChainAssetStateActive, DepositEnabled: true,
-		WithdrawEnabled: true, SweepEnabled: true, AllowlistRevision: 1,
+		WithdrawEnabled: true, AllowlistRevision: 1,
 		VerifiedPosition: &verifiedPosition,
 		Verification:     datatypes.JSON([]byte(`{"test":true}`)),
 	}).Error; err != nil {

@@ -44,8 +44,9 @@ func TestASweepIsPaidByTheTransferFromItsDepositAddress(t *testing.T) {
 	f := seedTronOutboundFixture(t)
 	deposit := tronTestAddress(t, 0x44)
 	wallet := seedTronDepositWallet(t, f.db, f.blockchainID, deposit)
-	testutil.MustExec(t, f.db, `UPDATE chain_asset_states SET sweep_enabled = true, updated_at = clock_timestamp()
-		WHERE chain_asset_id = ?`, f.assetID)
+	testutil.MustExec(t, f.db, `
+		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, created_by, change_reason)
+		VALUES (?, ?, 1, 'sweep-test', 'test')`, f.assetID, f.blockchainID)
 	sweep := uuid.New()
 	testutil.MustExec(t, f.db, `
 		INSERT INTO withdrawals (

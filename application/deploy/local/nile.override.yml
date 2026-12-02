@@ -12,7 +12,6 @@ services:
       TRON_WALLET_MNEMONIC: ${TRON_WALLET_MNEMONIC:?put TRON_WALLET_MNEMONIC in application/deploy/local/.env}
       TRON_NODE_TLS: "false"
       TRON_OUTBOUND_ENABLED: "true"
-      TRON_SWEEP_ENABLED: "true"
       # payouts:write is on the local key so the payout lane can be driven
       # from the API on this testnet stack; compose.yml's default key omits it.
       API_AUTH_KEYS_JSON: '[{"id":"adminforth","sha256":"207628eb5920c122474d94eb01e4edecd3927832b14b2084ee0c19645516237d","scopes":["ledger:read","wallets:write","webhooks:manage","admin:sweep","admin:chains","payouts:write"]}]'
@@ -23,7 +22,6 @@ services:
       # test deposit lands in under three minutes.
       ETHEREUM_CANONICAL_CONFIRMATIONS: "12"
       EVM_OUTBOUND_ENABLED: "true"
-      EVM_SWEEP_ENABLED: "true"
       # BSC testnet and two dynamic networks on the Ethereum mnemonic, so index 0
       # is the same treasury address on every EVM chain. Each node traces: a node
       # without a trace method credits nothing on its network. The
@@ -47,7 +45,6 @@ services:
       XRPL_WALLET_MNEMONIC: ${XRPL_WALLET_MNEMONIC:-${TRON_WALLET_MNEMONIC}}
       XRPL_NODE_URL: "https://s.altnet.rippletest.net:51234/"
       XRPL_OUTBOUND_ENABLED: "true"
-      XRPL_SWEEP_ENABLED: "true"
       XRPL_HISTORY_FLOOR_LEDGER: "20780000"
       # Solana devnet, the same mnemonic as Tron. The endpoint is the switch: set
       # SOLANA_NODE_URL in .env and Solana runs; leave it out and Solana is absent
@@ -60,7 +57,6 @@ services:
       SOLANA_WALLET_MNEMONIC: ${SOLANA_NODE_URL:+${SOLANA_WALLET_MNEMONIC:-${TRON_WALLET_MNEMONIC}}}
       SOLANA_NODE_URL: ${SOLANA_NODE_URL:-}
       SOLANA_OUTBOUND_ENABLED: "true"
-      SOLANA_SWEEP_ENABLED: "true"
       # The client's own ceiling: at 10 or less the scanner cannot keep up with devnet.
       SOLANA_RPS: ${SOLANA_RPS:-40}
       # The range the node must prove it searched (its getFirstAvailableBlock) for a
@@ -84,7 +80,6 @@ services:
       BITCOIN_OUTBOUND_ENABLED: "true"
       # Signet prices the default target 6 above BITCOIN_OUTBOUND_MAX_FEE_RATE: payouts would wait as network_fee_above_limit.
       BITCOIN_OUTBOUND_CONFIRMATION_TARGET: "144"
-      BITCOIN_SWEEP_ENABLED: "true"
       BITCOIN_SWEEP_MINIMUM_SAT: "20000"
 
   # Bitcoin signet node for this testnet stack. Signet suits a local stack: a

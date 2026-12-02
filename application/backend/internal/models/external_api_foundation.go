@@ -150,7 +150,6 @@ type ChainAssetState struct {
 	ReasonCode        *string
 	DepositEnabled    bool
 	WithdrawEnabled   bool
-	SweepEnabled      bool
 	AllowlistRevision int64
 	VerifiedPosition  *int64
 	VerifiedBlockHash *string

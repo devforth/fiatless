@@ -171,14 +171,12 @@ func ComposeMainnetHoldingSeeds(t *testing.T, seed, passphrase string, bound boo
 	t.Setenv("ETHEREUM_NODE_URL", evmTestNode(t, 1, head))
 	t.Setenv("BSC_NODE_URL", evmTestNode(t, 56, head))
 	t.Setenv("EVM_OUTBOUND_ENABLED", "true")
-	t.Setenv("EVM_SWEEP_ENABLED", "true")
 	tronNode := mainnetTronNode(t)
 	t.Setenv("TRON_NODE_ADDRESS", tronNode)
 	t.Setenv("TRON_SOLIDITY_NODE_ADDRESS", tronNode)
 	t.Setenv("TRONSCAN_BASE_URL", "http://127.0.0.1:1")
 	t.Setenv("TRON_OUTBOUND_ENABLED", "true")
-	t.Setenv("TRON_SWEEP_ENABLED", "true")
-	// Refused on mainnet, so their seed reaches an error path instead.
+	// Nodes that refuse every call, so their seed reaches an error path instead.
 	for _, family := range []string{"BITCOIN", "SOLANA", "XRPL"} {
 		t.Setenv(family+"_NODE_URL", "http://127.0.0.1:1")
 		t.Setenv(family+"_OUTBOUND_ENABLED", "true")

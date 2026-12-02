@@ -417,9 +417,6 @@ func (c *evmChain) buildSweepLane(
 	ctx context.Context,
 	feePolicies map[int64]evmoutbound.NetworkPolicy,
 ) (*evmoutbound.Worker, *sweeps.Planner, map[uuid.UUID]struct{}, error) {
-	if !c.cfg.Sweep.Enabled {
-		return nil, nil, nil, nil
-	}
 	managers := c.registry.GetEVMManagers()
 	if len(managers) == 0 {
 		return nil, nil, nil, nil
@@ -456,10 +453,6 @@ func (c *evmChain) buildSweepLane(
 		feePolicy, ok := feePolicies[chainID]
 		if !ok {
 			skip(chainID, cmp.Or(c.unpriced[chainID], errNoFeePolicy))
-			continue
-		}
-		if err := refuseUnpolicedSweepAssets(c.deps.DB, blockchainID, "EVM"); err != nil {
-			skip(chainID, err)
 			continue
 		}
 		keys, ok := c.dynamicDepositKeys[chainID]
@@ -977,7 +970,7 @@ var (
 )
 
 func (c *evmChain) SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener {
-	return plannerOpeners(c.sweepPlanner, slices.Collect(maps.Keys(c.sweepNetworkIDs))...)
+	return plannerOpeners(c.sweepPlanner, "", slices.Collect(maps.Keys(c.sweepNetworkIDs))...)
 }
 
 func (c *evmChain) TokenDescribers() map[uuid.UUID]tokenmeta.Describer {

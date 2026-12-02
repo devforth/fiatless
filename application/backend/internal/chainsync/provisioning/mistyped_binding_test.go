@@ -64,7 +64,7 @@ func TestAStoredTronTreasuryThatFailsItsChecksumIsRefusedAsMistyped(t *testing.T
 		t.Fatalf("store the hand-typed binding: %v", err)
 	}
 	err := provisioning.Seed(context.Background(), db,
-		[]provisioning.Network{networkWith(blockchainID, testnetBinding(), false)}, "test-owner")
+		[]provisioning.Network{networkWith(blockchainID, testnetBinding())}, "test-owner")
 	if !errors.Is(err, provisioning.ErrSignerAddressMistyped) || errors.Is(err, provisioning.ErrSignerBindingMismatch) {
 		t.Fatalf("seed against a mistyped binding = %v, want ErrSignerAddressMistyped and no mismatch", err)
 	}

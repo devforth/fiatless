@@ -33,7 +33,6 @@ func TestADynamicEVMNetworkSweepsWithWhatRealCompositionLeftBehind(t *testing.T)
 		Target: chain.Config(),
 		Lookuper: envconfig.MapLookuper(map[string]string{
 			// No built-in mnemonic, so the sweepKeyMaterial fallback cannot stand in for a lost resolver.
-			"EVM_SWEEP_ENABLED":    "true",
 			"EVM_OUTBOUND_ENABLED": "true",
 		}),
 	}); err != nil {
@@ -139,7 +138,6 @@ func TestAnOPStackNetworkComposesLanesThatHoldItsL1Fee(t *testing.T) {
 			if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
 				Target: chain.Config(),
 				Lookuper: envconfig.MapLookuper(map[string]string{
-					"EVM_SWEEP_ENABLED":    "true",
 					"EVM_OUTBOUND_ENABLED": "true",
 				}),
 			}); err != nil {

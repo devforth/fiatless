@@ -14,7 +14,6 @@ import (
 	"github.com/sethvargo/go-envconfig"
 	"gorm.io/gorm"
 
-	"fiatless/internal/bitcoinoutbound"
 	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
 	"fiatless/internal/config"
 	"fiatless/internal/constants"
@@ -23,95 +22,6 @@ import (
 	"fiatless/internal/tasks"
 	"fiatless/internal/testutil"
 )
-
-func TestMainnetBitcoinOutboundContainmentDecision(t *testing.T) {
-	t.Parallel()
-	withdrawal := bitcoinConfig{
-		Mode: config.ModeMainnet, Outbound: bitcoinoutbound.TaskConfig{Enabled: true}}
-	err := refuseMainnetBitcoinOutbound(withdrawal)
-	requireContainmentRefusal(t, err, "BITCOIN_OUTBOUND_ENABLED")
-
-	sweep := bitcoinConfig{
-		Mode: config.ModeMainnet, Sweep: bitcoinoutbound.SweepSettings{Enabled: true}}
-	err = refuseMainnetBitcoinOutbound(sweep)
-	requireContainmentRefusal(t, err, "BITCOIN_SWEEP_ENABLED")
-
-	if err := refuseMainnetBitcoinOutbound(
-		bitcoinConfig{Mode: config.ModeMainnet}); err != nil {
-		t.Fatalf("mainnet deposit-only Bitcoin was refused: %v", err)
-	}
-	both := bitcoinConfig{
-		Mode:     config.ModeTestnet,
-		Outbound: bitcoinoutbound.TaskConfig{Enabled: true},
-		Sweep:    bitcoinoutbound.SweepSettings{Enabled: true},
-	}
-	if err := refuseMainnetBitcoinOutbound(both); err != nil {
-		t.Fatalf("testnet Bitcoin outbound was refused: %v", err)
-	}
-}
-
-func requireContainmentRefusal(t *testing.T, err error, setting string) {
-	t.Helper()
-	if err == nil || !strings.Contains(err.Error(), "refused on mainnet") {
-		t.Fatalf("mainnet %s must refuse startup, got %v", setting, err)
-	}
-	if !strings.Contains(err.Error(), setting) {
-		t.Fatalf("refused with %q, which does not name the setting to change", err)
-	}
-	for _, want := range []string{
-		"not been accepted on signet since September 2026 (Bitcoin payouts never were)",
-		"BITCOIN_OUTBOUND_ENABLED and BITCOIN_SWEEP_ENABLED",
-		"a release lifts this refusal once that re-acceptance passes",
-	} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("refusal %q does not name %q, its cause and the operator's way out", err, want)
-		}
-	}
-}
-
-func TestMainnetBitcoinRefusesBeforeComposingAnything(t *testing.T) {
-	t.Parallel()
-	for name, lanes := range map[string]map[string]string{
-		"withdrawal": {"BITCOIN_OUTBOUND_ENABLED": "true"},
-		"sweep":      {"BITCOIN_SWEEP_ENABLED": "true"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			db := testutil.NewPostgresDB(t)
-			seedBuiltinBindingNetworks(t, db)
-			node := newBitcoinNodeServer(t, bitcoinruntime.MainnetReference)
-
-			chain := newBitcoinContainmentChain(t, db, config.ModeMainnet, node.URL, lanes)
-			err := chain.Provision(context.Background())
-			// Named per lane: a refusal for the other lane's reason must not pass as this one's.
-			for setting := range lanes {
-				requireContainmentRefusal(t, err, setting)
-			}
-
-			if chain.bundle != nil || chain.ingester != nil ||
-				chain.withdrawalWorker != nil || chain.sweepWorker != nil {
-				t.Fatal("a refused mainnet chain composed part of the runtime")
-			}
-			if len(chain.Tasks()) != 0 {
-				t.Fatal("a refused mainnet chain contributed tasks")
-			}
-			if caps := chain.PublicAssetCapabilities(); len(caps) != 0 {
-				t.Fatalf("a refused mainnet chain advertised %v", caps)
-			}
-			if calls := node.calls(); len(calls) != 0 {
-				t.Fatalf("a refused mainnet chain called the node: %v", calls)
-			}
-			var identities int64
-			if err := db.Model(&models.ChainRuntimeIdentity{}).
-				Where("blockchain_id = ?", constants.GetBitcoinBlockchainID(models.BitcoinMainnet)).
-				Count(&identities).Error; err != nil {
-				t.Fatal(err)
-			}
-			if identities != 0 {
-				t.Fatal("a refused mainnet chain provisioned its canonical network identity")
-			}
-		})
-	}
-}
 
 // An index on the node's own network is the only history source: empty, every wallet's history could never complete.
 func TestBitcoinRefusesAnEmptyHistoryIndexOnEveryNetwork(t *testing.T) {
@@ -147,80 +57,49 @@ func TestBitcoinRefusesAnEmptyHistoryIndexOnEveryNetwork(t *testing.T) {
 	}
 }
 
-func TestMainnetBitcoinDepositOnlyProvisions(t *testing.T) {
+// MODE GO-3: Bitcoin pays out and consolidates on mainnet as on signet; with payouts off it still consolidates, since
+// the network's Auto sweep row is the only off.
+func TestBitcoinComposesItsMoneyLanesInBothModes(t *testing.T) {
 	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	seedBuiltinBindingNetworks(t, db)
-	node := newBitcoinNodeServer(t, bitcoinruntime.MainnetReference)
-	chain := newBitcoinContainmentChain(t, db, config.ModeMainnet, node.URL, nil)
-	seedBitcoinSignerBinding(t, db, chain)
+	for mode, reference := range map[config.Mode]string{
+		config.ModeMainnet: bitcoinruntime.MainnetReference, config.ModeTestnet: bitcoinruntime.SignetReference,
+	} {
+		for _, payouts := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s payouts=%t", mode, payouts), func(t *testing.T) {
+				t.Parallel()
+				db := testutil.NewPostgresDB(t)
+				seedBuiltinBindingNetworks(t, db)
+				node := newBitcoinNodeServer(t, reference)
+				chain := newBitcoinContainmentChain(t, db, mode, node.URL, map[string]string{
+					"BITCOIN_OUTBOUND_ENABLED": strconv.FormatBool(payouts)})
+				if mode == config.ModeMainnet {
+					seedBitcoinSignerBinding(t, db, chain)
+				}
 
-	if err := chain.Provision(context.Background()); err != nil {
-		t.Fatalf("mainnet deposit-only Bitcoin failed to provision: %v", err)
-	}
-	if chain.bundle == nil || chain.ingester == nil {
-		t.Fatal("mainnet deposit ingestion did not compose")
-	}
-	if chain.withdrawalWorker != nil || chain.sweepWorker != nil {
-		t.Fatal("a contained mainnet chain composed a money lane")
-	}
-	tasks := taskNames(chain)
-	requireTask(t, tasks, "bitcoin-utxo-ingest-")
-	requireNoTask(t, tasks, "withdrawal")
-	requireNoTask(t, tasks, "sweep")
-	if err := chain.ValidateTasks(chain.Tasks()); err != nil {
-		t.Fatalf("mainnet deposit-only schedule failed its own coverage check: %v", err)
-	}
-
-	caps := chain.PublicAssetCapabilities()
-	if len(caps) != 1 {
-		t.Fatalf("expected one Bitcoin capability, got %v", caps)
-	}
-	if !caps[0].DepositEnabled {
-		t.Fatal("mainnet Bitcoin stopped admitting deposits")
-	}
-	if caps[0].WithdrawalEnabled || caps[0].SweepEnabled {
-		t.Fatalf("a contained mainnet chain advertised a money lane: %v", caps[0])
-	}
-	var sweepEnabled bool
-	if err := db.Raw(`
-		SELECT s.sweep_enabled FROM chain_asset_states s
-		  JOIN chain_assets a ON a.id = s.chain_asset_id
-		 WHERE s.blockchain_id = ? AND a.standard = 'native'
-	`, constants.GetBitcoinBlockchainID(models.BitcoinMainnet)).Row().
-		Scan(&sweepEnabled); err != nil {
-		t.Fatal(err)
-	}
-	if sweepEnabled {
-		t.Fatal("mainnet provisioning advertised a consolidation lane it refuses to run")
-	}
-}
-
-func TestTestnetBitcoinComposesBothMoneyLanes(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	seedBuiltinBindingNetworks(t, db)
-	node := newBitcoinNodeServer(t, bitcoinruntime.SignetReference)
-	chain := newBitcoinContainmentChain(t, db, config.ModeTestnet, node.URL, map[string]string{
-		"BITCOIN_OUTBOUND_ENABLED": "true",
-		"BITCOIN_SWEEP_ENABLED":    "true",
-	})
-
-	if err := chain.Provision(context.Background()); err != nil {
-		t.Fatalf("testnet Bitcoin failed to provision: %v", err)
-	}
-	if chain.withdrawalWorker == nil || chain.sweepWorker == nil {
-		t.Fatal("testnet Bitcoin composed no money lane")
-	}
-	tasks := taskNames(chain)
-	requireTask(t, tasks, "canonical-bitcoin-withdrawal-broadcast")
-	requireTask(t, tasks, "canonical-bitcoin-sweep-execute")
-	if err := chain.ValidateTasks(chain.Tasks()); err != nil {
-		t.Fatalf("testnet schedule failed its own coverage check: %v", err)
-	}
-	caps := chain.PublicAssetCapabilities()
-	if len(caps) != 1 || !caps[0].WithdrawalEnabled || !caps[0].SweepEnabled {
-		t.Fatalf("testnet Bitcoin advertised %v", caps)
+				if err := chain.Provision(context.Background()); err != nil {
+					t.Fatalf("%s Bitcoin failed to provision: %v", mode, err)
+				}
+				if (chain.withdrawalWorker != nil) != payouts || chain.sweepWorker == nil {
+					t.Fatalf("%s Bitcoin composed payouts=%t consolidation=%t, want payouts=%t and consolidation", mode,
+						chain.withdrawalWorker != nil, chain.sweepWorker != nil, payouts)
+				}
+				tasks := taskNames(chain)
+				requireTask(t, tasks, "canonical-bitcoin-sweep-execute")
+				if payouts {
+					requireTask(t, tasks, "canonical-bitcoin-withdrawal-broadcast")
+				} else {
+					requireNoTask(t, tasks, "withdrawal")
+				}
+				if err := chain.ValidateTasks(chain.Tasks()); err != nil {
+					t.Fatalf("%s schedule failed its own coverage check: %v", mode, err)
+				}
+				caps := chain.PublicAssetCapabilities()
+				if len(caps) != 1 || !caps[0].DepositEnabled || caps[0].WithdrawalEnabled != payouts ||
+					!caps[0].SweepEnabled {
+					t.Fatalf("%s Bitcoin advertised %v", mode, caps)
+				}
+			})
+		}
 	}
 }
 

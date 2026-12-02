@@ -1027,7 +1027,7 @@ func TestComposedHistoryTaskDrainsAlreadyCreatedJobsWhenAnEnrollmentFails(t *tes
 	if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
 		ChainAssetID: fixture.assetID, BlockchainID: blockchainID,
 		State: models.ChainAssetStateActive, DepositEnabled: true,
-		WithdrawEnabled: true, SweepEnabled: true, AllowlistRevision: 1,
+		WithdrawEnabled: true, AllowlistRevision: 1,
 		VerifiedPosition: &verified, Verification: datatypes.JSON([]byte(`{"test":true}`)),
 	}).Error; err != nil {
 		t.Fatalf("admit the native asset for deposits: %v", err)

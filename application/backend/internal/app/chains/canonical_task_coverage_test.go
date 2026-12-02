@@ -93,7 +93,7 @@ func TestCoverageRejectsADuplicate(t *testing.T) {
 func TestEveryLaneNamesEveryLoopItSchedules(t *testing.T) {
 	t.Parallel()
 	bitcoinWorker := &bitcoinoutbound.Worker{}
-	sweepSettings := bitcoinoutbound.SweepSettings{Enabled: true}
+	sweepSettings := bitcoinoutbound.SweepSettings{}
 	for name, lane := range map[string]struct {
 		scheduled []tasks.Task
 		named     []string
@@ -196,7 +196,7 @@ func TestEveryLanePollsWithoutASetting(t *testing.T) {
 		"evm sweep":          composedSweeps().evm.sweepTasks(),
 		"bitcoin withdrawal": bitcoin.Tasks(bitcoinoutbound.TaskConfig{}),
 		"bitcoin sweep": bitcoin.SweepTasks(bitcoinoutbound.SweepNetwork{},
-			bitcoinoutbound.SweepSettings{Enabled: true}),
+			bitcoinoutbound.SweepSettings{}),
 		"tron withdrawal":   (&tronoutbound.Worker{}).Tasks(tronoutbound.TaskConfig{}),
 		"tron sweep":        composedSweeps().tron.sweepTasks(),
 		"solana withdrawal": (&solanaoutbound.Worker{}).Tasks(solanaoutbound.TaskConfig{}),

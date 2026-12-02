@@ -81,7 +81,7 @@ func TestChangingTheBitcoinAddressTypeHaltsBitcoin(t *testing.T) {
 	node := newBitcoinNodeServer(t, bitcoinruntime.SignetReference)
 	configured := func(addressType string) map[string]string {
 		return map[string]string{"BITCOIN_WALLET_ADDRESS_TYPE": addressType,
-			"BITCOIN_OUTBOUND_ENABLED": "true", "BITCOIN_SWEEP_ENABLED": "true"}
+			"BITCOIN_OUTBOUND_ENABLED": "true"}
 	}
 
 	original := newBitcoinContainmentChain(t, db, config.ModeTestnet, node.URL, configured("p2wpkh"))

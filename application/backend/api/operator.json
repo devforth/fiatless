@@ -844,10 +844,6 @@
       "default": "2"
     },
     {
-      "name": "BITCOIN_SWEEP_ENABLED",
-      "default": "true"
-    },
-    {
       "name": "BITCOIN_SWEEP_MINIMUM_SAT",
       "default": "100000"
     },
@@ -968,10 +964,6 @@
       "default": "false"
     },
     {
-      "name": "EVM_SWEEP_ENABLED",
-      "default": "true"
-    },
-    {
       "name": "MODE",
       "default": "testnet"
     },
@@ -1018,10 +1010,6 @@
     {
       "name": "SOLANA_RPS",
       "default": "5.8"
-    },
-    {
-      "name": "SOLANA_SWEEP_ENABLED",
-      "default": "true"
     },
     {
       "name": "SOLANA_WALLET_MNEMONIC",
@@ -1088,10 +1076,6 @@
       "default": ""
     },
     {
-      "name": "TRON_SWEEP_ENABLED",
-      "default": "true"
-    },
-    {
       "name": "TRON_WALLET_MNEMONIC",
       "default": ""
     },
@@ -1122,10 +1106,6 @@
     {
       "name": "XRPL_RPS",
       "default": "10"
-    },
-    {
-      "name": "XRPL_SWEEP_ENABLED",
-      "default": "true"
     },
     {
       "name": "XRPL_WALLET_MNEMONIC",

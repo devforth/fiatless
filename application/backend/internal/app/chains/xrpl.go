@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"fiatless/internal/applog"
 	"fiatless/internal/chainsync/provisioning"
 	chainxrpl "fiatless/internal/chainsync/xrpl"
 	xrplruntime "fiatless/internal/chainsync/xrpl/runtime"
@@ -60,6 +61,8 @@ type xrplChain struct {
 	sweepPlanner *sweeps.Planner
 
 	sweepAssetKeys func() []string
+	// Why the sweep lane was left out, named on /readyz and the network page; empty when it composed.
+	sweepSkipped string
 
 	// Set when the bound treasury is not this seed's: no address, payout or sweep, named on /readyz.
 	halt *provisioning.TreasuryHalt
@@ -165,9 +168,6 @@ func (c *xrplChain) buildWithdrawalWorker(networkID uuid.UUID) (*xrploutbound.Wo
 	if !c.cfg.Outbound.Enabled || c.halt != nil {
 		return nil, nil
 	}
-	if c.cfg.Mode == config.ModeMainnet {
-		return nil, refuseUnacceptedMainnetLane("XRPL_OUTBOUND_ENABLED", "XRPL", "testnet")
-	}
 	if c.manager == nil {
 		return nil, errors.New("XRPL withdrawals require an initialized wallet manager")
 	}
@@ -215,11 +215,15 @@ func (c *xrplChain) buildSweepLane(
 ) (*xrploutbound.SweepWorker, *sweeps.Planner, error) {
 	reference := c.canonicalReference()
 	// Decide without the database first: a chain whose Init never ran has none.
-	if !c.cfg.Sweep.Enabled || c.halt != nil {
+	if c.halt != nil {
 		return nil, nil, nil
 	}
-	if c.cfg.Mode == config.ModeMainnet {
-		return nil, nil, refuseUnacceptedMainnetLane("XRPL_SWEEP_ENABLED", "XRPL", "testnet")
+	// Left out and named, not refused: the chain's deposits and payouts run on.
+	if !hasHistory {
+		c.sweepSkipped = "no wallet-history lane is composed: every deposit account stays at history_sync_status " +
+			"'pending' without it and the planner plans only 'completed' ones, so the lane would sweep nothing"
+		applog.L().Error("XRPL sweep lane skipped", "reason", c.sweepSkipped)
+		return nil, nil, nil
 	}
 	if c.cfg.NodeUrl == "" {
 		return nil, nil, errors.New("XRPL consolidation requires XRPL_NODE_URL")
@@ -237,22 +241,12 @@ func (c *xrplChain) buildSweepLane(
 	if _, err := sweeps.XRPLMaximumFeeDrops(c.cfg.Outbound.FeeDrops); err != nil {
 		return nil, nil, fmt.Errorf("resolve XRPL consolidation configuration: XRPL_OUTBOUND_FEE_DROPS: %w", err)
 	}
-	if err := refuseUnpolicedSweepAssets(c.deps.DB, networkID, "XRPL"); err != nil {
-		return nil, nil, err
-	}
 	policies, err := xrplSweepPolicyChain.livePolicies(context.Background(), c.deps.DB,
 		[]sweeps.PolicyNetwork{xrplSweepPolicyChain.network(networkID, 0, reference)})
 	if err != nil {
 		return nil, nil, err
 	}
 	c.sweepAssetKeys = func() []string { return policies.AssetKeys(networkID) }
-	if !hasHistory {
-		return nil, nil, errors.New(
-			"XRPL consolidation requires the wallet-history lane: every deposit " +
-				"account stays at history_sync_status = 'pending' without it, and the " +
-				"sweep planner plans only 'completed', so the lane would sweep " +
-				"nothing and report success")
-	}
 	store, err := xrploutbound.NewStore(c.deps.DB)
 	if err != nil {
 		return nil, nil, err
@@ -486,7 +480,14 @@ func (c *xrplChain) SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener {
 	if c.bundle == nil {
 		return nil
 	}
-	return plannerOpeners(c.sweepPlanner, c.bundle.NetworkID())
+	return plannerOpeners(c.sweepPlanner, c.sweepSkipped, c.bundle.NetworkID())
+}
+
+func (c *xrplChain) SkippedSweeps() []string {
+	if c.sweepSkipped == "" {
+		return nil
+	}
+	return []string{"network xrpl:" + c.canonicalReference() + ": " + c.sweepSkipped}
 }
 
 func (c *xrplChain) TreasuryHalts() []provisioning.TreasuryHalt { return haltList(c.halt) }
@@ -495,6 +496,7 @@ func (c *xrplChain) TreasuryHalts() []provisioning.TreasuryHalt { return haltLis
 var (
 	_ PublicAssetCapabilityProvider = (*xrplChain)(nil)
 	_ SweepSessionOpenerProvider    = (*xrplChain)(nil)
+	_ SweepSkipReporter             = (*xrplChain)(nil)
 	_ TreasuryHaltReporter          = (*xrplChain)(nil)
 )
 

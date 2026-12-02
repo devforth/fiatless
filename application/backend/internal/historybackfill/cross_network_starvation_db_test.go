@@ -98,7 +98,7 @@ func (f *enrollmentFixture) secondNetwork(t *testing.T) enrollmentNetwork {
 	mustCreate(t, f.db, &models.ChainAssetState{
 		ChainAssetID: assetID, BlockchainID: blockchainID,
 		State: models.ChainAssetStateActive, DepositEnabled: true,
-		WithdrawEnabled: true, SweepEnabled: true, AllowlistRevision: 1,
+		WithdrawEnabled: true, AllowlistRevision: 1,
 		VerifiedPosition: &verifiedPosition,
 		Verification:     datatypes.JSON([]byte(`{"test":true}`)),
 	})

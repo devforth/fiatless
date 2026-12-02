@@ -260,7 +260,7 @@ func seedOutboundLifecycleFixture(t *testing.T) preparationFixture {
 	verifiedPosition := int64(1)
 	createModel(t, db, &models.ChainAssetState{
 		ChainAssetID: nativeAssetID, BlockchainID: blockchainID,
-		State: models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true, SweepEnabled: false,
+		State: models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
 		AllowlistRevision: outboundLifecycleRevision, VerifiedPosition: &verifiedPosition,
 		Verification: datatypes.JSON([]byte(`{"test":true}`)),
 	})

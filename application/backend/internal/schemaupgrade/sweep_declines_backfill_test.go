@@ -60,7 +60,6 @@ func TestAnUpgradeRecordsTheRemovalsMadeBeforeAutoSweep(t *testing.T) {
 	if by, reason := declined(); by != "operator:third" || reason != "removed before auto sweep" {
 		t.Fatalf("the newest removal was recorded as %q: %q", by, reason)
 	}
-	mustExec(t, f.db, `UPDATE chain_asset_states SET sweep_enabled = TRUE WHERE chain_asset_id = ?`, f.assetID)
 	mustExec(t, f.db, `
 		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount,
 		                                  created_by, change_reason)

@@ -69,8 +69,7 @@ type Network struct {
 	Reference    string
 
 	// nil means deposit-only.
-	Signer       *provisioning.SignerBinding
-	SweepEnabled bool
+	Signer *provisioning.SignerBinding
 
 	// Esplora only says which blocks touched an address; the node supplies their contents.
 	// nil composes no history lane: no coin is ever swept and no withdrawal can be paid.
@@ -124,7 +123,7 @@ func New(db *gorm.DB, rpc NodeRPC, network Network, config Config) (*Bundle, err
 		Preflight: core.preflightPrevouts,
 	}, chainruntime.Network{
 		BlockchainID: network.BlockchainID, Reference: network.Reference,
-		Signer: network.Signer, SweepEnabled: network.SweepEnabled,
+		Signer: network.Signer,
 	}, config.shared())
 	if err != nil {
 		return nil, err

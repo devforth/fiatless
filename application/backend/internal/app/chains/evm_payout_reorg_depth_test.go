@@ -31,7 +31,6 @@ func TestTheMoneyLanesReadNonceEvidenceBelowTheScannersReorgDepth(t *testing.T) 
 			t.Setenv("DYNAMIC_PROVISION_MNEMONIC", dynamicTestMnemonic)
 			t.Setenv("DYNAMIC_PROVISION_RPC_URL", nodeURL)
 			environment := map[string]string{
-				"EVM_SWEEP_ENABLED":    "true",
 				"EVM_OUTBOUND_ENABLED": "true",
 			}
 			if tc.configured != "" {

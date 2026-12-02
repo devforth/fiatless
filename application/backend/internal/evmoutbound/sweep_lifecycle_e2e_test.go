@@ -166,8 +166,6 @@ func seedSweepLifecycleFixture(t *testing.T) *sweepFixture {
 		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, status, finality)
 		VALUES (gen_random_uuid(), ?, ?, ?, ?, 'canonical', 'confirmed')`, f.blockchainID, outboundLifecycleAnchor-1,
 		strings.ToLower(anchor.ParentHash.Hex()), strings.ToLower(common.HexToHash("0x0fff").Hex()))
-	testutil.MustExec(t, f.db, `UPDATE chain_asset_states SET sweep_enabled = true WHERE chain_asset_id = ?`,
-		f.nativeAssetID)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_sweep_policies (
 			chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount, created_by, change_reason

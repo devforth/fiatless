@@ -34,7 +34,6 @@ func TestAnEVMNetworkWithoutAFeePolicyKeepsItsDeposits(t *testing.T) {
 	fixture := newDynamicEVMFixture(t, admin, healthyEVMChainID, misconfiguredEVMChainID)
 	stageFeePolicies(t, admin, healthyEVMChainID)
 	t.Setenv("EVM_OUTBOUND_ENABLED", "true")
-	t.Setenv("EVM_SWEEP_ENABLED", "true")
 	priced, unpriced := evmNetworkID(healthyEVMChainID), evmNetworkID(misconfiguredEVMChainID)
 
 	// The first boot, then a restart that provisions both networks' existing checkpoints.

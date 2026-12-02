@@ -335,7 +335,7 @@ func insertAdmittedAsset(
 	if err := tx.Create(&models.ChainAssetState{
 		ChainAssetID: chainAssetID, BlockchainID: asset.BlockchainID,
 		State: models.ChainAssetStatePendingValidation, ReasonCode: &reason,
-		DepositEnabled: false, WithdrawEnabled: false, SweepEnabled: false,
+		DepositEnabled: false, WithdrawEnabled: false,
 		AllowlistRevision: revision,
 		Verification:      datatypes.JSON([]byte(`{"source":"asset_admission_v1"}`)),
 		CreatedAt:         now, UpdatedAt: now,

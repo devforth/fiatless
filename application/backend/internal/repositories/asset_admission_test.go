@@ -152,7 +152,7 @@ func TestAdmittedAssetIsInertUntilEnabled(t *testing.T) {
 		t.Fatalf("load admitted asset state: %v", err)
 	}
 	if state.State != models.ChainAssetStatePendingValidation ||
-		state.DepositEnabled || state.WithdrawEnabled || state.SweepEnabled {
+		state.DepositEnabled || state.WithdrawEnabled {
 		t.Fatalf("admitted asset is not inert: %+v", state)
 	}
 	if state.AllowlistRevision != admitted.Revision {

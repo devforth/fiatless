@@ -245,7 +245,7 @@ func (f unrequestedFixture) admit(t *testing.T, asset uuid.UUID) {
 	mustExec(t, f.db, `
 		UPDATE chain_asset_states
 		   SET state = 'pending_validation', reason_code = 'admitted_pending_validation', deposit_enabled = false,
-		       withdraw_enabled = false, sweep_enabled = false, verified_position = NULL, verified_block_hash = NULL
+		       withdraw_enabled = false, verified_position = NULL, verified_block_hash = NULL
 		 WHERE chain_asset_id = ?`, asset)
 }
 
@@ -311,7 +311,7 @@ func TestOnlyAStrangersPaymentOfAnActiveAssetOpensAnIncident(t *testing.T) {
 	mustExec(t, f.db, `
 		UPDATE chain_asset_states
 		   SET state = 'pending_validation', reason_code = 'awaiting_verification', deposit_enabled = false,
-		       withdraw_enabled = false, sweep_enabled = false
+		       withdraw_enabled = false
 		 WHERE chain_asset_id = ?`, f.second)
 	f.confirmPayment(t, f.transferAt(t, 100, f.treasury, f.customerD, "300000000000000"))
 	f.confirmPayment(t, f.payAt(t, 101, f.stranger, []chainevm.LogObservation{

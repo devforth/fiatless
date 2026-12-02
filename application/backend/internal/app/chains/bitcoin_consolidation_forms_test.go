@@ -163,7 +163,6 @@ func provisionBitcoinSweepLane(t *testing.T, addressType, prefix string) bitcoin
 	node := &bitcoinSweepNode{}
 	lanes := map[string]string{
 		"BITCOIN_WALLET_ADDRESS_TYPE": addressType,
-		"BITCOIN_SWEEP_ENABLED":       "true",
 		// Below the three 0.004 BTC coins' net, so the lane moves them rather than waits.
 		"BITCOIN_SWEEP_MINIMUM_SAT": "10000",
 	}

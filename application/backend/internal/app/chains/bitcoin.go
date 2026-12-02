@@ -213,24 +213,7 @@ func bitcoinKeyScheme(
 	}
 }
 
-// Runs before the runtime composes: provisioning writes sweep_enabled, and a later refusal would leave it advertising a refused lane.
-func refuseMainnetBitcoinOutbound(cfg bitcoinConfig) error {
-	if cfg.Mode != config.ModeMainnet {
-		return nil
-	}
-	if cfg.Outbound.Enabled {
-		return refuseUnacceptedMainnetLane("BITCOIN_OUTBOUND_ENABLED", "Bitcoin", "signet")
-	}
-	if cfg.Sweep.Enabled {
-		return refuseUnacceptedMainnetLane("BITCOIN_SWEEP_ENABLED", "Bitcoin", "signet")
-	}
-	return nil
-}
-
 func (c *bitcoinChain) Provision(ctx context.Context) error {
-	if err := refuseMainnetBitcoinOutbound(c.cfg); err != nil {
-		return err
-	}
 	if strings.TrimSpace(c.cfg.HistoryIndexURL) == "" {
 		return errors.New("Bitcoin requires BITCOIN_HISTORY_INDEX_URL: wallet history reads every deposit address " +
 			"from it. Set it to an Esplora-compatible endpoint of the node's own network that you run over your own " +
@@ -270,11 +253,9 @@ func (c *bitcoinChain) Provision(ctx context.Context) error {
 		return err
 	}
 	bundle, err := bitcoinruntime.New(c.deps.DB, node, bitcoinruntime.Network{
-		BlockchainID: constants.GetBitcoinBlockchainID(c.network()),
-		Reference:    c.canonicalReference(),
-		Signer:       signer,
-		// Bitcoin's lane selects from bitcoin_utxos and never reads this; it is set so the database describes the deployment.
-		SweepEnabled:     c.cfg.Sweep.Enabled,
+		BlockchainID:     constants.GetBitcoinBlockchainID(c.network()),
+		Reference:        c.canonicalReference(),
+		Signer:           signer,
 		HistoryDiscovery: discovery,
 		Freshness:        freshness,
 	}, config)
@@ -322,15 +303,6 @@ func (c *bitcoinChain) buildSweepWorker(
 ) (*bitcoinoutbound.Worker, bitcoinoutbound.SweepNetwork, error) {
 	var network bitcoinoutbound.SweepNetwork
 	if c.halt != nil {
-		return nil, network, nil
-	}
-	if !c.cfg.Sweep.Enabled {
-		if c.cfg.Mode == config.ModeMainnet && c.cfg.Outbound.Enabled {
-			return nil, network, errors.New(
-				"mainnet Bitcoin withdrawals require BITCOIN_SWEEP_ENABLED=true: " +
-					"withdrawals spend only the treasury, so without consolidation " +
-					"every payout fails as insufficient funds while the deposits sit unspendable")
-		}
 		return nil, network, nil
 	}
 	if c.manager == nil {
@@ -545,6 +517,7 @@ type bitcoinSweepOpener struct {
 	worker   *bitcoinoutbound.Worker
 	network  bitcoinoutbound.SweepNetwork
 	settings bitcoinoutbound.SweepSettings
+	payouts  bool
 }
 
 func (o bitcoinSweepOpener) QueueSessionsNow(ctx context.Context, networkID uuid.UUID) error {
@@ -554,12 +527,16 @@ func (o bitcoinSweepOpener) QueueSessionsNow(ctx context.Context, networkID uuid
 	return o.worker.OpenSweepNow(ctx, o.network, o.settings)
 }
 
+// Payouts spend only the treasury, which consolidation alone fills: with them on, Auto sweep stays on.
+func (o bitcoinSweepOpener) PayoutsNeedAutoSweep() bool { return o.payouts }
+
 func (c *bitcoinChain) SweepSessionOpeners() map[uuid.UUID]SweepSessionOpener {
 	if c.sweepWorker == nil {
 		return nil
 	}
 	return map[uuid.UUID]SweepSessionOpener{
-		c.sweepNetwork.BlockchainID: bitcoinSweepOpener{worker: c.sweepWorker, network: c.sweepNetwork, settings: c.cfg.Sweep},
+		c.sweepNetwork.BlockchainID: bitcoinSweepOpener{worker: c.sweepWorker, network: c.sweepNetwork,
+			settings: c.cfg.Sweep, payouts: c.withdrawalWorker != nil},
 	}
 }
 

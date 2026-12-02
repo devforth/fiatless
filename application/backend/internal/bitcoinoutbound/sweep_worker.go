@@ -15,10 +15,8 @@ import (
 	"fiatless/internal/tasks"
 )
 
+// The lane composes wherever Bitcoin does; the network's Auto sweep row is its on and off.
 type SweepSettings struct {
-	// On when unset on testnet: config.ReadSettings; mainnet refuses the lane.
-	Enabled bool `env:"BITCOIN_SWEEP_ENABLED, default=false"`
-
 	MinimumSweepSat int64 `env:"BITCOIN_SWEEP_MINIMUM_SAT, default=100000"`
 
 	// Tests only: zero polls every sweepPollInterval.
@@ -44,7 +42,7 @@ func (settings SweepSettings) SweepWorkerConfig(networkID uuid.UUID) WorkerConfi
 
 // Link and settle are separate loops: linking runs on detection, settlement only after the coins are marked spent.
 func (w *Worker) SweepTasks(network SweepNetwork, settings SweepSettings) []tasks.Task {
-	if w == nil || !settings.Enabled {
+	if w == nil {
 		return nil
 	}
 	// The open asks every poll, paced by the network's auto sweep interval (SweepIntervalHeld), as the planner is.

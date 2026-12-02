@@ -386,8 +386,7 @@ func lockPreparationAdmission(tx *gorm.DB, execution Execution) error {
 		    ON asset_state.chain_asset_id = asset.id
 		   AND asset_state.blockchain_id = asset.blockchain_id
 		   AND asset_state.state = 'active'
-		   AND CASE WHEN withdrawal.kind = 'sweep' THEN asset_state.sweep_enabled
-		            ELSE asset_state.withdraw_enabled END
+		   AND (withdrawal.kind = 'sweep' OR asset_state.withdraw_enabled)
 		   AND asset_state.allowlist_revision >= withdrawal.allowlist_revision
 		  JOIN chain_assets AS native_asset
 		    ON native_asset.blockchain_id = withdrawal.blockchain_id
@@ -418,11 +417,12 @@ func lockPreparationAdmission(tx *gorm.DB, execution Execution) error {
 		return ErrLeaseLost
 	}
 	if execution.Sweep() {
-		// After the asset's state, the order the policy doors lock them in: a sweep signs only while its policy stands.
+		// After the asset's state, the order the policy doors lock them in: a sweep signs only while its row is enabled.
 		var policies int64
 		if err := tx.Raw(`
 			SELECT count(*) FROM (
-			    SELECT 1 FROM chain_sweep_policies WHERE chain_asset_id = ? AND blockchain_id = ? FOR SHARE) AS held`,
+			    SELECT 1 FROM chain_sweep_policies WHERE chain_asset_id = ? AND blockchain_id = ? AND enabled
+			       FOR SHARE) AS held`,
 			execution.ChainAssetID, execution.BlockchainID).Scan(&policies).Error; err != nil {
 			return fmt.Errorf("hold the EVM sweep's policy: %w", err)
 		}

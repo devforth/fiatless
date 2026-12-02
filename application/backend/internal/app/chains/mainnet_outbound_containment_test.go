@@ -11,84 +11,69 @@ import (
 	"fiatless/internal/xrploutbound"
 )
 
-func TestMainnetOutboundContainmentRefusals(t *testing.T) {
+// MODE GO-4, GO-5: Solana and XRPL payouts and sweeps compose on mainnet as on testnet. Both modes stop at the same next
+// gate, which these fixtures leave unmet, so no mode refuses a lane the other composes.
+func TestSolanaAndXRPLMoneyLanesComposeInBothModes(t *testing.T) {
 	t.Parallel()
-	type result struct {
-		err error
-	}
-	cases := []struct {
-		name string
-		run  func(mode config.Mode, enabled bool) result
-		// The error the testnet probe hits next, proving it got past the mainnet arm.
-		nextGateError string
-		// The refusal names both settings, so one restart clears it.
-		settings []string
+	lanes := []struct {
+		name, next string
+		build      func(config.Mode) error
 	}{
-		{
-			name: "solana",
-			run: func(mode config.Mode, enabled bool) result {
-				c := &solanaChain{cfg: solanaConfig{Mode: mode, Outbound: solanaoutbound.TaskConfig{Enabled: enabled}}}
-				worker, err := c.buildWithdrawalWorker(uuid.New())
-				if worker != nil {
-					t.Fatal("no fixture path may compose a real worker")
-				}
-				return result{err}
-			},
-			nextGateError: "wallet manager",
-			settings:      []string{"SOLANA_OUTBOUND_ENABLED", "SOLANA_SWEEP_ENABLED", "devnet"},
-		},
-		{
-			name: "solana sweep",
-			run: func(mode config.Mode, enabled bool) result {
-				c := &solanaChain{cfg: solanaConfig{Mode: mode, Sweep: solanaSweepConfig{Enabled: enabled}}}
-				worker, _, err := c.buildSweepLane(uuid.New(), false)
-				if worker != nil {
-					t.Fatal("no fixture path may compose a real worker")
-				}
-				return result{err}
-			},
-			nextGateError: "wallet manager",
-			settings:      []string{"SOLANA_SWEEP_ENABLED=true", "SOLANA_OUTBOUND_ENABLED", "devnet"},
-		},
-		{
-			name: "xrpl",
-			run: func(mode config.Mode, enabled bool) result {
-				c := &xrplChain{cfg: xrplConfig{Mode: mode, Outbound: xrploutbound.TaskConfig{Enabled: enabled}}}
-				worker, err := c.buildWithdrawalWorker(uuid.New())
-				if worker != nil {
-					t.Fatal("no fixture path may compose a real worker")
-				}
-				return result{err}
-			},
-			nextGateError: "wallet manager",
-			settings:      []string{"XRPL_OUTBOUND_ENABLED", "XRPL_SWEEP_ENABLED", "testnet"},
-		},
+		{"solana payouts", "wallet manager", func(mode config.Mode) error {
+			c := &solanaChain{cfg: solanaConfig{Mode: mode, Outbound: solanaoutbound.TaskConfig{Enabled: true}}}
+			_, err := c.buildWithdrawalWorker(uuid.New())
+			return err
+		}},
+		{"solana sweeps", "wallet manager", func(mode config.Mode) error {
+			c := &solanaChain{cfg: solanaConfig{Mode: mode}}
+			_, _, err := c.buildSweepLane(uuid.New(), true)
+			return err
+		}},
+		{"xrpl payouts", "wallet manager", func(mode config.Mode) error {
+			c := &xrplChain{cfg: xrplConfig{Mode: mode, Outbound: xrploutbound.TaskConfig{Enabled: true}}}
+			_, err := c.buildWithdrawalWorker(uuid.New())
+			return err
+		}},
+		{"xrpl sweeps", "XRPL_NODE_URL", func(mode config.Mode) error {
+			c := &xrplChain{cfg: xrplConfig{Mode: mode}}
+			_, _, err := c.buildSweepLane(uuid.New(), true)
+			return err
+		}},
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := tc.run(config.ModeMainnet, true)
-			if got.err == nil || !strings.Contains(got.err.Error(), "refused on mainnet") {
-				t.Fatalf("mainnet outbound must refuse startup, got %v", got.err)
+	for _, lane := range lanes {
+		for _, mode := range []config.Mode{config.ModeMainnet, config.ModeTestnet} {
+			if err := lane.build(mode); err == nil || !strings.Contains(err.Error(), lane.next) {
+				t.Errorf("%s on %s stopped at %v, want the %s these fixtures leave out", lane.name, mode, err, lane.next)
 			}
-			for _, want := range append(tc.settings, "since September 2026.", "deposit-only",
-				"a release lifts this refusal once that re-acceptance passes") {
-				if !strings.Contains(got.err.Error(), want) {
-					t.Fatalf("refusal %q does not name %q", got.err, want)
-				}
-			}
+		}
+	}
+}
 
-			got = tc.run(config.ModeMainnet, false)
-			if got.err != nil {
-				t.Fatalf("mainnet deposit-only must compose, got %v", got.err)
-			}
+// OPS-1: a Solana or XRPL sweep lane with no history lane is left out and named on /readyz, not refused, so the
+// chain's deposits and payouts run on; the network page and Sweep now get the same reason.
+func TestASweepLaneWithNoHistoryIsLeftOutAndNamed(t *testing.T) {
+	t.Parallel()
+	solana := &solanaChain{cfg: solanaConfig{Mode: config.ModeMainnet}}
+	if worker, planner, err := solana.buildSweepLane(uuid.New(), false); err != nil || worker != nil || planner != nil {
+		t.Fatalf("Solana with no history composed %v %v %v, want the lane left out without an error", worker, planner, err)
+	}
+	xrpl := &xrplChain{cfg: xrplConfig{Mode: config.ModeTestnet}}
+	if worker, planner, err := xrpl.buildSweepLane(uuid.New(), false); err != nil || worker != nil || planner != nil {
+		t.Fatalf("XRPL with no history composed %v %v %v, want the lane left out without an error", worker, planner, err)
+	}
+	for name, skipped := range map[string][]string{"solana": solana.SkippedSweeps(), "xrpl": xrpl.SkippedSweeps()} {
+		if len(skipped) != 1 || !strings.Contains(skipped[0], "network "+name+":") ||
+			!strings.Contains(skipped[0], "no wallet-history lane is composed") {
+			t.Errorf("%s names its skipped sweep lane as %q", name, skipped)
+		}
+	}
 
-			got = tc.run(config.ModeTestnet, true)
-			if got.err == nil || strings.Contains(got.err.Error(), "refused on mainnet") {
-				t.Fatalf("testnet outbound must pass the mainnet gate, got %v", got.err)
-			}
-			if !strings.Contains(got.err.Error(), tc.nextGateError) {
-				t.Fatalf("testnet probe should fail at the NEXT gate (%q), got %v", tc.nextGateError, got.err)
-			}
-		})
+	network := uuid.New()
+	opener, ok := plannerOpeners(nil, solana.sweepSkipped, network)[network].(skippedSweepLane)
+	if !ok || opener.SweepLaneSkipped() != solana.sweepSkipped {
+		t.Fatalf("the network page's opener is %v, want the skipped lane with its reason", opener)
+	}
+	if plannerOpeners(nil, "", network) != nil {
+		t.Fatal("a lane neither composed nor skipped named an opener")
 	}
 }

@@ -287,6 +287,10 @@ func (s *Store) SettleNext(ctx context.Context, owner string) error {
 	if s == nil || s.lane == nil {
 		return ErrInvalidStore
 	}
+	// A payout says confirming from its inclusion until it settles at the depth (owner default 12-02, as Tron's).
+	if err := s.lane.LinkIncluded(ctx); err != nil {
+		return err
+	}
 	err := s.lane.SettleNext(ctx, owner,
 		"the Solana transaction was included but its execution failed")
 	if errors.Is(err, outbound.ErrNothingToSettle) {

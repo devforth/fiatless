@@ -93,9 +93,7 @@ type Network struct {
 	Reference    string
 
 	// nil means deposit-only: withdrawal admission inner-joins chain_signer_bindings.
-	Signer            *provisioning.SignerBinding
-	SweepEnabled      bool
-	OperatorOwnsSweep bool
+	Signer *provisioning.SignerBinding
 }
 
 type Assets[O any] struct {
@@ -186,8 +184,7 @@ func (b *Bundle[O]) Provision(ctx context.Context) error {
 		NativeDecimals: b.spec.NativeDecimals, RequiredConfirmations: b.config.RequiredConfirmations,
 		ProvisioningReason: "canonical " + b.spec.Label + " provisioning",
 		VerificationSource: "provisioning:" + b.spec.Name,
-		Signer:             b.network.Signer, SweepEnabled: b.network.SweepEnabled,
-		OperatorOwnsSweep: b.network.OperatorOwnsSweep,
+		Signer:             b.network.Signer,
 	}}, b.config.Owner); err != nil {
 		return fmt.Errorf("provision canonical %s configuration: %w", b.spec.Label, err)
 	}

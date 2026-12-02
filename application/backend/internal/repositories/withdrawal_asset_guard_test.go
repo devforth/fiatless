@@ -145,8 +145,7 @@ func setChainAssetWithdrawState(
 	result := db.Exec(`
 		UPDATE chain_asset_states
 		   SET state = ?, reason_code = NULLIF(?, ''),
-		       deposit_enabled = ?, withdraw_enabled = ?, sweep_enabled = false,
-		       updated_at = now()
+		       deposit_enabled = ?, withdraw_enabled = ?, updated_at = now()
 		 WHERE chain_asset_id = ? AND blockchain_id = ?`,
 		state, reasonCode, enabled, enabled, assetID, blockchainID)
 	if result.Error != nil {
@@ -372,9 +371,9 @@ func TestWithdrawalAssetGuardRefusesAnAmountModelItCannotEvaluate(t *testing.T) 
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_asset_states (
 			chain_asset_id, blockchain_id, state, deposit_enabled,
-			withdraw_enabled, sweep_enabled, allowlist_revision,
+			withdraw_enabled, allowlist_revision,
 			verified_position, verification, created_at, updated_at
-		) VALUES (?, ?, 'active', false, true, false, 1, 0,
+		) VALUES (?, ?, 'active', false, true, 1, 0,
 			'{"test":true}'::jsonb, now(), now())`,
 		unknownAssetID, fixture.BlockchainID)
 

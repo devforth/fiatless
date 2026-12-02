@@ -115,7 +115,7 @@ func seedStoreFixture(t *testing.T, options fixtureOptions) storeFixture {
 		createModel(t, db, &models.ChainAssetState{
 			ChainAssetID: assetID, BlockchainID: blockchainID,
 			State: models.ChainAssetStateActive, DepositEnabled: true,
-			WithdrawEnabled: true, SweepEnabled: true, AllowlistRevision: 1,
+			WithdrawEnabled: true, AllowlistRevision: 1,
 			VerifiedPosition: &verifiedPosition,
 			Verification:     datatypes.JSON([]byte(`{"test":true}`)),
 		})

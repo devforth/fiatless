@@ -185,8 +185,8 @@ func (f adoptionFixture) seedTRC20Payout(t *testing.T) trc20Payout {
 	mustExec(t, f.db, `
 		INSERT INTO chain_asset_states (
 			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
-			sweep_enabled, allowlist_revision, verified_position, verification
-		) VALUES (?, ?, 'active', true, true, false, 1, 0, '{"source":"test"}'::jsonb)`,
+			allowlist_revision, verified_position, verification
+		) VALUES (?, ?, 'active', true, true, 1, 0, '{"source":"test"}'::jsonb)`,
 		payout.assetID, f.blockchainID)
 	mustExec(t, f.db, `
 		INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id, status, metadata)

@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 188 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 189 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
 # on a database already past a version never runs it), so the
-# NEXT repair starts at version 189.
+# NEXT repair starts at version 190.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -275,6 +275,8 @@ b68b59d19d90193d437c8d924de55723bb22f7fcf5f8cfccc10c469813b318f4  185_the_seeded
 f344746dab26a098f20d2771d7c6ff9df5ba46ca7f4425949432647936903cc3  187_a_customer_address_may_accept_every_asset_its_network_takes.up.sql
 5e1806317d5f3c0ba36e64262eecfb136a4224c079e0b1615817ae911a6ff2c6  188_own_bitcoin_addresses_are_p2tr_or_p2wpkh.down.sql
 6e841ed7235c379a8e69bc9d6375f3776b9072d924edfb732e6072eede417a99  188_own_bitcoin_addresses_are_p2tr_or_p2wpkh.up.sql
+36394505fd937e060d9c826acb224ab795b62e03f34cdd8f6a6887ec4cdad48e  189_an_asset_sweeps_while_its_policy_row_is_enabled.down.sql
+293fb55ad9fb01c3dc159032a4fa0e23f0681b3d6466944cd8d91e0854c9a70b  189_an_asset_sweeps_while_its_policy_row_is_enabled.up.sql
 d9504cfa6ccd992dbfa21643f9db88a5ba30f7d1b8e2c2232f674e6e3adfade8  18_tron_hashes_take_their_native_spelling.down.sql
 11cdcfa1414b13b928609331055ca7cf684c2e3efc75957eaa4d97bcd879dd94  18_tron_hashes_take_their_native_spelling.up.sql
 53d6a6115319ff32e4ceb25c3916f68d5bab18c07468d9de258ec2f4a557d235  19_console_roles_carry_their_own_permissions.down.sql

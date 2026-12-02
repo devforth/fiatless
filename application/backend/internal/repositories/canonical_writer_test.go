@@ -81,7 +81,7 @@ func newCanonicalWriterNetwork(t *testing.T, db *gorm.DB, prefix string) canonic
 	verified := int64(99)
 	if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
 		ChainAssetID: assetID, BlockchainID: blockchainID, State: models.ChainAssetStateActive,
-		DepositEnabled: true, WithdrawEnabled: true, SweepEnabled: true,
+		DepositEnabled: true, WithdrawEnabled: true,
 		AllowlistRevision: 1, VerifiedPosition: &verified,
 		Verification: datatypes.JSON([]byte(`{"test":true}`)), CreatedAt: now, UpdatedAt: now,
 	}).Error; err != nil {
