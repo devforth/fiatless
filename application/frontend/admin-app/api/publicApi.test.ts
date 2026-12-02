@@ -7,6 +7,9 @@ import {
   OPERATIONS, READERS, assetPageQuery, balancesQuery, countTreasuryRequest, createPayoutRequest, payoutFeeQuery, rateSourceRequest,
   refusalOf, type Operation,
 } from "./publicApi.js";
+import {
+  deliveriesQuery, endpointsQuery, privateAddressesRequest, registerEndpointRequest, updateEventsRequest,
+} from "../custom/webhooks.js";
 import { toConsumedNonceRequest } from "../custom/consumedNonce.js";
 import { toDepositGapCreditRequest } from "../custom/depositGapCredit.js";
 import { toFailPayoutRequest } from "../custom/failPayout.js";
@@ -169,6 +172,9 @@ const REQUESTS: Partial<Record<Operation, unknown>> = {
   resolvePaymentArrivals: toPaymentArrivalsRequest({
     transaction_id: ID, chain_asset_id: ID, decision: "accept", incidents: 1, amount: "3", review: "0123456789abcdef", reason: "asked for",
   }, AUDIT),
+  registerWebhookEndpoint: registerEndpointRequest({ url: "https://shop.example/hooks", description: "Orders", events: ["payout.failed"] }),
+  updateWebhookEndpoint: updateEventsRequest({ events: null }),
+  setWebhookPrivateAddresses: privateAddressesRequest({ block: false, allowlist: ["10.0.0.5"] }, { block: true, allowlist: [] }),
 };
 
 test("every field the adapter reads or sends is in fiatless-v1.yaml or fiatless-operator.yaml", () => {
@@ -177,6 +183,8 @@ test("every field the adapter reads or sends is in fiatless-v1.yaml or fiatless-
 
 // The backend refuses a query parameter its operation does not take: a renamed one would empty New payout.
 const QUERIES: Array<[Operation, URLSearchParams]> = [
+  ["listWebhookEndpoints", endpointsQuery("disabled")],
+  ["listWebhookDeliveries", deliveriesQuery({ filter: "failed", event: "payout.failed", cursor: "next-page" }, 10)],
   ["listAssets", assetPageQuery("next-page")],
   ["listBalances", balancesQuery(ID)],
   ["estimatePayoutFee", payoutFeeQuery({ asset_id: ID, address: "TJm5pRSampleNileDestination8hV2cYz", amount: "1.5", fee_policy: "fast" })],

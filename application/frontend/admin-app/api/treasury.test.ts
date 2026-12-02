@@ -101,7 +101,7 @@ test("the read is the backend's treasury overview, field by field, never cached"
     asset_id: ASSET, symbol: "BTC", decimals: 8,
     custody: {
       amount: "1.5", treasury: "1", deposits: "0.5", staked: null, deposits_complete: true, position: 120, block_hash: "00ab",
-      read_at: "2026-11-24T10:00:00Z", source: "node",
+      read_at: "2026-11-24T10:00:00Z", source: "node", verifying: "1.75",
     },
     counted: "1.499999999999999999", gap: "0.000000000000000001", gap_state: "countable", not_settled_reason: null,
     ledger: { confirmed: "1.4", held: "0", available: "1.4" }, payable: "1.39", transfer_refusal: null,

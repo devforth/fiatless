@@ -1117,15 +1117,17 @@ paths:
       summary: Replay webhook delivery
       description: |
         Sends the same event to the same endpoint again, as a new delivery
-        whose `replayed_from_delivery_id` names this one. The failed delivery
-        is left as it was.
+        with its own `X-Fiatless-Delivery-Id` and the same event `id`, whose
+        `replayed_from_delivery_id` names this one. The delivery it came from
+        is left as it was. The install records which key asked for each
+        replay.
 
         Calling it twice is safe: the first call answers `201` with the
         replay, the second `200` with the same delivery, and sends nothing
         more.
 
-        Only a `failed` delivery can be replayed: a pending, delivering,
-        delivered or superseded one answers `409` with
+        A `failed` or a `delivered` delivery can be replayed: a pending,
+        delivering or superseded one answers `409` with
         `webhook_delivery_not_failed`. A disabled endpoint answers `409` with
         `webhook_endpoint_disabled`: register its URL again instead. A
         delivery that ended more than 30 days ago is removed, and replaying it
@@ -2644,7 +2646,7 @@ components:
         service_unavailable: Something the call needs, such as a network's node, did not answer; retry later.
         webhook_endpoint_limit_reached: The install has as many active webhook endpoints as it allows; disable one first.
         webhook_endpoint_disabled: The webhook endpoint is disabled, and a disabled one stays so; register its URL again for a new endpoint.
-        webhook_delivery_not_failed: Only a `failed` delivery can be replayed; wait for it to end, or replay the one that failed.
+        webhook_delivery_not_failed: Only a `failed` or a `delivered` delivery can be replayed; wait for this one to end.
 
     ErrorBody:
       type: object

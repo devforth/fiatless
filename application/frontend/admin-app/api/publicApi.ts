@@ -8,6 +8,7 @@ import type { CountSubmission, TreasuryAsset, TreasuryNetwork } from "../custom/
 import type { PaymentArrivals } from "../custom/paymentArrivals.js";
 import type { PayoutFee, WithdrawalSubmission } from "../custom/withdrawalForm.js";
 import type { BindingState, LeftBehind, TreasuryBinding } from "../custom/treasuryBinding.js";
+import type { Page, PrivateAddresses, WebhookDelivery, WebhookEndpoint } from "../custom/webhooks.js";
 
 type Body = Record<string, unknown>;
 // The backend's JSON, read only in this file.
@@ -34,6 +35,15 @@ export const OPERATIONS = {
   resolvePaymentArrivals: { method: "POST", path: "/admin/transactions/{id}/unrequested-arrivals" },
   listTreasuryBindings: { method: "GET", path: "/admin/treasury-bindings" },
   rebindTreasury: { method: "POST", path: "/admin/treasury-bindings/{id}/rebind" },
+  listWebhookEndpoints: { method: "GET", path: "/webhook-endpoints" },
+  registerWebhookEndpoint: { method: "POST", path: "/webhook-endpoints" },
+  updateWebhookEndpoint: { method: "POST", path: "/webhook-endpoints/{id}" },
+  disableWebhookEndpoint: { method: "POST", path: "/webhook-endpoints/{id}/disable" },
+  rotateWebhookEndpointSecret: { method: "POST", path: "/webhook-endpoints/{id}/rotate-secret" },
+  listWebhookDeliveries: { method: "GET", path: "/webhook-deliveries" },
+  replayWebhookDelivery: { method: "POST", path: "/webhook-deliveries/{id}/replay" },
+  getWebhookPrivateAddresses: { method: "GET", path: "/admin/webhooks/private-addresses" },
+  setWebhookPrivateAddresses: { method: "POST", path: "/admin/webhooks/private-addresses" },
 } as const satisfies Record<string, { method: "GET" | "POST"; path: string; rule?: true }>;
 
 export type Operation = keyof typeof OPERATIONS;
@@ -99,6 +109,7 @@ function treasuryAssetOf(asset: Json): TreasuryAsset {
       amount: custody.amount, treasury: custody.treasury, deposits: custody.deposits,
       deposits_complete: custody.deposits_complete, staked: custody.staked ?? null, position: custody.position,
       block_hash: custody.block_hash ?? null, read_at: custody.read_at, source: custody.source,
+      verifying: custody.verifying ?? null,
     } : null,
     counted: asset.counted ?? null,
     gap: asset.gap ?? null,
@@ -188,6 +199,45 @@ export function reboundOf(body: Json): { status: string; left_behind: LeftBehind
   return { status: String(body?.status ?? ""), left_behind: leftBehindOf(body?.left_behind) };
 }
 
+// A secret only where the answer carries one: "in" reads no field, so an answer without it is not read for it.
+export function webhookEndpointOf(body: Json): WebhookEndpoint {
+  const endpoint: WebhookEndpoint = {
+    id: String(body?.id ?? ""), url: String(body?.url ?? ""), description: textOrNull(body?.description),
+    status: String(body?.status ?? ""), events: Array.isArray(body?.events) ? body.events.map(String) : null,
+    created_at: String(body?.created_at ?? ""),
+  };
+  if (body !== null && typeof body === "object" && "secret" in body && typeof body.secret === "string") endpoint.secret = body.secret;
+  return endpoint;
+}
+
+function pageOf<T>(body: Json, row: (item: Json) => T): Page<T> {
+  if (!Array.isArray(body?.data)) throw new Error("the backend sent no page");
+  const next = body.next_cursor;
+  return { rows: body.data.map(row), next: typeof next === "string" && next !== "" ? next : null };
+}
+
+export const webhookEndpointPageOf = (body: Json): Page<WebhookEndpoint> => pageOf(body, webhookEndpointOf);
+
+const numberOrNull = (value: unknown) => (typeof value === "number" ? value : null);
+
+export function webhookDeliveryOf(body: Json): WebhookDelivery {
+  return {
+    id: String(body?.id ?? ""), endpoint_id: String(body?.endpoint_id ?? ""), status: String(body?.status ?? ""),
+    attempts: Number(body?.attempt_count ?? 0), last_code: numberOrNull(body?.last_status_code),
+    last_error: textOrNull(body?.last_error_code), next_attempt_at: textOrNull(body?.next_attempt_at),
+    created_at: String(body?.created_at ?? ""), event: { id: String(body?.event?.id ?? ""), type: String(body?.event?.type ?? "") },
+  };
+}
+
+export const webhookDeliveryPageOf = (body: Json): Page<WebhookDelivery> => pageOf(body, webhookDeliveryOf);
+
+export function privateAddressesOf(body: Json): PrivateAddresses {
+  if (typeof body?.block_private_addresses !== "boolean" || !Array.isArray(body?.allowlist)) {
+    throw new Error("the backend sent no private-address setting");
+  }
+  return { block: body.block_private_addresses, allowlist: body.allowlist.map(String) };
+}
+
 // A door whose answer the console reads only as done: the page reads the record again.
 export const doneOf = (): Body => ({});
 
@@ -209,6 +259,15 @@ export const READERS = {
   resolvePaymentArrivals: doneOf,
   listTreasuryBindings: treasuryBindingsOf,
   rebindTreasury: reboundOf,
+  listWebhookEndpoints: webhookEndpointPageOf,
+  registerWebhookEndpoint: webhookEndpointOf,
+  updateWebhookEndpoint: webhookEndpointOf,
+  disableWebhookEndpoint: doneOf,
+  rotateWebhookEndpointSecret: webhookEndpointOf,
+  listWebhookDeliveries: webhookDeliveryPageOf,
+  replayWebhookDelivery: webhookDeliveryOf,
+  getWebhookPrivateAddresses: privateAddressesOf,
+  setWebhookPrivateAddresses: privateAddressesOf,
 } satisfies Record<Operation, (body: Json) => Body>;
 
 /** The console's refusal: the backend's code and words (and the rule a Count failed), else its status. */
@@ -358,3 +417,22 @@ export const resolvePaymentArrivals = (transactionId: string, body: Body) => cal
 export const treasuryBindings = () => call("listTreasuryBindings");
 
 export const rebindTreasury = (networkId: string, body: Body) => call("rebindTreasury", { id: networkId, body });
+
+// The Webhooks pages: endpoints, deliveries and the private-address setting; each request is built in custom/webhooks.ts.
+export const webhookEndpoints = (query: URLSearchParams) => call("listWebhookEndpoints", { query });
+
+export const registerWebhookEndpoint = (body: Body) => call("registerWebhookEndpoint", { body });
+
+export const updateWebhookEndpoint = (endpointId: string, body: Body) => call("updateWebhookEndpoint", { id: endpointId, body });
+
+export const disableWebhookEndpoint = (endpointId: string) => call("disableWebhookEndpoint", { id: endpointId });
+
+export const rotateWebhookEndpointSecret = (endpointId: string) => call("rotateWebhookEndpointSecret", { id: endpointId });
+
+export const webhookDeliveries = (query: URLSearchParams) => call("listWebhookDeliveries", { query });
+
+export const replayWebhookDelivery = (deliveryId: string) => call("replayWebhookDelivery", { id: deliveryId });
+
+export const webhookPrivateAddresses = () => call("getWebhookPrivateAddresses");
+
+export const setWebhookPrivateAddresses = (body: Body) => call("setWebhookPrivateAddresses", { body });
