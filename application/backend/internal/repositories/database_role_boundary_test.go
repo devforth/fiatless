@@ -95,6 +95,8 @@ var databaseRoleAdminReads = append(
 	"confirmation_policies",
 	// Migration 169: a network's page reads its newest fee limits; the change goes through the api's door.
 	"evm_fee_policies",
+	// What a customer address accepts, the all-assets mode included; a view, read by the customer pages.
+	"deposit_wallet_accepted_assets",
 )
 
 func TestDatabaseRoleBoundaryOwnsSchemaAndHasSafeRoleDefaults(t *testing.T) {

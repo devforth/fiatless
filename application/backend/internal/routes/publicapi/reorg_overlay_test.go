@@ -58,7 +58,7 @@ func TestPublicAPIFrozenBalanceIsTransparentButNotSpendable(t *testing.T) {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}
 	document := decodeJSONDocument(t, response)
-	balances := document["balances"].([]any)
+	balances := document["data"].([]any)
 	balance := balances[0].(map[string]any)
 	if balance["confirmed"] != "123.456" || balance["held"] != "23.456" ||
 		balance["available"] != "0" || balance["spendable"] != false {

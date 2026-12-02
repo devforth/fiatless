@@ -10,8 +10,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// The deposit wallets a pass plans an asset for, the ones that requested it: the one rule W12's all-assets change edits.
-const requestedWallets = `deposit_wallet_requested_assets AS requested
+// The deposit wallets a pass plans an asset for, the ones that accept it, an all-assets address included.
+const requestedWallets = `deposit_wallet_accepted_assets AS requested
 	 CROSS JOIN LATERAL (SELECT * FROM deposit_wallets WHERE id = requested.deposit_wallet_id OFFSET 0) AS deposit`
 
 // The fresh gate (FRESH-ONLY), the planner's only one: an address used before Fiatless is never swept by itself.

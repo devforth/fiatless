@@ -1,8 +1,8 @@
 {
-  "body": "{\"id\":\"9f1a2b3c-4d5e-4f60-8a71-b2c3d4e5f607\",\"type\":\"wallet.deposit_credited\",\"aggregate_type\":\"deposit_wallet\",\"aggregate_id\":\"1080986a-b3b8-458c-a9cb-855f77f0189a\",\"schema_version\":1,\"occurred_at\":\"2026-09-23T10:00:00Z\",\"data\":{\"amounts\":[{\"amount\":\"0.25\",\"asset_id\":\"311d52dc-f56b-40b3-b77d-b68fab806e29\"}],\"credit_id\":\"4f0b8d2e-6a71-4c95-8e3d-1b2a9c7f5e60\",\"external_id\":\"customer-42\",\"network_id\":\"7845483d-e3b5-4754-bcec-cc6c2019ad89\",\"wallet_id\":\"1080986a-b3b8-458c-a9cb-855f77f0189a\"}}",
+  "body": "{\"id\":\"9f1a2b3c-4d5e-4f60-8a71-b2c3d4e5f607\",\"type\":\"wallet.deposit_credited\",\"occurred_at\":\"2026-09-23T10:00:00Z\",\"data\":{\"amount\":\"0.25\",\"asset\":\"usdt\",\"asset_id\":\"311d52dc-f56b-40b3-b77d-b68fab806e29\",\"credit_id\":\"4f0b8d2e-6a71-4c95-8e3d-1b2a9c7f5e60\",\"external_id\":\"customer-42\",\"network\":\"ethereum\",\"network_id\":\"7845483d-e3b5-4754-bcec-cc6c2019ad89\",\"tx_hash\":null,\"wallet_id\":\"1080986a-b3b8-458c-a9cb-855f77f0189a\"}}",
   "headers": {
     "webhook-id": "9f1a2b3c-4d5e-4f60-8a71-b2c3d4e5f607",
-    "webhook-signature": "v1,WHZM+odnmEoj4Km+V/yMShmkr1o0VcB85aK7E9jztVA=",
+    "webhook-signature": "v1,ZEqhFWegi6ZuVbFOOOxdlScK1+Qc0WctknM2hyxjnL8=",
     "webhook-timestamp": "1700000000"
   },
   "now": 1700000100,

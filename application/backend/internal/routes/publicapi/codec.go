@@ -245,9 +245,11 @@ func writeJSON(w http.ResponseWriter, status int, payload any) error {
 	return nil
 }
 
-// 201 for a wallet answered with its address, 202 for a payout queued to be sent.
+// 201 for a wallet answered with its address, 200 for one its network's external_id already named, 202 for a payout
+// queued to be sent.
 func writeStoredCommand(w http.ResponseWriter, stored repositories.StoredCommandResponse) error {
-	if (stored.StatusCode != http.StatusCreated && stored.StatusCode != http.StatusAccepted) || !json.Valid(stored.Body) {
+	if (stored.StatusCode != http.StatusCreated && stored.StatusCode != http.StatusAccepted &&
+		stored.StatusCode != http.StatusOK) || !json.Valid(stored.Body) {
 		return errors.New("store returned an invalid durable command response")
 	}
 	for key, value := range stored.Headers {

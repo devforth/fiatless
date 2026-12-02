@@ -43,9 +43,9 @@ func (p *scriptedProbe) Fresh(ctx context.Context, address string, floor int64) 
 	return verdict
 }
 
-func (f *enrollmentFixture) probedEnqueuer(t *testing.T, probe historybackfill.FreshnessProbe) *historybackfill.ActivationEnqueuer {
+func (f *enrollmentFixture) probedEnqueuer(t *testing.T, probe historybackfill.FreshnessProbe) *historybackfill.EnrollmentEnqueuer {
 	t.Helper()
-	enqueuer, err := historybackfill.NewActivationEnqueuer(historybackfill.ActivationPlan{
+	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(historybackfill.EnrollmentPlan{
 		BlockchainID: f.blockchainID, CheckpointStream: "live:evm:canonical:v1",
 		CheckpointMaxAge: time.Minute, MaxAttempts: 4, Freshness: probe,
 	})

@@ -71,7 +71,7 @@ func enqueueSolanaTokenHistory(t *testing.T, db *gorm.DB, networkID, tokenID uui
 	t.Helper()
 	walletID := seedDepositWallet(t, db, networkID, tokenID)
 	seedLiveCheckpoint(t, db, networkID)
-	enqueuer, err := historybackfill.NewActivationEnqueuer(ActivationPlan(networkID, time.Minute, 5))
+	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(EnrollmentPlan(networkID, time.Minute, 5))
 	if err != nil {
 		t.Fatalf("compose the activation plan: %v", err)
 	}

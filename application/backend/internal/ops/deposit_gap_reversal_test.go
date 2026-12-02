@@ -75,6 +75,7 @@ func TestTheReversalDoorTakesBackACreditTheLedgerCountsAgain(t *testing.T) {
 	if got := f.ledgerAtAlarm(t, alarm); got != "8" {
 		t.Fatalf("the next comparison reads the ledger at %s, want the chain's 8", got)
 	}
+	testutil.CreditReversedOnce(t, f.db, f.incident, depositrecon.ReversedByOperator, nil)
 	again, reversed, err := f.reverse(t, request)
 	if err != nil || reversed || again.PostingID != done.PostingID || again.AuditEventID != done.AuditEventID {
 		t.Fatalf("a second call = %+v, %v, %v; want the first reversal back", again, reversed, err)
@@ -82,6 +83,7 @@ func TestTheReversalDoorTakesBackACreditTheLedgerCountsAgain(t *testing.T) {
 	if got := f.count(t, `SELECT count(*) FROM project_asset_postings WHERE source_type = 'reversal'`); got != 1 {
 		t.Fatalf("%d reversals after a second call, want 1", got)
 	}
+	testutil.CreditReversedOnce(t, f.db, f.incident, depositrecon.ReversedByOperator, nil)
 }
 
 // The credit door's guards, and the alarm's own: each refusal reverses nothing.

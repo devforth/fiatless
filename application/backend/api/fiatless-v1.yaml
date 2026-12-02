@@ -11,8 +11,8 @@ info:
     your treasury. One API covers Bitcoin, EVM chains, TRON, Solana and XRPL.
 
     Amounts are decimal strings in asset units, such as `"12.5"`. A JSON number
-    or exponent notation is refused. Times are RFC 3339 in UTC, ending in `Z`. A call that creates something answers
-    `202`: the request is stored, and the address or payout is ready later.
+    or exponent notation is refused. Times are RFC 3339 in UTC, ending in `Z`. `createWallet` answers `201` with the
+    address; `createPayout` answers `202`: the payout is stored, and sent later.
 
     The install loads its API keys when it starts. A new or removed key takes
     effect only after the operator restarts it.
@@ -186,7 +186,8 @@ paths:
       tags: [Wallets]
       summary: List customer addresses
       description: |
-        Filter by `external_id` and `network` to find one customer's address.
+        Filter by `external_id` and `network` to find one customer's address,
+        or by `address` to find whose address it is.
       x-required-scopes: [ledger:read]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -199,6 +200,16 @@ paths:
             type: string
             minLength: 1
             maxLength: 255
+        - name: address
+          in: query
+          required: false
+          description: |
+            A customer address as `createWallet` answered it. On an EVM network
+            any case matches.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 512
         - $ref: '#/components/parameters/Network'
       responses:
         '200':
@@ -226,9 +237,15 @@ paths:
         Creates the address for one customer on one network and answers it in
         the same call.
 
-        Only assets listed in `asset_ids` are credited to the address. A second
-        address for the same `external_id` on a network answers `409` with
-        `resource_conflict`. A network this install does not run now answers
+        Only the assets in `assets` are credited to the address. Leave `assets`
+        out and the address accepts every asset the network takes deposits in,
+        one the operator turns on later too.
+
+        The network and `external_id` make a retry safe at any age: a repeat
+        with the same `assets`, or again without them, creates nothing and
+        answers `200` with the address as it is now and `Idempotent-Replayed`.
+        A repeat with other `assets` answers `409` with `resource_conflict`,
+        naming the address. A network this install does not run now answers
         `503`, as does the call while the operator recovers the install's
         database after a restore. Keys and seeds are never returned.
       x-required-scopes: [wallets:write]
@@ -242,8 +259,21 @@ paths:
             schema:
               $ref: '#/components/schemas/CreateWalletRequest'
       responses:
+        '200':
+          description: The address the network's `external_id` already names, for the same `assets`.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Location:
+              $ref: '#/components/headers/WalletLocation'
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Wallet'
         '201':
-          description: The address, or this is a replay of the same request.
+          description: The address, or a replay of the same key and body.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -261,9 +291,10 @@ paths:
                     id: 1080986a-b3b8-458c-a9cb-855f77f0189a
                     external_id: order-48291
                     network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                    network: bitcoin
                     address: tb1p4qhjn9zdvkux4e44uhx8tc55attvtyu358kutcqkudyccelu0wasjpkd5c
-                    asset_ids:
-                      - 311d52dc-f56b-40b3-b77d-b68fab806e29
+                    assets:
+                      - btc
                     created_at: '2026-07-11T20:00:00Z'
         '400':
           $ref: '#/components/responses/BadRequest'
@@ -322,22 +353,24 @@ paths:
       tags: [Balances]
       summary: List balances
       description: |
-        Returns one balance per asset on one network, for the whole install.
-        Payouts draw on these balances and leave from your treasury.
+        Returns one balance per asset, for the whole install: on one network,
+        or on every network this install runs without `network`. Payouts draw
+        on these balances and leave from your treasury.
 
         There is no balance per customer address: payouts and their fees are
         held against the whole install, never one address. To follow one
         address, call `listTransactions` with its `wallet_id`.
 
         Every asset a customer address accepts, or the ledger holds, is listed,
-        with zeroes where nothing moved. Rows sort by `asset_id`; the list is
-        complete, not paged. This call reads only the ledger, never a node.
+        with zeroes where nothing moved. Rows sort by `network_id`, then by
+        `asset_id`; the list is complete, not paged. This call reads only the
+        ledger, never a node.
       x-required-scopes: [ledger:read]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
         - name: network
           in: query
-          required: true
+          required: false
           description: |
             A network's `code`, in any case, or its `id`, from `listNetworks`. One
             that names no network of this install answers `400` with
@@ -349,14 +382,14 @@ paths:
           example: tron
       responses:
         '200':
-          description: Every balance on the network.
+          description: Every balance on the network, or on every network.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ProjectBalances'
+                $ref: '#/components/schemas/BalanceList'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1194,12 +1227,13 @@ components:
     IdempotencyKey:
       name: Idempotency-Key
       in: header
-      required: true
+      required: false
       description: |
-        Your key for this call, unique among this call's keys: `createWallet`
-        and `createPayout` keep separate keys, so the same text sent to each
-        is two keys. The same key with the same body returns the first response.
-        With another body it answers `409` with `idempotency_key_conflict`. The
+        Optional: the network and `external_id` already make a retry safe at
+        any age. A key is unique among this call's keys: `createWallet` and
+        `createPayout` keep separate keys, so the same text sent to each is two
+        keys. The same key with the same body returns the first response. With
+        another body it answers `409` with `idempotency_key_conflict`. The
         install keeps a key for 24 hours; after that it is free again.
       schema:
         type: string
@@ -1276,9 +1310,10 @@ components:
         pattern: '^[A-Za-z0-9._-]+$'
     IdempotentReplayed:
       description: >-
-        `true` when the call repeats one already answered: by its key, or by a
-        payout's `external_id`. A wallet's repeat returns the first response, a
-        payout's the payout as it is now.
+        `true` when the call repeats one already answered: by its key, or by an
+        `external_id`. A repeat by key returns the first response; one by a
+        wallet's network and `external_id`, or a payout's `external_id`, what it
+        names as it is now.
       required: false
       schema:
         type: boolean
@@ -1828,7 +1863,7 @@ components:
     CreateWalletRequest:
       type: object
       additionalProperties: false
-      required: [network, external_id, asset_ids]
+      required: [network, external_id]
       properties:
         network:
           type: string
@@ -1849,22 +1884,27 @@ components:
             Your reference for the customer, unique per network. Control,
             format (such as bidirectional or zero-width) and line separator
             characters are refused.
-        asset_ids:
+        assets:
           type: array
-          uniqueItems: true
           minItems: 1
           maxItems: 100
           description: |
-            The assets this address accepts; only these are credited. Each must
-            have `capabilities.deposit` set on this network.
+            The assets this address accepts; only these are credited. Each is an
+            asset's `code` on this network, in any case, or its `id`, from
+            `listAssets`, and must have `capabilities.deposit` set. A code that
+            names none of the network's assets answers `400` naming the codes
+            the network takes deposits in, one two assets share `400` naming
+            their ids. Leave it out for every asset the network takes deposits
+            in, one turned on later too.
           items:
             type: string
-            format: uuid
+            minLength: 1
+            maxLength: 100
+          examples: [[usdt], [usdt, trx]]
 
     AddressType:
       type: string
       enum:
-        - p2sh
         - bech32
         - p2tr
         - evm_hex
@@ -1879,8 +1919,9 @@ components:
         - id
         - external_id
         - network_id
+        - network
         - address
-        - asset_ids
+        - assets
         - created_at
       properties:
         id:
@@ -1893,16 +1934,24 @@ components:
         network_id:
           type: string
           format: uuid
+        network:
+          type: string
+          minLength: 1
+          description: The network's `code`, such as `tron`.
         address:
           type: string
           minLength: 1
           description: The customer's address; its type is the network's `address_type`.
-        asset_ids:
+        assets:
           type: array
-          uniqueItems: true
+          description: >-
+            The `code` of each asset the address accepts now, sorted: those it
+            was created for and any an operator accepted there since, or, when
+            created without `assets`, every asset the network takes deposits in.
+            Two assets of one network can share a code.
           items:
             type: string
-            format: uuid
+            minLength: 1
         created_at:
           type: string
           format: date-time
@@ -1923,16 +1972,24 @@ components:
     ProjectBalance:
       type: object
       additionalProperties: false
-      required: [network_id, asset_id, confirmed, held, available, spendable]
+      required: [network_id, network, asset_id, asset, confirmed, held, available, spendable]
       properties:
         network_id:
           type: string
           format: uuid
           description: The network this balance is on.
+        network:
+          type: string
+          minLength: 1
+          description: The network's `code`, such as `tron`.
         asset_id:
           type: string
           format: uuid
           description: The asset, within `network_id`.
+        asset:
+          type: string
+          minLength: 1
+          description: The asset's `code`, such as `usdt`; two assets of one network can share it.
         confirmed:
           allOf:
             - $ref: '#/components/schemas/SignedExactAmountString'
@@ -1965,18 +2022,14 @@ components:
             `held` is below the treasury's floor. On XRPL it is also `false`
             until the treasury's reserve has been observed.
 
-    ProjectBalances:
+    BalanceList:
       type: object
       additionalProperties: false
-      required: [network_id, balances]
+      required: [data]
       properties:
-        network_id:
-          type: string
-          format: uuid
-          description: The network you asked for.
-        balances:
+        data:
           type: array
-          description: Every balance on the network, sorted by `asset_id`; not a page.
+          description: Every balance, sorted by `network_id`, then by `asset_id`; not a page.
           items:
             $ref: '#/components/schemas/ProjectBalance'
 
@@ -2675,6 +2728,7 @@ components:
       description: An event type an endpoint can choose. The event catalog documents each.
       enum:
         - wallet.deposit_credited
+        - wallet.deposit_credit_reversed
         - transaction.detected
         - transaction.confirmed
         - transaction.reverted
@@ -2950,7 +3004,7 @@ components:
         event:
           type: object
           additionalProperties: false
-          required: [id, type, aggregate_type, aggregate_id, schema_version, occurred_at, data]
+          required: [id, type, occurred_at, data]
           description: The body each attempt sends, as the event catalog documents it.
           properties:
             id:
@@ -2958,15 +3012,6 @@ components:
               format: uuid
             type:
               $ref: '#/components/schemas/WebhookDeliveryEventType'
-            aggregate_type:
-              type: string
-              enum: [deposit_wallet, chain_transaction, withdrawal, webhook_endpoint]
-            aggregate_id:
-              type: string
-              format: uuid
-            schema_version:
-              type: integer
-              const: 1
             occurred_at:
               type: string
               format: date-time

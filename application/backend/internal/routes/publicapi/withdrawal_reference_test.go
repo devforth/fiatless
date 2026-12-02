@@ -27,7 +27,7 @@ func TestACustomerReferenceIsCountedInCharacters(t *testing.T) {
 	}{{strings.Repeat("é", 255), http.StatusAccepted}, {strings.Repeat("\U0001F4B8", 255), http.StatusAccepted},
 		{strings.Repeat("é", 256), http.StatusBadRequest}} {
 		request := jsonRequest(http.MethodPost, "/api/v1/wallets",
-			fmt.Sprintf(`{"network":%q,"external_id":%q,"asset_ids":[%q]}`, networkID, c.reference, assetID), true)
+			fmt.Sprintf(`{"network":%q,"external_id":%q,"assets":[%q]}`, networkID, c.reference, assetID), true)
 		request.Header.Set("Idempotency-Key", fmt.Sprintf("wallet-characters-%d", index))
 		if code := execute(t, handler.CreateWallet, withPublicAPIPrincipal(t, request)).Code; code != c.want {
 			t.Errorf("createWallet with %d characters (%d bytes) answered %d, want %d",

@@ -166,6 +166,7 @@ type DepositWallet struct {
 	WalletID                    *uuid.UUID
 	ExternalID                  string
 	RequestedAddressType        string
+	AcceptsAllAssets            bool
 	ActualAddressType           *string
 	Address                     *string
 	Status                      DepositWalletStatus

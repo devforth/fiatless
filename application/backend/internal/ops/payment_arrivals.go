@@ -558,7 +558,7 @@ func lockPaymentIncidents(
 		SELECT incident.id, incident.deposit_wallet_id, deposit.wallet_id, deposit.external_id,
 		       CASE WHEN runtime.namespace = 'eip155' THEN lower(deposit.address) ELSE deposit.address END AS stored,
 		       deposit.history_floor_position, deposit.history_sync_status,
-		       EXISTS (SELECT 1 FROM deposit_wallet_requested_assets AS requested
+		       EXISTS (SELECT 1 FROM deposit_wallet_accepted_assets AS requested
 		                WHERE requested.deposit_wallet_id = incident.deposit_wallet_id
 		                  AND requested.chain_asset_id = incident.chain_asset_id) AS requested
 		  FROM unrequested_arrival_incidents AS incident

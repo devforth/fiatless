@@ -220,6 +220,10 @@ func ReverseGapCredit(
 			 WHERE id = ? AND status = 'credited'`, posting, credit.ID).Error; err != nil {
 			return fmt.Errorf("supersede the gap credit: %w", err)
 		}
+		if err := depositrecon.WriteCreditEvent(tx, credit.ID, depositrecon.CreditReversedEvent,
+			depositrecon.ReversedByOperator, nil); err != nil {
+			return err
+		}
 		result, reversed = ReversedGapCredit{
 			IncidentID: alarm.ID, CreditID: credit.ID, NetworkID: credit.NetworkID,
 			DepositWalletID: credit.DepositWalletID, ChainAssetID: credit.ChainAssetID, Amount: amount.String(),
@@ -282,8 +286,8 @@ func runReverseGapCredit(ctx context.Context, db *gorm.DB, output io.Writer, arg
   audit event: %s
 
 The ledger counts the money once, as the chain movement a decoder recorded. The
-alarm closes at the next comparison. The merchant was sent wallet.deposit_credited
-for the credit and transaction.confirmed for the movement: tell them to keep one.
+alarm closes at the next comparison. The merchant is sent wallet.deposit_credit_reversed,
+which undoes the earlier wallet.deposit_credited; transaction.confirmed stays the deposit.
 `, done.CreditID, done.NetworkID, done.Amount, done.IncidentID, done.PostingID, done.AuditEventID)
 	return nil
 }

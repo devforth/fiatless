@@ -89,7 +89,7 @@ func TestHistoryBackfillOpaqueCursorAndSkipLockedSelection(t *testing.T) {
 	addExistingWalletERC20Asset(t, fixture)
 
 	// Two streams, so two of the wallet's jobs are ready at once.
-	enqueuer, err := historybackfill.NewActivationEnqueuer(historybackfill.ActivationPlan{
+	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(historybackfill.EnrollmentPlan{
 		BlockchainID: fixture.blockchainID, CheckpointStream: "live:evm:canonical:v1",
 		CheckpointMaxAge: time.Minute, MaxAttempts: 4,
 		Streams: []historybackfill.StreamPlan{

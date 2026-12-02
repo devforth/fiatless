@@ -89,9 +89,9 @@ export function ratesOf(body: Json): { data: Rate[]; quote_currency: "USD" } {
 export type LedgerBalance = { asset_id: string; confirmed: string; held: string; available: string; spendable: boolean };
 
 export function balancesOf(body: Json): { balances: LedgerBalance[] } {
-  if (!Array.isArray(body?.balances)) throw new Error("the backend listed no balances");
+  if (!Array.isArray(body?.data)) throw new Error("the backend listed no balances");
   return {
-    balances: body.balances.map((row: Json) => ({
+    balances: body.data.map((row: Json) => ({
       asset_id: String(row.asset_id), confirmed: String(row.confirmed), held: String(row.held),
       available: String(row.available), spendable: row.spendable === true,
     })),

@@ -169,7 +169,7 @@ func composeHistory(
 	if err != nil {
 		return nil, fmt.Errorf("compose Solana history adapter: %w", err)
 	}
-	plan := historysolana.ActivationPlan(
+	plan := historysolana.EnrollmentPlan(
 		network.BlockchainID, chainruntime.HistoryCheckpointMaximumAge, historybackfill.MaxAttempts)
 	plan.Freshness = network.Freshness
 	return chainruntime.ComposeHistory(db, "Solana", network.BlockchainID, chainruntime.HistoryLane{

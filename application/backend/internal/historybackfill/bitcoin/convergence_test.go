@@ -150,8 +150,8 @@ func enrollDepositWallet(
 	t *testing.T, db *gorm.DB, networkID, depositWalletID uuid.UUID,
 ) {
 	t.Helper()
-	enqueuer, err := historybackfill.NewActivationEnqueuer(
-		ActivationPlan(networkID, time.Minute, 5))
+	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(
+		EnrollmentPlan(networkID, time.Minute, 5))
 	if err != nil {
 		t.Fatalf("compose the Bitcoin history activation plan: %v", err)
 	}

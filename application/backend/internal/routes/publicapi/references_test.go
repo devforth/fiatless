@@ -4,7 +4,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
+
+	"fiatless/internal/repositories"
 
 	"github.com/google/uuid"
 )
@@ -16,7 +20,7 @@ func TestAWalletNamesItsNetworkByCodeOrIDAndHashesTheID(t *testing.T) {
 	store := &fakePublicAPIStore{codes: map[string]uuid.UUID{"bitcoin": networkID}, stored: queuedStoredResponse(uuid.New(), false)}
 	handler := newTestHandler(store)
 	for _, network := range []string{"bitcoin", networkID.String()} {
-		body := fmt.Sprintf(`{"network":%q,"external_id":"order-1","asset_ids":[%q]}`, network, assetID)
+		body := fmt.Sprintf(`{"network":%q,"external_id":"order-1","assets":[%q]}`, network, assetID)
 		response := execute(t, handler.CreateWallet,
 			withPublicAPIPrincipal(t, jsonRequest(http.MethodPost, "/api/v1/wallets", body, true)))
 		if response.Code != http.StatusAccepted {
@@ -31,10 +35,51 @@ func TestAWalletNamesItsNetworkByCodeOrIDAndHashesTheID(t *testing.T) {
 	}
 
 	refused := execute(t, handler.CreateWallet, withPublicAPIPrincipal(t, jsonRequest(http.MethodPost, "/api/v1/wallets",
-		fmt.Sprintf(`{"network":"dogecoin","external_id":"order-2","asset_ids":[%q]}`, assetID), true)))
+		fmt.Sprintf(`{"network":"dogecoin","external_id":"order-2","assets":[%q]}`, assetID), true)))
 	assertFieldError(t, "createWallet", refused, http.StatusBadRequest, "invalid_request", "network")
 	if len(store.walletParams) != 2 {
 		t.Fatal("a wallet on a network the install does not run reached the store")
+	}
+}
+
+// WALLET-ASSETS DX: assets named by code or id are stored and hashed as their ids, each once; none is every asset; a
+// code naming none of the network's assets answers 400 naming the codes it takes deposits in.
+func TestAWalletNamesItsAssetsByCodeOrIDOrNotAtAll(t *testing.T) {
+	networkID, usdt, trx := uuid.New(), uuid.New(), uuid.New()
+	store := &fakePublicAPIStore{codes: map[string]uuid.UUID{"tron": networkID, "usdt": usdt},
+		stored: queuedStoredResponse(uuid.New(), false), assets: []repositories.ExternalAssetRecord{
+			{ID: usdt, Code: "usdt", DepositEnabled: true}, {ID: trx, Code: "trx", DepositEnabled: true},
+			{ID: uuid.New(), Code: "btt"}}}
+	handler := newTestHandler(store)
+	send := func(assets string) *httptest.ResponseRecorder {
+		body := `{"network":"tron","external_id":"order-1"` + assets + `}`
+		return execute(t, handler.CreateWallet,
+			withPublicAPIPrincipal(t, jsonRequest(http.MethodPost, "/api/v1/wallets", body, false)))
+	}
+	for _, assets := range []string{fmt.Sprintf(`,"assets":["usdt",%q,"usdt"]`, trx),
+		fmt.Sprintf(`,"assets":[%q,%q]`, trx, usdt), ""} {
+		if response := send(assets); response.Code != http.StatusAccepted {
+			t.Fatalf("assets %s: status %d %s", assets, response.Code, response.Body.String())
+		}
+	}
+	listed := []uuid.UUID{usdt, trx}
+	slices.SortFunc(listed, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+	params, claims := store.walletParams, store.walletClaims
+	if len(params) != 3 || !slices.Equal(params[0].AssetIDs, listed) || params[0].AllAssets ||
+		claims[0].RequestHash != claims[1].RequestHash || len(params[2].AssetIDs) != 0 || !params[2].AllAssets ||
+		claims[2].RequestHash == claims[0].RequestHash {
+		t.Fatalf("the store got %+v and hashes %x, %x, %x", params, claims[0].RequestHash, claims[1].RequestHash,
+			claims[2].RequestHash)
+	}
+
+	body := assertFieldError(t, "createWallet", send(`,"assets":["dai"]`), http.StatusBadRequest, "invalid_request",
+		"assets")
+	if !strings.Contains(body, `it takes trx, usdt`) {
+		t.Fatalf("an unknown code answered %s, want the network's deposit codes", body)
+	}
+	assertFieldError(t, "createWallet", send(`,"assets":[]`), http.StatusBadRequest, "invalid_request", "assets")
+	if len(store.walletParams) != 3 {
+		t.Fatal("a refused asset list reached the store")
 	}
 }
 

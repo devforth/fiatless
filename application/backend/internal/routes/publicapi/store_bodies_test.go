@@ -81,7 +81,7 @@ func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 		return decodeJSONDocument(t, response)
 	}
 	wallet := create("createWallet", handler.CreateWallet, "/api/v1/wallets", "signup-8842",
-		fmt.Sprintf(`{"network":%q,"external_id":"8842","asset_ids":[%q]}`, network, assetID), http.StatusCreated)
+		fmt.Sprintf(`{"network":%q,"external_id":"8842","assets":[%q]}`, network, assetID), http.StatusCreated)
 	walletID := uuid.MustParse(wallet["id"].(string))
 	shown := execute(t, handler.GetWallet, withPublicAPIPrincipal(t,
 		pathRequest(http.MethodGet, "/api/v1/wallets/"+walletID.String(), walletID)))

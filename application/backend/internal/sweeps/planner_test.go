@@ -70,7 +70,8 @@ func TestAPassQueuesEachFamilysRows(t *testing.T) {
 			var token uuid.UUID
 			var tokenAddress string
 			if f.token != uuid.Nil {
-				token, tokenAddress = f.wallet(t, f.token)
+				// Created without a list: the planner reaches the token through the all-assets arm.
+				token, tokenAddress = f.wallet(t)
 				f.credit(t, token, f.token, "9")
 			}
 			var family Family

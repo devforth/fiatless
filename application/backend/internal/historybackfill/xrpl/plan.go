@@ -11,11 +11,11 @@ import (
 )
 
 // Provider and Stream must match the adapter's Key(), or the wallet stays 'pending' forever, silently.
-// Native only: a wallet requesting an issued currency is refused at activation.
-func ActivationPlan(
+// Native only: a wallet requesting an issued currency is refused at enrollment.
+func EnrollmentPlan(
 	blockchainID uuid.UUID, checkpointMaxAge time.Duration, maxAttempts int,
-) historybackfill.ActivationPlan {
-	return historybackfill.ActivationPlan{
+) historybackfill.EnrollmentPlan {
+	return historybackfill.EnrollmentPlan{
 		BlockchainID: blockchainID, CheckpointStream: chainxrpl.Stream,
 		CheckpointMaxAge: checkpointMaxAge, MaxAttempts: maxAttempts,
 		// account_tx is held to its searched range, so an address without a floor is walked like any other.

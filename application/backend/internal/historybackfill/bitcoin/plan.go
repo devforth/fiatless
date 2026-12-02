@@ -11,10 +11,10 @@ import (
 )
 
 // Provider and Stream must match the adapter's Key(), or the wallet stays 'pending' forever, silently.
-func ActivationPlan(
+func EnrollmentPlan(
 	blockchainID uuid.UUID, checkpointMaxAge time.Duration, maxAttempts int,
-) historybackfill.ActivationPlan {
-	return historybackfill.ActivationPlan{
+) historybackfill.EnrollmentPlan {
+	return historybackfill.EnrollmentPlan{
 		BlockchainID: blockchainID, CheckpointStream: chainbitcoin.Stream,
 		CheckpointMaxAge: checkpointMaxAge, MaxAttempts: maxAttempts,
 		// Esplora is held to its own row count, so an address without a floor is walked like any other.

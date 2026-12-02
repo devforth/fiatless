@@ -248,7 +248,7 @@ func (f *plannerFixture) fund(t *testing.T, amount string) {
 		uuid.New(), f.network, f.native, amount, amount, audit, f.network, f.native)
 }
 
-// A fresh deposit wallet, its history certified, requesting assets.
+// A fresh deposit wallet, its history certified, requesting assets; none for an all-assets one.
 func (f *plannerFixture) wallet(t *testing.T, assets ...uuid.UUID) (uuid.UUID, string) {
 	t.Helper()
 	f.wallets++
@@ -259,9 +259,10 @@ func (f *plannerFixture) wallet(t *testing.T, assets ...uuid.UUID) (uuid.UUID, s
 	testutil.MustExec(t, f.db, `
 		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, requested_address_type,
 		       actual_address_type, address, status, history_sync_status, history_sync_completed_at, max_attempts,
-		       next_attempt_at, requested_by, completed_at, created_at, updated_at)
+		       next_attempt_at, requested_by, completed_at, created_at, updated_at, accepts_all_assets)
 		VALUES (?, ?, ?, ?, 'seeded', 'seeded', ?, 'active', 'completed', now(), 10, NULL, 'planner-test', now(),
-		        now() - interval '1 minute', now())`, deposit, f.network, row, "planner-"+address, address)
+		        now() - interval '1 minute', now(), ?)`, deposit, f.network, row, "planner-"+address, address,
+		len(assets) == 0)
 	for _, asset := range assets {
 		testutil.MustExec(t, f.db, `
 			INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id,

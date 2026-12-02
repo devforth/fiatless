@@ -17,9 +17,6 @@ webhooks:
             example:
               id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c03
               type: wallet.allocation.retry_scheduled
-              aggregate_type: deposit_wallet
-              aggregate_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
-              schema_version: 1
               occurred_at: '2026-09-24T09:00:04Z'
               data:
                 wallet_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
@@ -40,9 +37,6 @@ webhooks:
             example:
               id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c04
               type: wallet.activated
-              aggregate_type: deposit_wallet
-              aggregate_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
-              schema_version: 1
               occurred_at: '2026-09-24T09:00:08Z'
               data:
                 wallet_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
@@ -63,9 +57,6 @@ webhooks:
             example:
               id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c05
               type: wallet.allocation.failed
-              aggregate_type: deposit_wallet
-              aggregate_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
-              schema_version: 1
               occurred_at: '2026-09-24T09:05:00Z'
               data:
                 wallet_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
@@ -86,9 +77,6 @@ webhooks:
             example:
               id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c18
               type: wallet.history_sync.failed
-              aggregate_type: deposit_wallet
-              aggregate_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
-              schema_version: 1
               occurred_at: '2026-09-24T09:40:00Z'
               data:
                 wallet_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
@@ -110,9 +98,6 @@ webhooks:
             example:
               id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c06
               type: transaction.confirmed
-              aggregate_type: chain_transaction
-              aggregate_id: 8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f
-              schema_version: 1
               occurred_at: '2026-09-24T09:20:00Z'
               data:
                 transaction_id: 8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f
@@ -138,9 +123,6 @@ webhooks:
             example:
               id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c07
               type: transaction.reverted
-              aggregate_type: chain_transaction
-              aggregate_id: 8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f
-              schema_version: 1
               occurred_at: '2026-09-24T09:31:00Z'
               data:
                 transaction_id: 8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f
@@ -163,9 +145,6 @@ webhooks:
             example:
               id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c08
               type: payout.queued
-              aggregate_type: withdrawal
-              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-              schema_version: 1
               occurred_at: '2026-09-24T10:00:00Z'
               data:
                 withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
@@ -188,9 +167,6 @@ webhooks:
             example:
               id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c09
               type: payout.signing
-              aggregate_type: withdrawal
-              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-              schema_version: 1
               occurred_at: '2026-09-24T10:00:01Z'
               data:
                 withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
@@ -213,9 +189,6 @@ webhooks:
             example:
               id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c10
               type: payout.broadcast
-              aggregate_type: withdrawal
-              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-              schema_version: 1
               occurred_at: '2026-09-24T10:00:03Z'
               data:
                 withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
@@ -239,9 +212,6 @@ webhooks:
             example:
               id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c11
               type: payout.confirming
-              aggregate_type: withdrawal
-              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-              schema_version: 1
               occurred_at: '2026-09-24T10:01:00Z'
               data:
                 withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
@@ -266,9 +236,6 @@ webhooks:
             example:
               id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c12
               type: payout.confirmed
-              aggregate_type: withdrawal
-              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-              schema_version: 1
               occurred_at: '2026-09-24T10:10:00Z'
               data:
                 withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
@@ -293,9 +260,6 @@ webhooks:
             example:
               id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c13
               type: payout.failed
-              aggregate_type: withdrawal
-              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-              schema_version: 1
               occurred_at: '2026-09-24T10:00:02Z'
               data:
                 withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
@@ -319,9 +283,6 @@ webhooks:
             example:
               id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c14
               type: payout.attempts_exhausted
-              aggregate_type: withdrawal
-              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-              schema_version: 1
               occurred_at: '2026-09-24T11:00:00Z'
               data:
                 withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
@@ -345,9 +306,6 @@ webhooks:
             example:
               id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c15
               type: payout.reorg_detected
-              aggregate_type: withdrawal
-              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-              schema_version: 1
               occurred_at: '2026-09-24T10:20:00Z'
               data:
                 withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
@@ -375,9 +333,6 @@ webhooks:
             example:
               id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c16
               type: payout.reconfirmed
-              aggregate_type: withdrawal
-              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-              schema_version: 1
               occurred_at: '2026-09-24T10:30:00Z'
               data:
                 withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
@@ -405,9 +360,6 @@ webhooks:
             example:
               id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c17
               type: payout.refailed
-              aggregate_type: withdrawal
-              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-              schema_version: 1
               occurred_at: '2026-09-24T10:30:00Z'
               data:
                 withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
@@ -438,9 +390,6 @@ webhooks:
                 value:
                   id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c19
                   type: payout.reorg_resolved
-                  aggregate_type: withdrawal
-                  aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-                  schema_version: 1
                   occurred_at: '2026-09-24T10:30:00Z'
                   data:
                     withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
@@ -459,9 +408,6 @@ webhooks:
                 value:
                   id: 5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c20
                   type: payout.reorg_resolved
-                  aggregate_type: withdrawal
-                  aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-                  schema_version: 1
                   occurred_at: '2026-09-24T10:30:00Z'
                   data:
                     withdrawal_id: c17401b0-2256-438c-b9fd-4b860c9216a7
@@ -486,7 +432,7 @@ components:
     EventEnvelope:
       type: object
       additionalProperties: false
-      required: [id, type, aggregate_type, aggregate_id, schema_version, occurred_at, data]
+      required: [id, type, occurred_at, data]
       properties:
         id:
           type: string
@@ -494,15 +440,6 @@ components:
           description: The event's id; deduplicate on it.
         type:
           type: string
-        aggregate_type:
-          type: string
-          enum: [deposit_wallet, chain_transaction, withdrawal]
-        aggregate_id:
-          type: string
-          format: uuid
-        schema_version:
-          type: integer
-          const: 1
         occurred_at:
           type: string
           format: date-time
@@ -535,7 +472,7 @@ components:
         wallet_id:
           type: string
           format: uuid
-          description: Same as aggregate_id.
+          description: What changed.
         network_id:
           type: string
           format: uuid
@@ -569,7 +506,7 @@ components:
         transaction_id:
           type: string
           format: uuid
-          description: Same as aggregate_id.
+          description: What changed.
         network_id:
           type: string
           format: uuid
@@ -610,7 +547,7 @@ components:
         withdrawal_id:
           type: string
           format: uuid
-          description: Same as aggregate_id.
+          description: What changed.
         network_id:
           type: string
           format: uuid

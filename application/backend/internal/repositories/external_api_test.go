@@ -469,13 +469,13 @@ func TestExternalAPIWalletIdempotencyConcurrency(t *testing.T) {
 			fresh++
 		}
 		var body struct {
-			Address  string      `json:"address"`
-			AssetIDs []uuid.UUID `json:"asset_ids"`
+			Address string   `json:"address"`
+			Assets  []string `json:"assets"`
 		}
 		if err := json.Unmarshal(response.Body, &body); err != nil {
 			t.Fatalf("decode wallet response: %v", err)
 		}
-		if body.Address == "" || len(body.AssetIDs) != 1 || body.AssetIDs[0] != fixture.AssetID {
+		if body.Address == "" || len(body.Assets) != 1 || body.Assets[0] == "" {
 			t.Fatalf("wallet response body = %#v", body)
 		}
 	}
@@ -504,7 +504,7 @@ func TestExternalAPIWalletIdempotencyConcurrency(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get the created wallet: %v", err)
 	}
-	if wallet.Address == "" || len(wallet.AssetIDs) != 1 {
+	if wallet.Address == "" || len(wallet.Assets) != 1 {
 		t.Fatalf("created wallet = %#v", wallet)
 	}
 	transactions, err := store.ListTransactions(

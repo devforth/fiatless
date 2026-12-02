@@ -132,7 +132,7 @@ Operator actions (each records an audit_events row):
   resolve-arrival
                Decide money of an active asset that a customer address did not
                request (UnrequestedArrivalsOpen). accept credits it to the
-               customer as a payment: the asset joins the address's asset_ids,
+               customer as a payment: the asset joins the address's assets,
                each payment of it that unrequested_arrivals lists there, a
                dismissed one included, is posted and announced once, and sweeps
                take it; an asset whose deposits are off needs

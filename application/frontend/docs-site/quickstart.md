@@ -110,15 +110,14 @@ Anyone who holds the `secret` can sign events your server will trust. Keep it ou
 
 ## 3. Create a customer address
 
-Send the customer's reference as `external_id`, with the assets to accept. The answer holds the address.
+Send the customer's reference as `external_id`. Without `assets` the address accepts every asset the network takes deposits in; `"assets": ["btc"]` would name them. The answer holds the address.
 
 <!-- run: createWallet 201 WALLET_ID=id -->
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/wallets" \
   -H "Authorization: Bearer $FIATLESS_KEY" \
-  -H "Idempotency-Key: signup-8842" \
   --json @- <<JSON
-{"network": "$NETWORK", "external_id": "8842", "asset_ids": ["$ASSET_ID"]}
+{"network": "$NETWORK", "external_id": "8842"}
 JSON
 ```
 
@@ -129,8 +128,9 @@ JSON
   "id": "1080986a-b3b8-458c-a9cb-855f77f0189a",
   "external_id": "8842",
   "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+  "network": "bitcoin",
   "address": "tb1p4qhjn9zdvkux4e44uhx8tc55attvtyu358kutcqkudyccelu0wasjpkd5c",
-  "asset_ids": ["88ff7129-30fb-5f41-ae6b-f6d93eea1bc9"],
+  "assets": ["btc"],
   "created_at": "2026-09-24T09:00:02Z"
 }
 ```
@@ -150,14 +150,15 @@ curl -sS "$FIATLESS_URL/api/v1/wallets/$WALLET_ID" \
   "id": "1080986a-b3b8-458c-a9cb-855f77f0189a",
   "external_id": "8842",
   "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+  "network": "bitcoin",
   "address": "tb1p4qhjn9zdvkux4e44uhx8tc55attvtyu358kutcqkudyccelu0wasjpkd5c",
-  "asset_ids": ["88ff7129-30fb-5f41-ae6b-f6d93eea1bc9"],
+  "assets": ["btc"],
   "created_at": "2026-09-24T09:00:02Z"
 }
 ```
 
 ::: warning
-Only assets in `asset_ids` are credited automatically. Another active asset sent to the address waits for the operator: see [Customer addresses](./customer-addresses.md).
+Only the assets in the address's `assets` are credited automatically. Another asset sent to the address waits for the operator: see [Customer addresses](./customer-addresses.md).
 :::
 
 **Done when** the customer's `address` is stored on your server.
@@ -186,11 +187,12 @@ curl -sS "$FIATLESS_URL/api/v1/balances?network=$NETWORK" \
 
 ```json
 {
-  "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
-  "balances": [
+  "data": [
     {
       "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+      "network": "bitcoin",
       "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
+      "asset": "btc",
       "confirmed": "0.5",
       "held": "0",
       "available": "0.5",

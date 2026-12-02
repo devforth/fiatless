@@ -154,7 +154,7 @@ func ResolveArrival(ctx context.Context, db *gorm.DB, request ResolveArrivalRequ
 			SELECT incident.status, trim_scale(incident.amount)::text AS amount, incident.decided_by,
 			       incident.decision_reason, incident.audit_event_id,
 			       counts.arrived - counts.dismissed > 0 AS undecided_left,
-			       EXISTS (SELECT 1 FROM deposit_wallet_requested_assets AS requested
+			       EXISTS (SELECT 1 FROM deposit_wallet_accepted_assets AS requested
 			                WHERE requested.deposit_wallet_id = incident.deposit_wallet_id
 			                  AND requested.chain_asset_id = incident.chain_asset_id) AS requested,
 			       EXISTS (SELECT 1 FROM chain_asset_states AS state

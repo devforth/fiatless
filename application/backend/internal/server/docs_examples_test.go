@@ -79,7 +79,7 @@ func TestDocsExamples(t *testing.T) {
 		{name: "a wrong status", old: "<!-- run: getWallet 200 -->", new: "<!-- run: getWallet 404 -->",
 			want: "getWallet 404: the server answered 200, the marker says 404"},
 		{name: "a wrong field", old: `"held": "0"`, new: `"held": "1"`,
-			want: `listBalances 200: the page's JSON differs from the response:` + "\n" + `$.balances[0].held: the page shows "1", the server sent "0"`},
+			want: `listBalances 200: the page's JSON differs from the response:` + "\n" + `$.data[0].held: the page shows "1", the server sent "0"`},
 		{name: "a renamed field", old: `"logo_url": "/static/btc.svg"`, new: `"logo": "/static/btc.svg"`,
 			want: "$.data[0].logo: the page shows a field the server did not send\n$.data[0].logo_url: the server sent a field the page does not show"},
 		{name: "an undocumented status", old: "<!-- run: listNetworks 200", new: "<!-- run: listNetworks 201",

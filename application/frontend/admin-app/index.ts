@@ -34,6 +34,7 @@ import { initSweepsApi } from "./api/sweeps.js";
 import { initNetworksApi } from "./api/networks.js";
 import { initOverviewApi } from "./api/overview.js";
 import { initWalletsApi } from "./api/wallets.js";
+import { initCustomerAssetsApi } from "./api/customerAssets.js";
 import { initBitcoinFlowApi } from "./api/bitcoinFlow.js";
 import { initTreasuryIncidentsApi } from "./api/treasuryIncidents.js";
 import { initTreasuryApi } from "./api/treasury.js";
@@ -398,6 +399,7 @@ async function startAdminApp(): Promise<void> {
   initNetworksApi(app, admin);
   initOverviewApi(app, admin);
   initWalletsApi(app, admin);
+  initCustomerAssetsApi(app, admin);
   initBitcoinFlowApi(app, admin, appMode);
   initTreasuryIncidentsApi(app, admin);
   initTreasuryApi(app, admin);

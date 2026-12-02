@@ -27,9 +27,9 @@ func TestAPoisonedWalletCannotStarveTheOtherNetworksOfTheSamePass(t *testing.T) 
 
 	healthy := fixture.seedWalletOn(t, second, "healthy-network-b", base.Add(time.Second), 1)
 
-	enqueuer, err := historybackfill.NewActivationEnqueuer(
-		historybackfill.EVMActivationPlan(fixture.blockchainID, time.Minute, 4),
-		historybackfill.EVMActivationPlan(second.blockchainID, time.Minute, 4),
+	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(
+		historybackfill.EVMEnrollmentPlan(fixture.blockchainID, time.Minute, 4),
+		historybackfill.EVMEnrollmentPlan(second.blockchainID, time.Minute, 4),
 	)
 	if err != nil {
 		t.Fatalf("construct a two-network activation enqueuer: %v", err)

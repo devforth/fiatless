@@ -183,9 +183,11 @@ func TestTheCatalogDocumentsEveryEventWithAValidExample(t *testing.T) {
 			for _, problem := range catalog.Validate(decoded, catalog.WebhookSchema(eventType), "$") {
 				t.Errorf("%s example %s: %s", eventType, name, problem)
 			}
-			if example["type"] != eventType || example["aggregate_type"] != aggregate {
-				t.Errorf("%s example %s is typed %v on %v, want %s on %s",
-					eventType, name, example["type"], example["aggregate_type"], eventType, aggregate)
+			// The envelope names nothing but the event: data's id says what changed.
+			data, _ := example["data"].(map[string]any)
+			if example["type"] != eventType || data[family(eventType)+"_id"] == nil {
+				t.Errorf("%s example %s is typed %v with data %v, want %s naming its %s_id",
+					eventType, name, example["type"], data, eventType, family(eventType))
 			}
 		}
 		ref, _, err := eventDataSchema(catalog, eventType)
@@ -390,8 +392,6 @@ func TestTheCheckRefusesUnknownMissingAndMistypedData(t *testing.T) {
 		insertOutboxEvent(t, db, "check:mistyped", "transaction.reverted", "chain_transaction", encode(t, mistyped)),
 		insertOutboxEvent(t, db, "check:renamed", "payout.queued", "withdrawal", encode(t, renamed)),
 		insertOutboxEvent(t, db, "check:amountless", "payout.reorg_detected", "withdrawal", encode(t, amountless)),
-		insertOutboxEvent(t, db, "check:aggregate", "wallet.deposit_credited", "withdrawal",
-			encode(t, exampleData(t, catalog, "wallet.deposit_credited"))),
 	)
 
 	recorder := &recordingTB{TB: t}
@@ -403,7 +403,6 @@ func TestTheCheckRefusesUnknownMissingAndMistypedData(t *testing.T) {
 		`webhook event payout.queued (key check:renamed) breaks api/fiatless-v1-webhooks.yaml: $.data: required: missing property "asset_id"`,
 		`webhook event payout.queued (key check:renamed) breaks api/fiatless-v1-webhooks.yaml: $.data: additionalProperties: unexpected property "chain_asset_id"`,
 		`webhook event payout.reorg_detected (key check:amountless) breaks api/fiatless-v1-webhooks.yaml: $.data: required: missing property "amount"`,
-		`webhook event wallet.deposit_credited (key check:aggregate) breaks api/fiatless-v1-webhooks.yaml: $.aggregate_type: const: "withdrawal" is not "deposit_wallet"`,
 	}
 	sort.Strings(want)
 	got := append([]string(nil), recorder.errors...)

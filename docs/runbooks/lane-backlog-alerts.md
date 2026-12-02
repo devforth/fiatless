@@ -2901,10 +2901,15 @@ SELECT tx_hash, state, wallet_amount, block_position
  ORDER BY block_position;
 ```
 
-Do not credit or count anything to make it go away. A double count stands until
-an engineer posts the reversing adjustment; until then the treasury's own
-reading still bounds every payout, and the merchant was told to credit a
-transaction once (`docs-site/payments.md`). Money that left without a recorded
+Do not credit or count anything to make it go away. A credit whose transaction
+a decoder records later, named by its `credit_tx_hash` for the whole amount, is
+reversed by itself as that transaction posts. When the delta is exactly a credit
+the ledger counts again any other way, reverse it with
+`fiatless reverse-gap-credit -incident <alarm> -credit <credited gap> -amount <delta>
+-operator <you> -reason <what you checked>`. Either way the merchant receives
+`wallet.deposit_credit_reversed` with the credit's `credit_id`. Any other double
+count stands until an engineer posts the reversing adjustment; until then the
+treasury's own reading still bounds every payout. Money that left without a recorded
 transaction means a key outside Fiatless signed for the address: treat it as an
 incident. The alarm resolves itself once the chain and the ledger agree.
 
@@ -2933,7 +2938,7 @@ its next successful read.
 
 Money of an active asset its wallet did not request arrived at a customer
 address: USDC at a USDT invoice, ether or TRX at a token-only address, a token
-at a native-only one. Only assets in `asset_ids` are credited automatically, so
+at a native-only one. Only assets the address accepts are credited automatically, so
 the ledger counts none of it and the merchant hears nothing. The incident
 counts what arrived, not what is still there: an address that lived before
 this install allocated it (a reused seed) may have spent it before its history
@@ -3115,7 +3120,7 @@ naming locks while it names, so a payment the scanner writes to one of them
 waits for it.
 
 `accept` credits it to the customer as a payment. The asset joins the
-address's `asset_ids` (`getWallet` shows it), the wallet is named on each
+address's `assets` (`getWallet` shows it), the wallet is named on each
 payment the second query above lists and on the address's life before its
 history floor (below), and the confirmation worker posts each transaction once
 and sends the merchant `transaction.confirmed` naming the customer, as for any

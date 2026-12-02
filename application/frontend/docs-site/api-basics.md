@@ -17,7 +17,7 @@ The install loads its keys when it starts. A new or removed key takes effect onl
 
 ## Idempotency
 
-`createWallet` requires an `Idempotency-Key` header, and `createPayout` takes one too. The install keeps each key for {{ facts.idempotency_ttl_h }} h.
+`createWallet` and `createPayout` each take an optional `Idempotency-Key` header. The install keeps each key for {{ facts.idempotency_ttl_h }} h.
 
 | You send | You get |
 |---|---|
@@ -25,9 +25,9 @@ The install loads its keys when it starts. A new or removed key takes effect onl
 | The same key while the first call runs | The first response, once it is stored |
 | The same key with another body | `409` with `idempotency_key_conflict` |
 | The same key on the other call | A new key: `createWallet` and `createPayout` keep separate keys |
-| No key on `createWallet` | `400` with `idempotency_key_required` |
+| An empty key, or two | `400` with `idempotency_key_required` |
 
-A payout needs no key: its required `external_id` makes a retry safe at any age, and a key is forgotten after {{ facts.idempotency_ttl_h }} h. A payout's repeat, by either, answers with the payout as it is now rather than the first response. See [Retry a payout safely](./payouts.md#retry-a-payout-safely).
+Neither call needs a key. A customer address's network and `external_id` make its retry safe at any age, answering `200` with the address as it is now. A payout's required `external_id` does the same, and a key is forgotten after {{ facts.idempotency_ttl_h }} h. A payout's repeat, by either, answers with the payout as it is now rather than the first response. See [Retry a payout safely](./payouts.md#retry-a-payout-safely).
 
 `registerWebhookEndpoint` takes no key: the same URL returns the same endpoint, without its secret.
 

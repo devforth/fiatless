@@ -83,7 +83,7 @@ func TestACreateNamesTheReferenceItCannotUse(t *testing.T) {
 	_, err = store.CreateDepositWallet(ctx, externalClaim("unknown-asset-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{NetworkID: fixture.NetworkID, ExternalID: "order-2",
 			AssetIDs: []uuid.UUID{uuid.New()}, RequestedBy: "conventions-test"})
-	requireFieldError(t, "a wallet for an unknown asset", err, "asset_ids", repositories.ErrAssetUnavailable)
+	requireFieldError(t, "a wallet for an unknown asset", err, "assets", repositories.ErrAssetUnavailable)
 
 	_, err = store.GetWithdrawalDestinationDescriptor(ctx, uuid.New())
 	requireFieldError(t, "a payout of an unknown asset", err, "asset", repositories.ErrAssetUnavailable)

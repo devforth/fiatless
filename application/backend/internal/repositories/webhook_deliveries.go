@@ -139,12 +139,11 @@ func (s *SQLExternalAPIStore) GetWebhookDelivery(ctx context.Context, deliveryID
 		WebhookDeliveryRecord
 		AggregateType string `gorm:"column:aggregate_type"`
 		AggregateID   string `gorm:"column:aggregate_id"`
-		SchemaVersion int    `gorm:"column:schema_version"`
 		Payload       string `gorm:"column:payload"`
 	}
 	if err := s.db.WithContext(ctx).
 		Table("webhook_deliveries AS delivery").
-		Select(webhookDeliveryColumns+`, event.aggregate_type, event.aggregate_id, event.schema_version,
+		Select(webhookDeliveryColumns+`, event.aggregate_type, event.aggregate_id,
 			event.payload::text AS payload`).
 		Joins("JOIN outbox_events AS event ON event.id = delivery.outbox_event_id").
 		Where("delivery.id = ?", deliveryID).
@@ -157,7 +156,7 @@ func (s *SQLExternalAPIStore) GetWebhookDelivery(ctx context.Context, deliveryID
 	row := rows[0]
 	body, err := webhooks.EnvelopeBody(webhooks.Claim{
 		EventID: row.EventID, EventType: row.EventType, AggregateType: row.AggregateType,
-		AggregateID: row.AggregateID, SchemaVersion: row.SchemaVersion, OccurredAt: row.OccurredAt,
+		AggregateID: row.AggregateID, OccurredAt: row.OccurredAt,
 		Payload: []byte(row.Payload),
 	})
 	if err != nil {

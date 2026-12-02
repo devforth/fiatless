@@ -5,6 +5,7 @@ package depositrecon
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -174,7 +175,7 @@ const dueSQL = `
 	        ON state.chain_asset_id = asset.id AND state.blockchain_id = asset.blockchain_id AND state.state = 'active'
 	     WHERE deposit.blockchain_id = ? AND deposit.status = 'active' AND deposit.history_sync_status = 'completed'
 	       AND (asset.standard = 'native' OR EXISTS (
-	           SELECT 1 FROM deposit_wallet_requested_assets AS requested
+	           SELECT 1 FROM deposit_wallet_accepted_assets AS requested
 	            WHERE requested.deposit_wallet_id = deposit.id AND requested.chain_asset_id = asset.id))
 	), wallets AS (
 	    SELECT assets.deposit_wallet_id, min(CASE
@@ -1153,6 +1154,59 @@ func raise(tx *gorm.DB, p Pair, position int64, blockHash *string, chain, counte
 		kind, position, blockHash, chain.String(), counted.String(), delta.String(),
 		p.DepositWalletID, p.ChainAssetID).Error; err != nil {
 		return fmt.Errorf("record the wallet's %s: %w", kind, err)
+	}
+	return nil
+}
+
+// A gap credit's merchant events, each with the credit's one body: credited once, and reversed once if it is.
+const (
+	CreditedEvent       = "wallet.deposit_credited"
+	CreditReversedEvent = "wallet.deposit_credit_reversed"
+	// Why a credit was reversed: a chain effect later posted for the same money, or the reverse-gap-credit door.
+	ReversedByChainEffect = "superseded_by_chain_effect"
+	ReversedByOperator    = "operator_reversal"
+)
+
+// The reversal adds reason and transaction_id, the chain transaction that repeated the credit or null. The
+// deduplication key admits one event of a type per credit.
+const creditEventSQL = `
+	INSERT INTO outbox_events (
+		id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version, payload, occurred_at,
+		available_at, created_at
+	)
+	SELECT gen_random_uuid(), 'deposit_gap:' || gap.id::text || ':' || CAST(@type AS text), @type, 'deposit_wallet',
+	       gap.deposit_wallet_id::text, 1,
+	       jsonb_build_object('wallet_id', gap.deposit_wallet_id, 'network_id', gap.blockchain_id,
+	           'network', chain.code, 'external_id', deposit.external_id, 'credit_id', gap.id,
+	           'asset_id', gap.chain_asset_id, 'asset', coin.code, 'amount', trim_scale(gap.delta)::text,
+	           'tx_hash', gap.credit_tx_hash)
+	       || CASE WHEN @type = '` + CreditReversedEvent + `'
+	               THEN jsonb_build_object('reason', CAST(@reason AS text), 'transaction_id', CAST(@transaction AS uuid))
+	               ELSE '{}'::jsonb END,
+	       moment.at, moment.at, clock_timestamp()
+	  FROM deposit_gap_incidents AS gap
+	  JOIN deposit_wallets AS deposit ON deposit.id = gap.deposit_wallet_id
+	  JOIN blockchains AS blockchain ON blockchain.id = gap.blockchain_id
+	  JOIN chains AS chain ON chain.id = blockchain.chain_id
+	  JOIN chain_assets AS asset ON asset.id = gap.chain_asset_id
+	  JOIN coins AS coin ON coin.id = asset.coin_id
+	 CROSS JOIN LATERAL (SELECT CASE WHEN @type = '` + CreditedEvent + `' THEN gap.closed_at
+	                                 ELSE clock_timestamp() END AS at) AS moment
+	 WHERE gap.id = @credit`
+
+// Writes the credit's event of eventType in tx; a reversal names its reason and, for a chain effect, the transaction.
+func WriteCreditEvent(tx *gorm.DB, creditID uuid.UUID, eventType, reason string, transactionID *uuid.UUID) error {
+	reversal := reason == ReversedByChainEffect || reason == ReversedByOperator
+	if eventType == CreditReversedEvent != reversal || eventType != CreditReversedEvent && eventType != CreditedEvent {
+		return fmt.Errorf("a deposit credit event %q with reason %q", eventType, reason)
+	}
+	written := tx.Exec(creditEventSQL, sql.Named("type", eventType), sql.Named("reason", reason),
+		sql.Named("transaction", transactionID), sql.Named("credit", creditID))
+	if written.Error != nil {
+		return fmt.Errorf("record the %s event: %w", eventType, written.Error)
+	}
+	if written.RowsAffected != 1 {
+		return fmt.Errorf("record the %s event: deposit gap %s is not a customer's", eventType, creditID)
 	}
 	return nil
 }

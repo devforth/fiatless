@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"fiatless/internal/depositrecon"
 	"fiatless/internal/models"
 
 	"github.com/google/uuid"
@@ -91,6 +92,12 @@ func supersedeGapCredits(tx *gorm.DB, workerID string, transaction *models.Chain
 	}
 	if superseded.RowsAffected != int64(len(credits)) {
 		return fmt.Errorf("superseded %d gap credits, want %d", superseded.RowsAffected, len(credits))
+	}
+	for _, incident := range incidents {
+		if err := depositrecon.WriteCreditEvent(tx, incident, depositrecon.CreditReversedEvent,
+			depositrecon.ReversedByChainEffect, &transaction.ID); err != nil {
+			return err
+		}
 	}
 	return nil
 }

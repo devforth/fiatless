@@ -309,7 +309,7 @@ func (l *raceLane) scanTo(t *testing.T, next int64) []scan.Outcome {
 func (l *raceLane) createAndEnroll(t *testing.T) {
 	t.Helper()
 	l.walletID = seedTronWallet(t, l.db, l.networkID, l.assetID)
-	enqueuer, err := historybackfill.NewActivationEnqueuer(ActivationPlan(l.networkID, time.Minute, 5))
+	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(EnrollmentPlan(l.networkID, time.Minute, 5))
 	if err != nil {
 		t.Fatal(err)
 	}

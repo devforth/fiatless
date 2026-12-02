@@ -1569,10 +1569,12 @@ func (w *Writer) resolveOwners(
 			Joins("JOIN wallet_meta AS metadata ON metadata.id = wallet.meta_id").
 			Joins(`CROSS JOIN LATERAL (SELECT deposit.id, deposit.blockchain_id, deposit.status, deposit.address
 				FROM deposit_wallets AS deposit WHERE deposit.wallet_id = wallet.id OFFSET 0) AS deposit`).
-			Joins("JOIN deposit_wallet_requested_assets AS requested ON requested.deposit_wallet_id = deposit.id AND requested.blockchain_id = deposit.blockchain_id").
+			// What the address accepts decides what is credited there: an all-assets address takes any active asset.
+			Joins(`CROSS JOIN LATERAL (SELECT accepted.chain_asset_id FROM deposit_wallet_accepted_assets AS accepted
+				WHERE accepted.deposit_wallet_id = deposit.id AND accepted.blockchain_id = deposit.blockchain_id
+				  AND accepted.chain_asset_id IN ? OFFSET 0) AS requested`, assets).
 			Where("metadata.blockchain_id = ? AND deposit.blockchain_id = metadata.blockchain_id", batch.BlockchainID).
 			Where("deposit.blockchain_id = ? AND deposit.status = ?", batch.BlockchainID, models.DepositWalletStatusActive).
-			Where("requested.chain_asset_id IN ?", assets).
 			Where(sameDeposit).
 			Order("wallet.id, deposit.id").Scan(&rows).Error; err != nil {
 			return nil, fmt.Errorf("resolve controlled wallets: %w", err)

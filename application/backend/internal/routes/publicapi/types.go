@@ -55,27 +55,29 @@ type payoutFailureResponse struct {
 
 // The same members, in the same order, as the body createWallet stores for a replay.
 type walletResponse struct {
-	ID         uuid.UUID   `json:"id"`
-	ExternalID string      `json:"external_id"`
-	NetworkID  uuid.UUID   `json:"network_id"`
-	Address    string      `json:"address"`
-	AssetIDs   []uuid.UUID `json:"asset_ids"`
-	CreatedAt  time.Time   `json:"created_at"`
+	ID         uuid.UUID `json:"id"`
+	ExternalID string    `json:"external_id"`
+	NetworkID  uuid.UUID `json:"network_id"`
+	Network    string    `json:"network"`
+	Address    string    `json:"address"`
+	Assets     []string  `json:"assets"`
+	CreatedAt  time.Time `json:"created_at"`
 }
 
 // Project scoped: there is no per-wallet balance; reconcile a wallet via /transactions?wallet_id=.
 type projectBalanceResponse struct {
 	NetworkID uuid.UUID          `json:"network_id"`
+	Network   string             `json:"network"`
 	AssetID   uuid.UUID          `json:"asset_id"`
+	Asset     string             `json:"asset"`
 	Confirmed ledger.ExactAmount `json:"confirmed"`
 	Held      ledger.ExactAmount `json:"held"`
 	Available ledger.ExactAmount `json:"available"`
 	Spendable bool               `json:"spendable"`
 }
 
-type projectBalancesResponse struct {
-	NetworkID uuid.UUID                `json:"network_id"`
-	Balances  []projectBalanceResponse `json:"balances"`
+type balancesResponse struct {
+	Data []projectBalanceResponse `json:"data"`
 }
 
 type transactionInclusionResponse struct {
@@ -156,10 +158,10 @@ type withdrawalResponse struct {
 }
 
 type createWalletRequest struct {
-	// A code or an id; the handler stores and hashes the id it resolves to.
-	Network    string      `json:"network"`
-	ExternalID string      `json:"external_id"`
-	AssetIDs   []uuid.UUID `json:"asset_ids,omitempty"`
+	// Codes or ids; the handler stores and hashes the ids they resolve to. No assets: every asset, then and later.
+	Network    string   `json:"network"`
+	ExternalID string   `json:"external_id"`
+	Assets     []string `json:"assets,omitempty"`
 }
 
 type withdrawalDestinationRequest struct {
@@ -222,16 +224,17 @@ func toAssetResponse(record repositories.ExternalAssetRecord) assetResponse {
 }
 
 func toWalletResponse(record repositories.DepositWalletRecord) walletResponse {
-	assetIDs := append([]uuid.UUID(nil), record.AssetIDs...)
-	if assetIDs == nil {
-		assetIDs = make([]uuid.UUID, 0)
+	assets := append([]string(nil), record.Assets...)
+	if assets == nil {
+		assets = make([]string, 0)
 	}
 	return walletResponse{
 		ID:         record.ID,
 		ExternalID: record.ExternalID,
 		NetworkID:  record.NetworkID,
+		Network:    record.Network,
 		Address:    record.Address,
-		AssetIDs:   assetIDs,
+		Assets:     assets,
 		CreatedAt:  record.CreatedAt,
 	}
 }
@@ -239,7 +242,9 @@ func toWalletResponse(record repositories.DepositWalletRecord) walletResponse {
 func toProjectBalanceResponse(record repositories.ExternalProjectBalanceRecord) projectBalanceResponse {
 	return projectBalanceResponse{
 		NetworkID: record.NetworkID,
+		Network:   record.Network,
 		AssetID:   record.ChainAssetID,
+		Asset:     record.Asset,
 		Confirmed: record.Confirmed,
 		Held:      record.Held,
 		Available: record.Available,

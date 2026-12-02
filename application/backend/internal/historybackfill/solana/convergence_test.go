@@ -39,7 +39,7 @@ func TestLiveAndHistoryImportAnOverlapExactlyOnce(t *testing.T) {
 	eventTime := time.Now().UTC().Add(-time.Hour)
 
 	// Ownership links first: an effect written before them is dropped.
-	enqueuer, err := historybackfill.NewActivationEnqueuer(ActivationPlan(networkID, time.Minute, 5))
+	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(EnrollmentPlan(networkID, time.Minute, 5))
 	if err != nil {
 		t.Fatalf("compose the activation plan: %v", err)
 	}
@@ -117,7 +117,7 @@ func TestADuplicatePageDeliversTheSameRowsOnce(t *testing.T) {
 	seedLiveCheckpoint(t, db, networkID)
 	ctx := context.Background()
 
-	enqueuer, err := historybackfill.NewActivationEnqueuer(ActivationPlan(networkID, time.Minute, 5))
+	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(EnrollmentPlan(networkID, time.Minute, 5))
 	if err != nil {
 		t.Fatalf("compose the activation plan: %v", err)
 	}

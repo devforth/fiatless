@@ -69,10 +69,10 @@ func addExistingWalletERC20Asset(t *testing.T, fixture historyActivationFixture)
 	return assetID
 }
 
-func existingWalletEnqueuer(t *testing.T, blockchainID uuid.UUID) *historybackfill.ActivationEnqueuer {
+func existingWalletEnqueuer(t *testing.T, blockchainID uuid.UUID) *historybackfill.EnrollmentEnqueuer {
 	t.Helper()
-	enqueuer, err := historybackfill.NewActivationEnqueuer(
-		historybackfill.EVMActivationPlan(blockchainID, time.Minute, 4),
+	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(
+		historybackfill.EVMEnrollmentPlan(blockchainID, time.Minute, 4),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -339,7 +339,7 @@ func TestExistingWalletEnrollmentSkipsAnyPreexistingCanonicalJob(t *testing.T) {
 	t.Parallel()
 	fixture := newHistoryActivationFixture(t)
 	forgetCreationFloor(t, fixture)
-	nativeOnly, err := historybackfill.NewActivationEnqueuer(historybackfill.ActivationPlan{
+	nativeOnly, err := historybackfill.NewEnrollmentEnqueuer(historybackfill.EnrollmentPlan{
 		BlockchainID: fixture.blockchainID, CheckpointStream: "live:evm:canonical:v1",
 		CheckpointMaxAge: time.Minute, MaxAttempts: 4,
 		Streams: []historybackfill.StreamPlan{{

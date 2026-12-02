@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CUSTOMER_STATUS, customerDetails, customerStatus, failureLink, failureReason } from "./walletListState.js";
+import { readFileSync } from "node:fs";
+import { parse } from "yaml";
+import { ADDRESS_TYPES, CUSTOMER_STATUS, acceptsText, customerDetails, customerStatus, failureLink, failureReason } from "./walletListState.js";
 import { RUNBOOK_BASE } from "./runbooks.js";
 
 test("a customer address is ready only once its history is complete", () => {
@@ -45,9 +47,9 @@ test("customer details leave out empty facts and pair each code with its message
   assert.deepEqual(Object.keys(details), ["History sync", "History failure", "ID"]);
   assert.equal(details["History failure"], "history_archive_required: Archive node required");
   assert.equal(details["History sync"], "Failed");
-  assert.equal(Object.fromEntries(customerDetails({ actual_address_type: "p2wpkh" }))["Address type"], "P2WPKH");
+  assert.equal(Object.fromEntries(customerDetails({ actual_address_type: "bech32" }))["Address type"], "P2WPKH");
   // A ready address reads in the artboard's order, its history as one word.
-  const ready = customerDetails({ id: "d-2", created_at: "2026-11-11T08:00:00Z", updated_at: "2026-11-11T08:02:00Z", actual_address_type: "eip55",
+  const ready = customerDetails({ id: "d-2", created_at: "2026-11-11T08:00:00Z", updated_at: "2026-11-11T08:02:00Z", actual_address_type: "evm_hex",
     history_sync_status: "completed", history_sync_completed_at: "2026-11-11T08:05:00Z" });
   assert.deepEqual(ready.map(([label]) => label), ["Created", "Updated", "Address type", "History sync", "ID"]);
   assert.deepEqual(ready.slice(2).map(([, value]) => value), ["EIP-55", "Completed", "d-2"]);
@@ -58,4 +60,19 @@ test("each customer status is drawn as S draws it: a grey check when ready, a co
   assert.deepEqual(Object.entries(CUSTOMER_STATUS).map(([id, mark]) => [id, mark.label, mark.tone, mark.icon]), [
     ["ready", "Ready", "ok", "check"], ["syncing", "Syncing", "ok", "clock"], ["failed", "Failed", "bad", "failed"],
   ]);
+});
+
+test("every address type the API names has a label, and no label names another", () => {
+  const spec = parse(readFileSync(new URL("../../../backend/api/fiatless-v1.yaml", import.meta.url), "utf8"));
+  const types: string[] = spec.components.schemas.AddressType.enum;
+  assert.ok(types.length >= 5, "the spec lists the address types");
+  assert.deepEqual(Object.keys(ADDRESS_TYPES).sort(), [...types].sort());
+  for (const type of types) assert.notEqual(Object.fromEntries(customerDetails({ actual_address_type: type }))["Address type"], type);
+});
+
+test("an address accepts every asset of its network, or the listed ones", () => {
+  assert.equal(acceptsText(true, ["TRX", "USDT"], "TRON Nile"), "All assets on TRON Nile");
+  assert.equal(acceptsText(true, []), "All assets");
+  assert.equal(acceptsText(false, ["TRX", "USDT"]), "TRX, USDT");
+  assert.equal(acceptsText(false, null), "—");
 });

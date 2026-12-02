@@ -19,21 +19,21 @@ const (
 
 type History struct {
 	Worker          *historybackfill.Worker
-	Activation      *historybackfill.ActivationEnqueuer
+	Enrollment      *historybackfill.EnrollmentEnqueuer
 	TaskTimeout     time.Duration
 	EnrollmentLimit int
 }
 
 func (h *History) Drain(ctx context.Context, db *gorm.DB, networks []uuid.UUID) error {
 	return historybackfill.DrainWithEnrollment(
-		ctx, db, h.Activation, h.Worker, networks, h.EnrollmentLimit)
+		ctx, db, h.Enrollment, h.Worker, networks, h.EnrollmentLimit)
 }
 
 type HistoryLane struct {
 	// nil walks no main wallet: the plan then carries the deposit wallets' freshness probe alone.
 	Adapter historybackfill.Adapter
 	// Streams must be ones the adapter serves: an unclaimed job leaves its wallet 'pending' forever.
-	Plan       historybackfill.ActivationPlan
+	Plan       historybackfill.EnrollmentPlan
 	Config     historybackfill.Config
 	PageWriter func(*canonical.Writer) (historybackfill.PageWriter, error)
 }
@@ -55,7 +55,7 @@ func ComposeHistory(
 		}
 		if _, served := registry.Adapter(key); !served {
 			return nil, fmt.Errorf(
-				"%s history activation plan enqueues %s, which no adapter serves", label, key)
+				"%s history enrollment plan enqueues %s, which no adapter serves", label, key)
 		}
 	}
 	// Same address mode as the runtime's writer: two writers disagreeing would credit different wallets.
@@ -81,16 +81,16 @@ func ComposeHistory(
 	if err != nil {
 		return nil, fmt.Errorf("compose %s history worker: %w", label, err)
 	}
-	activation, err := historybackfill.NewActivationEnqueuer(lane.Plan)
+	enrollment, err := historybackfill.NewEnrollmentEnqueuer(lane.Plan)
 	if err != nil {
-		return nil, fmt.Errorf("compose %s history activation plan: %w", label, err)
+		return nil, fmt.Errorf("compose %s history enrollment plan: %w", label, err)
 	}
 	taskTimeout, err := lane.Config.ResolveTaskTimeout(0)
 	if err != nil {
 		return nil, fmt.Errorf("%s history task timeout: %w", label, err)
 	}
 	return &History{
-		Worker: worker, Activation: activation, TaskTimeout: taskTimeout,
+		Worker: worker, Enrollment: enrollment, TaskTimeout: taskTimeout,
 		EnrollmentLimit: HistoryEnrollmentLimit,
 	}, nil
 }

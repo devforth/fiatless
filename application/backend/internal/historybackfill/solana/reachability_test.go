@@ -26,8 +26,8 @@ func TestAllocatingADepositWalletCompletesItsHistory(t *testing.T) {
 	depositWalletID := seedDepositWallet(t, db, networkID, assetID)
 	seedLiveCheckpoint(t, db, networkID)
 
-	enqueuer, err := historybackfill.NewActivationEnqueuer(
-		ActivationPlan(networkID, time.Minute, 5))
+	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(
+		EnrollmentPlan(networkID, time.Minute, 5))
 	if err != nil {
 		t.Fatalf("compose the Solana history activation plan: %v", err)
 	}

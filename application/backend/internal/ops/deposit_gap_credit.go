@@ -3,7 +3,6 @@ package ops
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -31,7 +30,6 @@ const (
 const (
 	depositGapConsoleAction = "admin_console.deposit_gaps.credit"
 	depositGapAuditAction   = "deposit_gap.credit"
-	DepositCreditedEvent    = "wallet.deposit_credited"
 )
 
 type DepositGapRefusal struct {
@@ -126,19 +124,17 @@ func CreditDepositGap(
 		}
 		var gap struct {
 			DepositGapCredit
-			Kind       string `gorm:"column:kind"`
-			Status     string `gorm:"column:status"`
-			Canonical  bool   `gorm:"column:canonical"`
-			ExternalID string `gorm:"column:external_id"`
+			Kind      string `gorm:"column:kind"`
+			Status    string `gorm:"column:status"`
+			Canonical bool   `gorm:"column:canonical"`
 		}
 		if err := tx.Raw(`
-			SELECT `+depositGapCreditColumns+`, gap.kind, gap.status, deposit.external_id,
+			SELECT `+depositGapCreditColumns+`, gap.kind, gap.status,
 			       gap.block_hash IS NULL OR EXISTS (
 			           SELECT 1 FROM chain_blocks AS block
 			            WHERE block.blockchain_id = gap.blockchain_id AND block.position = gap.position
 			              AND block.block_hash = gap.block_hash AND block.status = 'canonical') AS canonical
 			  FROM deposit_gap_incidents AS gap
-			  JOIN deposit_wallets AS deposit ON deposit.id = gap.deposit_wallet_id
 			 WHERE gap.id = ?
 			   FOR UPDATE OF gap`, request.IncidentID).Scan(&gap).Error; err != nil {
 			return fmt.Errorf("lock the deposit gap: %w", err)
@@ -250,7 +246,8 @@ func CreditDepositGap(
 			return fmt.Errorf("close the deposit gap: %w", err)
 		}
 		credited = true
-		return depositCreditedEvent(tx, credit, gap.ExternalID)
+		// The merchant credits the customer once per credit_id, as the webhook catalog documents.
+		return depositrecon.WriteCreditEvent(tx, credit.ID, depositrecon.CreditedEvent, "", nil)
 	})
 	if err != nil {
 		return DepositGapCredit{}, false, err
@@ -262,7 +259,7 @@ func CreditDepositGap(
 // name the wallet, so the native sweep that counts the credit counts what spends it too.
 func requestCreditedAsset(tx *gorm.DB, depositWalletID, networkID, assetID uuid.UUID) error {
 	var requested bool
-	if err := tx.Raw(`SELECT EXISTS (SELECT 1 FROM deposit_wallet_requested_assets
+	if err := tx.Raw(`SELECT EXISTS (SELECT 1 FROM deposit_wallet_accepted_assets
 	                                  WHERE deposit_wallet_id = ? AND chain_asset_id = ?)`, depositWalletID, assetID).
 		Row().Scan(&requested); err != nil {
 		return fmt.Errorf("read the address's requested assets: %w", err)
@@ -280,32 +277,6 @@ func requestCreditedAsset(tx *gorm.DB, depositWalletID, networkID, assetID uuid.
 		 WHERE state.chain_asset_id = ? AND state.blockchain_id = ? AND state.state = 'active' AND state.deposit_enabled
 		ON CONFLICT (deposit_wallet_id, chain_asset_id) DO NOTHING`, depositWalletID, assetID, networkID).Error; err != nil {
 		return fmt.Errorf("request the credited asset for the address: %w", err)
-	}
-	return nil
-}
-
-// The merchant credits the customer once per credit_id, as the webhook catalog documents.
-func depositCreditedEvent(tx *gorm.DB, credit DepositGapCredit, externalID string) error {
-	data := map[string]any{
-		"wallet_id": credit.DepositWalletID.String(), "network_id": credit.NetworkID.String(),
-		"external_id": externalID, "credit_id": credit.ID.String(),
-		"amounts": []map[string]string{{"asset_id": credit.ChainAssetID.String(), "amount": credit.Delta}},
-	}
-	if credit.TxHash != nil {
-		data["tx_hash"] = *credit.TxHash
-	}
-	payload, err := json.Marshal(data)
-	if err != nil {
-		return fmt.Errorf("encode the deposit credit event: %w", err)
-	}
-	if err := tx.Exec(`
-		INSERT INTO outbox_events (
-			id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version, payload, occurred_at,
-			available_at, created_at
-		) VALUES (gen_random_uuid(), ?, ?, 'deposit_wallet', ?, 1, ?::jsonb, ?, ?, clock_timestamp())`,
-		"deposit_gap:"+credit.ID.String()+":"+DepositCreditedEvent, DepositCreditedEvent,
-		credit.DepositWalletID.String(), string(payload), credit.CreditedAt, credit.CreditedAt).Error; err != nil {
-		return fmt.Errorf("record the deposit credit event: %w", err)
 	}
 	return nil
 }

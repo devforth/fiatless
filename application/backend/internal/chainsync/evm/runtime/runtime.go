@@ -91,7 +91,7 @@ type Bundle struct {
 	networkIDs      []uuid.UUID
 	processor       *confirmationworker.Processor
 	historyWorker   *historybackfill.Worker
-	activation      *historybackfill.ActivationEnqueuer
+	activation      *historybackfill.EnrollmentEnqueuer
 	schedule        runtimeconfig.ScheduleConfig
 	historyTimeout  time.Duration
 	enrollmentLimit int
@@ -213,7 +213,7 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 
 	runtimes := make([]networkRuntime, 0, len(prepared))
 	allAdapters := make([]historybackfill.Adapter, 0, len(prepared))
-	plans := make([]historybackfill.ActivationPlan, 0, len(prepared))
+	plans := make([]historybackfill.EnrollmentPlan, 0, len(prepared))
 	networkIDs := make([]uuid.UUID, 0, len(prepared))
 	for _, network := range prepared {
 		decoder, err := network.snapshot.Assets.Decoder()
@@ -261,7 +261,7 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 			return nil, fmt.Errorf("%w: network %s history adapter: %v", ErrInvalidConfiguration, network.configured.BlockchainID, err)
 		}
 		allAdapters = append(allAdapters, adapter)
-		plans = append(plans, historybackfill.EVMActivationPlan(
+		plans = append(plans, historybackfill.EVMEnrollmentPlan(
 			network.configured.BlockchainID, resolved.CheckpointMaximumAge, historybackfill.MaxAttempts,
 		))
 		poll := network.configured.ScannerPollInterval
@@ -292,7 +292,7 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 	if err != nil {
 		return nil, fmt.Errorf("%w: history worker: %v", ErrInvalidConfiguration, err)
 	}
-	activation, err := historybackfill.NewActivationEnqueuer(plans...)
+	activation, err := historybackfill.NewEnrollmentEnqueuer(plans...)
 	if err != nil {
 		return nil, fmt.Errorf("%w: history activation plans: %v", ErrInvalidConfiguration, err)
 	}

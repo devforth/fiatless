@@ -485,9 +485,9 @@ func assertOutboundLifecycleBalanceAPI(
 		t.Fatalf("get outbound lifecycle balance status=%d body=%s", response.Code, response.Body.String())
 	}
 	document := outboundLifecycleDocument(t, response)
-	balances, ok := document["balances"].([]any)
+	balances, ok := document["data"].([]any)
 	if !ok || len(balances) != 1 {
-		t.Fatalf("outbound lifecycle balances = %#v", document["balances"])
+		t.Fatalf("outbound lifecycle balances = %#v", document["data"])
 	}
 	balance, ok := balances[0].(map[string]any)
 	if !ok || balance["asset_id"] != assetID.String() || balance["confirmed"] != want ||

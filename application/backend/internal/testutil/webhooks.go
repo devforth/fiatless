@@ -85,13 +85,12 @@ func CheckWebhookEvents(tb testing.TB, db *gorm.DB) {
 		EventType        string    `gorm:"column:event_type"`
 		AggregateType    string    `gorm:"column:aggregate_type"`
 		AggregateID      string    `gorm:"column:aggregate_id"`
-		SchemaVersion    int       `gorm:"column:schema_version"`
 		OccurredAt       time.Time `gorm:"column:occurred_at"`
 		Payload          string    `gorm:"column:payload"`
 	}
 	if err := db.WithContext(ctx).Raw(`
 		SELECT id, deduplication_key, event_type, aggregate_type, aggregate_id,
-		       schema_version, occurred_at, payload::text AS payload
+		       occurred_at, payload::text AS payload
 		  FROM public.outbox_events
 		 ORDER BY created_at, id
 	`).Scan(&rows).Error; err != nil {
@@ -117,8 +116,7 @@ func CheckWebhookEvents(tb testing.TB, db *gorm.DB) {
 		}
 		body, err := webhooks.EnvelopeBody(webhooks.Claim{
 			EventID: row.ID, EventType: row.EventType, AggregateType: row.AggregateType,
-			AggregateID: row.AggregateID, SchemaVersion: row.SchemaVersion,
-			OccurredAt: row.OccurredAt, Payload: []byte(row.Payload),
+			AggregateID: row.AggregateID, OccurredAt: row.OccurredAt, Payload: []byte(row.Payload),
 		})
 		var envelope any
 		if err == nil {

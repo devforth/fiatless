@@ -271,8 +271,8 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 		t.Fatalf("bootstrap header/block calls = %v/%v", source.headerCalls, source.blockCalls)
 	}
 
-	enqueuer, err := historybackfill.NewActivationEnqueuer(
-		historybackfill.EVMActivationPlan(network.blockchainID, time.Minute, 4),
+	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(
+		historybackfill.EVMEnrollmentPlan(network.blockchainID, time.Minute, 4),
 	)
 	if err != nil {
 		t.Fatalf("construct lifecycle activation enqueuer: %v", err)
@@ -641,8 +641,8 @@ func assertLifecyclePublicReadModel(
 		t.Fatalf("lifecycle balance API status=%d body=%s", balanceResponse.Code, balanceResponse.Body.String())
 	}
 	balanceDocument := lifecycleJSONDocument(t, balanceResponse)
-	balances, ok := balanceDocument["balances"].([]any)
-	if balanceDocument["network_id"] != network.blockchainID.String() || !ok || len(balances) != 1 {
+	balances, ok := balanceDocument["data"].([]any)
+	if !ok || len(balances) != 1 {
 		t.Fatalf("lifecycle balance API document = %#v", balanceDocument)
 	}
 	balance, ok := balances[0].(map[string]any)

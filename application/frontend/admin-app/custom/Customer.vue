@@ -1,6 +1,6 @@
 <template>
   <main class="console-page" :aria-busy="loading ? 'true' : 'false'">
-    <LiveUpdates :topics="['customers', 'transactions']" @change="load" />
+    <LiveUpdates :topics="['customers', 'transactions', 'balances', 'cases']" @change="load" />
     <PageHeader :title="record ? String(record.external_id ?? '') || 'Customer' : 'Customer'" :kind="record?.external_id ? 'Customer' : ''" />
     <div class="console-stack">
       <p v-if="!mayRead" role="alert" class="s-card s-muted ledger-ask">Your role cannot read this customer.</p>
@@ -30,6 +30,55 @@
             </p>
             <CopyValue v-if="address" :value="address" what="address" />
           </div>
+          <p v-if="holdings" class="s-muted m-0">Accepts: {{ acceptsText(holdings.all_assets, holdings.accepts, network) }}</p>
+        </section>
+
+        <section v-if="holdings" aria-labelledby="customer-assets" class="s-list">
+          <div class="s-list-head ledger-list-head">
+            <h2 id="customer-assets" class="s-list-title">Assets</h2>
+          </div>
+          <div role="table" aria-labelledby="customer-assets" class="ledger-table ledger-mine">
+            <div role="rowgroup">
+              <div role="row" class="ledger-grid ledger-head ledger-head-tight">
+                <span role="columnheader">Asset</span>
+                <span role="columnheader" class="s-end">Pending</span>
+                <span role="columnheader" class="s-end">Balance</span>
+                <span aria-hidden="true"></span>
+              </div>
+            </div>
+            <div role="rowgroup">
+              <div v-for="asset in holdings.assets" :key="asset.chain_asset_id" role="row" class="ledger-grid ledger-row">
+                <span role="cell" class="ledger-a font-semibold">{{ asset.symbol }}</span>
+                <span role="cell" class="ledger-b ledger-amount-cell customer-pending s-muted"><span class="customer-label">Pending </span>{{ asset.pending }}</span>
+                <span role="cell" class="ledger-c ledger-amount-cell"><span class="customer-label">Balance </span>{{ asset.balance }}</span>
+                <span aria-hidden="true"></span>
+              </div>
+            </div>
+          </div>
+          <p v-if="!holdings.assets.length" role="status" class="ledger-empty">No assets</p>
+          <ul v-if="holdings.arrivals.length" role="list" class="ledger-empty m-0 list-none text-left">
+            <li v-for="arrival in holdings.arrivals" :key="arrival.chain_asset_id">
+              <RouterLink to="/cases?tab=arrivals" class="s-link">{{ arrival.amount }} {{ arrival.symbol }}</RouterLink>, not accepted, waits for review
+            </li>
+          </ul>
+        </section>
+        <p v-if="holdingsError" role="alert" class="s-bad m-0">{{ holdingsError }}</p>
+
+        <section v-if="holdings?.series" aria-labelledby="customer-days" class="flex flex-col gap-4">
+          <h2 id="customer-days" class="sr-only">Payments per day</h2>
+          <div class="flex flex-wrap items-center gap-2">
+            <div role="group" aria-label="Range" class="s-seg-track">
+              <button v-for="days in RANGES" :key="days" type="button" class="s-seg" :aria-pressed="range === days ? 'true' : 'false'" @click="pickRange(days)">{{ days }} days</button>
+            </div>
+            <div v-if="holdings.series.received.length > 1" role="group" aria-label="Asset" class="s-seg-track">
+              <button v-for="asset in holdings.series.received" :key="asset.chain_asset_id" type="button" class="s-seg" :aria-pressed="receivedAsset?.chain_asset_id === asset.chain_asset_id ? 'true' : 'false'" @click="token = asset.chain_asset_id">{{ asset.symbol }}</button>
+            </div>
+          </div>
+          <div v-if="depositsChart" class="flex flex-wrap gap-4">
+            <StepChart class="flex-[1_1_340px]" title-id="customer-received" :title="receivedAsset ? `${receivedAsset.symbol} received per day` : 'Received per day'" :chart="receivedChart" :show-change="false" />
+            <StepChart class="flex-[1_1_340px]" title-id="customer-deposits" title="Deposits per day" :chart="depositsChart" :show-change="false" />
+          </div>
+          <p v-else role="status" class="s-muted m-0">No deposits in the last {{ range }} days</p>
         </section>
 
         <section v-if="mayPayments" aria-labelledby="customer-payments" class="s-list">
@@ -108,7 +157,19 @@ import { foreignKeyOf, shortAddress } from "./addressDisplay";
 import { networkTitle } from "./chainHue";
 import { paymentRow } from "./ledgerQuery";
 import { setPageTitle } from "./pageTitle";
-import { CUSTOMER_STATUS, customerDetails, customerStatus, failureLink } from "./walletListState";
+import { CUSTOMER_STATUS, acceptsText, customerDetails, customerStatus, failureLink } from "./walletListState";
+import StepChart from "./StepChart.vue";
+import { stepChart } from "./stepChart";
+import { CONSOLE_BASE_URL } from "./consoleUrl";
+
+// Days in UTC; a confirmed payment counts on the day it confirmed (api/customerAssets.ts).
+const RANGES = [7, 30, 90] as const;
+type Holdings = {
+  all_assets: boolean; accepts: string[];
+  assets: { chain_asset_id: string; symbol: string; pending: string; balance: string }[];
+  arrivals: { chain_asset_id: string; symbol: string; amount: string }[];
+  series: { days: string[]; deposits: number[]; received: { chain_asset_id: string; symbol: string; amounts: string[] }[] } | null;
+};
 
 // The customer's newest payments; View all opens the rest on Payments.
 const SHOWN = 5;
@@ -144,6 +205,41 @@ const failureHelp = computed(() => failureLink({
   history_sync_failure_code: text(record.value?.history_sync_failure_code) || null,
 }));
 const payments = computed(() => records.value.map((row) => paymentRow(row, now.value)));
+const holdings = ref<Holdings | null>(null);
+const holdingsError = ref("");
+const range = ref<(typeof RANGES)[number]>(30);
+const token = ref("");
+const receivedAsset = computed(() => holdings.value?.series?.received.find((asset) => asset.chain_asset_id === token.value)
+  ?? holdings.value?.series?.received[0] ?? null);
+const receivedChart = computed(() => {
+  const series = holdings.value?.series;
+  const asset = receivedAsset.value;
+  return series && asset ? stepChart(asset.amounts.map(Number), series.days, `the ${asset.symbol} received`,
+    (value) => `${value} ${asset.symbol}`, "per UTC day") : null;
+});
+const depositsChart = computed(() => {
+  const series = holdings.value?.series;
+  return series?.deposits.some((count) => count > 0)
+    ? stepChart(series.deposits, series.days, "the deposits confirmed", (value) => `${value}`, "per UTC day") : null;
+});
+
+function pickRange(days: (typeof RANGES)[number]) {
+  range.value = days;
+  void loadHoldings();
+}
+
+// The address's assets now and its days, from the console's own read; a failed re-read keeps the last.
+async function loadHoldings() {
+  try {
+    const response = await fetch(`${CONSOLE_BASE_URL}/api/deposit-wallets/${encodeURIComponent(id.value)}/assets?days=${range.value}`,
+      { cache: "no-store" });
+    if (!response.ok) throw new Error(String(response.status));
+    holdings.value = await response.json();
+    holdingsError.value = "";
+  } catch {
+    if (!holdings.value) holdingsError.value = "Assets could not be read";
+  }
+}
 const viewAll = computed(() => {
   const query = new URLSearchParams({ customer: text(record.value?.external_id), deposit_wallet: text(record.value?.id) });
   const blockchain = foreignKeyOf(record.value, "blockchain_id");
@@ -188,9 +284,19 @@ async function load() {
       if (!paymentsLoaded.value) paymentsError.value = "Payments could not be read";
     }
   }
+  if (record.value) await loadHoldings();
   loading.value = false;
   if (again) { again = false; await load(); }
 }
 
 onMounted(load);
 </script>
+
+<style scoped>
+/* The column heads name the amounts; on a phone, where the heads hide, each amount names itself. */
+.customer-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 819px) {
+  .customer-label { position: static; width: auto; height: auto; overflow: visible; clip-path: none; font-weight: 400; }
+  html.dark .customer-pending { text-align: left; }
+}
+</style>

@@ -46,7 +46,7 @@ func TestAHundredCreatesNeverWaitOnTheFreshnessProbe(t *testing.T) {
 	fixture := newHistoryActivationFixture(t)
 	testutil.MustExec(t, fixture.db, `UPDATE wallet_meta SET last_index = 1 WHERE blockchain_id = ?`, fixture.blockchainID)
 	probe := &heldProbe{entered: make(chan struct{}), released: make(chan struct{})}
-	enqueuer, err := historybackfill.NewActivationEnqueuer(historybackfill.ActivationPlan{
+	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(historybackfill.EnrollmentPlan{
 		BlockchainID: fixture.blockchainID, CheckpointStream: "live:evm:canonical:v1",
 		CheckpointMaxAge: time.Minute, MaxAttempts: 4, Freshness: probe,
 	})

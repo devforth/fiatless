@@ -9,6 +9,7 @@
   "webhook_endpoint_limit": 50,
   "webhook_event_types": [
     "wallet.deposit_credited",
+    "wallet.deposit_credit_reversed",
     "transaction.detected",
     "transaction.confirmed",
     "transaction.reverted",

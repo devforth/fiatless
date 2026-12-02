@@ -89,8 +89,8 @@ func newHistoryActivationFixture(t *testing.T) historyActivationFixture {
 
 // The history lane's enrollment pass, which alone queues a wallet's history now.
 func (f historyActivationFixture) enroll(ctx context.Context) (historybackfill.ExistingWalletEnrollmentResult, error) {
-	enqueuer, err := historybackfill.NewActivationEnqueuer(
-		historybackfill.EVMActivationPlan(f.blockchainID, time.Minute, 4),
+	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(
+		historybackfill.EVMEnrollmentPlan(f.blockchainID, time.Minute, 4),
 	)
 	if err != nil {
 		return historybackfill.ExistingWalletEnrollmentResult{}, err
@@ -129,8 +129,8 @@ func TestOneEnrollmentPassFreezesOneBoundaryForAHundredWallets(t *testing.T) {
 	for index := uint32(2); index <= 100; index++ {
 		fixture.addWallet(t, index)
 	}
-	enqueuer, err := historybackfill.NewActivationEnqueuer(
-		historybackfill.EVMActivationPlan(fixture.blockchainID, time.Minute, 4),
+	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(
+		historybackfill.EVMEnrollmentPlan(fixture.blockchainID, time.Minute, 4),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -200,8 +200,8 @@ func TestAHundredNewWalletsEnrollInOnePassWithinItsBudget(t *testing.T) {
 		t.Fatalf("a hundred POST /wallets took %s, over the budget %s", took, createBudget)
 	}
 
-	enqueuer, err := historybackfill.NewActivationEnqueuer(
-		historybackfill.EVMActivationPlan(fixture.blockchainID, time.Minute, 4),
+	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(
+		historybackfill.EVMEnrollmentPlan(fixture.blockchainID, time.Minute, 4),
 	)
 	if err != nil {
 		t.Fatal(err)

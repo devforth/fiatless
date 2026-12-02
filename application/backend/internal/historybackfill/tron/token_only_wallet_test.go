@@ -23,7 +23,7 @@ import (
 	tronaddress "fiatless/pkg/blockchains/tron/address"
 )
 
-// A USDT-only wallet (asset_ids [USDT], which createWallet accepts) must complete its history, or no sweep selects it.
+// A USDT-only wallet (assets [usdt], which createWallet accepts) must complete its history, or no sweep selects it.
 func TestATokenOnlyTronWalletCompletesItsHistory(t *testing.T) {
 	for _, withTRX := range []bool{false, true} {
 		t.Run(map[bool]string{false: "USDT only", true: "TRX and USDT"}[withTRX], func(t *testing.T) {

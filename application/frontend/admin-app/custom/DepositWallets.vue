@@ -39,6 +39,7 @@
                   <span v-else class="truncate font-medium">{{ row.external_id }}</span>
                 </span>
                 <span role="cell" class="ledger-b ledger-net"><ChainDot :chain="row.chain_name" small /><span class="truncate">{{ networkTitle(row.chain_name, row.network) }}</span></span>
+                <span role="cell" class="ledger-accepts truncate">{{ acceptsText(row.accepts_all_assets, row.accepts) }}</span>
                 <span v-if="addressVisible" role="cell" class="ledger-d ledger-party">
                   <template v-if="row.address">
                     <span :title="row.address" class="truncate s-num">{{ shortAddress(row.address) }}</span>
@@ -83,12 +84,12 @@ import { formatConsoleUtc } from "./consoleDate";
 import { CONSOLE_BASE_URL } from "./consoleUrl";
 import { agoText } from "./homeBalances";
 import { PAGE_SIZE, pageOf } from "./payoutList";
-import { CUSTOMER_STATUS, customerStatus, failureReason, type CustomerStatus } from "./walletListState";
+import { CUSTOMER_STATUS, acceptsText, customerStatus, failureReason, type CustomerStatus } from "./walletListState";
 
 type Row = {
   id: string; external_id: string; blockchain_id: string; chain_name: string; network: string; address: string | null;
   history_sync_status: string | null; history_sync_failure_code?: string | null;
-  history_sync_failure_message?: string | null; created_at: string;
+  history_sync_failure_message?: string | null; created_at: string; accepts_all_assets: boolean; accepts: string[];
 };
 const core = useCoreStore();
 // The list route and its address key decide what is read; here they only decide what is drawn.
@@ -116,7 +117,7 @@ const now = ref(Date.now());
 
 const sortState = computed(() => sort.value);
 const heads = computed(() => [
-  { label: "Customer", field: "customer" }, { label: "Network", field: "blockchain_id" },
+  { label: "Customer", field: "customer" }, { label: "Network", field: "blockchain_id" }, { label: "Accepts", field: null },
   ...(addressVisible.value ? [{ label: "Address", field: null }] : []),
   { label: "Status", field: null }, { label: "Created", field: "created_at", end: true },
 ]);

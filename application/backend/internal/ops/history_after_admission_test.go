@@ -28,7 +28,7 @@ type admissionFamily struct {
 	decimals                                      int
 	treasury, customer                            string
 	mode                                          canonical.AddressMode
-	plan                                          func(uuid.UUID) historybackfill.ActivationPlan
+	plan                                          func(uuid.UUID) historybackfill.EnrollmentPlan
 	keys                                          func(uuid.UUID) []historybackfill.AdapterKey
 	// The family's own snapshot loader, which its real adapter calls before any provider.
 	loadAssets func(context.Context, *gorm.DB, historybackfill.Job) error
@@ -41,8 +41,8 @@ var admissionFamilies = []admissionFamily{
 		stream: "live:evm:canonical:v1", network: models.BlockchainNetwork(models.EthereumTestnetSepolia),
 		decimals: 18, treasury: "0x" + strings.Repeat("11", 20), customer: "0x" + strings.Repeat("c1", 20),
 		mode: canonical.AddressCaseInsensitive,
-		plan: func(id uuid.UUID) historybackfill.ActivationPlan {
-			return historybackfill.EVMActivationPlan(id, 10*time.Minute, 1)
+		plan: func(id uuid.UUID) historybackfill.EnrollmentPlan {
+			return historybackfill.EVMEnrollmentPlan(id, 10*time.Minute, 1)
 		},
 		keys: func(id uuid.UUID) []historybackfill.AdapterKey {
 			return []historybackfill.AdapterKey{
@@ -66,8 +66,8 @@ var admissionFamilies = []admissionFamily{
 		stream: "live:tron:canonical:v1", network: models.BlockchainNetwork(models.TronMainnet),
 		decimals: 6, treasury: "TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf", customer: "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7",
 		mode: canonical.AddressExact,
-		plan: func(id uuid.UUID) historybackfill.ActivationPlan {
-			return historytron.ActivationPlan(id, 10*time.Minute, 1)
+		plan: func(id uuid.UUID) historybackfill.EnrollmentPlan {
+			return historytron.EnrollmentPlan(id, 10*time.Minute, 1)
 		},
 		keys: func(id uuid.UUID) []historybackfill.AdapterKey {
 			return []historybackfill.AdapterKey{
@@ -123,7 +123,7 @@ type admissionNetwork struct {
 	db                              *gorm.DB
 	family                          admissionFamily
 	blockchainID, coinID, depositID uuid.UUID
-	enqueuer                        *historybackfill.ActivationEnqueuer
+	enqueuer                        *historybackfill.EnrollmentEnqueuer
 }
 
 // A customer's deposit wallet asked for the native asset at revision 1, as POST /wallets pins it.
@@ -200,7 +200,7 @@ func seedAdmissionNetwork(t *testing.T, family admissionFamily) admissionNetwork
 		t.Fatalf("seed the requested asset: %v", err)
 	}
 
-	enqueuer, err := historybackfill.NewActivationEnqueuer(family.plan(blockchainID))
+	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(family.plan(blockchainID))
 	if err != nil {
 		t.Fatal(err)
 	}

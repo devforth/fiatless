@@ -34,7 +34,7 @@ func (l *SQLAssetLoader) LoadHistoryAssets(
 	if err != nil {
 		return AssetSnapshot{}, err
 	}
-	// No native asset is a token-only wallet (asset_ids [USDT]): the TRX phase still walks the address's blocks.
+	// No native asset is a token-only wallet (assets [usdt]): the TRX phase still walks the address's blocks.
 	snapshot := AssetSnapshot{Revision: job.AllowlistRevision}
 	native := false
 	for _, row := range rows {

@@ -189,10 +189,10 @@ func TestADepositGapIsCreditedOnceToItsCustomer(t *testing.T) {
 	if err := json.Unmarshal([]byte(payload), &data); err != nil {
 		t.Fatal(err)
 	}
-	amounts, _ := data["amounts"].([]any)
+	// WALLETS-33 and WALLETS-18: one flat amount, the codes beside the ids.
 	if data["credit_id"] != f.incident.String() || data["external_id"] != "customer-gap" ||
-		data["tx_hash"] != gapTxHash || len(amounts) != 1 ||
-		amounts[0].(map[string]any)["amount"] != "3" || amounts[0].(map[string]any)["asset_id"] != f.native.String() {
+		data["tx_hash"] != gapTxHash || data["amount"] != "3" || data["asset_id"] != f.native.String() ||
+		data["asset"] == nil || data["network"] == nil || len(data) != 9 {
 		t.Fatalf("event data = %s, want the customer's credit of 3 by its credit_id", payload)
 	}
 
@@ -209,7 +209,7 @@ func TestADepositGapIsCreditedOnceToItsCustomer(t *testing.T) {
 	}
 }
 
-// A credit without a transaction hash tells the merchant nothing about one.
+// A credit without a transaction hash says so: tx_hash is null, never absent (WALLETS-33).
 func TestADepositGapCreditNeedsNoTransactionHash(t *testing.T) {
 	f := seedDepositGap(t)
 	credit, credited, err := f.credit(t, f.request(t, f.incident, "3.000", ""))
@@ -217,8 +217,9 @@ func TestADepositGapCreditNeedsNoTransactionHash(t *testing.T) {
 		t.Fatalf("credit = %+v, %v, %v; want it credited with no hash", credit, credited, err)
 	}
 	if got := f.count(t, `
-		SELECT count(*) FROM outbox_events WHERE event_type = 'wallet.deposit_credited' AND NOT payload ? 'tx_hash'`); got != 1 {
-		t.Fatal("the event names a transaction nobody gave")
+		SELECT count(*) FROM outbox_events
+		 WHERE event_type = 'wallet.deposit_credited' AND payload -> 'tx_hash' = 'null'::jsonb`); got != 1 {
+		t.Fatal("the event names a transaction nobody gave, or leaves tx_hash out")
 	}
 }
 

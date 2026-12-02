@@ -255,7 +255,7 @@ func TestAFailedStreamNeverMarksAWalletSynchronized(t *testing.T) {
 		{BlockchainID: networkID, Provider: "test_provider", Stream: "stream_one"},
 		{BlockchainID: networkID, Provider: "test_provider", Stream: "stream_two"},
 	}
-	enqueuer, err := historybackfill.NewActivationEnqueuer(historybackfill.ActivationPlan{
+	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(historybackfill.EnrollmentPlan{
 		BlockchainID: networkID, CheckpointStream: chainsolana.Stream,
 		CheckpointMaxAge: time.Hour, MaxAttempts: 5,
 		Streams: []historybackfill.StreamPlan{

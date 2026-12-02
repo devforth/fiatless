@@ -47,14 +47,12 @@ var fanOutWindow, claimWindow = 5 * time.Second, 10 * time.Second
 
 var ErrInvalidWorker = errors.New("invalid webhook worker")
 
+// The id in data names what changed (wallet_id, transaction_id, payout_id, endpoint_id).
 type Envelope struct {
-	ID            uuid.UUID       `json:"id"`
-	Type          string          `json:"type"`
-	AggregateType string          `json:"aggregate_type"`
-	AggregateID   string          `json:"aggregate_id"`
-	SchemaVersion int             `json:"schema_version"`
-	OccurredAt    time.Time       `json:"occurred_at"`
-	Data          json.RawMessage `json:"data"`
+	ID         uuid.UUID       `json:"id"`
+	Type       string          `json:"type"`
+	OccurredAt time.Time       `json:"occurred_at"`
+	Data       json.RawMessage `json:"data"`
 }
 
 type Worker struct {
@@ -308,12 +306,9 @@ func EnvelopeBody(claim Claim) ([]byte, error) {
 		return nil, errors.New("stored webhook payload is not valid JSON")
 	}
 	return json.Marshal(Envelope{
-		ID:            claim.EventID,
-		Type:          claim.EventType,
-		AggregateType: claim.AggregateType,
-		AggregateID:   claim.AggregateID,
-		SchemaVersion: claim.SchemaVersion,
-		OccurredAt:    claim.OccurredAt.UTC(),
-		Data:          json.RawMessage(payload),
+		ID:         claim.EventID,
+		Type:       claim.EventType,
+		OccurredAt: claim.OccurredAt.UTC(),
+		Data:       json.RawMessage(payload),
 	})
 }

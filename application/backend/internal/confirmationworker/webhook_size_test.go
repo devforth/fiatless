@@ -56,7 +56,7 @@ func confirmedEventBytes(t *testing.T, customers int, reference string) int {
 	}
 	body, err := webhooks.EnvelopeBody(webhooks.Claim{
 		EventID: event.ID, EventType: "transaction.confirmed", AggregateType: "chain_transaction",
-		AggregateID: fixture.transactionID.String(), SchemaVersion: 1, OccurredAt: event.OccurredAt,
+		AggregateID: fixture.transactionID.String(), OccurredAt: event.OccurredAt,
 		Payload: []byte(event.Payload),
 	})
 	if err != nil {

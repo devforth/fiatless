@@ -39,7 +39,7 @@ var (
 		"internal/confirmationworker/unrequested.go":    1,
 		"internal/constants/chains.go":                  6,
 		"internal/depositrecon/recon.go":                6,
-		"internal/historybackfill/activation.go":        1,
+		"internal/historybackfill/enrollment.go":        1,
 		"internal/ledger/wire.go":                       4, // the signers' wire widths by chain code: ledger.MaxTransferAtomic
 		"internal/models/chain_event_foundation.go":     6,
 		"internal/ops/cli.go":                           3, // each family door's command name

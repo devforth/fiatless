@@ -92,7 +92,7 @@ func TestAMainnetProcessNeverShowsItsSeed(t *testing.T) {
 		call(http.MethodGet, path, "")
 	}
 	walletID := created(t, call, "/api/v1/wallets",
-		fmt.Sprintf(`{"network":%q,"external_id":"leak-check","asset_ids":[%q]}`, ethereum, native))
+		fmt.Sprintf(`{"network":%q,"external_id":"leak-check","assets":[%q]}`, ethereum, native))
 	_, wallet := call(http.MethodGet, "/api/v1/wallets/"+walletID, "")
 	var allocated struct {
 		Address *string `json:"address"`

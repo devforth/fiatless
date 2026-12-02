@@ -12,7 +12,7 @@ Every `payout.*` event: the fields its `data` can carry, then each event with an
 
 | Field | Type | Note |
 |---|---|---|
-| `withdrawal_id` | uuid | Same as aggregate_id. |
+| `withdrawal_id` | uuid | What changed. |
 | `network_id` | uuid |  |
 | `status` | enum | The payout status after this event. One of `queued`, `signing`, `broadcast`, `confirming`, `confirmed`, `failed`, `reorged`. |
 | `transaction_id` | uuid | Optional. Omitted until linked. |
@@ -36,9 +36,6 @@ createWithdrawal accepted the payout.
 {
   "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c08",
   "type": "payout.queued",
-  "aggregate_type": "withdrawal",
-  "aggregate_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
-  "schema_version": 1,
   "occurred_at": "2026-09-24T10:00:00Z",
   "data": {
     "withdrawal_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
@@ -64,9 +61,6 @@ A worker is signing the payout.
 {
   "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c09",
   "type": "payout.signing",
-  "aggregate_type": "withdrawal",
-  "aggregate_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
-  "schema_version": 1,
   "occurred_at": "2026-09-24T10:00:01Z",
   "data": {
     "withdrawal_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
@@ -92,9 +86,6 @@ A node accepted the signed transaction.
 {
   "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c10",
   "type": "payout.broadcast",
-  "aggregate_type": "withdrawal",
-  "aggregate_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
-  "schema_version": 1,
   "occurred_at": "2026-09-24T10:00:03Z",
   "data": {
     "withdrawal_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
@@ -121,9 +112,6 @@ The transaction is on chain, below the confirmation policy.
 {
   "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c11",
   "type": "payout.confirming",
-  "aggregate_type": "withdrawal",
-  "aggregate_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
-  "schema_version": 1,
   "occurred_at": "2026-09-24T10:01:00Z",
   "data": {
     "withdrawal_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
@@ -151,9 +139,6 @@ The payout arrived. This status is final.
 {
   "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c12",
   "type": "payout.confirmed",
-  "aggregate_type": "withdrawal",
-  "aggregate_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
-  "schema_version": 1,
   "occurred_at": "2026-09-24T10:10:00Z",
   "data": {
     "withdrawal_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
@@ -181,9 +166,6 @@ The payout will not be sent. Read failure_code, then create a new payout to try 
 {
   "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c13",
   "type": "payout.failed",
-  "aggregate_type": "withdrawal",
-  "aggregate_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
-  "schema_version": 1,
   "occurred_at": "2026-09-24T10:00:02Z",
   "data": {
     "withdrawal_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
@@ -210,9 +192,6 @@ Every attempt was spent and nothing was sent. Sent instead of payout.failed.
 {
   "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c14",
   "type": "payout.attempts_exhausted",
-  "aggregate_type": "withdrawal",
-  "aggregate_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
-  "schema_version": 1,
   "occurred_at": "2026-09-24T11:00:00Z",
   "data": {
     "withdrawal_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
@@ -239,9 +218,6 @@ A reorg removed the payout's settled transaction; its outcome is being re-establ
 {
   "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c15",
   "type": "payout.reorg_detected",
-  "aggregate_type": "withdrawal",
-  "aggregate_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
-  "schema_version": 1,
   "occurred_at": "2026-09-24T10:20:00Z",
   "data": {
     "withdrawal_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
@@ -272,9 +248,6 @@ After a reorg, the payout's transaction confirmed again.
 {
   "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c16",
   "type": "payout.reconfirmed",
-  "aggregate_type": "withdrawal",
-  "aggregate_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
-  "schema_version": 1,
   "occurred_at": "2026-09-24T10:30:00Z",
   "data": {
     "withdrawal_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
@@ -305,9 +278,6 @@ After a reorg, the payout's failure stands.
 {
   "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c17",
   "type": "payout.refailed",
-  "aggregate_type": "withdrawal",
-  "aggregate_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
-  "schema_version": 1,
   "occurred_at": "2026-09-24T10:30:00Z",
   "data": {
     "withdrawal_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
@@ -338,9 +308,6 @@ After a reorg, a payout that had not settled is on chain again; status says wher
 {
   "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c19",
   "type": "payout.reorg_resolved",
-  "aggregate_type": "withdrawal",
-  "aggregate_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
-  "schema_version": 1,
   "occurred_at": "2026-09-24T10:30:00Z",
   "data": {
     "withdrawal_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",

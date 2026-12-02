@@ -21,7 +21,7 @@ type StreamPlan struct {
 	AssetStandards []models.AssetStandard
 }
 
-type ActivationPlan struct {
+type EnrollmentPlan struct {
 	BlockchainID     uuid.UUID
 	CheckpointStream string
 	CheckpointMaxAge time.Duration
@@ -34,57 +34,57 @@ type ActivationPlan struct {
 	Freshness FreshnessProbe
 }
 
-type ActivationEnqueuer struct {
-	plans map[uuid.UUID]activationPlan
+type EnrollmentEnqueuer struct {
+	plans map[uuid.UUID]enrollmentPlan
 }
 
-type activationPlan struct {
+type enrollmentPlan struct {
 	checkpointStream     string
 	checkpointMaxAge     time.Duration
 	maxAttempts          int
-	streams              []activationStream
+	streams              []enrollmentStream
 	certifiesPreexisting bool
 	freshness            FreshnessProbe
 }
 
-type activationStream struct {
+type enrollmentStream struct {
 	provider  string
 	stream    string
 	standards map[models.AssetStandard]struct{}
 }
 
-func NewActivationEnqueuer(plans ...ActivationPlan) (*ActivationEnqueuer, error) {
-	enqueuer := &ActivationEnqueuer{plans: make(map[uuid.UUID]activationPlan, len(plans))}
+func NewEnrollmentEnqueuer(plans ...EnrollmentPlan) (*EnrollmentEnqueuer, error) {
+	enqueuer := &EnrollmentEnqueuer{plans: make(map[uuid.UUID]enrollmentPlan, len(plans))}
 	for _, configured := range plans {
 		if configured.BlockchainID == uuid.Nil {
-			return nil, errors.New("history activation plan blockchain id is required")
+			return nil, errors.New("history enrollment plan blockchain id is required")
 		}
 		if _, exists := enqueuer.plans[configured.BlockchainID]; exists {
-			return nil, fmt.Errorf("duplicate history activation plan for blockchain %s", configured.BlockchainID)
+			return nil, fmt.Errorf("duplicate history enrollment plan for blockchain %s", configured.BlockchainID)
 		}
 		checkpointStream := strings.TrimSpace(configured.CheckpointStream)
 		if checkpointStream == "" || checkpointStream != configured.CheckpointStream || len(checkpointStream) > 100 {
-			return nil, errors.New("history activation checkpoint stream must be canonical")
+			return nil, errors.New("history enrollment checkpoint stream must be canonical")
 		}
 		maxAge := configured.CheckpointMaxAge
 		if maxAge == 0 {
 			maxAge = DefaultCheckpointMaximumAge
 		}
 		if maxAge <= 0 {
-			return nil, errors.New("history activation checkpoint maximum age must be positive")
+			return nil, errors.New("history enrollment checkpoint maximum age must be positive")
 		}
 		if configured.MaxAttempts <= 0 {
-			return nil, errors.New("history activation max attempts must be positive")
+			return nil, errors.New("history enrollment max attempts must be positive")
 		}
 		if len(configured.Streams) == 0 && interfaceIsNil(configured.Freshness) {
-			return nil, errors.New("history activation plan requires at least one stream or a freshness probe")
+			return nil, errors.New("history enrollment plan requires at least one stream or a freshness probe")
 		}
 
-		plan := activationPlan{
+		plan := enrollmentPlan{
 			checkpointStream:     checkpointStream,
 			checkpointMaxAge:     maxAge,
 			maxAttempts:          configured.MaxAttempts,
-			streams:              make([]activationStream, 0, len(configured.Streams)),
+			streams:              make([]enrollmentStream, 0, len(configured.Streams)),
 			certifiesPreexisting: configured.CertifiesPreexistingAddresses,
 		}
 		if !interfaceIsNil(configured.Freshness) {
@@ -102,19 +102,19 @@ func NewActivationEnqueuer(plans ...ActivationPlan) (*ActivationEnqueuer, error)
 			}
 			streamKey := key.Provider + "\x00" + key.Stream
 			if _, duplicate := seenStreams[streamKey]; duplicate {
-				return nil, fmt.Errorf("duplicate history activation stream %s/%s", key.Provider, key.Stream)
+				return nil, fmt.Errorf("duplicate history enrollment stream %s/%s", key.Provider, key.Stream)
 			}
 			seenStreams[streamKey] = struct{}{}
 			if len(configuredStream.AssetStandards) == 0 {
-				return nil, fmt.Errorf("history activation stream %s has no asset standards", key.Stream)
+				return nil, fmt.Errorf("history enrollment stream %s has no asset standards", key.Stream)
 			}
-			stream := activationStream{
+			stream := enrollmentStream{
 				provider: key.Provider, stream: key.Stream,
 				standards: make(map[models.AssetStandard]struct{}, len(configuredStream.AssetStandards)),
 			}
 			for _, standard := range configuredStream.AssetStandards {
 				if !standard.Valid() {
-					return nil, fmt.Errorf("history activation stream %s has unsupported asset standard %q", key.Stream, standard)
+					return nil, fmt.Errorf("history enrollment stream %s has unsupported asset standard %q", key.Stream, standard)
 				}
 				stream.standards[standard] = struct{}{}
 			}
@@ -125,8 +125,8 @@ func NewActivationEnqueuer(plans ...ActivationPlan) (*ActivationEnqueuer, error)
 	return enqueuer, nil
 }
 
-func EVMActivationPlan(blockchainID uuid.UUID, checkpointMaxAge time.Duration, maxAttempts int) ActivationPlan {
-	return ActivationPlan{
+func EVMEnrollmentPlan(blockchainID uuid.UUID, checkpointMaxAge time.Duration, maxAttempts int) EnrollmentPlan {
+	return EnrollmentPlan{
 		BlockchainID: blockchainID, CheckpointStream: "live:evm:canonical:v1",
 		CheckpointMaxAge: checkpointMaxAge, MaxAttempts: maxAttempts,
 		CertifiesPreexistingAddresses: false,
@@ -137,7 +137,7 @@ func EVMActivationPlan(blockchainID uuid.UUID, checkpointMaxAge time.Duration, m
 	}
 }
 
-type activationCheckpoint struct {
+type enrollmentCheckpoint struct {
 	ID                   uuid.UUID  `gorm:"column:id"`
 	NextPosition         int64      `gorm:"column:next_position"`
 	LastBlockHash        *string    `gorm:"column:last_block_hash"`
@@ -148,7 +148,7 @@ type activationCheckpoint struct {
 	HaltedAt             *time.Time `gorm:"column:halted_at"`
 }
 
-type activationAsset struct {
+type enrollmentAsset struct {
 	ChainAssetID      uuid.UUID            `gorm:"column:chain_asset_id"`
 	AllowlistRevision int64                `gorm:"column:allowlist_revision"`
 	Standard          models.AssetStandard `gorm:"column:standard"`
@@ -178,16 +178,16 @@ func (t historyTarget) validate() error {
 // that committed before the freeze lies at or below it.
 type frozenBoundary struct {
 	blockchainID uuid.UUID
-	plan         activationPlan
-	checkpoint   activationCheckpoint
+	plan         enrollmentPlan
+	checkpoint   enrollmentCheckpoint
 	capturedAt   time.Time
 	encoded      string
 }
 
 // The lock is held until tx ends, so every wallet tx enrolls shares this one boundary.
-func (e *ActivationEnqueuer) freezeBoundary(tx *gorm.DB, blockchainID uuid.UUID) (frozenBoundary, error) {
+func (e *EnrollmentEnqueuer) freezeBoundary(tx *gorm.DB, blockchainID uuid.UUID) (frozenBoundary, error) {
 	if e == nil || tx == nil {
-		return frozenBoundary{}, errors.New("history activation enqueuer is not initialized")
+		return frozenBoundary{}, errors.New("history enrollment enqueuer is not initialized")
 	}
 	plan, ok := e.plans[blockchainID]
 	if !ok {
@@ -196,7 +196,7 @@ func (e *ActivationEnqueuer) freezeBoundary(tx *gorm.DB, blockchainID uuid.UUID)
 			Retryable: false,
 		}
 	}
-	var checkpoint activationCheckpoint
+	var checkpoint enrollmentCheckpoint
 	if err := tx.Raw(`
 		SELECT id, next_position, last_block_hash, allowlist_revision, version,
 			scanner_stale, last_successful_scan_at, halted_at
@@ -243,7 +243,7 @@ func (b frozenBoundary) enqueue(tx *gorm.DB, target historyTarget) error {
 	plan, checkpoint, capturedAt := b.plan, b.checkpoint, b.capturedAt
 
 	// The main wallet takes the whole manifest at the scanner's revision, so history and live agree.
-	var assets []activationAsset
+	var assets []enrollmentAsset
 	var assetsErr error
 	if target.isMainWallet() {
 		assetsErr = tx.Raw(`
@@ -268,13 +268,13 @@ func (b frozenBoundary) enqueue(tx *gorm.DB, target historyTarget) error {
 			              AND revision.revision = ?
 			              AND item->>'asset_id' = requested.chain_asset_id::text
 			       ) AS listed
-			FROM deposit_wallet_requested_assets AS requested
+			FROM deposit_wallet_accepted_assets AS requested
 			JOIN chain_assets AS asset
 			  ON asset.id = requested.chain_asset_id
 			 AND asset.blockchain_id = requested.blockchain_id
 			WHERE requested.deposit_wallet_id = ? AND requested.blockchain_id = ?
 			ORDER BY requested.chain_asset_id
-			FOR SHARE OF requested, asset
+			FOR SHARE OF asset
 		`, checkpoint.AllowlistRevision, target.DepositWalletID, target.BlockchainID).Scan(&assets).Error
 	}
 	if assetsErr != nil {
@@ -313,7 +313,7 @@ func (b frozenBoundary) enqueue(tx *gorm.DB, target historyTarget) error {
 	assigned := make(map[uuid.UUID]bool, len(assets))
 	createdJobs := 0
 	for _, stream := range plan.streams {
-		selected := make([]activationAsset, 0, len(assets))
+		selected := make([]enrollmentAsset, 0, len(assets))
 		for _, asset := range assets {
 			if _, matches := stream.standards[asset.Standard]; matches {
 				selected = append(selected, asset)
@@ -366,7 +366,7 @@ func (b frozenBoundary) enqueue(tx *gorm.DB, target historyTarget) error {
 		}
 	}
 	if createdJobs == 0 {
-		return errors.New("history activation produced no stream jobs")
+		return errors.New("history enrollment produced no stream jobs")
 	}
 	return nil
 }

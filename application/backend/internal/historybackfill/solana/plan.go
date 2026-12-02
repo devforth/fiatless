@@ -12,8 +12,8 @@ import (
 
 // Provider and Stream must match the adapter's Key(), or the wallet stays 'pending' forever, silently.
 // Token-2022 is absent: confidential transfers are unobservable.
-func ActivationPlan(blockchainID uuid.UUID, checkpointMaxAge time.Duration, maxAttempts int) historybackfill.ActivationPlan {
-	return historybackfill.ActivationPlan{
+func EnrollmentPlan(blockchainID uuid.UUID, checkpointMaxAge time.Duration, maxAttempts int) historybackfill.EnrollmentPlan {
+	return historybackfill.EnrollmentPlan{
 		BlockchainID: blockchainID, CheckpointStream: chainsolana.Stream,
 		CheckpointMaxAge: checkpointMaxAge, MaxAttempts: maxAttempts,
 		Streams: []historybackfill.StreamPlan{

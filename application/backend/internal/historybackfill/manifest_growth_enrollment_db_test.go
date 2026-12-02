@@ -80,7 +80,7 @@ func TestAMainWalletIsWalkedAgainWhenTheManifestGrows(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
 	mainWalletID, tokenID := seedWalkedTreasury(t, fixture, 2)
 
-	enqueuer, err := historybackfill.NewActivationEnqueuer(historybackfill.ActivationPlan{
+	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(historybackfill.EnrollmentPlan{
 		BlockchainID: fixture.blockchainID, CheckpointStream: "live:evm:canonical:v1",
 		CheckpointMaxAge: time.Minute, MaxAttempts: 4,
 		// A provider that certifies a pre-existing address, as Tronscan does.
@@ -142,7 +142,7 @@ func TestAMainWalletWalkedAtTheLiveManifestIsLeftAlone(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
 	mainWalletID, _ := seedWalkedTreasury(t, fixture, 3)
 
-	enqueuer, err := historybackfill.NewActivationEnqueuer(historybackfill.ActivationPlan{
+	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(historybackfill.EnrollmentPlan{
 		BlockchainID: fixture.blockchainID, CheckpointStream: "live:evm:canonical:v1",
 		CheckpointMaxAge: time.Minute, MaxAttempts: 4, CertifiesPreexistingAddresses: true,
 		Streams: []historybackfill.StreamPlan{{

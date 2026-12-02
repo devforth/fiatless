@@ -141,6 +141,12 @@ func TestAGapCreditItsLateChainEffectRepeatsIsReversedBesideIt(t *testing.T) {
 		reversal != "reversal debit 1.5 deposit_gap.superseded worker" {
 		t.Fatalf("the gap's reversal is %q (%v), want the worker's audited reversal of its credit", reversal, err)
 	}
+	var repeated uuid.UUID
+	if err := f.db.Raw(`SELECT id FROM chain_transactions WHERE tx_hash = ?`, lateCallHash).Row().
+		Scan(&repeated); err != nil {
+		t.Fatal(err)
+	}
+	testutil.CreditReversedOnce(t, f.db, incident, depositrecon.ReversedByChainEffect, &repeated)
 	f.compareA(t, "1.5")
 	var compared int64
 	if err := f.db.Raw(`SELECT count(*) FROM deposit_balance_readings
@@ -178,6 +184,12 @@ func TestALateEffectSupersedesOneCreditOfItsMovement(t *testing.T) {
 	f.payLate(t, []string{f.customerA}, "1500000000000000000")
 	if got := f.etherAtA(t, first) + " / " + f.etherAtA(t, second); got != "3 superseded / 3 credited" {
 		t.Fatalf("the ledger and the gaps read %s, want the first credit superseded and the second kept", got)
+	}
+	var reversals []string
+	if err := f.db.Raw(`SELECT payload->>'credit_id' FROM outbox_events WHERE event_type = ?`,
+		depositrecon.CreditReversedEvent).Scan(&reversals).Error; err != nil ||
+		len(reversals) != 1 || reversals[0] != first.String() {
+		t.Fatalf("reversal events name the credits %v (%v), want the first alone", reversals, err)
 	}
 }
 

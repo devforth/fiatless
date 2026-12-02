@@ -232,7 +232,7 @@ func composeHistory(
 	if err != nil {
 		return nil, fmt.Errorf("compose Bitcoin history adapter: %w", err)
 	}
-	plan := historybitcoin.ActivationPlan(
+	plan := historybitcoin.EnrollmentPlan(
 		network.BlockchainID, chainruntime.HistoryCheckpointMaximumAge,
 		historybackfill.MaxAttempts)
 	plan.Freshness = network.Freshness

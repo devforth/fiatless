@@ -47,7 +47,7 @@ const DetectedEvent = "transaction.detected"
 
 // What an endpoint may choose to receive, in the catalog's order: every documented type but TestEvent.
 var EventTypes = []string{
-	"wallet.deposit_credited",
+	"wallet.deposit_credited", "wallet.deposit_credit_reversed",
 	DetectedEvent, "transaction.confirmed", "transaction.reverted",
 	"payout.queued", "payout.broadcast", "payout.confirming", "payout.confirmed", "payout.failed",
 	"payout.reorg_detected", "payout.reorg_resolved",
@@ -159,7 +159,6 @@ type Claim struct {
 	EventType     string
 	AggregateType string
 	AggregateID   string
-	SchemaVersion int
 	OccurredAt    time.Time
 	Payload       []byte
 	// A detection its payment's confirmation or revert came after, ended by the claim: never sent.
@@ -302,7 +301,7 @@ func (s *Store) ClaimDue(
 		       taken.lease_fencing_token AS fencing_token,
 		       taken.attempt_count, taken.max_attempts,
 		       event.id AS event_id, event.event_type, event.aggregate_type,
-		       event.aggregate_id, event.schema_version, event.occurred_at,
+		       event.aggregate_id, event.occurred_at,
 		       CASE WHEN NOT taken.superseded THEN event.payload::text END AS payload, taken.superseded,
 		       NOT taken.superseded AND event.event_type IN ('transaction.confirmed', 'transaction.reverted')
 		           AND EXISTS (`+detectionInFlight+`) AS held

@@ -144,7 +144,7 @@ func composeHistory(
 	if network.HistoryDiscovery == nil && network.Freshness == nil {
 		return nil, nil
 	}
-	plan := historytron.ActivationPlan(
+	plan := historytron.EnrollmentPlan(
 		network.BlockchainID, chainruntime.HistoryCheckpointMaximumAge, historybackfill.MaxAttempts)
 	plan.Freshness = network.Freshness
 	// Without Tronscan the node still probes deposit wallets; only the treasury's walk needs it.

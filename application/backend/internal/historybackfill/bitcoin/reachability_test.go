@@ -49,8 +49,8 @@ func TestAPreCutoverWalletReachesItsExactOutpoints(t *testing.T) {
 		1500: blockWith(1500, deposit(1500, 9, 100_000)),
 	}}
 
-	enqueuer, err := historybackfill.NewActivationEnqueuer(
-		ActivationPlan(networkID, time.Minute, 5))
+	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(
+		EnrollmentPlan(networkID, time.Minute, 5))
 	if err != nil {
 		t.Fatalf("compose the Bitcoin history activation plan: %v", err)
 	}
@@ -148,8 +148,8 @@ func TestRestartingTheLaneChangesNothing(t *testing.T) {
 		950: blockWith(950, spend(950, 3, 1, 700_000)),
 	}}
 
-	enqueuer, err := historybackfill.NewActivationEnqueuer(
-		ActivationPlan(networkID, time.Minute, 5))
+	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(
+		EnrollmentPlan(networkID, time.Minute, 5))
 	if err != nil {
 		t.Fatalf("compose the activation plan: %v", err)
 	}

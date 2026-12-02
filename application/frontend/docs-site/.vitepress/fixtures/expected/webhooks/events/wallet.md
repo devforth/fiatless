@@ -10,7 +10,7 @@ Every `wallet.*` event: the fields its `data` can carry, then each event with an
 
 | Field | Type | Note |
 |---|---|---|
-| `wallet_id` | uuid | Same as aggregate_id. |
+| `wallet_id` | uuid | What changed. |
 | `network_id` | uuid |  |
 | `status` | enum | Optional. The address status after this event, or the history read's after wallet.history_sync.failed. One of `queued`, `allocating`, `active`, `failed`. |
 | `attempt` | integer | Optional. The allocation attempt. |
@@ -27,9 +27,6 @@ The attempt failed and will be retried; the address is queued again.
 {
   "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c03",
   "type": "wallet.allocation.retry_scheduled",
-  "aggregate_type": "deposit_wallet",
-  "aggregate_id": "1080986a-b3b8-458c-a9cb-855f77f0189a",
-  "schema_version": 1,
   "occurred_at": "2026-09-24T09:00:04Z",
   "data": {
     "wallet_id": "1080986a-b3b8-458c-a9cb-855f77f0189a",
@@ -50,9 +47,6 @@ The address is ready. The event carries no address; read it with getWallet.
 {
   "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c04",
   "type": "wallet.activated",
-  "aggregate_type": "deposit_wallet",
-  "aggregate_id": "1080986a-b3b8-458c-a9cb-855f77f0189a",
-  "schema_version": 1,
   "occurred_at": "2026-09-24T09:00:08Z",
   "data": {
     "wallet_id": "1080986a-b3b8-458c-a9cb-855f77f0189a",
@@ -73,9 +67,6 @@ The address will not be created; getWallet shows the failure.
 {
   "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c05",
   "type": "wallet.allocation.failed",
-  "aggregate_type": "deposit_wallet",
-  "aggregate_id": "1080986a-b3b8-458c-a9cb-855f77f0189a",
-  "schema_version": 1,
   "occurred_at": "2026-09-24T09:05:00Z",
   "data": {
     "wallet_id": "1080986a-b3b8-458c-a9cb-855f77f0189a",
@@ -96,9 +87,6 @@ The read of the address's earlier transactions gave up; the operator can resume 
 {
   "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c18",
   "type": "wallet.history_sync.failed",
-  "aggregate_type": "deposit_wallet",
-  "aggregate_id": "1080986a-b3b8-458c-a9cb-855f77f0189a",
-  "schema_version": 1,
   "occurred_at": "2026-09-24T09:40:00Z",
   "data": {
     "wallet_id": "1080986a-b3b8-458c-a9cb-855f77f0189a",

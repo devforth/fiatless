@@ -19,7 +19,6 @@ type storedEvent struct {
 	EventType        string    `gorm:"column:event_type"`
 	AggregateType    string    `gorm:"column:aggregate_type"`
 	AggregateID      string    `gorm:"column:aggregate_id"`
-	SchemaVersion    int       `gorm:"column:schema_version"`
 	OccurredAt       time.Time `gorm:"column:occurred_at"`
 	Payload          string    `gorm:"column:payload"`
 }
@@ -37,7 +36,7 @@ type delivered struct {
 func deliveredAs(row storedEvent) (delivered, error) {
 	body, err := webhooks.EnvelopeBody(webhooks.Claim{
 		EventID: row.ID, EventType: row.EventType, AggregateType: row.AggregateType, AggregateID: row.AggregateID,
-		SchemaVersion: row.SchemaVersion, OccurredAt: row.OccurredAt, Payload: []byte(row.Payload),
+		OccurredAt: row.OccurredAt, Payload: []byte(row.Payload),
 	})
 	var event delivered
 	if err == nil {
@@ -83,7 +82,7 @@ func MerchantEndStates(t *testing.T, db *gorm.DB, aggregateType, aggregateID str
 	t.Helper()
 	var rows []storedEvent
 	if err := db.Raw(`
-		SELECT id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version, occurred_at,
+		SELECT id, deduplication_key, event_type, aggregate_type, aggregate_id, occurred_at,
 		       payload::text AS payload
 		  FROM outbox_events WHERE aggregate_type = ? AND aggregate_id = ?`, aggregateType, aggregateID).
 		Scan(&rows).Error; err != nil {
@@ -160,7 +159,6 @@ func CheckPayoutEvents(tb testing.TB, db *gorm.DB) {
 		DeduplicationKey string    `gorm:"column:deduplication_key"`
 		EventType        string    `gorm:"column:event_type"`
 		AggregateID      string    `gorm:"column:aggregate_id"`
-		SchemaVersion    int       `gorm:"column:schema_version"`
 		OccurredAt       time.Time `gorm:"column:occurred_at"`
 		Payload          string    `gorm:"column:payload"`
 		Status           string    `gorm:"column:status"`
@@ -168,7 +166,7 @@ func CheckPayoutEvents(tb testing.TB, db *gorm.DB) {
 		Superseded       bool      `gorm:"column:superseded"`
 	}
 	if err := db.Raw(`
-		SELECT event.id, event.deduplication_key, event.event_type, event.aggregate_id, event.schema_version,
+		SELECT event.id, event.deduplication_key, event.event_type, event.aggregate_id,
 		       event.occurred_at, event.payload::text AS payload, withdrawal.status,
 		       EXISTS (SELECT 1 FROM outbound_canonical_reorg_cases AS reorg_case
 		                WHERE reorg_case.withdrawal_id = withdrawal.id AND reorg_case.status <> 'resolved') AS open,
@@ -196,7 +194,7 @@ func CheckPayoutEvents(tb testing.TB, db *gorm.DB) {
 		}
 		event, err := deliveredAs(storedEvent{
 			ID: row.ID, EventType: row.EventType, AggregateType: "withdrawal", AggregateID: row.AggregateID,
-			SchemaVersion: row.SchemaVersion, OccurredAt: row.OccurredAt, Payload: row.Payload,
+			OccurredAt: row.OccurredAt, Payload: row.Payload,
 		})
 		if err != nil {
 			tb.Errorf("payout %s: read the %s event as delivered: %v", row.AggregateID, row.EventType, err)
@@ -226,4 +224,48 @@ func CheckPayoutEvents(tb testing.TB, db *gorm.DB) {
 				id, found.status, end)
 		}
 	}
+}
+
+// The credit's events are its wallet.deposit_credited and exactly one wallet.deposit_credit_reversed, with the credit's
+// body, the reason and the transaction that repeated it (null for an operator's); a merchant ends at the reversal.
+func CreditReversedOnce(t *testing.T, db *gorm.DB, creditID uuid.UUID, reason string, transactionID *uuid.UUID) {
+	t.Helper()
+	var rows []struct{ EventType, Payload string }
+	if err := db.Raw(`SELECT event_type, payload::text AS payload FROM outbox_events WHERE payload->>'credit_id' = ?
+		ORDER BY occurred_at, event_type`, creditID.String()).Scan(&rows).Error; err != nil {
+		t.Fatalf("read the credit's events: %v", err)
+	}
+	if len(rows) != 2 || rows[0].EventType != "wallet.deposit_credited" ||
+		rows[1].EventType != "wallet.deposit_credit_reversed" {
+		t.Fatalf("credit %s has the events %+v, want its credit and one reversal after it", creditID, rows)
+	}
+	var credited, reversed map[string]any
+	if json.Unmarshal([]byte(rows[0].Payload), &credited) != nil || json.Unmarshal([]byte(rows[1].Payload), &reversed) != nil {
+		t.Fatalf("the credit's events are not JSON: %+v", rows)
+	}
+	var named any
+	if transactionID != nil {
+		named = transactionID.String()
+	}
+	if reversed["reason"] != reason || reversed["transaction_id"] != named {
+		t.Fatalf("the reversal names %v and %v, want %s and %v", reversed["reason"], reversed["transaction_id"], reason, named)
+	}
+	delete(reversed, "reason")
+	delete(reversed, "transaction_id")
+	if body, want := mustJSON(t, reversed), mustJSON(t, credited); body != want {
+		t.Fatalf("the reversal's body is %s, want the credit's %s", body, want)
+	}
+	if ends := MerchantEndStates(t, db, "deposit_wallet", credited["wallet_id"].(string)); len(ends) != 1 ||
+		ends[0] != "wallet.deposit_credit_reversed/" {
+		t.Fatalf("a merchant ends at %v, want the reversal", ends)
+	}
+}
+
+func mustJSON(t *testing.T, value any) string {
+	t.Helper()
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(encoded)
 }

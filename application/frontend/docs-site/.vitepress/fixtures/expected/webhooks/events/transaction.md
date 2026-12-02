@@ -12,7 +12,7 @@ Every `transaction.*` event: the fields its `data` can carry, then each event wi
 
 | Field | Type | Note |
 |---|---|---|
-| `transaction_id` | uuid | Same as aggregate_id. |
+| `transaction_id` | uuid | What changed. |
 | `network_id` | uuid |  |
 | `tx_hash` | string |  |
 | `status` | enum | One of `confirmed`, `reverted`. |
@@ -34,9 +34,6 @@ The transaction met its network's confirmation policy.
 {
   "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c06",
   "type": "transaction.confirmed",
-  "aggregate_type": "chain_transaction",
-  "aggregate_id": "8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f",
-  "schema_version": 1,
   "occurred_at": "2026-09-24T09:20:00Z",
   "data": {
     "transaction_id": "8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f",
@@ -65,9 +62,6 @@ A reorg removed the confirmed transaction; it can confirm again later.
 {
   "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c07",
   "type": "transaction.reverted",
-  "aggregate_type": "chain_transaction",
-  "aggregate_id": "8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f",
-  "schema_version": 1,
   "occurred_at": "2026-09-24T09:31:00Z",
   "data": {
     "transaction_id": "8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f",

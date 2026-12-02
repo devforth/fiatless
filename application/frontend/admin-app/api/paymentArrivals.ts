@@ -19,7 +19,7 @@ export const ARRIVALS_SQL = `
   SELECT listed.transaction_id, listed.tx_hash, listed.blockchain_id, listed.chain_name, listed.network,
          listed.chain_asset_id, listed.symbol, listed.amount, listed.addresses,
          ARRAY(SELECT DISTINCT asked.symbol
-                 FROM public.deposit_wallet_requested_assets AS requested
+                 FROM public.deposit_wallet_accepted_assets AS requested
                  JOIN public.chain_asset_symbols AS asked ON asked.chain_asset_id = requested.chain_asset_id
                 WHERE requested.deposit_wallet_id = ANY (listed.wallets)
                 ORDER BY 1) AS asked_for,

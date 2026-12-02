@@ -135,10 +135,10 @@ func (f *enrollmentFixture) seedWallet(t *testing.T, label string, createdAt tim
 }
 
 // A native and a token stream, so a wallet that requests a token has two jobs that finish apart.
-func (f *enrollmentFixture) enqueuer(t *testing.T) *historybackfill.ActivationEnqueuer {
+func (f *enrollmentFixture) enqueuer(t *testing.T) *historybackfill.EnrollmentEnqueuer {
 	t.Helper()
 	native, token := evmStreamKeys(f.blockchainID)
-	enqueuer, err := historybackfill.NewActivationEnqueuer(historybackfill.ActivationPlan{
+	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(historybackfill.EnrollmentPlan{
 		BlockchainID: f.blockchainID, CheckpointStream: "live:evm:canonical:v1",
 		CheckpointMaxAge: time.Minute, MaxAttempts: 4,
 		Streams: []historybackfill.StreamPlan{
@@ -306,9 +306,9 @@ func TestAStaleNetworkSitsOutThePassWithoutStarvingTheOther(t *testing.T) {
 	).Error; err != nil {
 		t.Fatal(err)
 	}
-	enqueuer, err := historybackfill.NewActivationEnqueuer(
-		historybackfill.EVMActivationPlan(fixture.blockchainID, time.Minute, 4),
-		historybackfill.EVMActivationPlan(second.blockchainID, time.Minute, 4),
+	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(
+		historybackfill.EVMEnrollmentPlan(fixture.blockchainID, time.Minute, 4),
+		historybackfill.EVMEnrollmentPlan(second.blockchainID, time.Minute, 4),
 	)
 	if err != nil {
 		t.Fatal(err)

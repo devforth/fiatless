@@ -12,13 +12,13 @@ import (
 func DrainWithEnrollment(
 	ctx context.Context,
 	db *gorm.DB,
-	enqueuer *ActivationEnqueuer,
+	enqueuer *EnrollmentEnqueuer,
 	worker *Worker,
 	blockchainIDs []uuid.UUID,
 	limit int,
 ) error {
 	if db == nil || enqueuer == nil || worker == nil {
-		return errors.New("history lane requires a database, an activation enqueuer and a worker")
+		return errors.New("history lane requires a database, an enrollment enqueuer and a worker")
 	}
 	_, enrollErr := enqueuer.EnqueueExistingWallets(ctx, db, blockchainIDs, limit)
 	if ctxErr := ctx.Err(); ctxErr != nil {

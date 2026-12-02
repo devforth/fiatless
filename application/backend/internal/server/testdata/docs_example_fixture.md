@@ -67,7 +67,7 @@ curl -sS "$FIATLESS_URL/api/v1/wallets" \
   --json @- <<JSON
 {"network": "$NETWORK_ID",
  "external_id": "8842",
- "asset_ids": ["$ASSET_ID"]}
+ "assets": ["$ASSET_ID"]}
 JSON
 ```
 
@@ -76,9 +76,10 @@ JSON
   "id": "15a61681-92ec-4551-b5c8-39502f26874f",
   "external_id": "8842",
   "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+  "network": "bitcoin",
   "address": "tb1p4qhjn9zdvkux4e44uhx8tc55attvtyu358kutcqkudyccelu0wasjpkd5c",
-  "asset_ids": [
-    "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9"
+  "assets": [
+    "btc"
   ],
   "created_at": "2026-09-24T09:00:00Z"
 }
@@ -95,9 +96,10 @@ curl -sS "$FIATLESS_URL/api/v1/wallets/$WALLET_ID" \
   "id": "15a61681-92ec-4551-b5c8-39502f26874f",
   "external_id": "8842",
   "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+  "network": "bitcoin",
   "address": "tb1p4qhjn9zdvkux4e44uhx8tc55attvtyu358kutcqkudyccelu0wasjpkd5c",
-  "asset_ids": [
-    "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9"
+  "assets": [
+    "btc"
   ],
   "created_at": "2026-09-24T09:00:00Z"
 }
@@ -111,11 +113,12 @@ curl -sS "$FIATLESS_URL/api/v1/balances?network=$NETWORK_ID" \
 
 ```json
 {
-  "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
-  "balances": [
+  "data": [
     {
       "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+      "network": "bitcoin",
       "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
+      "asset": "btc",
       "confirmed": "0.5",
       "held": "0",
       "available": "0.5",

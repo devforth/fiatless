@@ -479,7 +479,7 @@ func composedXRPLHistoryLane(
 	if err != nil {
 		t.Fatalf("compose the XRPL history lane: %v", err)
 	}
-	if assets.History == nil || assets.History.Activation == nil {
+	if assets.History == nil || assets.History.Enrollment == nil {
 		t.Fatal("the XRPL runtime composed no history lane")
 	}
 	return true

@@ -498,12 +498,13 @@ html.dark .ledger-refresh { margin-left: auto; }
 html.dark .ledger-scroll { overflow-x: auto; }
 html.dark .ledger-table { min-width: 680px; }
 html.dark .ledger-tx, html.dark .ledger-cust, html.dark .ledger-cust-addr { min-width: 760px; }
+html.dark .ledger-cust-addr { min-width: 880px; }
 html.dark .ledger-mine { min-width: 420px; }
 html.dark .ledger-grid { display: grid; align-items: center; gap: 16px; }
 html.dark .ledger-pay .ledger-grid { grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) 16px; }
 html.dark .ledger-tx .ledger-grid { grid-template-columns: minmax(0, .7fr) minmax(0, 1.1fr) minmax(0, 1.6fr) minmax(0, .9fr) minmax(0, 1fr) 16px; }
-html.dark .ledger-cust .ledger-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, .8fr) 16px; }
-html.dark .ledger-cust-addr .ledger-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, .8fr) 16px; }
+html.dark .ledger-cust .ledger-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, .8fr) 16px; }
+html.dark .ledger-cust-addr .ledger-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, .8fr) 16px; }
 html.dark .ledger-mine .ledger-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr) 16px; }
 html.dark .ledger-head { min-height: 44px; padding: 0 16px; color: #9AA7B4; }
 html.dark .ledger-head-tight { min-height: 36px; }
@@ -660,7 +661,7 @@ html.dark .ledger-flow-fee { position: absolute; left: 50%; transform: translate
   html.dark .ledger-search, html.dark .ledger-search-wide { flex: 1 1 100%; max-width: none; }
   html.dark .ledger-pick { flex: 1 1 120px; }
   html.dark .ledger-table { min-width: 0; }
-  html.dark .ledger-head, html.dark .ledger-when, html.dark .ledger-chev { display: none; }
+  html.dark .ledger-head, html.dark .ledger-when, html.dark .ledger-chev, html.dark .ledger-accepts { display: none; }
   html.dark .ledger-row.ledger-grid { grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; padding: 4px 16px 10px; }
   html.dark .ledger-a { grid-area: 1 / 1; }
   html.dark .ledger-b { grid-area: 2 / 1; }

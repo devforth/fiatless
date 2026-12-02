@@ -41,7 +41,17 @@ export function failureReason(row: DepositLifecycle): string {
   return HISTORY_FAILURE_TEXT[row.history_sync_failure_code ?? ""] || row.history_sync_failure_message || "";
 }
 
-const ADDRESS_TYPES: Record<string, string> = { p2pkh: "P2PKH", p2wpkh: "P2WPKH", "p2sh-p2wpkh": "P2SH-P2WPKH", p2tr: "Taproot", eip55: "EIP-55", hex: "EIP-55", base58: "Base58", base58check: "Base58Check", classic: "Classic" };
+// What a customer address accepts: every asset of its network, one turned on later too, or the listed ones.
+export function acceptsText(all: boolean, symbols: readonly string[] | null | undefined, network = ""): string {
+  if (all) return network ? `All assets on ${network}` : "All assets";
+  return symbols?.length ? symbols.join(", ") : "—";
+}
+
+// Keyed by the AddressType values the API names (fiatless-v1.yaml); walletListState.test.ts holds them to it.
+export const ADDRESS_TYPES: Record<string, string> = {
+  bech32: "P2WPKH", p2tr: "Taproot", evm_hex: "EIP-55", tron_base58check: "Base58Check", solana_base58: "Base58",
+  xrpl_classic: "Classic",
+};
 
 const text = (value: unknown) => (value === null || value === undefined ? "" : String(value));
 const word = (value: unknown) => text(value).charAt(0).toUpperCase() + text(value).slice(1);

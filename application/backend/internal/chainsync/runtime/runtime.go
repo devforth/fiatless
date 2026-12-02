@@ -348,7 +348,7 @@ func (b *Bundle[O]) nameSlowerThanLease(ctx context.Context, run time.Duration) 
 // Also enrolls pre-cutover wallets, or every older address would stay 'pending' forever.
 func (b *Bundle[O]) HistoryTask() *tasks.Task {
 	composed := b.currentHistory()
-	if !b.Ready() || composed == nil || composed.Worker == nil || composed.Activation == nil {
+	if !b.Ready() || composed == nil || composed.Worker == nil || composed.Enrollment == nil {
 		return nil
 	}
 	cycle := composed.Worker.Config().PollPeriod
@@ -360,7 +360,7 @@ func (b *Bundle[O]) HistoryTask() *tasks.Task {
 		// Read every tick, not captured: an adoption rebuilds the lane.
 		Do: func(ctx context.Context) error {
 			history := b.currentHistory()
-			if history == nil || history.Worker == nil || history.Activation == nil {
+			if history == nil || history.Worker == nil || history.Enrollment == nil {
 				return nil
 			}
 			return history.Drain(ctx, b.db, networks)
@@ -371,7 +371,7 @@ func (b *Bundle[O]) HistoryTask() *tasks.Task {
 // Whether a history lane runs here: a sweep lane needs one, or every wallet stays 'pending' and nothing is swept.
 func (b *Bundle[O]) HasHistory() bool {
 	history := b.currentHistory()
-	return b.Ready() && history != nil && history.Activation != nil
+	return b.Ready() && history != nil && history.Enrollment != nil
 }
 
 // A failed read of the head, or of a header on a reorg walk: a step cut there was not reading its block.

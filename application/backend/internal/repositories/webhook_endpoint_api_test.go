@@ -273,8 +273,9 @@ func TestATestEventIsADeliveryLikeAnyOther(t *testing.T) {
 	status, read := webhookAPICall(t, router, http.MethodGet, "/api/v1/webhook-deliveries/"+deliveryID, "")
 	body, _ := read["event"].(map[string]any)
 	data, _ := body["data"].(map[string]any)
-	if status != http.StatusOK || body["id"] != eventID || body["type"] != "endpoint.test" ||
-		body["aggregate_type"] != "webhook_endpoint" || data["endpoint_id"] != endpointID {
+	// The envelope is the event's id, type, time and data alone; data names the endpoint.
+	if status != http.StatusOK || body["id"] != eventID || body["type"] != "endpoint.test" || len(body) != 4 ||
+		data["endpoint_id"] != endpointID {
 		t.Fatalf("the delivery read = %d %#v, want the test event's body", status, read)
 	}
 	if status, missing := webhookAPICall(t, router, http.MethodGet, "/api/v1/webhook-deliveries/"+uuid.NewString(),

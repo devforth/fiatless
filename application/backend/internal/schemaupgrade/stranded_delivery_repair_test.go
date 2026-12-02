@@ -126,8 +126,9 @@ func TestTheEventsUpgradeKeepsWhatEachEndpointReceived(t *testing.T) {
 			Scan(&got).Error; err != nil {
 			return err
 		}
+		// A type added after this upgrade reaches only the endpoints that take every type.
 		others, err := json.Marshal(slices.DeleteFunc(slices.Clone(webhooks.EventTypes), func(eventType string) bool {
-			return eventType == webhooks.DetectedEvent
+			return eventType == webhooks.DetectedEvent || eventType == "wallet.deposit_credit_reversed"
 		}))
 		if err != nil {
 			return err

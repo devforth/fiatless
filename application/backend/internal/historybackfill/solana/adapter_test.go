@@ -473,7 +473,7 @@ func TestTheActivationPlanNamesThisAdaptersRegisteredKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("register the Solana history adapter: %v", err)
 	}
-	plan := ActivationPlan(blockchainID, time.Minute, 5)
+	plan := EnrollmentPlan(blockchainID, time.Minute, 5)
 	if plan.BlockchainID != blockchainID {
 		t.Fatalf("plan network = %s, want %s", plan.BlockchainID, blockchainID)
 	}

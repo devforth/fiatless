@@ -11,10 +11,10 @@ import (
 )
 
 // Provider and Stream must match the adapter's Key(), or the wallet stays 'pending' forever, silently.
-func ActivationPlan(
+func EnrollmentPlan(
 	blockchainID uuid.UUID, checkpointMaxAge time.Duration, maxAttempts int,
-) historybackfill.ActivationPlan {
-	return historybackfill.ActivationPlan{
+) historybackfill.EnrollmentPlan {
+	return historybackfill.EnrollmentPlan{
 		BlockchainID: blockchainID, CheckpointStream: chaintron.Stream,
 		CheckpointMaxAge: checkpointMaxAge, MaxAttempts: maxAttempts,
 		// Without a floor a walk waits for Tronscan's tip to reach H and is held to its row

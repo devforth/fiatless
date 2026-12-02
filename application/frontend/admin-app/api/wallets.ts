@@ -41,7 +41,10 @@ export function listStatements({ deposit, addressVisible, balancesVisible, sort,
     : "CROSS JOIN (SELECT NULL::timestamptz AS last_activity_at) activity";
   const projection = deposit
     ? `d.id, d.external_id, CASE WHEN $3::boolean THEN d.address END AS address,
-               d.history_sync_status, d.history_sync_failure_code, d.history_sync_failure_message, d.created_at`
+               d.history_sync_status, d.history_sync_failure_code, d.history_sync_failure_message, d.created_at,
+               d.accepts_all_assets, ARRAY(SELECT DISTINCT asked.symbol FROM public.deposit_wallet_accepted_assets accepted
+                 JOIN public.chain_asset_symbols asked ON asked.chain_asset_id = accepted.chain_asset_id
+                WHERE accepted.deposit_wallet_id = d.id ORDER BY 1) AS accepts`
     : `w.id, CASE WHEN $3::boolean THEN w.address END AS address, activity.last_activity_at,
                CASE WHEN d.id IS NOT NULL THEN d.history_sync_status WHEN w.address = m.main_wallet THEN m.history_sync_status END AS history_sync_status`;
   const values = deposit ? 4 : 3;

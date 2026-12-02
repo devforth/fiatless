@@ -354,7 +354,7 @@ func (api listingAPI) payout(key string, asset uuid.UUID, amount string) listing
 
 func (api listingAPI) wallet(key string, network, asset uuid.UUID) listingReply {
 	return api.call(http.MethodPost, "/api/v1/wallets", key, map[string]any{
-		"network": network, "external_id": key, "asset_ids": []uuid.UUID{asset},
+		"network": network, "external_id": key, "assets": []string{asset.String()},
 	})
 }
 

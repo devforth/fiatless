@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -44,6 +44,7 @@ type Store interface {
 	CreateDepositWallet(context.Context, repositories.IdempotencyClaim, repositories.CreateDepositWalletParams) (repositories.StoredCommandResponse, error)
 	GetDepositWallet(context.Context, uuid.UUID) (*repositories.DepositWalletRecord, error)
 	GetProjectBalances(context.Context, uuid.UUID) ([]repositories.ExternalProjectBalanceRecord, error)
+	GetAllProjectBalances(context.Context) ([]repositories.ExternalProjectBalanceRecord, error)
 	ListDepositWallets(context.Context, repositories.DepositWalletListQuery) ([]repositories.DepositWalletRecord, error)
 	ListTransactions(context.Context, repositories.TransactionListQuery) ([]repositories.ExternalTransactionRecord, error)
 	GetTransaction(context.Context, uuid.UUID) (*repositories.ExternalTransactionRecord, error)
@@ -178,30 +179,80 @@ func (h *Handler) CreateWallet(w http.ResponseWriter, r *http.Request) error {
 	if err := normalizeAndValidateWalletRequest(&request); err != nil {
 		return err
 	}
+	// Optional: the network and external_id replay a retry at any age, the key for 24 hours only.
+	key, err := optionalIdempotencyKey(r)
+	if err != nil {
+		return err
+	}
 	networkID, err := h.resolveNetwork(r.Context(), "network", request.Network)
 	if err != nil {
 		return err
 	}
-	// Hashed by the id: a replay naming the network by its code or by its id is the same request.
+	assetIDs, err := h.walletAssets(r.Context(), networkID, request.Assets)
+	if err != nil {
+		return err
+	}
+	// Hashed by the ids: a replay naming the network or its assets by code or by id is the same request.
 	request.Network = networkID.String()
+	request.Assets = nil
+	for _, assetID := range assetIDs {
+		request.Assets = append(request.Assets, assetID.String())
+	}
 	hash, err := canonicalRequestHash(request)
 	if err != nil {
 		return err
 	}
-	claim, err := idempotencyClaim(r, createWalletOperation, hash)
-	if err != nil {
-		return err
-	}
-	stored, err := h.store.CreateDepositWallet(r.Context(), claim, repositories.CreateDepositWalletParams{
-		NetworkID:   networkID,
-		ExternalID:  request.ExternalID,
-		AssetIDs:    append([]uuid.UUID(nil), request.AssetIDs...),
-		RequestedBy: principal.KeyID(),
-	})
+	stored, err := h.store.CreateDepositWallet(r.Context(), newIdempotencyClaim(key, createWalletOperation, hash),
+		repositories.CreateDepositWalletParams{
+			NetworkID:   networkID,
+			ExternalID:  request.ExternalID,
+			AssetIDs:    assetIDs,
+			AllAssets:   len(assetIDs) == 0,
+			RequestedBy: principal.KeyID(),
+		})
 	if err != nil {
 		return err
 	}
 	return writeStoredCommand(w, stored)
+}
+
+// The ids of the assets a wallet request names on its network, sorted and each once; none for every asset.
+func (h *Handler) walletAssets(ctx context.Context, networkID uuid.UUID, references []string) ([]uuid.UUID, error) {
+	ids := make([]uuid.UUID, 0, len(references))
+	for _, reference := range references {
+		id, err := h.store.ResolveAsset(ctx, "assets", reference, &networkID)
+		if errors.Is(err, repositories.ErrUnknownCode) {
+			return nil, h.unknownWalletAsset(ctx, networkID, reference)
+		}
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	slices.SortFunc(ids, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+	return slices.Compact(ids), nil
+}
+
+// A code naming no asset of the network: the refusal names the codes it takes deposits in.
+func (h *Handler) unknownWalletAsset(ctx context.Context, networkID uuid.UUID, reference string) error {
+	active := models.ChainAssetStateActive
+	assets, err := h.store.ListAssets(ctx, repositories.AssetListQuery{
+		NetworkID: &networkID, State: &active, Limit: maximumWalletAssets})
+	if err != nil {
+		return err
+	}
+	var codes []string
+	for _, asset := range assets {
+		if asset.DepositEnabled {
+			codes = append(codes, asset.Code)
+		}
+	}
+	slices.Sort(codes)
+	message := "assets names " + strconv.Quote(reference) + ", no asset this network takes deposits in"
+	if len(codes) > 0 {
+		message += "; it takes " + strings.Join(slices.Compact(codes), ", ")
+	}
+	return fieldError("assets", message, nil)
 }
 
 func (h *Handler) ListWallets(w http.ResponseWriter, r *http.Request) error {
@@ -212,7 +263,7 @@ func (h *Handler) ListWallets(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := validateQuery(values, "network", "external_id"); err != nil {
+	if err := validateQuery(values, "network", "external_id", "address"); err != nil {
 		return err
 	}
 	page, err := parsePage(values)
@@ -228,6 +279,12 @@ func (h *Handler) ListWallets(w http.ResponseWriter, r *http.Request) error {
 			return invalidField("external_id", err)
 		}
 		query.ExternalID = raw
+	}
+	if raw, ok := singleQueryValue(values, "address"); ok {
+		if err := validatePlainValue(raw, 512); err != nil {
+			return invalidField("address", err)
+		}
+		query.Address = raw
 	}
 	records, err := h.store.ListDepositWallets(r.Context(), query)
 	if err != nil {
@@ -263,10 +320,12 @@ func (h *Handler) ListBalances(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	var records []repositories.ExternalProjectBalanceRecord
 	if networkID == nil {
-		return invalidField("network", errors.New("is required"))
+		records, err = h.store.GetAllProjectBalances(r.Context())
+	} else {
+		records, err = h.store.GetProjectBalances(r.Context(), *networkID)
 	}
-	records, err := h.store.GetProjectBalances(r.Context(), *networkID)
 	if err != nil {
 		return err
 	}
@@ -274,10 +333,7 @@ func (h *Handler) ListBalances(w http.ResponseWriter, r *http.Request) error {
 	for _, record := range records {
 		balances = append(balances, toProjectBalanceResponse(record))
 	}
-	return writeJSON(w, http.StatusOK, projectBalancesResponse{
-		NetworkID: *networkID,
-		Balances:  balances,
-	})
+	return writeJSON(w, http.StatusOK, balancesResponse{Data: balances})
 }
 
 func (h *Handler) ListTransactions(w http.ResponseWriter, r *http.Request) error {
@@ -554,29 +610,21 @@ func normalizeAndValidateWalletRequest(request *createWalletRequest) error {
 	if err := validatePlainValue(request.ExternalID, 255); err != nil {
 		return invalidField("external_id", err)
 	}
-	if len(request.AssetIDs) == 0 {
-		return invalidField("asset_ids", errors.New("at least one asset is required"))
+	if request.Assets != nil && len(request.Assets) == 0 {
+		return invalidField("assets", errors.New("name at least one asset, or leave assets out for every asset"))
 	}
-	if len(request.AssetIDs) > 100 {
-		return invalidField("asset_ids", errors.New("too many assets"))
+	if len(request.Assets) > maximumWalletAssets {
+		return invalidField("assets", errors.New("too many assets"))
 	}
-	for _, assetID := range request.AssetIDs {
-		if assetID == uuid.Nil {
-			return invalidField("asset_ids", nil)
+	for _, asset := range request.Assets {
+		if err := validatePlainValue(asset, maximumCodeLength); err != nil {
+			return invalidField("assets", err)
 		}
 	}
-	sort.Slice(request.AssetIDs, func(i, j int) bool {
-		return strings.Compare(request.AssetIDs[i].String(), request.AssetIDs[j].String()) < 0
-	})
-	unique := request.AssetIDs[:0]
-	for _, assetID := range request.AssetIDs {
-		if len(unique) == 0 || unique[len(unique)-1] != assetID {
-			unique = append(unique, assetID)
-		}
-	}
-	request.AssetIDs = unique
 	return nil
 }
+
+const maximumWalletAssets = 100
 
 // The default fee_policy is applied here, before the request hash and the external_id comparison read it.
 func normalizeAndValidateWithdrawalRequest(request *createWithdrawalRequest) (ledger.ExactAmount, error) {

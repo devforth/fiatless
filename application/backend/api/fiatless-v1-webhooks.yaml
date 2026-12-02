@@ -17,7 +17,7 @@ webhooks:
   wallet.deposit_credited:
     post:
       summary: Deposit credited by an operator
-      description: An operator credited money the address holds on chain that no payment event reported; add it to the customer once per credit_id.
+      description: An operator credited money the address holds on chain that no payment event reported; add it to the customer once per credit_id. A later wallet.deposit_credit_reversed with the same credit_id takes it back.
       requestBody:
         required: true
         content:
@@ -26,19 +26,45 @@ webhooks:
             example:
               id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a15
               type: wallet.deposit_credited
-              aggregate_type: deposit_wallet
-              aggregate_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
-              schema_version: 1
               occurred_at: '2026-10-06T08:14:52.031447Z'
               data:
                 wallet_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
                 network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                network: ethereum
                 external_id: customer-42
                 credit_id: 4f0b8d2e-6a71-4c95-8e3d-1b2a9c7f5e60
-                amounts:
-                  - asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
-                    amount: '0.25'
+                asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                asset: usdt
+                amount: '0.25'
                 tx_hash: '0x9c1d2e3f4a5b6c7d8e9f00112233445566778899aabbccddeeff001122334455'
+      responses:
+        '2XX': { $ref: '#/components/responses/Delivered' }
+
+  wallet.deposit_credit_reversed:
+    post:
+      summary: Deposit credit reversed
+      description: An operator credit was taken back; subtract it from the customer once per credit_id, which is the credit's. With reason superseded_by_chain_effect the payment transaction_id names was recorded after the credit, and its transaction.confirmed stays the deposit; with operator_reversal the operator reversed a credit the ledger counted twice.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WalletEvent' }
+            example:
+              id: 0d4c2b7a-8e1f-4a39-b6c5-2f7e9a1d3c48
+              type: wallet.deposit_credit_reversed
+              occurred_at: '2026-10-06T09:02:17.553201Z'
+              data:
+                wallet_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                network: ethereum
+                external_id: customer-42
+                credit_id: 4f0b8d2e-6a71-4c95-8e3d-1b2a9c7f5e60
+                asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                asset: usdt
+                amount: '0.25'
+                tx_hash: '0x9c1d2e3f4a5b6c7d8e9f00112233445566778899aabbccddeeff001122334455'
+                reason: superseded_by_chain_effect
+                transaction_id: 8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f
       responses:
         '2XX': { $ref: '#/components/responses/Delivered' }
 
@@ -57,9 +83,6 @@ webhooks:
                 value:
                   id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a28
                   type: transaction.detected
-                  aggregate_type: chain_transaction
-                  aggregate_id: 8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f
-                  schema_version: 1
                   occurred_at: '2026-09-24T09:28:01.511873Z'
                   data:
                     transaction_id: 8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f
@@ -87,9 +110,6 @@ webhooks:
                 value:
                   id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a29
                   type: transaction.detected
-                  aggregate_type: chain_transaction
-                  aggregate_id: 8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f
-                  schema_version: 1
                   occurred_at: '2026-09-24T09:28:01.511873Z'
                   data:
                     transaction_id: 8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f
@@ -127,9 +147,6 @@ webhooks:
             example:
               id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a13
               type: transaction.confirmed
-              aggregate_type: chain_transaction
-              aggregate_id: 8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f
-              schema_version: 1
               occurred_at: '2026-09-24T09:31:48.204519Z'
               data:
                 transaction_id: 8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f
@@ -162,9 +179,6 @@ webhooks:
             example:
               id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a14
               type: transaction.reverted
-              aggregate_type: chain_transaction
-              aggregate_id: 8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f
-              schema_version: 1
               occurred_at: '2026-09-24T09:40:02.718335Z'
               data:
                 transaction_id: 8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f
@@ -197,9 +211,6 @@ webhooks:
             example:
               id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a15
               type: payout.queued
-              aggregate_type: withdrawal
-              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-              schema_version: 1
               occurred_at: '2026-09-24T10:00:00.102936Z'
               data:
                 payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
@@ -225,9 +236,6 @@ webhooks:
             example:
               id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a17
               type: payout.broadcast
-              aggregate_type: withdrawal
-              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-              schema_version: 1
               occurred_at: '2026-09-24T10:00:03.905512Z'
               data:
                 payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
@@ -254,9 +262,6 @@ webhooks:
             example:
               id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a18
               type: payout.confirming
-              aggregate_type: withdrawal
-              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-              schema_version: 1
               occurred_at: '2026-09-24T10:01:12.660048Z'
               data:
                 payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
@@ -284,9 +289,6 @@ webhooks:
             example:
               id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a19
               type: payout.confirmed
-              aggregate_type: withdrawal
-              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-              schema_version: 1
               occurred_at: '2026-09-24T10:12:30.477191Z'
               data:
                 payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
@@ -317,9 +319,6 @@ webhooks:
                 value:
                   id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a20
                   type: payout.failed
-                  aggregate_type: withdrawal
-                  aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-                  schema_version: 1
                   occurred_at: '2026-09-24T10:00:01.338470Z'
                   data:
                     payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
@@ -338,9 +337,6 @@ webhooks:
                 value:
                   id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a21
                   type: payout.failed
-                  aggregate_type: withdrawal
-                  aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-                  schema_version: 1
                   occurred_at: '2026-09-24T11:03:55.019834Z'
                   data:
                     payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
@@ -369,9 +365,6 @@ webhooks:
             example:
               id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a23
               type: payout.reorg_detected
-              aggregate_type: withdrawal
-              aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-              schema_version: 1
               occurred_at: '2026-09-24T10:20:44.391026Z'
               data:
                 payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
@@ -402,9 +395,6 @@ webhooks:
                 value:
                   id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a27
                   type: payout.reorg_resolved
-                  aggregate_type: withdrawal
-                  aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-                  schema_version: 1
                   occurred_at: '2026-09-24T10:31:09.556271Z'
                   data:
                     payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
@@ -422,9 +412,6 @@ webhooks:
                 value:
                   id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a26
                   type: payout.reorg_resolved
-                  aggregate_type: withdrawal
-                  aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-                  schema_version: 1
                   occurred_at: '2026-09-24T10:31:09.556271Z'
                   data:
                     payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
@@ -442,9 +429,6 @@ webhooks:
                 value:
                   id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a24
                   type: payout.reorg_resolved
-                  aggregate_type: withdrawal
-                  aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-                  schema_version: 1
                   occurred_at: '2026-09-24T10:31:09.556271Z'
                   data:
                     payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
@@ -462,9 +446,6 @@ webhooks:
                 value:
                   id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a25
                   type: payout.reorg_resolved
-                  aggregate_type: withdrawal
-                  aggregate_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-                  schema_version: 1
                   occurred_at: '2026-09-24T10:31:09.556271Z'
                   data:
                     payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
@@ -495,9 +476,6 @@ webhooks:
             example:
               id: 2c7e9a41-5b3d-4f08-9e6a-1d4b8c2f7a30
               type: endpoint.test
-              aggregate_type: webhook_endpoint
-              aggregate_id: 0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f
-              schema_version: 1
               occurred_at: '2026-09-24T09:00:05.183920Z'
               data:
                 endpoint_id: 0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f
@@ -513,7 +491,7 @@ components:
     EventEnvelope:
       type: object
       additionalProperties: false
-      required: [id, type, aggregate_type, aggregate_id, schema_version, occurred_at, data]
+      required: [id, type, occurred_at, data]
       properties:
         id:
           type: string
@@ -522,29 +500,21 @@ components:
         type:
           type: string
           description: The event type, such as payout.confirmed.
-        aggregate_type:
-          type: string
-          enum: [deposit_wallet, chain_transaction, withdrawal, webhook_endpoint]
-        aggregate_id:
-          type: string
-          format: uuid
-          description: The id of that customer address, payment, payout or webhook endpoint.
-        schema_version:
-          type: integer
-          const: 1
-          description: The version of data.
         occurred_at:
           type: string
           format: date-time
           description: >-
             When the change happened, not when it was sent: UTC to the microsecond, trailing zeros dropped, so
             compare parsed times, never the text. The install writes each event at least a millisecond after every
-            event of the same aggregate it had already saved, moving the event's time forward when it has to, so
-            changes made together read in the order they were made even to a reader that keeps milliseconds. Changes
-            saved at the same moment by separate processes can be closer than a millisecond or share a time; read
-            the aggregate's current state when two tie.
+            event of the same customer address, payment or payout it had already saved, moving the event's time
+            forward when it has to, so changes made together read in the order they were made even to a reader that
+            keeps milliseconds. Changes saved at the same moment by separate processes can be closer than a
+            millisecond or share a time; read the address, payment or payout as it is now when two tie.
         data:
           type: object
+          description: >-
+            What changed. Its id names the customer address, payment, payout or endpoint: wallet_id,
+            transaction_id, payout_id or endpoint_id.
 
     EventAmount:
       type: object
@@ -591,59 +561,72 @@ components:
       allOf:
         - $ref: '#/components/schemas/EventEnvelope'
         - properties:
-            aggregate_type:
-              const: deposit_wallet
+            type:
+              pattern: '^wallet\.'
             data:
               $ref: '#/components/schemas/WalletEventData'
 
     WalletEventData:
       type: object
       additionalProperties: false
-      required: [wallet_id, network_id]
+      required: [wallet_id, network_id, network, external_id, credit_id, asset_id, asset, amount, tx_hash]
       properties:
         wallet_id:
           type: string
           format: uuid
-          description: The customer address, the same as aggregate_id.
+          description: The customer address, as getWallet reads it.
         network_id:
           type: string
           format: uuid
           description: The network's id, as listNetworks reports it.
+        network:
+          type: string
+          minLength: 1
+          description: The network's code, such as tron.
         external_id:
           type: string
-          description: Only in wallet.deposit_credited.
+          description: Your reference for the customer, as you sent it to createWallet.
         credit_id:
           type: string
           format: uuid
-          description: The operator's credit. Only in wallet.deposit_credited; apply each credit_id once.
-        amounts:
-          type: array
-          items:
-            type: object
-            additionalProperties: false
-            required: [asset_id, amount]
-            properties:
-              asset_id:
-                type: string
-                format: uuid
-              amount:
-                type: string
-                pattern: '^(?:[1-9][0-9]*(?:\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)$'
-                description: A decimal string in the asset's own units, above zero.
-          description: What the operator credited to the customer per asset. Only in wallet.deposit_credited.
-        tx_hash:
+          description: >-
+            The operator's credit, the same in both events: add each credit_id once on wallet.deposit_credited, and
+            take it back once on wallet.deposit_credit_reversed.
+        asset_id:
+          type: string
+          format: uuid
+          description: The asset's id, as listAssets reports it.
+        asset:
           type: string
           minLength: 1
+          description: The asset's code, such as usdt. Two assets of one network can share a code; asset_id names the one.
+        amount:
+          type: string
+          pattern: '^(?:[1-9][0-9]*(?:\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)$'
+          description: What the operator credited to the customer, a decimal string in the asset's own units, above zero.
+        tx_hash:
+          type: [string, 'null']
+          minLength: 1
+          description: The transaction the money came in, when the operator found it; otherwise null.
+        reason:
+          type: string
+          enum: [superseded_by_chain_effect, operator_reversal]
           description: >-
-            The transaction the money came in, when the operator found it. Only in
-            wallet.deposit_credited, and not always there.
+            Only in wallet.deposit_credit_reversed: superseded_by_chain_effect when the payment transaction_id
+            names was recorded after the credit, operator_reversal when the operator reversed it.
+        transaction_id:
+          type: [string, 'null']
+          format: uuid
+          description: >-
+            Only in wallet.deposit_credit_reversed: the payment that repeated the credit, as getTransaction reads
+            it, or null for operator_reversal.
 
     EndpointEvent:
       allOf:
         - $ref: '#/components/schemas/EventEnvelope'
         - properties:
-            aggregate_type:
-              const: webhook_endpoint
+            type:
+              pattern: '^endpoint\.'
             data:
               $ref: '#/components/schemas/EndpointEventData'
 
@@ -655,14 +638,14 @@ components:
         endpoint_id:
           type: string
           format: uuid
-          description: The endpoint the test was sent to, the same as aggregate_id.
+          description: The endpoint the test was sent to.
 
     TransactionEvent:
       allOf:
         - $ref: '#/components/schemas/EventEnvelope'
         - properties:
-            aggregate_type:
-              const: chain_transaction
+            type:
+              pattern: '^transaction\.'
             data:
               $ref: '#/components/schemas/TransactionEventData'
 
@@ -674,7 +657,7 @@ components:
         transaction_id:
           type: string
           format: uuid
-          description: The transaction, the same as aggregate_id.
+          description: The transaction, as getTransaction reads it.
         network_id:
           type: string
           format: uuid
@@ -768,8 +751,8 @@ components:
       allOf:
         - $ref: '#/components/schemas/EventEnvelope'
         - properties:
-            aggregate_type:
-              const: withdrawal
+            type:
+              pattern: '^payout\.'
             data:
               $ref: '#/components/schemas/PayoutEventData'
 
@@ -784,7 +767,7 @@ components:
         payout_id:
           type: string
           format: uuid
-          description: The payout's id, as getPayout takes it; the same as aggregate_id.
+          description: The payout's id, as getPayout takes it.
         external_id:
           type: string
           minLength: 1

@@ -43,7 +43,7 @@ A customer's balance is the sum of their amounts. Applied this way, it ends wher
 
 ### Credits by an operator
 
-A customer address can receive money no payment event reports, such as a transfer made from inside a contract. The install reads every customer address on chain and shows such a gap to the operator, who may credit it. Each credit sends `wallet.deposit_credited`, with a `credit_id` and the `amounts` credited. Add each `credit_id` to the customer once, beside their payment amounts. When the operator found the transaction, `tx_hash` names it: if a later `transaction.confirmed` reports that same transaction, credit only one of the two. The install raises that double count to the operator as an alarm too.
+A customer address can receive money no payment event reports, such as a transfer made from inside a contract. The install reads every customer address on chain and shows such a gap to the operator, who may credit it. Each credit sends `wallet.deposit_credited`, with a `credit_id`, the `asset` and the `amount` credited. Add each `credit_id` to the customer once, beside their payment amounts. When the operator found the transaction, `tx_hash` names it. If the install later reads that same money as a payment, it sends `transaction.confirmed` for the payment and takes the credit back with `wallet.deposit_credit_reversed`, which carries the same `credit_id`: subtract that credit once. The operator can reverse a credit counted twice the same way.
 
 ## Amounts
 

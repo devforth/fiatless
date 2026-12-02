@@ -139,7 +139,7 @@ var (
 		"internal/confirmationworker/outbound_reorg.go":         2, // payout.reorg_*: the caller returns first
 		"internal/confirmationworker/outbound_reorg_outcome.go": 1, // payout.*: the caller returns first
 		"internal/confirmationworker/processor.go":              2, // transaction.*
-		"internal/ops/deposit_gap_credit.go":                    1, // wallet.deposit_credited
+		"internal/depositrecon/recon.go":                        1, // wallet.deposit_credited and wallet.deposit_credit_reversed
 		"internal/ops/reorg_case.go":                            1, // payout.failed again only once announced
 		"internal/repositories/webhook_deliveries.go":           1, // an endpoint's test event
 	}

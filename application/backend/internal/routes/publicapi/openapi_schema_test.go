@@ -55,10 +55,10 @@ var openAPIOperationBodies = map[string]openAPIBodies{
 	"listNetworks":     {responses: map[string]any{"200": pageEnvelope[networkResponse]{}}},
 	"listAssets":       {responses: map[string]any{"200": pageEnvelope[assetResponse]{}}},
 	"listRates":        {responses: map[string]any{"200": ratesResponse{}}},
-	"createWallet":     {request: createWalletRequest{}, responses: map[string]any{"201": walletResponse{}}},
+	"createWallet":     {request: createWalletRequest{}, responses: map[string]any{"200": walletResponse{}, "201": walletResponse{}}},
 	"listWallets":      {responses: map[string]any{"200": pageEnvelope[walletResponse]{}}},
 	"getWallet":        {responses: map[string]any{"200": walletResponse{}}},
-	"listBalances":     {responses: map[string]any{"200": projectBalancesResponse{}}},
+	"listBalances":     {responses: map[string]any{"200": balancesResponse{}}},
 	"listTransactions": {responses: map[string]any{"200": pageEnvelope[transactionResponse]{}}},
 	"getTransaction":   {responses: map[string]any{"200": transactionResponse{}}},
 	"createPayout":     {request: createWithdrawalRequest{}, responses: map[string]any{"202": withdrawalResponse{}}},
@@ -178,7 +178,7 @@ func TestOpenAPISchemaCheckFailsOnAWrongTable(t *testing.T) {
 			table["getWallet"] = openAPIBodies{responses: map[string]any{"200": withdrawalResponse{}}}
 		}, []string{
 			"GET /wallets/{id} 200.amount: Go sends it, the spec does not document it",
-			"GET /wallets/{id} 200.asset_ids: the spec documents it, Go has no such field",
+			"GET /wallets/{id} 200.assets: the spec documents it, Go has no such field",
 		}},
 		{"a documented operation without a row", func(table map[string]openAPIBodies) {
 			delete(table, "listNetworks")

@@ -165,7 +165,7 @@ func TestAdoptingARevisionRebuildsTheHistoryLane(t *testing.T) {
 				Adapter: stubAdapter{key: historybackfill.AdapterKey{
 					BlockchainID: blockchainID, Provider: stubProvider, Stream: stubStream,
 				}},
-				Plan: historybackfill.ActivationPlan{
+				Plan: historybackfill.EnrollmentPlan{
 					BlockchainID: blockchainID, CheckpointStream: stubStream,
 					CheckpointMaxAge: time.Hour, MaxAttempts: 3,
 					Streams: []historybackfill.StreamPlan{{

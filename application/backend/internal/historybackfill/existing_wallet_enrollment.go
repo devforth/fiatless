@@ -40,7 +40,7 @@ type enrollmentCandidate struct {
 }
 
 // Deposit wallets are enrolled before main wallets: their history gates sweeping.
-func (e *ActivationEnqueuer) EnqueueExistingWallets(
+func (e *EnrollmentEnqueuer) EnqueueExistingWallets(
 	ctx context.Context,
 	db *gorm.DB,
 	blockchainIDs []uuid.UUID,
@@ -112,7 +112,7 @@ func (e *ActivationEnqueuer) EnqueueExistingWallets(
 
 // One transaction a network: its boundary is frozen once, under one checkpoint lock, for every wallet it enrolls,
 // so a burst of new wallets takes the lock once, not once a wallet.
-func (e *ActivationEnqueuer) enrollNetwork(
+func (e *EnrollmentEnqueuer) enrollNetwork(
 	ctx context.Context, db *gorm.DB, network uuid.UUID, certifiable, deposits bool, budget int,
 ) (int, int, error) {
 	enrolled, failed := 0, 0
@@ -370,7 +370,7 @@ func enrollmentFailureCode(cause error) (string, bool, bool) {
 	return "history_enrollment_failed", true, false
 }
 
-func (e *ActivationEnqueuer) validateExistingWalletEnrollment(
+func (e *EnrollmentEnqueuer) validateExistingWalletEnrollment(
 	ctx context.Context,
 	db *gorm.DB,
 	blockchainIDs []uuid.UUID,

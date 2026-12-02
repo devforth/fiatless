@@ -140,7 +140,7 @@ func composeHistory(
 	if err != nil {
 		return nil, fmt.Errorf("compose XRPL history adapter: %w", err)
 	}
-	plan := historyxrpl.ActivationPlan(
+	plan := historyxrpl.EnrollmentPlan(
 		network.BlockchainID, chainruntime.HistoryCheckpointMaximumAge,
 		historybackfill.MaxAttempts)
 	plan.Freshness = network.Freshness
