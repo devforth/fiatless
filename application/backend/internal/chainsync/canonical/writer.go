@@ -58,20 +58,6 @@ func WithAddressMode(blockchainID uuid.UUID, mode AddressMode) Option {
 	}
 }
 
-// Every batch, even an empty one, verifies the head still selects this policy version.
-func WithExpectedConfirmationPolicy(blockchainID, policyID uuid.UUID, version int64) Option {
-	return func(writer *Writer) error {
-		if blockchainID == uuid.Nil || policyID == uuid.Nil || version <= 0 {
-			return fmt.Errorf("%w: expected confirmation policy identity is invalid", ErrInvalidBatch)
-		}
-		if _, exists := writer.expectedPolicies[blockchainID]; exists {
-			return fmt.Errorf("%w: expected confirmation policy for blockchain %s is configured more than once", ErrInvalidBatch, blockchainID)
-		}
-		writer.expectedPolicies[blockchainID] = confirmationPolicyRef{ID: policyID, Version: version}
-		return nil
-	}
-}
-
 // When Write returns it, the monetary batch has already rolled back.
 type ContentConflictError struct {
 	BlockchainID         uuid.UUID
@@ -96,10 +82,9 @@ func (e *ContentConflictError) Error() string {
 func (e *ContentConflictError) Unwrap() error { return ErrContentConflict }
 
 type Writer struct {
-	db               *gorm.DB
-	addressModes     map[uuid.UUID]AddressMode
-	expectedPolicies map[uuid.UUID]confirmationPolicyRef
-	conflictTimeout  time.Duration
+	db              *gorm.DB
+	addressModes    map[uuid.UUID]AddressMode
+	conflictTimeout time.Duration
 }
 
 // Exact address matching is the default; EVM networks must opt into AddressCaseInsensitive.
@@ -108,10 +93,9 @@ func NewWriter(db *gorm.DB, options ...Option) (*Writer, error) {
 		return nil, errors.New("canonical writer database is required")
 	}
 	writer := &Writer{
-		db:               db,
-		addressModes:     make(map[uuid.UUID]AddressMode),
-		expectedPolicies: make(map[uuid.UUID]confirmationPolicyRef),
-		conflictTimeout:  defaultConflictWriteTimeout,
+		db:              db,
+		addressModes:    make(map[uuid.UUID]AddressMode),
+		conflictTimeout: defaultConflictWriteTimeout,
 	}
 	for _, option := range options {
 		if option == nil {
@@ -411,11 +395,6 @@ type policySnapshot struct {
 	RequiredConfirmationCount *int64
 }
 
-type confirmationPolicyRef struct {
-	ID      uuid.UUID
-	Version int64
-}
-
 func (w *Writer) writePrepared(ctx context.Context, tx *gorm.DB, batch preparedBatch) (Result, error) {
 	assetSpecs, err := loadAssetSpecs(tx, batch.BlockchainID, batch.AllowlistRevision, batch.Transactions)
 	if err != nil {
@@ -427,14 +406,6 @@ func (w *Writer) writePrepared(ctx context.Context, tx *gorm.DB, batch preparedB
 	policy, err := loadPolicySnapshot(tx, batch.BlockchainID)
 	if err != nil {
 		return Result{}, err
-	}
-	if expected, pinned := w.expectedPolicies[batch.BlockchainID]; pinned &&
-		(policy.ID != expected.ID || policy.Version != expected.Version) {
-		return Result{}, fmt.Errorf(
-			"%w: blockchain %s confirmation policy head drifted from %s/v%d to %s/v%d",
-			ErrInvalidBatch, batch.BlockchainID,
-			expected.ID, expected.Version, policy.ID, policy.Version,
-		)
 	}
 	if len(batch.Transactions) == 0 {
 		return Result{}, nil
