@@ -93,6 +93,7 @@ import PageHeader from "./PageHeader.vue";
 import ProgressDots from "./ProgressDots.vue";
 import StatusMark from "./StatusMark.vue";
 import { can } from "./can";
+import { consoleReply } from "./shared/api";
 import { EXPLORER_TX_ANNOTATION } from "./addressDisplay";
 import { formatAssetAmount } from "./exactDecimal";
 import { FAIL_PAYOUT_DOOR, offersFailPayout } from "./failPayout";
@@ -168,8 +169,8 @@ async function readShortfall(payout: Row) {
     return;
   }
   try {
-    const response = await fetch(`/admin/api/withdrawals/${encodeURIComponent(String(payout.id))}/shortfall`, { cache: "no-store", signal: AbortSignal.timeout(15000) });
-    const body = response.ok ? await response.json() : null;
+    const reply = await consoleReply("GET", `/withdrawals/${encodeURIComponent(String(payout.id))}/shortfall`);
+    const body = reply.ok ? (reply.body as any) : null;
     short.value = Array.isArray(body?.shortfalls) ? body.shortfalls[0] ?? null : null;
     canTopUp.value = body?.can_top_up === true;
     waitingReason.value = typeof body?.waiting_reason === "string" ? body.waiting_reason : null;

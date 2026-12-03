@@ -1,7 +1,8 @@
 import express from "express";
 import AdminForth from "adminforth";
-import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
-import { CONSOLE_API_BASE, isUuid, onMainnet, requireAction } from "./fiatless.js";
+import type { AdminRuntimeMode } from "../runtimeAdmission.js";
+import { isUuid } from "./fiatless.js";
+import { refused, route } from "./route.js";
 import { CATALOG_ASSETS_SQL } from "./catalog.js";
 import { CHECKPOINT_SQL } from "./overview.js";
 import { runningAssets, type RunningAsset } from "./publicApi.js";
@@ -107,93 +108,70 @@ function chosenNetwork(options: Options, coinId: string | undefined, networkId: 
   return { found: true as const, network: networkId !== undefined || carrying.length === 1 ? carrying[0] : null };
 }
 
-export function initReceiveApi(app: express.Application, admin: AdminForth) {
+export function initReceiveApi(app: express.Application, admin: AdminForth, mode: AdminRuntimeMode) {
   const query = async (sql: string, params: unknown[] = []) =>
     (await admin.resource("wallets").dataConnector.client.query(sql, params)).rows as Row[];
-  const auditEvents = () => admin.resource("audit_events") as unknown as ConsoleAuditSink;
   // DB and backend errors can name columns, roles and hosts: log the cause, show a state.
-  const unavailable = (res: express.Response, what: string, error: unknown) => {
+  const unavailable = (what: string, error: unknown) => {
     console.error(`receive ${what} failed: ${error instanceof Error ? error.message : String(error)}`);
-    res.status(503).json({ error: `The receive ${what} are unavailable` });
+    return `The receive ${what} are unavailable`;
   };
 
-  app.get(
-    `${CONSOLE_API_BASE}/receive/options`,
-    admin.express.authorize(
-      requireAction("custom:treasury.receive", async (req, res) => {
-        res.setHeader("Cache-Control", "no-store");
-        const { coin_id: coinId, network_id: networkId } = ((req as unknown as express.Request).query ?? {}) as Row;
-        for (const value of [coinId, networkId]) {
-          if (value !== undefined && !isUuid(value)) {
-            res.status(400).json({ error: "coin_id and network_id must be uuids" });
-            return;
-          }
-        }
-        let options: Options;
-        try {
-          const [catalog, running, networks, statuses, checkpoints] = await Promise.all([
-            query(CATALOG_ASSETS_SQL, [onMainnet(), null]), runningAssets(), query(RECEIVE_NETWORKS_SQL),
-            query(RECEIVE_STATUS_SQL), query(CHECKPOINT_SQL),
-          ]);
-          options = receiveOptions(activeAssets(catalog, running), networks, statuses, checkpoints);
-        } catch (error: unknown) {
-          unavailable(res, "options", error);
-          return;
-        }
-        if (coinId === undefined && networkId === undefined) {
-          res.json({ networks: options, address: null });
-          return;
-        }
-        const chosen = chosenNetwork(options, coinId as string | undefined, networkId as string | undefined);
-        if (!chosen.found) {
-          res.status(404).json({ error: "No treasury here receives that" });
-          return;
-        }
-        if (chosen.network === null) {
-          res.json({ networks: options, address: null });
-          return;
-        }
-        const target = String(chosen.network.network_id);
-        // Each address shown is audited first; a row that cannot be written shows nothing.
-        const recorded = await guardWithAudit(auditEvents(), {
-          adminUser: req.adminUser as never,
-          action: "treasury.receive",
-          targetType: "blockchain",
-          targetId: target,
-          after: { coin_id: coinId ?? null },
-        });
-        if (!recorded.ok) {
-          res.status(503).json({ error: recorded.error });
-          return;
-        }
-        try {
-          const [row] = await query(RECEIVE_ADDRESS_SQL, [target]);
-          res.json({ networks: options, address: row ? { network_id: target, address: row.address } : null });
-        } catch (error: unknown) {
-          unavailable(res, "options", error);
-        }
-      }),
-    ),
-  );
+  // Each address shown is audited first; a row that cannot be written shows nothing. A list alone reveals none.
+  route(app, admin, {
+    method: "get", path: "/receive/options", key: "custom:treasury.receive",
+    parse: async (req) => {
+      const { coin_id: coinId, network_id: networkId } = (req.query ?? {}) as Row;
+      if ([coinId, networkId].some((value) => value !== undefined && !isUuid(value))) {
+        return refused("coin_id and network_id must be uuids");
+      }
+      let options: Options;
+      try {
+        const [catalog, running, networks, statuses, checkpoints] = await Promise.all([
+          query(CATALOG_ASSETS_SQL, [mode === "mainnet", null]), runningAssets(), query(RECEIVE_NETWORKS_SQL),
+          query(RECEIVE_STATUS_SQL), query(CHECKPOINT_SQL),
+        ]);
+        options = receiveOptions(activeAssets(catalog, running), networks, statuses, checkpoints);
+      } catch (error: unknown) {
+        return refused(unavailable("options", error), 503);
+      }
+      if (coinId === undefined && networkId === undefined) return { ok: true, value: { options, target: null, coinId: null } };
+      const chosen = chosenNetwork(options, coinId as string | undefined, networkId as string | undefined);
+      if (!chosen.found) return refused("No treasury here receives that", 404);
+      const target = chosen.network === null ? null : String(chosen.network.network_id);
+      return { ok: true, value: { options, target, coinId: (coinId as string | undefined) ?? null } };
+    },
+    audit: ({ target, coinId }) =>
+      target === null ? null : { action: "treasury.receive", targetType: "blockchain", targetId: target, after: { coin_id: coinId } },
+    handle: async ({ res, value: { options, target } }) => {
+      if (target === null) {
+        res.json({ networks: options, address: null });
+        return;
+      }
+      try {
+        const [row] = await query(RECEIVE_ADDRESS_SQL, [target]);
+        res.json({ networks: options, address: row ? { network_id: target, address: row.address } : null });
+      } catch (error: unknown) {
+        res.status(503).json({ error: unavailable("options", error) });
+      }
+    },
+  });
 
-  app.get(
-    `${CONSOLE_API_BASE}/receive/arrivals`,
-    admin.express.authorize(
-      requireAction("custom:balances.read", async (_req, res) => {
-        res.setHeader("Cache-Control", "no-store");
-        try {
-          const rows = await query(RECEIVE_ARRIVALS_SQL);
-          res.json({
-            arrivals: rows.map((row) => ({
-              id: row.chain_transaction_id, asset_id: row.chain_asset_id, network_id: row.blockchain_id,
-              chain_name: row.chain_name, network: row.network, symbol: row.symbol, amount: row.amount,
-              stage: arrivalStage(row.state, row.counted),
-            })),
-          });
-        } catch (error: unknown) {
-          unavailable(res, "arrivals", error);
-        }
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "get", path: "/receive/arrivals", key: "custom:balances.read",
+    handle: async ({ res }) => {
+      try {
+        const rows = await query(RECEIVE_ARRIVALS_SQL);
+        res.json({
+          arrivals: rows.map((row) => ({
+            id: row.chain_transaction_id, asset_id: row.chain_asset_id, network_id: row.blockchain_id,
+            chain_name: row.chain_name, network: row.network, symbol: row.symbol, amount: row.amount,
+            stage: arrivalStage(row.state, row.counted),
+          })),
+        });
+      } catch (error: unknown) {
+        res.status(503).json({ error: unavailable("arrivals", error) });
+      }
+    },
+  });
 }

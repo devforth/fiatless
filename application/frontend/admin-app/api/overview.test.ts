@@ -11,7 +11,7 @@ import {
   TREASURY_FUNDS_CODES,
   initOverviewApi,
 } from "./overview.js";
-import { CONSOLE_API_BASE } from "./fiatless.js";
+import { CONSOLE_API_BASE, useBackend } from "./fiatless.js";
 import { ASK_TO_TOP_UP, TOP_UP } from "../custom/treasuryReceive.js";
 import { PAYOUT_WAITING_CODES, withdrawalView } from "../custom/withdrawalState.js";
 
@@ -35,7 +35,7 @@ function harness(
       return query(sql);
     } } } }),
   };
-  initOverviewApi(app as never, admin as never);
+  initOverviewApi(app as never, admin as never, "testnet");
   async function get(route: string, permissions: string[], query = {}) {
     const captured = { status: 200, body: {} as any, headers: {} as Record<string, string> };
     const res = {
@@ -44,17 +44,15 @@ function harness(
       setHeader(key: string, value: string) { captured.headers[key] = value; return res; },
     };
     const realFetch = globalThis.fetch;
-    const realKey = process.env.FIATLESS_API_KEY;
     globalThis.fetch = (async (url: string) => { fetched.push(String(url)); return backend(); }) as never;
-    process.env.FIATLESS_API_KEY = "console-service-key";
+    useBackend({ url: "http://localhost:8080", key: "console-service-key" });
     try {
       await routes.get(`${CONSOLE_API_BASE}/overview/${route}`)!(
         { adminUser: { permissions }, query }, res,
       );
     } finally {
       globalThis.fetch = realFetch;
-      if (realKey === undefined) delete process.env.FIATLESS_API_KEY;
-      else process.env.FIATLESS_API_KEY = realKey;
+      useBackend(null);
     }
     return captured;
   }

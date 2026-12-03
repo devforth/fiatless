@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { initConsumedPayoutApi } from "./consumedPayout.js";
-import { CONSOLE_API_BASE } from "./fiatless.js";
+import { CONSOLE_API_BASE, useBackend } from "./fiatless.js";
 import { CONSUMED_NONCE_DOOR, consumedNonceRefusal, offersConsumedNonceExit } from "../custom/consumedNonce.js";
 
 const PAYOUT = "9a3a5fae-7b44-4c5b-8d4f-5c4a2c6bbe8d";
@@ -54,15 +54,13 @@ function harness(audit: { ok: boolean; error?: string } = { ok: true }, upstream
       end() { return res; },
     };
     const realFetch = globalThis.fetch;
-    const realKey = process.env.FIATLESS_API_KEY;
     globalThis.fetch = fetchStub as never;
-    process.env.FIATLESS_API_KEY = "console-service-key";
+    useBackend({ url: "http://localhost:8080", key: "console-service-key" });
     try {
       await routes.get(ROUTE)!({ query: {}, params: {}, body: {}, ...req }, res);
     } finally {
       globalThis.fetch = realFetch;
-      if (realKey === undefined) delete process.env.FIATLESS_API_KEY;
-      else process.env.FIATLESS_API_KEY = realKey;
+      useBackend(null);
     }
     return captured;
   }

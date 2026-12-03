@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { initTreasuryApi } from "./treasury.js";
-import { CONSOLE_API_BASE } from "./fiatless.js";
+import { CONSOLE_API_BASE, useBackend } from "./fiatless.js";
 
 const NETWORK = "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11";
 const ASSET = "6d0d2c7b-4e11-4f2e-9a1c-2f1d9f388b5a";
@@ -60,15 +60,13 @@ function harness(audit: { ok: boolean; error?: string } = { ok: true }, upstream
       end() { return res; },
     };
     const realFetch = globalThis.fetch;
-    const realKey = process.env.FIATLESS_API_KEY;
     globalThis.fetch = fetchStub as never;
-    process.env.FIATLESS_API_KEY = "console-service-key";
+    useBackend({ url: "http://localhost:8080", key: "console-service-key" });
     try {
       await routes.get(route)!({ query: {}, params: {}, body: {}, ...req }, res);
     } finally {
       globalThis.fetch = realFetch;
-      if (realKey === undefined) delete process.env.FIATLESS_API_KEY;
-      else process.env.FIATLESS_API_KEY = realKey;
+      useBackend(null);
     }
     return captured;
   }

@@ -61,7 +61,7 @@ import {
   APPROVAL_MODES, LIMIT_FIELDS, PAYOUT_LIMITS_DOOR, approvalSettingsOf, limitError, parseApprovalSettings,
   type ApprovalSettings,
 } from "./payoutApproval";
-import { errorMessageOf } from "./withdrawalForm";
+import { consoleReply, errorMessageOf } from "./shared/api";
 
 onMounted(() => setPageTitle("Payout approval"));
 
@@ -100,8 +100,8 @@ async function read() {
   if (!mayConfigure.value) return;
   state.value = "loading";
   try {
-    const response = await fetch("/admin/api/payout-approval", { cache: "no-store", signal: AbortSignal.timeout(15000) });
-    const read = response.ok ? approvalSettingsOf(await response.json()) : null;
+    const reply = await consoleReply("GET", "/payout-approval");
+    const read = reply.ok ? approvalSettingsOf(reply.body) : null;
     if (!read) throw new Error("unreadable");
     fill(read);
     state.value = "ready";
@@ -122,17 +122,13 @@ async function save() {
   saving.value = true;
   failure.value = "";
   try {
-    const response = await fetch("/admin/api/payout-approval", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(checked.value),
-      cache: "no-store", signal: AbortSignal.timeout(15000),
-    });
-    const answer: unknown = await response.json().catch(() => null);
-    const saved = response.ok ? approvalSettingsOf(answer) : null;
+    const reply = await consoleReply("POST", "/payout-approval", checked.value);
+    const saved = reply.ok ? approvalSettingsOf(reply.body) : null;
     if (saved) {
       fill(saved);
       live.value = "Saved. The next payout follows these settings.";
     } else {
-      failure.value = errorMessageOf(answer, response.status);
+      failure.value = errorMessageOf(reply.body, reply.status);
     }
   } catch {
     failure.value = "The request did not complete. Reload the page to see what is saved.";

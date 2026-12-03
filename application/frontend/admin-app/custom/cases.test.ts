@@ -213,7 +213,7 @@ test("a sweep's case waits among the payouts' with its kind as a tag and the run
   const SWEEP = "5e0c7a1b-2d3f-4a5b-8c9d-0e1f2a3b4c5d";
   const sweepCase = { ...nonceCase, id: "c9", withdrawal_id: { label: SWEEP, pk: SWEEP }, _move_kind: "sweep" };
   const [held] = payoutCaseRows({ reconciliation: [sweepCase], reorg: [], payouts, networks: NETWORKS, viewer: ADMIN, now: NOW });
-  assert.deepEqual([held.tab, held.title, held.tag, held.amount, held.word, held.action], ["payouts", "5e0c7a1b", "Sweep", "—", "Needs you", null]);
+  assert.deepEqual([held.tab, held.title, held.tag, held.amount, held.word, held.action], ["outgoing", "5e0c7a1b", "Sweep", "—", "Needs you", null]);
   assert.deepEqual(held.link, { text: "What to do", href: `${RUNBOOK_BASE}#outboundreconciliationneedsanoperator` });
   assert.deepEqual(facts(held), { Reason: "Another transaction took its nonce", "Last check": "2 min ago", "Sweep ID": "5e0c7a…4c5d" });
   const [topUp] = payoutCaseRows({ reconciliation: [], networks: NETWORKS, viewer: ADMIN, now: NOW, payouts,
@@ -231,13 +231,13 @@ test("a sweep's case waits among the payouts' with its kind as a tag and the run
 test("the page opens for the case lists' keys only; each tab for the keys its own reads need", () => {
   assert.deepEqual([...CASES_PAGE_KEYS], [...DOOR_GATED_PAGES["/cases"]]);
   const tabs = (...keys: string[]) => caseTabsFor(viewer(...keys)).map((tab) => tab.id);
-  assert.deepEqual(tabs("*"), ["payouts", "treasury", "gaps", "arrivals"]);
+  assert.deepEqual(tabs("*"), ["outgoing", "treasury", "gaps", "arrivals"]);
   // A merchant reads balances and payouts, but not one case list: no page, so no tab.
   assert.deepEqual(tabs("custom:balances.read", "withdrawals:list", "payments:list"), []);
   assert.deepEqual(tabs("deposit_gaps:list"), ["gaps"]);
   assert.deepEqual(tabs("deposit_gaps:list", "custom:balances.read", "chain_transactions:list"), ["treasury", "gaps", "arrivals"]);
-  assert.deepEqual(tabs("outbound_canonical_reorg_cases:list"), ["payouts"]);
-  assert.deepEqual(tabs("outbound_reconciliation_cases:list"), ["payouts"]);
+  assert.deepEqual(tabs("outbound_canonical_reorg_cases:list"), ["outgoing"]);
+  assert.deepEqual(tabs("outbound_reconciliation_cases:list"), ["outgoing"]);
 });
 
 test("every status a case list can hold is open or closed, never both", () => {
@@ -258,7 +258,7 @@ test("a tab counts its open cases; the filters pick what the table shows", () =>
     ...gapRows({ ...read, gaps: [gap, { ...gap, id: "g9", status: "credited", closed_at: "2026-11-20T12:04:00Z" }] }),
     ...arrivalRows({ arrivals: [arrival], viewer: ADMIN, now: NOW }),
   ];
-  assert.deepEqual(openCounts(rows), { payouts: 0, treasury: 0, gaps: 1, arrivals: 1 });
+  assert.deepEqual(openCounts(rows), { outgoing: 0, treasury: 0, gaps: 1, arrivals: 1 });
   assert.deepEqual(shownRows(rows, "gaps", "open", "").map((row) => row.record.id), ["g1"]);
   assert.deepEqual(shownRows(rows, "gaps", "closed", "").map((row) => row.record.id), ["g9"]);
   assert.deepEqual(shownRows(rows, "gaps", "all", "").map((row) => row.record.id), ["g1", "g9"]);
@@ -276,8 +276,8 @@ test("the page draws a row's button only from the row's own action, and opens a 
   assert.match(page, /<button v-else-if="row\.action" [^>]*@click="act\(row\)"/);
   assert.equal(page.match(/@click="act\(/g)?.length, 1);
   for (const door of ["fail", "ack", "credit", "decide"]) assert.match(page, new RegExp(`acting\\.action\\.door === '${door}'`), door);
-  // Its one fetch only reads; the AdminForth reads are POSTs to get_resource_data, nothing else.
-  assert.deepEqual(page.match(/\bfetch\([^\n]*/g), ["fetch(url, { cache: \"no-store\", signal: AbortSignal.timeout(15000) });"]);
+  // Its one console call only reads; the AdminForth reads are POSTs to get_resource_data, nothing else.
+  assert.deepEqual(page.match(/\bconsole(?:Get|Post|Reply)\b[^\n]*/g), ["consoleGet } from \"./shared/api\";", "consoleGet<any>(path);"]);
   assert.deepEqual([...new Set(page.match(/path: "[^"]+"/g))], ['path: "/get_resource_data"']);
   assert.doesNotMatch(page, /fail-consumed-nonce|\/credit`|\/acknowledge/);
   assert.match(page, /<template v-if="acting\?\.action">/);
@@ -292,7 +292,7 @@ test("each door checks what its route checks before it posts, to its own route; 
     const door = source(file);
     const send = door.indexOf("async function send");
     const checked = door.indexOf(check, send);
-    assert.ok(send >= 0 && checked > send && checked < door.indexOf("method: \"POST\"", send), `${file} checks before it posts`);
+    assert.ok(send >= 0 && checked > send && checked < door.indexOf("consoleReply(\"POST\"", send), `${file} checks before it posts`);
     assert.ok(door.includes(route), `${file} posts to ${route}`);
   }
   assert.match(source("AcknowledgeIncident.vue"), /await acknowledgeIncident\(props\.incidentId, reason\)/);

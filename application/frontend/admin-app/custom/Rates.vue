@@ -149,10 +149,9 @@ import PageHeader from "./PageHeader.vue";
 import Segmented from "./Segmented.vue";
 import StatusMark from "./StatusMark.vue";
 import { can } from "./can";
-import { CONSOLE_BASE_URL } from "./consoleUrl";
 import { resolveDeploymentMode, runtimeModeMeta } from "./deploymentMode";
 import { excludedPairs, priceRows, providerName, sourceLines, type Rate, type SourceLine, type SourceMark, type SourcesResponse } from "./rates";
-import { answerOf } from "./sweeps";
+import { consoleGet, consolePost } from "./shared/api";
 
 const ICONS = {
   refresh: "M20 11a8 8 0 0 0-14.6-3.5M4 4v4h4M4 13a8 8 0 0 0 14.6 3.5M20 20v-4h-4",
@@ -223,7 +222,7 @@ function flip(line: SourceLine) {
   reason.value = "";
 }
 
-const get = <T>(path: string) => fetch(`${CONSOLE_BASE_URL}/api/${path}`, { cache: "no-store" }).then((response) => answerOf<T>(response));
+const get = <T>(path: string) => consoleGet<T>(`/${path}`);
 
 // quiet: a signal, which keeps the last good prices when the read fails. One asked for during a read runs after it.
 let again = false;
@@ -260,17 +259,7 @@ async function setEnabled(code: string, provider: string, enabled: boolean, why:
   pending.value = `${code}/${provider}`;
   changeError.value = "";
   try {
-    const response = await fetch(`${CONSOLE_BASE_URL}/api/rates/sources`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ coin_code: code, provider, enabled, reason: why }),
-      signal: AbortSignal.timeout(15000),
-    });
-    const body: unknown = await response.json().catch(() => null);
-    if (!response.ok) {
-      const stated = (body as { error?: unknown } | null)?.error;
-      throw new Error(typeof stated === "string" && stated !== "" ? stated : `HTTP ${response.status}`);
-    }
+    await consolePost("/rates/sources", { coin_code: code, provider, enabled, reason: why });
     asking.value = "";
     reason.value = "";
   } catch (cause) {

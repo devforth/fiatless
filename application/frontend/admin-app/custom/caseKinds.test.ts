@@ -28,8 +28,8 @@ test("each kind waits in its own tab, and only the open statuses wait", () => {
     assert.ok(tabs.has(kind.tab), kind.id);
     for (const closed of [...CLOSED_GAP_STATUSES, "resolved", "cancelled"]) assert.ok(!kind.waiting.includes(closed), `${kind.id} waits in ${closed}`);
   }
-  // A sweep's case is a withdrawal's, in Payouts with its tag: there is no Sweeps tab.
-  assert.deepEqual(CASE_TABS.map((tab) => tab.label), ["Payouts", "Treasury", "Deposit gaps", "Arrivals"]);
+  // A sweep's case is a withdrawal's, in Outgoing with its tag: there is no Sweeps tab.
+  assert.deepEqual(CASE_TABS.map((tab) => tab.label), ["Outgoing", "Treasury", "Deposit gaps", "Arrivals"]);
 });
 
 test("the payout kinds split on the nonce exit exactly as the exit door offers it", () => {
@@ -51,9 +51,10 @@ test("a superseded gap reads as closed, and the gap list names every status it c
   assert.equal(status.enum?.find((entry) => entry.value === "superseded")?.label, "Closed");
 });
 
-test("a tab named in a link opens it; anything else opens Payouts", () => {
+test("a tab named in a link opens it; anything else opens Outgoing", () => {
   assert.equal(caseTabOf("treasury"), "treasury");
   assert.equal(caseTabOf("gaps"), "gaps");
-  // An old link to the Sweeps tab opens Payouts, where a sweep's case now is.
-  for (const value of [undefined, null, "", "Treasury", "payouts ", 1, "sweeps"]) assert.equal(caseTabOf(value), "payouts", String(value));
+  assert.equal(caseTabOf("outgoing"), "outgoing");
+  // An old link to the Payouts or the Sweeps tab opens Outgoing, where their cases now are.
+  for (const value of [undefined, null, "", "Treasury", "payouts", "outgoing ", 1, "sweeps"]) assert.equal(caseTabOf(value), "outgoing", String(value));
 });

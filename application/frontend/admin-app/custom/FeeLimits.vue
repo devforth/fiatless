@@ -18,7 +18,7 @@
 import { computed, ref } from "vue";
 import { Dialog, Input } from "@/afcl";
 import { can } from "./can";
-import { errorMessageOf } from "./withdrawalForm";
+import { consolePost } from "./shared/api";
 import { FEE_POLICY_DOOR, feeLimitsInput, feeLimitsPayload, type FeePolicy } from "./feeLimits";
 
 // `policy` is the parent's read of the network's newest revision; the parent re-reads it on "changed".
@@ -50,13 +50,9 @@ async function save() {
   pending.value = true;
   error.value = "";
   try {
-    const response = await fetch(`/admin/api/networks/${encodeURIComponent(props.networkId)}/fee-policy`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(15000),
-      body: JSON.stringify({ ...built.payload, change_reason: reason.value.trim() }),
-    });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(errorMessageOf(body, response.status));
-    saved.value = `Saved as revision ${body.revision}. It applies when the api restarts.`;
+    const body = await consolePost<{ revision?: unknown } | null>(`/networks/${encodeURIComponent(props.networkId)}/fee-policy`,
+      { ...built.payload, change_reason: reason.value.trim() });
+    saved.value = `Saved as revision ${body?.revision}. It applies when the api restarts.`;
     emit("changed");
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : "Could not reach the console.";

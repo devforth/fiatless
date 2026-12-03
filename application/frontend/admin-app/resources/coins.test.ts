@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { withPermissionGates, type ResourceShape } from "../permissions.js";
+import { useBackend } from "../api/fiatless.js";
 
 const resource = (await import("./coins.js")).default;
 const hook = (resource.hooks as any).create.beforeSave as (params: Record<string, unknown>) => Promise<any>;
@@ -78,11 +79,9 @@ function withMode(t: { after(fn: () => void): void }, mode: string) {
 
 for (const mode of ["testnet", "mainnet"]) test(`on ${mode}, creating a coin: audited first, sent to the backend, AdminForth's own write aborted with the backend's id`, async (t) => {
   withMode(t, mode);
-  const priorKey = process.env.FIATLESS_API_KEY;
-  process.env.FIATLESS_API_KEY = "coins-test-key";
+  useBackend({ url: "http://localhost:8080", key: "coins-test-key" });
   t.after(() => {
-    if (priorKey === undefined) delete process.env.FIATLESS_API_KEY;
-    else process.env.FIATLESS_API_KEY = priorKey;
+    useBackend(null);
   });
 
   const record = {
@@ -189,7 +188,7 @@ for (const mode of ["testnet", "mainnet"]) test(`on ${mode}, creating a coin: au
     throw new TypeError("fetch failed");
   });
   assert.deepEqual(await invoke(creator), { ok: false, error: "Could not reach backend" });
-  delete process.env.FIATLESS_API_KEY;
+  useBackend(null);
   const unreachable = fetchMock.mock.callCount();
   assert.deepEqual(await invoke(creator), { ok: false, error: "Backend API credential is not configured" });
   assert.equal(fetchMock.mock.callCount(), unreachable, "a call went out without a credential");

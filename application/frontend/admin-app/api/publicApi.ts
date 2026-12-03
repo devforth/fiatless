@@ -2,7 +2,7 @@
 // Every answer is copied field by field into the console's own shape, so a public field renamed or removed changes this
 // file and nothing past it; publicApi.test.ts checks each field read and each request field against the specs.
 import express from "express";
-import { callFiatless } from "./fiatless.js";
+import { BACKEND_TIMEOUT_MS, callFiatless } from "./fiatless.js";
 import type { Rate, RateStatus } from "../custom/rates.js";
 import type { CountSubmission, TreasuryAsset, TreasuryNetwork } from "../custom/treasuryCount.js";
 import type { PaymentArrivals } from "../custom/paymentArrivals.js";
@@ -18,7 +18,8 @@ type Json = any;
 /** What a console route sends on: a status and a body in the console's words. */
 export type Answer = { status: number; body: Body };
 
-/** Each published operation the console calls, by its operationId; `rule`: its 409 names why a Count's position is not settled. */
+/** Each published operation the console calls, by its operationId; `rule`: its 409 names why a Count's position is not
+ * settled; `slow`: the backend may take up to two minutes (the browser waits as long). */
 export const OPERATIONS = {
   listAssets: { method: "GET", path: "/assets" },
   listCoins: { method: "GET", path: "/coins" },
@@ -32,7 +33,7 @@ export const OPERATIONS = {
   estimatePayoutFee: { method: "GET", path: "/admin/payouts/fee-estimate" },
   getTreasury: { method: "GET", path: "/admin/treasury" },
   countTreasury: { method: "POST", path: "/admin/treasury/counts", rule: true },
-  failPayout: { method: "POST", path: "/admin/payouts/{id}/fail" },
+  failPayout: { method: "POST", path: "/admin/payouts/{id}/fail", slow: true },
   getPayoutApproval: { method: "GET", path: "/admin/payout-approval" },
   setPayoutApproval: { method: "POST", path: "/admin/payout-approval" },
   approvePayout: { method: "POST", path: "/admin/payouts/{id}/approve" },
@@ -40,9 +41,9 @@ export const OPERATIONS = {
   failConsumedNoncePayout: { method: "POST", path: "/admin/payouts/{id}/fail-consumed-nonce" },
   creditDepositGap: { method: "POST", path: "/admin/deposit-gaps/{id}/credit" },
   reviewUnrequestedArrivals: { method: "GET", path: "/admin/transactions/{id}/unrequested-arrivals" },
-  resolveUnrequestedArrivals: { method: "POST", path: "/admin/transactions/{id}/unrequested-arrivals" },
+  resolveUnrequestedArrivals: { method: "POST", path: "/admin/transactions/{id}/unrequested-arrivals", slow: true },
   listTreasuryBindings: { method: "GET", path: "/admin/treasury-bindings" },
-  startNetworkOver: { method: "POST", path: "/admin/treasury-bindings/{id}/start-over" },
+  startNetworkOver: { method: "POST", path: "/admin/treasury-bindings/{id}/start-over", slow: true },
   listWebhookEndpoints: { method: "GET", path: "/webhook-endpoints" },
   registerWebhookEndpoint: { method: "POST", path: "/webhook-endpoints" },
   updateWebhookEndpoint: { method: "POST", path: "/webhook-endpoints/{id}" },
@@ -52,7 +53,7 @@ export const OPERATIONS = {
   replayWebhookDelivery: { method: "POST", path: "/webhook-deliveries/{id}/replay" },
   getWebhookPrivateAddresses: { method: "GET", path: "/admin/webhooks/private-addresses" },
   setWebhookPrivateAddresses: { method: "POST", path: "/admin/webhooks/private-addresses" },
-} as const satisfies Record<string, { method: "GET" | "POST"; path: string; rule?: true }>;
+} as const satisfies Record<string, { method: "GET" | "POST"; path: string; rule?: true; slow?: true }>;
 
 export type Operation = keyof typeof OPERATIONS;
 
@@ -388,7 +389,8 @@ async function call(operation: Operation, options: CallOptions = {}): Promise<An
   const { method, path } = OPERATIONS[operation];
   const search = options.query?.toString() ?? "";
   const url = `/api/v1${path.replace("{id}", encodeURIComponent(options.id ?? ""))}${search ? `?${search}` : ""}`;
-  const upstream = await callFiatless(url, method, options.body, options.headers);
+  const timeout = "slow" in OPERATIONS[operation] ? BACKEND_TIMEOUT_MS.slow : BACKEND_TIMEOUT_MS.default;
+  const upstream = await callFiatless(url, method, options.body, options.headers, timeout);
   if (!upstream.ok) return { status: upstream.status, body: { error: upstream.error } };
   const { response } = upstream;
   const payload: Json = await response.json().catch(() => null);

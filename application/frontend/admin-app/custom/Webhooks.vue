@@ -170,7 +170,7 @@ import StatusMark from "./StatusMark.vue";
 import WebhookEvents from "./WebhookEvents.vue";
 import { can, canAny } from "./can";
 import { CONSOLE_BASE_URL } from "./consoleUrl";
-import { errorMessageOf } from "./withdrawalForm";
+import { consoleReply, errorMessageOf } from "./shared/api";
 import {
   WEBHOOK_DOORS, allowlistEntryError, choiceChanged, choiceOf, endpointCreated, endpointUrlError, eventGroups, eventsOf, eventsWord,
   hostOf, privateAddressesRequest, shownEntry, unencrypted, type EventChoice, type PrivateAddresses, type WebhookCatalog,
@@ -240,21 +240,16 @@ const settingChanged = computed(() => {
   return setting.value.block !== saved.block || (!setting.value.block && setting.value.allowlist.join(" ") !== saved.allowlist.join(" "));
 });
 
-async function answerOf(response: Response): Promise<{ ok: boolean; status: number; body: unknown }> {
-  const body: unknown = await response.json().catch(() => null);
-  return { ok: response.ok, status: response.status, body };
-}
-const post = (path: string, body: unknown = {}) => fetch(`${CONSOLE_BASE_URL}/api/webhooks/${path}`, {
-  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000),
-}).then(answerOf, () => ({ ok: false, status: 0, body: { error: "The console could not be reached" } }));
+const post = (path: string, body: unknown = {}) => consoleReply("POST", `/webhooks/${path}`, body)
+  .catch((error: unknown) => ({ ok: false, status: 0, body: { error: error instanceof Error ? error.message : "The console could not be reached" } }));
 
 // quiet: after a change, keeping the page on a failed read; an unsaved private-address edit survives it unless asked.
 async function read(quiet = false, keepEdit = quiet) {
   if (!mayRead.value) return;
   try {
-    const response = await fetch(`${CONSOLE_BASE_URL}/api/webhooks`, { cache: "no-store" });
-    const body = (await response.json()) as Answer;
-    if (!response.ok || !Array.isArray(body?.endpoints)) throw new Error("webhooks");
+    const reply = await consoleReply("GET", "/webhooks");
+    const body = reply.body as Answer;
+    if (!reply.ok || !Array.isArray(body?.endpoints)) throw new Error("webhooks");
     const edited = keepEdit && settingChanged.value;
     page.value = body;
     if (!edited) setting.value = { block: body.private_addresses.block, allowlist: [...body.private_addresses.allowlist] };

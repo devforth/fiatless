@@ -29,31 +29,14 @@ import path from "path";
 import { closeApiDocs } from "./api/closedRoutes.js";
 import { initSecurityHeaders } from "./securityHeaders.js";
 import { CONSOLE_STYLES } from "./theme.js";
-import { initInternalApi } from "./api/fiatless.js";
-import { initSweepsApi } from "./api/sweeps.js";
-import { initNetworksApi } from "./api/networks.js";
-import { initOverviewApi } from "./api/overview.js";
-import { initWalletsApi } from "./api/wallets.js";
-import { initCustomerAssetsApi } from "./api/customerAssets.js";
-import { initBitcoinFlowApi } from "./api/bitcoinFlow.js";
-import { initTreasuryIncidentsApi } from "./api/treasuryIncidents.js";
-import { initTreasuryApi } from "./api/treasury.js";
-import { initConsumedPayoutApi } from "./api/consumedPayout.js";
-import { initFailPayoutApi } from "./api/failPayout.js";
-import { initPayoutApprovalApi } from "./api/payoutApproval.js";
-import { initDepositGapsApi } from "./api/depositGaps.js";
-import { initPaymentArrivalsApi } from "./api/paymentArrivals.js";
-import { initQuarantineApi } from "./api/quarantine.js";
-import { initReceiveApi } from "./api/receive.js";
-import { initHoldingsApi } from "./api/holdings.js";
-import { initEvmFeesApi } from "./api/evmFees.js";
-import { initTreasuryBindingApi } from "./api/treasuryBinding.js";
-import { initWebhooksApi } from "./api/webhooks.js";
+import { useBackend } from "./api/fiatless.js";
+import { initConsoleApi } from "./api/routes.js";
+import { auditSources } from "./consoleAudit.js";
 import { registerAssistantHomeTool } from "./api/assistantHome.js";
 import { initLiveUpdates, liveTopicAuth, type LiveRelay } from "./api/live.js";
 import { randomBytes } from "node:crypto";
 import { bootstrapAdminUser, generateBootstrapPassword } from "./bootstrapAdmin.js";
-import { readAdminRuntimeConfig, withoutJit } from "./runtimeAdmission.js";
+import { CONSOLE_PORT, DEFAULT_DOCS_URL, DEVELOPMENT_BACKEND_URL, readAdminRuntimeConfig, withoutJit } from "./runtimeAdmission.js";
 import { checkDatabase } from "./databasePreflight.js";
 import {
   catalogInputFromConfig,
@@ -71,14 +54,19 @@ import { LoginLimit, loginLimitHooks } from "./loginLimit.js";
 import { bundleConsole, pinSpaPackages } from "./spaBundle.js";
 
 const isDirectRun = fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
-// AdminForth imports this module to bundle the SPA; the placeholder URL is never used to connect.
+// AdminForth imports this module to bundle the SPA; the placeholder URL and backend are never used to connect.
 const runtimeConfig = isDirectRun
   ? readAdminRuntimeConfig(process.env)
   : {
       databaseUrl: "postgresql://fiatless_admin@localhost/fiatless",
       mode: "testnet" as const,
+      backend: { url: DEVELOPMENT_BACKEND_URL, key: "" },
+      port: CONSOLE_PORT,
+      docsUrl: DEFAULT_DOCS_URL,
     };
 const appMode = runtimeConfig.mode;
+// One reader of the terminator's header: AdminForth's sign-in limits and every audit row's source.
+const clientIpHeader = clientIpHeaderOf(process.env);
 // The image bundles both plugin sets (Dockerfile): CONSOLE_SPA=assistant bundles the assistant's with a key never sent.
 const assistant = assistantPlugins(
   isDirectRun || process.env.CONSOLE_SPA !== "assistant" ? process.env : { ANTHROPIC_API_KEY: "bundle-only" },
@@ -147,7 +135,7 @@ const CONSOLE_PAGES: {
   // The old case lists open their Cases tab.
   ...["outbound_reconciliation_cases", "outbound_canonical_reorg_cases"].map((resource) => ({
     path: `/resource/${resource}`,
-    component: { file: "@@/Cases.vue", meta: { tab: "payouts" } },
+    component: { file: "@@/Cases.vue", meta: { tab: "outgoing" } },
     meta: { title: "Cases" },
   })),
   {
@@ -320,13 +308,14 @@ export const admin = new AdminForth({
     adminUserAuthorize: [permissionResolvingHook(adminRoles)],
     websocketTopicAuth: liveTopicAuth(adminRoles, consoleSessions, (pk) => admin.getUserByPk(pk)),
     websocketSubscribed: (topic, adminUser) => liveRelay?.resync(topic, adminUser),
-    clientIpHeader: clientIpHeaderOf(process.env),
+    clientIpHeader,
     ...loginLimitHooks(new LoginLimit()),
   },
   customization: {
     // Shows the deployment mode before sign-in; it already travels in the unauthenticated /get_config.
+    // The docs base reaches every page the same way (deploymentMode.ts runtimeDocsUrl).
     loginPageInjections: {
-      panelHeader: { file: "@@/LoginMode.vue", meta: { mode: appMode } },
+      panelHeader: { file: "@@/LoginMode.vue", meta: { mode: appMode, docs: runtimeConfig.docsUrl } },
     },
     brandName: "Fiatless",
     title: "Fiatless",
@@ -399,30 +388,14 @@ async function startAdminApp(): Promise<void> {
   initSecurityHeaders(app, admin);
   closeApiDocs(app, CONSOLE_BASE_URL);
   if (assistant.length === 0) closeAssistant(app, CONSOLE_BASE_URL);
+  // Before every route and AdminForth's own: each audit row written while a request runs names where it came from.
+  app.use(auditSources(clientIpHeader));
   app.use(express.json());
 
-  initInternalApi(app, admin);
-  initSweepsApi(app, admin);
-  initNetworksApi(app, admin);
-  initOverviewApi(app, admin);
-  initWalletsApi(app, admin);
-  initCustomerAssetsApi(app, admin);
-  initBitcoinFlowApi(app, admin, appMode);
-  initTreasuryIncidentsApi(app, admin);
-  initTreasuryApi(app, admin);
-  initConsumedPayoutApi(app, admin);
-  initFailPayoutApi(app, admin);
-  initPayoutApprovalApi(app, admin);
-  initDepositGapsApi(app, admin);
-  initPaymentArrivalsApi(app, admin);
-  initQuarantineApi(app, admin);
-  initReceiveApi(app, admin);
-  initHoldingsApi(app, admin);
-  initEvmFeesApi(app, admin);
-  initTreasuryBindingApi(app, admin);
-  initWebhooksApi(app, admin);
+  useBackend(runtimeConfig.backend);
+  initConsoleApi(app, admin, appMode);
 
-  const port = 3500;
+  const port = runtimeConfig.port;
 
   await checkDatabase(withoutJit(runtimeConfig.databaseUrl));
   await admin.discoverDatabases();

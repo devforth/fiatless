@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 
-import { initInternalApi, type requireAction } from "./fiatless.js";
+import { initInternalApi, } from "./fiatless.js";
+import type { RouteHandler } from "./route.js";
 import type { Rate, RateStatus } from "../custom/rates.js";
 import {
   assetHue,
@@ -210,7 +211,7 @@ test("every coin gets a slot in range, including ones the registry never shipped
 
 // Dropping coin_code from the SELECT fails silently (every asset reads "unrated"), so it is pinned here.
 test("the balances endpoint projects the coin code the valuation joins on", async () => {
-  type Handler = ReturnType<typeof requireAction>;
+  type Handler = RouteHandler;
   let handler: Handler | undefined;
   const authorized = new Set<Handler>();
   let sql = "";
@@ -261,18 +262,18 @@ test("the balances endpoint projects the coin code the valuation joins on", asyn
   assert.deepEqual(result, { balances: [row] });
   assert.match(
     sql,
-    /^\s*coin_code\s*,\s*$/m,
+    /^SELECT [^;]*\bcoin_code\b[^;]*\bFROM public\.wallet_asset_balances\b/,
     "the balances projection no longer selects coin_code; every asset would report as unrated",
   );
   // history_complete must be projected too, or every balance reads as partial.
   assert.match(
     sql,
-    /^\s*history_complete\s*$/m,
+    /^SELECT [^;]*\bhistory_complete\b[^;]*\bFROM public\.wallet_asset_balances\b/,
     "the balances projection no longer selects history_complete",
   );
   assert.match(
     sql,
-    /^\s*history_sync_status\s*,\s*$/m,
+    /^SELECT [^;]*\bhistory_sync_status\b[^;]*\bFROM public\.wallet_asset_balances\b/,
     "the balances projection no longer selects history_sync_status",
   );
 });

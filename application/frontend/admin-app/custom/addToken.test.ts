@@ -42,7 +42,7 @@ test("every listing door shows for a role that holds it, in both modes: no gate 
   assert.match(assets, /const mayAddToken = computed\(\(\) => can\(user\.value, "custom:blockchains\.configure"\) && mayPrices\.value\);/);
   assert.match(assets, /<template v-if="mayAddToken" #actions><AddToken :admin-user="user" trigger="button" @done="refresh\(true\)" \/><\/template>/);
   assert.match(assets, /<li><NewAsset :admin-user="user" @done="refresh\(true\)" \/><\/li>/);
-  assert.match(source("NewAsset.vue"), /fetch\("\/admin\/api\/coins", \{\s*method: "POST"/);
+  assert.match(source("NewAsset.vue"), /consoleReply\("POST", "\/coins", request\.body\)/);
 });
 
 test("the Networks page's one Add menu holds both doors and shows only where a door would open", () => {
@@ -60,16 +60,17 @@ test("the Networks page's one Add menu holds both doors and shows only where a d
   // The Assets page's top bar opens the same dialog from a button; the menu item stays the default.
   assert.match(trigger, /<button v-if="trigger === 'button'" type="button" class="s-btn" aria-haspopup="dialog" @click="openDialog">/);
   assert.match(token, /withDefaults\(defineProps<\{ adminUser\?: unknown; trigger\?: "item" \| "button" \}>\(\), \{ adminUser: undefined, trigger: "item" \}\)/);
-  assert.match(source("AddEVMChain.vue"), /fetch\('\/admin\/api\/networks', \{/);
+  assert.match(source("AddEVMChain.vue"), /consoleReply\('POST', '\/networks', built\.payload\)/);
   assert.match(source("AddEVMChain.vue"), />Starts after the next restart</);
-  assert.match(source("AddToken.vue"), /fetch\(`\/admin\/api\/networks\/\$\{encodeURIComponent\(networkId\.value\)\}\/assets`, postJSON\(admit\.body\)\)/);
+  assert.match(source("AddToken.vue"), /consoleReply\("POST", `\/networks\/\$\{encodeURIComponent\(networkId\.value\)\}\/assets`, admit\.body\)/);
 });
 
-// Each dialog reads a refusal through errorMessageOf: the backend's envelope, or the console's own sentence.
+// Each dialog reads a refusal through errorMessageOf: the backend's envelope, or the console's own sentence, itself or
+// through the shared client's ConsoleError (custom/shared/api.ts).
 test("the token, chain, asset and policy dialogs read every refusal through errorMessageOf", () => {
   for (const file of ["AddToken.vue", "AddEVMChain.vue", "NewAsset.vue", "AssetsPanel.vue", "ConfirmationPolicies.vue"]) {
     const text = source(file);
-    assert.match(text, /errorMessageOf\((body|data|await response\.json\(\)\.catch\(\(\) => null\)), (response|res|created)\.status\)/, file);
+    assert.match(text, /errorMessageOf\((reply|created)\.body, \1\.status\)|\bconsole(Get|Post)\b/, file);
     assert.doesNotMatch(text, /describeErrorText|\b(body|data)\??\.error\b/, file);
   }
   // The coins door answers {data}, as every list does.
@@ -179,10 +180,6 @@ test("202 is an admission in the backend's own words, 200 an asset already there
   const adopted = describeAdmitResult(202, { chain_asset_id: "a", revision: 7, status: "adopted" });
   assert.equal(adopted.ok, true);
   assert.doesNotMatch(adopted.message, /estart|evision/);
-  const stale = describeAdmitResult(202, { chain_asset_id: "a", revision: 7, status: "pending_restart" });
-  assert.equal(stale.ok, true);
-  assert.match(stale.message, /Restart the backend/);
-  assert.doesNotMatch(stale.message, /evision/);
   const already = describeAdmitResult(200, { chain_asset_id: "a", revision: 6, already_admitted: true, status: "admitted" });
   assert.equal(already.ok, true);
   assert.equal(already.message, "Already admitted; nothing changed.");
@@ -234,7 +231,7 @@ test("a coin's price sources are edited on its page, prefilled, and reached from
   assert.match(page, /const mayEdit = computed\(\(\) => can\(core\.adminUser, "custom:coins\.price_sources"\)\);/);
   assert.match(page, /<button v-if="mayEdit && !editing" type="button" class="s-btn" @click="open">Edit price sources<\/button>/);
   assert.match(page, /<RateSources :value="\{ rate_sources: mapping \}" @update:value="draft = \$event\.rate_sources" \/>/);
-  assert.match(page, /fetch\(`\$\{CONSOLE_BASE_URL\}\/api\/coins\/\$\{encodeURIComponent\(String\(props\.record\.id\)\)\}\/rate-sources`/);
+  assert.match(page, /consolePost<unknown>\(`\/coins\/\$\{encodeURIComponent\(String\(props\.record\.id\)\)\}\/rate-sources`/);
   assert.match(source("RateSources.vue"), /reactive<Record<string, string>>\(inputsFromRateSources\(props\.value\)\)/);
   const panel = source("AssetsPanel.vue");
   assert.match(panel, /const mayOpenCoin = computed\(\(\) => can\(props\.adminUser, "coins:show"\)\);/);

@@ -135,6 +135,7 @@ import type { Incident } from "./treasuryIncidents";
 import type { SweepRow } from "./sweeps";
 import type { TreasuryNetwork } from "./treasuryCount";
 import type { Rate } from "./rates";
+import { consoleGet, consoleReply } from "./shared/api";
 
 // Not toneClass: a note is text on a card, so its colour is the tone's word colour.
 const NOTE_TONES: Record<string, string> = { positive: "s-good", warning: "s-warn", negative: "s-bad", neutral: "s-muted" };
@@ -178,8 +179,8 @@ const approvalLine = ref("");
 async function readApproval() {
   if (!can(core.adminUser, PAYOUT_LIMITS_DOOR)) return;
   try {
-    const response = await fetch("/admin/api/payout-approval", { cache: "no-store", signal: AbortSignal.timeout(15000) });
-    approvalLine.value = response.ok ? approvalHomeLine(approvalSettingsOf(await response.json())) : "";
+    const reply = await consoleReply("GET", "/payout-approval");
+    approvalLine.value = reply.ok ? approvalHomeLine(approvalSettingsOf(reply.body)) : "";
   } catch {
     approvalLine.value = "";
   }
@@ -247,21 +248,18 @@ let clock: ReturnType<typeof setInterval> | undefined;
 let chartTimer: ReturnType<typeof setInterval> | undefined;
 let again = false;
 
-const readJSON = (signal: AbortSignal) => async (url: string) => {
-  const response = await fetch(url, { cache: "no-store", signal });
-  if (!response.ok) throw Object.assign(new Error(String(response.status)), { status: response.status });
-  return response.json();
-};
+// The page's own abort (a newer read) beside the client's deadline; a refusal keeps its status (ConsoleError).
+const readJSON = (signal: AbortSignal) => (path: `/${string}`) => consoleGet<any>(path, { signal });
 
-async function readBalances(read: (url: string) => Promise<any>) {
+async function readBalances(read: ReturnType<typeof readJSON>) {
   const reference = can(core.adminUser, "custom:reference.read");
   // The catalog names assets on its own, so a payout line keeps its unit when a balance read fails.
   const named: Promise<AssetInfo[]> = reference ? consoleCatalog(core.adminUser).then((found) => found.assets, () => []) : Promise.resolve([]);
   void named.then((catalog) => { if (catalog.length) assets.value = catalog; });
   const [body, custody, rates, catalog] = await Promise.all([
-    read("/admin/api/overview/treasury"),
-    read("/admin/api/treasury"),
-    reference ? read("/admin/api/rates").then((value) => (Array.isArray(value.data) ? value.data : []) as Rate[]).catch(() => []) : [],
+    read("/overview/treasury"),
+    read("/treasury"),
+    reference ? read("/rates").then((value) => (Array.isArray(value.data) ? value.data : []) as Rate[]).catch(() => []) : [],
     named,
   ]);
   if (!Array.isArray(custody.networks)) throw new Error("no treasuries");
@@ -276,7 +274,7 @@ async function readBalances(read: (url: string) => Promise<any>) {
 async function readHoldings() {
   if (!canBalances.value) return;
   try {
-    holdings.value = await readJSON(AbortSignal.timeout(15000))("/admin/api/holdings");
+    holdings.value = await readJSON(AbortSignal.timeout(15000))("/holdings");
     holdingsError.value = "";
   } catch {
     holdingsError.value = "Could not read the treasury's month";
@@ -289,7 +287,7 @@ async function readSweeps() {
   const read = readJSON(AbortSignal.timeout(15000));
   const found: LatestItem[] = [];
   const outcomes = await Promise.allSettled(cards.value.map(async (card) => {
-    const body = await read(`/admin/api/sweeps?network_id=${encodeURIComponent(card.id)}`);
+    const body = await read(`/sweeps?network_id=${encodeURIComponent(card.id)}`);
     for (const sweep of (Array.isArray(body.sweeps) ? body.sweeps : []) as SweepRow[]) {
       if (sweep.kind === "gas_top_up") continue;
       found.push({ id: sweep.id, network_id: card.id, chain_name: card.chain, network: null, title: card.name, symbol: sweep.symbol,
@@ -316,7 +314,7 @@ async function refresh() {
       () => { balanceError.value = ""; },
       () => { balanceError.value = rows.value.length ? "Could not read balances. Showing the previous read." : "Could not read balances."; },
     ),
-    canPayouts.value && read("/admin/api/overview/attention").then(
+    canPayouts.value && read("/overview/attention").then(
       (body) => {
         payouts.value = Array.isArray(body.withdrawals) ? body.withdrawals : [];
         shortfalls.value = Array.isArray(body.shortfalls) ? body.shortfalls : null;
@@ -325,15 +323,15 @@ async function refresh() {
       },
       () => { attentionError.value = "Could not read payouts."; },
     ),
-    canBalances.value && read("/admin/api/treasury-incidents").then(
+    canBalances.value && read("/treasury-incidents").then(
       (body) => { incidents.value = Array.isArray(body.incidents) ? body.incidents : []; incidentError.value = ""; },
       () => { incidentError.value = "Could not read treasury incidents."; },
     ),
-    canBalances.value && read("/admin/api/treasury-bindings").then(
+    canBalances.value && read("/treasury-bindings").then(
       (body) => { bindings.value = Array.isArray(body.networks) ? body.networks : []; bindingError.value = ""; },
       () => { bindingError.value = "Could not read the treasury bindings."; },
     ),
-    canBalances.value && read("/admin/api/set-aside-items").then(
+    canBalances.value && read("/set-aside-items").then(
       (body) => { setAside.value = Array.isArray(body.items) ? body.items : []; setAsideError.value = ""; },
       () => { setAsideError.value = "Could not read set-aside items."; },
     ),
@@ -353,9 +351,9 @@ async function refreshLatest() {
   latestRequest = new AbortController();
   const read = readJSON(AbortSignal.any([latestRequest.signal, AbortSignal.timeout(15000)]));
   await Promise.all([
-    canPayments.value ? read("/admin/api/overview/latest/payments").then((body) => body.payments ?? []) : [],
-    canPayouts.value ? read("/admin/api/overview/latest/payouts").then((body) => body.payouts ?? []) : [],
-    canBalances.value && withTreasury.value ? read("/admin/api/overview/latest/treasury").then((body) => body.treasury ?? []) : [],
+    canPayments.value ? read("/overview/latest/payments").then((body) => body.payments ?? []) : [],
+    canPayouts.value ? read("/overview/latest/payouts").then((body) => body.payouts ?? []) : [],
+    canBalances.value && withTreasury.value ? read("/overview/latest/treasury").then((body) => body.treasury ?? []) : [],
   ]).then(
     ([payment, payout, treasury]) => { latestItems.value = { ...latestItems.value, payment, payout, treasury }; latestError.value = ""; },
     () => { latestError.value = "Could not read the latest."; },

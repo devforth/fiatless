@@ -1,8 +1,8 @@
 import express from "express";
 import AdminForth from "adminforth";
-import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 import { exactCommand, isText, isWhole } from "./command.js";
-import { CONSOLE_API_BASE, isUuid, proxyToFiatless, requireAction } from "./fiatless.js";
+import { isUuid, proxyToFiatless } from "./fiatless.js";
+import { refused, route, type Parsed } from "./route.js";
 
 export const FEE_POLICY_DOOR = "custom:fee_policy.configure";
 
@@ -23,48 +23,33 @@ const FEE_POLICY_FIELDS = {
 };
 
 export function initEvmFeesApi(app: express.Application, admin: AdminForth) {
-  const auditEvents = () => admin.resource("audit_events") as unknown as ConsoleAuditSink;
-  const networkOf = (req: unknown) => String((req as express.Request).params?.networkId ?? "");
+  const networkOf = (value: unknown): Parsed<string> => (isUuid(value) ? { ok: true, value } : refused("Network id must be a uuid"));
 
-  app.get(`${CONSOLE_API_BASE}/networks/:networkId/fee-policy`, admin.express.authorize(requireAction("blockchains:show", async (req, res) => {
-    const networkId = networkOf(req);
-    if (!isUuid(networkId)) {
-      res.status(400).json({ error: "Network id must be a uuid" });
-      return;
-    }
-    res.setHeader("Cache-Control", "no-store");
-    try {
-      const { rows } = await admin.resource("blockchains").dataConnector.client.query(FEE_POLICY_SQL, [networkId]);
-      res.json({ policy: rows[0] ?? null });
-    } catch (error: unknown) {
-      // DB errors can name columns and roles: log the cause, answer with a state.
-      console.error(`fee policy query failed: ${error instanceof Error ? error.message : String(error)}`);
-      res.status(503).json({ error: "Fee limits are unavailable" });
-    }
-  })));
+  route(app, admin, {
+    method: "get", path: "/networks/:networkId/fee-policy", key: "blockchains:show",
+    parse: (req) => networkOf(req.params?.networkId),
+    handle: async ({ res, value }) => {
+      try {
+        const { rows } = await admin.resource("blockchains").dataConnector.client.query(FEE_POLICY_SQL, [value]);
+        res.json({ policy: rows[0] ?? null });
+      } catch (error: unknown) {
+        // DB errors can name columns and roles: log the cause, answer with a state.
+        console.error(`fee policy query failed: ${error instanceof Error ? error.message : String(error)}`);
+        res.status(503).json({ error: "Fee limits are unavailable" });
+      }
+    },
+  });
 
-  app.post(`${CONSOLE_API_BASE}/networks/:networkId/fee-policy`, admin.express.authorize(requireAction("custom:fee_policy.configure", async (req, res) => {
-    const networkId = networkOf(req);
-    if (!isUuid(networkId)) {
-      res.status(400).json({ error: "Network id must be a uuid" });
-      return;
-    }
-    const command = exactCommand((req as unknown as express.Request).body, FEE_POLICY_FIELDS);
-    if (!command.ok) {
-      res.status(400).json({ error: command.error });
-      return;
-    }
-    const recorded = await guardWithAudit(auditEvents(), {
-      adminUser: req.adminUser as never,
-      action: "fee_policy.configure",
-      targetType: "blockchain",
-      targetId: networkId,
-      after: command.value,
-    });
-    if (!recorded.ok) {
-      res.status(503).json({ error: recorded.error });
-      return;
-    }
-    await proxyToFiatless({ body: command.value }, res, `/api/v1/networks/${encodeURIComponent(networkId)}/fee-policy`, "POST");
-  })));
+  route(app, admin, {
+    method: "post", path: "/networks/:networkId/fee-policy", key: FEE_POLICY_DOOR,
+    parse: (req) => {
+      const network = networkOf(req.params?.networkId);
+      if (!network.ok) return network;
+      const command = exactCommand(req.body, FEE_POLICY_FIELDS);
+      return command.ok ? { ok: true, value: { networkId: network.value, body: command.value } } : command;
+    },
+    audit: ({ networkId, body }) => ({ action: "fee_policy.configure", targetType: "blockchain", targetId: networkId, after: body }),
+    handle: ({ res, value }) =>
+      proxyToFiatless({ body: value.body }, res, `/api/v1/networks/${encodeURIComponent(value.networkId)}/fee-policy`, "POST"),
+  });
 }

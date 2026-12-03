@@ -87,6 +87,13 @@
               <div v-if="waiting"><dt>Waiting</dt><dd>{{ waiting }}</dd></div>
               <div v-if="casesRead"><dt>Open cases</dt><dd>{{ openCases }}</dd></div>
             </dl>
+            <!-- A failing task in words and when; its own text (task id, node URL, error) behind Details. -->
+            <ul v-if="lanes.length" role="list" class="network-lanes">
+              <li v-for="lane in lanes" :key="String(lane.task_name)">
+                <span class="s-warn">{{ taskFailure(lane).line }}</span>
+                <details class="network-raw"><summary>Details<span class="sr-only"> of {{ taskFailure(lane).line }}</span></summary><code>{{ taskFailure(lane).raw }}</code></details>
+              </li>
+            </ul>
 
             <SweepPanel v-if="can(user, 'blockchains:show')" :network-id="id" />
 
@@ -110,9 +117,6 @@
                 <div v-for="[label, value] in syncRows" :key="label"><dt>{{ label }}</dt><dd class="break-all">{{ value }}</dd></div>
                 <div v-if="history"><dt>Treasury history</dt><dd :title="history.status === 'failed' ? historyFailure.text : undefined">{{ historyText(history.status, history.failure_code) }}</dd></div>
               </dl>
-              <ul v-if="lanes.length" role="list" class="m-0 list-none px-3 py-2">
-                <li v-for="lane in lanes" :key="String(lane.task_name)" class="s-warn">{{ lane.task_name }} · {{ lane.status }}<span v-if="lane.last_error" class="s-muted"> · {{ lane.last_error }}</span></li>
-              </ul>
 
               <h4 class="network-sub">Identifiers</h4>
               <dl class="network-grid">
@@ -151,6 +155,7 @@ import LiveUpdates from "./LiveUpdates.vue";
 import TreasuryIncidents from "./TreasuryIncidents.vue";
 import TreasuryCount from "./TreasuryCount.vue";
 import FeeLimits from "./FeeLimits.vue";
+import { taskFailure } from "./taskFailure";
 import TreasuryBindingBanner from "./TreasuryBindingBanner.vue";
 import { REBIND_DOOR, TREASURY_USED_BEFORE, type TreasuryBinding } from "./treasuryBinding";
 import { feeLimitsText, type FeePolicy } from "./feeLimits";
@@ -170,7 +175,8 @@ import { networkTitle } from "./chainHue";
 import { blockchainExplorer } from "./blockchainExplorer";
 import { consoleCatalog } from "./catalogData";
 import { chainPosition, explorerAddressUrl, fundingNote, historyText, networkStatus, treasuryHistoryFailure, type ChainRow, type ConfirmationRule } from "./chainStatus";
-import { answerOf, loadSweepAssets, type SweepState } from "./sweeps";
+import { loadSweepAssets, type SweepState } from "./sweeps";
+import { consoleGet } from "./shared/api";
 import { agoText, homeBalanceRows, treasurySeries, type AssetInfo, type Holding } from "./homeBalances";
 import { KEY_MISMATCH, assetFigures, attentionLines, confirmationsText, holding, lastBlock, lastSweepText, networkHero, networkMark, scannerText, sweepingText, sweepWaiting } from "./networkPage";
 import { flowChart, flowDays, flowPoints, type FlowRow } from "./flowBars";
@@ -327,7 +333,7 @@ const syncRows = computed(() => {
   ];
 });
 
-const json = (url: string) => fetch(url, { cache: "no-store", signal: AbortSignal.timeout(15000) }).then((response) => answerOf<any>(response));
+const json = (path: `/${string}`) => consoleGet<any>(path);
 
 async function caseCount(resourceId: string): Promise<number> {
   if (!can(user.value, `${resourceId}:list`)) return 0;
@@ -341,23 +347,23 @@ async function caseCount(resourceId: string): Promise<number> {
 
 // A signal re-reads only the part it moves; a part whose read fails keeps its last good answer and says so.
 const parts: Record<string, () => unknown> = {
-  status: () => can(user.value, "blockchains:list") && json("/admin/api/networks/status").then((answer) => { status.value = answer; now.value = Date.now(); }),
+  status: () => can(user.value, "blockchains:list") && json("/networks/status").then((answer) => { status.value = answer; now.value = Date.now(); }),
   rule: () => can(user.value, "custom:reference.read") && consoleCatalog(user.value)
     .then((found) => { rule.value = found.networks.find((row) => row.id === id.value)?.confirmation ?? null; }),
   sweep: () => can(user.value, "blockchains:show") && loadSweepAssets(id.value).then((answer) => { sweep.value = answer; }),
-  fees: () => can(user.value, "blockchains:show") && json(`/admin/api/networks/${encodeURIComponent(id.value)}/fee-policy`)
+  fees: () => can(user.value, "blockchains:show") && json(`/networks/${encodeURIComponent(id.value)}/fee-policy`)
     .then((answer) => { fees.value = { read: true, policy: answer.policy ?? null }; }),
-  treasury: () => can(user.value, "wallets:show") && json(`/admin/api/networks/${encodeURIComponent(id.value)}/treasury`).then((answer) => { treasury.value = answer; }),
-  binding: () => canBalances.value && json("/admin/api/treasury-bindings").then((answer) => {
+  treasury: () => can(user.value, "wallets:show") && json(`/networks/${encodeURIComponent(id.value)}/treasury`).then((answer) => { treasury.value = answer; }),
+  binding: () => canBalances.value && json("/treasury-bindings").then((answer) => {
     binding.value = (Array.isArray(answer.networks) ? answer.networks : []).find((row: TreasuryBinding) => row.network_id === id.value) ?? null;
   }),
-  custody: () => canBalances.value && json("/admin/api/treasury").then((answer) => { custody.value = (answer.networks ?? []).find((row: TreasuryNetwork) => row.network_id === id.value) ?? null; }),
+  custody: () => canBalances.value && json("/treasury").then((answer) => { custody.value = (answer.networks ?? []).find((row: TreasuryNetwork) => row.network_id === id.value) ?? null; }),
   prices: () => can(user.value, "custom:reference.read") && Promise.all([
-    json("/admin/api/rates").then((answer) => (Array.isArray(answer.data) ? answer.data : [])),
+    json("/rates").then((answer) => (Array.isArray(answer.data) ? answer.data : [])),
     consoleCatalog(user.value),
   ]).then(([found, named]) => { rates.value = found; catalog.value = named.assets; }),
-  incidents: () => canBalances.value && json(`/admin/api/treasury-incidents?network_id=${encodeURIComponent(id.value)}`).then((answer) => { incidents.value = Array.isArray(answer.incidents) ? answer.incidents : []; }),
-  attention: () => can(user.value, "withdrawals:list") && json("/admin/api/overview/attention").then((answer) => {
+  incidents: () => canBalances.value && json(`/treasury-incidents?network_id=${encodeURIComponent(id.value)}`).then((answer) => { incidents.value = Array.isArray(answer.incidents) ? answer.incidents : []; }),
+  attention: () => can(user.value, "withdrawals:list") && json("/overview/attention").then((answer) => {
     shortfalls.value = (Array.isArray(answer.shortfalls) ? answer.shortfalls : []).filter((item: Shortfall) => item.network_id === id.value);
     queued.value = (Array.isArray(answer.withdrawals) ? answer.withdrawals : []).filter((row: Row) => row.blockchain_id === id.value && row.status === "queued");
     canTopUp.value = answer.can_top_up === true;
@@ -366,7 +372,7 @@ const parts: Record<string, () => unknown> = {
   cases: () => caseCount("outbound_reconciliation_cases").then((count) => { openCases.value = count; casesRead.value = true; }),
   // Owner 11-26: a customer address whose key derives another address is set aside, its network page says so.
   // shortcut: reads the install's 100 newest set-aside items, as Home does; filter by network in the read if more pile up.
-  keys: () => canBalances.value && json("/admin/api/set-aside-items").then((answer) => {
+  keys: () => canBalances.value && json("/set-aside-items").then((answer) => {
     keyMismatches.value = (Array.isArray(answer.items) ? answer.items : [])
       .filter((item: Row) => item.blockchain_id === id.value && item.lane === "sweep_item" && item.failure_code === KEY_MISMATCH);
   }),
@@ -393,8 +399,8 @@ async function refresh(part: string) {
 async function readCharts() {
   if (!canBalances.value) return;
   await Promise.all([
-    json("/admin/api/holdings").then((answer) => { holdings.value = answer; holdingsError.value = ""; }, () => { holdingsError.value = "Could not read the treasury's month"; }),
-    json(`/admin/api/networks/${encodeURIComponent(id.value)}/flow?days=30`).then((answer) => { flowRows.value = answer; flowError.value = ""; }, () => { flowError.value = "Could not read the month's flow"; }),
+    json("/holdings").then((answer) => { holdings.value = answer; holdingsError.value = ""; }, () => { holdingsError.value = "Could not read the treasury's month"; }),
+    json(`/networks/${encodeURIComponent(id.value)}/flow?days=30`).then((answer) => { flowRows.value = answer; flowError.value = ""; }, () => { flowError.value = "Could not read the month's flow"; }),
   ]);
 }
 
@@ -444,6 +450,12 @@ onBeforeUnmount(() => {
 /* The fee limits run longer than a phone's row: they wrap rather than push the page wide. */
 .network-status dd.network-wrap { white-space: normal; }
 .network-links { display: flex; flex-wrap: wrap; gap: 0 24px; padding: 0 12px; }
+.network-lanes { margin: 0; padding: 0 12px 8px; list-style: none; }
+.network-lanes li { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; min-height: 44px; }
+.network-raw summary { display: inline-flex; align-items: center; min-height: 44px; cursor: pointer; color: #7FB3FF; }
+/* Open, the raw text takes its own full line under the plain one. */
+.network-raw[open] { flex-basis: 100%; }
+.network-raw code { display: block; padding-bottom: 8px; color: #9AA7B4; font-size: 12px; overflow-wrap: anywhere; white-space: normal; }
 .network-technical[class] { min-height: 52px; border-top: 1px solid #212B35; border-radius: 0; }
 @media (max-width: 819px) {
   .network-grid { grid-template-columns: minmax(0, 1fr); }

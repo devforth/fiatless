@@ -174,11 +174,12 @@ import { referenceText, usdOf } from "./payoutList";
 import type { Rate } from "./rates";
 import { payableOf } from "./treasuryCount";
 import {
-  FEE_POLICIES, errorMessageOf, feeLine, formProblems, leftAfter, mintSubmissionId, notSpendableReason, payoutNetworks,
+  FEE_POLICIES, feeLine, formProblems, leftAfter, mintSubmissionId, notSpendableReason, payoutNetworks,
   reviewWarnings, sendPayout, treasuryBlock, validateTag, type AssetOption, type FeePolicy, type OwnAddress, type PayoutFee,
   type WithdrawalSubmission,
 } from "./withdrawalForm";
 import { payoutDots } from "./withdrawalState";
+import { consoleGet, consoleReply } from "./shared/api";
 
 const core = useCoreStore();
 // The route and the backend enforce the same keys; these only decide rendering.
@@ -226,9 +227,8 @@ function readEstimate() {
     const query = new URLSearchParams({ asset_id: option.value, address: to, amount: sum });
     if (option.takesFeePolicy) query.set("fee_policy", feePolicy.value);
     try {
-      const response = await fetch(`/admin/api/withdrawals/fee-estimate?${query}`, { cache: "no-store", signal: AbortSignal.timeout(15000) });
-      const body = response.ok ? ((await response.json()) as PayoutFee) : null;
-      if (read === estimateRead) estimate.value = body;
+      const reply = await consoleReply("GET", `/withdrawals/fee-estimate?${query}`);
+      if (read === estimateRead) estimate.value = reply.ok ? (reply.body as PayoutFee) : null;
     } catch {
       // No line and no verdict: the backend still decides when the payout is sent.
     }
@@ -273,14 +273,12 @@ async function readAvailable(quiet = false) {
   const id = option.value;
   const controller = (balanceRead = new AbortController());
   try {
-    const options = { cache: "no-store" as const, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) };
-    const [chainResponse, ledgerResponse, custodyResponse] = await Promise.all([
-      fetch("/admin/api/overview/treasury", options),
-      fetch(`/admin/api/overview/ledger?network_id=${encodeURIComponent(option.networkId)}`, options),
-      fetch("/admin/api/treasury", options),
+    const options = { signal: controller.signal };
+    const [chainBody, ledgerBody, custodyBody] = await Promise.all([
+      consoleGet<any>("/overview/treasury", options),
+      consoleGet<any>(`/overview/ledger?network_id=${encodeURIComponent(option.networkId)}`, options),
+      consoleGet<any>("/treasury", options),
     ]);
-    if (!chainResponse.ok || !ledgerResponse.ok || !custodyResponse.ok) throw new Error("balances unavailable");
-    const [chainBody, ledgerBody, custodyBody] = await Promise.all([chainResponse.json(), ledgerResponse.json(), custodyResponse.json()]);
     if (controller.signal.aborted) return;
     const ledger = (ledgerBody.balances ?? []).find((row: LedgerRow) => row.asset_id === id);
     const reserves = Array.isArray(chainBody.reserves) ? chainBody.reserves : null;
@@ -329,8 +327,8 @@ const warnings = computed(() => {
 async function checkDestination(id: string, to: string, forSubmission: string) {
   own.value = null;
   try {
-    const response = await fetch(`/admin/api/withdrawals/destination-check?network_id=${encodeURIComponent(id)}&address=${encodeURIComponent(to)}`, { cache: "no-store" });
-    const answer = response.ok ? ((await response.json()) as OwnAddress) : null;
+    const reply = await consoleReply("GET", `/withdrawals/destination-check?network_id=${encodeURIComponent(id)}&address=${encodeURIComponent(to)}`);
+    const answer = reply.ok ? (reply.body as OwnAddress) : null;
     // A late answer about an earlier review's network or address says nothing about this one.
     if (submission.value?.submission_id === forSubmission) own.value = answer;
   } catch {
@@ -397,9 +395,8 @@ const live = computed(() => {
 onMounted(async () => {
   if (!mayCreate.value) return;
   try {
-    const response = await fetch("/admin/api/withdrawals/options", { cache: "no-store", signal: AbortSignal.timeout(15000) });
-    const body = await response.json().catch(() => null);
-    if (!response.ok || !Array.isArray(body?.assets)) throw new Error(errorMessageOf(body, response.status));
+    const body = await consoleGet<{ assets?: unknown } | null>("/withdrawals/options");
+    if (!Array.isArray(body?.assets)) throw new Error("The backend listed no assets.");
     catalog.value = body.assets;
     // One network: nothing to choose.
     if (networks.value.length === 1) chooseNetwork(networks.value[0].id);
@@ -408,9 +405,9 @@ onMounted(async () => {
   }
   if (can(core.adminUser, "custom:reference.read")) {
     try {
-      const response = await fetch("/admin/api/rates", { cache: "no-store" });
-      const body = response.ok ? await response.json() : null;
-      rates.value = Array.isArray(body?.data) ? body.data : [];
+      const reply = await consoleReply("GET", "/rates");
+      const data = (reply.body as { data?: unknown } | null)?.data;
+      rates.value = reply.ok && Array.isArray(data) ? data : [];
     } catch {
       // No price, no dollars line.
     }

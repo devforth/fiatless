@@ -37,14 +37,14 @@
               <td data-label="Payouts">{{ asset.withdraw ? 'On' : 'Off' }}</td>
               <td class="assets-num" data-label="Sweep minimum">{{ policyText(asset) }}</td>
               <td class="assets-act">
-                <button v-if="maySweep && asset.state === 'active'" type="button" class="s-btn" :aria-expanded="editing === asset.id ? 'true' : 'false'" @click="openPolicy(asset)">Set<span class="sr-only"> {{ asset.symbol }} minimum</span></button>
+                <button v-if="maySweep && asset.state === 'active'" type="button" class="s-btn" :aria-expanded="editing === asset.id ? 'true' : 'false'" @click="openPolicy(asset)">Set<span class="sr-only"> {{ asset.symbol }} sweep minimum</span></button>
                 <button v-if="mayConfigure && canEnable(asset.state)" type="button" class="s-btn" :disabled="busy" @click="openEnable(asset)">Enable<span class="sr-only"> {{ asset.symbol }}</span></button>
               </td>
             </tr>
             <tr v-if="editing === asset.id || enabling === asset.id" class="assets-form-row">
               <td colspan="6">
                 <form v-if="editing === asset.id" class="flex flex-wrap items-end gap-3" @submit.prevent="savePolicy(asset)">
-                  <label class="w-36"><span class="s-muted mb-1 block">Minimum, {{ asset.symbol }}</span><input v-model="policy.minimum" class="s-field" type="text" inputmode="decimal" autocomplete="off" /></label>
+                  <label class="w-36"><span class="s-muted mb-1 block">Sweep minimum, {{ asset.symbol }}</span><input v-model="policy.minimum" class="s-field" type="text" inputmode="decimal" autocomplete="off" /></label>
                   <label class="w-28"><span class="s-muted mb-1 block">Keep</span><input v-model="policy.retain" class="s-field" type="text" inputmode="decimal" autocomplete="off" /></label>
                   <label class="min-w-[14rem] flex-1"><span class="s-muted mb-1 block">Reason</span><input v-model="policy.reason" class="s-field" type="text" maxlength="200" autocomplete="off" /></label>
                   <span class="flex flex-wrap gap-2">
@@ -85,7 +85,7 @@ import { chainLogoSrc } from "./chainLogo";
 import { CONSOLE_BASE_URL } from "./consoleUrl";
 import { sweepPolicyText } from "./chainStatus";
 import { buildEnableRequest, canEnable } from "./addToken";
-import { errorMessageOf } from "./withdrawalForm";
+import { consoleGet, consolePost } from "./shared/api";
 import type { CatalogAsset as NetworkAsset } from "./catalogData";
 import { removeSweepPolicy, setSweepPolicy, SweepRefusedError, type SweepAsset } from "./sweeps";
 import type { AssetFigures } from "./networkPage";
@@ -122,10 +122,8 @@ const policyText = (asset: NetworkAsset) => {
 async function reload(quiet = false) {
   if (!quiet) loading.value = true;
   try {
-    const response = await fetch(`/admin/api/networks/${encodeURIComponent(props.networkId)}/assets`, { cache: "no-store" });
-    const body: unknown = await response.json().catch(() => null);
-    if (!response.ok) throw new Error(errorMessageOf(body, response.status));
-    assets.value = ((body as { data?: NetworkAsset[] } | null)?.data ?? []).slice().sort((a, b) =>
+    const body = await consoleGet<{ data?: NetworkAsset[] } | null>(`/networks/${encodeURIComponent(props.networkId)}/assets`);
+    assets.value = (body?.data ?? []).slice().sort((a, b) =>
       (a.standard === "native") !== (b.standard === "native") ? (a.standard === "native" ? -1 : 1) : a.symbol.localeCompare(b.symbol));
   } catch (cause) {
     if (!quiet) error.value = cause instanceof Error ? cause.message : "Could not read the network's assets.";
@@ -169,7 +167,7 @@ async function change(action: () => Promise<unknown>, done: string) {
 // The lane reads a minimum at its next tick: nothing waits for a restart.
 const savePolicy = (asset: NetworkAsset) =>
   change(() => setSweepPolicy(asset.id, policy.value.minimum.trim(), policy.value.retain.trim() || "0", policy.value.reason.trim()),
-    `${asset.symbol} minimum saved`);
+    `${asset.symbol} sweep minimum saved`);
 
 const removePolicy = (asset: NetworkAsset) =>
   change(() => removeSweepPolicy(asset.id, policy.value.reason.trim()), `${asset.symbol} sweeping stopped`);
@@ -178,10 +176,7 @@ const submitEnable = (asset: NetworkAsset) =>
   change(async () => {
     const built = buildEnableRequest(enable.value);
     if (!built.ok) throw new Error(built.error);
-    const response = await fetch(`/admin/api/networks/${encodeURIComponent(props.networkId)}/assets/${encodeURIComponent(asset.id)}/enable`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(built.body),
-    });
-    if (!response.ok) throw new Error(errorMessageOf(await response.json().catch(() => null), response.status));
+    await consolePost(`/networks/${encodeURIComponent(props.networkId)}/assets/${encodeURIComponent(asset.id)}/enable`, built.body);
     await reload();
   }, `${asset.symbol} enabled`);
 
@@ -196,7 +191,8 @@ onMounted(() => reload());
 .assets-table thead th { padding-top: 4px; padding-bottom: 4px; border-top: 0; color: #9AA7B4; font-weight: 400; }
 .assets-table tbody th { font-weight: 400; }
 .assets-name { display: inline-flex; align-items: center; gap: 8px; min-height: 28px; }
-.assets-coin { color: #7FB3FF; }
+/* A 44 x 44 target around a short symbol (WCAG 2.5.5): the margins take the padding back, so nothing moves. */
+.assets-coin { color: #7FB3FF; padding: 12px 9px; margin: -12px -9px; }
 .assets-table .assets-num { text-align: right; font-variant-numeric: tabular-nums; }
 .assets-table td.assets-num { font-weight: 600; }
 .assets-figure { display: inline-flex; flex-direction: column; align-items: flex-end; }

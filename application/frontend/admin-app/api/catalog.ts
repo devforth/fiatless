@@ -1,7 +1,8 @@
 import express from "express";
 import AdminForth from "adminforth";
 import { RATE_PROVIDERS } from "../custom/rateSources.js";
-import { CONSOLE_API_BASE, onMainnet, requireAction } from "./fiatless.js";
+import type { AdminRuntimeMode } from "../runtimeAdmission.js";
+import { route } from "./route.js";
 
 // The Assets and Prices pages read the registry and the rate tables themselves (migration 162), never the merchant API.
 
@@ -98,7 +99,8 @@ export const RATE_PROVIDERS_SQL = `
    ORDER BY provider
 `;
 
-export function initCatalogApi(app: express.Application, admin: AdminForth) {
+export function initCatalogApi(app: express.Application, admin: AdminForth, mode: AdminRuntimeMode) {
+  const mainnet = mode === "mainnet";
   const query = async (sql: string, params: unknown[] = []) =>
     (await admin.resource("coins").dataConnector.client.query(sql, params)).rows as Record<string, unknown>[];
   // DB errors can name columns and roles: log the cause, answer with a state.
@@ -107,59 +109,48 @@ export function initCatalogApi(app: express.Application, admin: AdminForth) {
     res.status(503).json({ error: `${label} are unavailable` });
   };
 
-  app.get(
-    `${CONSOLE_API_BASE}/deployments`,
-    admin.express.authorize(
-      requireAction("coins:list", async (_req, res) => {
-        res.setHeader("Cache-Control", "no-store");
-        try {
-          const [coins, deployments] = await Promise.all([query(COINS_SQL), query(DEPLOYMENTS_SQL, [onMainnet()])]);
-          res.json({ coins, deployments });
-        } catch (error: unknown) {
-          unavailable(res, "Assets", error);
-        }
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "get", path: "/deployments", key: "coins:list",
+    handle: async ({ res }) => {
+      try {
+        const [coins, deployments] = await Promise.all([query(COINS_SQL), query(DEPLOYMENTS_SQL, [mainnet])]);
+        res.json({ coins, deployments });
+      } catch (error: unknown) {
+        unavailable(res, "Assets", error);
+      }
+    },
+  });
 
-  app.get(
-    `${CONSOLE_API_BASE}/catalog`,
-    admin.express.authorize(
-      requireAction("custom:reference.read", async (_req, res) => {
-        res.setHeader("Cache-Control", "no-store");
-        try {
-          const [networks, assets] = await Promise.all([
-            query(CATALOG_NETWORKS_SQL, [onMainnet()]), query(CATALOG_ASSETS_SQL, [onMainnet(), null]),
-          ]);
-          res.json({ networks: networks.map(catalogNetworkOf), assets });
-        } catch (error: unknown) {
-          unavailable(res, "Networks and assets", error);
-        }
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "get", path: "/catalog", key: "custom:reference.read",
+    handle: async ({ res }) => {
+      try {
+        const [networks, assets] = await Promise.all([query(CATALOG_NETWORKS_SQL, [mainnet]), query(CATALOG_ASSETS_SQL, [mainnet, null])]);
+        res.json({ networks: networks.map(catalogNetworkOf), assets });
+      } catch (error: unknown) {
+        unavailable(res, "Networks and assets", error);
+      }
+    },
+  });
 
-  app.get(
-    `${CONSOLE_API_BASE}/rates/sources`,
-    admin.express.authorize(
-      requireAction("custom:reference.read", async (_req, res) => {
-        res.setHeader("Cache-Control", "no-store");
-        try {
-          const [coins, sources, providers] = await Promise.all([
-            query(COINS_SQL),
-            query(RATE_SOURCES_SQL, [RATE_PROVIDERS.map((provider) => provider.name)]),
-            query(RATE_PROVIDERS_SQL),
-          ]);
-          res.json({
-            coins: coins.map(({ code, name, symbol }) => ({ code, name, symbol })),
-            sources,
-            providers: providers.map(({ provider, next_poll_at }) => ({ provider, next_poll_at })),
-            collecting: providers.some((row) => row.polling === true),
-          });
-        } catch (error: unknown) {
-          unavailable(res, "Price sources", error);
-        }
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "get", path: "/rates/sources", key: "custom:reference.read",
+    handle: async ({ res }) => {
+      try {
+        const [coins, sources, providers] = await Promise.all([
+          query(COINS_SQL),
+          query(RATE_SOURCES_SQL, [RATE_PROVIDERS.map((provider) => provider.name)]),
+          query(RATE_PROVIDERS_SQL),
+        ]);
+        res.json({
+          coins: coins.map(({ code, name, symbol }) => ({ code, name, symbol })),
+          sources,
+          providers: providers.map(({ provider, next_poll_at }) => ({ provider, next_poll_at })),
+          collecting: providers.some((row) => row.polling === true),
+        });
+      } catch (error: unknown) {
+        unavailable(res, "Price sources", error);
+      }
+    },
+  });
 }

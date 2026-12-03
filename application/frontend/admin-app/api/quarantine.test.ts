@@ -129,7 +129,8 @@ test("a case no longer waiting is neither audited nor deleted, and a raced one i
   const gone = harness(async () => ({ rows: [] }));
   const reply = await gone.call(RETRY, returning());
   assert.equal(reply.status, 409);
-  assert.equal(reply.body.error, "This item is back in its lane already, or does not exist");
+  // Plain words: no "lane" in what an operator reads (CONSOLE-8).
+  assert.equal(reply.body.error, "This item is already being retried, or does not exist");
   assert.deepEqual(gone.order, ["read"]);
 
   const raced = harness(async (sql) => ({ rows: sql === RETURN_SQL ? [] : [WAITING] }));

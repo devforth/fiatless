@@ -65,7 +65,6 @@ const REASONS: [string, string, "warning" | "neutral"][] = [
   ["not_covered", "Waiting for the scanner to reach the reading", "neutral"],
   ["reading_orphaned", "The reading's block left the chain; waiting for a new reading", "neutral"],
   ["payout_landed_after_failure", "A payout marked failed landed on chain", "warning"],
-  ["sweep_in_reconciliation", "A consolidation is waiting for reconciliation", "warning"],
   ["account_frozen", "A reorg froze this asset's ledger account", "warning"],
   ["movement_unconfirmed", "Waiting for a treasury movement to confirm", "neutral"],
   ["payout_unsettled", "Waiting for a payout to settle", "neutral"],
@@ -301,7 +300,7 @@ test("the network page offers the Count and the start only through countOffer, a
   assert.match(lines, /helper: \[shown\.verifying \? "Verifying" : "", stakedText\(asset\)\?\.text \?\? ""\]\.filter\(Boolean\)\.join\(" · "\),/);
   assert.match(page, /\.\.\.\(stakedText\(asset\) \? \[\{ text: stakedText\(asset\)!\.text, warn: false \}\] : \[\]\)/);
   const dialog = readFileSync(new URL("./TreasuryCount.vue", import.meta.url), "utf8");
-  assert.match(dialog, /fetch\("\/admin\/api\/treasury\/counts"/);
+  assert.match(dialog, /consoleReply\("POST", "\/treasury\/counts"/);
   assert.match(dialog, /parseCountSubmission\(countBody\(props\.networkId, shown\.value, reason\.value, typed\.value\)\)/);
   assert.match(dialog, /async function open\(asset: TreasuryAsset\) \{\s*shown\.value = JSON\.parse\(JSON\.stringify\(asset\)\) as TreasuryAsset;/);
   assert.match(dialog, /const starting = computed\(\(\) => shown\.value\?\.gap_state === "none"\)/);
@@ -325,8 +324,8 @@ test("the Count's message speaks from the page once the dialog has closed, and o
   const dialog = readFileSync(new URL("./TreasuryCount.vue", import.meta.url), "utf8");
   // A toast, said once the dialog closed (the page is inert while it is open); it outlives the line the refresh ends,
   // and a later Count's dialog never shows it.
-  const landed = dialog.slice(dialog.indexOf("if (response.ok) {"), dialog.indexOf("failure.value = countRefusal"));
-  assert.match(landed, /const message = countedMessage\(body, shown\.value\.symbol, starting\.value\);/);
+  const landed = dialog.slice(dialog.indexOf("if (reply.ok) {"), dialog.indexOf("failure.value = countRefusal"));
+  assert.match(landed, /const message = countedMessage\(reply\.body, shown\.value\.symbol, starting\.value\);/);
   assert.ok(landed.indexOf("dialog.value?.close();") < landed.indexOf('adminforth.alert({ variant: "success", message });'),
     "the message was said into the inert page");
   assert.ok(landed.indexOf('adminforth.alert({ variant: "success", message });') < landed.indexOf('emit("counted");'));

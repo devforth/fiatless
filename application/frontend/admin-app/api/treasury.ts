@@ -1,14 +1,11 @@
 import express from "express";
-import { randomUUID } from "node:crypto";
-import AdminForth, { type IAdminUserExpressRequest } from "adminforth";
-import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
+import AdminForth from "adminforth";
 import { parseCountSubmission, type CountSubmission } from "../custom/treasuryCount.js";
-import { CONSOLE_API_BASE, requireAction } from "./fiatless.js";
 import { countTreasury, send, treasury } from "./publicApi.js";
+import { route, type DoorAudit } from "./route.js";
 
-function treasuryCountAudit(adminUser: IAdminUserExpressRequest["adminUser"], submission: CountSubmission) {
+function treasuryCountAudit(submission: CountSubmission): DoorAudit {
   return {
-    adminUser: adminUser as never,
     action: "treasury.count",
     targetType: "chain_asset",
     targetId: submission.chain_asset_id,
@@ -22,37 +19,16 @@ function treasuryCountAudit(adminUser: IAdminUserExpressRequest["adminUser"], su
 }
 
 export function initTreasuryApi(app: express.Application, admin: AdminForth) {
-  const auditEvents = () => admin.resource("audit_events") as unknown as ConsoleAuditSink;
-
-  app.get(
-    `${CONSOLE_API_BASE}/treasury`,
-    admin.express.authorize(
-      requireAction("custom:balances.read", async (req, res) => {
-        res.setHeader("Cache-Control", "no-store");
-        send(res, await treasury());
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "get", path: "/treasury", key: "custom:balances.read",
+    handle: async ({ res }) => send(res, await treasury()),
+  });
 
   // The backend reads this audit row by its id and takes the person from it, so the row goes first.
-  app.post(
-    `${CONSOLE_API_BASE}/treasury/counts`,
-    admin.express.authorize(
-      requireAction("custom:treasury.count", async (req, res) => {
-        const parsed = parseCountSubmission((req as unknown as express.Request).body);
-        if (!parsed.ok) {
-          res.status(400).json({ error: parsed.error });
-          return;
-        }
-        const auditEventId = randomUUID();
-        const recorded = await guardWithAudit(auditEvents(), treasuryCountAudit(req.adminUser, parsed.value), auditEventId);
-        if (!recorded.ok) {
-          res.status(503).json({ error: recorded.error });
-          return;
-        }
-        res.setHeader("Cache-Control", "no-store");
-        send(res, await countTreasury(parsed.value, auditEventId));
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "post", path: "/treasury/counts", key: "custom:treasury.count",
+    parse: (req) => parseCountSubmission(req.body),
+    audit: treasuryCountAudit,
+    handle: async ({ res, value, auditEventId }) => send(res, await countTreasury(value, auditEventId)),
+  });
 }

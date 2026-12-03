@@ -6,7 +6,7 @@ import { RECEIVE_KEY } from "../custom/treasuryReceive.js";
 import { catalogKeys } from "../permissions.js";
 import { seedRoleGrants } from "../seedRoles.js";
 import { CATALOG_ASSETS_SQL } from "./catalog.js";
-import { CONSOLE_API_BASE } from "./fiatless.js";
+import { CONSOLE_API_BASE, useBackend } from "./fiatless.js";
 import { CHECKPOINT_SQL } from "./overview.js";
 import {
   RECEIVE_ADDRESS_SQL,
@@ -95,7 +95,7 @@ function harness(options: { audit?: { ok: boolean; error?: string }; backend?: (
           return { rows: rowsFor(sql, params) };
         } } } },
   };
-  initReceiveApi(app as never, admin as never);
+  initReceiveApi(app as never, admin as never, "testnet");
   // Two pages, so a reader that stops at the first misses BSC's USDT.
   const backend = options.backend ?? ((url: string) => Response.json(url.includes("cursor=")
     ? { data: RUNNING.slice(3), next_cursor: null }
@@ -108,18 +108,16 @@ function harness(options: { audit?: { ok: boolean; error?: string }; backend?: (
       setHeader(key: string, value: string) { captured.headers[key] = value; return res; },
     };
     const realFetch = globalThis.fetch;
-    const realKey = process.env.FIATLESS_API_KEY;
     const realError = console.error;
     globalThis.fetch = (async (url: string) => { order.push("backend"); fetched.push(String(url)); return backend(String(url)); }) as never;
-    process.env.FIATLESS_API_KEY = "console-service-key";
+    useBackend({ url: "http://localhost:8080", key: "console-service-key" });
     console.error = () => {};
     try {
       await routes.get(route)!({ adminUser: session(permissions), query }, res);
     } finally {
       globalThis.fetch = realFetch;
       console.error = realError;
-      if (realKey === undefined) delete process.env.FIATLESS_API_KEY;
-      else process.env.FIATLESS_API_KEY = realKey;
+      useBackend(null);
     }
     return captured;
   }

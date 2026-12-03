@@ -4,22 +4,26 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { EXAMPLE_SESSION_SECRET, readAdminRuntimeConfig, withoutJit } from "./runtimeAdmission.js";
+import { DEFAULT_DOCS_URL, EXAMPLE_SESSION_SECRET, readAdminRuntimeConfig, withoutJit } from "./runtimeAdmission.js";
 
 const PLAIN_URL = "postgresql://fiatless_admin:secret@database.example/fiatless";
 const VALID_URL = `${PLAIN_URL}?sslmode=verify-full`;
 const MODES = ["testnet", "mainnet"] as const;
 const STRONG_SECRET = "Zq7Bn2Vk9Wr4Xd6Hy1Pu3Ls8Ct5Mj0Ge7Af2Nb4Kv6R";
+const BACKEND = { FIATLESS_BASE_URL: "http://api:8080", FIATLESS_API_KEY: "console-service-key" };
 const environment = (extra: Record<string, string | undefined>) => ({
   ADMINFORTH_SECRET: STRONG_SECRET,
+  ...BACKEND,
   ...extra,
 });
+// What every accepted environment above starts the console with besides its database and mode.
+const SETTINGS = { backend: { url: "http://api:8080", key: "console-service-key" }, port: 3500, docsUrl: DEFAULT_DOCS_URL };
 
 test("accepts exact testnet and mainnet runtime configurations", () => {
   for (const mode of MODES) {
     assert.deepEqual(
       readAdminRuntimeConfig(environment({ MODE: mode, DATABASE_URL: VALID_URL })),
-      { mode, databaseUrl: VALID_URL },
+      { mode, databaseUrl: VALID_URL, ...SETTINGS },
     );
   }
 });
@@ -79,6 +83,7 @@ test("a unix socket needs no TLS in either mode", () => {
     assert.deepEqual(readAdminRuntimeConfig(environment({ MODE: mode, DATABASE_URL: databaseUrl })), {
       mode,
       databaseUrl,
+      ...SETTINGS,
     });
   }
 });
@@ -103,7 +108,7 @@ test("database policy errors never contain the supplied URL or password", () => 
 test("a weak or placeholder session secret is refused before the console starts", () => {
   for (const mode of MODES) {
     const check = (secret: string | undefined) =>
-      readAdminRuntimeConfig({ MODE: mode, DATABASE_URL: VALID_URL, ADMINFORTH_SECRET: secret });
+      readAdminRuntimeConfig({ MODE: mode, DATABASE_URL: VALID_URL, ADMINFORTH_SECRET: secret, ...BACKEND });
 
     for (const secret of [undefined, "", "   ", "short", " " + STRONG_SECRET]) {
       assert.throws(() => check(secret), /ADMINFORTH_SECRET/);
@@ -120,7 +125,7 @@ test("a weak or placeholder session secret is refused before the console starts"
     }
     assert.throws(() => check("abababababababababababababababababababab"), /too little variety/);
     assert.throws(() => check("Zq7Bn2Vk9Wr4Xd6Hy1Pu"), /^Error: ADMINFORTH_SECRET must be at least 32 characters\.$/);
-    assert.deepEqual(check(STRONG_SECRET), { mode, databaseUrl: VALID_URL });
+    assert.deepEqual(check(STRONG_SECRET), { mode, databaseUrl: VALID_URL, ...SETTINGS });
   }
 });
 
@@ -151,8 +156,9 @@ test("the example file's session secret runs only a development console", () => 
         NODE_ENV: nodeEnv,
         DATABASE_URL: VALID_URL,
         ADMINFORTH_SECRET: EXAMPLE_SESSION_SECRET,
+        ...BACKEND,
       });
-    assert.deepEqual(check("development"), { mode, databaseUrl: VALID_URL });
+    assert.deepEqual(check("development"), { mode, databaseUrl: VALID_URL, ...SETTINGS });
     for (const nodeEnv of ["production", undefined, "test"]) {
       assert.throws(() => check(nodeEnv), /^Error: ADMINFORTH_SECRET is \.env\.local\.example's placeholder/);
     }
@@ -209,4 +215,36 @@ test("every console session asks the server to run without JIT, keeping the URL'
       sent.searchParams.get("sslrootcert")],
     ["fiatless_admin", "secret", "database.example", "/fiatless", "verify-full", "/run/ca.pem"],
   );
+});
+
+// CONSOLE-13: one config, read once; a production console never guesses where the api is or runs without its key.
+test("outside development the start refuses a console without the api's URL or its key", () => {
+  for (const mode of MODES) {
+    for (const nodeEnv of ["production", undefined]) {
+      const check = (backend: Record<string, string | undefined>) =>
+        readAdminRuntimeConfig({ MODE: mode, NODE_ENV: nodeEnv, DATABASE_URL: VALID_URL, ADMINFORTH_SECRET: STRONG_SECRET, ...backend });
+      assert.throws(() => check({ FIATLESS_API_KEY: "k" }), /^Error: FIATLESS_BASE_URL is required/);
+      assert.throws(() => check({ FIATLESS_BASE_URL: " ", FIATLESS_API_KEY: "k" }), /^Error: FIATLESS_BASE_URL is required/);
+      assert.throws(() => check({ FIATLESS_BASE_URL: "http://api:8080" }), /^Error: FIATLESS_API_KEY is required/);
+      assert.throws(() => check({ FIATLESS_BASE_URL: "http://api:8080", FIATLESS_API_KEY: "  " }), /^Error: FIATLESS_API_KEY is required/);
+      for (const url of ["api:8080", "ftp://api", "http://user:pass@api:8080"]) {
+        assert.throws(() => check({ FIATLESS_BASE_URL: url, FIATLESS_API_KEY: "k" }), /^Error: FIATLESS_BASE_URL must be an http or https URL/);
+      }
+      assert.deepEqual(check({ FIATLESS_BASE_URL: "https://api.internal:8443/", FIATLESS_API_KEY: "k" }).backend,
+        { url: "https://api.internal:8443", key: "k" });
+    }
+  }
+  // A development console finds the api where go run serves it, and may run without a key (every call answers 503).
+  const development = readAdminRuntimeConfig({ MODE: "testnet", NODE_ENV: "development", DATABASE_URL: VALID_URL, ADMINFORTH_SECRET: STRONG_SECRET });
+  assert.deepEqual(development.backend, { url: "http://localhost:8080", key: "" });
+});
+
+test("operator links take the docs base the deployment names, an http or https URL, or the default", () => {
+  const docs = (value: string | undefined) => readAdminRuntimeConfig(environment({ MODE: "testnet", DATABASE_URL: VALID_URL, CONSOLE_DOCS_URL: value })).docsUrl;
+  assert.equal(docs(undefined), DEFAULT_DOCS_URL);
+  assert.equal(docs("  "), DEFAULT_DOCS_URL);
+  assert.equal(docs("https://docs.example.com/fiatless/v1.0.0/"), "https://docs.example.com/fiatless/v1.0.0");
+  for (const bad of ["docs.example.com", "javascript:alert(1)", "https://user:pw@docs.example.com"]) {
+    assert.throws(() => docs(bad), /^Error: CONSOLE_DOCS_URL must be an http or https URL/);
+  }
 });

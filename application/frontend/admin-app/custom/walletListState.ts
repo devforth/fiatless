@@ -18,8 +18,8 @@ export const HISTORY_FAILURE_TEXT: Record<string, string> = {
 };
 
 /** The runbook section for a wallet Fiatless will not sweep by itself; none for other failures. */
-export function failureLink(row: DepositLifecycle): string {
-  return HISTORY_FAILURE_TEXT[row.history_sync_failure_code ?? ""] ? runbookLink("used_before") : "";
+export function failureLink(row: DepositLifecycle, docs?: string): string {
+  return HISTORY_FAILURE_TEXT[row.history_sync_failure_code ?? ""] ? runbookLink("used_before", docs) : "";
 }
 
 // As S draws them: a ready address is the usual case, a grey check; only the exceptions take a colour.

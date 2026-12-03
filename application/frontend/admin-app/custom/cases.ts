@@ -20,7 +20,7 @@ export const CASES_PAGE_KEYS = ["outbound_reconciliation_cases:list", "outbound_
 
 // The keys each tab's reads need, any one of them.
 const TAB_READS: Record<CaseTab, readonly string[]> = {
-  payouts: ["outbound_reconciliation_cases:list", "outbound_canonical_reorg_cases:list"],
+  outgoing: ["outbound_reconciliation_cases:list", "outbound_canonical_reorg_cases:list"],
   treasury: ["custom:balances.read"],
   gaps: ["deposit_gaps:list"],
   arrivals: ["chain_transactions:list"],
@@ -45,7 +45,7 @@ export const CLOSED_STATUSES = {
 
 // What the first column and the two that vary are called in each tab.
 export const CASE_HEADS: Record<CaseTab, readonly [string, string, string, string]> = {
-  payouts: ["Payout", "Status", "Amount", "Opened"],
+  outgoing: ["Payout", "Status", "Amount", "Opened"],
   treasury: ["Incident", "Status", "Amount", "Detected"],
   gaps: ["Customer", "Kind", "Gap", "Detected"],
   arrivals: ["Arrival", "Status", "Amount", "Seen"],
@@ -136,7 +136,8 @@ const copied = (k: string, value: unknown): CaseFact => {
 };
 const withheld = (k: string, value: unknown, shown: boolean): CaseFact =>
   shown && text(value) ? { k, v: text(value)! } : { k, v: "Withheld", muted: true };
-const whatToDo = (kind: RunbookCase) => ({ text: "What to do", href: runbookLink(kind) });
+// docs: the base the server names (runbooks.ts runtimeDocsUrl); absent, the default.
+const whatToDo = (kind: RunbookCase, docs?: string) => ({ text: "What to do", href: runbookLink(kind, docs) });
 
 // "Bitcoin (SIGNET)" is the blockchains record label AdminForth puts on a foreign key.
 export function networkOf(networks: ReadonlyMap<string, CaseNetwork>, value: unknown): { id: string } & CaseNetwork {
@@ -159,7 +160,7 @@ const MOVE_TAGS: Record<string, string> = { sweep: "Sweep", gas_top_up: "Gas top
 // Reconciliation and reorg cases, newest first, each with its payout's reference and amount when payouts are readable.
 export function payoutCaseRows(input: {
   reconciliation: Row[]; reorg: Row[]; payouts: ReadonlyMap<string, Row>; networks: ReadonlyMap<string, CaseNetwork>;
-  viewer: unknown; now: number;
+  viewer: unknown; now: number; docs?: string;
 }): CaseRow[] {
   const common = (record: Row, kind: string, at: unknown) => {
     const payoutId = foreignKeyOf(record, "withdrawal_id") ?? "";
@@ -171,7 +172,7 @@ export function payoutCaseRows(input: {
       // A sweep's case names its id under its own kind.
       id: copied(`${tag ?? "Payout"} ID`, payoutId),
       base: {
-        key: `${kind}:${String(record.id)}`, tab: "payouts" as const, record, tag,
+        key: `${kind}:${String(record.id)}`, tab: "outgoing" as const, record, tag,
         title: tag ? payoutId.slice(0, 8) : text(payout?.external_id) ?? `Payout ${payoutId.slice(0, 8)}`,
         networkId: net.id, network: net.name, chain: net.chain,
         amount: payout ? money(payout.amount, payout._asset_symbol, "out") : "—",
@@ -200,7 +201,7 @@ export function payoutCaseRows(input: {
         { k: "Last check", v: ago(record.updated_at, input.now) }, id,
       ],
       action: fails ? { door: "fail" } : null,
-      link: needs && !fails ? whatToDo("outbound_reconciliation") : null,
+      link: needs && !fails ? whatToDo("outbound_reconciliation", input.docs) : null,
     }, needs ? "needs" : "checking"));
   }
   for (const record of input.reorg) {
@@ -212,7 +213,7 @@ export function payoutCaseRows(input: {
     // The chain decides it, so it is checked; the alert's runbook section says when a person steps in.
     rows.push(row({ ...base, closed: false,
       facts: [{ k: "Reason", v: "Its block left the chain", wide: true }, { k: "Last check", v: ago(record.updated_at, input.now) }, id],
-      link: whatToDo("outbound_reorg"),
+      link: whatToDo("outbound_reorg", input.docs),
     }, "checking"));
   }
   return newestFirst(rows);
@@ -255,7 +256,9 @@ export function shortfallRows(input: {
 type IncidentRow = Incident & { blockchain_id?: string; block?: unknown; acknowledged_at?: unknown; acknowledged_by?: unknown; reason?: unknown };
 
 // Every incident kind keeps its own sentence (treasuryIncidents.ts); an open one always links its runbook.
-export function incidentRows(input: { incidents: IncidentRow[]; networks: ReadonlyMap<string, CaseNetwork>; viewer: unknown; now: number }): CaseRow[] {
+export function incidentRows(input: {
+  incidents: IncidentRow[]; networks: ReadonlyMap<string, CaseNetwork>; viewer: unknown; now: number; docs?: string;
+}): CaseRow[] {
   return input.incidents.map((incident) => {
     const net = input.networks.get(String(incident.blockchain_id ?? ""))
       ?? { name: networkTitle(incident.chain_name, incident.network) || "Unknown network", chain: incident.chain_name ?? "" };
@@ -275,7 +278,7 @@ export function incidentRows(input: { incidents: IncidentRow[]; networks: Readon
     return row({ ...base, closed: false,
       facts: [copied("Transaction", incident.tx_hash), { k: "Block", v: block(incident.block) }],
       action: can(input.viewer, ACKNOWLEDGE_KEY) ? { door: "ack" } : null,
-      link: whatToDo(kind),
+      link: whatToDo(kind, input.docs),
     }, "needs");
   });
 }
@@ -287,7 +290,7 @@ const OUTFLOW_STATES: Record<GapOutflow["kind"], State> = { counted_twice: "twic
 // A deposit address read against the ledger. The address only for its field key; the closer only for the audit key.
 export function gapRows(input: {
   gaps: Row[]; outflows: ReadonlyMap<string, GapOutflow | null | undefined>; addresses: ReadonlyMap<string, string>;
-  networks: ReadonlyMap<string, CaseNetwork>; viewer: unknown; now: number;
+  networks: ReadonlyMap<string, CaseNetwork>; viewer: unknown; now: number; docs?: string;
 }): CaseRow[] {
   return newestFirst(input.gaps.map((record) => {
     const net = networkOf(input.networks, record.blockchain_id);
@@ -323,7 +326,7 @@ export function gapRows(input: {
         ...address,
       ],
       action: credits ? { door: "credit" } : null,
-      link: above ? whatToDo(outflow?.kind ?? "ledger_above_chain") : credits ? null : whatToDo("deposit_gap"),
+      link: above ? whatToDo(outflow?.kind ?? "ledger_above_chain", input.docs) : credits ? null : whatToDo("deposit_gap", input.docs),
     }, above ? OUTFLOW_STATES[outflow?.kind ?? "ledger_counts_more"] : "more");
   }));
 }
@@ -337,7 +340,7 @@ export type ArrivalRow = {
 const DECIDED: Record<string, State> = { accepted: "accepted", dismissed: "dismissed", resolved: "resolved" };
 
 // One payment's arrivals of one asset, decided at once.
-export function arrivalRows(input: { arrivals: ArrivalRow[]; viewer: unknown; now: number }): CaseRow[] {
+export function arrivalRows(input: { arrivals: ArrivalRow[]; viewer: unknown; now: number; docs?: string }): CaseRow[] {
   return input.arrivals.map((arrival, index) => {
     const base = {
       key: `arrival:${arrival.transaction_id}:${arrival.chain_asset_id}:${arrival.status}:${index}`, tab: "arrivals" as const,
@@ -356,7 +359,7 @@ export function arrivalRows(input: { arrivals: ArrivalRow[]; viewer: unknown; no
       facts: [copied("Transaction", arrival.tx_hash), { k: "Asset", v: text(arrival.symbol) ?? "Not recorded" },
         { k: "Asked for", v: arrival.asked_for?.length ? arrival.asked_for.join(", ") : "—" }],
       action: decides ? { door: "decide" } : null,
-      link: decides ? null : whatToDo("unrequested_arrival"),
+      link: decides ? null : whatToDo("unrequested_arrival", input.docs),
     }, "undecided");
   });
 }

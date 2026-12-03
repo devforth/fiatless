@@ -1,5 +1,5 @@
 import { shortAddress } from './addressDisplay.js';
-import { CONSOLE_BASE_URL } from './consoleUrl.js';
+import { ConsoleError, consoleGet } from './shared/api.js';
 
 /** Amounts are integer satoshi strings. */
 export type BitcoinFlowEntry = {
@@ -176,12 +176,11 @@ function link(x0: number, y0: number, y1: number): string {
   return `M${x0} ${r(y0)}C${m} ${r(y0)} ${m} ${r(y1)} 50 ${r(y1)}`;
 }
 
-/** The console's read of a transaction's inputs and outputs; a refusal keeps its status for the caller. */
+/** The console's read of a transaction's inputs and outputs; a refusal (a ConsoleError) keeps its status for the caller. */
 export async function readBitcoinFlow(resourceId: string, recordId: string, signal?: AbortSignal): Promise<BitcoinFlow> {
-  const response = await fetch(`${CONSOLE_BASE_URL}/api/transactions/${encodeURIComponent(resourceId)}/${encodeURIComponent(recordId)}/bitcoin-flow`,
-    { cache: 'no-store', signal });
-  const body = await response.json().catch(() => null);
-  if (!response.ok || !body) throw Object.assign(new Error(body?.error || 'Transaction data is unavailable'), { status: response.status });
+  const body = await consoleGet<BitcoinFlow | null>(
+    `/transactions/${encodeURIComponent(resourceId)}/${encodeURIComponent(recordId)}/bitcoin-flow`, { signal });
+  if (!body) throw new ConsoleError(502, null, 'Transaction data is unavailable');
   return { ...body, inputs: body.inputs ?? [], outputs: body.outputs ?? [] };
 }
 

@@ -12,7 +12,7 @@ test("exhausted attempts report the lane's absence proof without denying broadca
   assert.equal(view.label, "Failed");
   assert.equal(view.tone, "negative");
   assert.equal(view.chainProof, "No chain payment recorded");
-  assert.match(view.why, /released the payout's holds/);
+  assert.match(view.why, /holds were released/);
   assert.match(view.why, /will not retry automatically/);
   assert.doesNotMatch(view.why, /[Rr]e-arm|nothing was sent|still in the treasury/);
   assert.ok(!view.why.includes("attempts_exhausted"), "the raw code must not be the explanation");
@@ -96,10 +96,12 @@ test("a reorged payout never reads as confirmed", () => {
   assert.equal(failed.reason, "Orphaned by a chain reorg");
 });
 
-test("an error on a payout still in flight gets one neutral line; the raw answer stays in the tooltip", () => {
+test("an error on a payout still in flight gets one neutral line, its cause in words, and the raw answer for Details", () => {
   const view = withdrawalView({ status: "queued", last_error: "rpc: connection reset" });
   assert.equal(view.reason, "An attempt recorded an error");
-  assert.equal(view.why, "rpc: connection reset");
+  assert.equal(view.why, "Node unreachable.");
+  assert.equal(view.raw, "rpc: connection reset");
+  assert.equal(withdrawalView({ status: "signing", last_error: "nonce gap at 41" }).why, "The network's node answered with an error.");
   assert.notEqual(view.tone, "negative");
   assert.equal(withdrawalView({ status: "confirmed", last_error: "old" }).reason, "", "a finished payout is not stuck");
   for (const code of ["treasury_reserve_insufficient", "treasury_rent_exempt_minimum_insufficient", "treasury_funds_insufficient"]) {

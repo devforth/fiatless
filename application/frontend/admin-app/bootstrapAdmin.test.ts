@@ -144,11 +144,13 @@ test("explicit strong values create exactly one security admin with the injected
 
   assert.deepEqual(result, { status: "created", email: "security@example.com", generated: false });
   assert.deepEqual(seenPasswords, [password]);
+  // SC-6: a password from the environment sits in a file; it too only sets the account's own.
   assert.deepEqual(fixture.records, [
     {
       email: "security@example.com",
       password_hash: "injected-password-hash",
       role: "security_admin",
+      password_change_required: true,
     },
   ]);
   assert.deepEqual(shown.lines, [], "an operator-supplied password reached the log");
@@ -174,6 +176,9 @@ test("an unconfigured first start mints a password and shows it once in the log,
   assert.equal(fixture.records.length, 1);
   assert.equal(fixture.records[0].email, DEFAULT_BOOTSTRAP_EMAIL);
   assert.equal(fixture.records[0].role, "security_admin");
+  // SC-6: the printed password signs in once, to set the account's own, and the log says so.
+  assert.equal(fixture.records[0].password_change_required, true);
+  assert.match(describeGeneratedCredential(DEFAULT_BOOTSTRAP_EMAIL, "x"), /It signs in once, to set your\n.*own password; the next sign-in sets up an authenticator app\./);
   // The shown password is the one the stored hash is of, so it really signs in.
   const password = fixture.records[0].password_hash.replace(/^hashed:/, "");
   assert.match(password, /^[0-9a-f]{48}$/);

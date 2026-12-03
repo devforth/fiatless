@@ -15,6 +15,7 @@
 import { ref, watch } from "vue";
 import CaseDialog from "./CaseDialog.vue";
 import { consumedNonceRefusal, parseConsumedNonceSubmission } from "./consumedNonce";
+import { consoleReply } from "./shared/api";
 
 // Cases opens it for a payout whose nonce another transaction took (consumedNonce.ts offersConsumedNonceExit).
 const props = defineProps<{ withdrawalId: string; facts: { k: string; v: string }[] }>();
@@ -29,12 +30,8 @@ async function send(reason: string): Promise<string | null> {
   const check = parseConsumedNonceSubmission(props.withdrawalId, body);
   if (!check.ok) return check.error;
   try {
-    const response = await fetch(`/admin/api/withdrawals/${encodeURIComponent(props.withdrawalId)}/fail-consumed-nonce`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), cache: "no-store",
-      signal: AbortSignal.timeout(30000),
-    });
-    if (response.ok) return null;
-    return consumedNonceRefusal(response.status, await response.json().catch(() => null));
+    const reply = await consoleReply("POST", `/withdrawals/${encodeURIComponent(props.withdrawalId)}/fail-consumed-nonce`, body);
+    return reply.ok ? null : consumedNonceRefusal(reply.status, reply.body);
   } catch {
     return "The request did not complete. Reload the page to see whether the payout failed; a failed payout cannot be failed twice.";
   }

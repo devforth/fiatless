@@ -7,6 +7,8 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+
+	"fiatless/internal/reqctx"
 )
 
 type auditEntry struct {
@@ -49,14 +51,15 @@ func recordAuditTx(tx *gorm.DB, entry auditEntry) (uuid.UUID, error) {
 		actorType = "admin_user"
 	}
 	id := uuid.New()
+	requestID, sourceIP, userAgent := reqctx.AuditSource(tx.Statement.Context)
 	// Database clock: a drifting app clock would reorder the audit trail.
 	result := tx.Exec(`
 		INSERT INTO audit_events (
 			id, actor_type, actor_id, action, target_type, target_id,
-			before_state, after_state, metadata, occurred_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, clock_timestamp())
+			before_state, after_state, metadata, request_id, source_ip, user_agent, occurred_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?::inet, ?, clock_timestamp())
 	`, id, actorType, entry.Operator, entry.Action, entry.TargetType, entry.TargetID,
-		before, after, string(encodedMetadata))
+		before, after, string(encodedMetadata), requestID, sourceIP, userAgent)
 	if result.Error != nil {
 		return uuid.Nil, fmt.Errorf("record audit event: %w", result.Error)
 	}

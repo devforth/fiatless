@@ -56,6 +56,9 @@ console prints its first administrator's password once, to its log:
 docker compose -f application/deploy/local/compose.yml logs admin
 ```
 
+That password signs in once, to set your own. The sign-in with your own one
+then sets up an authenticator app.
+
 No network runs until it has a seed and a node. To run the public testnets
 (Tron Nile, Ethereum Sepolia, BSC testnet, XRPL testnet, and Bitcoin signet on
 its own `bitcoind`), put fresh testnet-only seeds in

@@ -1,5 +1,5 @@
 import { can } from "./can.js";
-import { CONSOLE_BASE_URL } from "./consoleUrl.js";
+import { consoleGet } from "./shared/api.js";
 
 type CatalogApi = (request: { path: string; method: "POST"; body: Record<string, unknown> }) => Promise<{ data?: unknown[]; total?: number; error?: string } | null | undefined>;
 
@@ -49,10 +49,7 @@ export type CatalogAsset = {
 /** This mode's networks and assets, read from the console's own tables (GET /admin/api/catalog). */
 export async function consoleCatalog(adminUser: unknown): Promise<{ networks: CatalogNetwork[]; assets: CatalogAsset[] }> {
   if (!can(adminUser, "custom:reference.read")) throw new Error("Your role cannot read the catalog.");
-  const response = await fetch(`${CONSOLE_BASE_URL}/api/catalog`, { cache: "no-store", signal: AbortSignal.timeout(15000) });
-  const body = await response.json().catch(() => null);
-  if (!response.ok || !Array.isArray(body?.networks) || !Array.isArray(body?.assets)) {
-    throw new Error(body?.error || `Could not read the catalog (${response.status}).`);
-  }
+  const body = await consoleGet<{ networks?: unknown; assets?: unknown } | null>("/catalog");
+  if (!Array.isArray(body?.networks) || !Array.isArray(body?.assets)) throw new Error("Could not read the catalog.");
   return { networks: body.networks, assets: body.assets };
 }

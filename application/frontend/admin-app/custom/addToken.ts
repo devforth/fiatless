@@ -99,14 +99,11 @@ export function buildEnableRequest(input: EnableRequest): Built<EnableRequest> {
   };
 }
 
-// 202 is an admission ("adopted": already decoded; "pending_restart": needs a backend restart); 200 was already admitted.
+// 202 is an admission the scanner already decodes ("adopted"); 200 was already admitted.
 export function describeAdmitResult(status: number, body: unknown): { ok: boolean; message: string } {
-  const record = (body ?? {}) as { already_admitted?: unknown; status?: unknown; message?: unknown };
+  const record = (body ?? {}) as { already_admitted?: unknown; message?: unknown };
   const said = typeof record.message === "string" && record.message.trim() !== "" ? record.message : null;
   if (status === 202) {
-    if (record.status === "pending_restart") {
-      return { ok: true, message: said ?? "Admitted. Restart the backend, then enable it on the network page." };
-    }
     return { ok: true, message: said ?? "Admitted. Enable it on the network page to use it." };
   }
   if (status === 200 && record.already_admitted === true) {

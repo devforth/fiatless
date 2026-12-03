@@ -1,10 +1,11 @@
 import express from "express";
 import AdminForth, { type IAdminUserExpressRequest } from "adminforth";
-import { guardWithAudit, type ConsoleAuditEntry, type ConsoleAuditSink } from "../consoleAudit.js";
+import type { AdminRuntimeMode } from "../runtimeAdmission.js";
 import { exactCommand, isFlag, isText, isWhole, orNull, type Field } from "./command.js";
 import { CATALOG_ASSETS_SQL } from "./catalog.js";
-import { CONSOLE_API_BASE, isUuid, onMainnet, proxyToFiatless, requireAction } from "./fiatless.js";
+import { isUuid, proxyToFiatless } from "./fiatless.js";
 import { coins, createCoin, send } from "./publicApi.js";
+import { refused, route, type Parsed } from "./route.js";
 
 // Describing a contract changes nothing, so it writes no audit row.
 
@@ -55,144 +56,78 @@ export function coinPriceSourcesAudit(adminUser: IAdminUserExpressRequest["admin
   return assetAudit(adminUser, "coins.price_sources", "coin", coinId, body, PRICE_SOURCE_FIELDS);
 }
 
-export function initAssetsApi(app: express.Application, admin: AdminForth) {
-  const auditEvents = () => admin.resource("audit_events") as unknown as ConsoleAuditSink;
-  const request = (req: IAdminUserExpressRequest) => req as unknown as express.Request;
+export function initAssetsApi(app: express.Application, admin: AdminForth, mode: AdminRuntimeMode) {
+  const uuidOf = (value: unknown, error: string): Parsed<string> => (isUuid(value) ? { ok: true, value } : refused(error));
   /** Exactly the backend's request, or a 400 before anything is recorded. */
-  const commandOf = (req: IAdminUserExpressRequest, res: express.Response, fields: Fields): Body | null => {
-    const command = exactCommand(request(req).body, fields);
-    if (!command.ok) res.status(400).json({ error: command.error });
-    return command.ok ? command.value : null;
-  };
-  /** Evidence first; a row that cannot be written stops the call. */
-  const recorded = async (res: express.Response, entry: ConsoleAuditEntry): Promise<boolean> => {
-    const outcome = await guardWithAudit(auditEvents(), entry);
-    if (!outcome.ok) res.status(503).json({ error: outcome.error });
-    return outcome.ok;
+  const commandFor = (id: Parsed<string>, body: unknown, fields: Fields): Parsed<Body> => {
+    if (!id.ok) return id;
+    return exactCommand(body, fields);
   };
 
-  app.get(
-    `${CONSOLE_API_BASE}/networks/:networkId/assets/describe`,
-    admin.express.authorize(
-      requireAction("custom:blockchains.configure", async (req, res) => {
-        const blockchainId = request(req).params.networkId;
-        if (!isUuid(blockchainId)) {
-          res.status(400).json({ error: "Not a network id" });
-          return;
-        }
-        const contract = request(req).query.contract;
-        if (typeof contract !== "string" || contract.trim() === "") {
-          res.status(400).json({ error: "A contract address is required" });
-          return;
-        }
-        res.setHeader("Cache-Control", "no-store");
-        await proxyToFiatless(
-          req,
-          res,
-          `/api/v1/networks/${blockchainId}/assets/describe?contract=${encodeURIComponent(contract.trim())}`,
-          "GET",
-        );
-      }),
+  route(app, admin, {
+    method: "get", path: "/networks/:networkId/assets/describe", key: "custom:blockchains.configure",
+    parse: (req) => {
+      const network = uuidOf(req.params.networkId, "Not a network id");
+      if (!network.ok) return network;
+      const contract = req.query.contract;
+      return typeof contract === "string" && contract.trim() !== ""
+        ? { ok: true, value: { network: network.value, contract: contract.trim() } }
+        : refused("A contract address is required");
+    },
+    handle: ({ req, res, value }) => proxyToFiatless(
+      req, res, `/api/v1/networks/${value.network}/assets/describe?contract=${encodeURIComponent(value.contract)}`, "GET",
     ),
-  );
+  });
 
-  app.get(
-    `${CONSOLE_API_BASE}/networks/:networkId/assets`,
-    admin.express.authorize(
-      requireAction("blockchains:show", async (req, res) => {
-        const blockchainId = request(req).params.networkId;
-        if (!isUuid(blockchainId)) {
-          res.status(400).json({ error: "Not a network id" });
-          return;
-        }
-        res.setHeader("Cache-Control", "no-store");
-        try {
-          const { rows } = await admin.resource("blockchains").dataConnector.client.query(CATALOG_ASSETS_SQL, [onMainnet(), blockchainId]);
-          res.json({ data: rows });
-        } catch (error: unknown) {
-          // DB errors can name columns and roles: log the cause, answer with a state.
-          console.error(`network assets query failed: ${error instanceof Error ? error.message : String(error)}`);
-          res.status(503).json({ error: "The network's assets are unavailable" });
-        }
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "get", path: "/networks/:networkId/assets", key: "blockchains:show",
+    parse: (req) => uuidOf(req.params.networkId, "Not a network id"),
+    handle: async ({ res, value }) => {
+      try {
+        const { rows } = await admin.resource("blockchains").dataConnector.client.query(CATALOG_ASSETS_SQL, [mode === "mainnet", value]);
+        res.json({ data: rows });
+      } catch (error: unknown) {
+        // DB errors can name columns and roles: log the cause, answer with a state.
+        console.error(`network assets query failed: ${error instanceof Error ? error.message : String(error)}`);
+        res.status(503).json({ error: "The network's assets are unavailable" });
+      }
+    },
+  });
 
-  app.get(
-    `${CONSOLE_API_BASE}/coins`,
-    admin.express.authorize(
-      requireAction("custom:reference.read", async (_req, res) => {
-        res.setHeader("Cache-Control", "no-store");
-        send(res, await coins());
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "get", path: "/coins", key: "custom:reference.read",
+    handle: async ({ res }) => send(res, await coins()),
+  });
 
-  app.post(
-    `${CONSOLE_API_BASE}/coins`,
-    admin.express.authorize(
-      requireAction("coins:create", async (req, res) => {
-        const body = commandOf(req, res, COIN_FIELDS);
-        if (!body || !(await recorded(res, coinCreateAudit(req.adminUser, body)))) return;
-        send(res, await createCoin(body));
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "post", path: "/coins", key: "coins:create",
+    parse: (req) => exactCommand(req.body, COIN_FIELDS),
+    audit: (body, req) => coinCreateAudit(req.adminUser, body),
+    handle: async ({ res, value }) => send(res, await createCoin(value)),
+  });
 
-  app.post(
-    `${CONSOLE_API_BASE}/coins/:coinId/rate-sources`,
-    admin.express.authorize(
-      requireAction("custom:coins.price_sources", async (req, res) => {
-        const coinId = request(req).params.coinId;
-        if (!isUuid(coinId)) {
-          res.status(400).json({ error: "Not a coin id" });
-          return;
-        }
-        const body = commandOf(req, res, PRICE_SOURCE_FIELDS);
-        if (!body || !(await recorded(res, coinPriceSourcesAudit(req.adminUser, coinId, body)))) return;
-        await proxyToFiatless({ body }, res, `/api/v1/coins/${coinId}/rate-sources`, "POST");
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "post", path: "/coins/:coinId/rate-sources", key: "custom:coins.price_sources",
+    parse: (req) => commandFor(uuidOf(req.params.coinId, "Not a coin id"), req.body, PRICE_SOURCE_FIELDS),
+    audit: (body, req) => coinPriceSourcesAudit(req.adminUser, String(req.params.coinId), body),
+    handle: ({ req, res, value }) => proxyToFiatless({ body: value }, res, `/api/v1/coins/${req.params.coinId}/rate-sources`, "POST"),
+  });
 
-  app.post(
-    `${CONSOLE_API_BASE}/networks/:networkId/assets`,
-    admin.express.authorize(
-      requireAction("custom:blockchains.configure", async (req, res) => {
-        const blockchainId = request(req).params.networkId;
-        if (!isUuid(blockchainId)) {
-          res.status(400).json({ error: "Not a network id" });
-          return;
-        }
-        const body = commandOf(req, res, ADMIT_FIELDS);
-        if (!body || !(await recorded(res, assetAdmitAudit(req.adminUser, blockchainId, body)))) return;
-        await proxyToFiatless({ body }, res, `/api/v1/networks/${blockchainId}/assets`, "POST");
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "post", path: "/networks/:networkId/assets", key: "custom:blockchains.configure",
+    parse: (req) => commandFor(uuidOf(req.params.networkId, "Not a network id"), req.body, ADMIT_FIELDS),
+    audit: (body, req) => assetAdmitAudit(req.adminUser, String(req.params.networkId), body),
+    handle: ({ req, res, value }) => proxyToFiatless({ body: value }, res, `/api/v1/networks/${req.params.networkId}/assets`, "POST"),
+  });
 
-  app.post(
-    `${CONSOLE_API_BASE}/networks/:networkId/assets/:assetId/enable`,
-    admin.express.authorize(
-      requireAction("custom:blockchains.configure", async (req, res) => {
-        const { networkId: blockchainId, assetId: chainAssetId } = request(req).params;
-        if (!isUuid(blockchainId)) {
-          res.status(400).json({ error: "Not a network id" });
-          return;
-        }
-        if (!isUuid(chainAssetId)) {
-          res.status(400).json({ error: "Not an asset id" });
-          return;
-        }
-        const body = commandOf(req, res, ENABLE_FIELDS);
-        if (!body || !(await recorded(res, assetEnableAudit(req.adminUser, chainAssetId, body)))) return;
-        await proxyToFiatless(
-          { body },
-          res,
-          `/api/v1/networks/${blockchainId}/assets/${chainAssetId}/enable`,
-          "POST",
-        );
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "post", path: "/networks/:networkId/assets/:assetId/enable", key: "custom:blockchains.configure",
+    parse: (req) => {
+      const network = uuidOf(req.params.networkId, "Not a network id");
+      return commandFor(network.ok ? uuidOf(req.params.assetId, "Not an asset id") : network, req.body, ENABLE_FIELDS);
+    },
+    audit: (body, req) => assetEnableAudit(req.adminUser, String(req.params.assetId), body),
+    handle: ({ req, res, value }) =>
+      proxyToFiatless({ body: value }, res, `/api/v1/networks/${req.params.networkId}/assets/${req.params.assetId}/enable`, "POST"),
+  });
 }

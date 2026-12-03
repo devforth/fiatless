@@ -5,10 +5,13 @@ import {
   AUDIT_UNWRITTEN,
   CONSOLE_AUDIT_ACTION_PREFIX,
   actorOf,
+  auditSource,
+  auditSources,
   buildConsoleAuditRow,
   guardWithAudit,
   recordConsoleAudit,
   redactSecrets,
+  sourceIpOf,
 } from "./consoleAudit.js";
 import { blockchainConfigurationAudit } from "./api/fiatless.js";
 
@@ -217,20 +220,54 @@ test("a mutation is refused when its evidence cannot be written, in fixed words,
   assert.match(String(unattributed.error), /unattributed console action/);
 });
 
+// The terminator's header when the deployment names one; a list's last entry is what the terminator itself added.
+test("an audit row's source address is the named header's or the peer's, and only ever an address", () => {
+  const req = (headers: Record<string, string>, remoteAddress?: string) => ({ headers, socket: { remoteAddress } }) as never;
+  assert.equal(sourceIpOf(req({}, "::ffff:10.0.0.5")), "10.0.0.5");
+  assert.equal(sourceIpOf(req({}, "2001:db8::1")), "2001:db8::1");
+  assert.equal(sourceIpOf(req({ "x-forwarded-for": "203.0.113.9" }, "10.0.0.5")), "10.0.0.5", "an unnamed header is a claim");
+  assert.equal(sourceIpOf(req({ "x-real-ip": "203.0.113.9" }, "10.0.0.5"), "X-Real-IP"), "203.0.113.9");
+  assert.equal(sourceIpOf(req({ "x-forwarded-for": "198.51.100.1, 203.0.113.9" }, "10.0.0.5"), "X-Forwarded-For"), "203.0.113.9");
+  // inet would refuse anything else, and the door with it: no address is written instead.
+  for (const header of ["", "not an address", "203.0.113.9; DROP", "unknown"]) {
+    assert.equal(sourceIpOf(req({ "x-real-ip": header }, "10.0.0.5"), "X-Real-IP"), null, header);
+  }
+  assert.equal(sourceIpOf(req({}, undefined)), null);
+});
+
+test("a row written outside a request names no source; inside one it names the request's", async () => {
+  assert.equal(auditSource(), null);
+  const outside = buildConsoleAuditRow({ adminUser: humanSession, action: "x.y", targetType: "t", targetId: "abc" });
+  for (const field of ["request_id", "source_ip", "user_agent"]) assert.ok(!(field in outside), field);
+  const headers: Record<string, string> = {};
+  const res = { setHeader(name: string, value: string) { headers[name] = value; } };
+  const req = { headers: { "user-agent": "x".repeat(600) }, socket: { remoteAddress: "192.0.2.4" } };
+  const inside = await new Promise<Record<string, unknown>>((resolve) => auditSources()(req as never, res as never, () => {
+    resolve(buildConsoleAuditRow({ adminUser: humanSession, action: "x.y", targetType: "t", targetId: "abc" }));
+  }));
+  assert.equal(inside.source_ip, "192.0.2.4");
+  assert.equal(inside.user_agent, "x".repeat(512));
+  assert.equal(inside.request_id, headers["X-Request-ID"]);
+});
+
 test("every field of the row is a column the audit resource actually has", async () => {
   // The connector silently drops keys that are not declared columns, which would blank "who did this".
   const auditResource = (await import("./resources/audit_events.js")).default;
   const columns = new Set((auditResource.columns ?? []).map((column) => column.name));
 
-  const row = buildConsoleAuditRow({
-    adminUser: humanSession,
-    action: "admin_users.create",
-    targetType: "admin_user",
-    targetId: "abc",
-    after: { email: "new@example.com" },
-    before: { email: "old@example.com" },
-    metadata: { changed_fields: ["email"] },
-  });
+  // Inside a request, so the source fields are among them.
+  const row = await new Promise<Record<string, unknown>>((resolve) => auditSources()(
+    { headers: { "user-agent": "ua" }, socket: { remoteAddress: "192.0.2.4" } } as never, { setHeader() {} } as never,
+    () => resolve(buildConsoleAuditRow({
+      adminUser: humanSession,
+      action: "admin_users.create",
+      targetType: "admin_user",
+      targetId: "abc",
+      after: { email: "new@example.com" },
+      before: { email: "old@example.com" },
+      metadata: { changed_fields: ["email"] },
+    }))));
+  assert.ok("source_ip" in row && "user_agent" in row && "request_id" in row);
   for (const field of Object.keys(row)) {
     assert.ok(columns.has(field), `audit_events has no column ${field}`);
   }

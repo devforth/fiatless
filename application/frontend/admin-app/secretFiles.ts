@@ -57,5 +57,5 @@ export function readSecretFiles(environment: Record<string, string | undefined>)
   }
 }
 
-// Imported first by index.ts: modules read settings as they load (api/fiatless.ts reads FIATLESS_BASE_URL).
+// Imported first by index.ts: modules read settings as they load (index.ts reads its runtime config).
 readSecretFiles(process.env);

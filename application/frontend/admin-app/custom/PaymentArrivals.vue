@@ -29,7 +29,7 @@ import { can } from "./can";
 import {
   arrivalsOf, PAYMENT_ARRIVALS_DOOR, parsePaymentArrivalsDecision, paymentArrivalsRefusal, type PaymentArrivals,
 } from "./paymentArrivals";
-import { errorMessageOf } from "./withdrawalForm";
+import { SLOW_TIMEOUT_MS, consoleReply, errorMessageOf } from "./shared/api";
 
 const props = defineProps<{
   record?: Record<string, unknown> | null;
@@ -50,7 +50,7 @@ const NOTES: Record<string, string> = {
 const core = useCoreStore();
 const decides = computed(() => can(core.adminUser, PAYMENT_ARRIVALS_DOOR));
 const id = computed(() => String(props.record?.id ?? ""));
-const url = computed(() => `/admin/api/transactions/${encodeURIComponent(id.value)}/unrequested-arrivals`);
+const path = computed((): `/${string}` => `/transactions/${encodeURIComponent(id.value)}/unrequested-arrivals`);
 
 const arrivals = ref<PaymentArrivals[]>([]);
 const loadError = ref("");
@@ -78,11 +78,10 @@ const shownFacts = computed(() => {
 async function load(): Promise<string> {
   if (!decides.value || id.value === "") return "";
   try {
-    const response = await fetch(url.value, { cache: "no-store", signal: AbortSignal.timeout(30000) });
-    const answer: unknown = await response.json().catch(() => null);
-    const read = response.ok ? arrivalsOf(answer) : null;
+    const reply = await consoleReply("GET", path.value);
+    const read = reply.ok ? arrivalsOf(reply.body) : null;
     arrivals.value = read ?? [];
-    return read ? "" : `Undecided arrivals could not be read: ${response.ok ? "the backend sent an unexpected answer" : errorMessageOf(answer, response.status)}`;
+    return read ? "" : `Undecided arrivals could not be read: ${reply.ok ? "the backend sent an unexpected answer" : errorMessageOf(reply.body, reply.status)}`;
   } catch {
     arrivals.value = [];
     return "Undecided arrivals could not be read: the request did not complete. Reload the page.";
@@ -122,12 +121,8 @@ async function send(reason: string): Promise<string | null> {
   const check = parsePaymentArrivalsDecision(id.value, body);
   if (!check.ok) return check.error;
   try {
-    const response = await fetch(url.value, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), cache: "no-store",
-      signal: AbortSignal.timeout(60000),
-    });
-    if (response.ok) return null;
-    return paymentArrivalsRefusal(response.status, await response.json().catch(() => null));
+    const reply = await consoleReply("POST", path.value, body, { timeoutMs: SLOW_TIMEOUT_MS });
+    return reply.ok ? null : paymentArrivalsRefusal(reply.status, reply.body);
   } catch {
     return "The request did not complete. Reload the page to see whether the arrivals were decided; they are decided once.";
   }

@@ -1,15 +1,14 @@
 import express from "express";
-import { randomUUID } from "node:crypto";
 import AdminForth from "adminforth";
-import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 import {
   parsePaymentArrivalsDecision,
   paymentArrivalsAttestation,
   toPaymentArrivalsRequest,
 } from "../custom/paymentArrivals.js";
 import { sessionCan } from "../permissions.js";
-import { CONSOLE_API_BASE, isUuid, requireAction } from "./fiatless.js";
+import { isUuid } from "./fiatless.js";
 import { resolvePaymentArrivals, reviewPaymentArrivals, send } from "./publicApi.js";
+import { refused, route } from "./route.js";
 import { ACTOR_KEY, caseState } from "./treasuryIncidents.js";
 
 // Each payment's arrivals of an asset, closed ones per decision: $1 open, closed or all, $2 a network or every one, $3
@@ -56,79 +55,46 @@ export const ARRIVALS_SQL = `
 
 // The review is the door's own read; the backend takes the person from the audit row and decides only what it records.
 export function initPaymentArrivalsApi(app: express.Application, admin: AdminForth) {
-  const auditEvents = () => admin.resource("audit_events") as unknown as ConsoleAuditSink;
   const client = () => admin.resource("chain_transactions").dataConnector.client;
 
-  app.get(
-    `${CONSOLE_API_BASE}/unrequested-arrivals`,
-    admin.express.authorize(
-      requireAction("chain_transactions:list", async (req, res) => {
-        const query = (req as unknown as express.Request).query;
-        const state = caseState(query.state);
-        if (state === null) {
-          res.status(400).json({ error: "State must be open, closed or all" });
-          return;
-        }
-        if (query.network_id !== undefined && !isUuid(query.network_id)) {
-          res.status(400).json({ error: "Not a network id" });
-          return;
-        }
-        res.setHeader("Cache-Control", "no-store");
-        try {
-          const { rows } = await client().query(ARRIVALS_SQL, [
-            state, query.network_id ?? null, sessionCan(req.adminUser, ACTOR_KEY),
-          ]);
-          res.json({ arrivals: rows });
-        } catch (error: unknown) {
-          // DB errors can name columns and roles: log the cause, answer with a state.
-          console.error(`arrivals query failed: ${error instanceof Error ? error.message : String(error)}`);
-          res.status(503).json({ error: "Arrivals are unavailable" });
-        }
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "get", path: "/unrequested-arrivals", key: "chain_transactions:list",
+    parse: (req) => {
+      const state = caseState(req.query.state);
+      if (state === null) return refused("State must be open, closed or all");
+      const networkId = req.query.network_id;
+      if (networkId !== undefined && !isUuid(networkId)) return refused("Not a network id");
+      return { ok: true, value: { state, networkId: networkId ?? null } };
+    },
+    handle: async ({ req, res, value }) => {
+      try {
+        const { rows } = await client().query(ARRIVALS_SQL, [value.state, value.networkId, sessionCan(req.adminUser, ACTOR_KEY)]);
+        res.json({ arrivals: rows });
+      } catch (error: unknown) {
+        // DB errors can name columns and roles: log the cause, answer with a state.
+        console.error(`arrivals query failed: ${error instanceof Error ? error.message : String(error)}`);
+        res.status(503).json({ error: "Arrivals are unavailable" });
+      }
+    },
+  });
 
-  app.get(
-    `${CONSOLE_API_BASE}/transactions/:transactionId/unrequested-arrivals`,
-    admin.express.authorize(
-      requireAction("custom:unrequested_arrivals.decide", async (req, res) => {
-        const transactionId = (req as unknown as express.Request).params?.transactionId;
-        if (!isUuid(transactionId)) {
-          res.status(400).json({ error: "A transaction id is required" });
-          return;
-        }
-        res.setHeader("Cache-Control", "no-store");
-        send(res, await reviewPaymentArrivals(transactionId.toLowerCase()));
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "get", path: "/transactions/:transactionId/unrequested-arrivals", key: "custom:unrequested_arrivals.decide",
+    parse: (req) => {
+      const transactionId = req.params?.transactionId;
+      return isUuid(transactionId) ? { ok: true, value: transactionId.toLowerCase() } : refused("A transaction id is required");
+    },
+    handle: async ({ res, value }) => send(res, await reviewPaymentArrivals(value)),
+  });
 
-  app.post(
-    `${CONSOLE_API_BASE}/transactions/:transactionId/unrequested-arrivals`,
-    admin.express.authorize(
-      requireAction("custom:unrequested_arrivals.decide", async (req, res) => {
-        const request = req as unknown as express.Request;
-        const parsed = parsePaymentArrivalsDecision(request.params?.transactionId, request.body);
-        if (!parsed.ok) {
-          res.status(400).json({ error: parsed.error });
-          return;
-        }
-        const decision = parsed.value;
-        const auditEventId = randomUUID();
-        const recorded = await guardWithAudit(auditEvents(), {
-          adminUser: req.adminUser as never,
-          action: "unrequested_arrivals.decide",
-          targetType: "chain_transaction",
-          targetId: decision.transaction_id,
-          after: paymentArrivalsAttestation(decision),
-        }, auditEventId);
-        if (!recorded.ok) {
-          res.status(503).json({ error: recorded.error });
-          return;
-        }
-        res.setHeader("Cache-Control", "no-store");
-        send(res, await resolvePaymentArrivals(decision.transaction_id, toPaymentArrivalsRequest(decision, auditEventId)));
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "post", path: "/transactions/:transactionId/unrequested-arrivals", key: "custom:unrequested_arrivals.decide",
+    parse: (req) => parsePaymentArrivalsDecision(req.params?.transactionId, req.body),
+    audit: (decision) => ({
+      action: "unrequested_arrivals.decide", targetType: "chain_transaction", targetId: decision.transaction_id,
+      after: paymentArrivalsAttestation(decision),
+    }),
+    handle: async ({ res, value, auditEventId }) =>
+      send(res, await resolvePaymentArrivals(value.transaction_id, toPaymentArrivalsRequest(value, auditEventId))),
+  });
 }

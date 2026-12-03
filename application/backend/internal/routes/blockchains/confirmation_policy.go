@@ -73,7 +73,7 @@ func (h *Handler) SetConfirmationPolicy(w http.ResponseWriter, r *http.Request) 
 	}
 
 	var response SetConfirmationPolicyResponse
-	err = h.repos.DB.Transaction(func(tx *gorm.DB) error {
+	err = h.repos.DB.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
 		var head models.ConfirmationPolicyHead
 		if err := tx.Where("blockchain_id = ?", blockchainID).
 			Clauses(clause.Locking{Strength: "UPDATE"}).First(&head).Error; err != nil {

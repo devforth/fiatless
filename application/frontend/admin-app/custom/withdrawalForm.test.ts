@@ -23,6 +23,7 @@ import {
   type AssetOption,
 } from "./withdrawalForm.js";
 import { createPayoutRequest as toCreateWithdrawalRequest } from "../api/publicApi.js";
+import { useBackend } from "../api/fiatless.js";
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -196,7 +197,7 @@ test("the payout form does not call every held-back balance blocked", () => {
   assert.ok(/notSpendableReason\(ledger, option, reserves\)/.test(form), "the line does not come from notSpendableReason with the reserves");
   // Available is the payout gates' own figure, fees and floors off; never the ledger against the chain.
   assert.ok(/available\.value = payableOf\(custodyBody\.networks, id\)/.test(form), "Available is not the backend's payable");
-  assert.ok(/fetch\("\/admin\/api\/treasury", options\)/.test(form), "the payout form does not read the treasury");
+  assert.ok(/consoleGet<any>\("\/treasury", options\)/.test(form), "the payout form does not read the treasury");
 });
 
 test("the payout page mints its submission id once per review, and Retry sends that same submission", () => {
@@ -219,20 +220,22 @@ const sent = {
   reason: "refund for order 2292",
 };
 
-test("a send with no answer, or a lost backend, is unknown; a refusal is the backend's words; a 2xx is the payout", async () => {
-  const answer = (status: number, body: unknown) => async () => new Response(JSON.stringify(body), { status });
-  assert.deepEqual(await sendPayout(sent, async () => { throw new TypeError("Failed to fetch"); }),
-    { kind: "unknown", message: "The request did not complete." });
-  assert.deepEqual(await sendPayout(sent, answer(504, { error: "The backend did not answer" })),
-    { kind: "unknown", message: "The backend did not answer" });
-  assert.equal((await sendPayout(sent, answer(502, null))).kind, "unknown");
-  assert.deepEqual(await sendPayout(sent, answer(422, { error: { code: "asset_unavailable", message: "asset is not enabled" } })),
-    { kind: "refused", message: "asset is not enabled (asset_unavailable)" });
-  assert.deepEqual(await sendPayout(sent, answer(202, { id: "c17401b0-2256-438c-b9fd-4b860c9216a7", status: "queued" })),
-    { kind: "done", id: "c17401b0-2256-438c-b9fd-4b860c9216a7", status: "queued" });
+test("a send with no answer, or a lost backend, is unknown; a refusal is the backend's words; a 2xx is the payout", async (t) => {
+  let reply: () => Promise<Response> = async () => { throw new TypeError("Failed to fetch"); };
+  t.mock.method(globalThis, "fetch", () => reply());
+  const answer = (status: number, body: unknown) => { reply = async () => new Response(JSON.stringify(body), { status }); };
+  assert.deepEqual(await sendPayout(sent), { kind: "unknown", message: "The request did not complete." });
+  answer(504, { error: "The backend did not answer" });
+  assert.deepEqual(await sendPayout(sent), { kind: "unknown", message: "The backend did not answer" });
+  answer(502, null);
+  assert.equal((await sendPayout(sent)).kind, "unknown");
+  answer(422, { error: { code: "asset_unavailable", message: "asset is not enabled" } });
+  assert.deepEqual(await sendPayout(sent), { kind: "refused", message: "asset is not enabled (asset_unavailable)" });
+  answer(202, { id: "c17401b0-2256-438c-b9fd-4b860c9216a7", status: "queued" });
+  assert.deepEqual(await sendPayout(sent), { kind: "done", id: "c17401b0-2256-438c-b9fd-4b860c9216a7", status: "queued" });
 });
 
-test("a Retry after an unknown result reaches the backend under the first send's Idempotency-Key", async () => {
+test("a Retry after an unknown result reaches the backend under the first send's Idempotency-Key", async (t) => {
   const posted: { url: string; body: unknown }[] = [];
   let calls = 0;
   const browser = async (url: string | URL | Request, init?: RequestInit) => {
@@ -241,8 +244,10 @@ test("a Retry after an unknown result reaches the backend under the first send's
     if (calls === 1) throw new TypeError("Failed to fetch");
     return new Response(JSON.stringify({ id: "c17401b0-2256-438c-b9fd-4b860c9216a7", status: "queued" }), { status: 202 });
   };
-  assert.equal((await sendPayout(sent, browser)).kind, "unknown");
-  assert.equal((await sendPayout(sent, browser)).kind, "done");
+  const sending = t.mock.method(globalThis, "fetch", browser);
+  assert.equal((await sendPayout(sent)).kind, "unknown");
+  assert.equal((await sendPayout(sent)).kind, "done");
+  sending.mock.restore();
   assert.deepEqual(posted.map((post) => post.url), ["/admin/api/withdrawals", "/admin/api/withdrawals"]);
 
   // Both bodies through the console's own route: the backend sees one key twice, so it queues one payout.
@@ -251,11 +256,10 @@ test("a Retry after an unknown result reaches the backend under the first send's
   initWithdrawalsApi({ get: () => undefined, post: (path: string, handler: never) => routes.push({ method: "POST", path, handler }) } as never, {
     express: { authorize: (handler: unknown) => handler },
     resource: () => ({ create: async () => ({ ok: true }) }),
-  } as never);
+  } as never, "testnet");
   const keys: string[] = [];
   const realFetch = globalThis.fetch;
-  const realKey = process.env.FIATLESS_API_KEY;
-  process.env.FIATLESS_API_KEY = "console-service-key";
+  useBackend({ url: "http://localhost:8080", key: "console-service-key" });
   globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
     keys.push(String((init?.headers as Record<string, string>)["Idempotency-Key"]));
     return new Response(JSON.stringify({ id: "c17401b0-2256-438c-b9fd-4b860c9216a7", status: "queued" }), { status: 202 });
@@ -268,8 +272,7 @@ test("a Retry after an unknown result reaches the backend under the first send's
     }
   } finally {
     globalThis.fetch = realFetch;
-    if (realKey === undefined) delete process.env.FIATLESS_API_KEY;
-    else process.env.FIATLESS_API_KEY = realKey;
+    useBackend(null);
   }
   assert.deepEqual(keys, [sent.submission_id, sent.submission_id]);
 });

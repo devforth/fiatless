@@ -21,8 +21,8 @@ const UNDER: Readonly<Record<string, string>> = { "/webhooks/deliveries": "/webh
 
 // A case's record leads back to its tab on Cases, which replaced the three case lists.
 const CASE_LISTS: Readonly<Record<string, string>> = {
-  outbound_reconciliation_cases: "/cases?tab=payouts",
-  outbound_canonical_reorg_cases: "/cases?tab=payouts",
+  outbound_reconciliation_cases: "/cases?tab=outgoing",
+  outbound_canonical_reorg_cases: "/cases?tab=outgoing",
   deposit_gaps: "/cases?tab=gaps",
 };
 

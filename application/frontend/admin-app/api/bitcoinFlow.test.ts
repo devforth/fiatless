@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AdminRuntimeMode } from "../runtimeAdmission.js";
-import { CONSOLE_API_BASE, type callFiatless } from "./fiatless.js";
+import { CONSOLE_API_BASE, type callFiatless, useBackend } from "./fiatless.js";
 import { initBitcoinFlowApi } from "./bitcoinFlow.js";
 
 const CANONICAL_ID = "10000000-0000-4000-8000-000000000001";
@@ -281,10 +281,9 @@ test("unavailable node evidence preserves an explicit state and an unsafe explor
 });
 
 test("the default internal client uses the service credential and a fixed GET path", async () => {
-  const previousKey = process.env.FIATLESS_API_KEY;
   const previousFetch = globalThis.fetch;
   const requests: Array<{ path: string; options: RequestInit | undefined }> = [];
-  process.env.FIATLESS_API_KEY = "test-console-service-key";
+  useBackend({ url: "http://localhost:8080", key: "test-console-service-key" });
   globalThis.fetch = (async (url: string | URL | Request, options?: RequestInit) => {
     requests.push({ path: String(url), options });
     return Response.json(payload());
@@ -300,7 +299,6 @@ test("the default internal client uses the service credential and a fixed GET pa
     assert.equal(new Headers(requests[0].options?.headers).get("Authorization"), "Bearer test-console-service-key");
   } finally {
     globalThis.fetch = previousFetch;
-    if (previousKey === undefined) delete process.env.FIATLESS_API_KEY;
-    else process.env.FIATLESS_API_KEY = previousKey;
+    useBackend(null);
   }
 });

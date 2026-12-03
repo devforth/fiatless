@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { initTreasuryBindingApi } from "./treasuryBinding.js";
-import { CONSOLE_API_BASE } from "./fiatless.js";
+import { CONSOLE_API_BASE, useBackend } from "./fiatless.js";
 import {
   REBIND_DOOR, haltedBindings, parseStartOverSubmission, startOverRefusal, type TreasuryBinding,
 } from "../custom/treasuryBinding.js";
@@ -62,19 +62,17 @@ function harness(upstream: { status: number; body: unknown } = { status: 200, bo
       setHeader(key: string, value: string) { captured.headers[key] = value; return res; },
     };
     const realFetch = globalThis.fetch;
-    const realKey = process.env.FIATLESS_API_KEY;
     globalThis.fetch = (async (url: string, init?: { method?: string; body?: string }) => {
       order.push("proxy");
       fetched.push({ url, method: init?.method, body: init?.body });
       return new Response(JSON.stringify(upstream.body), { status: upstream.status, headers: { "content-type": "application/json" } });
     }) as never;
-    process.env.FIATLESS_API_KEY = "console-service-key";
+    useBackend({ url: "http://localhost:8080", key: "console-service-key" });
     try {
       await routes.get(route)!({ query: {}, params: {}, body: {}, ...req }, res);
     } finally {
       globalThis.fetch = realFetch;
-      if (realKey === undefined) delete process.env.FIATLESS_API_KEY;
-      else process.env.FIATLESS_API_KEY = realKey;
+      useBackend(null);
     }
     return captured;
   }

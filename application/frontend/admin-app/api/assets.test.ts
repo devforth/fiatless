@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import { assetAdmitAudit, assetEnableAudit, coinCreateAudit, coinPriceSourcesAudit, initAssetsApi } from "./assets.js";
 import { CATALOG_ASSETS_SQL } from "./catalog.js";
-import { CONSOLE_API_BASE } from "./fiatless.js";
+import { CONSOLE_API_BASE, useBackend } from "./fiatless.js";
 import { AUDIT_UNWRITTEN, buildConsoleAuditRow } from "../consoleAudit.js";
 
 const NETWORK = "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11";
@@ -31,7 +31,7 @@ const unhooked = { pk: operator.pk, dbUser: { ...operator.dbUser, role: undefine
 type Handler = (req: unknown, res: unknown) => Promise<void>;
 
 // Routes are captured, not served, and the order of the audit and backend calls is recorded.
-function harness(audit: { ok: boolean; error?: string } = { ok: true }) {
+function harness(audit: { ok: boolean; error?: string } = { ok: true }, mode: "testnet" | "mainnet" = "testnet") {
   const routes = new Map<string, Handler>();
   const order: string[] = [];
   const rows: Array<Record<string, unknown>> = [];
@@ -58,7 +58,7 @@ function harness(audit: { ok: boolean; error?: string } = { ok: true }) {
       } } },
     }),
   };
-  initAssetsApi(app as never, admin as never);
+  initAssetsApi(app as never, admin as never, mode);
   const fetchStub = async (url: string, init?: { method?: string; body?: string }) => {
     order.push("fetch");
     fetched.push({ url, method: init?.method, body: init?.body });
@@ -98,21 +98,15 @@ function response() {
   return { captured, res };
 }
 
-async function withProxy<T>(stub: typeof fetch, run: () => Promise<T>, mode = "testnet"): Promise<T> {
+async function withProxy<T>(stub: typeof fetch, run: () => Promise<T>): Promise<T> {
   const realFetch = globalThis.fetch;
-  const realKey = process.env.FIATLESS_API_KEY;
-  const realMode = process.env.MODE;
   globalThis.fetch = stub;
-  process.env.FIATLESS_API_KEY = "console-service-key";
-  process.env.MODE = mode;
+  useBackend({ url: "http://localhost:8080", key: "console-service-key" });
   try {
     return await run();
   } finally {
     globalThis.fetch = realFetch;
-    if (realKey === undefined) delete process.env.FIATLESS_API_KEY;
-    else process.env.FIATLESS_API_KEY = realKey;
-    if (realMode === undefined) delete process.env.MODE;
-    else process.env.MODE = realMode;
+    useBackend(null);
   }
 }
 
@@ -256,7 +250,7 @@ test("creating a coin through the door is audited as the native hook's action, t
 
 test("admitting a token is audited against the network, then forwarded to it with the body intact", async () => {
   const h = harness();
-  const admitted = { chain_asset_id: ASSET, revision: 7, asset_count: 3, already_admitted: false, status: "pending_restart", message: "restart" };
+  const admitted = { chain_asset_id: ASSET, revision: 7, asset_count: 3, already_admitted: false, status: "adopted", message: "USDT is admitted" };
   h.answer(202, admitted);
   const { captured, res } = response();
   await withProxy(h.fetchStub as never, () =>
@@ -337,7 +331,7 @@ test("enabling an asset is audited against the asset, then forwarded under its n
 });
 
 test("on mainnet every door works as on testnet: a change is audited first, then forwarded", async () => {
-  const h = harness();
+  const h = harness(undefined, "mainnet");
   // An answer every door reads: the coin list's data and a new coin's id.
   h.answer(200, { data: [], id: COIN });
   for (const [route, req, path, audited] of [
@@ -353,7 +347,7 @@ test("on mainnet every door works as on testnet: a change is audited first, then
   ] as const) {
     h.order.length = 0;
     const { captured, res } = response();
-    await withProxy(h.fetchStub as never, () => h.routes.get(route)!(req, res), "mainnet");
+    await withProxy(h.fetchStub as never, () => h.routes.get(route)!(req, res));
     assert.equal(captured.status ?? 200, 200, route);
     assert.deepEqual(h.order, audited ? ["audit", "fetch"] : ["fetch"], route);
     assert.ok(h.fetched.at(-1)?.url.endsWith(path), `${route} reached ${h.fetched.at(-1)?.url}`);
@@ -363,7 +357,7 @@ test("on mainnet every door works as on testnet: a change is audited first, then
   h.order.length = 0;
   const list = response();
   await withProxy(h.fetchStub as never, () =>
-    h.routes.get(LIST)!({ adminUser: observer, params: { networkId: NETWORK }, query: {} }, list.res), "mainnet");
+    h.routes.get(LIST)!({ adminUser: observer, params: { networkId: NETWORK }, query: {} }, list.res));
   assert.equal(list.captured.status ?? 200, 200);
   assert.deepEqual(h.order, ["query"]);
   assert.deepEqual(h.queries.at(-1)?.params, [true, NETWORK]);

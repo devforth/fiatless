@@ -193,16 +193,20 @@ or `ADMINFORTH_BOOTSTRAP_EMAIL` when set. Read it there:
 docker compose -f application/deploy/local/compose.yml logs admin
 ```
 
-The database keeps only its hash, and no later start prints it again. Sign in,
-set up the authenticator, then set your own password under Users: a log that
-is kept or shipped keeps the printed one. If the log is gone before you read
-it, set a new password as in
-[A lost password with nobody to set a new one](#a-lost-password-with-nobody-to-set-a-new-one).
+The database keeps only its hash, and no later start prints it again. That
+password signs in once, and only to set your own: at least 12 characters, with
+an uppercase letter, a lowercase letter and a digit. It opens no session, and
+once yours is set it signs in no more, so a log that is kept or shipped holds
+nothing that does. Then sign in with your own password: the console sets up
+the authenticator app before it opens. If the log is gone before you read it,
+set a new password as in
+[A lost password with nobody to set a new one](#a-lost-password-with-nobody-to-set-a-new-one);
+it too only sets your own at its first sign-in.
 
 To choose the first password yourself, set `ADMINFORTH_BOOTSTRAP_EMAIL` and
 `ADMINFORTH_BOOTSTRAP_PASSWORD` before the first start: at least 16
-characters, with no weak pattern. Nothing is printed then. Remove both once you
-have signed in.
+characters, with no weak pattern. Nothing is printed then, and that password
+too only sets your own. Remove both once you have signed in.
 
 ## The assistant
 

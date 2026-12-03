@@ -1,24 +1,30 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { answerOf, intervalText, notRunningText, sweepMark, sweepNowText, sweepWhat, SweepRefusedError, type SweepRow } from "./sweeps.js";
+import { intervalText, notRunningText, sweepMark, sweepNow, sweepNowText, sweepWhat, SweepRefusedError, type SweepRow } from "./sweeps.js";
 
 const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
-test("a sweep refusal is the backend's envelope: its code is the reason, its message the words", async () => {
-  const refused = await answerOf(answer(409, { error: { code: "lane_disabled", message: "No sweep lane runs for this network." }, request_id: "r1" }))
+test("a sweep refusal is the backend's envelope: its code is the reason, its message the words", async (t) => {
+  let next = answer(200, {});
+  const asked: { url: string; init?: RequestInit }[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => { asked.push({ url, init }); return next; });
+  const sweep = (reply: Response) => { next = reply; return sweepNow("n1"); };
+  const refused = await sweep(answer(409, { error: { code: "lane_disabled", message: "No sweep lane runs for this network." }, request_id: "r1" }))
     .then(() => null, (error: unknown) => error);
   assert.ok(refused instanceof SweepRefusedError, String(refused));
   assert.equal(refused.reason, "lane_disabled");
   assert.equal(refused.message, "No sweep lane runs for this network.");
+  assert.equal(asked[0].url, "/admin/api/sweeps/sessions");
+  assert.equal(asked[0].init?.body, JSON.stringify({ network_id: "n1" }));
 
   // Any other refusal shows the backend's words with its code, or the console's own sentence; never [object Object].
-  await assert.rejects(answerOf(answer(400, { error: { code: "invalid_request", message: "invalid network id" }, request_id: "r1" })),
+  await assert.rejects(sweep(answer(400, { error: { code: "invalid_request", message: "invalid network id" }, request_id: "r1" })),
     { message: "invalid network id (invalid_request)" });
-  await assert.rejects(answerOf(answer(403, { error: "Your role does not hold custom:sweeps.run" })),
+  await assert.rejects(sweep(answer(403, { error: "Your role does not hold custom:sweeps.run" })),
     { message: "Your role does not hold custom:sweeps.run" });
-  await assert.rejects(answerOf(new Response("bad gateway", { status: 502 })), { message: "The request failed with status 502" });
-  assert.deepEqual(await answerOf(answer(200, { sessions: [] })), { sessions: [] });
+  await assert.rejects(sweep(new Response("bad gateway", { status: 502 })), { message: "The request failed with status 502" });
+  assert.deepEqual(await sweep(answer(200, { sessions: [] })), { sessions: [] });
 });
 
 // OPS-1: a lane left out for a reason names it in a few words; with none, the deployment runs no lane.

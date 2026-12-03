@@ -1,7 +1,19 @@
 // "What to do" for each case, keyed by the kind its row carries: a heading of the money-lane runbook. A Go test checks
 // every heading exists there and every treasury incident kind has a line.
-// shortcut: the repository's copy until RUNBOOKS moves the runbooks; PUBLISH sets the published URL here.
-export const RUNBOOK_BASE = "https://github.com/devforth/fiatless/blob/main/docs/runbooks/lane-backlog-alerts.md";
+// shortcut: the repository's docs on main until the release names its own (CONSOLE_DOCS_URL sets another base).
+export const DEFAULT_DOCS_URL = "https://github.com/devforth/fiatless/blob/main/docs";
+
+const RUNBOOK_PATH = "/runbooks/lane-backlog-alerts.md";
+
+export const RUNBOOK_BASE = `${DEFAULT_DOCS_URL}${RUNBOOK_PATH}`;
+
+type DocsCarrier = { meta?: { docs?: unknown } | null } | null | undefined;
+
+/** The docs base the server was started with (runtimeAdmission.ts), carried on the login panel's meta as the mode is. */
+export function runtimeDocsUrl(config?: { loginPageInjections?: { panelHeader?: readonly DocsCarrier[] | null } | null } | null): string {
+  const docs = config?.loginPageInjections?.panelHeader?.find((injection) => typeof injection?.meta?.docs === "string")?.meta?.docs;
+  return typeof docs === "string" && /^https?:\/\/[^\s]+$/.test(docs) ? docs : DEFAULT_DOCS_URL;
+}
 
 export const RUNBOOK_SECTIONS = {
   // Payouts: outbound_reconciliation_cases and outbound_canonical_reorg_cases rows.
@@ -29,4 +41,5 @@ export const RUNBOOK_SECTIONS = {
 export type RunbookCase = keyof typeof RUNBOOK_SECTIONS;
 
 // The heading's anchor as GitHub writes a one-word heading: lower case.
-export const runbookLink = (kind: RunbookCase) => `${RUNBOOK_BASE}#${RUNBOOK_SECTIONS[kind].toLowerCase()}`;
+export const runbookLink = (kind: RunbookCase, docs: string = DEFAULT_DOCS_URL) =>
+  `${docs}${RUNBOOK_PATH}#${RUNBOOK_SECTIONS[kind].toLowerCase()}`;

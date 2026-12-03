@@ -1,6 +1,6 @@
 import { AdminForthDataTypes } from "adminforth";
 import type { AdminForthResourceInput } from "adminforth";
-import { sensitiveColumn } from "../permissions.js";
+import { actorColumn, sensitiveColumn } from "../permissions.js";
 import { auditSentence } from "../custom/auditEvents.js";
 
 // Append-only: the audit_events_append_only trigger rejects UPDATE and DELETE; the action flags below are only UI.
@@ -16,6 +16,7 @@ export default {
       { groupName: "Event", columns: ["occurred_at", "actor_type", "actor_id", "action"] },
       { groupName: "Target", columns: ["target_type", "target_id"] },
       { groupName: "Evidence", columns: ["before_state", "after_state", "metadata"] },
+      { groupName: "Source", columns: ["source_ip", "user_agent", "request_id"] },
       { groupName: "Identifiers", columns: ["id", "created_at"] },
     ],
     defaultSort: { columnName: "occurred_at", direction: "desc" },
@@ -81,6 +82,10 @@ export default {
       type: AdminForthDataTypes.JSON,
       ...sensitiveColumn("audit_events", "metadata", { list: false, filter: false }),
     },
+    // Where a change came from (the console's own request, or an API key's), on the show page only.
+    { name: "source_ip", label: "Source IP", type: AdminForthDataTypes.STRING, ...actorColumn() },
+    { name: "user_agent", label: "User agent", type: AdminForthDataTypes.STRING, ...actorColumn() },
+    { name: "request_id", label: "Request ID", type: AdminForthDataTypes.STRING, ...actorColumn() },
     {
       name: "created_at",
       label: "Recorded",

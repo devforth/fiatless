@@ -1,41 +1,19 @@
 import express from "express";
-import { randomUUID } from "node:crypto";
 import AdminForth from "adminforth";
-import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 import { consumedNonceAttestation, parseConsumedNonceSubmission, toConsumedNonceRequest } from "../custom/consumedNonce.js";
 import { failConsumedNoncePayout, send } from "./publicApi.js";
-import { CONSOLE_API_BASE, requireAction } from "./fiatless.js";
+import { route } from "./route.js";
 
 // The backend takes the person from this audit row, by its id, and fails the payout only if the row records this decision.
 export function initConsumedPayoutApi(app: express.Application, admin: AdminForth) {
-  const auditEvents = () => admin.resource("audit_events") as unknown as ConsoleAuditSink;
-
-  app.post(
-    `${CONSOLE_API_BASE}/withdrawals/:withdrawalId/fail-consumed-nonce`,
-    admin.express.authorize(
-      requireAction("custom:withdrawals.fail_consumed_nonce", async (req, res) => {
-        const request = req as unknown as express.Request;
-        const parsed = parseConsumedNonceSubmission(request.params?.withdrawalId, request.body);
-        if (!parsed.ok) {
-          res.status(400).json({ error: parsed.error });
-          return;
-        }
-        const submission = parsed.value;
-        const auditEventId = randomUUID();
-        const recorded = await guardWithAudit(auditEvents(), {
-          adminUser: req.adminUser as never,
-          action: "withdrawals.fail_consumed_nonce",
-          targetType: "withdrawal",
-          targetId: submission.withdrawal_id,
-          after: consumedNonceAttestation(submission),
-        }, auditEventId);
-        if (!recorded.ok) {
-          res.status(503).json({ error: recorded.error });
-          return;
-        }
-        res.setHeader("Cache-Control", "no-store");
-        send(res, await failConsumedNoncePayout(submission.withdrawal_id, toConsumedNonceRequest(submission, auditEventId)));
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "post", path: "/withdrawals/:withdrawalId/fail-consumed-nonce", key: "custom:withdrawals.fail_consumed_nonce",
+    parse: (req) => parseConsumedNonceSubmission(req.params?.withdrawalId, req.body),
+    audit: (submission) => ({
+      action: "withdrawals.fail_consumed_nonce", targetType: "withdrawal", targetId: submission.withdrawal_id,
+      after: consumedNonceAttestation(submission),
+    }),
+    handle: async ({ res, value, auditEventId }) =>
+      send(res, await failConsumedNoncePayout(value.withdrawal_id, toConsumedNonceRequest(value, auditEventId))),
+  });
 }

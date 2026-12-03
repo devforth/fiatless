@@ -62,6 +62,8 @@ test("the console checks its database before AdminForth discovers it", () => {
       MODE: "testnet",
       DATABASE_URL: "postgresql://fiatless_admin:do-not-print-this@127.0.0.1:1/fiatless?sslmode=verify-full",
       ADMINFORTH_SECRET: randomBytes(32).toString("hex"),
+      FIATLESS_BASE_URL: "http://127.0.0.1:1",
+      FIATLESS_API_KEY: "console-service-key",
     },
   });
   const output = `${started.stdout}${started.stderr}`;
@@ -101,6 +103,8 @@ test("the console's sessions ask for JIT off at connection start, and a refusal 
       MODE: "testnet",
       DATABASE_URL: `postgresql://fiatless_admin:do-not-print-this@localhost/fiatless?host=${encodeURIComponent(socketDir)}`,
       ADMINFORTH_SECRET: randomBytes(32).toString("hex"),
+      FIATLESS_BASE_URL: "http://127.0.0.1:1",
+      FIATLESS_API_KEY: "console-service-key",
     },
   });
   let output = "";

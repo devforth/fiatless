@@ -56,6 +56,7 @@ import adminforth from "@/adminforth";
 import { chainPosition } from "./chainStatus";
 import { formatConsoleDateTime } from "./consoleDate";
 import { checkCountReason, countBody, countedMessage, countRefusal, parseCountSubmission, typedBack, type TreasuryAsset } from "./treasuryCount";
+import { consoleReply } from "./shared/api";
 
 // The page opens it with an asset its countOffer offered; the dialog keeps what it was opened with.
 const props = defineProps<{ networkId: string }>();
@@ -102,16 +103,9 @@ async function submit() {
   sending.value = true;
   failure.value = "";
   try {
-    const response = await fetch("/admin/api/treasury/counts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(countBody(props.networkId, shown.value, reason.value, typed.value)),
-      cache: "no-store",
-      signal: AbortSignal.timeout(30000),
-    });
-    const body: unknown = await response.json().catch(() => null);
-    if (response.ok) {
-      const message = countedMessage(body, shown.value.symbol, starting.value);
+    const reply = await consoleReply("POST", "/treasury/counts", countBody(props.networkId, shown.value, reason.value, typed.value));
+    if (reply.ok) {
+      const message = countedMessage(reply.body, shown.value.symbol, starting.value);
       sending.value = false;
       // Said by a toast once the page is live again; the refresh that follows ends the line that offered it.
       dialog.value?.close();
@@ -120,7 +114,7 @@ async function submit() {
       emit("counted");
       return;
     }
-    failure.value = countRefusal(response.status, body);
+    failure.value = countRefusal(reply.status, reply.body);
   } catch {
     failure.value = "The request did not complete. Reload the page to see whether it was counted; a second Count of the same reading is refused.";
   }

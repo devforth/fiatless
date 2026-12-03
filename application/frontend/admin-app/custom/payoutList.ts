@@ -183,9 +183,10 @@ export function payoutDetails(
   if (hash) rows.push({ label: "Hash", value: shortAddress(hash), copy: hash, what: "transaction hash" });
   rows.push({ label: "Payout ID", value: row.idShort, copy: row.id, what: "payout ID" });
   if (status !== "confirmed" && Number(record.attempt_count) > 0) rows.push({ label: "Attempts", value: attemptsView(record).text });
-  const error = text(record.failure_message) || text(record.last_error);
-  if (status === "failed" && error) rows.push({ label: "Error", value: error });
-  return { why: withdrawalView(record).why, rows };
+  const view = withdrawalView(record);
+  const error = status === "failed" ? text(record.failure_message) || text(record.last_error) : view.raw;
+  if (error) rows.push({ label: "Error", value: error });
+  return { why: view.why, rows };
 }
 
 export function payoutRow(record: Record<string, unknown>, options: { canReadDestination: boolean; now: number }): PayoutRow {

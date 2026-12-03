@@ -42,6 +42,8 @@ export interface AdminBootstrapRecord {
   email: string;
   password_hash: string;
   role: string;
+  // SC-6: its first sign-in only sets the account's own password (firstPassword.ts).
+  password_change_required: true;
 }
 
 export interface AdminBootstrapUsers {
@@ -136,8 +138,9 @@ export function describeGeneratedCredential(email: string, password: string): st
     "  FIATLESS — first start: the first console account, a security admin.",
     `  email:    ${email}`,
     `  password: ${password}`,
-    "  Shown this once and never again: the database keeps only its hash. Sign in, then set your",
-    "  own password under Users. ADMINFORTH_BOOTSTRAP_EMAIL and ADMINFORTH_BOOTSTRAP_PASSWORD choose it instead.",
+    "  Shown this once and never again: the database keeps only its hash. It signs in once, to set your",
+    "  own password; the next sign-in sets up an authenticator app. ADMINFORTH_BOOTSTRAP_EMAIL and",
+    "  ADMINFORTH_BOOTSTRAP_PASSWORD choose it instead.",
     "═".repeat(72),
     "",
   ].join("\n");
@@ -174,6 +177,7 @@ export async function bootstrapAdminUser({
     password_hash: passwordHash,
     // security_admin holds *, so the first account reaches every door, including ones added later.
     role: "security_admin",
+    password_change_required: true,
   });
   if (!creation?.ok) {
     throw new Error(

@@ -67,7 +67,7 @@ test("the toasts read needs balances.read, waits for an open dialog, and carries
   assert.match(header, /<DepositToasts v-if="mayReadBalances" \/>/);
   assert.match(header, /const mayReadBalances = computed\(\(\) => can\(core\.adminUser, "custom:balances\.read"\)\);/);
   const toasts = readFileSync(new URL("./DepositToasts.vue", import.meta.url), "utf8");
-  assert.match(toasts, /fetch\("\/admin\/api\/receive\/arrivals"/);
+  assert.match(toasts, /consoleReply\("GET", "\/receive\/arrivals"\)/);
   // Every tab of every page runs it, and it costs a second and a half at airdrop scale: one read per 10 s at most.
   assert.match(toasts, /<LiveUpdates :topics="\['balances', 'transactions'\]" @change="changed" \/>/);
   assert.match(toasts, /setTimeout\(\(\) => \{ timer = null; last = Date\.now\(\); void read\(\); \}, badgeRefreshDelay\(last, Date\.now\(\), 10_000\)\)/);

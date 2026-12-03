@@ -1,5 +1,8 @@
 // Shared by the route (the trust boundary) and the New payout page. Chain rules stay in the backend, whose refusal is shown verbatim.
 import { networkTitle } from "./chainHue.js";
+import { consoleReply, errorMessageOf, type Reply } from "./shared/api.js";
+
+export { errorMessageOf };
 import { addExactDecimals, canonicalExactDecimal, formatAssetAmount, isPositiveExactDecimal, multiplyExactDecimals } from "./exactDecimal.js";
 
 export const FEE_POLICIES = ["slow", "normal", "fast"] as const;
@@ -117,15 +120,6 @@ export function parseWithdrawalSubmission(body: unknown): Validation<WithdrawalS
 }
 
 // Backend errors are { error: { code, message } }, console routes' are { error: "…" }; the code is kept for tickets.
-export function errorMessageOf(body: unknown, status: number): string {
-  const error = (body as { error?: unknown } | null)?.error;
-  if (typeof error === "string" && error !== "") return error;
-  const envelope = error as { code?: unknown; message?: unknown } | null | undefined;
-  if (typeof envelope?.message === "string" && envelope.message !== "") {
-    return typeof envelope.code === "string" ? `${envelope.message} (${envelope.code})` : envelope.message;
-  }
-  return `The request failed with status ${status}`;
-}
 
 export interface AssetOption {
   value: string;
@@ -235,20 +229,16 @@ export type SendOutcome =
   | { kind: "refused"; message: string };
 
 // No answer, or a backend lost mid-call (502/504), may have queued it: only a retry of this same submission may follow.
-export async function sendPayout(submission: WithdrawalSubmission, send: typeof fetch = fetch): Promise<SendOutcome> {
-  let response: Response;
+export async function sendPayout(submission: WithdrawalSubmission): Promise<SendOutcome> {
+  let reply: Reply;
   try {
-    response = await send("/admin/api/withdrawals", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(submission),
-    });
+    reply = await consoleReply("POST", "/withdrawals", submission);
   } catch {
     return { kind: "unknown", message: "The request did not complete." };
   }
-  const payload = await response.json().catch(() => null);
-  if (response.status === 502 || response.status === 504) return { kind: "unknown", message: errorMessageOf(payload, response.status) };
-  if (!response.ok) return { kind: "refused", message: errorMessageOf(payload, response.status) };
+  if (reply.status === 502 || reply.status === 504) return { kind: "unknown", message: errorMessageOf(reply.body, reply.status) };
+  if (!reply.ok) return { kind: "refused", message: errorMessageOf(reply.body, reply.status) };
+  const payload = reply.body as { id?: unknown; status?: unknown } | null;
   return { kind: "done", id: String(payload?.id ?? ""), status: String(payload?.status ?? "") };
 }
 

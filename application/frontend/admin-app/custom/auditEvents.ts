@@ -10,7 +10,7 @@ export const ACTION_GROUPS: Record<string, { label: string; patterns: string[] }
   payouts: { label: "Payouts", patterns: ["withdrawal.%", "admin_console.withdrawals.%", "outbound_reconciliation_case.%", "payout_sends.%"] },
   assets: {
     label: "Assets and sweeps",
-    patterns: ["chain_asset.%", "sweep.%", "evm_sweep.%", "blockchain.sweep_switch", "blockchain.sweep_interval", "coin.%",
+    patterns: ["chain_asset.%", "sweep.%", "blockchain.sweep_switch", "blockchain.sweep_interval", "coin.%",
       "admin_console.assets.%", "admin_console.coins.%", "admin_console.sweeps.%"],
   },
   networks: {
@@ -112,7 +112,6 @@ const LABELS: Record<string, string> = {
   "sweep.reorg_operator_attention": "Escalated a reorged sweep",
   "sweep.reorg_resolved": "Resolved a reorged sweep",
   "sweep.canonical_reorg_superseded": "Superseded a reorged sweep",
-  "evm_sweep.deposit_nonce_adopted": "Adopted a deposit nonce",
   "admin_console.assets.admit": "Listed a token",
   "admin_console.assets.enable": "Enabled an asset",
   "chain_asset.admit": "Admitted an asset",
@@ -252,7 +251,7 @@ const KINDS: Record<string, string> = {
   chain_asset: "Asset", coin: "Coin", chain_transaction: "Transaction", deposit_gap_incident: "Deposit gap",
   unrequested_arrival_incident: "Arrival", treasury_incident: "Incident", outbound_reconciliation_case: "Payout case",
   chain_sync_checkpoint: "Scanner", rate_source: "Price source", project_asset_account: "Ledger account", payout_sends: "Payouts",
-  evm_sweep_leg_execution: "Sweep", lane_item_quarantine: "Set-aside item", webhook_endpoint: "Webhook",
+  lane_item_quarantine: "Set-aside item", webhook_endpoint: "Webhook",
   webhook_delivery: "Webhook delivery", webhook_private_addresses: "Private addresses",
   assistant_session: "Assistant session", recovery_hold: "Recovery",
 };

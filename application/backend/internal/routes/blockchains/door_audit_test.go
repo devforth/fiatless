@@ -12,6 +12,7 @@ import (
 	"fiatless/internal/constants"
 	"fiatless/internal/models"
 	"fiatless/internal/repositories"
+	"fiatless/internal/reqctx"
 	"fiatless/internal/testutil"
 
 	"gorm.io/driver/postgres"
@@ -124,5 +125,28 @@ func TestTheStagingDoorRecordsTheKeyThatStagedTheNetwork(t *testing.T) {
 	}
 	if rows := doorAuditRows(t, db, "blockchain.stage", constants.DeriveBlockchainID("evm-138").String()); len(rows) != 0 {
 		t.Fatalf("a refused staging left audit rows %+v", rows)
+	}
+}
+
+// TABLE-AUDIT: an API door's row names the request that made the change (the request middleware puts its id, the peer
+// and the user agent on the request's context); a console call's id is the console request's own.
+func TestAnAPIDoorsAuditRowNamesTheRequestThatMadeTheChange(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	tron := seedPolicyNetwork(t, db, "tron", "0x2b6653dc", string(models.TronTestnetNile), 19)
+	handler := NewHandler(repositories.NewRepositories(db), nil, 0, config.ModeMainnet)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/networks/"+tron.String()+"/confirmation-policy",
+		strings.NewReader(`{"required_confirmation_count": 25, "change_reason": "raise Nile to 25"}`))
+	request.SetPathValue("network_id", tron.String())
+	ctx := reqctx.WithClient(reqctx.WithRequestID(request.Context(), "console-request-1"), "203.0.113.5:41234", "fiatless-console/1.0")
+	if err := handler.SetConfirmationPolicy(httptest.NewRecorder(), testutil.AsAPIKey(t, request.WithContext(ctx), "policy-key")); err != nil {
+		t.Fatalf("set the policy: %v", err)
+	}
+	var source struct{ RequestID, SourceIP, UserAgent string }
+	if err := db.Raw(`SELECT request_id, host(source_ip) AS source_ip, user_agent FROM audit_events
+		WHERE action = 'confirmation_policy.configure' AND target_id = ?`, tron.String()).Scan(&source).Error; err != nil {
+		t.Fatal(err)
+	}
+	if source.RequestID != "console-request-1" || source.SourceIP != "203.0.113.5" || source.UserAgent != "fiatless-console/1.0" {
+		t.Fatalf("the door's audit row names %+v, want the request, its peer and its user agent", source)
 	}
 }

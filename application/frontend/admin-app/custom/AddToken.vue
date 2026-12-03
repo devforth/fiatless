@@ -75,7 +75,7 @@ import {
   type NetworkRow,
   type TokenDescription,
 } from "./addToken";
-import { errorMessageOf } from "./withdrawalForm";
+import { consoleGet, consoleReply, errorMessageOf } from "./shared/api";
 
 const props = withDefaults(defineProps<{ adminUser?: unknown; trigger?: "item" | "button" }>(), { adminUser: undefined, trigger: "item" });
 // An admitted token: the page that holds this dialog re-reads what it lists.
@@ -139,18 +139,6 @@ const dialogButtons = computed(() =>
       ],
 );
 
-async function readJson<T>(response: Response): Promise<T> {
-  const body: unknown = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(errorMessageOf(body, response.status));
-  return body as T;
-}
-
-const postJSON = (payload: unknown): RequestInit => ({
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify(payload),
-});
-
 function resetLookup() {
   described.value = null;
   lookupError.value = "";
@@ -166,8 +154,8 @@ async function openDialog() {
   resetLookup();
   try {
     const [catalog, coinList] = await Promise.all([
-      fetch("/admin/api/catalog", { cache: "no-store" }).then((r) => readJson<{ networks?: NetworkRow[] }>(r)),
-      fetch("/admin/api/coins", { cache: "no-store" }).then((r) => readJson<{ data?: CoinRow[] }>(r)),
+      consoleGet<{ networks?: NetworkRow[] }>("/catalog"),
+      consoleGet<{ data?: CoinRow[] }>("/coins"),
     ]);
     networks.value = catalog.networks ?? [];
     coins.value = coinList.data ?? [];
@@ -181,16 +169,13 @@ async function lookUp() {
   lookingUp.value = true;
   resetLookup();
   try {
-    const response = await fetch(
-      `/admin/api/networks/${encodeURIComponent(networkId.value)}/assets/describe?contract=${encodeURIComponent(contract.value.trim())}`,
-      { cache: "no-store" },
-    );
-    const body: unknown = await response.json().catch(() => null);
-    if (!response.ok) {
-      lookupError.value = errorMessageOf(body, response.status);
+    const reply = await consoleReply("GET",
+      `/networks/${encodeURIComponent(networkId.value)}/assets/describe?contract=${encodeURIComponent(contract.value.trim())}`);
+    if (!reply.ok) {
+      lookupError.value = errorMessageOf(reply.body, reply.status);
       return;
     }
-    const token = body as TokenDescription;
+    const token = reply.body as TokenDescription;
     const prefilled = prefillFor(coins.value, token);
     described.value = token;
     suggestion.value = prefilled.suggestion;
@@ -229,18 +214,16 @@ async function confirm() {
         result.value = { ok: false, message: coin.error };
         return;
       }
-      const created = await fetch("/admin/api/coins", postJSON(coin.body));
-      const body: unknown = await created.json().catch(() => null);
+      const created = await consoleReply("POST", "/coins", coin.body);
       if (created.status === 409) {
         note.value = `${coin.body.code} already exists; using it.`;
       } else if (created.status !== 201) {
-        result.value = { ok: false, message: `Asset not created: ${errorMessageOf(body, created.status)}` };
+        result.value = { ok: false, message: `Asset not created: ${errorMessageOf(created.body, created.status)}` };
         return;
       }
     }
-    const response = await fetch(`/admin/api/networks/${encodeURIComponent(networkId.value)}/assets`, postJSON(admit.body));
-    const body: unknown = await response.json().catch(() => null);
-    result.value = describeAdmitResult(response.status, body);
+    const admitted = await consoleReply("POST", `/networks/${encodeURIComponent(networkId.value)}/assets`, admit.body);
+    result.value = describeAdmitResult(admitted.status, admitted.body);
     if (result.value.ok) emit("done");
   } catch (err) {
     result.value = { ok: false, message: err instanceof Error ? err.message : String(err) };

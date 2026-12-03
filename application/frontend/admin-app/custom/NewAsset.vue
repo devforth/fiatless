@@ -26,7 +26,7 @@ import { computed, ref } from "vue";
 import { Dialog, Input } from "@/afcl";
 import { can } from "./can";
 import { buildCoinRequest } from "./addToken";
-import { errorMessageOf } from "./withdrawalForm";
+import { consoleReply, errorMessageOf } from "./shared/api";
 
 const props = defineProps<{ adminUser?: unknown }>();
 const emit = defineEmits<{ (e: "done"): void }>();
@@ -66,15 +66,12 @@ async function create() {
   busy.value = true;
   error.value = "";
   try {
-    const response = await fetch("/admin/api/coins", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(request.body),
-    });
-    const body: unknown = await response.json().catch(() => null);
-    if (response.status === 201) {
+    const reply = await consoleReply("POST", "/coins", request.body);
+    if (reply.status === 201) {
       created.value = `${request.body.symbol} created`;
       emit("done");
     } else {
-      error.value = response.status === 409 ? "This asset already exists" : errorMessageOf(body, response.status);
+      error.value = reply.status === 409 ? "This asset already exists" : errorMessageOf(reply.body, reply.status);
     }
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause);

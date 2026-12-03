@@ -84,6 +84,7 @@ import CopyValue from "./CopyValue.vue";
 import Segmented from "./Segmented.vue";
 import { can } from "./can";
 import { CONSOLE_BASE_URL } from "./consoleUrl";
+import { consoleGet } from "./shared/api";
 import { chosenNetwork, findCoins, payoutDue, preselected, receiveCoins, sendOnly, type ReceiveNetwork, type WaitingPayout } from "./receive";
 import { ASK_TO_TOP_UP, RECEIVE_KEY, type Shortfall } from "./treasuryReceive";
 
@@ -130,19 +131,14 @@ const due = computed(() => {
   };
 });
 
-async function read(url: string) {
-  const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(15000) });
-  const body = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(typeof body?.error === "string" ? body.error : `The request failed (${response.status}).`);
-  return body;
-}
+const read = (path: `/${string}`) => consoleGet<any>(path);
 
 // Fetched once per choice, never on a live signal.
 async function reveal() {
   const target = network.value;
   if (!coin.value || !target || addresses.value[target.id]) return;
   try {
-    const body = await read(`/admin/api/receive/options?coin_id=${encodeURIComponent(coin.value.id)}&network_id=${encodeURIComponent(target.id)}`);
+    const body = await read(`/receive/options?coin_id=${encodeURIComponent(coin.value.id)}&network_id=${encodeURIComponent(target.id)}`);
     if (body.address?.network_id === target.id && typeof body.address.address === "string") {
       addresses.value = { ...addresses.value, [target.id]: body.address.address };
     }
@@ -201,7 +197,7 @@ onMounted(async () => {
   if (!canReceive.value) return;
   loading.value = true;
   try {
-    const body = await read("/admin/api/receive/options");
+    const body = await read("/receive/options");
     networks.value = Array.isArray(body.networks) ? body.networks : [];
     const chosen = preselected(coins.value, networks.value, route.query);
     coinId.value = chosen.coin;
@@ -212,7 +208,7 @@ onMounted(async () => {
     loading.value = false;
   }
   if (can(core.adminUser, "withdrawals:list")) {
-    read("/admin/api/overview/attention").then((body) => {
+    read("/overview/attention").then((body) => {
       shortfalls.value = Array.isArray(body.shortfalls) ? body.shortfalls : [];
       payouts.value = Array.isArray(body.withdrawals) ? body.withdrawals : [];
     }, () => { /* the waiting payout line is a hint; the address stands without it */ });

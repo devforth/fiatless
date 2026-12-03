@@ -30,9 +30,8 @@ import { computed, ref } from "vue";
 import { useCoreStore } from "@/stores/core";
 import RateSources from "./RateSources.vue";
 import { can } from "./can";
-import { CONSOLE_BASE_URL } from "./consoleUrl";
 import { RATE_PROVIDERS, inputsFromRateSources, rateSourcesFromInputs } from "./rateSources";
-import { errorMessageOf } from "./withdrawalForm";
+import { consolePost } from "./shared/api";
 
 const props = defineProps<{ record: Record<string, unknown> }>();
 const core = useCoreStore();
@@ -71,14 +70,8 @@ async function save() {
   busy.value = true;
   error.value = "";
   try {
-    const response = await fetch(`${CONSOLE_BASE_URL}/api/coins/${encodeURIComponent(String(props.record.id))}/rate-sources`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ rate_sources: draft.value, reason: reason.value.trim() }),
-      cache: "no-store",
-    });
-    const answer: unknown = await response.json().catch(() => null);
-    if (!response.ok) throw new Error(errorMessageOf(answer, response.status));
+    const answer = await consolePost<unknown>(`/coins/${encodeURIComponent(String(props.record.id))}/rate-sources`,
+      { rate_sources: draft.value, reason: reason.value.trim() });
     saved.value = storedOf(answer);
     editing.value = false;
     notice.value = "Price sources saved. The next price poll asks for them.";

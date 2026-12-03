@@ -1,6 +1,7 @@
 import express from "express";
-import AdminForth, { type IAdminUserExpressRequest } from "adminforth";
-import { CONSOLE_API_BASE, isUuid, requireAction } from "./fiatless.js";
+import AdminForth from "adminforth";
+import { isUuid } from "./fiatless.js";
+import { refused, route, type Parsed } from "./route.js";
 import { sessionCan } from "../permissions.js";
 
 // Live stream only: a history backfill's checkpoint would make a stalled chain look freshly scanned.
@@ -107,79 +108,64 @@ export function initNetworksApi(app: express.Application, admin: AdminForth) {
     console.error(`${label} query failed: ${error instanceof Error ? error.message : String(error)}`);
     res.status(503).json({ error: `${label} is unavailable` });
   };
+  const networkOf = (value: unknown): Parsed<string> => (isUuid(value) ? { ok: true, value } : refused("Not a network id"));
 
-  app.get(
-    `${CONSOLE_API_BASE}/networks/status`,
-    admin.express.authorize(
-      requireAction("blockchains:list", async (req, res) => {
-        res.setHeader("Cache-Control", "no-store");
-        // Worker errors can quote node URLs, so they keep the checkpoint list's own gate.
-        const mayReadLanes = sessionCan(req.adminUser, "chain_sync_checkpoints:list");
-        try {
-          const [checkpoints, history, lanes] = await Promise.all([
-            client().query(CHECKPOINT_SQL),
-            client().query(HISTORY_SQL),
-            mayReadLanes ? client().query(LANES_SQL) : null,
-          ]);
-          res.json({ checkpoints: checkpoints.rows, history: history.rows, lanes: lanes ? lanes.rows : null });
-        } catch (error: unknown) {
-          unavailable(res, "Network status", error);
-        }
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "get", path: "/networks/status", key: "blockchains:list",
+    handle: async ({ req, res }) => {
+      // Worker errors can quote node URLs, so they keep the checkpoint list's own gate.
+      const mayReadLanes = sessionCan(req.adminUser, "chain_sync_checkpoints:list");
+      try {
+        const [checkpoints, history, lanes] = await Promise.all([
+          client().query(CHECKPOINT_SQL),
+          client().query(HISTORY_SQL),
+          mayReadLanes ? client().query(LANES_SQL) : null,
+        ]);
+        res.json({ checkpoints: checkpoints.rows, history: history.rows, lanes: lanes ? lanes.rows : null });
+      } catch (error: unknown) {
+        unavailable(res, "Network status", error);
+      }
+    },
+  });
 
-  app.get(
-    `${CONSOLE_API_BASE}/networks/:networkId/flow`,
-    admin.express.authorize(
-      requireAction("custom:balances.read", async (req, res) => {
-        const request = req as unknown as express.Request;
-        const networkId = request.params.networkId;
-        const asked = request.query.days ?? String(FLOW_DAYS.fallback);
-        const days = typeof asked === "string" && /^[1-9][0-9]?$/.test(asked) ? Number(asked) : 0;
-        if (!isUuid(networkId)) {
-          res.status(400).json({ error: "Not a network id" });
-          return;
-        }
-        if (days < 1 || days > FLOW_DAYS.most) {
-          res.status(400).json({ error: `Days must be a whole number from 1 to ${FLOW_DAYS.most}` });
-          return;
-        }
-        res.setHeader("Cache-Control", "no-store");
-        const { from, to } = flowWindow(days);
-        try {
-          const { rows } = await client().query(FLOW_SQL, [networkId, from, to]);
-          res.json({ from, to, flow: rows });
-        } catch (error: unknown) {
-          unavailable(res, "Money in and out", error);
-        }
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "get", path: "/networks/:networkId/flow", key: "custom:balances.read",
+    parse: (req) => {
+      const network = networkOf(req.params.networkId);
+      if (!network.ok) return network;
+      const asked = req.query.days ?? String(FLOW_DAYS.fallback);
+      const days = typeof asked === "string" && /^[1-9][0-9]?$/.test(asked) ? Number(asked) : 0;
+      return days < 1 || days > FLOW_DAYS.most
+        ? refused(`Days must be a whole number from 1 to ${FLOW_DAYS.most}`)
+        : { ok: true, value: { networkId: network.value, days } };
+    },
+    handle: async ({ res, value }) => {
+      const { from, to } = flowWindow(value.days);
+      try {
+        const { rows } = await client().query(FLOW_SQL, [value.networkId, from, to]);
+        res.json({ from, to, flow: rows });
+      } catch (error: unknown) {
+        unavailable(res, "Money in and out", error);
+      }
+    },
+  });
 
-  app.get(
-    `${CONSOLE_API_BASE}/networks/:networkId/treasury`,
-    admin.express.authorize(
-      requireAction("wallets:show", async (req, res) => {
-        const networkId = (req as unknown as express.Request).params.networkId;
-        if (!isUuid(networkId)) {
-          res.status(400).json({ error: "Not a network id" });
-          return;
-        }
-        res.setHeader("Cache-Control", "no-store");
-        try {
-          const { rows } = await client().query(TREASURY_SQL, [networkId]);
-          const first = rows[0] as Record<string, unknown> | undefined;
-          res.json({
-            wallet_id: first?.wallet_id ?? null,
-            address: first && sessionCan(req.adminUser, "field:wallets.address") ? first.address : null,
-            explorer_url: first?.explorer_url ?? null,
-            chain_code: first?.chain_code ?? null,
-          });
-        } catch (error: unknown) {
-          unavailable(res, "Treasury", error);
-        }
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "get", path: "/networks/:networkId/treasury", key: "wallets:show",
+    parse: (req) => networkOf(req.params.networkId),
+    handle: async ({ req, res, value }) => {
+      try {
+        const { rows } = await client().query(TREASURY_SQL, [value]);
+        const first = rows[0] as Record<string, unknown> | undefined;
+        res.json({
+          wallet_id: first?.wallet_id ?? null,
+          address: first && sessionCan(req.adminUser, "field:wallets.address") ? first.address : null,
+          explorer_url: first?.explorer_url ?? null,
+          chain_code: first?.chain_code ?? null,
+        });
+      } catch (error: unknown) {
+        unavailable(res, "Treasury", error);
+      }
+    },
+  });
 }

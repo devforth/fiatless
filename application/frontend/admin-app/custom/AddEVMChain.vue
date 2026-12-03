@@ -55,7 +55,7 @@
 import { ref, computed } from 'vue';
 import { Select, Input, Dialog } from '@/afcl';
 import { can } from './can';
-import { errorMessageOf } from './withdrawalForm';
+import { consoleGet, consoleReply } from './shared/api';
 import { feeLimitsInput } from './feeLimits';
 import {
   DEFAULT_EVM_SLIP44,
@@ -123,9 +123,7 @@ async function openDialog() {
   registryError.value = '';
   result.value = null;
   try {
-    const res = await fetch('/admin/api/networks/evm/available');
-    const data = (await res.json().catch(() => null)) as { chains?: RegistryChain[] } | null;
-    if (!res.ok) throw new Error(errorMessageOf(data, res.status));
+    const data = await consoleGet<{ chains?: RegistryChain[] } | null>('/networks/evm/available');
     availableChains.value = data?.chains ?? [];
   } catch (err) {
     registryError.value = `Could not load the chain registry (chainid.network): ${err instanceof Error ? err.message : String(err)}`;
@@ -145,13 +143,8 @@ async function saveBlockchain() {
   }
   saving.value = true;
   try {
-    const res = await fetch('/admin/api/networks', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(built.payload),
-    });
-    const body = await res.json().catch(() => null);
-    result.value = describeStagingResult(res.status, body, built.payload.name);
+    const reply = await consoleReply('POST', '/networks', built.payload);
+    result.value = describeStagingResult(reply.status, reply.body, built.payload.name);
   } catch (err) {
     result.value = {
       ok: false,

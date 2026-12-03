@@ -93,8 +93,7 @@ import StatusMark from "./StatusMark.vue";
 import { can, canAny } from "./can";
 import { chainAge } from "./chainStatus";
 import { formatConsoleUtc } from "./consoleDate";
-import { CONSOLE_BASE_URL } from "./consoleUrl";
-import { errorMessageOf } from "./withdrawalForm";
+import { consoleGet, consoleReply, errorMessageOf } from "./shared/api";
 import {
   DELIVERY_FILTERS, WEBHOOK_DOORS, deliveryMark, hostOf, sendsAgain, type DeliveryFilter, type Page, type WebhookCatalog,
   type WebhookDelivery, type WebhookEndpoint,
@@ -154,11 +153,7 @@ const range = computed(() => {
   return rows.value.length === 0 ? "None" : `${first}–${first + rows.value.length - 1}`;
 });
 
-const get = async <T,>(path: string): Promise<T> => {
-  const response = await fetch(`${CONSOLE_BASE_URL}/api/${path}`, { cache: "no-store" });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return (await response.json()) as T;
-};
+const get = <T,>(path: string): Promise<T> => consoleGet<T>(`/${path}`);
 
 // The endpoints name each delivery's host; read once, with the catalog the event filter lists.
 async function readEndpoints() {
@@ -209,13 +204,11 @@ async function sendAgain(row: Row, click: MouseEvent) {
   if (busy.value !== null) return;
   busy.value = row.id;
   failure.value = "";
-  const response = await fetch(`${CONSOLE_BASE_URL}/api/webhooks/deliveries/${row.id}/replay`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", signal: AbortSignal.timeout(15000),
-  }).catch(() => null);
-  const body: unknown = await response?.json().catch(() => null);
+  const reply = await consoleReply("POST", `/webhooks/deliveries/${row.id}/replay`)
+    .catch((error: unknown) => ({ ok: false, status: 0, body: { error: error instanceof Error ? error.message : "The console could not be reached" } }));
   busy.value = null;
-  if (!response?.ok) {
-    failure.value = errorMessageOf(body ?? { error: "The console could not be reached" }, response?.status ?? 0);
+  if (!reply.ok) {
+    failure.value = errorMessageOf(reply.body, reply.status);
     return;
   }
   // The button goes with its click: a keyboard press hands the focus to the row's own button first.

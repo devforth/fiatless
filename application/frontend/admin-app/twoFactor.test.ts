@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import AdminForth, { AdminForthBaseConnector, AdminForthDataTypes } from "adminforth";
 import type { AdminForthResource, AdminForthResourceColumn, IAdminForthAndOrFilter, IAdminForthSort } from "adminforth";
@@ -21,6 +22,10 @@ import {
   withoutServerOnlyUpdates,
 } from "./twoFactor.js";
 import { SESSION_COLLECTION, SESSION_SQL } from "./sessionStore.js";
+import {
+  FIRST_PASSWORD_COOKIE, FIRST_PASSWORD_PATH, FIRST_PASSWORD_SQL, PASSWORD_CHANGE_REQUIRED, PASSWORD_MIN_LENGTH, PASSWORD_PATTERN,
+  SAME_PASSWORD, SET_PASSWORD_PAGE, SIGN_IN_ENDED,
+} from "./firstPassword.js";
 import { DEVICE_COOKIE, DEVICE_FOR, LOGIN_LIMIT_ACTOR } from "./loginLimit.js";
 import { initLiveUpdates } from "./api/live.js";
 import { TOPIC_DEBOUNCE_MS } from "./custom/liveTopics.js";
@@ -121,6 +126,19 @@ const sessionClient = {
       });
       return { rows: [{ target_id: String(account.id) }] };
     }
+    // FIRST_PASSWORD_SQL's predicates as written; a Go test runs the statement itself as the console role.
+    if (sql === FIRST_PASSWORD_SQL) {
+      const [, hash, before, auditId, requestId] = params;
+      const account = rowsOf("admin_users").find((candidate) => candidate.id === key);
+      if (!account || account[PASSWORD_CHANGE_REQUIRED] !== true || account.password_hash !== before) return { rows: [] };
+      Object.assign(account, { password_hash: hash, [PASSWORD_CHANGE_REQUIRED]: false });
+      writes.push(`first password admin_users ${key}`);
+      rowsOf("audit_events").push({
+        id: auditId, actor_type: "admin_user", actor_id: account.email, action: "admin_console.admin_users.first_password_set",
+        target_type: "admin_user", target_id: String(account.id), metadata: { actor_role: account.role }, request_id: requestId,
+      });
+      return { rows: [{ target_id: String(account.id) }] };
+    }
     if (sql === SESSION_SQL.set) sessions.set(key, String(params[1]));
     else if (sql === SESSION_SQL.revoke) sessions.delete(key);
     else if (sql !== SESSION_SQL.sweep) throw new Error(`unexpected SQL: ${sql}`);
@@ -214,7 +232,7 @@ async function start() {
   const slug = config.customization.brandNameSlug;
   return {
     admin, config, endpoints, AUTH: `adminforth_${slug}_jwt`, PENDING: `adminforth_${slug}_2FaTemporaryJWT`,
-    DEVICE: `adminforth_${slug}_${DEVICE_COOKIE}`,
+    DEVICE: `adminforth_${slug}_${DEVICE_COOKIE}`, FIRST: `adminforth_${slug}_${FIRST_PASSWORD_COOKIE}`,
   };
 }
 
@@ -294,6 +312,8 @@ const newSecret = () => {
 };
 
 const PASSWORD = "Correct-Horse-7-Battery";
+// SC-6: the password an account chooses in place of the first one, printed to the log or set in the environment.
+const OWN_PASSWORD = "Own-Horse-9-Staple";
 let passwordHash: Promise<string> | null = null;
 
 async function account(role: string, secret: string | null = newSecret()) {
@@ -385,7 +405,8 @@ test("no account may skip setting up a factor", async () => {
     ["customBrandPrefix", "timeStepWindow", "totpSetupValidityPeriod", "twoFaSecretFieldName"]);
 });
 
-test("the bootstrap security admin sets up a factor at its first sign-in", async () => {
+// SC-6: the printed password only sets the account's own; the sign-in with that one sets up the authenticator.
+test("the bootstrap security admin sets its own password at its first sign-in, then sets up a factor at the next", async () => {
   const created: Row[] = [];
   const password = randomBytes(12).toString("hex");
   await bootstrapAdminUser({
@@ -396,9 +417,17 @@ test("the bootstrap security admin sets up a factor at its first sign-in", async
   const id = randomUUID();
   rowsOf("admin_users").push({ ...created[0], id, created_at: new Date().toISOString() });
 
-  const { PENDING, AUTH } = await harness();
-  const first = await call("/login", { body: { username: "owner@example.com", password, rememberMe: false } });
+  const { PENDING, AUTH, FIRST } = await harness();
+  const signIn = await call("/login", { body: { username: "owner@example.com", password, rememberMe: false } });
+  assert.deepEqual([signIn.body.redirectTo, signIn.cookies.has(PENDING), signIn.cookies.has(AUTH)], [SET_PASSWORD_PAGE, false, false]);
+  const own = await call(FIRST_PASSWORD_PATH, { body: { password: OWN_PASSWORD }, jar: new Map([[FIRST, signIn.cookies.get(FIRST)!]]) });
+  assert.deepEqual([own.status, own.body], [200, { ok: true }]);
+  assert.equal((await call("/login", { body: { username: "owner@example.com", password, rememberMe: false } })).status, 401,
+    "the printed password still signs in");
+
+  const first = await call("/login", { body: { username: "owner@example.com", password: OWN_PASSWORD, rememberMe: false } });
   assert.equal(first.body.redirectTo, "/setup2fa");
+  assert.ok(!first.cookies.has(AUTH) && !first.cookies.has(FIRST), "a session or a second password step before the authenticator");
   const jar = new Map([[PENDING, first.cookies.get(PENDING)!]]);
   const setup = payloadOf((await call("/plugin/twofa/initSetup", { jar })).body.totpJWT);
   // The authenticator entry names the deployment from its mode, never from brandName.
@@ -409,8 +438,14 @@ test("the bootstrap security admin sets up a factor at its first sign-in", async
   assert.equal(confirmed.body.allowedLogin, true);
   assert.ok(confirmed.cookies.get(AUTH));
   assert.equal(row(id)[TWO_FACTOR_SECRET], setup.newSecret);
-  const next = await call("/login", { body: { username: "owner@example.com", password, rememberMe: false } });
+  const next = await call("/login", { body: { username: "owner@example.com", password: OWN_PASSWORD, rememberMe: false } });
   assert.equal(next.body.redirectTo, "/confirm2fa");
+
+  // The page is a sign-in step: no console chrome, so outside the permission catalog.
+  const { config } = await harness();
+  const pages = (config.customization as unknown as { customPages: { path: string; component: { file: string; meta?: Record<string, unknown> } }[] }).customPages;
+  assert.deepEqual(pages.filter((page) => page.path === SET_PASSWORD_PAGE).map((page) => [page.component.file, page.component.meta?.sidebarAndHeader]),
+    [["@@/SetPassword.vue", "none"]]);
 });
 
 test("a session needs a factor on record: one from before enrolment or before a reset is refused", async () => {
@@ -1243,4 +1278,72 @@ test("an enrolment begun before the owner enrolled is refused, and a new passwor
   assert.equal(enrolments(fresh.id).length, 0);
   refused(await call(CONFIRM_LOGIN_PATH, { body: { code: totp(holder.secret!, start + 30_000) }, jar: coding }),
     SIGN_IN_AGAIN, "a code step begun under the old password");
+});
+
+async function firstAccount() {
+  const first = await account("security_admin", null);
+  row(first.id)[PASSWORD_CHANGE_REQUIRED] = true;
+  return first;
+}
+
+test("the first password opens no session and starts no second step: it only leads to setting the account's own", async () => {
+  const { AUTH, PENDING, FIRST } = await harness();
+  const first = await firstAccount();
+  const signIn = await call("/login", { body: { username: first.email, password: PASSWORD, rememberMe: false } });
+  assert.equal(signIn.status, 200, JSON.stringify(signIn.body));
+  assert.deepEqual([signIn.body.redirectTo, signIn.body.allowedLogin], [SET_PASSWORD_PAGE, false]);
+  assert.ok(!signIn.cookies.has(AUTH), "the first password opened a session");
+  assert.ok(!signIn.cookies.has(PENDING), "the first password started the authenticator step");
+  const jar: Jar = new Map([[FIRST, signIn.cookies.get(FIRST)!]]);
+  assert.ok(jar.get(FIRST), "the sign-in carried nothing to the password page");
+
+  // Without the sign-in, or with a password the Users page would refuse, or the first one again, nothing changes.
+  const refusal = async (body: unknown, cookies: Jar) => {
+    const reply = await call(FIRST_PASSWORD_PATH, { body, jar: cookies });
+    return [reply.status, reply.body?.error];
+  };
+  assert.deepEqual(await refusal({ password: OWN_PASSWORD }, new Map()), [403, SIGN_IN_ENDED]);
+  assert.deepEqual(await refusal({ password: "Short-Pass1" }, jar), [400, `Use at least ${PASSWORD_MIN_LENGTH} characters.`]);
+  assert.deepEqual(await refusal({ password: "no-capital-letter-1" }, jar), [400, PASSWORD_PATTERN.message]);
+  assert.deepEqual(await refusal({ password: PASSWORD }, jar), [400, SAME_PASSWORD]);
+  assert.deepEqual(await refusal({}, jar), [400, `Use at least ${PASSWORD_MIN_LENGTH} characters.`]);
+  assert.equal(row(first.id)[PASSWORD_CHANGE_REQUIRED], true);
+  assert.ok(await AdminForth.Utils.verifyPassword(PASSWORD, String(row(first.id).password_hash)));
+
+  const set = await call(FIRST_PASSWORD_PATH, { body: { password: OWN_PASSWORD }, jar });
+  assert.deepEqual([set.status, set.body], [200, { ok: true }]);
+  assert.equal(row(first.id)[PASSWORD_CHANGE_REQUIRED], false);
+  assert.ok(await AdminForth.Utils.verifyPassword(OWN_PASSWORD, String(row(first.id).password_hash)));
+  assert.deepEqual(rowsOf("audit_events").filter((event) => event.target_id === first.id)
+    .map((event) => [event.action, event.actor_type, event.actor_id, event.metadata]),
+  [["admin_console.admin_users.first_password_set", "admin_user", first.email, { actor_role: "security_admin" }]]);
+  assert.ok(!JSON.stringify(rowsOf("audit_events")).includes(OWN_PASSWORD), "the audit row carries the password");
+  // The same sign-in sets no second password.
+  assert.deepEqual(await refusal({ password: "Third-Horse-7-Staple" }, jar), [403, SIGN_IN_ENDED]);
+  assert.ok(await AdminForth.Utils.verifyPassword(OWN_PASSWORD, String(row(first.id).password_hash)));
+});
+
+test("a password set by anyone since the first sign-in ends it, and an account without the flag is never sent there", async () => {
+  const { PENDING, FIRST } = await harness();
+  const first = await firstAccount();
+  const signIn = await call("/login", { body: { username: first.email, password: PASSWORD, rememberMe: false } });
+  const jar: Jar = new Map([[FIRST, signIn.cookies.get(FIRST)!]]);
+  row(first.id).password_hash = await AdminForth.Utils.generatePasswordHash("Admin-Set-4-Horse");
+  assert.deepEqual([(await call(FIRST_PASSWORD_PATH, { body: { password: OWN_PASSWORD }, jar })).body?.error], [SIGN_IN_ENDED]);
+  assert.equal(row(first.id)[PASSWORD_CHANGE_REQUIRED], true);
+
+  const other = await account("operator", null);
+  const plain = await call("/login", { body: { username: other.email, password: PASSWORD, rememberMe: false } });
+  assert.equal(plain.body.redirectTo, "/setup2fa");
+  assert.ok(plain.cookies.get(PENDING) && !plain.cookies.has(FIRST));
+});
+
+// The page keeps the route's rule: the same length and classes, a new-password field, the route it posts to.
+test("the password page posts to the route and asks for what the route accepts", () => {
+  const page = readFileSync(new URL("./custom/SetPassword.vue", import.meta.url), "utf8");
+  assert.match(page, new RegExp(`callAdminForthApi\\(\\{ path: "${FIRST_PASSWORD_PATH}", method: "POST"`));
+  assert.match(page, new RegExp(`autocomplete="new-password" required minlength="${PASSWORD_MIN_LENGTH}" pattern="([^"]+)"`));
+  const pattern = /pattern="([^"]+)"/.exec(page)![1];
+  assert.equal(`^${pattern}$`, PASSWORD_PATTERN.regExp);
+  assert.match(page, /user\.unauthorize\(\);/);
 });

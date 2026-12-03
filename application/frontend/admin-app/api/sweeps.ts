@@ -1,8 +1,8 @@
 import express from "express";
 import AdminForth, { type IAdminUserExpressRequest } from "adminforth";
-import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 import { exactCommand, isFlag, isText, orNull } from "./command.js";
-import { CONSOLE_API_BASE, callFiatless, isUuid, proxyToFiatless, requireAction } from "./fiatless.js";
+import { callFiatless, isUuid, proxyToFiatless } from "./fiatless.js";
+import { refused, route, type Parsed } from "./route.js";
 import { acknowledgementReason } from "./treasuryIncidents.js";
 
 // The backend's request types (routes/sweeps): what is audited is what it reads. The reason's own rule follows.
@@ -86,177 +86,95 @@ export function sweepIntervalAudit(
 
 // Both modes mount these: a person controls sweeping on mainnet too.
 export function initSweepsApi(app: express.Application, admin: AdminForth) {
-  const auditEvents = () => admin.resource("audit_events") as unknown as ConsoleAuditSink;
-  const request = (req: IAdminUserExpressRequest) => req as unknown as express.Request;
+  const networkOf = (value: unknown): Parsed<string> => (isUuid(value) ? { ok: true, value } : refused("Not a network id"));
+  // The backend's own reason rule, first: the audit row and the backend then hold the same reason.
+  const withReason = <T extends Record<string, unknown>>(body: T, value: unknown): Parsed<T & { reason: string }> => {
+    const reason = acknowledgementReason(value);
+    return reason === null ? refused("A reason is required: 1 to 200 printable characters") : { ok: true, value: { ...body, reason } };
+  };
 
   // Whoever may open a network reads its sweeps, so no field key covers them: only the listed fields leave, never a
   // customer address or a transaction hash (which names one), and a hash only as whether anything was sent.
-  app.get(
-    `${CONSOLE_API_BASE}/sweeps`,
-    admin.express.authorize(
-      requireAction("blockchains:show", async (req, res) => {
-        const networkId = request(req).query.network_id;
-        if (!isUuid(networkId)) {
-          res.status(400).json({ error: "Not a network id" });
-          return;
-        }
-        res.setHeader("Cache-Control", "no-store");
-        const upstream = await callFiatless(`/api/v1/sweeps?network_id=${networkId}`, "GET");
-        if (!upstream.ok) {
-          res.status(upstream.status).json({ error: upstream.error });
-          return;
-        }
-        const body = (await upstream.response.json().catch(() => null)) as { sweeps?: unknown } | null;
-        if (!upstream.response.ok || !Array.isArray(body?.sweeps)) {
-          res.status(upstream.response.ok ? 502 : upstream.response.status).json({ error: "Sweeps are unavailable" });
-          return;
-        }
-        const sweeps = body.sweeps.map((item: Record<string, unknown>) => ({
-          ...Object.fromEntries(SWEEP_FIELDS.map((field) => [field, item?.[field] ?? null])),
-          sent: typeof item?.tx_hash === "string" && item.tx_hash !== "",
-        }));
-        res.json({ network_id: networkId, sweeps });
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "get", path: "/sweeps", key: "blockchains:show",
+    parse: (req) => networkOf(req.query.network_id),
+    handle: async ({ res, value: networkId }) => {
+      const upstream = await callFiatless(`/api/v1/sweeps?network_id=${networkId}`, "GET");
+      if (!upstream.ok) {
+        res.status(upstream.status).json({ error: upstream.error });
+        return;
+      }
+      const body = (await upstream.response.json().catch(() => null)) as { sweeps?: unknown } | null;
+      if (!upstream.response.ok || !Array.isArray(body?.sweeps)) {
+        res.status(upstream.response.ok ? 502 : upstream.response.status).json({ error: "Sweeps are unavailable" });
+        return;
+      }
+      const sweeps = body.sweeps.map((item: Record<string, unknown>) => ({
+        ...Object.fromEntries(SWEEP_FIELDS.map((field) => [field, item?.[field] ?? null])),
+        sent: typeof item?.tx_hash === "string" && item.tx_hash !== "",
+      }));
+      res.json({ network_id: networkId, sweeps });
+    },
+  });
 
-  app.get(
-    `${CONSOLE_API_BASE}/sweeps/assets`,
-    admin.express.authorize(
-      requireAction("blockchains:show", async (req, res) => {
-        const networkId = request(req).query.network_id;
-        if (!isUuid(networkId)) {
-          res.status(400).json({ error: "Not a network id" });
-          return;
-        }
-        res.setHeader("Cache-Control", "no-store");
-        await proxyToFiatless(req, res, `/api/v1/sweeps/assets?network_id=${networkId}`, "GET");
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "get", path: "/sweeps/assets", key: "blockchains:show",
+    parse: (req) => networkOf(req.query.network_id),
+    handle: ({ req, res, value }) => proxyToFiatless(req, res, `/api/v1/sweeps/assets?network_id=${value}`, "GET"),
+  });
 
-  app.post(
-    `${CONSOLE_API_BASE}/sweeps/sessions`,
-    admin.express.authorize(
-      requireAction("custom:sweeps.run", async (req, res) => {
-        const command = exactCommand(request(req).body, SESSION_FIELDS);
-        if (!command.ok) {
-          res.status(400).json({ error: command.error });
-          return;
-        }
-        const body = command.value;
-        if (!isUuid(body.network_id)) {
-          res.status(400).json({ error: "Not a network id" });
-          return;
-        }
-        const recorded = await guardWithAudit(auditEvents(), sweepSessionAudit(req.adminUser, body));
-        if (!recorded.ok) {
-          res.status(503).json({ error: recorded.error });
-          return;
-        }
-        await proxyToFiatless({ body }, res, "/api/v1/sweeps/sessions", "POST");
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "post", path: "/sweeps/sessions", key: "custom:sweeps.run",
+    parse: (req) => {
+      const command = exactCommand(req.body, SESSION_FIELDS);
+      return !command.ok ? command : isUuid(command.value.network_id) ? command : refused("Not a network id");
+    },
+    audit: (body, req) => sweepSessionAudit(req.adminUser, body),
+    handle: ({ res, value }) => proxyToFiatless({ body: value }, res, "/api/v1/sweeps/sessions", "POST"),
+  });
 
-  app.post(
-    `${CONSOLE_API_BASE}/sweeps/assets/:chainAssetId`,
-    admin.express.authorize(
-      requireAction("custom:sweeps.run", async (req, res) => {
-        const chainAssetId = request(req).params.chainAssetId;
-        if (!isUuid(chainAssetId)) {
-          res.status(400).json({ error: "Not a chain asset id" });
-          return;
-        }
-        const command = exactCommand(request(req).body, POLICY_FIELDS);
-        if (!command.ok) {
-          res.status(400).json({ error: command.error });
-          return;
-        }
-        // The backend's own reason rule, first: the audit row and the backend then hold the same reason.
-        const reason = acknowledgementReason(command.value.reason);
-        if (reason === null) {
-          res.status(400).json({ error: "A reason is required: 1 to 200 printable characters" });
-          return;
-        }
-        const body = { ...command.value, reason };
-        const recorded = await guardWithAudit(
-          auditEvents(),
-          sweepPolicyAudit(req.adminUser, chainAssetId, body),
-        );
-        if (!recorded.ok) {
-          res.status(503).json({ error: recorded.error });
-          return;
-        }
-        await proxyToFiatless({ body, adminUser: req.adminUser }, res, `/api/v1/sweeps/assets/${chainAssetId}`, "POST");
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "post", path: "/sweeps/assets/:chainAssetId", key: "custom:sweeps.run",
+    parse: (req) => {
+      if (!isUuid(req.params.chainAssetId)) return refused("Not a chain asset id");
+      const command = exactCommand(req.body, POLICY_FIELDS);
+      return command.ok ? withReason(command.value, command.value.reason) : command;
+    },
+    audit: (body, req) => sweepPolicyAudit(req.adminUser, String(req.params.chainAssetId), body),
+    handle: ({ req, res, value }) =>
+      proxyToFiatless({ body: value, adminUser: req.adminUser }, res, `/api/v1/sweeps/assets/${req.params.chainAssetId}`, "POST"),
+  });
 
-  app.post(
-    `${CONSOLE_API_BASE}/sweeps/networks/:networkId`,
-    admin.express.authorize(
-      requireAction("custom:sweeps.run", async (req, res) => {
-        const networkId = request(req).params.networkId;
-        if (!isUuid(networkId)) {
-          res.status(400).json({ error: "Not a network id" });
-          return;
-        }
-        const command = exactCommand(request(req).body, SWITCH_FIELDS);
-        if (!command.ok) {
-          res.status(400).json({ error: command.error });
-          return;
-        }
-        if (typeof command.value.enabled !== "boolean") {
-          res.status(400).json({ error: "Say whether auto sweep is on: enabled, true or false" });
-          return;
-        }
-        // The backend's own reason rule, first: the audit row and the backend then hold the same reason.
-        const reason = acknowledgementReason(command.value.reason);
-        if (reason === null) {
-          res.status(400).json({ error: "A reason is required: 1 to 200 printable characters" });
-          return;
-        }
-        const body = { enabled: command.value.enabled, reason };
-        const recorded = await guardWithAudit(auditEvents(), sweepSwitchAudit(req.adminUser, networkId, body));
-        if (!recorded.ok) {
-          res.status(503).json({ error: recorded.error });
-          return;
-        }
-        await proxyToFiatless({ body, adminUser: req.adminUser }, res, `/api/v1/sweeps/networks/${networkId}`, "POST");
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "post", path: "/sweeps/networks/:networkId", key: "custom:sweeps.run",
+    parse: (req) => {
+      const network = networkOf(req.params.networkId);
+      if (!network.ok) return network;
+      const command = exactCommand(req.body, SWITCH_FIELDS);
+      if (!command.ok) return command;
+      if (typeof command.value.enabled !== "boolean") return refused("Say whether auto sweep is on: enabled, true or false");
+      return withReason({ enabled: command.value.enabled }, command.value.reason);
+    },
+    audit: (body, req) => sweepSwitchAudit(req.adminUser, String(req.params.networkId), body),
+    handle: ({ req, res, value }) =>
+      proxyToFiatless({ body: value, adminUser: req.adminUser }, res, `/api/v1/sweeps/networks/${req.params.networkId}`, "POST"),
+  });
 
   // Auto sweep's pace: the backend's own switch route, with the interval alone.
-  app.post(
-    `${CONSOLE_API_BASE}/sweeps/networks/:networkId/interval`,
-    admin.express.authorize(
-      requireAction("custom:sweeps.interval", async (req, res) => {
-        const networkId = request(req).params.networkId;
-        if (!isUuid(networkId)) {
-          res.status(400).json({ error: "Not a network id" });
-          return;
-        }
-        const command = exactCommand(request(req).body, INTERVAL_FIELDS);
-        const minutes = command.ok && typeof command.value.interval_minutes === "number" ? command.value.interval_minutes : NaN;
-        if (!command.ok || !Number.isInteger(minutes) || minutes < 0 || minutes > MAXIMUM_SWEEP_INTERVAL_MINUTES) {
-          res.status(400).json({ error: `Give the interval in whole minutes, 0 to ${MAXIMUM_SWEEP_INTERVAL_MINUTES}` });
-          return;
-        }
-        const reason = acknowledgementReason(command.value.reason);
-        if (reason === null) {
-          res.status(400).json({ error: "A reason is required: 1 to 200 printable characters" });
-          return;
-        }
-        const body = { interval_minutes: minutes, reason };
-        const recorded = await guardWithAudit(auditEvents(), sweepIntervalAudit(req.adminUser, networkId, body));
-        if (!recorded.ok) {
-          res.status(503).json({ error: recorded.error });
-          return;
-        }
-        await proxyToFiatless({ body, adminUser: req.adminUser }, res, `/api/v1/sweeps/networks/${networkId}`, "POST");
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "post", path: "/sweeps/networks/:networkId/interval", key: "custom:sweeps.interval",
+    parse: (req) => {
+      const network = networkOf(req.params.networkId);
+      if (!network.ok) return network;
+      const command = exactCommand(req.body, INTERVAL_FIELDS);
+      const minutes = command.ok && typeof command.value.interval_minutes === "number" ? command.value.interval_minutes : NaN;
+      if (!command.ok || !Number.isInteger(minutes) || minutes < 0 || minutes > MAXIMUM_SWEEP_INTERVAL_MINUTES) {
+        return refused(`Give the interval in whole minutes, 0 to ${MAXIMUM_SWEEP_INTERVAL_MINUTES}`);
+      }
+      return withReason({ interval_minutes: minutes }, command.value.reason);
+    },
+    audit: (body, req) => sweepIntervalAudit(req.adminUser, String(req.params.networkId), body),
+    handle: ({ req, res, value }) =>
+      proxyToFiatless({ body: value, adminUser: req.adminUser }, res, `/api/v1/sweeps/networks/${req.params.networkId}`, "POST"),
+  });
 }

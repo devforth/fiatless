@@ -7,8 +7,9 @@ import type {
   AdminForthResource, AdminForthResourceInput, AdminUserAuthorizeFunction, BeforeLoginConfirmationFunction, IAdminForth,
   IHttpServer,
 } from "adminforth";
-import { guardWithAudit, type ConsoleAuditSink } from "./consoleAudit.js";
+import { auditSource, guardWithAudit, type ConsoleAuditSink } from "./consoleAudit.js";
 import { deploymentModeLabel, resolveDeploymentMode } from "./custom/deploymentMode.js";
+import { SET_PASSWORD_PAGE, firstPasswordEndpoint, firstPasswordStep } from "./firstPassword.js";
 import { SERVER_ONLY_FIELDS, doorKey } from "./permissions.js";
 
 /** admin_users column (migration 47). NULL: the account sets up an authenticator at its next sign-in. */
@@ -42,9 +43,9 @@ export const ENROL_SQL = `WITH enrolled AS (
   UPDATE public.admin_users SET twofa_secret = $2, twofa_last_step = $3
    WHERE id = $1 AND twofa_secret IS NULL AND password_hash = $4 AND (twofa_last_step IS NULL OR twofa_last_step < $3)
   RETURNING id, email, role)
-INSERT INTO public.audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata)
+INSERT INTO public.audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, request_id, source_ip, user_agent)
 SELECT $5::uuid, 'admin_user', enrolled.email, 'admin_console.admin_users.twofa_enrolled', 'admin_user', enrolled.id::text,
-       jsonb_build_object('actor_role', enrolled.role)
+       jsonb_build_object('actor_role', enrolled.role), $6::text, $7::inet, $8::text
   FROM enrolled RETURNING target_id`;
 
 export const SIGN_IN_AGAIN = "This sign-in has ended. Sign in again.";
@@ -53,9 +54,10 @@ export const FACTOR_ON_RECORD = "This account already has an authenticator, or i
 // A keyed fingerprint, since the pending token is readable: a new password ends a sign-in still at its second step.
 export function credentialOf(account: unknown): string | null {
   const hash = (account as Record<string, unknown> | null | undefined)?.password_hash;
-  return typeof hash === "string" && hash !== ""
-    ? createHmac("sha256", process.env.ADMINFORTH_SECRET ?? "").update(hash).digest("base64url")
-    : null;
+  const secret = process.env.ADMINFORTH_SECRET;
+  // Start refuses a missing secret (runtimeAdmission.ts); never a key of "", which anyone could compute.
+  if (!secret) throw new Error("ADMINFORTH_SECRET is not set");
+  return typeof hash === "string" && hash !== "" ? createHmac("sha256", secret).update(hash).digest("base64url") : null;
 }
 
 type Pending = { pk: string; newSecret?: string; credential?: string | null };
@@ -109,8 +111,11 @@ class TwoFactorsAuthPlugin extends Plugin {
   private readonly issuedUnder = new WeakMap<object, string | null>();
 
   activate(resourceConfig: AdminForthResource, adminforth: IAdminForth): void {
+    const steps = adminforth.config.auth!.beforeLoginConfirmation as BeforeLoginConfirmationFunction[];
+    // The sign-in's steps in order: a first password is replaced (firstPassword.ts) before any second step starts.
+    steps.push(firstPasswordStep(credentialOf));
     // Ahead of the plugin's own hook, which issues the pending token.
-    (adminforth.config.auth!.beforeLoginConfirmation as BeforeLoginConfirmationFunction[]).push(async (input) => {
+    steps.push(async (input) => {
       if (input?.extra?.response) this.issuedUnder.set(input.extra.response, credentialOf(input.adminUser.dbUser));
       return { body: {} };
     });
@@ -122,6 +127,11 @@ class TwoFactorsAuthPlugin extends Plugin {
 
   modifyResourceConfig(adminforth: IAdminForth, resourceConfig: Parameters<Plugin["modifyResourceConfig"]>[1]): void {
     super.modifyResourceConfig(adminforth, resourceConfig);
+    // Beside the plugin's own sign-in pages: no console chrome, and it renders before any session exists.
+    adminforth.config.customization.customPages.push({
+      path: SET_PASSWORD_PAGE,
+      component: { file: "@@/SetPassword.vue", meta: { title: "Set your password", sidebarAndHeader: "none" } },
+    });
     // The plugin's own check, behind its replay map and limits, matches codes by RFC 6238 too.
     (this.totpService as unknown as { findCodeStep(secret: string, code: unknown): number | null }).findCodeStep =
       (secret, code) => totpStep(secret, code, this.options.timeStepWindow ?? 1);
@@ -173,6 +183,7 @@ class TwoFactorsAuthPlugin extends Plugin {
     super.setupEndpoints({ endpoint: (endpoint: Endpoint) => {
       if (!STEP_UP_PATHS.includes(endpoint.path)) server.endpoint(wrap(endpoint) as never);
     } } as IHttpServer);
+    server.endpoint(firstPasswordEndpoint(this.adminforth, credentialOf));
   }
 
   // Once per lock, so guessing at an account is visible; a failed write leaves the lock in place.
@@ -198,7 +209,9 @@ class TwoFactorsAuthPlugin extends Plugin {
     if (step === null) return null;
     const client = this.adminforth.resource("admin_users").dataConnector.client;
     if (pending.newSecret) {
-      const { rows } = await client.query(ENROL_SQL, [pending.pk, pending.newSecret, step, user.password_hash, randomUUID()]);
+      const source = auditSource();
+      const { rows } = await client.query(ENROL_SQL, [pending.pk, pending.newSecret, step, user.password_hash, randomUUID(),
+        source?.request_id ?? null, source?.source_ip ?? null, source?.user_agent ?? null]);
       return rows.length > 0 ? null : FACTOR_ON_RECORD;
     }
     const { rows } = await client.query(SPEND_STEP_SQL, [pending.pk, step]);

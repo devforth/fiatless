@@ -1,5 +1,4 @@
-// Every fetch spells its absolute path so consoleRoutes.test.ts can check it sits under the cookie's /admin path.
-import { errorMessageOf } from "./withdrawalForm.js";
+import { ConsoleError, consoleGet, consolePost } from "./shared/api.js";
 
 /**
  * A row of GET /admin/api/sweeps: a sweep, a gas top-up or a Bitcoin consolidation run, newest first. No address or
@@ -85,62 +84,29 @@ export class SweepRefusedError extends Error {
   }
 }
 
-const REQUEST_TIMEOUT_MS = 30000;
-
-function postJSON(payload: unknown): RequestInit {
-  return {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-    cache: "no-store",
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  };
-}
-
-function getJSON(): RequestInit {
-  return { cache: "no-store", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) };
-}
-
-export async function answerOf<T>(response: Response): Promise<T> {
-  const body: unknown = await response.json().catch(() => null);
-  if (response.status === 409) {
-    const refusal = (body as { error?: { code?: unknown; message?: unknown } } | null)?.error;
-    throw new SweepRefusedError(
-      typeof refusal?.code === "string" ? refusal.code : "refused",
-      typeof refusal?.message === "string" ? refusal.message : "The backend refused the request.",
-    );
-  }
-  if (!response.ok) throw new Error(errorMessageOf(body, response.status));
-  return body as T;
-}
+// A 409 is the backend's refusal of a sweep: its code is the reason the panel words, its message the backend's own.
+const sweepAnswer = <T>(answer: Promise<T>): Promise<T> => answer.catch((error: unknown) => {
+  if (!(error instanceof ConsoleError) || error.status !== 409) throw error;
+  const said = (error.body as { error?: { message?: unknown } } | null)?.error?.message;
+  throw new SweepRefusedError(error.code ?? "refused", typeof said === "string" ? said : "The backend refused the request.");
+});
 
 /** Plans the network's sweeps now, past Auto sweep's switch and interval. */
-export async function sweepNow(networkId: string): Promise<SweepNowAnswer> {
-  return answerOf(await fetch(`/admin/api/sweeps/sessions`, postJSON({ network_id: networkId })));
-}
+export const sweepNow = (networkId: string) => sweepAnswer(consolePost<SweepNowAnswer>("/sweeps/sessions", { network_id: networkId }));
 
-export async function loadSweeps(networkId: string): Promise<{ network_id: string; sweeps: SweepRow[] }> {
-  return answerOf(await fetch(`/admin/api/sweeps?network_id=${encodeURIComponent(networkId)}`, getJSON()));
-}
+export const loadSweeps = (networkId: string) =>
+  sweepAnswer(consoleGet<{ network_id: string; sweeps: SweepRow[] }>(`/sweeps?network_id=${encodeURIComponent(networkId)}`));
 
-export async function loadSweepAssets(networkId: string): Promise<SweepState> {
-  return answerOf(
-    await fetch(`/admin/api/sweeps/assets?network_id=${encodeURIComponent(networkId)}`, getJSON()),
-  );
-}
+export const loadSweepAssets = (networkId: string) =>
+  sweepAnswer(consoleGet<SweepState>(`/sweeps/assets?network_id=${encodeURIComponent(networkId)}`));
 
 /** Turns a network's auto sweep off (every policy kept) or on (its defaults written); applies at the next tick. */
-export async function setSweepSwitch(networkId: string, enabled: boolean, reason: string): Promise<SweepSwitchAnswer> {
-  return answerOf(
-    await fetch(`/admin/api/sweeps/networks/${encodeURIComponent(networkId)}`, postJSON({ enabled, reason })),
-  );
-}
+export const setSweepSwitch = (networkId: string, enabled: boolean, reason: string) =>
+  sweepAnswer(consolePost<SweepSwitchAnswer>(`/sweeps/networks/${encodeURIComponent(networkId)}`, { enabled, reason }));
 
 /** 0 clears it: Auto sweep opens a pass on every tick of the lane again. */
-export async function setSweepInterval(networkId: string, minutes: number, reason: string): Promise<SweepSwitchAnswer> {
-  return answerOf(await fetch(`/admin/api/sweeps/networks/${encodeURIComponent(networkId)}/interval`,
-    postJSON({ interval_minutes: minutes, reason })));
-}
+export const setSweepInterval = (networkId: string, minutes: number, reason: string) => sweepAnswer(
+  consolePost<SweepSwitchAnswer>(`/sweeps/networks/${encodeURIComponent(networkId)}/interval`, { interval_minutes: minutes, reason }));
 
 /** Why Auto sweep cannot run here, in a few words: the backend's reason up to its first colon, or the deployment. */
 export function notRunningText(reason: string | null | undefined): string {
@@ -246,25 +212,9 @@ export function sweepNowText(answer: SweepNowAnswer): { started: string; reasons
   return { started, reasons: reasons ? `Not swept: ${reasons}` : "" };
 }
 
-export async function setSweepPolicy(
-  chainAssetId: string,
-  minimum: string,
-  retain: string,
-  reason: string,
-): Promise<SweepPolicyAnswer> {
-  return answerOf(
-    await fetch(
-      `/admin/api/sweeps/assets/${encodeURIComponent(chainAssetId)}`,
-      postJSON({ sweep_enabled: true, minimum_sweep_amount: minimum, retain_amount: retain, reason }),
-    ),
-  );
-}
+export const setSweepPolicy = (chainAssetId: string, minimum: string, retain: string, reason: string) => sweepAnswer(
+  consolePost<SweepPolicyAnswer>(`/sweeps/assets/${encodeURIComponent(chainAssetId)}`,
+    { sweep_enabled: true, minimum_sweep_amount: minimum, retain_amount: retain, reason }));
 
-export async function removeSweepPolicy(chainAssetId: string, reason: string): Promise<SweepPolicyAnswer> {
-  return answerOf(
-    await fetch(
-      `/admin/api/sweeps/assets/${encodeURIComponent(chainAssetId)}`,
-      postJSON({ sweep_enabled: false, reason }),
-    ),
-  );
-}
+export const removeSweepPolicy = (chainAssetId: string, reason: string) => sweepAnswer(
+  consolePost<SweepPolicyAnswer>(`/sweeps/assets/${encodeURIComponent(chainAssetId)}`, { sweep_enabled: false, reason }));

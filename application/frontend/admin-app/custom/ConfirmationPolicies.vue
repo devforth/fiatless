@@ -48,7 +48,7 @@ import { CONSOLE_BASE_URL } from "./consoleUrl";
 import { formatConsoleDateTime } from "./consoleDate";
 import { consoleCatalog, type CatalogNetwork } from "./catalogData";
 import { networkLabel } from "./coinDeployments";
-import { errorMessageOf } from "./withdrawalForm";
+import { consolePost } from "./shared/api";
 
 onMounted(() => setPageTitle("Confirmation policy"));
 
@@ -95,14 +95,10 @@ async function submit(dialog: { hide: () => void }) {
   submitting.value = true;
   submitError.value = "";
   try {
-    const response = await fetch(`/admin/api/networks/${encodeURIComponent(networkId.value)}/confirmation-policy`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(15000),
-      body: JSON.stringify({ required_confirmation_count: Number(nextCount.value), change_reason: reason.value.trim() }),
-    });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(errorMessageOf(body, response.status));
+    const body = await consolePost<{ version?: unknown } | null>(`/networks/${encodeURIComponent(networkId.value)}/confirmation-policy`,
+      { required_confirmation_count: Number(nextCount.value), change_reason: reason.value.trim() });
     dialog.hide();
-    notice.value = `Version ${body.version} activated.`;
+    notice.value = `Version ${body?.version} activated.`;
     await load();
   } catch (cause) {
     submitError.value = cause instanceof Error ? cause.message : "The change could not be submitted.";

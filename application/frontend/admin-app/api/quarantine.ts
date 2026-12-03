@@ -1,7 +1,7 @@
 import express from "express";
-import AdminForth, { type IAdminUserExpressRequest } from "adminforth";
-import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
-import { CONSOLE_API_BASE, isUuid, requireAction } from "./fiatless.js";
+import AdminForth from "adminforth";
+import { isUuid } from "./fiatless.js";
+import { refused, route } from "./route.js";
 
 // Items a lane set aside after failing the same way five times in a row; the lane moved on without them.
 // The newest 100: the rest appear as these are returned.
@@ -25,70 +25,57 @@ const CASE_SQL = `
 // The lane's next claim takes the item again. The Go suite runs this exact text as the console's role.
 export const RETURN_SQL = `DELETE FROM public.lane_item_quarantine WHERE id = $1 AND quarantined_at IS NOT NULL RETURNING id`;
 
+// What an operator reads when the item is not set aside any more.
+export const ALREADY_RETURNED = "This item is already being retried, or does not exist";
+
 export function initQuarantineApi(app: express.Application, admin: AdminForth) {
   const client = () => admin.resource("wallets").dataConnector.client;
-  const auditEvents = () => admin.resource("audit_events") as unknown as ConsoleAuditSink;
-  const request = (req: IAdminUserExpressRequest) => req as unknown as express.Request;
   // DB errors can name columns and roles: log the cause, answer with a state.
-  const unavailable = (res: express.Response, error: unknown) => {
+  const unavailable = (error: unknown) => {
     console.error(`set-aside items query failed: ${error instanceof Error ? error.message : String(error)}`);
-    res.status(503).json({ error: "Set-aside items are unavailable" });
+    return { status: 503, error: "Set-aside items are unavailable" };
   };
-  const gone = (res: express.Response) =>
-    res.status(409).json({ error: "This item is back in its lane already, or does not exist" });
 
-  app.get(
-    `${CONSOLE_API_BASE}/set-aside-items`,
-    admin.express.authorize(
-      requireAction("custom:balances.read", async (_req, res) => {
-        res.setHeader("Cache-Control", "no-store");
-        try {
-          const { rows } = await client().query(SET_ASIDE_SQL, []);
-          res.json({ items: rows });
-        } catch (error: unknown) {
-          unavailable(res, error);
-        }
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "get", path: "/set-aside-items", key: "custom:balances.read",
+    handle: async ({ res }) => {
+      try {
+        const { rows } = await client().query(SET_ASIDE_SQL, []);
+        res.json({ items: rows });
+      } catch (error: unknown) {
+        const { status, error: text } = unavailable(error);
+        res.status(status).json({ error: text });
+      }
+    },
+  });
 
   // Audit first, as at every console door; the audit names the item, which the delete then erases.
-  app.post(
-    `${CONSOLE_API_BASE}/set-aside-items/:id/return`,
-    admin.express.authorize(
-      requireAction("custom:lane_items.return", async (req, res) => {
-        const id = request(req).params.id;
-        if (!isUuid(id)) {
-          res.status(400).json({ error: "Not a set-aside item id" });
+  route(app, admin, {
+    method: "post", path: "/set-aside-items/:id/return", key: "custom:lane_items.return",
+    parse: async (req) => {
+      const id = req.params.id;
+      if (!isUuid(id)) return refused("Not a set-aside item id");
+      try {
+        const { rows } = await client().query(CASE_SQL, [id]);
+        return rows.length === 0 ? refused(ALREADY_RETURNED, 409) : { ok: true, value: { id, before: rows[0] as Record<string, unknown> } };
+      } catch (error: unknown) {
+        const { status, error: text } = unavailable(error);
+        return refused(text, status);
+      }
+    },
+    audit: ({ id, before }) => ({ action: "lane_items.return", targetType: "lane_item_quarantine", targetId: id, before }),
+    handle: async ({ res, value: { id } }) => {
+      try {
+        const returned = await client().query(RETURN_SQL, [id]);
+        if (returned.rows.length === 0) {
+          res.status(409).json({ error: ALREADY_RETURNED });
           return;
         }
-        try {
-          const { rows } = await client().query(CASE_SQL, [id]);
-          if (rows.length === 0) {
-            gone(res);
-            return;
-          }
-          const recorded = await guardWithAudit(auditEvents(), {
-            adminUser: req.adminUser as never,
-            action: "lane_items.return",
-            targetType: "lane_item_quarantine",
-            targetId: id,
-            before: rows[0],
-          });
-          if (!recorded.ok) {
-            res.status(503).json({ error: recorded.error });
-            return;
-          }
-          const returned = await client().query(RETURN_SQL, [id]);
-          if (returned.rows.length === 0) {
-            gone(res);
-            return;
-          }
-          res.json({ returned: id });
-        } catch (error: unknown) {
-          unavailable(res, error);
-        }
-      }),
-    ),
-  );
+        res.json({ returned: id });
+      } catch (error: unknown) {
+        const { status, error: text } = unavailable(error);
+        res.status(status).json({ error: text });
+      }
+    },
+  });
 }

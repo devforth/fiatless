@@ -1,7 +1,7 @@
 import express from "express";
 import AdminForth from "adminforth";
 import { addExactDecimals, canonicalExactDecimal, multiplyExactDecimals } from "../custom/exactDecimal.js";
-import { CONSOLE_API_BASE, requireAction } from "./fiatless.js";
+import { route } from "./route.js";
 
 // Each treasury's holdings over the last 30 UTC days, rebuilt back from its custody reading by its movements: the
 // reading is the last point, so the series ends at the figure Home shows. treasury_custody keeps only that reading.
@@ -73,32 +73,29 @@ export function initHoldingsApi(app: express.Application, admin: AdminForth) {
   const query = async (sql: string, params: unknown[] = []) =>
     (await admin.resource("wallets").dataConnector.client.query(sql, params)).rows as Row[];
 
-  app.get(
-    `${CONSOLE_API_BASE}/holdings`,
-    admin.express.authorize(
-      requireAction("custom:balances.read", async (_req, res) => {
-        res.setHeader("Cache-Control", "no-store");
-        const days = holdingDays(Date.now());
-        try {
-          // The first day's own movements change no point: they are before its end.
-          const from = `${days[1]}T00:00:00Z`;
-          const [readings, moves] = await Promise.all([query(HOLDINGS_SQL, [from]), query(HOLDING_MOVES_SQL, [from])]);
-          res.json({
-            days,
-            holdings: readings.map((reading) => {
-              const amounts = holdingSeries(reading, moves, days);
-              return {
-                network_id: reading.blockchain_id, asset_id: reading.chain_asset_id, read_at: reading.read_at,
-                provable: amounts !== null, amounts,
-              };
-            }),
-          });
-        } catch (error: unknown) {
-          // DB errors can name columns and roles: log the cause, show a state.
-          console.error(`holdings query failed: ${error instanceof Error ? error.message : String(error)}`);
-          res.status(503).json({ error: "Holdings are unavailable" });
-        }
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "get", path: "/holdings", key: "custom:balances.read",
+    handle: async ({ res }) => {
+      const days = holdingDays(Date.now());
+      try {
+        // The first day's own movements change no point: they are before its end.
+        const from = `${days[1]}T00:00:00Z`;
+        const [readings, moves] = await Promise.all([query(HOLDINGS_SQL, [from]), query(HOLDING_MOVES_SQL, [from])]);
+        res.json({
+          days,
+          holdings: readings.map((reading) => {
+            const amounts = holdingSeries(reading, moves, days);
+            return {
+              network_id: reading.blockchain_id, asset_id: reading.chain_asset_id, read_at: reading.read_at,
+              provable: amounts !== null, amounts,
+            };
+          }),
+        });
+      } catch (error: unknown) {
+        // DB errors can name columns and roles: log the cause, show a state.
+        console.error(`holdings query failed: ${error instanceof Error ? error.message : String(error)}`);
+        res.status(503).json({ error: "Holdings are unavailable" });
+      }
+    },
+  });
 }

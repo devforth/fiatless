@@ -136,7 +136,7 @@ import { can } from "./can";
 import { CAPABILITIES, assetRows, assetsText, type AssetQuery, type AssetRow, type DeploymentsResponse } from "./coinDeployments";
 import { CONSOLE_BASE_URL } from "./consoleUrl";
 import { coinName, countingSources, currentPrice, priceText, type Rate, type SourcesResponse } from "./rates";
-import { answerOf } from "./sweeps";
+import { consoleGet } from "./shared/api";
 
 const ICONS = {
   failed: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9l6 6M15 9l-6 6",
@@ -199,7 +199,7 @@ function chose(event: MouseEvent) {
   moreList.value?.hidePopover();
 }
 
-const read = <T>(path: string) => fetch(`${CONSOLE_BASE_URL}/api/${path}`, { cache: "no-store" }).then((response) => answerOf<T>(response));
+const read = <T>(path: string) => consoleGet<T>(`/${path}`);
 
 // Signals and doors can overlap reads: only the newest one asked for lands.
 let pricesAsked = 0;

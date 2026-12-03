@@ -150,7 +150,7 @@ test("a key the catalog lacks gets no switch, a row left with none is dropped, a
   const tiny: CatalogSection[] = [
     { title: "Merchant", actions: [], subjects: [{ id: "payments", label: "Payments",
       cells: { list: { key: "payments:list", risk: "normal" }, show: { key: "payments:show", risk: "normal" }, filter: null } }] },
-    { title: "Doors", actions: [], subjects: [{ id: "withdrawals.create", label: "Queue a withdrawal",
+    { title: "Actions", actions: [], subjects: [{ id: "withdrawals.create", label: "Queue a payout",
       cells: { access: { key: "custom:withdrawals.create", risk: "normal" } } }] },
   ];
   const matrix = matrixOf(tiny);

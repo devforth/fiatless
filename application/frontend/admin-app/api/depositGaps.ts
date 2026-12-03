@@ -1,14 +1,13 @@
 import express from "express";
-import { randomUUID } from "node:crypto";
 import AdminForth from "adminforth";
-import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 import {
   depositGapCreditAttestation,
   parseDepositGapCredit,
   toDepositGapCreditRequest,
 } from "../custom/depositGapCredit.js";
-import { CONSOLE_API_BASE, isUuid, requireAction } from "./fiatless.js";
+import { isUuid } from "./fiatless.js";
 import { creditDepositGap, send } from "./publicApi.js";
+import { refused, route } from "./route.js";
 
 // What moved the money where the ledger counts more at a customer address (migration 161's view). No address.
 export const OUTFLOW_SQL = `
@@ -41,61 +40,35 @@ export function outflowOf(row: Record<string, unknown>): Outflow {
 
 // The backend takes the person from this audit row, by its id, and credits only what the row records.
 export function initDepositGapsApi(app: express.Application, admin: AdminForth) {
-  const auditEvents = () => admin.resource("audit_events") as unknown as ConsoleAuditSink;
   const client = () => admin.resource("deposit_gaps").dataConnector.client;
 
-  app.get(
-    `${CONSOLE_API_BASE}/deposit-gaps/:id/outflow`,
-    admin.express.authorize(
-      requireAction("deposit_gaps:show", async (req, res) => {
-        const id = (req as unknown as express.Request).params?.id;
-        if (!isUuid(id)) {
-          res.status(400).json({ error: "Not a gap id" });
+  route(app, admin, {
+    method: "get", path: "/deposit-gaps/:id/outflow", key: "deposit_gaps:show",
+    parse: (req) => (isUuid(req.params?.id) ? { ok: true, value: req.params.id } : refused("Not a gap id")),
+    handle: async ({ res, value }) => {
+      try {
+        const { rows } = await client().query(OUTFLOW_SQL, [value]);
+        if (rows.length === 0) {
+          res.status(404).json({ error: "No gap where the ledger counts more" });
           return;
         }
-        res.setHeader("Cache-Control", "no-store");
-        try {
-          const { rows } = await client().query(OUTFLOW_SQL, [id]);
-          if (rows.length === 0) {
-            res.status(404).json({ error: "No gap where the ledger counts more" });
-            return;
-          }
-          res.json(outflowOf(rows[0]));
-        } catch (error: unknown) {
-          // DB errors can name columns and roles: log the cause, answer with a state.
-          console.error(`gap outflow query failed: ${error instanceof Error ? error.message : String(error)}`);
-          res.status(503).json({ error: "The gap's transaction is unavailable" });
-        }
-      }),
-    ),
-  );
+        res.json(outflowOf(rows[0]));
+      } catch (error: unknown) {
+        // DB errors can name columns and roles: log the cause, answer with a state.
+        console.error(`gap outflow query failed: ${error instanceof Error ? error.message : String(error)}`);
+        res.status(503).json({ error: "The gap's transaction is unavailable" });
+      }
+    },
+  });
 
-  app.post(
-    `${CONSOLE_API_BASE}/deposit-gaps/:id/credit`,
-    admin.express.authorize(
-      requireAction("custom:deposit_gaps.credit", async (req, res) => {
-        const request = req as unknown as express.Request;
-        const parsed = parseDepositGapCredit(request.params?.id, request.body);
-        if (!parsed.ok) {
-          res.status(400).json({ error: parsed.error });
-          return;
-        }
-        const submission = parsed.value;
-        const auditEventId = randomUUID();
-        const recorded = await guardWithAudit(auditEvents(), {
-          adminUser: req.adminUser as never,
-          action: "deposit_gaps.credit",
-          targetType: "deposit_gap_incident",
-          targetId: submission.incident_id,
-          after: depositGapCreditAttestation(submission),
-        }, auditEventId);
-        if (!recorded.ok) {
-          res.status(503).json({ error: recorded.error });
-          return;
-        }
-        res.setHeader("Cache-Control", "no-store");
-        send(res, await creditDepositGap(submission.incident_id, toDepositGapCreditRequest(submission, auditEventId)));
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "post", path: "/deposit-gaps/:id/credit", key: "custom:deposit_gaps.credit",
+    parse: (req) => parseDepositGapCredit(req.params?.id, req.body),
+    audit: (submission) => ({
+      action: "deposit_gaps.credit", targetType: "deposit_gap_incident", targetId: submission.incident_id,
+      after: depositGapCreditAttestation(submission),
+    }),
+    handle: async ({ res, value, auditEventId }) =>
+      send(res, await creditDepositGap(value.incident_id, toDepositGapCreditRequest(value, auditEventId))),
+  });
 }

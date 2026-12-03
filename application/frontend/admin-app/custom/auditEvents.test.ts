@@ -91,7 +91,7 @@ test("every action a writer records falls in exactly one filter group", () => {
     "outbound_reconciliation_case.confirmed", "outbound_reconciliation_case.adopted_landed_transaction", "payout_sends.held",
     "chain_asset.sweep_policy", "chain_asset.enable_withdraw", "chain_asset.xrpl_issuer.approve", "blockchain.sweep_switch",
     "blockchain.sweep_interval",
-    "sweep.canonical_reorg_timed_out", "evm_sweep.deposit_nonce_adopted", "coin.create", "coin.rate_sources",
+    "sweep.canonical_reorg_timed_out", "coin.create", "coin.rate_sources",
     "chain_sync_checkpoint.clear_halt", "chain_sync_checkpoint.reanchor", "chain_signer_binding.bind", "chain_signer_binding.start_over",
     "deposit_index.recovery_floor",
     "ledger.chain_effects.reversed", "ledger.adjustment", "history.resume", "confirmation_policy.configure",

@@ -55,6 +55,36 @@ When the console cannot open it (the last security admin lost theirs, a lost
 password with nobody to set one, full access saved away), use the database
 doors in [the console access runbook](../../../docs/runbooks/console-access.md).
 
+## Glossary
+
+The screen speaks the operator's words; the code and the database keep older names. One row per word on screen:
+
+| On screen | Resource or page | Table | Console routes (`/admin/api/...`) | Backend API |
+|---|---|---|---|---|
+| Home | `/overview` | several reads | `overview/*`, `holdings`, `treasury` | `GET /admin/treasury`, `GET /balances` |
+| Receive | `/receive` | `wallet_meta` (the treasury) | `receive/*` | `GET /assets` |
+| Payments | `payments` | `customer_payments` | — | — |
+| Payouts | `withdrawals` (kind `payout`) | `withdrawals` | `withdrawals/*` | `/payouts`, `/admin/payouts/*` |
+| Sweep, Gas top-up | `withdrawals` (kind `sweep`, `gas_top_up`) | `withdrawals` | `sweeps/*` | `/sweeps/*` |
+| Customers | `deposit_wallets` | `deposit_wallets` | `deposit-wallets/*` | `/wallets` |
+| Wallets | `wallets` (the HD derivation table) | `wallets` | `wallets/*` | — |
+| Networks | `blockchains` | `blockchains` | `networks/*`, `chain-logo/*` | `/networks/*` |
+| Transactions | `wallet_transactions` | `wallet_transactions` | `transactions/*` | `/transactions` |
+| Assets | `coins` | `coins`, `chain_assets` | `coins`, `deployments`, `catalog` | `/coins`, `/assets` |
+| Cases | `/cases` | `outbound_reconciliation_cases`, `outbound_canonical_reorg_cases`, `deposit_gaps`, `treasury_incidents`, `unrequested_arrival_incidents` | `deposit-gaps/*`, `treasury-incidents/*`, `unrequested-arrivals` | `/admin/deposit-gaps/*`, `/admin/transactions/*` |
+| Outgoing (a Cases tab) | `/cases?tab=outgoing` | `outbound_reconciliation_cases`, `outbound_canonical_reorg_cases` | — | — |
+| Set-aside item, Return | `custom:lane_items.return` | `lane_item_quarantine` | `set-aside-items/*` | — |
+| Set your password (a sign-in step) | `/set-password` (`firstPassword.ts`) | `admin_users.password_change_required` | `/admin/adminapi/v1/first-password` | — |
+| Prices | `/rates` | `market_rate_source_states`, `market_rate_observations` | `rates`, `rates/sources` | `/rates`, `/admin/rates/sources` |
+| Webhooks | `/webhooks` | (the backend's) | `webhooks/*` | `/webhook-endpoints/*`, `/webhook-deliveries/*` |
+| Payout approval | `/payout-approval` | (the backend's) | `payout-approval` | `/admin/payout-approval` |
+| Audit log | `audit_events` | `audit_events` | — | — |
+| Users, Roles | `admin_users`, `admin_roles` | `admin_users`, `admin_roles` | — | — |
+| Action (in the role matrix) | a `custom:<door>` key | — | the audited route behind a button | — |
+
+In code, a "door" is an audited console route (`api/route.ts`), and a "lane" is a family's payout or sweep worker; neither
+word appears on screen.
+
 ## Documentation
 
 - [Customizing AdminForth Branding](https://adminforth.dev/docs/tutorial/Customization/branding/)

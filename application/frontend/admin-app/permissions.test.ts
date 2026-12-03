@@ -262,7 +262,7 @@ test("the permission matrix reads exactly as before the Cases and Receive pages"
       "wallet_transactions", "chain_sync_checkpoints", "outbound_reconciliation_cases", "outbound_canonical_reorg_cases", "deposit_gaps"],
     System: ["admin_users", "admin_roles", "audit_events", "agent_sessions", "agent_turns"],
     Pages: ["/overview", "/rates"],
-    Doors: DOORS.map((door) => door.door),
+    Actions: DOORS.map((door) => door.door),
     "Sensitive fields": SENSITIVE_FIELDS.map((field) => `${field.resourceId}.${field.column}`),
   });
 });
@@ -393,22 +393,51 @@ test("no list offers AdminForth's Delete checked, which deletes what its hooks p
   }
 });
 
-test("every console route is gated by a key the catalog contains", async () => {
+// Every route index.ts starts, started the same way: each sits under the cookie's path behind AdminForth's session, refuses
+// a session holding none of its keys before it reads, records or calls anything, and names keys the catalog contains.
+test("every console route is gated by keys the catalog contains, before anything else runs", async (t) => {
   const every = catalogKeys(catalogInputFromConfig(await liveConfig()));
-  const files = (await readdir(path.join(here, "api")))
-    .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"));
-  assert.ok(files.length >= 4, "the api directory did not load");
+  const { initConsoleApi } = await import("./api/routes.js");
+  const { CONSOLE_API_BASE } = await import("./api/route.js");
+  const authorized = new Set<unknown>();
+  const routes: { route: string; handler: (req: unknown, res: unknown) => Promise<void> }[] = [];
+  const register = (method: string) => (route: string, handler: (req: unknown, res: unknown) => Promise<void>) =>
+    routes.push({ route: `${method} ${route}`, handler });
+  const touched: string[] = [];
+  const admin = {
+    express: { authorize: (handler: unknown) => { authorized.add(handler); return handler; } },
+    resource: (id: string) => { touched.push(id); throw new Error(`a refused request read ${id}`); },
+  };
+  initConsoleApi({ get: register("GET"), post: register("POST") } as never, admin as never, "testnet");
+  assert.ok(routes.length >= 60, `only ${routes.length} routes were started`);
 
-  let routes = 0;
-  for (const file of files) {
-    const body = await readFile(path.join(here, "api", file), "utf8");
-    for (const match of body.matchAll(/requireAction\(\s*"([^"]+)"/g)) {
-      const key = match[1];
-      assert.ok(every.has(key), `${file} gates a route with ${key}, which is not in the catalog`);
-      routes += 1;
-    }
+  const fetched = t.mock.method(globalThis, "fetch", async () => { throw new Error("a refused request reached the backend"); });
+  for (const { route, handler } of routes) {
+    assert.ok(route.split(" ")[1].startsWith(`${CONSOLE_API_BASE}/`), `${route} is outside the session cookie's path`);
+    assert.ok(authorized.has(handler), `${route} skips AdminForth's session check`);
+    let status = 200;
+    let body: { error?: string } = {};
+    const res = { status(code: number) { status = code; return res; }, json(value: never) { body = value; }, setHeader() {} };
+    await handler({ adminUser: { dbUser: { role: "operator" }, permissions: [] }, params: {}, query: {}, body: {} }, res);
+    assert.equal(status, 403, `${route} answered a session without keys`);
+    const keys = /^Your role does not hold (?:any of )?(.+)$/.exec(body.error ?? "")?.[1].split(", ") ?? [];
+    assert.ok(keys.length > 0, `${route} named no key: ${body.error}`);
+    for (const key of keys) assert.ok(every.has(key), `${route} is gated by ${key}, which is not in the catalog`);
   }
-  assert.equal(routes, 68, "a console route was added or removed without a permission decision");
+  assert.deepEqual(touched, [], "a refused request read the database");
+  assert.equal(fetched.mock.callCount(), 0);
+});
+
+// The gate lives in route() (api/route.ts), whose type needs a key: no module may register beside it.
+test("no API module registers a route except through route()", async () => {
+  const files = (await readdir(path.join(here, "api"))).filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"));
+  assert.ok(files.length >= 20, "the api directory did not load");
+  // closedRoutes.ts answers AdminForth's own ungated paths with 404: it opens nothing.
+  for (const file of files.filter((name) => name !== "route.ts" && name !== "closedRoutes.ts")) {
+    const body = await readFile(path.join(here, "api", file), "utf8");
+    assert.doesNotMatch(body, /\bapp\s*(?:\.\s*(?:get|post|put|patch|delete|all|use)\b|\[)/, `${file} registers a route on the app`);
+    assert.doesNotMatch(body, /\.express\.authorize\(/, `${file} authorizes a handler of its own`);
+  }
 });
 
 test("a resource cannot be registered without gates, and a declared false survives", () => {
@@ -537,7 +566,7 @@ test("the catalog covers every registered resource and reads in sidebar order", 
   const { CONSOLE_CATALOG_INPUT } = await import("./index.js");
   const sections = catalogOf(CONSOLE_CATALOG_INPUT);
   const titles = sections.map((section) => section.title);
-  assert.deepEqual(titles, ["Merchant", "Blockchain", "System", "Pages", "Doors", "Sensitive fields"]);
+  assert.deepEqual(titles, ["Merchant", "Blockchain", "System", "Pages", "Actions", "Sensitive fields"]);
 
   const config = (await liveConfig()) as unknown as { resources: { resourceId?: string; table?: string }[] };
   const covered = new Set(
@@ -566,7 +595,7 @@ test("the catalog covers every registered resource and reads in sidebar order", 
 
 test("every door in the vocabulary is a key, and the risky ones are marked", async () => {
   const sections = catalogOf(catalogInputFromConfig(await liveConfig()));
-  const doors = sections.find((section) => section.title === "Doors");
+  const doors = sections.find((section) => section.title === "Actions");
   assert.ok(doors);
   assert.deepEqual(doors.subjects.map((subject) => subject.id), DOORS.map((door) => door.door));
   for (const subject of doors.subjects) {
@@ -1164,52 +1193,6 @@ test("the role-administration floor counts every account and every role, past an
   assert.equal(await roleAdministratorsAfter(accountsViewOf(manyRoles as never)), 1);
 });
 
-test("every console route registration carries a gate", async () => {
-  // Counts registrations, not keys: a route with no requireAction at all names no key to check.
-  const files = (await readdir(path.join(here, "api")))
-    .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"));
-  let registrations = 0;
-  let gates = 0;
-  for (const file of files) {
-    const body = await readFile(path.join(here, "api", file), "utf8");
-    registrations += [...body.matchAll(/\bapp\.(get|post|put|patch|delete)\s*\(/g)].length;
-    gates += [...body.matchAll(/requireAction\(\s*"/g)].length;
-    // bitcoinFlow.ts gates its one route by the record's own resource, so it is checked by pattern instead.
-    if (file === "bitcoinFlow.ts") {
-      assert.match(body, /const permission = resourceKey\(resource, "show"\)/);
-      assert.match(body, /if \(!sessionCan\(req.adminUser, permission\)\)/);
-      gates += 1;
-    }
-    // webhooks.ts reads by any one of the Webhooks keys, so its read gates are checked by pattern too.
-    if (file === "webhooks.ts") {
-      assert.match(body, /if \(!WEBHOOK_READ_KEYS\.some\(\(key\) => sessionCan\(req\.adminUser, key\)\)\)/);
-      gates += [...body.matchAll(/requireAnyRead\(async/g)].length;
-    }
-  }
-  assert.equal(
-    registrations,
-    gates,
-    `${registrations} console route registration(s) but ${gates} permission gate(s) — a route was added without one`,
-  );
-  assert.equal(registrations, 71, "a console route was added or removed without a permission decision");
-});
-
-test("every console API module is started, so no gated route is left unregistered", async () => {
-  const sources = new Map([["index.ts", await readFile(path.join(here, "index.ts"), "utf8")]]);
-  for (const file of await readdir(path.join(here, "api"))) {
-    if (file.endsWith(".ts") && !file.endsWith(".test.ts")) sources.set(`api/${file}`, await readFile(path.join(here, "api", file), "utf8"));
-  }
-  let modules = 0;
-  for (const [file, body] of sources) {
-    for (const [, name] of body.matchAll(/export function (init\w+Api)\(/g)) {
-      const started = [...sources].some(([other, text]) => other !== file && new RegExp(`\\b${name}\\(app\\b`).test(text));
-      assert.ok(started, `${file} exports ${name}, which nothing starts: its routes would answer 404`);
-      modules += 1;
-    }
-  }
-  assert.equal(modules, 23, "an API module was added or removed");
-});
-
 // The SQL copy of ROLE_ADMINISTRATION_KEYS is checked in Go (internal/repositories): the admin
 // image has no backend/migrations, so a test here reading it would fail the image build.
 
@@ -1352,8 +1335,8 @@ test("every column a session may not read can be neither filtered nor sorted on,
       }
     }
   }
-  // Outside the key list: the two actor columns (the audit log's key).
-  assert.equal(aliases, 3, "a column gated by another column's key was added or removed");
+  // Outside the key list, under the audit log's key: three actor columns and an audit row's source (IP, user agent, request).
+  assert.equal(aliases, 6, "a column gated by another column's key was added or removed");
 });
 
 test("amplification is what the actor would be granting beyond itself", () => {

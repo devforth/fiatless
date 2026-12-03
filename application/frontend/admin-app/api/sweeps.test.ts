@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { SWEEP_FIELDS, initSweepsApi, sweepPolicyAudit, sweepSessionAudit, sweepSwitchAudit } from "./sweeps.js";
-import { CONSOLE_API_BASE } from "./fiatless.js";
+import { CONSOLE_API_BASE, useBackend } from "./fiatless.js";
 import { buildConsoleAuditRow } from "../consoleAudit.js";
 import { CASE_TABS } from "../custom/caseKinds.js";
 
@@ -83,17 +83,15 @@ function response() {
 
 async function withProxy<T>(stub: typeof fetch, run: () => Promise<T>, mode = "testnet"): Promise<T> {
   const realFetch = globalThis.fetch;
-  const realKey = process.env.FIATLESS_API_KEY;
   const realMode = process.env.MODE;
   globalThis.fetch = stub;
-  process.env.FIATLESS_API_KEY = "console-service-key";
+  useBackend({ url: "http://localhost:8080", key: "console-service-key" });
   process.env.MODE = mode;
   try {
     return await run();
   } finally {
     globalThis.fetch = realFetch;
-    if (realKey === undefined) delete process.env.FIATLESS_API_KEY;
-    else process.env.FIATLESS_API_KEY = realKey;
+    useBackend(null);
     if (realMode === undefined) delete process.env.MODE;
     else process.env.MODE = realMode;
   }
@@ -447,9 +445,9 @@ test("a sweep leaves the console with its listed fields and whether it was sent,
   assert.equal(h.rows.length, 0, "a read wrote an audit row");
 });
 
-// A sweep's case is a withdrawal's: it waits in Payouts with its tag, and no route or tab lists sweep cases apart.
+// A sweep's case is a withdrawal's: it waits in Outgoing with its tag, and no route or tab lists sweep cases apart.
 test("no sweep case route or Sweeps tab is left", () => {
-  assert.deepEqual(CASE_TABS.map((tab) => tab.id), ["payouts", "treasury", "gaps", "arrivals"]);
+  assert.deepEqual(CASE_TABS.map((tab) => tab.id), ["outgoing", "treasury", "gaps", "arrivals"]);
   for (const file of ["../custom/Cases.vue", "../custom/NetworkDetail.vue", "./sweeps.ts"]) {
     assert.doesNotMatch(readFileSync(new URL(file, import.meta.url), "utf8"), /sweeps\/cases/, file);
   }

@@ -81,7 +81,7 @@ import { can } from "./can";
 import { shortAddress } from "./addressDisplay";
 import { networkTitle } from "./chainHue";
 import { formatConsoleUtc } from "./consoleDate";
-import { CONSOLE_BASE_URL } from "./consoleUrl";
+import { consoleGet } from "./shared/api";
 import { agoText } from "./homeBalances";
 import { PAGE_SIZE, pageOf } from "./payoutList";
 import { CUSTOMER_STATUS, acceptsText, customerStatus, failureReason, type CustomerStatus } from "./walletListState";
@@ -168,9 +168,7 @@ async function load(quiet = false) {
   if (search.value.trim()) query.set("search", search.value.trim());
   if (status.value !== "all") query.set("status", status.value);
   try {
-    const response = await fetch(`${CONSOLE_BASE_URL}/api/deposit-wallets/list?${query}`, { cache: "no-store" });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.error);
+    const body = await consoleGet<any>(`/deposit-wallets/list?${query}`);
     if (current !== request) return;
     rows.value = body.rows;
     chains.value = body.chains;

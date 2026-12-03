@@ -28,6 +28,7 @@ import adminforth from "@/adminforth";
 import { Dialog, Input } from "@/afcl";
 import { checkCountReason } from "./treasuryCount";
 import { failPayoutRefusal, parseFailPayoutSubmission } from "./failPayout";
+import { SLOW_TIMEOUT_MS, consoleReply } from "./shared/api";
 
 const props = defineProps<{ withdrawalId: string; amount?: string }>();
 // failed: the payout is failed; changed: refused, and the payout may have moved.
@@ -54,23 +55,17 @@ async function submit(dialog: { hide: () => void }) {
   sending.value = true;
   failure.value = "";
   try {
-    const response = await fetch(`/admin/api/withdrawals/${encodeURIComponent(props.withdrawalId)}/fail`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ reason: reason.value }),
-      cache: "no-store",
-      // The backend's check reads every transfer of the payout's asset, which takes long on a busy network.
-      signal: AbortSignal.timeout(120000),
-    });
-    const answer: unknown = await response.json().catch(() => null);
-    if (response.ok) {
+    // The backend's check reads every transfer of the payout's asset, which takes long on a busy network.
+    const reply = await consoleReply("POST", `/withdrawals/${encodeURIComponent(props.withdrawalId)}/fail`, { reason: reason.value },
+      { timeoutMs: SLOW_TIMEOUT_MS });
+    if (reply.ok) {
       sending.value = false;
       dialog.hide();
       void adminforth.menu.refreshMenuBadges();
       emit("failed");
       return;
     }
-    failure.value = failPayoutRefusal(response.status, answer);
+    failure.value = failPayoutRefusal(reply.status, reply.body);
   } catch {
     failure.value = "The request did not complete. Reload the page to see whether the payout failed; a failed payout cannot be failed twice.";
   }

@@ -1,7 +1,7 @@
 import express from "express";
 import AdminForth, { type IAdminUserExpressRequest } from "adminforth";
-import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 import { networkTitle } from "../custom/chainHue.js";
+import type { AdminRuntimeMode } from "../runtimeAdmission.js";
 import {
   destinationTypeFor,
   FEE_POLICIES,
@@ -14,8 +14,8 @@ import {
   type AssetOption,
   type WithdrawalSubmission,
 } from "../custom/withdrawalForm.js";
-// The import cycle with fiatless.ts is inert: neither side runs anything at load time.
-import { CONSOLE_API_BASE, isUuid, onMainnet, requireAction } from "./fiatless.js";
+import { isUuid } from "./fiatless.js";
+import { refused, route } from "./route.js";
 import { CATALOG_ASSETS_SQL, CATALOG_NETWORKS_SQL } from "./catalog.js";
 import { createPayout, estimatePayoutFee, payoutWaitingReason, runningAssets, send, type RunningAsset } from "./publicApi.js";
 import { RECEIVE_KEY } from "../custom/treasuryReceive.js";
@@ -82,140 +82,111 @@ const OWN_ADDRESS_SQL = `
 
 export const PAYOUT_SQL = `SELECT blockchain_id, chain_asset_id, status FROM public.withdrawals WHERE id = $1 AND kind = 'payout'`;
 
-export function initWithdrawalsApi(app: express.Application, admin: AdminForth) {
-  const auditEvents = () => admin.resource("audit_events") as unknown as ConsoleAuditSink;
-  const queryOf = (req: IAdminUserExpressRequest) =>
-    ((req as unknown as express.Request).query ?? {}) as Record<string, unknown>;
+export function initWithdrawalsApi(app: express.Application, admin: AdminForth, mode: AdminRuntimeMode) {
   const query = async (sql: string, params: unknown[] = []) =>
     (await admin.resource("wallets").dataConnector.client.query(sql, params)).rows as Row[];
 
   // A queued payout's own page says why it waits, as the merchant API reads it, and what its asset's queue is short, as
   // Home does; the shortfall is unknown (null) without the balances key, and so is a reason the backend did not answer.
-  app.get(
-    `${CONSOLE_API_BASE}/withdrawals/:id/shortfall`,
-    admin.express.authorize(
-      requireAction("withdrawals:show", async (req, res) => {
-        const id = (req as unknown as express.Request).params?.id;
-        if (!isUuid(id)) {
-          res.status(400).json({ error: "Not a payout id" });
+  route(app, admin, {
+    method: "get", path: "/withdrawals/:id/shortfall", key: "withdrawals:show",
+    parse: (req) => (isUuid(req.params?.id) ? { ok: true, value: req.params.id } : refused("Not a payout id")),
+    handle: async ({ req, res, value: id }) => {
+      const canTopUp = sessionCan(req.adminUser, RECEIVE_KEY);
+      try {
+        const [payout] = await query(PAYOUT_SQL, [id]);
+        if (!payout) {
+          res.status(404).json({ error: "No such payout" });
           return;
         }
-        res.setHeader("Cache-Control", "no-store");
-        const canTopUp = sessionCan(req.adminUser, RECEIVE_KEY);
-        try {
-          const [payout] = await query(PAYOUT_SQL, [id]);
-          if (!payout) {
-            res.status(404).json({ error: "No such payout" });
-            return;
-          }
-          const waiting = payout.status !== "queued" ? null : await payoutWaitingReason(id).catch((error: unknown) => {
-            console.error(`payout waiting reason failed: ${error instanceof Error ? error.message : String(error)}`);
-            return null;
-          });
-          if (!sessionCan(req.adminUser, "custom:balances.read")) {
-            res.json({ shortfalls: null, can_top_up: canTopUp, waiting_reason: waiting });
-            return;
-          }
-          const shortfalls = payout.status !== "queued" ? [] : (await readShortfalls(query)).filter((item) =>
-            item.network_id === payout.blockchain_id && item.asset_id === payout.chain_asset_id);
-          res.json({ shortfalls, can_top_up: canTopUp, waiting_reason: waiting });
-        } catch (error: unknown) {
-          // DB and backend errors can name columns, roles and hosts: log the cause, answer with a state.
-          console.error(`payout shortfall failed: ${error instanceof Error ? error.message : String(error)}`);
-          res.status(503).json({ error: "The payout's shortfall is unavailable" });
+        const waiting = payout.status !== "queued" ? null : await payoutWaitingReason(id).catch((error: unknown) => {
+          console.error(`payout waiting reason failed: ${error instanceof Error ? error.message : String(error)}`);
+          return null;
+        });
+        if (!sessionCan(req.adminUser, "custom:balances.read")) {
+          res.json({ shortfalls: null, can_top_up: canTopUp, waiting_reason: waiting });
+          return;
         }
-      }),
-    ),
-  );
+        const shortfalls = payout.status !== "queued" ? [] : (await readShortfalls(query)).filter((item) =>
+          item.network_id === payout.blockchain_id && item.asset_id === payout.chain_asset_id);
+        res.json({ shortfalls, can_top_up: canTopUp, waiting_reason: waiting });
+      } catch (error: unknown) {
+        // DB and backend errors can name columns, roles and hosts: log the cause, answer with a state.
+        console.error(`payout shortfall failed: ${error instanceof Error ? error.message : String(error)}`);
+        res.status(503).json({ error: "The payout's shortfall is unavailable" });
+      }
+    },
+  });
 
-  app.get(
-    `${CONSOLE_API_BASE}/withdrawals/options`,
-    admin.express.authorize(
-      requireAction("custom:withdrawals.create", async (_req, res) => {
-        res.setHeader("Cache-Control", "no-store");
-        try {
-          const [networks, assets, running] = await Promise.all([
-            query(CATALOG_NETWORKS_SQL, [onMainnet()]), query(CATALOG_ASSETS_SQL, [onMainnet(), null]), runningAssets(),
-          ]);
-          res.json({ assets: payoutOptions(networks, assets, running) });
-        } catch (error: unknown) {
-          // DB and backend errors can name columns, roles and hosts: log the cause, answer with a state.
-          console.error(`payout options failed: ${error instanceof Error ? error.message : String(error)}`);
-          res.status(503).json({ error: "The assets a payout can use are unavailable" });
-        }
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "get", path: "/withdrawals/options", key: "custom:withdrawals.create",
+    handle: async ({ res }) => {
+      try {
+        const mainnet = mode === "mainnet";
+        const [networks, assets, running] = await Promise.all([
+          query(CATALOG_NETWORKS_SQL, [mainnet]), query(CATALOG_ASSETS_SQL, [mainnet, null]), runningAssets(),
+        ]);
+        res.json({ assets: payoutOptions(networks, assets, running) });
+      } catch (error: unknown) {
+        // DB and backend errors can name columns, roles and hosts: log the cause, answer with a state.
+        console.error(`payout options failed: ${error instanceof Error ? error.message : String(error)}`);
+        res.status(503).json({ error: "The assets a payout can use are unavailable" });
+      }
+    },
+  });
 
   // The New payout form's fee line and whether the treasury can take the payout now, priced by the network's payout
   // lane as a dry run; the treasury's own figures only for a session that may read balances.
-  app.get(
-    `${CONSOLE_API_BASE}/withdrawals/fee-estimate`,
-    admin.express.authorize(
-      requireAction("custom:withdrawals.create", async (req, res) => {
-        const query = queryOf(req);
-        const amount = validateAmount(query.amount);
-        const address = validateAddress(query.address);
-        const feePolicy = typeof query.fee_policy === "string" && query.fee_policy !== "" ? query.fee_policy : null;
-        if (!isUuid(query.asset_id) || !amount.ok || !address.ok ||
-          (feePolicy !== null && !(FEE_POLICIES as readonly string[]).includes(feePolicy))) {
-          res.status(400).json({ error: "An asset id, an address and an amount are required" });
-          return;
-        }
-        res.setHeader("Cache-Control", "no-store");
-        const answer = await estimatePayoutFee({ asset_id: query.asset_id, address: address.value, amount: amount.value, fee_policy: feePolicy });
-        if (answer.status === 200 && !sessionCan(req.adminUser, "custom:balances.read")) {
-          answer.body = { ...answer.body, payable: null, has: null };
-        }
-        send(res, answer);
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "get", path: "/withdrawals/fee-estimate", key: "custom:withdrawals.create",
+    parse: (req) => {
+      const query = (req.query ?? {}) as Record<string, unknown>;
+      const amount = validateAmount(query.amount);
+      const address = validateAddress(query.address);
+      const feePolicy = typeof query.fee_policy === "string" && query.fee_policy !== "" ? query.fee_policy : null;
+      if (!isUuid(query.asset_id) || !amount.ok || !address.ok ||
+        (feePolicy !== null && !(FEE_POLICIES as readonly string[]).includes(feePolicy))) {
+        return refused("An asset id, an address and an amount are required");
+      }
+      return { ok: true, value: { asset_id: query.asset_id, address: address.value, amount: amount.value, fee_policy: feePolicy } };
+    },
+    handle: async ({ req, res, value }) => {
+      const answer = await estimatePayoutFee(value);
+      if (answer.status === 200 && !sessionCan(req.adminUser, "custom:balances.read")) {
+        answer.body = { ...answer.body, payable: null, has: null };
+      }
+      send(res, answer);
+    },
+  });
 
   // Only those who may create a payout learn whether an address is ours.
-  app.get(
-    `${CONSOLE_API_BASE}/withdrawals/destination-check`,
-    admin.express.authorize(
-      requireAction("custom:withdrawals.create", async (req, res) => {
-        const query = queryOf(req);
-        const address = typeof query.address === "string" ? query.address.trim() : "";
-        if (!isUuid(query.network_id) || address === "" || address.length > 256) {
-          res.status(400).json({ error: "A network id and an address are required" });
-          return;
-        }
-        res.setHeader("Cache-Control", "no-store");
-        try {
-          const { rows } = await admin.resource("wallets").dataConnector.client.query(OWN_ADDRESS_SQL, [query.network_id, address]);
-          res.json(ownAddressOf(rows[0]));
-        } catch (error: unknown) {
-          // DB errors can name columns and roles: log the cause, answer with a state.
-          console.error(`destination check failed: ${error instanceof Error ? error.message : String(error)}`);
-          res.status(503).json({ error: "The destination check is unavailable" });
-        }
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "get", path: "/withdrawals/destination-check", key: "custom:withdrawals.create",
+    parse: (req) => {
+      const query = (req.query ?? {}) as Record<string, unknown>;
+      const address = typeof query.address === "string" ? query.address.trim() : "";
+      return !isUuid(query.network_id) || address === "" || address.length > 256
+        ? refused("A network id and an address are required")
+        : { ok: true, value: [query.network_id, address] };
+    },
+    handle: async ({ res, value }) => {
+      try {
+        res.json(ownAddressOf((await query(OWN_ADDRESS_SQL, value))[0]));
+      } catch (error: unknown) {
+        // DB errors can name columns and roles: log the cause, answer with a state.
+        console.error(`destination check failed: ${error instanceof Error ? error.message : String(error)}`);
+        res.status(503).json({ error: "The destination check is unavailable" });
+      }
+    },
+  });
 
   // The Idempotency-Key is minted once per submission in the dialog, so a retry reuses it; minting here would queue duplicates.
   // So this route refuses a missing key instead of minting one, audits it first, and is the only caller of createPayout.
-  app.post(
-    `${CONSOLE_API_BASE}/withdrawals`,
-    admin.express.authorize(
-      requireAction("custom:withdrawals.create", async (req, res) => {
-        const parsed = parseWithdrawalSubmission((req as unknown as express.Request).body);
-        if (!parsed.ok) {
-          res.status(400).json({ error: parsed.error });
-          return;
-        }
-        const submission = parsed.value;
-        const recorded = await guardWithAudit(auditEvents(), withdrawalAudit(req.adminUser, submission));
-        if (!recorded.ok) {
-          res.status(503).json({ error: recorded.error });
-          return;
-        }
-        // Not req.body: the backend refuses unknown fields such as submission_id and reason.
-        send(res, await createPayout(submission));
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "post", path: "/withdrawals", key: "custom:withdrawals.create",
+    parse: (req) => parseWithdrawalSubmission(req.body),
+    audit: (submission, req) => withdrawalAudit(req.adminUser, submission),
+    // Not req.body: the backend refuses unknown fields such as submission_id and reason.
+    handle: async ({ res, value }) => send(res, await createPayout(value)),
+  });
 }

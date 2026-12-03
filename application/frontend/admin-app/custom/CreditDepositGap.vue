@@ -24,6 +24,7 @@ import { useCoreStore } from "@/stores/core";
 import CaseDialog from "./CaseDialog.vue";
 import { depositGapCreditRefusal, offersDepositGapCredit, parseDepositGapCredit } from "./depositGapCredit";
 import { typedBack } from "./treasuryCount";
+import { consoleReply } from "./shared/api";
 
 const props = defineProps<{
   record?: Record<string, unknown> | null;
@@ -72,12 +73,8 @@ async function send(reason: string): Promise<string | null> {
   const parsed = parseDepositGapCredit(id.value, body(reason));
   if (!parsed.ok) return parsed.error;
   try {
-    const response = await fetch(`/admin/api/deposit-gaps/${encodeURIComponent(id.value)}/credit`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body(reason)), cache: "no-store",
-      signal: AbortSignal.timeout(30000),
-    });
-    if (response.ok) return null;
-    return depositGapCreditRefusal(response.status, await response.json().catch(() => null));
+    const reply = await consoleReply("POST", `/deposit-gaps/${encodeURIComponent(id.value)}/credit`, body(reason));
+    return reply.ok ? null : depositGapCreditRefusal(reply.status, reply.body);
   } catch {
     return "The request did not complete. Reload the page to see whether the gap was credited; a gap is credited once.";
   }

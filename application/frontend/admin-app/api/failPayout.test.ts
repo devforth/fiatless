@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { initFailPayoutApi } from "./failPayout.js";
-import { CONSOLE_API_BASE } from "./fiatless.js";
+import { CONSOLE_API_BASE, useBackend } from "./fiatless.js";
 import { FAIL_PAYOUT_DOOR, PAYOUT_OVERDUE_MS, failPayoutRefusal, offersFailPayout } from "../custom/failPayout.js";
 
 const PAYOUT = "4d1f8e2a-6b3c-4a5d-9e7f-1a2b3c4d5e6f";
@@ -54,15 +54,13 @@ function harness(audit: { ok: boolean; error?: string } = { ok: true }, upstream
       end() { return res; },
     };
     const realFetch = globalThis.fetch;
-    const realKey = process.env.FIATLESS_API_KEY;
     globalThis.fetch = fetchStub as never;
-    process.env.FIATLESS_API_KEY = "console-service-key";
+    useBackend({ url: "http://localhost:8080", key: "console-service-key" });
     try {
       await routes.get(ROUTE)!({ query: {}, params: {}, body: {}, ...req }, res);
     } finally {
       globalThis.fetch = realFetch;
-      if (realKey === undefined) delete process.env.FIATLESS_API_KEY;
-      else process.env.FIATLESS_API_KEY = realKey;
+      useBackend(null);
     }
     return captured;
   }

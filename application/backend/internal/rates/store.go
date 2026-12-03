@@ -9,6 +9,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
+
+	"fiatless/internal/reqctx"
 )
 
 type Store struct {
@@ -256,14 +258,16 @@ func (s *Store) SetSourceState(ctx context.Context, coinCode, provider string, e
 		state.Enabled, state.Reason = stored.Enabled, stored.Reason
 		state.ChangedAt, state.ChangedBy = &changedAt, stored.ChangedBy
 		// old is the row this statement replaced, so a concurrent change cannot make the before-state stale.
+		requestID, sourceIP, userAgent := reqctx.AuditSource(ctx)
 		return tx.Exec(`
 			INSERT INTO audit_events (
-				id, actor_type, actor_id, action, target_type, target_id, before_state, after_state, occurred_at
+				id, actor_type, actor_id, action, target_type, target_id, before_state, after_state,
+				request_id, source_ip, user_agent, occurred_at
 			) VALUES (gen_random_uuid(), 'admin_user', ?, 'rate_source.configure', 'rate_source', ?,
 			          jsonb_build_object('enabled', ?::boolean, 'reason', ?::text),
-			          jsonb_build_object('enabled', ?::boolean, 'reason', ?::text), clock_timestamp())
+			          jsonb_build_object('enabled', ?::boolean, 'reason', ?::text), ?, ?::inet, ?, clock_timestamp())
 		`, changedBy, target.Code+":"+provider, stored.PreviousState, stored.PreviousReason,
-			stored.Enabled, stored.Reason).Error
+			stored.Enabled, stored.Reason, requestID, sourceIP, userAgent).Error
 	})
 	if err != nil {
 		if errors.Is(err, ErrUnknownCoin) || errors.Is(err, ErrUnmappedProvider) {

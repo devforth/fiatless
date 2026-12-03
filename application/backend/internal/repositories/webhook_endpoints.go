@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"fiatless/internal/models"
+	"fiatless/internal/reqctx"
 	"fiatless/internal/sqlfrag"
 	"fiatless/internal/webhooks"
 	"fiatless/internal/webhooks/destination"
@@ -468,12 +469,14 @@ func RecordOperatorAudit(tx *gorm.DB, operator, action, targetType, targetID str
 		}
 		states[index] = string(encoded)
 	}
+	requestID, sourceIP, userAgent := reqctx.AuditSource(tx.Statement.Context)
 	if err := tx.Exec(`
 		INSERT INTO audit_events (
-			id, actor_type, actor_id, action, target_type, target_id, before_state, after_state, occurred_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, clock_timestamp())
+			id, actor_type, actor_id, action, target_type, target_id, before_state, after_state,
+			request_id, source_ip, user_agent, occurred_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?::inet, ?, clock_timestamp())
 	`, uuid.New(), models.AuditActorTypeAdminUser, operator, action, targetType, targetID,
-		states[0], states[1]).Error; err != nil {
+		states[0], states[1], requestID, sourceIP, userAgent).Error; err != nil {
 		return fmt.Errorf("record the audit row of %s: %w", action, err)
 	}
 	return nil

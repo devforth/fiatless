@@ -1,12 +1,14 @@
 import express from "express";
-import AdminForth, { type IAdminUserExpressRequest } from "adminforth";
+import AdminForth from "adminforth";
 import { sessionCan } from "../permissions.js";
+import type { AdminRuntimeMode } from "../runtimeAdmission.js";
 import { addExactDecimals, isPositiveExactDecimal, multiplyExactDecimals } from "../custom/exactDecimal.js";
 import { RECEIVE_KEY, type Shortfall } from "../custom/treasuryReceive.js";
 import { PAYOUT_WAITING_CODES } from "../custom/withdrawalState.js";
 import { SYMBOL_SQL } from "../resources/withdrawals.js";
-import { CONSOLE_API_BASE, isUuid, onMainnet, requireAction } from "./fiatless.js";
+import { isUuid } from "./fiatless.js";
 import { ledgerBalances, send, treasuryNetworks } from "./publicApi.js";
+import { refused, route } from "./route.js";
 
 // Home's reads. Every route is no-store: cached money has the wrong as-of time.
 // ::text on every amount: the connector mutates pg's global parsers, and a Number would drop an 18-decimal tail.
@@ -174,8 +176,7 @@ export async function readShortfalls(query: Query): Promise<Shortfall[]> {
   });
 }
 
-export function initOverviewApi(app: express.Application, admin: AdminForth) {
-  const request = (req: IAdminUserExpressRequest) => req as unknown as express.Request;
+export function initOverviewApi(app: express.Application, admin: AdminForth, mode: AdminRuntimeMode) {
   const query = async (sql: string, params: unknown[] = []) =>
     (await admin.resource("wallets").dataConnector.client.query(sql, params)).rows;
   // DB errors can name columns and roles: log the cause, show the operator a state.
@@ -186,57 +187,50 @@ export function initOverviewApi(app: express.Application, admin: AdminForth) {
 
   // These ride this read (same key); a failure of one is that part unknown, not unknown balances. No arriving: no page
   // shows it since S-Home, and summing customer_payments costs seconds at airdrop scale (console_views_scale_test.go).
-  app.get(
-    `${CONSOLE_API_BASE}/overview/treasury`,
-    admin.express.authorize(
-      requireAction("custom:balances.read", async (_req, res) => {
-        res.setHeader("Cache-Control", "no-store");
-        try {
-          const [treasuries, checkpoints, reserves] = await Promise.all([
-            query(TREASURY_SQL),
-            query(CHECKPOINT_SQL),
-            optional("reserves", RESERVES_SQL),
-          ]);
-          res.json({ treasuries, checkpoints, reserves });
-        } catch (error: unknown) {
-          failed("treasury", error);
-          res.status(503).json({ error: "Treasury balances are unavailable" });
-        }
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "get", path: "/overview/treasury", key: "custom:balances.read",
+    handle: async ({ res }) => {
+      try {
+        const [treasuries, checkpoints, reserves] = await Promise.all([
+          query(TREASURY_SQL),
+          query(CHECKPOINT_SQL),
+          optional("reserves", RESERVES_SQL),
+        ]);
+        res.json({ treasuries, checkpoints, reserves });
+      } catch (error: unknown) {
+        failed("treasury", error);
+        res.status(503).json({ error: "Treasury balances are unavailable" });
+      }
+    },
+  });
 
-  app.get(
-    `${CONSOLE_API_BASE}/overview/attention`,
-    admin.express.authorize(
-      requireAction("withdrawals:list", async (req, res) => {
-        res.setHeader("Cache-Control", "no-store");
-        try {
-          // The shortfall names what a payout can take, a balance: unknown (null) without that key or when unreadable.
-          const [withdrawals, shortfalls] = await Promise.all([
-            query(ATTENTION_SQL),
-            sessionCan(req.adminUser, "custom:balances.read")
-              ? readShortfalls(query).catch((error: unknown) => { failed("shortfall", error); return null; })
-              : null,
-          ]);
-          // A waiting code says why a payout waits; other text can quote a node's URL and stays on the payout's page.
-          const named = withdrawals.map((row: Record<string, unknown>) =>
-            ({ ...row, last_error: PAYOUT_WAITING_CODES.includes(String(row.last_error)) ? row.last_error : null }));
-          res.json({ withdrawals: named, shortfalls, can_top_up: sessionCan(req.adminUser, RECEIVE_KEY) });
-        } catch (error: unknown) {
-          failed("attention", error);
-          res.status(503).json({ error: "Payouts are unavailable" });
-        }
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "get", path: "/overview/attention", key: "withdrawals:list",
+    handle: async ({ req, res }) => {
+      try {
+        // The shortfall names what a payout can take, a balance: unknown (null) without that key or when unreadable.
+        const [withdrawals, shortfalls] = await Promise.all([
+          query(ATTENTION_SQL),
+          sessionCan(req.adminUser, "custom:balances.read")
+            ? readShortfalls(query).catch((error: unknown) => { failed("shortfall", error); return null; })
+            : null,
+        ]);
+        // A waiting code says why a payout waits; other text can quote a node's URL and stays on the payout's page.
+        const named = withdrawals.map((row: Record<string, unknown>) =>
+          ({ ...row, last_error: PAYOUT_WAITING_CODES.includes(String(row.last_error)) ? row.last_error : null }));
+        res.json({ withdrawals: named, shortfalls, can_top_up: sessionCan(req.adminUser, RECEIVE_KEY) });
+      } catch (error: unknown) {
+        failed("attention", error);
+        res.status(503).json({ error: "Payouts are unavailable" });
+      }
+    },
+  });
 
   // One kind per route, so each answers to its own list key; a field is named here, never passed through.
   const LATEST_SQL = { payments: LATEST_PAYMENTS_SQL, payouts: LATEST_PAYOUTS_SQL, treasury: LATEST_TREASURY_SQL };
-  const latest = (kind: keyof typeof LATEST_SQL) => async (_req: IAdminUserExpressRequest, res: express.Response) => {
-    res.setHeader("Cache-Control", "no-store");
+  const latest = (kind: keyof typeof LATEST_SQL) => async ({ res }: { res: express.Response }) => {
     try {
-      const networks: Record<string, unknown>[] = await query(LATEST_NETWORKS_SQL, [onMainnet()]);
+      const networks: Record<string, unknown>[] = await query(LATEST_NETWORKS_SQL, [mode === "mainnet"]);
       const named = new Map(networks.map((row) => [String(row.id), row]));
       const rows: Record<string, unknown>[] = named.size === 0 ? [] : await query(LATEST_SQL[kind], [[...named.keys()]]);
       const symbols = new Map<string, unknown>();
@@ -264,24 +258,15 @@ export function initOverviewApi(app: express.Application, admin: AdminForth) {
       res.status(503).json({ error: "The latest are unavailable" });
     }
   };
-  app.get(`${CONSOLE_API_BASE}/overview/latest/payments`, admin.express.authorize(requireAction("payments:list", latest("payments"))));
-  app.get(`${CONSOLE_API_BASE}/overview/latest/payouts`, admin.express.authorize(requireAction("withdrawals:list", latest("payouts"))));
+  route(app, admin, { method: "get", path: "/overview/latest/payments", key: "payments:list", handle: latest("payments") });
+  route(app, admin, { method: "get", path: "/overview/latest/payouts", key: "withdrawals:list", handle: latest("payouts") });
   // The treasury's own money moving: Home's balances key.
-  app.get(`${CONSOLE_API_BASE}/overview/latest/treasury`, admin.express.authorize(requireAction("custom:balances.read", latest("treasury"))));
+  route(app, admin, { method: "get", path: "/overview/latest/treasury", key: "custom:balances.read", handle: latest("treasury") });
 
   // Ledger side, one network per call; a failure is unknown for that network only, never zero or agreement.
-  app.get(
-    `${CONSOLE_API_BASE}/overview/ledger`,
-    admin.express.authorize(
-      requireAction("custom:balances.read", async (req, res) => {
-        const networkId = request(req).query.network_id;
-        if (!isUuid(networkId)) {
-          res.status(400).json({ error: "Not a network id" });
-          return;
-        }
-        res.setHeader("Cache-Control", "no-store");
-        send(res, await ledgerBalances(networkId));
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "get", path: "/overview/ledger", key: "custom:balances.read",
+    parse: (req) => (isUuid(req.query.network_id) ? { ok: true, value: req.query.network_id } : refused("Not a network id")),
+    handle: async ({ res, value }) => send(res, await ledgerBalances(value)),
+  });
 }

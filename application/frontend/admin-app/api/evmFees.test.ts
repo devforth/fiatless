@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { FEE_POLICY_DOOR, FEE_POLICY_SQL, initEvmFeesApi } from "./evmFees.js";
-import { CONSOLE_API_BASE } from "./fiatless.js";
+import { CONSOLE_API_BASE, useBackend } from "./fiatless.js";
 import { FEE_POLICY_DOOR as DIALOG_DOOR } from "../custom/feeLimits.js";
 import { CONSOLE_AUDIT_ACTION_PREFIX } from "../consoleAudit.js";
 
@@ -50,7 +50,6 @@ function harness(rows: Row[] = []) {
       end() { return res; },
     };
     const realFetch = globalThis.fetch;
-    const realKey = process.env.FIATLESS_API_KEY;
     globalThis.fetch = (async (url: string, init?: { body?: string }) => {
       order.push("proxy");
       fetched.push({ url, body: init?.body });
@@ -58,13 +57,12 @@ function harness(rows: Row[] = []) {
         status: 200, headers: { "content-type": "application/json" },
       });
     }) as never;
-    process.env.FIATLESS_API_KEY = "console-service-key";
+    useBackend({ url: "http://localhost:8080", key: "console-service-key" });
     try {
       await routes.get(`${method} ${ROUTE}`)!({ query: {}, params: { networkId: NETWORK }, body: {}, ...req }, res);
     } finally {
       globalThis.fetch = realFetch;
-      if (realKey === undefined) delete process.env.FIATLESS_API_KEY;
-      else process.env.FIATLESS_API_KEY = realKey;
+      useBackend(null);
     }
     return captured;
   }

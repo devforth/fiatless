@@ -302,7 +302,7 @@ test("index.ts installs the headers before any route, and keeps the vendor route
   const start = source.slice(source.indexOf("async function startAdminApp"));
   const install = start.indexOf("initSecurityHeaders(app, admin);");
   assert.ok(install > 0, "index.ts never installs the security headers");
-  for (const later of ["closeApiDocs(app, CONSOLE_BASE_URL);", "app.use(", "initInternalApi(", "admin.express.serve(app);"]) {
+  for (const later of ["closeApiDocs(app, CONSOLE_BASE_URL);", "app.use(", "initConsoleApi(", "admin.express.serve(app);"]) {
     assert.ok(start.indexOf(later) > install, `${later} must come after the security headers`);
   }
 });

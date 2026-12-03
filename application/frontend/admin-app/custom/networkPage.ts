@@ -167,7 +167,7 @@ export function attentionLines(input: AttentionInput): NetworkLine[] {
     });
   }
   if (input.openCases > 0) {
-    lines.push({ key: "cases", what: many(input.openCases, "Open case", "open cases"), short: "", detail: "", href: input.hrefs.cases("payouts"), tone: "warn" });
+    lines.push({ key: "cases", what: many(input.openCases, "Open case", "open cases"), short: "", detail: "", href: input.hrefs.cases("outgoing"), tone: "warn" });
   }
   return lines;
 }

@@ -1,25 +1,19 @@
 import express from "express";
 import AdminForth, { type IAdminUserExpressRequest } from "adminforth";
-import { sessionCan, type PermissionKey } from "../permissions.js";
-import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
+import { auditSource } from "../consoleAudit.js";
 import { chainLogoFileName } from "../custom/chainLogo.js";
-import { CONSOLE_BASE_URL } from "../custom/consoleUrl.js";
-import { resolveDeploymentMode } from "../custom/deploymentMode.js";
-import { initWithdrawalsApi } from "./withdrawals.js";
-import { initAssetsApi } from "./assets.js";
-import { initCatalogApi } from "./catalog.js";
+import type { BackendConfig } from "../runtimeAdmission.js";
 import { exactCommand, isFlag, isText, isWhole, orNull } from "./command.js";
 import { addEVMNetwork, rates, send, setRateSourceState } from "./publicApi.js";
+import { refused, route } from "./route.js";
+import { BALANCES_SQL } from "./wallets.js";
 
-const FIATLESS_BASE_URL = process.env.FIATLESS_BASE_URL || "http://localhost:8080";
+export { CONSOLE_API_BASE } from "./route.js";
 
-// AdminForth's session cookie is Path=<baseUrl>, so a console route outside this prefix gets a silent 401.
-export const CONSOLE_API_BASE = `${CONSOLE_BASE_URL}/api`;
-
-const WALLET_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function isUuid(value: unknown): value is string {
-  return typeof value === "string" && WALLET_ID.test(value);
+  return typeof value === "string" && UUID.test(value);
 }
 
 export function isWalletId(value: unknown): value is string {
@@ -49,24 +43,6 @@ const BLOCKCHAIN_FIELDS = {
   maximum_gas_limit: isWhole, maximum_fee_per_gas_atomic: isText, maximum_total_fee_atomic: isText,
 };
 const CONFIRMATION_POLICY_FIELDS = { required_confirmation_count: isWhole, change_reason: isText };
-
-// The refusal names the missing key, never a role: a role name tells a caller which account to go after.
-export function requireAction(
-  action: PermissionKey,
-  handler: (req: IAdminUserExpressRequest, res: express.Response) => Promise<void>,
-) {
-  return async (req: IAdminUserExpressRequest, res: express.Response): Promise<void> => {
-    if (!sessionCan(req.adminUser, action)) {
-      res.status(403).json({ error: `Your role does not hold ${action}` });
-      return;
-    }
-    await handler(req, res);
-  };
-}
-
-// Which networks the console lists (network data): it refuses to start unless MODE is exactly testnet or mainnet
-// (runtimeAdmission.ts).
-export const onMainnet = () => resolveDeploymentMode({ mode: process.env.MODE }) === "mainnet";
 
 // Recorded before the call: `after` is what was asked for, so a failed change still leaves a record.
 export function confirmationPolicyAudit(
@@ -123,135 +99,57 @@ export function rateSourceAudit(
 
 // The browser authenticates to AdminForth; only this server-side proxy holds the backend API key.
 export function initInternalApi(app: express.Application, admin: AdminForth) {
-  const auditEvents = () => admin.resource("audit_events") as unknown as ConsoleAuditSink;
+  route(app, admin, {
+    method: "get", path: "/rates", key: "custom:reference.read",
+    handle: async ({ res }) => send(res, await rates()),
+  });
 
-  app.get(
-    `${CONSOLE_API_BASE}/rates`,
-    admin.express.authorize(
-      requireAction("custom:reference.read", async (_req, res) => {
-        res.setHeader("Cache-Control", "no-store");
-        send(res, await rates());
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "post", path: "/rates/sources", key: "custom:rate_sources.configure",
+    parse: (req) => exactCommand(req.body, RATE_SOURCE_FIELDS),
+    audit: (command, req) => rateSourceAudit(req.adminUser, command),
+    handle: async ({ res, value }) => send(res, await setRateSourceState(value)),
+  });
 
-  app.post(
-    `${CONSOLE_API_BASE}/rates/sources`,
-    admin.express.authorize(
-      requireAction("custom:rate_sources.configure", async (req, res) => {
-        const command = exactCommand((req as unknown as express.Request).body, RATE_SOURCE_FIELDS);
-        if (!command.ok) {
-          res.status(400).json({ error: command.error });
-          return;
-        }
-        const recorded = await guardWithAudit(auditEvents(), rateSourceAudit(req.adminUser, command.value));
-        if (!recorded.ok) {
-          res.status(503).json({ error: recorded.error });
-          return;
-        }
-        send(res, await setRateSourceState(command.value));
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "post", path: "/networks", key: "custom:blockchains.configure",
+    parse: (req) => exactCommand(req.body, BLOCKCHAIN_FIELDS),
+    audit: (command, req) => blockchainConfigurationAudit(req.adminUser, command),
+    handle: async ({ res, value }) => send(res, await addEVMNetwork(value)),
+  });
 
-  app.post(
-    `${CONSOLE_API_BASE}/networks`,
-    admin.express.authorize(
-      requireAction("custom:blockchains.configure", async (req, res) => {
-        const command = exactCommand((req as unknown as express.Request).body, BLOCKCHAIN_FIELDS);
-        if (!command.ok) {
-          res.status(400).json({ error: command.error });
-          return;
-        }
-        const recorded = await guardWithAudit(
-          auditEvents(),
-          blockchainConfigurationAudit(req.adminUser, command.value),
-        );
-        if (!recorded.ok) {
-          res.status(503).json({ error: recorded.error });
-          return;
-        }
-        send(res, await addEVMNetwork(command.value));
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "post", path: "/networks/:networkId/confirmation-policy", key: "custom:confirmation_policy.configure",
+    parse: (req) => (isUuid(req.params.networkId) ? exactCommand(req.body, CONFIRMATION_POLICY_FIELDS) : refused("Network id must be a uuid")),
+    audit: (command, req) => confirmationPolicyAudit(req.adminUser, String(req.params.networkId), command),
+    handle: async ({ req, res, value }) =>
+      proxyToFiatless({ body: value }, res, `/api/v1/networks/${encodeURIComponent(String(req.params.networkId))}/confirmation-policy`, "POST"),
+  });
 
-  app.post(
-    `${CONSOLE_API_BASE}/networks/:networkId/confirmation-policy`,
-    admin.express.authorize(
-      requireAction("custom:confirmation_policy.configure", async (req, res) => {
-        const blockchainId = String(
-          (req as unknown as express.Request).params?.networkId ?? "",
-        );
-        if (!isUuid(blockchainId)) {
-          res.status(400).json({ error: "Network id must be a uuid" });
-          return;
-        }
-        const command = exactCommand((req as unknown as express.Request).body, CONFIRMATION_POLICY_FIELDS);
-        if (!command.ok) {
-          res.status(400).json({ error: command.error });
-          return;
-        }
-        const recorded = await guardWithAudit(
-          auditEvents(),
-          confirmationPolicyAudit(req.adminUser, blockchainId, command.value),
-        );
-        if (!recorded.ok) {
-          res.status(503).json({ error: recorded.error });
-          return;
-        }
-        await proxyToFiatless(
-          { body: command.value },
-          res,
-          `/api/v1/networks/${encodeURIComponent(blockchainId)}/confirmation-policy`,
-          "POST",
-        );
-      }),
-    ),
-  );
-
-  app.get(
-    `${CONSOLE_API_BASE}/networks/evm/available`,
-    admin.express.authorize(
-      requireAction("custom:blockchains.configure", async (req, res) => {
-        await proxyToFiatless(req, res, "/api/v1/networks/evm/available", "GET");
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "get", path: "/networks/evm/available", key: "custom:blockchains.configure",
+    handle: ({ req, res }) => proxyToFiatless(req, res, "/api/v1/networks/evm/available", "GET"),
+  });
 
   // Authorized even for logos: the handler carries the service key. <img> sends the cookie (same origin, under its path).
-  app.get(
-    `${CONSOLE_API_BASE}/chain-logo/:file`,
-    admin.express.authorize(
-      requireAction("custom:reference.read", async (req, res) => {
-        const file = chainLogoFileName((req as unknown as express.Request).params.file);
-        if (!file) {
-          res.status(400).json({ error: "Not a logo file name" });
-          return;
-        }
-        res.setHeader("Cache-Control", "public, max-age=3600");
-        await proxyToFiatless(req, res, `/static/${file}`, "GET");
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "get", path: "/chain-logo/:file", key: "custom:reference.read",
+    parse: (req) => {
+      const file = chainLogoFileName(req.params.file);
+      return file ? { ok: true, value: file } : refused("Not a logo file name");
+    },
+    handle: async ({ req, res, value }) => {
+      res.setHeader("Cache-Control", "public, max-age=3600");
+      await proxyToFiatless(req, res, `/static/${value}`, "GET");
+    },
+  });
 
-  app.get(
-    `${CONSOLE_API_BASE}/wallets/:walletId/balances`,
-    admin.express.authorize(
-      requireAction("wallets:show", async (req, res) => {
-        const walletId = (req as unknown as express.Request).params.walletId;
-        if (!isWalletId(walletId)) {
-          res.status(400).json({ error: "Not a wallet id" });
-          return;
-        }
-        await readWalletBalances(admin, walletId, res);
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "get", path: "/wallets/:walletId/balances", key: "wallets:show",
+    parse: (req) => (isWalletId(req.params.walletId) ? { ok: true, value: req.params.walletId } : refused("Not a wallet id")),
+    handle: ({ res, value }) => readWalletBalances(admin, value, res),
+  });
 
-  initWithdrawalsApi(app, admin);
-  initAssetsApi(app, admin);
-  initCatalogApi(app, admin);
 }
 
 // Sums come from the wallet_asset_balances view, the only money object the console's role may read.
@@ -262,26 +160,7 @@ async function readWalletBalances(
   res: express.Response,
 ): Promise<void> {
   try {
-    const result = await admin.resource("wallets").dataConnector.client.query(
-      `SELECT chain_asset_id,
-              asset_key,
-              standard,
-              decimals,
-              coin_code,
-              symbol,
-              asset_name,
-              logo_url,
-              confirmed_amount::text AS confirmed_amount,
-              pending_amount::text AS pending_amount,
-              transaction_count::text AS transaction_count,
-              last_activity_at,
-              history_sync_status,
-              history_complete
-         FROM public.wallet_asset_balances
-        WHERE wallet_id = $1
-        ORDER BY (standard <> 'native'), confirmed_amount DESC, symbol`,
-      [walletId],
-    );
+    const result = await admin.resource("wallets").dataConnector.client.query(BALANCES_SQL, [[walletId]]);
     res.json({ balances: result.rows });
   } catch (error: unknown) {
     // DB errors can name columns and roles: log the cause, show the operator a state.
@@ -292,31 +171,48 @@ async function readWalletBalances(
 
 export type FiatlessCall =
   | { ok: true; response: Response }
-  | { ok: false; error: string; status: 502 | 503 };
+  | { ok: false; error: string; status: 502 | 503 | 504 };
 
-// Authorization and Content-Type are spread last so no caller header can replace them.
+let backend: BackendConfig | null = null;
+
+/** The api every console route calls: set once at start from the runtime config, and by tests. */
+export function useBackend(config: BackendConfig | null): void {
+  backend = config;
+}
+
+// undici's own limits are 300 s each; the browser waits 120 s for the slow doors (custom/shared/api.ts).
+export const BACKEND_TIMEOUT_MS = { default: 30_000, slow: 120_000 } as const;
+
+// Authorization and Content-Type are spread last so no caller header can replace them. The request's id goes along,
+// so the api's log and audit rows name the console request that caused them.
 export async function callFiatless(
   path: string,
   method: "GET" | "POST",
   body?: unknown,
   headers: Record<string, string> = {},
+  timeoutMs: number = BACKEND_TIMEOUT_MS.default,
 ): Promise<FiatlessCall> {
-  const apiKey = process.env.FIATLESS_API_KEY;
-  if (!apiKey) {
+  if (!backend?.key) {
     return { ok: false, error: "Backend API credential is not configured", status: 503 };
   }
+  const requestId = auditSource()?.request_id;
   try {
-    const response = await fetch(`${FIATLESS_BASE_URL}${path}`, {
+    const response = await fetch(`${backend.url}${path}`, {
       method,
       headers: {
         ...headers,
-        Authorization: `Bearer ${apiKey}`,
+        ...(requestId ? { "X-Request-ID": requestId } : {}),
+        Authorization: `Bearer ${backend.key}`,
         "Content-Type": "application/json",
       },
       body: method === "POST" ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(timeoutMs),
     });
     return { ok: true, response };
-  } catch {
+  } catch (error: unknown) {
+    if ((error as { name?: unknown } | null)?.name === "TimeoutError") {
+      return { ok: false, error: "The backend did not answer in time", status: 504 };
+    }
     return { ok: false, error: "Could not reach backend", status: 502 };
   }
 }
@@ -334,12 +230,15 @@ export async function proxyToFiatless(
     return;
   }
   const { response } = upstream;
-
+  // Buffer, not text: binary bodies (logos) are corrupted by a string round-trip. A body cut by the timeout is no answer.
+  const body = await response.arrayBuffer().then((bytes) => Buffer.from(bytes), () => null);
+  if (body === null) {
+    res.status(504).json({ error: "The backend did not answer in time" });
+    return;
+  }
   const contentType = response.headers.get("content-type");
   if (contentType) res.setHeader("Content-Type", contentType);
   res.status(response.status);
-  // Buffer, not text: binary bodies (logos) are corrupted by a string round-trip.
-  const body = Buffer.from(await response.arrayBuffer());
   if (body.length) {
     res.send(body);
   } else {

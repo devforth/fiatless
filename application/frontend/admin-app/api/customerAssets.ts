@@ -1,7 +1,8 @@
 import express from "express";
-import AdminForth, { type IAdminUserExpressRequest } from "adminforth";
+import AdminForth from "adminforth";
 import { sessionCan } from "../permissions.js";
-import { CONSOLE_API_BASE, isUuid, requireAction } from "./fiatless.js";
+import { isUuid } from "./fiatless.js";
+import { refused, route } from "./route.js";
 
 // What the address accepts: every asset its network takes deposits in, or the listed ones and any accepted since.
 export const ACCEPTS_SQL = `
@@ -84,16 +85,16 @@ export function dailySeries(days: string[], rows: Received[]) {
 
 /** One customer address's assets now, its arrivals waiting for a decision, and its daily payments. */
 export function initCustomerAssetsApi(app: express.Application, admin: AdminForth) {
-  app.get(`${CONSOLE_API_BASE}/deposit-wallets/:id/assets`, admin.express.authorize(requireAction("deposit_wallets:show",
-    async (req: IAdminUserExpressRequest, res: express.Response) => {
-      res.setHeader("Cache-Control", "no-store");
-      const request = req as unknown as express.Request;
-      const id = String(request.params.id ?? "");
-      const range = Number(request.query.days ?? 30);
-      if (!isUuid(id) || !RANGES.includes(range as (typeof RANGES)[number])) {
-        res.status(400).json({ error: "Not a customer address id, or not a range of 7, 30 or 90 days" });
-        return;
-      }
+  route(app, admin, {
+    method: "get", path: "/deposit-wallets/:id/assets", key: "deposit_wallets:show",
+    parse: (req) => {
+      const id = String(req.params.id ?? "");
+      const range = Number(req.query.days ?? 30);
+      return isUuid(id) && RANGES.includes(range as (typeof RANGES)[number])
+        ? { ok: true, value: { id, range } }
+        : refused("Not a customer address id, or not a range of 7, 30 or 90 days");
+    },
+    handle: async ({ req, res, value: { id, range } }) => {
       try {
         const client = admin.resource("deposit_wallets").dataConnector.client;
         const accepts = await client.query(ACCEPTS_SQL, [id]);
@@ -115,5 +116,6 @@ export function initCustomerAssetsApi(app: express.Application, admin: AdminFort
         console.error(`customer assets query failed: ${error instanceof Error ? error.message : String(error)}`);
         res.status(503).json({ error: "The customer's assets are unavailable" });
       }
-    })));
+    },
+  });
 }

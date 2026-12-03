@@ -9,6 +9,7 @@ import adminforth from "@/adminforth";
 import LiveUpdates from "./LiveUpdates.vue";
 import { baseline, dialogOpen, nextToasts, type Arrival, type Seen, type Toast } from "./depositToasts";
 import { badgeRefreshDelay } from "./topBar";
+import { consoleReply } from "./shared/api";
 
 let seen: Seen | null = null;
 let queue: Toast[] = [];
@@ -40,10 +41,10 @@ async function read() {
   if (reading) { again = true; return; }
   reading = true;
   try {
-    const response = await fetch("/admin/api/receive/arrivals", { cache: "no-store", signal: AbortSignal.timeout(15000) });
-    if (!response.ok) return;
-    const body = await response.json();
-    const arrivals: Arrival[] = Array.isArray(body.arrivals) ? body.arrivals : [];
+    const reply = await consoleReply("GET", "/receive/arrivals");
+    if (!reply.ok) return;
+    const listed = (reply.body as { arrivals?: unknown } | null)?.arrivals;
+    const arrivals: Arrival[] = Array.isArray(listed) ? listed : [];
     if (seen === null) {
       seen = baseline(arrivals);
       return;

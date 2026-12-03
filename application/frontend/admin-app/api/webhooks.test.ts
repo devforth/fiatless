@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { CONSOLE_API_BASE } from "./fiatless.js";
+import { CONSOLE_API_BASE, useBackend } from "./fiatless.js";
 import { DELIVERY_PAGE, catalogOf, deliveriesRequest, initWebhooksApi, webhookCatalog } from "./webhooks.js";
 import { WEBHOOK_READ_KEYS } from "../permissions.js";
 import { WEBHOOK_DOORS } from "../custom/webhooks.js";
@@ -78,17 +78,15 @@ function harness(audit: { ok: boolean; error?: string } = { ok: true }) {
       end() { return res; },
     };
     const realFetch = globalThis.fetch;
-    const realKey = process.env.FIATLESS_API_KEY;
     globalThis.fetch = fetchStub as never;
-    process.env.FIATLESS_API_KEY = "console-service-key";
+    useBackend({ url: "http://localhost:8080", key: "console-service-key" });
     try {
       const handler = routes.get(route);
       assert.ok(handler, `no route ${route}`);
       await handler({ query: {}, params: {}, body: {}, ...req }, res);
     } finally {
       globalThis.fetch = realFetch;
-      if (realKey === undefined) delete process.env.FIATLESS_API_KEY;
-      else process.env.FIATLESS_API_KEY = realKey;
+      useBackend(null);
     }
     return captured;
   }
@@ -232,7 +230,7 @@ test("the pages read by any one of the three keys: endpoints, the catalog the ba
   for (const permissions of [["custom:balances.read", "page:/webhooks"], []]) {
     const reply = await h.call(R.page, { adminUser: session(permissions) });
     assert.equal(reply.status, 403);
-    assert.deepEqual(reply.body, { error: `Your role does not hold ${READ}` });
+    assert.deepEqual(reply.body, { error: `Your role does not hold any of ${READ}, ${MANAGE}, ${PRIVATE}` });
   }
   assert.equal(h.fetched.length, 0, "a refused read reached the backend");
   for (const key of [READ, MANAGE, PRIVATE]) {

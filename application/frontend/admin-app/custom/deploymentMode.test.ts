@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { SET_PASSWORD_PAGE } from "../firstPassword.js";
 
 import {
   PLATE,
@@ -47,10 +48,12 @@ test("the header plate is on every page with the console's chrome, from the mode
   const badge = header.find((injection) => String(injection.file).endsWith("ModeBadge.vue"));
   assert.ok(badge, "the header injection lost its mode badge");
   assert.equal(resolveDeploymentMode(badge.meta), "testnet", "the bundling config's mode, which the server replaces at run time");
-  // Every page of ours, each of which can show dollars, has the header; only the sign-in plugin's steps go without.
+  // Every page of ours, each of which can show dollars, has the header; only the sign-in steps go without: the plugin's,
+  // and the first password's (firstPassword.ts), which shows no money and comes before any session.
   let ours = 0;
   for (const page of admin.config.customization.customPages ?? []) {
     if (typeof page.component === "string" || String(page.component.file).startsWith("@@/plugins/")) continue;
+    if (page.path === SET_PASSWORD_PAGE) continue;
     ours += 1;
     const meta = (page.component.meta ?? {}) as { sidebarAndHeader?: unknown };
     assert.notEqual(meta.sidebarAndHeader, "none", `${page.path} hides the header and its plate`);

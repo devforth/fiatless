@@ -69,7 +69,7 @@ export const DOORS: readonly Door[] = [
   },
   {
     door: "withdrawals.create",
-    label: "Queue a withdrawal",
+    label: "Queue a payout",
     description: "Moves money out of the treasury.",
     risk: "high",
   },
@@ -83,7 +83,7 @@ export const DOORS: readonly Door[] = [
     door: "withdrawals.fail",
     label: "Fail a payout that can never be paid",
     description:
-      "Ends a queued payout its lane set aside or that has waited over an hour, unless something it signed can still land; its amount and fee become available again.",
+      "Ends a queued payout that was set aside or has waited over an hour, unless something it signed can still land; its amount and fee become available again.",
     risk: "high",
   },
   {
@@ -119,9 +119,9 @@ export const DOORS: readonly Door[] = [
   },
   {
     door: "lane_items.return",
-    label: "Return a set-aside item to its lane",
+    label: "Retry a set-aside item",
     description:
-      "Lets a lane retry a payout, sweep wallet, reconciliation case or history job it set aside after the same failure five times in a row.",
+      "Tries again a payout, sweep, reconciliation case or history job that was set aside after the same failure five times in a row.",
     risk: "high",
   },
   {
@@ -243,6 +243,7 @@ export const SENSITIVE_FIELDS: readonly SensitiveField[] = [
 export const SERVER_ONLY_FIELDS: readonly { readonly resourceId: string; readonly column: string }[] = [
   { resourceId: "admin_users", column: "password_hash" },
   { resourceId: "admin_users", column: "twofa_secret" },
+  { resourceId: "admin_users", column: "password_change_required" },
 ];
 
 export function resourceKey(resourceId: string, action: ResourceAction): PermissionKey {
@@ -674,7 +675,7 @@ export function catalogOf(input: CatalogInput): CatalogSection[] {
   }
 
   sections.push({
-    title: "Doors",
+    title: "Actions",
     actions: ACCESS_COLUMN,
     subjects: DOORS.map((door) => ({
       id: door.door,

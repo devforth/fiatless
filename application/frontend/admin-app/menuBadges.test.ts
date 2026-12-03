@@ -19,6 +19,7 @@ import {
   payoutsBadge,
 } from "./menuBadges.js";
 import { seedRoleGrants } from "./seedRoles.js";
+import { useBackend } from "./api/fiatless.js";
 
 type Answer = number | Error | Record<string, unknown>[];
 
@@ -126,16 +127,14 @@ test("the Payouts badge: no key, no query; failed in a day plus every queued pay
     [QUEUED_SQL, [{ blockchain_id: "n", chain_asset_id: asset, queued_count: 2, queued: "0.0085" }]],
   ]));
   const realFetch = globalThis.fetch;
-  const realKey = process.env.FIATLESS_API_KEY;
-  process.env.FIATLESS_API_KEY = "console-service-key";
+  useBackend({ url: "http://localhost:8080", key: "console-service-key" });
   globalThis.fetch = (async () => Response.json({ networks: [{ network_id: "n", name: "Bitcoin", namespace: "bip122",
     assets: [{ asset_id: asset, symbol: "BTC", payable: "0.0081" }] }] })) as never;
   try {
     assert.equal(await payoutsBadge()(viewer(["withdrawals:list", "custom:balances.read"]), short.adminforth), "3");
   } finally {
     globalThis.fetch = realFetch;
-    if (realKey === undefined) delete process.env.FIATLESS_API_KEY;
-    else process.env.FIATLESS_API_KEY = realKey;
+    useBackend(null);
   }
   const zero = stub(new Map<string, Answer>([[FAILED_PAYOUTS_SQL, 0], [QUEUED_SQL, []]]));
   assert.equal(await payoutsBadge()(viewer(["withdrawals:list", "custom:balances.read"]), zero.adminforth), "");

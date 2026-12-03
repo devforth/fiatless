@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { initInternalApi, type requireAction } from "./fiatless.js";
+import { initInternalApi, useBackend } from "./fiatless.js";
+import type { RouteHandler } from "./route.js";
 import { formatConsoleDateTime } from "../custom/consoleDate.js";
 import {
   SOURCE_MAX_AGE_MS,
@@ -58,7 +59,7 @@ test("an open rates screen stops presenting an expired snapshot as eligible", ()
 });
 
 test("rates use the authorized console proxy and preserve exact prices and backend failures", async (t) => {
-  type Handler = ReturnType<typeof requireAction>;
+  type Handler = RouteHandler;
   let handler: Handler | undefined;
   const authorized = new Set<Handler>();
   initInternalApi({
@@ -74,11 +75,9 @@ test("rates use the authorized console proxy and preserve exact prices and backe
   } as never);
   assert.ok(handler, "rates route was not registered");
 
-  const priorKey = process.env.FIATLESS_API_KEY;
-  process.env.FIATLESS_API_KEY = "rates-proxy-test-key";
+  useBackend({ url: "http://localhost:8080", key: "rates-proxy-test-key" });
   t.after(() => {
-    if (priorKey === undefined) delete process.env.FIATLESS_API_KEY;
-    else process.env.FIATLESS_API_KEY = priorKey;
+    useBackend(null);
   });
   const body = { data: [publicRate] };
   let upstreamStatus = 200;
@@ -114,7 +113,7 @@ test("rates use the authorized console proxy and preserve exact prices and backe
   }
   upstreamStatus = 503;
   assert.equal((await invoke(reader)).statusCode, 503);
-  delete process.env.FIATLESS_API_KEY;
+  useBackend(null);
   const before = fetchMock.mock.callCount();
   assert.equal((await invoke(reader)).statusCode, 503);
   assert.equal(fetchMock.mock.callCount(), before);
@@ -212,16 +211,19 @@ test("the USD prices table takes the backend's price and status, counts the sour
   ];
   const rows = priceRows(listing, rates, NOW);
   // RATES-ALL-STALE: an expired price shows its newest counting-eligible trade and that trade's age, under "Stale".
+  // USDX has no asset on a network that runs here, so the backend quotes it no price, and it is not listed (owner 11-26).
   assert.deepEqual(rows.map((row) => [row.symbol, row.name, row.status, row.word, row.sources, row.price, row.updated]), [
     ["BNB", "", "stale", "Stale", 1, "$640.11", "3 min ago"],
     ["TRX", "TRON", "fresh", "", 1, "$0.2501", "6 s ago"],
-    ["USDX", "USD X", "unavailable", "No price", 0, "—", "—"],
   ]);
+  // A coin the backend quotes without a price is listed, and says so.
+  const unpriced = priceRows(listing, [...rates, { ...rate, coin_code: "usdx", price: null, status: "unavailable" as const }], NOW);
+  assert.deepEqual(unpriced.map((row) => [row.symbol, row.word, row.price]).at(-1), ["USDX", "No price", "—"]);
   assert.equal(rows[1].exact, "0.2501");
   assert.equal(rows[0].exact, "640.11");
   // A disputed coin shows no one source's price; a stale one whose sources are all off shows none either.
   const disputed = priceRows(listing, [{ ...rates[0], status: "disputed" as const, price: null }], NOW);
-  assert.deepEqual([disputed[1].price, disputed[1].updated], ["—", "—"]);
+  assert.deepEqual([disputed[0].symbol, disputed[0].price, disputed[0].updated], ["TRX", "—", "—"]);
   const off = { ...listing, sources: listing.sources.map((source) => source.coin_code === "bnb" ? { ...source, enabled: false } : source) };
   assert.equal(priceRows(off, rates, NOW)[0].price, "—");
   // A degraded price that has not expired still values balances.
@@ -275,7 +277,7 @@ test("the Prices page enables at once, asks for a reason before it disables, and
   assert.match(page, /<p v-if="testnet" class="prices-foot">At mainnet prices<\/p>/);
 });
 test("changing a source is audited under the console prefix before the backend is asked", async (t) => {
-  type Handler = ReturnType<typeof requireAction>;
+  type Handler = RouteHandler;
   let handler: Handler | undefined;
   const authorized = new Set<Handler>();
   const order: string[] = [];
@@ -301,11 +303,9 @@ test("changing a source is audited under the console prefix before the backend i
   } as never);
   assert.ok(handler, "the source mutation route was not registered");
 
-  const priorKey = process.env.FIATLESS_API_KEY;
-  process.env.FIATLESS_API_KEY = "rates-source-test-key";
+  useBackend({ url: "http://localhost:8080", key: "rates-source-test-key" });
   t.after(() => {
-    if (priorKey === undefined) delete process.env.FIATLESS_API_KEY;
-    else process.env.FIATLESS_API_KEY = priorKey;
+    useBackend(null);
   });
   const confirmed = { ...disabledSource, enabled: true, reason: "operator review", changed_by: "ops@example.com" };
   const fetchMock = t.mock.method(globalThis, "fetch", async (...[url, options]: Parameters<typeof fetch>) => {

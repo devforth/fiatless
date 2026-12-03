@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { COINS_SQL, DEPLOYMENTS_SQL, RATE_PROVIDERS_SQL, RATE_SOURCES_SQL } from "./catalog.js";
-import { initInternalApi, type requireAction } from "./fiatless.js";
+import { COINS_SQL, DEPLOYMENTS_SQL, RATE_PROVIDERS_SQL, RATE_SOURCES_SQL, initCatalogApi } from "./catalog.js";
+import type { RouteHandler } from "./route.js";
 import { RATE_PROVIDERS } from "../custom/rateSources.js";
 
-type Handler = ReturnType<typeof requireAction>;
+type Handler = RouteHandler;
 type Query = { sql: string; params: unknown[] | undefined };
 
 const session = (permissions: string[]) => ({
@@ -14,11 +14,11 @@ const session = (permissions: string[]) => ({
 });
 
 // The console's own routes over a fake database: what each statement answers, and what was asked.
-function routes(rowsFor: (sql: string) => Record<string, unknown>[]) {
+function routes(rowsFor: (sql: string) => Record<string, unknown>[], mode: "testnet" | "mainnet" = "testnet") {
   const handlers = new Map<string, Handler>();
   const authorized = new Set<Handler>();
   const queries: Query[] = [];
-  initInternalApi({ get(path: string, handler: Handler) { handlers.set(path, handler); }, post() {} } as never, {
+  initCatalogApi({ get(path: string, handler: Handler) { handlers.set(path, handler); }, post() {} } as never, {
     express: { authorize(handler: Handler) { authorized.add(handler); return handler; } },
     resource() {
       return { dataConnector: { client: { async query(sql: string, params?: unknown[]) {
@@ -26,7 +26,7 @@ function routes(rowsFor: (sql: string) => Record<string, unknown>[]) {
         return { rows: rowsFor(sql) };
       } } } };
     },
-  } as never);
+  } as never, mode);
   const invoke = async (path: string, adminUser: unknown) => {
     const handler = handlers.get(path);
     assert.ok(handler && authorized.has(handler), `${path} is not registered behind AdminForth's authorization`);
@@ -44,15 +44,6 @@ function routes(rowsFor: (sql: string) => Record<string, unknown>[]) {
   return { invoke, queries };
 }
 
-function withMode(t: { after(fn: () => void): void }, mode: string) {
-  const prior = process.env.MODE;
-  process.env.MODE = mode;
-  t.after(() => {
-    if (prior === undefined) delete process.env.MODE;
-    else process.env.MODE = prior;
-  });
-}
-
 const COIN = { id: "c8bedab4-d38a-5b49-b74d-650853bc9597", code: "usdt", name: "Tether USD", symbol: "USDT" };
 const DEPLOYMENT = {
   id: "3f6e0f4e-1b7a-4c8e-9d0e-0a2b3c4d5e6f", coin_id: COIN.id, network_id: "ad16e7b1-48e9-4439-97df-6a0d0d71cfeb",
@@ -61,7 +52,6 @@ const DEPLOYMENT = {
 };
 
 test("the Assets page reads every coin and this mode's deployments from the database, behind coins:list", async (t) => {
-  withMode(t, "testnet");
   const fetched = t.mock.method(globalThis, "fetch", async () => new Response("{}"));
   const { invoke, queries } = routes((sql) => (sql === COINS_SQL ? [COIN] : sql === DEPLOYMENTS_SQL ? [DEPLOYMENT] : []));
 
@@ -77,9 +67,9 @@ test("the Assets page reads every coin and this mode's deployments from the data
   assert.deepEqual(queries, [{ sql: COINS_SQL, params: [] }, { sql: DEPLOYMENTS_SQL, params: [false] }]);
 
   // A mainnet console lists mainnet's networks, the same read with the mode turned.
-  withMode(t, "mainnet");
-  await invoke("/admin/api/deployments", session(["*"]));
-  assert.deepEqual(queries.at(-1), { sql: DEPLOYMENTS_SQL, params: [true] });
+  const mainnet = routes((sql) => (sql === COINS_SQL ? [COIN] : sql === DEPLOYMENTS_SQL ? [DEPLOYMENT] : []), "mainnet");
+  await mainnet.invoke("/admin/api/deployments", session(["*"]));
+  assert.deepEqual(mainnet.queries.at(-1), { sql: DEPLOYMENTS_SQL, params: [true] });
   assert.equal(fetched.mock.callCount(), 0, "the Assets page asked the merchant API");
 });
 

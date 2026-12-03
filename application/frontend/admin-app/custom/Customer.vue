@@ -157,10 +157,11 @@ import { foreignKeyOf, shortAddress } from "./addressDisplay";
 import { networkTitle } from "./chainHue";
 import { paymentRow } from "./ledgerQuery";
 import { setPageTitle } from "./pageTitle";
+import { runtimeDocsUrl } from "./runbooks";
 import { CUSTOMER_STATUS, acceptsText, customerDetails, customerStatus, failureLink } from "./walletListState";
 import StepChart from "./StepChart.vue";
 import { stepChart } from "./stepChart";
-import { CONSOLE_BASE_URL } from "./consoleUrl";
+import { consoleGet } from "./shared/api";
 
 // Days in UTC; a confirmed payment counts on the day it confirmed (api/customerAssets.ts).
 const RANGES = [7, 30, 90] as const;
@@ -203,7 +204,7 @@ const details = computed(() => customerDetails(record.value ?? {}));
 const failureHelp = computed(() => failureLink({
   history_sync_status: text(record.value?.history_sync_status) || null,
   history_sync_failure_code: text(record.value?.history_sync_failure_code) || null,
-}));
+}, runtimeDocsUrl(core.config)));
 const payments = computed(() => records.value.map((row) => paymentRow(row, now.value)));
 const holdings = ref<Holdings | null>(null);
 const holdingsError = ref("");
@@ -231,10 +232,7 @@ function pickRange(days: (typeof RANGES)[number]) {
 // The address's assets now and its days, from the console's own read; a failed re-read keeps the last.
 async function loadHoldings() {
   try {
-    const response = await fetch(`${CONSOLE_BASE_URL}/api/deposit-wallets/${encodeURIComponent(id.value)}/assets?days=${range.value}`,
-      { cache: "no-store" });
-    if (!response.ok) throw new Error(String(response.status));
-    holdings.value = await response.json();
+    holdings.value = await consoleGet(`/deposit-wallets/${encodeURIComponent(id.value)}/assets?days=${range.value}`);
     holdingsError.value = "";
   } catch {
     if (!holdings.value) holdingsError.value = "Assets could not be read";

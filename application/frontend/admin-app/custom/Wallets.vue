@@ -72,6 +72,7 @@ import { chainHue } from "./chainHue";
 import { shortAddress } from "./addressDisplay";
 import { formatConsoleDateTime as date } from "./consoleDate";
 import { CONSOLE_BASE_URL } from "./consoleUrl";
+import { consoleGet, consoleReply } from "./shared/api";
 import { formatAssetAmount } from "./exactDecimal";
 import { valuationCaveat, valueWallet, type AssetBalance } from "./walletValuation";
 import type { Rate } from "./rates";
@@ -135,9 +136,7 @@ async function load(quiet = false) {
   if (chain.value) query.set('chain', chain.value);
   if (search.value.trim()) query.set('search', search.value.trim());
   try {
-    const response = await fetch(`${CONSOLE_BASE_URL}/api/wallets/list?${query}`, { cache: 'no-store' });
-    const body = await response.json();
-    if (!response.ok) throw new Error(body.error || 'Could not load the list.');
+    const body = await consoleGet<any>(`/wallets/list?${query}`);
     if (current !== request) return;
     rows.value = body.rows;
     chains.value = body.chains;
@@ -158,9 +157,9 @@ async function load(quiet = false) {
 async function loadRates() {
   if (!can(adminUser.value, 'custom:reference.read')) return;
   try {
-    const response = await fetch(`${CONSOLE_BASE_URL}/api/rates`, { cache: 'no-store' });
-    const body = await response.json();
-    if (response.ok && body.quote_currency === 'USD' && Array.isArray(body.data)) rates.value = body.data;
+    const reply = await consoleReply('GET', '/rates');
+    const body = reply.body as { quote_currency?: unknown; data?: unknown } | null;
+    if (reply.ok && body?.quote_currency === 'USD' && Array.isArray(body.data)) rates.value = body.data;
   } catch { /* the last rates stand */ }
   now.value = Date.now();
 }

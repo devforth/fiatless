@@ -124,6 +124,7 @@ import { formatConsoleDateTime } from "./consoleDate";
 import { walletTransactionsHref } from "./consoleUrl";
 import { formatAssetAmount, isNonZeroExactDecimal, USD_DECIMALS } from "./exactDecimal";
 import type { Rate, RatesResponse } from "./rates";
+import { consoleGet, consoleReply, errorMessageOf } from "./shared/api";
 import { type AssetBalance, type AssetValue, chartLabel, valueWallet } from "./walletValuation";
 
 const props = defineProps<{
@@ -224,17 +225,14 @@ async function loadBalances(walletId: string) {
   // After the first read, a failed one keeps the last on screen.
   const fail = (message: string) => { if (loading.value) error.value = message; };
   try {
-    const response = await fetch(
-      `/admin/api/wallets/${encodeURIComponent(walletId)}/balances`,
-    );
-    if (!response.ok) {
+    const reply = await consoleReply("GET", `/wallets/${encodeURIComponent(walletId)}/balances`);
+    if (!reply.ok) {
       // A failed read must not look like an empty wallet.
-      const body = await response.json().catch(() => ({}));
-      fail(body?.error || `Could not load balances (${response.status}).`);
+      fail(errorMessageOf(reply.body, reply.status));
       return;
     }
-    const body = await response.json();
-    balances.value = Array.isArray(body?.balances) ? body.balances : [];
+    const listed = (reply.body as { balances?: unknown } | null)?.balances;
+    balances.value = Array.isArray(listed) ? listed : [];
     error.value = "";
   } catch {
     fail("Could not load balances.");
@@ -246,9 +244,7 @@ async function loadBalances(walletId: string) {
 // A rates failure only degrades USD to "Unknown": the balances are still true.
 async function loadRates() {
   try {
-    const response = await fetch("/admin/api/rates", { cache: "no-store" });
-    if (!response.ok) throw new Error("rates");
-    const body: RatesResponse = await response.json();
+    const body = await consoleGet<RatesResponse>("/rates");
     if (!Array.isArray(body?.data) || body.quote_currency !== "USD") throw new Error("rates");
     rates.value = body.data;
   } catch {

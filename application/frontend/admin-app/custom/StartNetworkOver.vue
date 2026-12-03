@@ -46,6 +46,7 @@ import { computed, ref } from "vue";
 import { Dialog, Input } from "@/afcl";
 import { checkCountReason } from "./treasuryCount";
 import { parseStartOverSubmission, startOverRefusal, type StartOverPreview } from "./treasuryBinding";
+import { SLOW_TIMEOUT_MS, consoleReply } from "./shared/api";
 
 const props = defineProps<{ networkId: string; name: string; bound: string; derived: string; preview: StartOverPreview }>();
 // started: the network is this seed's now; changed: refused, and the network may have moved.
@@ -79,21 +80,15 @@ async function submit(dialog: { hide: () => void }) {
   sending.value = true;
   failure.value = "";
   try {
-    const response = await fetch(`/admin/api/treasury-bindings/${encodeURIComponent(props.networkId)}/start-over`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ typed_name: typed.value, reason: reason.value }),
-      cache: "no-store",
-      signal: AbortSignal.timeout(120000),
-    });
-    const answer: unknown = await response.json().catch(() => null);
-    if (response.ok) {
+    const reply = await consoleReply("POST", `/treasury-bindings/${encodeURIComponent(props.networkId)}/start-over`,
+      { typed_name: typed.value, reason: reason.value }, { timeoutMs: SLOW_TIMEOUT_MS });
+    if (reply.ok) {
       sending.value = false;
       dialog.hide();
       emit("started");
       return;
     }
-    failure.value = startOverRefusal(response.status, answer);
+    failure.value = startOverRefusal(reply.status, reply.body);
   } catch {
     failure.value = "The request did not complete. Reload the page to see whether the network was started over.";
   }

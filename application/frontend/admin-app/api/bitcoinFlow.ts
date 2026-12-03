@@ -1,12 +1,13 @@
 import express from "express";
-import AdminForth, { Filters, type IAdminUserExpressRequest } from "adminforth";
+import AdminForth, { Filters } from "adminforth";
 import type { AdminRuntimeMode } from "../runtimeAdmission.js";
 import { fieldKey, resourceKey, sessionCan } from "../permissions.js";
 import { foreignKeyOf } from "../custom/addressDisplay.js";
 import type { BitcoinFlowEntry } from "../custom/bitcoinFlow.js";
 import { explorerTxUrl } from "../custom/explorerLink.js";
 import { inModeBlockchainIds } from "../custom/networkMode.js";
-import { callFiatless, CONSOLE_API_BASE, isUuid } from "./fiatless.js";
+import { callFiatless, isUuid } from "./fiatless.js";
+import { refused, route } from "./route.js";
 
 const RESOURCES = ["wallet_transactions", "payments", "chain_transactions"] as const;
 type TransactionResource = (typeof RESOURCES)[number];
@@ -56,31 +57,20 @@ export function initBitcoinFlowApi(
   mode: AdminRuntimeMode,
   client: typeof callFiatless = callFiatless,
 ) {
-  app.get(
-    `${CONSOLE_API_BASE}/transactions/:resourceId/:recordId/bitcoin-flow`,
-    admin.express.authorize(async (req: IAdminUserExpressRequest, res: express.Response) => {
-      res.setHeader("Cache-Control", "no-store");
-      const params = (req as unknown as express.Request).params;
-      const resource = String(params.resourceId ?? "") as TransactionResource;
-      if (!RESOURCES.includes(resource)) {
-        res.status(400).json({ error: "Unsupported transaction resource" });
-        return;
-      }
+  // Each record answers to its own resource's show key; any of the three passes the route's gate.
+  route(app, admin, {
+    method: "get", path: "/transactions/:resourceId/:recordId/bitcoin-flow", key: RESOURCES.map((name) => resourceKey(name, "show")),
+    parse: (req) => {
+      const resource = String(req.params.resourceId ?? "") as TransactionResource;
+      if (!RESOURCES.includes(resource)) return refused("Unsupported transaction resource");
       const permission = resourceKey(resource, "show");
-      if (!sessionCan(req.adminUser, permission)) {
-        res.status(403).json({ error: `Your role does not hold ${permission}` });
-        return;
-      }
-      const recordId = String(params.recordId ?? "");
-      if (!recordIdValid(resource, recordId)) {
-        res.status(400).json({ error: "Not a transaction record id" });
-        return;
-      }
-      if (mode !== "testnet" && mode !== "mainnet") {
-        res.status(503).json({ error: "Console network mode is unavailable" });
-        return;
-      }
-
+      if (!sessionCan(req.adminUser, permission)) return refused(`Your role does not hold ${permission}`, 403);
+      const recordId = String(req.params.recordId ?? "");
+      if (!recordIdValid(resource, recordId)) return refused("Not a transaction record id");
+      if (mode !== "testnet" && mode !== "mainnet") return refused("Console network mode is unavailable", 503);
+      return { ok: true, value: { resource, recordId } };
+    },
+    handle: async ({ req, res, value: { resource, recordId } }) => {
       try {
         // admin.resource().get skips the resource's show hooks, so the network fence is enforced here.
         const record = await admin.resource(resource).get([Filters.EQ("id", recordId)]);
@@ -160,6 +150,6 @@ export function initBitcoinFlowApi(
         console.error(`bitcoin flow read failed: ${error instanceof Error ? error.message : String(error)}`);
         res.status(503).json({ error: "Bitcoin transaction evidence is unavailable" });
       }
-    }),
-  );
+    },
+  });
 }

@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 // Its own file, so no earlier import has read the environment yet.
-test("the console reads each _FILE setting before a module reads the setting", async (t) => {
+test("the console reads each _FILE setting before the start reads the setting", async (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), "secret-files-wiring-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(path.join(dir, "base-url"), "http://api-from-file.invalid:8080\n");
@@ -16,21 +16,11 @@ test("the console reads each _FILE setting before a module reads the setting", a
   process.env.FIATLESS_API_KEY_FILE = path.join(dir, "api-key");
 
   await import("./index.js");
-  // api/fiatless.ts fixed its base URL as index.ts loaded it.
-  const { callFiatless } = await import("./api/fiatless.js");
-  const realFetch = globalThis.fetch;
-  let requested = "";
-  let authorization: string | null = null;
-  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-    requested = String(input);
-    authorization = new Headers(init?.headers).get("Authorization");
-    return new Response("{}");
-  }) as typeof fetch;
-  try {
-    await callFiatless("/v1/ping", "GET");
-  } finally {
-    globalThis.fetch = realFetch;
-  }
-  assert.equal(requested, "http://api-from-file.invalid:8080/v1/ping");
-  assert.equal(authorization, "Bearer key-from-file");
+  // The start reads the backend once (runtimeAdmission.ts); the files are settings by then.
+  const { readAdminRuntimeConfig } = await import("./runtimeAdmission.js");
+  const config = readAdminRuntimeConfig({
+    ...process.env, MODE: "testnet", ADMINFORTH_SECRET: "Zq7Bn2Vk9Wr4Xd6Hy1Pu3Ls8Ct5Mj0Ge7Af2Nb4Kv6R",
+    DATABASE_URL: "postgresql://fiatless_admin:secret@database.example/fiatless?sslmode=verify-full",
+  });
+  assert.deepEqual(config.backend, { url: "http://api-from-file.invalid:8080", key: "key-from-file" });
 });

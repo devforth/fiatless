@@ -1,7 +1,7 @@
 <template>
   <main class="console-page">
     <!-- Payout and sweep cases, gaps and arrivals move "cases"; incidents and shortfalls move "balances". -->
-    <LiveUpdates :topics="['cases']" @change="refresh(['payouts', 'gaps', 'arrivals'])" />
+    <LiveUpdates :topics="['cases']" @change="refresh(['outgoing', 'gaps', 'arrivals'])" />
     <LiveUpdates :topics="['balances']" @change="refresh(['treasury'])" />
     <div class="console-stack">
       <p v-if="!tabs.length" class="m-0 s-muted">Ask an administrator for access.</p>
@@ -157,6 +157,8 @@ import {
 import { networkTitle } from "./chainHue";
 import { formatConsoleDateTime } from "./consoleDate";
 import { resolveDeploymentMode, runtimeModeMeta } from "./deploymentMode";
+import { runtimeDocsUrl } from "./runbooks";
+import { consoleGet } from "./shared/api";
 import { inDeploymentMode } from "./networkMode";
 import { agoText, type AssetInfo } from "./homeBalances";
 import { ASK_TO_TOP_UP, TOP_UP } from "./treasuryReceive";
@@ -181,9 +183,10 @@ const core = useCoreStore();
 const route = useRoute();
 const router = useRouter();
 const modeMeta = computed(() => runtimeModeMeta(core.config));
+const docs = computed(() => runtimeDocsUrl(core.config));
 const tabs = computed(() => caseTabsFor(core.adminUser));
 const asked = caseTabOf(route.query.tab ?? route.meta.tab);
-const tab = ref<CaseTab>(tabs.value.some((entry) => entry.id === asked) ? asked : (tabs.value[0]?.id ?? "payouts"));
+const tab = ref<CaseTab>(tabs.value.some((entry) => entry.id === asked) ? asked : (tabs.value[0]?.id ?? "outgoing"));
 const tabLabel = computed(() => tabs.value.find((entry) => entry.id === tab.value)?.label ?? "Cases");
 const heads = computed(() => CASE_HEADS[tab.value]);
 
@@ -285,11 +288,7 @@ async function byIds(resourceId: string, ids: string[]): Promise<Map<string, Row
   return new Map(answer.data.map((item: Row) => [String(item.id), item]));
 }
 
-async function json(url: string) {
-  const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(15000) });
-  if (!response.ok) throw new Error(`${url.split("?")[0]} answered ${response.status}`);
-  return response.json();
-}
+const json = (path: `/${string}`) => consoleGet<any>(path);
 
 const networkParam = (which: "open" | "closed") => (which === "closed" && net.value ? `&network_id=${encodeURIComponent(net.value)}` : "");
 const networkFilterFor = (which: "open" | "closed"): Row[] =>
@@ -301,7 +300,7 @@ type Read = { rows: CaseRow[]; more: boolean };
 const full = (...lists: unknown[][]) => lists.some((list) => list.length >= CLOSED_LIMIT);
 
 const READERS: Record<CaseTab, (which: "open" | "closed") => Promise<Read>> = {
-  async payouts(which) {
+  async outgoing(which) {
     const statuses = which === "open" ? OPEN_STATUSES : CLOSED_STATUSES;
     const [reconciliation, reorg] = await Promise.all([
       can(core.adminUser, "outbound_reconciliation_cases:list")
@@ -312,16 +311,16 @@ const READERS: Record<CaseTab, (which: "open" | "closed") => Promise<Read>> = {
     const ids = [...new Set([...reconciliation, ...reorg].map((item) => foreignKeyOf(item, "withdrawal_id")).filter((id): id is string => !!id))];
     // A payout's reference and amount only name the case: without them it still lists.
     const payouts = await byIds("withdrawals", ids).catch(() => new Map<string, Row>());
-    return { rows: payoutCaseRows({ reconciliation, reorg, payouts, networks: networks.value, viewer: core.adminUser, now: Date.now() }),
+    return { rows: payoutCaseRows({ reconciliation, reorg, payouts, networks: networks.value, viewer: core.adminUser, now: Date.now(), docs: docs.value }),
       more: full(reconciliation, reorg) };
   },
   async treasury(which) {
     const [body, attention] = await Promise.all([
-      json(`/admin/api/treasury-incidents?state=${which}${networkParam(which)}`),
-      which === "open" && can(core.adminUser, "withdrawals:list") ? json("/admin/api/overview/attention").catch(() => null) : null,
+      json(`/treasury-incidents?state=${which}${networkParam(which)}`),
+      which === "open" && can(core.adminUser, "withdrawals:list") ? json("/overview/attention").catch(() => null) : null,
     ]);
     const incidents = Array.isArray(body.incidents) ? body.incidents : [];
-    const rows = incidentRows({ incidents, networks: networks.value, viewer: core.adminUser, now: Date.now() });
+    const rows = incidentRows({ incidents, networks: networks.value, viewer: core.adminUser, now: Date.now(), docs: docs.value });
     const shortfalls = Array.isArray(attention?.shortfalls) ? attention.shortfalls : [];
     if (!shortfalls.length) return { rows, more: full(incidents) };
     const canTopUp = attention.can_top_up === true;
@@ -344,16 +343,16 @@ const READERS: Record<CaseTab, (which: "open" | "closed") => Promise<Read>> = {
     const [wallets, outflows] = await Promise.all([
       byIds("deposit_wallets", walletIds).catch(() => new Map<string, Row>()),
       Promise.all(alarms.map(async (gap) => [String(gap.id),
-        await json(`/admin/api/deposit-gaps/${encodeURIComponent(String(gap.id))}/outflow`).catch(() => null)] as const)),
+        await json(`/deposit-gaps/${encodeURIComponent(String(gap.id))}/outflow`).catch(() => null)] as const)),
     ]);
     const addresses = new Map([...wallets].filter(([, wallet]) => typeof wallet.address === "string").map(([id, wallet]) => [id, String(wallet.address)]));
     return { rows: gapRows({ gaps, outflows: new Map<string, GapOutflow | null>(outflows), addresses, networks: networks.value, viewer: core.adminUser,
-      now: Date.now() }), more: full(gaps) };
+      now: Date.now(), docs: docs.value }), more: full(gaps) };
   },
   async arrivals(which) {
-    const body = await json(`/admin/api/unrequested-arrivals?state=${which}${networkParam(which)}`);
+    const body = await json(`/unrequested-arrivals?state=${which}${networkParam(which)}`);
     const arrivals = Array.isArray(body.arrivals) ? body.arrivals : [];
-    return { rows: arrivalRows({ arrivals, viewer: core.adminUser, now: Date.now() }), more: full(arrivals) };
+    return { rows: arrivalRows({ arrivals, viewer: core.adminUser, now: Date.now(), docs: docs.value }), more: full(arrivals) };
   },
 };
 

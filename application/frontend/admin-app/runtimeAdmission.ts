@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { DEFAULT_DOCS_URL } from "./custom/runbooks.js";
 
 export type AdminRuntimeMode = "testnet" | "mainnet";
 
@@ -7,14 +8,32 @@ export interface AdminRuntimeEnvironment {
   readonly MODE?: string;
   readonly ADMINFORTH_SECRET?: string;
   readonly NODE_ENV?: string;
+  readonly FIATLESS_BASE_URL?: string;
+  readonly FIATLESS_API_KEY?: string;
+  readonly CONSOLE_DOCS_URL?: string;
 }
 
 // .env.local.example's value: only a development console may sign its cookies with it.
 export const EXAMPLE_SESSION_SECRET = "replace-with-a-generated-secret-not-this-example";
 
+/** The api the console's routes call, and the service key only this server holds (empty: every call answers 503). */
+export type BackendConfig = { readonly url: string; readonly key: string };
+
+// A development console finds the api where `go run` serves it.
+export const DEVELOPMENT_BACKEND_URL = "http://localhost:8080";
+
+export { DEFAULT_DOCS_URL };
+
+export const CONSOLE_PORT = 3500;
+
+/** Every setting the console's server reads, checked once at start. */
 export interface AdminRuntimeConfig {
   readonly databaseUrl: string;
   readonly mode: AdminRuntimeMode;
+  readonly backend: BackendConfig;
+  readonly port: number;
+  /** Where operator links point: the runbooks are under it. */
+  readonly docsUrl: string;
 }
 
 const DATABASE_POLICY_ERROR =
@@ -116,7 +135,35 @@ export function readAdminRuntimeConfig(
   }
   if (rootCerts.length > 0) assertDatabaseCA(rootCerts);
 
-  return { databaseUrl, mode };
+  return {
+    databaseUrl, mode, backend: backendOf(environment), port: CONSOLE_PORT,
+    docsUrl: httpUrl("CONSOLE_DOCS_URL", environment.CONSOLE_DOCS_URL?.trim() || DEFAULT_DOCS_URL).replace(/\/+$/, ""),
+  };
+}
+
+function httpUrl(name: string, value: string): string {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(`${name} must be an http or https URL.`);
+  }
+  if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password) {
+    throw new Error(`${name} must be an http or https URL without credentials.`);
+  }
+  return value;
+}
+
+// Only a development console may run without them: elsewhere every page would answer 503.
+function backendOf(environment: AdminRuntimeEnvironment): BackendConfig {
+  const development = environment.NODE_ENV === "development";
+  const url = environment.FIATLESS_BASE_URL?.trim() || (development ? DEVELOPMENT_BACKEND_URL : "");
+  if (url === "") throw new Error("FIATLESS_BASE_URL is required: the URL of the Fiatless api.");
+  const key = environment.FIATLESS_API_KEY ?? "";
+  if (key.trim() === "" && !development) {
+    throw new Error("FIATLESS_API_KEY is required: the console's key for the Fiatless api.");
+  }
+  return { url: httpUrl("FIATLESS_BASE_URL", url).replace(/\/+$/, ""), key };
 }
 
 // Every console session runs without JIT: on stale statistics it compiled a view's every branch for a 1 ms read.

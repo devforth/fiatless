@@ -1,5 +1,6 @@
 // Treasury incidents: what each kind is called on every screen, and the acknowledge call.
 import { formatAssetAmount } from "./exactDecimal.js";
+import { consolePost } from "./shared/api.js";
 
 export const ACKNOWLEDGE_KEY = "custom:treasury_incidents.acknowledge";
 
@@ -35,15 +36,5 @@ export function incidentLine(incident: Pick<Incident, "kind" | "amount" | "symbo
 
 // The incident leaves the list only when the backend says it is closed; a refusal is the backend's own words.
 export async function acknowledgeIncident(id: string, reason: string): Promise<void> {
-  const response = await fetch(`/admin/api/treasury-incidents/${encodeURIComponent(id)}/acknowledge`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ reason }),
-    cache: "no-store",
-    signal: AbortSignal.timeout(30000),
-  });
-  if (response.ok) return;
-  const body: unknown = await response.json().catch(() => null);
-  const stated = (body as { error?: unknown } | null)?.error;
-  throw new Error(typeof stated === "string" && stated !== "" ? stated : `The request failed (${response.status}).`);
+  await consolePost(`/treasury-incidents/${encodeURIComponent(id)}/acknowledge`, { reason });
 }

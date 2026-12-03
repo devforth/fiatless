@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 
 import { CONSOLE_API_BASE, isWalletId } from "./fiatless.js";
+import { CONSOLE_API } from "../custom/shared/api.js";
 
 // AdminForth's session cookie has Path=/admin, so a route outside it gets no cookie and answers 401 to every fetch.
 function consoleSources(dir: string): Array<{ path: string; text: string }> {
@@ -12,42 +13,22 @@ function consoleSources(dir: string): Array<{ path: string; text: string }> {
     .map((name) => ({ path: dir + name, text: readFileSync(new URL(name, at), "utf8") }));
 }
 
-test("the console API prefix sits under the admin base url", () => {
+test("the console API prefix sits under the admin base url, for the server and the pages alike", () => {
   assert.ok(
     CONSOLE_API_BASE.startsWith("/admin/"),
     `${CONSOLE_API_BASE} is outside the auth cookie's Path=/admin`,
   );
+  assert.equal(CONSOLE_API, CONSOLE_API_BASE);
 });
 
-test("every express route the console registers is under that prefix", () => {
-  const routes: string[] = [];
-  const outside: string[] = [];
-  for (const { path, text } of consoleSources("api/")) {
-    for (const [, quote, route] of text.matchAll(/\bapp\.(?:get|post|put|patch|delete)\(\s*(["'`])([^"'`]+)\1/g)) {
-      void quote;
-      routes.push(`${path}: ${route}`);
-      if (!route.startsWith("${CONSOLE_API_BASE}") && !route.startsWith("/admin/")) {
-        outside.push(`${path}: ${route}`);
-      }
-    }
-  }
-  // Anti-vacuity: a regex that matched nothing would pass the assertion below.
-  assert.ok(routes.length >= 5, `found only ${routes.length} routes: ${routes.join(", ")}`);
-  assert.deepEqual(outside, [], `routes the auth cookie cannot reach:\n  ${outside.join("\n  ")}`);
-});
-
-test("every absolute path a custom component fetches is under that prefix", () => {
-  const fetched: string[] = [];
-  const outside: string[] = [];
-  for (const { path, text } of consoleSources("custom/")) {
-    for (const [, quote, url] of text.matchAll(/\bfetch\(\s*(["'`])(\/[^"'`]*)\1?/g)) {
-      void quote;
-      fetched.push(`${path}: ${url}`);
-      if (!url.startsWith("/admin/")) outside.push(`${path}: ${url}`);
-    }
-  }
-  assert.ok(fetched.length >= 3, `found only ${fetched.length} fetches: ${fetched.join(", ")}`);
-  assert.deepEqual(outside, [], `fetches that will 401:\n  ${outside.join("\n  ")}`);
+// CONSOLE-11: a page reaches a console route only through custom/shared/api.ts, which owns the base, no-store, the
+// deadline and the refusal; a fetch of its own would skip all four.
+test("no page calls fetch except through the shared client", () => {
+  const sources = consoleSources("custom/");
+  assert.ok(sources.length > 50, "the custom directory did not load");
+  const direct = sources.filter(({ text }) => /\bfetch\(/.test(text)).map(({ path }) => path);
+  assert.deepEqual(direct, [], `pages that fetch on their own:\n  ${direct.join("\n  ")}`);
+  assert.match(readFileSync(new URL("../custom/shared/api.ts", import.meta.url), "utf8"), /await fetch\(`\$\{CONSOLE_API\}\$\{path\}`/);
 });
 
 test("a wallet id that is not a uuid is refused before it reaches Postgres", () => {

@@ -145,9 +145,11 @@ function lastPrice(sources: readonly PriceSource[], coinCode: string): { price: 
 }
 
 /** The USD prices table: the backend's price and status, the sources counting now, by symbol. A coin gone stale shows
- *  its last price and how old it is under the Stale word, never a blank; a disputed one shows nothing. */
+ *  its last price and how old it is under the Stale word, never a blank; a disputed one shows nothing. Only the coins
+ *  the backend quotes (an asset on a network that runs here) are listed: no "No price" row for one that never runs. */
 export function priceRows(answer: SourcesResponse, rates: readonly Rate[], now: number): PriceRow[] {
-  return [...answer.coins].sort((a, b) => a.symbol.localeCompare(b.symbol) || a.code.localeCompare(b.code)).map((coin) => {
+  const quoted = answer.coins.filter((coin) => rates.some((entry) => entry.coin_code === coin.code));
+  return quoted.sort((a, b) => a.symbol.localeCompare(b.symbol) || a.code.localeCompare(b.code)).map((coin) => {
     const rate = rates.find((entry) => entry.coin_code === coin.code);
     const status = rate ? referenceState(rate, now).status : "unavailable";
     const price = currentPrice(rate, now);

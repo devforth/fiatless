@@ -50,7 +50,6 @@ export const NOT_SETTLED: Record<string, Words> = {
   not_covered: { text: "Waiting for the scanner to reach the reading" },
   reading_orphaned: { text: "The reading's block left the chain; waiting for a new reading" },
   payout_landed_after_failure: { text: "A payout marked failed landed on chain", person: true },
-  sweep_in_reconciliation: { text: "A consolidation is waiting for reconciliation", person: true },
   account_frozen: { text: "A reorg froze this asset's ledger account", person: true },
   movement_unconfirmed: { text: "Waiting for a treasury movement to confirm" },
   payout_unsettled: { text: "Waiting for a payout to settle" },

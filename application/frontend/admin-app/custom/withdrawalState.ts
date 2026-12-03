@@ -1,6 +1,7 @@
 // Never present a hash, node answer or failure code as stronger chain evidence than the backend recorded.
 
 import { TONES, type ConsoleTone } from "./consoleTone.js";
+import { nodeErrorWords } from "./taskFailure.js";
 
 export type WithdrawalView = {
   label: string;
@@ -13,13 +14,15 @@ export type WithdrawalView = {
   reason: string;
   /** The longer explanation behind reason, for a tooltip. */
   why: string;
+  /** The node's own answer where why puts it in words: Details shows it (payoutList.ts). */
+  raw: string;
 };
 
 // Codes the outbound lanes write (recovery.go, claim.go, settlement.go, family stores); unknown ones render verbatim.
 const FAILURES: Record<string, { reason: string; why: string; broadcast: boolean; chainProof?: string }> = {
   attempts_exhausted: {
     reason: "Gave up after all retries",
-    why: "Every retry was used. The lane recorded no chain payment and released the payout's holds. It will not retry automatically.",
+    why: "Every retry was used. No chain payment was recorded, and the payout's holds were released. It will not retry automatically.",
     broadcast: false,
     // FailExhausted also closes expired, unincluded broadcasts: it does not mean no bytes were sent.
     chainProof: "No chain payment recorded",
@@ -244,7 +247,7 @@ const WAITING: Record<string, { reason: string; why: string }> = {
   fee_below_node_floor: { reason: "Waiting for the network fee to fall", why: `The node asks a higher fee than this deployment pays. ${REFUNDED} It goes out once the fee falls or the setting is raised (${QUEUE_RUNBOOK}).` },
   rpc_estimate_failed: { reason: "Waiting for the node", why: `The node did not answer this payout's fee estimate, or priced it past the fee ceiling. ${REFUNDED} It goes out once the node answers and the price fits (${QUEUE_RUNBOOK}).` },
   canonical_checkpoint_unavailable: { reason: "Waiting for the scanner", why: `The network's scanner is too far behind for a payout to be signed safely. ${REFUNDED} It goes out once the scanner catches up (ScannerBehindHead in docs/runbooks/lane-backlog-alerts.md).` },
-  signing_interrupted: { reason: "Waiting to sign again", why: `A cycle ended before its signing finished. ${REFUNDED} It goes out once a cycle finishes; if every cycle ends so, the database answers slower than the lane (${QUEUE_RUNBOOK}).` },
+  signing_interrupted: { reason: "Waiting to sign again", why: `A cycle ended before its signing finished. ${REFUNDED} It goes out once a cycle finishes; if every cycle ends so, the database answers slower than a payout's cycle (${QUEUE_RUNBOOK}).` },
   // Both sign under a block the scanner has read, never the node's word alone.
   reference_block_unavailable: { reason: SCANNED_BLOCK, why: `A Tron payout signs under the newest block the scanner has read, and it held none close enough to the node's head, or the node did not answer. ${REFUNDED} It goes out once both are ready (${SCANNER_RUNBOOK}).` },
   blockhash_unavailable: { reason: SCANNED_BLOCK, why: `A Solana payout signs under a block the scanner has read, and the newest one is too old to sign under or was signed under already. ${REFUNDED} It goes out once the scanner reads the next block (${SCANNER_RUNBOOK}).` },
@@ -302,6 +305,7 @@ export function withdrawalView(record: Record<string, unknown>): WithdrawalView 
 
   let reason = failure?.reason ?? "";
   let why = failure?.why ?? "";
+  let raw = "";
   if (hash && failure && !failure.broadcast) {
     reason = "Failure has a hash · verify chain outcome";
     why = "The record includes a transaction hash alongside a failure reported before payment. Check its chain outcome before taking further action.";
@@ -322,7 +326,8 @@ export function withdrawalView(record: Record<string, unknown>): WithdrawalView 
     why = waiting.why;
   } else if (!reason && !waiting && IN_FLIGHT.has(status) && lastError) {
     reason = "An attempt recorded an error";
-    why = lastError;
+    why = nodeErrorWords(lastError) ?? "The network's node answered with an error.";
+    raw = lastError;
   }
 
   return {
@@ -333,6 +338,7 @@ export function withdrawalView(record: Record<string, unknown>): WithdrawalView 
     chainProof,
     reason,
     why,
+    raw,
   };
 }
 

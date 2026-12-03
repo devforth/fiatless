@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { AUDITED_BLOCKCHAIN_FIELDS, initInternalApi, type requireAction } from "./fiatless.js";
+import { AUDITED_BLOCKCHAIN_FIELDS, initInternalApi, useBackend } from "./fiatless.js";
+import type { RouteHandler } from "./route.js";
 import { AUDIT_UNWRITTEN, CONSOLE_AUDIT_ACTION_PREFIX } from "../consoleAudit.js";
 
 // The 400 text below is the one the Go handler test pins for a profile the catalog lacks.
 
-type Handler = ReturnType<typeof requireAction>;
+type Handler = RouteHandler;
 
 const CONFIGURE = "custom:blockchains.configure";
 const REFERENCE_READ = "custom:reference.read";
@@ -102,11 +103,9 @@ for (const mode of ["testnet", "mainnet"]) test(`on ${mode}, adding a chain need
   assert.ok(create, "POST /admin/api/networks was not registered");
   withMode(t, mode);
 
-  const priorKey = process.env.FIATLESS_API_KEY;
-  process.env.FIATLESS_API_KEY = "blockchains-proxy-test-key";
+  useBackend({ url: "http://localhost:8080", key: "blockchains-proxy-test-key" });
   t.after(() => {
-    if (priorKey === undefined) delete process.env.FIATLESS_API_KEY;
-    else process.env.FIATLESS_API_KEY = priorKey;
+    useBackend(null);
   });
 
   let upstream = { status: 202, body: { id: "6f0c4a2e-1d2b-5c3f-8a9b-0c1d2e3f4a5b", status: "pending_restart", config_digest: "ab" } as unknown };
@@ -159,7 +158,7 @@ for (const mode of ["testnet", "mainnet"]) test(`on ${mode}, adding a chain need
   assert.equal(fetchMock.mock.callCount(), calls, "an unrecorded change reached the backend");
   audit.ok = true;
 
-  delete process.env.FIATLESS_API_KEY;
+  useBackend(null);
   const unconfigured = await invoke(create, configurer, payload);
   assert.equal(unconfigured.statusCode, 503);
   assert.deepEqual(unconfigured.result, { error: "Backend API credential is not configured" });
@@ -171,11 +170,9 @@ for (const mode of ["testnet", "mainnet"]) test(`on ${mode} a policy change is a
   const auditRows: Array<Record<string, unknown>> = [];
   const handlers = registerConsoleRoutes(events, auditRows, { ok: true });
   withMode(t, mode);
-  const priorKey = process.env.FIATLESS_API_KEY;
-  process.env.FIATLESS_API_KEY = "blockchains-proxy-test-key";
+  useBackend({ url: "http://localhost:8080", key: "blockchains-proxy-test-key" });
   t.after(() => {
-    if (priorKey === undefined) delete process.env.FIATLESS_API_KEY;
-    else process.env.FIATLESS_API_KEY = priorKey;
+    useBackend(null);
   });
   t.mock.method(globalThis, "fetch", async (...[url, options]: Parameters<typeof fetch>) => {
     events.push("fetch");
@@ -206,11 +203,9 @@ test("a member the backend would read under another name, or of another type, is
   const auditRows: Array<Record<string, unknown>> = [];
   const handlers = registerConsoleRoutes(events, auditRows, { ok: true });
   withMode(t, "testnet");
-  const priorKey = process.env.FIATLESS_API_KEY;
-  process.env.FIATLESS_API_KEY = "blockchains-proxy-test-key";
+  useBackend({ url: "http://localhost:8080", key: "blockchains-proxy-test-key" });
   t.after(() => {
-    if (priorKey === undefined) delete process.env.FIATLESS_API_KEY;
-    else process.env.FIATLESS_API_KEY = priorKey;
+    useBackend(null);
   });
   const forwarded: unknown[] = [];
   t.mock.method(globalThis, "fetch", async (...[, options]: Parameters<typeof fetch>) => {
@@ -287,11 +282,9 @@ test("the registry list is gated on the same key as admitting a chain, and comes
   assert.ok(available, "GET /admin/api/networks/evm/available was not registered");
   withMode(t, "testnet");
 
-  const priorKey = process.env.FIATLESS_API_KEY;
-  process.env.FIATLESS_API_KEY = "blockchains-proxy-test-key";
+  useBackend({ url: "http://localhost:8080", key: "blockchains-proxy-test-key" });
   t.after(() => {
-    if (priorKey === undefined) delete process.env.FIATLESS_API_KEY;
-    else process.env.FIATLESS_API_KEY = priorKey;
+    useBackend(null);
   });
   const chains = { chains: [{ name: "Base", chain: "ETH", chain_id: 8453, native_currency: { name: "Ether", symbol: "ETH", decimals: 18 }, slip44: 0, rpcs: null, explorers: ["https://basescan.org"] }] };
   const fetchMock = t.mock.method(globalThis, "fetch", async (...[url, options]: Parameters<typeof fetch>) => {

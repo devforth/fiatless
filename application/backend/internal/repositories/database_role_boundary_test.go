@@ -528,7 +528,8 @@ func TestDatabaseRoleBoundaryLetsTheConsoleEnrolOnlyIntoAnEmptySlot(t *testing.T
 		return id
 	}
 	enrol := func(id uuid.UUID, secret string, step int64, hash string) int {
-		rows, err := console.Query(ctx, string(statement[1]), id.String(), secret, step, hash, uuid.NewString())
+		rows, err := console.Query(ctx, string(statement[1]), id.String(), secret, step, hash, uuid.NewString(),
+			"enrol-request", "203.0.113.7", "probe-agent")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -547,7 +548,8 @@ func TestDatabaseRoleBoundaryLetsTheConsoleEnrolOnlyIntoAnEmptySlot(t *testing.T
 		if err := db.Raw(`SELECT coalesce(twofa_secret, '-') || '/' || coalesce(twofa_last_step::text, '-') || '/' ||
 			(SELECT count(*) FROM audit_events WHERE target_id = ?::text AND action = 'admin_console.admin_users.twofa_enrolled'
 			    AND actor_type = 'admin_user' AND actor_id = ?::text || '@example.com'
-			    AND metadata = '{"actor_role": "security_admin"}' AND occurred_at IS NOT NULL)
+			    AND metadata = '{"actor_role": "security_admin"}' AND occurred_at IS NOT NULL
+			    AND request_id = 'enrol-request' AND source_ip = '203.0.113.7' AND user_agent = 'probe-agent')
 			FROM admin_users WHERE id = ?`, id, id, id).Scan(&got).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -569,6 +571,79 @@ func TestDatabaseRoleBoundaryLetsTheConsoleEnrolOnlyIntoAnEmptySlot(t *testing.T
 	replayed := account(nil, &spent)
 	if got := enrol(replayed, "SECRETONE", 100, "hash-one"); got != 0 || state(replayed) != "-/100/0" {
 		t.Fatalf("a spent code enrolled: %d rows, state %s", got, state(replayed))
+	}
+}
+
+// SC-6: the console's first-password statement, as firstPassword.ts holds it, run as the console's login. It replaces
+// only a first password, under the hash the sign-in checked, once, beside its own audit row naming the request.
+func TestDatabaseRoleBoundaryLetsTheConsoleReplaceOnlyAFirstPassword(t *testing.T) {
+	t.Parallel()
+	source, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "admin-app", "firstPassword.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	statement := regexp.MustCompile("(?s)\nexport const FIRST_PASSWORD_SQL = `([^`]*)`;").FindSubmatch(source)
+	if statement == nil {
+		t.Fatal("firstPassword.ts no longer holds FIRST_PASSWORD_SQL as a literal")
+	}
+	db := testutil.NewPostgresDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	console, err := pgx.Connect(ctx, testutil.PostgresRoleDSN(t, db, testutil.PostgresAdminRole))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer console.Close(context.Background())
+
+	account := func(required bool) uuid.UUID {
+		id := uuid.New()
+		testutil.MustExec(t, db, `INSERT INTO admin_users (id, email, password_hash, role, password_change_required)
+			VALUES (?, ?, 'first-hash', 'security_admin', ?)`, id, id.String()+"@example.com", required)
+		return id
+	}
+	replace := func(id uuid.UUID, checked string) int {
+		rows, err := console.Query(ctx, string(statement[1]), id.String(), "own-hash", checked, uuid.NewString(),
+			"first-request", "198.51.100.4", "probe-agent")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		replaced := 0
+		for rows.Next() {
+			replaced++
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatalf("replace %s: %v", id, err)
+		}
+		return replaced
+	}
+	state := func(id uuid.UUID) string {
+		var got string
+		if err := db.Raw(`SELECT password_hash || '/' || password_change_required::text || '/' ||
+			(SELECT count(*) FROM audit_events WHERE target_id = ?::text
+			    AND action = 'admin_console.admin_users.first_password_set' AND actor_type = 'admin_user'
+			    AND actor_id = ?::text || '@example.com' AND metadata = '{"actor_role": "security_admin"}'
+			    AND request_id = 'first-request' AND source_ip = '198.51.100.4' AND user_agent = 'probe-agent')
+			FROM admin_users WHERE id = ?`, id, id, id).Scan(&got).Error; err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	first := account(true)
+	if got := replace(first, "first-hash"); got != 1 || state(first) != "own-hash/false/1" {
+		t.Fatalf("a first password: %d rows, state %s, want 1 and own-hash/false/1", got, state(first))
+	}
+	if got := replace(first, "own-hash"); got != 0 || state(first) != "own-hash/false/1" {
+		t.Fatalf("a replaced first password was replaced again: %d rows, state %s", got, state(first))
+	}
+	changed := account(true)
+	if got := replace(changed, "another-hash"); got != 0 || state(changed) != "first-hash/true/0" {
+		t.Fatalf("a sign-in checked under another password replaced it: %d rows, state %s", got, state(changed))
+	}
+	own := account(false)
+	if got := replace(own, "first-hash"); got != 0 || state(own) != "first-hash/false/0" {
+		t.Fatalf("an account's own password was replaced through the first-password step: %d rows, state %s", got, state(own))
 	}
 }
 

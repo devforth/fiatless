@@ -35,7 +35,9 @@ func requestID(next http.Handler) http.Handler {
 			id = uuid.NewString()
 		}
 		w.Header().Set("X-Request-ID", id)
-		next.ServeHTTP(w, r.WithContext(reqctx.WithRequestID(r.Context(), id)))
+		// The peer, not a forwarded header: the api has no trusted proxy, and the console names its own callers.
+		ctx := reqctx.WithClient(reqctx.WithRequestID(r.Context(), id), r.RemoteAddr, r.UserAgent())
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 

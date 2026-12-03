@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { CONSOLE_API_BASE, proxyToFiatless } from "./fiatless.js";
+import { CONSOLE_API_BASE, proxyToFiatless, useBackend } from "./fiatless.js";
 import { CATALOG_ASSETS_SQL, CATALOG_NETWORKS_SQL } from "./catalog.js";
 import { QUEUED_SQL } from "./overview.js";
 import { PAYOUT_SQL, initWithdrawalsApi } from "./withdrawals.js";
 import { notSpendableReason, treasuryFloor, usesDestinationTag, type AssetOption } from "../custom/withdrawalForm.js";
 
-process.env.FIATLESS_API_KEY = "console-service-key";
+useBackend({ url: "http://localhost:8080", key: "console-service-key" });
 
 const REFERENCE_READ = "custom:reference.read";
 const WITHDRAWALS_CREATE = "custom:withdrawals.create";
@@ -73,7 +73,7 @@ function consoleWith(
       };
     },
   };
-  initWithdrawalsApi(app as never, admin as never);
+  initWithdrawalsApi(app as never, admin as never, "testnet");
   const backend = async (url: string | URL | Request, init?: RequestInit) => {
     order.push("backend");
     requests.push({

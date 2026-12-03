@@ -10,6 +10,7 @@ import { DOORS, WILDCARD, catalogKeys, doorKey } from "../permissions.js";
 import { HOME_TOOL_PATH } from "./assistantHome.js";
 import { ARRIVING_SQL, ATTENTION_SQL, TREASURY_SQL } from "./overview.js";
 import { OPEN_INCIDENTS_SQL } from "./treasuryIncidents.js";
+import { useBackend } from "./fiatless.js";
 
 const TOOL = "assistant_home_overview";
 const BALANCES = "custom:balances.read";
@@ -107,7 +108,7 @@ function reset() {
 // Each test file runs in its own process, so the stubs reach only this one's console.
 async function serve() {
   process.env.ANTHROPIC_API_KEY = "test-not-a-key";
-  process.env.FIATLESS_API_KEY = "console-service-key";
+  useBackend({ url: "http://localhost:8080", key: "console-service-key" });
   globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
     fetched.push({ url: String(url), method: init?.method });
     return backend();

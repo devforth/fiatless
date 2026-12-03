@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 198 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 199 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
 # on a database already past a version never runs it), so the
-# NEXT repair starts at version 199.
+# NEXT repair starts at version 200.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -297,6 +297,8 @@ a5cb4f02e506ad828e146dff6f347500edef7c245f80bebc3b11aa0968e36a04  195_a_revision
 30e0bb2d90a1c4c47547223d7805ee1db3ff2dab68b99633ab16bc5b01f39e24  197_a_payout_over_its_limits_waits_for_approval.up.sql
 d6cb95a22158173383985edd73dba8e17caef7e46ce735ad8d290f539e9da750  198_statuses_and_columns_nothing_writes_leave.down.sql
 271494ec00a370cc412fd1bcc207cb39350725ff5d0d62b10907300e0493a8a5  198_statuses_and_columns_nothing_writes_leave.up.sql
+09d754330832441a9362a44bf5aff51a3318e9ded7d491f991de20e59fe97acd  199_the_first_password_only_sets_a_new_one.down.sql
+7a2035cc877cb9545927f977987144baa6dbc651c3fd9add202a5aae42a50e69  199_the_first_password_only_sets_a_new_one.up.sql
 53d6a6115319ff32e4ceb25c3916f68d5bab18c07468d9de258ec2f4a557d235  19_console_roles_carry_their_own_permissions.down.sql
 a4d3c0b22db003c76485e62732443e388ce0d54cc0c442c5c9ddfd968d6c5bd7  19_console_roles_carry_their_own_permissions.up.sql
 e22634768cea3b87c088b2f620a75a62731ed66579fda4ec922a62745be7060d  1_networks_assets_projects_wallets.down.sql

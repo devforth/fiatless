@@ -178,7 +178,7 @@ test("what needs a person comes worst first, each with at most one action", () =
     ["key:usdt", "USDT not swept", "", "2 customer keys derive other addresses", "bad", ""],
     ["key:trx-unknown", "An asset not swept", "", "A customer key derives another address", "bad", ""],
     // A payout's case and a sweep's alike, in Payouts.
-    ["cases", "2 open cases", "", "", "warn", "/cases?tab=payouts"],
+    ["cases", "2 open cases", "", "", "warn", "/cases?tab=outgoing"],
   ]);
   assert.deepEqual(attentionLines(base({ openCases: 1 })).map((line) => line.what), ["Open case"]);
   // A negative gap is an alarm with no button; a positive one and a first count carry the Count door.

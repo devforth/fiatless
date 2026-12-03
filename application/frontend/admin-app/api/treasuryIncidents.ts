@@ -1,9 +1,10 @@
 import express from "express";
-import AdminForth, { type IAdminUserExpressRequest } from "adminforth";
-import { actorOf, guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
+import AdminForth from "adminforth";
+import { actorOf } from "../consoleAudit.js";
 import { readableText } from "../custom/treasuryCount.js";
 import { sessionCan } from "../permissions.js";
-import { CONSOLE_API_BASE, isUuid, requireAction } from "./fiatless.js";
+import { isUuid } from "./fiatless.js";
+import { refused, route } from "./route.js";
 
 // A case list's ?state: open by default.
 export const CASE_STATES = ["open", "closed", "all"] as const;
@@ -97,88 +98,56 @@ export function acknowledgementReason(value: unknown): string | null {
   return reason !== "" && [...reason].length <= REASON_LIMIT && readableText(reason) ? reason : null;
 }
 
-function treasuryIncidentAudit(
-  adminUser: IAdminUserExpressRequest["adminUser"],
-  incidentId: string,
-  reason: string,
-) {
-  return {
-    adminUser: adminUser as never,
-    action: "treasury_incidents.acknowledge",
-    targetType: "treasury_incident",
-    targetId: incidentId,
-    after: { acknowledgement_reason: reason },
-  };
-}
-
 export function initTreasuryIncidentsApi(app: express.Application, admin: AdminForth) {
   const client = () => admin.resource("wallets").dataConnector.client;
-  const auditEvents = () => admin.resource("audit_events") as unknown as ConsoleAuditSink;
-  const request = (req: IAdminUserExpressRequest) => req as unknown as express.Request;
   // DB errors can name columns and roles: log the cause, answer with a state.
   const unavailable = (res: express.Response, error: unknown) => {
     console.error(`treasury incidents query failed: ${error instanceof Error ? error.message : String(error)}`);
     res.status(503).json({ error: "Treasury incidents are unavailable" });
   };
 
-  app.get(
-    `${CONSOLE_API_BASE}/treasury-incidents`,
-    admin.express.authorize(
-      requireAction("custom:balances.read", async (req, res) => {
-        const networkId = request(req).query.network_id;
-        if (networkId !== undefined && !isUuid(networkId)) {
-          res.status(400).json({ error: "Not a network id" });
-          return;
-        }
-        const state = caseState(request(req).query.state);
-        if (state === null) {
-          res.status(400).json({ error: "State must be open, closed or all" });
-          return;
-        }
-        res.setHeader("Cache-Control", "no-store");
-        try {
-          const { rows } = await client().query(INCIDENTS_SQL, [
-            networkId ?? null, state, sessionCan(req.adminUser, ACTOR_KEY),
-          ]);
-          res.json({ incidents: rows });
-        } catch (error: unknown) {
-          unavailable(res, error);
-        }
-      }),
-    ),
-  );
+  route(app, admin, {
+    method: "get", path: "/treasury-incidents", key: "custom:balances.read",
+    parse: (req) => {
+      const networkId = req.query.network_id;
+      if (networkId !== undefined && !isUuid(networkId)) return refused("Not a network id");
+      const state = caseState(req.query.state);
+      return state === null ? refused("State must be open, closed or all") : { ok: true, value: { networkId: networkId ?? null, state } };
+    },
+    handle: async ({ req, res, value }) => {
+      try {
+        const { rows } = await client().query(INCIDENTS_SQL, [value.networkId, value.state, sessionCan(req.adminUser, ACTOR_KEY)]);
+        res.json({ incidents: rows });
+      } catch (error: unknown) {
+        unavailable(res, error);
+      }
+    },
+  });
 
   // Audit first, as at every console door; the WHERE lets only an open incident be acknowledged.
-  app.post(
-    `${CONSOLE_API_BASE}/treasury-incidents/:id/acknowledge`,
-    admin.express.authorize(
-      requireAction("custom:treasury_incidents.acknowledge", async (req, res) => {
-        const id = request(req).params.id;
-        if (!isUuid(id)) {
-          res.status(400).json({ error: "Not an incident id" });
+  route(app, admin, {
+    method: "post", path: "/treasury-incidents/:id/acknowledge", key: "custom:treasury_incidents.acknowledge",
+    parse: (req) => {
+      if (!isUuid(req.params.id)) return refused("Not an incident id");
+      const reason = acknowledgementReason(req.body?.reason);
+      return reason === null
+        ? refused(`A reason is required: 1 to ${REASON_LIMIT} printable characters`)
+        : { ok: true, value: { id: req.params.id, reason } };
+    },
+    audit: ({ id, reason }) => ({
+      action: "treasury_incidents.acknowledge", targetType: "treasury_incident", targetId: id, after: { acknowledgement_reason: reason },
+    }),
+    handle: async ({ req, res, value }) => {
+      try {
+        const { rows } = await client().query(ACKNOWLEDGE_SQL, [value.id, actorOf(req.adminUser), value.reason]);
+        if (rows.length === 0) {
+          res.status(409).json({ error: "This incident is already acknowledged, or does not exist" });
           return;
         }
-        const reason = acknowledgementReason(request(req).body?.reason);
-        if (reason === null) {
-          res.status(400).json({ error: `A reason is required: 1 to ${REASON_LIMIT} printable characters` });
-          return;
-        }
-        const recorded = await guardWithAudit(auditEvents(), treasuryIncidentAudit(req.adminUser, id, reason));
-        if (!recorded.ok) {
-          res.status(503).json({ error: recorded.error });
-          return;
-        }
-        try {
-          const { rows } = await client().query(ACKNOWLEDGE_SQL, [id, actorOf(req.adminUser as never), reason]);
-          if (rows.length === 0) {
-            res.status(409).json({ error: "This incident is already acknowledged, or does not exist" });
-            return;
-          }
-          res.json({ incident: rows[0] });
-        } catch (error: unknown) {
-          unavailable(res, error);
-        }
-      }),
-    ),
-  );
+        res.json({ incident: rows[0] });
+      } catch (error: unknown) {
+        unavailable(res, error);
+      }
+    },
+  });
 }

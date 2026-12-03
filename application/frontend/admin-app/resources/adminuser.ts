@@ -7,6 +7,7 @@ import type {
 } from "adminforth";
 import { randomUUID } from "crypto";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
+import { PASSWORD_MIN_LENGTH, PASSWORD_PATTERN } from "../firstPassword.js";
 import { accountsViewOf as accountsView, refuseIfAmplifying, refuseIfLastAdministrator } from "../lockout.js";
 import { allowedFor } from "../permissions.js";
 import { accountNamed, revokeSessionsOf } from "../sessionStore.js";
@@ -143,15 +144,20 @@ export default {
       },
       masked: true,
 
-      // New and changed passwords only: a shorter one already stored still signs in.
-      minLength: 12,
-      validation: [
-        { ...AdminForth.Utils.PASSWORD_VALIDATORS.UP_LOW_NUM, message: "Use an uppercase letter, a lowercase letter and a digit." },
-      ],
+      // New and changed passwords only: a shorter one already stored still signs in. A first password follows it too.
+      minLength: PASSWORD_MIN_LENGTH,
+      validation: [PASSWORD_PATTERN],
     },
     {
       name: "password_hash",
       type: AdminForthDataTypes.STRING,
+      backendOnly: true,
+      showIn: { all: false },
+    },
+    {
+      // Set at first start only (bootstrapAdmin.ts); a sign-in with that password only sets a new one (firstPassword.ts).
+      name: "password_change_required",
+      type: AdminForthDataTypes.BOOLEAN,
       backendOnly: true,
       showIn: { all: false },
     },

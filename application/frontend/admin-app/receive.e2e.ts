@@ -22,11 +22,13 @@ const backend = http.createServer((req, res) => {
   }));
 });
 await new Promise<void>((resolve) => backend.listen(0, "127.0.0.1", resolve));
-process.env.FIATLESS_BASE_URL = `http://127.0.0.1:${(backend.address() as { port: number }).port}`;
-process.env.FIATLESS_API_KEY = "console-service-key-for-the-test";
 
 const { admin, CONSOLE_CATALOG_INPUT } = await import("./index.js");
 const { initReceiveApi } = await import("./api/receive.js");
+// startAdminApp's backend: the stand-in above, with a key only the test knows.
+(await import("./api/fiatless.js")).useBackend({
+  url: `http://127.0.0.1:${(backend.address() as { port: number }).port}`, key: "console-service-key-for-the-test",
+});
 const { consoleRoleStore, seedConsoleRoles, seedRoleGrants } = await import("./seedRoles.js");
 
 (admin.config.dataSources[0] as { url: string }).url = process.env.CONSOLE_DATABASE_URL!;
@@ -39,7 +41,7 @@ const sql = admin.resource("admin_users").dataConnector.client as {
 };
 const app = express();
 app.use(express.json());
-initReceiveApi(app, admin);
+initReceiveApi(app, admin, "testnet");
 admin.express.serve(app);
 await new Promise<void>((resolve) => admin.express.listen(0, "127.0.0.1", () => resolve()));
 const origin = `http://127.0.0.1:${((admin.express as unknown as { server: http.Server }).server.address() as { port: number }).port}`;

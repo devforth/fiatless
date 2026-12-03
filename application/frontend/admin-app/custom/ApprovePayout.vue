@@ -6,7 +6,7 @@
       </template>
 
       <div class="space-y-3 text-sm text-consoleText">
-        <p v-if="approve">It goes to its lane at once and is sent like any other payout. It cannot be taken back once sent.</p>
+        <p v-if="approve">It is queued at once and sent like any other payout. It cannot be taken back once sent.</p>
         <p v-else>It fails with rejected_by_operator and the merchant is told. Nothing was sent.</p>
         <dl class="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1.5">
           <dt class="s-muted">Payout</dt><dd class="m-0 [overflow-wrap:anywhere] tabular-nums">{{ withdrawalId }}</dd>
@@ -30,6 +30,7 @@ import adminforth from "@/adminforth";
 import { Dialog, Input } from "@/afcl";
 import { checkCountReason } from "./treasuryCount";
 import { parsePayoutDecision, payoutDecisionRefusal } from "./payoutApproval";
+import { consoleReply } from "./shared/api";
 
 const props = defineProps<{ withdrawalId: string; approve: boolean; amount?: string; held?: string }>();
 // decided: approved or rejected; changed: refused, and the payout may have moved.
@@ -56,22 +57,16 @@ async function submit(dialog: { hide: () => void }) {
   sending.value = true;
   failure.value = "";
   try {
-    const response = await fetch(`/admin/api/withdrawals/${encodeURIComponent(props.withdrawalId)}/${props.approve ? "approve" : "reject"}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ reason: reason.value }),
-      cache: "no-store",
-      signal: AbortSignal.timeout(30000),
-    });
-    const answer: unknown = await response.json().catch(() => null);
-    if (response.ok) {
+    const reply = await consoleReply("POST", `/withdrawals/${encodeURIComponent(props.withdrawalId)}/${props.approve ? "approve" : "reject"}`,
+      { reason: reason.value });
+    if (reply.ok) {
       sending.value = false;
       dialog.hide();
       void adminforth.menu.refreshMenuBadges();
       emit("decided");
       return;
     }
-    failure.value = payoutDecisionRefusal(response.status, answer);
+    failure.value = payoutDecisionRefusal(reply.status, reply.body);
   } catch {
     failure.value = "The request did not complete. Reload the page to see whether the payout was decided.";
   }

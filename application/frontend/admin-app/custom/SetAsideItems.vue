@@ -14,6 +14,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useCoreStore } from "@/stores/core";
 import { can } from "./can";
 import { CONSOLE_BASE_URL } from "./consoleUrl";
+import { consolePost } from "./shared/api";
 import AttentionLine from "./AttentionLine.vue";
 import FailPayout from "./FailPayout.vue";
 import { FAIL_PAYOUT_DOOR } from "./failPayout";
@@ -94,20 +95,11 @@ async function retry(item: SetAside) {
   failed.value = null;
   error.value = "";
   try {
-    const response = await fetch(`/admin/api/set-aside-items/${encodeURIComponent(item.id)}/return`, {
-      method: "POST",
-      cache: "no-store",
-      signal: AbortSignal.timeout(30000),
-    });
-    const body: unknown = await response.json().catch(() => null);
-    if (!response.ok) {
-      const stated = (body as { error?: unknown } | null)?.error;
-      throw new Error(typeof stated === "string" && stated !== "" ? stated : `The request failed (${response.status}).`);
-    }
+    await consolePost(`/set-aside-items/${encodeURIComponent(item.id)}/return`);
     emit("returned");
   } catch (cause) {
     failed.value = item.id;
-    error.value = cause instanceof Error ? cause.message : "Could not return the item to its lane.";
+    error.value = cause instanceof Error ? cause.message : "Could not send the item to be tried again.";
   } finally {
     busy.value = null;
   }

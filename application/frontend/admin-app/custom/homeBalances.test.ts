@@ -126,7 +126,7 @@ test("the round-2 marker is gone: Home shows the gap line instead", () => {
   assert.doesNotMatch(page, /uncounted|Top-ups sent straight/);
   const [card] = networkCards(homeBalanceRows([network([asset({ asset_id: "btc", symbol: "BTC", gap: "0.001", gap_state: "countable" })])], named, [], [], NOW), [], null);
   assert.deepEqual(card.notes, [{ text: "0.001 BTC not counted", tone: "warning", title: "0.001 BTC" }]);
-  assert.match(page, /read\("\/admin\/api\/treasury"\)/);
+  assert.match(page, /read\("\/treasury"\)/);
   assert.doesNotMatch(page, /overview\/ledger/, "Home reads the ledger through the treasury read now");
 });
 
@@ -281,7 +281,7 @@ test("the treasury's own movement in is a Top-up and one out is Treasury; each r
   assert.match(page, /treasury: \["wallet_transactions:show", /);
   // Ticked unless this browser remembers it unticked; storage that throws leaves it ticked.
   assert.match(page, /try \{ return localStorage\.getItem\(TREASURY_KEY\) !== "off"; \} catch \{ return true; \}/);
-  assert.match(page, /canBalances\.value && withTreasury\.value \? read\("\/admin\/api\/overview\/latest\/treasury"\)/);
+  assert.match(page, /canBalances\.value && withTreasury\.value \? read\("\/overview\/latest\/treasury"\)/);
 });
 
 test("the treasury's month leaves out an unprovable network and an unpriced asset, with no line naming them", () => {
