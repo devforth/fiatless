@@ -28,8 +28,7 @@ func TestAHistoryPageAfterAPruneReadsPastPrunedBlocksAndHoldsTheOnesItRead(t *te
 	hash := func(position int64) string { return fmt.Sprintf("0x%064x", position) }
 	required, policyID, now := int64(1), uuid.New(), time.Now().UTC()
 	mustCreate(t, db, &models.ConfirmationPolicy{
-		ID: policyID, BlockchainID: fixture.blockchainID, Version: 1,
-		Mode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &required,
+		ID: policyID, BlockchainID: fixture.blockchainID, Version: 1, RequiredConfirmationCount: &required,
 		CreatedBy: "pruned-chain-test", ChangeReason: "fence fixture", ActivatedAt: now, CreatedAt: now,
 	})
 	mustCreate(t, db, &models.ConfirmationPolicyHead{
