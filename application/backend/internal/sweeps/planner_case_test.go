@@ -41,9 +41,10 @@ func TestAnOpenReorgCaseHoldsItsAddress(t *testing.T) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO signed_transaction_intents (id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation,
 			       withdrawal_fencing_token, protocol, protocol_identity, tx_hash, signed_transaction_bytes,
-			       signed_transaction_sha256, signer_key_reference, signed_by, signed_at)
+			       signed_transaction_sha256, signer_key_reference, signed_by, signed_at,
+			       solana_last_valid_block_height, solana_signed_at_block_height, solana_rent_lamports)
 			VALUES (@intent, @sweep, @network, @asset, 1, 1, 'solana', '{}'::jsonb, @hash, '\x01'::bytea, @digest,
-			        'deposit-key', 'planner-test', clock_timestamp())`, names)
+			        'deposit-key', 'planner-test', clock_timestamp(), 2, 1, 0)`, names)
 	})
 	testutil.WithTriggersDisabled(t, f.db, "outbound_canonical_reorg_cases", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `

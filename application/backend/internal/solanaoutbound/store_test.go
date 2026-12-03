@@ -365,7 +365,7 @@ func TestASolanaWithdrawalSignsAndNormalisesItsSignature(t *testing.T) {
 		t.Fatalf("signed the wrong transfer: %+v", f.signer.seen)
 	}
 	if got := f.scalar(t, `
-		SELECT count(*)::text FROM solana_transaction_intents WHERE withdrawal_id = ?
+		SELECT count(*)::text FROM signed_transaction_intents WHERE withdrawal_id = ?
 	`, f.withdrawalID); got != "1" {
 		t.Fatalf("solana intents = %s, want 1", got)
 	}

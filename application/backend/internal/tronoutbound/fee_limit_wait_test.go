@@ -43,9 +43,8 @@ func (f adoptionFixture) usdtPayout(t *testing.T, prices *FeePrices) (trc20Payou
 // The fee limits the payout's transactions carry, read from the signed bytes.
 func (f adoptionFixture) signedFeeLimit(t *testing.T, withdrawalID string) string {
 	t.Helper()
-	rows, err := f.db.Raw(`SELECT signed.signed_transaction_bytes FROM tron_transaction_intents AS intent
-		JOIN signed_transaction_intents AS signed ON signed.id = intent.signed_transaction_intent_id
-		WHERE intent.withdrawal_id = ? ORDER BY signed.signing_generation`, withdrawalID).Rows()
+	rows, err := f.db.Raw(`SELECT signed_transaction_bytes FROM signed_transaction_intents
+		WHERE withdrawal_id = ? ORDER BY signing_generation`, withdrawalID).Rows()
 	if err != nil {
 		t.Fatalf("read the signed transactions: %v", err)
 	}

@@ -82,7 +82,7 @@ func TestTwoTokenPayoutsToOneNewOwnerPostItsRentOnce(t *testing.T) {
 	hashOf := func(id uuid.UUID) string {
 		return f.scalar(t, `SELECT tx_hash FROM signed_transaction_intents WHERE withdrawal_id = ?`, id)
 	}
-	if node.sent != 2 || f.scalar(t, `SELECT string_agg(rent_lamports::text, ',') FROM solana_transaction_intents
+	if node.sent != 2 || f.scalar(t, `SELECT string_agg(solana_rent_lamports::text, ',') FROM signed_transaction_intents
 		WHERE withdrawal_id IN (?, ?)`, first, second) != "2039280,2039280" {
 		t.Fatalf("premise: %d sends, want both payouts signed to open the account", node.sent)
 	}

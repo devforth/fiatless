@@ -266,10 +266,8 @@ func TestTronPreparePersistsExactlyOneSignedTransaction(t *testing.T) {
 		t.Fatalf("signed intents = %d, want exactly 1", got)
 	}
 	if got := fixture.scalar(t, `
-		SELECT count(*) FROM tron_transaction_intents AS intent
-		  JOIN signed_transaction_intents AS signed ON signed.id = intent.signed_transaction_intent_id
-		 WHERE intent.withdrawal_id = ? AND intent.expiration > signed.signed_at
-		   AND intent.contract_address IS NULL
+		SELECT count(*) FROM signed_transaction_intents
+		 WHERE withdrawal_id = ? AND tron_expiration > signed_at AND tron_contract_address IS NULL
 	`, fixture.withdrawalID); got != 1 {
 		t.Fatalf("Tron replay parameters = %d, want exactly 1", got)
 	}
@@ -298,30 +296,21 @@ func TestTronRefusesASecondLiveSigning(t *testing.T) {
 		t.Fatalf("first signing: %v", err)
 	}
 
-	secondIntent := uuid.New()
-	if err := fixture.db.Exec(`
+	err := fixture.db.Exec(`
 		INSERT INTO signed_transaction_intents (
 			id, withdrawal_id, blockchain_id, chain_asset_id,
 			signing_generation, withdrawal_fencing_token, protocol,
 			protocol_identity, tx_hash, signed_transaction_bytes,
 			signed_transaction_sha256, signer_key_reference,
-			signed_by, signed_at
+			signed_by, signed_at, tron_expiration
 		) VALUES (?, ?, ?, ?, ?, ?, 'tron', '{}'::jsonb, ?, ?, ?,
-			?, ?, now())
-	`, secondIntent, fixture.withdrawalID,
+			?, ?, now(), now() + interval '1 minute')
+	`, uuid.New(), fixture.withdrawalID,
 		fixture.blockchainID, fixture.assetID, execution.Lease.AttemptCount+1,
-		execution.Lease.FencingToken, "0x"+strings.Repeat("b", 64),
+		execution.Lease.FencingToken, strings.Repeat("b", 64),
 		[]byte("second-signed-bytes"), make([]byte, 32),
 		"local-chain-signer-binding-v1:"+fixture.blockchainID.String(),
-		execution.Lease.Owner).Error; err != nil {
-		t.Fatalf("seed second signed intent: %v", err)
-	}
-
-	err := fixture.db.Exec(`
-		INSERT INTO tron_transaction_intents (
-			signed_transaction_intent_id, withdrawal_id, blockchain_id, expiration
-		) VALUES (?, ?, ?, now() + interval '1 minute')
-	`, secondIntent, fixture.withdrawalID, fixture.blockchainID).Error
+		execution.Lease.Owner).Error
 	if err == nil {
 		t.Fatal("a second Tron transaction was accepted while the first was still live")
 	}
@@ -329,7 +318,7 @@ func TestTronRefusesASecondLiveSigning(t *testing.T) {
 		t.Fatalf("second signing error = %v", err)
 	}
 	if got := fixture.scalar(t, `
-		SELECT count(*) FROM tron_transaction_intents WHERE withdrawal_id = ?
+		SELECT count(*) FROM signed_transaction_intents WHERE withdrawal_id = ?
 	`, fixture.withdrawalID); got != 1 {
 		t.Fatalf("Tron intents = %d, want exactly 1", got)
 	}
@@ -363,11 +352,11 @@ func TestTronExpiredTransactionBecomesAProvenNonSend(t *testing.T) {
 	}
 
 	if err := fixture.db.Exec(`
-		UPDATE tron_transaction_intents
-		   SET expiration = expiration
+		UPDATE signed_transaction_intents
+		   SET tron_expiration = tron_expiration
 		 WHERE withdrawal_id = ?
 	`, fixture.withdrawalID).Error; postgresCode(err) != "55000" ||
-		!strings.Contains(err.Error(), "Tron transaction intents are immutable") {
+		!strings.Contains(err.Error(), "signed transaction identity and bytes are immutable") {
 		t.Fatalf("Tron replay parameters are mutable: %v", err)
 	}
 	expireTronTransaction(t, fixture)
@@ -402,7 +391,7 @@ func TestTronExpiredTransactionBecomesAProvenNonSend(t *testing.T) {
 		t.Fatalf("re-signing after a proven non-send: %v", err)
 	}
 	if got := fixture.scalar(t, `
-		SELECT count(*) FROM tron_transaction_intents WHERE withdrawal_id = ?
+		SELECT count(*) FROM signed_transaction_intents WHERE withdrawal_id = ?
 	`, fixture.withdrawalID); got != 2 {
 		t.Fatalf("Tron intents = %d, want the dead one and its replacement", got)
 	}
@@ -497,10 +486,10 @@ func TestTronClaimIgnoresNetworksWithoutTheCanonicalRuntime(t *testing.T) {
 // The proof reads the newest canonical block_time, so age the expiration behind it with triggers off.
 func expireTronTransaction(t *testing.T, fixture tronOutboundFixture) {
 	t.Helper()
-	testutil.WithTriggersDisabled(t, fixture.db, "tron_transaction_intents", func(tx *gorm.DB) {
+	testutil.WithTriggersDisabled(t, fixture.db, "signed_transaction_intents", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
-			UPDATE tron_transaction_intents
-			   SET expiration = clock_timestamp() - interval '1 second'
+			UPDATE signed_transaction_intents
+			   SET tron_expiration = clock_timestamp() - interval '1 second'
 			 WHERE withdrawal_id = ?`, fixture.withdrawalID)
 	})
 	testutil.MustExec(t, fixture.db, `

@@ -155,9 +155,7 @@ func (s *Store) PrepareSignedTransaction(
 				"last_ledger_sequence": lastLedger,
 			},
 			Principal: principalHold, Fee: feeHold, KeyReference: outbound.KeyReference(signer, lease.BlockchainID),
-			Sidecar: func(tx *gorm.DB, prepared outbound.Prepared) error {
-				return insertXRPLIntent(tx, prepared, execution, request.FeeDrops, sequence, lastLedger)
-			},
+			Columns: intentColumns(execution, request.FeeDrops, sequence, lastLedger),
 		}, nil
 	})
 	if err != nil {
@@ -270,33 +268,29 @@ func allocateAccountSequence(
 	}
 	result := tx.Raw(`
 		WITH held AS (
-		    SELECT DISTINCT other.account_sequence AS sequence
-		      FROM xrpl_transaction_intents AS other
+		    SELECT DISTINCT other.xrpl_account_sequence AS sequence
+		      FROM signed_transaction_intents AS other
 		     WHERE other.blockchain_id = @blockchain
-		       AND other.source_address = @source
+		       AND other.xrpl_source_address = @source
 		       AND other.withdrawal_id <> @withdrawal
-		       AND other.account_sequence >= @node
+		       AND other.xrpl_account_sequence >= @node
 		       AND (NOT EXISTS (
 		                SELECT 1
 		                  FROM chain_sync_checkpoints AS checkpoint
 		                 WHERE checkpoint.blockchain_id = other.blockchain_id
 		                   AND checkpoint.stream = 'live:xrpl:canonical:v1'
-		                   AND checkpoint.next_position > other.last_ledger_sequence)
+		                   AND checkpoint.next_position > other.xrpl_last_ledger_sequence)
 		            OR EXISTS (
 		                SELECT 1
-		                  FROM signed_transaction_intents AS signed
-		                  JOIN chain_transactions AS landed
-		                    ON landed.blockchain_id = signed.blockchain_id
-		                   AND landed.tx_hash = signed.tx_hash
-		                   AND landed.state <> 'reverted'
-		                 WHERE signed.id = other.signed_transaction_intent_id))
+		                  FROM chain_transactions AS landed
+		                 WHERE landed.blockchain_id = other.blockchain_id
+		                   AND landed.tx_hash = other.tx_hash
+		                   AND landed.state <> 'reverted'))
 		)
 		SELECT COALESCE(
 		    -- The newest signing is the live one: a sequence it re-signed below may sit beside a dead, higher one.
-		    (SELECT mine.account_sequence
-		       FROM xrpl_transaction_intents AS mine
-		       JOIN signed_transaction_intents AS generation
-		         ON generation.id = mine.signed_transaction_intent_id
+		    (SELECT mine.xrpl_account_sequence
+		       FROM signed_transaction_intents AS mine
 		      WHERE mine.withdrawal_id = @withdrawal
 		        AND mine.blockchain_id = @blockchain
 		        AND NOT EXISTS (
@@ -310,7 +304,7 @@ func allocateAccountSequence(
 		               AND signed.blockchain_id = @blockchain
 		               AND signed.protocol = 'xrpl')
 		        AND NOT xrpl_signed_send_is_provably_absent(@withdrawal, @blockchain)
-		      ORDER BY generation.signing_generation DESC
+		      ORDER BY mine.signing_generation DESC
 		      LIMIT 1),
 		    (SELECT min(candidate.sequence)
 		       FROM (SELECT @node AS sequence
@@ -363,43 +357,42 @@ func checkUsedSequences(
 		Pending  bool      `gorm:"column:pending"`
 	}
 	if err := tx.Raw(`
-		SELECT mine.signed_transaction_intent_id AS intent_id,
-		       mine.account_sequence < @sequence AS used,
+		SELECT mine.id AS intent_id,
+		       mine.xrpl_account_sequence < @sequence AS used,
 		       -- the node answered from before the window closed, or another payout's send there may still land
-		       @ledger < mine.last_ledger_sequence OR EXISTS (
-		           SELECT 1 FROM xrpl_transaction_intents AS other
+		       @ledger < mine.xrpl_last_ledger_sequence OR EXISTS (
+		           SELECT 1 FROM signed_transaction_intents AS other
 		            WHERE other.blockchain_id = mine.blockchain_id
-		              AND other.source_address = mine.source_address
-		              AND other.account_sequence = mine.account_sequence
+		              AND other.xrpl_source_address = mine.xrpl_source_address
+		              AND other.xrpl_account_sequence = mine.xrpl_account_sequence
 		              AND other.withdrawal_id <> mine.withdrawal_id
 		              AND NOT EXISTS (
 		                  SELECT 1 FROM chain_sync_checkpoints AS checkpoint
 		                   WHERE checkpoint.blockchain_id = other.blockchain_id
 		                     AND checkpoint.stream = 'live:xrpl:canonical:v1'
-		                     AND checkpoint.next_position > other.last_ledger_sequence + 1)) AS pending
-		  FROM xrpl_transaction_intents AS mine
+		                     AND checkpoint.next_position > other.xrpl_last_ledger_sequence + 1)) AS pending
+		  FROM signed_transaction_intents AS mine
 		 WHERE mine.withdrawal_id = @withdrawal
 		   AND mine.blockchain_id = @blockchain
 		   AND xrpl_signed_send_is_provably_absent(@withdrawal, @blockchain)
 		   -- no other payout's send that landed used it
 		   AND NOT EXISTS (
 		       SELECT 1
-		         FROM xrpl_transaction_intents AS other
-		         JOIN signed_transaction_intents AS signed ON signed.id = other.signed_transaction_intent_id
+		         FROM signed_transaction_intents AS other
 		         JOIN chain_transactions AS landed
-		           ON landed.blockchain_id = signed.blockchain_id
-		          AND landed.tx_hash = signed.tx_hash
+		           ON landed.blockchain_id = other.blockchain_id
+		          AND landed.tx_hash = other.tx_hash
 		          AND landed.state <> 'reverted'
 		        WHERE other.blockchain_id = mine.blockchain_id
-		          AND other.source_address = mine.source_address
-		          AND other.account_sequence = mine.account_sequence
+		          AND other.xrpl_source_address = mine.xrpl_source_address
+		          AND other.xrpl_account_sequence = mine.xrpl_account_sequence
 		          AND other.withdrawal_id <> mine.withdrawal_id)
 		   -- nor did an operator rule on it
 		   AND NOT EXISTS (
 		       SELECT 1 FROM outbound_reconciliation_cases AS ruled
-		        WHERE ruled.signed_transaction_intent_id = mine.signed_transaction_intent_id
+		        WHERE ruled.signed_transaction_intent_id = mine.id
 		          AND ruled.status IN ('resolved', 'cancelled'))
-		 ORDER BY mine.account_sequence
+		 ORDER BY mine.xrpl_account_sequence
 	`, map[string]any{
 		"withdrawal": withdrawalID, "blockchain": blockchainID,
 		"sequence": nodeSequence, "ledger": nodeLedger,
@@ -422,32 +415,18 @@ func checkUsedSequences(
 }
 
 // The trigger admits a second intent only at the same sequence or once the previous is provably absent.
-func insertXRPLIntent(
-	tx *gorm.DB, prepared outbound.Prepared, execution Execution, feeDrops int64,
-	sequence, lastLedger uint32,
-) error {
+func intentColumns(execution Execution, feeDrops int64, sequence, lastLedger uint32) map[string]any {
+	columns := map[string]any{
+		"xrpl_account_sequence": sequence, "xrpl_last_ledger_sequence": lastLedger,
+		"xrpl_source_address": execution.SourceAddress, "xrpl_destination_address": execution.DestinationAddress,
+		"xrpl_fee_drops": feeDrops,
+	}
 	// Exactly one amount form per row (ck_xrpl_transaction_intents_one_amount).
-	var drops, currency, issuer, value any
 	if execution.IsIssued() {
-		currency, issuer, value = execution.IssuedCurrency, execution.IssuedIssuer, execution.Amount
+		columns["xrpl_issued_currency"], columns["xrpl_issued_issuer"] = execution.IssuedCurrency, execution.IssuedIssuer
+		columns["xrpl_issued_value"] = execution.Amount
 	} else {
-		drops = execution.AmountDrops
+		columns["xrpl_amount_drops"] = execution.AmountDrops
 	}
-	result := tx.Exec(`
-		INSERT INTO xrpl_transaction_intents (
-			signed_transaction_intent_id, withdrawal_id, blockchain_id,
-			account_sequence, last_ledger_sequence, source_address, destination_address,
-			amount_drops, issued_currency, issued_issuer, issued_value, fee_drops
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::numeric, ?)
-	`, prepared.SignedTransactionIntentID, execution.Lease.WithdrawalID,
-		execution.Lease.BlockchainID, sequence, lastLedger,
-		execution.SourceAddress, execution.DestinationAddress,
-		drops, currency, issuer, value, feeDrops)
-	if result.Error != nil {
-		return fmt.Errorf("persist XRPL transaction intent: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return errors.New("persist XRPL transaction intent: no row inserted")
-	}
-	return nil
+	return columns
 }

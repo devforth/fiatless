@@ -125,8 +125,8 @@ func (f *fixture) splRequest(height, lastValid uint64, rent int64) SigningReques
 func (f *fixture) intentScalar(t *testing.T, column string) string {
 	t.Helper()
 	return f.scalar(t, `
-		SELECT COALESCE(`+column+`::text, '<null>')
-		  FROM solana_transaction_intents WHERE withdrawal_id = ?`, f.withdrawalID)
+		SELECT COALESCE(solana_`+column+`::text, '<null>')
+		  FROM signed_transaction_intents WHERE withdrawal_id = ?`, f.withdrawalID)
 }
 
 func TestADisabledAssetIsNotAdmittedForSigning(t *testing.T) {

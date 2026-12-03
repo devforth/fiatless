@@ -96,36 +96,27 @@ type solanaIntent struct {
 func (f *solanaIntentFixture) sign(t *testing.T, intent solanaIntent) error {
 	t.Helper()
 	f.generation++
-	intentID := uuid.New()
 	digest := make([]byte, 32)
 	digest[0] = intent.seed
 	var feePayer any = solanaSource
 	if intent.feePayer != nil {
 		feePayer = intent.feePayer
 	}
-	if err := f.db.Exec(`
+	return f.db.Exec(`
 		INSERT INTO signed_transaction_intents (
 			id, withdrawal_id, blockchain_id, chain_asset_id,
 			signing_generation, withdrawal_fencing_token, protocol,
 			protocol_identity, tx_hash, signed_transaction_bytes,
 			signed_transaction_sha256, signer_key_reference,
-			signed_by, signed_at
-		) VALUES (?, ?, ?, ?, ?, ?, 'solana', '{}'::jsonb, ?, ?, ?,
-			?, ?, now())
-	`, intentID, f.withdrawalID, f.blockchainID,
-		f.assetID, f.generation, f.fence,
-		"0x"+strings.Repeat("0", 63)+string("0123456789abcdef"[intent.seed%16]),
+			signed_by, signed_at, solana_last_valid_block_height, solana_signed_at_block_height,
+			solana_fee_payer_address, solana_token_mint, solana_rent_lamports
+		) VALUES (gen_random_uuid(), ?, ?, ?, ?, ?, 'solana', '{}'::jsonb, ?, ?, ?,
+			?, ?, now(), ?, ?, ?, NULLIF(?, ''), 0)
+	`, f.withdrawalID, f.blockchainID,
+		f.assetID, f.generation, f.fence, strings.Repeat("5", 86)+string('1'+rune(intent.seed)),
 		[]byte{intent.seed, 0x03}, digest,
-		"local-chain-signer-binding-v1:"+f.blockchainID.String(), f.owner).Error; err != nil {
-		t.Fatalf("seed the signed transaction intent: %v", err)
-	}
-
-	return f.db.Exec(`
-		INSERT INTO solana_transaction_intents (
-			signed_transaction_intent_id, withdrawal_id, blockchain_id,
-			last_valid_block_height, signed_at_block_height, fee_payer_address, token_mint
-		) VALUES (?, ?, ?, ?, ?, ?, NULLIF(?, ''))
-	`, intentID, f.withdrawalID, f.blockchainID, intent.lastValid, intent.signedAtHeight, feePayer, intent.mint).Error
+		"local-chain-signer-binding-v1:"+f.blockchainID.String(), f.owner,
+		intent.lastValid, intent.signedAtHeight, feePayer, intent.mint).Error
 }
 
 // The asset decides the shape: a native payout's intent names no mint, or it would read as a token transfer.
@@ -158,7 +149,7 @@ func (f *solanaIntentFixture) count(t *testing.T) int64 {
 	t.Helper()
 	var total int64
 	if err := f.db.Raw(`
-		SELECT count(*) FROM solana_transaction_intents WHERE withdrawal_id = ?
+		SELECT count(*) FROM signed_transaction_intents WHERE withdrawal_id = ?
 	`, f.withdrawalID).Row().Scan(&total); err != nil {
 		t.Fatalf("count intents: %v", err)
 	}
@@ -253,8 +244,8 @@ func TestASolanaIntentIsImmutable(t *testing.T) {
 		t.Fatalf("sign: %v", err)
 	}
 	for name, query := range map[string]string{
-		"update": `UPDATE solana_transaction_intents SET rent_lamports = 1 WHERE withdrawal_id = ?`,
-		"delete": `DELETE FROM solana_transaction_intents WHERE withdrawal_id = ?`,
+		"update": `UPDATE signed_transaction_intents SET solana_rent_lamports = 1 WHERE withdrawal_id = ?`,
+		"delete": `DELETE FROM signed_transaction_intents WHERE withdrawal_id = ?`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := f.db.Exec(query, f.withdrawalID).Error

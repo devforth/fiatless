@@ -70,11 +70,11 @@ func seedPendingCase(t *testing.T, db *gorm.DB) attentionCaseFixture {
 			id, withdrawal_id, blockchain_id, chain_asset_id,
 			signing_generation, withdrawal_fencing_token, protocol, protocol_identity,
 			tx_hash, signed_transaction_bytes, signed_transaction_sha256,
-			signer_key_reference, signed_by, signed_at
+			signer_key_reference, signed_by, signed_at, tron_expiration
 		) VALUES (?, ?, ?, ?, 1, ?, 'tron', '{"ref_block_bytes":"4f21"}'::jsonb,
-		          ?, ?, ?, 'kms://test/treasury', ?, clock_timestamp())`,
+		          ?, ?, ?, 'kms://test/treasury', ?, clock_timestamp(), clock_timestamp())`,
 		intentID, withdrawalID, blockchainID, assetID, fence,
-		"0x"+strings.Repeat("ab", 32), signedBytes, digest[:], owner)
+		strings.Repeat("ab", 32), signedBytes, digest[:], owner)
 
 	caseID := uuid.New()
 	testutil.MustExec(t, db, `

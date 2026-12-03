@@ -185,7 +185,7 @@ func TestVerifySignedPaymentRefusesEveryFieldItWasNotAsked(t *testing.T) {
 	}
 }
 
-// Through the lane's own entry point: each lie is refused and leaves no intent, hold or sidecar.
+// Through the lane's own entry point: each lie is refused and leaves no intent or hold.
 func TestAWithdrawalRefusesSignedBytesThatAreNotItsPayment(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -203,11 +203,9 @@ func TestAWithdrawalRefusesSignedBytesThatAreNotItsPayment(t *testing.T) {
 		if !errors.Is(err, ErrSigningFailed) || !strings.Contains(err.Error(), lie.refusal) {
 			t.Fatalf("a lie that should be refused with %q: %v", lie.refusal, err)
 		}
-		for _, table := range []string{"signed_transaction_intents", "xrpl_transaction_intents"} {
-			if got := f.scalar(t, `SELECT count(*)::text FROM `+table+` WHERE withdrawal_id = ?`,
-				f.withdrawalID); got != "0" {
-				t.Fatalf("the lie refused with %q left %s rows in %s", lie.refusal, got, table)
-			}
+		if got := f.scalar(t, `SELECT count(*)::text FROM signed_transaction_intents WHERE withdrawal_id = ?`,
+			f.withdrawalID); got != "0" {
+			t.Fatalf("the lie refused with %q left %s signed intents", lie.refusal, got)
 		}
 		if got := f.activeHolds(t); got != "0" {
 			t.Fatalf("the lie refused with %q left %s active holds", lie.refusal, got)

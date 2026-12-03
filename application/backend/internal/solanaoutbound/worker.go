@@ -212,9 +212,9 @@ func (s *Store) RecoverExpired(
 			   -- (1) every intent for this withdrawal has aged out. ALL, not any:
 			   -- one still-valid blockhash means a transaction that can still land.
 			   AND NOT EXISTS (
-			       SELECT 1 FROM solana_transaction_intents AS live
+			       SELECT 1 FROM signed_transaction_intents AS live
 			        WHERE live.withdrawal_id = withdrawal.id
-			          AND live.last_valid_block_height >= ?
+			          AND live.solana_last_valid_block_height >= ?
 			   )
 			   -- (2) nothing on chain carries any of their hashes. A reverted
 			   -- transaction is one a reorg dropped, and with the window closed
@@ -233,9 +233,9 @@ func (s *Store) RecoverExpired(
 			   -- could have appeared in, the one past the expiry included: the
 			   -- cluster still takes the transaction there.
 			   AND NOT EXISTS (
-			       SELECT 1 FROM solana_transaction_intents AS unread
+			       SELECT 1 FROM signed_transaction_intents AS unread
 			        WHERE unread.withdrawal_id = withdrawal.id
-			          AND unread.last_valid_block_height >= ?
+			          AND unread.solana_last_valid_block_height >= ?
 			   )
 			   -- and the watermark that horizon was measured at is still the
 			   -- scanner's own. A reorg rewinds the checkpoint, which un-reads

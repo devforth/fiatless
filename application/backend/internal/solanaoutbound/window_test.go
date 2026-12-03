@@ -81,11 +81,9 @@ func TestTheWorkerSignsUnderTheScannersNewestBlock(t *testing.T) {
 	})
 	got := f.scalar(t, `
 		SELECT status || '/' || attempt_count || '/' ||
-		       (SELECT (signed.protocol_identity ->> 'recent_blockhash') || '@' || intent.signed_at_block_height || '-' ||
-		               intent.last_valid_block_height
-		          FROM solana_transaction_intents AS intent
-		          JOIN signed_transaction_intents AS signed ON signed.id = intent.signed_transaction_intent_id
-		         WHERE intent.withdrawal_id = w.id)
+		       (SELECT (signed.protocol_identity ->> 'recent_blockhash') || '@' || signed.solana_signed_at_block_height ||
+		               '-' || signed.solana_last_valid_block_height
+		          FROM signed_transaction_intents AS signed WHERE signed.withdrawal_id = w.id)
 		  FROM withdrawals AS w WHERE id = ?`, f.withdrawalID)
 	if want := "broadcast/1/" + blockhash + "@100003-100153"; got != want || node.sent != 1 {
 		t.Fatalf("status/attempts/window = %s with %d sends, want %s with one", got, node.sent, want)

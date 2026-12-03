@@ -258,6 +258,7 @@ func (f *kindsFixture) signedFor(t *testing.T, lease Lease, fee string) Signed {
 		Wire: wire, TxHash: hex.EncodeToString(wire), Identity: map[string]any{"kinds_test": true},
 		Fee:          Hold{Purpose: "network_fee", AccountID: f.nativeAccount, AssetID: f.native, Amount: exact(t, fee)},
 		KeyReference: TreasuryKeyReference(f.network),
+		Columns:      map[string]any{"tron_expiration": time.Now().Add(time.Minute)},
 	}
 	if row.Kind == string(models.WithdrawalKindSweep) {
 		signed.KeyReference = DepositKey{WalletID: *row.Source}.Reference()

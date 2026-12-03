@@ -46,10 +46,8 @@ func TestATronNativeSweepIsSignedByItsDepositKeyAndHoldsOnlyItsBandwidth(t *test
 		t.Fatalf("the intent names the key %q, want the deposit wallet's", got)
 	}
 	if got := f.text(t, `
-		SELECT extract(epoch FROM tron.expiration - intent.signed_at)::text
-		  FROM tron_transaction_intents AS tron
-		  JOIN signed_transaction_intents AS intent ON intent.id = tron.signed_transaction_intent_id
-		 WHERE tron.withdrawal_id = ?`, sweep); got != "60.000000" {
+		SELECT extract(epoch FROM tron_expiration - signed_at)::text
+		  FROM signed_transaction_intents WHERE withdrawal_id = ?`, sweep); got != "60.000000" {
 		t.Fatalf("the sweep signed for %s s, want the payout's 60", got)
 	}
 }
@@ -337,7 +335,7 @@ func TestATronSweepIsSentOnceUntilTronscanAgreesItsSendIsAbsent(t *testing.T) {
 		t.Fatalf("after the unanswered send the sweep = %q, want %q", got, signing)
 	}
 	var expiration, lease time.Time
-	if err := f.db.Raw(`SELECT expiration FROM tron_transaction_intents WHERE withdrawal_id = ?`, sweep).
+	if err := f.db.Raw(`SELECT tron_expiration FROM signed_transaction_intents WHERE withdrawal_id = ?`, sweep).
 		Scan(&expiration).Error; err != nil {
 		t.Fatal(err)
 	}

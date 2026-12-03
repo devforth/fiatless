@@ -602,7 +602,7 @@ func TestOpenWindowWithoutInclusionStaysParked(t *testing.T) {
 		t.Fatalf("active reservations = %d, want both untouched", got)
 	}
 	if got := fixture.scalar(t, `
-		SELECT count(*) FROM tron_transaction_intents WHERE withdrawal_id = ?
+		SELECT count(*) FROM signed_transaction_intents WHERE withdrawal_id = ?
 	`, fixture.withdrawalID); got != 1 {
 		t.Fatalf("Tron intents = %d, want only the one that is still live", got)
 	}

@@ -11,11 +11,6 @@ import (
 // A CHECK admits a row when it evaluates to NULL, and comparing a NULL column yields NULL. Each entry
 // is a nullable column compared with no arm requiring it, with the reason it is safe or latent.
 var nullHoleExemptions = map[string]string{
-	// Safe: a shape constraint on the same table decides presence; the column CHECK only decides format.
-	"solana_transaction_intents.solana_transaction_intents_token_mint_check.token_mint": "" +
-		"ck_solana_transaction_intents_asset_shape requires token_mint IS NOT NULL on the " +
-		"SPL arm and IS NULL on the native arm",
-
 	// Latent: a transaction in a block with no required position passes. The canonical writer and the confirmation
 	// worker write both together, and a reverted one clears both; requiring it waits for every fixture to say it.
 	"chain_transactions.ck_chain_transactions_calculation_shape.required_position": "" +

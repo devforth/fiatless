@@ -97,7 +97,7 @@ func (f adoptionFixture) shortWindowWorker(t *testing.T, store *Store, node Node
 func (f adoptionFixture) passTheWindow(t *testing.T) {
 	t.Helper()
 	var expiration, leaseEnd time.Time
-	if err := f.db.Raw(`SELECT max(expiration) FROM tron_transaction_intents WHERE withdrawal_id = ?`,
+	if err := f.db.Raw(`SELECT max(tron_expiration) FROM signed_transaction_intents WHERE withdrawal_id = ?`,
 		f.withdrawalID).Scan(&expiration).Error; err != nil {
 		t.Fatalf("read the expiration: %v", err)
 	}

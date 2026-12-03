@@ -15,25 +15,21 @@ func TestATronIntentExpiresAtMostADayAfterItWasSigned(t *testing.T) {
 	t.Parallel()
 	f := seedTronOutboundFixture(t)
 	execution := f.claim(t)
-	intentID := uuid.New()
-	testutil.MustExec(t, f.db, `
-		INSERT INTO signed_transaction_intents (
-			id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token, protocol,
-			protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256, signer_key_reference,
-			signed_by, signed_at
-		) VALUES (?, ?, ?, ?, ?, ?, 'tron', '{}'::jsonb, ?, ?, ?, ?, ?, now())`,
-		intentID, f.withdrawalID, f.blockchainID, f.assetID, execution.Lease.AttemptCount,
-		execution.Lease.FencingToken, strings.Repeat("c", 64), []byte("day-test"), make([]byte, 32),
-		"local-chain-signer-binding-v1:"+f.blockchainID.String(), execution.Lease.Owner)
-	sidecar := func(past string) error {
+	sign := func(past string) error {
 		return f.db.Exec(`
-			INSERT INTO tron_transaction_intents (signed_transaction_intent_id, withdrawal_id, blockchain_id, expiration)
-			SELECT id, withdrawal_id, blockchain_id, signed_at + interval '24 hours' + ?::interval
-			  FROM signed_transaction_intents WHERE id = ?`, past, intentID).Error
+			INSERT INTO signed_transaction_intents (
+				id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token, protocol,
+				protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256, signer_key_reference,
+				signed_by, signed_at, tron_expiration
+			) VALUES (gen_random_uuid(), ?, ?, ?, ?, ?, 'tron', '{}'::jsonb, ?, ?, ?, ?, ?, now(),
+			          now() + interval '24 hours' + ?::interval)`,
+			f.withdrawalID, f.blockchainID, f.assetID, execution.Lease.AttemptCount,
+			execution.Lease.FencingToken, strings.Repeat("c", 64), []byte("day-test"), make([]byte, 32),
+			"local-chain-signer-binding-v1:"+f.blockchainID.String(), execution.Lease.Owner, past).Error
 	}
-	testutil.RequireRefusal(t, sidecar("1 microsecond"), "23514", "tron_intent_expires_within_a_day",
+	testutil.RequireRefusal(t, sign("1 microsecond"), "23514", "tron_intent_expires_within_a_day",
 		"an expiration a day and a microsecond past signing")
-	if err := sidecar("0"); err != nil {
+	if err := sign("0"); err != nil {
 		t.Fatalf("control: an expiration exactly a day past signing: %v", err)
 	}
 }
@@ -61,9 +57,9 @@ func TestASweepIsPaidByTheTransferFromItsDepositAddress(t *testing.T) {
 			INSERT INTO signed_transaction_intents (
 				id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token, protocol,
 				protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256, signer_key_reference,
-				signed_by, signed_at
+				signed_by, signed_at, tron_expiration
 			) VALUES (gen_random_uuid(), ?, ?, ?, 1, 1, 'tron', '{}'::jsonb, ?, '\x01', ?, 'key', 'sweep-test',
-			        now())`, sweep, f.blockchainID, f.assetID, txHash, make([]byte, 32))
+			        now(), now())`, sweep, f.blockchainID, f.assetID, txHash, make([]byte, 32))
 	})
 	transaction := f.observeTronInclusion(t, txHash, 270_000)
 	var movement string

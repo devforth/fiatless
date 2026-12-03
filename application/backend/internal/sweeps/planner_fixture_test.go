@@ -195,15 +195,12 @@ func runtimeConnection(t *testing.T, db *gorm.DB) *gorm.DB {
 
 func (f *plannerFixture) hash(t *testing.T, spell func(chainhash.Protocol, string) (string, error), fill string) string {
 	t.Helper()
-	width := 64
-	if f.seed.protocol == chainhash.Solana {
-		width = 128
-	}
-	raw := strings.Repeat(fill, width/len(fill))
-	if f.seed.protocol != chainhash.Tron && f.seed.protocol != chainhash.XRPL {
-		return "0x" + raw
-	}
+	raw := strings.Repeat(fill, 64/len(fill))
 	spelled, err := spell(f.seed.protocol, raw)
+	if err != nil {
+		// Solana's transaction is named by its 64-byte signature.
+		spelled, err = spell(f.seed.protocol, raw+raw)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

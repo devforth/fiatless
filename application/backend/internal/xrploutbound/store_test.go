@@ -262,7 +262,7 @@ func TestAnXRPLWithdrawalSignsWithTheFieldsItChose(t *testing.T) {
 		t.Fatalf("tx hash %q is not rippled's bare uppercase hex", prepared.TxHash)
 	}
 	if got := f.scalar(t, `
-		SELECT count(*)::text FROM xrpl_transaction_intents WHERE withdrawal_id = ?
+		SELECT count(*)::text FROM signed_transaction_intents WHERE withdrawal_id = ?
 	`, f.withdrawalID); got != "1" {
 		t.Fatalf("xrpl intents = %s, want 1", got)
 	}
@@ -384,11 +384,10 @@ func (f *fixture) observeOutcomeAt(
 		Tag         *int64  `gorm:"column:destination_tag"`
 	}
 	if err := f.db.Raw(`
-		SELECT intent.destination_address, withdrawal.destination_tag
-		  FROM xrpl_transaction_intents AS intent
-		  JOIN signed_transaction_intents AS signed ON signed.id = intent.signed_transaction_intent_id
-		  JOIN withdrawals AS withdrawal ON withdrawal.id = signed.withdrawal_id
-		 WHERE signed.tx_hash = ?`, txHash).Scan(&named).Error; err != nil {
+		SELECT intent.xrpl_destination_address AS destination_address, withdrawal.destination_tag
+		  FROM signed_transaction_intents AS intent
+		  JOIN withdrawals AS withdrawal ON withdrawal.id = intent.withdrawal_id
+		 WHERE intent.tx_hash = ?`, txHash).Scan(&named).Error; err != nil {
 		t.Fatalf("read the signed payment's destination: %v", err)
 	}
 	metadata, err := json.Marshal(map[string]*int64{"destination_tag": named.Tag})

@@ -473,10 +473,7 @@ func (s *Store) PrepareSignedSweep(
 				Purpose: "account_rent", AccountID: account, AssetID: execution.NativeChainAssetID, Amount: rent,
 			}}
 		}
-		held.Sidecar = func(tx *gorm.DB, prepared outbound.Prepared) error {
-			return insertSolanaIntent(tx, prepared.SignedTransactionIntentID, lease, execution.Mint, window,
-				execution.DestinationAddress, request.RentLamports)
-		}
+		held.Columns = intentColumns(execution.Mint, window, execution.DestinationAddress, request.RentLamports)
 		wire = signed.WireBytes()
 		return held, nil
 	})

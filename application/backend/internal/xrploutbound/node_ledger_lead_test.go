@@ -36,7 +36,7 @@ func TestASigningWindowNeverStartsFarPastTheScannersLedger(t *testing.T) {
 					t.Fatalf("a node at %d against a scanner at 1000 = %v after %d signings, want refused unsigned",
 						tc.node, err, f.signer.seq)
 				}
-				if got := f.scalar(t, `SELECT count(*)::text FROM xrpl_transaction_intents WHERE withdrawal_id = ?`,
+				if got := f.scalar(t, `SELECT count(*)::text FROM signed_transaction_intents WHERE withdrawal_id = ?`,
 					f.withdrawalID); got != "0" {
 					t.Fatalf("%s intents held a sequence", got)
 				}
@@ -45,7 +45,7 @@ func TestASigningWindowNeverStartsFarPastTheScannersLedger(t *testing.T) {
 			if err != nil || prepared.LastLedgerSequence != tc.lastLedger {
 				t.Fatalf("signed until %d (%v), want %d", prepared.LastLedgerSequence, err, tc.lastLedger)
 			}
-			if got := f.scalar(t, `SELECT last_ledger_sequence::text FROM xrpl_transaction_intents
+			if got := f.scalar(t, `SELECT xrpl_last_ledger_sequence::text FROM signed_transaction_intents
 				 WHERE withdrawal_id = ?`, f.withdrawalID); got != strconv.FormatUint(uint64(tc.lastLedger), 10) {
 				t.Fatalf("the recorded window ends at ledger %s, want the %d signed", got, tc.lastLedger)
 			}
@@ -136,8 +136,8 @@ func TestAPayoutWaitsUnchargedWhileItsNodeIsFarPastTheScanner(t *testing.T) {
 			t.Fatalf("once the node is back: %v", err)
 		}
 	})
-	if got := f.scalar(t, `SELECT w.status || '/' || w.attempt_count || '/' || intent.last_ledger_sequence
-		  FROM withdrawals AS w JOIN xrpl_transaction_intents AS intent ON intent.withdrawal_id = w.id
+	if got := f.scalar(t, `SELECT w.status || '/' || w.attempt_count || '/' || intent.xrpl_last_ledger_sequence
+		  FROM withdrawals AS w JOIN signed_transaction_intents AS intent ON intent.withdrawal_id = w.id
 		 WHERE w.id = ?`, f.withdrawalID); got != "broadcast/1/1021" {
 		t.Fatalf("once the node is back = %s, want broadcast/1/1021", got)
 	}

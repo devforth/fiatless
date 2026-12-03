@@ -16,15 +16,13 @@ import (
 func TestAFailedPayoutWhoseOwnBytesLandIsNamedOnEveryFamily(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
-		network        treasuryNetwork
-		protocol, hash string
+		network  treasuryNetwork
+		protocol string
 	}{
-		{tronTreasury, "tron", strings.Repeat("6d", 32)},
-		{xrplTreasury, "xrpl", "0x" + strings.Repeat("6d", 32)},
-		{solanaTreasury, "solana", "0x" + strings.Repeat("6d", 64)},
-		{taprootTreasury, "bitcoin", "0x" + strings.Repeat("6d", 32)},
+		{tronTreasury, "tron"}, {xrplTreasury, "xrpl"}, {solanaTreasury, "solana"}, {taprootTreasury, "bitcoin"},
 	} {
 		t.Run(test.protocol, func(t *testing.T) {
+			hash := spelled(test.protocol, strings.Repeat("6d", 32))
 			f := seedTreasuryNetwork(t, test.network)
 			withdrawalID := uuid.New()
 			mustExec(t, f.db, `
@@ -46,21 +44,22 @@ func TestAFailedPayoutWhoseOwnBytesLandIsNamedOnEveryFamily(t *testing.T) {
 				RETURNING lease_fencing_token`, withdrawalID).Row().Scan(&fence); err != nil {
 				t.Fatalf("claim the payout: %v", err)
 			}
+			columns, values := intentTerms(test.protocol, test.network.treasury)
 			mustExec(t, f.db, `
 				INSERT INTO signed_transaction_intents (
 					id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token,
 					protocol, protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256,
-					signer_key_reference, signed_by, signed_at
+					signer_key_reference, signed_by, signed_at`+columns+`
 				) VALUES (?, ?, ?, ?, 1, ?, ?, '{}'::jsonb, ?, '\x01'::bytea, sha256('\x01'::bytea),
-					'fixture', 'lane', clock_timestamp())`,
-				uuid.New(), withdrawalID, f.blockchainID, f.assetID, fence, test.protocol, test.hash)
+					'fixture', 'lane', clock_timestamp()`+values+`)`,
+				uuid.New(), withdrawalID, f.blockchainID, f.assetID, fence, test.protocol, hash)
 			if err := f.db.Transaction(func(tx *gorm.DB) error {
 				return outbound.FailExhausted(tx, withdrawalID, fence, "lane")
 			}); err != nil {
 				t.Fatalf("fail the payout: %v", err)
 			}
 
-			landed, _ := f.record(t, treasuryTransaction{position: 60, hash: test.hash, pending: true,
+			landed, _ := f.record(t, treasuryTransaction{position: 60, hash: hash, pending: true,
 				effects: []treasuryEffect{
 					{address: f.network.treasury, amount: "-2.5"}, {address: f.network.foreign, amount: "2.5"},
 				}})

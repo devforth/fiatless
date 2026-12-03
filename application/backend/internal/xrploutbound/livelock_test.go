@@ -125,10 +125,10 @@ func (f *fixture) closeOldestWindow(t *testing.T, node *simulatedNode) {
 	t.Helper()
 	var oldest *int64
 	if err := f.db.Raw(`
-		SELECT min(intent.last_ledger_sequence)
-		  FROM xrpl_transaction_intents AS intent
+		SELECT min(intent.xrpl_last_ledger_sequence)
+		  FROM signed_transaction_intents AS intent
 		 WHERE intent.blockchain_id = ?
-		   AND intent.last_ledger_sequence + ? >= (
+		   AND intent.xrpl_last_ledger_sequence + ? >= (
 		       SELECT checkpoint.next_position FROM chain_sync_checkpoints AS checkpoint
 		        WHERE checkpoint.blockchain_id = intent.blockchain_id
 		          AND checkpoint.stream = 'live:xrpl:canonical:v1')
@@ -231,15 +231,13 @@ func TestADeadNeighbourDoesNotPushTheSequenceUpForever(t *testing.T) {
 	}
 	var landed []string
 	if err := f.db.Raw(`
-		SELECT intent.withdrawal_id::text || '@' || intent.account_sequence::text
-		  FROM xrpl_transaction_intents AS intent
-		  JOIN signed_transaction_intents AS signed
-		    ON signed.id = intent.signed_transaction_intent_id
+		SELECT intent.withdrawal_id::text || '@' || intent.xrpl_account_sequence::text
+		  FROM signed_transaction_intents AS intent
 		  JOIN chain_transactions AS chain
-		    ON chain.blockchain_id = signed.blockchain_id
-		   AND chain.tx_hash = signed.tx_hash
+		    ON chain.blockchain_id = intent.blockchain_id
+		   AND chain.tx_hash = intent.tx_hash
 		 WHERE intent.blockchain_id = ?
-		 ORDER BY intent.account_sequence
+		 ORDER BY intent.xrpl_account_sequence
 	`, f.blockchainID).Scan(&landed).Error; err != nil {
 		t.Fatalf("read the landed intents: %v", err)
 	}

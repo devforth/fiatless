@@ -240,11 +240,9 @@ func TestASolanaSweepIsCoSignedByTheDepositAndTheTreasuryAndHoldsOnlyItsFee(t *t
 	want := (outbound.DepositKey{WalletID: s.wallet}).Reference() + "|" + s.treasury.Address() + "|0|-|" +
 		s.deposit.Address()
 	if got := s.scalar(t, `
-		SELECT intent.signer_key_reference || '|' || sidecar.fee_payer_address || '|' || sidecar.rent_lamports || '|' ||
-		       COALESCE(sidecar.token_mint, '-') || '|' || (intent.protocol_identity ->> 'from_address')
-		  FROM signed_transaction_intents AS intent
-		  JOIN solana_transaction_intents AS sidecar ON sidecar.signed_transaction_intent_id = intent.id
-		 WHERE intent.withdrawal_id = ?`, id); got != want {
+		SELECT signer_key_reference || '|' || solana_fee_payer_address || '|' || solana_rent_lamports || '|' ||
+		       COALESCE(solana_token_mint, '-') || '|' || (protocol_identity ->> 'from_address')
+		  FROM signed_transaction_intents WHERE withdrawal_id = ?`, id); got != want {
 		t.Fatalf("the intent records %s, want %s: the deposit's key, the treasury paying, no rent", got, want)
 	}
 	decoded := s.sent(t)
@@ -286,9 +284,9 @@ func TestASolanaTokenSweepHoldsTheRentOfTheTreasuryAccountItOpens(t *testing.T) 
 			if got := s.holds(t, id); got != tc.holds {
 				t.Fatalf("the token sweep holds %s, want %s", got, tc.holds)
 			}
-			if got := s.scalar(t, `SELECT rent_lamports || '|' || token_mint FROM solana_transaction_intents
+			if got := s.scalar(t, `SELECT solana_rent_lamports || '|' || solana_token_mint FROM signed_transaction_intents
 				 WHERE withdrawal_id = ?`, id); got != fmt.Sprintf("%d|%s", tc.rent, s.token.mint) {
-				t.Fatalf("the sidecar records %s", got)
+				t.Fatalf("the intent records %s", got)
 			}
 			decoded := s.sent(t)
 			assertSweepIsPaidByTheTreasury(t, decoded, s.treasury, s.deposit)

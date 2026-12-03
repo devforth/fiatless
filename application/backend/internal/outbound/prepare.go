@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"github.com/jackc/pgx/v5/pgconn"
+	"maps"
 	"math/big"
+	"slices"
 	"time"
 
 	"fiatless/internal/ledger"
@@ -35,7 +37,9 @@ type Signed struct {
 	Extra     []Hold
 	// The key that signed, as KeyReference names it: a sweep's deposit key, else the treasury's.
 	KeyReference string
-	// Sidecar's guard is the chain's single-send rule; it runs after the signed intent, before the attempt.
+	// The protocol's own columns of the signed intent; its guard there is the chain's single-send rule.
+	Columns map[string]any
+	// A row beside the intent, for a protocol that keeps one; its guard runs after the intent, before the attempt.
 	Sidecar func(tx *gorm.DB, prepared Prepared) error
 }
 
@@ -269,18 +273,23 @@ func (s *Store) insertSignedIntent(
 		return fmt.Errorf("encode signed %s protocol identity", s.lane.Name)
 	}
 	digest := sha256.Sum256(signed.Wire)
+	args := []any{prepared.SignedTransactionIntentID, lease.WithdrawalID,
+		lease.BlockchainID, lease.ChainAssetID, lease.AttemptCount, lease.FencingToken,
+		s.lane.Protocol, string(identity), prepared.TxHash, signed.Wire, digest[:],
+		signed.KeyReference, lease.Owner, signedAt}
+	var columns, values string
+	for _, column := range slices.Sorted(maps.Keys(signed.Columns)) {
+		columns, values, args = columns+", "+column, values+", ?", append(args, signed.Columns[column])
+	}
 	result := tx.Exec(`
 		INSERT INTO signed_transaction_intents (
 			id, withdrawal_id, blockchain_id, chain_asset_id,
 			signing_generation, withdrawal_fencing_token, protocol,
 			protocol_identity, tx_hash, signed_transaction_bytes,
 			signed_transaction_sha256, signer_key_reference,
-			signed_by, signed_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?)
-	`, prepared.SignedTransactionIntentID, lease.WithdrawalID,
-		lease.BlockchainID, lease.ChainAssetID, lease.AttemptCount, lease.FencingToken,
-		s.lane.Protocol, string(identity), prepared.TxHash, signed.Wire, digest[:],
-		signed.KeyReference, lease.Owner, signedAt)
+			signed_by, signed_at`+columns+`
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?`+values+`)
+	`, args...)
 	if result.Error != nil {
 		return fmt.Errorf("persist signed %s intent: %w", s.lane.Name, result.Error)
 	}

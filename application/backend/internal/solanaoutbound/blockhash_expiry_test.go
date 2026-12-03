@@ -50,8 +50,8 @@ func TestAPayoutIsNotSignedAgainWhileItsFirstTransferCanStillLand(t *testing.T) 
 			}
 		}
 	})
-	got := f.scalar(t, `SELECT string_agg(intent.signed_at_block_height || '-' || intent.last_valid_block_height, ',')
-		FROM solana_transaction_intents AS intent WHERE intent.withdrawal_id = ?`, f.withdrawalID)
+	got := f.scalar(t, `SELECT string_agg(solana_signed_at_block_height || '-' || solana_last_valid_block_height, ',')
+		FROM signed_transaction_intents WHERE withdrawal_id = ?`, f.withdrawalID)
 	if got != "100000-100150" {
 		t.Fatalf("intents = %s, want one anchored at the scanner's height: 100000-100150", got)
 	}
@@ -100,9 +100,8 @@ func TestAPayoutIsSignedAgainOnceTheScannerReadsPastItsExpiry(t *testing.T) {
 		}
 	})
 	got := f.scalar(t, `SELECT status || ' ' || (SELECT string_agg((signed.protocol_identity ->> 'recent_blockhash') ||
-		'@' || intent.signed_at_block_height, ',' ORDER BY intent.signed_at_block_height) FROM solana_transaction_intents AS
-		intent JOIN signed_transaction_intents AS signed ON signed.id = intent.signed_transaction_intent_id
-		WHERE intent.withdrawal_id = w.id) FROM withdrawals AS w WHERE id = ?`, f.withdrawalID)
+		'@' || signed.solana_signed_at_block_height, ',' ORDER BY signed.solana_signed_at_block_height)
+		FROM signed_transaction_intents AS signed WHERE signed.withdrawal_id = w.id) FROM withdrawals AS w WHERE id = ?`, f.withdrawalID)
 	if want := "broadcast " + testBlockhash + "@100000," + second + "@100183"; got != want || len(node.sent) != 2 {
 		t.Fatalf("after the scanner read height 100183: %s with %d transfers, want %s with 2", got, len(node.sent),
 			want)

@@ -93,11 +93,10 @@ var runtimeWithheld = map[string]map[string]string{
 		"schema_migrations":      "golang-migrate's bookkeeping, written by the migrate container",
 		"xrpl_supported_issuers": "an admitted issuer is immutable evidence; " +
 			"approve-xrpl-issuer inserts, nothing edits",
-		// Protocol sidecars: a no-send proof reads them, so they must not change after signing.
+		// A no-send proof reads these, so they must not change after signing.
+		"signed_transaction_intents": "signed wire evidence is immutable once written; by column grant only its row " +
+			"locks are the runtime's",
 		"bitcoin_transaction_intents": "signed wire evidence is immutable once written",
-		"solana_transaction_intents":  "signed wire evidence is immutable once written",
-		"tron_transaction_intents":    "signed wire evidence is immutable once written",
-		"xrpl_transaction_intents":    "signed wire evidence is immutable once written",
 		"bitcoin_sweep_intents":       "signed wire evidence is immutable once written",
 		"bitcoin_sweep_transaction_links": "the link from a sweep to its chain " +
 			"transaction is written once at settlement",
@@ -158,13 +157,13 @@ func deleteWithheld() map[string]string {
 		"deposit_balance_read_failures", "deposit_balance_readings", "deposit_gap_incidents",
 		"evm_nonce_consumption_proofs", "evm_nonce_gap_fills", "evm_nonce_proof_retirements",
 		"market_rate_observations", "market_rate_provider_polls", "market_rate_source_states",
-		"solana_transaction_intents", "task_health",
+		"signed_transaction_intents", "task_health",
 		"treasury_counts", "treasury_custody",
 		"treasury_funding_gates", "treasury_funding_refusals", "treasury_incidents",
-		"tron_transaction_intents", "unrequested_arrival_dismissals",
+		"unrequested_arrival_dismissals",
 		"unrequested_arrival_incidents",
 		"webhook_endpoints", "xrpl_account_reserves",
-		"xrpl_supported_issuers", "xrpl_transaction_intents", "xrpl_trust_lines",
+		"xrpl_supported_issuers", "xrpl_trust_lines",
 		"withdrawal_settlement_rulings",
 		"database_identities", "recovery_holds", "recovery_index_floors", "recovery_outflow_decisions",
 		"recovery_nonce_readings", "repeated_payout_releases",

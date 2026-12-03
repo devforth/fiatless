@@ -120,7 +120,7 @@ func TestASignedWithdrawalIsNeverReaped(t *testing.T) {
 			'reaper-test', now(), now()
 		)
 	`, uuid.New(), signed, fixture.BlockchainID,
-		fixture.NativeAssetID, "0x"+strings.Repeat("ab", 32)).Error; err != nil {
+		fixture.NativeAssetID, strings.Repeat("ab", 32)).Error; err != nil {
 		t.Fatalf("seed a signed intent: %v", err)
 	}
 	// Queued and exhausted, as a rejected send leaves it: only the signed intent keeps it from the reaper.

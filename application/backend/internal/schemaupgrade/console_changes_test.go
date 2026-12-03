@@ -298,10 +298,10 @@ func (f *liveFixture) signIntent(t *testing.T, withdrawalID uuid.UUID, owner, tx
 		INSERT INTO signed_transaction_intents (
 			id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token,
 			protocol, protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256,
-			signer_key_reference, signed_by, signed_at
+			signer_key_reference, signed_by, signed_at, tron_expiration
 		) VALUES (?, ?, ?, ?, 1, 1, 'tron', '{}'::jsonb, ?, convert_to(?, 'UTF8'),
 		          sha256(convert_to(?, 'UTF8')), 'console-live-test-key', ?,
-		          clock_timestamp())`,
+		          clock_timestamp(), clock_timestamp())`,
 		id, withdrawalID, f.blockchainID, f.assetID, txHash, signed, signed, owner)
 	return id
 }

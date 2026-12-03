@@ -198,3 +198,24 @@ func TestASettledTronPayoutAReorgTookAfterItsWindowEndsFailedAtTheDoor(t *testin
 		})
 	}
 }
+
+// Only a Tron payout's bytes are proven to land no more: another family's settled payout a reorg took is told what ends
+// its case, its transaction confirming again.
+func TestTheDoorLeavesAnotherFamilysReorgedPayoutToItsTransaction(t *testing.T) {
+	t.Parallel()
+	orphan := settleXRPLLane(t, false, true)
+	projectCanonicalOrphan(t, orphan.db, orphan.transactionID, "reorg-projector")
+	var caseID uuid.UUID
+	if err := orphan.db.Raw(`SELECT id FROM outbound_canonical_reorg_cases WHERE withdrawal_id = ?`, orphan.withdrawalID).
+		Row().Scan(&caseID); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	testutil.WithPostgresRole(t, orphan.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		_, err = ops.SupersedeReorgCase(t.Context(), runtime, ops.SupersedeReorgCaseRequest{
+			CaseID: caseID, Operator: "owner@example.test", Reason: "its ledger is gone",
+		})
+	})
+	testutil.RequireRefusal(t, err, "23514", "a settled payout's reorg case ends only when its transaction confirms again",
+		"end a settled XRPL payout's case while its transaction is off the chain")
+}

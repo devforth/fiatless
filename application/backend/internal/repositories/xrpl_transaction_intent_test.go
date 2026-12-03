@@ -2,6 +2,7 @@ package repositories_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -87,7 +88,6 @@ type xrplIntent struct {
 func (f *xrplIntentFixture) sign(t *testing.T, intent xrplIntent) error {
 	t.Helper()
 	f.generation++
-	intentID := uuid.New()
 	digest := make([]byte, 32)
 	digest[0] = intent.seed
 	source := intent.source
@@ -98,30 +98,20 @@ func (f *xrplIntentFixture) sign(t *testing.T, intent xrplIntent) error {
 	if destination == "" {
 		destination = xrplDestination
 	}
-	if err := f.db.Exec(`
+	return f.db.Exec(`
 		INSERT INTO signed_transaction_intents (
 			id, withdrawal_id, blockchain_id, chain_asset_id,
 			signing_generation, withdrawal_fencing_token, protocol,
 			protocol_identity, tx_hash, signed_transaction_bytes,
 			signed_transaction_sha256, signer_key_reference,
-			signed_by, signed_at
-		) VALUES (?, ?, ?, ?, ?, ?, 'xrpl', '{}'::jsonb, ?, ?, ?,
-			?, ?, now())
-	`, intentID, f.withdrawalID, f.blockchainID,
-		f.assetID, f.generation, f.fence,
-		"0x"+strings.Repeat("0", 62)+strings.ToLower(string("0123456789abcdef"[intent.seed%16]))+"0",
+			signed_by, signed_at, xrpl_account_sequence, xrpl_last_ledger_sequence,
+			xrpl_source_address, xrpl_destination_address, xrpl_amount_drops, xrpl_fee_drops
+		) VALUES (gen_random_uuid(), ?, ?, ?, ?, ?, 'xrpl', '{}'::jsonb, ?, ?, ?,
+			?, ?, now(), ?, ?, ?, ?, 10000000, 12)
+	`, f.withdrawalID, f.blockchainID,
+		f.assetID, f.generation, f.fence, fmt.Sprintf("%064X", 0xAB00+int(intent.seed)),
 		[]byte{intent.seed, 0x02}, digest,
-		"local-chain-signer-binding-v1:"+f.blockchainID.String(), f.owner).Error; err != nil {
-		t.Fatalf("seed the signed transaction intent: %v", err)
-	}
-
-	return f.db.Exec(`
-		INSERT INTO xrpl_transaction_intents (
-			signed_transaction_intent_id, withdrawal_id, blockchain_id,
-			account_sequence, last_ledger_sequence,
-			source_address, destination_address, amount_drops, fee_drops
-		) VALUES (?, ?, ?, ?, ?, ?, ?, 10000000, 12)
-	`, intentID, f.withdrawalID, f.blockchainID,
+		"local-chain-signer-binding-v1:"+f.blockchainID.String(), f.owner,
 		intent.sequence, intent.lastLedger, source, destination).Error
 }
 
@@ -129,7 +119,7 @@ func (f *xrplIntentFixture) count(t *testing.T) int64 {
 	t.Helper()
 	var total int64
 	if err := f.db.Raw(`
-		SELECT count(*) FROM xrpl_transaction_intents WHERE withdrawal_id = ?
+		SELECT count(*) FROM signed_transaction_intents WHERE withdrawal_id = ?
 	`, f.withdrawalID).Row().Scan(&total); err != nil {
 		t.Fatalf("count intents: %v", err)
 	}
@@ -224,8 +214,8 @@ func TestAnXRPLIntentIsImmutable(t *testing.T) {
 		t.Fatalf("sign: %v", err)
 	}
 	for name, query := range map[string]string{
-		"update": `UPDATE xrpl_transaction_intents SET fee_drops = 1 WHERE withdrawal_id = ?`,
-		"delete": `DELETE FROM xrpl_transaction_intents WHERE withdrawal_id = ?`,
+		"update": `UPDATE signed_transaction_intents SET xrpl_fee_drops = 1 WHERE withdrawal_id = ?`,
+		"delete": `DELETE FROM signed_transaction_intents WHERE withdrawal_id = ?`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := f.db.Exec(query, f.withdrawalID).Error

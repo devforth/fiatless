@@ -249,8 +249,9 @@ func TestAnIssuedWithdrawalSignsAnAmountObjectExactly(t *testing.T) {
 		Standard *string `gorm:"column:standard"`
 	}
 	if err := f.db.Raw(`
-		SELECT issued_currency, issued_issuer, issued_value::text AS issued_value, amount_drops
-		  FROM xrpl_transaction_intents WHERE withdrawal_id = ?`,
+		SELECT xrpl_issued_currency AS issued_currency, xrpl_issued_issuer AS issued_issuer,
+		       xrpl_issued_value::text AS issued_value, xrpl_amount_drops AS amount_drops
+		  FROM signed_transaction_intents WHERE withdrawal_id = ?`,
 		f.withdrawalID).Scan(&row).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -395,6 +396,21 @@ func TestAnUnobservedReserveIsNotSolvent(t *testing.T) {
 	}
 }
 
+// A second signing under the payout's claim, at another sequence and paying issuer's USD, past the lane's own checks.
+func (f *issuedFixture) signAgain(issuer string) error {
+	return f.db.Exec(`
+		INSERT INTO signed_transaction_intents (
+			id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token, protocol,
+			protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256, signer_key_reference,
+			signed_by, signed_at, xrpl_account_sequence, xrpl_last_ledger_sequence, xrpl_source_address,
+			xrpl_destination_address, xrpl_issued_currency, xrpl_issued_issuer, xrpl_issued_value, xrpl_fee_drops)
+		SELECT gen_random_uuid(), withdrawal_id, blockchain_id, chain_asset_id, signing_generation + 1,
+		       withdrawal_fencing_token, protocol, protocol_identity, repeat('AB', 32), 'again', sha256('again'),
+		       signer_key_reference, signed_by, clock_timestamp(), 8, 940, xrpl_source_address,
+		       xrpl_destination_address, 'USD', ?, xrpl_issued_value, xrpl_fee_drops
+		  FROM signed_transaction_intents WHERE withdrawal_id = ?`, issuer, f.withdrawalID).Error
+}
+
 // The Go check is for the message; the trigger must refuse on its own.
 func TestTheDatabaseRefusesASignatureTheGoGuardWouldHaveLet(t *testing.T) {
 	t.Parallel()
@@ -411,22 +427,7 @@ func TestTheDatabaseRefusesASignatureTheGoGuardWouldHaveLet(t *testing.T) {
 		 WHERE account_address = ? AND chain_asset_id = ?`,
 		destinationAddress, f.issuedAssetID)
 
-	var signedIntentID uuid.UUID
-	if err := f.db.Raw(`
-		SELECT signed_transaction_intent_id FROM xrpl_transaction_intents
-		 WHERE withdrawal_id = ?`, f.withdrawalID).Row().Scan(&signedIntentID); err != nil {
-		t.Fatal(err)
-	}
-	err := f.db.Exec(`
-		INSERT INTO xrpl_transaction_intents (
-			signed_transaction_intent_id, withdrawal_id, blockchain_id,
-			account_sequence, last_ledger_sequence,
-			source_address, destination_address,
-			amount_drops, issued_currency, issued_issuer, issued_value, fee_drops
-		) VALUES (?, ?, ?, 8, 940, ?, ?,
-			NULL, 'USD', ?, ?::numeric, 12)`,
-		signedIntentID, f.withdrawalID, f.blockchainID,
-		treasuryAddress, destinationAddress, issuerAddress, exactIssuedAmount).Error
+	err := f.signAgain(issuerAddress)
 	if err == nil {
 		t.Fatal("the trigger admitted a signature against a closed trust line")
 	}
@@ -443,24 +444,7 @@ func TestTheDatabaseRefusesAnAmountTheWithdrawalIsNotFor(t *testing.T) {
 	if _, err := f.prepare(t, execution); err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
-	var signedIntentID uuid.UUID
-	if err := f.db.Raw(`
-		SELECT signed_transaction_intent_id FROM xrpl_transaction_intents
-		 WHERE withdrawal_id = ?`, f.withdrawalID).Row().Scan(&signedIntentID); err != nil {
-		t.Fatal(err)
-	}
-
-	const otherIssuer = "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn"
-	err := f.db.Exec(`
-		INSERT INTO xrpl_transaction_intents (
-			signed_transaction_intent_id, withdrawal_id, blockchain_id,
-			account_sequence, last_ledger_sequence,
-			source_address, destination_address,
-			amount_drops, issued_currency, issued_issuer, issued_value, fee_drops
-		) VALUES (?, ?, ?, 8, 940, ?, ?,
-			NULL, 'USD', ?, ?::numeric, 12)`,
-		signedIntentID, f.withdrawalID, f.blockchainID,
-		treasuryAddress, destinationAddress, otherIssuer, exactIssuedAmount).Error
+	err := f.signAgain("rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn")
 	if err == nil || !strings.Contains(err.Error(), "but the withdrawal is for") {
 		t.Fatalf("another issuer's USD must be refused by name, got %v", err)
 	}

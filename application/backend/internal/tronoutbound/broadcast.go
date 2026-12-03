@@ -70,16 +70,14 @@ func (s *Store) AdoptLandedTransaction(
 			Fence        int64     `gorm:"column:lease_fencing_token"`
 		}
 		result := tx.Raw(`
-			SELECT tron_intent.withdrawal_id,
-			       tron_intent.signed_transaction_intent_id AS intent_id,
+			SELECT intent.withdrawal_id,
+			       intent.id AS intent_id,
 			       intent.tx_hash,
 			       withdrawal.lease_fencing_token
-			  FROM tron_transaction_intents AS tron_intent
-			  JOIN signed_transaction_intents AS intent
-			    ON intent.id = tron_intent.signed_transaction_intent_id
+			  FROM signed_transaction_intents AS intent
 			  JOIN withdrawals AS withdrawal
-			    ON withdrawal.id = tron_intent.withdrawal_id
-			 WHERE withdrawal.status = 'signing'
+			    ON withdrawal.id = intent.withdrawal_id
+			 WHERE intent.protocol = 'tron' AND withdrawal.status = 'signing'
 			   AND withdrawal.blockchain_id IN ?`+s.ownKinds("withdrawal")+`
 			   AND intent.withdrawal_fencing_token = withdrawal.lease_fencing_token
 			   AND NOT EXISTS (
@@ -102,7 +100,7 @@ func (s *Store) AdoptLandedTransaction(
 			          AND landed.tx_hash = intent.tx_hash
 			          AND landed.state <> 'reverted'
 			   )
-			 ORDER BY tron_intent.expiration
+			 ORDER BY intent.tron_expiration
 			 LIMIT 1
 			 FOR UPDATE OF withdrawal
 		`, networkIDs).Scan(&row)
@@ -176,12 +174,10 @@ const deadCandidateLimit = 8
 // skips signed rows). The trigger runs the same proof for broadcast -> queued.
 func deadSource(selector string) string {
 	return `
-		  FROM tron_transaction_intents AS tron_intent
-		  JOIN signed_transaction_intents AS intent
-		    ON intent.id = tron_intent.signed_transaction_intent_id
+		  FROM signed_transaction_intents AS intent
 		  JOIN withdrawals AS withdrawal
-		    ON withdrawal.id = tron_intent.withdrawal_id
-		 WHERE withdrawal.status IN ('signing', 'broadcast', 'queued')` + selector + `
+		    ON withdrawal.id = intent.withdrawal_id
+		 WHERE intent.protocol = 'tron' AND withdrawal.status IN ('signing', 'broadcast', 'queued')` + selector + `
 		   AND (withdrawal.status <> 'queued' OR ` + sqlfrag.WithdrawalExhausted + `)
 		   -- The holds are its fence's: a re-claim that has not signed yet has none, and is RequeueStrandedClaims'.
 		   AND (withdrawal.status = 'queued' OR
@@ -271,9 +267,9 @@ func (s *Store) resolveDead(
 	var candidates []deadCandidate
 	if err := s.db.WithContext(ctx).Raw(`
 		SELECT withdrawal_id, tx_hashes, proof_block
-		  FROM (SELECT DISTINCT ON (withdrawal.id) withdrawal.id AS withdrawal_id, tron_intent.expiration,
+		  FROM (SELECT DISTINCT ON (withdrawal.id) withdrawal.id AS withdrawal_id, intent.tron_expiration AS expiration,
 		               `+deadWitnessed+deadSource(selector)+`
-		         ORDER BY withdrawal.id, tron_intent.expiration DESC) AS candidate
+		         ORDER BY withdrawal.id, intent.tron_expiration DESC) AS candidate
 		 ORDER BY expiration DESC
 		 LIMIT ?
 	`, append(arguments, deadCandidateLimit)...).Scan(&candidates).Error; err != nil {
@@ -334,15 +330,15 @@ func (s *Store) endDead(
 			TxHashes     string    `gorm:"column:tx_hashes"`
 		}
 		result := tx.Raw(`
-			SELECT tron_intent.withdrawal_id,
-			       tron_intent.signed_transaction_intent_id AS intent_id,
+			SELECT intent.withdrawal_id,
+			       intent.id AS intent_id,
 			       intent.tx_hash,
-			       tron_intent.expiration,
+			       intent.tron_expiration AS expiration,
 			       withdrawal.lease_fencing_token,
 			       `+sqlfrag.WithdrawalExhausted+` AS exhausted,
 			       `+deadWitnessed+deadSource(selector+`
 			   AND withdrawal.id = ?`)+`
-			 ORDER BY tron_intent.expiration DESC
+			 ORDER BY intent.tron_expiration DESC
 			 LIMIT 1
 			 FOR UPDATE OF withdrawal
 		`, arguments...).Scan(&row)

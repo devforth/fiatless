@@ -78,8 +78,8 @@ func SupersedeReorgCase(
 		found := tx.Raw(`
 			SELECT reorg.withdrawal_id, reorg.blockchain_id, reorg.status, reorg.tx_hash, reorg.generation,
 			       reorg.former_withdrawal_status, reorg.former_withdrawal_status IN ('confirmed', 'failed') AS settled,
-			       EXISTS (SELECT 1 FROM tron_transaction_intents AS intent
-			                WHERE intent.withdrawal_id = reorg.withdrawal_id)
+			       EXISTS (SELECT 1 FROM signed_transaction_intents AS intent
+			                WHERE intent.withdrawal_id = reorg.withdrawal_id AND intent.tron_expiration IS NOT NULL)
 			       AND EXISTS (SELECT 1 FROM chain_transactions AS reverted
 			                    WHERE reverted.id = reorg.chain_transaction_id
 			                      AND reverted.blockchain_id = reorg.blockchain_id AND reverted.state = 'reverted')

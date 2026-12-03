@@ -292,9 +292,7 @@ func (s *Store) PrepareSignedTransaction(
 			return outbound.Signed{
 				Wire: signed.WireBytes(), TxHash: signed.TxHash(), Identity: signed.ProtocolIdentity(),
 				Principal: principalHold, Fee: feeHold, KeyReference: outbound.KeyReference(signer, lease.BlockchainID),
-				Sidecar: func(tx *gorm.DB, prepared outbound.Prepared) error {
-					return insertTronIntent(tx, prepared, execution, signed)
-				},
+				Columns: intentColumns(signed),
 			}, nil
 		})
 	if err != nil {
@@ -303,26 +301,11 @@ func (s *Store) PrepareSignedTransaction(
 	return PreparedTransaction{Prepared: prepared, Expiration: signed.Parameters().Expiration}, nil
 }
 
-func insertTronIntent(
-	tx *gorm.DB,
-	prepared outbound.Prepared,
-	execution Execution,
-	signed SignedTransaction,
-) error {
+func intentColumns(signed SignedTransaction) map[string]any {
 	parameters := signed.Parameters()
-	result := tx.Exec(`
-		INSERT INTO tron_transaction_intents (
-			signed_transaction_intent_id, withdrawal_id, blockchain_id, expiration, contract_address
-		) VALUES (?, ?, ?, ?, ?)
-	`, prepared.SignedTransactionIntentID, execution.Lease.WithdrawalID,
-		execution.Lease.BlockchainID, parameters.Expiration, parameters.ContractAddress)
-	if result.Error != nil {
-		return fmt.Errorf("persist Tron transaction intent: %w", result.Error)
+	return map[string]any{
+		"tron_expiration": parameters.Expiration, "tron_contract_address": parameters.ContractAddress,
 	}
-	if result.RowsAffected != 1 {
-		return errors.New("persist Tron transaction intent: no row inserted")
-	}
-	return nil
 }
 
 // Far past one retry: the claimed payout alone asks the price at each retry, and its check writes the hold again.

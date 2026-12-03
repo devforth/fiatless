@@ -2095,9 +2095,9 @@ func TestRecoveryListsOnlyTheTreasuryDebitsTheRestoredDatabaseDidNotKnow(t *test
 		INSERT INTO signed_transaction_intents (
 			id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token, protocol,
 			protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256,
-			signer_key_reference, signed_by, signed_at
+			signer_key_reference, signed_by, signed_at, tron_expiration
 		) VALUES (gen_random_uuid(), ?, ?, ?, 1, ?, 'tron', '{}', ?, '\x01'::bytea, sha256('\x01'::bytea),
-		          'recovery-test', 'recovery-test-lane', now())`,
+		          'recovery-test', 'recovery-test-lane', now(), now())`,
 		f.payout, f.network, f.native, lease.FencingToken, knownHash)
 	f.landed(t, knownHash, recoveryDestination, "2.5", 1100000, 0)
 	const deposit = "TLsV52sRDL79HXGGm9yzwKibb6BeruhUzy"
@@ -2161,9 +2161,9 @@ func TestRecoveryStatusNamesOnlyTheDepositSpendsNoSweepOfOursSigned(t *testing.T
 			INSERT INTO signed_transaction_intents (
 				id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token,
 				protocol, protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256,
-				signer_key_reference, signed_by, signed_at
+				signer_key_reference, signed_by, signed_at, tron_expiration
 			) VALUES (gen_random_uuid(), ?, ?, ?, 1, 1, 'tron', '{}', ?, '\x02'::bytea, sha256('\x02'::bytea),
-			          'recovery-test', 'recovery-test-lane', now())`, sweep, f.network, f.native, oursHash)
+			          'recovery-test', 'recovery-test-lane', now(), now())`, sweep, f.network, f.native, oursHash)
 	})
 	f.landedFrom(t, deposit, oursHash, recoveryTreasury, "7", 1100000, 0)
 	f.landedFrom(t, deposit, theirsHash, recoveryDestination, "1", 1100000, 0)

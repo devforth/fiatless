@@ -315,10 +315,7 @@ func (s *Store) PrepareSignedTransaction(
 				AssetID: execution.NativeChainAssetID, Amount: rent,
 			}}
 		}
-		signed.Sidecar = func(tx *gorm.DB, prepared outbound.Prepared) error {
-			return insertSolanaIntent(
-				tx, prepared.SignedTransactionIntentID, lease, plan.Mint, window, signer.Address(), rentLamports)
-		}
+		signed.Columns = intentColumns(plan.Mint, window, signer.Address(), rentLamports)
 		return signed, nil
 	})
 	if err != nil {
@@ -379,28 +376,16 @@ func transferPlan(
 }
 
 // The fee payer is the treasury for every send, a sweep's too; the mint is empty for native SOL.
-func insertSolanaIntent(
-	tx *gorm.DB, intentID uuid.UUID, lease Lease,
-	mint string, window BlockhashWindow, feePayer string, rentLamports int64,
-) error {
-	var tokenMint *string
+func intentColumns(mint string, window BlockhashWindow, feePayer string, rentLamports int64) map[string]any {
+	columns := map[string]any{
+		"solana_last_valid_block_height": window.LastValidBlockHeight,
+		"solana_signed_at_block_height":  window.CurrentHeight,
+		"solana_rent_lamports":           rentLamports, "solana_fee_payer_address": feePayer,
+	}
 	if mint != "" {
-		tokenMint = &mint
+		columns["solana_token_mint"] = mint
 	}
-	result := tx.Exec(`
-		INSERT INTO solana_transaction_intents (
-			signed_transaction_intent_id, withdrawal_id, blockchain_id,
-			last_valid_block_height, signed_at_block_height, token_mint, rent_lamports, fee_payer_address
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-	`, intentID, lease.WithdrawalID, lease.BlockchainID,
-		window.LastValidBlockHeight, window.CurrentHeight, tokenMint, rentLamports, feePayer)
-	if result.Error != nil {
-		return fmt.Errorf("persist Solana transaction intent: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return errors.New("persist Solana transaction intent: no row inserted")
-	}
-	return nil
+	return columns
 }
 
 func atomicAmount(atomic string) (uint64, error) {

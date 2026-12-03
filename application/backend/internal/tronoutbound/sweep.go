@@ -412,10 +412,7 @@ func (s *Store) PrepareSignedSweep(
 				Fee: outbound.Hold{
 					Purpose: "network_fee", AccountID: feeAccount, AssetID: execution.NativeChainAssetID, Amount: fee,
 				},
-				KeyReference: signer.KeyReference(),
-				Sidecar: func(tx *gorm.DB, prepared outbound.Prepared) error {
-					return insertTronIntent(tx, prepared, execution, signed)
-				},
+				KeyReference: signer.KeyReference(), Columns: intentColumns(signed),
 			}, nil
 		})
 	if err != nil {

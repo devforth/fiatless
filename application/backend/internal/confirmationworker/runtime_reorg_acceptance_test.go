@@ -780,9 +780,8 @@ func readOrphanedTransaction(
 		       withdrawal.destination_address,
 		       (withdrawal.amount * power(10::numeric, asset.decimals))::bigint AS amount,
 		       COALESCE(asset.identity ->> 'mint', '') AS mint, COALESCE(asset.decimals, 0) AS decimals,
-		       COALESCE((SELECT funded.rent_lamports FROM solana_transaction_intents AS funded
-		                   JOIN signed_transaction_intents AS signed ON signed.id = funded.signed_transaction_intent_id
-		                  WHERE signed.tx_hash = transaction.tx_hash), 0) AS rent
+		       COALESCE((SELECT funded.solana_rent_lamports FROM signed_transaction_intents AS funded
+		                  WHERE funded.tx_hash = transaction.tx_hash), 0) AS rent
 		  FROM chain_transactions AS transaction
 		  JOIN withdrawals AS withdrawal ON withdrawal.chain_transaction_id = transaction.id
 		  JOIN chain_assets AS asset ON asset.id = withdrawal.chain_asset_id

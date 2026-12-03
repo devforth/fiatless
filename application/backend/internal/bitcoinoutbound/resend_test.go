@@ -481,9 +481,9 @@ func TestTheSchemaRefundsOnlyTheBackPressureAClaimsOwnSendRecorded(t *testing.T)
 		INSERT INTO signed_transaction_intents (
 			id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token,
 			protocol, protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256,
-			signer_key_reference, signed_by, signed_at
-		) VALUES (?, ?, ?, ?, 99, ?, 'tron', '{}'::jsonb, 'tron-fixture-hash', '\x01'::bytea,
-			sha256('\x01'::bytea), 'fixture', ?, clock_timestamp())`,
+			signer_key_reference, signed_by, signed_at, tron_expiration
+		) VALUES (?, ?, ?, ?, 99, ?, 'tron', '{}'::jsonb, repeat('7a', 32), '\x01'::bytea,
+			sha256('\x01'::bytea), 'fixture', ?, clock_timestamp(), clock_timestamp())`,
 		intentID, f.withdrawalID, f.blockchainID, f.assetID, foreign.Lease.FencingToken, foreign.Lease.Owner)
 	mustExec(t, f.db, `
 		INSERT INTO outbound_broadcast_attempts (
@@ -507,9 +507,9 @@ func TestOnlyABitcoinIntentIsSentUnderALaterClaim(t *testing.T) {
 		INSERT INTO signed_transaction_intents (
 			id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token,
 			protocol, protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256,
-			signer_key_reference, signed_by, signed_at
-		) VALUES (?, ?, ?, ?, 99, ?, 'tron', '{}'::jsonb, 'tron-fixture-hash', '\x01'::bytea,
-			sha256('\x01'::bytea), 'fixture', ?, clock_timestamp())`,
+			signer_key_reference, signed_by, signed_at, tron_expiration
+		) VALUES (?, ?, ?, ?, 99, ?, 'tron', '{}'::jsonb, repeat('7a', 32), '\x01'::bytea,
+			sha256('\x01'::bytea), 'fixture', ?, clock_timestamp(), clock_timestamp())`,
 		foreignIntent, f.withdrawalID, f.blockchainID, f.assetID, first.Lease.FencingToken, first.Lease.Owner)
 	mustExec(t, f.db, `
 		UPDATE withdrawals SET status = 'queued', next_attempt_at = clock_timestamp(),

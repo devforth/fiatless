@@ -238,12 +238,10 @@ func TestAnXRPLSweepLeavesItsDepositUnderItsOwnKeyAndSequenceAndHoldsOnlyItsFee(
 	}
 	want := s.deposit.Reference() + "|" + s.deposit.Address + "|5|1020|20|23999980|" + treasuryAddress
 	if got := s.scalar(t, `
-		SELECT intent.signer_key_reference || '|' || sidecar.source_address || '|' || sidecar.account_sequence || '|' ||
-		       sidecar.last_ledger_sequence || '|' || sidecar.fee_drops || '|' || sidecar.amount_drops || '|' ||
-		       sidecar.destination_address
-		  FROM signed_transaction_intents AS intent
-		  JOIN xrpl_transaction_intents AS sidecar ON sidecar.signed_transaction_intent_id = intent.id
-		 WHERE intent.withdrawal_id = ?`, id); got != want {
+		SELECT signer_key_reference || '|' || xrpl_source_address || '|' || xrpl_account_sequence || '|' ||
+		       xrpl_last_ledger_sequence || '|' || xrpl_fee_drops || '|' || xrpl_amount_drops || '|' ||
+		       xrpl_destination_address
+		  FROM signed_transaction_intents WHERE withdrawal_id = ?`, id); got != want {
 		t.Fatalf("the intent records %s, want %s: the deposit's key, account and sequence, the window and the fee", got,
 			want)
 	}
@@ -590,7 +588,7 @@ func TestADepositSignsAtItsOwnSequence(t *testing.T) {
 	}
 	id := s.sweep(t, sweepAmount, sweepFeeDrops)
 	s.run(t)
-	if got := s.scalar(t, `SELECT account_sequence::text FROM xrpl_transaction_intents WHERE withdrawal_id = ?`,
+	if got := s.scalar(t, `SELECT xrpl_account_sequence::text FROM signed_transaction_intents WHERE withdrawal_id = ?`,
 		id); got != "5" {
 		t.Fatalf("the sweep signed at %s, want the deposit's own 5", got)
 	}

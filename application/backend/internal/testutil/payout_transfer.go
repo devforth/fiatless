@@ -72,10 +72,9 @@ func recordPayoutTransfer(t *testing.T, db *gorm.DB, txID uuid.UUID, credited st
 		       signer.main_address AS treasury, withdrawal.destination_address AS destination,
 		       COALESCE(withdrawal.source_address, signer.main_address) AS sender,
 		       trim_scale(withdrawal.amount)::text AS amount,
-		       COALESCE((SELECT funded.rent_lamports
-		                   FROM solana_transaction_intents AS funded
-		                   JOIN signed_transaction_intents AS intent ON intent.id = funded.signed_transaction_intent_id
-		                  WHERE funded.withdrawal_id = withdrawal.id AND intent.tx_hash = landed.tx_hash), 0) AS rent
+		       COALESCE((SELECT funded.solana_rent_lamports
+		                   FROM signed_transaction_intents AS funded
+		                  WHERE funded.withdrawal_id = withdrawal.id AND funded.tx_hash = landed.tx_hash), 0) AS rent
 		  FROM chain_transactions AS landed
 		  JOIN withdrawals AS withdrawal ON withdrawal.blockchain_id = landed.blockchain_id
 		  JOIN chain_assets AS asset ON asset.id = withdrawal.chain_asset_id

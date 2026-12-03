@@ -9,8 +9,6 @@ import (
 	"sync"
 	"testing"
 
-	"fiatless/internal/outbound"
-
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -25,33 +23,27 @@ func (f *fixture) signIntentAt(
 		if err != nil {
 			return err
 		}
-		intentID := uuid.New()
 		raw, err := hex.DecodeString("120000ff")
 		if err != nil {
 			return err
 		}
 		digest := sha256.Sum256(raw)
-		if err := tx.Exec(`
+		return tx.Exec(`
 			INSERT INTO signed_transaction_intents (
 				id, withdrawal_id, blockchain_id, chain_asset_id,
 				signing_generation, withdrawal_fencing_token, protocol,
 				protocol_identity, tx_hash, signed_transaction_bytes,
-				signed_transaction_sha256, signer_key_reference,
-				signed_by, signed_at
-			) VALUES (?, ?, ?, ?, ?, ?, 'xrpl',
-				jsonb_build_object('kind', 'xrpl_payment', 'account_sequence', ?::int,
-				                   'last_ledger_sequence', ?::int),
-				?, ?, ?, ?, ?, clock_timestamp())
-		`, intentID, lease.WithdrawalID, lease.BlockchainID,
+				signed_transaction_sha256, signer_key_reference, signed_by, signed_at,
+				xrpl_account_sequence, xrpl_last_ledger_sequence, xrpl_source_address, xrpl_destination_address,
+				xrpl_amount_drops, xrpl_fee_drops
+			) VALUES (?, ?, ?, ?, ?, ?, 'xrpl', '{"kind": "xrpl_payment"}',
+				?, ?, ?, ?, ?, clock_timestamp(), ?, ?, ?, ?, ?, 12)
+		`, uuid.New(), lease.WithdrawalID, lease.BlockchainID,
 			lease.ChainAssetID, lease.AttemptCount, lease.FencingToken,
-			sequence, observedLedger+20,
 			NormalizeHash(fmt.Sprintf("%064x", sequence+900)), raw, digest[:],
 			"local-chain-signer-binding-v1:"+lease.BlockchainID.String(), lease.Owner,
-		).Error; err != nil {
-			return err
-		}
-		return insertXRPLIntent(tx, outbound.Prepared{SignedTransactionIntentID: intentID},
-			execution, 12, sequence, observedLedger+20)
+			sequence, observedLedger+20, execution.SourceAddress, execution.DestinationAddress, execution.AmountDrops,
+		).Error
 	})
 }
 
@@ -68,8 +60,8 @@ func (f *fixture) sequences(t *testing.T, withdrawalID uuid.UUID) []int64 {
 	t.Helper()
 	var found []int64
 	if err := f.db.Raw(`
-		SELECT account_sequence FROM xrpl_transaction_intents
-		 WHERE withdrawal_id = ? ORDER BY account_sequence
+		SELECT xrpl_account_sequence FROM signed_transaction_intents
+		 WHERE withdrawal_id = ? ORDER BY xrpl_account_sequence
 	`, withdrawalID).Scan(&found).Error; err != nil {
 		t.Fatalf("read the allocated sequences: %v", err)
 	}

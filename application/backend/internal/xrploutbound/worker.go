@@ -131,7 +131,7 @@ func (s *Store) recover(
 			       withdrawal.lease_fencing_token,
 			       COALESCE(landed.tx_hash, '') AS landed_hash,
 			       `+sqlfrag.WithdrawalExhausted+` AS exhausted,
-			       EXISTS (SELECT 1 FROM xrpl_transaction_intents AS intent
+			       EXISTS (SELECT 1 FROM signed_transaction_intents AS intent
 			                WHERE intent.withdrawal_id = withdrawal.id
 			                  AND intent.blockchain_id = withdrawal.blockchain_id) AS signed,
 			       source.address AS source_address
@@ -165,7 +165,7 @@ func (s *Store) recover(
 			       -- a claim that died before it signed anything
 			    OR (withdrawal.status = 'signing' AND NOT EXISTS (
 			            SELECT 1
-			              FROM xrpl_transaction_intents AS intent
+			              FROM signed_transaction_intents AS intent
 			             WHERE intent.withdrawal_id = withdrawal.id
 			               AND intent.blockchain_id = withdrawal.blockchain_id))
 			       -- proven absence. A queued row is left to its own lane unless
@@ -230,7 +230,7 @@ func stillStranded(tx *gorm.DB, withdrawalID uuid.UUID) (bool, error) {
 	var stranded bool
 	if err := tx.Raw(`
 		SELECT NOT EXISTS (
-		           SELECT 1 FROM xrpl_transaction_intents AS intent
+		           SELECT 1 FROM signed_transaction_intents AS intent
 		            WHERE intent.withdrawal_id = withdrawal.id
 		              AND intent.blockchain_id = withdrawal.blockchain_id)
 		    OR xrpl_signed_send_is_provably_absent(withdrawal.id, withdrawal.blockchain_id)
@@ -321,7 +321,7 @@ func requeueStranded(
 		// Only distinguishable now; once requeued, which crash it was is lost.
 		var signed int64
 		if err := tx.Raw(`
-			SELECT count(*) FROM xrpl_transaction_intents WHERE withdrawal_id = ?
+			SELECT count(*) FROM signed_transaction_intents WHERE withdrawal_id = ?
 		`, candidate.WithdrawalID).Scan(&signed).Error; err != nil {
 			return fmt.Errorf("count the stranded XRPL intents: %w", err)
 		}

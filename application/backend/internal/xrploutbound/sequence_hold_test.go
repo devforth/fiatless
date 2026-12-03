@@ -273,7 +273,7 @@ func TestAQueuedPayoutWhoseSequenceTheTreasuryUsedIsHeldAtItsClaim(t *testing.T)
 			got := fmt.Sprintf("%s | %s | %s | %s", f.heldState(t, f.withdrawalID),
 				f.scalar(t, `SELECT COALESCE(last_error, '-') FROM withdrawals WHERE id = ?`, f.withdrawalID),
 				f.attemptsOf(t, f.withdrawalID),
-				f.scalar(t, `SELECT count(*)::text FROM xrpl_transaction_intents WHERE withdrawal_id = ?`, f.withdrawalID))
+				f.scalar(t, `SELECT count(*)::text FROM signed_transaction_intents WHERE withdrawal_id = ?`, f.withdrawalID))
 			if want := fmt.Sprintf("%s | %s | %s | %s", c.state, c.lastError, c.attempts, c.signings); got != want {
 				t.Fatalf("the payout is %s, want %s", got, want)
 			}

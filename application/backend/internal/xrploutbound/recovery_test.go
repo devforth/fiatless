@@ -80,7 +80,7 @@ func TestAnAmbiguousSendParksInsteadOfRequeueing(t *testing.T) {
 		t.Fatalf("recovery of an open window = %v, want ErrNothingToRecover", err)
 	}
 	if got := f.scalar(t, `
-		SELECT count(*)::text FROM xrpl_transaction_intents WHERE withdrawal_id = ?
+		SELECT count(*)::text FROM signed_transaction_intents WHERE withdrawal_id = ?
 	`, f.withdrawalID); got != "1" {
 		t.Fatalf("xrpl intents = %s while the first window is open, want 1", got)
 	}
@@ -208,7 +208,7 @@ func TestASecondSequenceIsRefusedWhileTheFirstIsOnChain(t *testing.T) {
 	}
 	assertPostgresRefusal(t, err, "55000", "is on chain")
 	if got := f.scalar(t, `
-		SELECT count(*)::text FROM xrpl_transaction_intents WHERE withdrawal_id = ?
+		SELECT count(*)::text FROM signed_transaction_intents WHERE withdrawal_id = ?
 	`, f.withdrawalID); got != "1" {
 		t.Fatalf("xrpl intents = %s, want only the one that landed", got)
 	}

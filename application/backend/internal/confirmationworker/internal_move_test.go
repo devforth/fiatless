@@ -13,6 +13,7 @@ import (
 	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
 	"fiatless/internal/treasurycustody"
+	"fiatless/pkg/chainhash"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
@@ -65,17 +66,38 @@ func (m *moveFixture) at(address string) string {
 	return address
 }
 
-// Each family's hash spelling: Tron's bare, Solana's a signature.
 func (m *moveFixture) nextHash() string {
 	m.hashes++
-	digits := fmt.Sprintf("%064x", 0x5eed00+m.hashes)
-	switch m.protocol {
-	case "tron":
-		return digits
-	case "solana":
-		return "0x" + digits + digits
+	return spelled(m.protocol, fmt.Sprintf("5e%062x", m.hashes))
+}
+
+// The transaction hash digits name, in its family's spelling; Solana's is a 64-byte signature.
+func spelled(protocol, digits string) string {
+	if protocol == "solana" {
+		digits += digits
 	}
-	return "0x" + digits
+	hash, err := chainhash.Transaction(chainhash.Protocol(protocol), digits)
+	if err != nil {
+		panic(err)
+	}
+	return hash
+}
+
+// What the schema stores beside the protocol's signed intents, for a fixture that signs nothing: the columns and their
+// values, each led by a comma.
+func intentTerms(protocol, treasury string) (columns, values string) {
+	switch protocol {
+	case "tron":
+		return ", tron_expiration", ", now()"
+	case "xrpl":
+		return ", xrpl_account_sequence, xrpl_last_ledger_sequence, xrpl_source_address, xrpl_destination_address, " +
+				"xrpl_amount_drops, xrpl_fee_drops",
+			", 1, 1, 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh', 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe', 1, 1"
+	case "solana":
+		return ", solana_last_valid_block_height, solana_signed_at_block_height, solana_rent_lamports, " +
+			"solana_fee_payer_address", ", 2, 1, 0, '" + treasury + "'"
+	}
+	return "", ""
 }
 
 // A token of the network the deposit address requests, active and sweepable.
@@ -162,13 +184,18 @@ func (m *moveFixture) sign(t *testing.T, withdrawalID uuid.UUID, from string) (h
 			id, withdrawalID, fence, m.blockchainID, address)
 		allocation, identity = &id, fmt.Sprintf(`{"nonce": "0", "from_address": %q}`, address)
 	}
+	columns, values := intentTerms(m.protocol, m.network.treasury)
+	if m.protocol == "tron" {
+		columns += ", tron_contract_address"
+		values += ", (SELECT identity ->> 'contract_address' FROM chain_assets WHERE id = withdrawal.chain_asset_id)"
+	}
 	mustExec(t, m.db, `
 		INSERT INTO signed_transaction_intents (
 			id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token, protocol,
 			protocol_identity, evm_nonce_allocation_id, tx_hash, signed_transaction_bytes, signed_transaction_sha256,
-			signer_key_reference, signed_by, signed_at
+			signer_key_reference, signed_by, signed_at`+columns+`
 		) SELECT ?, withdrawal.id, withdrawal.blockchain_id, withdrawal.chain_asset_id, 1, ?, ?, ?::jsonb, ?, ?,
-		         convert_to(?, 'UTF8'), sha256(convert_to(?, 'UTF8')), 'fixture', 'lane', clock_timestamp()
+		         convert_to(?, 'UTF8'), sha256(convert_to(?, 'UTF8')), 'fixture', 'lane', clock_timestamp()`+values+`
 		    FROM withdrawals AS withdrawal WHERE withdrawal.id = ?`,
 		uuid.New(), fence, m.protocol, identity, allocation, hash, hash, hash, withdrawalID)
 	return hash, fence

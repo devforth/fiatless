@@ -42,9 +42,9 @@ func (n *totalsNetwork) signPayout(t *testing.T, db *gorm.DB, asset uuid.UUID) (
 			INSERT INTO signed_transaction_intents (
 				id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token, protocol,
 				protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256,
-				signer_key_reference, signed_by, signed_at)
+				signer_key_reference, signed_by, signed_at, tron_expiration)
 			VALUES (?, ?, ?, ?, 1, 1, 'tron', '{}', ?, '\x01', decode(?, 'hex'), 'key', 'landings-test',
-			        now())`, uuid.New(), withdrawal, n.network, asset, hash, hash)
+			        now(), now())`, uuid.New(), withdrawal, n.network, asset, hash, hash)
 	})
 	return withdrawal, hash
 }
@@ -159,9 +159,9 @@ func TestAReadingWaitsForEachLandedPayoutUntilItSettles(t *testing.T) {
 				INSERT INTO signed_transaction_intents (
 					id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token,
 					protocol, protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256,
-					signer_key_reference, signed_by, signed_at)
+					signer_key_reference, signed_by, signed_at, tron_expiration)
 				VALUES (gen_random_uuid(), ?, ?, ?, 1, 1, 'tron', '{}', ?, '\x02', decode(?, 'hex'), 'key',
-				        'landings-test', now())`, failed, n.network, n.native, failedHash, failedHash)
+				        'landings-test', now(), now())`, failed, n.network, n.native, failedHash, failedHash)
 		})
 		if got := n.waitsFor(t, 30); got != ReasonPayoutLandedAfterFailure {
 			t.Fatalf("a payout that landed after it failed: reason %q, want %q", got, ReasonPayoutLandedAfterFailure)

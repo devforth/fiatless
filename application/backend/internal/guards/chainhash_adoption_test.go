@@ -10,9 +10,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// The CHECKs that pin one family's hash spelling, each to pkg/chainhash's pattern for it: every family stores that
-// spelling. Tron, Solana and XRPL send through signed_transaction_intents, which checks no spelling of theirs since the
-// old sweep engine's intent tables left (migration 184); EVM's is the shared intent guard's, read below.
+// The CHECKs that pin Bitcoin's hash spelling, each to pkg/chainhash's pattern for it: every family stores its own. What
+// every family signs is signed_transaction_intents' to pin, one arm a protocol, read below.
 var chainhashPins = []struct {
 	protocol   chainhash.Protocol
 	constraint string
@@ -38,26 +37,24 @@ func TestChainhashAdoptionIsExactlyWhatTheSchemaEnforces(t *testing.T) {
 		}
 	}
 
-	declared, ok := chainhash.TransactionPattern(chainhash.EVM)
-	if !ok {
-		t.Fatal("pkg/chainhash no longer declares an EVM pattern")
+	const signed = "signed_transaction_intents_tx_hash_check"
+	arms := map[chainhash.Protocol]string{}
+	for _, arm := range regexp.MustCompile(`WHEN '(\w+)'::text THEN \(?tx_hash ~ '(\^[^']*\$)'`).
+		FindAllStringSubmatch(constraintDefinition(t, db, signed), -1) {
+		arms[chainhash.Protocol(arm[1])] = arm[2]
 	}
-	var guard string
-	if err := db.Raw(`SELECT prosrc FROM pg_proc WHERE proname = 'validate_signed_transaction_intent'`).
-		Scan(&guard).Error; err != nil || guard == "" {
-		t.Fatalf("read validate_signed_transaction_intent: %q, %v", guard, err)
+	for _, protocol := range chainhash.Protocols {
+		if declared, _ := chainhash.TransactionPattern(protocol); declared == "" || arms[protocol] != declared {
+			t.Errorf("%s enforces %q for %s, want chainhash's spelling %q: a signing spelled another way never joins its "+
+				"transaction, and the payout could be paid twice", signed, arms[protocol], protocol, declared)
+		}
 	}
-	var evmArm []string
-	for _, match := range regexp.MustCompile(`'(\^[^']*\$)'`).FindAllStringSubmatch(guard, -1) {
-		evmArm = append(evmArm, match[1])
-	}
-	if !contains(evmArm, declared) {
-		t.Errorf("the shared intent guard enforces %v, which does not include chainhash's "+
-			"EVM pattern %q -- the EVM payout's and sweep's only format guard drifted", evmArm, declared)
+	if len(arms) != len(chainhash.Protocols) {
+		t.Errorf("%s has arms for %v, want one a protocol of %v", signed, arms, chainhash.Protocols)
 	}
 }
 
-func constraintRegexes(t *testing.T, db *gorm.DB, constraint string) []string {
+func constraintDefinition(t *testing.T, db *gorm.DB, constraint string) string {
 	t.Helper()
 	var definition string
 	if err := db.Raw(`
@@ -69,18 +66,15 @@ func constraintRegexes(t *testing.T, db *gorm.DB, constraint string) []string {
 	if definition == "" {
 		t.Fatalf("%s does not exist", constraint)
 	}
+	return definition
+}
+
+func constraintRegexes(t *testing.T, db *gorm.DB, constraint string) []string {
+	t.Helper()
 	var found []string
-	for _, match := range regexp.MustCompile(`'(\^[^']*\$)'`).FindAllStringSubmatch(definition, -1) {
+	for _, match := range regexp.MustCompile(`'(\^[^']*\$)'`).
+		FindAllStringSubmatch(constraintDefinition(t, db, constraint), -1) {
 		found = append(found, match[1])
 	}
 	return found
-}
-
-func contains(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
 }

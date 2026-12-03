@@ -29,9 +29,6 @@ var immutableTables = map[string]string{
 	"project_asset_postings":                  "project asset postings are append-only",
 	"project_chain_transaction_roles":         "project transaction visibility links are immutable",
 	"signed_transaction_intents":              "signed transaction identity and bytes are immutable",
-	"solana_transaction_intents":              "Solana transaction intents are immutable",
-	"tron_transaction_intents":                "Tron transaction intents are immutable",
-	"xrpl_transaction_intents":                "XRPL transaction intents are immutable",
 }
 
 // The arm-coverage floor sees one arm for all of them, so each table's refusal is proved here: an UPDATE and a

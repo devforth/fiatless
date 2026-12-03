@@ -49,10 +49,10 @@ func TestTheEvaluationReadsOnlyTheLandingsStillWaiting(t *testing.T) {
 			INSERT INTO signed_transaction_intents (
 				id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token, protocol,
 				protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256,
-				signer_key_reference, signed_by, signed_at)
+				signer_key_reference, signed_by, signed_at, tron_expiration)
 			SELECT md5('landings-scale-i' || i)::uuid, md5('landings-scale-w' || i)::uuid, ?, ?, 1, 1, 'tron', '{}',
 			       'c' || lpad(to_hex(i), 63, '0'), '\x01', decode('c' || lpad(to_hex(i), 63, '0'), 'hex'), 'key',
-			       'landings-scale', now()
+			       'landings-scale', now(), now()
 			  FROM generate_series(1, ?) AS i`, n.network, n.native, settledPayouts)
 	})
 	// Landed in one statement, then settled in one: each landing waits until its posting takes it off the list.
@@ -158,17 +158,19 @@ func TestALandingAndItsIntentFindEachOtherByHashOnStaleStatistics(t *testing.T) 
 	}
 	// The intents' guard checks a payout's lease; these are the ledger's shapes without the lane that signs them.
 	sign := func(tx *gorm.DB, from, to int) {
-		testutil.MustExec(t, tx, `ALTER TABLE signed_transaction_intents DISABLE TRIGGER signed_transaction_intents_insert_guard`)
+		testutil.MustExec(t, tx, `ALTER TABLE signed_transaction_intents DISABLE TRIGGER signed_transaction_intents_insert_guard,
+			DISABLE TRIGGER signed_transaction_intents_tron_guard`)
 		testutil.MustExec(t, tx, `
 			INSERT INTO signed_transaction_intents (
 				id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token,
 				protocol, protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256,
-				signer_key_reference, signed_by, signed_at)
+				signer_key_reference, signed_by, signed_at, tron_expiration)
 			SELECT md5('landings-probe-i' || i)::uuid, md5('landings-probe-w' || i)::uuid, ?, ?, 1, 1, 'tron', '{}',
 			       'd' || lpad(to_hex(i), 63, '0'), '\x01', decode('d' || lpad(to_hex(i), 63, '0'), 'hex'), 'key',
-			       'landings-probe', now()
+			       'landings-probe', now(), now()
 			  FROM generate_series(?::int, ?::int) AS i`, n.network, n.native, from, to)
-		testutil.MustExec(t, tx, `ALTER TABLE signed_transaction_intents ENABLE TRIGGER signed_transaction_intents_insert_guard`)
+		testutil.MustExec(t, tx, `ALTER TABLE signed_transaction_intents ENABLE TRIGGER signed_transaction_intents_insert_guard,
+			ENABLE TRIGGER signed_transaction_intents_tron_guard`)
 	}
 	land := func(tx *gorm.DB, from, to int) {
 		testutil.MustExec(t, tx, `
@@ -278,17 +280,19 @@ func TestALandingInsideTheIndexTieWindowFindsItsIntentByHash(t *testing.T) {
 		})
 	}
 	sign := func(tx *gorm.DB, from, to int) {
-		testutil.MustExec(t, tx, `ALTER TABLE signed_transaction_intents DISABLE TRIGGER signed_transaction_intents_insert_guard`)
+		testutil.MustExec(t, tx, `ALTER TABLE signed_transaction_intents DISABLE TRIGGER signed_transaction_intents_insert_guard,
+			DISABLE TRIGGER signed_transaction_intents_tron_guard`)
 		testutil.MustExec(t, tx, `
 			INSERT INTO signed_transaction_intents (
 				id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token,
 				protocol, protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256,
-				signer_key_reference, signed_by, signed_at)
+				signer_key_reference, signed_by, signed_at, tron_expiration)
 			SELECT md5('landings-probe-i' || i)::uuid, md5('landings-probe-w' || i)::uuid, ?, ?, 1, 1, 'tron', '{}',
 			       'd' || lpad(to_hex(i), 63, '0'), '\x01', decode('d' || lpad(to_hex(i), 63, '0'), 'hex'), 'key',
-			       'landings-probe', now()
+			       'landings-probe', now(), now()
 			  FROM generate_series(?::int, ?::int) AS i`, n.network, n.native, from, to)
-		testutil.MustExec(t, tx, `ALTER TABLE signed_transaction_intents ENABLE TRIGGER signed_transaction_intents_insert_guard`)
+		testutil.MustExec(t, tx, `ALTER TABLE signed_transaction_intents ENABLE TRIGGER signed_transaction_intents_insert_guard,
+			ENABLE TRIGGER signed_transaction_intents_tron_guard`)
 	}
 	withdraw(100001, 100000+never)
 	withdraw(1, payouts)

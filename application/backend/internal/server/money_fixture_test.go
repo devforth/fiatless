@@ -116,7 +116,7 @@ func (n *moneyNetwork) next() int {
 }
 
 func (n *moneyNetwork) hash() string {
-	return fmt.Sprintf("0x%064x", n.next())
+	return fmt.Sprintf("%064x", n.next())
 }
 
 // An active deposit wallet that asked for the native asset, so its credits carry its wallet id.
@@ -472,7 +472,7 @@ func (n *moneyNetwork) history(t *testing.T, size int) {
 				signer_key_reference, signed_by, signed_at
 			)
 			SELECT md5(? || ':intent:' || i)::uuid, md5(? || ':payout:' || i)::uuid, ?, ?, 1, 1, 'bitcoin', '{}',
-			       '0x' || lpad(to_hex(2000000 + i), 64, '0'), convert_to('history:' || i, 'UTF8'),
+			       lpad(to_hex(2000000 + i), 64, '0'), convert_to('history:' || i, 'UTF8'),
 			       sha256(convert_to(? || ':history:' || i, 'UTF8')), 'money-test', 'money-test',
 			       now()
 			  FROM generate_series(1, ?) AS i`, seed, seed, n.blockchainID, n.assetID, seed, size)
