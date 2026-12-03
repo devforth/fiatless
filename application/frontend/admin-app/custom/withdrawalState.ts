@@ -177,6 +177,12 @@ const FAILURES: Record<string, { reason: string; why: string; broadcast: boolean
     why: "The issuer set NoRipple on both trust lines, so the payment cannot pass through it. It was never signed and paid no fee.",
     broadcast: false,
   },
+  // An operator rejected a payout the install's approval held: it never signed, so nothing was reserved or sent.
+  rejected_by_operator: {
+    reason: "Rejected by an operator · funds untouched",
+    why: "An operator rejected this payout while it waited for approval, so it was never signed and paid no fee. The merchant was told it failed.",
+    broadcast: false,
+  },
   // The merchant API's word for a failure with no recorded reason; the database always records one.
   payout_failed: {
     reason: "Failed",

@@ -196,7 +196,7 @@ test("every described failure has a one-line reason that fits under the pill", (
     "destination_refuses_the_sender", "coins_spent_elsewhere", "amount_below_dust_limit",
     "trust_line_is_frozen_by_the_issuer", "trust_line_is_frozen_by_this_deployment", "holder_is_not_authorized_by_the_issuer",
     "trust_line_limit_leaves_no_room", "issuer_is_not_approved", "asset_is_not_an_xrpl_issued_currency", "issuer_global_freeze",
-    "issuer_transfer_fee_unsupported", "issuer_blocks_rippling", "payout_failed",
+    "issuer_transfer_fee_unsupported", "issuer_blocks_rippling", "rejected_by_operator", "payout_failed",
   ];
   assert.deepEqual([...PAYOUT_FAILURE_CODES].sort(), [...codes].sort());
   for (const code of codes) {
