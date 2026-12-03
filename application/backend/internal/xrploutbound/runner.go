@@ -107,7 +107,13 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		return fmt.Errorf("read the XRPL treasury: %w", err)
 	}
 	var unread error
-	if !unfunded {
+	if unfunded {
+		// As the observer reads it with payouts off: 0 of every asset at the ledger the node named (owner, 11-24).
+		recorded := recordAbsentCustody(ctx, w.store, w.signer.Address(), w.config.NetworkIDs, AbsentAt(err))
+		if recorded != nil && !errors.Is(recorded, ErrLedgerAheadOfScanner) {
+			applog.L().Warn("XRPL treasury custody read failed; payouts continue", "error", recorded)
+		}
+	} else {
 		read, err := observeIssuedCustody(ctx, w.store, w.node, w.signer.Address(), w.config.NetworkIDs)
 		if err != nil {
 			// Custody alone: it holds back no payout.

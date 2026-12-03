@@ -38,27 +38,33 @@ func TestAnAccountNotFoundNamesTheValidatedLedgerItWasAbsentAt(t *testing.T) {
 }
 
 // TREASURY-LIVE-BALANCE (owner 11-24): a treasury the network has never funded reads 0 of every asset at once, at the
-// validated ledger the node named, instead of not read; an answer that named no ledger records nothing.
+// validated ledger the node named, instead of not read; an answer that named no ledger records nothing. The payout lane
+// reads the treasury itself where payouts run, so it records the same as the observer.
 func TestATreasuryNeverFundedReadsZeroAtTheLedgerItWasAbsentAt(t *testing.T) {
 	t.Parallel()
-	f := newIssuedFixture(t, false)
-	// Nothing due: the read is the treasury's own.
-	mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = now() + interval '1 hour'`)
-	absent := func(ledger uint32) *reserveNode {
-		return &reserveNode{readErr: fmt.Errorf("%w: %w", ErrAccountNotFound,
-			&commandError{method: "account_info", code: "actNotFound", absentAt: ledger})}
-	}
-	if err := f.readTreasuryAs(t, "observer", absent(0)); err != nil {
-		t.Fatalf("an absence at no named ledger: %v", err)
-	}
-	if xrp, usd := f.custodyOf(t, f.assetID), f.custodyOf(t, f.issuedAssetID); xrp != "none" || usd != "none" {
-		t.Fatalf("an absence at no named ledger reads XRP %s and USD %s, want neither read", xrp, usd)
-	}
-	if err := f.readTreasuryAs(t, "observer", absent(900)); err != nil {
-		t.Fatalf("a treasury never funded: %v", err)
-	}
-	if xrp, usd := f.custodyOf(t, f.assetID), f.custodyOf(t, f.issuedAssetID); xrp != "900/0/node/true" ||
-		usd != "900/0/node/true" {
-		t.Fatalf("a treasury never funded reads XRP %s and USD %s, want 0 of each at ledger 900", xrp, usd)
+	for _, lane := range []string{"observer", "payout lane"} {
+		t.Run(lane, func(t *testing.T) {
+			t.Parallel()
+			f := newIssuedFixture(t, false)
+			// Nothing due: the read is the treasury's own.
+			mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = now() + interval '1 hour'`)
+			absent := func(ledger uint32) *reserveNode {
+				return &reserveNode{readErr: fmt.Errorf("%w: %w", ErrAccountNotFound,
+					&commandError{method: "account_info", code: "actNotFound", absentAt: ledger})}
+			}
+			if err := f.readTreasuryAs(t, lane, absent(0)); err != nil {
+				t.Fatalf("an absence at no named ledger: %v", err)
+			}
+			if xrp, usd := f.custodyOf(t, f.assetID), f.custodyOf(t, f.issuedAssetID); xrp != "none" || usd != "none" {
+				t.Fatalf("an absence at no named ledger reads XRP %s and USD %s, want neither read", xrp, usd)
+			}
+			if err := f.readTreasuryAs(t, lane, absent(900)); err != nil {
+				t.Fatalf("a treasury never funded: %v", err)
+			}
+			if xrp, usd := f.custodyOf(t, f.assetID), f.custodyOf(t, f.issuedAssetID); xrp != "900/0/node/true" ||
+				usd != "900/0/node/true" {
+				t.Fatalf("a treasury never funded reads XRP %s and USD %s, want 0 of each at ledger 900", xrp, usd)
+			}
+		})
 	}
 }
