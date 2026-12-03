@@ -60,7 +60,6 @@ type WithdrawalReservation struct {
 	Purpose                models.WithdrawalReservationPurpose
 	Generation             int64
 	Amount                 ledger.ExactAmount `gorm:"type:numeric;not null"`
-	RawAmount              string
 	Status                 models.WithdrawalReservationStatus
 	WithdrawalFencingToken int64
 	ReservationToken       uuid.UUID `gorm:"type:uuid"`
@@ -203,7 +202,6 @@ type WebhookEndpoint struct {
 	Description   *string                      ``
 	SecretVersion int                          `gorm:"not null;default:1"`
 	Status        models.WebhookEndpointStatus `gorm:"type:varchar(16);not null;default:active"`
-	CreatedBy     string                       `gorm:"not null"`
 	CreatedAt     time.Time                    ``
 	UpdatedAt     time.Time                    ``
 }

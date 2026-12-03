@@ -72,7 +72,7 @@ func newWebhookFixture(t *testing.T, status func() int) *webhookFixture {
 	endpoint := WebhookEndpoint{
 		ID:  uuid.New(),
 		URL: fixture.server.URL, SecretVersion: 1,
-		Status: models.WebhookEndpointStatusActive, CreatedBy: "webhook-test",
+		Status: models.WebhookEndpointStatusActive,
 	}
 	if err := db.Omit(clause.Associations).Create(&endpoint).Error; err != nil {
 		t.Fatalf("register webhook endpoint: %v", err)
@@ -89,8 +89,7 @@ func newWebhookFixture(t *testing.T, status func() int) *webhookFixture {
 	}
 	worker, err := webhooks.NewWorker(store, signer, fixture.server.Client(),
 		webhooks.WorkerConfig{
-			Owner: "webhook-worker-test", LeaseDuration: time.Minute,
-			RequestTimeout: 5 * time.Second,
+			LeaseDuration: time.Minute, RequestTimeout: 5 * time.Second,
 		})
 	if err != nil {
 		t.Fatal(err)
@@ -105,9 +104,9 @@ func (f *webhookFixture) emitEvent(t *testing.T, eventType string, payload strin
 	if err := f.db.Exec(`
 		INSERT INTO outbox_events (
 			id, deduplication_key, event_type, aggregate_type,
-			aggregate_id, schema_version, payload, occurred_at, available_at,
+			aggregate_id, payload, occurred_at,
 			created_at
-		) VALUES (?, ?, ?, 'withdrawal', ?, 1, ?::jsonb, now(), now(), now())
+		) VALUES (?, ?, ?, 'withdrawal', ?, ?::jsonb, now(), now())
 	`, id, "test:"+id.String(), eventType,
 		id.String(), payload).Error; err != nil {
 		t.Fatalf("emit outbox event: %v", err)
@@ -167,7 +166,7 @@ func TestWebhookDeliverySignsAndDeliversOnce(t *testing.T) {
 	if got := webhookScalar(t, fixture.db, `
 		SELECT count(*) FROM webhook_deliveries
 		 WHERE outbox_event_id = ? AND status = 'delivered'
-		   AND last_status_code = 200 AND delivered_at IS NOT NULL
+		   AND last_status_code = 200 AND terminal_at IS NOT NULL
 	`, eventID); got != 1 {
 		t.Fatalf("delivered rows = %d, want 1", got)
 	}
@@ -228,7 +227,7 @@ func TestWebhookDeliveryGoneEndpointDeadLettersImmediately(t *testing.T) {
 		 WHERE outbox_event_id = ? AND status = 'failed'
 		   AND attempt_count = 1 AND last_status_code = 410
 		   AND last_error_code = 'endpoint_gone'
-		   AND terminal_at IS NOT NULL AND lease_owner IS NULL
+		   AND terminal_at IS NOT NULL AND lease_expires_at IS NULL
 	`, eventID); got != 1 {
 		t.Fatal("a 410 response was not dead-lettered on the first attempt with its status code recorded")
 	}
@@ -278,8 +277,7 @@ func TestATestEventReachesOnlyItsEndpoint(t *testing.T) {
 	fixture := newWebhookFixture(t, func() int { return http.StatusOK })
 	testutil.MustExec(t, fixture.db, `UPDATE webhook_endpoints SET events = '{payout.failed}', updated_at = clock_timestamp()
 		WHERE id = ?`, fixture.endpoint.ID)
-	testutil.MustExec(t, fixture.db, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES (gen_random_uuid(), ?,
-		'webhook-test')`, fixture.server.URL+"/other")
+	testutil.MustExec(t, fixture.db, `INSERT INTO webhook_endpoints (id, url) VALUES (gen_random_uuid(), ?)`, fixture.server.URL+"/other")
 	delivery, err := newExternalStore(t, fixture.db).SendWebhookTestEvent(t.Context(), fixture.endpoint.ID, "test-key")
 	if err != nil {
 		t.Fatalf("send the test event: %v", err)

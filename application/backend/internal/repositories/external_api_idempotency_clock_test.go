@@ -67,16 +67,14 @@ func TestANewAddressAndPayoutAreStampedByTheDatabaseClock(t *testing.T) {
 		UNION ALL SELECT 'payout next_attempt_at', next_attempt_at FROM withdrawals WHERE id = @payout
 		UNION ALL SELECT event_type || ' occurred_at', occurred_at
 		            FROM outbox_events WHERE aggregate_id IN (@wallet_text, @payout_text)
-		UNION ALL SELECT event_type || ' available_at', available_at
-		            FROM outbox_events WHERE aggregate_id IN (@wallet_text, @payout_text)
 	`, map[string]any{
 		"wallet": walletID, "payout": payoutID,
 		"wallet_text": walletID.String(), "payout_text": payoutID.String(),
 	}).Scan(&stamps).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(stamps) != 9 {
-		t.Fatalf("read %d stamps, want 9: %+v", len(stamps), stamps)
+	if len(stamps) != 8 {
+		t.Fatalf("read %d stamps, want 8: %+v", len(stamps), stamps)
 	}
 	for _, stamp := range stamps {
 		if !stamp.At.Equal(started) {

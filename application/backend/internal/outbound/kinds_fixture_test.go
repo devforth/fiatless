@@ -118,9 +118,9 @@ func (f *kindsFixture) fund(t *testing.T, asset uuid.UUID) uuid.UUID {
 		audit, account.String())
 	testutil.MustExec(t, f.db, `
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount, role,
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 			source_type, audit_event_id, created_by, effective_at, created_at
-		) VALUES (?, ?, ?, ?, 'credit', 100, '100', 'adjustment', 'operator_adjustment', ?, 'kinds-test', now(), now())`,
+		) VALUES (?, ?, ?, ?, 'credit', 100, 'adjustment', 'operator_adjustment', ?, 'kinds-test', now(), now())`,
 		uuid.New(), account, f.network, asset, audit)
 	return account
 }
@@ -166,14 +166,14 @@ func (f *kindsFixture) insert(t *testing.T, db *gorm.DB, row kindsRow) uuid.UUID
 	testutil.MustExec(t, db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
-			max_fee_atomic, after_withdrawal_id, amount, raw_amount, destination_type, destination_address,
+			max_fee_atomic, after_withdrawal_id, amount, destination_type, destination_address,
 			fee_policy, status, attempt_count, requested_by, created_at, updated_at, external_id
 		) SELECT ?, state.blockchain_id, state.chain_asset_id, ?, ?, ?,
-		         ?::numeric, ?, ?::numeric, ?, 'address', ?, 'normal', 'queued', ?, 'kinds-test',
+		         ?::numeric, ?, ?::numeric, 'address', ?, 'normal', 'queued', ?, 'kinds-test',
 		         clock_timestamp(), clock_timestamp(), CASE WHEN ? = 'payout' THEN gen_random_uuid()::text END
 		    FROM chain_asset_states AS state WHERE state.chain_asset_id = ?`,
 		id, string(row.kind), nullable(row.source), text(row.sourceAddress), text(row.maxFee), nullable(row.after),
-		row.amount, row.amount, row.destination, row.attempts, string(row.kind), row.asset)
+		row.amount, row.destination, row.attempts, string(row.kind), row.asset)
 	return id
 }
 
@@ -368,10 +368,10 @@ func (f *kindsFixture) postFee(t *testing.T, transaction uuid.UUID) {
 	t.Helper()
 	testutil.MustExec(t, f.db, `
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount, role,
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 			source_type, chain_effect_id, created_by, effective_at, created_at
 		) SELECT gen_random_uuid(), ?, effect.blockchain_id, effect.chain_asset_id, 'debit', -effect.amount,
-		         trim_scale(-effect.amount)::text, 'network_fee', 'chain_effect', effect.id, 'kinds-test', now(), now()
+		         'network_fee', 'chain_effect', effect.id, 'kinds-test', now(), now()
 		    FROM chain_effects AS effect JOIN chain_events AS event ON event.id = effect.event_id
 		   WHERE event.chain_transaction_id = ? AND effect.kind = 'fee'`, f.nativeAccount, transaction)
 }

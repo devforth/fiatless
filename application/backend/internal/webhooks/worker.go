@@ -9,10 +9,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -59,7 +57,6 @@ type Worker struct {
 	store   *Store
 	signer  *Signer
 	client  *http.Client
-	owner   string
 	lease   time.Duration
 	timeout time.Duration
 	turns   chan struct{}
@@ -67,7 +64,6 @@ type Worker struct {
 }
 
 type WorkerConfig struct {
-	Owner          string
 	LeaseDuration  time.Duration
 	RequestTimeout time.Duration
 }
@@ -80,27 +76,13 @@ func NewWorker(
 	config WorkerConfig,
 ) (*Worker, error) {
 	if store == nil || signer == nil || client == nil ||
-		len(config.Owner) > 255 ||
 		config.LeaseDuration <= 0 || config.LeaseDuration > maxLeaseDuration ||
 		config.RequestTimeout <= 0 ||
 		config.RequestTimeout >= config.LeaseDuration {
 		return nil, ErrInvalidWorker
 	}
-	// Two replicas must never share a lease owner.
-	owner := strings.TrimSpace(config.Owner)
-	if owner == "" {
-		hostname, err := os.Hostname()
-		if err != nil || strings.TrimSpace(hostname) == "" {
-			hostname = "fiatless"
-		}
-		owner = hostname + ":" + uuid.NewString()
-	}
-	if len(owner) > 255 {
-		return nil, ErrInvalidWorker
-	}
 	return &Worker{
-		store: store, signer: signer, client: client,
-		owner: owner, lease: config.LeaseDuration,
+		store: store, signer: signer, client: client, lease: config.LeaseDuration,
 		timeout: config.RequestTimeout, turns: make(chan struct{}, databaseConcurrency),
 	}, nil
 }
@@ -162,7 +144,7 @@ func (w *Worker) drainEndpoint(ctx context.Context, endpoint uuid.UUID, until ti
 	for time.Now().Before(until) {
 		var claims []Claim
 		if err := w.inTurn(ctx, func() (err error) {
-			claims, err = w.store.ClaimDue(ctx, w.owner, w.lease, endpoint, EndpointConcurrency)
+			claims, err = w.store.ClaimDue(ctx, w.lease, endpoint, EndpointConcurrency)
 			return err
 		}); err != nil || len(claims) == 0 {
 			return false, err

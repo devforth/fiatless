@@ -24,10 +24,10 @@ func TestARefusedEVMSettlementDoesNotHoldBackTheNextCandidate(t *testing.T) {
 	next, nextHash := uuid.New(), "0x"+strings.Repeat("d", 64)
 	testutil.MustExec(t, db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, amount, raw_amount,
+			id, blockchain_id, chain_asset_id, amount,
 			destination_type, destination_address, fee_policy, status, tx_hash, broadcast_at,
 			next_attempt_at, max_attempts, requested_by, created_at, updated_at, external_id
-		) SELECT ?, blockchain_id, chain_asset_id, 2, '2', 'address', destination_address,
+		) SELECT ?, blockchain_id, chain_asset_id, 2, 'address', destination_address,
 		         'normal', 'broadcast', ?, now(), NULL, 10, 'evm-settlement-test', now(), now(), gen_random_uuid()::text
 		    FROM withdrawals WHERE id = ?`, next, nextHash, refused)
 	testutil.MustExec(t, db, `

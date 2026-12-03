@@ -153,9 +153,9 @@ func (s *SQLExternalAPIStore) RegisterWebhookEndpoint(
 		endpointID := uuid.New()
 		if err := tx.Exec(`
 			INSERT INTO webhook_endpoints (
-				id, url, description, secret_version, status, events, created_by, created_at, updated_at
-			) VALUES (?, ?, ?, 1, 'active', ?::text[], ?, now(), now())
-		`, endpointID, endpointURL, description, eventsValue(events), registeredBy).Error; err != nil {
+				id, url, description, secret_version, status, events, created_at, updated_at
+			) VALUES (?, ?, ?, 1, 'active', ?::text[], now(), now())
+		`, endpointID, endpointURL, description, eventsValue(events)).Error; err != nil {
 			var pgErr *pgconn.PgError
 			if errors.As(err, &pgErr) && pgErr.Code == pgProgramLimitExceeded &&
 				pgErr.ConstraintName == "webhook_endpoint_quota" {

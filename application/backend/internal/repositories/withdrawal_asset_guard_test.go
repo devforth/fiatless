@@ -24,16 +24,16 @@ type withdrawalGuardRow struct {
 	destination  string
 }
 
-// Amount goes in as text: withdrawals_check needs raw_amount = amount::text, which a float would break.
+// Amount goes in as text: a float would not be the exact decimal the guard reads as amount::text.
 func insertWithdrawalUnderGuard(db *gorm.DB, row withdrawalGuardRow) error {
 	return db.Exec(`
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id,
-			amount, raw_amount, destination_type, destination_address,
+			amount, destination_type, destination_address,
 			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at, external_id
-		) VALUES (?, ?, ?, ?::numeric, ?, 'address', ?,
+		) VALUES (?, ?, ?, ?::numeric, 'address', ?,
 			'normal', 'queued', now(), 'asset-guard-test', now(), now(), gen_random_uuid()::text)`,
-		uuid.New(), row.blockchainID, row.assetID, row.amount, row.amount, row.destination).Error
+		uuid.New(), row.blockchainID, row.assetID, row.amount, row.destination).Error
 }
 
 func requireWithdrawalAccepted(
@@ -318,6 +318,33 @@ func TestWithdrawalAssetGuardHoldsTheXRPLCanonicalRange(t *testing.T) {
 				"23514", testCase.fragment, testCase.name)
 			requireWithdrawalAccepted(t, fixture.db, row(testCase.onBound), testCase.name)
 		})
+	}
+}
+
+// A posting of an issued currency is held to the mantissa a payout is: the ledger's guard reads its amount's text.
+func TestALedgerPostingHoldsTheXRPLCanonicalRange(t *testing.T) {
+	t.Parallel()
+	fixture := seedXRPLIssuedGuardFixture(t)
+	account, audit := uuid.New(), uuid.New()
+	testutil.MustExec(t, fixture.db, `INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id)
+		VALUES (?, ?, ?)`, account, fixture.blockchainID, fixture.assetID)
+	testutil.MustExec(t, fixture.db, `
+		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
+		VALUES (?, 'system', 'xrpl-posting-guard-test', 'ledger.adjustment', 'project_asset_account', ?,
+		        clock_timestamp())`, audit, account.String())
+	post := func(amount string) error {
+		return fixture.db.Exec(`
+			INSERT INTO project_asset_postings (
+				id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role, source_type,
+				audit_event_id, created_by, effective_at
+			) VALUES (gen_random_uuid(), ?, ?, ?, 'credit', ?::numeric, 'adjustment', 'operator_adjustment', ?,
+			          'xrpl-posting-guard-test', clock_timestamp())`,
+			account, fixture.blockchainID, fixture.assetID, amount, audit).Error
+	}
+	testutil.RequireRefusal(t, post(strings.Repeat("9", 17)), "23514",
+		"XRPL outbound amount exceeds canonical significant-digit range", "a posting of seventeen significant digits")
+	if err := post(strings.Repeat("9", 16)); err != nil {
+		t.Fatalf("control: a posting of sixteen significant digits was refused: %v", err)
 	}
 }
 

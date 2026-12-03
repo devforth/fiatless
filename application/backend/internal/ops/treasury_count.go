@@ -319,11 +319,11 @@ func creditAdjustment(
 	postingID := uuid.New()
 	if err := tx.Exec(`
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount,
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
 			role, source_type, audit_event_id, description, created_by, effective_at, created_at
-		) VALUES (?, ?, ?, ?, 'credit', ?::numeric, (?::numeric)::text, 'adjustment', 'operator_adjustment', ?, ?, ?,
+		) VALUES (?, ?, ?, ?, 'credit', ?::numeric, 'adjustment', 'operator_adjustment', ?, ?, ?,
 		          clock_timestamp(), clock_timestamp())`,
-		postingID, account.ID, networkID, assetID, gap.String(), gap.String(), auditID, reason, person).Error; err != nil {
+		postingID, account.ID, networkID, assetID, gap.String(), auditID, reason, person).Error; err != nil {
 		return uuid.Nil, fmt.Errorf("credit the treasury gap: %w", err)
 	}
 	return postingID, nil

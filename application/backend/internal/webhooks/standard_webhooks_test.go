@@ -53,7 +53,7 @@ func TestTheOfficialLibraryVerifiesARealDelivery(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	endpoint := uuid.New()
-	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES (?, ?, 'standard-webhooks')`,
+	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url) VALUES (?, ?)`,
 		endpoint, server.URL+"/hook")
 	emitEvents(t, db, 1)
 	worker, _ := newLane(t, db, &merchant{Server: server})

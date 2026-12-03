@@ -32,7 +32,6 @@ func TestExternalAPIWalletBalancesIncludeOnlyActiveSweepFeeHolds(t *testing.T) {
 			blockchain_id UUID NOT NULL,
 			chain_asset_id UUID NOT NULL,
 			amount NUMERIC NOT NULL,
-			raw_amount TEXT NOT NULL,
 			status TEXT NOT NULL,
 			created_at TIMESTAMPTZ NOT NULL
 		);
@@ -41,7 +40,6 @@ func TestExternalAPIWalletBalancesIncludeOnlyActiveSweepFeeHolds(t *testing.T) {
 		       blockchain_id,
 		       chain_asset_id,
 		       amount,
-		       raw_amount,
 		       'evm_sweep_fee'::text AS hold_kind,
 		       id AS hold_id,
 		       evm_sweep_item_id AS owner_id,
@@ -63,11 +61,11 @@ func TestExternalAPIWalletBalancesIncludeOnlyActiveSweepFeeHolds(t *testing.T) {
 			INSERT INTO test_sweep_fee_hold_contract (
 				id, evm_sweep_item_id, project_asset_account_id,
 				blockchain_id, chain_asset_id,
-				amount, raw_amount, status, created_at
-			) VALUES (?, ?, ?, ?, ?, ?::numeric, ?, ?, ?)
+				amount, status, created_at
+			) VALUES (?, ?, ?, ?, ?, ?::numeric, ?, ?)
 		`, uuid.New(), uuid.New(), account.ID,
 			fixture.BlockchainID, fixture.NativeAssetID,
-			hold.amount, hold.amount, hold.status, now).Error; err != nil {
+			hold.amount, hold.status, now).Error; err != nil {
 			t.Fatalf("seed %s sweep hold: %v", hold.status, err)
 		}
 	}

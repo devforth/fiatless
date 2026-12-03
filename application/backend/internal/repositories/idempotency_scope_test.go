@@ -52,17 +52,16 @@ func TestAnAddressKeyCannotTakeAPayoutsIdempotencyKey(t *testing.T) {
 
 	// An address call still in flight under the key: the payout completes its own claim and leaves that one alone.
 	inFlight := models.IdempotencyKey{ID: uuid.New(), Key: "payout-8422", Operation: "POST /api/v1/wallets",
-		RequestHash: bytes.Repeat([]byte{0x22}, 32), RequestHashAlgorithm: "sha256",
-		Status: models.IdempotencyStatusProcessing, ExpiresAt: time.Now().UTC().Add(time.Hour)}
+		RequestHash: bytes.Repeat([]byte{0x22}, 32), ExpiresAt: time.Now().UTC().Add(time.Hour)}
 	if err := db.Omit(clause.Associations).Create(&inFlight).Error; err != nil {
 		t.Fatal(err)
 	}
 	if second, err := payout("payout-8422"); err != nil || second.Replayed {
 		t.Fatalf("the payout beside an address call in flight under its key = %+v, %v", second, err)
 	}
-	var status string
-	if err := db.Raw(`SELECT status FROM idempotency_keys WHERE id = ?`, inFlight.ID).Scan(&status).Error; err != nil ||
-		status != string(models.IdempotencyStatusProcessing) {
-		t.Fatalf("the address call's claim is %q (%v), want processing still", status, err)
+	var inProgress bool
+	if err := db.Raw(`SELECT response_status IS NULL FROM idempotency_keys WHERE id = ?`, inFlight.ID).
+		Scan(&inProgress).Error; err != nil || !inProgress {
+		t.Fatalf("the address call's claim has a response (%v), want it in flight still", err)
 	}
 }

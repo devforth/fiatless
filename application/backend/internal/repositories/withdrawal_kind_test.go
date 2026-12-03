@@ -87,9 +87,9 @@ func (f kindFixture) insert(db *gorm.DB, move internalMove) (uuid.UUID, error) {
 	return id, db.Exec(`
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
-			max_fee_atomic, after_withdrawal_id, external_id, amount, raw_amount, destination_type,
+			max_fee_atomic, after_withdrawal_id, external_id, amount, destination_type,
 			destination_address, fee_policy, status, next_attempt_at, requested_by)
-		VALUES (?, ?, ?, ?, ?, ?, ?::numeric, ?, ?, 1, '1', 'address', ?, 'normal', 'queued', now(), 'kind-test')`,
+		VALUES (?, ?, ?, ?, ?, ?, ?::numeric, ?, ?, 1, 'address', ?, 'normal', 'queued', now(), 'kind-test')`,
 		id, f.network.BlockchainID, move.asset, move.kind, move.wallet, move.source, move.maxFee, move.after,
 		move.externalID, move.destination).Error
 }

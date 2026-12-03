@@ -251,7 +251,7 @@ func debitOutboundAdjustment(
 		BlockchainID: account.BlockchainID,
 		ChainAssetID: account.ChainAssetID,
 		Direction:    models.ProjectAssetPostingDirectionDebit,
-		Amount:       exact, RawAmount: exact.String(),
+		Amount:       exact,
 		Role:         models.ProjectAssetPostingRoleAdjustment,
 		SourceType:   models.ProjectAssetPostingSourceOperatorAdjustment,
 		AuditEventID: &auditID, CreatedBy: "external-balance-test", EffectiveAt: now,
@@ -400,7 +400,7 @@ func consumeBalanceReservation(
 		BlockchainID: account.BlockchainID,
 		ChainAssetID: account.ChainAssetID,
 		Direction:    models.ProjectAssetPostingDirectionDebit,
-		Amount:       exact, RawAmount: exact.String(),
+		Amount:       exact,
 		Role:         models.ProjectAssetPostingRolePrincipal,
 		SourceType:   models.ProjectAssetPostingSourceWithdrawalSettlement,
 		WithdrawalID: &withdrawal.ID, CreatedBy: owner, EffectiveAt: now, CreatedAt: now,
@@ -718,8 +718,8 @@ func TestExternalAPIFailureProjectionUsesOnlySafeStructuredFields(t *testing.T) 
 	failedWithdrawal := models.Withdrawal{
 		ExternalID: testutil.NewExternalID(),
 		ID:         uuid.New(), BlockchainID: fixture.NetworkID,
-		ChainAssetID: fixture.AssetID,
-		Amount:       testutil.MustParseExactAmount("1"), RawAmount: "1",
+		ChainAssetID:    fixture.AssetID,
+		Amount:          testutil.MustParseExactAmount("1"),
 		DestinationType: models.WithdrawalDestinationAddress, DestinationAddress: "bc1psafefailure",
 		FeePolicy: models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusFailed,
 		MaxAttempts: 10, LastError: &rawError, LastErrorAt: &now,
@@ -781,8 +781,8 @@ func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 	invalidWithdrawalLease := models.Withdrawal{
 		ExternalID: testutil.NewExternalID(),
 		ID:         uuid.New(), BlockchainID: fixture.NetworkID,
-		ChainAssetID: fixture.AssetID,
-		Amount:       testutil.MustParseExactAmount("1"), RawAmount: "1",
+		ChainAssetID:    fixture.AssetID,
+		Amount:          testutil.MustParseExactAmount("1"),
 		DestinationType: models.WithdrawalDestinationAddress, DestinationAddress: "bc1pinvalidlease",
 		FeePolicy: models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusQueued,
 		MaxAttempts: 10, NextAttemptAt: &now,
@@ -811,8 +811,8 @@ func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 	valid := models.Withdrawal{
 		ExternalID: testutil.NewExternalID(),
 		ID:         uuid.New(), BlockchainID: fixture.NetworkID,
-		ChainAssetID: fixture.AssetID,
-		Amount:       testutil.MustParseExactAmount("1"), RawAmount: "1",
+		ChainAssetID:    fixture.AssetID,
+		Amount:          testutil.MustParseExactAmount("1"),
 		DestinationType: models.WithdrawalDestinationAddress, DestinationAddress: "bc1pguard",
 		FeePolicy: models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusConfirming,
 		ChainTransactionID: &chainTransaction.ID, TxHash: durablePtr(chainTransaction.TxHash),
@@ -957,10 +957,10 @@ func TestExternalAPITransactionRolesAreAdditiveAndDuplicateFree(t *testing.T) {
 		{`[{"wallet_id": "a customer address", "amount": "1"}]`, []string{"payment", "payout"}},
 	} {
 		testutil.MustExec(t, db, `
-			INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
-			    payload, occurred_at, available_at, created_at)
-			VALUES (gen_random_uuid(), 'test:' || gen_random_uuid(), 'transaction.confirmed', 'chain_transaction', ?, 1,
-			        jsonb_build_object('fixture', true, 'credits', ?::jsonb), now(), now(), now())`,
+			INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id,
+			    payload, occurred_at, created_at)
+			VALUES (gen_random_uuid(), 'test:' || gen_random_uuid(), 'transaction.confirmed', 'chain_transaction', ?,
+			        jsonb_build_object('fixture', true, 'credits', ?::jsonb), now(), now())`,
 			transaction.ID.String(), step.credits)
 		loaded, err := store.GetTransaction(context.Background(), transaction.ID)
 		payments, listErr := store.ListTransactions(context.Background(), repositories.TransactionListQuery{

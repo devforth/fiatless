@@ -48,18 +48,18 @@ func TestMetricsCollectorRunsAgainstRealSchema(t *testing.T) {
 	}
 
 	if err := collector.db.Exec(`
-		INSERT INTO webhook_endpoints (id, url, created_by)
-		VALUES (gen_random_uuid(), 'https://merchant.example.com/hook', 'metrics-test')
+		INSERT INTO webhook_endpoints (id, url)
+		VALUES (gen_random_uuid(), 'https://merchant.example.com/hook')
 	`).Error; err != nil {
 		t.Fatalf("seed endpoint: %v", err)
 	}
 	if err := collector.db.Exec(`
 		INSERT INTO outbox_events (
 			id, deduplication_key, event_type, aggregate_type,
-			aggregate_id, schema_version, payload, occurred_at, available_at
+			aggregate_id, payload, occurred_at
 		) VALUES (
 			gen_random_uuid(), 'metrics-test', 'deposit.confirmed', 'wallet',
-			'w1', 1, '{}'::jsonb, now(), now()
+			'w1', '{}'::jsonb, now()
 		)
 	`).Error; err != nil {
 		t.Fatalf("seed event: %v", err)
@@ -84,15 +84,15 @@ func TestTheWebhookDeliveryAgeCountsOnlyWhatIsDue(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	collector := newMetricsCollector(db, nil, nil)
 	active, disabled := uuid.New(), uuid.New()
-	mustSeed(t, db, `INSERT INTO webhook_endpoints (id, url, created_by)
-		VALUES (?, 'https://merchant.example.com/a', 'metrics-test'), (?, 'https://merchant.example.com/b', 'metrics-test')`,
+	mustSeed(t, db, `INSERT INTO webhook_endpoints (id, url)
+		VALUES (?, 'https://merchant.example.com/a'), (?, 'https://merchant.example.com/b')`,
 		active, disabled)
 	due := func(endpoint uuid.UUID, after string) uuid.UUID {
 		event, delivery := uuid.New(), uuid.New()
 		mustSeed(t, db, `
-			INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
-			                           payload, occurred_at, available_at, published_at)
-			VALUES (?, ?, 'payout.confirmed', 'withdrawal', ?, 1, '{"fixture": true}', now(), now(), now())`,
+			INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id,
+			                           payload, occurred_at, published_at)
+			VALUES (?, ?, 'payout.confirmed', 'withdrawal', ?, '{"fixture": true}', now(), now())`,
 			event, "test:"+event.String(), event.String())
 		mustSeed(t, db, `
 			INSERT INTO webhook_deliveries (id, outbox_event_id, webhook_endpoint_id, status, attempt_count,
@@ -148,16 +148,16 @@ func TestTheDeliveryLaneReadsAHandfulOfRowsBehindDust(t *testing.T) {
 				mustSeed(t, db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
 			}
 			flood, honest := uuid.New(), uuid.New()
-			mustSeed(t, db, `INSERT INTO webhook_endpoints (id, url, created_by)
-				VALUES (?, 'https://merchant.example.com/flood', 'scale-test'), (?, 'https://merchant.example.com/b', 'scale-test')`,
+			mustSeed(t, db, `INSERT INTO webhook_endpoints (id, url)
+				VALUES (?, 'https://merchant.example.com/flood'), (?, 'https://merchant.example.com/b')`,
 				flood, honest)
 			// Even events are fanned out and due to the flooded endpoint; odd ones wait unpublished.
 			seed := func(from, to int) {
 				mustSeed(t, db, `
 					INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id,
-					                           schema_version, payload, occurred_at, available_at, created_at, published_at)
-					SELECT gen_random_uuid(), 'test:' || n, 'transaction.confirmed', 'chain_transaction', 'dust:' || n, 1,
-					       '{}', clock_timestamp(), clock_timestamp(), clock_timestamp(),
+					                           payload, occurred_at, created_at, published_at)
+					SELECT gen_random_uuid(), 'test:' || n, 'transaction.confirmed', 'chain_transaction', 'dust:' || n,
+					       '{}', clock_timestamp(), clock_timestamp(),
 					       CASE WHEN n % 2 = 0 THEN clock_timestamp() END
 					  FROM generate_series(?::int, ?::int) AS n`, from, to)
 				mustSeed(t, db, `
@@ -229,7 +229,7 @@ func TestTheDeliveryLaneReadsAHandfulOfRowsBehindDust(t *testing.T) {
 					if err != nil {
 						return err
 					}
-					if claims, err := store.ClaimDue(ctx, "scale-test", time.Minute, honest, 4); err != nil || len(claims) != 1 {
+					if claims, err := store.ClaimDue(ctx, time.Minute, honest, 4); err != nil || len(claims) != 1 {
 						return fmt.Errorf("claimed %d: %w", len(claims), err)
 					}
 					return nil

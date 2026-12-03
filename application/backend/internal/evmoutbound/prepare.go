@@ -456,12 +456,12 @@ func insertPreparationReservation(
 		INSERT INTO withdrawal_reservations (
 			id, withdrawal_id, project_asset_account_id,
 			blockchain_id, chain_asset_id, purpose, generation,
-			amount, raw_amount, status, withdrawal_fencing_token,
+			amount, status, withdrawal_fencing_token,
 			reservation_token, reserved_by
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?::numeric, ?, 'active', ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?::numeric, 'active', ?, ?, ?)
 	`, id, execution.Lease.WithdrawalID, accountID,
 		execution.BlockchainID, mapReservationAsset(execution, purpose), purpose,
-		execution.Lease.AttemptCount, amount.String(), amount.String(),
+		execution.Lease.AttemptCount, amount.String(),
 		execution.Lease.FencingToken, token, execution.Lease.Owner)
 	if result.Error != nil {
 		return fmt.Errorf("persist EVM %s reservation: %w", purpose, result.Error)

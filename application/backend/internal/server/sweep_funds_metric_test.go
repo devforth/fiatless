@@ -24,13 +24,13 @@ func (n *moneyNetwork) fundNative(t *testing.T, amount string) {
 		audit, n.blockchainID.String())
 	mustSeed(t, n.db, `
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount, role,
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 			source_type, audit_event_id, created_by, effective_at, created_at)
-		SELECT gen_random_uuid(), account.id, account.blockchain_id, account.chain_asset_id, 'credit', ?::numeric, ?,
+		SELECT gen_random_uuid(), account.id, account.blockchain_id, account.chain_asset_id, 'credit', ?::numeric,
 		       'adjustment', 'operator_adjustment', ?, 'money-test', now(), now()
 		  FROM project_asset_accounts AS account
 		 WHERE account.blockchain_id = ? AND account.chain_asset_id = ?`,
-		amount, amount, audit, n.blockchainID, n.assetID)
+		amount, audit, n.blockchainID, n.assetID)
 }
 
 // Each lane leaves a queued sweep unclaimed while the project's native account cannot hold its fee ceiling: the gauge

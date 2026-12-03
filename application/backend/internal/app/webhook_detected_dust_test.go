@@ -32,27 +32,26 @@ func TestAnHonestWebhookIsNotHeldBehindDetectedDust(t *testing.T) {
 		writer.WriteHeader(http.StatusOK)
 	}))
 	t.Cleanup(merchant.Close)
-	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES (gen_random_uuid(), ?, 'test')`,
+	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url) VALUES (gen_random_uuid(), ?)`,
 		merchant.URL+"/hook")
 	// Each dust payment's detection, then its confirmation a second later; the honest event comes last.
 	testutil.MustExec(t, db, `
-		INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
-		                           payload, occurred_at, available_at, created_at)
-		SELECT gen_random_uuid(), 'test:' || gen_random_uuid(), kind, 'chain_transaction', 'dust:' || n, 1,
-		       '{"fixture": true}', clock_timestamp() + later, clock_timestamp(), clock_timestamp()
+		INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id,
+		                           payload, occurred_at, created_at)
+		SELECT gen_random_uuid(), 'test:' || gen_random_uuid(), kind, 'chain_transaction', 'dust:' || n,
+		       '{"fixture": true}', clock_timestamp() + later, clock_timestamp()
 		  FROM generate_series(1, ?) AS n
 		 CROSS JOIN (VALUES ('transaction.detected', interval '0'), ('transaction.confirmed', interval '1 second'))
 		       AS event (kind, later)`, dust)
 	testutil.MustExec(t, db, `
-		INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
-		                           payload, occurred_at, available_at, created_at)
-		VALUES (gen_random_uuid(), 'test:honest', 'payout.confirmed', 'withdrawal', 'honest', 1, '{"fixture": true}',
-		        clock_timestamp() + interval '2 seconds', clock_timestamp(), clock_timestamp())`)
+		INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id,
+		                           payload, occurred_at, created_at)
+		VALUES (gen_random_uuid(), 'test:honest', 'payout.confirmed', 'withdrawal', 'honest', '{"fixture": true}',
+		        clock_timestamp() + interval '2 seconds', clock_timestamp())`)
 
 	key := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte("k"), 32))
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		task, err := buildWebhookDeliveryTask(runtime,
-			config.WebhookConfig{SigningKey: key}, "detected-dust-test")
+		task, err := buildWebhookDeliveryTask(runtime, config.WebhookConfig{SigningKey: key})
 		if err != nil {
 			t.Fatal(err)
 		}

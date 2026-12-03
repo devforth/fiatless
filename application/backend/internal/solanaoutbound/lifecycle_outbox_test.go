@@ -29,7 +29,7 @@ func TestTheLifecycleTriggerAnnouncesEverySolanaTransitionExactlyOnce(t *testing
 		   AND event.payload ->> 'tx_hash' = withdrawal.tx_hash
 		   AND event.payload ->> 'transaction_id' = withdrawal.chain_transaction_id::text
 		   AND event.payload ->> 'asset_id' = withdrawal.chain_asset_id::text
-		   AND event.payload ->> 'amount' = withdrawal.raw_amount
+		   AND event.payload ->> 'amount' = withdrawal.amount::text
 	`, f.withdrawalID); got != "1" {
 		t.Fatal("the confirmed event does not carry the hash, the transaction and the amount the trigger states")
 	}

@@ -81,13 +81,12 @@ func (s *Store) FanOut(ctx context.Context, limit int) (int, error) {
 		if err := tx.Exec(`SET LOCAL enable_sort = off`).Error; err != nil {
 			return fmt.Errorf("plan the outbox claim: %w", err)
 		}
-		// The ready index's order.
+		// The ready index's order: one aggregate's events in the order they were written.
 		if err := tx.Raw(`
 			SELECT id, aggregate_type, event_type
 			  FROM outbox_events
 			 WHERE published_at IS NULL
-			   AND available_at <= clock_timestamp()
-			 ORDER BY available_at, created_at, id
+			 ORDER BY occurred_at, created_at, id
 			 LIMIT ?
 			 FOR UPDATE SKIP LOCKED
 		`, limit).Scan(&events).Error; err != nil {
@@ -130,9 +129,7 @@ func (s *Store) FanOut(ctx context.Context, limit int) (int, error) {
 		}
 		if err := tx.Exec(`
 			UPDATE outbox_events
-			   SET published_at = clock_timestamp(),
-			       lease_owner = NULL, lease_acquired_at = NULL,
-			       lease_expires_at = NULL
+			   SET published_at = clock_timestamp()
 			 WHERE id = ANY (?::uuid[]) AND published_at IS NULL
 		`, "{"+strings.Join(all, ",")+"}").Error; err != nil {
 			return fmt.Errorf("publish outbox events: %w", err)
@@ -178,7 +175,6 @@ func (s *Store) RecoverExpired(ctx context.Context) error {
 		   SET status = CASE WHEN attempt_count < max_attempts THEN 'pending' ELSE 'failed' END,
 		       next_attempt_at = CASE WHEN attempt_count < max_attempts THEN clock_timestamp() END,
 		       terminal_at = CASE WHEN attempt_count < max_attempts THEN NULL ELSE clock_timestamp() END,
-		       lease_owner = NULL, lease_acquired_at = NULL,
 		       lease_expires_at = NULL,
 		       last_error_code = 'delivery_lease_expired',
 		       updated_at = clock_timestamp()
@@ -227,17 +223,14 @@ func (s *Store) ActiveEndpoints(ctx context.Context) ([]uuid.UUID, error) {
 	return endpoints, nil
 }
 
-// Up to limit of one endpoint's due deliveries, oldest first, each leased to owner; none once it is disabled.
+// Up to limit of one endpoint's due deliveries, oldest first, each under a new fencing token; none once it is disabled.
 func (s *Store) ClaimDue(
 	ctx context.Context,
-	owner string,
 	leaseDuration time.Duration,
 	endpointID uuid.UUID,
 	limit int,
 ) ([]Claim, error) {
-	owner = strings.TrimSpace(owner)
-	if s == nil || s.db == nil || ctx == nil || owner == "" ||
-		len(owner) > 255 || leaseDuration <= 0 ||
+	if s == nil || s.db == nil || ctx == nil || leaseDuration <= 0 ||
 		leaseDuration > maxLeaseDuration || endpointID == uuid.Nil ||
 		limit <= 0 || limit > maxClaimBatch {
 		return nil, ErrInvalidDelivery
@@ -285,7 +278,6 @@ func (s *Store) ClaimDue(
 			   SET status = 'delivering',
 			       attempt_count = delivery.attempt_count + 1,
 			       lease_fencing_token = delivery.lease_fencing_token + 1,
-			       lease_owner = ?, lease_acquired_at = db_time.now,
 			       lease_expires_at = db_time.now + (? * INTERVAL '1 microsecond'),
 			       last_attempt_at = db_time.now, next_attempt_at = NULL,
 			       updated_at = db_time.now
@@ -310,7 +302,7 @@ func (s *Store) ClaimDue(
 		    ON endpoint.id = taken.webhook_endpoint_id
 		  JOIN outbox_events AS event
 		    ON event.id = taken.outbox_event_id
-	`, endpointID, DetectedEvent, owner, leaseDuration.Microseconds(), DetectedEvent).Scan(&claims).Error; err != nil {
+	`, endpointID, DetectedEvent, leaseDuration.Microseconds(), DetectedEvent).Scan(&claims).Error; err != nil {
 		return nil, fmt.Errorf("claim due webhook deliveries: %w", err)
 	}
 	return claims, nil
@@ -355,9 +347,7 @@ func (s *Store) MarkDelivered(
 		UPDATE webhook_deliveries
 		   SET status = 'delivered', last_status_code = ?,
 		       last_error_code = NULL,
-		       delivered_at = clock_timestamp(),
 		       terminal_at = clock_timestamp(),
-		       lease_owner = NULL, lease_acquired_at = NULL,
 		       lease_expires_at = NULL, updated_at = clock_timestamp()
 		 WHERE id = ? AND status = 'delivering'
 		   AND lease_fencing_token = ?
@@ -389,7 +379,6 @@ func (s *Store) MarkAttemptFailed(
 			UPDATE webhook_deliveries
 			   SET status = 'failed', last_status_code = ?, last_error_code = ?,
 			       terminal_at = clock_timestamp(),
-			       lease_owner = NULL, lease_acquired_at = NULL,
 			       lease_expires_at = NULL, updated_at = clock_timestamp()
 			 WHERE id = ? AND status = 'delivering'
 			   AND lease_fencing_token = ?
@@ -408,7 +397,6 @@ func (s *Store) MarkAttemptFailed(
 		   SET status = 'pending', last_status_code = ?, last_error_code = ?,
 		       next_attempt_at =
 		           clock_timestamp() + (? * INTERVAL '1 microsecond'),
-		       lease_owner = NULL, lease_acquired_at = NULL,
 		       lease_expires_at = NULL, updated_at = clock_timestamp()
 		 WHERE id = ? AND status = 'delivering'
 		   AND lease_fencing_token = ?
@@ -440,7 +428,6 @@ func (s *Store) MarkPermanentlyFailed(
 		UPDATE webhook_deliveries
 		   SET status = 'failed', last_status_code = ?, last_error_code = ?,
 		       terminal_at = clock_timestamp(),
-		       lease_owner = NULL, lease_acquired_at = NULL,
 		       lease_expires_at = NULL, updated_at = clock_timestamp()
 		 WHERE id = ? AND status = 'delivering'
 		   AND lease_fencing_token = ?

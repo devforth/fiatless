@@ -242,7 +242,7 @@ func (f *drainFixture) queuePayout(t *testing.T, amount string) models.Withdrawa
 	withdrawal := models.Withdrawal{
 		ExternalID: testutil.NewExternalID(),
 		ID:         uuid.New(), BlockchainID: f.asset.BlockchainID, ChainAssetID: f.asset.NativeAssetID,
-		Amount: exact, RawAmount: exact.String(),
+		Amount:             exact,
 		DestinationType:    models.WithdrawalDestinationAddress,
 		DestinationAddress: common.HexToAddress("0x52908400098527886e0f7030069857d2e4169ee7").Hex(),
 		FeePolicy:          models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusQueued,

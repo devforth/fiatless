@@ -473,7 +473,7 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		       END AS asset_contract,
 		       native_asset.id AS native_asset_id,
 		       native_asset.decimals AS native_decimals,
-		       withdrawal.raw_amount AS amount,
+		       withdrawal.amount::text AS amount,
 		       withdrawal.destination_type,
 		       withdrawal.destination_address,
 		       withdrawal.destination_tag,

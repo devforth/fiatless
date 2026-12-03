@@ -23,11 +23,11 @@ func TestAWithdrawalTheProjectCannotCoverFailsOnItsFirstAttempt(t *testing.T) {
 	mustExec(t, fixture.db, `
 		INSERT INTO project_asset_postings (
 			id, project_asset_account_id, blockchain_id, chain_asset_id,
-			direction, amount, raw_amount, role, source_type, audit_event_id,
+			direction, amount, role, source_type, audit_event_id,
 			created_by, effective_at, created_at
 		)
 		SELECT gen_random_uuid(), project_asset_account_id, blockchain_id,
-		       chain_asset_id, 'debit', amount, raw_amount, role, source_type, ?,
+		       chain_asset_id, 'debit', amount, role, source_type, ?,
 		       created_by, now(), now()
 		  FROM project_asset_postings
 		 WHERE blockchain_id = ? AND direction = 'credit'`, debitAudit, fixture.blockchainID)

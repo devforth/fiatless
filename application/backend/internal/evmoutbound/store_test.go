@@ -204,7 +204,7 @@ func createStoreWithdrawal(t *testing.T, db *gorm.DB, fixture storeFixture) uuid
 		ExternalID:   testutil.NewExternalID(),
 		ID:           uuid.New(),
 		BlockchainID: fixture.blockchainID, ChainAssetID: fixture.tokenAssetID,
-		Amount: testutil.MustParseExactAmount("1.25"), RawAmount: "1.25",
+		Amount:             testutil.MustParseExactAmount("1.25"),
 		DestinationType:    models.WithdrawalDestinationAddress,
 		DestinationAddress: storeDestination,
 		FeePolicy:          models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusQueued,

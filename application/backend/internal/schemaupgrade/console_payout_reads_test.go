@@ -45,10 +45,10 @@ func (f *paymentFixture) withdrawalOf(
 			WITH stamp AS (SELECT now() - make_interval(secs => ?) AS created)
 			INSERT INTO withdrawals (
 				id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
-				max_fee_atomic, external_id, amount, raw_amount, destination_type, destination_address, fee_policy,
+				max_fee_atomic, external_id, amount, destination_type, destination_address, fee_policy,
 				status, next_attempt_at, last_error, last_error_at, chain_transaction_id, tx_hash, broadcast_at,
 				failure_code, failure_message, failure_retryable, completed_at, requested_by, created_at, updated_at)
-			SELECT ?, ?, ?, ?, ?, ?, ?::numeric, ?, 1, '1', 'address', ?, 'normal', ?,
+			SELECT ?, ?, ?, ?, ?, ?, ?::numeric, ?, 1, 'address', ?, 'normal', ?,
 			       CASE WHEN ? = 'queued' THEN stamp.created END, NULLIF(?, ''),
 			       CASE WHEN ? <> '' THEN stamp.created END,
 			       landed.id, landed.tx_hash, CASE WHEN landed.id IS NOT NULL THEN stamp.created END,
@@ -142,10 +142,10 @@ func TestTheConsolesPayoutReadsWalkNoInternalMove(t *testing.T) {
 		mustExec(t, tx, `
 			INSERT INTO withdrawals (
 				id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
-				max_fee_atomic, amount, raw_amount, destination_type, destination_address, fee_policy, status,
+				max_fee_atomic, amount, destination_type, destination_address, fee_policy, status,
 				next_attempt_at, failure_code, failure_message, failure_retryable, completed_at, requested_by,
 				created_at, updated_at)
-			SELECT gen_random_uuid(), ?, ?, 'sweep', ?, ?, 1, 1, '1', 'address', ?, 'normal', 'failed', NULL,
+			SELECT gen_random_uuid(), ?, ?, 'sweep', ?, ?, 1, 1, 'address', ?, 'normal', 'failed', NULL,
 			       'sweep_stale', 'console payout scale test', false, now(), 'console payout scale test',
 			       now() - interval '1 minute', now()
 			  FROM generate_series(1, ?)`,

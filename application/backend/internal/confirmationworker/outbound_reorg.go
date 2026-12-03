@@ -409,8 +409,7 @@ func reverseOutboundCanonicalSettlementTips(
 			reversal = models.ProjectAssetPosting{
 				ID: uuid.New(), ProjectAssetAccountID: leaf.ProjectAssetAccountID,
 				BlockchainID: leaf.BlockchainID, ChainAssetID: leaf.ChainAssetID,
-				Direction: models.ProjectAssetPostingDirectionCredit,
-				Amount:    leaf.Amount, RawAmount: leaf.Amount.String(),
+				Direction: models.ProjectAssetPostingDirectionCredit, Amount: leaf.Amount,
 				Role: models.ProjectAssetPostingRoleReversal, SourceType: models.ProjectAssetPostingSourceReversal,
 				AuditEventID: &auditID, ReversesPostingID: &leaf.ID,
 				CreatedBy: workerID, EffectiveAt: now, CreatedAt: now,
@@ -514,7 +513,7 @@ func appendOutboundCanonicalReorgEvent(
 		ID: uuid.New(), DeduplicationKey: "withdrawal:" + reorgCase.WithdrawalID.String() + ":" + keyEvent + ":" +
 			fmt.Sprintf("%d", reorgCase.Generation) + ":" + reorgCase.FormerInclusionBlockHash,
 		EventType: eventType, AggregateType: "withdrawal", AggregateID: reorgCase.WithdrawalID.String(),
-		SchemaVersion: 1, Payload: payload, OccurredAt: now, AvailableAt: now, CreatedAt: now,
+		Payload: payload, OccurredAt: now, CreatedAt: now,
 	}
 	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Omit(clause.Associations).Create(&record).Error; err != nil {
 		return fmt.Errorf("append outbound canonical reorg event: %w", err)
@@ -687,8 +686,7 @@ func redebitOutboundCanonicalReorgPostings(
 		redebit := models.ProjectAssetPosting{
 			ID: uuid.New(), ProjectAssetAccountID: orphanReversal.ProjectAssetAccountID,
 			BlockchainID: orphanReversal.BlockchainID, ChainAssetID: orphanReversal.ChainAssetID,
-			Direction: models.ProjectAssetPostingDirectionDebit,
-			Amount:    orphanReversal.Amount, RawAmount: orphanReversal.Amount.String(),
+			Direction: models.ProjectAssetPostingDirectionDebit, Amount: orphanReversal.Amount,
 			Role: models.ProjectAssetPostingRoleReversal, SourceType: models.ProjectAssetPostingSourceReversal,
 			AuditEventID: &auditID, ReversesPostingID: &orphanReversal.ID,
 			CreatedBy: workerID, EffectiveAt: now, CreatedAt: now,
@@ -723,7 +721,7 @@ func appendOutboundCanonicalResolutionEvent(
 		ID: uuid.New(), DeduplicationKey: "withdrawal:" + reorgCase.WithdrawalID.String() + ":" + keyEvent + ":" +
 			fmt.Sprintf("%d", reorgCase.Generation) + ":" + blockHash,
 		EventType: eventType, AggregateType: "withdrawal", AggregateID: reorgCase.WithdrawalID.String(),
-		SchemaVersion: 1, Payload: payload, OccurredAt: now, AvailableAt: now, CreatedAt: now,
+		Payload: payload, OccurredAt: now, CreatedAt: now,
 	}
 	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Omit(clause.Associations).Create(&record).Error; err != nil {
 		return fmt.Errorf("append outbound canonical reorg resolution event: %w", err)

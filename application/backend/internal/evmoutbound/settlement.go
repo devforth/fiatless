@@ -429,7 +429,7 @@ func consumeCanonicalReservation(
 	posting := models.ProjectAssetPosting{
 		ID: postingID, ProjectAssetAccountID: reservation.ProjectAssetAccountID,
 		BlockchainID: candidate.BlockchainID, ChainAssetID: reservation.ChainAssetID,
-		Direction: models.ProjectAssetPostingDirectionDebit, Amount: amount, RawAmount: amount.String(),
+		Direction: models.ProjectAssetPostingDirectionDebit, Amount: amount,
 		Role: role, SourceType: models.ProjectAssetPostingSourceWithdrawalSettlement,
 		WithdrawalID: &candidate.WithdrawalID, CreatedBy: workerID,
 		EffectiveAt: now, CreatedAt: now,

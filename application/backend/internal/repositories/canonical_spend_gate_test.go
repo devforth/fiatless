@@ -36,10 +36,10 @@ func seedSpendGateFixture(t *testing.T) spendGateFixture {
 	if err := db.Exec(`
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id,
-			amount, raw_amount, destination_type, destination_address,
+			amount, destination_type, destination_address,
 			fee_policy, status, requested_by, created_at, updated_at, external_id
 		) VALUES (
-			?, ?, ?, 1, '1', 'address', 'destination-address',
+			?, ?, ?, 1, 'address', 'destination-address',
 			'normal', 'queued', 'spend-gate-test', now(), now(), gen_random_uuid()::text
 		)
 	`, withdrawalID, fixture.BlockchainID,
@@ -57,11 +57,11 @@ func (f spendGateFixture) reserve() error {
 	return f.db.Exec(`
 		INSERT INTO withdrawal_reservations (
 			id, withdrawal_id, blockchain_id, chain_asset_id,
-			project_asset_account_id, purpose, amount, raw_amount, status,
+			project_asset_account_id, purpose, amount, status,
 			reservation_token, withdrawal_fencing_token, reserved_by,
 			created_at, updated_at
 		) VALUES (
-			?, ?, ?, ?, ?, 'principal', 1, '1', 'active',
+			?, ?, ?, ?, ?, 'principal', 1, 'active',
 			gen_random_uuid(), 1, 'spend-gate-test', now(), now()
 		)
 	`, uuid.New(), f.withdrawalID, f.blockchainID,
@@ -297,10 +297,10 @@ func TestSpendGateRefusesANetworkNothingScans(t *testing.T) {
 	if err := db.Exec(`
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id,
-			amount, raw_amount, destination_type, destination_address,
+			amount, destination_type, destination_address,
 			fee_policy, status, requested_by, created_at, updated_at, external_id
 		) VALUES (
-			?, ?, ?, 1, '1', 'address', 'destination-address',
+			?, ?, ?, 1, 'address', 'destination-address',
 			'normal', 'queued', 'spend-gate-test', now(), now(), gen_random_uuid()::text
 		)
 	`, withdrawalID, blockchainID, assetID).Error; err != nil {

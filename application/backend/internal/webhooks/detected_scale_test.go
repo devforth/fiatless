@@ -25,16 +25,16 @@ func TestTheDetectionChecksReadAHandfulOfRowsBehindDust(t *testing.T) {
 				testutil.MustExec(t, db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
 			}
 			flood, honest := uuid.New(), uuid.New()
-			testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by)
-				VALUES (?, 'https://merchant.example.com/flood', 'scale-test'), (?, 'https://merchant.example.com/b', 'scale-test')`,
+			testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url)
+				VALUES (?, 'https://merchant.example.com/flood'), (?, 'https://merchant.example.com/b')`,
 				flood, honest)
 			// Each dust payment's detection, then its confirmation, both fanned out and due to the flooded endpoint.
 			seed := func(from, to int) {
 				testutil.MustExec(t, db, `
 					INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id,
-					                           schema_version, payload, occurred_at, available_at, created_at, published_at)
-					SELECT gen_random_uuid(), 'test:' || kind || ':' || n, kind, 'chain_transaction', 'dust:' || n, 1, '{}',
-					       stamp, stamp, stamp, stamp
+					                           payload, occurred_at, created_at, published_at)
+					SELECT gen_random_uuid(), 'test:' || kind || ':' || n, kind, 'chain_transaction', 'dust:' || n, '{}',
+					       stamp, stamp, stamp
 					  FROM generate_series(?::int, ?::int) AS n
 					 CROSS JOIN LATERAL (VALUES ('transaction.detected', clock_timestamp()),
 					                            ('transaction.confirmed', clock_timestamp() + interval '1 second'))
@@ -96,7 +96,7 @@ func TestTheDetectionChecksReadAHandfulOfRowsBehindDust(t *testing.T) {
 					if err != nil {
 						return err
 					}
-					claims, err := store.ClaimDue(ctx, "scale-test", time.Minute, honest, 4)
+					claims, err := store.ClaimDue(ctx, time.Minute, honest, 4)
 					if err != nil {
 						return err
 					}

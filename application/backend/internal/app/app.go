@@ -127,7 +127,7 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 		return nil, err
 	}
 
-	a.WebhookDeliveryTask, err = buildWebhookDeliveryTask(database, cfg.Webhooks, "")
+	a.WebhookDeliveryTask, err = buildWebhookDeliveryTask(database, cfg.Webhooks)
 	if err != nil {
 		return nil, err
 	}

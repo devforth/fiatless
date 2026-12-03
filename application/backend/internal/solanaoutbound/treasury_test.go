@@ -348,9 +348,9 @@ func (f *fixture) holdSweepFee(t *testing.T, lamports int64) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO withdrawals (
 				id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
-				max_fee_atomic, amount, raw_amount, destination_type, destination_address, fee_policy, status,
+				max_fee_atomic, amount, destination_type, destination_address, fee_policy, status,
 				next_attempt_at, requested_by)
-			SELECT ?, wallet.blockchain_id, ?, 'sweep', wallet.id, wallet.address, ?, 1, '1', 'address',
+			SELECT ?, wallet.blockchain_id, ?, 'sweep', wallet.id, wallet.address, ?, 1, 'address',
 			       signer.main_address, 'normal', 'queued', clock_timestamp() + interval '1 hour', 'solana-sweep-test'
 			  FROM deposit_wallets AS wallet
 			  JOIN chain_signer_bindings AS signer ON signer.blockchain_id = wallet.blockchain_id
@@ -361,11 +361,11 @@ func (f *fixture) holdSweepFee(t *testing.T, lamports int64) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO withdrawal_reservations (
 				id, withdrawal_id, project_asset_account_id, blockchain_id, chain_asset_id, purpose, generation,
-				amount, raw_amount, status, withdrawal_fencing_token, reservation_token, reserved_by)
+				amount, status, withdrawal_fencing_token, reservation_token, reserved_by)
 			SELECT gen_random_uuid(), ?, account.id, account.blockchain_id, account.chain_asset_id, 'network_fee', 1,
-			       ?::numeric, ?, 'active', 1, gen_random_uuid(), 'solana-sweep-test'
+			       ?::numeric, 'active', 1, gen_random_uuid(), 'solana-sweep-test'
 			  FROM project_asset_accounts AS account WHERE account.blockchain_id = ? AND account.chain_asset_id = ?`,
-			sweep, amount, amount, f.blockchainID, f.nativeAssetID)
+			sweep, amount, f.blockchainID, f.nativeAssetID)
 	})
 }
 

@@ -74,12 +74,13 @@ func (f *ledgerFixture) confirm(t *testing.T, db *gorm.DB, eventID uuid.UUID) {
 
 func (f *ledgerFixture) postEffect(t *testing.T, db *gorm.DB, effectID uuid.UUID) {
 	t.Helper()
+	rawColumn, rawValue := f.rawAmount("abs(effect.amount)")
 	mustExec(t, db, `
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount, role,
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount`+rawColumn+`, role,
 			source_type, chain_effect_id, created_by, effective_at)
 		SELECT gen_random_uuid(), ?, effect.blockchain_id, effect.chain_asset_id,
-		       CASE WHEN effect.amount > 0 THEN 'credit' ELSE 'debit' END, abs(effect.amount), abs(effect.amount)::text,
+		       CASE WHEN effect.amount > 0 THEN 'credit' ELSE 'debit' END, abs(effect.amount)`+rawValue+`,
 		       'chain_effect', 'chain_effect', effect.id, 'custody-totals-test', now()
 		  FROM chain_effects AS effect WHERE effect.id = ?`, f.nativeAccount, effectID)
 }
@@ -169,6 +170,7 @@ func TestUpgradingSumsEachAddresssAndTreasurysHistory(t *testing.T) {
 	f := seedLedgerFixture(t, "TCustodyUpgradeTreasury000000001")
 	// Migration 138 reads the old sweep engine's tables.
 	beforeOldSweepSchemaDrop(t, f.db)
+	f.raw = true
 	mustExec(t, f.db, `ALTER TABLE project_asset_postings DISABLE TRIGGER project_asset_postings_reference_guard`)
 	drops := regexp.MustCompile(`(?m)^DROP [^;]*;`).FindAllString(
 		migrationText(t, migrationBySlug(t, custodyTotalsSlug, "down")), -1)
@@ -185,11 +187,13 @@ func TestUpgradingSumsEachAddresssAndTreasurysHistory(t *testing.T) {
 		Row().Scan(&leaf); err != nil {
 		t.Fatal(err)
 	}
+	rawColumn, rawValue := f.rawAmount("10")
 	mustExec(t, f.db, `
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount, role,
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount`+rawColumn+`, role,
 			source_type, reverses_posting_id, audit_event_id, created_by, effective_at)
-		VALUES (gen_random_uuid(), ?, ?, ?, 'debit', 10, '10', 'reversal', 'reversal', ?, ?, 'custody-totals-test', now())`,
+		VALUES (gen_random_uuid(), ?, ?, ?, 'debit', 10`+rawValue+`, 'reversal', 'reversal', ?, ?, 'custody-totals-test',
+		        now())`,
 		f.nativeAccount, f.blockchainID, f.assetID, leaf, f.ledgerAudit(t))
 	// A customer's deposit of a swept asset, confirmed and not swept, and one a week old.
 	deposit, wallet := uuid.New(), uuid.New()

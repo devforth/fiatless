@@ -83,7 +83,6 @@ type ProjectAssetPosting struct {
 	ChainAssetID          uuid.UUID `gorm:"type:uuid"`
 	Direction             ProjectAssetPostingDirection
 	Amount                ledger.ExactAmount `gorm:"type:numeric;not null"`
-	RawAmount             string
 	Role                  ProjectAssetPostingRole
 	SourceType            ProjectAssetPostingSource
 	ChainEffectID         *uuid.UUID

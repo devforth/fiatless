@@ -557,7 +557,7 @@ func assertLifecyclePostingAndBalance(
 	if len(postings) != 1 ||
 		postings[0].BlockchainID != network.blockchainID || postings[0].ChainAssetID != network.assetID ||
 		postings[0].Direction != models.ProjectAssetPostingDirectionCredit ||
-		postings[0].Amount.String() != "2" || postings[0].RawAmount != "2" ||
+		postings[0].Amount.String() != "2" ||
 		postings[0].ChainEffectID == nil {
 		t.Fatalf("exactly-once lifecycle posting = %#v", postings)
 	}

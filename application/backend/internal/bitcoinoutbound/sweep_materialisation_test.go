@@ -17,7 +17,7 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// raw_amount must equal the NUMERIC's own text, so no trailing zeros; shopspring trims them.
+// The exact BTC decimal of sats, with no trailing zeros; shopspring trims them.
 func btcText(sats int64) string {
 	return decimal.NewFromInt(sats).Shift(-8).String()
 }
@@ -224,7 +224,7 @@ func assertConsolidationPostings(
 			  JOIN chain_effects effect ON effect.id = posting.chain_effect_id
 			 WHERE effect.address = ? AND effect.effect_key = ?
 			   AND posting.direction = 'debit'
-			   AND (posting.raw_amount::numeric * 100000000)::bigint = ?`,
+			   AND (posting.amount * 100000000)::bigint = ?`,
 			coin.address, "in:"+coin.outpoint, coin.sats)
 		if got != "1" {
 			t.Fatalf("coin %s at %s has %s debit postings, want exactly 1",
@@ -244,7 +244,7 @@ func assertConsolidationPostings(
 			"more than one means it was credited twice", credits)
 	}
 	creditAmount := fixture.scalar(t, `
-		SELECT (posting.raw_amount::numeric * 100000000)::bigint::text
+		SELECT (posting.amount * 100000000)::bigint::text
 		  FROM project_asset_postings posting
 		  JOIN chain_effects effect ON effect.id = posting.chain_effect_id
 		  JOIN chain_events event ON event.id = effect.event_id
@@ -255,7 +255,7 @@ func assertConsolidationPostings(
 
 	// Conservation, which no constraint enforces: debits = treasury credit + fee.
 	debited := fixture.scalar(t, `
-		SELECT COALESCE(sum((posting.raw_amount::numeric * 100000000)::bigint), 0)::text
+		SELECT COALESCE(sum((posting.amount * 100000000)::bigint), 0)::text
 		  FROM project_asset_postings posting
 		  JOIN chain_effects effect ON effect.id = posting.chain_effect_id
 		  JOIN chain_events event ON event.id = effect.event_id

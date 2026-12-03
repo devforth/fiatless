@@ -83,7 +83,7 @@ func TestDepositReorgPostingRemainsAppendableAfterZeroBalanceClosureIsRejected(t
 	posting := models.ProjectAssetPosting{
 		ID: uuid.New(), ProjectAssetAccountID: account.ID,
 		BlockchainID: network.blockchainID, ChainAssetID: network.assetID,
-		Direction: models.ProjectAssetPostingDirectionDebit, Amount: spent, RawAmount: spent.String(),
+		Direction: models.ProjectAssetPostingDirectionDebit, Amount: spent,
 		Role: models.ProjectAssetPostingRoleAdjustment, SourceType: models.ProjectAssetPostingSourceOperatorAdjustment,
 		AuditEventID: &auditID, CreatedBy: "zero-balance-close-reorg",
 		EffectiveAt: now, CreatedAt: now,

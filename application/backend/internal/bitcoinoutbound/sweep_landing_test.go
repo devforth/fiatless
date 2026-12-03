@@ -217,7 +217,7 @@ func (f *outboundFixture) postedFor(t *testing.T, txid string) string {
 	t.Helper()
 	return f.scalar(t, `
 		SELECT COALESCE(sum(CASE posting.direction WHEN 'credit' THEN 1 ELSE -1 END *
-		                    (posting.raw_amount::numeric * 100000000)::bigint), 0)::text || ' sat (' ||
+		                    (posting.amount * 100000000)::bigint), 0)::text || ' sat (' ||
 		       count(*) FILTER (WHERE posting.direction = 'debit') || ' debits, ' ||
 		       count(*) FILTER (WHERE posting.direction = 'credit') || ' credits)'
 		  FROM project_asset_postings posting

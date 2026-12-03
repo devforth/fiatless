@@ -866,7 +866,7 @@ func (p *Processor) postEffects(tx *gorm.DB, effects []confirmedEffectRow, now t
 		postings = append(postings, models.ProjectAssetPosting{
 			ID: uuid.New(), ProjectAssetAccountID: account.ID,
 			BlockchainID: effect.BlockchainID, ChainAssetID: effect.ChainAssetID,
-			Direction: direction, Amount: exactAmount, RawAmount: amount,
+			Direction: direction, Amount: exactAmount,
 			Role: role, SourceType: models.ProjectAssetPostingSourceChainEffect,
 			ChainEffectID: &effect.EffectID, CreatedBy: p.workerID,
 			EffectiveAt: effect.EffectiveAt.UTC(), CreatedAt: now,
@@ -1090,7 +1090,7 @@ func appendTransactionEvent(
 	record := models.OutboxEvent{
 		ID: uuid.New(), DeduplicationKey: key,
 		EventType: eventType, AggregateType: "chain_transaction", AggregateID: transaction.ID.String(),
-		SchemaVersion: 1, Payload: datatypes.JSON(payload), OccurredAt: now, AvailableAt: now, CreatedAt: now,
+		Payload: datatypes.JSON(payload), OccurredAt: now, CreatedAt: now,
 	}
 	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Omit(clause.Associations).Create(&record).Error; err != nil {
 		return fmt.Errorf("append %s outbox: %w", eventType, err)

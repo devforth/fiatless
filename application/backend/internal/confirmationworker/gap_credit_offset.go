@@ -19,7 +19,7 @@ import (
 // a payment to many customers costs one probe.
 const repeatedGapCreditsSQL = `
 	SELECT gap.id AS incident_id, gap.deposit_wallet_id, credit.id, credit.project_asset_account_id,
-	       credit.blockchain_id, credit.chain_asset_id, credit.direction, credit.amount, credit.raw_amount
+	       credit.blockchain_id, credit.chain_asset_id, credit.direction, credit.amount
 	  FROM chain_transactions AS chain_tx
 	  JOIN deposit_gap_incidents AS gap
 	    ON gap.blockchain_id = chain_tx.blockchain_id AND gap.status = 'credited'

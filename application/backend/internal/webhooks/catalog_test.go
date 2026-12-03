@@ -244,8 +244,8 @@ func TestOnlyCustomerAddressPaymentAndPayoutEventsAreDelivered(t *testing.T) {
 
 	db := testutil.NewPostgresDB(t)
 	testutil.MustExec(t, db, `
-		INSERT INTO webhook_endpoints (id, url, created_by)
-		VALUES (gen_random_uuid(), 'https://merchant.example.com/hook', 'catalog-test')`)
+		INSERT INTO webhook_endpoints (id, url)
+		VALUES (gen_random_uuid(), 'https://merchant.example.com/hook')`)
 	aggregates := []string{"deposit_wallet", "chain_transaction", "withdrawal", "main_wallet", "evm_sweep_leg_execution"}
 	for _, aggregate := range aggregates {
 		insertOutboxEvent(t, db, "fanout:"+aggregate, "fixture."+aggregate, aggregate, `{"fixture": true}`)
@@ -296,8 +296,8 @@ func insertOutboxEvent(t *testing.T, db *gorm.DB, key, eventType, aggregateType,
 	testutil.MustExec(t, db, `
 		INSERT INTO outbox_events (
 			id, deduplication_key, event_type, aggregate_type,
-			aggregate_id, schema_version, payload, occurred_at, available_at, created_at
-		) VALUES (?, ?, ?, ?, ?, 1, ?::jsonb, clock_timestamp(), clock_timestamp(), clock_timestamp())
+			aggregate_id, payload, occurred_at, created_at
+		) VALUES (?, ?, ?, ?, ?, ?::jsonb, clock_timestamp(), clock_timestamp())
 	`, id, key, eventType, aggregateType, id.String(), payload)
 	return id
 }

@@ -27,8 +27,7 @@ func TestIdempotencyClaimConstraints(t *testing.T) {
 	claim := models.IdempotencyKey{
 		ID:  uuid.New(),
 		Key: "wallet-create-42", Operation: "POST /api/v1/wallets",
-		RequestHash: bytes.Repeat([]byte{0x12}, 32), RequestHashAlgorithm: "sha256",
-		Status: models.IdempotencyStatusProcessing, ExpiresAt: now.Add(24 * time.Hour),
+		RequestHash: bytes.Repeat([]byte{0x12}, 32), ExpiresAt: now.Add(24 * time.Hour),
 	}
 	if err := db.Omit(clause.Associations).Create(&claim).Error; err != nil {
 		t.Fatalf("create idempotency claim: %v", err)
@@ -38,7 +37,6 @@ func TestIdempotencyClaimConstraints(t *testing.T) {
 	duplicate.ID = uuid.New()
 	duplicate.RequestHash = bytes.Repeat([]byte{0x13}, 32)
 	duplicate.CreatedAt = time.Time{}
-	duplicate.UpdatedAt = time.Time{}
 	if err := db.Omit(clause.Associations).Create(&duplicate).Error; err == nil ||
 		!strings.Contains(err.Error(), "uq_idempotency_keys_key") {
 		t.Fatalf("duplicate idempotency key error = %v, want uq_idempotency_keys_key", err)
@@ -51,28 +49,26 @@ func TestIdempotencyClaimConstraints(t *testing.T) {
 		t.Fatalf("the same key text for another call was refused: %v", err)
 	}
 
-	invalidProcessing := models.IdempotencyKey{
-		ID: uuid.New(), Key: "processing-with-response",
-		Operation: "POST /api/v1/wallets", RequestHash: bytes.Repeat([]byte{0x14}, 32),
-		RequestHashAlgorithm: "sha256", Status: models.IdempotencyStatusProcessing,
-		ResponseStatus: durablePtr(202), ResponseHeaders: datatypes.JSON([]byte(`{}`)),
-		ResponseBody: datatypes.JSON([]byte(`{"id":"unexpected"}`)), ExpiresAt: now.Add(time.Hour),
-	}
-	if err := db.Omit(clause.Associations).Create(&invalidProcessing).Error; err == nil {
-		t.Fatal("processing idempotency claim with a response snapshot unexpectedly succeeded")
+	// A response is whole and a success, or there is none: a status without its body, or an error status, is refused.
+	for name, partial := range map[string]models.IdempotencyKey{
+		"a status without a body": {ResponseStatus: durablePtr(202), ResponseHeaders: datatypes.JSON([]byte(`{}`))},
+		"an error status": {ResponseStatus: durablePtr(500), ResponseHeaders: datatypes.JSON([]byte(`{}`)),
+			ResponseBody: datatypes.JSON([]byte(`{"error":"unexpected"}`))},
+	} {
+		partial.ID, partial.Key, partial.Operation = uuid.New(), "partial-response", "POST /api/v1/wallets"
+		partial.RequestHash, partial.ExpiresAt = bytes.Repeat([]byte{0x14}, 32), now.Add(time.Hour)
+		if err := db.Omit(clause.Associations).Create(&partial).Error; err == nil ||
+			!strings.Contains(err.Error(), "ck_idempotency_keys_state") {
+			t.Fatalf("a claim with %s = %v, want ck_idempotency_keys_state", name, err)
+		}
 	}
 
-	resourceType := "wallet"
 	resourceID := uuid.New()
-	completedAt := time.Now().UTC()
 	if err := db.Model(&models.IdempotencyKey{}).Where("id = ?", claim.ID).Updates(map[string]any{
-		"status":           models.IdempotencyStatusCompleted,
-		"resource_type":    resourceType,
 		"resource_id":      resourceID,
 		"response_status":  201,
 		"response_headers": datatypes.JSON([]byte(`{"content-type":"application/json"}`)),
 		"response_body":    datatypes.JSON([]byte(`{"amount":"1.250000","id":"` + resourceID.String() + `"}`)),
-		"completed_at":     completedAt,
 	}).Error; err != nil {
 		t.Fatalf("complete idempotency claim: %v", err)
 	}
@@ -245,9 +241,9 @@ func TestOutboxDedupAndAuditAppendOnly(t *testing.T) {
 	event := models.OutboxEvent{
 		ID:               uuid.New(),
 		DeduplicationKey: "wallet.created:" + uuid.NewString(), EventType: "wallet.created",
-		AggregateType: "wallet", AggregateID: uuid.NewString(), SchemaVersion: 1,
+		AggregateType: "wallet", AggregateID: uuid.NewString(),
 		Payload:    datatypes.JSON([]byte(`{"amount":"100000000000000000000.000001","status":"pending"}`)),
-		OccurredAt: now, AvailableAt: now,
+		OccurredAt: now,
 	}
 	if err := db.Omit(clause.Associations).Create(&event).Error; err != nil {
 		t.Fatalf("create outbox event: %v", err)
@@ -271,9 +267,7 @@ func TestOutboxDedupAndAuditAppendOnly(t *testing.T) {
 
 	publishedAt := time.Now().UTC()
 	if err := db.Model(&models.OutboxEvent{}).Where("id = ?", event.ID).Updates(map[string]any{
-		"published_at":    publishedAt,
-		"attempt_count":   1,
-		"last_attempt_at": publishedAt,
+		"published_at": publishedAt,
 	}).Error; err != nil {
 		t.Fatalf("publish outbox event: %v", err)
 	}

@@ -201,9 +201,9 @@ func (f adoptionFixture) seedTRC20Payout(t *testing.T) trc20Payout {
 	mustExec(t, f.db, `
 		INSERT INTO project_asset_postings (
 			id, project_asset_account_id, blockchain_id, chain_asset_id,
-			direction, amount, raw_amount, role, source_type, audit_event_id,
+			direction, amount, role, source_type, audit_event_id,
 			created_by, effective_at, created_at
-		) VALUES (?, ?, ?, ?, 'credit', 1000::numeric, '1000', 'adjustment',
+		) VALUES (?, ?, ?, ?, 'credit', 1000::numeric, 'adjustment',
 			'operator_adjustment', ?, 'tron-treasury-test', now(), now())`,
 		uuid.New(), accountID, f.blockchainID, payout.assetID, auditID)
 	payout.withdrawalID = f.seedPayout(t, payout.assetID, "7.5")
@@ -217,12 +217,12 @@ func (f adoptionFixture) seedPayout(t *testing.T, assetID uuid.UUID, amount stri
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id,
-			amount, raw_amount, destination_type, destination_address,
+			amount, destination_type, destination_address,
 			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at, external_id
-		) SELECT ?, blockchain_id, ?, ?::numeric, ?, 'address', destination_address,
+		) SELECT ?, blockchain_id, ?, ?::numeric, 'address', destination_address,
 			'normal', 'queued', now(), 'tron-treasury-test', clock_timestamp(), clock_timestamp(), gen_random_uuid()::text
 		    FROM withdrawals WHERE id = ?`,
-		withdrawalID, assetID, amount, amount, f.withdrawalID)
+		withdrawalID, assetID, amount, f.withdrawalID)
 	return withdrawalID
 }
 
@@ -247,17 +247,17 @@ func (f adoptionFixture) setLedger(t *testing.T, assetID uuid.UUID, amount strin
 	mustExec(t, f.db, `
 		INSERT INTO project_asset_postings (
 			id, project_asset_account_id, blockchain_id, chain_asset_id,
-			direction, amount, raw_amount, role, source_type, audit_event_id,
+			direction, amount, role, source_type, audit_event_id,
 			created_by, effective_at, created_at
 		)
 		SELECT gen_random_uuid(), account.id, account.blockchain_id, account.chain_asset_id,
-		       'debit', posted.total - ?::numeric, (posted.total - ?::numeric)::text,
+		       'debit', posted.total - ?::numeric,
 		       'adjustment', 'operator_adjustment', ?, 'tron-treasury-test', now(), now()
 		  FROM project_asset_accounts AS account
 		 CROSS JOIN LATERAL (
 		       SELECT sum(CASE WHEN direction = 'credit' THEN amount ELSE -amount END) AS total
 		         FROM project_asset_postings WHERE project_asset_account_id = account.id) AS posted
-		 WHERE account.chain_asset_id = ?`, amount, amount, auditID, assetID)
+		 WHERE account.chain_asset_id = ?`, amount, auditID, assetID)
 }
 
 func (f adoptionFixture) assertWaiting(t *testing.T, withdrawalID uuid.UUID) {
@@ -597,10 +597,10 @@ func TestTenLostTreasuryRacesSpendNoAttempt(t *testing.T) {
 		competitor := uuid.New()
 		mustExec(t, f.db, `
 			INSERT INTO withdrawals (
-				id, blockchain_id, chain_asset_id, amount, raw_amount,
+				id, blockchain_id, chain_asset_id, amount,
 				destination_type, destination_address, fee_policy, status, next_attempt_at, requested_by,
 				created_at, updated_at, external_id
-			) VALUES (?, ?, ?, 2.5, '2.5', 'address', ?, 'normal', 'queued', now(),
+			) VALUES (?, ?, ?, 2.5, 'address', ?, 'normal', 'queued', now(),
 				'tron-treasury-test', now() - make_interval(mins => ?), now() - make_interval(mins => ?), gen_random_uuid()::text)`,
 			competitor, f.blockchainID, f.assetID, destination, 60-round, 60-round)
 		// The earlier rounds' competitors hold theirs; this reading funds one more payout, never two.
@@ -657,9 +657,9 @@ func (f adoptionFixture) holdTopUpFee(t *testing.T, sun int64) {
 	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO withdrawals (
-				id, blockchain_id, chain_asset_id, kind, amount, raw_amount, destination_type,
+				id, blockchain_id, chain_asset_id, kind, amount, destination_type,
 				destination_address, fee_policy, status, next_attempt_at, tx_hash, broadcast_at, requested_by)
-			SELECT ?, wallet.blockchain_id, ?, 'gas_top_up', 1, '1', 'address', wallet.address, 'normal',
+			SELECT ?, wallet.blockchain_id, ?, 'gas_top_up', 1, 'address', wallet.address, 'normal',
 			       'broadcast', NULL, repeat('e', 64), now(), 'tron-top-up-test'
 			  FROM deposit_wallets AS wallet WHERE wallet.id = ?`, topUp, f.assetID, wallet)
 	})
@@ -685,9 +685,9 @@ func (f adoptionFixture) holdDepositFee(t *testing.T, sun int64) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO withdrawals (
 				id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
-				max_fee_atomic, amount, raw_amount, destination_type, destination_address, fee_policy, status,
+				max_fee_atomic, amount, destination_type, destination_address, fee_policy, status,
 				next_attempt_at, tx_hash, broadcast_at, requested_by)
-			SELECT ?, wallet.blockchain_id, ?, 'sweep', wallet.id, wallet.address, ?, 1, '1', 'address',
+			SELECT ?, wallet.blockchain_id, ?, 'sweep', wallet.id, wallet.address, ?, 1, 'address',
 			       signer.main_address, 'normal', 'broadcast', NULL, repeat('d', 64), now(), 'tron-sweep-test'
 			  FROM deposit_wallets AS wallet
 			  JOIN chain_signer_bindings AS signer ON signer.blockchain_id = wallet.blockchain_id
@@ -704,11 +704,11 @@ func (f adoptionFixture) holdNetworkFee(t *testing.T, withdrawalID uuid.UUID, su
 		testutil.MustExec(t, tx, `
 			INSERT INTO withdrawal_reservations (
 				id, withdrawal_id, project_asset_account_id, blockchain_id, chain_asset_id, purpose, generation,
-				amount, raw_amount, status, withdrawal_fencing_token, reservation_token, reserved_by)
+				amount, status, withdrawal_fencing_token, reservation_token, reserved_by)
 			SELECT gen_random_uuid(), ?, account.id, account.blockchain_id, account.chain_asset_id, 'network_fee', 1,
-			       ?::numeric, ?, 'active', 1, gen_random_uuid(), 'tron-sweep-test'
+			       ?::numeric, 'active', 1, gen_random_uuid(), 'tron-sweep-test'
 			  FROM project_asset_accounts AS account WHERE account.blockchain_id = ? AND account.chain_asset_id = ?`,
-			withdrawalID, amount, amount, f.blockchainID, f.assetID)
+			withdrawalID, amount, f.blockchainID, f.assetID)
 	})
 }
 

@@ -48,8 +48,8 @@ func TestAnUnknownFilterIsRefusedNamingItsField(t *testing.T) {
 
 	// Every other list's id filter answers alike; a known id still reads its page.
 	endpoint := uuid.New()
-	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by)
-		VALUES (?, 'https://hooks.example.com/conventions', 'conventions-test')`, endpoint)
+	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url)
+		VALUES (?, 'https://hooks.example.com/conventions')`, endpoint)
 	for _, network := range []*uuid.UUID{&unknown, &fixture.NetworkID} {
 		_, assetsErr := store.ListAssets(ctx, repositories.AssetListQuery{NetworkID: network, Limit: 10})
 		_, walletsErr := store.ListDepositWallets(ctx, repositories.DepositWalletListQuery{NetworkID: network, Limit: 10})

@@ -126,11 +126,11 @@ func TestTheUpdateCallChangesOnlyWhatItSends(t *testing.T) {
 func TestTheSchemaRefusesAnEmptyOrHoledEventsList(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by, events)
-		VALUES (gen_random_uuid(), 'https://merchant.example.com/one', 'events-test', '{payout.failed}')`)
+	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url, events)
+		VALUES (gen_random_uuid(), 'https://merchant.example.com/one', '{payout.failed}')`)
 	for name, events := range map[string]string{"an empty list": "{}", "a NULL type": "{payout.failed,NULL}"} {
-		err := db.Exec(`INSERT INTO webhook_endpoints (id, url, created_by, events)
-			VALUES (gen_random_uuid(), ?, 'events-test', ?::text[])`,
+		err := db.Exec(`INSERT INTO webhook_endpoints (id, url, events)
+			VALUES (gen_random_uuid(), ?, ?::text[])`,
 			"https://merchant.example.com/"+strings.ReplaceAll(name, " ", "-"), events).Error
 		testutil.RequireRefusal(t, err, "23514", "ck_webhook_endpoints_events", name)
 	}

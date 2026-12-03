@@ -136,7 +136,7 @@ func createPreparationWithdrawal(
 		ExternalID:   testutil.NewExternalID(),
 		ID:           uuid.New(),
 		BlockchainID: fixture.blockchainID, ChainAssetID: assetID,
-		Amount: exact, RawAmount: exact.String(),
+		Amount:          exact,
 		DestinationType: models.WithdrawalDestinationAddress, DestinationAddress: storeDestination,
 		FeePolicy: models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusQueued,
 		MaxAttempts: 10, NextAttemptAt: &readyAt, RequestedBy: "evm-prepare-test",
@@ -173,7 +173,7 @@ func fundPreparationAccount(
 		ID: uuid.New(), ProjectAssetAccountID: account.ID,
 		BlockchainID: fixture.blockchainID, ChainAssetID: assetID,
 		Direction: models.ProjectAssetPostingDirectionCredit,
-		Amount:    exact, RawAmount: exact.String(), Role: models.ProjectAssetPostingRoleAdjustment,
+		Amount:    exact, Role: models.ProjectAssetPostingRoleAdjustment,
 		SourceType:   models.ProjectAssetPostingSourceOperatorAdjustment,
 		AuditEventID: &audit.ID, CreatedBy: "operator@example.test", EffectiveAt: now,
 	}
@@ -262,12 +262,12 @@ func TestStorePrepareSignedAttemptERC20EIP1559PersistsExactBoundary(t *testing.T
 	fee := reservationByPurpose[models.WithdrawalReservationPurposeNetworkFee]
 	if principal.ID != prepared.PrincipalReservationID || principal.ReservationToken != prepared.PrincipalReservationToken ||
 		principal.ProjectAssetAccountID != principalAccountID || principal.ChainAssetID != fixture.tokenAssetID ||
-		principal.Amount.String() != "1.25" || principal.RawAmount != "1.25" {
+		principal.Amount.String() != "1.25" {
 		t.Fatalf("principal reservation = %+v", principal)
 	}
 	if fee.ID != prepared.FeeReservationID || fee.ReservationToken != prepared.FeeReservationToken ||
 		fee.ProjectAssetAccountID != feeAccountID || fee.ChainAssetID != fixture.nativeAssetID ||
-		fee.Amount.String() != "0.000195" || fee.RawAmount != "0.000195" {
+		fee.Amount.String() != "0.000195" {
 		t.Fatalf("fee reservation = %+v", fee)
 	}
 

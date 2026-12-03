@@ -112,7 +112,7 @@ func seedDetectedNetwork(t *testing.T, family detectedFamily, required int64) *d
 // An active endpoint that takes transaction.detected: without one the lane records none.
 func takeDetections(t *testing.T, db *gorm.DB) {
 	t.Helper()
-	mustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES (gen_random_uuid(), ?, 'detected-test')`,
+	mustExec(t, db, `INSERT INTO webhook_endpoints (id, url) VALUES (gen_random_uuid(), ?)`,
 		"https://merchant.example.com/"+uuid.NewString())
 }
 
@@ -281,8 +281,8 @@ func TestNoDetectionIsRecordedWhenNoEndpointTakesIt(t *testing.T) {
 	t.Parallel()
 	n := seedDetectedNetwork(t, detectedFamilies(t)[0], 12)
 	mustExec(t, n.db, `UPDATE webhook_endpoints SET events = '{transaction.confirmed,transaction.reverted}'`)
-	mustExec(t, n.db, `INSERT INTO webhook_endpoints (id, url, created_by, status)
-		VALUES (gen_random_uuid(), 'https://merchant.example.com/off', 'detected-test', 'disabled')`)
+	mustExec(t, n.db, `INSERT INTO webhook_endpoints (id, url, status)
+		VALUES (gen_random_uuid(), 'https://merchant.example.com/off', 'disabled')`)
 	transactionID := n.pay(t, "0x"+strings.Repeat("d3", 32), 100)
 	n.check(t, 100)
 	var state string

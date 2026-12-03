@@ -27,9 +27,9 @@ func pendingDelivery(t *testing.T, db *gorm.DB, eventType, created string) uuid.
 	t.Helper()
 	event, delivery := uuid.New(), uuid.New()
 	testutil.MustExec(t, db, `
-		INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
-		                           payload, occurred_at, available_at, created_at, published_at)
-		VALUES (?, ?, ?, 'chain_transaction', ?, 1, '{"fixture": true}', now(), now(), now(), now())`,
+		INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id,
+		                           payload, occurred_at, created_at, published_at)
+		VALUES (?, ?, ?, 'chain_transaction', ?, '{"fixture": true}', now(), now(), now())`,
 		event, "test:"+event.String(), eventType, event.String())
 	testutil.MustExec(t, db, `
 		INSERT INTO webhook_deliveries (id, outbox_event_id, webhook_endpoint_id, status, attempt_count,
@@ -46,7 +46,6 @@ func endDeliveries(t *testing.T, db *gorm.DB, status, ended, where string, args 
 		testutil.MustExec(t, db, `
 			UPDATE webhook_deliveries
 			   SET status = 'delivering', attempt_count = attempt_count + 1, lease_fencing_token = lease_fencing_token + 1,
-			       lease_owner = 'test', lease_acquired_at = clock_timestamp(),
 			       lease_expires_at = clock_timestamp() + interval '1 minute', last_attempt_at = clock_timestamp(),
 			       next_attempt_at = NULL, updated_at = clock_timestamp()
 			 WHERE status = 'pending' AND `+where, args...)
@@ -58,10 +57,9 @@ func endDeliveries(t *testing.T, db *gorm.DB, status, ended, where string, args 
 	testutil.MustExec(t, db, `
 		UPDATE webhook_deliveries
 		   SET status = ?, terminal_at = clock_timestamp() - ?::interval,
-		       delivered_at = CASE WHEN ? = 'delivered' THEN clock_timestamp() - ?::interval END,
 		       last_status_code = CASE WHEN ? = 'delivered' THEN 200 END, next_attempt_at = NULL,
-		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL, updated_at = clock_timestamp()
-		 WHERE status = ? AND `+where, append([]any{status, ended, status, ended, status, from}, args...)...)
+		       lease_expires_at = NULL, updated_at = clock_timestamp()
+		 WHERE status = ? AND `+where, append([]any{status, ended, status, from}, args...)...)
 }
 
 func endedTotals(t *testing.T, db *gorm.DB) map[string]int64 {
@@ -163,7 +161,7 @@ func TestEndedDeliveriesAreCountedOnceAsTheyEnd(t *testing.T) {
 func TestTheLaneExpiresWhatEndedPastTheReplayWindow(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	m := newRecordingMerchant(t)
-	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES (gen_random_uuid(), ?, 'test')`,
+	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url) VALUES (gen_random_uuid(), ?)`,
 		m.URL+"/a")
 	old := pendingDelivery(t, db, "transaction.confirmed", "31 days")
 	endDeliveries(t, db, "delivered", fmt.Sprintf("%d seconds", int64(webhooks.ReplayWindow.Seconds())+60), "id = ?", old)
@@ -178,7 +176,7 @@ func TestTheLaneExpiresWhatEndedPastTheReplayWindow(t *testing.T) {
 // however old, and not a dead letter whose replay still names it. Their counts stay.
 func TestAnEndedDeliveryExpiresOnlyPastTheReplayWindow(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES (gen_random_uuid(), ?, 'test')`,
+	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url) VALUES (gen_random_uuid(), ?)`,
 		"https://merchant.example.com/a")
 	past := fmt.Sprintf("%d seconds", int64(webhooks.ReplayWindow.Seconds())+60)
 	inside := fmt.Sprintf("%d seconds", int64(webhooks.ReplayWindow.Seconds())-60)
@@ -258,13 +256,13 @@ func TestExpiryReadsAHandfulOfRowsBehindLiveAndYoungDeliveries(t *testing.T) {
 			for _, table := range []string{"outbox_events", "webhook_deliveries"} {
 				testutil.MustExec(t, db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
 			}
-			testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by)
-				VALUES (gen_random_uuid(), 'https://merchant.example.com/a', 'scale-test')`)
+			testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url)
+				VALUES (gen_random_uuid(), 'https://merchant.example.com/a')`)
 			testutil.MustExec(t, db, `
 				INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id,
-				                           schema_version, payload, occurred_at, available_at, created_at, published_at)
-				SELECT gen_random_uuid(), 'test:' || n, 'transaction.confirmed', 'chain_transaction', n::text, 1, '{}',
-				       now(), now(), now(), now()
+				                           payload, occurred_at, created_at, published_at)
+				SELECT gen_random_uuid(), 'test:' || n, 'transaction.confirmed', 'chain_transaction', n::text, '{}',
+				       now(), now(), now()
 				  FROM generate_series(1, ?) AS n`, 2*crowd+10)
 			testutil.MustExec(t, db, `
 				INSERT INTO webhook_deliveries (id, outbox_event_id, webhook_endpoint_id, status, attempt_count,

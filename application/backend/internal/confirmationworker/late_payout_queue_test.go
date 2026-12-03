@@ -123,9 +123,9 @@ func TestAChunkOfQueuedPayoutsReadsOnlyItsOwnRows(t *testing.T) {
 	testutil.WithTriggersDisabled(t, db, "outbox_events", func(tx *gorm.DB) {
 		mustExec(t, tx, `
 			INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, payload,
-			    occurred_at, available_at, created_at, published_at)
+			    occurred_at, created_at, published_at)
 			SELECT md5('announced-' || i)::uuid, 'announced:' || i, 'transaction.confirmed', 'chain_transaction',
-			       md5('other-' || i)::uuid::text, '{}', now(), now(), now(), now()
+			       md5('other-' || i)::uuid::text, '{}', now(), now(), now()
 			  FROM generate_series(1, ?::int) AS i`, announcements)
 	})
 	t.Cleanup(func() {

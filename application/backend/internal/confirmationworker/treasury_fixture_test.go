@@ -593,11 +593,11 @@ func (f *treasuryFixture) reserve(t *testing.T, amount string) error {
 	withdrawalID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, amount, raw_amount,
+			id, blockchain_id, chain_asset_id, amount,
 			destination_type, destination_address, fee_policy, status, next_attempt_at, requested_by, external_id
-		) VALUES (?, ?, ?, ?::numeric, ?, 'address', ?, 'normal', 'queued',
+		) VALUES (?, ?, ?, ?::numeric, 'address', ?, 'normal', 'queued',
 			clock_timestamp(), 'treasury-funding-test', gen_random_uuid()::text)`,
-		withdrawalID, f.blockchainID, f.assetID, amount, amount, f.network.foreign)
+		withdrawalID, f.blockchainID, f.assetID, amount, f.network.foreign)
 	mustExec(t, f.db, `
 		UPDATE withdrawals
 		   SET status = 'signing', next_attempt_at = NULL, lease_owner = 'treasury-funding-test',
@@ -608,11 +608,11 @@ func (f *treasuryFixture) reserve(t *testing.T, amount string) error {
 	return f.db.Exec(`
 		INSERT INTO withdrawal_reservations (
 			id, withdrawal_id, project_asset_account_id, blockchain_id, chain_asset_id, purpose,
-			amount, raw_amount, withdrawal_fencing_token, reservation_token, reserved_by
+			amount, withdrawal_fencing_token, reservation_token, reserved_by
 		) SELECT ?, ?, account.id, account.blockchain_id, account.chain_asset_id, 'principal',
-		         ?::numeric, ?, 1, ?, 'treasury-funding-test'
+		         ?::numeric, 1, ?, 'treasury-funding-test'
 		    FROM project_asset_accounts account WHERE account.chain_asset_id = ?`,
-		uuid.New(), withdrawalID, amount, amount, uuid.New(), f.assetID).Error
+		uuid.New(), withdrawalID, amount, uuid.New(), f.assetID).Error
 }
 
 // ProcessNext reports ErrNoTransaction when the idle path found nothing, the catch-up included.

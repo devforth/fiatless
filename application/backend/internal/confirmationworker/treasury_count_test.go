@@ -770,8 +770,8 @@ func TestTheBranchWaitsForACountAndReadsItsPin(t *testing.T) {
 		 VALUES (@audit, 'admin_user', 'operator:test', 'treasury.count', 'chain_asset', 'x', clock_timestamp())`,
 		`INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id) VALUES (gen_random_uuid(), @network, @asset)`,
 		`INSERT INTO project_asset_postings (id, project_asset_account_id, blockchain_id, chain_asset_id, direction,
-		     amount, raw_amount, role, source_type, audit_event_id, created_by, effective_at)
-		 SELECT @posting, account.id, @network, @asset, 'credit', 5, '5', 'adjustment', 'operator_adjustment', @audit,
+		     amount, role, source_type, audit_event_id, created_by, effective_at)
+		 SELECT @posting, account.id, @network, @asset, 'credit', 5, 'adjustment', 'operator_adjustment', @audit,
 		        'operator:test', clock_timestamp()
 		   FROM project_asset_accounts account WHERE account.chain_asset_id = @asset`,
 		`INSERT INTO treasury_counts (blockchain_id, chain_asset_id, position, treasury_custody, counted, gap, posting_id,

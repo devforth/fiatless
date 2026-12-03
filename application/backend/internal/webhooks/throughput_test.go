@@ -84,7 +84,7 @@ func (m *merchant) count(path string) (received, peak int) {
 func registerEndpoints(t *testing.T, db *gorm.DB, m *merchant, paths ...string) {
 	t.Helper()
 	for index, path := range paths {
-		testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES (?, ?, 'throughput-test')`,
+		testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url) VALUES (?, ?)`,
 			uuid.MustParse(fmt.Sprintf("00000000-0000-4000-8000-%012d", index+1)), m.URL+path)
 	}
 }
@@ -92,10 +92,10 @@ func registerEndpoints(t *testing.T, db *gorm.DB, m *merchant, paths ...string) 
 func emitEvents(t *testing.T, db *gorm.DB, n int) {
 	t.Helper()
 	testutil.MustExec(t, db, `
-		INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
-		                           payload, occurred_at, available_at, created_at)
+		INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id,
+		                           payload, occurred_at, created_at)
 		SELECT gen_random_uuid(), 'test:' || gen_random_uuid(), 'payout.confirmed', 'withdrawal',
-		       gen_random_uuid()::text, 1, '{}', clock_timestamp(), clock_timestamp(), clock_timestamp()
+		       gen_random_uuid()::text, '{}', clock_timestamp(), clock_timestamp()
 		  FROM generate_series(1, ?)`, n)
 }
 
@@ -138,7 +138,7 @@ func newLane(t *testing.T, owner *gorm.DB, m *merchant) (*webhooks.Worker, *atom
 		t.Fatal(err)
 	}
 	worker, err := webhooks.NewWorker(store, signer, m.Client(), webhooks.WorkerConfig{
-		Owner: "throughput-test", LeaseDuration: time.Minute, RequestTimeout: 30 * time.Second,
+		LeaseDuration: time.Minute, RequestTimeout: 30 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -291,8 +291,8 @@ func TestALeaseThatExpiredOnTheLastAttemptIsDeadLettered(t *testing.T) {
 	testutil.MustExec(t, db, `
 		UPDATE webhook_deliveries
 		   SET status = 'delivering', attempt_count = 1, lease_fencing_token = lease_fencing_token + 1,
-		       lease_owner = 'a-replica-that-stopped', lease_acquired_at = clock_timestamp() - interval '2 minutes',
-		       lease_expires_at = clock_timestamp() - interval '1 minute', last_attempt_at = clock_timestamp(),
+		       last_attempt_at = clock_timestamp() - interval '2 minutes',
+		       lease_expires_at = clock_timestamp() - interval '1 minute',
 		       next_attempt_at = NULL, updated_at = clock_timestamp()`)
 	worker, _ := newLane(t, db, m)
 

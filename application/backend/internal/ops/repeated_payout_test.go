@@ -147,10 +147,10 @@ func TestOnlyAPayoutAnOutflowPaysExactlyWaits(t *testing.T) {
 		id := uuid.New()
 		testutil.MustExec(t, f.db, `
 			INSERT INTO withdrawals (
-				id, blockchain_id, chain_asset_id, amount, raw_amount, destination_type,
+				id, blockchain_id, chain_asset_id, amount, destination_type,
 				destination_address, fee_policy, status, requested_by, external_id
-			) VALUES (?, ?, ?, ?::numeric, ?, 'address', ?, 'normal', 'queued', 'recovery-test', gen_random_uuid()::text)`,
-			id, f.network, f.native, amount, amount, destination)
+			) VALUES (?, ?, ?, ?::numeric, 'address', ?, 'normal', 'queued', 'recovery-test', gen_random_uuid()::text)`,
+			id, f.network, f.native, amount, destination)
 		return id
 	}
 	amountOnly := queue("2.5", "TVjsyZ7fYF3qLF6BQgPmTEZy1xrNNyVAAA")
@@ -340,10 +340,10 @@ func TestAPayoutToAnIssuerWaitsOnAnOutflowOfItsCurrency(t *testing.T) {
 		id := uuid.New()
 		testutil.MustExec(t, db, `
 			INSERT INTO withdrawals (
-				id, blockchain_id, chain_asset_id, amount, raw_amount, destination_type,
+				id, blockchain_id, chain_asset_id, amount, destination_type,
 				destination_address, fee_policy, status, requested_by, external_id
 			) VALUES (?, ?, ?,
-			          5, '5', 'address', ?, 'normal', 'queued', 'repeat-test', gen_random_uuid()::text)`,
+			          5, 'address', ?, 'normal', 'queued', 'repeat-test', gen_random_uuid()::text)`,
 			id, network, admitted.ChainAssetID, destination)
 		return id
 	}

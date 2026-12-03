@@ -24,15 +24,15 @@ func seedLinkedPayout(t *testing.T, fixture lateLinkFixture, amount string) uuid
 		testutil.MustExec(t, tx, `
 			INSERT INTO withdrawals (
 				id, blockchain_id, chain_asset_id,
-				amount, raw_amount, destination_type, destination_address,
+				amount, destination_type, destination_address,
 				fee_policy, status, max_attempts, next_attempt_at, requested_by,
 				chain_transaction_id, tx_hash, broadcast_at, created_at, updated_at, external_id
 			)
-			SELECT ?, blockchain_id, ?, ?::numeric, ?, 'address', ?,
+			SELECT ?, blockchain_id, ?, ?::numeric, 'address', ?,
 			       'normal', 'confirming', 10, NULL, 'payout-event-test',
 			       id, tx_hash, now(), now(), now(), gen_random_uuid()::text
 			  FROM chain_transactions WHERE id = ?`,
-			withdrawalID, fixture.assetID, amount, amount,
+			withdrawalID, fixture.assetID, amount,
 			"TWd4WrZ9wn84f5x1hZhL4DHvk738ns5jwb", fixture.transactionID)
 	})
 	return withdrawalID
@@ -144,10 +144,10 @@ func TestAQueuedPayoutCannotBeCancelled(t *testing.T) {
 			testutil.MustExec(t, tx, `
 				INSERT INTO withdrawals (
 					id, blockchain_id, chain_asset_id,
-					amount, raw_amount, destination_type, destination_address,
+					amount, destination_type, destination_address,
 					fee_policy, status, max_attempts, next_attempt_at, requested_by,
 					created_at, updated_at, external_id
-				) VALUES (?, ?, ?, 1, '1', 'address', ?, 'normal', 'queued',
+				) VALUES (?, ?, ?, 1, 'address', ?, 'normal', 'queued',
 					10, now(), 'payout-event-test', now(), now(), gen_random_uuid()::text)`,
 				id, fixture.blockchainID, fixture.assetID, "TWd4WrZ9wn84f5x1hZhL4DHvk738ns5jwb")
 		}
@@ -185,9 +185,9 @@ func TestAQueuedPayoutCannotBeCancelled(t *testing.T) {
 		return tx.Exec(`
 			INSERT INTO withdrawals (
 				id, blockchain_id, chain_asset_id,
-				amount, raw_amount, destination_type, destination_address,
+				amount, destination_type, destination_address,
 				fee_policy, status, max_attempts, next_attempt_at, requested_by, created_at, updated_at, external_id
-			) VALUES (?, ?, ?, 1, '1', 'address', ?, 'normal', 'cancelled',
+			) VALUES (?, ?, ?, 1, 'address', ?, 'normal', 'cancelled',
 				10, NULL, 'payout-event-test', now(), now(), gen_random_uuid()::text)`,
 			uuid.New(), fixture.blockchainID, fixture.assetID, "TWd4WrZ9wn84f5x1hZhL4DHvk738ns5jwb").Error
 	})

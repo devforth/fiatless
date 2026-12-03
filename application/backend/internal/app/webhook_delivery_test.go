@@ -45,14 +45,14 @@ func TestAMerchantThatStopsAnsweringMidDeliveryHoldsTheWorkerOnlyToItsTimeout(t 
 	merchant.StartTLS()
 	t.Cleanup(merchant.Close)
 	proxy = testutil.NewBlackhole(t, merchant.Listener.Addr().String())
-	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES (gen_random_uuid(), ?, 'test')`,
+	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url) VALUES (gen_random_uuid(), ?)`,
 		"https://"+proxy.Addr+"/hook")
 	emit := func() uuid.UUID {
 		id := uuid.New()
 		testutil.MustExec(t, db, `
-			INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
-			                           payload, occurred_at, available_at, created_at)
-			VALUES (?, ?, 'payout.confirmed', 'withdrawal', ?, 1, '{"fixture": true}', now(), now(), now())`,
+			INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id,
+			                           payload, occurred_at, created_at)
+			VALUES (?, ?, 'payout.confirmed', 'withdrawal', ?, '{"fixture": true}', now(), now())`,
 			id, "test:"+id.String(), id.String())
 		return id
 	}
@@ -67,8 +67,7 @@ func TestAMerchantThatStopsAnsweringMidDeliveryHoldsTheWorkerOnlyToItsTimeout(t 
 	var answered, lost uuid.UUID
 
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		task, err := buildWebhookDeliveryTask(runtime,
-			config.WebhookConfig{SigningKey: key}, "dead-connection-test")
+		task, err := buildWebhookDeliveryTask(runtime, config.WebhookConfig{SigningKey: key})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -132,20 +131,20 @@ func TestTheDeliveryTaskReachesAPrivateEndpointOnlyOnceAllowed(t *testing.T) {
 		writer.WriteHeader(http.StatusOK)
 	}))
 	t.Cleanup(merchant.Close)
-	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES (gen_random_uuid(), ?, 'test')`,
+	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url) VALUES (gen_random_uuid(), ?)`,
 		merchant.URL+"/hook")
 	emit := func() {
 		event := uuid.New()
 		testutil.MustExec(t, db, `
-			INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
-			                           payload, occurred_at, available_at, created_at)
-			VALUES (?, ?, 'payout.confirmed', 'withdrawal', ?, 1, '{"fixture": true}', now(), now(), now())`,
+			INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id,
+			                           payload, occurred_at, created_at)
+			VALUES (?, ?, 'payout.confirmed', 'withdrawal', ?, '{"fixture": true}', now(), now())`,
 			event, "test:"+event.String(), event.String())
 	}
 	emit()
 	key := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte("k"), 32))
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		task, err := buildWebhookDeliveryTask(runtime, config.WebhookConfig{SigningKey: key}, "private-address-test")
+		task, err := buildWebhookDeliveryTask(runtime, config.WebhookConfig{SigningKey: key})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -200,19 +199,18 @@ func TestEndpointsOnOneHostKeepTheirConnections(t *testing.T) {
 	merchant.StartTLS()
 	t.Cleanup(merchant.Close)
 	for endpoint := range endpoints {
-		testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES (gen_random_uuid(), ?, 'test')`,
+		testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url) VALUES (gen_random_uuid(), ?)`,
 			fmt.Sprintf("%s/hook/%d", merchant.URL, endpoint))
 	}
 	testutil.MustExec(t, db, `
-		INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
-		                           payload, occurred_at, available_at, created_at)
+		INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id,
+		                           payload, occurred_at, created_at)
 		SELECT gen_random_uuid(), 'test:' || gen_random_uuid(), 'transaction.confirmed', 'chain_transaction',
-		       gen_random_uuid()::text, 1, '{"fixture": true}', clock_timestamp(), clock_timestamp(), clock_timestamp()
+		       gen_random_uuid()::text, '{"fixture": true}', clock_timestamp(), clock_timestamp()
 		  FROM generate_series(1, ?)`, events)
 	key := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte("k"), 32))
 	// A pool, not one role connection: twenty endpoints' statements run at once.
-	task, err := buildWebhookDeliveryTask(db, config.WebhookConfig{SigningKey: key},
-		"one-host-test")
+	task, err := buildWebhookDeliveryTask(db, config.WebhookConfig{SigningKey: key})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,25 +255,24 @@ func TestAnHonestWebhookIsNotHeldBehindOutsiderDust(t *testing.T) {
 		writer.WriteHeader(http.StatusOK)
 	}))
 	t.Cleanup(merchant.Close)
-	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES (gen_random_uuid(), ?, 'test')`,
+	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url) VALUES (gen_random_uuid(), ?)`,
 		merchant.URL+"/hook")
 	testutil.MustExec(t, db, `
-		INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
-		                           payload, occurred_at, available_at, created_at)
+		INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id,
+		                           payload, occurred_at, created_at)
 		SELECT gen_random_uuid(), 'test:' || gen_random_uuid(), 'transaction.confirmed', 'chain_transaction',
-		       gen_random_uuid()::text, 1, '{"fixture": true}', clock_timestamp(), clock_timestamp(), clock_timestamp()
+		       gen_random_uuid()::text, '{"fixture": true}', clock_timestamp(), clock_timestamp()
 		  FROM generate_series(1, ?)`, dust)
 	honest := uuid.New()
 	testutil.MustExec(t, db, `
-		INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
-		                           payload, occurred_at, available_at, created_at)
-		VALUES (?, ?, 'payout.confirmed', 'withdrawal', ?, 1, '{"fixture": true}', clock_timestamp(),
-		        clock_timestamp(), clock_timestamp())`, honest, "test:"+honest.String(), honest.String())
+		INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id,
+		                           payload, occurred_at, created_at)
+		VALUES (?, ?, 'payout.confirmed', 'withdrawal', ?, '{"fixture": true}', clock_timestamp(),
+		        clock_timestamp())`, honest, "test:"+honest.String(), honest.String())
 
 	key := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte("k"), 32))
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		task, err := buildWebhookDeliveryTask(runtime,
-			config.WebhookConfig{SigningKey: key}, "dust-test")
+		task, err := buildWebhookDeliveryTask(runtime, config.WebhookConfig{SigningKey: key})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -311,19 +308,18 @@ func TestADeliveryRefusesAResponseHeaderPastItsCap(t *testing.T) {
 			merchant.EnableHTTP2 = http2
 			merchant.StartTLS()
 			t.Cleanup(merchant.Close)
-			testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES (gen_random_uuid(), ?, 'test')`,
+			testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url) VALUES (gen_random_uuid(), ?)`,
 				merchant.URL+path)
 		}
 	}
 	event := uuid.New()
 	testutil.MustExec(t, db, `
-		INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
-		                           payload, occurred_at, available_at, created_at)
-		VALUES (?, ?, 'payout.confirmed', 'withdrawal', ?, 1, '{"fixture": true}', now(), now(), now())`,
+		INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id,
+		                           payload, occurred_at, created_at)
+		VALUES (?, ?, 'payout.confirmed', 'withdrawal', ?, '{"fixture": true}', now(), now())`,
 		event, "test:"+event.String(), event.String())
 	key := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte("k"), 32))
-	task, err := buildWebhookDeliveryTask(db, config.WebhookConfig{SigningKey: key},
-		"header-cap-test")
+	task, err := buildWebhookDeliveryTask(db, config.WebhookConfig{SigningKey: key})
 	if err != nil {
 		t.Fatal(err)
 	}

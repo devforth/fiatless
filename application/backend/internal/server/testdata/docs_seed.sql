@@ -28,10 +28,10 @@ VALUES ('7c9e1f2a-3b4d-4e5f-8a6b-9c0d1e2f3a4b', 'admin_user', 'operator@shop.exa
         '5f0c2d4e-8b1a-4c3d-9e7f-2a6b8c0d1e3f', now());
 
 INSERT INTO project_asset_postings (
-    id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount,
+    id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
     role, source_type, audit_event_id, created_by, effective_at
 )
-SELECT '1d2e3f4a-5b6c-4d7e-8f9a-0b1c2d3e4f5a', id, blockchain_id, chain_asset_id, 'credit', 0.5, '0.5',
+SELECT '1d2e3f4a-5b6c-4d7e-8f9a-0b1c2d3e4f5a', id, blockchain_id, chain_asset_id, 'credit', 0.5,
        'adjustment', 'operator_adjustment', '7c9e1f2a-3b4d-4e5f-8a6b-9c0d1e2f3a4b',
        'operator@shop.example', now()
   FROM project_asset_accounts

@@ -435,9 +435,9 @@ func TestTheLedgerRefusesATronPrincipalWithoutItsTransfer(t *testing.T) {
 						  WHERE tx_hash = @hash`,
 						`INSERT INTO project_asset_postings (
 						        id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
-						        raw_amount, role, source_type, withdrawal_id, created_by, effective_at, created_at)
+						        role, source_type, withdrawal_id, created_by, effective_at, created_at)
 						 SELECT @posting, project_asset_account_id, blockchain_id, chain_asset_id, 'debit', amount,
-						        amount::text, 'principal', 'withdrawal_settlement', withdrawal_id, 'test',
+						        'principal', 'withdrawal_settlement', withdrawal_id, 'test',
 						        clock_timestamp(), clock_timestamp()
 						   FROM withdrawal_reservations WHERE withdrawal_id = @withdrawal AND purpose = 'principal'`,
 						`UPDATE withdrawal_reservations SET status = 'consumed', settlement_posting_id = @posting,

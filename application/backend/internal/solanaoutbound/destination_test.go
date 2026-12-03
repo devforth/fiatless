@@ -23,10 +23,10 @@ func TestTheDatabaseRefusesATokenAccountDestination(t *testing.T) {
 	err := f.db.Exec(`
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id,
-			amount, raw_amount, destination_type, destination_address,
+			amount, destination_type, destination_address,
 			fee_policy, status, max_attempts, next_attempt_at, requested_by,
 			created_at, updated_at, external_id
-		) VALUES (gen_random_uuid(), ?, ?, 2.5, '2.5',
+		) VALUES (gen_random_uuid(), ?, ?, 2.5,
 			'token_account', ?, 'normal', 'queued', 10, now(), 'solana-test',
 			now(), now(), gen_random_uuid()::text)`,
 		f.blockchainID, f.assetID, destinationPubkey).Error

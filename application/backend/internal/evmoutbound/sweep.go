@@ -43,7 +43,7 @@ type dueSweep struct {
 	BlockchainID  uuid.UUID  `gorm:"column:blockchain_id"`
 	Source        string     `gorm:"column:source"`
 	Contract      *string    `gorm:"column:contract"`
-	RawAmount     string     `gorm:"column:raw_amount"`
+	Amount        string     `gorm:"column:amount"`
 	Decimals      int        `gorm:"column:decimals"`
 	MaxFee        string     `gorm:"column:max_fee_atomic"`
 	Cursor        string     `gorm:"column:cursor"`
@@ -73,7 +73,7 @@ func (s *Store) dueSweeps(ctx context.Context, networkIDs []uuid.UUID, reorgDept
 		SELECT withdrawal.id AS withdrawal_id, withdrawal.blockchain_id,
 		       lower(withdrawal.source_address) AS source,
 		       lower(asset.identity ->> 'contract_address') AS contract,
-		       withdrawal.raw_amount, asset.decimals, withdrawal.max_fee_atomic::text AS max_fee_atomic,
+		       withdrawal.amount::text AS amount, asset.decimals, withdrawal.max_fee_atomic::text AS max_fee_atomic,
 		       COALESCE(state.next_nonce, 0)::text AS cursor,
 		       confirmed.id AS block_id, confirmed.position AS block_position, confirmed.block_hash,
 		       sunk.id AS sunk_id, sunk.position AS sunk_position, sunk.block_hash AS sunk_hash,
@@ -223,7 +223,7 @@ func sweepFits(amount, maxFee, native, token *big.Int) bool {
 }
 
 func (sweep dueSweep) atomic() (amount, maxFee *big.Int, ok bool) {
-	exact, err := ledger.ParseExactAmount(sweep.RawAmount)
+	exact, err := ledger.ParseExactAmount(sweep.Amount)
 	if err != nil || sweep.Decimals < 0 || sweep.Decimals > 255 {
 		return nil, nil, false
 	}

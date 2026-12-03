@@ -62,7 +62,6 @@ type WithdrawalReservation struct {
 	Purpose                models.WithdrawalReservationPurpose
 	Generation             int64
 	Amount                 ledger.ExactAmount `gorm:"type:numeric;not null"`
-	RawAmount              string
 	Status                 models.WithdrawalReservationStatus
 	WithdrawalFencingToken int64
 	ReservationToken       uuid.UUID `gorm:"type:uuid"`

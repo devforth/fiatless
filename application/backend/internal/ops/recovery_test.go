@@ -91,9 +91,9 @@ func newRecoveryFixtureOn(t *testing.T, family recoveryFamily) *recoveryFixture 
 		audit, account.String())
 	testutil.MustExec(t, db, `
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount, role,
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 			source_type, audit_event_id, created_by, effective_at, created_at
-		) VALUES (?, ?, ?, ?, 'credit', 100, '100', 'adjustment', 'operator_adjustment', ?, 'recovery-test', now(), now())`,
+		) VALUES (?, ?, ?, ?, 'credit', 100, 'adjustment', 'operator_adjustment', ?, 'recovery-test', now(), now())`,
 		uuid.New(), account, network, native, audit)
 	block := uuid.New()
 	testutil.MustExec(t, db, `
@@ -109,9 +109,9 @@ func newRecoveryFixtureOn(t *testing.T, family recoveryFamily) *recoveryFixture 
 	payout := uuid.New()
 	testutil.MustExec(t, db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, amount, raw_amount, destination_type,
+			id, blockchain_id, chain_asset_id, amount, destination_type,
 			destination_address, fee_policy, status, requested_by, external_id
-		) VALUES (?, ?, ?, 2.5, '2.5', 'address', ?, 'normal', 'queued', 'recovery-test', gen_random_uuid()::text)`,
+		) VALUES (?, ?, ?, 2.5, 'address', ?, 'normal', 'queued', 'recovery-test', gen_random_uuid()::text)`,
 		payout, network, native, family.destination)
 	lane, err := outbound.NewStore(db, outbound.Lane{
 		Name: "tron", Namespace: "tron", Protocol: "tron",
@@ -609,9 +609,9 @@ func TestTheRecoveryDoorsRefuseWhatTheyCannotProve(t *testing.T) {
 	xrpl, _ := xrplNetwork(t, f.db)
 	foreign := uuid.New()
 	testutil.MustExec(t, f.db, `
-		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount, raw_amount,
+		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount,
 		                         destination_type, destination_address, fee_policy, status, requested_by, external_id)
-		VALUES (?, ?, ?, 1, '1', 'address', 'rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn', 'normal',
+		VALUES (?, ?, ?, 1, 'address', 'rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn', 'normal',
 		        'queued', 'recovery-test', gen_random_uuid()::text)`, foreign, xrpl, nativeAssetID(t, f.db, xrpl))
 
 	paid := f.landed(t, paidHash, recoveryDestination, "2.5", 1100000, 0)
@@ -742,9 +742,9 @@ func TestAPayoutIsNotSettledOnATransferTheLedgerPosted(t *testing.T) {
 	transfer := f.landed(t, paidHash, recoveryDestination, "2.5", 1100000, 0)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount, role,
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 			source_type, chain_effect_id, created_by, effective_at, created_at)
-		SELECT gen_random_uuid(), account.id, effect.blockchain_id, effect.chain_asset_id, 'debit', 2.5, '2.5',
+		SELECT gen_random_uuid(), account.id, effect.blockchain_id, effect.chain_asset_id, 'debit', 2.5,
 		       'chain_effect', 'chain_effect', effect.id, 'recovery-test', now(), now()
 		  FROM chain_effects AS effect
 		  JOIN chain_events AS event ON event.id = effect.event_id
@@ -773,9 +773,9 @@ func TestAPayoutToOurOwnCustomerAddressIsMatchedThoughItsCreditPosted(t *testing
 	transfer := f.landed(t, paidHash, recoveryDestination, "2.5", 1100000, 0)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount, role,
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 			source_type, chain_effect_id, created_by, effective_at, created_at)
-		SELECT gen_random_uuid(), account.id, effect.blockchain_id, effect.chain_asset_id, 'credit', 2.5, '2.5',
+		SELECT gen_random_uuid(), account.id, effect.blockchain_id, effect.chain_asset_id, 'credit', 2.5,
 		       'chain_effect', 'chain_effect', effect.id, 'recovery-test', now(), now()
 		  FROM chain_effects AS effect
 		  JOIN chain_events AS event ON event.id = effect.event_id
@@ -883,10 +883,10 @@ func TestAnEVMRecoveryWaitsForTheTreasuryNonceCheck(t *testing.T) {
 	paid := evmHash("paid")
 	transfer := f.landed(t, paid, strings.ToLower(evmRecovery.destination), "2.5", 21_000_000_000_000, 0)
 	testutil.MustExec(t, f.db, `
-		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount, raw_amount,
+		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount,
 		                         destination_type, destination_address, fee_policy, status, requested_by,
 		                         attempt_count, max_attempts, external_id)
-		VALUES (?, ?, ?, 1, '1', 'address', ?, 'normal', 'queued', 'recovery-test', 3, 3, gen_random_uuid()::text)`,
+		VALUES (?, ?, ?, 1, 'address', ?, 'normal', 'queued', 'recovery-test', 3, 3, gen_random_uuid()::text)`,
 		uuid.New(), f.network, f.native, evmRecovery.destination)
 	// An EVM network without a treasury.
 	seedEVMRecoveryNetwork(t, f.db, "no treasury", "17000")
@@ -1037,9 +1037,9 @@ func TestAPayoutWhoseLastAttemptPaidAfterThePointSettlesOnItsTransfer(t *testing
 	spent := uuid.New()
 	testutil.MustExec(t, f.db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, amount, raw_amount, destination_type,
+			id, blockchain_id, chain_asset_id, amount, destination_type,
 			destination_address, fee_policy, status, requested_by, attempt_count, max_attempts, external_id
-		) VALUES (?, ?, ?, 4, '4', 'address', ?, 'normal', 'queued', 'recovery-test', 3, 3, gen_random_uuid()::text)`,
+		) VALUES (?, ?, ?, 4, 'address', ?, 'normal', 'queued', 'recovery-test', 3, 3, gen_random_uuid()::text)`,
 		spent, f.network, f.native, recoveryDestination)
 	transfer := f.landed(t, paidHash, recoveryDestination, "4", 1100000, 0)
 	if _, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
@@ -1073,9 +1073,9 @@ func TestTheSchemaFailsNoPayoutAsExhaustedWhileARecoveryIsOpen(t *testing.T) {
 	spent := uuid.New()
 	testutil.MustExec(t, f.db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, amount, raw_amount, destination_type,
+			id, blockchain_id, chain_asset_id, amount, destination_type,
 			destination_address, fee_policy, status, requested_by, attempt_count, max_attempts, external_id
-		) VALUES (?, ?, ?, 4, '4', 'address', ?, 'normal', 'queued', 'recovery-test', 3, 3, gen_random_uuid()::text)`,
+		) VALUES (?, ?, ?, 4, 'address', ?, 'normal', 'queued', 'recovery-test', 3, 3, gen_random_uuid()::text)`,
 		spent, f.network, f.native, recoveryDestination)
 	fence, err := strconv.ParseInt(f.scalar(t, `SELECT lease_fencing_token::text FROM withdrawals WHERE id = ?`,
 		spent), 10, 64)
@@ -1343,10 +1343,10 @@ func TestFailPayoutWaitsUntilTheRecoveryShowsTheOldDatabaseDidNotPayIt(t *testin
 		id := uuid.New()
 		testutil.MustExec(t, f.db, `
 			INSERT INTO withdrawals (
-				id, blockchain_id, chain_asset_id, amount, raw_amount, destination_type,
+				id, blockchain_id, chain_asset_id, amount, destination_type,
 				destination_address, fee_policy, status, requested_by, created_at, external_id
-			) VALUES (?, ?, ?, ?::numeric, ?, 'address', ?, 'normal', 'queued', 'recovery-test',
-			          now() - interval '2 hours', gen_random_uuid()::text)`, id, f.network, f.native, amount, amount, recoveryDestination)
+			) VALUES (?, ?, ?, ?::numeric, 'address', ?, 'normal', 'queued', 'recovery-test',
+			          now() - interval '2 hours', gen_random_uuid()::text)`, id, f.network, f.native, amount, recoveryDestination)
 		return id
 	}
 	paid, unpaid, earlier, between := overdue("1.5"), overdue("4"), overdue("5"), overdue("6")
@@ -1478,9 +1478,9 @@ func (f *recoveryFixture) overduePayout(t *testing.T) uuid.UUID {
 	id := uuid.New()
 	testutil.MustExec(t, f.db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, amount, raw_amount, destination_type,
+			id, blockchain_id, chain_asset_id, amount, destination_type,
 			destination_address, fee_policy, status, requested_by, created_at, external_id
-		) VALUES (?, ?, ?, 1, '1', 'address', ?, 'normal', 'queued', 'recovery-test',
+		) VALUES (?, ?, ?, 1, 'address', ?, 'normal', 'queued', 'recovery-test',
 		          now() - interval '2 hours', gen_random_uuid()::text)`, id, f.network, f.native, f.family.destination)
 	return id
 }
@@ -1822,9 +1822,9 @@ func TestTheAcceptWaitsForTheScannerOfAFamilySwitchedOffWhileAPayoutThereIsNotFi
 	xrpl, _ := xrplNetwork(t, f.db)
 	unscanned := uuid.New()
 	testutil.MustExec(t, f.db, `
-		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount, raw_amount,
+		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount,
 		                         destination_type, destination_address, fee_policy, status, requested_by, external_id)
-		VALUES (?, ?, ?, 1, '1', 'address', 'rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn', 'normal',
+		VALUES (?, ?, ?, 1, 'address', 'rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn', 'normal',
 		        'queued', 'recovery-test', gen_random_uuid()::text)`, unscanned, xrpl, nativeAssetID(t, f.db, xrpl))
 	testutil.MustExec(t, f.db, `DELETE FROM chain_sync_checkpoints WHERE blockchain_id = ?`, xrpl)
 	if blockers := f.blockers(t, begun.Hold); !strings.Contains(blockers,
@@ -2157,9 +2157,9 @@ func TestRecoveryStatusNamesOnlyTheDepositSpendsNoSweepOfOursSigned(t *testing.T
 		testutil.MustExec(t, tx, `
 			INSERT INTO withdrawals (
 				id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
-				max_fee_atomic, amount, raw_amount, destination_type, destination_address, fee_policy, status,
+				max_fee_atomic, amount, destination_type, destination_address, fee_policy, status,
 				next_attempt_at, tx_hash, broadcast_at, requested_by)
-			VALUES (?, ?, ?, 'sweep', ?, ?, 1100000, 7, '7', 'address', ?, 'normal', 'broadcast', NULL, ?, now(),
+			VALUES (?, ?, ?, 'sweep', ?, ?, 1100000, 7, 'address', ?, 'normal', 'broadcast', NULL, ?, now(),
 			        'recovery-test')`,
 			sweep, f.network, f.native, wallet, deposit, recoveryTreasury, oursHash)
 	})

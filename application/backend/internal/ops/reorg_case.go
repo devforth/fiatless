@@ -168,11 +168,9 @@ func failPayoutReorgedOut(
 	}
 	if err := tx.Exec(`
 		INSERT INTO outbox_events (
-			id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version, payload,
-			occurred_at, available_at, created_at)
-		SELECT gen_random_uuid(), ?, 'payout.failed', 'withdrawal', withdrawal.id::text, 1,
-		       public.withdrawal_event_payload(withdrawal), withdrawal.updated_at, withdrawal.updated_at,
-		       clock_timestamp()
+			id, deduplication_key, event_type, aggregate_type, aggregate_id, payload, occurred_at, created_at)
+		SELECT gen_random_uuid(), ?, 'payout.failed', 'withdrawal', withdrawal.id::text,
+		       public.withdrawal_event_payload(withdrawal), withdrawal.updated_at, clock_timestamp()
 		  FROM withdrawals AS withdrawal WHERE withdrawal.id = ?
 		ON CONFLICT (deduplication_key) DO NOTHING`,
 		key+":reorg:"+strconv.FormatInt(generation, 10), withdrawalID).Error; err != nil {
@@ -202,10 +200,10 @@ func restoreSettlement(tx *gorm.DB, caseID, withdrawalID uuid.UUID, operator, re
 	}
 	if err := tx.Exec(`
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount,
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
 			role, source_type, audit_event_id, reverses_posting_id, created_by, effective_at, created_at)
 		SELECT gen_random_uuid(), reversal.project_asset_account_id, reversal.blockchain_id, reversal.chain_asset_id,
-		       'debit', reversal.amount, reversal.raw_amount, 'reversal', 'reversal', ?, reversal.id, ?, ?, ?
+		       'debit', reversal.amount, 'reversal', 'reversal', ?, reversal.id, ?, ?, ?
 		  FROM outbound_canonical_reorg_posting_links AS link
 		  JOIN project_asset_postings AS reversal ON reversal.id = link.posting_id
 		 WHERE link.case_id = ? AND link.role = 'orphan_reversal'

@@ -162,11 +162,11 @@ func TestAReversalChainThatCyclesIsRefused(t *testing.T) {
 		}
 		if err := tx.Exec(`
 			INSERT INTO project_asset_postings (
-				id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount, role,
+				id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 				source_type, audit_event_id, reverses_posting_id, created_by, effective_at, created_at)
-			VALUES (?, ?, ?, ?, 'debit', ?, ?, 'reversal', 'reversal', ?, ?, 'posting-cycle', now(), now())`,
-			looped, root.ProjectAssetAccountID, root.BlockchainID, root.ChainAssetID, root.Amount.String(),
-			root.Amount.String(), audit, looped).Error; err != nil {
+			VALUES (?, ?, ?, ?, 'debit', ?, 'reversal', 'reversal', ?, ?, 'posting-cycle', now(), now())`,
+			looped, root.ProjectAssetAccountID, root.BlockchainID, root.ChainAssetID, root.Amount.String(), audit,
+			looped).Error; err != nil {
 			return err
 		}
 		_, err = lockPostingChainLeaves(tx, []models.ProjectAssetPosting{{ID: looped}})

@@ -61,7 +61,7 @@ func TestExternalAPIIdempotencyReuseStartsAtDatabaseExpiry(t *testing.T) {
 	}
 	if err := db.Exec(`
 		UPDATE idempotency_keys
-		   SET expires_at = clock_timestamp(), updated_at = clock_timestamp()
+		   SET expires_at = clock_timestamp()
 		 WHERE idempotency_key = ?
 	`, key).Error; err != nil {
 		t.Fatalf("set exact database expiry: %v", err)
@@ -144,7 +144,7 @@ func TestExternalAPIIdempotencyExpiryReplacementRollsBackAtomically(t *testing.T
 	}
 	if err := db.Exec(`
 		UPDATE idempotency_keys
-		   SET expires_at = clock_timestamp(), updated_at = clock_timestamp()
+		   SET expires_at = clock_timestamp()
 		 WHERE idempotency_key = ?
 	`, key).Error; err != nil {
 		t.Fatalf("expire first claim: %v", err)
@@ -176,7 +176,7 @@ func TestExternalAPIIdempotencyExpiryReplacementRollsBackAtomically(t *testing.T
 	}
 	if claimAfter.ID != claimBefore.ID ||
 		claimAfter.ResourceID == nil || *claimAfter.ResourceID != first.ResourceID ||
-		claimAfter.Status != models.IdempotencyStatusCompleted ||
+		claimAfter.ResponseStatus == nil ||
 		!claimAfter.ExpiresAt.Equal(claimBefore.ExpiresAt) ||
 		!bytes.Equal(claimAfter.ResponseBody, claimBefore.ResponseBody) {
 		t.Fatalf("rollback changed expired claim: before=%#v after=%#v", claimBefore, claimAfter)
@@ -215,7 +215,7 @@ func TestExternalAPIIdempotencyExpiryConcurrentRuntimeReuse(t *testing.T) {
 	}
 	if err := db.Exec(`
 		UPDATE idempotency_keys
-		   SET expires_at = clock_timestamp(), updated_at = clock_timestamp()
+		   SET expires_at = clock_timestamp()
 		 WHERE idempotency_key = ?
 	`, key).Error; err != nil {
 		t.Fatalf("expire first claim: %v", err)

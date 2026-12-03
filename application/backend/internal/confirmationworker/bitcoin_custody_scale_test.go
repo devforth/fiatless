@@ -68,10 +68,10 @@ func TestABitcoinCustodyTaskReadsEachTreasuryEffectsEventOnce(t *testing.T) {
 		ON CONFLICT DO NOTHING`, f.blockchainID, f.assetID)
 	mustExec(t, f.db, `
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount, role,
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 			source_type, chain_effect_id, created_by, effective_at)
 		SELECT gen_random_uuid(), account.id, effect.blockchain_id, effect.chain_asset_id, 'credit', effect.amount,
-		       effect.raw_amount, 'chain_effect', 'chain_effect', effect.id, 'bitcoin-custody-scale-test', now()
+		       'chain_effect', 'chain_effect', effect.id, 'bitcoin-custody-scale-test', now()
 		  FROM chain_effects AS effect
 		  JOIN project_asset_accounts AS account ON account.chain_asset_id = effect.chain_asset_id
 		 WHERE effect.blockchain_id = ? AND effect.effect_key = 'dust:0'`, f.blockchainID)

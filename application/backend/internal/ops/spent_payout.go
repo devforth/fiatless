@@ -339,10 +339,10 @@ func confirmOnSpender(tx *gorm.DB, withdrawalID uuid.UUID, payout spentPayout, s
 func postSpenderTreasuryMovement(tx *gorm.DB, spender uuid.UUID, operator string) (int64, error) {
 	posted := tx.Exec(`
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount,
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
 			role, source_type, chain_effect_id, created_by, effective_at, created_at)
 		SELECT gen_random_uuid(), account.id, effect.blockchain_id, effect.chain_asset_id,
-		       CASE WHEN effect.amount < 0 THEN 'debit' ELSE 'credit' END, abs(effect.amount), abs(effect.amount)::text,
+		       CASE WHEN effect.amount < 0 THEN 'debit' ELSE 'credit' END, abs(effect.amount),
 		       CASE effect.kind WHEN 'fee' THEN 'network_fee' ELSE 'chain_effect' END, 'chain_effect', effect.id, ?,
 		       COALESCE(event.event_time, clock_timestamp()), clock_timestamp()
 		  FROM chain_transactions AS spender

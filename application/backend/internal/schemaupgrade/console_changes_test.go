@@ -221,11 +221,11 @@ func (f *liveFixture) adjust(t *testing.T, tx *gorm.DB, amount string, auditID u
 	t.Helper()
 	write(t, tx, 1, `
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount,
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
 			role, source_type, audit_event_id, created_by, effective_at
-		) VALUES (?, ?, ?, ?, 'credit', ?::numeric, ?, 'adjustment', 'operator_adjustment', ?,
+		) VALUES (?, ?, ?, ?, 'credit', ?::numeric, 'adjustment', 'operator_adjustment', ?,
 		          'console-live-test', clock_timestamp())`,
-		uuid.New(), f.accountID, f.blockchainID, f.assetID, amount, amount, auditID)
+		uuid.New(), f.accountID, f.blockchainID, f.assetID, amount, auditID)
 }
 
 func (f *liveFixture) queueWithdrawal(t *testing.T, tx *gorm.DB) uuid.UUID {
@@ -233,9 +233,9 @@ func (f *liveFixture) queueWithdrawal(t *testing.T, tx *gorm.DB) uuid.UUID {
 	id := uuid.New()
 	write(t, tx, 1, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, amount, raw_amount,
+			id, blockchain_id, chain_asset_id, amount,
 			destination_type, destination_address, fee_policy, status, next_attempt_at, requested_by, external_id
-		) VALUES (?, ?, ?, 1, '1', 'address', 'TConsoLiveTestPayoutDestination123',
+		) VALUES (?, ?, ?, 1, 'address', 'TConsoLiveTestPayoutDestination123',
 		          'normal', 'queued', clock_timestamp(), 'console-live-test', gen_random_uuid()::text)`,
 		id, f.blockchainID, f.assetID)
 	return id
@@ -248,9 +248,9 @@ func (f *liveFixture) queueSweep(t *testing.T, tx *gorm.DB) uuid.UUID {
 	write(t, tx, 1, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
-			max_fee_atomic, amount, raw_amount, destination_type, destination_address, fee_policy, status,
+			max_fee_atomic, amount, destination_type, destination_address, fee_policy, status,
 			next_attempt_at, requested_by
-		) VALUES (?, ?, ?, 'sweep', ?, ?, 1000, 1, '1', 'address', ?, 'normal', 'queued', clock_timestamp(),
+		) VALUES (?, ?, ?, 'sweep', ?, ?, 1000, 1, 'address', ?, 'normal', 'queued', clock_timestamp(),
 		          'console-live-test')`,
 		id, f.blockchainID, f.assetID, f.depositID, f.depositAddress, f.walletAddress)
 	return id
@@ -283,8 +283,8 @@ func (f *liveFixture) reserve(t *testing.T, tx *gorm.DB, withdrawalID uuid.UUID,
 	write(t, tx, 1, `
 		INSERT INTO withdrawal_reservations (
 			id, withdrawal_id, project_asset_account_id, blockchain_id, chain_asset_id, purpose,
-			amount, raw_amount, withdrawal_fencing_token, reservation_token, reserved_by
-		) VALUES (?, ?, ?, ?, ?, 'principal', 1, '1', 1, ?, ?)`,
+			amount, withdrawal_fencing_token, reservation_token, reserved_by
+		) VALUES (?, ?, ?, ?, ?, 'principal', 1, 1, ?, ?)`,
 		id, withdrawalID, f.accountID, f.blockchainID, f.assetID, uuid.New(), owner)
 	return id
 }
@@ -867,9 +867,9 @@ func liveTables(f *liveFixture) []liveTable {
 					countAuditID, f.assetID.String(), countConsoleAuditID, f.assetID.String())
 				mustExec(t, f.db, `
 					INSERT INTO project_asset_postings (
-						id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount,
+						id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
 						role, source_type, audit_event_id, created_by, effective_at
-					) VALUES (?, ?, ?, ?, 'credit', 2, '2', 'adjustment', 'operator_adjustment', ?, 'operator-live-test',
+					) VALUES (?, ?, ?, ?, 'credit', 2, 'adjustment', 'operator_adjustment', ?, 'operator-live-test',
 					          clock_timestamp())`,
 					countPostingID, f.accountID, f.blockchainID, f.assetID, countAuditID)
 			},

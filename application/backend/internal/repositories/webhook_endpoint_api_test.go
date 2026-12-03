@@ -232,8 +232,8 @@ func TestTheEndpointLimitIsANamedConflict(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	router := newWebhookAPIRouter(t, db, webhookAPISigningKey)
-	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by)
-		SELECT gen_random_uuid(), 'https://merchant.example.com/limit/' || n, 'limit-test' FROM generate_series(1, 50) AS n`)
+	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url)
+		SELECT gen_random_uuid(), 'https://merchant.example.com/limit/' || n FROM generate_series(1, 50) AS n`)
 	status, refused := webhookAPICall(t, router, http.MethodPost, "/api/v1/webhook-endpoints",
 		`{"url":"https://merchant.example.com/limit/51"}`)
 	if status != http.StatusConflict {

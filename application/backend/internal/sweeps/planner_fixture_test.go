@@ -241,11 +241,11 @@ func (f *plannerFixture) fund(t *testing.T, amount string) {
 		audit, account.String())
 	testutil.MustExec(t, f.db, `
 		INSERT INTO project_asset_postings (id, project_asset_account_id, blockchain_id, chain_asset_id, direction,
-		       amount, raw_amount, role, source_type, audit_event_id, created_by, effective_at, created_at)
-		SELECT ?, account.id, ?, ?, 'credit', ?::numeric, ?, 'adjustment', 'operator_adjustment', ?, 'planner-test',
+		       amount, role, source_type, audit_event_id, created_by, effective_at, created_at)
+		SELECT ?, account.id, ?, ?, 'credit', ?::numeric, 'adjustment', 'operator_adjustment', ?, 'planner-test',
 		       now(), now()
 		  FROM project_asset_accounts AS account WHERE account.blockchain_id = ? AND account.chain_asset_id = ?`,
-		uuid.New(), f.network, f.native, amount, amount, audit, f.network, f.native)
+		uuid.New(), f.network, f.native, amount, audit, f.network, f.native)
 }
 
 // A fresh deposit wallet, its history certified, requesting assets; none for an all-assets one.
@@ -546,9 +546,9 @@ func (f *plannerFixture) move(t *testing.T, tx *gorm.DB, kind string, asset, wal
 	}
 	testutil.MustExec(t, tx, `
 		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, kind, source_wallet_id,
-		       source_address, max_fee_atomic, after_withdrawal_id, amount, raw_amount, destination_type,
+		       source_address, max_fee_atomic, after_withdrawal_id, amount, destination_type,
 		       destination_address, fee_policy, status, next_attempt_at, max_attempts, requested_by)
-		VALUES (?, ?, ?, ?, ?, ?, ?::numeric, ?, 1, '1', 'address', ?, 'normal', 'queued', now(), 20, 'planner-test')`,
+		VALUES (?, ?, ?, ?, ?, ?, ?::numeric, ?, 1, 'address', ?, 'normal', 'queued', now(), 20, 'planner-test')`,
 		id, f.network, asset, kind, source, sourceAddress, fee, after, destination)
 	return id
 }

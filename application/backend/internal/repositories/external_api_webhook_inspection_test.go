@@ -98,8 +98,8 @@ func TestWebhookEndpointQuotaIsSerialized(t *testing.T) {
 const insertWebhookEndpointSQL = `
 	INSERT INTO webhook_endpoints (
 		id, url, description, secret_version, status,
-		created_by, created_at, updated_at
-	) VALUES ($1, $2, NULL, 1, 'active', 'quota-test', now(), now())`
+		created_at, updated_at
+	) VALUES ($1, $2, NULL, 1, 'active', now(), now())`
 
 func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 	t.Parallel()

@@ -306,10 +306,10 @@ func (n *totalsNetwork) postEffect(t *testing.T, db *gorm.DB) {
 	id := uuid.New()
 	result := db.Exec(`
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount, role,
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 			source_type, chain_effect_id, created_by, effective_at)
 		SELECT ?, ?, effect.blockchain_id, effect.chain_asset_id, CASE WHEN effect.amount > 0 THEN 'credit' ELSE 'debit' END,
-		       abs(effect.amount), abs(effect.amount)::text, 'chain_effect', 'chain_effect', effect.id, 'custody-totals-test',
+		       abs(effect.amount), 'chain_effect', 'chain_effect', effect.id, 'custody-totals-test',
 		       now()
 		  FROM chain_effects AS effect
 		 WHERE effect.id = (SELECT effect.id FROM chain_effects AS effect
@@ -351,20 +351,20 @@ func (n *totalsNetwork) settle(t *testing.T, db *gorm.DB) {
 	testutil.WithTriggersDisabled(t, n.db, "withdrawals", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO withdrawals (
-				id, blockchain_id, chain_asset_id, amount, raw_amount, destination_type,
+				id, blockchain_id, chain_asset_id, amount, destination_type,
 				destination_address, fee_policy, status, next_attempt_at, chain_transaction_id, tx_hash, broadcast_at,
 				completed_at, requested_by, external_id)
-			VALUES (?, ?, ?, ?::numeric, ?, 'address', 'TTotalsPayoutDestination0000000001', 'normal',
+			VALUES (?, ?, ?, ?::numeric, 'address', 'TTotalsPayoutDestination0000000001', 'normal',
 			        'confirmed', NULL, ?, ?, now(), now(), 'custody-totals-test', gen_random_uuid()::text)`,
-			withdrawal, n.network, n.native, amount, amount, landed, fmt.Sprintf("%064x", 0xbeef0000+n.seq))
+			withdrawal, n.network, n.native, amount, landed, fmt.Sprintf("%064x", 0xbeef0000+n.seq))
 	})
 	id := uuid.New()
 	testutil.MustExec(t, db, `
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount, role,
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 			source_type, withdrawal_id, created_by, effective_at)
-		VALUES (?, ?, ?, ?, 'debit', ?::numeric, ?, 'principal', 'withdrawal_settlement', ?, 'custody-totals-test', now())`,
-		id, n.account, n.network, n.native, amount, amount, withdrawal)
+		VALUES (?, ?, ?, ?, 'debit', ?::numeric, 'principal', 'withdrawal_settlement', ?, 'custody-totals-test', now())`,
+		id, n.account, n.network, n.native, amount, withdrawal)
 	n.posted = append(n.posted, id)
 }
 
@@ -379,10 +379,10 @@ func (n *totalsNetwork) adjust(t *testing.T, db *gorm.DB) {
 	}
 	testutil.MustExec(t, db, `
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount, role,
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 			source_type, audit_event_id, created_by, effective_at)
-		VALUES (?, ?, ?, ?, ?, ?::numeric, ?, 'adjustment', 'operator_adjustment', ?, 'custody-totals-test', now())`,
-		id, n.account, n.network, n.native, direction, amount, amount, audit)
+		VALUES (?, ?, ?, ?, ?, ?::numeric, 'adjustment', 'operator_adjustment', ?, 'custody-totals-test', now())`,
+		id, n.account, n.network, n.native, direction, amount, audit)
 	if counted {
 		n.countAt += int64(1 + n.rng.IntN(5))
 		n.countAt = min(n.countAt, 40)
@@ -420,10 +420,10 @@ func (n *totalsNetwork) reverse(t *testing.T, db *gorm.DB) {
 	direction := map[string]string{"credit": "debit", "debit": "credit"}[leaf.Direction]
 	testutil.MustExec(t, db, `
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount, role,
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 			source_type, reverses_posting_id, audit_event_id, created_by, effective_at)
-		VALUES (?, ?, ?, ?, ?, ?::numeric, ?, 'reversal', 'reversal', ?, ?, 'custody-totals-test', now())`,
-		uuid.New(), n.account, n.network, n.native, direction, leaf.Amount, leaf.Amount, leaf.ID, n.audit(t, db))
+		VALUES (?, ?, ?, ?, ?, ?::numeric, 'reversal', 'reversal', ?, ?, 'custody-totals-test', now())`,
+		uuid.New(), n.account, n.network, n.native, direction, leaf.Amount, leaf.ID, n.audit(t, db))
 }
 
 // Credits a deposit gap once: its adjustment leaves the treasury's count.
@@ -442,10 +442,10 @@ func (n *totalsNetwork) creditGap(t *testing.T, db *gorm.DB) {
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		testutil.MustExec(t, tx, `
 			INSERT INTO project_asset_postings (
-				id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount, role,
+				id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 				source_type, audit_event_id, created_by, effective_at)
-			VALUES (?, ?, ?, ?, 'credit', ?::numeric, ?, 'adjustment', 'operator_adjustment', ?, 'custody-totals-test',
-			        now())`, posting, n.account, n.network, n.native, delta, delta, audit)
+			VALUES (?, ?, ?, ?, 'credit', ?::numeric, 'adjustment', 'operator_adjustment', ?, 'custody-totals-test',
+			        now())`, posting, n.account, n.network, n.native, delta, audit)
 		return tx.Exec(`
 			UPDATE deposit_gap_incidents
 			   SET status = 'credited', closed_at = clock_timestamp(), posting_id = ?, audit_event_id = ?,

@@ -117,10 +117,10 @@ func TestTheCustodyReadsPassOverTheDepositHistory(t *testing.T) {
 		    INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id) VALUES (gen_random_uuid(), ?, ?)
 		    RETURNING id)
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount, role,
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 			source_type, chain_effect_id, created_by, effective_at)
 		SELECT gen_random_uuid(), account.id, effect.blockchain_id, effect.chain_asset_id, 'credit', effect.amount,
-		       effect.raw_amount, 'chain_effect', 'chain_effect', effect.id, 'custody-scale-test', now()
+		       'chain_effect', 'chain_effect', effect.id, 'custody-scale-test', now()
 		  FROM account, chain_effects AS effect WHERE effect.blockchain_id = ? AND effect.effect_key = 'waiting:0'`,
 		f.networkID, f.native, f.networkID)
 	testutil.MustExec(t, f.db, `DELETE FROM late_work_transactions WHERE blockchain_id = ?`, f.networkID)

@@ -236,15 +236,15 @@ func (f *paymentFixture) confirmedPayout(t *testing.T, asset uuid.UUID, amount, 
 	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
 		mustExec(t, tx, `
 			INSERT INTO withdrawals (
-				id, blockchain_id, chain_asset_id, amount, raw_amount, destination_type,
+				id, blockchain_id, chain_asset_id, amount, destination_type,
 				destination_address, fee_policy, status, next_attempt_at, chain_transaction_id, tx_hash, broadcast_at,
 				completed_at, requested_by, external_id, created_at, updated_at
-			) SELECT gen_random_uuid(), ?, ?, ?::numeric, ?, 'address', 'TConsoleCaseReadPayee00000000001',
+			) SELECT gen_random_uuid(), ?, ?, ?::numeric, 'address', 'TConsoleCaseReadPayee00000000001',
 			         'normal', 'confirmed', NULL, payment.id, payment.tx_hash, ?::timestamptz - interval '1 minute',
 			         ?::timestamptz, 'console case reads test', 'flow-' || gen_random_uuid(),
 			         ?::timestamptz - interval '1 hour', ?::timestamptz
 			    FROM chain_transactions AS payment WHERE payment.id = ?`,
-			f.blockchainID, asset, amount, amount, completed, completed, completed, completed,
+			f.blockchainID, asset, amount, completed, completed, completed, completed,
 			landed.transactionID)
 	})
 }

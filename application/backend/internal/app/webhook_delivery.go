@@ -18,11 +18,7 @@ import (
 // A run delivers everything due; one its windows cut runs again at once instead of waiting this.
 const webhookDeliveryPollPeriod = time.Second
 
-func buildWebhookDeliveryTask(
-	db *gorm.DB,
-	configuration config.WebhookConfig,
-	workerID string,
-) (*tasks.Task, error) {
+func buildWebhookDeliveryTask(db *gorm.DB, configuration config.WebhookConfig) (*tasks.Task, error) {
 	key, err := configuration.DecodedSigningKey()
 	if err != nil {
 		return nil, fmt.Errorf("decode webhook signing key: %w", err)
@@ -54,7 +50,6 @@ func buildWebhookDeliveryTask(
 		},
 	}
 	worker, err := webhooks.NewWorker(store, signer, client, webhooks.WorkerConfig{
-		Owner:          workerID,
 		LeaseDuration:  config.WebhookLeaseDuration,
 		RequestTimeout: config.WebhookRequestTimeout,
 	})

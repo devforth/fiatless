@@ -27,9 +27,9 @@ func TestTheConfirmingStepLeavesANonEVMPayoutToItsLane(t *testing.T) {
 	// Another transaction's announcement is no reason to announce this one.
 	mustExec(t, fixture.db, `
 		INSERT INTO outbox_events (
-			id, deduplication_key, event_type, aggregate_type, aggregate_id, payload, occurred_at, available_at, created_at)
+			id, deduplication_key, event_type, aggregate_type, aggregate_id, payload, occurred_at, created_at)
 		VALUES (gen_random_uuid(), 'test:another transaction', 'transaction.confirmed', 'chain_transaction', ?, '{}',
-			clock_timestamp(), clock_timestamp(), clock_timestamp())`, uuid.NewString())
+			clock_timestamp(), clock_timestamp())`, uuid.NewString())
 	// Nor are its network's customer addresses, a payout to one, or its destination being a customer's on another network.
 	elsewhere := uuid.New()
 	mustExec(t, fixture.db, `
@@ -41,9 +41,9 @@ func TestTheConfirmingStepLeavesANonEVMPayoutToItsLane(t *testing.T) {
 	addTronCustomer(t, fixture.db, fixture.blockchainID, fixture.signer.Address(), customer)
 	mustExec(t, fixture.db, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, amount, raw_amount, destination_type,
+			id, blockchain_id, chain_asset_id, amount, destination_type,
 			destination_address, fee_policy, status, next_attempt_at, requested_by, created_at, updated_at, external_id)
-		SELECT gen_random_uuid(), blockchain_id, chain_asset_id, amount, raw_amount,
+		SELECT gen_random_uuid(), blockchain_id, chain_asset_id, amount,
 		       destination_type, ?, fee_policy, 'queued', now(), requested_by, now(), now(), gen_random_uuid()::text
 		  FROM withdrawals WHERE id = ?`, customer, fixture.withdrawalID)
 

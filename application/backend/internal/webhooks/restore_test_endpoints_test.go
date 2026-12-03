@@ -27,14 +27,14 @@ func TestTheRestoreTestCopyCallsNoMerchant(t *testing.T) {
 	}
 	db := testutil.NewPostgresDB(t)
 	endpoint := uuid.New()
-	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES (?, 'https://merchant.example/hook', 'test')`,
+	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url) VALUES (?, 'https://merchant.example/hook')`,
 		endpoint)
 	emit := func() {
 		id := uuid.New()
 		testutil.MustExec(t, db, `
-			INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
-			                           payload, occurred_at, available_at, created_at)
-			VALUES (?, ?, 'payout.confirmed', 'withdrawal', ?, 1, '{"fixture": true}', now(), now(), now())`,
+			INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id,
+			                           payload, occurred_at, created_at)
+			VALUES (?, ?, 'payout.confirmed', 'withdrawal', ?, '{"fixture": true}', now(), now())`,
 			id, "test:"+id.String(), id.String())
 	}
 	store, err := webhooks.NewStore(db)
@@ -56,7 +56,7 @@ func TestTheRestoreTestCopyCallsNoMerchant(t *testing.T) {
 	if _, err := store.FanOut(ctx, 10); err != nil {
 		t.Fatal(err)
 	}
-	claims, err := store.ClaimDue(ctx, "restore-test", time.Minute, endpoint, 10)
+	claims, err := store.ClaimDue(ctx, time.Minute, endpoint, 10)
 	var deliveries int64
 	if countErr := db.Raw(`SELECT count(*) FROM webhook_deliveries`).Scan(&deliveries).Error; err != nil ||
 		countErr != nil || len(claims) != 0 || deliveries != 1 {

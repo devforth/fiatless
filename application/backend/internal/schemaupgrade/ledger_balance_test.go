@@ -20,6 +20,16 @@ type ledgerFixture struct {
 	*balanceFixture
 	tokenAssetID           uuid.UUID
 	nativeAccount, account uuid.UUID
+	// Set once a test rolled the schema back below the amount trim, where a posting still carries raw_amount.
+	raw bool
+}
+
+// The raw_amount column and its value, the text of expression, while the schema still has it.
+func (f *ledgerFixture) rawAmount(expression string) (column, value string) {
+	if !f.raw {
+		return "", ""
+	}
+	return ", raw_amount", ", (" + expression + ")::text"
 }
 
 // Two ledger accounts on one Tron network: TRX and a TRC-20, both of six decimals.
@@ -58,6 +68,7 @@ func (f *ledgerFixture) post(t *testing.T, db *gorm.DB, postings ...posting) {
 		}
 		args = append(args, p.account, f.assetFor(p.account), p.amount, p.audit)
 	}
+	rawColumn, rawValue := f.rawAmount("abs(signed)")
 	mustExec(t, db, `
 		WITH wanted (account, asset, signed, audit) AS (VALUES `+strings.Join(values, ", ")+`),
 		     audited AS (
@@ -67,10 +78,10 @@ func (f *ledgerFixture) post(t *testing.T, db *gorm.DB, postings ...posting) {
 		           FROM wanted
 		         ON CONFLICT (id) DO NOTHING)
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount,
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount`+rawColumn+`,
 			role, source_type, audit_event_id, created_by, effective_at)
-		SELECT gen_random_uuid(), account, ?, asset, CASE WHEN signed < 0 THEN 'debit' ELSE 'credit' END, abs(signed),
-		       abs(signed)::text, 'adjustment', 'operator_adjustment', audit, 'ledger-balance-test', clock_timestamp()
+		SELECT gen_random_uuid(), account, ?, asset, CASE WHEN signed < 0 THEN 'debit' ELSE 'credit' END, abs(signed)`+
+		rawValue+`, 'adjustment', 'operator_adjustment', audit, 'ledger-balance-test', clock_timestamp()
 		  FROM wanted
 		ON CONFLICT DO NOTHING`, append(args, f.blockchainID)...)
 }
@@ -262,9 +273,9 @@ func TestNoGuardSumsAnAccountsPostings(t *testing.T) {
 		      FROM generate_series(1, 2000)
 		    RETURNING id)
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount,
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
 			role, source_type, audit_event_id, created_by, effective_at)
-		SELECT gen_random_uuid(), ?, ?, ?, 'debit', 0.00225, '0.00225', 'adjustment', 'operator_adjustment', audit.id,
+		SELECT gen_random_uuid(), ?, ?, ?, 'debit', 0.00225, 'adjustment', 'operator_adjustment', audit.id,
 		       'guard-scale-test', clock_timestamp()
 		  FROM audit`, f.accountID.String(), f.accountID, f.blockchainID, f.assetID)
 	withdrawal := f.signingWithdrawal(t, "guard-scale-test")
@@ -280,8 +291,8 @@ func TestNoGuardSumsAnAccountsPostings(t *testing.T) {
 			if reserved = tx.Exec(`
 				INSERT INTO withdrawal_reservations (
 					id, withdrawal_id, project_asset_account_id, blockchain_id, chain_asset_id, purpose,
-					amount, raw_amount, withdrawal_fencing_token, reservation_token, reserved_by
-				) VALUES (?, ?, ?, ?, ?, 'principal', 1, '1', 1, ?, 'guard-scale-test')`,
+					amount, withdrawal_fencing_token, reservation_token, reserved_by
+				) VALUES (?, ?, ?, ?, ?, 'principal', 1, 1, ?, 'guard-scale-test')`,
 				uuid.New(), withdrawal, f.accountID, f.blockchainID, f.assetID, uuid.New()).Error; reserved != nil {
 				mustExec(t, tx, `ROLLBACK TO SAVEPOINT reserving`)
 			}

@@ -101,16 +101,16 @@ func seedStartOverNetwork(t *testing.T, db *gorm.DB) startOverNetwork {
 		audit, account.String())
 	exec(`
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount, role,
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 			source_type, audit_event_id, created_by, effective_at, created_at
-		) VALUES (?, ?, ?, ?, 'credit', 100, '100', 'adjustment', 'operator_adjustment', ?, 'start-over-test',
+		) VALUES (?, ?, ?, ?, 'credit', 100, 'adjustment', 'operator_adjustment', ?, 'start-over-test',
 		          now(), now())`, uuid.New(), account, id, asset, audit)
 	exec(`
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, amount, raw_amount, destination_type,
+			id, blockchain_id, chain_asset_id, amount, destination_type,
 			destination_address, fee_policy, status, requested_by, external_id, completed_at, next_attempt_at, failure_code,
 			failure_message, failure_retryable
-		) VALUES (?, ?, ?, 1.5, '1.5', 'address', 'TQ5NMqJjhpQGK7YJbESKtNCo86PJ89ujio', 'normal', 'failed',
+		) VALUES (?, ?, ?, 1.5, 'address', 'TQ5NMqJjhpQGK7YJbESKtNCo86PJ89ujio', 'normal', 'failed',
 		          'start-over-test', ?, now(), NULL, 'test_failed', 'failed for the test', false)`,
 		uuid.New(), id, asset, n.payoutReference)
 	exec(`
@@ -140,10 +140,10 @@ func seedStartOverNetwork(t *testing.T, db *gorm.DB) startOverNetwork {
 		t.Fatalf("seed the treasury's walk: %v", err)
 	}
 	exec(`
-		INSERT INTO idempotency_keys (id, idempotency_key, operation, request_hash, status, resource_type, resource_id,
-			response_status, response_headers, response_body, completed_at, expires_at, created_at, updated_at)
-		VALUES (?, ?, 'create_wallet', sha256('start over'::bytea), 'completed', 'deposit_wallet', ?, 201, '{}'::jsonb, '{}'::jsonb,
-		        now(), now() + interval '1 day', now(), now())`, uuid.New(), "key-"+suffix, n.deposit)
+		INSERT INTO idempotency_keys (id, idempotency_key, operation, request_hash, resource_id,
+			response_status, response_headers, response_body, expires_at, created_at)
+		VALUES (?, ?, 'create_wallet', sha256('start over'::bytea), ?, 201, '{}'::jsonb, '{}'::jsonb,
+		        now() + interval '1 day', now())`, uuid.New(), "key-"+suffix, n.deposit)
 	return n
 }
 
@@ -265,9 +265,9 @@ func TestStartingOverRemovesEveryRowOfTheNetworkAndNoOtherNetworksRow(t *testing
 	for network, reference := range map[uuid.UUID]string{gone.id: gone.payoutReference, kept.id: kept.payoutReference} {
 		err := db.Exec(`
 			INSERT INTO withdrawals (
-				id, blockchain_id, chain_asset_id, amount, raw_amount, destination_type,
+				id, blockchain_id, chain_asset_id, amount, destination_type,
 				destination_address, fee_policy, status, requested_by, external_id
-			) SELECT gen_random_uuid(), ?, chain_asset_id, 1.5, '1.5', 'address', 'TQ5NMqJjhpQGK7YJbESKtNCo86PJ89ujio',
+			) SELECT gen_random_uuid(), ?, chain_asset_id, 1.5, 'address', 'TQ5NMqJjhpQGK7YJbESKtNCo86PJ89ujio',
 			         'normal', 'queued', 'start-over-test', ? FROM chain_asset_states WHERE blockchain_id = ? LIMIT 1`,
 			network, reference, network).Error
 		testutil.RequireRefusal(t, err, "23505", "uq_withdrawals_external_id", "a retried payout reference")

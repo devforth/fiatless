@@ -97,7 +97,7 @@ func TestCanonicalReorgExternalAPIExposesCaseTransactionBeforeWithdrawalLink(t *
 		t.Fatalf("resolved prelink external reorg withdrawal = %#v", withdrawal)
 	}
 	if amounts := withdrawal.Transaction.Amounts; len(amounts) != 1 || amounts[0].ChainAssetID != persisted.ChainAssetID ||
-		amounts[0].Amount.String() != "-"+persisted.RawAmount {
-		t.Fatalf("the re-inclusion's amounts = %+v, want the payout's -%s", amounts, persisted.RawAmount)
+		amounts[0].Amount.String() != "-"+persisted.Amount.String() {
+		t.Fatalf("the re-inclusion's amounts = %+v, want the payout's -%s", amounts, persisted.Amount)
 	}
 }

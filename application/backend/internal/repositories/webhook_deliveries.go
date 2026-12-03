@@ -196,10 +196,10 @@ func (s *SQLExternalAPIStore) SendWebhookTestEvent(
 		// Written published: no fan-out reads it, whatever Delivered says of its aggregate.
 		eventID, deliveryID := uuid.New(), uuid.New()
 		if err := tx.Exec(`
-			INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
-			                           payload, occurred_at, available_at, created_at, published_at)
-			SELECT ?, 'webhook-endpoint-test:' || ?::text, ?, ?, ?::text, 1,
-			       jsonb_build_object('endpoint_id', ?::text), db_time.now, db_time.now, db_time.now, db_time.now
+			INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id,
+			                           payload, occurred_at, created_at, published_at)
+			SELECT ?, 'webhook-endpoint-test:' || ?::text, ?, ?, ?::text,
+			       jsonb_build_object('endpoint_id', ?::text), db_time.now, db_time.now, db_time.now
 			  FROM (SELECT clock_timestamp() AS now) AS db_time
 		`, eventID, eventID, webhooks.TestEvent, webhooks.TestEventAggregate, endpointID, endpointID).Error; err != nil {
 			return fmt.Errorf("write the webhook test event: %w", err)

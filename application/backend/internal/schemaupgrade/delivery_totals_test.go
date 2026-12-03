@@ -66,14 +66,17 @@ func TestUpgradingCountsTheDeliveriesThatAlreadyEnded(t *testing.T) {
 	beforeOldSweepSchemaDrop(t, db)
 	mustExec(t, db, migrationText(t, down))
 
-	mustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES (gen_random_uuid(),
-		'https://merchant.example.com/a', 'test')`)
+	// Below the amount trim an endpoint still names its registering key: a default names it, as the INSERT audit reads
+	// the head's columns.
+	mustExec(t, db, `ALTER TABLE webhook_endpoints ALTER COLUMN created_by SET DEFAULT 'test'`)
+	mustExec(t, db, `INSERT INTO webhook_endpoints (id, url) VALUES (gen_random_uuid(),
+		'https://merchant.example.com/a')`)
 	for range 3 {
 		event := uuid.New()
 		mustExec(t, db, `
-			INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
-			                           payload, occurred_at, available_at, created_at, published_at)
-			VALUES (?, ?, 'payout.confirmed', 'withdrawal', ?, 1, '{"fixture": true}', now(), now(), now(), now())`,
+			INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id,
+			                           payload, occurred_at, created_at, published_at)
+			VALUES (?, ?, 'payout.confirmed', 'withdrawal', ?, '{"fixture": true}', now(), now(), now())`,
 			event, "test:"+event.String(), event.String())
 		mustExec(t, db, `
 			INSERT INTO webhook_deliveries (id, outbox_event_id, webhook_endpoint_id, status, attempt_count,

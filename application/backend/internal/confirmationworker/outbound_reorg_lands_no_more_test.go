@@ -144,10 +144,10 @@ func TestASettledTronPayoutAReorgTookAfterItsWindowEndsFailedAtTheDoor(t *testin
 			if tc.announced {
 				mustExec(t, f.db, `
 					INSERT INTO outbox_events (
-						id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version, payload,
-						occurred_at, available_at, created_at)
+						id, deduplication_key, event_type, aggregate_type, aggregate_id, payload,
+						occurred_at, created_at)
 					SELECT gen_random_uuid(), 'withdrawal:' || id::text || ':withdrawal.failed', 'payout.failed',
-					       'withdrawal', id::text, 1, public.withdrawal_event_payload(w), now(), now(), now()
+					       'withdrawal', id::text, public.withdrawal_event_payload(w), now(), now()
 					  FROM withdrawals AS w WHERE id = ?`, f.withdrawalID)
 			}
 
@@ -180,9 +180,9 @@ func TestASettledTronPayoutAReorgTookAfterItsWindowEndsFailedAtTheDoor(t *testin
 			second := uuid.New()
 			mustExec(t, f.db, `
 				INSERT INTO withdrawals (
-					id, blockchain_id, chain_asset_id, amount, raw_amount, destination_type,
+					id, blockchain_id, chain_asset_id, amount, destination_type,
 					destination_address, fee_policy, status, next_attempt_at, requested_by, created_at, updated_at, external_id
-				) SELECT ?, blockchain_id, chain_asset_id, 1, '1', 'address', destination_address,
+				) SELECT ?, blockchain_id, chain_asset_id, 1, 'address', destination_address,
 				         'normal', 'queued', now(), 'lands-no-more', now(), now(), gen_random_uuid()::text
 				    FROM withdrawals WHERE id = ?`, second, f.withdrawalID)
 			testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {

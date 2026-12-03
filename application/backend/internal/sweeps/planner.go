@@ -743,14 +743,14 @@ func (p *Planner) insert(
 		WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
-			max_fee_atomic, after_withdrawal_id, amount, raw_amount, destination_type, destination_address,
+			max_fee_atomic, after_withdrawal_id, amount, destination_type, destination_address,
 			fee_policy, status, next_attempt_at, max_attempts, requested_by, created_at, updated_at)
 		SELECT ?, state.blockchain_id, state.chain_asset_id, ?, ?, ?, ?::numeric, ?,
-		       ?::numeric, ?, 'address', ?, 'normal', 'queued', db_time.now, ?, ?, db_time.now, db_time.now
+		       ?::numeric, 'address', ?, 'normal', 'queued', db_time.now, ?, ?, db_time.now, db_time.now
 		  FROM db_time, chain_asset_states AS state
 		 WHERE state.chain_asset_id = ? AND state.blockchain_id = ?
 		ON CONFLICT DO NOTHING`,
-		id, string(kind), sourceWallet, sourceAddress, fee, after, amount.String(), amount.String(), destination,
+		id, string(kind), sourceWallet, sourceAddress, fee, after, amount.String(), destination,
 		attempts, p.owner, assetID, networkID)
 	if result.Error != nil {
 		return uuid.Nil, fmt.Errorf("queue a %s: %w", kind, result.Error)

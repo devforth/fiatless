@@ -179,7 +179,7 @@ func seedProjectionFailureBalance(t *testing.T, fixture scannerFixture) *reposit
 	posting := models.ProjectAssetPosting{
 		ID: uuid.New(), ProjectAssetAccountID: account.ID,
 		BlockchainID: fixture.blockchainID, ChainAssetID: fixture.assetID,
-		Direction: models.ProjectAssetPostingDirectionCredit, Amount: amount, RawAmount: amount.String(),
+		Direction: models.ProjectAssetPostingDirectionCredit, Amount: amount,
 		Role:         models.ProjectAssetPostingRoleAdjustment,
 		SourceType:   models.ProjectAssetPostingSourceOperatorAdjustment,
 		AuditEventID: &audit.ID, CreatedBy: "projection-failure-test", EffectiveAt: now,

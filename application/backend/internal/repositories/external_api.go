@@ -31,13 +31,12 @@ import (
 )
 
 var (
-	ErrExternalAPINotFound   = errors.New("external API resource not found")
-	ErrExternalAPIConflict   = errors.New("external API resource conflict")
-	ErrExternalAPIInvalid    = errors.New("invalid external API request")
-	ErrIdempotencyConflict   = errors.New("idempotency key was used for a different request")
-	ErrIdempotencyInProgress = errors.New("idempotency request is still processing")
-	ErrAssetUnavailable      = errors.New("asset capability is unavailable")
-	ErrAmountPrecision       = errors.New("amount precision is unsupported by asset")
+	ErrExternalAPINotFound = errors.New("external API resource not found")
+	ErrExternalAPIConflict = errors.New("external API resource conflict")
+	ErrExternalAPIInvalid  = errors.New("invalid external API request")
+	ErrIdempotencyConflict = errors.New("idempotency key was used for a different request")
+	ErrAssetUnavailable    = errors.New("asset capability is unavailable")
+	ErrAmountPrecision     = errors.New("amount precision is unsupported by asset")
 	// A Bitcoin payout below its destination script's dust limit: no node relays such an output.
 	ErrAmountBelowDust = errors.New("amount is below the destination's dust limit")
 	// An active asset whose withdraw capability is off, by its row or its network's payout lane.
@@ -372,7 +371,6 @@ type WithdrawalRecord struct {
 	AssetID            uuid.UUID
 	Asset              string
 	Amount             ledger.ExactAmount
-	RawAmount          string
 	DestinationAddress string
 	DestinationTag     *int64
 	FeePolicy          string
@@ -1337,7 +1335,6 @@ func payoutsQuery(db *gorm.DB) *gorm.DB {
 			(SELECT coin.code FROM chain_assets AS asset JOIN coins AS coin ON coin.id = asset.coin_id
 			  WHERE asset.id = withdrawal.chain_asset_id) AS asset,
 			withdrawal.amount,
-			withdrawal.raw_amount,
 			withdrawal.destination_address,
 			withdrawal.destination_tag,
 			withdrawal.fee_policy,
@@ -1573,7 +1570,7 @@ func (s *SQLExternalAPIStore) createDepositWallet(ctx context.Context, claim Ide
 			if err := createProcessingClaim(tx, claim); err != nil {
 				return err
 			}
-			return completeClaim(tx, claim, "deposit_wallet", replay)
+			return completeClaim(tx, claim, replay)
 		}
 		source, err := s.depositAddressSource(tx, params.NetworkID)
 		if err != nil {
@@ -1651,7 +1648,7 @@ func (s *SQLExternalAPIStore) createDepositWallet(ctx context.Context, claim Ide
 		if err != nil || !keyed {
 			return err
 		}
-		return completeClaim(tx, claim, "deposit_wallet", response)
+		return completeClaim(tx, claim, response)
 	})
 	return response, err
 }
@@ -1795,7 +1792,7 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, claim 
 			if err := createProcessingClaim(tx, claim); err != nil {
 				return err
 			}
-			return completeClaim(tx, claim, "withdrawal", replay)
+			return completeClaim(tx, claim, replay)
 		}
 		asset, err := loadWithdrawalAsset(tx, params.AssetID, s.enabledNetworkIDs, s.runtimeAssetCapabilities)
 		if err != nil {
@@ -1826,13 +1823,11 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, claim 
 			return err
 		}
 		resourceID := uuid.New()
-		canonicalAmount := params.Amount.String()
 		withdrawal := models.Withdrawal{
 			ID:                 resourceID,
 			BlockchainID:       asset.NetworkID,
 			ChainAssetID:       params.AssetID,
 			Amount:             params.Amount,
-			RawAmount:          canonicalAmount,
 			DestinationType:    withdrawaldestination.DestinationTypeFor(asset.Standard),
 			DestinationAddress: params.DestinationAddress,
 			DestinationTag:     params.DestinationTag,
@@ -1854,7 +1849,7 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, claim 
 			return err
 		}
 		// No event here: the withdrawals outbox trigger emits `payout.queued` in this transaction.
-		return completeClaim(tx, claim, "withdrawal", response)
+		return completeClaim(tx, claim, response)
 	})
 	return response, err
 }
@@ -1869,7 +1864,6 @@ func queuedWithdrawalResponse(withdrawal models.Withdrawal, network, asset strin
 		AssetID:            withdrawal.ChainAssetID,
 		Asset:              asset,
 		Amount:             withdrawal.Amount,
-		RawAmount:          withdrawal.RawAmount,
 		DestinationAddress: withdrawal.DestinationAddress,
 		DestinationTag:     withdrawal.DestinationTag,
 		FeePolicy:          string(withdrawal.FeePolicy),
@@ -1911,7 +1905,7 @@ func loadWithdrawalReference(tx *gorm.DB, params CreateWithdrawalParams) (Stored
 		})
 		sameDestination = err == nil && canonical.CanonicalAddress == withdrawal.DestinationAddress
 	}
-	if withdrawal.ChainAssetID != params.AssetID || withdrawal.RawAmount != params.Amount.String() ||
+	if withdrawal.ChainAssetID != params.AssetID || withdrawal.Amount.Cmp(params.Amount) != 0 ||
 		!sameDestination || !equalPointers(withdrawal.DestinationTag, params.DestinationTag) ||
 		string(withdrawal.FeePolicy) != params.FeePolicy {
 		return StoredCommandResponse{}, true, ErrWithdrawalExternalIDConflict
@@ -2149,13 +2143,11 @@ func uniqueUUIDs(values []uuid.UUID) ([]uuid.UUID, error) {
 // Timestamps come from the database clock, which the row's CHECKs and the reap compare against.
 func createProcessingClaim(tx *gorm.DB, claim IdempotencyClaim) error {
 	return tx.Model(&models.IdempotencyKey{}).Create(map[string]any{
-		"id":                     uuid.New(),
-		"idempotency_key":        claim.Key,
-		"operation":              claim.Operation,
-		"request_hash":           claim.RequestHash[:],
-		"request_hash_algorithm": "sha256",
-		"status":                 models.IdempotencyStatusProcessing,
-		"expires_at":             gorm.Expr("clock_timestamp() + make_interval(secs => ?)", idempotencyTTL.Seconds()),
+		"id":              uuid.New(),
+		"idempotency_key": claim.Key,
+		"operation":       claim.Operation,
+		"request_hash":    claim.RequestHash[:],
+		"expires_at":      gorm.Expr("clock_timestamp() + make_interval(secs => ?)", idempotencyTTL.Seconds()),
 	}).Error
 }
 
@@ -2186,9 +2178,6 @@ func loadIdempotency(tx *gorm.DB, claim IdempotencyClaim, lock bool) (StoredComm
 	if !bytes.Equal(row.RequestHash, claim.RequestHash[:]) {
 		return StoredCommandResponse{}, true, ErrIdempotencyConflict
 	}
-	if row.Status == models.IdempotencyStatusProcessing {
-		return StoredCommandResponse{}, true, ErrIdempotencyInProgress
-	}
 	if row.ResourceID == nil || row.ResponseStatus == nil || len(row.ResponseHeaders) == 0 || len(row.ResponseBody) == 0 {
 		return StoredCommandResponse{}, true, errors.New("terminal idempotency response is incomplete")
 	}
@@ -2205,24 +2194,19 @@ func loadIdempotency(tx *gorm.DB, claim IdempotencyClaim, lock bool) (StoredComm
 	}, true, nil
 }
 
-func completeClaim(tx *gorm.DB, claim IdempotencyClaim, resourceType string, response StoredCommandResponse) error {
+func completeClaim(tx *gorm.DB, claim IdempotencyClaim, response StoredCommandResponse) error {
 	headers, err := json.Marshal(response.Headers)
 	if err != nil {
 		return err
 	}
 	status := response.StatusCode
 	result := tx.Model(&models.IdempotencyKey{}).
-		Where("idempotency_key = ? AND operation = ? AND status = ?",
-			claim.Key, claim.Operation, models.IdempotencyStatusProcessing).
+		Where("idempotency_key = ? AND operation = ? AND response_status IS NULL", claim.Key, claim.Operation).
 		Updates(map[string]any{
-			"status":           models.IdempotencyStatusCompleted,
-			"resource_type":    resourceType,
 			"resource_id":      response.ResourceID,
 			"response_status":  status,
 			"response_headers": datatypes.JSON(headers),
 			"response_body":    datatypes.JSON(response.Body),
-			"completed_at":     gorm.Expr("clock_timestamp()"),
-			"updated_at":       gorm.Expr("clock_timestamp()"),
 		})
 	if result.Error != nil {
 		return result.Error
@@ -2424,7 +2408,7 @@ func isConstraint(err error, constraint string) bool {
 
 func classifyExternalWriteError(err error) error {
 	if err == nil || errors.Is(err, ErrExternalAPINotFound) || errors.Is(err, ErrExternalAPIInvalid) ||
-		errors.Is(err, ErrIdempotencyConflict) || errors.Is(err, ErrIdempotencyInProgress) ||
+		errors.Is(err, ErrIdempotencyConflict) ||
 		errors.Is(err, ErrAssetUnavailable) || errors.Is(err, ErrAmountPrecision) || errors.Is(err, ErrAmountBelowDust) ||
 		errors.Is(err, ErrServiceUnavailable) {
 		return err

@@ -1175,11 +1175,10 @@ const (
 // deduplication key admits one event of a type per credit.
 const creditEventSQL = `
 	INSERT INTO outbox_events (
-		id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version, payload, occurred_at,
-		available_at, created_at
+		id, deduplication_key, event_type, aggregate_type, aggregate_id, payload, occurred_at, created_at
 	)
 	SELECT gen_random_uuid(), 'deposit_gap:' || gap.id::text || ':' || CAST(@type AS text), @type, 'deposit_wallet',
-	       gap.deposit_wallet_id::text, 1,
+	       gap.deposit_wallet_id::text,
 	       jsonb_build_object('wallet_id', gap.deposit_wallet_id, 'network_id', gap.blockchain_id,
 	           'network', chain.code, 'external_id', deposit.external_id, 'credit_id', gap.id,
 	           'asset_id', gap.chain_asset_id, 'asset', coin.code, 'amount', trim_scale(gap.delta)::text,
@@ -1187,7 +1186,7 @@ const creditEventSQL = `
 	       || CASE WHEN @type = '` + CreditReversedEvent + `'
 	               THEN jsonb_build_object('reason', CAST(@reason AS text), 'transaction_id', CAST(@transaction AS uuid))
 	               ELSE '{}'::jsonb END,
-	       moment.at, moment.at, clock_timestamp()
+	       moment.at, clock_timestamp()
 	  FROM deposit_gap_incidents AS gap
 	  JOIN deposit_wallets AS deposit ON deposit.id = gap.deposit_wallet_id
 	  JOIN blockchains AS blockchain ON blockchain.id = gap.blockchain_id

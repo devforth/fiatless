@@ -360,8 +360,8 @@ func insertCanonicalSendPrincipalReversal(tx *gorm.DB, prepared PreparedSignedAt
 		ID: uuid.New(), ProjectAssetAccountID: original.ProjectAssetAccountID,
 		BlockchainID: original.BlockchainID,
 		ChainAssetID: original.ChainAssetID, Direction: models.ProjectAssetPostingDirectionDebit,
-		Amount: original.Amount, RawAmount: original.RawAmount,
-		Role: models.ProjectAssetPostingRoleReversal, SourceType: models.ProjectAssetPostingSourceReversal,
+		Amount: original.Amount,
+		Role:   models.ProjectAssetPostingRoleReversal, SourceType: models.ProjectAssetPostingSourceReversal,
 		AuditEventID: &audit.ID, ReversesPostingID: &original.ID,
 		CreatedBy: "canonical-send-reorg-test", EffectiveAt: now,
 	}
@@ -411,9 +411,9 @@ func TestCanonicalSendSolvencyReadsThePostedTotalNotThePostings(t *testing.T) {
 		      FROM generate_series(1, 2000)
 		    RETURNING id)
 		INSERT INTO project_asset_postings (id, project_asset_account_id, blockchain_id, chain_asset_id, direction,
-		    amount, raw_amount, role, source_type, audit_event_id, created_by, effective_at)
+		    amount, role, source_type, audit_event_id, created_by, effective_at)
 		SELECT gen_random_uuid(), account.id, account.blockchain_id, account.chain_asset_id, 'credit', 0.000001,
-		       '0.000001', 'adjustment', 'operator_adjustment', audit.id, 'operator@example.test', now()
+		       'adjustment', 'operator_adjustment', audit.id, 'operator@example.test', now()
 		  FROM audit, project_asset_accounts AS account WHERE account.id = ?`,
 		admission.PrincipalAccountID.String(), admission.PrincipalAccountID).Error; err != nil {
 		t.Fatal(err)

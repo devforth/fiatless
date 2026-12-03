@@ -24,9 +24,9 @@ func (n *moneyNetwork) sweep(
 			WITH stamp AS (SELECT now() - make_interval(secs => ?) AS at)
 			INSERT INTO withdrawals (
 				id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
-				max_fee_atomic, amount, raw_amount, destination_type, destination_address, fee_policy, status,
+				max_fee_atomic, amount, destination_type, destination_address, fee_policy, status,
 				max_attempts, next_attempt_at, requested_by, created_at, updated_at)
-			SELECT ?, ?, state.chain_asset_id, 'sweep', ?, ?, 21000, 1, '1', 'address', ?,
+			SELECT ?, ?, state.chain_asset_id, 'sweep', ?, ?, 21000, 1, 'address', ?,
 			       'normal', 'queued', 20, stamp.at, 'money not moving test', stamp.at, stamp.at
 			  FROM stamp, chain_asset_states AS state
 			 WHERE state.chain_asset_id = ?`,
@@ -65,10 +65,10 @@ func (n *moneyNetwork) gasTopUp(t *testing.T, wallet moneyWallet, status string,
 		testutil.MustExec(t, tx, `
 			WITH stamp AS (SELECT now() - make_interval(secs => ?) AS at)
 			INSERT INTO withdrawals (
-				id, blockchain_id, chain_asset_id, kind, amount, raw_amount, destination_type,
+				id, blockchain_id, chain_asset_id, kind, amount, destination_type,
 				destination_address, fee_policy, status, max_attempts, next_attempt_at, requested_by, created_at,
 				updated_at)
-			SELECT ?, ?, state.chain_asset_id, 'gas_top_up', 1, '1', 'address', ?, 'normal',
+			SELECT ?, ?, state.chain_asset_id, 'gas_top_up', 1, 'address', ?, 'normal',
 			       'queued', 10, stamp.at, 'money not moving test', stamp.at, stamp.at
 			  FROM stamp, chain_asset_states AS state
 			 WHERE state.chain_asset_id = ?`, createdAgo.Seconds(), id, n.blockchainID, wallet.address, n.assetID)
@@ -97,11 +97,11 @@ func (n *moneyNetwork) finishedSweeps(t *testing.T, size int) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO withdrawals (
 				id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
-				max_fee_atomic, amount, raw_amount, destination_type, destination_address, fee_policy, status,
+				max_fee_atomic, amount, destination_type, destination_address, fee_policy, status,
 				max_attempts, next_attempt_at, failure_code, failure_message, failure_retryable, requested_by,
 				completed_at, created_at, updated_at)
 			SELECT md5(? || ':sweep:' || i)::uuid, ?, state.chain_asset_id, 'sweep',
-			       md5(? || ':deposit:' || i)::uuid, '0x' || lpad(to_hex(1000000 + i), 40, '0'), 21000, 1, '1',
+			       md5(? || ':deposit:' || i)::uuid, '0x' || lpad(to_hex(1000000 + i), 40, '0'), 21000, 1,
 			       'address', ?, 'normal', 'failed', 20, NULL, 'sweep_stale', 'money history', false, 'money history',
 			       now() - interval '1 minute', now() - interval '2 minutes', now() - interval '1 minute'
 			  FROM generate_series(1, ?) AS i, chain_asset_states AS state

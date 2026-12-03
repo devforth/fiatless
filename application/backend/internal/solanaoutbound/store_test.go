@@ -258,12 +258,12 @@ func (f *fixture) creditAccount(
 	mustExec(t, f.db, `
 		INSERT INTO project_asset_postings (
 			id, project_asset_account_id, blockchain_id, chain_asset_id,
-			direction, amount, raw_amount, role, source_type, audit_event_id,
+			direction, amount, role, source_type, audit_event_id,
 			created_by, effective_at
-		) VALUES (?, ?, ?, ?, 'credit', ?::numeric, ?, 'adjustment',
+		) VALUES (?, ?, ?, ?, 'credit', ?::numeric, 'adjustment',
 			'operator_adjustment', ?, 'operator@example.test', now())`,
 		uuid.New(), accountID, f.blockchainID, assetID,
-		amount, amount, auditID)
+		amount, auditID)
 }
 
 func (f *fixture) seedWithdrawal(t *testing.T, assetID uuid.UUID, destination string) uuid.UUID {
@@ -287,12 +287,12 @@ func (f *fixture) seedWithdrawalOf(
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id,
-			amount, raw_amount, destination_type, destination_address,
+			amount, destination_type, destination_address,
 			fee_policy, status, max_attempts, next_attempt_at, requested_by,
 			created_at, updated_at, external_id
-		) VALUES (?, ?, ?, ?::numeric, ?, ?, ?,
+		) VALUES (?, ?, ?, ?::numeric, ?, ?,
 			'normal', 'queued', 10, now(), 'solana-test', now(), now(), gen_random_uuid()::text)`,
-		id, f.blockchainID, assetID, amount, amount, destinationType, destination)
+		id, f.blockchainID, assetID, amount, destinationType, destination)
 	return id
 }
 

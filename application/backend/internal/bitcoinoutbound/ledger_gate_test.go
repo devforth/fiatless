@@ -24,13 +24,13 @@ func (f *outboundFixture) adjust(t *testing.T, direction, amount string) {
 		            'project_asset_account', gen_random_uuid()::text, '{"safe":true}'::jsonb, now())
 		    RETURNING id)
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount,
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
 			role, source_type, audit_event_id, created_by, effective_at)
-		SELECT gen_random_uuid(), account.id, account.blockchain_id, account.chain_asset_id, ?, ?::numeric, ?,
+		SELECT gen_random_uuid(), account.id, account.blockchain_id, account.chain_asset_id, ?, ?::numeric,
 		       'adjustment', 'operator_adjustment', audit.id, 'operator@example.test', now()
 		  FROM project_asset_accounts AS account, audit
 		 WHERE account.blockchain_id = ? AND account.chain_asset_id = ?`,
-		direction, amount, amount, f.blockchainID, f.assetID)
+		direction, amount, f.blockchainID, f.assetID)
 }
 
 // status/attempts/failure/last_error/active holds/intents/active coin reservations

@@ -135,9 +135,9 @@ func TestTheSchemaGuardsCustodyAndCounts(t *testing.T) {
 		otherAudit)
 	mustExec(t, f.db, `
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount,
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
 			role, source_type, audit_event_id, created_by, effective_at
-		) SELECT ?, project_asset_account_id, blockchain_id, chain_asset_id, 'credit', 3, '3', 'adjustment',
+		) SELECT ?, project_asset_account_id, blockchain_id, chain_asset_id, 'credit', 3, 'adjustment',
 		         'operator_adjustment', ?, 'owner@example.test', clock_timestamp()
 		    FROM project_asset_postings WHERE id = ?`,
 		other, otherAudit, *count.PostingID)
@@ -488,12 +488,12 @@ func TestNoSPLIsPayableWhileItsTokenAccountIsUnread(t *testing.T) {
 			uuid.New(), f.blockchainID, asset)
 		mustExec(t, f.db, `
 			INSERT INTO project_asset_postings (
-				id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount,
+				id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
 				role, source_type, audit_event_id, created_by, effective_at
-			) SELECT ?, account.id, account.blockchain_id, account.chain_asset_id, 'credit', ?::numeric, ?,
+			) SELECT ?, account.id, account.blockchain_id, account.chain_asset_id, 'credit', ?::numeric,
 			         'adjustment', 'operator_adjustment', ?, 'owner@example.test', clock_timestamp()
 			    FROM project_asset_accounts AS account WHERE account.chain_asset_id = ?`,
-			uuid.New(), amount, amount, audit, asset)
+			uuid.New(), amount, audit, asset)
 	}
 	f.readTreasury(t, f.assetID, 50, "1")
 	f.readTreasury(t, spl, 50, "5")
@@ -644,9 +644,9 @@ func TestTheTreasuryOverviewSaysWhatTheCountCanDo(t *testing.T) {
 		VALUES (?, 'admin_user', 'operator:test', 'ledger.adjusted', 'chain_asset', 'x', clock_timestamp())`, audit)
 	mustExec(t, f.db, `
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount,
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
 			role, source_type, audit_event_id, created_by, effective_at
-		) VALUES (?, ?, ?, ?, 'credit', 3, '3', 'adjustment', 'operator_adjustment', ?, 'owner@example.test',
+		) VALUES (?, ?, ?, ?, 'credit', 3, 'adjustment', 'operator_adjustment', ?, 'owner@example.test',
 		          clock_timestamp())`,
 		uuid.New(), tokenAccount, f.blockchainID, token, audit)
 	if got := tokenPayable(); got != "3" {
@@ -1027,9 +1027,9 @@ func TestAGapAtAPinnedReadingWaitsForTheNextOne(t *testing.T) {
 		VALUES (?, 'admin_user', 'operator:test', 'ledger.adjusted', 'chain_asset', 'x', clock_timestamp())`, audit)
 	mustExec(t, f.db, `
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount,
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
 			role, source_type, audit_event_id, created_by, effective_at
-		) SELECT ?, project_asset_account_id, blockchain_id, chain_asset_id, 'credit', 2, '2', 'adjustment',
+		) SELECT ?, project_asset_account_id, blockchain_id, chain_asset_id, 'credit', 2, 'adjustment',
 		         'operator_adjustment', ?, 'owner@example.test', clock_timestamp()
 		    FROM project_asset_postings WHERE source_type = 'operator_adjustment' AND blockchain_id = ?`,
 		uuid.New(), audit, f.blockchainID)

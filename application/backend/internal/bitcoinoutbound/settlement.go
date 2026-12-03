@@ -277,8 +277,7 @@ func settleHolds(
 		posting := models.ProjectAssetPosting{
 			ID: postingID, ProjectAssetAccountID: hold.ProjectAssetAccountID,
 			BlockchainID: candidate.BlockchainID, ChainAssetID: hold.ChainAssetID,
-			Direction: models.ProjectAssetPostingDirectionDebit,
-			Amount:    amount, RawAmount: amount.String(),
+			Direction: models.ProjectAssetPostingDirectionDebit, Amount: amount,
 			Role: role, SourceType: models.ProjectAssetPostingSourceWithdrawalSettlement,
 			WithdrawalID: &candidate.WithdrawalID, CreatedBy: owner,
 			EffectiveAt: now, CreatedAt: now,

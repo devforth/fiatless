@@ -635,10 +635,10 @@ func seedSolanaNetwork(t *testing.T, spl bool) *solanaReorgFixture {
 	mustExec(t, db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id,
-			amount, raw_amount, destination_type, destination_address,
+			amount, destination_type, destination_address,
 			fee_policy, status, max_attempts, next_attempt_at, requested_by,
 			created_at, updated_at, external_id
-		) VALUES (?, ?, ?, 2.5, '2.5', 'address', ?,
+		) VALUES (?, ?, ?, 2.5, 'address', ?,
 			'normal', 'queued', 10, now(), 'solana-reorg-test', now(), now(), gen_random_uuid()::text)`,
 		fixture.withdrawalID, blockchainID, fixture.assetID, solanaDestinationPubkey)
 
@@ -943,10 +943,10 @@ func seedXRPLNetwork(t *testing.T) *xrplReorgFixture {
 	mustExec(t, db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id,
-			amount, raw_amount, destination_type, destination_address,
+			amount, destination_type, destination_address,
 			destination_tag, fee_policy, status, max_attempts, next_attempt_at,
 			requested_by, created_at, updated_at, external_id
-		) VALUES (?, ?, ?, 12.5, '12.5', 'address', ?,
+		) VALUES (?, ?, ?, 12.5, 'address', ?,
 			42, 'normal', 'queued', 10, now(), 'xrpl-reorg-test', now(), now(), gen_random_uuid()::text)`,
 		withdrawalID, blockchainID, assetID, xrplDestinationAddress)
 
@@ -1024,9 +1024,9 @@ func seedProjectAssetAccount(
 	mustExec(t, db, `
 		INSERT INTO project_asset_postings (
 			id, project_asset_account_id, blockchain_id, chain_asset_id,
-			direction, amount, raw_amount, role, source_type, audit_event_id,
+			direction, amount, role, source_type, audit_event_id,
 			created_by, effective_at, created_at
-		) VALUES (?, ?, ?, ?, 'credit', 1000::numeric, '1000', 'adjustment',
+		) VALUES (?, ?, ?, ?, 'credit', 1000::numeric, 'adjustment',
 			'operator_adjustment', ?, ?, now(), now())`,
 		uuid.New(), accountID, blockchainID, assetID, auditID, actor)
 }
@@ -1134,9 +1134,9 @@ func seedTronNetwork(t *testing.T) tronReorgFixture {
 	mustExec(t, db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id,
-			amount, raw_amount, destination_type, destination_address,
+			amount, destination_type, destination_address,
 			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at, external_id
-		) VALUES (?, ?, ?, 2.5, '2.5', 'address', ?,
+		) VALUES (?, ?, ?, 2.5, 'address', ?,
 			'normal', 'queued', now(), 'tron-reorg-test', now(), now(), gen_random_uuid()::text)`,
 		withdrawalID, blockchainID, assetID, destination.String())
 

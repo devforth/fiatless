@@ -259,10 +259,10 @@ func TestAnUnreadableLineStopsNoOtherCustodyAndNoPayout(t *testing.T) {
 			payout := uuid.New()
 			mustExec(t, f.db, `
 				INSERT INTO withdrawals (
-					id, blockchain_id, chain_asset_id, amount, raw_amount,
+					id, blockchain_id, chain_asset_id, amount,
 					destination_type, destination_address, destination_tag, fee_policy, status, max_attempts,
 					next_attempt_at, requested_by, created_at, updated_at, external_id
-				) VALUES (?, ?, ?, 12.5, '12.5', 'address', ?, 42, 'normal', 'queued', 10,
+				) VALUES (?, ?, ?, 12.5, 'address', ?, 42, 'normal', 'queued', 10,
 					now(), 'xrpl-test', now(), now(), gen_random_uuid()::text)`,
 				payout, f.blockchainID, f.assetID, destinationAddress)
 			node := lineFailingNode{currency: failing, issuedNode: &issuedNode{

@@ -102,9 +102,9 @@ func TestConfirmedTransactionMaterializesAnEffectItsLinkArrivedTooLateFor(t *tes
 	err = fixture.db.Exec(`
 		INSERT INTO project_asset_postings (
 			id, project_asset_account_id, blockchain_id, chain_asset_id,
-			direction, amount, raw_amount, role, source_type, chain_effect_id,
+			direction, amount, role, source_type, chain_effect_id,
 			created_by, effective_at, created_at
-		) VALUES (?, ?, ?, ?, 'credit', 12.5::numeric, '12.5', 'chain_effect',
+		) VALUES (?, ?, ?, ?, 'credit', 12.5::numeric, 'chain_effect',
 			'chain_effect', ?, 'late-link-test', now(), now())`,
 		uuid.New(), posted[0].AccountID, fixture.blockchainID,
 		fixture.assetID, fixture.ownedEffectID).Error

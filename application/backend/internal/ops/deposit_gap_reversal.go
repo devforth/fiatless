@@ -206,10 +206,10 @@ func ReverseGapCredit(
 		posting := uuid.New()
 		if err := tx.Exec(`
 			INSERT INTO project_asset_postings (
-				id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount, role,
+				id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 				source_type, audit_event_id, reverses_posting_id, description, created_by, effective_at, created_at
 			) SELECT ?, credit.project_asset_account_id, credit.blockchain_id, credit.chain_asset_id, 'debit',
-			         credit.amount, credit.raw_amount, 'reversal', 'reversal', ?, credit.id, ?, ?, clock_timestamp(),
+			         credit.amount, 'reversal', 'reversal', ?, credit.id, ?, ?, clock_timestamp(),
 			         clock_timestamp()
 			    FROM project_asset_postings AS credit WHERE credit.id = ?`,
 			posting, auditID, reason, operator, *credit.PostingID).Error; err != nil {

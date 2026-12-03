@@ -44,8 +44,8 @@ func TestChainEffectPostingMustMatchTheCanonicalEffect(t *testing.T) {
 		return models.ProjectAssetPosting{
 			ID: uuid.New(), ProjectAssetAccountID: scenario.principalAccount.ID,
 			BlockchainID: fixture.BlockchainID, ChainAssetID: fixture.TokenAssetID,
-			Direction: models.ProjectAssetPostingDirectionCredit,
-			Amount:    amount, RawAmount: amount.String(),
+			Direction:     models.ProjectAssetPostingDirectionCredit,
+			Amount:        amount,
 			Role:          models.ProjectAssetPostingRoleChainEffect,
 			SourceType:    models.ProjectAssetPostingSourceChainEffect,
 			ChainEffectID: &effect.ID, CreatedBy: "confirmation-worker",
@@ -490,8 +490,8 @@ func TestOperatorAdjustmentAuditArmIsTakenByTheForeignKey(t *testing.T) {
 		return models.ProjectAssetPosting{
 			ID: uuid.New(), ProjectAssetAccountID: account.ID,
 			BlockchainID: account.BlockchainID, ChainAssetID: account.ChainAssetID,
-			Direction: models.ProjectAssetPostingDirectionCredit,
-			Amount:    amount, RawAmount: amount.String(),
+			Direction:    models.ProjectAssetPostingDirectionCredit,
+			Amount:       amount,
 			Role:         models.ProjectAssetPostingRoleAdjustment,
 			SourceType:   models.ProjectAssetPostingSourceOperatorAdjustment,
 			AuditEventID: &auditID, CreatedBy: "operator@example.test",
@@ -523,8 +523,8 @@ func TestReversalMustInvertItsOriginal(t *testing.T) {
 		return models.ProjectAssetPosting{
 			ID: uuid.New(), ProjectAssetAccountID: account.ID,
 			BlockchainID: account.BlockchainID, ChainAssetID: account.ChainAssetID,
-			Direction: models.ProjectAssetPostingDirectionDebit,
-			Amount:    amount, RawAmount: amount.String(),
+			Direction:    models.ProjectAssetPostingDirectionDebit,
+			Amount:       amount,
 			Role:         models.ProjectAssetPostingRoleReversal,
 			SourceType:   models.ProjectAssetPostingSourceReversal,
 			AuditEventID: &auditID, ReversesPostingID: &original.ID,
@@ -567,8 +567,8 @@ func TestUnreachablePostingSourceArmsAreTheTableCheck(t *testing.T) {
 	err := db.Exec(`
 		INSERT INTO project_asset_postings
 		    (id, project_asset_account_id, blockchain_id, chain_asset_id, direction,
-		     amount, raw_amount, role, source_type, created_by, effective_at)
-		VALUES (?, ?, ?, ?, 'credit', 1, '1', 'adjustment', 'mystery_source',
+		     amount, role, source_type, created_by, effective_at)
+		VALUES (?, ?, ?, ?, 'credit', 1, 'adjustment', 'mystery_source',
 		        'posting-guard-test', now())
 	`, uuid.New(), scenario.nativeAccount.ID, fixture.BlockchainID,
 		fixture.NativeAssetID).Error

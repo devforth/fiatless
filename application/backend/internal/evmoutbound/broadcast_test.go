@@ -321,7 +321,7 @@ func seedBroadcastAccount(
 		ID: uuid.New(), ProjectAssetAccountID: account.ID,
 		BlockchainID: blockchainID, ChainAssetID: assetID,
 		Direction: models.ProjectAssetPostingDirectionCredit,
-		Amount:    amount, RawAmount: amount.String(), Role: models.ProjectAssetPostingRoleAdjustment,
+		Amount:    amount, Role: models.ProjectAssetPostingRoleAdjustment,
 		SourceType: models.ProjectAssetPostingSourceOperatorAdjustment, AuditEventID: &audit.ID,
 		CreatedBy: "broadcast-test-operator", EffectiveAt: now,
 	}
@@ -342,7 +342,7 @@ func seedBroadcastReservation(
 	reservation := WithdrawalReservation{
 		ID: uuid.New(), WithdrawalID: lease.WithdrawalID, ProjectAssetAccountID: account.ID,
 		BlockchainID: account.BlockchainID, ChainAssetID: account.ChainAssetID,
-		Purpose: purpose, Generation: int64(lease.AttemptCount), Amount: amount, RawAmount: amount.String(),
+		Purpose: purpose, Generation: int64(lease.AttemptCount), Amount: amount,
 		Status: models.WithdrawalReservationStatusActive, WithdrawalFencingToken: lease.FencingToken,
 		ReservationToken: uuid.New(), ReservedBy: lease.Owner,
 	}

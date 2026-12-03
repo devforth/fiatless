@@ -50,12 +50,12 @@ func holdFor(t *testing.T, n *totalsNetwork, kind, amount string) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO withdrawals (
 				id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
-				max_fee_atomic, external_id, amount, raw_amount, destination_type, destination_address, fee_policy,
+				max_fee_atomic, external_id, amount, destination_type, destination_address, fee_policy,
 				status, next_attempt_at, tx_hash, broadcast_at, requested_by)
 			SELECT ?, deposit.blockchain_id, ?, ?::text,
 			       CASE WHEN ?::text = 'sweep' THEN deposit.id END, CASE WHEN ?::text = 'sweep' THEN deposit.address END,
 			       CASE WHEN ?::text = 'sweep' THEN 1 END, CASE WHEN ?::text = 'payout' THEN 'holds-' || ?::text END,
-			       1, '1', 'address', 'holds-destination', 'normal', 'broadcast', NULL,
+			       1, 'address', 'holds-destination', 'normal', 'broadcast', NULL,
 			       md5(?::text) || md5(?::text), now(), 'holds-test'
 			  FROM deposit_wallets AS deposit WHERE deposit.id = ?`,
 			id, n.native, kind, kind, kind, kind, kind, id.String(), id.String(), kind, n.depositID)
@@ -64,8 +64,8 @@ func holdFor(t *testing.T, n *totalsNetwork, kind, amount string) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO withdrawal_reservations (
 				id, withdrawal_id, project_asset_account_id, blockchain_id, chain_asset_id, purpose, generation, amount,
-				raw_amount, status, withdrawal_fencing_token, reservation_token, reserved_by)
-			VALUES (gen_random_uuid(), ?, ?, ?, ?, 'network_fee', 1, ?::numeric, ?, 'active', 1, gen_random_uuid(),
-			        'holds-test')`, id, n.account, n.network, n.native, amount, amount)
+				status, withdrawal_fencing_token, reservation_token, reserved_by)
+			VALUES (gen_random_uuid(), ?, ?, ?, ?, 'network_fee', 1, ?::numeric, 'active', 1, gen_random_uuid(),
+			        'holds-test')`, id, n.account, n.network, n.native, amount)
 	})
 }

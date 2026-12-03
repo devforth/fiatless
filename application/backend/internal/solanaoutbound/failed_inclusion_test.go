@@ -130,9 +130,9 @@ func TestTheDatabaseRefusesAPrincipalPostingOnAFailedWithdrawal(t *testing.T) {
 	err := f.db.Exec(`
 		INSERT INTO project_asset_postings (
 			id, project_asset_account_id, blockchain_id, chain_asset_id,
-			direction, amount, raw_amount, role, source_type, withdrawal_id,
+			direction, amount, role, source_type, withdrawal_id,
 			created_by, effective_at
-		) VALUES (gen_random_uuid(), ?::uuid, ?, ?, 'debit', 2.5::numeric, '2.5',
+		) VALUES (gen_random_uuid(), ?::uuid, ?, ?, 'debit', 2.5::numeric,
 			'principal', 'withdrawal_settlement', ?, 'settler-1', clock_timestamp())`,
 		accountID, f.blockchainID, f.assetID, f.withdrawalID).Error
 	assertPostgresRefusal(t, err, "23514", "must match one confirmed withdrawal")
@@ -149,10 +149,10 @@ func TestTheDatabaseRefusesARentPostingOnAFailedWithdrawal(t *testing.T) {
 	err := f.db.Exec(`
 		INSERT INTO project_asset_postings (
 			id, project_asset_account_id, blockchain_id, chain_asset_id,
-			direction, amount, raw_amount, role, source_type, withdrawal_id,
+			direction, amount, role, source_type, withdrawal_id,
 			created_by, effective_at
 		) VALUES (gen_random_uuid(), ?::uuid, ?, ?, 'debit', 0.00203928::numeric,
-			'0.00203928', 'rent', 'withdrawal_settlement', ?, 'settler-1',
+			'rent', 'withdrawal_settlement', ?, 'settler-1',
 			clock_timestamp())`,
 		accountID, f.blockchainID, f.nativeAssetID,
 		f.withdrawalID).Error

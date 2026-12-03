@@ -218,12 +218,12 @@ func (s *Store) insertLedgerHold(tx *gorm.DB, lease Lease, id uuid.UUID, hold Ho
 		INSERT INTO withdrawal_reservations (
 			id, withdrawal_id, project_asset_account_id,
 			blockchain_id, chain_asset_id, purpose, generation,
-			amount, raw_amount, status, withdrawal_fencing_token,
+			amount, status, withdrawal_fencing_token,
 			reservation_token, reserved_by
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?::numeric, ?, 'active', ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?::numeric, 'active', ?, ?, ?)
 	`, id, lease.WithdrawalID, hold.AccountID,
 		lease.BlockchainID, hold.AssetID, hold.Purpose, lease.AttemptCount,
-		hold.Amount.String(), hold.Amount.String(), lease.FencingToken,
+		hold.Amount.String(), lease.FencingToken,
 		uuid.New(), lease.Owner)
 	if result.Error != nil {
 		return fmt.Errorf("persist %s %s reservation: %w", s.lane.Name, hold.Purpose, result.Error)

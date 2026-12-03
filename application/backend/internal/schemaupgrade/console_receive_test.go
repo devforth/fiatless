@@ -87,9 +87,9 @@ func TestTheConsoleSumsTheQueueOfAnAssetThatWaitsForTreasuryFunds(t *testing.T) 
 	waits := f.queueWithdrawal(t, f.db)
 	write(t, f.db, 1, `
 		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, amount, raw_amount,
+			id, blockchain_id, chain_asset_id, amount,
 			destination_type, destination_address, fee_policy, status, next_attempt_at, requested_by, external_id
-		) VALUES (?, ?, ?, 2.500001, '2.500001', 'address', 'TConsoLiveTestPayoutDestination123',
+		) VALUES (?, ?, ?, 2.500001, 'address', 'TConsoLiveTestPayoutDestination123',
 		          'normal', 'queued', clock_timestamp(), 'console-receive-test', gen_random_uuid()::text)`, uuid.New(), f.blockchainID, f.assetID)
 	// Past the queue: its amount is held already, so the payable has taken it off.
 	f.signingWithdrawal(t, "console-receive-test")

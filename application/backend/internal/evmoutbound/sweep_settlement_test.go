@@ -85,12 +85,12 @@ func (f *sweepFixture) land(
 	if posted {
 		testutil.MustExec(t, f.db, `
 			INSERT INTO project_asset_postings (
-				id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount, role,
+				id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 				source_type, chain_effect_id, created_by, effective_at, created_at)
-			SELECT ?, account.id, account.blockchain_id, account.chain_asset_id, 'debit', ?::numeric, ?,
+			SELECT ?, account.id, account.blockchain_id, account.chain_asset_id, 'debit', ?::numeric,
 			       'network_fee', 'chain_effect', ?, 'evm-sweep-test', now(), now()
 			  FROM project_asset_accounts AS account WHERE account.blockchain_id = ? AND account.chain_asset_id = ?`,
-			uuid.New(), feeText, feeText, feeEffect, f.blockchainID, f.nativeAssetID)
+			uuid.New(), feeText, feeEffect, f.blockchainID, f.nativeAssetID)
 	}
 	return transactionID
 }
@@ -165,10 +165,10 @@ func TestASweepSettlesWithoutAPostingOnceItsFeeIsPosted(t *testing.T) {
 			}
 			testutil.MustExec(t, f.db, `
 				INSERT INTO project_asset_postings (
-					id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount, role,
+					id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 					source_type, chain_effect_id, created_by, effective_at, created_at)
 				SELECT gen_random_uuid(), account.id, account.blockchain_id, account.chain_asset_id, 'debit',
-				       abs(effect.amount), abs(effect.amount)::text, 'network_fee', 'chain_effect', effect.id,
+				       abs(effect.amount), 'network_fee', 'chain_effect', effect.id,
 				       'evm-sweep-test', now(), now()
 				  FROM chain_effects AS effect
 				  JOIN chain_events AS event ON event.id = effect.event_id

@@ -173,9 +173,9 @@ func (f *fixture) seedAccount(t *testing.T) {
 	mustExec(t, f.db, `
 		INSERT INTO project_asset_postings (
 			id, project_asset_account_id, blockchain_id, chain_asset_id,
-			direction, amount, raw_amount, role, source_type, audit_event_id,
+			direction, amount, role, source_type, audit_event_id,
 			created_by, effective_at
-		) VALUES (?, ?, ?, ?, 'credit', 1000::numeric, '1000', 'adjustment',
+		) VALUES (?, ?, ?, ?, 'credit', 1000::numeric, 'adjustment',
 			'operator_adjustment', ?, 'operator@example.test', now())`,
 		uuid.New(), accountID, f.blockchainID, f.assetID, auditID)
 }
@@ -186,10 +186,10 @@ func (f *fixture) seedWithdrawal(t *testing.T) uuid.UUID {
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id,
-			amount, raw_amount, destination_type, destination_address,
+			amount, destination_type, destination_address,
 			destination_tag, fee_policy, status, max_attempts, next_attempt_at,
 			requested_by, created_at, updated_at, external_id
-		) VALUES (?, ?, ?, 12.5, '12.5', 'address', ?,
+		) VALUES (?, ?, ?, 12.5, 'address', ?,
 			42, 'normal', 'queued', 10, now(), 'xrpl-test', now(), now(), gen_random_uuid()::text)`,
 		id, f.blockchainID, f.assetID, destinationAddress)
 	return id

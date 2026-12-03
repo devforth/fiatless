@@ -128,7 +128,7 @@ func chargeReleasedHolds(
 		posting := models.ProjectAssetPosting{
 			ID: uuid.New(), ProjectAssetAccountID: hold.AccountID,
 			BlockchainID: reorgCase.BlockchainID, ChainAssetID: hold.ChainAssetID,
-			Direction: models.ProjectAssetPostingDirectionDebit, Amount: amount, RawAmount: amount.String(),
+			Direction: models.ProjectAssetPostingDirectionDebit, Amount: amount,
 			Role: role, SourceType: models.ProjectAssetPostingSourceWithdrawalSettlement,
 			WithdrawalID: &reorgCase.WithdrawalID, CreatedBy: workerID, EffectiveAt: now, CreatedAt: now,
 		}
@@ -169,14 +169,13 @@ func announceChangedOutcome(
 	}
 	if err := tx.Exec(`
 		INSERT INTO outbox_events (
-			id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version, payload,
-			occurred_at, available_at, created_at)
-		SELECT gen_random_uuid(), ?, ?, 'withdrawal', withdrawal.id::text, 1, public.withdrawal_event_payload(withdrawal),
-		       ?, ?, clock_timestamp()
+			id, deduplication_key, event_type, aggregate_type, aggregate_id, payload, occurred_at, created_at)
+		SELECT gen_random_uuid(), ?, ?, 'withdrawal', withdrawal.id::text, public.withdrawal_event_payload(withdrawal),
+		       ?, clock_timestamp()
 		  FROM withdrawals AS withdrawal WHERE withdrawal.id = ?
 		ON CONFLICT (deduplication_key) DO NOTHING`,
 		key+":reorg:"+strconv.FormatInt(reorgCase.Generation, 10), "payout."+string(status),
-		now, now, reorgCase.WithdrawalID).Error; err != nil {
+		now, reorgCase.WithdrawalID).Error; err != nil {
 		return fmt.Errorf("announce the payout's %s again: %w", status, err)
 	}
 	return nil

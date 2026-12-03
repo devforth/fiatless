@@ -20,11 +20,11 @@ func seedExhaustibleWithdrawal(
 	if err := db.Exec(`
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id,
-			amount, raw_amount, destination_type, destination_address,
+			amount, destination_type, destination_address,
 			fee_policy, status, attempt_count, max_attempts, next_attempt_at,
 			requested_by, created_at, updated_at, external_id
 		) VALUES (
-			?, ?, ?, 1, '1', 'address', 'destination-address',
+			?, ?, ?, 1, 'address', 'destination-address',
 			'normal', 'queued', ?, ?, clock_timestamp() - interval '1 minute',
 			'reaper-test', now(), now(), gen_random_uuid()::text
 		)

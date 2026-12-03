@@ -413,10 +413,10 @@ func TestAnIssuedPayoutsFeeComesOffWhatOtherPayoutsHold(t *testing.T) {
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id,
-			amount, raw_amount, destination_type, destination_address,
+			amount, destination_type, destination_address,
 			fee_policy, status, max_attempts, next_attempt_at,
 			requested_by, created_at, updated_at, external_id
-		) VALUES (?, ?, ?, 0.000001, '0.000001', 'address', ?,
+		) VALUES (?, ?, ?, 0.000001, 'address', ?,
 			'normal', 'queued', 10, now(), 'xrpl-test',
 			now() - interval '2 hours', now() - interval '2 hours', gen_random_uuid()::text)`,
 		inFlight, f.blockchainID, f.issuedAssetID, destinationAddress)
@@ -437,9 +437,9 @@ func TestAnIssuedPayoutsFeeComesOffWhatOtherPayoutsHold(t *testing.T) {
 		            'project_asset_account', gen_random_uuid()::text, '{"safe":true}'::jsonb, now())
 		    RETURNING id)
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount,
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
 			role, source_type, audit_event_id, created_by, effective_at)
-		SELECT gen_random_uuid(), account.id, account.blockchain_id, account.chain_asset_id, 'credit', 1, '1',
+		SELECT gen_random_uuid(), account.id, account.blockchain_id, account.chain_asset_id, 'credit', 1,
 		       'adjustment', 'operator_adjustment', audit.id, 'operator@example.test', now()
 		  FROM project_asset_accounts AS account, audit
 		 WHERE account.blockchain_id = ? AND account.chain_asset_id = ?`,

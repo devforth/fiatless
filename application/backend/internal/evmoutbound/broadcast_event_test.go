@@ -33,12 +33,12 @@ func TestTheBroadcastEventHasTheLifecycleShapeAsTheRuntimeRole(t *testing.T) {
 		Network   string `gorm:"column:network"`
 		AssetID   string `gorm:"column:asset_id"`
 		Asset     string `gorm:"column:asset"`
-		RawAmount string `gorm:"column:raw_amount"`
+		Amount    string `gorm:"column:amount"`
 		Reference string `gorm:"column:external_id"`
 	}
 	if err := fixture.db.Raw(`
 		SELECT event.payload::text AS payload, withdrawal.blockchain_id::text AS network_id, chain.code AS network,
-		       withdrawal.chain_asset_id::text AS asset_id, coin.code AS asset, withdrawal.raw_amount,
+		       withdrawal.chain_asset_id::text AS asset_id, coin.code AS asset, withdrawal.amount::text AS amount,
 		       withdrawal.external_id
 		  FROM outbox_events AS event
 		  JOIN withdrawals AS withdrawal ON withdrawal.id::text = event.aggregate_id
@@ -64,12 +64,12 @@ func TestTheBroadcastEventHasTheLifecycleShapeAsTheRuntimeRole(t *testing.T) {
 		"network":     row.Network,
 		"asset_id":    row.AssetID,
 		"asset":       row.Asset,
-		"amount":      row.RawAmount,
+		"amount":      row.Amount,
 		"status":      "broadcast",
 		"tx_hash":     fixture.prepared.TxHash,
 		"external_id": row.Reference,
 	}
-	if row.RawAmount == "" || row.Network == "" || row.Asset == "" || row.Reference == "" ||
+	if row.Amount == "" || row.Network == "" || row.Asset == "" || row.Reference == "" ||
 		!reflect.DeepEqual(got, want) {
 		t.Fatalf("payout.broadcast data = %v, want %v", got, want)
 	}

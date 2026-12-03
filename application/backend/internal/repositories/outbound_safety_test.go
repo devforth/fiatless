@@ -224,7 +224,7 @@ func creditOutboundAccount(
 		BlockchainID: account.BlockchainID,
 		ChainAssetID: account.ChainAssetID,
 		Direction:    models.ProjectAssetPostingDirectionCredit,
-		Amount:       amount, RawAmount: amount.String(),
+		Amount:       amount,
 		Role:         models.ProjectAssetPostingRoleAdjustment,
 		SourceType:   models.ProjectAssetPostingSourceOperatorAdjustment,
 		AuditEventID: &auditID, CreatedBy: "operator@example.test", EffectiveAt: now,
@@ -249,7 +249,7 @@ func createOutboundWithdrawal(
 		ExternalID:   testutil.NewExternalID(),
 		ID:           uuid.New(),
 		BlockchainID: fixture.BlockchainID, ChainAssetID: assetID,
-		Amount: exact, RawAmount: exact.String(),
+		Amount:             exact,
 		DestinationType:    models.WithdrawalDestinationAddress,
 		DestinationAddress: "0x52908400098527886e0f7030069857d2e4169ee7",
 		FeePolicy:          models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusQueued,
@@ -303,7 +303,7 @@ func newOutboundReservation(
 		ID: uuid.New(), WithdrawalID: withdrawal.ID,
 		ProjectAssetAccountID: account.ID,
 		BlockchainID:          account.BlockchainID, ChainAssetID: account.ChainAssetID,
-		Purpose: purpose, Generation: 1, Amount: exact, RawAmount: exact.String(),
+		Purpose: purpose, Generation: 1, Amount: exact,
 		Status:                 models.WithdrawalReservationStatusActive,
 		WithdrawalFencingToken: fence, ReservationToken: uuid.New(), ReservedBy: owner,
 	}
@@ -332,7 +332,7 @@ func TestOutboundExactPostingsAndCrossAssetFeeReservation(t *testing.T) {
 	}
 
 	if err := db.Model(&models.ProjectAssetPosting{}).Where("id = ?", posting.ID).
-		Update("raw_amount", "1").Error; err == nil || !strings.Contains(err.Error(), "append-only") {
+		Update("amount", "1").Error; err == nil || !strings.Contains(err.Error(), "append-only") {
 		t.Fatalf("posting mutation error = %v, want append-only rejection", err)
 	}
 	if err := db.Where("id = ?", posting.ID).Delete(&models.ProjectAssetPosting{}).Error; err == nil || !strings.Contains(err.Error(), "append-only") {
@@ -346,7 +346,7 @@ func TestOutboundExactPostingsAndCrossAssetFeeReservation(t *testing.T) {
 		BlockchainID: tokenAccount.BlockchainID,
 		ChainAssetID: tokenAccount.ChainAssetID,
 		Direction:    models.ProjectAssetPostingDirectionCredit,
-		Amount:       overPrecision, RawAmount: overPrecision.String(),
+		Amount:       overPrecision,
 		Role:         models.ProjectAssetPostingRoleAdjustment,
 		SourceType:   models.ProjectAssetPostingSourceOperatorAdjustment,
 		AuditEventID: &overPrecisionAuditID, CreatedBy: "operator@example.test",

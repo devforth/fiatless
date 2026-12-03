@@ -176,7 +176,7 @@ func TestOutboundReorgOpensACaseOnANonEVMWithdrawal(t *testing.T) {
 		 WHERE event.aggregate_id = ? AND event.event_type = 'payout.reorg_detected'
 		   AND event.payload ->> 'status' = 'reorged'
 		   AND event.payload ->> 'asset_id' = withdrawal.chain_asset_id::text
-		   AND event.payload ->> 'amount' = withdrawal.raw_amount
+		   AND event.payload ->> 'amount' = withdrawal.amount::text
 	`, fixture.withdrawalID.String()).Scan(&events).Error; err != nil {
 		t.Fatalf("read the outbox: %v", err)
 	}

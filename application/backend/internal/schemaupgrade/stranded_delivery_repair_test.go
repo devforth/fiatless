@@ -112,10 +112,12 @@ func TestTheEventsUpgradeKeepsWhatEachEndpointReceived(t *testing.T) {
 		if err := tx.Exec(testutil.ConcatenatedDownMigrationsFrom(t, uint64(version))).Error; err != nil {
 			return err
 		}
-		// The column is gone at the head, so the opt-out is an UPDATE: the INSERT audit reads the head's columns.
-		mustExec(t, tx, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES
-			(gen_random_uuid(), 'https://merchant.example.com/all', 'test'),
-			(gen_random_uuid(), 'https://merchant.example.com/quiet', 'test')`)
+		// These columns are gone at the head, so the opt-out is an UPDATE and the registering key a default: the INSERT
+		// audit reads the head's columns.
+		mustExec(t, tx, `ALTER TABLE webhook_endpoints ALTER COLUMN created_by SET DEFAULT 'test'`)
+		mustExec(t, tx, `INSERT INTO webhook_endpoints (id, url) VALUES
+			(gen_random_uuid(), 'https://merchant.example.com/all'),
+			(gen_random_uuid(), 'https://merchant.example.com/quiet')`)
 		mustExec(t, tx, `UPDATE webhook_endpoints SET transaction_detected = false
 			WHERE url = 'https://merchant.example.com/quiet'`)
 		if err := tx.Exec(upBody).Error; err != nil {

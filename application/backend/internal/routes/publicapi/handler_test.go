@@ -650,8 +650,8 @@ func TestPublicAPITransactionConfirmationAndMoneyStayExact(t *testing.T) {
 		}
 		store := &fakePublicAPIStore{withdrawal: &repositories.WithdrawalRecord{
 			ID: uuid.New(), NetworkID: networkID, AssetID: uuid.New(), Amount: amount,
-			RawAmount: amount.String(), DestinationAddress: "destination",
-			FeePolicy: "normal", Status: models.WithdrawalStatus("confirming"), Transaction: &linked,
+			DestinationAddress: "destination",
+			FeePolicy:          "normal", Status: models.WithdrawalStatus("confirming"), Transaction: &linked,
 			ChainTransactionID: &transactionID, CreatedAt: now, UpdatedAt: now,
 		}}
 		response := execute(t, newTestHandler(store).GetWithdrawal, withPublicAPIPrincipal(t, pathRequest(http.MethodGet, "/api/v1/payouts/"+store.withdrawal.ID.String(), store.withdrawal.ID)))

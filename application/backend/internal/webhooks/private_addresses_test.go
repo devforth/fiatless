@@ -70,7 +70,7 @@ func TestANameThatRebindsToAPrivateAddressIsRefusedAtTheDial(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker, err := webhooks.NewWorker(store, signer, &http.Client{Transport: transport},
-		webhooks.WorkerConfig{Owner: "rebind-test", LeaseDuration: time.Minute, RequestTimeout: 10 * time.Second})
+		webhooks.WorkerConfig{LeaseDuration: time.Minute, RequestTimeout: 10 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -11,14 +11,15 @@ import (
 	"gorm.io/gorm"
 
 	"fiatless/internal/testutil"
+	"fiatless/internal/webhooks"
 )
 
 const outboxColumns = `INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id,
-	payload, occurred_at, available_at, created_at) VALUES `
+	payload, occurred_at, created_at) VALUES `
 
 func writeOutboxEvent(tx *gorm.DB, key, aggregateType, aggregateID, status string, at any) error {
-	return tx.Exec(outboxColumns+`(gen_random_uuid(), ?, ?, ?, ?, jsonb_build_object('status', ?::text), ?, ?,
-		clock_timestamp())`, "test:"+key, "payout."+status, aggregateType, aggregateID, status, at, at).Error
+	return tx.Exec(outboxColumns+`(gen_random_uuid(), ?, ?, ?, ?, jsonb_build_object('status', ?::text), ?,
+		clock_timestamp())`, "test:"+key, "payout."+status, aggregateType, aggregateID, status, at).Error
 }
 
 // Each event, in write order, as microseconds after at.
@@ -61,10 +62,10 @@ func TestAnAggregatesEventsWrittenAtOneTimeReadInWriteOrder(t *testing.T) {
 			}
 			// One statement: its second row sees its first.
 			return tx.Exec(outboxColumns+`
-				(gen_random_uuid(), 'test:5', 'payout.signing', 'withdrawal', ?, '{"status": "signing"}', ?, ?,
+				(gen_random_uuid(), 'test:5', 'payout.signing', 'withdrawal', ?, '{"status": "signing"}', ?,
 				 clock_timestamp()),
-				(gen_random_uuid(), 'test:6', 'payout.broadcast', 'withdrawal', ?, '{"status": "broadcast"}', ?, ?,
-				 clock_timestamp())`, other, at, at, other, at, at).Error
+				(gen_random_uuid(), 'test:6', 'payout.broadcast', 'withdrawal', ?, '{"status": "broadcast"}', ?,
+				 clock_timestamp())`, other, at, other, at).Error
 		}); err != nil {
 			t.Fatalf("write one transaction's events: %v", err)
 		}
@@ -125,5 +126,44 @@ func TestALaterWrittenEventReadsAMillisecondPastItsAggregatesLatest(t *testing.T
 	if got := testutil.MerchantEndStates(t, db, "withdrawal", payout); !slices.Equal(got,
 		[]string{"payout.confirmed/confirmed"}) {
 		t.Fatalf("a merchant applying the docs' rule ends at %v, want only payout.confirmed/confirmed", got)
+	}
+}
+
+// Fan-out takes one aggregate's events in the order they were written, which occurred_at keeps: two written at one time
+// share created_at, and the later one's id sorts first.
+func TestFanOutTakesAnAggregatesEventsInWriteOrder(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	at := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+	first, second := uuid.MustParse("ffffffff-ffff-4fff-bfff-ffffffffffff"), uuid.MustParse("00000000-0000-4000-8000-000000000001")
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		for _, event := range []struct {
+			id     uuid.UUID
+			status string
+		}{{first, "queued"}, {second, "signing"}} {
+			if err := tx.Exec(`
+				INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, payload,
+				                           occurred_at, created_at)
+				VALUES (?, ?, ?, 'withdrawal', 'write-order', '{}', ?, ?)`,
+				event.id, "test:"+event.status, "payout."+event.status, at, at).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("write one transaction's events: %v", err)
+	}
+	store, err := webhooks.NewStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if published, err := store.FanOut(t.Context(), 1); err != nil || published != 1 {
+		t.Fatalf("one fan-out of one = %d, %v", published, err)
+	}
+	var taken []uuid.UUID
+	if err := db.Raw(`SELECT id FROM outbox_events WHERE published_at IS NOT NULL`).Scan(&taken).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(taken, []uuid.UUID{first}) {
+		t.Fatalf("fan-out took %v first, want %s, the event written first", taken, first)
 	}
 }

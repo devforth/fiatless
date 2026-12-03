@@ -154,13 +154,13 @@ func (s *sweepFixture) sweepOf(
 	mustExec(t, s.db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
-			max_fee_atomic, amount, raw_amount, destination_type, destination_address, fee_policy, status,
+			max_fee_atomic, amount, destination_type, destination_address, fee_policy, status,
 			max_attempts, next_attempt_at, requested_by, created_at, updated_at
 		) SELECT ?, state.blockchain_id, state.chain_asset_id, 'sweep', ?, ?, ?::numeric,
-		         ?::numeric, ?, 'address', ?, 'normal', 'queued', 20, clock_timestamp(), 'xrpl-test',
+		         ?::numeric, 'address', ?, 'normal', 'queued', 20, clock_timestamp(), 'xrpl-test',
 		         clock_timestamp(), clock_timestamp()
 		    FROM chain_asset_states AS state WHERE state.chain_asset_id = ?`,
-		id, deposit.WalletID, deposit.Address, maxFeeDrops, amount, amount, treasuryAddress, assetID)
+		id, deposit.WalletID, deposit.Address, maxFeeDrops, amount, treasuryAddress, assetID)
 	return id
 }
 
@@ -445,11 +445,11 @@ func TestASweepWaitsUnclaimedWhileTheLedgerCannotHoldItsFee(t *testing.T) {
 			amount := decimal.NewFromInt(1_000_000_000 - 12 - c.left).Shift(-xrpDecimals).String()
 			mustExec(t, s.db, `
 				INSERT INTO withdrawals (
-					id, blockchain_id, chain_asset_id, amount, raw_amount, destination_type,
+					id, blockchain_id, chain_asset_id, amount, destination_type,
 					destination_address, fee_policy, status, max_attempts, next_attempt_at, requested_by, created_at,
 					updated_at, external_id
-				) VALUES (?, ?, ?, ?::numeric, ?, 'address', ?, 'normal', 'queued', 10, now(), 'xrpl-test', now(),
-					now(), gen_random_uuid()::text)`, uuid.New(), s.blockchainID, s.assetID, amount, amount, destinationAddress)
+				) VALUES (?, ?, ?, ?::numeric, 'address', ?, 'normal', 'queued', 10, now(), 'xrpl-test', now(),
+					now(), gen_random_uuid()::text)`, uuid.New(), s.blockchainID, s.assetID, amount, destinationAddress)
 			payout := s.claim(t)
 			if _, err := s.store.PrepareSignedTransaction(
 				context.Background(), payout.Lease, s.signer, s.request(7, 1000)); err != nil {

@@ -49,9 +49,9 @@ func TestAnEVMBroadcastTheOutboxMovedStillReplays(t *testing.T) {
 	latest := databaseTime(t, fixture.db).Add(time.Minute)
 	createModel(t, fixture.db, &models.OutboxEvent{
 		ID: uuid.New(), DeduplicationKey: "test:latest", EventType: "payout.queued", AggregateType: "withdrawal",
-		AggregateID: fixture.prepared.WithdrawalID.String(), SchemaVersion: 1,
-		Payload:    datatypes.JSON([]byte(`{"status":"queued"}`)),
-		OccurredAt: latest, AvailableAt: latest, CreatedAt: latest,
+		AggregateID: fixture.prepared.WithdrawalID.String(),
+		Payload:     datatypes.JSON([]byte(`{"status":"queued"}`)),
+		OccurredAt:  latest, CreatedAt: latest,
 	})
 	for _, attempt := range []string{"accept", "replay"} {
 		if err := fixture.store.AcceptBroadcast(t.Context(), fixture.prepared, fixture.prepared.TxHash); err != nil {

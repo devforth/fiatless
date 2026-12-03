@@ -518,10 +518,10 @@ func TestAReleasedHoldIsConsumedOnlyByAReinclusionThatSucceeded(t *testing.T) {
 		return []func(tx *gorm.DB) error{
 			exec(`
 				INSERT INTO project_asset_postings (
-					id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount,
+					id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
 					role, source_type, withdrawal_id, created_by, effective_at, created_at)
 				SELECT ?, hold.project_asset_account_id, hold.blockchain_id, hold.chain_asset_id, 'debit',
-				       hold.amount, hold.raw_amount, 'principal', 'withdrawal_settlement', hold.withdrawal_id,
+				       hold.amount, 'principal', 'withdrawal_settlement', hold.withdrawal_id,
 				       'reorg-flip-test', clock_timestamp(), clock_timestamp()
 				  FROM withdrawal_reservations AS hold WHERE hold.withdrawal_id = ? AND hold.purpose = 'principal'`,
 				postingID, f.withdrawalID),
@@ -565,10 +565,10 @@ func TestAHoldAnAbandonedAttemptReleasedIsNeverConsumed(t *testing.T) {
 	err := tryAsRuntime(t, orphan.db,
 		exec(`
 			INSERT INTO project_asset_postings (
-				id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount,
+				id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
 				role, source_type, withdrawal_id, created_by, effective_at, created_at)
 			SELECT ?, hold.project_asset_account_id, hold.blockchain_id, hold.chain_asset_id, 'debit',
-			       hold.amount, hold.raw_amount, 'rent', 'withdrawal_settlement', hold.withdrawal_id,
+			       hold.amount, 'rent', 'withdrawal_settlement', hold.withdrawal_id,
 			       'reorg-flip-test', clock_timestamp(), clock_timestamp()
 			  FROM withdrawal_reservations AS hold
 			 WHERE hold.withdrawal_id = ? AND hold.purpose = 'account_rent' AND hold.status = 'released'`,
@@ -586,10 +586,10 @@ func TestAHoldAnAbandonedAttemptReleasedIsNeverConsumed(t *testing.T) {
 const redebitTheCase = `
 	WITH redebit AS (
 	    INSERT INTO project_asset_postings (
-	        id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount,
+	        id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
 	        role, source_type, audit_event_id, reverses_posting_id, created_by, effective_at, created_at)
 	    SELECT gen_random_uuid(), posting.project_asset_account_id, posting.blockchain_id, posting.chain_asset_id,
-	           'debit', posting.amount, posting.raw_amount, 'reversal', 'reversal', reorg.audit_event_id, posting.id,
+	           'debit', posting.amount, 'reversal', 'reversal', reorg.audit_event_id, posting.id,
 	           'reorg-flip-test', clock_timestamp(), clock_timestamp()
 	      FROM outbound_canonical_reorg_cases AS reorg
 	      JOIN outbound_canonical_reorg_posting_links AS link ON link.case_id = reorg.id AND link.role = 'orphan_reversal'
@@ -671,10 +671,10 @@ func TestAChangedOutcomesCaseEndsByHandOnlyWithItsSettlementRestored(t *testing.
 
 	restore := exec(`
 		INSERT INTO project_asset_postings (
-		    id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount,
+		    id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
 		    role, source_type, audit_event_id, reverses_posting_id, created_by, effective_at, created_at)
 		SELECT gen_random_uuid(), posting.project_asset_account_id, posting.blockchain_id, posting.chain_asset_id,
-		       'debit', posting.amount, posting.raw_amount, 'reversal', 'reversal', ?, posting.id,
+		       'debit', posting.amount, 'reversal', 'reversal', ?, posting.id,
 		       'reorg-flip-test', clock_timestamp(), clock_timestamp()
 		  FROM outbound_canonical_reorg_cases AS reorg
 		  JOIN outbound_canonical_reorg_posting_links AS link ON link.case_id = reorg.id AND link.role = 'orphan_reversal'

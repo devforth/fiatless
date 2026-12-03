@@ -187,10 +187,10 @@ func (f *gapFixture) reverseByHand(t *testing.T, posting uuid.UUID) uuid.UUID {
 		}
 		return tx.Raw(`
 			INSERT INTO project_asset_postings (
-				id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount, role,
+				id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 				source_type, audit_event_id, reverses_posting_id, created_by, effective_at, created_at
 			) SELECT gen_random_uuid(), posting.project_asset_account_id, posting.blockchain_id, posting.chain_asset_id,
-			         'debit', posting.amount, posting.raw_amount, 'reversal', 'reversal', ?, posting.id, 'someone',
+			         'debit', posting.amount, 'reversal', 'reversal', ?, posting.id, 'someone',
 			         clock_timestamp(), clock_timestamp()
 			    FROM project_asset_postings AS posting WHERE posting.id = ?
 			RETURNING id`, audit, posting).Row().Scan(&reversal)

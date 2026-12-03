@@ -30,9 +30,9 @@ func (f *outboundFixture) dustPostings(t *testing.T, count int) {
 		      FROM generate_series(1, ?)
 		    RETURNING id)
 		INSERT INTO project_asset_postings (id, project_asset_account_id, blockchain_id, chain_asset_id, direction,
-		    amount, raw_amount, role, source_type, audit_event_id, created_by, effective_at)
+		    amount, role, source_type, audit_event_id, created_by, effective_at)
 		SELECT gen_random_uuid(), account.id, account.blockchain_id, account.chain_asset_id, 'credit', 0.00000001,
-		       '0.00000001', 'adjustment', 'operator_adjustment', audit.id, 'operator@example.test', now()
+		       'adjustment', 'operator_adjustment', audit.id, 'operator@example.test', now()
 		  FROM audit, project_asset_accounts AS account WHERE account.chain_asset_id = ?`, count, f.assetID)
 }
 
@@ -204,8 +204,8 @@ func TestTwoWritersAtOnceKeepTheAccountsTotalExact(t *testing.T) {
 					            'project_asset_account', gen_random_uuid()::text, '{"safe":true}'::jsonb, now())
 					    RETURNING id)
 					INSERT INTO project_asset_postings (id, project_asset_account_id, blockchain_id, chain_asset_id, direction,
-					    amount, raw_amount, role, source_type, audit_event_id, created_by, effective_at)
-					SELECT gen_random_uuid(), account.id, account.blockchain_id, account.chain_asset_id, 'credit', 0.01, '0.01',
+					    amount, role, source_type, audit_event_id, created_by, effective_at)
+					SELECT gen_random_uuid(), account.id, account.blockchain_id, account.chain_asset_id, 'credit', 0.01,
 					       'adjustment', 'operator_adjustment', audit.id, 'operator@example.test', now()
 					  FROM audit, project_asset_accounts AS account WHERE account.chain_asset_id = ?`, f.assetID).Error; err != nil {
 					t.Errorf("writer %d: %v", writer, err)

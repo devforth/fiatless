@@ -30,7 +30,7 @@ func validateChainEffectPostingRoot(
 		root.BlockchainID != effect.BlockchainID || root.ChainAssetID != effect.ChainAssetID ||
 		root.Direction != direction || root.Role != role ||
 		root.SourceType != models.ProjectAssetPostingSourceChainEffect ||
-		root.Amount.Cmp(amount) != 0 || root.RawAmount != amount.String() {
+		root.Amount.Cmp(amount) != 0 {
 		return errors.New("confirmed chain effect conflicts with its immutable posting root")
 	}
 	return nil
@@ -94,7 +94,7 @@ func appendExactPostingReversals(
 		reversals[index] = models.ProjectAssetPosting{
 			ID: uuid.New(), ProjectAssetAccountID: leaf.ProjectAssetAccountID,
 			BlockchainID: leaf.BlockchainID, ChainAssetID: leaf.ChainAssetID,
-			Direction: direction, Amount: leaf.Amount, RawAmount: leaf.Amount.String(),
+			Direction: direction, Amount: leaf.Amount,
 			Role: models.ProjectAssetPostingRoleReversal, SourceType: models.ProjectAssetPostingSourceReversal,
 			AuditEventID: &auditID, ReversesPostingID: &leaves[index].ID,
 			CreatedBy: workerID, EffectiveAt: now, CreatedAt: now,

@@ -7,14 +7,6 @@ import (
 	"gorm.io/datatypes"
 )
 
-type IdempotencyStatus string
-
-const (
-	IdempotencyStatusProcessing IdempotencyStatus = "processing"
-	IdempotencyStatusCompleted  IdempotencyStatus = "completed"
-	IdempotencyStatusFailed     IdempotencyStatus = "failed"
-)
-
 type HistoryBackfillJobStatus string
 
 const (
@@ -35,23 +27,18 @@ const (
 	AuditActorTypeWorker    AuditActorType = "worker"
 )
 
-// Both the in-flight command claim and its terminal replay snapshot.
+// Both the in-flight command claim and its terminal replay snapshot: a response makes it terminal.
 type IdempotencyKey struct {
-	ID                   uuid.UUID `gorm:"type:uuid;primaryKey"`
-	Key                  string    `gorm:"column:idempotency_key;type:varchar(255)"`
-	Operation            string    `gorm:"type:varchar(255)"`
-	RequestHash          []byte    `gorm:"type:bytea;not null"`
-	RequestHashAlgorithm string    `gorm:"type:varchar(32);default:sha256"`
-	Status               IdempotencyStatus
-	ResourceType         *string
-	ResourceID           *uuid.UUID `gorm:"type:uuid"`
-	ResponseStatus       *int
-	ResponseHeaders      datatypes.JSON `gorm:"type:jsonb"`
-	ResponseBody         datatypes.JSON `gorm:"type:jsonb"`
-	CompletedAt          *time.Time
-	ExpiresAt            time.Time
-	CreatedAt            time.Time
-	UpdatedAt            time.Time
+	ID              uuid.UUID  `gorm:"type:uuid;primaryKey"`
+	Key             string     `gorm:"column:idempotency_key;type:varchar(255)"`
+	Operation       string     `gorm:"type:varchar(255)"`
+	RequestHash     []byte     `gorm:"type:bytea;not null"`
+	ResourceID      *uuid.UUID `gorm:"type:uuid"`
+	ResponseStatus  *int
+	ResponseHeaders datatypes.JSON `gorm:"type:jsonb"`
+	ResponseBody    datatypes.JSON `gorm:"type:jsonb"`
+	ExpiresAt       time.Time
+	CreatedAt       time.Time
 }
 
 // OpaqueCursor belongs to the provider adapter; never interpret it here.
@@ -89,18 +76,9 @@ type OutboxEvent struct {
 	EventType        string
 	AggregateType    string
 	AggregateID      string
-	SchemaVersion    int            `gorm:"default:1"`
 	Payload          datatypes.JSON `gorm:"type:jsonb;not null"`
 	OccurredAt       time.Time
-	AvailableAt      time.Time
-	LeaseOwner       *string
-	LeaseAcquiredAt  *time.Time
-	LeaseExpiresAt   *time.Time
 	PublishedAt      *time.Time
-	AttemptCount     int
-	LastAttemptAt    *time.Time
-	LastError        *string
-	LastErrorAt      *time.Time
 	CreatedAt        time.Time
 }
 

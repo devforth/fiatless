@@ -233,7 +233,7 @@ func TestADisabledEndpointsURLRegistersANewEndpoint(t *testing.T) {
 		t.Fatalf("registering the disabled URL again = %d %v, want a new active endpoint with its own secret", status, again)
 	}
 	// The URL is unique among active endpoints only: a second active one at it is refused by the schema.
-	err = runtime.Exec(`INSERT INTO webhook_endpoints (id, url, created_by) VALUES (gen_random_uuid(), ?, 'test')`,
+	err = runtime.Exec(`INSERT INTO webhook_endpoints (id, url) VALUES (gen_random_uuid(), ?)`,
 		"https://merchant.example.com/f18").Error
 	testutil.RequireRefusal(t, err, "23505", "uq_webhook_endpoints_active_url", "a second active endpoint at one URL")
 	var disabled string

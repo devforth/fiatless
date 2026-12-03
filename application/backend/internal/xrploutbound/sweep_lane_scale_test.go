@@ -34,15 +34,15 @@ func (s *sweepFixture) manyQueuedSweeps(t *testing.T, count int) {
 	mustExec(t, s.db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
-			max_fee_atomic, amount, raw_amount, destination_type, destination_address, fee_policy, status,
+			max_fee_atomic, amount, destination_type, destination_address, fee_policy, status,
 			max_attempts, next_attempt_at, requested_by, created_at, updated_at
 		) SELECT gen_random_uuid(), state.blockchain_id, state.chain_asset_id, 'sweep',
-		         deposit.id, deposit.address, ?, ?::numeric, ?, 'address', ?, 'normal', 'queued', 20,
+		         deposit.id, deposit.address, ?, ?::numeric, 'address', ?, 'normal', 'queued', 20,
 		         clock_timestamp(), 'xrpl-test', clock_timestamp(), clock_timestamp()
 		    FROM deposit_wallets AS deposit
 		    JOIN chain_asset_states AS state ON state.chain_asset_id = ?
 		   WHERE deposit.blockchain_id = ? AND deposit.external_id LIKE 'scale-%'`,
-		sweepFeeDrops, sweepAmount, sweepAmount, treasuryAddress, s.assetID, s.blockchainID)
+		sweepFeeDrops, sweepAmount, treasuryAddress, s.assetID, s.blockchainID)
 	t.Cleanup(func() { mustExec(t, s.db, `ANALYZE`) })
 }
 

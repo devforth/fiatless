@@ -207,7 +207,6 @@ type Withdrawal struct {
 	MaxFeeAtomic       *ledger.ExactAmount `gorm:"type:numeric"`
 	AfterWithdrawalID  *uuid.UUID          `gorm:"type:uuid"`
 	Amount             ledger.ExactAmount  `gorm:"type:numeric;not null"`
-	RawAmount          string
 	DestinationType    WithdrawalDestinationType
 	DestinationAddress string
 	DestinationTag     *int64

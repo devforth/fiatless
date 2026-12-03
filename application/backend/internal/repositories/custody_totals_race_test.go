@@ -90,10 +90,10 @@ func TestTwoWritersAtOnceKeepEachCustodyTotal(t *testing.T) {
 				}
 				return tx.Exec(`
 					INSERT INTO project_asset_postings (
-						id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount, role,
+						id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 						source_type, audit_event_id, created_by, effective_at)
-					VALUES (gen_random_uuid(), ?, ?, ?, 'credit', ?::numeric, ?, 'adjustment', 'operator_adjustment', ?,
-					        'custody-totals-race', now())`, account, network, native, amount, amount, audit).Error
+					VALUES (gen_random_uuid(), ?, ?, ?, 'credit', ?::numeric, 'adjustment', 'operator_adjustment', ?,
+					        'custody-totals-race', now())`, account, network, native, amount, audit).Error
 			}
 
 			runtimeDSN := testutil.PostgresRoleDSN(t, db, testutil.PostgresRuntimeRole)

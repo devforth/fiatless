@@ -113,11 +113,11 @@ func (m *moveFixture) sweep(t *testing.T, tx *gorm.DB, asset uuid.UUID, amount s
 	mustExec(t, tx, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
-			max_fee_atomic, after_withdrawal_id, amount, raw_amount, destination_type, destination_address, fee_policy,
+			max_fee_atomic, after_withdrawal_id, amount, destination_type, destination_address, fee_policy,
 			status, next_attempt_at, requested_by
-		) VALUES (?, ?, ?, 'sweep', ?, ?, 1000000, ?, ?::numeric, ?, 'address', ?, 'normal', 'queued', now(),
+		) VALUES (?, ?, ?, 'sweep', ?, ?, 1000000, ?, ?::numeric, 'address', ?, 'normal', 'queued', now(),
 			'internal-move-test')`,
-		id, m.blockchainID, asset, m.depositID, m.network.ours, after, amount, amount, m.network.treasury)
+		id, m.blockchainID, asset, m.depositID, m.network.ours, after, amount, m.network.treasury)
 	return id
 }
 
@@ -128,11 +128,11 @@ func (m *moveFixture) topUp(t *testing.T, token uuid.UUID, gas, tokens string) (
 	if err := m.db.Transaction(func(tx *gorm.DB) error {
 		mustExec(t, tx, `
 			INSERT INTO withdrawals (
-				id, blockchain_id, chain_asset_id, kind, amount, raw_amount, destination_type,
+				id, blockchain_id, chain_asset_id, kind, amount, destination_type,
 				destination_address, fee_policy, status, next_attempt_at, requested_by
-			) VALUES (?, ?, ?, 'gas_top_up', ?::numeric, ?, 'address', ?, 'normal', 'queued', now(),
+			) VALUES (?, ?, ?, 'gas_top_up', ?::numeric, 'address', ?, 'normal', 'queued', now(),
 				'internal-move-test')`,
-			topUp, m.blockchainID, m.assetID, gas, gas, m.network.ours)
+			topUp, m.blockchainID, m.assetID, gas, m.network.ours)
 		sweep = m.sweep(t, tx, token, tokens, &topUp)
 		return nil
 	}); err != nil {

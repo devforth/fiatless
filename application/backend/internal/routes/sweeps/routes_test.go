@@ -126,15 +126,15 @@ func (n network) insert(t *testing.T, tx *gorm.DB, m move) uuid.UUID {
 	testutil.MustExec(t, tx, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
-			max_fee_atomic, after_withdrawal_id, amount, raw_amount, destination_type, destination_address, fee_policy,
+			max_fee_atomic, after_withdrawal_id, amount, destination_type, destination_address, fee_policy,
 			status, next_attempt_at, max_attempts, last_error, last_error_at, failure_code, failure_message,
 			failure_retryable, tx_hash, broadcast_at, chain_transaction_id, completed_at, requested_by, created_at,
 			updated_at)
 		SELECT ?, state.blockchain_id, state.chain_asset_id, ?, ?, ?, ?::numeric, ?,
-		       ?::numeric, ?, 'address', ?, 'normal', ?, ?, 20, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sweep-route-test', ?,
+		       ?::numeric, 'address', ?, 'normal', ?, ?, 20, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sweep-route-test', ?,
 		       GREATEST(?::timestamptz, ?::timestamptz)
 		  FROM chain_asset_states AS state WHERE state.chain_asset_id = ? AND state.blockchain_id = ?`,
-		id, string(m.kind), source, sourceAddress, maxFee, m.after, m.amount, m.amount, m.to, m.status, nextAttempt,
+		id, string(m.kind), source, sourceAddress, maxFee, m.after, m.amount, m.to, m.status, nextAttempt,
 		wait, waitAt, failure, message, retryable, hash, broadcast, m.landed, completed, m.createdAt, m.createdAt,
 		completed, n.native, n.id)
 	return id
@@ -411,10 +411,10 @@ func TestTheSweepListShowsEachMoveAndWhatItWaitsOn(t *testing.T) {
 		t.Fatalf("queue the moves: %v", err)
 	}
 	testutil.MustExec(t, db, `
-		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount, raw_amount,
+		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount,
 		       destination_type, destination_address, fee_policy, status, next_attempt_at, requested_by, external_id,
 		       created_at, updated_at)
-		SELECT gen_random_uuid(), blockchain_id, chain_asset_id, 1, '1', 'address',
+		SELECT gen_random_uuid(), blockchain_id, chain_asset_id, 1, 'address',
 		       'TSweepRouteTestPayoutDestination12', 'normal', 'queued', clock_timestamp(), 'merchant', 'refund-1',
 		       clock_timestamp(), clock_timestamp()
 		  FROM chain_asset_states WHERE chain_asset_id = ?`, n.native)
@@ -504,10 +504,10 @@ func TestTheSweepListAndTheLastSweepReadByIndexPastFailedMoves(t *testing.T) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO withdrawals (
 				id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
-				max_fee_atomic, amount, raw_amount, destination_type, destination_address, fee_policy, status,
+				max_fee_atomic, amount, destination_type, destination_address, fee_policy, status,
 				next_attempt_at, failure_code, failure_message, failure_retryable, completed_at, requested_by, created_at, updated_at)
 			SELECT gen_random_uuid(), state.blockchain_id, state.chain_asset_id, 'sweep', ?,
-			       ?, 1, 1, '1', 'address', ?, 'normal', 'failed', NULL, 'sweep_stale', 'a scale test', false,
+			       ?, 1, 1, 'address', ?, 'normal', 'failed', NULL, 'sweep_stale', 'a scale test', false,
 			       ?::timestamptz + make_interval(mins => g + 1), 'sweep-route-scale',
 			       ?::timestamptz + make_interval(mins => g), ?::timestamptz + make_interval(mins => g + 1)
 			  FROM chain_asset_states AS state, generate_series(1, ?) AS g

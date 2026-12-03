@@ -60,10 +60,10 @@ func (m *recordingMerchant) received() []string {
 func emitPaymentEvent(t *testing.T, db *gorm.DB, payment uuid.UUID, eventType string) {
 	t.Helper()
 	testutil.MustExec(t, db, `
-		INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, schema_version,
-		                           payload, occurred_at, available_at, created_at)
-		VALUES (gen_random_uuid(), ?, ?, 'chain_transaction', ?, 1, '{"fixture": true}', clock_timestamp(),
-		        clock_timestamp(), clock_timestamp())`,
+		INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id,
+		                           payload, occurred_at, created_at)
+		VALUES (gen_random_uuid(), ?, ?, 'chain_transaction', ?, '{"fixture": true}', clock_timestamp(),
+		        clock_timestamp())`,
 		"test:"+eventType+":"+uuid.NewString(), eventType, payment.String())
 }
 
@@ -92,7 +92,7 @@ func deliveryStatuses(t *testing.T, db *gorm.DB, eventType string) []string {
 func TestADetectionItsPaymentsOutcomeOvertookIsNeverSent(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	m := newRecordingMerchant(t)
-	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES (gen_random_uuid(), ?, 'test')`,
+	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url) VALUES (gen_random_uuid(), ?)`,
 		m.URL+"/a")
 	worker, _ := newLane(t, db, &merchant{Server: m.Server})
 
@@ -122,7 +122,7 @@ func TestADetectionItsPaymentsOutcomeOvertookIsNeverSent(t *testing.T) {
 		t.Fatalf("the merchant got %v, want the retried detection never sent after its confirmation", got)
 	}
 	if superseded := scalar(t, db, `SELECT count(*) FROM webhook_deliveries WHERE status = 'superseded'
-		AND terminal_at IS NOT NULL AND delivered_at IS NULL AND last_error_code = 'endpoint_rejected'
+		AND terminal_at IS NOT NULL AND last_error_code = 'endpoint_rejected'
 		AND attempt_count = 1`); superseded != 1 {
 		t.Fatalf("%d retried detections ended superseded with their one attempt and its refusal kept, want 1", superseded)
 	}
@@ -180,7 +180,7 @@ func TestAConfirmationWaitsForItsDetectionInFlightFromAnotherReplica(t *testing.
 			close(gate)
 		}
 	})
-	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES (gen_random_uuid(), ?, 'test')`,
+	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url) VALUES (gen_random_uuid(), ?)`,
 		server.URL+"/a")
 	first, _ := newLane(t, db, &merchant{Server: server})
 	second, _ := newLane(t, db, &merchant{Server: server})
@@ -242,7 +242,7 @@ func TestAnOlderOutcomeIsNotHeldBehindTheNextGenerationsDetection(t *testing.T) 
 			close(gate)
 		}
 	})
-	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES (gen_random_uuid(), ?, 'test')`,
+	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url) VALUES (gen_random_uuid(), ?)`,
 		server.URL+"/a")
 	first, _ := newLane(t, db, &merchant{Server: server})
 	second, _ := newLane(t, db, &merchant{Server: server})
@@ -332,7 +332,7 @@ func TestTheCreditRuleLeavesNoWaitingPaymentCredited(t *testing.T) {
 // The schema lets only a detection end unsent: a confirmation's delivery refuses it, naming why.
 func TestOnlyADetectionCanEndSuperseded(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES (gen_random_uuid(), ?, 'test')`,
+	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url) VALUES (gen_random_uuid(), ?)`,
 		"https://merchant.example.com/a")
 	payment := uuid.New()
 	emitPaymentEvent(t, db, payment, "transaction.confirmed")
@@ -368,9 +368,9 @@ func TestAnEndpointGetsOnlyTheEventTypesItChose(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	m := newRecordingMerchant(t)
 	testutil.MustExec(t, db, `
-		INSERT INTO webhook_endpoints (id, url, created_by, events)
-		VALUES (gen_random_uuid(), ?, 'test', NULL), (gen_random_uuid(), ?, 'test', '{transaction.confirmed}'),
-		       (gen_random_uuid(), ?, 'test', '{transaction.detected,payout.failed}')`,
+		INSERT INTO webhook_endpoints (id, url, events)
+		VALUES (gen_random_uuid(), ?, NULL), (gen_random_uuid(), ?, '{transaction.confirmed}'),
+		       (gen_random_uuid(), ?, '{transaction.detected,payout.failed}')`,
 		m.URL+"/all", m.URL+"/confirmed", m.URL+"/early")
 	worker, _ := newLane(t, db, &merchant{Server: m.Server})
 	payment := uuid.New()
@@ -400,8 +400,8 @@ func TestADetectionIsSupersededOnlyByAnOutcomeItsEndpointReceives(t *testing.T) 
 	db := testutil.NewPostgresDB(t)
 	m := newRecordingMerchant(t)
 	testutil.MustExec(t, db, `
-		INSERT INTO webhook_endpoints (id, url, created_by, events)
-		VALUES (gen_random_uuid(), ?, 'test', NULL), (gen_random_uuid(), ?, 'test', '{transaction.detected}')`,
+		INSERT INTO webhook_endpoints (id, url, events)
+		VALUES (gen_random_uuid(), ?, NULL), (gen_random_uuid(), ?, '{transaction.detected}')`,
 		m.URL+"/all", m.URL+"/early")
 	worker, _ := newLane(t, db, &merchant{Server: m.Server})
 	payment := uuid.New()

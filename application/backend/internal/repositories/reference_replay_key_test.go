@@ -42,7 +42,7 @@ func TestAKeyAReferenceReplayAnsweredRefusesAnotherBody(t *testing.T) {
 		t.Fatalf("a retry under a new key = %+v, %v; want the first payout", replay, err)
 	}
 	if kept := countRows(t, db, `SELECT count(*) FROM idempotency_keys WHERE idempotency_key = 'k-retry'
-	                              AND status = 'completed' AND resource_id = ?`, first.ResourceID); kept != 1 {
+	                              AND response_status IS NOT NULL AND resource_id = ?`, first.ResourceID); kept != 1 {
 		t.Fatalf("%d completed claims of k-retry name the payout, want 1", kept)
 	}
 	again, err := store.CreateQueuedWithdrawal(ctx, bodyClaim("k-retry", "body-1"),

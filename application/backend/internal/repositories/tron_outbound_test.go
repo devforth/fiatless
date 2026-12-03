@@ -132,9 +132,9 @@ func seedTronOutboundFixture(t *testing.T) tronOutboundFixture {
 	if err := db.Exec(`
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id,
-			amount, raw_amount, destination_type, destination_address,
+			amount, destination_type, destination_address,
 			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at, external_id
-		) VALUES (?, ?, ?, 2.5, '2.5', 'address', ?,
+		) VALUES (?, ?, ?, 2.5, 'address', ?,
 			'normal', 'queued', now(), 'tron-outbound-test', now(), now(), gen_random_uuid()::text)
 	`, withdrawalID, blockchainID, assetID,
 		tronTestAddress(t, 0x22)).Error; err != nil {
@@ -173,12 +173,12 @@ func fundTronAccount(
 	if err := db.Exec(`
 		INSERT INTO project_asset_postings (
 			id, project_asset_account_id, blockchain_id, chain_asset_id,
-			direction, amount, raw_amount, role, source_type, audit_event_id,
+			direction, amount, role, source_type, audit_event_id,
 			created_by, effective_at, created_at
-		) VALUES (?, ?, ?, ?, 'credit', ?::numeric, ?, 'adjustment',
+		) VALUES (?, ?, ?, ?, 'credit', ?::numeric, 'adjustment',
 			'operator_adjustment', ?, 'tron-outbound-test', now(), now())
 	`, uuid.New(), accountID, blockchainID, assetID,
-		amount, amount, auditID).Error; err != nil {
+		amount, auditID).Error; err != nil {
 		t.Fatalf("seed funding posting: %v", err)
 	}
 }

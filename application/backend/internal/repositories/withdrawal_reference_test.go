@@ -28,8 +28,7 @@ func referencedPayout(asset uuid.UUID, reference string) repositories.CreateWith
 
 func expireKey(t *testing.T, db *gorm.DB, key string) {
 	t.Helper()
-	testutil.MustExec(t, db, `UPDATE idempotency_keys SET expires_at = clock_timestamp(), updated_at = clock_timestamp()
-	                           WHERE idempotency_key = ?`, key)
+	testutil.MustExec(t, db, `UPDATE idempotency_keys SET expires_at = clock_timestamp() WHERE idempotency_key = ?`, key)
 }
 
 func countRows(t *testing.T, db *gorm.DB, query string, args ...any) int64 {
@@ -346,9 +345,9 @@ func TestAPayoutReferenceIsUniqueAndFixed(t *testing.T) {
 		for name, write := range map[string]struct{ statement, refusal string }{
 			"a second payout of the reference": {`
 				INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount,
-				    raw_amount, destination_type, destination_address, fee_policy, status, next_attempt_at,
+				    destination_type, destination_address, fee_policy, status, next_attempt_at,
 				    requested_by, external_id)
-				SELECT gen_random_uuid(), blockchain_id, chain_asset_id, amount, raw_amount,
+				SELECT gen_random_uuid(), blockchain_id, chain_asset_id, amount,
 				       destination_type, destination_address, fee_policy, status, next_attempt_at, requested_by,
 				       'order-99'
 				  FROM withdrawals WHERE id = '` + created.ResourceID.String() + `'`, "uq_withdrawals_external_id"},
@@ -360,9 +359,9 @@ func TestAPayoutReferenceIsUniqueAndFixed(t *testing.T) {
 				"withdrawal command identity is immutable"},
 			"a blank reference": {`
 				INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount,
-				    raw_amount, destination_type, destination_address, fee_policy, status, next_attempt_at,
+				    destination_type, destination_address, fee_policy, status, next_attempt_at,
 				    requested_by, external_id)
-				SELECT gen_random_uuid(), blockchain_id, chain_asset_id, amount, raw_amount,
+				SELECT gen_random_uuid(), blockchain_id, chain_asset_id, amount,
 				       destination_type, destination_address, fee_policy, status, next_attempt_at, requested_by, ' '
 				  FROM withdrawals WHERE id = '` + created.ResourceID.String() + `'`, "withdrawals_external_id_check"},
 		} {

@@ -32,10 +32,10 @@ func reverseFunding(t *testing.T, db *gorm.DB, assetID uuid.UUID) {
 		 WHERE funding.chain_asset_id = ? AND funding.source_type = 'operator_adjustment'`, auditID, assetID)
 	testutil.MustExec(t, db, `
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount,
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
 			role, source_type, reverses_posting_id, audit_event_id, created_by, effective_at, created_at)
 		SELECT ?, funding.project_asset_account_id, funding.blockchain_id, funding.chain_asset_id, 'debit',
-		       funding.amount, funding.raw_amount, 'reversal', 'reversal', funding.id, ?, 'confirmation-worker',
+		       funding.amount, 'reversal', 'reversal', funding.id, ?, 'confirmation-worker',
 		       clock_timestamp(), clock_timestamp()
 		  FROM project_asset_postings AS funding
 		 WHERE funding.chain_asset_id = ? AND funding.source_type = 'operator_adjustment'`,
@@ -96,13 +96,13 @@ func chargeSweepFee(t *testing.T, fixture preparationFixture, fee string) {
 	createModel(t, fixture.db, &effect)
 	testutil.MustExec(t, fixture.db, `
 		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount,
+			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
 			role, source_type, chain_effect_id, created_by, effective_at, created_at)
-		SELECT ?, account.id, account.blockchain_id, account.chain_asset_id, 'debit', ?::numeric, ?,
+		SELECT ?, account.id, account.blockchain_id, account.chain_asset_id, 'debit', ?::numeric,
 		       'network_fee', 'chain_effect', ?, 'confirmation-worker', clock_timestamp(), clock_timestamp()
 		  FROM project_asset_accounts AS account
 		 WHERE account.blockchain_id = ? AND account.chain_asset_id = ?`,
-		uuid.New(), amount.String(), amount.String(), effect.ID, fixture.blockchainID, fixture.nativeAssetID)
+		uuid.New(), amount.String(), effect.ID, fixture.blockchainID, fixture.nativeAssetID)
 }
 
 // A payout whose first send the authorization refused unsent, with the refusal the worker records.

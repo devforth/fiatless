@@ -137,13 +137,13 @@ func (s *sweepFixture) sweep(t *testing.T, asset uuid.UUID, amount string, maxFe
 	mustExec(t, s.db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
-			max_fee_atomic, amount, raw_amount, destination_type, destination_address, fee_policy, status,
+			max_fee_atomic, amount, destination_type, destination_address, fee_policy, status,
 			max_attempts, next_attempt_at, requested_by, created_at, updated_at
 		) SELECT ?, state.blockchain_id, state.chain_asset_id, 'sweep', ?, ?, ?,
-		         ?::numeric, ?, 'address', ?, 'normal', 'queued', 20, clock_timestamp(), 'solana-test',
+		         ?::numeric, 'address', ?, 'normal', 'queued', 20, clock_timestamp(), 'solana-test',
 		         clock_timestamp(), clock_timestamp()
 		    FROM chain_asset_states AS state WHERE state.chain_asset_id = ?`,
-		id, s.wallet, s.deposit.Address(), maxFee, amount, amount, s.treasury.Address(), asset)
+		id, s.wallet, s.deposit.Address(), maxFee, amount, s.treasury.Address(), asset)
 	return id
 }
 

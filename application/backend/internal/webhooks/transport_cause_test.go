@@ -44,7 +44,7 @@ func TestAnUnreachableDeliveryLogsItsTransportCause(t *testing.T) {
 	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}}}
 
 	const secret = "merchant-credential-in-the-path"
-	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url, created_by) VALUES (?, ?, 'cause-test')`,
+	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url) VALUES (?, ?)`,
 		uuid.New(), server.URL+"/hooks/"+secret)
 	emitEvents(t, db, 1)
 	store, err := webhooks.NewStore(db)
@@ -56,7 +56,7 @@ func TestAnUnreachableDeliveryLogsItsTransportCause(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker, err := webhooks.NewWorker(store, signer, client, webhooks.WorkerConfig{
-		Owner: "cause-test", LeaseDuration: time.Minute, RequestTimeout: 10 * time.Second,
+		LeaseDuration: time.Minute, RequestTimeout: 10 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -32,9 +32,9 @@ func (n *totalsNetwork) signPayout(t *testing.T, db *gorm.DB, asset uuid.UUID) (
 	testutil.WithTriggersDisabled(t, db, "withdrawals", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO withdrawals (
-				id, blockchain_id, chain_asset_id, amount, raw_amount, destination_type,
+				id, blockchain_id, chain_asset_id, amount, destination_type,
 				destination_address, fee_policy, status, next_attempt_at, tx_hash, broadcast_at, requested_by, external_id)
-			VALUES (?, ?, ?, 1, '1', 'address', 'TTotalsPayoutDestination0000000001', 'normal',
+			VALUES (?, ?, ?, 1, 'address', 'TTotalsPayoutDestination0000000001', 'normal',
 			        'broadcast', NULL, ?, now(), 'landings-test', gen_random_uuid()::text)`, withdrawal, n.network, asset, hash)
 	})
 	testutil.WithTriggersDisabled(t, db, "signed_transaction_intents", func(tx *gorm.DB) {
@@ -132,9 +132,9 @@ func TestAReadingWaitsForEachLandedPayoutUntilItSettles(t *testing.T) {
 		}
 		testutil.MustExec(t, runtime, `
 			INSERT INTO project_asset_postings (
-				id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, raw_amount, role,
+				id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 				source_type, withdrawal_id, created_by, effective_at)
-			VALUES (gen_random_uuid(), ?, ?, ?, 'debit', 1, '1', 'network_fee', 'withdrawal_settlement', ?,
+			VALUES (gen_random_uuid(), ?, ?, ?, 'debit', 1, 'network_fee', 'withdrawal_settlement', ?,
 			        'landings-test', now())`, n.account, n.network, n.native, payout)
 		if got := n.waitsFor(t, 40); got != "" {
 			t.Fatalf("a settled payout: reason %q, want none", got)
@@ -147,10 +147,10 @@ func TestAReadingWaitsForEachLandedPayoutUntilItSettles(t *testing.T) {
 		testutil.WithTriggersDisabled(t, n.db, "withdrawals", func(tx *gorm.DB) {
 			testutil.MustExec(t, tx, `
 				INSERT INTO withdrawals (
-					id, blockchain_id, chain_asset_id, amount, raw_amount, destination_type,
+					id, blockchain_id, chain_asset_id, amount, destination_type,
 					destination_address, fee_policy, status, next_attempt_at, failure_code, failure_message,
 					failure_retryable, completed_at, requested_by, external_id)
-				VALUES (?, ?, ?, 1, '1', 'address', 'TTotalsPayoutDestination0000000001', 'normal',
+				VALUES (?, ?, ?, 1, 'address', 'TTotalsPayoutDestination0000000001', 'normal',
 				        'failed', NULL, 'attempts_exhausted', 'it failed', false, now(), 'landings-test', gen_random_uuid()::text)`,
 				failed, n.network, n.native)
 		})

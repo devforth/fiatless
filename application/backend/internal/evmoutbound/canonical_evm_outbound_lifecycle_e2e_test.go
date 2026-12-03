@@ -535,7 +535,7 @@ func assertOutboundLifecycleReplay(
 		  JOIN withdrawals AS withdrawal ON withdrawal.id::text = event.aggregate_id
 		 WHERE withdrawal.id = ? AND event.event_type = 'payout.confirmed'
 		   AND event.payload ->> 'asset_id' = withdrawal.chain_asset_id::text
-		   AND event.payload ->> 'amount' = withdrawal.raw_amount
+		   AND event.payload ->> 'amount' = withdrawal.amount::text
 	`, withdrawalID).Scan(&carriesMoney).Error; err != nil {
 		t.Fatalf("load the confirmed lifecycle event: %v", err)
 	}

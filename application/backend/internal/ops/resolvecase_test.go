@@ -55,9 +55,9 @@ func seedPendingCase(t *testing.T, db *gorm.DB) attentionCaseFixture {
 	testutil.MustExec(t, db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id,
-			amount, raw_amount, destination_type, destination_address,
+			amount, destination_type, destination_address,
 			fee_policy, status, requested_by, external_id
-		) VALUES (?, ?, ?, 1.5, '1.5', 'address',
+		) VALUES (?, ?, ?, 1.5, 'address',
 		          'TQ5NMqJjhpQGK7YJbESKtNCo86PJ89ujio', 'normal', 'queued', ?, gen_random_uuid()::text)`,
 		withdrawalID, blockchainID, assetID, owner)
 	fence := claimForSigning(t, db, withdrawalID, owner)
