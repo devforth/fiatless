@@ -27,6 +27,7 @@ import (
 	chainsolana "fiatless/internal/chainsync/solana"
 	chaintron "fiatless/internal/chainsync/tron"
 	chainxrpl "fiatless/internal/chainsync/xrpl"
+	sweep_routes "fiatless/internal/routes/sweeps"
 	"fiatless/internal/tasks"
 )
 
@@ -108,8 +109,8 @@ type readinessProbe struct {
 	db        *gorm.DB
 	scheduler gocron.Scheduler
 	lanes     []string
-	// The networks this process runs.
-	networks []uuid.UUID
+	// The networks this process runs, and those of them whose payouts spend only what their sweeps bring in.
+	networks, needAutoSweep []uuid.UUID
 	// Failed chains are absent from a.Chains, which looks like never configured; carried here so it is not silent.
 	leftOut func() app.Waiting
 	// Asked on every request: a node's missing trace method can be learned at run time.
@@ -149,6 +150,11 @@ func newReadinessProbe(a *app.App) readinessCheck {
 			}
 			if reporter, ok := chain.(chains.TreasuryHaltReporter); ok {
 				probe.halts = append(probe.halts, reporter)
+			}
+		}
+		for network, opener := range chains.CollectSweepSessionOpeners(a.Chains) {
+			if sweep_routes.PayoutsNeedAutoSweep(opener) {
+				probe.needAutoSweep = append(probe.needAutoSweep, network)
 			}
 		}
 		sort.Strings(probe.lanes)
@@ -497,6 +503,21 @@ func (p *readinessProbe) checkMoneyLanes(ctx context.Context) readinessCheckResu
 	if p.recoveryLogged.Swap(recovery.Held) != recovery.Held && recovery.Held {
 		applog.L().Error("a point-in-time recovery holds every payout, sweep and new deposit address until an "+
 			"operator accepts it: run fiatless recovery-status", "cause", recovery.Cause)
+	}
+	// CONSOLE-24: the switch refuses to go off under payouts; this one was off before they were turned on.
+	var unswept []string
+	if err := p.db.WithContext(ctx).Raw(`
+		SELECT network.name
+		  FROM chain_sweep_switches AS auto_sweep
+		  JOIN blockchains AS network ON network.id = auto_sweep.blockchain_id
+		 WHERE NOT auto_sweep.enabled AND network.id IN ?
+		 ORDER BY network.name
+	`, p.needAutoSweep).Scan(&unswept).Error; err != nil {
+		return logAndFail("money_lanes", "the networks' Auto sweep is unreadable", err)
+	}
+	if len(unswept) > 0 {
+		detail += "; payouts spend the treasury, so deposits must reach it: turn Auto sweep on for " +
+			strings.Join(unswept, ", ")
 	}
 	var skipped []string
 	for _, reporter := range p.sweepSkips {

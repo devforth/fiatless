@@ -21,9 +21,11 @@ type listedToken struct {
 	networkID         uuid.UUID
 	standard          models.AssetStandard
 	contract, coin    string
-	decimals          int
-	liveTask          string
-	chain             PublicAssetCapabilityProvider
+	// A Solana mint's, else "".
+	tokenProgram string
+	decimals     int
+	liveTask     string
+	chain        PublicAssetCapabilityProvider
 }
 
 // The CLI's listing, as the runtime role the binary connects with.
@@ -32,7 +34,8 @@ func listWhileRunning(t *testing.T, db *gorm.DB, token listedToken) uuid.UUID {
 	ctx := context.Background()
 	admitted, err := ops.AdmitAsset(ctx, db, ops.AdmitAssetRequest{
 		BlockchainID: token.networkID, Standard: token.standard, Contract: token.contract,
-		Decimals: token.decimals, Describer: testutil.TokenContract{Decimals: token.decimals}, Coin: token.coin,
+		TokenProgram: token.tokenProgram,
+		Decimals:     token.decimals, Describer: testutil.TokenContract{Decimals: token.decimals}, Coin: token.coin,
 		Operator: "listing@example.com", Reason: "pilot listing while running",
 	})
 	if err != nil {

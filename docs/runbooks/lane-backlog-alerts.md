@@ -84,9 +84,11 @@ networks until you fix each and recreate the api:`, why the EVM sweep lane
 left out each network it names there, withheld the same way, as the lane
 logged it at `ERROR`
 (`EVM sweep lane skipped a network`); the check stays `ok`, and the network
-keeps its deposits and payouts, even when every EVM network is skipped. The
-reason for a lane failure is in `task_health.last_error` (query below) and in
-the process log.
+keeps its deposits and payouts, even when every EVM network is skipped. It also
+says `turn Auto sweep on for` a Bitcoin network that runs payouts while its Auto
+sweep is off, as the network's page does: payouts spend the treasury, which only
+sweeps fill. The reason for a lane failure is in `task_health.last_error` (query
+below) and in the process log.
 
 **2. Ask the database what the lanes did.**
 

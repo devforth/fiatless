@@ -14,6 +14,9 @@ continue, and this runbook is how that decision is carried out.
 ## What a halt does and does not stop
 
 - Ingestion for that chain stops. No new deposits are observed.
+- It issues no new customer address: `createWallet` there answers `409` with
+  `network_halted` and the halt's reason. Addresses issued before stay as they
+  are.
 - Money admission stops as well, and stays stopped after the halt is cleared:
   the canonical spend gate requires a fresh,
   non-stale, sufficiently advanced checkpoint. **Clearing `halted_at` alone

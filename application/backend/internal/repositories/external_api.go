@@ -1595,6 +1595,16 @@ func (s *SQLExternalAPIStore) createDepositWallet(ctx context.Context, claim Ide
 			return fmt.Errorf("%w: a point-in-time recovery is open, so no address is issued until it is accepted",
 				ErrServiceUnavailable)
 		}
+		// Nothing scans a halted network, and starting it over forgets its customer addresses.
+		var halts []string
+		if err := tx.Raw(`SELECT halt_reason FROM chain_sync_checkpoints
+			WHERE blockchain_id = ? AND halted_at IS NOT NULL`, params.NetworkID).Scan(&halts).Error; err != nil {
+			return err
+		}
+		if len(halts) > 0 {
+			return &ConflictError{Code: "network_halted", Message: "the network is halted (" + halts[0] + "), so a " +
+				"payment to a new address would not be credited; ask the operator, whose console names the halt"}
+		}
 		if keyed {
 			if err := createProcessingClaim(tx, claim); err != nil {
 				return err

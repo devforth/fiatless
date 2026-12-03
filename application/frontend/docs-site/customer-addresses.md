@@ -6,6 +6,8 @@ Leave `assets` out and the address accepts every asset the network takes deposit
 
 While the operator recovers the install's database after a restore, `createWallet` answers `503` with `service_unavailable` and creates nothing; so does a network the install does not run now. Retry later.
 
+A halted network issues no new address: `createWallet` answers `409` with `network_halted`, since a payment to it would not be credited. Addresses it issued before stay as they are. Ask the operator.
+
 | Rule | Result |
 |---|---|
 | One address per network and `external_id` | A repeat with the same `assets`, or again without them, answers `200` with the address as it is now, at any age; with other `assets`, `409` with `resource_conflict` naming the address |

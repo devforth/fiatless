@@ -32,7 +32,17 @@ type fakeTronNode struct {
 	reference string
 	prices    tronoutbound.FeePrices
 	own, held tronoutbound.Energy
-	calls     int
+	// The treasury never held TRX.
+	unopened bool
+	calls    int
+}
+
+func (n *fakeTronNode) AccountBalanceAtHead(context.Context, string) (*big.Int, error) {
+	n.calls++
+	if n.unopened {
+		return new(big.Int), nil
+	}
+	return big.NewInt(1), nil
 }
 
 func (n *fakeTronNode) NetworkReference(context.Context) (string, error) {
@@ -80,7 +90,7 @@ func holding(ceiling, minimum, retain int64) Holding {
 }
 
 // validTronNativePlan's conservation: a Tron source burns its own bandwidth, so ceiling = retain + fee + amount, the
-// fee a transfer's bandwidth alone and never the 1.1 TRX activation a payout holds.
+// fee a transfer's bandwidth and, only to a treasury that never held TRX, the activation its transfer pays.
 func TestATronNativeSweepPaysItsOwnBandwidthOutOfTheBalance(t *testing.T) {
 	t.Parallel()
 	bandwidth := TronNativeTransferBytes * 1000
@@ -122,6 +132,15 @@ func TestATronNativeSweepPaysItsOwnBandwidthOutOfTheBalance(t *testing.T) {
 			plan.Legs[0].Value.Cmp(plan.Amount) != 0 {
 			t.Fatalf("%s: retain, fee and amount %s spend %s of %d", c.name, plan.Amount, spent, c.ceiling)
 		}
+	}
+	node := newFakeTronNode()
+	node.unopened = true
+	plan, err := PriceTronNative(context.Background(), node, tronNetwork(), holding(50_000_000, 1_000_000, 0),
+		pricingClock)
+	fee := bandwidth + node.prices.AccountCreationSun
+	if err != nil || plan.MaxFee.Cmp(units(fee)) != 0 || plan.Amount.Cmp(units(50_000_000-fee)) != 0 {
+		t.Fatalf("a sweep to a treasury that never held TRX moves %s at %s (%v), want %d left for its fee", plan.Amount,
+			plan.MaxFee, err, fee)
 	}
 }
 

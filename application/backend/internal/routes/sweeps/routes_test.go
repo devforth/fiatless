@@ -332,11 +332,19 @@ func TestAutoSweepStaysOnWhilePayoutsNeedIt(t *testing.T) {
 	}
 	coupled := &coupledOpener{payouts: true}
 	handler := sweeps.NewHandler(n.db, map[uuid.UUID]sweeps.SessionOpener{n.id: coupled}, nil)
+	// The network page warns by it when Auto sweep was off before payouts were turned on.
+	listed := func() any {
+		_, body := serve(t, handler, http.MethodGet, "/api/v1/sweeps/assets?network_id="+n.id.String(), "")
+		return body["payouts_need_auto_sweep"]
+	}
 	if status, body := serve(t, handler, http.MethodPost, path, off); status != http.StatusConflict ||
-		errorCode(body) != "payouts_need_auto_sweep" || switchedOff() != 0 {
-		t.Fatalf("Auto sweep off under payouts: %d %v, %d switched off", status, body, switchedOff())
+		errorCode(body) != "payouts_need_auto_sweep" || switchedOff() != 0 || listed() != true {
+		t.Fatalf("Auto sweep off under payouts: %d %v, %d switched off, listed %v", status, body, switchedOff(), listed())
 	}
 	coupled.payouts = false
+	if listed() != false {
+		t.Fatalf("payouts off, and the network page still says %v", listed())
+	}
 	if status, body := serve(t, handler, http.MethodPost, path, off); status != http.StatusOK || switchedOff() != 1 {
 		t.Fatalf("Auto sweep off with payouts off: %d %v, %d switched off", status, body, switchedOff())
 	}

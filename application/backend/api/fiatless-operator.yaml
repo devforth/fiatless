@@ -2302,6 +2302,7 @@ components:
         - permission_denied
         - rates_unavailable
         - service_unavailable
+        - network_halted
         - webhook_endpoint_limit_reached
         - webhook_endpoint_disabled
         - webhook_delivery_not_failed
@@ -2320,6 +2321,7 @@ components:
         permission_denied: The key lacks the scope this call needs; ask the operator for one.
         rates_unavailable: Stored rates could not be read; retry later.
         service_unavailable: Something the call needs, such as a network's node, did not answer; retry later.
+        network_halted: The network is halted, so a payment to a new address would not be credited; ask the operator.
         webhook_endpoint_limit_reached: The install has as many active webhook endpoints as it allows; disable one first.
         webhook_endpoint_disabled: The webhook endpoint is disabled, and a disabled one stays so; register its URL again for a new endpoint.
         webhook_delivery_not_failed: Only a `failed` or a `delivered` delivery can be replayed; wait for this one to end.
@@ -3644,7 +3646,16 @@ components:
     SweepAssets:
       type: object
       additionalProperties: false
-      required: [network_id, lane_enabled, lane_reason, auto_sweep, interval_minutes, opens_now, last_sweep_at, assets]
+      required:
+        - network_id
+        - lane_enabled
+        - lane_reason
+        - auto_sweep
+        - payouts_need_auto_sweep
+        - interval_minutes
+        - opens_now
+        - last_sweep_at
+        - assets
       properties:
         network_id:
           type: string
@@ -3660,6 +3671,11 @@ components:
         auto_sweep:
           type: boolean
           description: The network's Auto sweep switch.
+        payouts_need_auto_sweep:
+          type: boolean
+          description: |
+            Payouts run here and spend only the treasury, which only sweeps
+            fill: with Auto sweep off, deposits never reach it.
         interval_minutes:
           type: [integer, 'null']
           description: Auto sweep's pace in minutes; null opens a pass on every tick of the lane.

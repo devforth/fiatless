@@ -51,6 +51,8 @@ export type SweepState = {
   // Why this deployment left the network's lane out, when it did for a reason (no history lane).
   lane_reason: string | null;
   auto_sweep: boolean;
+  // Payouts here spend only the treasury, which only sweeps fill.
+  payouts_need_auto_sweep: boolean;
   // Auto sweep's pace in minutes; null opens a pass on every tick.
   interval_minutes: number | null;
   opens_now: boolean;

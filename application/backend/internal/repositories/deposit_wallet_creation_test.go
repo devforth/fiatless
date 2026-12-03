@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -56,6 +57,57 @@ func TestAWalletIsRefusedWhileARecoveryIsOpenAndCreatedOnceItIsAccepted(t *testi
 	created, err := store.CreateDepositWallet(context.Background(), claim, params)
 	if err != nil || created.StatusCode != 201 {
 		t.Fatalf("the same call after the recovery = %+v, %v; want 201", created, err)
+	}
+}
+
+// Nothing scans a halted network, and starting it over forgets its customer addresses: it issues none and keeps nothing,
+// while an address it issued before is answered as it was; the refused call works once the network started over.
+func TestAHaltedNetworkIssuesNoAddressUntilItStartsOver(t *testing.T) {
+	t.Parallel()
+	db := testutil.NewPostgresDB(t)
+	asset := seedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
+	seedCountHead(t, db, asset.NetworkID, 12)
+	store := newExternalStore(t, db, asset.NetworkID)
+	create := func(customer string) (repositories.StoredCommandResponse, error) {
+		return store.CreateDepositWallet(context.Background(), repositories.IdempotencyClaim{},
+			creationParams(asset.NetworkID, asset.AssetID, customer))
+	}
+	before, err := create("before the halt")
+	if err != nil || before.StatusCode != 201 {
+		t.Fatalf("a wallet on a running network = %+v, %v; want 201", before, err)
+	}
+	halted, reason := time.Now().UTC(), "node_head_below_checkpoint"
+	if err := db.Omit(clause.Associations).Create(&models.ChainSyncCheckpoint{
+		ID: uuid.New(), BlockchainID: asset.NetworkID, Stream: "live:evm:canonical:v1", NextPosition: 101,
+		AllowlistRevision: 1, HaltedAt: &halted, HaltReason: &reason,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	refused, err := create("during the halt")
+	var conflict *repositories.ConflictError
+	if !errors.As(err, &conflict) || conflict.Code != "network_halted" || !strings.Contains(conflict.Message, reason) {
+		t.Fatalf("a wallet on a halted network = %+v, %v; want network_halted naming the halt", refused, err)
+	}
+	if again, err := create("before the halt"); err != nil || again.StatusCode != 200 || again.ResourceID != before.ResourceID {
+		t.Fatalf("the address issued before the halt = %+v, %v; want it as it was", again, err)
+	}
+	var wallets, issued int64
+	if err := db.Raw(`SELECT (SELECT count(*) FROM deposit_wallets WHERE blockchain_id = @network),
+		       (SELECT max(last_index) FROM wallet_meta WHERE blockchain_id = @network)`,
+		map[string]any{"network": asset.NetworkID}).Row().Scan(&wallets, &issued); err != nil {
+		t.Fatal(err)
+	}
+	if wallets != 1 || issued != 1 {
+		t.Fatalf("%d wallet(s) and index %d after the refused call, want the first wallet's alone", wallets, issued)
+	}
+
+	var removed string
+	if err := db.Raw(`SELECT public.purge_network_data(?, true)::text`, asset.NetworkID).Scan(&removed).Error; err != nil {
+		t.Fatalf("start the network over: %v", err)
+	}
+	if created, err := create("during the halt"); err != nil || created.StatusCode != 201 {
+		t.Fatalf("the refused call after starting over = %+v, %v; want 201", created, err)
 	}
 }
 

@@ -42,7 +42,10 @@ var _ Runner = (*sweeprules.Planner)(nil)
 type SkippedLane interface{ SweepLaneSkipped() string }
 
 // A lane whose network's payouts spend only what it sweeps in (Bitcoin's): its Auto sweep may not be turned off.
-type PayoutsNeedAutoSweep interface{ PayoutsNeedAutoSweep() bool }
+func PayoutsNeedAutoSweep(opener SessionOpener) bool {
+	coupled, ok := opener.(interface{ PayoutsNeedAutoSweep() bool })
+	return ok && coupled.PayoutsNeedAutoSweep()
+}
 
 // The network's lane, or why none runs here ("" with no lane at all).
 func (h *Handler) lane(networkID uuid.UUID) (SessionOpener, string) {
@@ -139,6 +142,8 @@ type AssetsResponse struct {
 	// Why no lane runs for the network in this process, when it was left out for a reason; null otherwise.
 	LaneReason *string `json:"lane_reason"`
 	AutoSweep  bool    `json:"auto_sweep"`
+	// Payouts here spend only the treasury, which only sweeps fill: Auto sweep off is a warning.
+	PayoutsNeedAutoSweep bool `json:"payouts_need_auto_sweep"`
 	// Auto sweep's pace; null opens a pass on every tick of the lane.
 	IntervalMinutes *int64     `json:"interval_minutes"`
 	OpensNow        bool       `json:"opens_now"`
@@ -392,7 +397,8 @@ func (h *Handler) ListAssets(w http.ResponseWriter, r *http.Request) error {
 	}
 	return utils.RespondWithJSON(w, http.StatusOK, AssetsResponse{
 		NetworkID: networkID, LaneEnabled: laneEnabled, LaneReason: laneReason, AutoSweep: state.AutoSweep,
-		IntervalMinutes: state.IntervalMinutes, OpensNow: laneEnabled, LastSweepAt: state.LastSweepAt, Assets: assets,
+		PayoutsNeedAutoSweep: PayoutsNeedAutoSweep(opener), IntervalMinutes: state.IntervalMinutes,
+		OpensNow: laneEnabled, LastSweepAt: state.LastSweepAt, Assets: assets,
 	})
 }
 
@@ -418,12 +424,10 @@ func (h *Handler) SetNetworkSwitch(w http.ResponseWriter, r *http.Request) error
 	}
 	operator := "operator:" + principal.KeyID()
 	// CONSOLE-23: the treasury such payouts spend fills only by this lane's sweeps.
-	if opener, _ := h.lane(networkID); payload.Enabled != nil && !*payload.Enabled {
-		if coupled, ok := opener.(PayoutsNeedAutoSweep); ok && coupled.PayoutsNeedAutoSweep() {
-			return refuse(w, r, reasonPayoutsNeedSweep, "this network's payouts spend only its treasury, which "+
-				"only its sweeps fill: with Auto sweep off every payout would fail while deposits stay unswept. "+
-				"Turn payouts off first (BITCOIN_OUTBOUND_ENABLED) and recreate the api")
-		}
+	if opener, _ := h.lane(networkID); payload.Enabled != nil && !*payload.Enabled && PayoutsNeedAutoSweep(opener) {
+		return refuse(w, r, reasonPayoutsNeedSweep, "this network's payouts spend only its treasury, which "+
+			"only its sweeps fill: with Auto sweep off every payout would fail while deposits stay unswept. "+
+			"Turn payouts off first (BITCOIN_OUTBOUND_ENABLED) and recreate the api")
 	}
 	var switched ops.SweepSwitch
 	if payload.IntervalMinutes != nil {

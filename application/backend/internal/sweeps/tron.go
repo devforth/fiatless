@@ -137,6 +137,8 @@ func TronMultiply(left, right int64) (int64, error) {
 type TronPricingRPC interface {
 	ReferenceNode
 	FeePricesAtHead(context.Context) (tronoutbound.FeePrices, error)
+	// Spendable sun; a missing account is zero.
+	AccountBalanceAtHead(context.Context, string) (*big.Int, error)
 	EstimateEnergyAtHead(ctx context.Context, owner, contract string, data []byte) (tronoutbound.Energy, error)
 	// The token's dynamic energy factor this maintenance period, in 1/10000.
 	EnergyFactorAtHead(ctx context.Context, contract string) (int64, error)
@@ -148,7 +150,8 @@ type ReferenceNetwork struct {
 	Reference    string
 }
 
-// A native sweep: the source burns its own bandwidth, so amount = ceiling - retain - the bandwidth fee.
+// A native sweep: the source burns its own bandwidth, so amount = ceiling - retain - the bandwidth fee, and the 1 TRX
+// that opens a treasury which holds none: java-tron refuses a transfer that leaves its sender short of either.
 func PriceTronNative(
 	ctx context.Context, node TronPricingRPC, network ReferenceNetwork, holding Holding, now Clock,
 ) (Plan, error) {
@@ -165,7 +168,15 @@ func PriceTronNative(
 		if err != nil {
 			return 0, err
 		}
-		maximumFeeSun, err := TronMaximumFeeSun(TronNativeTransferRequirement(), prices)
+		treasury, err := node.AccountBalanceAtHead(ctx, holding.Treasury)
+		if err != nil {
+			return 0, err
+		}
+		requirement := TronNativeTransferRequirement()
+		if treasury.Sign() == 0 {
+			requirement = TronAccountActivatingTransferRequirement()
+		}
+		maximumFeeSun, err := TronMaximumFeeSun(requirement, prices)
 		if err != nil {
 			return 0, fmt.Errorf("%w: %v", ErrTronPlanningNode, err)
 		}

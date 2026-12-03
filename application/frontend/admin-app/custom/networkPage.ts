@@ -106,6 +106,7 @@ export type AttentionInput = {
   canTopUp: boolean;
   coinOf: (assetId: string) => string | undefined;
   custody: TreasuryNetwork | null;
+  sweep: SweepState | null;
   /** A payout's or a sweep's cases that wait for a person. */
   openCases: number;
   /** Set-aside items of customer addresses whose key derives another address (KEY_MISMATCH), one per address and asset. */
@@ -141,6 +142,10 @@ export function attentionLines(input: AttentionInput): NetworkLine[] {
       tone: "warn",
       topUp: input.canTopUp ? `/receive?${coin ? `coin=${encodeURIComponent(coin)}&` : ""}network=${encodeURIComponent(item.network_id)}` : null,
     });
+  }
+  // Its switch refuses to go off under payouts; this one was off before they were turned on.
+  if (input.sweep?.payouts_need_auto_sweep && !input.sweep.auto_sweep) {
+    lines.push({ key: "auto-sweep", what: "Auto sweep is off", short: "", detail: "Payouts spend the treasury, so deposits must reach it", href: "", tone: "warn" });
   }
   for (const asset of input.custody?.assets ?? []) {
     const offer = countOffer(input.adminUser, asset);

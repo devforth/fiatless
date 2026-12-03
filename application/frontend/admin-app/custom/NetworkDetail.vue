@@ -281,7 +281,7 @@ const flow = computed(() => {
 const lines = computed(() => attentionLines({
   adminUser: user.value, checkpoint: checkpoint.value, history: history.value, shortfalls: shortfalls.value, queued: queued.value,
   canTopUp: canTopUp.value, coinOf: (assetId) => catalog.value.find((entry) => entry.id === assetId)?.coin_id,
-  custody: custody.value, openCases: openCases.value, keyMismatches: keyMismatches.value,
+  custody: custody.value, sweep: sweep.value, openCases: openCases.value, keyMismatches: keyMismatches.value,
   symbolOf: (assetId) => custody.value?.assets.find((asset) => asset.asset_id === assetId)?.symbol ?? "",
   hrefs: {
     payout: (payout) => (can(user.value, "withdrawals:show") ? `${CONSOLE_BASE_URL}/resource/withdrawals/show/${encodeURIComponent(payout)}` : ""),

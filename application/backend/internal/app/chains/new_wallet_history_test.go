@@ -141,6 +141,20 @@ func composedEVMChain(t *testing.T, db *gorm.DB) composedChain {
 func composedTronChain(t *testing.T, db *gorm.DB) composedChain {
 	t.Helper()
 	seedBuiltinBindingNetworks(t, db)
+	chain, err := provisionTronChain(t, db, startTronCompositionNode(t, tronruntime.NileReference),
+		map[string]string{"TRONSCAN_BASE_URL": emptyTronscan(t)})
+	if err != nil {
+		t.Fatalf("provision testnet Tron: %v", err)
+	}
+	return composedChain{
+		networkID: constants.GetTronBlockchainID(models.TronTestnetNile),
+		module:    chain, history: chain.bundle.HistoryTask().Do,
+	}
+}
+
+// A Tronscan that knows no transaction of any account.
+func emptyTronscan(t *testing.T) string {
+	t.Helper()
 	index := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/api/block" {
@@ -151,13 +165,5 @@ func composedTronChain(t *testing.T, db *gorm.DB) composedChain {
 		_ = json.NewEncoder(w).Encode(map[string]any{"total": 0, "data": []any{}})
 	}))
 	t.Cleanup(index.Close)
-	chain, err := provisionTronChain(t, db, startTronCompositionNode(t, tronruntime.NileReference),
-		map[string]string{"TRONSCAN_BASE_URL": index.URL})
-	if err != nil {
-		t.Fatalf("provision testnet Tron: %v", err)
-	}
-	return composedChain{
-		networkID: constants.GetTronBlockchainID(models.TronTestnetNile),
-		module:    chain, history: chain.bundle.HistoryTask().Do,
-	}
+	return index.URL
 }

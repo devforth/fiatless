@@ -874,6 +874,7 @@ func TestPublicAPIErrorMapping(t *testing.T) {
 		{name: "not found", err: repositories.ErrExternalAPINotFound, wantStatus: 404, wantCode: "resource_not_found"},
 		{name: "conflict", err: repositories.ErrExternalAPIConflict, wantStatus: 409, wantCode: "resource_conflict"},
 		{name: "idempotency conflict", err: repositories.ErrIdempotencyConflict, wantStatus: 409, wantCode: "idempotency_key_conflict"},
+		{name: "halted network", err: &repositories.ConflictError{Code: "network_halted", Message: "halted"}, wantStatus: 409, wantCode: "network_halted"},
 		{name: "invalid", err: repositories.ErrExternalAPIInvalid, wantStatus: 400, wantCode: "invalid_request"},
 		{name: "asset unavailable", err: repositories.ErrAssetUnavailable, wantStatus: 422, wantCode: "asset_unavailable"},
 		{name: "amount precision", err: repositories.ErrAmountPrecision, wantStatus: 422, wantCode: "invalid_amount_precision"},

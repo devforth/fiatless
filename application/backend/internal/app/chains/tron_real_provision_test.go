@@ -119,7 +119,7 @@ func tronHeader(number int64, parent []byte) *core.BlockHeader {
 }
 
 // Built in full before it serves: the server reads the node from its own goroutines.
-func serveTronNode(t *testing.T, node *tronCompositionNode, options ...grpc.ServerOption) string {
+func serveTronNode(t *testing.T, node api.WalletServer, options ...grpc.ServerOption) string {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

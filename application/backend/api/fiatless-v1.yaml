@@ -275,9 +275,10 @@ paths:
         with the same `assets`, or again without them, creates nothing and
         answers `200` with the address as it is now and `Idempotent-Replayed`.
         A repeat with other `assets` answers `409` with `resource_conflict`,
-        naming the address. A network this install does not run now answers
-        `503`, as does the call while the operator recovers the install's
-        database after a restore. Keys and seeds are never returned.
+        naming the address. A halted network issues no new address and answers
+        `409` with `network_halted`. A network this install does not run now
+        answers `503`, as does the call while the operator recovers the
+        install's database after a restore. Keys and seeds are never returned.
       x-required-scopes: [wallets:write]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -1427,9 +1428,9 @@ components:
         The key was used for another request, or the resource's state refuses
         the call, as for a payout `external_id` already used with another
         body. The codes are `idempotency_key_conflict` and
-        `resource_conflict`, and on the webhook calls
-        `webhook_endpoint_limit_reached`, `webhook_endpoint_disabled` and
-        `webhook_delivery_not_failed`.
+        `resource_conflict`, on `createWallet` `network_halted`, and on the
+        webhook calls `webhook_endpoint_limit_reached`,
+        `webhook_endpoint_disabled` and `webhook_delivery_not_failed`.
       headers:
         X-Request-ID:
           $ref: '#/components/headers/XRequestID'
@@ -2598,6 +2599,7 @@ components:
         - permission_denied
         - rates_unavailable
         - service_unavailable
+        - network_halted
         - webhook_endpoint_limit_reached
         - webhook_endpoint_disabled
         - webhook_delivery_not_failed
@@ -2616,6 +2618,7 @@ components:
         permission_denied: The key lacks the scope this call needs; ask the operator for one.
         rates_unavailable: Stored rates could not be read; retry later.
         service_unavailable: Something the call needs, such as a network's node, did not answer; retry later.
+        network_halted: The network is halted, so a payment to a new address would not be credited; ask the operator.
         webhook_endpoint_limit_reached: The install has as many active webhook endpoints as it allows; disable one first.
         webhook_endpoint_disabled: The webhook endpoint is disabled, and a disabled one stays so; register its URL again for a new endpoint.
         webhook_delivery_not_failed: Only a `failed` or a `delivered` delivery can be replayed; wait for this one to end.

@@ -145,7 +145,6 @@ func (f EVMFamily) RefusesTheTreasury(ctx context.Context, token Holding) (bool,
 // What Tron planning reads, all at the node's head: Tron serves no historical state.
 type TronNode interface {
 	TronPricingRPC
-	AccountBalanceAtHead(context.Context, string) (*big.Int, error)
 	TRC20BalanceAtHead(ctx context.Context, contract, holder string) (*big.Int, error)
 }
 

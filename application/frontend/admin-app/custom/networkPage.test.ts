@@ -130,7 +130,7 @@ test("Details: Assets first, then one status row, then Sync and Identifiers fold
 
 const base = (extra: Partial<AttentionInput> = {}): AttentionInput => ({
   adminUser: COUNTER, checkpoint: live, history: { status: "completed" }, shortfalls: [], queued: [], canTopUp: true,
-  coinOf: (id) => (id === "btc" ? "coin-btc" : undefined), custody: network([asset()]), openCases: 0, keyMismatches: [],
+  coinOf: (id) => (id === "btc" ? "coin-btc" : undefined), custody: network([asset()]), sweep: null, openCases: 0, keyMismatches: [],
   symbolOf: (id) => (id === "usdt" ? "USDT" : ""),
   hrefs: { payout: (id) => `/p/${id}`, payouts: "/payouts", cases: (tab) => `/cases?tab=${tab}` },
   ...extra,
@@ -203,8 +203,19 @@ const sweepAsset = (id: string, symbol: string, minimum: string | null): SweepAs
   minimum_sweep_amount: minimum, retain_amount: "0", source: minimum ? "default" : null, declined: false, updated_at: "2026-11-21T00:00:00Z",
 });
 const sweep = (assets: SweepAsset[]): SweepState =>
-  ({ network_id: NET, lane_enabled: true, lane_reason: null, auto_sweep: true, interval_minutes: null, opens_now: true,
-    last_sweep_at: "2026-11-17T12:04:00Z", assets });
+  ({ network_id: NET, lane_enabled: true, lane_reason: null, auto_sweep: true, payouts_need_auto_sweep: false, interval_minutes: null,
+    opens_now: true, last_sweep_at: "2026-11-17T12:04:00Z", assets });
+
+// CONSOLE-24: Bitcoin's payouts spend only what its sweeps bring in, and Auto sweep may have been off before they were turned on.
+test("payouts with Auto sweep off are one plain warning; with it on, or with no payouts to fund, there is none", () => {
+  const warned = (auto_sweep: boolean, payouts_need_auto_sweep: boolean) =>
+    attentionLines(base({ sweep: { ...sweep([]), auto_sweep, payouts_need_auto_sweep } })).map((line) => [line.what, line.detail, line.tone]);
+  assert.deepEqual(warned(false, true), [["Auto sweep is off", "Payouts spend the treasury, so deposits must reach it", "warn"]]);
+  assert.deepEqual(warned(true, true), []);
+  assert.deepEqual(warned(false, false), []);
+  const page = readFileSync(new URL("./NetworkDetail.vue", import.meta.url), "utf8");
+  assert.match(page, /attentionLines\(\{[^}]*sweep: sweep\.value/);
+});
 
 test("waiting to be swept is what customer addresses hold of an asset whose total reaches its minimum", () => {
   // The artboard's 0.00042 BTC is under its 0.001 minimum: nothing waits.

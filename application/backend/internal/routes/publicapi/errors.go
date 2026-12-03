@@ -29,7 +29,8 @@ const (
 	errorCodeServiceUnavailable     errorCode = "service_unavailable"
 	// Written by the server's authorization middleware, before any handler runs.
 	errorCodePermissionDenied errorCode = "permission_denied"
-	// The webhook 409s a repositories.ConflictError names.
+	// The 409s a repositories.ConflictError names.
+	errorCodeNetworkHalted               errorCode = "network_halted"
 	errorCodeWebhookEndpointLimitReached errorCode = "webhook_endpoint_limit_reached"
 	errorCodeWebhookEndpointDisabled     errorCode = "webhook_endpoint_disabled"
 	errorCodeWebhookDeliveryNotFailed    errorCode = "webhook_delivery_not_failed"
@@ -102,8 +103,9 @@ func mapError(err error) *codedError {
 	}
 	// Only a code the spec's ErrorCode lists; another reads as resource_conflict.
 	var conflict *repositories.ConflictError
-	if errors.As(err, &conflict) && slices.Contains([]errorCode{errorCodeWebhookEndpointLimitReached,
-		errorCodeWebhookEndpointDisabled, errorCodeWebhookDeliveryNotFailed}, errorCode(conflict.Code)) {
+	if errors.As(err, &conflict) && slices.Contains([]errorCode{errorCodeNetworkHalted,
+		errorCodeWebhookEndpointLimitReached, errorCodeWebhookEndpointDisabled, errorCodeWebhookDeliveryNotFailed},
+		errorCode(conflict.Code)) {
 		return apiError(http.StatusConflict, errorCode(conflict.Code), conflict.Message, err)
 	}
 	mapped := mapStoreError(err)
