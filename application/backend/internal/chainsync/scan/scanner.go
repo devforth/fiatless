@@ -460,21 +460,30 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 // A halt: the node is far below the checkpoint on a chain it did not commit. Nothing moves until an operator acts.
 const NodeHeadBelowCheckpoint = "node_head_below_checkpoint"
 
-// Past the deepest rewind the scanner follows, a head that is not the block this network committed at its position (a
-// position committed before the anchor, or pruned, has none) is on no chain this checkpoint is on; within it, or on the
-// committed block, the node is only behind.
+// Past the deepest rewind the scanner follows, a head that is not the block this network committed at its position, or
+// below every block it holds (a chain that restarted), is on no chain this checkpoint is on. Within it, on the committed
+// block, or at a position Retention pruned (it keeps the oldest block), the node is only behind.
 func (s *Scanner[O]) nodeLostTheChain(ctx context.Context, last int64, head Head) (bool, error) {
 	position, err := persistentPosition(head.Position)
 	if err != nil || last-position <= int64(s.config.MaxReorgDepth) {
 		return false, err
 	}
-	var committed []string
+	var committed struct {
+		Hash  *string `gorm:"column:block_hash"`
+		Below bool    `gorm:"column:below"`
+	}
 	if err := s.db.WithContext(ctx).Raw(`
-		SELECT block_hash FROM chain_blocks WHERE blockchain_id = ? AND position = ? AND status = 'canonical'`,
-		s.config.BlockchainID, position).Scan(&committed).Error; err != nil {
+		SELECT (SELECT block_hash FROM chain_blocks WHERE blockchain_id = ? AND position = ? AND status = 'canonical')
+		           AS block_hash,
+		       EXISTS (SELECT 1 FROM chain_blocks WHERE blockchain_id = ? AND position < ? AND status = 'canonical')
+		           AS below`,
+		s.config.BlockchainID, position, s.config.BlockchainID, position).Scan(&committed).Error; err != nil {
 		return false, fmt.Errorf("read the block committed at the node's head %d: %w", position, err)
 	}
-	return len(committed) != 1 || committed[0] != head.Hash, nil
+	if committed.Hash == nil {
+		return !committed.Below, nil
+	}
+	return *committed.Hash != head.Hash, nil
 }
 
 // The parent is the checkpoint's last block, whose hash the block just named.

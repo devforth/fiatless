@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 199 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 200 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
 # on a database already past a version never runs it), so the
-# NEXT repair starts at version 200.
+# NEXT repair starts at version 201.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -303,6 +303,8 @@ d6cb95a22158173383985edd73dba8e17caef7e46ce735ad8d290f539e9da750  198_statuses_a
 a4d3c0b22db003c76485e62732443e388ce0d54cc0c442c5c9ddfd968d6c5bd7  19_console_roles_carry_their_own_permissions.up.sql
 e22634768cea3b87c088b2f620a75a62731ed66579fda4ec922a62745be7060d  1_networks_assets_projects_wallets.down.sql
 bda8b5c69e6721ba246f15b7260f751b55f86c073fb24a894aab1db80fd6f5d3  1_networks_assets_projects_wallets.up.sql
+4097db24a2cea7366f76f2f8cc12af634401a82aebaf76d4ce55f1b8cad9bdfe  200_every_key_to_a_block_reads_by_index.down.sql
+13b62079a97cd51d7013b9003cfde8db19f497d6ea5cb6cc0be43fcef4870fc8  200_every_key_to_a_block_reads_by_index.up.sql
 85a8031eb5320a26aa386014400188c71a6be6dab1fca6f444475a4ef982d842  20_sweep_hash_checks_follow_the_family.down.sql
 0d017bde0e34c9b641658775b714ef10952c7efed90156fb02c08c528262fc09  20_sweep_hash_checks_follow_the_family.up.sql
 884f125bce33ff1c85d0433048e4f01c07a605cba50872ef286808309fc9c9c1  21_a_terminal_state_carries_its_reason.down.sql

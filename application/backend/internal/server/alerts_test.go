@@ -15,6 +15,7 @@ import (
 	"gorm.io/gorm"
 
 	"fiatless/internal/chainsync/provisioning"
+	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/testutil"
 )
 
@@ -320,11 +321,15 @@ func exportedMetricNames(t *testing.T, ownerDB *gorm.DB) map[string]struct{} {
 	n.sweepPolicy(t)
 	n.deposit(t, n.depositWallet(t), time.Hour)
 	n.payout(t, "broadcast", 2*time.Hour, time.Hour, n.hash())
-	n.checkpoint(t, 5, 20*time.Minute, false)
+	retained := n.checkpoint(t, 5, 20*time.Minute, false)
 	n.sweep(t, n.depositWallet(t), "queued", time.Hour, 0, "", "")
 	testutil.MustExec(t, ownerDB, `INSERT INTO evm_treasury_nonce_drifts (blockchain_id, address, pending_nonce, next_nonce)
 		VALUES (?, ?, 5, 4)`, n.blockchainID, moneyTreasury)
 	runtimeDB := openRuntimeDatabase(t, ownerDB)
+	// The block series exist once a prune has run.
+	if _, err := scan.NewRetention(runtimeDB, n.blockchainID, retained.stream, 1).Prune(context.Background()); err != nil {
+		t.Fatalf("prune the network's blocks: %v", err)
+	}
 	scheduler := seedLaneHeartbeat(t, runtimeDB, "AlertFixtureLane")
 	ready := func(context.Context) readinessReport { return readinessReport{Status: readinessReady} }
 

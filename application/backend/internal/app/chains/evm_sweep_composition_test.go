@@ -158,6 +158,7 @@ func TestEVMSweepLaneStartsOnAFreshDeployment(t *testing.T) {
 		{Name: "canonical-evm-confirmation-" + blockchainID.String()},
 		{Name: "canonical-evm-watchdog-" + blockchainID.String()},
 		{Name: "canonical-evm-custody-evaluation-" + blockchainID.String()},
+		{Name: "canonical-evm-retention-" + blockchainID.String()},
 		{Name: "canonical-evm-treasury-custody-" + blockchainID.String()},
 		{Name: "deposit-reconciliation-" + blockchainID.String()},
 		{Name: "canonical-evm-history-backfill"},

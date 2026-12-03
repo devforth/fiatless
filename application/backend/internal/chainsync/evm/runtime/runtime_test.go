@@ -372,10 +372,12 @@ func TestBundleCompositionIsDeterministicCanonicalAndDefensive(t *testing.T) {
 		"canonical-evm-confirmation-" + lowID.String(),
 		"canonical-evm-watchdog-" + lowID.String(),
 		"canonical-evm-custody-evaluation-" + lowID.String(),
+		"canonical-evm-retention-" + lowID.String(),
 		"canonical-evm-live-" + highID.String(),
 		"canonical-evm-confirmation-" + highID.String(),
 		"canonical-evm-watchdog-" + highID.String(),
 		"canonical-evm-custody-evaluation-" + highID.String(),
+		"canonical-evm-retention-" + highID.String(),
 		"canonical-evm-history-backfill",
 	}
 	tasks := bundle.Tasks()

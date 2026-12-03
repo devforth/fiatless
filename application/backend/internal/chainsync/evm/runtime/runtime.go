@@ -492,7 +492,7 @@ func (b *Bundle) Tasks() []tasks.Task {
 	if !b.Ready() {
 		return nil
 	}
-	out := make([]tasks.Task, 0, len(b.networks)*4+1)
+	out := make([]tasks.Task, 0, len(b.networks)*5+1)
 	for _, configured := range b.networks {
 		network := configured
 		liveCycle := network.poll
@@ -571,7 +571,9 @@ func (b *Bundle) Tasks() []tasks.Task {
 			},
 		})
 		out = append(out, confirmationworker.CustodyTask(
-			"canonical-evm-custody-evaluation-"+network.id.String(), b.processor, network.id))
+			"canonical-evm-custody-evaluation-"+network.id.String(), b.processor, network.id),
+			scan.NewRetention(b.db, network.id, chainevm.Stream, b.reorgDepth).Task(
+				"canonical-evm-retention-"+network.id.String()))
 	}
 	historyCycle := b.historyWorker.Config().PollPeriod
 	out = append(out, tasks.Task{

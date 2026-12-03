@@ -303,6 +303,7 @@ func validateCanonicalEVMTasks(
 		expected["canonical-evm-confirmation-"+networkID.String()] = struct{}{}
 		expected["canonical-evm-watchdog-"+networkID.String()] = struct{}{}
 		expected["canonical-evm-custody-evaluation-"+networkID.String()] = struct{}{}
+		expected["canonical-evm-retention-"+networkID.String()] = struct{}{}
 		expected[treasuryreaders.EVMTaskName(networkID)] = struct{}{}
 		expected[depositrecon.TaskName(networkID)] = struct{}{}
 	}

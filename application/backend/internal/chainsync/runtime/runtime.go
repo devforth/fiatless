@@ -316,6 +316,8 @@ func (b *Bundle[O]) Tasks() []tasks.Task {
 			},
 		},
 		confirmationworker.CustodyTask(prefix+"custody-evaluation-"+networkID.String(), b.processor, networkID),
+		scan.NewRetention(b.db, networkID, b.spec.Stream, b.config.MaxReorgDepth).Task(
+			prefix + "retention-" + networkID.String()),
 	}
 }
 

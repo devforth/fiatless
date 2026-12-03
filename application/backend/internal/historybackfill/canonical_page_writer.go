@@ -114,9 +114,11 @@ func fenceOnTheLiveChain(tx *gorm.DB, job Job, batch canonical.Batch, read []can
 		Position  int64  `gorm:"column:position"`
 		BlockHash string `gorm:"column:block_hash"`
 	}
+	// KEY SHARE: retention skips a locked block, so one the page links (Bitcoin's) is not pruned before it does.
 	if err := tx.Raw(`
 		SELECT position, block_hash FROM chain_blocks
 		 WHERE blockchain_id = ? AND position IN ? AND status = 'canonical'
+		   FOR KEY SHARE
 	`, job.BlockchainID, positions).Scan(&stored).Error; err != nil {
 		return fmt.Errorf("read the live scanner's blocks for a history page: %w", err)
 	}
