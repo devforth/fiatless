@@ -396,6 +396,7 @@ const MOVED: Record<string, [string, LatestRow["tone"], LatestRow["icon"]]> = {
 const STATES: Record<Exclude<LatestKind, "sweep">, Record<string, [string, LatestRow["tone"], LatestRow["icon"]]>> = {
   payment: MOVED,
   payout: {
+    needs_approval: ["To approve", "warn", "clock"],
     queued: ["Queued", "ok", "clock"], signing: ["Signing", "ok", "clock"], broadcast: ["Sent", "ok", "clock"],
     confirming: ["Confirming", "ok", "clock"], confirmed: ["Confirmed", "good", "check"], failed: ["Failed", "bad", "cross"],
   },

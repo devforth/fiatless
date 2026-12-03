@@ -4,6 +4,7 @@ import test from "node:test";
 import { parse } from "yaml";
 
 import { FUNDING_REASONS } from "./chainStatus.js";
+import { latestRows } from "./homeBalances.js";
 import { NOT_SETTLED } from "./treasuryCount.js";
 import { PAYOUT_FAILURE_CODES, PAYOUT_WAITING_REASONS, withdrawalView } from "./withdrawalState.js";
 
@@ -31,5 +32,16 @@ test("a failed payout reads its cause in words, never its code", () => {
   for (const failure_code of merchant.PayoutFailureCode.enum as string[]) {
     const view = withdrawalView({ status: "failed", failure_code });
     assert.ok(view.reason && !view.reason.includes(failure_code) && !view.why.includes("No description"), failure_code);
+  }
+});
+
+test("a payout on Home's Latest reads its status in words, never the stored one", () => {
+  // Only the API answers reorged: the payouts table, which Home reads, cannot hold it.
+  const statuses = (merchant.PayoutStatus.enum as string[]).filter((status) => status !== "reorged");
+  assert.ok(statuses.length >= 7, `read ${statuses.length} payout statuses`);
+  for (const state of statuses) {
+    const [row] = latestRows([{ kind: "payout", item: { id: "w", network_id: "n", chain_name: "Tron", network: "NILE",
+      symbol: "TRX", amount: "1", state, at: "2026-12-03T10:00:00Z" } }], Date.parse("2026-12-03T11:00:00Z"));
+    assert.notEqual(row.word, state);
   }
 });
