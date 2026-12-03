@@ -56,10 +56,10 @@ func (n *totalsNetwork) land(t *testing.T, db *gorm.DB, hash string, position in
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state, succeeded,
-			effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+			effective_policy_id, effective_policy_version, required_confirmation_count,
 			current_confirmation_count, remaining_confirmation_count, progress_percent, required_position, confirmed_at,
 			confirmation_calculated_at, scanner_stale)
-		VALUES (?, ?, ?, ?, ?, ?, 'confirmed', true, ?, ?, 'count', 1, 1, 0, 100, ?, now(), now(), false)`,
+		VALUES (?, ?, ?, ?, ?, ?, 'confirmed', true, ?, ?, 1, 1, 0, 100, ?, now(), now(), false)`,
 		landed, n.network, hash, n.blocks[position], position, n.hash(position), n.policyID, n.policyVersion, position)
 	return landed
 }
@@ -148,10 +148,9 @@ func TestAReadingWaitsForEachLandedPayoutUntilItSettles(t *testing.T) {
 			testutil.MustExec(t, tx, `
 				INSERT INTO withdrawals (
 					id, blockchain_id, chain_asset_id, amount, destination_type,
-					destination_address, fee_policy, status, next_attempt_at, failure_code, failure_message,
-					failure_retryable, completed_at, requested_by, external_id)
+					destination_address, fee_policy, status, next_attempt_at, failure_code, failure_message, completed_at, requested_by, external_id)
 				VALUES (?, ?, ?, 1, 'address', 'TTotalsPayoutDestination0000000001', 'normal',
-				        'failed', NULL, 'attempts_exhausted', 'it failed', false, now(), 'landings-test', gen_random_uuid()::text)`,
+				        'failed', NULL, 'attempts_exhausted', 'it failed', now(), 'landings-test', gen_random_uuid()::text)`,
 				failed, n.network, n.native)
 		})
 		testutil.WithTriggersDisabled(t, n.db, "signed_transaction_intents", func(tx *gorm.DB) {

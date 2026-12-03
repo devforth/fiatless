@@ -49,12 +49,12 @@ func newCanonicalIngestFixture(t *testing.T) canonicalIngestFixture {
 	if err := db.Omit(clause.Associations).Create(&models.DepositWallet{
 		ID: walletID, BlockchainID: asset.NetworkID,
 		WalletID: &walletID, ExternalID: "canonical-ingest-" + walletID.String(),
-		RequestedAddressType: "evm_hex", ActualAddressType: stringPtr("evm_hex"),
+		ActualAddressType: stringPtr("evm_hex"),
 		Address:           stringPtr("0x" + strings.Repeat("22", 20)),
 		Status:            models.DepositWalletStatusActive,
 		HistorySyncStatus: models.DepositHistorySyncStatusPending,
-		MaxAttempts:       10, RequestedBy: "canonical-ingest-test", CompletedAt: &now,
-		CreatedAt: now, UpdatedAt: now,
+		RequestedBy:       "canonical-ingest-test",
+		CreatedAt:         now, UpdatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed active deposit wallet: %v", err)
 	}
@@ -85,17 +85,15 @@ func (f canonicalIngestFixture) insertHistoryJob(t *testing.T, stream string, in
 	id := uuid.New()
 	now := time.Now().UTC()
 	err := f.db.Transaction(func(tx *gorm.DB) error {
-		boundaryCapturedAt := time.Now().UTC()
 		job := models.HistoryBackfillJob{
 			ID: id, WalletID: f.walletID,
 			BlockchainID:    f.blockchainID,
 			DepositWalletID: &f.walletID,
 			Provider:        "etherscan_v2", Stream: stream, Generation: 1,
 			FrozenUpperBoundary: datatypes.JSON([]byte(`{"position":100,"block_hash":"0xblock100"}`)),
-			BoundaryCapturedAt:  &boundaryCapturedAt,
 			OpaqueCursor:        datatypes.JSON([]byte(`{}`)), AllowlistRevision: 1,
 			Status:      models.HistoryBackfillJobStatusPending,
-			MaxAttempts: 10, NextAttemptAt: &now, CreatedAt: now, UpdatedAt: now,
+			MaxAttempts: 10, NextAttemptAt: &now, CreatedAt: now,
 		}
 		if err := tx.Omit(clause.Associations).Create(&job).Error; err != nil {
 			return err
@@ -135,8 +133,8 @@ func TestCanonicalHistoryJobOwnershipAndImmutableAssetSnapshot(t *testing.T) {
 	unbounded := job
 	unbounded.ID = uuid.New()
 	unbounded.Stream = "unbounded"
-	unbounded.FrozenUpperBoundary, unbounded.BoundaryCapturedAt = nil, nil
-	unbounded.CreatedAt, unbounded.UpdatedAt = time.Time{}, time.Time{}
+	unbounded.FrozenUpperBoundary = nil
+	unbounded.CreatedAt = time.Time{}
 	err := fixture.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Omit(clause.Associations).Create(&unbounded).Error; err != nil {
 			return err
@@ -158,7 +156,7 @@ func TestCanonicalHistoryJobOwnershipAndImmutableAssetSnapshot(t *testing.T) {
 	}
 	if err := fixture.db.Model(&models.HistoryBackfillJobAsset{}).
 		Where("history_backfill_job_id = ?", jobID).
-		Update("created_at", time.Now()).Error; err == nil || !strings.Contains(err.Error(), "immutable") {
+		Update("chain_asset_id", uuid.New()).Error; err == nil || !strings.Contains(err.Error(), "immutable") {
 		t.Fatalf("history asset mutation error = %v", err)
 	}
 
@@ -231,8 +229,7 @@ func TestCanonicalObservationAndConflictEvidenceAreFenced(t *testing.T) {
 	invalidConflict := models.ChainIngestConflict{
 		ID: uuid.New(), BlockchainID: fixture.blockchainID, EventKey: event.EventKey,
 		IncumbentSource: models.ChainEventSourceIndexer, ObservedSource: models.ChainEventSourceNode,
-		IncumbentContentHash: digest[:], ObservedContentHash: digest[:],
-		Status: models.ChainIngestConflictStatusOpen, Details: datatypes.JSON([]byte(`{}`)),
+		IncumbentContentHash: digest[:], ObservedContentHash: digest[:], Details: datatypes.JSON([]byte(`{}`)),
 	}
 	if err := fixture.db.Omit(clause.Associations).Create(&invalidConflict).Error; err == nil {
 		t.Fatal("conflict with identical digests unexpectedly succeeded")
@@ -245,18 +242,21 @@ func TestCanonicalObservationAndConflictEvidenceAreFenced(t *testing.T) {
 	if err := fixture.db.Omit(clause.Associations).Create(&conflict).Error; err != nil {
 		t.Fatalf("insert ingest conflict: %v", err)
 	}
-	resolvedAt := time.Now().UTC()
-	if err := fixture.db.Model(&models.ChainIngestConflict{}).
-		Where("id = ?", conflict.ID).Updates(map[string]any{
-		"status": "resolved", "resolved_at": resolvedAt,
-		"resolved_by": "operator:test", "resolution": "node evidence accepted",
-	}).Error; err != nil {
-		t.Fatalf("resolve ingest conflict: %v", err)
+	// Evidence the runtime only appends: one row an event, never changed or removed.
+	duplicate := conflict
+	duplicate.ID = uuid.New()
+	if err := fixture.db.Omit(clause.Associations).Create(&duplicate).Error; err == nil {
+		t.Fatal("a second conflict for one event unexpectedly succeeded")
+	} else if got := postgresConstraint(err); got != "uq_chain_ingest_conflicts_event" {
+		t.Fatalf("a second conflict for one event was refused by %q, want uq_chain_ingest_conflicts_event: %v", got, err)
 	}
-	if err := fixture.db.Model(&models.ChainIngestConflict{}).
-		Where("id = ?", conflict.ID).Update("resolution", "changed").Error; err == nil ||
-		!strings.Contains(err.Error(), "immutable") {
-		t.Fatalf("resolved conflict mutation error = %v", err)
+	var mutable bool
+	if err := fixture.db.Raw(`SELECT has_table_privilege('fiatless_runtime', 'public.chain_ingest_conflicts', 'UPDATE')
+		OR has_table_privilege('fiatless_runtime', 'public.chain_ingest_conflicts', 'DELETE')`).Scan(&mutable).Error; err != nil {
+		t.Fatal(err)
+	}
+	if mutable {
+		t.Fatal("the runtime may change or remove ingest conflict evidence")
 	}
 
 	if bytes.Equal(digest[:], otherDigest[:]) {

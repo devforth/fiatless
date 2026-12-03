@@ -420,7 +420,7 @@ var stalledLanes = []struct {
 	{
 		lane: "history",
 		waiting: `SELECT min(created_at) FROM history_backfill_jobs WHERE blockchain_id = network.id
-		             AND status IN ('pending', 'retry')`,
+		             AND status = 'pending'`,
 		progressed: `SELECT max(completed_at) FROM history_backfill_jobs WHERE blockchain_id = network.id
 		                AND status = 'completed'`,
 	},

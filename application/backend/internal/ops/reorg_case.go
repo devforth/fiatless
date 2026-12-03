@@ -154,7 +154,7 @@ func failPayoutReorgedOut(
 	}
 	failed := tx.Exec(`
 		UPDATE withdrawals
-		   SET status = 'failed', failure_code = ?, failure_message = ?, failure_retryable = FALSE,
+		   SET status = 'failed', failure_code = ?, failure_message = ?,
 		       completed_at = clock_timestamp(), updated_at = clock_timestamp()
 		 WHERE id = ? AND status = 'confirmed'`, OperatorFailedCode, reorgedOutMessage, withdrawalID)
 	if failed.Error != nil {

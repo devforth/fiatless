@@ -59,11 +59,10 @@ func TestTheEvaluationReadsOnlyTheLandingsStillWaiting(t *testing.T) {
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state, succeeded,
-			effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+			effective_policy_id, effective_policy_version, required_confirmation_count,
 			current_confirmation_count, remaining_confirmation_count, progress_percent, required_position, confirmed_at,
 			confirmation_calculated_at, scanner_stale)
-		SELECT md5('landings-scale-t' || i)::uuid, ?, 'c' || lpad(to_hex(i), 63, '0'), ?, 20, ?, 'confirmed', true, ?, ?,
-		       'count', 1, 1, 0, 100, 20, now(), now(), false
+		SELECT md5('landings-scale-t' || i)::uuid, ?, 'c' || lpad(to_hex(i), 63, '0'), ?, 20, ?, 'confirmed', true, ?, ?, 1, 1, 0, 100, 20, now(), now(), false
 		  FROM generate_series(1, ?) AS i`,
 		n.network, n.blocks[20], n.hash(20), n.policyID, n.policyVersion, settledPayouts)
 	var listed int
@@ -175,11 +174,11 @@ func TestALandingAndItsIntentFindEachOtherByHashOnStaleStatistics(t *testing.T) 
 		testutil.MustExec(t, tx, `
 			INSERT INTO chain_transactions (
 				id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state, succeeded,
-				effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+				effective_policy_id, effective_policy_version, required_confirmation_count,
 				current_confirmation_count, remaining_confirmation_count, progress_percent, required_position,
 				confirmed_at, confirmation_calculated_at, scanner_stale)
 			SELECT md5('landings-probe-t' || i)::uuid, ?, 'd' || lpad(to_hex(i), 63, '0'), ?, 20, ?, 'confirmed', true,
-			       ?, ?, 'count', 1, 1, 0, 100, 20, now(), now(), false
+			       ?, ?, 1, 1, 0, 100, 20, now(), now(), false
 			  FROM generate_series(?::int, ?::int) AS i`,
 			n.network, n.blocks[20], n.hash(20), n.policyID, n.policyVersion, from, to)
 	}
@@ -217,11 +216,11 @@ func TestALandingAndItsIntentFindEachOtherByHashOnStaleStatistics(t *testing.T) 
 		testutil.MustExec(t, tx, `
 			INSERT INTO chain_transactions (
 				id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state, succeeded,
-				effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+				effective_policy_id, effective_policy_version, required_confirmation_count,
 				current_confirmation_count, remaining_confirmation_count, progress_percent, required_position,
 				confirmed_at, confirmation_calculated_at, scanner_stale)
 			SELECT md5('landings-probe-foreign' || i)::uuid, ?, 'e' || lpad(to_hex(i), 63, '0'), ?, 20, ?, 'confirmed',
-			       true, ?, ?, 'count', 1, 1, 0, 100, 20, now(), now(), false
+			       true, ?, ?, 1, 1, 0, 100, 20, now(), now(), false
 			  FROM generate_series(1, 300) AS i`,
 			n.network, n.blocks[20], n.hash(20), n.policyID, n.policyVersion)
 	})
@@ -349,11 +348,11 @@ func TestALandingInsideTheIndexTieWindowFindsItsIntentByHash(t *testing.T) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO chain_transactions (
 				id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state, succeeded,
-				effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+				effective_policy_id, effective_policy_version, required_confirmation_count,
 				current_confirmation_count, remaining_confirmation_count, progress_percent, required_position,
 				confirmed_at, confirmation_calculated_at, scanner_stale)
 			SELECT md5('landings-probe-t' || i)::uuid, ?, 'd' || lpad(to_hex(i), 63, '0'), ?, 20, ?, 'confirmed', true,
-			       ?, ?, 'count', 1, 1, 0, 100, 20, now(), now(), false
+			       ?, ?, 1, 1, 0, 100, 20, now(), now(), false
 			  FROM generate_series(1, ?::int) AS i`,
 			n.network, n.blocks[20], n.hash(20), n.policyID, n.policyVersion, payouts)
 	})

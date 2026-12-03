@@ -260,8 +260,8 @@ func seedConsumedNonceLane(t *testing.T) consumedNonceLane {
 	anchorID := uuid.New()
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time,
-		                          status, finality, created_at, updated_at)
-		VALUES (?, ?, 15, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
+		                          status, created_at, updated_at)
+		VALUES (?, ?, 15, ?, ?, now(), 'canonical', now(), now())`,
 		anchorID, blockchainID, node.hashAt(15), node.hashAt(14))
 	testutil.MustExec(t, db, `
 		UPDATE chain_sync_checkpoints

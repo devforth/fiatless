@@ -14,7 +14,6 @@ import (
 	evmruntime "fiatless/internal/chainsync/evm/runtime"
 	"fiatless/internal/chainsync/evm/runtimeconfig"
 	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/models"
 	"fiatless/internal/tasks"
 	"fiatless/internal/testutil"
 
@@ -55,7 +54,7 @@ func provisionCatchUpRuntime(
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
 	blockchainID := uuid.New()
-	fixture := seedRuntimeNetwork(t, db, blockchainID, 1, models.ConfirmationPolicyModeCount)
+	fixture := seedRuntimeNetwork(t, db, blockchainID, 1)
 	node := &blockLogNode{fakeNode: fixture.node, requested: map[uint64]int{}}
 	network := fixture.network
 	network.Node = node
@@ -159,7 +158,7 @@ func TestTheLiveScannerDoesNotReadTheHeadForEveryBlockBehindIt(t *testing.T) {
 func TestAnOutOfRangeScannerKnobLeavesOnlyItsNetworkOut(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	blockchainID := uuid.New()
-	fixture := seedRuntimeNetwork(t, db, blockchainID, 1, models.ConfirmationPolicyModeCount)
+	fixture := seedRuntimeNetwork(t, db, blockchainID, 1)
 	for _, depth := range []int{-1, runtimeconfig.MaximumLivePrefetchDepth + 1} {
 		network := fixture.network
 		network.PrefetchDepth = depth
@@ -319,7 +318,7 @@ func TestARunCutByAShutdownNamesNothing(t *testing.T) {
 func TestAnOutOfRangeScannerPollLeavesOnlyItsNetworkOut(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	blockchainID := uuid.New()
-	fixture := seedRuntimeNetwork(t, db, blockchainID, 1, models.ConfirmationPolicyModeCount)
+	fixture := seedRuntimeNetwork(t, db, blockchainID, 1)
 	for _, poll := range []time.Duration{-time.Second, runtimeconfig.DefaultScannerPollInterval + time.Nanosecond} {
 		network := fixture.network
 		network.ScannerPollInterval = poll

@@ -157,35 +157,20 @@ type ChainAssetState struct {
 }
 
 type DepositWallet struct {
-	ID                          uuid.UUID `gorm:"type:uuid;primaryKey"`
-	BlockchainID                uuid.UUID `gorm:"type:uuid"`
-	WalletID                    *uuid.UUID
-	ExternalID                  string
-	RequestedAddressType        string
-	AcceptsAllAssets            bool
-	ActualAddressType           *string
-	Address                     *string
-	Status                      DepositWalletStatus
-	HistorySyncStatus           DepositHistorySyncStatus
-	HistorySyncFailureCode      *string
-	HistorySyncFailureMessage   *string
-	HistorySyncFailureRetryable *bool
-	HistorySyncCompletedAt      *time.Time
+	ID                        uuid.UUID `gorm:"type:uuid;primaryKey"`
+	BlockchainID              uuid.UUID `gorm:"type:uuid"`
+	WalletID                  *uuid.UUID
+	ExternalID                string
+	AcceptsAllAssets          bool
+	ActualAddressType         *string
+	Address                   *string
+	Status                    DepositWalletStatus
+	HistorySyncStatus         DepositHistorySyncStatus
+	HistorySyncFailureCode    *string
+	HistorySyncFailureMessage *string
+	HistorySyncCompletedAt    *time.Time
 	// The position the address's history must cover from: nothing on chain predates an address created here.
 	HistoryFloorPosition *int64
-	AttemptCount         int
-	MaxAttempts          int
-	NextAttemptAt        *time.Time
-	LastAttemptAt        *time.Time
-	LeaseOwner           *string
-	LeaseAcquiredAt      *time.Time
-	LeaseExpiresAt       *time.Time
-	LastError            *string
-	LastErrorAt          *time.Time
-	FailureCode          *string
-	FailureMessage       *string
-	FailureRetryable     *bool
-	CompletedAt          *time.Time
 	RequestedBy          string
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
@@ -211,7 +196,6 @@ type Withdrawal struct {
 	DestinationType    WithdrawalDestinationType
 	DestinationAddress string
 	DestinationTag     *int64
-	DestinationMemo    *string
 	FeePolicy          WithdrawalFeePolicy
 	Status             WithdrawalStatus
 	ChainTransactionID *uuid.UUID
@@ -227,7 +211,6 @@ type Withdrawal struct {
 	LastErrorAt        *time.Time
 	FailureCode        *string
 	FailureMessage     *string
-	FailureRetryable   *bool
 	RequestedBy        string
 	ExternalID         *string
 	BroadcastAt        *time.Time

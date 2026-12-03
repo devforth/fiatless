@@ -69,7 +69,7 @@ func TestATransientDatabaseErrorSchedulesARetryNotAFailure(t *testing.T) {
 	`, depositWalletID).Scan(&job).Error; err != nil {
 		t.Fatalf("read the job: %v", err)
 	}
-	if job.Status != "retry" || job.AttemptCount != 1 ||
+	if job.Status != "pending" || job.AttemptCount != 1 ||
 		job.LastError != "history backfill failed with code history_tron_database_unavailable" {
 		t.Fatalf("job after a database error = %+v, want retry/1 with the database code", job)
 	}
@@ -77,10 +77,9 @@ func TestATransientDatabaseErrorSchedulesARetryNotAFailure(t *testing.T) {
 	if err := db.First(&deposit, "id = ?", depositWalletID).Error; err != nil {
 		t.Fatalf("read the deposit wallet: %v", err)
 	}
-	if deposit.HistorySyncStatus != models.DepositHistorySyncStatusRunning ||
-		deposit.HistorySyncFailureRetryable != nil || deposit.HistorySyncFailureCode != nil {
-		t.Fatalf("wallet after a database error = %q retryable=%v code=%v, want running with no failure recorded",
-			deposit.HistorySyncStatus, deposit.HistorySyncFailureRetryable, deposit.HistorySyncFailureCode)
+	if deposit.HistorySyncStatus != models.DepositHistorySyncStatusRunning || deposit.HistorySyncFailureCode != nil {
+		t.Fatalf("wallet after a database error = %q code=%v, want running with no failure recorded",
+			deposit.HistorySyncStatus, deposit.HistorySyncFailureCode)
 	}
 
 	// The retry is due after 1ms of database time; the next delivery must complete the wallet.

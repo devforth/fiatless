@@ -18,9 +18,8 @@ import (
 func (f *outboundFixture) quietBlock(t *testing.T, position int64, afterOpening string) {
 	t.Helper()
 	mustExec(t, f.db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		SELECT ?, ?, ?, ?, ?, hold.opened_at + ?::interval, 'canonical', 'finalized'
-		  FROM recovery_holds AS hold WHERE hold.accepted_at IS NULL`,
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		SELECT ?, ?, ?, ?, ?, hold.opened_at + ?::interval, 'canonical' FROM recovery_holds AS hold WHERE hold.accepted_at IS NULL`,
 		uuid.New(), f.blockchainID, position, fmt.Sprintf("%062x%02x", 0xb7, position),
 		strings.Repeat("b8", 32), afterOpening)
 }
@@ -58,11 +57,11 @@ func TestTheRecoveryMempoolReadingRunsOnAQuietNetwork(t *testing.T) {
 				mustExec(t, f.db, `
 					INSERT INTO chain_transactions (
 						id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state,
-						effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+						effective_policy_id, effective_policy_version, required_confirmation_count,
 						current_confirmation_count, remaining_confirmation_count, progress_percent,
 						confirmation_calculated_at, scanner_stale)
 					SELECT ?, model.blockchain_id, ?, block.id, block.position, block.block_hash, 'detected',
-					       model.effective_policy_id, model.effective_policy_version, 'count', 1, 0, 1, 0, now(), false
+					       model.effective_policy_id, model.effective_policy_version, 1, 0, 1, 0, now(), false
 					  FROM chain_transactions AS model
 					  JOIN chain_blocks AS block ON block.blockchain_id = model.blockchain_id AND block.position = 7
 					 WHERE model.id = ?`, pending, strings.Repeat("c8", 32), f.chainTxID)
@@ -145,10 +144,9 @@ func TestTheRecoveryReadingsDueRuleReadsOnlyWhatTheIngesterDoesNotHold(t *testin
 		f.quietBlock(t, position, "-1 hour")
 	}
 	mustExec(t, f.db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
 		SELECT gen_random_uuid(), ?, 5 + i, lpad(to_hex(3103784960 + i), 64, '0'), repeat('b8', 32),
-		       hold.opened_at - interval '1 minute', 'canonical', 'finalized'
-		  FROM recovery_holds AS hold, generate_series(1, ?) AS i WHERE hold.accepted_at IS NULL`,
+		       hold.opened_at - interval '1 minute', 'canonical' FROM recovery_holds AS hold, generate_series(1, ?) AS i WHERE hold.accepted_at IS NULL`,
 		f.blockchainID, quiet)
 	f.quietBlock(t, 6+quiet, "6 minutes")
 	// Confirmed ones over blocks 1 to 5, as a chain's history is; detected ones in the newest block.
@@ -156,13 +154,13 @@ func TestTheRecoveryReadingsDueRuleReadsOnlyWhatTheIngesterDoesNotHold(t *testin
 		mustExec(t, f.db, `
 			INSERT INTO chain_transactions (
 				id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state,
-				effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+				effective_policy_id, effective_policy_version, required_confirmation_count,
 				current_confirmation_count, remaining_confirmation_count, progress_percent, confirmed_at,
 				confirmation_calculated_at, scanner_stale)
 			SELECT gen_random_uuid(), model.blockchain_id,
 			       encode(sha256((?::boolean::text || i)::bytea), 'hex'), block.id, block.position,
 			       block.block_hash, CASE WHEN ? THEN 'confirmed' ELSE 'detected' END, model.effective_policy_id,
-			       model.effective_policy_version, 'count', 1, CASE WHEN ? THEN 1 ELSE 0 END,
+			       model.effective_policy_version, 1, CASE WHEN ? THEN 1 ELSE 0 END,
 			       CASE WHEN ? THEN 0 ELSE 1 END, CASE WHEN ? THEN 100 ELSE 0 END,
 			       CASE WHEN ? THEN now() END, now(), false
 			  FROM chain_transactions AS model, generate_series(1, ?) AS i

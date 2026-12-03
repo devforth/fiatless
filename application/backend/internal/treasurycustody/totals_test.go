@@ -167,17 +167,17 @@ func seedTotalsNetwork(t *testing.T, namespace, mainWallet string, ours []string
 	}
 	n.depositID = uuid.New()
 	testutil.MustExec(t, db, `
-		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, requested_address_type,
-		    actual_address_type, address, status, next_attempt_at, completed_at, requested_by)
-		SELECT ?, ?, id, 'totals-customer', 'default', 'default', address, 'active', NULL, now(), 'custody-totals-test'
+		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id,
+		    actual_address_type, address, status, requested_by)
+		SELECT ?, ?, id, 'totals-customer', 'default', address, 'active', 'custody-totals-test'
 		  FROM wallets WHERE meta_id = ? AND "index" = 1`, n.depositID, n.network, metaID)
 	testutil.MustExec(t, db, `INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id) VALUES (?, ?, ?)`,
 		n.account, n.network, n.native)
 	for position := int64(1); position <= 40; position++ {
 		n.blocks[position] = uuid.New()
 		testutil.MustExec(t, db, `
-			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-			VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'confirmed')`,
+			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+			VALUES (?, ?, ?, ?, ?, now(), 'canonical')`,
 			n.blocks[position], n.network, position, n.hash(position), n.hash(position-1))
 	}
 	// Postings here are the ledger's shapes without the lanes that make them: the reference check is the lanes'.
@@ -215,10 +215,10 @@ func (n *totalsNetwork) movement(t *testing.T, db *gorm.DB) {
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state, succeeded,
-			effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+			effective_policy_id, effective_policy_version, required_confirmation_count,
 			current_confirmation_count, remaining_confirmation_count, progress_percent, required_position, confirmed_at,
 			confirmation_calculated_at, scanner_stale)
-		VALUES (?, ?, ?, ?, ?, ?, 'confirmed', true, ?, ?, 'count', 1, 1, 0, 100, ?, now(), now(), false)`,
+		VALUES (?, ?, ?, ?, ?, ?, 'confirmed', true, ?, ?, 1, 1, 0, 100, ?, now(), now(), false)`,
 		txID, n.network, txHash, n.blocks[position], position, n.hash(position), n.policyID, n.policyVersion, position)
 	var at any = position
 	if n.rng.IntN(8) == 0 {
@@ -339,10 +339,10 @@ func (n *totalsNetwork) settle(t *testing.T, db *gorm.DB) {
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state, succeeded,
-			effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+			effective_policy_id, effective_policy_version, required_confirmation_count,
 			current_confirmation_count, remaining_confirmation_count, progress_percent, required_position, confirmed_at,
 			reverted_at, confirmation_calculated_at, scanner_stale)
-		VALUES (?, ?, ?, ?, ?, ?, ?, true, ?, ?, 'count', 1, ?, ?, ?, ?, `+confirmed+`, `+reverted+`, now(), false)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, true, ?, ?, 1, ?, ?, ?, ?, `+confirmed+`, `+reverted+`, now(), false)`,
 		landed, n.network, fmt.Sprintf("%064x", 0xbeef0000+n.seq), block, inclusion, hash, state,
 		n.policyID, n.policyVersion, map[string]int{"confirmed": 1}[state], 1-map[string]int{"confirmed": 1}[state],
 		100*map[string]int{"confirmed": 1}[state], inclusion)

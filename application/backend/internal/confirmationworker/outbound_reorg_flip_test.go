@@ -434,7 +434,7 @@ const confirmInPlace = `
 const failPayout = `
 	UPDATE withdrawals
 	   SET status = 'failed', failure_code = 'protocol_execution_failed', failure_message = 'failed on re-inclusion',
-	       failure_retryable = FALSE, completed_at = clock_timestamp(), updated_at = clock_timestamp()
+	       completed_at = clock_timestamp(), updated_at = clock_timestamp()
 	 WHERE id = ?`
 
 // Runs steps as the lane's role in one transaction it then rolls back; returns the last step's error.
@@ -481,17 +481,17 @@ func TestASettledPayoutChangesOutcomeOnlyWithItsReinclusion(t *testing.T) {
 		{"with its hash changed too", flipped, []func(tx *gorm.DB) error{
 			exec(confirmInPlace, flipped.transactionID),
 			exec(`UPDATE withdrawals SET status = 'failed', failure_code = 'protocol_execution_failed',
-			       failure_message = 'x', failure_retryable = FALSE, tx_hash = tx_hash || '0' WHERE id = ?`,
+			       failure_message = 'x', tx_hash = tx_hash || '0' WHERE id = ?`,
 				flipped.withdrawalID)}},
 		{"to a failure of another kind", flipped, []func(tx *gorm.DB) error{
 			exec(confirmInPlace, flipped.transactionID),
 			exec(`UPDATE withdrawals SET status = 'failed', failure_code = 'insufficient_balance',
-			       failure_message = 'x', failure_retryable = FALSE WHERE id = ?`, flipped.withdrawalID)}},
+			       failure_message = 'x' WHERE id = ?`, flipped.withdrawalID)}},
 		// The door's code, which only bytes that can land no more admit.
 		{"as failed by an operator", flipped, []func(tx *gorm.DB) error{
 			exec(confirmInPlace, flipped.transactionID),
 			exec(`UPDATE withdrawals SET status = 'failed', failure_code = 'failed_by_operator',
-			       failure_message = 'x', failure_retryable = FALSE WHERE id = ?`, flipped.withdrawalID)}},
+			       failure_message = 'x' WHERE id = ?`, flipped.withdrawalID)}},
 		{"in its completion time alone", same, []func(tx *gorm.DB) error{
 			exec(confirmInPlace, same.transactionID),
 			exec(`UPDATE withdrawals SET completed_at = clock_timestamp(), updated_at = clock_timestamp() WHERE id = ?`,
@@ -544,7 +544,7 @@ func TestAReleasedHoldIsConsumedOnlyByAReinclusionThatSucceeded(t *testing.T) {
 	writeAsScanner(t, f.db, f.blockchainID, f.payoutAt(t, 70, 765_000, true))
 	confirmPayout := exec(`
 		UPDATE withdrawals
-		   SET status = 'confirmed', failure_code = NULL, failure_message = NULL, failure_retryable = NULL,
+		   SET status = 'confirmed', failure_code = NULL, failure_message = NULL,
 		       updated_at = clock_timestamp()
 		 WHERE id = ?`, f.withdrawalID)
 	err = tryAsRuntime(t, f.db, append([]func(tx *gorm.DB) error{exec(confirmInPlace, f.transactionID)},

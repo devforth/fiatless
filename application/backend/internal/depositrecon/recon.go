@@ -1050,9 +1050,9 @@ var pairSQL = `
 	  FROM deposit_balance_readings AS reading
 	  -- The pair waits while the wallet's history is walked.
 	  CROSS JOIN LATERAL (` + ownerOf + `) AS owner
-	  -- Blocks past the reading's own before a count policy confirms it; a finality phase is read final.
+	  -- Blocks past the reading's own before its policy's count confirms it.
 	  CROSS JOIN LATERAL (
-	      SELECT COALESCE(max(policy.required_confirmation_count - 1) FILTER (WHERE policy.mode = 'count'), 0) AS blocks
+	      SELECT COALESCE(max(policy.required_confirmation_count - 1), 0) AS blocks
 	        FROM confirmation_policy_heads AS head
 	        JOIN confirmation_policies AS policy
 	          ON policy.id = head.policy_id AND policy.version = head.policy_version

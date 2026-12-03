@@ -118,8 +118,8 @@ func newTronScannerFixture(t *testing.T) tronScannerFixture {
 		},
 		&models.ConfirmationPolicy{
 			ID: policyID, BlockchainID: blockchainID, Version: 1,
-			Mode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &required,
-			CreatedBy: "tron-live-test", ChangeReason: "test policy",
+			RequiredConfirmationCount: &required,
+			CreatedBy:                 "tron-live-test", ChangeReason: "test policy",
 			CreatedAt: now.Add(-time.Second), ActivatedAt: now,
 		},
 		&models.ConfirmationPolicyHead{

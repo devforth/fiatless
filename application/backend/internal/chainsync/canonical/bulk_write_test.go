@@ -66,13 +66,13 @@ func seedBulkFixture(t *testing.T) *bulkFixture {
 		VALUES (?, ?, ?, 1, 'm/44''/60''/0''/0/1', now(), now())`, f.walletID, f.deposit, metaID)
 	testutil.MustExec(t, db, `
 		INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type,
-			address, status, next_attempt_at, completed_at, requested_by
-		) VALUES (?, ?, ?, 'bulk-customer', 'evm_hex', 'evm_hex', ?, 'active', NULL, now(), 'bulk-write-test')`,
+			id, blockchain_id, wallet_id, external_id, actual_address_type,
+			address, status, requested_by
+		) VALUES (?, ?, ?, 'bulk-customer', 'evm_hex', ?, 'active', 'bulk-write-test')`,
 		f.depositID, f.blockchainID, f.walletID, f.deposit)
 	testutil.MustExec(t, db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		VALUES (?, ?, 100, ?, ?, now(), 'canonical', 'provisional')`,
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, 100, ?, ?, now(), 'canonical')`,
 		f.blockID, f.blockchainID, f.blockHash, "0x"+strings.Repeat("b0", 32))
 	var err error
 	if f.one, err = ledger.ExactAmountFromAtomic(big.NewInt(1), 18); err != nil {
@@ -235,9 +235,9 @@ func TestAPaymentToAnAddressTwoCustomersHoldIsRefused(t *testing.T) {
 		VALUES (?, ?, ?, 2, 'm/44''/60''/0''/0/2', now(), now())`, twin, strings.ToLower(f.deposit), metaID)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type,
-			address, status, next_attempt_at, completed_at, requested_by
-		) VALUES (?, ?, ?, 'bulk-twin', 'evm_hex', 'evm_hex', ?, 'active', NULL, now(), 'bulk-write-test')`,
+			id, blockchain_id, wallet_id, external_id, actual_address_type,
+			address, status, requested_by
+		) VALUES (?, ?, ?, 'bulk-twin', 'evm_hex', ?, 'active', 'bulk-write-test')`,
 		twinDeposit, f.blockchainID, twin, strings.ToLower(f.deposit))
 	testutil.MustExec(t, f.db, `
 		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
@@ -282,11 +282,11 @@ func TestAReincludedEventWhoseHeaderChangedIsSuperseded(t *testing.T) {
 		UPDATE chain_events SET status = 'orphaned', finality = 'provisional', updated_at = now() WHERE block_id = ?`,
 		f.blockID)
 	testutil.MustExec(t, f.db, `
-		UPDATE chain_blocks SET status = 'orphaned', finality = 'provisional', updated_at = now() WHERE id = ?`, f.blockID)
+		UPDATE chain_blocks SET status = 'orphaned', updated_at = now() WHERE id = ?`, f.blockID)
 	moved, movedHash := uuid.New(), "0x"+strings.Repeat("b2", 32)
 	testutil.MustExec(t, f.db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		VALUES (?, ?, 101, ?, ?, now(), 'canonical', 'provisional')`,
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, 101, ?, ?, now(), 'canonical')`,
 		moved, f.blockchainID, movedHash, "0x"+strings.Repeat("b9", 32))
 
 	reincluded := f.payment(hash, 3)

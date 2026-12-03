@@ -109,7 +109,7 @@ func TestRestartsDuringAHungTronscanReadSpendNoAttempt(t *testing.T) {
 			t.Fatalf("restart %d: the cycle returned %v, want the shutdown's cancellation", restart, err)
 		}
 		job := readJob()
-		if job.Status != "retry" || job.AttemptCount != 0 {
+		if job.Status != "pending" || job.AttemptCount != 0 {
 			t.Fatalf("after restart %d the job is %+v: a shutdown during a read spent the wallet's history "+
 				"attempts, so routine restarts during a Tronscan outage fail it for good", restart, job)
 		}

@@ -73,9 +73,9 @@ func TestUpgradingRaisesWhatAlreadyArrivedUnrequested(t *testing.T) {
 		SELECT ?, ?, meta_id, 2, 'm/44h/0h/0h/0/2' FROM wallets WHERE id = ?`, second, address, f.walletID)
 	mustExec(t, f.db, `
 		INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id, requested_address_type,
-			actual_address_type, address, status, next_attempt_at, completed_at, requested_by
-		) VALUES (?, ?, ?, 'customer-unrequested', 'default', 'default', ?, 'active', NULL, now(), 'upgrade test')`,
+			id, blockchain_id, wallet_id, external_id,
+			actual_address_type, address, status, requested_by
+		) VALUES (?, ?, ?, 'customer-unrequested', 'default', ?, 'active', 'upgrade test')`,
 		second, f.blockchainID, second, address)
 	f.transfer(t, address, "3", "TUnrequestedUpgradeOutsider000001")
 	f.transfer(t, address, "0.5", treasury)

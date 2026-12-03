@@ -115,9 +115,8 @@ func (f *fixture) addDepositWalletWithID(t *testing.T, id uuid.UUID, address, hi
 		VALUES (?, ?, ?, ?, ?, now(), now())`, id, address, f.metaID, f.wallet, fmt.Sprintf("m/44h/60h/0h/0/%d", f.wallet))
 	testutil.MustExec(t, f.db, `
 		INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type, address, status,
-			next_attempt_at, completed_at, requested_by, history_sync_status, history_sync_completed_at
-		) VALUES (?, ?, ?, ?, 'default', 'default', ?, 'active', NULL, now(), 'recon test', ?,
+			id, blockchain_id, wallet_id, external_id, actual_address_type, address, status, requested_by, history_sync_status, history_sync_completed_at
+		) VALUES (?, ?, ?, ?, 'default', ?, 'active', 'recon test', ?,
 		          CASE WHEN ? = 'completed' THEN now() END)`,
 		id, f.network, id, fmt.Sprintf("customer-%d", f.wallet), address, history, history)
 	testutil.MustExec(t, f.db, `
@@ -138,9 +137,8 @@ func (f *fixture) addQuietWallets(t *testing.T, count int) {
 		      FROM generate_series(1, ?) AS n
 		    RETURNING id, address)
 		INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type, address, status,
-			next_attempt_at, completed_at, requested_by, history_sync_status, history_sync_completed_at
-		) SELECT id, ?, id, 'quiet-' || address, 'default', 'default', address, 'active', NULL, now(), 'recon test',
+			id, blockchain_id, wallet_id, external_id, actual_address_type, address, status, requested_by, history_sync_status, history_sync_completed_at
+		) SELECT id, ?, id, 'quiet-' || address, 'default', address, 'active', 'recon test',
 		         'completed', now() FROM made`, f.metaID, count, f.network)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
@@ -153,8 +151,8 @@ func (f *fixture) scanThrough(t *testing.T, position int64) {
 	t.Helper()
 	for next := f.scanned + 1; next <= position; next++ {
 		testutil.MustExec(t, f.db, `
-			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-			VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'provisional')`,
+			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+			VALUES (?, ?, ?, ?, ?, now(), 'canonical')`,
 			uuid.New(), f.network, next, blockHash(next), blockHash(next-1))
 	}
 	f.scanned = max(f.scanned, position)
@@ -210,11 +208,11 @@ func (f *fixture) transactionIn(t *testing.T, db *gorm.DB, position int64, confi
 	testutil.MustExec(t, db, fmt.Sprintf(`
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash,
-			state, succeeded, effective_policy_id, effective_policy_version, confirmation_mode,
+			state, succeeded, effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
 			progress_percent, required_position, confirmed_at, confirmation_calculated_at, scanner_stale, scanner_lag,
 			created_at, updated_at
-		) SELECT ?, ?, ?, id, position, block_hash, ?, true, ?, ?, 'count', ?, ?, ?, ?, position + ? - 1, %s, now(),
+		) SELECT ?, ?, ?, id, position, block_hash, ?, true, ?, ?, ?, ?, ?, ?, position + ? - 1, %s, now(),
 		         false, 0, now(), now()
 		    FROM chain_blocks WHERE blockchain_id = ? AND position = ? AND status = 'canonical'`, confirmedAt),
 		txID, f.network, hash, state, f.policyID, f.policyVersion, f.confirmations, current, remaining, progress,

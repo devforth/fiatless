@@ -40,7 +40,7 @@ func TestOneChainTransactionCarriesBothProjectRoles(t *testing.T) {
 	policyID := uuid.New()
 	required := int64(1)
 	createConfirmationPolicy(t, db, policyID, fixture.BlockchainID, 1,
-		models.ConfirmationPolicyModeCount, &required, nil)
+		&required)
 	transaction := newDetectedCountTransaction(
 		fixture.BlockchainID, policyID, 1, required, "role-mirror-"+uuid.NewString())
 	if err := db.Omit(
@@ -517,14 +517,15 @@ func createConfirmedOutboundTransaction(
 	now := time.Now().UTC()
 	policyID := uuid.New()
 	required := int64(1)
-	createConfirmationPolicy(t, db, policyID, blockchainID, 1, models.ConfirmationPolicyModeCount, &required, nil)
+	createConfirmationPolicy(t, db, policyID, blockchainID, 1, &required)
 	position := int64(100)
 	blockHash := "0x" + strings.Repeat("b", 64)
 	block := models.ChainBlock{
 		ID: uuid.New(), BlockchainID: blockchainID, Position: position,
 		BlockHash: &blockHash, Status: models.ChainBlockStatusCanonical,
-		Finality: models.ChainFinalityConfirmed, Metadata: datatypes.JSON([]byte(`{}`)),
+		Metadata:  datatypes.JSON([]byte(`{}`)),
 		CreatedAt: now, UpdatedAt: now,
+		ParentHash: new("fixture-parent"), BlockTime: new(time.Now().UTC()),
 	}
 	if err := db.Omit(clause.Associations).Create(&block).Error; err != nil {
 		t.Fatalf("create settlement inclusion block: %v", err)
@@ -540,7 +541,6 @@ func createConfirmedOutboundTransaction(
 		InclusionBlockID: &block.ID, InclusionPosition: &position, InclusionBlockHash: &blockHash,
 		State: models.ChainTransactionStateConfirmed, Succeeded: &succeeded,
 		EffectivePolicyID: policyID, EffectivePolicyVersion: 1,
-		ConfirmationMode:          models.ConfirmationPolicyModeCount,
 		RequiredConfirmationCount: &required, CurrentConfirmationCount: &required,
 		RemainingConfirmationCount: &remaining, ProgressPercent: &progress,
 		RequiredPosition: &position, ProcessedPosition: &position,
@@ -653,7 +653,6 @@ func finishOutboundWithdrawal(
 			updates["status"] = models.WithdrawalStatusFailed
 			updates["failure_code"] = "protocol_execution_failed"
 			updates["failure_message"] = "transaction execution reverted"
-			updates["failure_retryable"] = false
 		}
 		return tx.Table("withdrawals").Where("id = ?", withdrawalID).Updates(updates).Error
 	})

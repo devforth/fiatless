@@ -122,7 +122,7 @@ func TestASettledTronPayoutAReorgTookAfterItsWindowEndsFailedAtTheDoor(t *testin
 				testutil.RequireRefusal(t, f.db.Exec(`
 					UPDATE withdrawals
 					   SET status = 'failed', failure_code = 'failed_by_operator', failure_message = 'by hand',
-					       failure_retryable = FALSE, completed_at = clock_timestamp(), updated_at = clock_timestamp()
+					       completed_at = clock_timestamp(), updated_at = clock_timestamp()
 					 WHERE id = ?`, f.withdrawalID).Error, "55000", "terminal withdrawal is immutable",
 					"fail a confirmed payout whose bytes may still land")
 			} else {

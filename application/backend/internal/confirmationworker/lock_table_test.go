@@ -490,11 +490,11 @@ func (f tronUnrequested) tokenHistory(t *testing.T, like uuid.UUID, count int) {
 	mustExec(t, f.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state,
-			effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+			effective_policy_id, effective_policy_version, required_confirmation_count,
 			current_confirmation_count, remaining_confirmation_count, progress_percent, required_position,
 			confirmed_at, confirmation_calculated_at, scanner_stale, sender_address, succeeded, created_at, updated_at)
 		SELECT ?, blockchain_id, ?, inclusion_block_id, inclusion_position, inclusion_block_hash, 'confirmed',
-		       effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+		       effective_policy_id, effective_policy_version, required_confirmation_count,
 		       current_confirmation_count, remaining_confirmation_count, progress_percent, required_position,
 		       confirmed_at, confirmation_calculated_at, false, sender_address, succeeded, created_at, updated_at
 		  FROM chain_transactions WHERE id = ?`, history, fmt.Sprintf("%064x", 0x4157), like)

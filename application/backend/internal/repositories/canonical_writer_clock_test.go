@@ -156,7 +156,7 @@ func TestCanonicalWriterStampsEveryRowFromTheDatabaseClock(t *testing.T) {
 			if err := owner.Omit(clause.Associations).Create(&models.ChainBlock{
 				ID: newBlockID, BlockchainID: network.blockchainID, Position: 101,
 				BlockHash: &newBlockHash, ParentHash: &parentHash, BlockTime: &now,
-				Status: models.ChainBlockStatusCanonical, Finality: models.ChainFinalityProvisional,
+				Status:   models.ChainBlockStatusCanonical,
 				Metadata: datatypes.JSON([]byte(`{}`)), CreatedAt: now, UpdatedAt: now,
 			}).Error; err != nil {
 				t.Fatal(err)

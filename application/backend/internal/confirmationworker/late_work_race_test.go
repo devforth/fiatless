@@ -595,13 +595,12 @@ func (f lateLinkFixture) bulkTransactions(t *testing.T, prefix, state string, ro
 	t.Helper()
 	mustExec(t, f.db, `
 		INSERT INTO chain_transactions (id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
-			inclusion_block_hash, state, succeeded, effective_policy_id, effective_policy_version,
-			confirmation_mode, required_confirmation_count, current_confirmation_count,
+			inclusion_block_hash, state, succeeded, effective_policy_id, effective_policy_version, required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, confirmed_at, confirmation_calculated_at,
 			scanner_stale, processed_position, scanner_lag, created_at, updated_at)
 		SELECT gen_random_uuid(), x.blockchain_id, '0x' || ? || lpad(to_hex(n), 62, '0'), x.inclusion_block_id,
 		       x.inclusion_position, x.inclusion_block_hash, ?, true, x.effective_policy_id,
-		       x.effective_policy_version, x.confirmation_mode, x.required_confirmation_count,
+		       x.effective_policy_version, x.required_confirmation_count,
 		       CASE WHEN ? = 'confirmed' THEN x.required_confirmation_count ELSE 0 END,
 		       CASE WHEN ? = 'confirmed' THEN 0 ELSE x.required_confirmation_count END,
 		       CASE WHEN ? = 'confirmed' THEN 100 ELSE 0 END,
@@ -638,12 +637,12 @@ func (f lateLinkFixture) confirmedCopy(t *testing.T, digit string) (uuid.UUID, u
 	hash := "0x" + strings.Repeat(digit, 32)
 	mustExec(t, f.db, `
 		INSERT INTO chain_transactions (id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
-			inclusion_block_hash, state, succeeded, effective_policy_id, effective_policy_version, confirmation_mode,
+			inclusion_block_hash, state, succeeded, effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count, remaining_confirmation_count, progress_percent,
 			confirmed_at, confirmation_calculated_at, scanner_stale, processed_position, scanner_lag, created_at,
 			updated_at)
 		SELECT ?, blockchain_id, ?, inclusion_block_id, inclusion_position, inclusion_block_hash, 'detected', true,
-		       effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count, 0,
+		       effective_policy_id, effective_policy_version, required_confirmation_count, 0,
 		       required_confirmation_count, 0, NULL, now(), false, processed_position, 0, now(), now()
 		  FROM chain_transactions WHERE id = ?`, transaction, hash, f.transactionID)
 	// Confirmed by an update, as the fixture's: only a state transition gives it a canonicality generation.

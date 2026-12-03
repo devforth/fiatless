@@ -45,17 +45,17 @@ func BuryCheckpointBlock(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, stre
 	MustExec(t, db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
+			status, created_at, updated_at
 		) SELECT gen_random_uuid(), buried.blockchain_id, buried.position + ?,
 		         lpad(to_hex(buried.position + ?), 64, '0'), buried.block_hash,
-		         buried.block_time, 'canonical', 'finalized', now(), now()
+		         buried.block_time, 'canonical', now(), now()
 		    FROM chain_blocks AS buried
 		   WHERE buried.blockchain_id = ? AND buried.position = ? AND buried.status = 'canonical'
 		     AND NOT EXISTS (
 		         SELECT 1 FROM chain_blocks AS taken
 		          WHERE taken.blockchain_id = buried.blockchain_id
 		            AND taken.position = buried.position + ?
-		            AND taken.status IN ('canonical', 'skipped'))`,
+		            AND taken.status = 'canonical')`,
 		depth, depth, blockchainID, tip, depth)
 	MoveCheckpoint(t, db, blockchainID, stream, tip+depth)
 }

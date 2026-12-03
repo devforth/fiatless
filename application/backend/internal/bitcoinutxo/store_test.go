@@ -52,8 +52,8 @@ func newFixture(t *testing.T) fixture {
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, 1, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
+			status, created_at, updated_at
+		) VALUES (?, ?, 1, ?, ?, now(), 'canonical', now(), now())`,
 		blockID, blockchainID, blockHash, strings.Repeat("22", 32))
 
 	var policyHead struct {
@@ -70,11 +70,11 @@ func newFixture(t *testing.T) fixture {
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
 			inclusion_block_hash, state, effective_policy_id,
-			effective_policy_version, confirmation_mode,
+			effective_policy_version,
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 1, ?, 'confirmed', ?, 1, 'count', 1, 1, 0, 100,
+		) VALUES (?, ?, ?, ?, 1, ?, 'confirmed', ?, 1, 1, 1, 0, 100,
 			now(), now(), false, now(), now())`,
 		chainTxID, blockchainID, strings.Repeat("33", 32), blockID,
 		blockHash, policyHead.PolicyID)
@@ -355,12 +355,8 @@ func TestACoinWhoseTransactionWasRevertedIsNotSelectable(t *testing.T) {
 		UPDATE chain_transactions
 		   SET state = 'reverted', inclusion_block_id = NULL,
 		       inclusion_position = NULL, inclusion_block_hash = NULL,
-		       current_confirmation_count = CASE WHEN confirmation_mode = 'count'
-		           THEN 0 ELSE NULL END,
-		       remaining_confirmation_count = CASE WHEN confirmation_mode = 'count'
-		           THEN required_confirmation_count ELSE NULL END,
-		       progress_percent = CASE WHEN confirmation_mode = 'count'
-		           THEN 0 ELSE NULL END,
+		       current_confirmation_count = 0, remaining_confirmation_count = required_confirmation_count,
+		       progress_percent = 0,
 		       required_position = NULL, processed_position = NULL,
 		       confirmation_calculated_at = clock_timestamp(),
 		       scanner_stale = true, scanner_lag = NULL,

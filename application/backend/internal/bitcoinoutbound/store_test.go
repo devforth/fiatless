@@ -106,8 +106,8 @@ func (f *outboundFixture) seedCheckpoint(t *testing.T) {
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, 0, ?, NULL, now(), 'canonical', 'confirmed', now(), now())`,
+			status, created_at, updated_at
+		) VALUES (?, ?, 0, ?, repeat('0', 64), now(), 'canonical', now(), now())`,
 		blockID, f.blockchainID, hash)
 	mustExec(t, f.db, `
 		INSERT INTO chain_sync_checkpoints (
@@ -154,8 +154,8 @@ func (f *outboundFixture) seedProvenance(t *testing.T) (uuid.UUID, uuid.UUID) {
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, 5, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
+			status, created_at, updated_at
+		) VALUES (?, ?, 5, ?, ?, now(), 'canonical', now(), now())`,
 		blockID, f.blockchainID, blockHash, strings.Repeat("33", 32))
 
 	var policyID uuid.UUID
@@ -168,11 +168,10 @@ func (f *outboundFixture) seedProvenance(t *testing.T) (uuid.UUID, uuid.UUID) {
 	mustExec(t, f.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
-			inclusion_block_hash, state, effective_policy_id, effective_policy_version,
-			confirmation_mode, required_confirmation_count, current_confirmation_count,
+			inclusion_block_hash, state, effective_policy_id, effective_policy_version, required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 5, ?, 'confirmed', ?, 1, 'count', 1, 1, 0, 100,
+		) VALUES (?, ?, ?, ?, 5, ?, 'confirmed', ?, 1, 1, 1, 0, 100,
 			now(), now(), false, now(), now())`,
 		chainTxID, f.blockchainID, strings.Repeat("44", 32), blockID, blockHash, policyID)
 	return blockID, chainTxID
@@ -711,8 +710,8 @@ func (f *outboundFixture) recordSpend(t *testing.T, spendHash string, outpoints 
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
+			status, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', now(), now())`,
 		blockID, f.blockchainID, position, blockHash, strings.Repeat("77", 32))
 
 	var policyID uuid.UUID
@@ -733,13 +732,12 @@ func (f *outboundFixture) recordSpend(t *testing.T, spendHash string, outpoints 
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
 			inclusion_block_hash, state, succeeded, fee, raw_fee,
-			effective_policy_id, effective_policy_version,
-			confirmation_mode, required_confirmation_count, current_confirmation_count,
+			effective_policy_id, effective_policy_version, required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, ?, 'confirmed', true,
 			(?::numeric / 100000000), ?,
-			?, 1, 'count', 1, 1, 0, 100,
+			?, 1, 1, 1, 0, 100,
 			now(), now(), false, now(), now())`,
 		txID, f.blockchainID, spendHash, blockID, position, blockHash,
 		feeSat, strconv.FormatInt(feeSat, 10), policyID)

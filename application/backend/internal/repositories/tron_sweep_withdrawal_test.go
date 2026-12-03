@@ -86,10 +86,8 @@ func seedTronDepositWallet(t *testing.T, db *gorm.DB, networkID uuid.UUID, addre
 		SELECT ?, ?, 1, 'm/test/1', meta.id, now(), now() FROM wallet_meta AS meta WHERE meta.blockchain_id = ?`,
 		wallet, address, networkID)
 	testutil.MustExec(t, db, `
-		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, requested_address_type,
-		       actual_address_type, address, status, history_sync_status, attempt_count, max_attempts,
-		       next_attempt_at, completed_at, requested_by)
-		VALUES (?, ?, ?, 'sweep-customer', 'default', 'default', ?, 'active', 'pending', 1, 1, NULL,
-		        clock_timestamp(), 'sweep-test')`, wallet, networkID, wallet, address)
+		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id,
+		       actual_address_type, address, status, history_sync_status, requested_by)
+		VALUES (?, ?, ?, 'sweep-customer', 'default', ?, 'active', 'pending', 'sweep-test')`, wallet, networkID, wallet, address)
 	return wallet
 }

@@ -185,8 +185,8 @@ func newScannerFixtureWith(
 	policyID := uuid.New()
 	policy := models.ConfirmationPolicy{
 		ID: policyID, BlockchainID: blockchainID, Version: 1,
-		Mode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &required,
-		CreatedBy: "evm-live-test", ChangeReason: "test policy",
+		RequiredConfirmationCount: &required,
+		CreatedBy:                 "evm-live-test", ChangeReason: "test policy",
 		CreatedAt: now.Add(-time.Second), ActivatedAt: now,
 	}
 	if err := db.Omit(clause.Associations).Create(&policy).Error; err != nil {
@@ -770,7 +770,7 @@ func TestCanonicalContentConflictRollsBackPersistsEvidenceAndHalts(t *testing.T)
 	}
 	var liveBlocks, conflicts, nodeObservations int64
 	fixture.db.Model(&models.ChainBlock{}).Where("blockchain_id = ? AND position = 2", fixture.blockchainID).Count(&liveBlocks)
-	fixture.db.Model(&models.ChainIngestConflict{}).Where("blockchain_id = ? AND event_key = ? AND status = 'open'", fixture.blockchainID, conflict.EventKey).Count(&conflicts)
+	fixture.db.Model(&models.ChainIngestConflict{}).Where("blockchain_id = ? AND event_key = ?", fixture.blockchainID, conflict.EventKey).Count(&conflicts)
 	fixture.db.Model(&models.ChainEventObservation{}).Where("blockchain_id = ? AND source = 'node'", fixture.blockchainID).Count(&nodeObservations)
 	if liveBlocks != 0 || conflicts != 1 || nodeObservations != 0 {
 		t.Fatalf("conflict rollback blocks/conflicts/node-observations = %d/%d/%d", liveBlocks, conflicts, nodeObservations)

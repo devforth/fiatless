@@ -44,8 +44,8 @@ func TestEveryStartOverRefusalReachesTheRefusalRecord(t *testing.T) {
 		// A block of the network that a table outside the schema names: no purge may remove it.
 		block := uuid.New()
 		testutil.MustExec(t, f.db, `
-			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-			VALUES (?, ?, 40, ?, ?, now(), 'canonical', 'finalized')`, block, f.network, strings.Repeat("ab", 32),
+			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+			VALUES (?, ?, 40, ?, ?, now(), 'canonical')`, block, f.network, strings.Repeat("ab", 32),
 			strings.Repeat("cd", 32))
 		testutil.MustExec(t, f.db, `CREATE SCHEMA elsewhere`)
 		testutil.MustExec(t, f.db, `CREATE TABLE elsewhere.kept (block_id uuid REFERENCES public.chain_blocks (id))`)

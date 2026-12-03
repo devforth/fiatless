@@ -11,5 +11,3 @@ Alerts about scanners: what each one means, and what to do.
 ## ScannerBehindHead {#scannerbehindhead}
 
 ## ScannerHalted {#scannerhalted}
-
-## ChainIngestConflictsOpen {#chainingestconflictsopen}

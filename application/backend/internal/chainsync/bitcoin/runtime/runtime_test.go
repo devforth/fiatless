@@ -349,9 +349,9 @@ func setCount(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, version, count 
 	t.Helper()
 	policyID := provisioning.ConfirmationPolicyID(blockchainID, version)
 	testutil.MustExec(t, db, `
-		INSERT INTO confirmation_policies (id, blockchain_id, version, mode, required_confirmation_count,
+		INSERT INTO confirmation_policies (id, blockchain_id, version, required_confirmation_count,
 			created_by, change_reason, activated_at)
-		VALUES (?, ?, ?, 'count', ?, 'operator-console', 'a new count', now())`, policyID, blockchainID, version, count)
+		VALUES (?, ?, ?, ?, 'operator-console', 'a new count', now())`, policyID, blockchainID, version, count)
 	testutil.MustExec(t, db, `UPDATE confirmation_policy_heads SET policy_id = ?, policy_version = ?
 		 WHERE blockchain_id = ?`, policyID, version, blockchainID)
 }

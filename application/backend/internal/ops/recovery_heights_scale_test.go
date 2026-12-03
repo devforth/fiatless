@@ -48,16 +48,15 @@ func TestTheSolanaHeightRuleReadsOnlyTheNewestBlocksOnAnyStatistics(t *testing.T
 	// Statistics from before the blocks: the fixture analyzed, nothing since.
 	testutil.MustExec(t, db, `ANALYZE`)
 	testutil.MustExec(t, db, `ALTER TABLE chain_blocks SET (autovacuum_enabled = false)`)
-	// Every twentieth slot skipped; the newest 190 blocks made after the recovery's first 5 minutes.
+	// Every twentieth slot skipped, so no row; the newest 190 blocks made after the recovery's first 5 minutes.
 	for from := 1; from <= blocks; from += 250_000 {
 		testutil.MustExec(t, db, `
-			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-			SELECT gen_random_uuid(), ?, slot, CASE WHEN slot % 20 = 0 THEN NULL ELSE '0x' || lpad(to_hex(slot), 64, '0') END,
+			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+			SELECT gen_random_uuid(), ?, slot, '0x' || lpad(to_hex(slot), 64, '0'),
 			       '0x' || lpad(to_hex(slot - 1), 64, '0'),
 			       CASE WHEN slot > ? - 200 THEN ?::timestamptz + interval '5 minutes 1 second'
 			            ELSE ?::timestamptz - make_interval(secs => (? - slot) * 0.4) END,
-			       CASE WHEN slot % 20 = 0 THEN 'skipped' ELSE 'canonical' END, 'finalized'
-			  FROM generate_series(?::bigint, ?::bigint) AS slot`,
+			       'canonical' FROM generate_series(?::bigint, ?::bigint) AS slot WHERE slot % 20 <> 0`,
 			network, blocks, begun.Hold.OpenedAt, begun.Hold.OpenedAt, blocks, from, min(blocks, from+250_000-1))
 	}
 	testutil.MustExec(t, db, `

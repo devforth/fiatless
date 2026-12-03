@@ -77,7 +77,7 @@ func TestAHistoryJobFrozenAtAListingWaitsForTheScannerToAdoptIt(t *testing.T) {
 	if err := history.Do(ctx); err != nil {
 		t.Fatalf("history cycle before the scanner's tick: %v", err)
 	}
-	if job := readJob(); job.Revision != 2 || job.Status != "retry" || job.AttemptCount != 0 || job.LastError == nil ||
+	if job := readJob(); job.Revision != 2 || job.Status != "pending" || job.AttemptCount != 0 || job.LastError == nil ||
 		!strings.Contains(*job.LastError, "history_tron_decoder_behind_revision") {
 		t.Fatalf("a revision-2 job read by the revision-1 lane is %+v, want a retry that spent nothing and names "+
 			"history_tron_decoder_behind_revision", job)

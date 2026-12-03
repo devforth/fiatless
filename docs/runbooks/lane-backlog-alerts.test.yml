@@ -28,6 +28,24 @@ tests:
               summary: "Active deposit wallets have been stuck outside history status 'completed' for 6 hours."
               runbook: docs/runbooks/lane-backlog-alerts.md#wallethistorynevercompletes
 
+  # A history that spent its attempts tickets after 15 minutes and clears once history-resume enrolls it again.
+  - interval: 1m
+    input_series:
+      - series: 'fiatless_history_backfill_attempts_exhausted{network_id="n1", job="fiatless", instance="api-1"}'
+        values: '1x30 _x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: HistoryBackfillJobsDead
+      - eval_time: 20m
+        alertname: HistoryBackfillJobsDead
+        exp_alerts:
+          - exp_labels: {network_id: n1, job: fiatless, instance: api-1, severity: ticket}
+            exp_annotations:
+              summary: "Wallet history backfill jobs have exhausted their attempts."
+              runbook: docs/runbooks/lane-backlog-alerts.md#historybackfilljobsdead
+      - eval_time: 45m
+        alertname: HistoryBackfillJobsDead
+
   # A failed delivery stays failed after its replay: the alert fires on new failures and clears an hour after the last.
   - interval: 1m
     input_series:

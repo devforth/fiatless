@@ -14,48 +14,18 @@ import (
 	"gorm.io/gorm"
 )
 
-// Moves the network to a count policy of required confirmations, or to finalized_tag at zero; transactions recorded
-// afterwards carry it.
+// Moves the network to a count policy of required confirmations; transactions recorded afterwards carry it.
 func (f *treasuryFixture) requireConfirmations(t *testing.T, required int) {
 	t.Helper()
 	policyID := uuid.New()
-	mode, count, phase := "count", any(required), any(nil)
-	if required == 0 {
-		mode, count, phase = "finalized_tag", nil, "finalized"
-	}
 	mustExec(t, f.db, `
 		INSERT INTO confirmation_policies (
-			id, blockchain_id, version, mode, required_confirmation_count, target_phase, created_by, change_reason,
-			activated_at
-		) VALUES (?, ?, ?, ?, ?, ?, 'treasury-funding-test', 'the runtime default', now())`,
-		policyID, f.blockchainID, f.policyVersion+1, mode, count, phase)
+			id, blockchain_id, version, required_confirmation_count, created_by, change_reason, activated_at
+		) VALUES (?, ?, ?, ?, 'treasury-funding-test', 'the runtime default', now())`,
+		policyID, f.blockchainID, f.policyVersion+1, required)
 	mustExec(t, f.db, `UPDATE confirmation_policy_heads SET policy_id = ?, policy_version = ? WHERE blockchain_id = ?`,
 		policyID, f.policyVersion+1, f.blockchainID)
 	f.policyID, f.policyVersion, f.required = policyID, f.policyVersion+1, required
-}
-
-// No count, no confirmed depth: the reading is withheld rather than taken where a reorg may reach.
-func TestABitcoinReadingNeedsACountPolicy(t *testing.T) {
-	t.Parallel()
-	f := seedTreasuryNetwork(t, segwitTreasury)
-	f.record(t, treasuryTransaction{position: 900, effects: []treasuryEffect{{address: f.network.treasury, amount: "1"}}})
-	f.record(t, treasuryTransaction{position: 990, stalled: true, effects: []treasuryEffect{
-		{address: f.network.treasury, amount: "2"},
-	}})
-	f.block(t, 989)
-	f.completeHistory(t, 1, f.assetID)
-	f.requireConfirmations(t, 0)
-	f.evaluate(t)
-	var readings int64
-	if err := f.db.Raw(`SELECT count(*) FROM treasury_custody WHERE blockchain_id = ?`, f.blockchainID).
-		Row().Scan(&readings); err != nil || readings != 0 {
-		t.Fatalf("%d readings under a policy with no count (%v), want none", readings, err)
-	}
-	f.requireConfirmations(t, 1)
-	f.evaluate(t)
-	if position, balance, _ := f.custodyRow(t, f.assetID); position != 989 || balance != "1" {
-		t.Fatalf("control: custody = %s at %d under a count policy, want 1 at 989", balance, position)
-	}
 }
 
 // A stranger's credit to the treasury in the named block, unconfirmed, as the scanner writes it.
@@ -66,11 +36,11 @@ func (f *treasuryFixture) recordPendingInBlock(t *testing.T, position int64, blo
 	mustExec(t, f.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash,
-			state, succeeded, effective_policy_id, effective_policy_version, confirmation_mode,
+			state, succeeded, effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
 			progress_percent, confirmation_calculated_at, scanner_stale, processed_position, scanner_lag,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, 'detected', true, ?, ?, 'count', ?, 0, ?, 0, now(),
+		) VALUES (?, ?, ?, ?, ?, ?, 'detected', true, ?, ?, ?, 0, ?, 0, now(),
 			false, NULL, 0, now(), now())`,
 		txID, f.blockchainID, hash, f.blocks[position], position, blockHash,
 		f.policyID, f.policyVersion, f.required, f.required)
@@ -150,8 +120,8 @@ func requireAPinNoReorgReaches(t *testing.T, required int) {
 			f.blockchainID, replaced)
 		hash, id := fmt.Sprintf("%s-block-%d-replaced", f.blockchainID, replaced), uuid.New()
 		mustExec(t, f.db, `
-			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-			VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized')`, id, f.blockchainID, replaced, hash, parent)
+			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+			VALUES (?, ?, ?, ?, ?, now(), 'canonical')`, id, f.blockchainID, replaced, hash, parent)
 		f.blocks[replaced], parent = id, hash
 	}
 	credit := f.recordPendingInBlock(t, confirmed+1,

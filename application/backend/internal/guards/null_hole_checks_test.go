@@ -16,22 +16,10 @@ var nullHoleExemptions = map[string]string{
 		"ck_solana_transaction_intents_asset_shape requires token_mint IS NOT NULL on the " +
 		"SPL arm and IS NULL on the native arm",
 
-	// Latent: real holes, but only under phase modes, and only mode 'count' is provisioned.
-	// Whoever provisions a phase mode must fix these first.
-	"confirmation_policies.ck_confirmation_policies_configuration.target_phase": "" +
-		"LATENT: only mode 'count' is provisioned, and the count arm requires target_phase IS NULL",
-	"chain_transactions.ck_chain_transactions_confirmation_state.target_phase": "" +
-		"LATENT: phase columns are unused under mode 'count'",
-	"chain_transactions.ck_chain_transactions_confirmation_state.current_phase": "" +
-		"LATENT: phase columns are unused under mode 'count'",
-	"chain_transactions.ck_chain_transactions_confirmation_state.current_confirmation_count": "" +
-		"LATENT: the count arm requires current_confirmation_count IS NOT NULL; only the " +
-		"non-count arm leaves it open",
-	"chain_transactions.ck_chain_transactions_snapshot.target_phase": "" +
-		"LATENT: phase columns are unused under mode 'count'",
+	// Latent: a transaction in a block with no required position passes. The canonical writer and the confirmation
+	// worker write both together, and a reverted one clears both; requiring it waits for every fixture to say it.
 	"chain_transactions.ck_chain_transactions_calculation_shape.required_position": "" +
-		"LATENT: the count arm pairs required_position with inclusion_position explicitly; " +
-		"the non-count arm is the open one",
+		"LATENT: every writer sets required_position with inclusion_position",
 }
 
 func TestNoCheckAdmitsARowByEvaluatingToNull(t *testing.T) {

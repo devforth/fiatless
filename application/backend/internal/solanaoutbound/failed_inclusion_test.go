@@ -39,10 +39,9 @@ func (f *fixture) assertFeeOnlySettlement(t *testing.T, releasedHolds string) {
 		t.Fatalf("withdrawal is %s after a failed inclusion, want failed", got)
 	}
 	if got := f.scalar(t, `
-		SELECT failure_code || ' retryable=' || failure_retryable::text
-		  FROM withdrawals WHERE id = ?
-	`, f.withdrawalID); got != "protocol_execution_failed retryable=false" {
-		t.Fatalf("failure = %q, want protocol_execution_failed and not retryable", got)
+		SELECT failure_code FROM withdrawals WHERE id = ?
+	`, f.withdrawalID); got != "protocol_execution_failed" {
+		t.Fatalf("failure = %q, want protocol_execution_failed", got)
 	}
 	if got := f.scalar(t, `
 		SELECT COALESCE(string_agg(role || '=' || amount::text, ',' ORDER BY role), '<none>')

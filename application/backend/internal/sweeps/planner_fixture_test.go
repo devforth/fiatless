@@ -133,9 +133,9 @@ func newPlannerFixture(t *testing.T, seed plannerSeed) *plannerFixture {
 	f.policyID = head.PolicyID
 	f.blockID, f.blockHash = uuid.New(), f.hash(t, chainhash.Block, "ab")
 	testutil.MustExec(t, db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality,
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status,
 		       created_at, updated_at)
-		VALUES (?, ?, 1, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
+		VALUES (?, ?, 1, ?, ?, now(), 'canonical', now(), now())`,
 		f.blockID, network, f.blockHash, f.hash(t, chainhash.Block, "cd"))
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_sync_checkpoints (id, blockchain_id, stream, allowlist_revision, version, next_position,
@@ -257,10 +257,9 @@ func (f *plannerFixture) wallet(t *testing.T, assets ...uuid.UUID) (uuid.UUID, s
 		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, now(), now())`, row, address, f.meta, f.wallets, fmt.Sprintf("m/%d", f.wallets))
 	testutil.MustExec(t, f.db, `
-		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, requested_address_type,
-		       actual_address_type, address, status, history_sync_status, history_sync_completed_at, max_attempts,
-		       next_attempt_at, requested_by, completed_at, created_at, updated_at, accepts_all_assets)
-		VALUES (?, ?, ?, ?, 'seeded', 'seeded', ?, 'active', 'completed', now(), 10, NULL, 'planner-test', now(),
+		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id,
+		       actual_address_type, address, status, history_sync_status, history_sync_completed_at, requested_by, created_at, updated_at, accepts_all_assets)
+		VALUES (?, ?, ?, ?, 'seeded', ?, 'active', 'completed', now(), 'planner-test',
 		        now() - interval '1 minute', now(), ?)`, deposit, f.network, row, "planner-"+address, address,
 		len(assets) == 0)
 	for _, asset := range assets {
@@ -287,10 +286,10 @@ func (f *plannerFixture) credit(t *testing.T, deposit uuid.UUID, asset uuid.UUID
 	hash := f.hash(t, chainhash.Transaction, key)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_transactions (id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
-		       inclusion_block_hash, state, effective_policy_id, effective_policy_version, confirmation_mode,
+		       inclusion_block_hash, state, effective_policy_id, effective_policy_version,
 		       required_confirmation_count, current_confirmation_count, remaining_confirmation_count, progress_percent,
 		       confirmed_at, confirmation_calculated_at, scanner_stale, created_at, updated_at)
-		VALUES (?, ?, ?, ?, 1, ?, 'confirmed', ?, 1, 'count', 1, 1, 0, 100, now(), now(), false, now(), now())`,
+		VALUES (?, ?, ?, ?, 1, ?, 'confirmed', ?, 1, 1, 1, 0, 100, now(), now(), false, now(), now())`,
 		transaction, f.network, hash, f.blockID, f.blockHash, f.policyID)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_events (id, blockchain_id, block_id, block_position, block_hash, event_key, tx_id, event_kind,
@@ -558,7 +557,7 @@ func (f *plannerFixture) fail(t *testing.T, id uuid.UUID, code string) {
 	t.Helper()
 	testutil.MustExec(t, f.db, `
 		UPDATE withdrawals SET status = 'failed', failure_code = ?, failure_message = 'planner test',
-		       failure_retryable = false, next_attempt_at = NULL, completed_at = clock_timestamp(),
+		       next_attempt_at = NULL, completed_at = clock_timestamp(),
 		       updated_at = clock_timestamp()
 		 WHERE id = ?`, code, id)
 }

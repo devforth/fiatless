@@ -84,17 +84,10 @@ func ReadHistoryStatus(ctx context.Context, db *gorm.DB) (HistoryStatus, error) 
 		       COUNT(*) FILTER (WHERE EXISTS (
 		           SELECT 1 FROM history_backfill_jobs job
 		           WHERE job.wallet_id = subject.wallet_id
-		             AND job.status = 'retry'
+		             AND job.status = 'pending' AND job.last_error IS NOT NULL
 		       )) AS retrying,
-		       COUNT(*) FILTER (WHERE EXISTS (
-		           SELECT 1 FROM history_backfill_jobs job
-		           WHERE job.wallet_id = subject.wallet_id
-		             AND job.status = 'dead'
-		             AND NOT EXISTS (
-		                 SELECT 1 FROM history_backfill_jobs newer
-		                 WHERE newer.wallet_id = job.wallet_id AND newer.provider = job.provider
-		                   AND newer.stream = job.stream AND newer.generation > job.generation)
-		       )) AS dead
+		       COUNT(*) FILTER (WHERE subject.history_sync_status = 'failed'
+		           AND subject.history_sync_failure_code = 'history_backfill_attempts_exhausted') AS dead
 		FROM subject
 		JOIN blockchains AS blockchain ON blockchain.id = subject.blockchain_id
 		GROUP BY subject.blockchain_id, blockchain.name
@@ -216,7 +209,6 @@ func ResumeWalletHistory(
 			SET history_sync_status = 'pending',
 			    history_sync_failure_code = NULL,
 			    history_sync_failure_message = NULL,
-			    history_sync_failure_retryable = NULL,
 			    history_sync_completed_at = NULL`+stamp+`
 			WHERE id = ? AND history_sync_status = 'failed'
 		`, current.ID)
@@ -233,9 +225,8 @@ func ResumeWalletHistory(
 			SET status = 'cancelled', completed_at = clock_timestamp(),
 			    lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
 			    next_attempt_at = NULL,
-			    last_error = 'superseded by a history resume', last_error_at = clock_timestamp(),
-			    updated_at = clock_timestamp()
-			WHERE status NOT IN ('completed', 'failed', 'dead', 'cancelled')
+			    last_error = 'superseded by a history resume', last_error_at = clock_timestamp()
+			WHERE status NOT IN ('completed', 'failed', 'cancelled')
 			  AND (deposit_wallet_id = ?
 			       OR (deposit_wallet_id IS NULL
 			           AND wallet_id IN (SELECT id FROM wallets WHERE meta_id = ?)))

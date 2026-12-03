@@ -441,7 +441,7 @@ func recordBitcoinCustody(ctx context.Context, db *gorm.DB, blockchainID uuid.UU
 		      JOIN confirmation_policy_heads AS head ON head.blockchain_id = meta.blockchain_id
 		      JOIN confirmation_policies AS policy
 		        ON policy.id = head.policy_id AND policy.version = head.policy_version
-		       AND policy.blockchain_id = head.blockchain_id AND policy.mode = 'count'
+		       AND policy.blockchain_id = head.blockchain_id
 		     WHERE meta.blockchain_id = ? AND meta.history_sync_status = 'completed'
 		       AND NOT EXISTS (
 		           SELECT 1 FROM treasury_custody AS fresh

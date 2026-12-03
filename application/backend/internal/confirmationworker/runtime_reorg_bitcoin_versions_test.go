@@ -302,8 +302,8 @@ func (l versionsLane) armBelowTheRace(t *testing.T) {
 	blockID := uuid.New()
 	confirmationworker.MustExec(t, l.db, `
 		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'confirmed', now(), now())`,
+			status, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, now(), 'canonical', now(), now())`,
 		blockID, l.blockchainID, below, l.node.hashAt(below), l.node.hashAt(below-1))
 	confirmationworker.MustExec(t, l.db, `
 		UPDATE chain_sync_checkpoints

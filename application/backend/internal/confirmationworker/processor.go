@@ -596,10 +596,6 @@ func confirmationUpdates(
 	continuousPosition int64,
 	now time.Time,
 ) (map[string]any, bool, error) {
-	// Count is the only mode: a row snapshotted under any other confirms nothing.
-	if transaction.ConfirmationMode != models.ConfirmationPolicyModeCount {
-		return nil, false, fmt.Errorf("confirmation worker does not own mode %q", transaction.ConfirmationMode)
-	}
 	if transaction.RequiredConfirmationCount == nil || *transaction.RequiredConfirmationCount <= 0 {
 		return nil, false, errors.New("count transaction has no positive policy snapshot")
 	}
@@ -703,7 +699,7 @@ func ownedEffectsQuery(events string) string {
 		       effect.effect_index, effect.chain_transaction_id, effect.address, effect.block_position
 		FROM effect
 		-- By wallet_id alone: with the network inside, a planner without statistics reads every wallet of the
-		-- network per effect through idx_deposit_wallets_activated.
+		-- network per effect.
 		CROSS JOIN LATERAL (
 		       SELECT deposit.blockchain_id, deposit.status FROM deposit_wallets deposit
 		        WHERE deposit.wallet_id = effect.wallet_id

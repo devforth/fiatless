@@ -135,11 +135,11 @@ func (f *enrollmentFixture) seedWalletOn(
 	mustCreate(t, f.db, &models.DepositWallet{
 		ID: walletID, BlockchainID: network.blockchainID,
 		WalletID: &walletID, ExternalID: label + "-" + walletID.String(),
-		RequestedAddressType: "evm_hex", ActualAddressType: &typeCopy, Address: &addressCopy,
+		ActualAddressType: &typeCopy, Address: &addressCopy,
 		Status:            models.DepositWalletStatusActive,
 		HistorySyncStatus: models.DepositHistorySyncStatusPending,
-		MaxAttempts:       5, RequestedBy: "enrollment-test",
-		CompletedAt: &createdAt, CreatedAt: createdAt, UpdatedAt: createdAt,
+		RequestedBy:       "enrollment-test",
+		CreatedAt:         createdAt, UpdatedAt: createdAt,
 	})
 	if requests > 0 {
 		mustCreate(t, f.db, &models.DepositWalletRequestedAsset{

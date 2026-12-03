@@ -157,8 +157,8 @@ func (f *fixture) seedCheckpoint(t *testing.T) {
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, metadata, created_at, updated_at
-		) VALUES (?, ?, ?, ?, NULL, now(), 'canonical', 'confirmed',
+			status, metadata, created_at, updated_at
+		) VALUES (?, ?, ?, ?, repeat('0', 64), now(), 'canonical',
 			jsonb_build_object('block_height', ?::bigint), now(), now())`,
 		blockID, f.blockchainID, watermarkSlot, hash, scannedHeight)
 	mustExec(t, f.db, `
@@ -199,9 +199,9 @@ func (f *fixture) readNextBlock(t *testing.T, height uint64) string {
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, metadata, created_at, updated_at
+			status, metadata, created_at, updated_at
 		) SELECT ?, checkpoint.blockchain_id, checkpoint.next_position, ?, checkpoint.last_block_hash, now(),
-			'canonical', 'confirmed', jsonb_build_object('block_height', ?::bigint), now(), now()
+			'canonical', jsonb_build_object('block_height', ?::bigint), now(), now()
 		    FROM chain_sync_checkpoints AS checkpoint
 		   WHERE checkpoint.blockchain_id = ? AND checkpoint.stream = 'live:solana:canonical:v1'`,
 		blockID, hash, height, f.blockchainID)
@@ -656,8 +656,8 @@ func (f *fixture) observeVerdict(
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, 11, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
+			status, created_at, updated_at
+		) VALUES (?, ?, 11, ?, ?, now(), 'canonical', now(), now())`,
 		blockID, f.blockchainID, blockHash, solana.HashFromBytes(bytes.Repeat([]byte{0x8d}, 32)).String())
 	var policyID uuid.UUID
 	var required, version int
@@ -675,12 +675,12 @@ func (f *fixture) observeVerdict(
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
 			inclusion_block_hash, state, succeeded, sender_address, fee, raw_fee,
-			effective_policy_id, effective_policy_version, confirmation_mode,
+			effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
 		) VALUES (?, ?, ?, ?, 11, ?, 'confirmed', ?, ?, ?::numeric, ?,
-			?, ?, 'count', ?, ?, 0, 100, now(), now(), false, now(), now())`,
+			?, ?, ?, ?, 0, 100, now(), now(), false, now(), now())`,
 		txID, f.blockchainID, txHash, blockID, blockHash, succeeded, sourcePubkey,
 		feeDisplay, strconv.FormatInt(feeLamports, 10), policyID, version, required, required)
 	if moved {

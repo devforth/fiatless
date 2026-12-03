@@ -306,23 +306,23 @@ func (b frozenBoundary) enqueue(tx *gorm.DB, target historyTarget) error {
 		if err := tx.Exec(`
 			INSERT INTO history_backfill_jobs (
 				id, wallet_id, blockchain_id, deposit_wallet_id,
-				provider, stream, generation, frozen_upper_boundary, boundary_captured_at,
+				provider, stream, generation, frozen_upper_boundary,
 				opaque_cursor, allowlist_revision, status, attempt_count, delivery_count,
-				max_attempts, next_attempt_at, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, '{}'::jsonb, ?, ?, 0, 0, ?, ?, ?, ?)
+				max_attempts, next_attempt_at, created_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, '{}'::jsonb, ?, ?, 0, 0, ?, ?, ?)
 		`, jobID, target.WalletID, target.BlockchainID,
 			depositWalletID,
-			stream.provider, stream.stream, generation, b.encoded, capturedAt,
+			stream.provider, stream.stream, generation, b.encoded,
 			checkpoint.AllowlistRevision, models.HistoryBackfillJobStatusPending,
-			plan.maxAttempts, capturedAt, capturedAt, capturedAt).Error; err != nil {
+			plan.maxAttempts, capturedAt, capturedAt).Error; err != nil {
 			return fmt.Errorf("enqueue wallet history stream %s: %w", stream.stream, err)
 		}
 		for _, asset := range selected {
 			if err := tx.Exec(`
 				INSERT INTO history_backfill_job_assets (
-					history_backfill_job_id, deposit_wallet_id, blockchain_id, chain_asset_id, created_at
-				) VALUES (?, ?, ?, ?, ?)
-			`, jobID, depositWalletID, target.BlockchainID, asset.ChainAssetID, capturedAt).Error; err != nil {
+					history_backfill_job_id, deposit_wallet_id, blockchain_id, chain_asset_id
+				) VALUES (?, ?, ?, ?)
+			`, jobID, depositWalletID, target.BlockchainID, asset.ChainAssetID).Error; err != nil {
 				return fmt.Errorf("snapshot wallet history asset for %s: %w", stream.stream, err)
 			}
 		}

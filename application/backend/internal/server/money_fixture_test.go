@@ -129,9 +129,9 @@ func (n *moneyNetwork) depositWallet(t *testing.T) moneyWallet {
 		wallet.walletID, wallet.address, n.metaID, index, fmt.Sprintf("m/44h/0h/0h/0/%d", index))
 	mustSeed(t, n.db, `
 		INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type, address,
-			status, next_attempt_at, completed_at, requested_by, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 'default', 'default', ?, 'active', NULL, now(), 'money not moving test',
+			id, blockchain_id, wallet_id, external_id, actual_address_type, address,
+			status, requested_by, created_at, updated_at
+		) VALUES (?, ?, ?, ?, 'default', ?, 'active', 'money not moving test',
 		          now() - interval '1 hour', now())`,
 		wallet.depositID, n.blockchainID, wallet.walletID, "customer-"+wallet.depositID.String(), wallet.address)
 	mustSeed(t, n.db, `
@@ -176,12 +176,12 @@ func (n *moneyNetwork) transaction(t *testing.T, hash, state string, inBlock boo
 		WITH stamp AS (SELECT now() - make_interval(secs => ?) AS at)
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_position, state,
-			effective_policy_id, effective_policy_version, confirmation_mode,
+			effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, required_position,
 			confirmed_at, reverted_at, confirmation_calculated_at, scanner_stale, created_at, updated_at
 		)
-		SELECT ?, ?, ?, %s, ?, ?, ?, 'count', %d, ?, ?, ?, %s, %s, %s, now(), false, stamp.at, stamp.at
+		SELECT ?, ?, ?, %s, ?, ?, ?, %d, ?, ?, ?, %s, %s, %s, now(), false, stamp.at, stamp.at
 		  FROM stamp`, inclusion, moneyConfirmations, required, confirmedAt, revertedAt),
 		ago.Seconds(), id, n.blockchainID, hash, state, n.policyID, n.policyVersion, current, remaining, progress)
 	return id
@@ -239,7 +239,7 @@ func (n *moneyNetwork) payout(t *testing.T, status string, createdAgo, broadcast
 		mustSeed(t, n.db, `
 			UPDATE withdrawals
 			   SET status = 'failed', next_attempt_at = NULL, failure_code = 'money_test',
-			       failure_message = 'money not moving test', failure_retryable = false,
+			       failure_message = 'money not moving test',
 			       completed_at = now() - make_interval(secs => ?), updated_at = now()
 			 WHERE id = ?`, broadcastAgo.Seconds(), id)
 	case "broadcast":
@@ -293,8 +293,8 @@ func (n *moneyNetwork) checkpoint(t *testing.T, lagBlocks int64, blockAgo time.D
 	}
 	hash := fmt.Sprintf("0x%064x", checkpoint.position)
 	mustSeed(t, n.db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		VALUES (?, ?, ?, ?, ?, now() - make_interval(secs => ?), 'canonical', 'finalized')`,
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, ?, ?, ?, now() - make_interval(secs => ?), 'canonical')`,
 		blockID, n.blockchainID, checkpoint.position, hash, fmt.Sprintf("0x%064x", checkpoint.position-1),
 		blockAgo.Seconds())
 	haltedAt, reason := "NULL", "NULL"
@@ -322,8 +322,8 @@ func (n *moneyNetwork) unobservedCheckpoint(t *testing.T) moneyCheckpoint {
 	}
 	hash := fmt.Sprintf("0x%064x", checkpoint.position)
 	mustSeed(t, n.db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		VALUES (?, ?, ?, ?, ?, now() - interval '1 hour', 'canonical', 'finalized')`,
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, ?, ?, ?, now() - interval '1 hour', 'canonical')`,
 		blockID, n.blockchainID, checkpoint.position, hash, fmt.Sprintf("0x%064x", checkpoint.position-1))
 	mustSeed(t, n.db, `
 		INSERT INTO chain_sync_checkpoints (
@@ -363,9 +363,8 @@ func (n *moneyNetwork) endedSweep(
 			   SET status = ?, next_attempt_at = NULL, tx_hash = ?, broadcast_at = created_at, chain_transaction_id = ?,
 			       completed_at = created_at,
 			       failure_code = CASE WHEN ? = 'failed' THEN 'protocol_execution_failed' END,
-			       failure_message = CASE WHEN ? = 'failed' THEN 'money test' END,
-			       failure_retryable = CASE WHEN ? = 'failed' THEN false END
-			 WHERE id = ?`, status, hash, landed, status, status, status, id)
+			       failure_message = CASE WHEN ? = 'failed' THEN 'money test' END
+			 WHERE id = ?`, status, hash, landed, status, status, id)
 	})
 	return id
 }
@@ -381,14 +380,14 @@ func (n *moneyNetwork) verdict(t *testing.T, wallet moneyWallet, assetID uuid.UU
 		wallet.depositID, assetID, verdict, decidedAgo.Seconds())
 }
 
-// A wallet history job created createdAgo; a completed or dead one ended finishedAgo before now.
+// A wallet history job created createdAgo; a completed or failed one ended finishedAgo before now.
 func (n *moneyNetwork) historyJob(t *testing.T, wallet moneyWallet, status string, createdAgo, finishedAgo time.Duration) {
 	t.Helper()
 	completedAt, nextAttemptAt := "NULL", "NULL"
 	switch status {
-	case "completed", "dead":
+	case "completed", "failed":
 		completedAt = "now() - make_interval(secs => " + strconv.FormatFloat(finishedAgo.Seconds(), 'f', -1, 64) + ")"
-	case "pending", "retry":
+	case "pending":
 		nextAttemptAt = "now()"
 	default:
 		t.Fatalf("unsupported history job status %q", status)
@@ -398,10 +397,9 @@ func (n *moneyNetwork) historyJob(t *testing.T, wallet moneyWallet, status strin
 			WITH stamp AS (SELECT now() - make_interval(secs => ?) AS at)
 			INSERT INTO history_backfill_jobs (
 				id, wallet_id, blockchain_id, provider, stream, generation, frozen_upper_boundary,
-				boundary_captured_at, allowlist_revision, status, next_attempt_at, completed_at,
-				created_at, updated_at, deposit_wallet_id
+				allowlist_revision, status, next_attempt_at, completed_at, created_at, deposit_wallet_id
 			)
-			SELECT ?, ?, ?, 'money-test', 'money', ?, '{}', stamp.at, ?, ?, %s, %s, stamp.at, now(), ?
+			SELECT ?, ?, ?, 'money-test', 'money', ?, '{}', ?, ?, %s, %s, stamp.at, ?
 			  FROM stamp`, nextAttemptAt, completedAt),
 			createdAgo.Seconds(), uuid.New(), wallet.walletID, n.blockchainID, n.next(), n.revision, status,
 			wallet.depositID)
@@ -419,23 +417,22 @@ func (n *moneyNetwork) history(t *testing.T, size int) {
 		  FROM generate_series(1, ?) AS i`, seed, n.metaID, size)
 	mustSeed(t, n.db, `
 		INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type, address,
-			status, next_attempt_at, completed_at, requested_by, created_at, updated_at
+			id, blockchain_id, wallet_id, external_id, actual_address_type, address, status, requested_by, created_at,
+			updated_at
 		)
-		SELECT md5(? || ':deposit:' || i)::uuid, ?, md5(? || ':wallet:' || i)::uuid, 'history-' || i, 'default',
-		       'default', `+address+`, 'active', NULL, now() - interval '30 days', 'money history',
-		       now() - interval '31 days', now() - interval '30 days'
+		SELECT md5(? || ':deposit:' || i)::uuid, ?, md5(? || ':wallet:' || i)::uuid, 'history-' || i,
+		       'default', `+address+`, 'active', 'money history', now() - interval '31 days', now() - interval '30 days'
 		  FROM generate_series(1, ?) AS i`, seed, n.blockchainID, seed, size)
 	mustSeed(t, n.db, fmt.Sprintf(`
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_position, state,
-			effective_policy_id, effective_policy_version, confirmation_mode,
+			effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, required_position,
 			confirmed_at, confirmation_calculated_at, scanner_stale, created_at, updated_at
 		)
 		SELECT md5(? || ':tx:' || i)::uuid, ?, '0x' || lpad(to_hex(1000000 + i), 64, '0'), 100, 'confirmed',
-		       ?, ?, 'count', %d, %d, 0, 100, %d, now() - interval '30 days', now(), false,
+		       ?, ?, %d, %d, 0, 100, %d, now() - interval '30 days', now(), false,
 		       now() - interval '30 days', now() - interval '30 days'
 		  FROM generate_series(1, ?) AS i`, moneyConfirmations, moneyConfirmations, 100+moneyConfirmations-1),
 		seed, n.blockchainID, n.policyID, n.policyVersion, size)
@@ -460,10 +457,10 @@ func (n *moneyNetwork) history(t *testing.T, size int) {
 			INSERT INTO withdrawals (
 				id, blockchain_id, chain_asset_id, amount,
 				destination_type, destination_address, fee_policy, status, max_attempts, next_attempt_at,
-				failure_code, failure_message, failure_retryable, requested_by, completed_at, created_at, updated_at, external_id
+				failure_code, failure_message, requested_by, completed_at, created_at, updated_at, external_id
 			)
 			SELECT md5(? || ':payout:' || i)::uuid, ?, state.chain_asset_id,
-			       1, 'address', ?, 'normal', 'failed', 10, NULL, 'money_test', 'money history', false,
+			       1, 'address', ?, 'normal', 'failed', 10, NULL, 'money_test', 'money history',
 			       'money history', now() - interval '30 days', now() - interval '31 days', now() - interval '30 days', gen_random_uuid()::text
 			  FROM generate_series(1, ?) AS i, chain_asset_states AS state
 			 WHERE state.chain_asset_id = ?`, seed, n.blockchainID, moneyTreasury, size, n.assetID)
@@ -500,12 +497,11 @@ func (n *moneyNetwork) history(t *testing.T, size int) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO history_backfill_jobs (
 				id, wallet_id, blockchain_id, provider, stream, generation, frozen_upper_boundary,
-				boundary_captured_at, allowlist_revision, status, next_attempt_at, completed_at,
-				created_at, updated_at, deposit_wallet_id
+				allowlist_revision, status, next_attempt_at, completed_at, created_at, deposit_wallet_id
 			)
 			SELECT md5(? || ':job:' || i)::uuid, md5(? || ':wallet:' || i)::uuid, ?, 'money-test', 'money', 1, '{}',
-			       now() - interval '31 days', ?, 'completed', NULL, now() - interval '30 days',
-			       now() - interval '31 days', now() - interval '30 days', md5(? || ':deposit:' || i)::uuid
+			       ?, 'completed', NULL, now() - interval '30 days',
+			       now() - interval '31 days', md5(? || ':deposit:' || i)::uuid
 			  FROM generate_series(1, ?) AS i`, seed, seed, n.blockchainID, n.revision, seed, size)
 	})
 }

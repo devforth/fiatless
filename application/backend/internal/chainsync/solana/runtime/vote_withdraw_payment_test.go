@@ -97,9 +97,9 @@ func TestASOLPaymentFromAVoteAccountIsCredited(t *testing.T) {
 	depositID := uuid.New()
 	if err := db.Exec(`
 		INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type,
-			address, status, next_attempt_at, completed_at, requested_by
-		) VALUES (?, ?, ?, 'customer-validator', 'solana_base58', 'solana_base58', ?, 'active', NULL, now(), 'vote-withdraw-test')`,
+			id, blockchain_id, wallet_id, external_id, actual_address_type,
+			address, status, requested_by
+		) VALUES (?, ?, ?, 'customer-validator', 'solana_base58', ?, 'active', 'vote-withdraw-test')`,
 		depositID, blockchainID, walletIDs[customer.String()], customer.String()).Error; err != nil {
 		t.Fatalf("seed the deposit wallet: %v", err)
 	}

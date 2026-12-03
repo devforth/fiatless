@@ -125,7 +125,7 @@ func TestTheNativeSpellingRefusesAnOldSpelledRowByName(t *testing.T) {
 	block := func(network uuid.UUID, hash string) {
 		position++
 		testutil.MustExec(t, db, `INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality) VALUES (?, ?, ?, ?, NULL, now(), 'canonical', 'finalized')`, uuid.New(), network, position, hash)
+			status) VALUES (?, ?, ?, ?, ?, now(), 'canonical')`, uuid.New(), network, position, hash, hash)
 	}
 	block(bitcoin, strings.Repeat("ab", 32))
 	block(solana, "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG")
@@ -139,8 +139,8 @@ func TestTheNativeSpellingRefusesAnOldSpelledRowByName(t *testing.T) {
 	}{{bitcoin, "bip122"}, {solana, "solana"}} {
 		err := db.Transaction(func(tx *gorm.DB) error {
 			testutil.MustExec(t, tx, `INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash,
-				block_time, status, finality) VALUES (?, ?, 1000, ?, NULL, now(), 'canonical', 'finalized')`,
-				uuid.New(), old.network, "0x"+strings.Repeat("cd", 32))
+				block_time, status) VALUES (?, ?, 1000, ?, ?, now(), 'canonical')`,
+				uuid.New(), old.network, "0x"+strings.Repeat("cd", 32), "0x"+strings.Repeat("cd", 32))
 			return tx.Exec(guard).Error
 		})
 		var refused *pgconn.PgError

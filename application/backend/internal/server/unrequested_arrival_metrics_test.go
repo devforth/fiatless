@@ -82,9 +82,9 @@ func TestAnUnrequestedArrivalReachesTheMetricsAndAnAcceptedOneTheSweepAlert(t *t
 		}
 		mustSeed(t, db, `
 			INSERT INTO deposit_wallets (
-				id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type, address,
-				status, next_attempt_at, completed_at, requested_by, history_sync_status, history_sync_completed_at
-			) VALUES (?, ?, ?, ?, 'evm_hex', 'evm_hex', ?, 'active', NULL, now(), 'metrics-test', 'completed', now())`,
+				id, blockchain_id, wallet_id, external_id, actual_address_type, address,
+				status, requested_by, history_sync_status, history_sync_completed_at
+			) VALUES (?, ?, ?, ?, 'evm_hex', ?, 'active', 'metrics-test', 'completed', now())`,
 			wallet.id, blockchainID, wallet.id, "customer-"+strings.ToLower(wallet.address[2:4]), wallet.address)
 		mustSeed(t, db, `
 			INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
@@ -102,8 +102,8 @@ func TestAnUnrequestedArrivalReachesTheMetricsAndAnAcceptedOneTheSweepAlert(t *t
 	blockHash := "0x" + strings.Repeat("b8", 32)
 	blockID := uuid.New()
 	mustSeed(t, db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'provisional')`,
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, ?, ?, ?, now(), 'canonical')`,
 		blockID, blockchainID, position, blockHash, "0x"+strings.Repeat("cd", 32))
 	decoder, err := chainevm.NewDecoder(chainevm.Asset{ChainAssetID: native, Decimals: 18},
 		map[string]chainevm.Asset{contract: {ChainAssetID: token, Decimals: 6}})

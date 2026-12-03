@@ -33,11 +33,10 @@ func (f *plannerFixture) manyDustWallets(t *testing.T, node *plannerEVMNode, cou
 		       now(), now()
 		  FROM generate_series(1, ?) AS n`, seed, f.meta, count)
 	testutil.MustExec(t, f.db, `
-		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, requested_address_type,
-		       actual_address_type, address, status, history_sync_status, history_sync_completed_at, max_attempts,
-		       next_attempt_at, requested_by, completed_at, created_at, updated_at)
-		SELECT gen_random_uuid(), ?, wallet.id, 'scale-' || wallet.address, 'seeded', 'seeded', wallet.address, 'active',
-		       'completed', now(), 10, NULL, 'planner-test', now(), now() - interval '1 minute', now()
+		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id,
+		       actual_address_type, address, status, history_sync_status, history_sync_completed_at, requested_by, created_at, updated_at)
+		SELECT gen_random_uuid(), ?, wallet.id, 'scale-' || wallet.address, 'seeded', wallet.address, 'active',
+		       'completed', now(), 'planner-test', now() - interval '1 minute', now()
 		  FROM wallets AS wallet WHERE wallet.meta_id = ? AND wallet."index" >= 1000`, f.network, f.meta)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id,
@@ -46,11 +45,10 @@ func (f *plannerFixture) manyDustWallets(t *testing.T, node *plannerEVMNode, cou
 		  FROM deposit_wallets AS deposit WHERE deposit.blockchain_id = ?`, f.native, f.network)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_transactions (id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
-		       inclusion_block_hash, state, effective_policy_id, effective_policy_version, confirmation_mode,
+		       inclusion_block_hash, state, effective_policy_id, effective_policy_version,
 		       required_confirmation_count, current_confirmation_count, remaining_confirmation_count, progress_percent,
 		       confirmed_at, confirmation_calculated_at, scanner_stale, created_at, updated_at)
-		SELECT md5(? || ':tx:' || n)::uuid, ?, '0x' || lpad(to_hex(7000000 + n), 64, '0'), ?, 1, ?, 'confirmed', ?, 1,
-		       'count', 1, 1, 0, 100, now(), now(), false, now(), now()
+		SELECT md5(? || ':tx:' || n)::uuid, ?, '0x' || lpad(to_hex(7000000 + n), 64, '0'), ?, 1, ?, 'confirmed', ?, 1, 1, 1, 0, 100, now(), now(), false, now(), now()
 		  FROM generate_series(1, ?) AS n`, seed, f.network, f.blockID, f.blockHash, f.policyID, count)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_events (id, blockchain_id, block_id, block_position, block_hash, event_key, tx_id, event_kind,

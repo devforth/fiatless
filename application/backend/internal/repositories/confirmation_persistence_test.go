@@ -2,6 +2,7 @@ package repositories_test
 
 import (
 	"database/sql"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -73,9 +75,7 @@ func createConfirmationPolicy(
 	db *gorm.DB,
 	policyID, blockchainID uuid.UUID,
 	version int64,
-	mode models.ConfirmationPolicyMode,
 	required *int64,
-	target *models.ConfirmationPhase,
 ) models.ConfirmationPolicy {
 	t.Helper()
 
@@ -84,9 +84,7 @@ func createConfirmationPolicy(
 		ID:                        policyID,
 		BlockchainID:              blockchainID,
 		Version:                   version,
-		Mode:                      mode,
 		RequiredConfirmationCount: required,
-		TargetPhase:               target,
 		CreatedBy:                 "confirmation-persistence-test",
 		ChangeReason:              "versioned test policy",
 		ActivatedAt:               createdAt,
@@ -111,7 +109,6 @@ func newDetectedCountTransaction(
 		State:                      models.ChainTransactionStateDetected,
 		EffectivePolicyID:          policyID,
 		EffectivePolicyVersion:     version,
-		ConfirmationMode:           models.ConfirmationPolicyModeCount,
 		RequiredConfirmationCount:  confirmationPersistencePtr(required),
 		CurrentConfirmationCount:   confirmationPersistencePtr(int64(0)),
 		RemainingConfirmationCount: confirmationPersistencePtr(required),
@@ -132,9 +129,7 @@ func TestConfirmationPersistenceTronFiveOfNineteen(t *testing.T) {
 	required := int64(19)
 	createConfirmationPolicy(
 		t, db, policyID, blockchainID, 3,
-		models.ConfirmationPolicyModeCount,
 		&required,
-		nil,
 	)
 
 	headActivatedAt := time.Now().UTC()
@@ -163,8 +158,8 @@ func TestConfirmationPersistenceTronFiveOfNineteen(t *testing.T) {
 		Position:     inclusion,
 		BlockHash:    &blockHash,
 		Status:       models.ChainBlockStatusCanonical,
-		Finality:     models.ChainFinalityConfirmed,
 		Metadata:     datatypes.JSON([]byte(`{}`)),
+		ParentHash:   new("fixture-parent"), BlockTime: new(time.Now().UTC()),
 	}).Error; err != nil {
 		t.Fatalf("create Tron inclusion block: %v", err)
 	}
@@ -184,7 +179,6 @@ func TestConfirmationPersistenceTronFiveOfNineteen(t *testing.T) {
 		State:                      models.ChainTransactionStateConfirming,
 		EffectivePolicyID:          policyID,
 		EffectivePolicyVersion:     3,
-		ConfirmationMode:           models.ConfirmationPolicyModeCount,
 		RequiredConfirmationCount:  &required,
 		CurrentConfirmationCount:   &current,
 		RemainingConfirmationCount: &remaining,
@@ -256,9 +250,7 @@ func TestConfirmationPoliciesAreImmutableAndHeadIsSingleMutableSelector(t *testi
 	required19 := int64(19)
 	createConfirmationPolicy(
 		t, db, policyID, blockchainID, 1,
-		models.ConfirmationPolicyModeCount,
 		&required19,
-		nil,
 	)
 
 	head := models.ConfirmationPolicyHead{
@@ -286,9 +278,7 @@ func TestConfirmationPoliciesAreImmutableAndHeadIsSingleMutableSelector(t *testi
 	required20 := int64(20)
 	createConfirmationPolicy(
 		t, db, policyID, blockchainID, 2,
-		models.ConfirmationPolicyModeCount,
 		&required20,
-		nil,
 	)
 
 	duplicateHead := head
@@ -323,99 +313,6 @@ func TestConfirmationPoliciesAreImmutableAndHeadIsSingleMutableSelector(t *testi
 	}
 }
 
-func TestConfirmationPersistencePhaseSnapshotsUseNullCounts(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	solanaID := seedConfirmationBlockchain(t, db, "solana-confirmation", "MAINNET")
-	xrplID := seedConfirmationBlockchain(t, db, "xrpl-confirmation", "MAINNET")
-
-	solanaPolicyID := uuid.New()
-	solanaTarget := models.ConfirmationPhaseFinalized
-	createConfirmationPolicy(
-		t, db, solanaPolicyID, solanaID, 1,
-		models.ConfirmationPolicyModeCommitment,
-		nil,
-		&solanaTarget,
-	)
-	xrplPolicyID := uuid.New()
-	xrplTarget := models.ConfirmationPhaseValidated
-	createConfirmationPolicy(
-		t, db, xrplPolicyID, xrplID, 1,
-		models.ConfirmationPolicyModeValidated,
-		nil,
-		&xrplTarget,
-	)
-
-	solanaPosition := int64(301_000_000)
-	solanaProcessed := solanaPosition + 8
-	solanaCurrent := models.ConfirmationPhaseConfirmed
-	solanaCalculatedAt := time.Now().UTC()
-	solana := models.ChainTransaction{
-		ID:                       uuid.New(),
-		BlockchainID:             solanaID,
-		TxHash:                   "solana-phase-transaction",
-		InclusionPosition:        &solanaPosition,
-		State:                    models.ChainTransactionStateConfirming,
-		EffectivePolicyID:        solanaPolicyID,
-		EffectivePolicyVersion:   1,
-		ConfirmationMode:         models.ConfirmationPolicyModeCommitment,
-		TargetPhase:              &solanaTarget,
-		ProcessedPosition:        &solanaProcessed,
-		CurrentPhase:             &solanaCurrent,
-		ConfirmationCalculatedAt: solanaCalculatedAt,
-		ScannerStale:             false,
-		Metadata:                 datatypes.JSON([]byte(`{}`)),
-		CreatedAt:                solanaCalculatedAt,
-		UpdatedAt:                solanaCalculatedAt,
-	}
-	if err := db.Omit(clause.Associations).Create(&solana).Error; err != nil {
-		t.Fatalf("create Solana phase snapshot: %v", err)
-	}
-
-	xrplPosition := int64(99_000_000)
-	xrplCurrent := models.ConfirmationPhaseValidated
-	confirmedAt := time.Now().UTC()
-	xrpl := models.ChainTransaction{
-		ID:                       uuid.New(),
-		BlockchainID:             xrplID,
-		TxHash:                   "xrpl-validated-transaction",
-		InclusionPosition:        &xrplPosition,
-		State:                    models.ChainTransactionStateConfirmed,
-		EffectivePolicyID:        xrplPolicyID,
-		EffectivePolicyVersion:   1,
-		ConfirmationMode:         models.ConfirmationPolicyModeValidated,
-		TargetPhase:              &xrplTarget,
-		ProcessedPosition:        &xrplPosition,
-		CurrentPhase:             &xrplCurrent,
-		ConfirmationCalculatedAt: confirmedAt,
-		ScannerStale:             false,
-		ConfirmedAt:              &confirmedAt,
-		Metadata:                 datatypes.JSON([]byte(`{}`)),
-		CreatedAt:                confirmedAt,
-		UpdatedAt:                confirmedAt,
-	}
-	if err := db.Omit(clause.Associations).Create(&xrpl).Error; err != nil {
-		t.Fatalf("create XRPL validated snapshot: %v", err)
-	}
-
-	for _, txID := range []uuid.UUID{solana.ID, xrpl.ID} {
-		var got models.ChainTransaction
-		if err := db.First(&got, "id = ?", txID).Error; err != nil {
-			t.Fatalf("reload phase snapshot %s: %v", txID, err)
-		}
-		if got.RequiredConfirmationCount != nil ||
-			got.CurrentConfirmationCount != nil ||
-			got.RemainingConfirmationCount != nil ||
-			got.ProgressPercent != nil ||
-			got.RequiredPosition != nil {
-			t.Fatalf("phase transaction %s persisted numeric confirmation fields", txID)
-		}
-		if got.CurrentPhase == nil || got.TargetPhase == nil {
-			t.Fatalf("phase transaction %s has nil current/target phase", txID)
-		}
-	}
-}
-
 func TestConfirmationPersistenceRejectsDedupCrossChainAndContradictions(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
@@ -424,8 +321,8 @@ func TestConfirmationPersistenceRejectsDedupCrossChainAndContradictions(t *testi
 	policyA := uuid.New()
 	policyB := uuid.New()
 	required := int64(19)
-	createConfirmationPolicy(t, db, policyA, chainA, 1, models.ConfirmationPolicyModeCount, &required, nil)
-	createConfirmationPolicy(t, db, policyB, chainB, 1, models.ConfirmationPolicyModeCount, &required, nil)
+	createConfirmationPolicy(t, db, policyA, chainA, 1, &required)
+	createConfirmationPolicy(t, db, policyB, chainB, 1, &required)
 
 	original := newDetectedCountTransaction(chainA, policyA, 1, 19, "same-hash")
 	if err := db.Omit(clause.Associations).Create(&original).Error; err != nil {
@@ -450,8 +347,8 @@ func TestConfirmationPersistenceRejectsDedupCrossChainAndContradictions(t *testi
 		Position:     10,
 		BlockHash:    &chainBBlockHash,
 		Status:       models.ChainBlockStatusCanonical,
-		Finality:     models.ChainFinalityConfirmed,
 		Metadata:     datatypes.JSON([]byte(`{}`)),
+		ParentHash:   new("fixture-parent"), BlockTime: new(time.Now().UTC()),
 	}).Error; err != nil {
 		t.Fatalf("create cross-chain block fixture: %v", err)
 	}
@@ -472,8 +369,8 @@ func TestConfirmationPersistenceRejectsDedupCrossChainAndContradictions(t *testi
 		Position:     11,
 		BlockHash:    &chainABlockHash,
 		Status:       models.ChainBlockStatusCanonical,
-		Finality:     models.ChainFinalityConfirmed,
 		Metadata:     datatypes.JSON([]byte(`{}`)),
+		ParentHash:   new("fixture-parent"), BlockTime: new(time.Now().UTC()),
 	}).Error; err != nil {
 		t.Fatalf("create canonical hash fixture: %v", err)
 	}
@@ -499,9 +396,9 @@ func TestConfirmationPersistenceRejectsDedupCrossChainAndContradictions(t *testi
 		BlockchainID: chainA,
 		Position:     12,
 		BlockHash:    &observedHash,
-		Status:       models.ChainBlockStatusObserved,
-		Finality:     models.ChainFinalityProvisional,
+		Status:       models.ChainBlockStatusOrphaned,
 		Metadata:     datatypes.JSON([]byte(`{}`)),
+		ParentHash:   new("fixture-parent"), BlockTime: new(time.Now().UTC()),
 	}).Error; err != nil {
 		t.Fatalf("create observed block fixture: %v", err)
 	}
@@ -623,28 +520,35 @@ func TestConfirmationPersistenceRejectsDedupCrossChainAndContradictions(t *testi
 		t.Fatal("confirmation calculation timestamp before transaction creation unexpectedly succeeded")
 	}
 
-	invalidTarget := models.ConfirmationPhaseFinalized
-	invalidPolicy := models.ConfirmationPolicy{
-		ID:                        uuid.New(),
-		BlockchainID:              chainA,
-		Version:                   1,
-		Mode:                      models.ConfirmationPolicyModeCount,
-		RequiredConfirmationCount: &required,
-		TargetPhase:               &invalidTarget,
-		CreatedBy:                 "invalid-policy-test",
-		ChangeReason:              "count must not carry a phase target",
-		ActivatedAt:               time.Now().UTC(),
+	// A policy is its count: none, or none above zero, confirms nothing.
+	for _, count := range []*int64{nil, confirmationPersistencePtr(int64(0))} {
+		countless := models.ConfirmationPolicy{
+			ID: uuid.New(), BlockchainID: chainA, Version: 1, RequiredConfirmationCount: count,
+			CreatedBy: "invalid-policy-test", ChangeReason: "a policy needs a positive count",
+			ActivatedAt: time.Now().UTC(),
+		}
+		countless.CreatedAt = countless.ActivatedAt
+		err := db.Omit(clause.Associations).Create(&countless).Error
+		var refused *pgconn.PgError
+		if !errors.As(err, &refused) ||
+			(count == nil && (refused.Code != "23502" || refused.ColumnName != "required_confirmation_count")) ||
+			(count != nil && refused.ConstraintName != "ck_confirmation_policies_configuration") {
+			t.Fatalf("a policy counting %v: %v, want it refused for its count", count, err)
+		}
 	}
-	invalidPolicy.CreatedAt = invalidPolicy.ActivatedAt
-	if err := db.Omit(clause.Associations).Create(&invalidPolicy).Error; err == nil {
-		t.Fatal("count policy with a phase target unexpectedly succeeded")
+	// A transaction always carries its counts.
+	countless := newDetectedCountTransaction(chainA, policyA, 1, 19, "no-current-count")
+	countless.CurrentConfirmationCount = nil
+	err := db.Omit(clause.Associations).Create(&countless).Error
+	var refused *pgconn.PgError
+	if !errors.As(err, &refused) || refused.Code != "23502" || refused.ColumnName != "current_confirmation_count" {
+		t.Fatalf("a transaction without its current count: %v, want the NOT NULL of current_confirmation_count", err)
 	}
 
 	pastActivationPolicy := models.ConfirmationPolicy{
 		ID:                        uuid.New(),
 		BlockchainID:              chainA,
 		Version:                   1,
-		Mode:                      models.ConfirmationPolicyModeCount,
 		RequiredConfirmationCount: &required,
 		CreatedBy:                 "invalid-activation-test",
 		ChangeReason:              "activation cannot predate the version",

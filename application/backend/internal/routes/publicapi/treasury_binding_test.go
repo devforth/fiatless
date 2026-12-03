@@ -126,8 +126,8 @@ func TestAResetNetworkStartedOverWaitsForTheApisRestart(t *testing.T) {
 		VALUES (?, 1, '[]'::jsonb, 'sha256:reset-network', 'reset-network-test', clock_timestamp(), clock_timestamp())`,
 		network)
 	testutil.MustExec(t, db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		VALUES (?, ?, 40, ?, ?, now(), 'canonical', 'finalized')`, block, network, hash, strings.Repeat("cd", 32))
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, 40, ?, ?, now(), 'canonical')`, block, network, hash, strings.Repeat("cd", 32))
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_sync_checkpoints (id, blockchain_id, stream, allowlist_revision, version, next_position,
 			last_block_id, last_block_hash, observed_position, observed_hash, node_heads_observed_at,

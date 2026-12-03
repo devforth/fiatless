@@ -399,8 +399,8 @@ func seedHaltedCheckpoint(t *testing.T, db *gorm.DB) uuid.UUID {
 	mustSeed(t, db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, 1, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
+			status, created_at, updated_at
+		) VALUES (?, ?, 1, ?, ?, now(), 'canonical', now(), now())`,
 		blockID, blockchainID, blockHash, "0x"+strings.Repeat("cd", 32))
 	mustSeed(t, db, `
 		INSERT INTO chain_sync_checkpoints (

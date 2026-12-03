@@ -151,9 +151,9 @@ func seedSOLDepositWallet(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, cus
 		{`INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
 		  VALUES (?, ?, ?, 1, 'm/44''/501''/1''/0''', now(), now())`, []any{customerWallet, customer, metaID}},
 		{`INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type,
-			address, status, next_attempt_at, completed_at, requested_by
-		  ) VALUES (?, ?, ?, 'skip-proof-customer', 'solana_base58', 'solana_base58', ?, 'active', NULL, now(), 'test')`,
+			id, blockchain_id, wallet_id, external_id, actual_address_type,
+			address, status, requested_by
+		  ) VALUES (?, ?, ?, 'skip-proof-customer', 'solana_base58', ?, 'active', 'test')`,
 			[]any{depositID, blockchainID, customerWallet, customer}},
 		{`INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
 		  VALUES (?, ?, ?)`, []any{depositID, blockchainID, native}},

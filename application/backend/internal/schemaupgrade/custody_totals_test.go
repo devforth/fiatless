@@ -46,12 +46,17 @@ func (f *ledgerFixture) movement(
 	f.seq++
 	txID, eventID, effectID := uuid.New(), uuid.New(), uuid.New()
 	hash := fmt.Sprintf("%064x", 0x7074a1+f.seq)
+	// Rolled back below migration 198, a transaction still names its confirmation mode.
+	modeColumn, modeValue := "", ""
+	if f.raw {
+		modeColumn, modeValue = ", confirmation_mode", ", 'count'"
+	}
 	mustExec(t, db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_position, state, effective_policy_id, effective_policy_version,
-			confirmation_mode, required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
-			progress_percent, required_position, confirmation_calculated_at, scanner_stale)
-		VALUES (?, ?, ?, ?, 'confirming', ?, ?, 'count', 2, 1, 1, 50, ?, now(), false)`,
+			required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
+			progress_percent, required_position, confirmation_calculated_at, scanner_stale`+modeColumn+`)
+		VALUES (?, ?, ?, ?, 'confirming', ?, ?, 2, 1, 1, 50, ?, now(), false`+modeValue+`)`,
 		txID, f.blockchainID, hash, position, f.policyID, f.policyVersion, position+1)
 	mustExec(t, db, `
 		INSERT INTO chain_events (
@@ -200,11 +205,13 @@ func TestUpgradingSumsEachAddresssAndTreasurysHistory(t *testing.T) {
 	mustExec(t, f.db, `
 		INSERT INTO wallets (id, address, meta_id, "index", derivation_path)
 		SELECT ?, 'TCustodyUpgradeCustomer000000001', meta_id, 1, 'm/0/1' FROM wallets WHERE id = ?`, wallet, f.walletID)
+	// Rolled back below migration 198, a customer address still names its request and its allocation's end.
+	const allocation = ", requested_address_type, next_attempt_at, completed_at"
 	mustExec(t, f.db, `
-		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, requested_address_type,
-		    actual_address_type, address, status, next_attempt_at, completed_at, requested_by)
-		VALUES (?, ?, ?, 'upgrade-customer', 'default', 'default', 'TCustodyUpgradeCustomer000000001', 'active', NULL,
-		        now(), 'custody-totals-test')`, deposit, f.blockchainID, wallet)
+		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, actual_address_type, address, status,
+		    requested_by`+allocation+`)
+		VALUES (?, ?, ?, 'upgrade-customer', 'default', 'TCustodyUpgradeCustomer000000001', 'active',
+		        'custody-totals-test', 'default', NULL, now())`, deposit, f.blockchainID, wallet)
 	// At this version the policy still stands on the asset's sweep capability, which 189 folds into the row.
 	if err := f.db.Transaction(func(tx *gorm.DB) error {
 		mustExec(t, tx, `UPDATE chain_asset_states SET sweep_enabled = true WHERE chain_asset_id = ?`, f.assetID)

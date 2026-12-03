@@ -13,7 +13,6 @@ import (
 
 	chainevm "fiatless/internal/chainsync/evm"
 	evmruntime "fiatless/internal/chainsync/evm/runtime"
-	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
@@ -58,14 +57,14 @@ func TestTheUntraceablePassReadTouchesItsWindowAloneBesideMillionsOfBlocks(t *te
 		chainevm.UntraceablePassKey, string(pass), blockchainID, chainevm.Stream)
 
 	other := uuid.New()
-	seedRuntimeNetwork(t, db, other, 56, models.ConfirmationPolicyModeCount)
+	seedRuntimeNetwork(t, db, other, 56)
 	// From 1,000 up, above anything the test commits (the scanner stops at its node's head, 41).
 	seed := func(network uuid.UUID, from, count int) {
 		testutil.MustExec(t, db, `
-			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality,
+			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status,
 			    metadata)
 			SELECT gen_random_uuid(), ?, p, '0x' || md5(?::text || p) || md5(p::text), '0x' || md5(?::text || (p - 1)) ||
-			       md5((p - 1)::text), now(), 'canonical', 'finalized', jsonb_build_object('stream', ?::text)
+			       md5((p - 1)::text), now(), 'canonical', jsonb_build_object('stream', ?::text)
 			  FROM generate_series(?::int, ?::int) AS p`,
 			network, network.String(), network.String(), chainevm.Stream, from, from+count-1)
 	}

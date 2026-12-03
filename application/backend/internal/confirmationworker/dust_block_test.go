@@ -303,9 +303,9 @@ func seedCustomers(t *testing.T, f evmCustomers, prefix string, n int, assets ..
 		      FROM unnest(?::text[]) WITH ORDINALITY AS address,
 		           (SELECT GREATEST(max("index"), 1000) AS base FROM wallets WHERE meta_id = ?) AS seeded
 		    RETURNING id, address)
-		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, requested_address_type,
-		    actual_address_type, address, status, next_attempt_at, completed_at, requested_by)
-		SELECT made.id, ?, made.id, 'full-' || made.address, 'evm_hex', 'evm_hex', made.address, 'active', NULL, now(),
+		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id,
+		    actual_address_type, address, status, requested_by)
+		SELECT made.id, ?, made.id, 'full-' || made.address, 'evm_hex', made.address, 'active',
 		       'full-block-test'
 		  FROM made`, meta, addresses, meta, f.blockchainID)
 	requested := make([]string, len(assets))

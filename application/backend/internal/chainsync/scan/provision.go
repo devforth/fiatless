@@ -27,7 +27,6 @@ type preparedProvision struct {
 	existingCheckpoint *preparedExistingCheckpoint
 	anchor             BlockHeader
 	position           int64
-	finality           models.ChainFinality
 }
 
 type provisionIdentity struct {
@@ -313,8 +312,7 @@ func (s *Scanner[O]) prepareProvision(ctx context.Context, index int) (preparedP
 		return preparedProvision{}, fmt.Errorf("%w: bootstrap anchor position cannot advance", ErrInvalidConfiguration)
 	}
 	return preparedProvision{
-		index: index, identity: s.provisionIdentity(), heads: heads, position: position,
-		finality: finalityAt(heads, anchorPosition), anchor: header,
+		index: index, identity: s.provisionIdentity(), heads: heads, position: position, anchor: header,
 	}, nil
 }
 
@@ -349,7 +347,7 @@ func (p preparedProvision) persist(tx *gorm.DB) (Result, error) {
 		return Result{}, err
 	}
 	block, err := ensureCanonicalBlock(
-		tx, identity.blockchainID, identity.stream, p.anchor, p.finality, true)
+		tx, identity.blockchainID, identity.stream, p.anchor, true)
 	if err != nil {
 		return Result{}, err
 	}
@@ -439,7 +437,7 @@ func validateExistingProvisionedCheckpoint(
 	// At or below next_position-1: the positions above it may be empty slots the scanner stepped past.
 	if block.ID != *checkpoint.LastBlockID || block.BlockchainID != identity.blockchainID ||
 		block.Position >= checkpoint.NextPosition || block.BlockHash == nil || *block.BlockHash != *checkpoint.LastBlockHash ||
-		block.ParentHash == nil || block.BlockTime == nil || block.Status != models.ChainBlockStatusCanonical || !block.Finality.Valid() {
+		block.ParentHash == nil || block.BlockTime == nil || block.Status != models.ChainBlockStatusCanonical {
 		return fmt.Errorf("%w: existing checkpoint anchor block is missing, noncanonical, or inconsistent", ErrInvalidConfiguration)
 	}
 	return nil

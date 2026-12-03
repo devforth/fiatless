@@ -50,16 +50,17 @@ func chargeSweepFee(t *testing.T, fixture preparationFixture, fee string) {
 	required := int64(1)
 	policy := models.ConfirmationPolicy{
 		ID: uuid.New(), BlockchainID: fixture.blockchainID, Version: 1,
-		Mode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &required,
-		CreatedBy: "refused-send-test", ChangeReason: "sweep fee fixture", ActivatedAt: now.Add(-time.Minute),
+		RequiredConfirmationCount: &required,
+		CreatedBy:                 "refused-send-test", ChangeReason: "sweep fee fixture", ActivatedAt: now.Add(-time.Minute),
 		CreatedAt: now.Add(-2 * time.Minute),
 	}
 	createModel(t, fixture.db, &policy)
 	position, blockHash := int64(90), "0x"+strings.Repeat("9", 64)
 	block := models.ChainBlock{
 		ID: uuid.New(), BlockchainID: fixture.blockchainID, Position: position, BlockHash: &blockHash,
-		Status: models.ChainBlockStatusCanonical, Finality: models.ChainFinalityConfirmed,
+		Status:   models.ChainBlockStatusCanonical,
 		Metadata: datatypes.JSON([]byte(`{}`)), CreatedAt: now, UpdatedAt: now,
+		ParentHash: new("fixture-parent"), BlockTime: new(time.Now().UTC()),
 	}
 	createModel(t, fixture.db, &block)
 	amount := testutil.MustParseExactAmount(fee)
@@ -70,8 +71,8 @@ func chargeSweepFee(t *testing.T, fixture preparationFixture, fee string) {
 		InclusionBlockID: &block.ID, InclusionPosition: &position, InclusionBlockHash: &blockHash,
 		State: models.ChainTransactionStateConfirmed, Succeeded: &succeeded,
 		EffectivePolicyID: policy.ID, EffectivePolicyVersion: 1,
-		ConfirmationMode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &required,
-		CurrentConfirmationCount: &current, RemainingConfirmationCount: &remaining,
+		RequiredConfirmationCount: &required,
+		CurrentConfirmationCount:  &current, RemainingConfirmationCount: &remaining,
 		ProgressPercent: &progress, RequiredPosition: &position, ProcessedPosition: &position,
 		ConfirmationCalculatedAt: now, Fee: &amount, RawFee: stringPointer(amount.String()),
 		SenderAddress: &depositWallet, ConfirmedAt: &now,

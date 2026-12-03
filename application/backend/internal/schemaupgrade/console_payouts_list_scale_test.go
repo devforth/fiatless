@@ -43,7 +43,7 @@ func TestThePayoutsListAnswersEveryFilterSearchAndSortAtScale(t *testing.T) {
 	// Most payouts are long done: an operator failed every one but each hundredth, which still waits.
 	mustExec(t, f.db, `
 		UPDATE withdrawals SET status = 'failed', failure_code = 'failed_by_operator', failure_message = 'a scale test',
-		       failure_retryable = FALSE, next_attempt_at = NULL, completed_at = created_at + interval '1 minute',
+		       next_attempt_at = NULL, completed_at = created_at + interval '1 minute',
 		       updated_at = clock_timestamp()
 		 WHERE requested_by = 'console-scale-test' AND substr(external_id, 8)::int % 100 <> 0`)
 	// Sweeps finish beside payouts and are never pruned: failed ones from the deposit address, the newest rows.
@@ -52,10 +52,10 @@ func TestThePayoutsListAnswersEveryFilterSearchAndSortAtScale(t *testing.T) {
 			INSERT INTO withdrawals (
 				id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
 				max_fee_atomic, amount, destination_type, destination_address, fee_policy, status,
-				next_attempt_at, failure_code, failure_message, failure_retryable, completed_at, requested_by,
+				next_attempt_at, failure_code, failure_message, completed_at, requested_by,
 				created_at, updated_at)
 			SELECT gen_random_uuid(), ?, ?, 'sweep', ?, ?, 1, 1, 'address', ?, 'normal', 'failed', NULL,
-			       'sweep_stale', 'a scale test', false, now(), 'console-scale-moves', now(), now()
+			       'sweep_stale', 'a scale test', now(), 'console-scale-moves', now(), now()
 			  FROM generate_series(1, ?)`,
 			f.blockchainID, f.assetID, f.depositID, f.depositAddress, f.walletAddress, moves)
 	})

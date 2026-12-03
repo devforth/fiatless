@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	evmruntime "fiatless/internal/chainsync/evm/runtime"
-	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
@@ -34,9 +33,9 @@ func (n predeployNode) CallContext(_ context.Context, result any, method string,
 
 func TestTheRuntimeAsksEachNodeWhetherItIsOPStack(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	rollup := seedRuntimeNetwork(t, db, uuid.New(), 8453, models.ConfirmationPolicyModeCount)
+	rollup := seedRuntimeNetwork(t, db, uuid.New(), 8453)
 	rollup.network.Node = predeployNode{fakeNode: rollup.node, code: "0x6080"}
-	layerOne := seedRuntimeNetwork(t, db, uuid.New(), 1, models.ConfirmationPolicyModeCount)
+	layerOne := seedRuntimeNetwork(t, db, uuid.New(), 1)
 	layerOne.network.Node = predeployNode{fakeNode: layerOne.node, code: "0x"}
 
 	bundle, err := evmruntime.NewBundle(context.Background(), db,
@@ -49,7 +48,7 @@ func TestTheRuntimeAsksEachNodeWhetherItIsOPStack(t *testing.T) {
 		t.Fatalf("OP-stack networks = %v, want only the one whose predeploy has code: %v", got, want)
 	}
 
-	unanswered := seedRuntimeNetwork(t, db, uuid.New(), 10, models.ConfirmationPolicyModeCount)
+	unanswered := seedRuntimeNetwork(t, db, uuid.New(), 10)
 	unanswered.network.Node = predeployNode{fakeNode: unanswered.node}
 	_, err = evmruntime.NewBundle(context.Background(), db,
 		[]evmruntime.Network{unanswered.network}, testRuntimeConfig())

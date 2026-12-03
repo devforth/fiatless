@@ -298,9 +298,10 @@ func reincludeCanonicalOutbound(
 	block := models.ChainBlock{
 		ID: uuid.New(), BlockchainID: fixture.transaction.BlockchainID,
 		Position: position, BlockHash: &blockHash, ParentHash: &parentHash,
-		Status: models.ChainBlockStatusCanonical, Finality: models.ChainFinalityProvisional,
+		Status:    models.ChainBlockStatusCanonical,
 		Metadata:  datatypes.JSON([]byte(`{"reappearance_test":true}`)),
 		CreatedAt: now, UpdatedAt: now,
+		BlockTime: new(time.Now().UTC()),
 	}
 	createModel(t, fixture.broadcast.db, &block)
 	if err := fixture.broadcast.db.Transaction(func(tx *gorm.DB) error {
@@ -961,8 +962,8 @@ func seedNativeCanonicalReorgFixture(t *testing.T, succeeded bool) canonicalSett
 	required := int64(1)
 	policy := models.ConfirmationPolicy{
 		ID: uuid.New(), BlockchainID: preparation.blockchainID, Version: 1,
-		Mode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &required,
-		CreatedBy: "native-reorg-test", ChangeReason: "native reorg fixture",
+		RequiredConfirmationCount: &required,
+		CreatedBy:                 "native-reorg-test", ChangeReason: "native reorg fixture",
 		ActivatedAt: now.Add(-time.Minute), CreatedAt: now.Add(-2 * time.Minute),
 	}
 	createModel(t, broadcast.db, &policy)
@@ -971,9 +972,9 @@ func seedNativeCanonicalReorgFixture(t *testing.T, succeeded bool) canonicalSett
 	block := models.ChainBlock{
 		ID: uuid.New(), BlockchainID: preparation.blockchainID, Position: position,
 		BlockHash: &blockHash, Status: models.ChainBlockStatusCanonical,
-		Finality:  models.ChainFinalityConfirmed,
 		Metadata:  datatypes.JSON([]byte(`{"native_reorg_test":true}`)),
 		CreatedAt: now, UpdatedAt: now,
+		ParentHash: new("fixture-parent"), BlockTime: new(time.Now().UTC()),
 	}
 	createModel(t, broadcast.db, &block)
 	current, remaining, progress, processed := int64(1), int64(0), int16(100), position
@@ -984,8 +985,8 @@ func seedNativeCanonicalReorgFixture(t *testing.T, succeeded bool) canonicalSett
 		InclusionBlockID: &block.ID, InclusionPosition: &position, InclusionBlockHash: &blockHash,
 		State: models.ChainTransactionStateConfirmed, Succeeded: &succeeded,
 		EffectivePolicyID: policy.ID, EffectivePolicyVersion: 1,
-		ConfirmationMode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &required,
-		CurrentConfirmationCount: &current, RemainingConfirmationCount: &remaining,
+		RequiredConfirmationCount: &required,
+		CurrentConfirmationCount:  &current, RemainingConfirmationCount: &remaining,
 		ProgressPercent: &progress, RequiredPosition: &position, ProcessedPosition: &processed,
 		ConfirmationCalculatedAt: now, ScannerStale: false,
 		Fee: &fee, RawFee: stringPointer(settlementFeeAtomic),

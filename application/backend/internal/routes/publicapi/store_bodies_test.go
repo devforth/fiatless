@@ -141,8 +141,8 @@ func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 	block := uuid.New()
 	hash := strings.Repeat("a", 64)
 	testutil.MustExec(t, owner, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, status, finality)
-		VALUES (?, ?, 0, ?, 'canonical', 'confirmed')`, block, network, hash)
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, status, parent_hash, block_time)
+		VALUES (?, ?, 0, ?, 'canonical', 'fixture-parent', now())`, block, network, hash)
 	testutil.MustExec(t, owner, `
 		INSERT INTO chain_sync_checkpoints (
 			id, blockchain_id, stream, next_position, last_block_id, last_block_hash, allowlist_revision, version,

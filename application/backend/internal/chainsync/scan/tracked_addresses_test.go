@@ -91,10 +91,7 @@ func seedDepositWallet(db *gorm.DB, blockchainID, metaID uuid.UUID, index uint32
 	}
 	if err := db.Exec(`
 		INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id,
-			requested_address_type, actual_address_type, address, status,
-			max_attempts, next_attempt_at, requested_by, completed_at
-		) VALUES (?, ?, ?, ?, 'evm', 'evm', ?, 'active', 10, NULL, 'scanner-test', CURRENT_TIMESTAMP)`,
+			id, blockchain_id, wallet_id, external_id, actual_address_type, address, status, requested_by) VALUES (?, ?, ?, ?, 'evm', ?, 'active', 'scanner-test')`,
 		uuid.New(), blockchainID, walletID, "external-"+walletID.String()[:8], address).Error; err != nil {
 		return fmt.Errorf("seed deposit wallet %s: %w", address, err)
 	}

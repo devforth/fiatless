@@ -75,7 +75,7 @@ func payoutAfterDoor(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) string {
 	t.Helper()
 	var state string
 	if err := db.Raw(`
-		SELECT w.status || '/' || COALESCE(w.failure_code, '-') || '/' || COALESCE(w.failure_retryable::text, '-') ||
+		SELECT w.status || '/' || COALESCE(w.failure_code, '-') ||
 		       '/' || (w.completed_at IS NOT NULL)::text ||
 		       ' events=' || (SELECT count(*) FROM outbox_events AS event
 		                       WHERE event.aggregate_id = w.id::text AND event.event_type = 'payout.failed'
@@ -100,7 +100,7 @@ func TestThePayoutDoorFailsAPayoutItsLaneSetAside(t *testing.T) {
 	failPayoutClaims(t, db, network, payout, quarantine.Threshold-1)
 	_, err := failPayoutAsRuntime(t, db, cliFailPayout(payout))
 	requireFailPayoutRefusal(t, err, FailPayoutInItsLane)
-	if got := payoutAfterDoor(t, db, payout); got != "queued/-/-/false events=0 audits=0 case=counting" {
+	if got := payoutAfterDoor(t, db, payout); got != "queued/-/false events=0 audits=0 case=counting" {
 		t.Fatalf("a payout still counting is %s after the refused door", got)
 	}
 
@@ -114,7 +114,7 @@ func TestThePayoutDoorFailsAPayoutItsLaneSetAside(t *testing.T) {
 		failed.AuditEventID == uuid.Nil {
 		t.Fatalf("the door answered %+v", failed)
 	}
-	if got := payoutAfterDoor(t, db, payout); got != "failed/failed_by_operator/false/true events=1 audits=1 case=none" {
+	if got := payoutAfterDoor(t, db, payout); got != "failed/failed_by_operator/true events=1 audits=1 case=none" {
 		t.Fatalf("the failed payout is %s", got)
 	}
 	var actor string
@@ -125,7 +125,7 @@ func TestThePayoutDoorFailsAPayoutItsLaneSetAside(t *testing.T) {
 
 	_, err = failPayoutAsRuntime(t, db, cliFailPayout(payout))
 	requireFailPayoutRefusal(t, err, FailPayoutNotQueued)
-	if got := payoutAfterDoor(t, db, payout); got != "failed/failed_by_operator/false/true events=1 audits=1 case=none" {
+	if got := payoutAfterDoor(t, db, payout); got != "failed/failed_by_operator/true events=1 audits=1 case=none" {
 		t.Fatalf("a second use changed the payout to %s", got)
 	}
 }
@@ -140,14 +140,14 @@ func TestThePayoutDoorFailsAPayoutQueuedPastTheBound(t *testing.T) {
 
 	_, err := failPayoutAsRuntime(t, db, cliFailPayout(waiting))
 	requireFailPayoutRefusal(t, err, FailPayoutInItsLane)
-	if got := payoutAfterDoor(t, db, waiting); got != "queued/-/-/false events=0 audits=0 case=none" {
+	if got := payoutAfterDoor(t, db, waiting); got != "queued/-/false events=0 audits=0 case=none" {
 		t.Fatalf("a payout inside the bound is %s after the refused door", got)
 	}
 	failed, err := failPayoutAsRuntime(t, db, cliFailPayout(overdue))
 	if err != nil || failed.SetAside {
 		t.Fatalf("fail the overdue payout = %+v, %v", failed, err)
 	}
-	if got := payoutAfterDoor(t, db, overdue); got != "failed/failed_by_operator/false/true events=1 audits=1 case=none" {
+	if got := payoutAfterDoor(t, db, overdue); got != "failed/failed_by_operator/true events=1 audits=1 case=none" {
 		t.Fatalf("the overdue payout is %s", got)
 	}
 }
@@ -197,7 +197,7 @@ func TestTheFailPayoutHourCountsFromTheRequestNotTheLastRequeue(t *testing.T) {
 	if err != nil {
 		t.Fatalf("door: %v", err)
 	}
-	if got := payoutAfterDoor(t, db, old); got != "failed/failed_by_operator/false/true events=1 audits=1 case=none" {
+	if got := payoutAfterDoor(t, db, old); got != "failed/failed_by_operator/true events=1 audits=1 case=none" {
 		t.Fatalf("after the door: %s", got)
 	}
 	var created time.Time
@@ -239,7 +239,7 @@ func TestTheSpentCoinsDoorsRefuseAPayoutOfAnotherFamilyByName(t *testing.T) {
 			}
 		}
 	})
-	if got := payoutAfterDoor(t, db, payout); got != "queued/-/-/false events=0 audits=0 case=none" {
+	if got := payoutAfterDoor(t, db, payout); got != "queued/-/false events=0 audits=0 case=none" {
 		t.Fatalf("the refused doors left the payout %s", got)
 	}
 }
@@ -286,7 +286,7 @@ func TestThePayoutDoorTakesThePersonFromTheConsoleAuditRow(t *testing.T) {
 			t.Fatalf("%s: door = %v, want refused: %s", name, err, tc.want)
 		}
 	}
-	if got := payoutAfterDoor(t, db, payout); got != "queued/-/-/false events=0 audits=0 case=operator_attention" {
+	if got := payoutAfterDoor(t, db, payout); got != "queued/-/false events=0 audits=0 case=operator_attention" {
 		t.Fatalf("refused console calls left the payout %s", got)
 	}
 
@@ -322,7 +322,7 @@ func TestThePayoutDoorValidatesItsRequest(t *testing.T) {
 			t.Fatalf("%s: door = %v, want %v", name, err, tc.want)
 		}
 	}
-	if got := payoutAfterDoor(t, db, payout); got != "queued/-/-/false events=0 audits=0 case=none" {
+	if got := payoutAfterDoor(t, db, payout); got != "queued/-/false events=0 audits=0 case=none" {
 		t.Fatalf("refused requests left the payout %s", got)
 	}
 }
@@ -342,7 +342,7 @@ func TestTheFailPayoutCommandFailsThePayoutAndSaysSo(t *testing.T) {
 		out.String(), want) {
 		t.Fatalf("the command printed\n%s\nwant %q", out.String(), want)
 	}
-	if got := payoutAfterDoor(t, db, payout); got != "failed/failed_by_operator/false/true events=1 audits=1 case=none" {
+	if got := payoutAfterDoor(t, db, payout); got != "failed/failed_by_operator/true events=1 audits=1 case=none" {
 		t.Fatalf("the payout is %s", got)
 	}
 }

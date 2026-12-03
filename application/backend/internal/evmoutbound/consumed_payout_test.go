@@ -50,16 +50,16 @@ func confirmPayoutChain(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, requi
 			continue
 		}
 		testutil.MustExec(t, db, `
-			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, status, finality)
-			VALUES (?, ?, ?, ?, ?, 'canonical', 'provisional')`, uuid.New(), blockchainID, position,
+			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, status, block_time)
+			VALUES (?, ?, ?, ?, ?, 'canonical', now())`, uuid.New(), blockchainID, position,
 			strings.ToLower(hashes[position].Hex()), strings.ToLower(hashes[position-1].Hex()))
 	}
 	policyID := uuid.New()
 	testutil.MustExec(t, db, `
 		INSERT INTO confirmation_policies (
-			id, blockchain_id, version, mode, required_confirmation_count,
+			id, blockchain_id, version, required_confirmation_count,
 			created_by, change_reason, activated_at, created_at)
-		SELECT ?, ?, COALESCE(max(version), 0) + 1, 'count', ?, 'consumed-payout-test', 'confirmation depth',
+		SELECT ?, ?, COALESCE(max(version), 0) + 1, ?, 'consumed-payout-test', 'confirmation depth',
 		       now(), now()
 		  FROM confirmation_policies WHERE blockchain_id = ?`, policyID, blockchainID, required, blockchainID)
 	testutil.MustExec(t, db, `
@@ -349,7 +349,6 @@ func consumedPayoutRequest(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) op
 type failedPayout struct {
 	Withdrawal     string  `gorm:"column:withdrawal_status"`
 	FailureCode    *string `gorm:"column:failure_code"`
-	Retryable      *bool   `gorm:"column:failure_retryable"`
 	Allocation     string  `gorm:"column:allocation_status"`
 	ActiveHolds    int64   `gorm:"column:active_holds"`
 	ReleasedHolds  int64   `gorm:"column:released_holds"`
@@ -363,7 +362,7 @@ func loadFailedPayout(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) failedP
 	t.Helper()
 	var state failedPayout
 	if err := db.Raw(`
-		SELECT withdrawal.status AS withdrawal_status, withdrawal.failure_code, withdrawal.failure_retryable,
+		SELECT withdrawal.status AS withdrawal_status, withdrawal.failure_code,
 		       allocation.status AS allocation_status,
 		       (SELECT count(*) FROM withdrawal_reservations AS hold
 		         WHERE hold.withdrawal_id = withdrawal.id AND hold.status = 'active') AS active_holds,
@@ -453,7 +452,7 @@ func TestTheDoorFailsAProvenPayoutAndReleasesBothHolds(t *testing.T) {
 			}
 			state := loadFailedPayout(t, stuck.fixture.db, stuck.prepared.WithdrawalID)
 			if state.Withdrawal != "failed" || state.FailureCode == nil || *state.FailureCode != ops.ConsumedPayoutCode ||
-				state.Retryable == nil || *state.Retryable || state.Allocation != "replaced" || state.ActiveHolds != 0 ||
+				state.Allocation != "replaced" || state.ActiveHolds != 0 ||
 				state.ReleasedHolds != 2 || state.OpenCases != 0 || state.CancelledCases == 0 ||
 				state.FailedEvents != 1 || state.AuditActor == nil || *state.AuditActor != "owner@example.test" {
 				t.Fatalf("the failed payout is %+v", state)

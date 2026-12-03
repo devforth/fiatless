@@ -111,7 +111,7 @@ func (s *Store) finishNonceGapFill(ctx context.Context, fill nonceGapFill) error
 // The schema refuses bytes at a nonce the gateway signed or not below the waiting payout's; nothing is sent then.
 func (s *Store) recordNonceGapFill(ctx context.Context, fill nonceGapFill, signed SignedTransaction) error {
 	return s.moveNonceGapFill(ctx, fill, nonceGapFillSigned,
-		`tx_hash = ?, signed_transaction_bytes = ?, signed_at = clock_timestamp(),`,
+		`tx_hash = ?, signed_transaction_bytes = ?,`,
 		signed.TxHash(), signed.WireBytes())
 }
 

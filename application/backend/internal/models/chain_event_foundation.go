@@ -40,10 +40,8 @@ func (s AssetStandard) Valid() bool {
 type ChainBlockStatus string
 
 const (
-	ChainBlockStatusObserved  ChainBlockStatus = "observed"
 	ChainBlockStatusCanonical ChainBlockStatus = "canonical"
 	ChainBlockStatusOrphaned  ChainBlockStatus = "orphaned"
-	ChainBlockStatusSkipped   ChainBlockStatus = "skipped"
 )
 
 type ChainFinality string
@@ -106,7 +104,7 @@ type AssetAllowlistRevision struct {
 	Blockchain   Blockchain `gorm:"foreignKey:BlockchainID"`
 }
 
-// At most one canonical/skipped row may exist per position.
+// At most one canonical row may exist per position.
 type ChainBlock struct {
 	ID           uuid.UUID `gorm:"type:uuid;primaryKey"`
 	BlockchainID uuid.UUID `gorm:"type:uuid"`
@@ -115,7 +113,6 @@ type ChainBlock struct {
 	ParentHash   *string
 	BlockTime    *time.Time
 	Status       ChainBlockStatus `gorm:"type:varchar(16)"`
-	Finality     ChainFinality    `gorm:"type:varchar(16)"`
 	Metadata     datatypes.JSON   `gorm:"type:jsonb;not null"`
 	CreatedAt    time.Time
 	UpdatedAt    time.Time

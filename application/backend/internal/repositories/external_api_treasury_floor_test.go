@@ -144,11 +144,9 @@ func seedXRPLDepositAccount(t *testing.T, db *gorm.DB, fixture outboundAssetFixt
 		 WHERE meta.blockchain_id = ? GROUP BY meta.id`, walletID, address, fixture.BlockchainID)
 	testutil.MustExec(t, db, `
 		INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type, address,
-			status, history_sync_status, history_sync_completed_at, max_attempts, next_attempt_at, requested_by,
-			completed_at, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 'xrpl_classic', 'xrpl_classic', ?, 'active', 'completed', now(), 10, NULL, 'test',
-			now(), now(), now())`, depositID, fixture.BlockchainID, walletID, "floor-"+address, address)
+			id, blockchain_id, wallet_id, external_id, actual_address_type, address,
+			status, history_sync_status, history_sync_completed_at, requested_by, created_at, updated_at
+		) VALUES (?, ?, ?, ?, 'xrpl_classic', ?, 'active', 'completed', now(), 'test', now(), now())`, depositID, fixture.BlockchainID, walletID, "floor-"+address, address)
 	if state == "" {
 		return
 	}
@@ -170,17 +168,17 @@ func seedXRPLDepositAccount(t *testing.T, db *gorm.DB, fixture outboundAssetFixt
 	blockHash, txHash := hex(blockID), hex(txID)
 	position := time.Now().UnixNano() % 1_000_000_000
 	testutil.MustExec(t, db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality,
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status,
 			created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, now(), 'canonical', ?, now(), now())`,
-		blockID, fixture.BlockchainID, position, blockHash, "0x"+strings.Repeat("cd", 32), finality)
+		VALUES (?, ?, ?, ?, ?, now(), 'canonical', now(), now())`,
+		blockID, fixture.BlockchainID, position, blockHash, "0x"+strings.Repeat("cd", 32))
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state,
-			effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+			effective_policy_id, effective_policy_version, required_confirmation_count,
 			current_confirmation_count, remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 'count', 1, ?::int, 1 - ?::int, 100 * ?::int,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?::int, 1 - ?::int, 100 * ?::int,
 			CASE WHEN ?::int = 1 THEN now() END, now(), false, now(), now())`,
 		txID, fixture.BlockchainID, txHash, blockID, position, blockHash, state, policyID,
 		confirmations, confirmations, confirmations, confirmations)

@@ -174,11 +174,11 @@ func (f *fixture) dustHistory(t *testing.T, count int) {
 		WITH paid AS (
 		    INSERT INTO chain_transactions (
 		        id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state, succeeded,
-		        effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+		        effective_policy_id, effective_policy_version, required_confirmation_count,
 		        current_confirmation_count, remaining_confirmation_count, progress_percent, required_position,
 		        confirmed_at, confirmation_calculated_at, scanner_stale, scanner_lag, sender_address, created_at, updated_at)
 		    SELECT gen_random_uuid(), ?, '0xdd' || lpad(to_hex(n), 62, '0'), block.id, block.position, block.block_hash,
-		           'confirmed', true, ?, ?, 'count', 1, 1, 0, 100, block.position, now(), now(), false, 0, ?, now(), now()
+		           'confirmed', true, ?, ?, 1, 1, 0, 100, block.position, now(), now(), false, 0, ?, now(), now()
 		      FROM generate_series(1, ?) AS n
 		      JOIN chain_blocks AS block ON block.blockchain_id = ? AND block.position = 5
 		    RETURNING id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash),

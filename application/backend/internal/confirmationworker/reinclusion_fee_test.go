@@ -77,8 +77,8 @@ func (f evmCustomers) observedAt(
 	t.Helper()
 	blockID := uuid.New()
 	mustExec(t, f.db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'provisional')`,
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, ?, ?, ?, now(), 'canonical')`,
 		blockID, f.blockchainID, position, blockHash, "0x"+strings.Repeat("cd", 32))
 	decoder, err := chainevm.NewDecoder(chainevm.Asset{ChainAssetID: f.native, Decimals: 18},
 		map[string]chainevm.Asset{f.contract: {ChainAssetID: f.token, Decimals: 6}})
@@ -132,7 +132,7 @@ func (f evmCustomers) write(t *testing.T, transaction canonical.Transaction) err
 func (f evmCustomers) openConflicts(t *testing.T) int64 {
 	t.Helper()
 	var open int64
-	if err := f.db.Raw(`SELECT count(*) FROM chain_ingest_conflicts WHERE blockchain_id = ? AND status = 'open'`,
+	if err := f.db.Raw(`SELECT count(*) FROM chain_ingest_conflicts WHERE blockchain_id = ?`,
 		f.blockchainID).Scan(&open).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -531,8 +531,8 @@ func (f tronReorgFixture) payoutMovingAt(
 	blockHash := fmt.Sprintf("%064x", position)
 	blockID := uuid.New()
 	mustExec(t, f.db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'provisional')`,
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, ?, ?, ?, now(), 'canonical')`,
 		blockID, f.blockchainID, position, blockHash, fmt.Sprintf("%064x", position-1))
 	var destination string
 	if err := f.db.Raw(`SELECT destination_address FROM withdrawals WHERE id = ?`, f.withdrawalID).
@@ -590,7 +590,7 @@ func (f tronReorgFixture) rewind(t *testing.T, block canonical.BlockReference) {
 				 WHERE chain_transaction_id = ?`, now, f.transactionID).Error; err != nil {
 				return err
 			}
-			return tx.Exec(`UPDATE chain_blocks SET status = 'orphaned', finality = 'provisional' WHERE id = ?`,
+			return tx.Exec(`UPDATE chain_blocks SET status = 'orphaned' WHERE id = ?`,
 				*block.ID).Error
 		}); err != nil {
 			t.Fatalf("rewind the payout's block: %v", err)

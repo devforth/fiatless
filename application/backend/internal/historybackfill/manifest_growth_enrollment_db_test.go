@@ -48,19 +48,18 @@ func seedWalkedTreasury(t *testing.T, fixture *enrollmentFixture, walkedAt int64
 		if err := tx.Exec(`
 			INSERT INTO history_backfill_jobs (
 				id, wallet_id, blockchain_id, deposit_wallet_id,
-				provider, stream, generation, frozen_upper_boundary, boundary_captured_at,
+				provider, stream, generation, frozen_upper_boundary,
 				opaque_cursor, allowlist_revision, status, attempt_count, delivery_count,
-				max_attempts, completed_at, created_at, updated_at
+				max_attempts, completed_at, created_at
 			) VALUES (?, ?, ?, NULL, 'etherscan_v2', 'evm_txlist', 1,
-				'{"position": 100}'::jsonb, ?, '{}'::jsonb, ?, 'completed', 1, 1, 4, ?, ?, ?)`,
-			walkedJob, mainWalletID, fixture.blockchainID, now, walkedAt, now, now.Add(-time.Hour), now).Error; err != nil {
+				'{"position": 100}'::jsonb, '{}'::jsonb, ?, 'completed', 1, 1, 4, ?, ?)`,
+			walkedJob, mainWalletID, fixture.blockchainID, walkedAt, now, now.Add(-time.Hour)).Error; err != nil {
 			return err
 		}
 		return tx.Exec(`
 			INSERT INTO history_backfill_job_assets (
-				history_backfill_job_id, deposit_wallet_id, blockchain_id, chain_asset_id,
-				created_at
-			) VALUES (?, NULL, ?, ?, ?)`, walkedJob, fixture.blockchainID, fixture.assetID, now).Error
+				history_backfill_job_id, deposit_wallet_id, blockchain_id, chain_asset_id
+			) VALUES (?, NULL, ?, ?)`, walkedJob, fixture.blockchainID, fixture.assetID).Error
 	}); err != nil {
 		t.Fatalf("seed the treasury's completed walk: %v", err)
 	}

@@ -210,8 +210,8 @@ func TestAResetTestNetworkStartsOverOnTheSeedItHas(t *testing.T) {
 		history_sync_completed_at = now() WHERE id = ?`, f.meta)
 	block := uuid.New()
 	testutil.MustExec(t, f.db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		VALUES (?, ?, 40, ?, ?, now(), 'canonical', 'finalized')`, block, f.network, strings.Repeat("ab", 32),
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, 40, ?, ?, now(), 'canonical')`, block, f.network, strings.Repeat("ab", 32),
 		strings.Repeat("cd", 32))
 	halt := func(reason string) {
 		testutil.MustExec(t, f.db, `DELETE FROM chain_sync_checkpoints WHERE blockchain_id = ?`, f.network)
@@ -268,7 +268,7 @@ func TestStartingOverWaitsForEveryPayoutAndSweepOfTheNetwork(t *testing.T) {
 	// Failed, it no longer waits; a queued payout on another network never did.
 	testutil.MustExec(t, f.db, `
 		UPDATE withdrawals SET status = 'failed', completed_at = now(), next_attempt_at = NULL, failure_code = 'test_failed',
-		       failure_message = 'failed for the test', failure_retryable = false
+		       failure_message = 'failed for the test'
 		 WHERE id = ?`, payout)
 	other, otherAsset := seedTronNetwork(t, f.db)
 	seedQueuedPayout(t, f.db, other, otherAsset, 0)

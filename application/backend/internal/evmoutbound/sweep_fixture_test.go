@@ -96,9 +96,9 @@ func (f *sweepFixture) source(t *testing.T, index uint32) sweepSource {
 		VALUES (?, ?, ?, ?, ?, now(), now())`, source.walletID, source.address, index, source.path, f.metaID)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type, address, status,
-			history_sync_status, attempt_count, max_attempts, next_attempt_at, completed_at, requested_by)
-		VALUES (?, ?, ?, ?, 'default', 'default', ?, 'active', 'pending', 1, 1, NULL, now(), 'evm-sweep-test')`,
+			id, blockchain_id, wallet_id, external_id, actual_address_type, address, status,
+			history_sync_status, requested_by)
+		VALUES (?, ?, ?, ?, 'default', ?, 'active', 'pending', 'evm-sweep-test')`,
 		source.walletID, f.blockchainID, source.walletID, "sweep-"+source.walletID.String(), source.address)
 	return source
 }

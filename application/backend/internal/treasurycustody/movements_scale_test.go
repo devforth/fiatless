@@ -26,10 +26,10 @@ func TestEachEffectFindsItsWalletByAddressOnNoStatistics(t *testing.T) {
 	testutil.MustExec(t, n.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state, succeeded,
-			effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+			effective_policy_id, effective_policy_version, required_confirmation_count,
 			current_confirmation_count, remaining_confirmation_count, progress_percent, required_position, confirmed_at,
 			confirmation_calculated_at, scanner_stale)
-		VALUES (?, ?, ?, ?, 30, ?, 'confirmed', true, ?, ?, 'count', 1, 1, 0, 100, 30, now(), now(), false)`,
+		VALUES (?, ?, ?, ?, 30, ?, 'confirmed', true, ?, ?, 1, 1, 0, 100, 30, now(), now(), false)`,
 		transaction, n.network, fmt.Sprintf("%064x", 0xa1d0), n.blocks[30], n.hash(30), n.policyID, n.policyVersion)
 	testutil.MustExec(t, n.db, `
 		INSERT INTO chain_events (

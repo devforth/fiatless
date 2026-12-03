@@ -30,8 +30,8 @@ func (f tronUnrequested) observe(
 	t.Helper()
 	blockHash, blockID := fmt.Sprintf("%064x", position+0x7e0), uuid.New()
 	mustExec(t, f.db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'provisional')`,
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, ?, ?, ?, now(), 'canonical')`,
 		blockID, f.blockchainID, position, blockHash, fmt.Sprintf("%064x", position-1+0x7e0))
 	observation.TxHash, observation.BlockHash, observation.BlockNumber = fmt.Sprintf("%064x", position+0x7a),
 		blockHash, uint64(position)

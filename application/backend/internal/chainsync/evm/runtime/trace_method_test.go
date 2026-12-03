@@ -13,7 +13,6 @@ import (
 	chainevm "fiatless/internal/chainsync/evm"
 	evmruntime "fiatless/internal/chainsync/evm/runtime"
 	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -155,7 +154,7 @@ func traceMethodRuntime(t *testing.T, methods ...string) (
 	ctx := context.Background()
 	db = testutil.NewPostgresDB(t)
 	blockchainID := uuid.New()
-	fixture = seedRuntimeNetwork(t, db, blockchainID, 1, models.ConfirmationPolicyModeCount)
+	fixture = seedRuntimeNetwork(t, db, blockchainID, 1)
 	fixture.node.extendTo(50)
 	runtimeDB, err := gorm.Open(postgres.Open(testutil.PostgresRoleDSN(t, db, testutil.PostgresRuntimeRole)), &gorm.Config{})
 	if err != nil {

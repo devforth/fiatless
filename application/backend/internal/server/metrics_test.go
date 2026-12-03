@@ -53,7 +53,7 @@ func TestRenderPrometheusTextGroupsSeriesAndEscapesLabels(t *testing.T) {
 			help: "Withdrawals by status.", labels: map[string]string{"status": "confirmed"},
 		},
 		{
-			name: "fiatless_chain_ingest_conflicts", kind: "gauge", value: 1,
+			name: "fiatless_escaped_labels", kind: "gauge", value: 1,
 			help:   "Conflicts.",
 			labels: map[string]string{"reason_code": `we"ird` + "\n", "network_id": "n1"},
 		},
@@ -67,7 +67,7 @@ func TestRenderPrometheusTextGroupsSeriesAndEscapesLabels(t *testing.T) {
 		"fiatless_up 1\n",
 		`fiatless_withdrawals{status="queued"} 3` + "\n",
 		`fiatless_withdrawals{status="confirmed"} 7` + "\n",
-		`fiatless_chain_ingest_conflicts{network_id="n1",reason_code="we\"ird\n"} 1` + "\n",
+		`fiatless_escaped_labels{network_id="n1",reason_code="we\"ird\n"} 1` + "\n",
 	} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("rendered output missing %q:\n%s", want, rendered)

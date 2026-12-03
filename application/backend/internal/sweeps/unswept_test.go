@@ -78,11 +78,10 @@ func (f *plannerFixture) landSweep(t *testing.T, sweep uuid.UUID, status, failur
 		testutil.MustExec(t, tx, `
 			UPDATE withdrawals
 			   SET status = ?, failure_code = NULLIF(?, ''), failure_message = NULLIF(?, ''),
-			       failure_retryable = CASE WHEN ? = '' THEN NULL ELSE false END,
 			       chain_transaction_id = (SELECT id FROM chain_transactions WHERE blockchain_id = ? LIMIT 1),
 			       tx_hash = ?, broadcast_at = clock_timestamp(), next_attempt_at = NULL,
 			       completed_at = clock_timestamp(), updated_at = clock_timestamp()
-			 WHERE id = ?`, status, failure, failure, failure, f.network, f.hash(t, chainhash.Transaction, "ef"), sweep)
+			 WHERE id = ?`, status, failure, failure, f.network, f.hash(t, chainhash.Transaction, "ef"), sweep)
 	})
 }
 

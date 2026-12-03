@@ -70,10 +70,10 @@ func TestAHaltedNetworkKeepsCreditingTheAddressesItKnows(t *testing.T) {
 		&models.Wallet{ID: depositID, Address: customer, MetaID: metaID, Index: 1, DerivationPath: "m/44'/195'/0'/0/1"},
 		&models.DepositWallet{
 			ID: depositID, BlockchainID: network, ExternalID: "customer-before-the-restart",
-			RequestedAddressType: addressType, ActualAddressType: &addressType, Address: &customer,
+			ActualAddressType: &addressType, Address: &customer,
 			WalletID: &depositID, Status: models.DepositWalletStatusActive,
-			HistorySyncStatus: models.DepositHistorySyncStatusPending, MaxAttempts: 5, CompletedAt: &now,
-			RequestedBy: "treasury-halt-test", CreatedAt: now, UpdatedAt: now,
+			HistorySyncStatus: models.DepositHistorySyncStatusPending,
+			RequestedBy:       "treasury-halt-test", CreatedAt: now, UpdatedAt: now,
 		},
 		&models.DepositWalletRequestedAsset{DepositWalletID: depositID, BlockchainID: network, ChainAssetID: native,
 			CreatedAt: now},

@@ -99,7 +99,6 @@ func (n network) insert(t *testing.T, tx *gorm.DB, m move) uuid.UUID {
 	id := uuid.New()
 	var source *uuid.UUID
 	var sourceAddress, maxFee, failure, message, wait, hash *string
-	var retryable *bool
 	var nextAttempt, completed, broadcast, waitAt *time.Time
 	if m.from != nil {
 		fee := "1000000"
@@ -112,8 +111,8 @@ func (n network) insert(t *testing.T, tx *gorm.DB, m move) uuid.UUID {
 	case "queued":
 		nextAttempt = &m.createdAt
 	case "failed":
-		text, no := "a route test", false
-		failure, message, retryable, completed = &m.failure, &text, &no, &m.completedAt
+		text := "a route test"
+		failure, message, completed = &m.failure, &text, &m.completedAt
 	case "confirmed":
 		completed, broadcast = &m.completedAt, &m.createdAt
 	}
@@ -128,14 +127,14 @@ func (n network) insert(t *testing.T, tx *gorm.DB, m move) uuid.UUID {
 			id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
 			max_fee_atomic, after_withdrawal_id, amount, destination_type, destination_address, fee_policy,
 			status, next_attempt_at, max_attempts, last_error, last_error_at, failure_code, failure_message,
-			failure_retryable, tx_hash, broadcast_at, chain_transaction_id, completed_at, requested_by, created_at,
+			tx_hash, broadcast_at, chain_transaction_id, completed_at, requested_by, created_at,
 			updated_at)
 		SELECT ?, state.blockchain_id, state.chain_asset_id, ?, ?, ?, ?::numeric, ?,
-		       ?::numeric, 'address', ?, 'normal', ?, ?, 20, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sweep-route-test', ?,
+		       ?::numeric, 'address', ?, 'normal', ?, ?, 20, ?, ?, ?, ?, ?, ?, ?, ?, 'sweep-route-test', ?,
 		       GREATEST(?::timestamptz, ?::timestamptz)
 		  FROM chain_asset_states AS state WHERE state.chain_asset_id = ? AND state.blockchain_id = ?`,
 		id, string(m.kind), source, sourceAddress, maxFee, m.after, m.amount, m.to, m.status, nextAttempt,
-		wait, waitAt, failure, message, retryable, hash, broadcast, m.landed, completed, m.createdAt, m.createdAt,
+		wait, waitAt, failure, message, hash, broadcast, m.landed, completed, m.createdAt, m.createdAt,
 		completed, n.native, n.id)
 	return id
 }
@@ -145,10 +144,9 @@ func (n network) landed(t *testing.T, hash, fee string) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
 	testutil.MustExec(t, n.db, `
-		INSERT INTO chain_transactions (id, blockchain_id, tx_hash, state, effective_policy_id, effective_policy_version,
-		       confirmation_mode, required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
+		INSERT INTO chain_transactions (id, blockchain_id, tx_hash, state, effective_policy_id, effective_policy_version, required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
 		       progress_percent, confirmation_calculated_at, fee, raw_fee)
-		SELECT ?, head.blockchain_id, ?, 'detected', head.policy_id, head.policy_version, 'count', 1, 0, 1, 0,
+		SELECT ?, head.blockchain_id, ?, 'detected', head.policy_id, head.policy_version, 1, 0, 1, 0,
 		       clock_timestamp(), ?::numeric, ?
 		  FROM confirmation_policy_heads AS head WHERE head.blockchain_id = ?`, id, hash, fee, fee, n.id)
 	return id
@@ -505,9 +503,9 @@ func TestTheSweepListAndTheLastSweepReadByIndexPastFailedMoves(t *testing.T) {
 			INSERT INTO withdrawals (
 				id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
 				max_fee_atomic, amount, destination_type, destination_address, fee_policy, status,
-				next_attempt_at, failure_code, failure_message, failure_retryable, completed_at, requested_by, created_at, updated_at)
+				next_attempt_at, failure_code, failure_message, completed_at, requested_by, created_at, updated_at)
 			SELECT gen_random_uuid(), state.blockchain_id, state.chain_asset_id, 'sweep', ?,
-			       ?, 1, 1, 'address', ?, 'normal', 'failed', NULL, 'sweep_stale', 'a scale test', false,
+			       ?, 1, 1, 'address', ?, 'normal', 'failed', NULL, 'sweep_stale', 'a scale test',
 			       ?::timestamptz + make_interval(mins => g + 1), 'sweep-route-scale',
 			       ?::timestamptz + make_interval(mins => g), ?::timestamptz + make_interval(mins => g + 1)
 			  FROM chain_asset_states AS state, generate_series(1, ?) AS g

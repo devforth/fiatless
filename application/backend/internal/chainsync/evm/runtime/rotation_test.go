@@ -23,7 +23,7 @@ func TestALiveCountChangeAppliesToTheNextTransactionWithoutARestart(t *testing.T
 	ctx := context.Background()
 	db := testutil.NewPostgresDB(t)
 	blockchainID := uuid.New()
-	fixture := seedRuntimeNetwork(t, db, blockchainID, 1, models.ConfirmationPolicyModeCount)
+	fixture := seedRuntimeNetwork(t, db, blockchainID, 1)
 	bundle, err := evmruntime.NewBundle(ctx, db, []evmruntime.Network{fixture.network}, testRuntimeConfig())
 	if err != nil {
 		t.Fatalf("compose canonical EVM runtime: %v", err)
@@ -94,8 +94,8 @@ func rotateCountPolicy(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, versio
 	policyID := provisioning.ConfirmationPolicyID(blockchainID, version)
 	if err := db.Omit(clause.Associations).Create(&models.ConfirmationPolicy{
 		ID: policyID, BlockchainID: blockchainID, Version: version,
-		Mode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &required,
-		CreatedBy: "runtime-test", ChangeReason: "a console count change", ActivatedAt: now, CreatedAt: now,
+		RequiredConfirmationCount: &required,
+		CreatedBy:                 "runtime-test", ChangeReason: "a console count change", ActivatedAt: now, CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("write the next confirmation policy: %v", err)
 	}

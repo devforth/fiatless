@@ -56,30 +56,27 @@ func landWithdrawalTransaction(t *testing.T, db *gorm.DB, blockchainID uuid.UUID
 	policyID := uuid.New()
 	testutil.MustExec(t, db, `
 		INSERT INTO confirmation_policies (
-			id, blockchain_id, version, mode, required_confirmation_count,
+			id, blockchain_id, version, required_confirmation_count,
 			created_by, change_reason, activated_at, created_at
-		) VALUES (?, ?, 1, 'count', 1, 'recovery-test', 'recovery fixture', ?, ?)`,
+		) VALUES (?, ?, 1, 1, 'recovery-test', 'recovery fixture', ?, ?)`,
 		policyID, blockchainID, now.Add(-time.Minute), now.Add(-2*time.Minute))
 	if state == "reverted" {
 		testutil.MustExec(t, db, `
 			INSERT INTO chain_transactions (
-				id, blockchain_id, tx_hash, state, effective_policy_id, effective_policy_version,
-				confirmation_mode, required_confirmation_count, current_confirmation_count,
+				id, blockchain_id, tx_hash, state, effective_policy_id, effective_policy_version, required_confirmation_count, current_confirmation_count,
 				remaining_confirmation_count, progress_percent, reverted_at,
 				confirmation_calculated_at, scanner_stale, created_at, updated_at
-			) VALUES (?, ?, ?, 'reverted', ?, 1, 'count', 1, 0, 1, 0, now(), now(), false, now(), now())`,
+			) VALUES (?, ?, ?, 'reverted', ?, 1, 1, 0, 1, 0, now(), now(), false, now(), now())`,
 			uuid.New(), blockchainID, txHash, policyID)
 		return
 	}
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
-			inclusion_block_hash, state, effective_policy_id, effective_policy_version,
-			confirmation_mode, required_confirmation_count, current_confirmation_count,
+			inclusion_block_hash, state, effective_policy_id, effective_policy_version, required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, required_position,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) SELECT ?, ?, ?, block.id, block.position, block.block_hash, ?, ?, 1,
-		         'count', 1, 0, 1, 0, block.position, now(), false, now(), now()
+		) SELECT ?, ?, ?, block.id, block.position, block.block_hash, ?, ?, 1, 1, 0, 1, 0, block.position, now(), false, now(), now()
 		    FROM chain_blocks AS block
 		   WHERE block.blockchain_id = ? AND block.status = 'canonical'
 		   ORDER BY block.position DESC LIMIT 1`,

@@ -270,11 +270,11 @@ func TestAnAnswerBelowTheTreasurysLandedSendsRetiresNothing(t *testing.T) {
 	testutil.MustExec(t, fixture.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state,
-			effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+			effective_policy_id, effective_policy_version, required_confirmation_count,
 			current_confirmation_count, remaining_confirmation_count, progress_percent, required_position,
 			confirmation_calculated_at, scanner_stale, sender_address, created_at, updated_at)
 		SELECT ?, block.blockchain_id, ?, block.id, block.position, block.block_hash, 'detected',
-		       head.policy_id, head.policy_version, 'count', 2, 0, 2, 0, block.position + 1, now(), false, ?, now(), now()
+		       head.policy_id, head.policy_version, 2, 0, 2, 0, block.position + 1, now(), false, ?, now(), now()
 		  FROM chain_blocks AS block
 		  JOIN confirmation_policy_heads AS head ON head.blockchain_id = block.blockchain_id
 		 WHERE block.blockchain_id = ? AND block.position = 1 AND block.status = 'canonical'`,

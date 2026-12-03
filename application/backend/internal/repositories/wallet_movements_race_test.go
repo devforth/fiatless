@@ -63,11 +63,10 @@ func testTwoWritersOnOneMovement(t *testing.T, first, second, outcome string) {
 		transaction, hash := uuid.New(), fmt.Sprintf("%064x", 0xbace)
 		testutil.MustExec(t, db, `
 			INSERT INTO chain_transactions (
-				id, blockchain_id, tx_hash, inclusion_position, state, effective_policy_id, effective_policy_version,
-				confirmation_mode, required_confirmation_count, current_confirmation_count,
+				id, blockchain_id, tx_hash, inclusion_position, state, effective_policy_id, effective_policy_version, required_confirmation_count, current_confirmation_count,
 				remaining_confirmation_count, progress_percent, required_position, confirmation_calculated_at,
 				scanner_stale)
-			VALUES (?, ?, ?, 3, 'confirming', ?, ?, 'count', 2, 1, 1, 50, 4, now(), false)`,
+			VALUES (?, ?, ?, 3, 'confirming', ?, ?, 2, 1, 1, 50, 4, now(), false)`,
 			transaction, network, hash, policy, version)
 		event := func(db *gorm.DB, index int) uuid.UUID {
 			id := uuid.New()

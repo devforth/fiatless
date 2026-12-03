@@ -50,10 +50,10 @@ func seedTronCustomersUnanalyzed(t *testing.T, f tronUnrequested, n int) []strin
 		           now(), now()
 		      FROM unnest(?::text[]) WITH ORDINALITY AS address
 		    RETURNING id, address)
-		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, requested_address_type,
-		    actual_address_type, address, status, next_attempt_at, completed_at, requested_by)
-		SELECT made.id, ?, made.id, 'many-' || made.address, 'tron_base58check', 'tron_base58check', made.address,
-		       'active', NULL, now(), 'many-test'
+		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id,
+		    actual_address_type, address, status, requested_by)
+		SELECT made.id, ?, made.id, 'many-' || made.address, 'tron_base58check', made.address,
+		       'active', 'many-test'
 		  FROM made`, meta, "{"+strings.Join(addresses, ",")+"}", f.blockchainID)
 	mustExec(t, f.db, `
 		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)

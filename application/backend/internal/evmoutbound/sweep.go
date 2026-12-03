@@ -115,7 +115,7 @@ func (s *Store) dueSweeps(ctx context.Context, networkIDs []uuid.UUID, reorgDept
 func (s *Store) endUnsignedSweep(ctx context.Context, withdrawalID uuid.UUID, code, message string) error {
 	return s.db.WithContext(ctx).Exec(`
 		UPDATE withdrawals
-		   SET status = 'failed', failure_code = ?, failure_message = ?, failure_retryable = FALSE,
+		   SET status = 'failed', failure_code = ?, failure_message = ?,
 		       next_attempt_at = NULL, last_error = ?, last_error_at = clock_timestamp(),
 		       completed_at = clock_timestamp(), updated_at = clock_timestamp()
 		 WHERE id = ? AND kind = 'sweep' AND status = 'queued'`, code, message, code, withdrawalID).Error

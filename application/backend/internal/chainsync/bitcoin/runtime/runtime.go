@@ -179,8 +179,7 @@ func requireCountAboveDepth(db *gorm.DB, blockchainID uuid.UUID, config Config) 
 		  FROM chain_transactions AS ct
 		  JOIN chain_sync_checkpoints AS checkpoint
 		    ON checkpoint.blockchain_id = ct.blockchain_id AND checkpoint.stream = ?
-		 WHERE ct.blockchain_id = ? AND ct.confirmation_mode = 'count'
-		   AND ct.required_confirmation_count BETWEEN 2 AND ?
+		 WHERE ct.blockchain_id = ? AND ct.required_confirmation_count BETWEEN 2 AND ?
 		   AND (ct.state IN ('detected', 'confirming', 'reverted')
 		     OR (ct.state = 'confirmed'
 		         AND ct.inclusion_position > GREATEST(checkpoint.next_position - 1, checkpoint.observed_position) - ?))`,

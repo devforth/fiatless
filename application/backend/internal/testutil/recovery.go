@@ -26,9 +26,7 @@ func OpenRecoveryHold(t *testing.T, db *gorm.DB) (accept func()) {
 			INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
 			VALUES (?, 'admin_user', 'cli:recovery-test', 'recovery.accepted', 'recovery_hold', ?, '{}', now())`,
 			accepted, hold.String())
-		MustExec(t, db, `
-			UPDATE recovery_holds SET accepted_by = 'cli:recovery-test', accept_reason = 'checked',
-			       accept_audit_event_id = ?, accepted_at = clock_timestamp() WHERE id = ?`, accepted, hold)
+		MustExec(t, db, `UPDATE recovery_holds SET accepted_at = clock_timestamp() WHERE id = ?`, hold)
 	}
 }
 

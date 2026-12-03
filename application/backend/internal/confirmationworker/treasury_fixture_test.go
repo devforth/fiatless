@@ -155,8 +155,8 @@ func (f *treasuryFixture) block(t *testing.T, position int64) uuid.UUID {
 	}
 	id := uuid.New()
 	mustExec(t, f.db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized')`,
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, ?, ?, ?, now(), 'canonical')`,
 		id, f.blockchainID, position, f.blockHash(position), f.blockHash(position-1))
 	f.blocks[position] = id
 	return id
@@ -198,11 +198,11 @@ func (f *treasuryFixture) record(t *testing.T, spec treasuryTransaction) (uuid.U
 	mustExec(t, f.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash,
-			state, succeeded, effective_policy_id, effective_policy_version, confirmation_mode,
+			state, succeeded, effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
 			progress_percent, confirmation_calculated_at, scanner_stale, processed_position, scanner_lag,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, 'detected', ?, ?, ?, 'count', ?, 0, ?, 0, now(),
+		) VALUES (?, ?, ?, ?, ?, ?, 'detected', ?, ?, ?, ?, 0, ?, 0, now(),
 			false, ?, 0, now(), now())`,
 		txID, f.blockchainID, hash, blockID, spec.position, f.blockHash(spec.position), !spec.failed,
 		f.policyID, f.policyVersion, f.required, f.required, processed)
@@ -305,9 +305,9 @@ func (f *treasuryFixture) depositAddress(t *testing.T) {
 	t.Helper()
 	mustExec(t, f.db, `
 		INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type,
-			address, status, next_attempt_at, completed_at, requested_by
-		) VALUES (?, ?, ?, 'customer-ours', 'default', 'default', ?, 'active', NULL, now(), 'treasury-funding-test')`,
+			id, blockchain_id, wallet_id, external_id, actual_address_type,
+			address, status, requested_by
+		) VALUES (?, ?, ?, 'customer-ours', 'default', ?, 'active', 'treasury-funding-test')`,
 		uuid.New(), f.blockchainID, f.oursWalletID, f.network.ours)
 }
 
@@ -344,10 +344,10 @@ func completeTreasuryWalk(
 		if err := tx.Exec(`
 			INSERT INTO history_backfill_jobs (
 				id, wallet_id, blockchain_id, deposit_wallet_id, provider, stream, generation,
-				frozen_upper_boundary, boundary_captured_at, opaque_cursor, allowlist_revision, status,
-				attempt_count, delivery_count, max_attempts, completed_at, created_at, updated_at
-			) VALUES (?, ?, ?, NULL, 'fixture', 'fixture_walk', ?, '{"position": 500}'::jsonb, now(),
-				'{}'::jsonb, ?, 'completed', 1, 1, 4, now(), now() - interval '1 hour', now())`,
+				frozen_upper_boundary, opaque_cursor, allowlist_revision, status,
+				attempt_count, delivery_count, max_attempts, completed_at, created_at
+			) VALUES (?, ?, ?, NULL, 'fixture', 'fixture_walk', ?, '{"position": 500}'::jsonb,
+				'{}'::jsonb, ?, 'completed', 1, 1, 4, now(), now() - interval '1 hour')`,
 			jobID, walletID, blockchainID, generation, revision).Error; err != nil {
 			return err
 		}
@@ -383,8 +383,7 @@ func (f *treasuryFixture) failWalk(t *testing.T) {
 		UPDATE wallet_meta
 		   SET history_sync_status = 'failed', history_sync_completed_at = NULL,
 		       history_sync_failure_code = 'history_tron_coverage_incomplete',
-		       history_sync_failure_message = 'the walk reached the provider ceiling',
-		       history_sync_failure_retryable = false
+		       history_sync_failure_message = 'the walk reached the provider ceiling'
 		 WHERE id = ?`, f.metaID)
 }
 
@@ -400,7 +399,7 @@ func (f *treasuryFixture) reinclude(t *testing.T, transactionID uuid.UUID, posit
 		       confirmed_at = NULL, reverted_at = NULL,
 		       current_confirmation_count = 0, remaining_confirmation_count = required_confirmation_count,
 		       progress_percent = 0, required_position = ? + required_confirmation_count - 1,
-		       current_phase = NULL, updated_at = clock_timestamp()
+		       updated_at = clock_timestamp()
 		 WHERE id = ?`, blockID, position, f.blockHash(position), position, transactionID)
 	mustExec(t, f.db, `
 		UPDATE chain_events

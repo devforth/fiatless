@@ -49,8 +49,8 @@ func xrplNetwork(t *testing.T, db *gorm.DB) (blockchainID uuid.UUID, coinCode st
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, 1, ?, NULL, now(), 'canonical', 'finalized', now(), now())`,
+			status, created_at, updated_at
+		) VALUES (?, ?, 1, ?, repeat('0', 64), now(), 'canonical', now(), now())`,
 		blockID, blockchainID, hash)
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_sync_checkpoints (

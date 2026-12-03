@@ -279,8 +279,8 @@ func seedOutboundLifecycleFixture(t *testing.T) preparationFixture {
 	policyID := uuid.New()
 	createModel(t, db, &models.ConfirmationPolicy{
 		ID: policyID, BlockchainID: blockchainID, Version: 1,
-		Mode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: outboundLifecycleInt64(outboundLifecycleRequired),
-		CreatedBy: "outbound-lifecycle-test", ChangeReason: "deterministic two-block test policy",
+		RequiredConfirmationCount: outboundLifecycleInt64(outboundLifecycleRequired),
+		CreatedBy:                 "outbound-lifecycle-test", ChangeReason: "deterministic two-block test policy",
 		ActivatedAt: now.Add(-time.Minute), CreatedAt: createdAt,
 	})
 	createModel(t, db, &models.ConfirmationPolicyHead{
@@ -309,7 +309,7 @@ func seedOutboundLifecycleCheckpoint(t *testing.T, db *gorm.DB, blockchainID uui
 	block := models.ChainBlock{
 		ID: uuid.New(), BlockchainID: blockchainID, Position: position,
 		BlockHash: &hash, ParentHash: &parentHash, BlockTime: &blockTime,
-		Status: models.ChainBlockStatusCanonical, Finality: models.ChainFinalityConfirmed,
+		Status:    models.ChainBlockStatusCanonical,
 		Metadata:  datatypes.JSON([]byte(`{"outbound_lifecycle_anchor":true}`)),
 		CreatedAt: now, UpdatedAt: now,
 	}

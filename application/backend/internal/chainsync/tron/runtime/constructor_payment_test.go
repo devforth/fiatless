@@ -93,10 +93,10 @@ func TestTRXAConstructorPaysToACustomerIsCredited(t *testing.T) {
 	addressType, attached := "tron_base58", depositID
 	if err := db.Omit(clause.Associations).Create(&models.DepositWallet{
 		ID: depositID, BlockchainID: blockchainID, ExternalID: "constructor-customer",
-		RequestedAddressType: addressType, ActualAddressType: &addressType,
-		Address: &customer, WalletID: &attached, Status: models.DepositWalletStatusActive,
+		ActualAddressType: &addressType,
+		Address:           &customer, WalletID: &attached, Status: models.DepositWalletStatusActive,
 		HistorySyncStatus: models.DepositHistorySyncStatusPending,
-		MaxAttempts:       5, CompletedAt: &now, RequestedBy: "constructor-test", CreatedAt: now, UpdatedAt: now,
+		RequestedBy:       "constructor-test", CreatedAt: now, UpdatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed deposit wallet: %v", err)
 	}

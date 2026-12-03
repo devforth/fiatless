@@ -89,12 +89,6 @@ func (h *Handler) SetConfirmationPolicy(w http.ResponseWriter, r *http.Request) 
 			return apperr.E(apperr.Internal, "could not read the active confirmation policy", err)
 		}
 
-		// Count is the only mode; a head written under another one predates that and is not edited here.
-		if current.Mode != models.ConfirmationPolicyModeCount {
-			return apperr.E(apperr.Conflict, fmt.Sprintf(
-				"this network confirms by %s, and only count-based policies are editable here",
-				current.Mode), nil)
-		}
 		if current.RequiredConfirmationCount == nil {
 			return apperr.E(apperr.Internal, "the active count policy carries no required count", nil)
 		}
@@ -116,8 +110,7 @@ func (h *Handler) SetConfirmationPolicy(w http.ResponseWriter, r *http.Request) 
 		version := current.Version + 1
 		policyID := provisioning.ConfirmationPolicyID(blockchainID, version)
 		policy := models.ConfirmationPolicy{
-			ID: policyID, BlockchainID: blockchainID, Version: version,
-			Mode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &required,
+			ID: policyID, BlockchainID: blockchainID, Version: version, RequiredConfirmationCount: &required,
 			CreatedBy: operator, ChangeReason: reason,
 			ActivatedAt: now, CreatedAt: now,
 		}

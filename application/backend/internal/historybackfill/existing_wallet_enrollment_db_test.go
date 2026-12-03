@@ -119,11 +119,11 @@ func (f *enrollmentFixture) seedWallet(t *testing.T, label string, createdAt tim
 	mustCreate(t, f.db, &models.DepositWallet{
 		ID: walletID, BlockchainID: f.blockchainID,
 		WalletID: &walletID, ExternalID: label + "-" + walletID.String(),
-		RequestedAddressType: "evm_hex", ActualAddressType: &typeCopy, Address: &addressCopy,
+		ActualAddressType: &typeCopy, Address: &addressCopy,
 		Status:            models.DepositWalletStatusActive,
 		HistorySyncStatus: models.DepositHistorySyncStatusPending,
-		MaxAttempts:       5, RequestedBy: "enrollment-test",
-		CompletedAt: &createdAt, CreatedAt: createdAt, UpdatedAt: createdAt,
+		RequestedBy:       "enrollment-test",
+		CreatedAt:         createdAt, UpdatedAt: createdAt,
 	})
 	if requests > 0 {
 		mustCreate(t, f.db, &models.DepositWalletRequestedAsset{
@@ -474,14 +474,12 @@ func TestAMainWalletOnAnUncertifiableProviderIsRecordedNotWalked(t *testing.T) {
 	}
 
 	var main struct {
-		Status    string  `gorm:"column:history_sync_status"`
-		Code      *string `gorm:"column:history_sync_failure_code"`
-		Retryable *bool   `gorm:"column:history_sync_failure_retryable"`
-		Jobs      int64   `gorm:"column:jobs"`
+		Status string  `gorm:"column:history_sync_status"`
+		Code   *string `gorm:"column:history_sync_failure_code"`
+		Jobs   int64   `gorm:"column:jobs"`
 	}
 	if err := fixture.db.Raw(`
 		SELECT meta.history_sync_status, meta.history_sync_failure_code,
-		       meta.history_sync_failure_retryable,
 		       (SELECT COUNT(*) FROM history_backfill_jobs WHERE wallet_id = ?) AS jobs
 		FROM wallet_meta AS meta WHERE meta.id = ?
 	`, mainWalletID, fixture.metaID).Scan(&main).Error; err != nil {
@@ -490,9 +488,8 @@ func TestAMainWalletOnAnUncertifiableProviderIsRecordedNotWalked(t *testing.T) {
 	if main.Jobs != 0 {
 		t.Fatalf("the main wallet got %d history job(s) on a provider that cannot certify it", main.Jobs)
 	}
-	if main.Status != "failed" || main.Code == nil || *main.Code != historybackfill.MainWalletUncertifiableCode ||
-		main.Retryable == nil || *main.Retryable {
-		t.Fatalf("wallet_meta = %+v, want 'failed' with code %s and not retryable",
+	if main.Status != "failed" || main.Code == nil || *main.Code != historybackfill.MainWalletUncertifiableCode {
+		t.Fatalf("wallet_meta = %+v, want 'failed' with code %s",
 			main, historybackfill.MainWalletUncertifiableCode)
 	}
 }

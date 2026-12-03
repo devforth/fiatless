@@ -173,8 +173,7 @@ func TestTheUnsweptGaugeReadsWhatTheHistoryOwesAfterEveryWriter(t *testing.T) {
 			testutil.WithTriggersDisabled(t, db, "withdrawals", func(tx *gorm.DB) {
 				testutil.MustExec(t, tx, `
 					UPDATE withdrawals
-					   SET status = 'failed', failure_code = 'protocol_execution_failed', failure_message = 'money test',
-					       failure_retryable = false
+					   SET status = 'failed', failure_code = 'protocol_execution_failed', failure_message = 'money test'
 					 WHERE id = ? AND status = 'confirmed'`, settled[rng.IntN(len(settled))])
 			})
 		}},
@@ -182,7 +181,7 @@ func TestTheUnsweptGaugeReadsWhatTheHistoryOwesAfterEveryWriter(t *testing.T) {
 			testutil.WithTriggersDisabled(t, db, "withdrawals", func(tx *gorm.DB) {
 				testutil.MustExec(t, tx, `
 					UPDATE withdrawals
-					   SET status = 'confirmed', failure_code = NULL, failure_message = NULL, failure_retryable = NULL
+					   SET status = 'confirmed', failure_code = NULL, failure_message = NULL
 					 WHERE id = (SELECT id FROM withdrawals
 					              WHERE blockchain_id = ? AND kind = 'sweep' AND failure_code = 'protocol_execution_failed'
 					              ORDER BY random() LIMIT 1)`, n.blockchainID)

@@ -17,7 +17,6 @@ import (
 	chainevm "fiatless/internal/chainsync/evm"
 	evmruntime "fiatless/internal/chainsync/evm/runtime"
 	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/models"
 	"fiatless/internal/tasks"
 	"fiatless/internal/testutil"
 
@@ -118,7 +117,7 @@ func untraceableRuntime(
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
 	blockchainID := uuid.New()
-	fixture := seedRuntimeNetwork(t, db, blockchainID, 1, models.ConfirmationPolicyModeCount)
+	fixture := seedRuntimeNetwork(t, db, blockchainID, 1)
 	holder := seedRuntimeDepositWallet(t, db, blockchainID, fixture.assetID, "holder", 7,
 		time.Now().UTC().Add(-time.Minute), 0)
 	var address string
@@ -331,7 +330,7 @@ func TestARunOfUntraceableBlocksIsPassedAtOnceAndNeverTracedTogether(t *testing.
 		t.Run(map[bool]string{true: "one pass of the run", false: "a pass per block"}[whole], func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
 			blockchainID := uuid.New()
-			fixture := seedRuntimeNetwork(t, db, blockchainID, 1, models.ConfirmationPolicyModeCount)
+			fixture := seedRuntimeNetwork(t, db, blockchainID, 1)
 			node := &untraceableRunNode{untraceableNode: &untraceableNode{fakeNode: fixture.node}, first: 34, last: 40,
 				asks: map[uint64]int{}}
 			network := fixture.network

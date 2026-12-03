@@ -31,10 +31,10 @@ func TestTheTreasuryPageFindsWhatMovedAboveItsReadingByIndex(t *testing.T) {
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state, succeeded,
-			effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+			effective_policy_id, effective_policy_version, required_confirmation_count,
 			current_confirmation_count, remaining_confirmation_count, progress_percent, required_position, confirmed_at,
 			confirmation_calculated_at, scanner_stale)
-		VALUES (md5('page-scale')::uuid, ?, ?, ?, 40, ?, 'confirmed', true, ?, ?, 'count', 1, 1, 0, 100, 40, now(), now(),
+		VALUES (md5('page-scale')::uuid, ?, ?, ?, 40, ?, 'confirmed', true, ?, ?, 1, 1, 0, 100, 40, now(), now(),
 		        false)`, n.network, n.hash(4000), n.blocks[40], n.hash(40), n.policyID, n.policyVersion)
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_events (

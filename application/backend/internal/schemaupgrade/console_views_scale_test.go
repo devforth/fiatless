@@ -124,9 +124,9 @@ func seedAirdrops(t *testing.T, customers, airdrops, history int) (*paymentFixtu
 		           'm/44h/195h/0h/0/' || (1000 + n)
 		      FROM generate_series(1, ?) AS n
 		    RETURNING id, address)
-		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, requested_address_type,
-		    actual_address_type, address, status, next_attempt_at, completed_at, requested_by)
-		SELECT made.id, ?, made.id, 'many-' || made.address, 'default', 'default', made.address, 'active', NULL, now(),
+		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id,
+		    actual_address_type, address, status, requested_by)
+		SELECT made.id, ?, made.id, 'many-' || made.address, 'default', made.address, 'active',
 		       'console scale test'
 		  FROM made`, meta, customers, f.blockchainID)
 	mustExec(t, f.db, `
@@ -195,11 +195,11 @@ func seedAirdrops(t *testing.T, customers, airdrops, history int) (*paymentFixtu
 		}{
 			{`DISCARD PLANS`, nil},
 			{`INSERT INTO chain_transactions (id, blockchain_id, tx_hash, inclusion_position, state, effective_policy_id,
-			      effective_policy_version, confirmation_mode, required_confirmation_count, current_confirmation_count,
+			      effective_policy_version, required_confirmation_count, current_confirmation_count,
 			      remaining_confirmation_count, progress_percent, required_position, confirmed_at,
 			      confirmation_calculated_at, scanner_stale, sender_address)
 			  SELECT gen_random_uuid(), blockchain_id, 'history:' || n, inclusion_position, state, effective_policy_id,
-			         effective_policy_version, confirmation_mode, required_confirmation_count, current_confirmation_count,
+			         effective_policy_version, required_confirmation_count, current_confirmation_count,
 			         remaining_confirmation_count, progress_percent, required_position, now(), now(), false, ?
 			    FROM chain_transactions, generate_series(1, ?) AS n WHERE id = ?`,
 				[]any{stranger, history / 10, historic.transactionID}},

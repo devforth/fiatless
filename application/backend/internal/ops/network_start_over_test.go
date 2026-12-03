@@ -49,9 +49,8 @@ func seedStartOverNetwork(t *testing.T, db *gorm.DB) startOverNetwork {
 		main, tronTreasury, n.meta, n.deposit, customer, n.meta)
 	exec(`
 		INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type, address, status,
-			next_attempt_at, completed_at, requested_by, history_sync_status, history_sync_completed_at
-		) VALUES (?, ?, ?, 'customer-1', 'default', 'default', ?, 'active', NULL, now(), 'start over test', 'completed',
+			id, blockchain_id, wallet_id, external_id, actual_address_type, address, status, requested_by, history_sync_status, history_sync_completed_at
+		) VALUES (?, ?, ?, 'customer-1', 'default', ?, 'active', 'start over test', 'completed',
 		          now())`, n.deposit, id, n.deposit, customer)
 	exec(`
 		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id,
@@ -61,19 +60,19 @@ func seedStartOverNetwork(t *testing.T, db *gorm.DB) startOverNetwork {
 	hash := func(position int) string { return fmt.Sprintf("%s%056d", suffix, position) }
 	for position := 4; position <= 5; position++ {
 		exec(`
-			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-			VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized')`, uuid.New(), id, position, hash(position),
+			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+			VALUES (?, ?, ?, ?, ?, now(), 'canonical')`, uuid.New(), id, position, hash(position),
 			hash(position-1))
 	}
 	transaction, event := uuid.New(), uuid.New()
 	exec(`
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state, succeeded,
-			effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+			effective_policy_id, effective_policy_version, required_confirmation_count,
 			current_confirmation_count, remaining_confirmation_count, progress_percent, required_position, confirmed_at,
 			confirmation_calculated_at, scanner_stale, scanner_lag, created_at, updated_at
 		) SELECT ?, block.blockchain_id, ?, block.id, block.position, block.block_hash, 'confirmed', true,
-		         head.policy_id, policy.version, 'count', 1, 1, 0, 100, block.position, now(), now(), false, 0, now(), now()
+		         head.policy_id, policy.version, 1, 1, 0, 100, block.position, now(), now(), false, 0, now(), now()
 		    FROM chain_blocks AS block
 		    JOIN confirmation_policy_heads AS head ON head.blockchain_id = block.blockchain_id
 		    JOIN confirmation_policies AS policy ON policy.id = head.policy_id
@@ -109,9 +108,8 @@ func seedStartOverNetwork(t *testing.T, db *gorm.DB) startOverNetwork {
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, amount, destination_type,
 			destination_address, fee_policy, status, requested_by, external_id, completed_at, next_attempt_at, failure_code,
-			failure_message, failure_retryable
-		) VALUES (?, ?, ?, 1.5, 'address', 'TQ5NMqJjhpQGK7YJbESKtNCo86PJ89ujio', 'normal', 'failed',
-		          'start-over-test', ?, now(), NULL, 'test_failed', 'failed for the test', false)`,
+			failure_message) VALUES (?, ?, ?, 1.5, 'address', 'TQ5NMqJjhpQGK7YJbESKtNCo86PJ89ujio', 'normal', 'failed',
+		          'start-over-test', ?, now(), NULL, 'test_failed', 'failed for the test')`,
 		uuid.New(), id, asset, n.payoutReference)
 	exec(`
 		INSERT INTO treasury_custody (blockchain_id, chain_asset_id, position, source, treasury_balance)
@@ -126,10 +124,9 @@ func seedStartOverNetwork(t *testing.T, db *gorm.DB) startOverNetwork {
 		if err := tx.Exec(`
 			INSERT INTO history_backfill_jobs (
 				id, wallet_id, blockchain_id, deposit_wallet_id, provider, stream, generation, frozen_upper_boundary,
-				boundary_captured_at, opaque_cursor, allowlist_revision, status, attempt_count, delivery_count,
-				max_attempts, created_at, updated_at
-			) VALUES (?, ?, ?, NULL, 'tronscan', 'tron_transactions', 1, '{"position": 1}'::jsonb, now(), '{}'::jsonb, 1,
-			          'pending', 0, 0, 4, now(), now())`, job, main, id).Error; err != nil {
+				opaque_cursor, allowlist_revision, status, attempt_count, delivery_count, max_attempts, created_at
+			) VALUES (?, ?, ?, NULL, 'tronscan', 'tron_transactions', 1, '{"position": 1}'::jsonb, '{}'::jsonb, 1,
+			          'pending', 0, 0, 4, now())`, job, main, id).Error; err != nil {
 			return err
 		}
 		return tx.Exec(`

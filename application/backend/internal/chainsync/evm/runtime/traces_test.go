@@ -10,7 +10,6 @@ import (
 	chainevm "fiatless/internal/chainsync/evm"
 	evmruntime "fiatless/internal/chainsync/evm/runtime"
 	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -42,7 +41,7 @@ func TestAMainnetNetworkWhoseNodeAnswersNoTraceMethodComposesAndCommitsNothing(t
 	ctx := context.Background()
 	db := testutil.NewPostgresDB(t)
 	blockchainID := uuid.New()
-	fixture := seedRuntimeNetwork(t, db, blockchainID, 1, models.ConfirmationPolicyModeCount)
+	fixture := seedRuntimeNetwork(t, db, blockchainID, 1)
 	network := fixture.network
 	network.RequireTraces = true
 
@@ -87,7 +86,7 @@ func TestAMainnetNetworkWhoseNodeAnswersNoTraceMethodComposesAndCommitsNothing(t
 func TestATestnetNetworkWhoseNodeAnswersNoTraceMethodRunsAndIsNamed(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	blockchainID := uuid.New()
-	fixture := seedRuntimeNetwork(t, db, blockchainID, 1, models.ConfirmationPolicyModeCount)
+	fixture := seedRuntimeNetwork(t, db, blockchainID, 1)
 	bundle, err := evmruntime.NewBundle(context.Background(), db, []evmruntime.Network{fixture.network}, testRuntimeConfig())
 	if err != nil {
 		t.Fatalf("a testnet node without traces was refused: %v", err)

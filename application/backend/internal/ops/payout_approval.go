@@ -142,7 +142,7 @@ func DecidePayout(ctx context.Context, db *gorm.DB, request PayoutDecisionReques
 			decided = tx.Raw(`
 				WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
 				UPDATE withdrawals AS payout
-				   SET status = 'failed', failure_code = ?, failure_message = ?, failure_retryable = FALSE,
+				   SET status = 'failed', failure_code = ?, failure_message = ?,
 				       completed_at = db_time.now, updated_at = db_time.now
 				  FROM db_time
 				 WHERE payout.id = ? AND payout.status = 'needs_approval'

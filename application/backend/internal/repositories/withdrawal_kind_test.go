@@ -122,7 +122,7 @@ func (f kindFixture) fail(t *testing.T, ids ...uuid.UUID) {
 	t.Helper()
 	testutil.MustExec(t, f.db, `
 		UPDATE withdrawals SET status = 'failed', failure_code = 'sweep_stale', failure_message = 'kind test',
-		       failure_retryable = false, next_attempt_at = NULL, completed_at = clock_timestamp(),
+		       next_attempt_at = NULL, completed_at = clock_timestamp(),
 		       updated_at = clock_timestamp()
 		 WHERE id IN ?`, ids)
 }

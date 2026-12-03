@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"gorm.io/gorm"
+
+	"fiatless/internal/testutil"
 )
 
 const revisionPinTrim = "_a_revision_pins_only_decoders_and_unread_columns_leave."
@@ -14,9 +16,11 @@ const revisionPinTrim = "_a_revision_pins_only_decoders_and_unread_columns_leave
 func TestTheRevisionPinTrimRollsBackAPopulatedInstall(t *testing.T) {
 	f := seedPaymentFixture(t, "tron", "2b6653dc", "TRevisionPinTrimTreasury000000001", "TRevisionPinTrimDeposit0000000002")
 	f.confirmedPayout(t, f.assetID, "0.5", "2026-11-20T00:00:00Z")
-	down, _ := migrationFileBySlug(t, revisionPinTrim, "down")
+	down, version := migrationFileBySlug(t, revisionPinTrim, "down")
 	up, _ := migrationFileBySlug(t, revisionPinTrim, "up")
 	err := f.db.Transaction(func(tx *gorm.DB) error {
+		// The trim's own version first: a later rollback restores the columns its rollback reads.
+		mustExec(t, tx, evidenceGuard.ReplaceAllString(testutil.ConcatenatedDownMigrationsFrom(t, uint64(version)+1), ""))
 		mustExec(t, tx, evidenceGuard.ReplaceAllString(migrationBody(t, down), ""))
 		var restored struct {
 			Payouts, Requested, States, Revisions, Identities, Heads int64

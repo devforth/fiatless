@@ -212,8 +212,9 @@ func seedXRPLCanonicalLedger(
 	if err := db.Omit(clause.Associations).Create(&models.ChainBlock{
 		ID: id, BlockchainID: networkID, Position: position,
 		BlockHash: &ledgerHash, BlockTime: &when,
-		Status: models.ChainBlockStatusCanonical, Finality: models.ChainFinalityProvisional,
-		Metadata: datatypes.JSON([]byte(`{}`)),
+		Status:     models.ChainBlockStatusCanonical,
+		Metadata:   datatypes.JSON([]byte(`{}`)),
+		ParentHash: new("fixture-parent"),
 	}).Error; err != nil {
 		t.Fatalf("seed canonical ledger: %v", err)
 	}

@@ -69,9 +69,9 @@ func TestABitcoinTransactionPayingTheMostCustomerOutputsCommitsAndConfirmsInside
 		       'm/84h/1h/0h/0/' || n, now(), now()
 		  FROM generate_series(0, ?) AS n`, treasury, metaID, outputs+bitcoinUnpaidWallets)
 	mustExec(t, db, `
-		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, requested_address_type,
-		                             actual_address_type, address, status, next_attempt_at, completed_at, requested_by)
-		SELECT gen_random_uuid(), ?, id, 'customer-' || "index", 'p2wpkh', 'p2wpkh', address, 'active', NULL, now(),
+		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id,
+		                             actual_address_type, address, status, requested_by)
+		SELECT gen_random_uuid(), ?, id, 'customer-' || "index", 'p2wpkh', address, 'active',
 		       'wide-payment-test'
 		  FROM wallets WHERE meta_id = ? AND "index" > 0`, blockchainID, metaID)
 	mustExec(t, db, `

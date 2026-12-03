@@ -280,7 +280,7 @@ func TestAnEVMPayoutHoldingALiveNonceCannotLeaveSigningUnsent(t *testing.T) {
 			last_error_at = clock_timestamp() WHERE id = ? AND status = 'signing'`,
 		"failed": `UPDATE withdrawals SET status = 'failed', next_attempt_at = NULL, lease_owner = NULL,
 			lease_acquired_at = NULL, lease_expires_at = NULL, failure_code = 'attempts_exhausted',
-			failure_message = 'every delivery attempt was spent', failure_retryable = FALSE,
+			failure_message = 'every delivery attempt was spent',
 			completed_at = clock_timestamp() WHERE id = ? AND status = 'signing'`,
 	}
 	for status, move := range moves {

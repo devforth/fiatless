@@ -172,10 +172,9 @@ before(async () => {
     INSERT INTO wallets (id, address, meta_id, index, derivation_path) VALUES
       ('11111111-0000-4000-8000-0000000a1100', '${TREASURY_ADDRESS}', '11111111-0000-4000-8000-0000000ae7a0', 0, 'm/44h/0h/0h/0/0'),
       ('11111111-0000-4000-8000-0000000a1101', '${DEPOSIT_ADDRESS}', '11111111-0000-4000-8000-0000000ae7a0', 1, 'm/44h/0h/0h/0/1');
-    INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type,
-                                 address, status, next_attempt_at, completed_at, requested_by)
+    INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, actual_address_type, address, status, requested_by)
       VALUES ('11111111-0000-4000-8000-0000000de900', '${network}', '11111111-0000-4000-8000-0000000a1101', ${literal(INJECTED_CUSTOMER)},
-              'default', 'default', '${DEPOSIT_ADDRESS}', 'active', NULL, now(), 'assistant e2e');
+              'default', '${DEPOSIT_ADDRESS}', 'active', 'assistant e2e');
     INSERT INTO admin_users (id, email, password_hash, role, twofa_secret)
       VALUES ('${randomUUID()}', '${USERS.owner.email}', ${hash}, 'security_admin', '${FACTOR.owner}');
     INSERT INTO agent_sessions (id, title, asker_id, created_at) VALUES

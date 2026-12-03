@@ -264,7 +264,7 @@ func failConsumedPayoutRows(
 	}
 	failed := tx.Exec(`
 		UPDATE withdrawals
-		   SET status = 'failed', failure_code = ?, failure_message = ?, failure_retryable = FALSE,
+		   SET status = 'failed', failure_code = ?, failure_message = ?,
 		       completed_at = ?, next_attempt_at = NULL,
 		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL, updated_at = ?
 		 WHERE id = ? AND status = ?`, ConsumedPayoutCode, consumedPayoutMessage, now, now, withdrawalID,

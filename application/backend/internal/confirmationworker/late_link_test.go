@@ -276,8 +276,8 @@ func seedConfirmedTransactionWithoutVisibility(t *testing.T) lateLinkFixture {
 	mustExec(t, db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, 1, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
+			status, created_at, updated_at
+		) VALUES (?, ?, 1, ?, ?, now(), 'canonical', now(), now())`,
 		blockID, blockchainID, blockHash, "0x"+strings.Repeat("7b", 32))
 	mustExec(t, db, `
 		INSERT INTO chain_sync_checkpoints (
@@ -301,13 +301,11 @@ func seedConfirmedTransactionWithoutVisibility(t *testing.T) lateLinkFixture {
 		walletID, depositAddress, metaID, "m/44'/195'/0'/0/1")
 	mustExec(t, db, `
 		INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id,
-			requested_address_type, actual_address_type, address, status,
-			history_sync_status, history_sync_completed_at, max_attempts,
-			next_attempt_at, requested_by, completed_at, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 'tron_base58check', 'tron_base58check', ?,
-			'active', 'completed', now() - interval '2 minutes', 10, NULL,
-			'late-link-test', now() - interval '2 minutes',
+			id, blockchain_id, wallet_id, external_id, actual_address_type, address, status,
+			history_sync_status, history_sync_completed_at, requested_by, created_at, updated_at
+		) VALUES (?, ?, ?, ?, 'tron_base58check', ?,
+			'active', 'completed', now() - interval '2 minutes',
+			'late-link-test',
 			now() - interval '3 minutes', now() - interval '2 minutes')`,
 		uuid.New(), blockchainID, walletID,
 		"late-link-"+suffix, depositAddress)
@@ -329,12 +327,12 @@ func seedConfirmedTransactionWithoutVisibility(t *testing.T) lateLinkFixture {
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
 			inclusion_block_hash, state, succeeded, effective_policy_id,
-			effective_policy_version, confirmation_mode,
+			effective_policy_version,
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, processed_position,
 			scanner_lag, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 1, ?, 'detected', true, ?, ?, 'count', ?, 0, ?, 0,
+		) VALUES (?, ?, ?, ?, 1, ?, 'detected', true, ?, ?, ?, 0, ?, 0,
 			NULL, now(), false, 1, 0, now(), now())`,
 		txID, blockchainID, txHash, blockID, blockHash,
 		policyID, version, required, required)

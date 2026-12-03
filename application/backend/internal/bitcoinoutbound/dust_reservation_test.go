@@ -19,12 +19,11 @@ func (f *outboundFixture) dustStorm(t *testing.T, address string, count int, sat
 	mustExec(t, f.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state,
-			effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+			effective_policy_id, effective_policy_version, required_confirmation_count,
 			current_confirmation_count, remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at)
 		SELECT md5(? || i)::uuid, blockchain_id, encode(sha256((? || i)::bytea), 'hex'), inclusion_block_id,
-		       inclusion_position, inclusion_block_hash, 'confirmed', effective_policy_id, effective_policy_version,
-		       'count', 1, 1, 0, 100, now() - interval '1 hour', now(), false, now() - interval '1 hour', now()
+		       inclusion_position, inclusion_block_hash, 'confirmed', effective_policy_id, effective_policy_version, 1, 1, 0, 100, now() - interval '1 hour', now(), false, now() - interval '1 hour', now()
 		  FROM chain_transactions, generate_series(1, ?) AS i WHERE id = ?`, address, address, count, f.chainTxID)
 	mustExec(t, f.db, `
 		INSERT INTO bitcoin_utxos (

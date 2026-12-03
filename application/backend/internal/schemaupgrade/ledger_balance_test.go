@@ -20,7 +20,8 @@ type ledgerFixture struct {
 	*balanceFixture
 	tokenAssetID           uuid.UUID
 	nativeAccount, account uuid.UUID
-	// Set once a test rolled the schema back below the amount trim, where a posting still carries raw_amount.
+	// Set once a test rolled the schema back below the amount and status trims, where a posting still carries
+	// raw_amount and a transaction its confirmation mode.
 	raw bool
 }
 

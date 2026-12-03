@@ -52,12 +52,12 @@ func newHistoryActivationFixture(t *testing.T) historyActivationFixture {
 	addressType := "evm_hex"
 	if err := db.Omit(clause.Associations).Create(&models.DepositWallet{
 		ID: walletID, BlockchainID: asset.NetworkID, WalletID: &walletID,
-		ExternalID: "history-activation-" + walletID.String(), RequestedAddressType: addressType,
+		ExternalID:        "history-activation-" + walletID.String(),
 		ActualAddressType: &addressType, Address: &address,
 		Status:            models.DepositWalletStatusActive,
 		HistorySyncStatus: models.DepositHistorySyncStatusPending,
-		MaxAttempts:       1, AttemptCount: 1, RequestedBy: "history-activation-test",
-		CompletedAt: &now, CreatedAt: now, UpdatedAt: now,
+		RequestedBy:       "history-activation-test",
+		CreatedAt:         now, UpdatedAt: now,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -108,10 +108,9 @@ func (f historyActivationFixture) addWallet(t *testing.T, index uint32) uuid.UUI
 		SELECT ?, ?, id, ?, ? FROM wallet_meta WHERE blockchain_id = ?`,
 		walletID, address, index, fmt.Sprintf("m/44'/60'/0'/0/%d", index), f.blockchainID)
 	testutil.MustExec(t, f.db, `
-		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, requested_address_type,
-		       actual_address_type, address, status, history_sync_status, attempt_count, max_attempts,
-		       next_attempt_at, completed_at, requested_by)
-		VALUES (?, ?, ?, ?, 'evm_hex', 'evm_hex', ?, 'active', 'pending', 1, 1, NULL, clock_timestamp(),
+		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id,
+		       actual_address_type, address, status, history_sync_status, requested_by)
+		VALUES (?, ?, ?, ?, 'evm_hex', ?, 'active', 'pending',
 		        'history-test')`,
 		walletID, f.blockchainID, walletID, "history-wallet-"+walletID.String(), address)
 	testutil.MustExec(t, f.db, `
@@ -273,8 +272,7 @@ func TestTheEnrollmentPassFreezesTheHistoryBoundaryAndEnqueuesTheStreams(t *test
 		t.Fatalf("native EVM history jobs = %#v", jobs)
 	}
 	for _, historyJob := range jobs {
-		if historyJob.DepositWalletID == nil || *historyJob.DepositWalletID != fixture.walletID ||
-			historyJob.BoundaryCapturedAt == nil {
+		if historyJob.DepositWalletID == nil || *historyJob.DepositWalletID != fixture.walletID {
 			t.Fatalf("history job identity = %#v", historyJob)
 		}
 		var boundary struct {

@@ -186,8 +186,8 @@ func (f *fixture) scanThrough(t *testing.T, position int64, finalized *int64) {
 func (f *fixture) block(t *testing.T, position int64, hash, status string) {
 	t.Helper()
 	testutil.MustExec(t, f.db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		VALUES (?, ?, ?, ?, ?, now(), ?, 'provisional')`,
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, ?, ?, ?, now(), ?)`,
 		uuid.New(), f.networkID, position, hash, f.family.hash(position-1), status)
 }
 
@@ -205,10 +205,10 @@ func (f *fixture) movement(t *testing.T, position int64, asset uuid.UUID, addres
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash,
-			state, succeeded, effective_policy_id, effective_policy_version, confirmation_mode,
+			state, succeeded, effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
 			progress_percent, confirmation_calculated_at, scanner_stale, scanner_lag, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, 'detected', true, ?, ?, 'count', ?, 0, ?, 0, now(), false, 0, now(), now())`,
+		) VALUES (?, ?, ?, ?, ?, ?, 'detected', true, ?, ?, ?, 0, ?, 0, now(), false, 0, now(), now())`,
 		txID, f.networkID, hash, blockID, position, f.family.hash(position),
 		f.policyID, f.policyVersion, f.required, f.required)
 	testutil.MustExec(t, f.db, `

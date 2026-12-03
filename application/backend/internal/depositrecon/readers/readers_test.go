@@ -68,8 +68,8 @@ func seedEVM(t *testing.T, lag int64, stale bool, finalized *int64) (*gorm.DB, u
 	}
 	for position := int64(1); position <= 10; position++ {
 		testutil.MustExec(t, db, `
-			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-			VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'provisional')`,
+			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+			VALUES (?, ?, ?, ?, ?, now(), 'canonical')`,
 			uuid.New(), network, position, blockHash(position), blockHash(position-1))
 	}
 	testutil.MustExec(t, db, `

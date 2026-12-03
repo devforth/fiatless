@@ -145,8 +145,8 @@ func TestTheConsoleNamesWhatMovedTheMoneyWhereTheLedgerCountsMore(t *testing.T) 
 		},
 		"a spend after the alarm's block": func(t *testing.T, f *gapFixture) {
 			testutil.MustExec(t, f.db, `
-				INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-				VALUES (?, ?, 6, ?, ?, now(), 'canonical', 'finalized')`, uuid.New(), f.network, gapBlockHash(6),
+				INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+				VALUES (?, ?, 6, ?, ?, now(), 'canonical')`, uuid.New(), f.network, gapBlockHash(6),
 				gapBlockHash(5))
 			f.spendAt(t, 6, "-2", false, f.native)
 		},

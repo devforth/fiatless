@@ -85,13 +85,7 @@ func newNetworkFixture(t *testing.T) networkFixture {
 	return networkFixture{db: db, blockchainID: blockchainID}
 }
 
-func (fixture networkFixture) addPolicy(
-	t *testing.T,
-	mode models.ConfirmationPolicyMode,
-	required *int64,
-	target *models.ConfirmationPhase,
-	activation time.Time,
-) {
+func (fixture networkFixture) addPolicy(t *testing.T, required *int64, activation time.Time) {
 	t.Helper()
 	policyID := uuid.New()
 	createdAt := time.Now().UTC().Truncate(time.Microsecond)
@@ -99,9 +93,9 @@ func (fixture networkFixture) addPolicy(
 		createdAt = activation
 	}
 	policy := models.ConfirmationPolicy{
-		ID: policyID, BlockchainID: fixture.blockchainID, Version: 1, Mode: mode,
-		RequiredConfirmationCount: required, TargetPhase: target,
-		CreatedBy: "runtime-config-test", ChangeReason: "runtime preflight fixture",
+		ID: policyID, BlockchainID: fixture.blockchainID, Version: 1,
+		RequiredConfirmationCount: required,
+		CreatedBy:                 "runtime-config-test", ChangeReason: "runtime preflight fixture",
 		ActivatedAt: activation, CreatedAt: createdAt,
 	}
 	if err := fixture.db.Omit(clause.Associations).Create(&policy).Error; err != nil {
@@ -124,48 +118,14 @@ func TestLoadEVMRuntimeSnapshotRequiresAssetsAndActivePolicy(t *testing.T) {
 	}
 
 	required := int64(19)
-	fixture.addPolicy(t, models.ConfirmationPolicyModeCount, &required, nil, time.Now().UTC())
+	fixture.addPolicy(t, &required, time.Now().UTC())
 	snapshot, err := runtimeconfig.LoadEVMRuntimeSnapshot(context.Background(), fixture.db, fixture.blockchainID)
 	if err != nil {
 		t.Fatalf("load runtime configuration: %v", err)
 	}
-	if snapshot.Assets.Revision != 1 || snapshot.Policy.Mode != models.ConfirmationPolicyModeCount ||
-		snapshot.Policy.RequiredConfirmationCount == nil || *snapshot.Policy.RequiredConfirmationCount != 19 {
+	if snapshot.Assets.Revision != 1 || snapshot.Policy.RequiredConfirmationCount == nil || *snapshot.Policy.RequiredConfirmationCount != 19 {
 		t.Fatalf("runtime snapshot = %+v", snapshot)
 	}
-}
-
-// Count is the only mode: a head the schema still admits under a tag composes no runtime.
-func TestLoadEVMRuntimeSnapshotRefusesTagPolicies(t *testing.T) {
-	tests := []struct {
-		mode   models.ConfirmationPolicyMode
-		target models.ConfirmationPhase
-	}{
-		{mode: models.ConfirmationPolicyModeSafeTag, target: models.ConfirmationPhaseSafe},
-		{mode: models.ConfirmationPolicyModeFinalizedTag, target: models.ConfirmationPhaseFinalized},
-	}
-	for _, test := range tests {
-		t.Run(string(test.mode), func(t *testing.T) {
-			fixture := newNetworkFixture(t)
-			fixture.addPolicy(t, test.mode, nil, &test.target, time.Now().UTC())
-			_, err := runtimeconfig.LoadEVMRuntimeSnapshot(context.Background(), fixture.db, fixture.blockchainID)
-			if err == nil || !strings.Contains(err.Error(), "does not support confirmation policy mode") {
-				t.Fatalf("%s head error = %v, want refused", test.mode, err)
-			}
-		})
-	}
-}
-
-func TestLoadEVMRuntimeSnapshotRejectsNonEVMPolicies(t *testing.T) {
-	t.Run("protocol foreign mode", func(t *testing.T) {
-		fixture := newNetworkFixture(t)
-		target := models.ConfirmationPhaseValidated
-		fixture.addPolicy(t, models.ConfirmationPolicyModeValidated, nil, &target, time.Now().UTC())
-		_, err := runtimeconfig.LoadEVMRuntimeSnapshot(context.Background(), fixture.db, fixture.blockchainID)
-		if err == nil || !strings.Contains(err.Error(), "does not support confirmation policy mode") {
-			t.Fatalf("foreign mode error = %v", err)
-		}
-	})
 }
 
 func TestLoadEVMRuntimeSnapshotHonorsCancelledContext(t *testing.T) {

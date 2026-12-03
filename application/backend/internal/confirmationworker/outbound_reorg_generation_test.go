@@ -657,8 +657,8 @@ func seedSolanaCheckpoint(t *testing.T, fixture *solanaReorgFixture) {
 	mustExec(t, fixture.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, ?, ?, NULL, now(), 'canonical', 'confirmed', now(), now())`,
+			status, created_at, updated_at
+		) VALUES (?, ?, ?, ?, repeat('0', 64), now(), 'canonical', now(), now())`,
 		blockID, fixture.blockchainID, solanaWatermarkSlot, hash)
 	mustExec(t, fixture.db, `
 		INSERT INTO chain_sync_checkpoints (
@@ -743,8 +743,8 @@ func observeSolanaInclusion(
 	mustExec(t, fixture.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, 11, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
+			status, created_at, updated_at
+		) VALUES (?, ?, 11, ?, ?, now(), 'canonical', now(), now())`,
 		blockID, fixture.blockchainID, blockHash, solanago.HashFromBytes(bytes.Repeat([]byte{0x8d}, 32)).String())
 
 	policyID, required, version := confirmationPolicyHead(t, fixture.db, fixture.blockchainID)
@@ -754,12 +754,12 @@ func observeSolanaInclusion(
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
 			inclusion_block_hash, state, succeeded, sender_address, fee, raw_fee,
-			effective_policy_id, effective_policy_version, confirmation_mode,
+			effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
 		) VALUES (?, ?, ?, ?, 11, ?, 'confirmed', ?, ?, ?::numeric, ?,
-			?, ?, 'count', ?, ?, 0, 100, now(), now(), false, now(), now())`,
+			?, ?, ?, ?, 0, 100, now(), now(), false, now(), now())`,
 		txID, fixture.blockchainID, txHash, blockID, blockHash, succeeded, solanaSourcePubkey,
 		feeDisplay, strconv.FormatInt(feeLamports, 10), policyID, version, required, required)
 	if succeeded {
@@ -924,8 +924,8 @@ func seedXRPLNetwork(t *testing.T) *xrplReorgFixture {
 	mustExec(t, db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, 0, ?, NULL, now(), 'canonical', 'confirmed', now(), now())`,
+			status, created_at, updated_at
+		) VALUES (?, ?, 0, ?, repeat('0', 64), now(), 'canonical', now(), now())`,
 		blockID, blockchainID, hash)
 	mustExec(t, db, `
 		INSERT INTO chain_sync_checkpoints (
@@ -969,8 +969,8 @@ func observeXRPLInclusion(
 	mustExec(t, fixture.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, 7, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
+			status, created_at, updated_at
+		) VALUES (?, ?, 7, ?, ?, now(), 'canonical', now(), now())`,
 		blockID, fixture.blockchainID, blockHash, strings.Repeat("7B", 32))
 
 	policyID, required, version := confirmationPolicyHead(t, fixture.db, fixture.blockchainID)
@@ -980,12 +980,12 @@ func observeXRPLInclusion(
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
 			inclusion_block_hash, state, succeeded, sender_address, recipient_address, fee, raw_fee,
-			effective_policy_id, effective_policy_version, confirmation_mode,
+			effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
 		) VALUES (?, ?, ?, ?, 7, ?, 'confirmed', ?, ?, ?, ?::numeric, ?,
-			?, ?, 'count', ?, ?, 0, 100, now(), now(), false, now(), now())`,
+			?, ?, ?, ?, 0, 100, now(), now(), false, now(), now())`,
 		txID, fixture.blockchainID, txHash, blockID, blockHash, succeeded, xrplTreasuryAddress, xrplDestinationAddress,
 		feeDisplay, strconv.FormatInt(feeDrops, 10), policyID, version, required, required)
 
@@ -1144,9 +1144,9 @@ func seedTronNetwork(t *testing.T) tronReorgFixture {
 	mustExec(t, db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
+			status, created_at, updated_at
 		) VALUES (?, ?, 1, 'tron-block-1', 'tron-block-0', now(),
-			'canonical', 'finalized', now(), now())`, blockID, blockchainID)
+			'canonical', now(), now())`, blockID, blockchainID)
 	mustExec(t, db, `
 		INSERT INTO chain_sync_checkpoints (
 			id, blockchain_id, stream, next_position, last_block_id,

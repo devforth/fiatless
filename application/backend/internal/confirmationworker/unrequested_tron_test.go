@@ -106,9 +106,9 @@ func seedTronUnrequested(t *testing.T) tronUnrequested {
 		// Its history walked: an accept waits for that.
 		mustExec(t, db, `
 			INSERT INTO deposit_wallets (
-				id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type, address,
-				status, next_attempt_at, completed_at, requested_by, history_sync_status, history_sync_completed_at
-			) VALUES (?, ?, ?, ?, 'tron_base58check', 'tron_base58check', ?, 'active', NULL, now(), 'tron-test',
+				id, blockchain_id, wallet_id, external_id, actual_address_type, address,
+				status, requested_by, history_sync_status, history_sync_completed_at
+			) VALUES (?, ?, ?, ?, 'tron_base58check', ?, 'active', 'tron-test',
 			          'completed', now())`,
 			depositID, f.blockchainID, walletID, "customer-"+customer.name, address)
 		mustExec(t, db, `
@@ -138,8 +138,8 @@ func (f tronUnrequested) write(t *testing.T, position int64, from string, observ
 	t.Helper()
 	blockHash, blockID := fmt.Sprintf("%064x", position+0x7e0), uuid.New()
 	mustExec(t, f.db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'provisional')`,
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, ?, ?, ?, now(), 'canonical')`,
 		blockID, f.blockchainID, position, blockHash, fmt.Sprintf("%064x", position-1+0x7e0))
 	observation.TxHash, observation.BlockHash, observation.BlockNumber = fmt.Sprintf("%064x", position+0x7a),
 		blockHash, uint64(position)

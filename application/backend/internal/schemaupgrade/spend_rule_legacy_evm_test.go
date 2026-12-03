@@ -40,8 +40,8 @@ func TestTheSpendRuleRefusesANetworkNothingScans(t *testing.T) {
 	}
 	lane := func(blockchainID uuid.UUID, stream string) {
 		blockID, hash := uuid.New(), "0x"+strings.Repeat("1", 64)
-		mustExec(t, db, `INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, status, finality)
-			VALUES (?, ?, 100, ?, 'canonical', 'confirmed')
+		mustExec(t, db, `INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, status, parent_hash, block_time)
+			VALUES (?, ?, 100, ?, 'canonical', 'fixture-parent', now())
 			ON CONFLICT DO NOTHING`, blockID, blockchainID, hash)
 		mustExec(t, db, `
 			INSERT INTO chain_sync_checkpoints (

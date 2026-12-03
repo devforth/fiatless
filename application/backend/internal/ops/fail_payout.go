@@ -183,7 +183,7 @@ func FailPayout(ctx context.Context, db *gorm.DB, request FailPayoutRequest) (Fa
 		var failedAt time.Time
 		closed := tx.Raw(`
 			UPDATE withdrawals
-			   SET status = 'failed', failure_code = ?, failure_message = ?, failure_retryable = FALSE,
+			   SET status = 'failed', failure_code = ?, failure_message = ?,
 			       next_attempt_at = NULL, completed_at = clock_timestamp(), updated_at = clock_timestamp()
 			 WHERE id = ? AND status = 'queued'
 			RETURNING completed_at`, OperatorFailedCode, operatorFailedMessage, request.WithdrawalID).Scan(&failedAt)

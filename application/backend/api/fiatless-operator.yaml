@@ -1357,12 +1357,10 @@ paths:
       description: |
         Sets how many confirmations the network needs, with an audit event, as
         a new version of its confirmation policy. Transactions already seen
-        keep the version they captured. Only a network that confirms by count
-        can be changed here, to a count from 1 to 1,000; a Bitcoin network
-        needs more than its configured reorg depth.
+        keep the version they captured. The count runs from 1 to 1,000; a
+        Bitcoin network needs more than its configured reorg depth.
 
-        Refused with `409` when the network confirms by another mode or
-        already needs that count.
+        Refused with `409` when the network already needs that count.
       x-required-scopes: [admin:chains]
       parameters:
         - $ref: '#/components/parameters/XRequestID'

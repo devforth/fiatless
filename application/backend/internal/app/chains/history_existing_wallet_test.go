@@ -81,11 +81,6 @@ func TestAWalletWithNoCreationFloorIsNeverCertified(t *testing.T) {
 					t.Fatalf("failure code = %v, want the adapter's own refusal %q",
 						deposit.HistorySyncFailureCode, testCase.refusalCode)
 				}
-				if deposit.HistorySyncFailureRetryable == nil || *deposit.HistorySyncFailureRetryable {
-					t.Fatalf("failure retryable = %v; asking the same provider the same "+
-						"unanswerable question again cannot change the answer",
-						deposit.HistorySyncFailureRetryable)
-				}
 			case deposit.HistorySyncStatus != models.DepositHistorySyncStatusCompleted:
 				var jobs []models.HistoryBackfillJob
 				_ = db.Where("deposit_wallet_id = ?", walletID).Find(&jobs).Error
@@ -557,8 +552,8 @@ func seedHistoryNetwork(
 	required := int64(1)
 	if err := db.Omit(clause.Associations).Create(&models.ConfirmationPolicy{
 		ID: policyID, BlockchainID: networkID, Version: 1,
-		Mode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &required,
-		CreatedBy: "history-enrollment-test", ChangeReason: "history enrollment fixture",
+		RequiredConfirmationCount: &required,
+		CreatedBy:                 "history-enrollment-test", ChangeReason: "history enrollment fixture",
 		ActivatedAt: now, CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed confirmation policy: %v", err)
@@ -600,12 +595,11 @@ func seedActiveDepositWallet(
 	attachedWalletID, actualType, actualAddress := walletID, addressType, address
 	if err := db.Omit(clause.Associations).Create(&models.DepositWallet{
 		ID: walletID, BlockchainID: networkID,
-		ExternalID: "history-" + walletID.String(), RequestedAddressType: addressType,
+		ExternalID:        "history-" + walletID.String(),
 		ActualAddressType: &actualType, Address: &actualAddress, WalletID: &attachedWalletID,
 		Status:            models.DepositWalletStatusActive,
 		HistorySyncStatus: models.DepositHistorySyncStatusPending,
-		MaxAttempts:       5, CompletedAt: &now,
-		RequestedBy: "history-enrollment-test", CreatedAt: now, UpdatedAt: now,
+		RequestedBy:       "history-enrollment-test", CreatedAt: now, UpdatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed deposit wallet: %v", err)
 	}
@@ -880,10 +874,5 @@ func TestAnImportedSolanaWalletIsRefused(t *testing.T) {
 		*deposit.HistorySyncFailureCode != historybackfill.UsedBeforeCode {
 		t.Fatalf("failure code = %v, want %s (last cycle: %v)",
 			deposit.HistorySyncFailureCode, historybackfill.UsedBeforeCode, lastErr)
-	}
-	if deposit.HistorySyncFailureRetryable == nil || *deposit.HistorySyncFailureRetryable {
-		t.Fatalf("failure retryable = %v; this refusal can never change its mind, and a "+
-			"retryable answer leaves the wallet cycling instead of reaching an operator",
-			deposit.HistorySyncFailureRetryable)
 	}
 }

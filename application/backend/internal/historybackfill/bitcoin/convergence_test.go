@@ -66,12 +66,11 @@ func TestHistoryLeavesABlockTheLiveScannerOwnsAlone(t *testing.T) {
 	}
 
 	var block struct {
-		ID       uuid.UUID `gorm:"column:id"`
-		Finality string    `gorm:"column:finality"`
-		Rows     int64     `gorm:"column:rows"`
+		ID   uuid.UUID `gorm:"column:id"`
+		Rows int64     `gorm:"column:rows"`
 	}
 	if err := db.Raw(`
-		SELECT id, finality,
+		SELECT id,
 		       (SELECT count(*) FROM chain_blocks
 		         WHERE blockchain_id = ? AND position = ?) AS rows
 		  FROM chain_blocks
@@ -87,11 +86,6 @@ func TestHistoryLeavesABlockTheLiveScannerOwnsAlone(t *testing.T) {
 	if block.ID != liveBlockID {
 		t.Fatalf("the block at %d is %s, want the live scanner's %s: history replaced "+
 			"a row it has no standing to own", overlapPosition, block.ID, liveBlockID)
-	}
-	if block.Finality != "finalized" {
-		t.Fatalf("the live scanner's finalized block came back %q; history promotes "+
-			"nothing and must demote nothing, and every confirmation decision "+
-			"downstream reads this column", block.Finality)
 	}
 
 	var anchored uuid.UUID
@@ -136,8 +130,8 @@ func seedLiveBlock(
 	if err := db.Exec(`
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, 'canonical', 'finalized', now(), now())`,
+			status, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, 'canonical', now(), now())`,
 		blockID, networkID, position,
 		testHash(byte(position)), testHash(byte(position-1)),
 		time.Unix(1700000000, 0).UTC()).Error; err != nil {
@@ -307,8 +301,8 @@ func seedLiveBlockAt(
 	if err := db.Exec(`
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, 'canonical', 'provisional', now(), now())`,
+			status, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, 'canonical', now(), now())`,
 		blockID, networkID, position, hash,
 		testHash(byte(position-1)), blockTime).Error; err != nil {
 		t.Fatalf("seed the live block: %v", err)
@@ -439,8 +433,7 @@ func drainBitcoinCoinIngester(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
 func confirmBitcoinTransactions(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
 	t.Helper()
 	if err := db.Exec(`
-		UPDATE chain_blocks SET status = 'canonical', finality = 'finalized',
-		       updated_at = now()
+		UPDATE chain_blocks SET status = 'canonical', updated_at = now()
 		 WHERE blockchain_id = ?`, networkID).Error; err != nil {
 		t.Fatalf("finalize the blocks: %v", err)
 	}

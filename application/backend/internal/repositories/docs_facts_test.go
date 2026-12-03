@@ -41,8 +41,6 @@ type docsFacts struct {
 	// What an endpoint may choose, in the catalog's order; the console's event picker reads it.
 	WebhookEventTypes     []string    `json:"webhook_event_types"`
 	IdempotencyTTLH       int         `json:"idempotency_ttl_h"`
-	WalletTransitions     [][2]string `json:"wallet_transitions"`
-	WalletFinal           []string    `json:"wallet_final"`
 	WithdrawalTransitions [][2]string `json:"withdrawal_transitions"`
 	WithdrawalFinal       []string    `json:"withdrawal_final"`
 	// A queued payout's last_error while it waits, not fails: custom/withdrawalState.ts WAITING says why for each.
@@ -69,10 +67,6 @@ func TestDocsFactsMatchTheCode(t *testing.T) {
 	for attempt := 1; attempt < attempts; attempt++ {
 		lastAttempt += webhooks.RetryDelay(attempt)
 	}
-	walletTransitions, walletFinal, err := docsTriggerLifecycle(db, "deposit_wallets", "deposit_wallets_identity_guard")
-	if err != nil {
-		t.Fatal(err)
-	}
 	withdrawalTransitions, withdrawalFinal, err := docsTriggerLifecycle(db, "withdrawals", "withdrawals_identity_lifecycle_guard")
 	if err != nil {
 		t.Fatal(err)
@@ -94,8 +88,6 @@ func TestDocsFactsMatchTheCode(t *testing.T) {
 		WebhookEndpointLimit:    limit,
 		WebhookEventTypes:       webhooks.EventTypes,
 		IdempotencyTTLH:         int(idempotencyTTL / time.Hour),
-		WalletTransitions:       walletTransitions,
-		WalletFinal:             walletFinal,
 		WithdrawalTransitions:   withdrawalTransitions,
 		WithdrawalFinal:         withdrawalFinal,
 		PayoutWaitingCodes:      waiting,
@@ -122,7 +114,7 @@ func TestDocsFactsMatchTheCode(t *testing.T) {
 
 func TestDocsFactsRefuseWhatTheyCannotRead(t *testing.T) {
 	t.Parallel()
-	facts, err := json.Marshal(docsFacts{WebhookMaxAttempts: 12, WalletFinal: []string{"active"}})
+	facts, err := json.Marshal(docsFacts{WebhookMaxAttempts: 12, WithdrawalFinal: []string{"confirmed"}})
 	if err != nil {
 		t.Fatal(err)
 	}

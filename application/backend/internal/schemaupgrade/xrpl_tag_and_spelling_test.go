@@ -124,7 +124,7 @@ func TestTheXRPLSpellingRefusesAnOldSpelledRowByName(t *testing.T) {
 	}
 	block := func(position int, hash string) {
 		testutil.MustExec(t, db, `INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality) VALUES (?, ?, ?, ?, NULL, now(), 'canonical', 'finalized')`, uuid.New(), network, position, hash)
+			status) VALUES (?, ?, ?, ?, ?, now(), 'canonical')`, uuid.New(), network, position, hash, hash)
 	}
 	block(1, strings.Repeat("AB", 32))
 	if err := db.Exec(guard).Error; err != nil {

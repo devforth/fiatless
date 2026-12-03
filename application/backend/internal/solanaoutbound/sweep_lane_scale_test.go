@@ -23,11 +23,10 @@ func (s *sweepFixture) manyQueuedSweeps(t *testing.T, count int) {
 		  FROM generate_series(1, ?) AS n, wallet_meta AS meta WHERE meta.blockchain_id = ?`,
 		s.blockchainID.String(), count, s.blockchainID)
 	mustExec(t, s.db, `
-		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, requested_address_type,
-		       actual_address_type, address, status, history_sync_status, attempt_count, max_attempts,
-		       next_attempt_at, completed_at, requested_by)
-		SELECT wallet.id, ?, wallet.id, 'scale-' || wallet."index", 'seeded', 'seeded', wallet.address, 'active',
-		       'pending', 1, 1, NULL, clock_timestamp(), 'solana-test'
+		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id,
+		       actual_address_type, address, status, history_sync_status, requested_by)
+		SELECT wallet.id, ?, wallet.id, 'scale-' || wallet."index", 'seeded', wallet.address, 'active',
+		       'pending', 'solana-test'
 		  FROM wallets AS wallet JOIN wallet_meta AS meta ON meta.id = wallet.meta_id
 		 WHERE meta.blockchain_id = ? AND wallet."index" >= 1000`, s.blockchainID, s.blockchainID)
 	mustExec(t, s.db, `

@@ -219,8 +219,8 @@ func TestThePayoutDoorWaitsUntilARejectedXRPLSendIsProvenAbsent(t *testing.T) {
 	// The scanner reads past the last ledger the bytes named, one more for the rewind.
 	blockID := uuid.New()
 	mustExec(t, f.db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'confirmed')`,
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, ?, ?, ?, now(), 'canonical')`,
 		blockID, f.blockchainID, prepared.LastLedgerSequence+1, strings.Repeat("2", 64), strings.Repeat("3", 64))
 	mustExec(t, f.db, `
 		UPDATE chain_sync_checkpoints SET next_position = ?, last_block_id = ?, last_block_hash = ?,

@@ -87,8 +87,8 @@ func (f *fixture) reappear(t *testing.T, txHash string, position int64) {
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
+			status, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', now(), now())`,
 		blockID, f.blockchainID, position, blockHash, strings.Repeat("7D", 32))
 	mustExec(t, f.db, `
 		UPDATE chain_transactions

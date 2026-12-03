@@ -197,7 +197,7 @@ func newNodeStateFixture(t *testing.T, config evmruntime.Config) *nodeStateFixtu
 	ctx := context.Background()
 	db := testutil.NewPostgresDB(t)
 	blockchainID := uuid.New()
-	network := seedRuntimeNetwork(t, db, blockchainID, 1, models.ConfirmationPolicyModeCount)
+	network := seedRuntimeNetwork(t, db, blockchainID, 1)
 	state, lookups := newFakeNodeState(network.node), &atomic.Int64{}
 	network.network.Node = byHashNode{fakeNode: network.node, lookups: lookups}
 	network.network.State = state
@@ -273,9 +273,9 @@ func (f *nodeStateFixture) allocate(t *testing.T, afterCreation func(common.Addr
 	addressType, hex := "evm_hex", address.Hex()
 	if err := f.db.Omit(clause.Associations).Create(&models.DepositWallet{
 		ID: walletID, BlockchainID: f.blockchainID, WalletID: &walletID, ExternalID: "node-state-" + walletID.String(),
-		RequestedAddressType: addressType, ActualAddressType: &addressType, Address: &hex,
+		ActualAddressType: &addressType, Address: &hex,
 		Status: models.DepositWalletStatusActive, HistorySyncStatus: models.DepositHistorySyncStatusPending,
-		MaxAttempts: 1, AttemptCount: 1, RequestedBy: "node-state-test", CompletedAt: &now, CreatedAt: now, UpdatedAt: now,
+		RequestedBy: "node-state-test", CreatedAt: now, UpdatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("create the deposit wallet: %v", err)
 	}

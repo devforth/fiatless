@@ -48,8 +48,8 @@ func TestAnIssuerSettingThatStopsHolderPaymentsFailsThePayoutBeforeSigning(t *te
 				}
 				return
 			}
-			if got := f.failedAtOnce(t); got != "failed/"+tc.want+"/false/1/0/0/payout.failed" {
-				t.Fatalf("status/failure/retryable/attempts/holds/intents/events = %s (last cycle answered %v), "+
+			if got := f.failedAtOnce(t); got != "failed/"+tc.want+"/1/0/0/payout.failed" {
+				t.Fatalf("status/failure/attempts/holds/intents/events = %s (last cycle answered %v), "+
 					"want failed by name on its first attempt, nothing held or signed", got, lastErr)
 			}
 			payableAfter := f.payableOf(t, f.issuedAssetID)
@@ -106,11 +106,11 @@ func TestAnIssuerAnswerWithoutAValidatedAccountIsNoReading(t *testing.T) {
 	}
 }
 
-// status/failure/retryable/attempts/holds/intents/terminal events of the issued payout
+// status/failure/attempts/holds/intents/terminal events of the issued payout
 func (f *issuedFixture) failedAtOnce(t *testing.T) string {
 	t.Helper()
 	return f.scalar(t, `
-		SELECT status || '/' || COALESCE(failure_code, '-') || '/' || COALESCE(failure_retryable::text, '-') || '/' ||
+		SELECT status || '/' || COALESCE(failure_code, '-') || '/' ||
 		       attempt_count || '/' ||
 		       (SELECT count(*) FROM withdrawal_reservations WHERE withdrawal_id = w.id) || '/' ||
 		       (SELECT count(*) FROM signed_transaction_intents WHERE withdrawal_id = w.id) || '/' ||

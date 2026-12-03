@@ -85,9 +85,9 @@ func (f *paymentFixture) anotherCustomer(t *testing.T, index int, address string
 		f.walletID)
 	mustExec(t, f.db, `
 		INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id, requested_address_type,
-			actual_address_type, address, status, next_attempt_at, completed_at, requested_by
-		) VALUES (?, ?, ?, ?, 'default', 'default', ?, 'active', NULL, now(), 'console case reads test')`,
+			id, blockchain_id, wallet_id, external_id,
+			actual_address_type, address, status, requested_by
+		) VALUES (?, ?, ?, ?, 'default', ?, 'active', 'console case reads test')`,
 		id, f.blockchainID, id, "customer-"+address[len(address)-4:], address)
 	mustExec(t, f.db, `
 		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)

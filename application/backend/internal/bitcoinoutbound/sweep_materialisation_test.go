@@ -40,8 +40,8 @@ func (f *outboundFixture) observeConsolidation(
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
+			status, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', now(), now())`,
 		blockID, f.blockchainID, position, blockHash, strings.Repeat("88", 32))
 
 	var policyID uuid.UUID
@@ -56,13 +56,12 @@ func (f *outboundFixture) observeConsolidation(
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
 			inclusion_block_hash, state, succeeded, fee, raw_fee,
-			effective_policy_id, effective_policy_version,
-			confirmation_mode, required_confirmation_count, current_confirmation_count,
+			effective_policy_id, effective_policy_version, required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, ?, 'detected', true,
 			(?::numeric / 100000000), ?,
-			?, 1, 'count', 1, 0, 1, 0,
+			?, 1, 1, 0, 1, 0,
 			now(), false, now(), now())`,
 		txRowID, f.blockchainID, txid, blockID, position, blockHash,
 		feeSat, strconv.FormatInt(feeSat, 10), policyID)

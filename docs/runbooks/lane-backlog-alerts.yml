@@ -103,17 +103,6 @@ groups:
           summary: "A scanner stream is halted and will not resume on its own."
           runbook: docs/runbooks/halted-chain-recovery.md
 
-      - alert: ChainIngestConflictsOpen
-        # A node and an indexer disagreeing about the same event. Deposits are
-        # not credited from a disputed observation.
-        expr: fiatless_chain_ingest_conflicts > 0
-        for: 15m
-        labels:
-          severity: ticket
-        annotations:
-          summary: "Open canonical ingestion conflicts between {{ $labels.sources }}."
-          runbook: docs/runbooks/lane-backlog-alerts.md#chainingestconflictsopen
-
   - name: fiatless-lanes
     rules:
       - alert: LaneHeartbeatMissing
@@ -192,10 +181,10 @@ groups:
           runbook: docs/runbooks/lane-backlog-alerts.md#wallethistorynevercompletes
 
       - alert: HistoryBackfillJobsDead
-        # 'dead' is terminal: the job exhausted its attempts and nothing will
-        # retry it. One a newer generation replaced (history-resume) is not
-        # counted, so this clears once the wallet is enrolled again.
-        expr: fiatless_history_backfill_jobs{status="dead"} > 0
+        # A job that spent its attempts failed its wallet with
+        # history_backfill_attempts_exhausted, and nothing retries it; this
+        # clears once history-resume enrolls the wallet again.
+        expr: fiatless_history_backfill_attempts_exhausted > 0
         for: 15m
         labels:
           severity: ticket

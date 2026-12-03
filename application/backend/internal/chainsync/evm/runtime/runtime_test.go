@@ -232,7 +232,6 @@ func seedRuntimeNetwork(
 	db *gorm.DB,
 	blockchainID uuid.UUID,
 	evmChainID int64,
-	mode models.ConfirmationPolicyMode,
 ) runtimeNetworkFixture {
 	t.Helper()
 	coinID, logicalChainID, assetID := uuid.New(), uuid.New(), uuid.New()
@@ -284,23 +283,11 @@ func seedRuntimeNetwork(
 	}
 
 	policyID := uuid.New()
+	required := int64(12)
 	policy := models.ConfirmationPolicy{
-		ID: policyID, BlockchainID: blockchainID, Version: 1, Mode: mode,
+		ID: policyID, BlockchainID: blockchainID, Version: 1, RequiredConfirmationCount: &required,
 		CreatedBy: "runtime-test", ChangeReason: "runtime composition fixture",
 		ActivatedAt: now, CreatedAt: now,
-	}
-	switch mode {
-	case models.ConfirmationPolicyModeCount:
-		required := int64(12)
-		policy.RequiredConfirmationCount = &required
-	case models.ConfirmationPolicyModeSafeTag:
-		target := models.ConfirmationPhaseSafe
-		policy.TargetPhase = &target
-	case models.ConfirmationPolicyModeFinalizedTag:
-		target := models.ConfirmationPhaseFinalized
-		policy.TargetPhase = &target
-	default:
-		t.Fatalf("unsupported EVM test policy %q", mode)
 	}
 	if err := db.Omit(clause.Associations).Create(&policy).Error; err != nil {
 		t.Fatalf("seed runtime confirmation policy: %v", err)
@@ -343,8 +330,8 @@ func TestBundleCompositionIsDeterministicCanonicalAndDefensive(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	lowID := uuid.MustParse("10000000-0000-0000-0000-000000000001")
 	highID := uuid.MustParse("20000000-0000-0000-0000-000000000002")
-	low := seedRuntimeNetwork(t, db, lowID, 1, models.ConfirmationPolicyModeCount)
-	high := seedRuntimeNetwork(t, db, highID, 56, models.ConfirmationPolicyModeCount)
+	low := seedRuntimeNetwork(t, db, lowID, 1)
+	high := seedRuntimeNetwork(t, db, highID, 56)
 	networks := []evmruntime.Network{high.network, low.network}
 
 	bundle, err := evmruntime.NewBundle(context.Background(), db, networks, testRuntimeConfig())
@@ -424,7 +411,7 @@ func TestNewBundleValidationIsAllOrNothing(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	validID := uuid.MustParse("10000000-0000-0000-0000-000000000011")
 	missingID := uuid.MustParse("f0000000-0000-0000-0000-000000000012")
-	valid := seedRuntimeNetwork(t, db, validID, 1, models.ConfirmationPolicyModeCount)
+	valid := seedRuntimeNetwork(t, db, validID, 1)
 	missingNode := newFakeNode(8453, 41)
 	missing := evmruntime.Network{
 		BlockchainID: missingID, ChainID: 8453, NodeProvider: "test-node",
@@ -447,7 +434,7 @@ func TestNewBundleValidationIsAllOrNothing(t *testing.T) {
 // The caller leaves the network out and composes the rest; a loader that cannot read it is its alone.
 func TestNewBundlePinsAnUnreadableSnapshotOnItsNetwork(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	fixture := seedRuntimeNetwork(t, db, uuid.New(), 1, models.ConfirmationPolicyModeCount)
+	fixture := seedRuntimeNetwork(t, db, uuid.New(), 1)
 	if err := db.Exec(`DELETE FROM confirmation_policy_heads WHERE blockchain_id = ?`,
 		fixture.network.BlockchainID).Error; err != nil {
 		t.Fatalf("remove the network's policy head: %v", err)
@@ -493,7 +480,7 @@ func TestNewBundleRejectsMissingDependenciesWithoutStartupWrites(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
-			fixture := seedRuntimeNetwork(t, db, uuid.New(), 1, models.ConfirmationPolicyModeCount)
+			fixture := seedRuntimeNetwork(t, db, uuid.New(), 1)
 			test.mutate(&fixture.network)
 			bundle, err := evmruntime.NewBundle(
 				context.Background(), db, []evmruntime.Network{fixture.network}, testRuntimeConfig(),
@@ -510,7 +497,7 @@ func TestNewBundleRejectsMissingDependenciesWithoutStartupWrites(t *testing.T) {
 func TestNewBundleRejectsDuplicateNetworkAndNumericChainIdentities(t *testing.T) {
 	t.Run("duplicate blockchain UUID", func(t *testing.T) {
 		db := testutil.NewPostgresDB(t)
-		fixture := seedRuntimeNetwork(t, db, uuid.New(), 1, models.ConfirmationPolicyModeCount)
+		fixture := seedRuntimeNetwork(t, db, uuid.New(), 1)
 		bundle, err := evmruntime.NewBundle(
 			context.Background(), db,
 			[]evmruntime.Network{fixture.network, fixture.network}, testRuntimeConfig(),
@@ -523,7 +510,7 @@ func TestNewBundleRejectsDuplicateNetworkAndNumericChainIdentities(t *testing.T)
 
 	t.Run("duplicate numeric chain ID", func(t *testing.T) {
 		db := testutil.NewPostgresDB(t)
-		first := seedRuntimeNetwork(t, db, uuid.New(), 56, models.ConfirmationPolicyModeCount)
+		first := seedRuntimeNetwork(t, db, uuid.New(), 56)
 		second := first.network
 		second.BlockchainID = uuid.New()
 		second.Node = newFakeNode(56, 41)
@@ -540,7 +527,7 @@ func TestNewBundleRejectsDuplicateNetworkAndNumericChainIdentities(t *testing.T)
 
 func TestNewBundleRejectsRPCIdentityMismatch(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	fixture := seedRuntimeNetwork(t, db, uuid.New(), 1, models.ConfirmationPolicyModeCount)
+	fixture := seedRuntimeNetwork(t, db, uuid.New(), 1)
 	fixture.network.Node = newFakeNode(56, 41)
 	bundle, err := evmruntime.NewBundle(
 		context.Background(), db, []evmruntime.Network{fixture.network}, testRuntimeConfig(),
@@ -554,7 +541,7 @@ func TestNewBundleRejectsRPCIdentityMismatch(t *testing.T) {
 
 func TestNewBundleRejectsConfiguredIdentityThatDiffersFromImmutableDatabaseBinding(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	fixture := seedRuntimeNetwork(t, db, uuid.New(), 1, models.ConfirmationPolicyModeCount)
+	fixture := seedRuntimeNetwork(t, db, uuid.New(), 1)
 	mismatchedNode := newFakeNode(56, 41)
 	fixture.network.ChainID = 56
 	fixture.network.Node = mismatchedNode
@@ -576,8 +563,8 @@ func TestProvisionRechecksEveryRPCIdentityBeforeAnyStartupWrite(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	lowID := uuid.MustParse("10000000-0000-0000-0000-000000000021")
 	highID := uuid.MustParse("f0000000-0000-0000-0000-000000000022")
-	low := seedRuntimeNetwork(t, db, lowID, 1, models.ConfirmationPolicyModeCount)
-	high := seedRuntimeNetwork(t, db, highID, 56, models.ConfirmationPolicyModeCount)
+	low := seedRuntimeNetwork(t, db, lowID, 1)
+	high := seedRuntimeNetwork(t, db, highID, 56)
 	bundle, err := evmruntime.NewBundle(
 		context.Background(), db,
 		[]evmruntime.Network{high.network, low.network}, testRuntimeConfig(),
@@ -608,8 +595,8 @@ func TestProvisionPersistsNoNetworkWhenASecondRuntimeBecomesInvalid(t *testing.T
 	db := testutil.NewPostgresDB(t)
 	firstID := uuid.MustParse("10000000-0000-0000-0000-000000000031")
 	secondID := uuid.MustParse("f0000000-0000-0000-0000-000000000032")
-	first := seedRuntimeNetwork(t, db, firstID, 1, models.ConfirmationPolicyModeCount)
-	second := seedRuntimeNetwork(t, db, secondID, 56, models.ConfirmationPolicyModeCount)
+	first := seedRuntimeNetwork(t, db, firstID, 1)
+	second := seedRuntimeNetwork(t, db, secondID, 56)
 	bundle, err := evmruntime.NewBundle(
 		context.Background(), db,
 		[]evmruntime.Network{second.network, first.network}, testRuntimeConfig(),
@@ -629,7 +616,7 @@ func TestProvisionPersistsNoNetworkWhenASecondRuntimeBecomesInvalid(t *testing.T
 	if err := db.Omit(clause.Associations).Create(&models.ChainBlock{
 		ID: anchorID, BlockchainID: secondID, Position: anchorPosition,
 		BlockHash: &anchorHash, ParentHash: &parentHash, BlockTime: &blockTime,
-		Status: models.ChainBlockStatusCanonical, Finality: models.ChainFinalityProvisional,
+		Status:   models.ChainBlockStatusCanonical,
 		Metadata: datatypes.JSON([]byte(`{"bootstrap":true}`)), CreatedAt: now, UpdatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed second runtime anchor: %v", err)
@@ -683,7 +670,7 @@ func TestProvisionPersistsNoNetworkWhenASecondRuntimeBecomesInvalid(t *testing.T
 // history fails by name (TestAStateTheNodeCannotServeRetriesThenFailsByName).
 func TestANodeThatCannotServeAccountStateStillProvisionsDeposits(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	fixture := seedRuntimeNetwork(t, db, uuid.New(), 1, models.ConfirmationPolicyModeCount)
+	fixture := seedRuntimeNetwork(t, db, uuid.New(), 1)
 	state := newFakeNodeState(fixture.node)
 	state.failing = errors.New("missing trie node")
 	fixture.network.State = state
@@ -703,31 +690,10 @@ func TestANodeThatCannotServeAccountStateStillProvisionsDeposits(t *testing.T) {
 	}
 }
 
-// Count is the only mode: a tag head the schema still admits leaves its network out before any write.
-func TestNewBundleRefusesATagPolicyHead(t *testing.T) {
-	for _, mode := range []models.ConfirmationPolicyMode{
-		models.ConfirmationPolicyModeSafeTag, models.ConfirmationPolicyModeFinalizedTag,
-	} {
-		t.Run(string(mode), func(t *testing.T) {
-			db := testutil.NewPostgresDB(t)
-			fixture := seedRuntimeNetwork(t, db, uuid.New(), 1, mode)
-			bundle, err := evmruntime.NewBundle(
-				context.Background(), db, []evmruntime.Network{fixture.network}, testRuntimeConfig(),
-			)
-			if err == nil || bundle != nil || !strings.Contains(err.Error(), "runtime snapshot") ||
-				!strings.Contains(err.Error(), "does not support confirmation policy mode") {
-				t.Fatalf("%s head result = bundle:%v err:%v", mode, bundle, err)
-			}
-			requirePinnedOn(t, err, fixture.network.BlockchainID)
-			assertRuntimeHasNoStartupWrites(t, db)
-		})
-	}
-}
-
 func TestProvisionPersistsReceiptFreeHHandoff(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	blockchainID := uuid.New()
-	fixture := seedRuntimeNetwork(t, db, blockchainID, 1, models.ConfirmationPolicyModeCount)
+	fixture := seedRuntimeNetwork(t, db, blockchainID, 1)
 	bundle, err := evmruntime.NewBundle(
 		context.Background(), db, []evmruntime.Network{fixture.network}, testRuntimeConfig(),
 	)
@@ -848,7 +814,7 @@ func (n blockOnlyNode) TransactionReceipt(ctx context.Context, hash common.Hash)
 
 func TestNewBundleRefusesANodeThatCannotReadTransactionsByHash(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	fixture := seedRuntimeNetwork(t, db, uuid.New(), 1, models.ConfirmationPolicyModeCount)
+	fixture := seedRuntimeNetwork(t, db, uuid.New(), 1)
 	blockOnly := blockOnlyNode{inner: fixture.node}
 	if _, byHash := any(blockOnly).(chainevm.TransactionRPC); byHash {
 		t.Fatal("the block-only node answers by hash, so the refusal cannot be observed")
@@ -913,7 +879,7 @@ func TestHistoryTaskTimeoutMustOutlastAnAttemptPlusItsShutdownBudget(t *testing.
 	for _, timeout := range []time.Duration{sum + time.Nanosecond, 0} {
 		t.Run(fmt.Sprintf("admits %s", timeout), func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
-			fixture := seedRuntimeNetwork(t, db, uuid.New(), 1, models.ConfirmationPolicyModeCount)
+			fixture := seedRuntimeNetwork(t, db, uuid.New(), 1)
 			config := testRuntimeConfig()
 			config.HistoryTaskTimeout = timeout
 			bundle, err := evmruntime.NewBundle(
@@ -984,11 +950,11 @@ func seedRuntimeDepositWallet(
 	if err := db.Omit(clause.Associations).Create(&models.DepositWallet{
 		ID: walletID, BlockchainID: blockchainID,
 		WalletID: &walletID, ExternalID: label + "-" + walletID.String(),
-		RequestedAddressType: "evm_hex", ActualAddressType: &typeCopy, Address: &addressCopy,
+		ActualAddressType: &typeCopy, Address: &addressCopy,
 		Status:            models.DepositWalletStatusActive,
 		HistorySyncStatus: models.DepositHistorySyncStatusPending,
-		MaxAttempts:       5, RequestedBy: "runtime-test",
-		CompletedAt: &createdAt, CreatedAt: createdAt, UpdatedAt: createdAt,
+		RequestedBy:       "runtime-test",
+		CreatedAt:         createdAt, UpdatedAt: createdAt,
 	}).Error; err != nil {
 		t.Fatalf("seed deposit wallet: %v", err)
 	}
@@ -1012,7 +978,7 @@ func TestComposedHistoryTaskDrainsAlreadyCreatedJobsWhenAnEnrollmentFails(t *tes
 	ctx := context.Background()
 	db := testutil.NewPostgresDB(t)
 	blockchainID := uuid.New()
-	fixture := seedRuntimeNetwork(t, db, blockchainID, 1, models.ConfirmationPolicyModeCount)
+	fixture := seedRuntimeNetwork(t, db, blockchainID, 1)
 	bundle, err := evmruntime.NewBundle(ctx, db, []evmruntime.Network{fixture.network}, testRuntimeConfig())
 	if err != nil {
 		t.Fatalf("compose canonical EVM runtime: %v", err)

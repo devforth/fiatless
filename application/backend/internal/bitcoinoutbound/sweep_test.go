@@ -93,12 +93,10 @@ func (f *outboundFixture) registerDepositWallet(t *testing.T, address string) {
 		fmt.Sprintf("m/86'/1'/0'/0/%d", index))
 	mustExec(t, f.db, `
 		INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id,
-			requested_address_type, actual_address_type, address, status,
-			history_sync_status, history_sync_completed_at, max_attempts,
-			next_attempt_at, requested_by, completed_at, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 'p2tr', 'p2tr', ?, 'active', 'completed',
-			now(), 10, NULL, 'sweep-test', now(), now(), now())`,
+			id, blockchain_id, wallet_id, external_id, actual_address_type, address, status,
+			history_sync_status, history_sync_completed_at, requested_by, created_at, updated_at
+		) VALUES (?, ?, ?, ?, 'p2tr', ?, 'active', 'completed',
+			now(), 'sweep-test', now(), now())`,
 		uuid.New(), f.blockchainID, walletID,
 		fmt.Sprintf("sweep-%s-%d", f.blockchainID.String()[:8], index), address)
 }
@@ -255,10 +253,10 @@ func (f *outboundFixture) observeDetected(t *testing.T, txHash string) uuid.UUID
 	mustExec(t, f.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, state, effective_policy_id,
-			effective_policy_version, confirmation_mode, required_confirmation_count,
+			effective_policy_version, required_confirmation_count,
 			current_confirmation_count, remaining_confirmation_count, progress_percent,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, 'detected', ?, 1, 'count', 1, 0, 1, 0,
+		) VALUES (?, ?, ?, 'detected', ?, 1, 1, 0, 1, 0,
 			now(), false, now(), now())`,
 		id, f.blockchainID, txHash, policyID)
 	return id

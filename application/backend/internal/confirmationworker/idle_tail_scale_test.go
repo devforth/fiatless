@@ -38,9 +38,9 @@ func TestTheIdleTailStaysCheapAtThreeHundredThousandEffects(t *testing.T) {
 		           now(), now()
 		      FROM generate_series(1, ?) AS n
 		    RETURNING id, address)
-		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, requested_address_type,
-		    actual_address_type, address, status, next_attempt_at, completed_at, requested_by)
-		SELECT made.id, ?, made.id, 'scale-' || made.address, 'evm', 'evm', made.address, 'active', NULL, now(), 'scale'
+		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id,
+		    actual_address_type, address, status, requested_by)
+		SELECT made.id, ?, made.id, 'scale-' || made.address, 'evm', made.address, 'active', 'scale'
 		  FROM made`, f.metaID, transfers, f.blockchainID)
 	// Counted, as a Count opens the gate: the dust posts at the treasury as it confirms.
 	mustExec(t, f.db, `INSERT INTO treasury_funding_gates (blockchain_id, chain_asset_id, opened_position)
@@ -288,11 +288,11 @@ func (f *treasuryFixture) scaleMultiSend(t *testing.T, position int64, transfers
 	if err := f.db.Raw(`
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash,
-			state, succeeded, effective_policy_id, effective_policy_version, confirmation_mode,
+			state, succeeded, effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
 			progress_percent, confirmation_calculated_at, scanner_stale, processed_position,
 			scanner_lag, sender_address, created_at, updated_at
-		) VALUES (gen_random_uuid(), ?, ?, ?, ?, ?, 'detected', true, ?, ?, 'count', ?, 0, ?, 0,
+		) VALUES (gen_random_uuid(), ?, ?, ?, ?, ?, 'detected', true, ?, ?, ?, 0, ?, 0,
 		         now(), false, NULL, 0, ?, now(), now())
 		RETURNING id`,
 		f.blockchainID, fmt.Sprintf("0x%064x", 0xd057000+position), blockID, position, f.blockHash(position),

@@ -25,11 +25,11 @@ func (f *fixture) waitingDeposits(t *testing.T, count int) {
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash,
-			state, succeeded, effective_policy_id, effective_policy_version, confirmation_mode,
+			state, succeeded, effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
 			progress_percent, confirmed_at, confirmation_calculated_at, scanner_stale, scanner_lag, created_at, updated_at)
 		SELECT md5('waiting' || i)::uuid, block.blockchain_id, 'f' || lpad(to_hex(i), 63, '0'), block.id,
-		       block.position, block.block_hash, 'confirmed', true, ?, ?, 'count', ?, ?, 0, 100, now(), now(), false,
+		       block.position, block.block_hash, 'confirmed', true, ?, ?, ?, ?, 0, 100, now(), now(), false,
 		       0, now(), now()
 		  FROM generate_series(1, ?) AS i
 		  JOIN chain_blocks AS block ON block.blockchain_id = ? AND block.position = 1 + i % 89
@@ -196,12 +196,12 @@ func TestTheTreasuryPageReadsEachDepositOnce(t *testing.T) {
 		WITH paid AS (
 		    INSERT INTO chain_transactions (
 		        id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state,
-		        succeeded, effective_policy_id, effective_policy_version, confirmation_mode,
+		        succeeded, effective_policy_id, effective_policy_version,
 		        required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
 		        progress_percent, confirmed_at, confirmation_calculated_at, scanner_stale, scanner_lag, created_at,
 		        updated_at)
 		    SELECT md5('paid' || i)::uuid, block.blockchain_id, 'd' || lpad(to_hex(i), 63, '0'), block.id,
-		           block.position, block.block_hash, 'confirmed', true, ?, ?, 'count', ?, ?, 0, 100, now(), now(), false,
+		           block.position, block.block_hash, 'confirmed', true, ?, ?, ?, ?, 0, 100, now(), now(), false,
 		           0, now(), now()
 		      FROM generate_series(1, 20000) AS i
 		      JOIN chain_blocks AS block ON block.blockchain_id = ? AND block.position = 1 + i % 89
@@ -276,11 +276,11 @@ func TestAReadingAsksOurAddressesAboutEachMovementByKey(t *testing.T) {
 		WITH moved AS (
 		    INSERT INTO chain_transactions (
 		        id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state,
-		        succeeded, effective_policy_id, effective_policy_version, confirmation_mode,
+		        succeeded, effective_policy_id, effective_policy_version,
 		        required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
 		        progress_percent, confirmation_calculated_at, scanner_stale, scanner_lag, created_at, updated_at)
 		    SELECT md5('stranger' || i)::uuid, block.blockchain_id, 'e' || lpad(to_hex(i), 63, '0'), block.id,
-		           block.position, block.block_hash, 'detected', true, ?, ?, 'count', ?, 0, ?, 0, now(), false, 0,
+		           block.position, block.block_hash, 'detected', true, ?, ?, ?, 0, ?, 0, now(), false, 0,
 		           now(), now()
 		      FROM generate_series(1, 2000) AS i
 		      JOIN chain_blocks AS block ON block.blockchain_id = ? AND block.position = 91 + i % 10

@@ -39,7 +39,6 @@ func TestAWithdrawalTheProjectCannotCoverFailsOnItsFirstAttempt(t *testing.T) {
 	var row struct {
 		Status       string  `gorm:"column:status"`
 		FailureCode  *string `gorm:"column:failure_code"`
-		Retryable    *bool   `gorm:"column:failure_retryable"`
 		LastError    *string `gorm:"column:last_error"`
 		AttemptCount int     `gorm:"column:attempt_count"`
 		Completed    bool    `gorm:"column:completed"`
@@ -47,7 +46,7 @@ func TestAWithdrawalTheProjectCannotCoverFailsOnItsFirstAttempt(t *testing.T) {
 		ActiveHolds  int     `gorm:"column:active_holds"`
 	}
 	if err := fixture.db.Raw(`
-		SELECT status, failure_code, failure_retryable, last_error, attempt_count,
+		SELECT status, failure_code, last_error, attempt_count,
 		       completed_at IS NOT NULL AS completed,
 		       lease_owner IS NOT NULL AS leased,
 		       (SELECT count(*) FROM withdrawal_reservations r
@@ -56,8 +55,8 @@ func TestAWithdrawalTheProjectCannotCoverFailsOnItsFirstAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	if row.Status != "failed" || row.FailureCode == nil || *row.FailureCode != "insufficient_balance" ||
-		row.Retryable == nil || *row.Retryable || row.LastError == nil || *row.LastError != "insufficient_balance" {
-		t.Fatalf("withdrawal = %+v, want failed/insufficient_balance/not retryable", row)
+		row.LastError == nil || *row.LastError != "insufficient_balance" {
+		t.Fatalf("withdrawal = %+v, want failed/insufficient_balance", row)
 	}
 	if row.AttemptCount != 1 || !row.Completed || row.Leased || row.ActiveHolds != 0 {
 		t.Fatalf("withdrawal = %+v, want one attempt, completed, no lease, no active holds", row)

@@ -109,7 +109,7 @@ func TestTheSidebarBadgesCountOnlyWhatWaitsForAPerson(t *testing.T) {
 			          clock_timestamp() - interval '3 days', gen_random_uuid()::text)`, id, f.blockchainID, f.assetID)
 		mustExec(t, f.db, `
 			UPDATE withdrawals SET status = 'failed', failure_code = 'failed_by_operator', failure_message = 'a test',
-			       failure_retryable = FALSE, next_attempt_at = NULL, completed_at = clock_timestamp() - ?::interval,
+			       next_attempt_at = NULL, completed_at = clock_timestamp() - ?::interval,
 			       updated_at = clock_timestamp() WHERE id = ?`, failedAgo, id)
 	}
 	failed("1 hour")
@@ -148,10 +148,9 @@ func TestTheDepositToastsReadOnlyOutsideMoneyArrivingAtTheTreasury(t *testing.T)
 	old := seededEffect{transactionID: uuid.New(), eventID: uuid.New()}
 	mustExec(t, f.db, `
 		INSERT INTO chain_transactions (
-			id, blockchain_id, tx_hash, inclusion_position, state, effective_policy_id, effective_policy_version,
-			confirmation_mode, required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
+			id, blockchain_id, tx_hash, inclusion_position, state, effective_policy_id, effective_policy_version, required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
 			progress_percent, required_position, confirmed_at, confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, 100, 'confirmed', ?, ?, 'count', ?, ?, 0, 100, 101, now() - interval '2 hours',
+		) VALUES (?, ?, ?, 100, 'confirmed', ?, ?, ?, ?, 0, 100, 101, now() - interval '2 hours',
 		          now() - interval '2 hours', false, now() - interval '3 hours', now() - interval '2 hours')`,
 		old.transactionID, f.blockchainID, "0x"+strings.Repeat("b", 64), f.policyID, f.policyVersion,
 		requiredConfirmations, requiredConfirmations)

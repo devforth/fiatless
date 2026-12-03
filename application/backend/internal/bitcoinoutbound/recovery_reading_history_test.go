@@ -25,8 +25,8 @@ func (f *outboundFixture) historyPage(t *testing.T, txid string, position, sats 
 	t.Helper()
 	blockID, blockHash := uuid.New(), fmt.Sprintf("%062x%02x", 0xa8, position)
 	mustExec(t, f.db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized')`,
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, ?, ?, ?, now(), 'canonical')`,
 		blockID, f.blockchainID, position, blockHash, strings.Repeat("a9", 32))
 	var policyID uuid.UUID
 	if err := f.db.Raw(`SELECT policy_id FROM confirmation_policy_heads WHERE blockchain_id = ?`,
@@ -37,10 +37,10 @@ func (f *outboundFixture) historyPage(t *testing.T, txid string, position, sats 
 	mustExec(t, f.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash,
-			state, succeeded, fee, raw_fee, effective_policy_id, effective_policy_version, confirmation_mode,
+			state, succeeded, fee, raw_fee, effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
 			progress_percent, confirmed_at, confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, 'confirmed', true, 0.00001, '1000', ?, 1, 'count', 1, 1, 0, 100,
+		) VALUES (?, ?, ?, ?, ?, ?, 'confirmed', true, 0.00001, '1000', ?, 1, 1, 1, 0, 100,
 			now(), now(), false, now(), now())`,
 		transactionID, f.blockchainID, txid, blockID, position, blockHash, policyID)
 	mustExec(t, f.db, `
@@ -73,7 +73,7 @@ func (f *outboundFixture) treasuryWalk(t *testing.T, status string) uuid.UUID {
 	case "failed":
 		mustExec(t, f.db, `
 			UPDATE wallet_meta SET history_sync_status = 'failed', history_sync_failure_code = 'history_provider_failed',
-			       history_sync_failure_message = 'the index stopped answering', history_sync_failure_retryable = true
+			       history_sync_failure_message = 'the index stopped answering'
 			 WHERE id = ?`, meta)
 	default:
 		mustExec(t, f.db, `UPDATE wallet_meta SET history_sync_status = ? WHERE id = ?`, status, meta)
@@ -86,8 +86,7 @@ func (f *outboundFixture) treasuryWalked(t *testing.T) {
 	t.Helper()
 	mustExec(t, f.db, `
 		UPDATE wallet_meta SET history_sync_status = 'completed', history_sync_completed_at = clock_timestamp(),
-		       history_sync_failure_code = NULL, history_sync_failure_message = NULL,
-		       history_sync_failure_retryable = NULL
+		       history_sync_failure_code = NULL, history_sync_failure_message = NULL
 		 WHERE blockchain_id = ?`, f.blockchainID)
 }
 

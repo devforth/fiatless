@@ -91,8 +91,8 @@ func newCanonicalWriterNetwork(t *testing.T, db *gorm.DB, prefix string) canonic
 	required := int64(14)
 	if err := db.Omit(clause.Associations).Create(&models.ConfirmationPolicy{
 		ID: policyID, BlockchainID: blockchainID, Version: 1,
-		Mode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &required,
-		CreatedBy: "canonical-writer-test", ChangeReason: "fourteen confirmations",
+		RequiredConfirmationCount: &required,
+		CreatedBy:                 "canonical-writer-test", ChangeReason: "fourteen confirmations",
 		ActivatedAt: now, CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed canonical writer policy: %v", err)
@@ -109,7 +109,7 @@ func newCanonicalWriterNetwork(t *testing.T, db *gorm.DB, prefix string) canonic
 	if err := db.Omit(clause.Associations).Create(&models.ChainBlock{
 		ID: blockID, BlockchainID: blockchainID, Position: 100,
 		BlockHash: &blockHash, ParentHash: &parentHash, BlockTime: &now,
-		Status: models.ChainBlockStatusCanonical, Finality: models.ChainFinalityProvisional,
+		Status:   models.ChainBlockStatusCanonical,
 		Metadata: datatypes.JSON([]byte(`{}`)), CreatedAt: now, UpdatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed canonical writer block: %v", err)
@@ -165,10 +165,10 @@ func (network canonicalWriterNetwork) seedWallet(
 	if err := network.db.Omit(clause.Associations).Create(&models.DepositWallet{
 		ID: depositID, BlockchainID: network.blockchainID,
 		WalletID: &walletID, ExternalID: "canonical-writer-" + depositID.String(),
-		RequestedAddressType: addressType, ActualAddressType: &addressType, Address: &address,
+		ActualAddressType: &addressType, Address: &address,
 		Status: models.DepositWalletStatusActive, HistorySyncStatus: models.DepositHistorySyncStatusPending,
-		MaxAttempts: 10, RequestedBy: "canonical-writer-test", CompletedAt: &now,
-		CreatedAt: now, UpdatedAt: now,
+		RequestedBy: "canonical-writer-test",
+		CreatedAt:   now, UpdatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed active canonical writer deposit wallet: %v", err)
 	}
@@ -386,10 +386,10 @@ func TestCanonicalWriterPreservesWithdrawalRoleWhenOwnershipAddsDepositRole(t *t
 	if err := db.Omit(clause.Associations).Create(&models.DepositWallet{
 		ID: depositID, BlockchainID: network.blockchainID,
 		WalletID: &wallet.walletID, ExternalID: "writer-multi-role-" + depositID.String(),
-		RequestedAddressType: addressType, ActualAddressType: &addressType, Address: &to,
+		ActualAddressType: &addressType, Address: &to,
 		Status: models.DepositWalletStatusActive, HistorySyncStatus: models.DepositHistorySyncStatusPending,
-		MaxAttempts: 10, RequestedBy: "canonical-writer-test", CompletedAt: &now,
-		CreatedAt: now, UpdatedAt: now,
+		RequestedBy: "canonical-writer-test",
+		CreatedAt:   now, UpdatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("activate deposit wallet: %v", err)
 	}
@@ -470,7 +470,7 @@ func TestCanonicalWriterReinclusionChangesOnlyProvenance(t *testing.T) {
 	if err := db.Omit(clause.Associations).Create(&models.ChainBlock{
 		ID: newBlockID, BlockchainID: network.blockchainID, Position: 101,
 		BlockHash: &newBlockHash, ParentHash: &parentHash, BlockTime: &now,
-		Status: models.ChainBlockStatusCanonical, Finality: models.ChainFinalityProvisional,
+		Status:   models.ChainBlockStatusCanonical,
 		Metadata: datatypes.JSON([]byte(`{}`)), CreatedAt: now, UpdatedAt: now,
 	}).Error; err != nil {
 		t.Fatal(err)
@@ -551,45 +551,6 @@ func TestCanonicalWriterAllowsZeroEffectEventsAndEmptyBatches(t *testing.T) {
 	}
 }
 
-// Count is the only mode: under a tag head the schema still admits, neither a payment nor an empty page is written.
-func TestCanonicalWriterRefusesATagPolicyHead(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	network := newCanonicalWriterNetwork(t, db, "writer-tag")
-	tagID := uuid.New()
-	testutil.MustExec(t, db, `
-		INSERT INTO confirmation_policies (id, blockchain_id, version, mode, target_phase,
-		                                   created_by, change_reason, activated_at, created_at)
-		VALUES (?, ?, 2, 'finalized_tag', 'finalized', 'canonical-writer-test', 'a tag head', now(), now())`,
-		tagID, network.blockchainID)
-	testutil.MustExec(t, db, `
-		UPDATE confirmation_policy_heads SET policy_id = ?, policy_version = 2
-		 WHERE blockchain_id = ?`, tagID, network.blockchainID)
-	writer, err := canonical.NewWriter(db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	empty := canonical.Batch{
-		BlockchainID: network.blockchainID, AllowlistRevision: 1,
-		Source: models.ChainEventSourceNode, Provider: "geth:test",
-		Status: models.ChainEventStatusCanonical, Finality: models.ChainFinalityProvisional,
-		ObservationMeta: []byte(`{}`), Transactions: []canonical.Transaction{},
-	}
-	for name, batch := range map[string]canonical.Batch{
-		"a payment":     network.transferBatch(t, "97", 1, "0x"+strings.Repeat("55", 20), "0x"+strings.Repeat("66", 20), "1"),
-		"an empty page": empty,
-	} {
-		if _, err := writer.Write(context.Background(), batch); !errors.Is(err, canonical.ErrInvalidBatch) ||
-			!strings.Contains(err.Error(), "count is the only mode") {
-			t.Fatalf("%s under a finalized_tag head: %v, want refused as not a count", name, err)
-		}
-	}
-	var written int64
-	if err := db.Raw(`SELECT count(*) FROM chain_transactions WHERE blockchain_id = ?`, network.blockchainID).
-		Scan(&written).Error; err != nil || written != 0 {
-		t.Fatalf("%d transactions written under a tag head (%v), want none", written, err)
-	}
-}
-
 func TestCanonicalWriterConflictPersistsAfterMonetaryRollback(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
@@ -643,13 +604,16 @@ func TestCanonicalWriterConflictPersistsAfterMonetaryRollback(t *testing.T) {
 	if storedCredit.RawAmount != "2000000000000000000" || storedCredit.Amount.String() != "2" {
 		t.Fatalf("incumbent monetary effect changed: %#v", storedCredit)
 	}
+	// The scanner meets the same disagreement on every retry of its block: one row an event.
+	if err := writer.PersistConflict(context.Background(), conflict); err != nil {
+		t.Fatalf("persist the conflict again: %v", err)
+	}
 	var conflicts []models.ChainIngestConflict
 	if err := db.Where("blockchain_id = ? AND event_key = ?", network.blockchainID, incumbent.Transactions[0].Events[0].EventKey).
 		Find(&conflicts).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(conflicts) != 1 || conflicts[0].Status != models.ChainIngestConflictStatusOpen ||
-		string(conflicts[0].IncumbentContentHash) == string(conflicts[0].ObservedContentHash) {
+	if len(conflicts) != 1 || string(conflicts[0].IncumbentContentHash) == string(conflicts[0].ObservedContentHash) {
 		t.Fatalf("durable conflict evidence = %#v", conflicts)
 	}
 }

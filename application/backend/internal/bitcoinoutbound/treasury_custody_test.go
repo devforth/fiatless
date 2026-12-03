@@ -29,16 +29,16 @@ func (f *outboundFixture) landedConsolidation(t *testing.T) *Worker {
 		SELECT trim_scale(treasury_sat::numeric / 100000000)::text FROM bitcoin_sweep_intents WHERE txid = ?`, txid)
 	blockID, blockHash, transactionID, eventID := uuid.New(), strings.Repeat("66", 32), uuid.New(), uuid.New()
 	mustExec(t, f.db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		VALUES (?, ?, 6, ?, ?, now(), 'canonical', 'finalized')`,
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, 6, ?, ?, now(), 'canonical')`,
 		blockID, f.blockchainID, blockHash, strings.Repeat("22", 32))
 	mustExec(t, f.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state,
-			effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+			effective_policy_id, effective_policy_version, required_confirmation_count,
 			current_confirmation_count, remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale
-		) SELECT ?, ?, ?, ?, 6, ?, 'confirmed', policy_id, 1, 'count', 1, 1, 0, 100, now(), now(), false
+		) SELECT ?, ?, ?, ?, 6, ?, 'confirmed', policy_id, 1, 1, 1, 0, 100, now(), now(), false
 		    FROM confirmation_policy_heads WHERE blockchain_id = ?`,
 		transactionID, f.blockchainID, txid, blockID, blockHash, f.blockchainID)
 	mustExec(t, f.db, `

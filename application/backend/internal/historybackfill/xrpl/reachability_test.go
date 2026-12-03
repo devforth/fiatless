@@ -153,8 +153,8 @@ func seedXRPLNetwork(t *testing.T, db *gorm.DB) (networkID, assetID uuid.UUID) {
 	required := int64(1)
 	if err := db.Omit(clause.Associations).Create(&models.ConfirmationPolicy{
 		ID: policyID, BlockchainID: networkID, Version: 1,
-		Mode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &required,
-		CreatedBy: "history-reachability-test", ChangeReason: "history reachability fixture",
+		RequiredConfirmationCount: &required,
+		CreatedBy:                 "history-reachability-test", ChangeReason: "history reachability fixture",
 		ActivatedAt: now, CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed confirmation policy: %v", err)
@@ -197,13 +197,11 @@ func seedDepositWallet(
 	addressType, address := "xrpl_classic", walletAddress
 	if err := db.Omit(clause.Associations).Create(&models.DepositWallet{
 		ID: walletID, BlockchainID: networkID,
-		ExternalID:           "xrpl-history-" + walletID.String(),
-		RequestedAddressType: "xrpl_classic",
-		WalletID:             &walletID, ActualAddressType: &addressType, Address: &address,
+		ExternalID: "xrpl-history-" + walletID.String(),
+		WalletID:   &walletID, ActualAddressType: &addressType, Address: &address,
 		Status:            models.DepositWalletStatusActive,
 		HistorySyncStatus: models.DepositHistorySyncStatusPending,
-		MaxAttempts:       1, AttemptCount: 1, CompletedAt: &now,
-		RequestedBy: "history-reachability-test", CreatedAt: now, UpdatedAt: now,
+		RequestedBy:       "history-reachability-test", CreatedAt: now, UpdatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed deposit wallet: %v", err)
 	}

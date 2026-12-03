@@ -163,7 +163,7 @@ func seedTronNetworkWithToken(t *testing.T, db *gorm.DB, identity string) (netwo
 	}
 	policyID, required := uuid.New(), int64(1)
 	mustSeed(t, db, &models.ConfirmationPolicy{ID: policyID, BlockchainID: networkID, Version: 1,
-		Mode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &required, CreatedBy: "token-only-test",
+		RequiredConfirmationCount: &required, CreatedBy: "token-only-test",
 		ChangeReason: "token-only fixture", ActivatedAt: now, CreatedAt: now})
 	mustSeed(t, db, &models.ConfirmationPolicyHead{BlockchainID: networkID, PolicyID: policyID, PolicyVersion: 1,
 		CreatedAt: now})

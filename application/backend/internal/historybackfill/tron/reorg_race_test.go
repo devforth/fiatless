@@ -210,8 +210,8 @@ func seedRaceTronNetwork(t *testing.T, db *gorm.DB, confirmations int64) (networ
 	policyID := uuid.New()
 	mustSeed(t, db, &models.ConfirmationPolicy{
 		ID: policyID, BlockchainID: networkID, Version: 1,
-		Mode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &confirmations,
-		CreatedBy: "history-race-test", ChangeReason: "history race fixture", ActivatedAt: now, CreatedAt: now,
+		RequiredConfirmationCount: &confirmations,
+		CreatedBy:                 "history-race-test", ChangeReason: "history race fixture", ActivatedAt: now, CreatedAt: now,
 	})
 	mustSeed(t, db, &models.ConfirmationPolicyHead{
 		BlockchainID: networkID, PolicyID: policyID, PolicyVersion: 1,
@@ -365,7 +365,7 @@ func (l *raceLane) refusals(t *testing.T) int64 {
 	t.Helper()
 	var refused, spent int64
 	if err := l.db.Raw(`
-		SELECT COALESCE(max(delivery_count) FILTER (WHERE status = 'retry'
+		SELECT COALESCE(max(delivery_count) FILTER (WHERE status = 'pending'
 		           AND last_error LIKE '%history_block_not_canonical%'), 0),
 		       COALESCE(max(attempt_count), 0)
 		  FROM history_backfill_jobs WHERE deposit_wallet_id = ?`,

@@ -47,19 +47,18 @@ func (f *paymentFixture) withdrawalOf(
 				id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
 				max_fee_atomic, external_id, amount, destination_type, destination_address, fee_policy,
 				status, next_attempt_at, last_error, last_error_at, chain_transaction_id, tx_hash, broadcast_at,
-				failure_code, failure_message, failure_retryable, completed_at, requested_by, created_at, updated_at)
+				failure_code, failure_message, completed_at, requested_by, created_at, updated_at)
 			SELECT ?, ?, ?, ?, ?, ?, ?::numeric, ?, 1, 'address', ?, 'normal', ?,
 			       CASE WHEN ? = 'queued' THEN stamp.created END, NULLIF(?, ''),
 			       CASE WHEN ? <> '' THEN stamp.created END,
 			       landed.id, landed.tx_hash, CASE WHEN landed.id IS NOT NULL THEN stamp.created END,
 			       CASE WHEN ? = 'failed' THEN 'console_reads_test' END,
 			       CASE WHEN ? = 'failed' THEN 'console payout reads test' END,
-			       CASE WHEN ? = 'failed' THEN false END,
 			       CASE WHEN ? IN ('failed', 'confirmed') THEN now() END,
 			       'console payout reads test', stamp.created, now()
 			  FROM stamp LEFT JOIN chain_transactions AS landed ON landed.id = ?`,
 			createdAgo.Seconds(), id, f.blockchainID, f.assetID, kind, wallet, source, maxFee, reference,
-			destination, status, status, lastError, lastError, status, status, status, status, landed)
+			destination, status, status, lastError, lastError, status, status, status, landed)
 	})
 	return id
 }
@@ -143,10 +142,10 @@ func TestTheConsolesPayoutReadsWalkNoInternalMove(t *testing.T) {
 			INSERT INTO withdrawals (
 				id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
 				max_fee_atomic, amount, destination_type, destination_address, fee_policy, status,
-				next_attempt_at, failure_code, failure_message, failure_retryable, completed_at, requested_by,
+				next_attempt_at, failure_code, failure_message, completed_at, requested_by,
 				created_at, updated_at)
 			SELECT gen_random_uuid(), ?, ?, 'sweep', ?, ?, 1, 1, 'address', ?, 'normal', 'failed', NULL,
-			       'sweep_stale', 'console payout scale test', false, now(), 'console payout scale test',
+			       'sweep_stale', 'console payout scale test', now(), 'console payout scale test',
 			       now() - interval '1 minute', now()
 			  FROM generate_series(1, ?)`,
 			f.blockchainID, f.assetID, f.depositID, f.depositAddress, f.walletAddress, moves)

@@ -1,9 +1,10 @@
 -- The docs install after its production seeders ran: the treasury holds 0.5 signet BTC,
 -- credited the way an operator adjustment credits it.
 -- Its scanner has read signet to the node's head, as a running install's has: payouts may draw on the balance.
-INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, status, finality, metadata, created_at, updated_at)
+INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, metadata, created_at,
+                          updated_at)
 VALUES ('2a7d4c1e-9b3f-4e6a-8d2c-5f1b0e9a7c3d', '3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3', 0,
-        '0x' || repeat('1', 64), 'canonical', 'confirmed', '{}', now(), now());
+        '0x' || repeat('1', 64), '0x' || repeat('0', 64), now(), 'canonical', '{}', now(), now());
 
 INSERT INTO chain_sync_checkpoints (
     id, blockchain_id, stream, next_position, last_block_id, last_block_hash, allowlist_revision, version,

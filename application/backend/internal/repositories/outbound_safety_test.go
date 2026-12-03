@@ -155,9 +155,9 @@ func seedHealthyCheckpoint(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, st
 	block := models.ChainBlock{
 		ID: uuid.New(), BlockchainID: blockchainID, Position: position,
 		BlockHash: &hash, Status: models.ChainBlockStatusCanonical,
-		Finality:  models.ChainFinalityConfirmed,
 		Metadata:  datatypes.JSON([]byte(`{"checkpoint_fixture":true}`)),
 		CreatedAt: now, UpdatedAt: now,
+		ParentHash: new("fixture-parent"), BlockTime: new(time.Now().UTC()),
 	}
 	if err := db.Omit(clause.Associations).Create(&block).Error; err != nil {
 		t.Fatalf("seed outbound checkpoint block: %v", err)

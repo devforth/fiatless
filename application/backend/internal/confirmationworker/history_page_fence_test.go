@@ -72,8 +72,8 @@ func (f evmCustomers) liveBlock(t *testing.T, hash, status string) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
 	mustExec(t, f.db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		VALUES (?, ?, 100, ?, ?, now(), ?, 'provisional')`,
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, 100, ?, ?, now(), ?)`,
 		id, f.blockchainID, hash, "0x"+strings.Repeat("cd", 32), status)
 	return id
 }

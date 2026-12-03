@@ -33,11 +33,11 @@ func TestARefusedEVMSettlementDoesNotHoldBackTheNextCandidate(t *testing.T) {
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash,
-			state, effective_policy_id, effective_policy_version, confirmation_mode,
+			state, effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
 			progress_percent, required_position, confirmation_calculated_at, scanner_stale,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, 'detected', ?, 1, 'count', 1, 0, 1, 0, ?, now(), false, now(), now())`,
+		) VALUES (?, ?, ?, ?, ?, ?, 'detected', ?, 1, 1, 0, 1, 0, ?, now(), false, now(), now())`,
 		uuid.New(), fixture.transaction.BlockchainID, nextHash, fixture.block.ID, fixture.block.Position,
 		*fixture.block.BlockHash, fixture.transaction.EffectivePolicyID, fixture.block.Position)
 

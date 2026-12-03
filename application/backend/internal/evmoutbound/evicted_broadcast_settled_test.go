@@ -24,14 +24,14 @@ func settleLandedPayout(
 	policyID := uuid.New()
 	testutil.MustExec(t, db, `
 		INSERT INTO confirmation_policies (
-			id, blockchain_id, version, mode, required_confirmation_count,
+			id, blockchain_id, version, required_confirmation_count,
 			created_by, change_reason, activated_at, created_at
-		) VALUES (?, ?, 1, 'count', 1, 'settled-eviction-test', 'fixture', ?, ?)`,
+		) VALUES (?, ?, 1, 1, 'settled-eviction-test', 'fixture', ?, ?)`,
 		policyID, fixture.blockchainID, now.Add(-time.Minute), now.Add(-2*time.Minute))
 	blockID, blockHash := uuid.New(), "0x"+strings.Repeat("c", 64)
 	testutil.MustExec(t, db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		VALUES (?, ?, 1, ?, ?, now(), 'canonical', 'confirmed')`,
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, 1, ?, ?, now(), 'canonical')`,
 		blockID, fixture.blockchainID, blockHash, checkpointBlock)
 	required := int64(1)
 	transaction := models.ChainTransaction{ID: uuid.New(), RequiredConfirmationCount: &required}
@@ -39,10 +39,10 @@ func settleLandedPayout(
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash,
 			state, succeeded, sender_address, recipient_address, fee, raw_fee,
-			effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+			effective_policy_id, effective_policy_version, required_confirmation_count,
 			current_confirmation_count, remaining_confirmation_count, progress_percent, required_position,
 			processed_position, confirmed_at, confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 1, ?, 'confirmed', ?, ?, ?, 0.000021, '21000000000000', ?, 1, 'count', 1,
+		) VALUES (?, ?, ?, ?, 1, ?, 'confirmed', ?, ?, ?, 0.000021, '21000000000000', ?, 1, 1,
 			1, 0, 100, 1, 1, now(), now(), false, now(), now())`,
 		transaction.ID, fixture.blockchainID, prepared.TxHash, blockID, blockHash, succeeded,
 		fixture.signerAddress, strings.ToLower(storeDestination), policyID)

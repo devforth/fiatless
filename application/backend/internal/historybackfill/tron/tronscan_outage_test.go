@@ -114,7 +114,7 @@ func TestATronscanOutageLongerThanTheBudgetSpendsNoAttempt(t *testing.T) {
 		if !handled {
 			continue
 		}
-		if job := readJob(); job.Status != "retry" || job.AttemptCount != budget-1 {
+		if job := readJob(); job.Status != "pending" || job.AttemptCount != budget-1 {
 			t.Fatalf("after %d refused read(s) the job is %+v and the wallet %q: a Tronscan outage spent "+
 				"the wallet's history attempts", refused.Load(), job, readWallet().HistorySyncStatus)
 		}

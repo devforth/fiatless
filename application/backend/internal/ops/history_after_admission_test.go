@@ -183,10 +183,10 @@ func seedAdmissionNetwork(t *testing.T, family admissionFamily) admissionNetwork
 	addressType, customer := "admission_address", family.customer
 	if err := db.Omit(clause.Associations).Create(&models.DepositWallet{
 		ID: depositID, BlockchainID: blockchainID, WalletID: &depositID,
-		ExternalID: "customer-" + suffix, RequestedAddressType: addressType, ActualAddressType: &addressType,
+		ExternalID: "customer-" + suffix, ActualAddressType: &addressType,
 		Address: &customer, Status: models.DepositWalletStatusActive,
 		HistorySyncStatus: models.DepositHistorySyncStatusPending,
-		MaxAttempts:       5, CompletedAt: &now, RequestedBy: "admission-history-test", CreatedAt: now, UpdatedAt: now,
+		RequestedBy:       "admission-history-test", CreatedAt: now, UpdatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed the deposit wallet: %v", err)
 	}

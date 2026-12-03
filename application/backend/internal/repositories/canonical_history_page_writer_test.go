@@ -53,9 +53,9 @@ func newCanonicalHistoryPageFixture(t *testing.T) canonicalHistoryPageFixture {
 			Provider: "etherscan_v2", Stream: "evm_txlist", Generation: 1,
 			FrozenUpperBoundary: datatypes.JSON([]byte(
 				`{"position":100,"block_hash":"historical-boundary","checkpoint_stream":"live:evm:canonical:v1"}`)),
-			BoundaryCapturedAt: &now, OpaqueCursor: datatypes.JSON([]byte(`{}`)),
+			OpaqueCursor:      datatypes.JSON([]byte(`{}`)),
 			AllowlistRevision: 1, Status: models.HistoryBackfillJobStatusPending,
-			MaxAttempts: 10, NextAttemptAt: &now, CreatedAt: now, UpdatedAt: now,
+			MaxAttempts: 10, NextAttemptAt: &now, CreatedAt: now,
 		}
 		if err := tx.Omit(clause.Associations).Create(&job).Error; err != nil {
 			return err
@@ -63,7 +63,6 @@ func newCanonicalHistoryPageFixture(t *testing.T) canonicalHistoryPageFixture {
 		return tx.Omit(clause.Associations).Create(&models.HistoryBackfillJobAsset{
 			HistoryBackfillJobID: jobID, DepositWalletID: deposit.ID,
 			BlockchainID: network.blockchainID, ChainAssetID: network.assetID,
-			CreatedAt: now,
 		}).Error
 	}); err != nil {
 		t.Fatalf("seed canonical history job: %v", err)
@@ -243,7 +242,7 @@ func TestCanonicalHistoryPageWriterAtomicReplayIdentityAndConflict(t *testing.T)
 	if err := fixture.db.Where("blockchain_id = ?", fixture.network.blockchainID).Find(&conflicts).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(conflicts) != 1 || conflicts[0].Status != models.ChainIngestConflictStatusOpen {
+	if len(conflicts) != 1 {
 		t.Fatalf("durable history conflict evidence = %#v", conflicts)
 	}
 }

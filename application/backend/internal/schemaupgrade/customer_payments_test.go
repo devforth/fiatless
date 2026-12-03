@@ -44,9 +44,9 @@ func seedPaymentFixture(t *testing.T, namespace, reference, treasury, depositAdd
 		VALUES (?, ?, ?, 1, 'm/44h/0h/0h/0/1')`, f.depositWalletID, depositAddress, metaID)
 	mustExec(t, f.db, `
 		INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id, requested_address_type,
-			actual_address_type, address, status, next_attempt_at, completed_at, requested_by
-		) VALUES (?, ?, ?, ?, 'default', 'default', ?, 'active', NULL, now(), 'customer payments test')`,
+			id, blockchain_id, wallet_id, external_id,
+			actual_address_type, address, status, requested_by
+		) VALUES (?, ?, ?, ?, 'default', ?, 'active', 'customer payments test')`,
 		f.depositID, f.blockchainID, f.depositWalletID, f.customer, depositAddress)
 	// The customer asked for the native asset: only a requested asset is a payment.
 	mustExec(t, f.db, `

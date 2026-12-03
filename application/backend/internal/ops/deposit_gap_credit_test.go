@@ -71,14 +71,13 @@ func seedGapOver(t *testing.T, decoded string) *gapFixture {
 		f.deposit, "0x2D23690a2960674D90E421DC123ed6FF022d5102", metaID)
 	testutil.MustExec(t, db, `
 		INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type, address, status,
-			next_attempt_at, completed_at, requested_by, history_sync_status, history_sync_completed_at
-		) VALUES (?, ?, ?, 'customer-gap', 'default', 'default', ?, 'active', NULL, now(), 'gap test', 'completed', now())`,
+			id, blockchain_id, wallet_id, external_id, actual_address_type, address, status, requested_by, history_sync_status, history_sync_completed_at
+		) VALUES (?, ?, ?, 'customer-gap', 'default', ?, 'active', 'gap test', 'completed', now())`,
 		f.deposit, f.network, f.deposit, "0x2D23690a2960674D90E421DC123ed6FF022d5102")
 	for position := int64(4); position <= 5; position++ {
 		testutil.MustExec(t, db, `
-			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-			VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized')`,
+			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+			VALUES (?, ?, ?, ?, ?, now(), 'canonical')`,
 			uuid.New(), f.network, position, gapBlockHash(position), gapBlockHash(position-1))
 	}
 	if decoded != "0" {
@@ -539,11 +538,11 @@ func (f *gapFixture) recordDeposit(t *testing.T, position int64, amount string, 
 	testutil.MustExec(t, f.db, fmt.Sprintf(`
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state, succeeded,
-			effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+			effective_policy_id, effective_policy_version, required_confirmation_count,
 			current_confirmation_count, remaining_confirmation_count, progress_percent, required_position, confirmed_at,
 			confirmation_calculated_at, scanner_stale, scanner_lag, created_at, updated_at
 		) SELECT ?, block.blockchain_id, ?, block.id, block.position, block.block_hash, ?, true,
-		         head.policy_id, policy.version, 'count', 1, ?, ?, ?, block.position, %s, now(), false, 0, now(), now()
+		         head.policy_id, policy.version, 1, ?, ?, ?, block.position, %s, now(), false, 0, now(), now()
 		    FROM chain_blocks AS block
 		    JOIN confirmation_policy_heads AS head ON head.blockchain_id = block.blockchain_id
 		    JOIN confirmation_policies AS policy ON policy.id = head.policy_id

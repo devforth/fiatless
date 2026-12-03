@@ -76,10 +76,12 @@ func TestATronscanThatDoesNotServeThePathSpendsAttemptsAndEndsNamed(t *testing.T
 				t.Fatal(err)
 			}
 			// A walk reads Tronscan's tip first.
-			if job.Status != "dead" || !strings.Contains(job.LastError, "history_tron_tronscan_misconfigured") ||
+			if job.Status != "failed" || !strings.Contains(job.LastError, "history_tron_tronscan_misconfigured") ||
 				!strings.Contains(job.LastError, "TRONSCAN_BASE_URL") ||
-				!strings.Contains(job.LastError, fmt.Sprintf("HTTP %d for /api/block", code)) {
-				t.Fatalf("the job ended %+v, want dead with a last_error naming the setting, the status and the path", job)
+				!strings.Contains(job.LastError, fmt.Sprintf("HTTP %d for /api/block", code)) ||
+				deposit.HistorySyncFailureCode == nil || *deposit.HistorySyncFailureCode != "history_backfill_attempts_exhausted" {
+				t.Fatalf("the job ended %+v (wallet code %v), want failed after its attempts with a last_error naming "+
+					"the setting, the status and the path", job, deposit.HistorySyncFailureCode)
 			}
 		})
 	}

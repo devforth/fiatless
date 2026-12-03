@@ -24,11 +24,11 @@ func TestTheWalletViewsMeetEachEffectOnceNotOncePerWallet(t *testing.T) {
 			mustExec(t, f.db, `
 				INSERT INTO chain_transactions (
 					id, blockchain_id, tx_hash, inclusion_position, state,
-					effective_policy_id, effective_policy_version, confirmation_mode,
+					effective_policy_id, effective_policy_version,
 					required_confirmation_count, current_confirmation_count,
 					remaining_confirmation_count, progress_percent, required_position,
 					confirmed_at, confirmation_calculated_at, scanner_stale
-				) SELECT gen_random_uuid(), ?, 'scale' || n, 100, 'confirmed', ?, ?, 'count', ?, ?, 0, 100, 101,
+				) SELECT gen_random_uuid(), ?, 'scale' || n, 100, 'confirmed', ?, ?, ?, ?, 0, 100, 101,
 				         now(), now(), false
 				    FROM generate_series(1, ?) AS n`,
 				f.blockchainID, f.policyID, f.policyVersion, requiredConfirmations, requiredConfirmations, effects)

@@ -98,10 +98,9 @@ func seedDetectedNetwork(t *testing.T, family detectedFamily, required int64) *d
 		VALUES (?, ?, ?, 1, 'm/0/1', now(), now())`, walletID, family.customer, metaID)
 	mustExec(t, n.db, `
 		INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type,
-			address, status, next_attempt_at, completed_at, requested_by
-		) VALUES (?, ?, ?, 'customer-42', ?, ?, ?, 'active', NULL, now(), 'detected-test')`,
-		n.deposit, n.blockchainID, walletID, family.addressType, family.addressType, family.customer)
+			id, blockchain_id, wallet_id, external_id, actual_address_type, address, status, requested_by
+		) VALUES (?, ?, ?, 'customer-42', ?, ?, 'active', 'detected-test')`,
+		n.deposit, n.blockchainID, walletID, family.addressType, family.customer)
 	mustExec(t, n.db, `
 		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
 		VALUES (?, ?, ?)`, n.deposit, n.blockchainID, n.native)
@@ -124,8 +123,8 @@ func (n *detectedNetwork) block(t *testing.T, position int64) (uuid.UUID, string
 	}
 	id := uuid.New()
 	mustExec(t, n.db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'provisional')`,
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, ?, ?, ?, now(), 'canonical')`,
 		id, n.blockchainID, position, hash, fmt.Sprintf("0x%064x", position-1+0xde7ec7ed))
 	n.blocks[position] = id
 	return id, hash
@@ -387,9 +386,9 @@ func raisePolicy(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, required int
 	t.Helper()
 	policyID := provisioning.ConfirmationPolicyID(blockchainID, 2)
 	mustExec(t, db, `
-		INSERT INTO confirmation_policies (id, blockchain_id, version, mode, required_confirmation_count,
+		INSERT INTO confirmation_policies (id, blockchain_id, version, required_confirmation_count,
 		                                   created_by, change_reason, activated_at, created_at)
-		VALUES (?, ?, 2, 'count', ?, 'detected-test', 'detected test', now(), now())`,
+		VALUES (?, ?, 2, ?, 'detected-test', 'detected test', now(), now())`,
 		policyID, blockchainID, required)
 	mustExec(t, db, `
 		UPDATE confirmation_policy_heads

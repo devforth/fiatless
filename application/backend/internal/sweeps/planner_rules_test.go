@@ -218,7 +218,7 @@ func TestTheFreshGateHoldsEveryPassAndSweepNowSaysWhy(t *testing.T) {
 	testutil.MustExec(t, f.db, `
 		UPDATE deposit_wallets
 		   SET history_sync_status = 'failed', history_sync_completed_at = NULL, history_sync_failure_code = ?,
-		       history_sync_failure_message = 'Used before Fiatless', history_sync_failure_retryable = false
+		       history_sync_failure_message = 'Used before Fiatless'
 		 WHERE id = ?`, usedBeforeCode, used)
 	testutil.MustExec(t, f.db, `
 		UPDATE deposit_wallets SET history_sync_status = 'pending', history_sync_completed_at = NULL WHERE id = ?`,

@@ -707,7 +707,7 @@ func (s *Scanner[O]) commitBlock(
 			return err
 		}
 		transactions = keepTracked(transactions, tracked)
-		block, err := ensureCanonicalBlock(tx, s.config.BlockchainID, s.config.Stream, header, finality, false)
+		block, err := ensureCanonicalBlock(tx, s.config.BlockchainID, s.config.Stream, header, false)
 		if err != nil {
 			return err
 		}
@@ -790,7 +790,7 @@ func TrackedAddresses(tx *gorm.DB, blockchainID uuid.UUID) ([]string, error) {
 
 // For the re-anchor door: the finalized block a resumed scanner's parent check starts from.
 func EnsureAnchorBlock(tx *gorm.DB, blockchainID uuid.UUID, stream string, anchor BlockHeader) (models.ChainBlock, error) {
-	return ensureCanonicalBlock(tx, blockchainID, stream, anchor, models.ChainFinalityFinalized, true)
+	return ensureCanonicalBlock(tx, blockchainID, stream, anchor, true)
 }
 
 // By effect or by envelope party: settlement joins by tx_hash, so our own sends are always kept.
@@ -1129,7 +1129,6 @@ func (s *Scanner[O]) rewind(
 			if err := tx.Model(&models.ChainBlock{}).Where("id = ? AND status = ?", block.ID, models.ChainBlockStatusCanonical).
 				Updates(map[string]any{
 					"status":     models.ChainBlockStatusOrphaned,
-					"finality":   models.ChainFinalityProvisional,
 					"updated_at": gorm.Expr("CURRENT_TIMESTAMP"),
 				}).Error; err != nil {
 				return fmt.Errorf("orphan block %d: %w", block.Position, err)
@@ -1302,7 +1301,6 @@ func ensureCanonicalBlock(
 	blockchainID uuid.UUID,
 	stream string,
 	anchor BlockHeader,
-	finality models.ChainFinality,
 	bootstrap bool,
 ) (models.ChainBlock, error) {
 	position, err := persistentPosition(anchor.Position)
@@ -1318,14 +1316,13 @@ func ensureCanonicalBlock(
 			(incumbent.BlockTime != nil && !incumbent.BlockTime.UTC().Equal(anchor.BlockTime.UTC())) {
 			return models.ChainBlock{}, errors.New("persisted block identity differs from node envelope")
 		}
-		if incumbent.Status != models.ChainBlockStatusCanonical || incumbent.Finality != finality {
+		if incumbent.Status != models.ChainBlockStatusCanonical {
 			if err := tx.Model(&models.ChainBlock{}).Where("id = ?", incumbent.ID).Updates(map[string]any{
-				"status": models.ChainBlockStatusCanonical, "finality": finality,
-				"updated_at": gorm.Expr("CURRENT_TIMESTAMP"),
+				"status": models.ChainBlockStatusCanonical, "updated_at": gorm.Expr("CURRENT_TIMESTAMP"),
 			}).Error; err != nil {
 				return models.ChainBlock{}, err
 			}
-			incumbent.Status, incumbent.Finality = models.ChainBlockStatusCanonical, finality
+			incumbent.Status = models.ChainBlockStatusCanonical
 		}
 		return incumbent, nil
 	}
@@ -1350,7 +1347,7 @@ func ensureCanonicalBlock(
 	record := models.ChainBlock{
 		ID: uuid.New(), BlockchainID: blockchainID, Position: position,
 		BlockHash: &hash, ParentHash: &parent, BlockTime: &blockTime,
-		Status: models.ChainBlockStatusCanonical, Finality: finality, Metadata: metadata,
+		Status: models.ChainBlockStatusCanonical, Metadata: metadata,
 	}
 	if err := tx.Omit(clause.Associations).Create(&record).Error; err != nil {
 		return models.ChainBlock{}, fmt.Errorf("insert canonical block %d: %w", position, err)

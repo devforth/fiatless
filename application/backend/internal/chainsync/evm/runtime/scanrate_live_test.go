@@ -16,7 +16,6 @@ import (
 	chainevm "fiatless/internal/chainsync/evm"
 	evmruntime "fiatless/internal/chainsync/evm/runtime"
 	"fiatless/internal/chainsync/evm/runtimeassets"
-	"fiatless/internal/models"
 	"fiatless/internal/tasks"
 	"fiatless/internal/testutil"
 	eth_client "fiatless/pkg/blockchains/ethereum/utils/client"
@@ -172,7 +171,7 @@ func probeBlockReads(t *testing.T, ctx context.Context, cfg scanRateConfig, free
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
 	blockchainID := uuid.New()
-	seedRuntimeNetwork(t, db, blockchainID, cfg.ChainID, models.ConfirmationPolicyModeCount)
+	seedRuntimeNetwork(t, db, blockchainID, cfg.ChainID)
 	snapshot, err := runtimeassets.Load(ctx, db, blockchainID)
 	if err != nil {
 		t.Fatalf("load decoder snapshot: %v", err)
@@ -227,7 +226,7 @@ func runScanBurst(t *testing.T, ctx context.Context, cfg scanRateConfig, free *e
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
 	blockchainID := uuid.New()
-	fixture := seedRuntimeNetwork(t, db, blockchainID, cfg.ChainID, models.ConfirmationPolicyModeCount)
+	fixture := seedRuntimeNetwork(t, db, blockchainID, cfg.ChainID)
 	client, err := eth_client.NewRestrictedEthereumClient(cfg.URL, cfg.RPS, false)
 	if err != nil {
 		t.Fatalf("limited client: %v", err)

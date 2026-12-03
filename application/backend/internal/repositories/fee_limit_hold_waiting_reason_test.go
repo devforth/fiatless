@@ -37,7 +37,7 @@ func TestAPayoutOfATokenHeldOverItsFeeLimitWaitsAsNetworkUnavailable(t *testing.
 	}
 	// As the lane reads it: a hold whose own payout left the queue holds nothing, though it has not lapsed.
 	if err := f.db.Exec(`UPDATE withdrawals SET status = 'failed', failure_code = 'failed_by_operator',
-		failure_message = 'test', failure_retryable = FALSE, next_attempt_at = NULL, completed_at = clock_timestamp(),
+		failure_message = 'test', next_attempt_at = NULL, completed_at = clock_timestamp(),
 		updated_at = clock_timestamp() WHERE id = ?`, holder.ID).Error; err != nil {
 		t.Fatal(err)
 	}

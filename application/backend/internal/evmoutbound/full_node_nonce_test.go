@@ -86,8 +86,8 @@ func rewindPayoutChain(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, fork, 
 		hashes[position] = common.HexToHash(fmt.Sprintf("0x%064x", 0xfeed0000+position))
 		last = uuid.New()
 		testutil.MustExec(t, db, `
-			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, status, finality)
-			VALUES (?, ?, ?, ?, ?, 'canonical', 'provisional')`, last, blockchainID, position,
+			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, status, block_time)
+			VALUES (?, ?, ?, ?, ?, 'canonical', now())`, last, blockchainID, position,
 			strings.ToLower(hashes[position].Hex()), parent)
 		parent = strings.ToLower(hashes[position].Hex())
 	}

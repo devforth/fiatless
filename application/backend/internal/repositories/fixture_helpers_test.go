@@ -167,11 +167,11 @@ func newSweepDepositWallet(t *testing.T, db *gorm.DB, fixture outboundAssetFixtu
 	wallet := models.DepositWallet{
 		ID: uuid.New(), BlockchainID: fixture.BlockchainID,
 		WalletID: &walletID, ExternalID: "sweep-" + uuid.NewString(),
-		RequestedAddressType: addressType, ActualAddressType: &addressType, Address: &address,
+		ActualAddressType: &addressType, Address: &address,
 		Status: models.DepositWalletStatusActive, HistorySyncStatus: models.DepositHistorySyncStatusCompleted,
-		HistorySyncCompletedAt: &completedAt, MaxAttempts: 10,
-		RequestedBy: "sweep-foundation-test", CompletedAt: &completedAt,
-		CreatedAt: createdAt, UpdatedAt: completedAt,
+		HistorySyncCompletedAt: &completedAt,
+		RequestedBy:            "sweep-foundation-test",
+		CreatedAt:              createdAt, UpdatedAt: completedAt,
 	}
 	if err := db.Omit(clause.Associations).Create(&wallet).Error; err != nil {
 		t.Fatalf("create deposit wallet: %v", err)

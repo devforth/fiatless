@@ -64,8 +64,7 @@ func TestProcessNextCanonicalWithdrawalFailedReceiptConsumesOnlyFee(t *testing.T
 	if err := fixture.broadcast.db.First(&withdrawal, "id = ?", fixture.broadcast.prepared.WithdrawalID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if withdrawal.FailureCode == nil || *withdrawal.FailureCode != "protocol_execution_failed" ||
-		withdrawal.FailureRetryable == nil || *withdrawal.FailureRetryable {
+	if withdrawal.FailureCode == nil || *withdrawal.FailureCode != "protocol_execution_failed" {
 		t.Fatalf("failed withdrawal evidence = %#v", withdrawal)
 	}
 }
@@ -200,8 +199,8 @@ func seedCanonicalSettlementFixtureFrom(
 	required := int64(1)
 	policy := models.ConfirmationPolicy{
 		ID: policyID, BlockchainID: canonicalSettlementBlockchainID(t, broadcast.db, broadcast.prepared.WithdrawalID), Version: 1,
-		Mode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &required,
-		CreatedBy: "settlement-test", ChangeReason: "settlement fixture", ActivatedAt: now.Add(-time.Minute),
+		RequiredConfirmationCount: &required,
+		CreatedBy:                 "settlement-test", ChangeReason: "settlement fixture", ActivatedAt: now.Add(-time.Minute),
 		CreatedAt: now.Add(-2 * time.Minute),
 	}
 	createModel(t, broadcast.db, &policy)
@@ -214,8 +213,9 @@ func seedCanonicalSettlementFixtureFrom(
 	}
 	block := models.ChainBlock{
 		ID: uuid.New(), BlockchainID: policy.BlockchainID, Position: position,
-		BlockHash: &blockHash, Status: models.ChainBlockStatusCanonical, Finality: finality,
+		BlockHash: &blockHash, Status: models.ChainBlockStatusCanonical,
 		Metadata: datatypes.JSON([]byte(`{"settlement_test":true}`)), CreatedAt: now, UpdatedAt: now,
+		ParentHash: new("fixture-parent"), BlockTime: new(time.Now().UTC()),
 	}
 	createModel(t, broadcast.db, &block)
 
@@ -234,8 +234,8 @@ func seedCanonicalSettlementFixtureFrom(
 		InclusionBlockID: &block.ID, InclusionPosition: &position, InclusionBlockHash: &blockHash,
 		State: state, Succeeded: &succeeded,
 		EffectivePolicyID: policyID, EffectivePolicyVersion: 1,
-		ConfirmationMode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &required,
-		CurrentConfirmationCount: &current, RemainingConfirmationCount: &remaining,
+		RequiredConfirmationCount: &required,
+		CurrentConfirmationCount:  &current, RemainingConfirmationCount: &remaining,
 		ProgressPercent: &progress, RequiredPosition: &position, ProcessedPosition: &processed,
 		ConfirmationCalculatedAt: now, ScannerStale: false,
 		Fee: &fee, RawFee: stringPointer(feeAtomic), SenderAddress: stringPointer(sender),

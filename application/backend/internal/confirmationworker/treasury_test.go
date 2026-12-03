@@ -129,9 +129,9 @@ func TestTheMixedTransactionLeavesTheWebhookPayloadAndTransactionAmountsAsBefore
 	f := seedTreasuryNetwork(t, tronTreasury)
 	mustExec(t, f.db, `
 		INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type,
-			address, status, next_attempt_at, completed_at, requested_by
-		) VALUES (?, ?, ?, 'customer-mixed', 'default', 'default', ?, 'active', NULL, now(), 'treasury-funding-test')`,
+			id, blockchain_id, wallet_id, external_id, actual_address_type,
+			address, status, requested_by
+		) VALUES (?, ?, ?, 'customer-mixed', 'default', ?, 'active', 'treasury-funding-test')`,
 		uuid.New(), f.blockchainID, f.oursWalletID, f.network.ours)
 	f.completeHistory(t, 1, f.assetID)
 	f.drain(t)
@@ -1125,11 +1125,11 @@ func TestAnIdleClaimOverAPostedTreasuryHistoryStaysLinear(t *testing.T) {
 			mustExec(t, f.db, `
 				INSERT INTO chain_transactions (
 					id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash,
-					state, succeeded, effective_policy_id, effective_policy_version, confirmation_mode,
+					state, succeeded, effective_policy_id, effective_policy_version,
 					required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
 					progress_percent, confirmed_at, confirmation_calculated_at, scanner_stale, processed_position,
 					scanner_lag, created_at, updated_at
-				) SELECT gen_random_uuid(), ?, 'bulk' || n, ?, 100, ?, 'confirmed', true, ?, ?, 'count', ?, ?, 0, 100,
+				) SELECT gen_random_uuid(), ?, 'bulk' || n, ?, 100, ?, 'confirmed', true, ?, ?, ?, ?, 0, 100,
 				         now(), now(), false, 999, 0, now(), now()
 				    FROM generate_series(1, ?) n`,
 				f.blockchainID, blockID, f.blockHash(100), f.policyID, f.policyVersion, f.required, f.required, rows)

@@ -83,8 +83,8 @@ func newKindsFixture(t *testing.T) *kindsFixture {
 	}
 	block := uuid.New()
 	testutil.MustExec(t, db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		VALUES (?, ?, 1, ?, ?, now(), 'canonical', 'finalized')`, block, f.network, kindsHash(1), kindsHash(0))
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, 1, ?, ?, now(), 'canonical')`, block, f.network, kindsHash(1), kindsHash(0))
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_sync_checkpoints (
 			id, blockchain_id, stream, next_position, last_block_id, last_block_hash, allowlist_revision, version,
@@ -320,8 +320,8 @@ func (f *kindsFixture) confirm(t *testing.T, txHash, payer, fee string, succeede
 	f.position++
 	block, transaction := uuid.New(), uuid.New()
 	testutil.MustExec(t, f.db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized')`,
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, ?, ?, ?, now(), 'canonical')`,
 		block, f.network, f.position, kindsHash(f.position), kindsHash(f.position-1))
 	var policy struct {
 		ID       uuid.UUID `gorm:"column:policy_id"`
@@ -338,10 +338,10 @@ func (f *kindsFixture) confirm(t *testing.T, txHash, payer, fee string, succeede
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state, succeeded,
-			sender_address, fee, raw_fee, effective_policy_id, effective_policy_version, confirmation_mode,
+			sender_address, fee, raw_fee, effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count, remaining_confirmation_count, progress_percent,
 			confirmed_at, confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?::numeric, ?, ?, ?, 'count', ?, ?, 0, 100, now(), now(), false,
+		) VALUES (?, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?::numeric, ?, ?, ?, ?, ?, 0, 100, now(), now(), false,
 			now(), now())`,
 		transaction, f.network, txHash, block, f.position, kindsHash(f.position), succeeded, payer, fee,
 		atomic.String(), policy.ID, policy.Version, policy.Required, policy.Required)

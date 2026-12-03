@@ -157,7 +157,7 @@ test("without the address key a counterparty reads Withheld and no direction; a 
 
 test("a payment row is its customer, network, status with counts and its amount in", () => {
   const row = paymentRow({ id: "w:a:t", customer: "user-50377", amount: "120", symbol: "USDT", state: "confirming",
-    confirmation_mode: "count", current_confirmation_count: 19, required_confirmation_count: 25, event_time: "2026-11-21T12:03:00Z",
+    current_confirmation_count: 19, required_confirmation_count: 25, event_time: "2026-11-21T12:03:00Z",
     _chain_name: "Tron", _chain_network: "NILE" }, NOW);
   assert.deepEqual([row.customer, row.network, row.chain, row.status, row.tone, row.icon, row.amount, row.ago],
     ["user-50377", "Tron Nile", "Tron", "Confirming 19/25", "ok", "clock", "+120 USDT", "1 min ago"]);
@@ -166,7 +166,7 @@ test("a payment row is its customer, network, status with counts and its amount 
 });
 
 test("a payment's facts: From and To with copy only under their keys, and its details as the chain reads them", () => {
-  const record = { id: "w:a:t", deposit_wallet_id: "d-1", customer: "user-51960", state: "confirmed", confirmation_mode: "count",
+  const record = { id: "w:a:t", deposit_wallet_id: "d-1", customer: "user-51960", state: "confirmed",
     current_confirmation_count: 40, required_confirmation_count: 6, tx_hash: "670da0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa407f",
     block_position: "331811", confirmed_at: "2026-11-21T11:51:00Z", sender_address: "tb1pjhaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa04ha",
     deposit_address: "tb1p3zaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaayhpq", _chain_code: "bitcoin" };

@@ -430,8 +430,8 @@ func seedBitcoinUTXOFixture(t *testing.T) bitcoinUTXOFixture {
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, 1, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
+			status, created_at, updated_at
+		) VALUES (?, ?, 1, ?, ?, now(), 'canonical', now(), now())`,
 		blockID, blockchainID, blockHash, strings.Repeat("22", 32))
 
 	var policyHead struct {
@@ -448,11 +448,11 @@ func seedBitcoinUTXOFixture(t *testing.T) bitcoinUTXOFixture {
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
 			inclusion_block_hash, state, effective_policy_id,
-			effective_policy_version, confirmation_mode,
+			effective_policy_version,
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 1, ?, 'confirmed', ?, 1, 'count', 1, 1, 0, 100,
+		) VALUES (?, ?, ?, ?, 1, ?, 'confirmed', ?, 1, 1, 1, 0, 100,
 			now(), now(), false, now(), now())`,
 		chainTxID, blockchainID, strings.Repeat("33", 32), blockID,
 		blockHash, policyHead.PolicyID)

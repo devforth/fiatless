@@ -366,9 +366,9 @@ func addTronCustomer(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, treasury
 		uuid.New(), treasury, metaID, walletID, address, metaID)
 	mustExec(t, db, `
 		INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type,
-			address, status, next_attempt_at, completed_at, requested_by
-		) VALUES (?, ?, ?, 'own-customer', 'tron_base58check', 'tron_base58check', ?, 'active', NULL, now(), 'tron-test')`,
+			id, blockchain_id, wallet_id, external_id, actual_address_type,
+			address, status, requested_by
+		) VALUES (?, ?, ?, 'own-customer', 'tron_base58check', ?, 'active', 'tron-test')`,
 		uuid.New(), blockchainID, walletID, address)
 	return walletID
 }
@@ -400,18 +400,18 @@ func landTronPayoutPastTheCount(
 	t.Helper()
 	blockHash, blockID := strings.Repeat("5b", 32), uuid.New()
 	mustExec(t, fixture.db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		VALUES (?, ?, 42, ?, ?, now(), 'canonical', 'provisional')`,
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, 42, ?, ?, now(), 'canonical')`,
 		blockID, fixture.blockchainID, blockHash, strings.Repeat("5c", 32))
 	policyID, required, version := ConfirmationPolicyHead(t, fixture.db, fixture.blockchainID)
 	transactionID := uuid.New()
 	mustExec(t, fixture.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state, succeeded,
-			sender_address, fee, raw_fee, effective_policy_id, effective_policy_version, confirmation_mode,
+			sender_address, fee, raw_fee, effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count, remaining_confirmation_count, progress_percent,
 			confirmation_calculated_at, scanner_stale)
-		VALUES (?, ?, ?, ?, 42, ?, 'detected', ?, ?, 0.1, '100000', ?, ?, 'count', ?, 0, ?, 0, now(), false)`,
+		VALUES (?, ?, ?, ?, 42, ?, 'detected', ?, ?, 0.1, '100000', ?, ?, ?, 0, ?, 0, now(), false)`,
 		transactionID, fixture.blockchainID, txHash, blockID, blockHash, succeeded, fixture.signer.Address(),
 		policyID, version, required, required)
 	eventID := uuid.New()

@@ -48,9 +48,9 @@ func TestUpgradingCoversWhatEachEarlierDismissalSaw(t *testing.T) {
 			deposit, address, index+2, "m/44h/0h/0h/0/"+string(rune('2'+index)), f.walletID)
 		mustExec(t, f.db, `
 			INSERT INTO deposit_wallets (
-				id, blockchain_id, wallet_id, external_id, requested_address_type,
-				actual_address_type, address, status, next_attempt_at, completed_at, requested_by
-			) VALUES (?, ?, ?, ?, 'default', 'default', ?, 'active', NULL, now(), 'dismissal cover test')`,
+				id, blockchain_id, wallet_id, external_id,
+				actual_address_type, address, status, requested_by
+			) VALUES (?, ?, ?, ?, 'default', ?, 'active', 'dismissal cover test')`,
 			deposit, f.blockchainID, deposit, "customer-"+name, address)
 		deposits[name], wallets[name], addresses[name] = deposit, deposit, address
 	}

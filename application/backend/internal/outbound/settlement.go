@@ -487,7 +487,7 @@ func (s *Store) finishWithdrawal(
 		statement = `
 			UPDATE withdrawals
 			   SET status = 'failed', failure_code = ?, failure_message = ?,
-			       failure_retryable = FALSE, completed_at = ?, updated_at = ?
+			       completed_at = ?, updated_at = ?
 			 WHERE id = ? AND status = 'confirming'
 		`
 		arguments = []any{ProtocolExecutionFailed, failureMessage, now, now, candidate.WithdrawalID}

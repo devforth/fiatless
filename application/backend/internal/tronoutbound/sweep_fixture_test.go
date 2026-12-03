@@ -108,10 +108,9 @@ func (f sweepFixture) recordWallet(t *testing.T, index uint32, path, address str
 		SELECT ?, ?, ?, ?, meta.id, now(), now() FROM wallet_meta AS meta WHERE meta.blockchain_id = ?`,
 		wallet, address, index, path, f.blockchainID)
 	mustExec(t, f.db, `
-		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, requested_address_type,
-		       actual_address_type, address, status, history_sync_status, attempt_count, max_attempts,
-		       next_attempt_at, completed_at, requested_by)
-		VALUES (?, ?, ?, ?, 'default', 'default', ?, 'active', 'pending', 1, 1, NULL, clock_timestamp(),
+		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id,
+		       actual_address_type, address, status, history_sync_status, requested_by)
+		VALUES (?, ?, ?, ?, 'default', ?, 'active', 'pending',
 		        'tron-sweep-test')`, wallet, f.blockchainID, wallet, "sweep-"+wallet.String()[:8], address)
 	return wallet, address
 }

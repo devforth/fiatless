@@ -171,8 +171,7 @@ func reincludeRepeatedReorgDeposit(
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&models.ChainBlock{}).Where("id = ?", network.blockID).
 			Updates(map[string]any{
-				"status": models.ChainBlockStatusCanonical, "finality": models.ChainFinalityProvisional,
-				"updated_at": now,
+				"status": models.ChainBlockStatusCanonical, "updated_at": now,
 			}).Error; err != nil {
 			return err
 		}

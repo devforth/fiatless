@@ -110,7 +110,7 @@ func seedExternalAssetFixture(t *testing.T, db *gorm.DB, chainCode string, decim
 func seedCountHead(t *testing.T, db *gorm.DB, networkID uuid.UUID, required int64) {
 	t.Helper()
 	policyID := uuid.New()
-	createConfirmationPolicy(t, db, policyID, networkID, 1, models.ConfirmationPolicyModeCount, &required, nil)
+	createConfirmationPolicy(t, db, policyID, networkID, 1, &required)
 	now := time.Now().UTC()
 	if err := db.Omit(clause.Associations).Create(&models.ConfirmationPolicyHead{
 		BlockchainID: networkID, PolicyID: policyID, PolicyVersion: 1,
@@ -307,15 +307,16 @@ func consumeBalanceReservation(
 	required := int64(1)
 	createConfirmationPolicy(
 		t, db, policyID, fixture.BlockchainID, 1,
-		models.ConfirmationPolicyModeCount, &required, nil,
+		&required,
 	)
 	inclusion := int64(1)
 	progress := int16(100)
 	block := models.ChainBlock{
 		ID: uuid.New(), BlockchainID: fixture.BlockchainID, Position: inclusion,
 		BlockHash: &txHash, Status: models.ChainBlockStatusCanonical,
-		Finality: models.ChainFinalityConfirmed, Metadata: datatypes.JSON([]byte(`{}`)),
+		Metadata:  datatypes.JSON([]byte(`{}`)),
 		CreatedAt: now, UpdatedAt: now,
+		ParentHash: new("fixture-parent"), BlockTime: new(time.Now().UTC()),
 	}
 	if err := db.Omit(clause.Associations).Create(&block).Error; err != nil {
 		t.Fatalf("create consumed-reservation block: %v", err)
@@ -327,7 +328,6 @@ func consumeBalanceReservation(
 		InclusionBlockID: &block.ID, InclusionPosition: &inclusion, InclusionBlockHash: &txHash,
 		State: models.ChainTransactionStateConfirmed, Succeeded: &succeeded, SenderAddress: &sender,
 		EffectivePolicyID: policyID, EffectivePolicyVersion: 1,
-		ConfirmationMode:          models.ConfirmationPolicyModeCount,
 		RequiredConfirmationCount: &required, CurrentConfirmationCount: &required,
 		RemainingConfirmationCount: externalPtr(int64(0)), ProgressPercent: &progress,
 		RequiredPosition: &inclusion, ProcessedPosition: &inclusion,
@@ -713,7 +713,6 @@ func TestExternalAPIFailureProjectionUsesOnlySafeStructuredFields(t *testing.T) 
 	rawError := "rpc response contained secret provider credentials"
 	withdrawalCode := "withdrawal_signing_failed"
 	withdrawalMessage := "withdrawal could not be signed"
-	retryable := true
 
 	failedWithdrawal := models.Withdrawal{
 		ExternalID: testutil.NewExternalID(),
@@ -723,7 +722,7 @@ func TestExternalAPIFailureProjectionUsesOnlySafeStructuredFields(t *testing.T) 
 		DestinationType: models.WithdrawalDestinationAddress, DestinationAddress: "bc1psafefailure",
 		FeePolicy: models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusFailed,
 		MaxAttempts: 10, LastError: &rawError, LastErrorAt: &now,
-		FailureCode: &withdrawalCode, FailureMessage: &withdrawalMessage, FailureRetryable: &retryable,
+		FailureCode: &withdrawalCode, FailureMessage: &withdrawalMessage,
 		RequestedBy: "safe-failure-test", CompletedAt: &now, CreatedAt: now, UpdatedAt: now,
 	}
 	if err := db.Omit(clause.Associations).Create(&failedWithdrawal).Error; err != nil {
@@ -795,7 +794,7 @@ func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 
 	policyID := uuid.New()
 	required := int64(2)
-	createConfirmationPolicy(t, db, policyID, fixture.NetworkID, 1, models.ConfirmationPolicyModeCount, &required, nil)
+	createConfirmationPolicy(t, db, policyID, fixture.NetworkID, 1, &required)
 	chainTransaction := newDetectedCountTransaction(fixture.NetworkID, policyID, 1, required, "guard-chain-hash")
 	if err := db.Omit(clause.Associations).Create(&chainTransaction).Error; err != nil {
 		t.Fatalf("create guard chain transaction: %v", err)
@@ -839,7 +838,7 @@ func TestExternalAPIStablePaginationAndProjectTransactionReads(t *testing.T) {
 
 	policyID := uuid.New()
 	required := int64(19)
-	createConfirmationPolicy(t, db, policyID, fixture.NetworkID, 1, models.ConfirmationPolicyModeCount, &required, nil)
+	createConfirmationPolicy(t, db, policyID, fixture.NetworkID, 1, &required)
 	createdAt := time.Now().UTC().Truncate(time.Microsecond)
 	ids := []uuid.UUID{uuid.New(), uuid.New(), uuid.New()}
 	for i, id := range ids {
@@ -890,7 +889,7 @@ func TestExternalAPITransactionRolesAreAdditiveAndDuplicateFree(t *testing.T) {
 
 	policyID := uuid.New()
 	required := int64(12)
-	createConfirmationPolicy(t, db, policyID, fixture.NetworkID, 1, models.ConfirmationPolicyModeCount, &required, nil)
+	createConfirmationPolicy(t, db, policyID, fixture.NetworkID, 1, &required)
 	transaction := newDetectedCountTransaction(fixture.NetworkID, policyID, 1, required, "multi-role-hash")
 	if err := db.Omit(clause.Associations).Create(&transaction).Error; err != nil {
 		t.Fatalf("create multi-role transaction: %v", err)

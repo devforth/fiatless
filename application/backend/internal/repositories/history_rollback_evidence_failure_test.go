@@ -257,7 +257,7 @@ func TestHistoryWorkerRetriesWhenRollbackEvidenceCannotPersist(t *testing.T) {
 		t.Fatal(err)
 	}
 	const safeLastError = "history backfill failed with code history_page_rollback_evidence_failed"
-	if persisted.Status != models.HistoryBackfillJobStatusRetry || persisted.AttemptCount != 1 ||
+	if persisted.Status != models.HistoryBackfillJobStatusPending || persisted.AttemptCount != 1 ||
 		persisted.DeliveryCount != 1 || persisted.NextAttemptAt == nil || persisted.LeaseOwner != nil ||
 		persisted.LeaseAcquiredAt != nil || persisted.LeaseExpiresAt != nil ||
 		string(persisted.OpaqueCursor) != `{}` || persisted.LastError == nil || *persisted.LastError != safeLastError {

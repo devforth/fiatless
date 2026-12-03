@@ -72,8 +72,8 @@ Prepare these non-secret values in the approved change ticket:
   dynamic endpoint requires an explicitly approved private-RPC exception;
 - allowlist revision/content hash;
 - every admitted asset's lifecycle state and deposit/withdraw/sweep flags;
-- confirmation policy UUID, version, mode, and count/target (the count its
-  first start seeded, section 4);
+- confirmation policy UUID, version and count (the count its first start
+  seeded, section 4);
 - actor and reason strings;
 - every runtime/schedule value this runbook sets;
 - every `EVM_OUTBOUND_*` value, and the newest fee policy revision of every
@@ -444,85 +444,6 @@ applies it from its next block, without a restart. Transactions already
 detected keep the count they were detected under. The recommended depths, and
 what a count below a chain's finality risks, are in
 [mainnet-launch-checklist.md](mainnet-launch-checklist.md), section 3.
-
-A head written in any other mode (`safe_tag`, `finalized_tag`, `commitment`,
-`validated`) is refused: the network is left out at start, and its scanner and
-confirmations stop. The Confirmations page edits count heads only, so rotate
-such a head to a count with the statements below before you start this
-version.
-
-### Rotate a head written in another mode
-
-With the `api` stopped, create the new immutable policy and compare-and-swap
-the head, then start the `api`.
-
-Set `expected_policy_id` and `expected_policy_version` to the currently approved
-head, and set `policy_id`/`policy_version` to the new immutable version:
-
-```sql
-BEGIN ISOLATION LEVEL SERIALIZABLE;
-
-SELECT pg_advisory_xact_lock(
-    hashtextextended(:'blockchain_id' || ':confirmation-policy', 0)
-);
-
-SELECT blockchain_id, policy_id, policy_version
-FROM confirmation_policy_heads
-WHERE blockchain_id = :'blockchain_id'::uuid
-FOR UPDATE;
-
-SELECT 1::bigint / COUNT(*) AS expected_old_head_locked
-FROM confirmation_policy_heads
-WHERE blockchain_id = :'blockchain_id'::uuid
-  AND policy_id = :'expected_policy_id'::uuid
-  AND policy_version = :'expected_policy_version'::bigint;
-
-WITH input AS (
-    SELECT :'policy_id'::uuid AS policy_id,
-           :'blockchain_id'::uuid AS blockchain_id,
-           :'policy_version'::bigint AS policy_version,
-           :'required_count'::bigint AS required_count,
-           :'actor'::text AS actor,
-           :'reason'::text AS reason,
-           clock_timestamp() AS activated_at
-)
-INSERT INTO confirmation_policies (
-    id, blockchain_id, version, mode, required_confirmation_count,
-    created_by, change_reason, activated_at, created_at
-)
-SELECT policy_id, blockchain_id, policy_version, 'count', required_count,
-       actor, reason, activated_at, activated_at
-FROM input;
-
-UPDATE confirmation_policy_heads
-SET policy_id = :'policy_id'::uuid,
-    policy_version = :'policy_version'::bigint
-WHERE blockchain_id = :'blockchain_id'::uuid
-  AND policy_id = :'expected_policy_id'::uuid
-  AND policy_version = :'expected_policy_version'::bigint;
-
-SELECT 1::bigint / COUNT(*) AS exact_new_head_selected
-FROM confirmation_policy_heads
-WHERE blockchain_id = :'blockchain_id'::uuid
-  AND policy_id = :'policy_id'::uuid
-  AND policy_version = :'policy_version'::bigint;
-
-COMMIT;
-```
-
-Post-change verification:
-
-```sql
-SELECT head.blockchain_id, head.policy_id, head.policy_version,
-       policy.mode, policy.required_confirmation_count,
-       policy.created_by, policy.change_reason, policy.activated_at
-FROM confirmation_policy_heads AS head
-JOIN confirmation_policies AS policy
-  ON policy.id = head.policy_id
- AND policy.version = head.policy_version
- AND policy.blockchain_id = head.blockchain_id
-WHERE head.blockchain_id = :'blockchain_id'::uuid;
-```
 
 Record the exact policy UUID/version in your mainnet sign-off record. A count
 such as TRON's test fixture `19` is not inherited by EVM and is never a universal

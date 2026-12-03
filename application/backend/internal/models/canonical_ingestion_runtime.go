@@ -13,7 +13,6 @@ type HistoryBackfillJobAsset struct {
 	DepositWalletID      uuid.UUID `gorm:"type:uuid"`
 	BlockchainID         uuid.UUID `gorm:"type:uuid"`
 	ChainAssetID         uuid.UUID `gorm:"type:uuid;primaryKey"`
-	CreatedAt            time.Time
 }
 
 // ContentHash digests the canonical event/effect payload, never the raw provider JSON.
@@ -32,14 +31,6 @@ type ChainEventObservation struct {
 	LastObservedAt  time.Time
 }
 
-type ChainIngestConflictStatus string
-
-const (
-	ChainIngestConflictStatusOpen     ChainIngestConflictStatus = "open"
-	ChainIngestConflictStatusResolved ChainIngestConflictStatus = "resolved"
-	ChainIngestConflictStatusRejected ChainIngestConflictStatus = "rejected"
-)
-
 // History and live disagree on one event key; the commit is rolled back and the cursor stays put.
 type ChainIngestConflict struct {
 	ID                   uuid.UUID `gorm:"type:uuid;primaryKey"`
@@ -47,12 +38,8 @@ type ChainIngestConflict struct {
 	EventKey             string
 	IncumbentSource      ChainEventSource
 	ObservedSource       ChainEventSource
-	IncumbentContentHash []byte `gorm:"type:bytea;not null"`
-	ObservedContentHash  []byte `gorm:"type:bytea;not null"`
-	Status               ChainIngestConflictStatus
+	IncumbentContentHash []byte         `gorm:"type:bytea;not null"`
+	ObservedContentHash  []byte         `gorm:"type:bytea;not null"`
 	Details              datatypes.JSON `gorm:"type:jsonb;not null"`
 	DetectedAt           time.Time
-	ResolvedAt           *time.Time
-	ResolvedBy           *string
-	Resolution           *string
 }

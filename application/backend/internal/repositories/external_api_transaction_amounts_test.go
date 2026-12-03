@@ -215,11 +215,9 @@ func TestExternalAPIReadsATransactionToTenThousandCustomersOnce(t *testing.T) {
 		           now(), now()
 		      FROM wallets, generate_series(1, ?) AS i WHERE id = ?
 		    RETURNING id, address)
-		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, requested_address_type,
-		    actual_address_type, address, status, next_attempt_at, history_sync_status, history_sync_completed_at,
-		    max_attempts, requested_by, completed_at, created_at, updated_at)
-		SELECT gen_random_uuid(), ?, made.id, 'airdrop-' || made.address, 'evm_hex', 'evm_hex', made.address, 'active',
-		       NULL, 'completed', now(), 10, 'external-amounts-test', now(), now(), now()
+		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id,
+		    actual_address_type, address, status, history_sync_status, history_sync_completed_at, requested_by, created_at, updated_at)
+		SELECT gen_random_uuid(), ?, made.id, 'airdrop-' || made.address, 'evm_hex', made.address, 'active', 'completed', now(), 'external-amounts-test', now(), now()
 		  FROM made`, customers, first, fixture.BlockchainID)
 	airdrop := seedAmountsTransaction(t, db, fixture.BlockchainID, policyID, policyVersion, "0xairdrop")
 	seedTransactionRole(t, db, fixture.BlockchainID, airdrop, "deposit")
@@ -304,8 +302,8 @@ func seedAmountsConfirmationPolicy(t *testing.T, db *gorm.DB, blockchainID uuid.
 	required := int64(1)
 	if err := db.Omit(clause.Associations).Create(&models.ConfirmationPolicy{
 		ID: policyID, BlockchainID: blockchainID, Version: 1,
-		Mode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &required,
-		CreatedBy: "external-amounts-test", ChangeReason: "amount projection fixture",
+		RequiredConfirmationCount: &required,
+		CreatedBy:                 "external-amounts-test", ChangeReason: "amount projection fixture",
 		ActivatedAt: now, CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed confirmation policy: %v", err)
@@ -334,7 +332,6 @@ func seedAmountsTransaction(
 		State:                      models.ChainTransactionStateConfirmed,
 		EffectivePolicyID:          policyID,
 		EffectivePolicyVersion:     policyVersion,
-		ConfirmationMode:           models.ConfirmationPolicyModeCount,
 		RequiredConfirmationCount:  &required,
 		CurrentConfirmationCount:   &current,
 		RemainingConfirmationCount: &remaining,
@@ -472,11 +469,11 @@ func seedActiveDepositWallet(
 	if err := db.Omit(clause.Associations).Create(&models.DepositWallet{
 		ID: depositID, BlockchainID: blockchainID,
 		WalletID: &walletID, ExternalID: "amounts-" + depositID.String(),
-		RequestedAddressType: addressType, ActualAddressType: &addressType, Address: &address,
+		ActualAddressType: &addressType, Address: &address,
 		Status: models.DepositWalletStatusActive, HistorySyncStatus: models.DepositHistorySyncStatusCompleted,
 		HistorySyncCompletedAt: &now,
-		MaxAttempts:            10, RequestedBy: "external-amounts-test", CompletedAt: &now,
-		CreatedAt: now, UpdatedAt: now,
+		RequestedBy:            "external-amounts-test",
+		CreatedAt:              now, UpdatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed active deposit wallet: %v", err)
 	}

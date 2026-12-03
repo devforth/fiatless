@@ -103,8 +103,8 @@ func TestChainEventFoundationExactEffectsAndNextCheckpoint(t *testing.T) {
 		Position:     100,
 		BlockHash:    &hash,
 		Status:       models.ChainBlockStatusCanonical,
-		Finality:     models.ChainFinalityFinalized,
 		Metadata:     datatypes.JSON([]byte(`{}`)),
+		ParentHash:   new("fixture-parent"), BlockTime: new(time.Now().UTC()),
 	}).Error; err != nil {
 		t.Fatalf("create canonical block: %v", err)
 	}
@@ -242,13 +242,13 @@ func TestChainBlocksRetainReorgCandidatesAndOneCanonicalPosition(t *testing.T) {
 	for _, block := range []models.ChainBlock{
 		{
 			ID: uuid.New(), BlockchainID: blockchainID, Position: 200, BlockHash: &orphanHash,
-			Status: models.ChainBlockStatusOrphaned, Finality: models.ChainFinalityConfirmed,
-			Metadata: datatypes.JSON([]byte(`{}`)),
+			ParentHash: new("fixture-parent"), BlockTime: new(time.Now().UTC()),
+			Status: models.ChainBlockStatusOrphaned, Metadata: datatypes.JSON([]byte(`{}`)),
 		},
 		{
 			ID: uuid.New(), BlockchainID: blockchainID, Position: 200, BlockHash: &canonicalHash,
-			Status: models.ChainBlockStatusCanonical, Finality: models.ChainFinalityConfirmed,
-			Metadata: datatypes.JSON([]byte(`{}`)),
+			ParentHash: new("fixture-parent"), BlockTime: new(time.Now().UTC()),
+			Status: models.ChainBlockStatusCanonical, Metadata: datatypes.JSON([]byte(`{}`)),
 		},
 	} {
 		block := block
@@ -260,22 +260,15 @@ func TestChainBlocksRetainReorgCandidatesAndOneCanonicalPosition(t *testing.T) {
 	competingHash := "block-200-c"
 	err := db.Omit(clause.Associations).Create(&models.ChainBlock{
 		ID: uuid.New(), BlockchainID: blockchainID, Position: 200, BlockHash: &competingHash,
-		Status: models.ChainBlockStatusCanonical, Finality: models.ChainFinalityConfirmed,
-		Metadata: datatypes.JSON([]byte(`{}`)),
+		Status:     models.ChainBlockStatusCanonical,
+		Metadata:   datatypes.JSON([]byte(`{}`)),
+		ParentHash: new("fixture-parent"), BlockTime: new(time.Now().UTC()),
 	}).Error
 	if err == nil {
 		t.Fatal("second canonical block at one position unexpectedly succeeded")
 	}
 	if got := postgresConstraint(err); got != "uq_chain_blocks_canonical_position" {
 		t.Fatalf("second canonical block was refused by %q, want uq_chain_blocks_canonical_position: %v", got, err)
-	}
-
-	if err := db.Omit(clause.Associations).Create(&models.ChainBlock{
-		ID: uuid.New(), BlockchainID: blockchainID, Position: 201,
-		Status: models.ChainBlockStatusSkipped, Finality: models.ChainFinalityFinalized,
-		Metadata: datatypes.JSON([]byte(`{"reason":"slot skipped"}`)),
-	}).Error; err != nil {
-		t.Fatalf("create skipped slot: %v", err)
 	}
 
 	var count int64

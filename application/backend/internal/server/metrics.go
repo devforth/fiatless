@@ -184,15 +184,22 @@ var metricsStateQueries = []stateCountQuery{
 	},
 	{
 		metric: "fiatless_history_backfill_jobs",
-		help:   "Wallet history backfill jobs by status; a dead job a newer generation replaced is not counted.",
+		help:   "Wallet history backfill jobs by status.",
 		label:  "status",
-		// history-resume leaves the dead generation dead, so the alert clears only through this.
-		sql: `SELECT job.status, count(*) FROM history_backfill_jobs AS job
-		       WHERE job.status <> 'dead' OR NOT EXISTS (
-		             SELECT 1 FROM history_backfill_jobs AS newer
-		              WHERE newer.wallet_id = job.wallet_id AND newer.provider = job.provider
-		                AND newer.stream = job.stream AND newer.generation > job.generation)
-		       GROUP BY job.status`,
+		sql:    `SELECT status, count(*) FROM history_backfill_jobs GROUP BY status`,
+	},
+	{
+		metric: "fiatless_history_backfill_attempts_exhausted",
+		help: "Customer addresses and treasuries whose history failed after its job spent every attempt, by " +
+			"network; history-resume enrolls one again.",
+		label: "network_id",
+		sql: `SELECT blockchain_id::text, count(*) FROM (
+		          SELECT blockchain_id, history_sync_status, history_sync_failure_code FROM deposit_wallets
+		           WHERE status = 'active'
+		          UNION ALL
+		          SELECT blockchain_id, history_sync_status, history_sync_failure_code FROM wallet_meta) AS subject
+		       WHERE history_sync_status = 'failed' AND history_sync_failure_code = 'history_backfill_attempts_exhausted'
+		       GROUP BY blockchain_id`,
 	},
 	{
 		metric: "fiatless_wallet_history_sync",
@@ -260,15 +267,6 @@ var metricsStateQueries = []stateCountQuery{
 		sql: `SELECT blockchain_id::text, count(*) FROM lane_item_quarantine
 		       WHERE quarantined_at IS NOT NULL AND failure_code = '` + outbound.DepositKeyMismatchCode + `'
 		       GROUP BY blockchain_id`,
-	},
-	{
-		metric: "fiatless_chain_ingest_conflicts",
-		help: "Open canonical ingestion conflicts by source pair; " +
-			"a node and an indexer disagreeing about the same event.",
-		label: "sources",
-		sql: `SELECT incumbent_source || '->' || observed_source, count(*)
-		        FROM chain_ingest_conflicts WHERE status = 'open'
-		       GROUP BY incumbent_source, observed_source`,
 	},
 }
 

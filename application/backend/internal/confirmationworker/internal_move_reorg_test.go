@@ -18,7 +18,7 @@ func (m *moveFixture) settle(t *testing.T, withdrawalID uuid.UUID, failed bool) 
 		mustExec(t, m.db, `
 			UPDATE withdrawals
 			   SET status = 'failed', failure_code = 'protocol_execution_failed',
-			       failure_message = 'the transaction failed on chain', failure_retryable = false,
+			       failure_message = 'the transaction failed on chain',
 			       completed_at = clock_timestamp(), updated_at = clock_timestamp()
 			 WHERE id = ? AND status = 'confirming'`, withdrawalID)
 		return
@@ -59,7 +59,7 @@ func (m *moveFixture) revert(t *testing.T, transactionID uuid.UUID, position int
 				 WHERE chain_transaction_id = ?`, now, transactionID).Error; err != nil {
 				return err
 			}
-			return tx.Exec(`UPDATE chain_blocks SET status = 'orphaned', finality = 'provisional' WHERE id = ?`,
+			return tx.Exec(`UPDATE chain_blocks SET status = 'orphaned' WHERE id = ?`,
 				m.blocks[position]).Error
 		}); err != nil {
 			t.Fatalf("rewind the move's block: %v", err)

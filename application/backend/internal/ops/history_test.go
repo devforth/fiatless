@@ -25,7 +25,8 @@ func TestHistoryStatusSeparatesTheStatesThatLookIdentical(t *testing.T) {
 	retrying := seedHistoryOpsWallet(t, db, networkID, "pending")
 	failed := seedHistoryOpsWallet(t, db, networkID, "failed")
 	completed := seedHistoryOpsWallet(t, db, networkID, "completed")
-	seedHistoryOpsJob(t, db, networkID, retrying, "retry", 1)
+	// A pending job that carries its last error waits to retry.
+	seedHistoryOpsJob(t, db, networkID, retrying, "pending", 1)
 
 	status, err := ReadHistoryStatus(context.Background(), db)
 	if err != nil {
@@ -64,15 +65,19 @@ func TestHistoryStatusSeparatesTheStatesThatLookIdentical(t *testing.T) {
 	}
 }
 
-// The dead generation stays dead after history-resume; DEAD must clear once a newer generation exists.
-func TestDeadCountsOnlyWalletsNoNewerGenerationReplaced(t *testing.T) {
+// DEAD counts the wallets whose history spent its attempts: one history-resume walked again has left it.
+func TestDeadCountsOnlyWalletsWhoseHistorySpentItsAttempts(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID := seedHistoryOpsNetwork(t, db)
 	resumed := seedHistoryOpsWallet(t, db, networkID, "completed")
-	seedHistoryOpsJob(t, db, networkID, resumed, "dead", 1)
+	seedHistoryOpsJob(t, db, networkID, resumed, "failed", 1)
 	seedHistoryOpsJob(t, db, networkID, resumed, "completed", 2)
 	stuck := seedHistoryOpsWallet(t, db, networkID, "failed")
-	seedHistoryOpsJob(t, db, networkID, stuck, "dead", 1)
+	seedHistoryOpsJob(t, db, networkID, stuck, "failed", 1)
+	testutil.MustExec(t, db, `UPDATE deposit_wallets SET history_sync_failure_code = 'history_backfill_attempts_exhausted'
+		WHERE id = ?`, stuck)
+	refused := seedHistoryOpsWallet(t, db, networkID, "failed")
+	seedHistoryOpsJob(t, db, networkID, refused, "failed", 1)
 
 	status, err := ReadHistoryStatus(context.Background(), db)
 	if err != nil {
@@ -80,7 +85,7 @@ func TestDeadCountsOnlyWalletsNoNewerGenerationReplaced(t *testing.T) {
 	}
 	for _, network := range status.Networks {
 		if network.BlockchainID == networkID && (network.Dead != 1 || network.Completed != 1) {
-			t.Fatalf("counts = %+v, want 1 dead (only the wallet nothing walked again) and 1 completed", network)
+			t.Fatalf("counts = %+v, want 1 dead (only the wallet that spent its attempts) and 1 completed", network)
 		}
 	}
 }
@@ -89,7 +94,7 @@ func TestResumingAFailedWalletIsAuditedAndReversesOnlyTheFailure(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID := seedHistoryOpsNetwork(t, db)
 	walletID := seedHistoryOpsWallet(t, db, networkID, "failed")
-	seedHistoryOpsJob(t, db, networkID, walletID, "dead", 1)
+	seedHistoryOpsJob(t, db, networkID, walletID, "failed", 1)
 
 	result, err := ResumeWalletHistory(context.Background(), db, ResumeHistoryRequest{
 		DepositWalletID: walletID, Operator: "operator", Reason: "archive node provisioned",
@@ -112,14 +117,13 @@ func TestResumingAFailedWalletIsAuditedAndReversesOnlyTheFailure(t *testing.T) {
 	if deposit.HistorySyncStatus != models.DepositHistorySyncStatusPending {
 		t.Fatalf("history_sync_status = %q, want pending", deposit.HistorySyncStatus)
 	}
-	if deposit.HistorySyncFailureCode != nil || deposit.HistorySyncFailureMessage != nil ||
-		deposit.HistorySyncFailureRetryable != nil {
+	if deposit.HistorySyncFailureCode != nil || deposit.HistorySyncFailureMessage != nil {
 		t.Fatal("failure columns survived the resume; migration 1's CHECK ties them " +
 			"to the status, so a partial reset is a row the database would refuse")
 	}
 	var jobs int64
 	if err := db.Table("history_backfill_jobs").
-		Where("deposit_wallet_id = ? AND status = 'dead'", walletID).
+		Where("deposit_wallet_id = ? AND status = 'failed'", walletID).
 		Count(&jobs).Error; err != nil {
 		t.Fatalf("count terminal jobs: %v", err)
 	}
@@ -141,8 +145,8 @@ func TestResumingCancelsTheStaleGenerationsLiveJobs(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID := seedHistoryOpsNetwork(t, db)
 	walletID := seedHistoryOpsWallet(t, db, networkID, "failed")
-	seedHistoryOpsJob(t, db, networkID, walletID, "dead", 1)
-	seedHistoryOpsStreamJob(t, db, networkID, walletID, "sibling_stream", "retry", 1)
+	seedHistoryOpsJob(t, db, networkID, walletID, "failed", 1)
+	seedHistoryOpsStreamJob(t, db, networkID, walletID, "sibling_stream", "pending", 1)
 	// Another wallet's live job must survive.
 	otherID := seedHistoryOpsWallet(t, db, networkID, "pending")
 	seedHistoryOpsJob(t, db, networkID, otherID, "pending", 1)
@@ -170,8 +174,8 @@ func TestResumingCancelsTheStaleGenerationsLiveJobs(t *testing.T) {
 		t.Fatalf("read jobs: %v", err)
 	}
 	if len(jobs) != 2 || jobs[0].Stream != "sibling_stream" || jobs[0].Status != "cancelled" ||
-		jobs[1].Stream != "test_stream" || jobs[1].Status != "dead" {
-		t.Fatalf("jobs after the resume = %+v, want the retry sibling cancelled and the dead stream kept", jobs)
+		jobs[1].Stream != "test_stream" || jobs[1].Status != "failed" {
+		t.Fatalf("jobs after the resume = %+v, want the retry sibling cancelled and the failed stream kept", jobs)
 	}
 }
 
@@ -313,21 +317,18 @@ func seedHistoryOpsWallet(
 	attached := walletID
 	deposit := models.DepositWallet{
 		ID: walletID, BlockchainID: networkID, ExternalID: "hist-" + walletID.String(),
-		RequestedAddressType: addressType, ActualAddressType: &addressType,
-		Address: &address, WalletID: &attached,
+		ActualAddressType: &addressType,
+		Address:           &address, WalletID: &attached,
 		Status:      models.DepositWalletStatusActive,
-		MaxAttempts: 5, CompletedAt: &now,
 		RequestedBy: "history-ops-test", CreatedAt: now, UpdatedAt: now,
 	}
 	switch syncStatus {
 	case "failed":
 		code := "history_solana_ledger_floor_incomplete"
 		message := "Wallet history synchronization cannot verify this provider response."
-		retryable := false
 		deposit.HistorySyncStatus = models.DepositHistorySyncStatusFailed
 		deposit.HistorySyncFailureCode = &code
 		deposit.HistorySyncFailureMessage = &message
-		deposit.HistorySyncFailureRetryable = &retryable
 	case "completed":
 		deposit.HistorySyncStatus = models.DepositHistorySyncStatusCompleted
 		deposit.HistorySyncCompletedAt = &now
@@ -366,16 +367,16 @@ func seedHistoryOpsStreamJob(
 		if err := tx.Exec(`
 			INSERT INTO history_backfill_jobs (
 				id, wallet_id, blockchain_id, deposit_wallet_id,
-				provider, stream, generation, frozen_upper_boundary, boundary_captured_at,
+				provider, stream, generation, frozen_upper_boundary,
 				opaque_cursor, allowlist_revision, status, attempt_count, max_attempts,
 				next_attempt_at, last_error, last_error_at, completed_at
 			)
 			SELECT ?, deposit.wallet_id, deposit.blockchain_id,
 			       deposit.id, 'test_provider', ?, ?,
-			       '{"position":1}'::jsonb, clock_timestamp(), '{}'::jsonb, 1, ?, 0, 10,
-			       CASE WHEN ? IN ('pending','retry') THEN clock_timestamp() END,
+			       '{"position":1}'::jsonb, '{}'::jsonb, 1, ?, 0, 10,
+			       CASE WHEN ? = 'pending' THEN clock_timestamp() END,
 			       'history backfill failed with code history_test', clock_timestamp(),
-			       CASE WHEN ? IN ('completed','failed','dead','cancelled')
+			       CASE WHEN ? IN ('completed','failed','cancelled')
 			            THEN clock_timestamp() END
 			FROM deposit_wallets AS deposit
 			WHERE deposit.id = ?

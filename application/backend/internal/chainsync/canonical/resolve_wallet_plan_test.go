@@ -74,10 +74,10 @@ func requireOwnersResolvedByIndex(t *testing.T, wallets int, forceIndex bool) {
 	testutil.WithTriggersDisabled(t, db, "deposit_wallets", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO deposit_wallets (
-				id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type,
-				address, status, next_attempt_at, completed_at, requested_by
-			) SELECT gen_random_uuid(), ?, id, 'customer-' || index, 'default', 'default',
-			         address, 'active', NULL, now(), 'owner-plan-test'
+				id, blockchain_id, wallet_id, external_id, actual_address_type,
+				address, status, requested_by
+			) SELECT gen_random_uuid(), ?, id, 'customer-' || index, 'default',
+			         address, 'active', 'owner-plan-test'
 			    FROM wallets WHERE meta_id = ?`, blockchainID, metaID)
 	})
 	testutil.WithTriggersDisabled(t, db, "deposit_wallet_requested_assets", func(tx *gorm.DB) {

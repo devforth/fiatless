@@ -116,19 +116,17 @@ func seedActiveHistoryStatusWallet(
 	deposit := models.DepositWallet{
 		ID: walletID, BlockchainID: fixture.blockchainID,
 		WalletID: &walletID, ExternalID: "existing-status-" + walletID.String(),
-		RequestedAddressType: "evm_hex", ActualAddressType: &actualAddressType, Address: &address,
+		ActualAddressType: &actualAddressType, Address: &address,
 		Status: models.DepositWalletStatusActive, HistorySyncStatus: status,
-		AttemptCount: 1, MaxAttempts: 5, CompletedAt: &completedAt,
 		RequestedBy: "existing-wallet-cutover-test", CreatedAt: createdAt, UpdatedAt: createdAt,
 	}
 	switch status {
 	case models.DepositHistorySyncStatusCompleted:
 		deposit.HistorySyncCompletedAt = &completedAt
 	case models.DepositHistorySyncStatusFailed:
-		code, message, retryable := "history_terminal", "History already failed.", false
+		code, message := "history_terminal", "History already failed."
 		deposit.HistorySyncFailureCode = &code
 		deposit.HistorySyncFailureMessage = &message
-		deposit.HistorySyncFailureRetryable = &retryable
 	}
 	if err := fixture.db.Omit(clause.Associations).Create(&deposit).Error; err != nil {
 		t.Fatal(err)

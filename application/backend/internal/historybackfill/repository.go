@@ -160,7 +160,7 @@ var jobCandidateCTE = `
 			  AND (%s)
 			  AND ` + quarantine.Filter("job.id", "", quarantine.History) + `
 			  AND (
-				(job.status IN ('pending', 'retry') AND job.next_attempt_at <= ?)
+				(job.status = 'pending' AND job.next_attempt_at <= ?)
 				OR (job.status = 'running' AND job.lease_expires_at <= ?)
 			  )
 			ORDER BY COALESCE(job.next_attempt_at, job.lease_expires_at), job.created_at, job.id
@@ -219,10 +219,8 @@ func (s *SQLStore) Claim(
 		expiresAt := historyTime(now.Add(leaseDuration))
 		result := tx.Raw(headJobCTE+`
 			UPDATE history_backfill_jobs AS job
-			SET status = 'running', delivery_count = job.delivery_count + 1,
-				next_attempt_at = NULL, last_attempt_at = ?,
-				lease_owner = ?, lease_acquired_at = ?, lease_expires_at = ?,
-				updated_at = ?
+			SET status = 'running', delivery_count = job.delivery_count + 1, next_attempt_at = NULL,
+				lease_owner = ?, lease_acquired_at = ?, lease_expires_at = ?
 			FROM candidate
 			JOIN wallets AS wallet ON wallet.id = candidate.wallet_id
 			LEFT JOIN deposit_wallets AS deposit ON deposit.id = candidate.deposit_wallet_id
@@ -235,7 +233,7 @@ func (s *SQLStore) Claim(
 				job.allowlist_revision, job.attempt_count, job.delivery_count,
 				job.max_attempts, job.lease_owner, job.lease_acquired_at,
 				job.lease_expires_at, job.created_at
-		`, head.ID, now, owner, now, expiresAt, now).Scan(&claimed)
+		`, head.ID, owner, now, expiresAt).Scan(&claimed)
 		if result.Error != nil {
 			return fmt.Errorf("claim history backfill job: %w", result.Error)
 		}
@@ -286,10 +284,10 @@ func (s *SQLStore) Heartbeat(ctx context.Context, job Job, leaseDuration time.Du
 		}
 		result := tx.Exec(`
 			UPDATE history_backfill_jobs
-			SET lease_expires_at = ?, updated_at = ?
+			SET lease_expires_at = ?
 			WHERE id = ? AND status = 'running' AND lease_owner = ?
 			  AND lease_acquired_at = ? AND lease_expires_at > clock_timestamp()
-		`, historyTime(now.Add(leaseDuration)), now,
+		`, historyTime(now.Add(leaseDuration)),
 			job.ID, job.LeaseOwner, job.LeaseAcquiredAt)
 		if result.Error != nil {
 			return fmt.Errorf("heartbeat history backfill job: %w", result.Error)
@@ -325,17 +323,13 @@ func (s *SQLStore) CommitPage(ctx context.Context, job Job, page Page) error {
 		if err := s.writer.WriteHistoryPage(ctx, tx, job, page); err != nil {
 			return err
 		}
-		now, err := historyDatabaseTime(tx)
-		if err != nil {
-			return err
-		}
 		result := tx.Exec(`
 			UPDATE history_backfill_jobs
 			SET opaque_cursor = ?::jsonb, attempt_count = 0,
-				last_error = NULL, last_error_at = NULL, updated_at = ?
+				last_error = NULL, last_error_at = NULL
 			WHERE id = ? AND status = 'running' AND lease_owner = ?
 			  AND lease_acquired_at = ? AND lease_expires_at > clock_timestamp()
-		`, string(page.OpaqueCursor), now, job.ID, job.LeaseOwner, job.LeaseAcquiredAt)
+		`, string(page.OpaqueCursor), job.ID, job.LeaseOwner, job.LeaseAcquiredAt)
 		if result.Error != nil {
 			return fmt.Errorf("commit history page cursor: %w", result.Error)
 		}
@@ -371,11 +365,10 @@ func (s *SQLStore) Yield(ctx context.Context, job Job) error {
 		result := tx.Exec(`
 			UPDATE history_backfill_jobs
 			SET status = 'pending', next_attempt_at = ?, attempt_count = 0,
-				lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-				updated_at = ?
+				lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL
 			WHERE id = ? AND status = 'running' AND lease_owner = ?
 			  AND lease_acquired_at = ? AND lease_expires_at > clock_timestamp()
-		`, now, now, job.ID, job.LeaseOwner, job.LeaseAcquiredAt)
+		`, now, job.ID, job.LeaseOwner, job.LeaseAcquiredAt)
 		if result.Error != nil {
 			return fmt.Errorf("yield history backfill job: %w", result.Error)
 		}
@@ -398,11 +391,10 @@ func (s *SQLStore) Complete(ctx context.Context, job Job) error {
 		result := tx.Exec(`
 			UPDATE history_backfill_jobs
 			SET status = 'completed', next_attempt_at = NULL,
-				lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-				completed_at = ?, updated_at = ?
+				lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL, completed_at = ?
 			WHERE id = ? AND status = 'running' AND lease_owner = ?
 			  AND lease_acquired_at = ? AND lease_expires_at > clock_timestamp()
-		`, now, now, job.ID, job.LeaseOwner, job.LeaseAcquiredAt)
+		`, now, job.ID, job.LeaseOwner, job.LeaseAcquiredAt)
 		if result.Error != nil {
 			return fmt.Errorf("complete history backfill job: %w", result.Error)
 		}
@@ -435,8 +427,7 @@ func (s *SQLStore) Complete(ctx context.Context, job Job) error {
 		rows, err := subject.update(tx, `history_sync_status = 'completed',
 				history_sync_completed_at = ?,
 				history_sync_failure_code = NULL,
-				history_sync_failure_message = NULL,
-				history_sync_failure_retryable = NULL`,
+				history_sync_failure_message = NULL`,
 			[]any{now}, now, "history_sync_status IN ('pending', 'running')")
 		if err != nil {
 			return fmt.Errorf("complete wallet history: %w", err)
@@ -460,8 +451,7 @@ func unsynchronizedStreams(
 	if err := tx.Raw(`
 		SELECT COUNT(*) FILTER (WHERE newest.status <> 'completed') AS remaining,
 		       COUNT(*) FILTER (
-		           WHERE newest.status NOT IN
-		                 ('completed', 'failed', 'dead', 'cancelled')
+		           WHERE newest.status NOT IN ('completed', 'failed', 'cancelled')
 		       ) AS live
 		FROM (
 			SELECT DISTINCT ON (job.provider, job.stream) job.status
@@ -495,13 +485,13 @@ func (s *SQLStore) Retry(ctx context.Context, job Job, failure SafeError, delay 
 		nextAttempt := historyTime(now.Add(delay))
 		result := tx.Exec(`
 			UPDATE history_backfill_jobs
-			SET status = 'retry', attempt_count = attempt_count + ?,
+			SET status = 'pending', attempt_count = attempt_count + ?,
 				next_attempt_at = ?, lease_owner = NULL,
 				lease_acquired_at = NULL, lease_expires_at = NULL,
-				last_error = ?, last_error_at = ?, updated_at = ?
+				last_error = ?, last_error_at = ?
 			WHERE id = ? AND status = 'running' AND lease_owner = ?
 			  AND lease_acquired_at = ? AND lease_expires_at > clock_timestamp()
-		`, spent, nextAttempt, internalFailureText(failure), now, now,
+		`, spent, nextAttempt, internalFailureText(failure), now,
 			job.ID, job.LeaseOwner, job.LeaseAcquiredAt)
 		if result.Error != nil {
 			return fmt.Errorf("retry history backfill job: %w", result.Error)
@@ -523,7 +513,7 @@ func (s *SQLStore) Exhaust(ctx context.Context, job Job, failure SafeError) erro
 	failure.Code = "history_backfill_attempts_exhausted"
 	failure.PublicMessage = "Wallet history synchronization could not be completed."
 	failure.Retryable = false
-	return s.terminalFailure(ctx, job, failure, "dead")
+	return s.terminalFailure(ctx, job, failure, "failed")
 }
 
 func (s *SQLStore) terminalFailure(
@@ -545,10 +535,10 @@ func (s *SQLStore) terminalFailure(
 			UPDATE history_backfill_jobs
 			SET status = ?, attempt_count = attempt_count + ?, next_attempt_at = NULL,
 				lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-				last_error = ?, last_error_at = ?, completed_at = ?, updated_at = ?
+				last_error = ?, last_error_at = ?, completed_at = ?
 			WHERE id = ? AND status = 'running' AND lease_owner = ?
 			  AND lease_acquired_at = ? AND lease_expires_at > clock_timestamp()
-		`, status, increment, internalFailureText(failure), now, now, now,
+		`, status, increment, internalFailureText(failure), now, now,
 			job.ID, job.LeaseOwner, job.LeaseAcquiredAt)
 		if result.Error != nil {
 			return fmt.Errorf("terminally fail history backfill job: %w", result.Error)
@@ -628,9 +618,8 @@ func markHistoryFailed(tx *gorm.DB, job Job, failure SafeError, now time.Time) e
 
 func failHistoryStatus(tx *gorm.DB, subject statusRow, failure SafeError, now time.Time) (int64, error) {
 	return subject.update(tx, `history_sync_status = 'failed',
-			history_sync_failure_code = ?, history_sync_failure_message = ?,
-			history_sync_failure_retryable = ?, history_sync_completed_at = NULL`,
-		[]any{failure.Code, failure.PublicMessage, false}, now,
+			history_sync_failure_code = ?, history_sync_failure_message = ?, history_sync_completed_at = NULL`,
+		[]any{failure.Code, failure.PublicMessage}, now,
 		"history_sync_status IN ('pending', 'running')")
 }
 

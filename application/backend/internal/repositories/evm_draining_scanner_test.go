@@ -200,7 +200,7 @@ func insertDrainBlock(tx *gorm.DB, world *drainWorld, blockchainID uuid.UUID, po
 	block := models.ChainBlock{
 		ID: uuid.New(), BlockchainID: blockchainID, Position: position,
 		BlockHash: &hash, ParentHash: &parent, BlockTime: &blockTime,
-		Status: models.ChainBlockStatusCanonical, Finality: models.ChainFinalityProvisional,
+		Status:   models.ChainBlockStatusCanonical,
 		Metadata: datatypes.JSON([]byte(`{"stream":"live:evm:canonical:v1"}`)),
 	}
 	if err := tx.Omit(clause.Associations).Create(&block).Error; err != nil {

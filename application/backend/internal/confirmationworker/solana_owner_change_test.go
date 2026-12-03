@@ -98,9 +98,9 @@ func seedSolanaCustomers(t *testing.T) solanaCustomers {
 		depositID := uuid.New()
 		mustExec(t, db, `
 			INSERT INTO deposit_wallets (
-				id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type,
-				address, status, next_attempt_at, completed_at, requested_by
-			) VALUES (?, ?, ?, 'customer-a', 'solana_base58', 'solana_base58', ?, 'active', NULL, now(), 'owner-change-test')`,
+				id, blockchain_id, wallet_id, external_id, actual_address_type,
+				address, status, requested_by
+			) VALUES (?, ?, ?, 'customer-a', 'solana_base58', ?, 'active', 'owner-change-test')`,
 			depositID, f.blockchainID, walletID, address)
 		for _, asset := range []uuid.UUID{f.native, f.token} {
 			mustExec(t, db, `
@@ -127,8 +127,8 @@ func (f solanaCustomers) transaction(
 	blockHash := spelled(position)
 	blockID := uuid.New()
 	mustExec(t, f.db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'provisional')`,
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, ?, ?, ?, now(), 'canonical')`,
 		blockID, f.blockchainID, position, blockHash, spelled(position-1))
 	decoder, err := chainsolana.NewDecoder(chainsolana.Asset{ChainAssetID: f.native, Decimals: 9},
 		map[string]chainsolana.Asset{f.mint: {ChainAssetID: f.token, Decimals: 6}})

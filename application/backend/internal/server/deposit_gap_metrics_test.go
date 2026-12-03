@@ -29,9 +29,8 @@ func TestMetricsExportOpenDepositGapsAndUnreadWallets(t *testing.T) {
 			VALUES (?, ?, ?, ?, ?, now(), now())`, wallets[i], address, meta, i+1, fmt.Sprintf("m/44h/195h/0h/0/%d", i+1))
 		mustSeed(t, ownerDB, `
 			INSERT INTO deposit_wallets (
-				id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type, address, status,
-				next_attempt_at, completed_at, requested_by, history_sync_status, history_sync_completed_at
-			) VALUES (?, ?, ?, ?, 'default', 'default', ?, 'active', NULL, now(), 'metrics test', 'completed', now())`,
+				id, blockchain_id, wallet_id, external_id, actual_address_type, address, status, requested_by, history_sync_status, history_sync_completed_at
+			) VALUES (?, ?, ?, ?, 'default', ?, 'active', 'metrics test', 'completed', now())`,
 			wallets[i], network, wallets[i], fmt.Sprintf("customer-%d", i), address)
 	}
 	gap := func(wallet uuid.UUID, chain, counted string) uuid.UUID {

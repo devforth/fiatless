@@ -37,7 +37,6 @@ func FailExhausted(tx *gorm.DB, withdrawalID uuid.UUID, fence int64, owner strin
 		UPDATE withdrawals
 		   SET status = 'failed', failure_code = ?,
 		       failure_message = 'every delivery attempt was spent and no signed transaction reached the chain',
-		       failure_retryable = FALSE,
 		       next_attempt_at = NULL, tx_hash = NULL, broadcast_at = NULL,
 		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
 		       last_error = ?, last_error_at = clock_timestamp(),

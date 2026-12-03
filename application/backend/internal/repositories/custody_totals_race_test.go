@@ -55,11 +55,10 @@ func TestTwoWritersAtOnceKeepEachCustodyTotal(t *testing.T) {
 				hash := fmt.Sprintf("%064x", 0xace0+index)
 				testutil.MustExec(t, db, `
 					INSERT INTO chain_transactions (
-						id, blockchain_id, tx_hash, inclusion_position, state, effective_policy_id, effective_policy_version,
-						confirmation_mode, required_confirmation_count, current_confirmation_count,
+						id, blockchain_id, tx_hash, inclusion_position, state, effective_policy_id, effective_policy_version, required_confirmation_count, current_confirmation_count,
 						remaining_confirmation_count, progress_percent, required_position, confirmation_calculated_at,
 						scanner_stale)
-					VALUES (?, ?, ?, 3, 'confirming', ?, ?, 'count', 2, 1, 1, 50, 4, now(), false)`,
+					VALUES (?, ?, ?, 3, 'confirming', ?, ?, 2, 1, 1, 50, 4, now(), false)`,
 					tx, network, hash, policy, version)
 				testutil.MustExec(t, db, `
 					INSERT INTO chain_events (

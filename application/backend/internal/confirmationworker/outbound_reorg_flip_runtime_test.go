@@ -28,8 +28,8 @@ func observeRevertedEVMInclusion(
 	confirmationworker.MustExec(t, db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
+			status, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', now(), now())`,
 		blockID, blockchainID, position, blockHash, parentHash)
 	policyID, required, version := confirmationworker.ConfirmationPolicyHead(t, db, blockchainID)
 	txID, feeEventID := uuid.New(), uuid.New()
@@ -37,12 +37,11 @@ func observeRevertedEVMInclusion(
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
 			inclusion_block_hash, state, succeeded, sender_address, recipient_address,
-			fee, raw_fee, effective_policy_id, effective_policy_version,
-			confirmation_mode, required_confirmation_count, current_confirmation_count,
+			fee, raw_fee, effective_policy_id, effective_policy_version, required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, ?, 'confirmed', false, ?, ?, 0.000021, '21000000000000',
-			?, ?, 'count', ?, ?, 0, 100, now(), now(), false, now(), now())`,
+			?, ?, ?, ?, 0, 100, now(), now(), false, now(), now())`,
 		txID, blockchainID, prepared.TxHash, blockID, position, blockHash,
 		sender, evmLaneDestination, policyID, version, required, required)
 	confirmationworker.MustExec(t, db, `
@@ -210,7 +209,7 @@ func TestTheReorgCaseDoorEndsAChangedOutcomesCaseWithItsSettlementRestored(t *te
 		err := runtime.Exec(`
 			UPDATE withdrawals
 			   SET status = 'failed', failure_code = 'protocol_execution_failed', failure_message = 'late',
-			       failure_retryable = FALSE, completed_at = clock_timestamp(), updated_at = clock_timestamp()
+			       completed_at = clock_timestamp(), updated_at = clock_timestamp()
 			 WHERE id = ?`, payout.lane.withdrawalID).Error
 		testutil.RequireRefusal(t, err, "55000", "terminal withdrawal is immutable",
 			"fail a payout whose changed outcome's case the door ended")

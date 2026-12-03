@@ -125,7 +125,7 @@ func seedSolanaNetworkWithMint(t *testing.T, db *gorm.DB, mint string) (networkI
 	}
 	policyID, required := uuid.New(), int64(1)
 	seed(&models.ConfirmationPolicy{ID: policyID, BlockchainID: networkID, Version: 1,
-		Mode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &required, CreatedBy: "token-only-test",
+		RequiredConfirmationCount: &required, CreatedBy: "token-only-test",
 		ChangeReason: "token-only fixture", ActivatedAt: now, CreatedAt: now})
 	seed(&models.ConfirmationPolicyHead{BlockchainID: networkID, PolicyID: policyID, PolicyVersion: 1,
 		CreatedAt: now})

@@ -46,9 +46,9 @@ func TestAnOutsideMoveFromACustomerToTheTreasuryReadsItsFeeAsASweepDoes(t *testi
 			f := seedTreasuryNetwork(t, segwitTreasury)
 			mustExec(t, f.db, `
 				INSERT INTO deposit_wallets (
-					id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type,
-					address, status, next_attempt_at, completed_at, requested_by
-				) VALUES (?, ?, ?, 'customer-moved', 'bech32', 'bech32', ?, 'active', NULL, now(), 'outside-move-test')`,
+					id, blockchain_id, wallet_id, external_id, actual_address_type,
+					address, status, requested_by
+				) VALUES (?, ?, ?, 'customer-moved', 'bech32', ?, 'active', 'outside-move-test')`,
 				uuid.New(), f.blockchainID, f.oursWalletID, f.network.ours)
 			f.record(t, treasuryTransaction{position: 30, effects: []treasuryEffect{
 				{address: f.network.foreign, amount: "-0.02"},
@@ -91,9 +91,9 @@ func TestAnOutsideMoveIsAskedOncePerTransactionWhateverItsTreasuryOutputs(t *tes
 	f := seedTreasuryNetwork(t, segwitTreasury)
 	mustExec(t, f.db, `
 		INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type,
-			address, status, next_attempt_at, completed_at, requested_by
-		) VALUES (?, ?, ?, 'customer-paid', 'bech32', 'bech32', ?, 'active', NULL, now(), 'outside-move-test')`,
+			id, blockchain_id, wallet_id, external_id, actual_address_type,
+			address, status, requested_by
+		) VALUES (?, ?, ?, 'customer-paid', 'bech32', ?, 'active', 'outside-move-test')`,
 		uuid.New(), f.blockchainID, f.oursWalletID, f.network.ours)
 	moved, _ := f.record(t, treasuryTransaction{position: 40, pending: true, effects: []treasuryEffect{
 		{address: f.network.foreign, amount: "-2.5"},

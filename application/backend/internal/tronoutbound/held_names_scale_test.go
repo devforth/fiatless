@@ -19,11 +19,11 @@ func (f adoptionFixture) outflowIncident(t *testing.T, assetID uuid.UUID, amount
 	mustExec(t, f.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state, succeeded,
-			sender_address, recipient_address, effective_policy_id, effective_policy_version, confirmation_mode,
+			sender_address, recipient_address, effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count, remaining_confirmation_count, progress_percent,
 			required_position, confirmed_at, confirmation_calculated_at, scanner_stale, created_at, updated_at
 		) SELECT ?, block.blockchain_id, 'held-names-outflow', block.id, 1, block.block_hash, 'confirmed', true, ?, ?,
-		         policy.id, policy.version, 'count', policy.required_confirmation_count,
+		         policy.id, policy.version, policy.required_confirmation_count,
 		         policy.required_confirmation_count, 0, 100, policy.required_confirmation_count, now(), now(), false,
 		         now(), now()
 		    FROM chain_blocks AS block

@@ -47,8 +47,8 @@ func (f adoptionFixture) landAt(t *testing.T, txHash string, feeSun, position in
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
+			status, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', now(), now())`,
 		blockID, f.blockchainID, position, blockHash, "0x"+strings.Repeat("7e", 32))
 	var policyID uuid.UUID
 	var required, version int
@@ -65,12 +65,12 @@ func (f adoptionFixture) landAt(t *testing.T, txHash string, feeSun, position in
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
 			inclusion_block_hash, state, succeeded, sender_address, fee, raw_fee,
-			effective_policy_id, effective_policy_version, confirmation_mode,
+			effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, ?, 'confirmed', true, ?, ?::numeric, ?,
-			?, ?, 'count', ?, ?, 0, 100, now(), now(), false, now(), now())`,
+			?, ?, ?, ?, 0, 100, now(), now(), false, now(), now())`,
 		txID, f.blockchainID, txHash, blockID, position, blockHash,
 		f.signer.Address(), feeDisplay, strconv.FormatInt(feeSun, 10), policyID,
 		version, required, required)

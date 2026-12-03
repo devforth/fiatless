@@ -100,9 +100,9 @@ func seedEVMCustomersOn(t *testing.T, reference string) evmCustomers {
 		}
 		mustExec(t, db, `
 			INSERT INTO deposit_wallets (
-				id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type,
-				address, status, next_attempt_at, completed_at, requested_by
-			) VALUES (?, ?, ?, ?, 'evm_hex', 'evm_hex', ?, 'active', NULL, now(), 'own-spend-test')`,
+				id, blockchain_id, wallet_id, external_id, actual_address_type,
+				address, status, requested_by
+			) VALUES (?, ?, ?, ?, 'evm_hex', ?, 'active', 'own-spend-test')`,
 			wallet.deposit, f.blockchainID, wallet.id, "customer-"+strings.ToLower(wallet.address[2:4]), wallet.address)
 		for _, asset := range []uuid.UUID{f.native, f.token} {
 			mustExec(t, db, `
@@ -145,8 +145,8 @@ func (f evmCustomers) call(
 	const position = 100
 	blockID := uuid.New()
 	mustExec(t, f.db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'provisional')`,
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, ?, ?, ?, now(), 'canonical')`,
 		blockID, f.blockchainID, position, blockHash, "0x"+strings.Repeat("cd", 32))
 
 	decoder, err := chainevm.NewDecoder(chainevm.Asset{ChainAssetID: f.native, Decimals: 18},

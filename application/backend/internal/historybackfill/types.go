@@ -293,8 +293,8 @@ type Adapter interface {
 	FetchPage(context.Context, Job) (Page, error)
 }
 
-// Store: every mutator fences on job ID, LeaseOwner, LeaseAcquiredAt and a live lease. Exhaust
-// writes 'dead' when a retryable failure spends the budget; Fail writes 'failed'.
+// Store: every mutator fences on job ID, LeaseOwner, LeaseAcquiredAt and a live lease. Fail and Exhaust write
+// 'failed'; Exhaust names history_backfill_attempts_exhausted when a retryable failure spends the budget.
 type Store interface {
 	Claim(context.Context, string, []AdapterKey, time.Duration) (*Job, error)
 	Heartbeat(context.Context, Job, time.Duration) error

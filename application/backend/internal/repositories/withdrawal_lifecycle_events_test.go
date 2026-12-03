@@ -157,7 +157,7 @@ func TestAWithdrawalEventCannotOutliveARolledBackTransition(t *testing.T) {
 		if err := tx.Exec(`
 			UPDATE withdrawals
 			   SET status = 'failed', failure_code = 'rolled_back',
-			       failure_message = 'rolled back', failure_retryable = false,
+			       failure_message = 'rolled back',
 			       next_attempt_at = NULL,
 			       completed_at = clock_timestamp(), updated_at = clock_timestamp()
 			 WHERE id = ?`, withdrawalID).Error; err != nil {
@@ -183,7 +183,7 @@ func TestAWithdrawalEventCannotOutliveARolledBackTransition(t *testing.T) {
 		return tx.Exec(`
 			UPDATE withdrawals
 			   SET status = 'failed', failure_code = 'committed',
-			       failure_message = 'committed', failure_retryable = false,
+			       failure_message = 'committed',
 			       next_attempt_at = NULL,
 			       completed_at = clock_timestamp(), updated_at = clock_timestamp()
 			 WHERE id = ?`, withdrawalID).Error
@@ -278,7 +278,7 @@ func TestTheRuntimeRoleCanWriteLifecycleEvents(t *testing.T) {
 		if err := runtime.Exec(`
 			UPDATE withdrawals
 			   SET status = 'failed', failure_code = 'runtime_role_test',
-			       failure_message = 'runtime role test', failure_retryable = false,
+			       failure_message = 'runtime role test',
 			       next_attempt_at = NULL,
 			       completed_at = clock_timestamp(), updated_at = clock_timestamp()
 			 WHERE id = ?`, withdrawalID).Error; err != nil {

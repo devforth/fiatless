@@ -179,7 +179,6 @@ func (w *Writer) PersistConflict(ctx context.Context, conflict *ContentConflictE
 		ObservedSource:       conflict.ObservedSource,
 		IncumbentContentHash: append([]byte(nil), conflict.IncumbentContentHash[:]...),
 		ObservedContentHash:  append([]byte(nil), conflict.ObservedContentHash[:]...),
-		Status:               models.ChainIngestConflictStatusOpen,
 		Details:              datatypes.JSON(details),
 	}
 	// detected_at uses the column default: a Go-stamped time vs clock_timestamp() is a two-clock bug.
@@ -391,7 +390,6 @@ type assetSpec struct {
 type policySnapshot struct {
 	ID                        uuid.UUID
 	Version                   int64
-	Mode                      models.ConfirmationPolicyMode
 	RequiredConfirmationCount *int64
 }
 
@@ -1007,7 +1005,6 @@ func loadPolicySnapshot(tx *gorm.DB, blockchainID uuid.UUID) (policySnapshot, er
 	result := tx.Raw(`
 		SELECT policy.id,
 		       policy.version,
-		       policy.mode,
 		       policy.required_confirmation_count
 		  FROM confirmation_policy_heads AS head
 		  JOIN confirmation_policies AS policy
@@ -1022,10 +1019,6 @@ func loadPolicySnapshot(tx *gorm.DB, blockchainID uuid.UUID) (policySnapshot, er
 	}
 	if result.RowsAffected != 1 || snapshot.ID == uuid.Nil {
 		return policySnapshot{}, fmt.Errorf("%w: blockchain %s has no active confirmation policy", ErrInvalidBatch, blockchainID)
-	}
-	if snapshot.Mode != models.ConfirmationPolicyModeCount {
-		return policySnapshot{}, fmt.Errorf("%w: blockchain %s confirms by %q; count is the only mode",
-			ErrInvalidBatch, blockchainID, snapshot.Mode)
 	}
 	return snapshot, nil
 }
@@ -1047,7 +1040,6 @@ func newTransactionRecord(
 		Succeeded:                incoming.Succeeded,
 		EffectivePolicyID:        policy.ID,
 		EffectivePolicyVersion:   policy.Version,
-		ConfirmationMode:         policy.Mode,
 		ConfirmationCalculatedAt: now,
 		ScannerStale:             true,
 		Fee:                      incoming.Fee,

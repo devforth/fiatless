@@ -87,9 +87,9 @@ func seedReanchor(t *testing.T) *reanchorFixture {
 			metadata = `{"stream":"live:evm:canonical:v1","trace_method":"trace_block"}`
 		}
 		testutil.MustExec(t, db, `
-			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality,
+			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status,
 			                          metadata)
-			VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized', ?::jsonb)`,
+			VALUES (?, ?, ?, ?, ?, now(), 'canonical', ?::jsonb)`,
 			tipID, f.network, position, f.chain.Hash(position).Hex(), f.chain.Hash(position-1).Hex(), metadata)
 	}
 	// A deposit the scanner recorded before the wedge: the archive must return it for its logs to count.
@@ -115,11 +115,11 @@ func (f *reanchorFixture) recordTransfer(t *testing.T, position uint64, logIndex
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state, succeeded,
-			effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+			effective_policy_id, effective_policy_version, required_confirmation_count,
 			current_confirmation_count, remaining_confirmation_count, progress_percent, required_position, confirmed_at,
 			confirmation_calculated_at, scanner_stale, scanner_lag, created_at, updated_at
 		) SELECT ?, block.blockchain_id, ?, block.id, block.position, block.block_hash, 'confirmed', true,
-		         head.policy_id, policy.version, 'count', 1, 1, 0, 100, block.position, now(), now(), false, 0, now(), now()
+		         head.policy_id, policy.version, 1, 1, 0, 100, block.position, now(), now(), false, 0, now(), now()
 		    FROM chain_blocks AS block
 		    JOIN confirmation_policy_heads AS head ON head.blockchain_id = block.blockchain_id
 		    JOIN confirmation_policies AS policy ON policy.id = head.policy_id
@@ -236,11 +236,10 @@ func TestReanchorMovesAWedgedScannerPastAProvenEmptyGap(t *testing.T) {
 		ID         uuid.UUID `gorm:"column:id"`
 		ParentHash string    `gorm:"column:parent_hash"`
 		Status     string    `gorm:"column:status"`
-		Finality   string    `gorm:"column:finality"`
 		Metadata   string    `gorm:"column:metadata"`
 	}
 	if err := f.db.Raw(`
-		SELECT block.id, block.parent_hash, block.status, block.finality, block.metadata::text AS metadata
+		SELECT block.id, block.parent_hash, block.status, block.metadata::text AS metadata
 		  FROM chain_blocks AS block
 		  JOIN chain_sync_checkpoints AS checkpoint ON checkpoint.last_block_id = block.id
 		 WHERE checkpoint.id = ? AND block.position = ? AND block.block_hash = ?`,
@@ -252,7 +251,7 @@ func TestReanchorMovesAWedgedScannerPastAProvenEmptyGap(t *testing.T) {
 		t.Fatalf("anchor metadata %q: %v", anchor.Metadata, err)
 	}
 	if anchor.ID != result.AnchorBlockID || anchor.ParentHash != f.chain.Hash(reanchorAnchor-1).Hex() ||
-		anchor.Status != "canonical" || anchor.Finality != "finalized" || metadata["stream"] != chainevm.Stream ||
+		anchor.Status != "canonical" || metadata["stream"] != chainevm.Stream ||
 		metadata["bootstrap_anchor"] != true || metadata["reanchored_from"] != float64(reanchorTip+1) ||
 		metadata[chainevm.TraceMethodKey] != "trace_block" {
 		t.Fatalf("anchor block = %+v (result block %s)", anchor, result.AnchorBlockID)

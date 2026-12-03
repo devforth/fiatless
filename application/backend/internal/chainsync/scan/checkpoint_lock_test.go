@@ -50,8 +50,8 @@ func requireConfirmations(t *testing.T, fixture scannerFixture, count int64) {
 	version := head.PolicyVersion + 1
 	if err := fixture.db.Omit(clause.Associations).Create(&models.ConfirmationPolicy{
 		ID: head.PolicyID, BlockchainID: fixture.blockchainID, Version: version,
-		Mode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &count,
-		CreatedBy: "evm-live-test", ChangeReason: "test policy", CreatedAt: now, ActivatedAt: now,
+		RequiredConfirmationCount: &count,
+		CreatedBy:                 "evm-live-test", ChangeReason: "test policy", CreatedAt: now, ActivatedAt: now,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}

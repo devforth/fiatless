@@ -28,7 +28,7 @@ func TestAnIncludedButFailedTronTransactionDoesNotPay(t *testing.T) {
 		SELECT count(*) FROM withdrawals
 		 WHERE id = ? AND status = 'failed'
 		   AND failure_code = 'protocol_execution_failed'
-		   AND btrim(failure_message) <> '' AND failure_retryable = FALSE
+		   AND btrim(failure_message) <> ''
 		   AND completed_at IS NOT NULL AND tx_hash = ?
 	`, fixture.withdrawalID, prepared.TxHash); got != 1 {
 		t.Fatal("the failed transfer did not end failed with a stated reason")

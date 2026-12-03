@@ -21,18 +21,15 @@ func TestATagCountsOnlyAtTheCanonicalBlockOfItsPosition(t *testing.T) {
 		fixture.source.heads = Heads{Observed: Head{Position: 3, Hash: hash3}, Safe: safe, Finalized: finalized,
 			ObservedAt: fixture.source.heads.ObservedAt}
 	}
-	finalityAtBlock := func(position int64) (string, string) {
+	// A block's finality is its events'.
+	finalityAtBlock := func(position int64) string {
 		t.Helper()
-		var block, event string
-		if err := fixture.db.Raw(`SELECT finality FROM chain_blocks WHERE blockchain_id = ? AND position = ?
-			AND status = 'canonical'`, fixture.blockchainID, position).Row().Scan(&block); err != nil {
-			t.Fatal(err)
-		}
+		var event string
 		if err := fixture.db.Raw(`SELECT COALESCE(max(finality), '-') FROM chain_events WHERE blockchain_id = ?
 			AND block_position = ?`, fixture.blockchainID, position).Row().Scan(&event); err != nil {
 			t.Fatal(err)
 		}
-		return block, event
+		return event
 	}
 
 	// Safe at block 3, not yet held while block 2 commits; finalized at 2 with another branch's hash.
@@ -42,12 +39,8 @@ func TestATagCountsOnlyAtTheCanonicalBlockOfItsPosition(t *testing.T) {
 			t.Fatalf("step %d: %+v %v", step, result, err)
 		}
 	}
-	if block, event := finalityAtBlock(2); block != string(models.ChainFinalityProvisional) ||
-		event != string(models.ChainFinalityProvisional) {
-		t.Fatalf("block 2 committed as %s with its events %s, want provisional: no tag bound it", block, event)
-	}
-	if block, _ := finalityAtBlock(3); block != string(models.ChainFinalityConfirmed) {
-		t.Fatalf("block 3 committed as %s, want confirmed by the safe tag its own hash binds", block)
+	if event := finalityAtBlock(2); event != string(models.ChainFinalityProvisional) {
+		t.Fatalf("block 2's events committed %s, want provisional: no tag bound it", event)
 	}
 	checkpoint := fixture.checkpoint(t)
 	if checkpoint.SafePosition == nil || *checkpoint.SafePosition != 3 || checkpoint.FinalizedPosition != nil ||

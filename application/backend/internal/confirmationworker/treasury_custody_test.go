@@ -316,7 +316,7 @@ func TestAPayoutInFlightBlocksTheCountAndNamesItself(t *testing.T) {
 				mustExec(t, f.db, `
 					UPDATE withdrawals
 					   SET status = 'failed', failure_code = ?, failure_message = 'it failed',
-					       failure_retryable = false, completed_at = clock_timestamp(), updated_at = clock_timestamp()
+					       completed_at = clock_timestamp(), updated_at = clock_timestamp()
 					 WHERE id = ?`, test.failure, lane.withdrawalID)
 			}
 			var evaluation treasurycustody.Evaluation

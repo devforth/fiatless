@@ -85,8 +85,8 @@ func canonicalNetwork(t *testing.T, db *gorm.DB, family networkFamily) (blockcha
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, 1, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
+			status, created_at, updated_at
+		) VALUES (?, ?, 1, ?, ?, now(), 'canonical', now(), now())`,
 		blockID, blockchainID, blockHash, "0x"+strings.Repeat("cd", 32))
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_sync_checkpoints (

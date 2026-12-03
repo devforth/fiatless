@@ -116,8 +116,8 @@ func seedDrainPolicy(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) uuid.UUI
 	required := int64(drainRequired)
 	policy := models.ConfirmationPolicy{
 		ID: uuid.New(), BlockchainID: blockchainID, Version: 1,
-		Mode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &required,
-		CreatedBy: "drain-test", ChangeReason: "BSC count policy", ActivatedAt: now, CreatedAt: now,
+		RequiredConfirmationCount: &required,
+		CreatedBy:                 "drain-test", ChangeReason: "BSC count policy", ActivatedAt: now, CreatedAt: now,
 	}
 	if err := db.Omit(clause.Associations).Create(&policy).Error; err != nil {
 		t.Fatalf("create the drain policy: %v", err)
@@ -188,8 +188,8 @@ func (f *drainFixture) confirmDeposit(
 		InclusionBlockID: &block.ID, InclusionPosition: &position, InclusionBlockHash: block.BlockHash,
 		State: models.ChainTransactionStateConfirmed, Succeeded: &succeeded,
 		EffectivePolicyID: f.policyID, EffectivePolicyVersion: 1,
-		ConfirmationMode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &required,
-		CurrentConfirmationCount: &current, RemainingConfirmationCount: &remaining, ProgressPercent: &progress,
+		RequiredConfirmationCount: &required,
+		CurrentConfirmationCount:  &current, RemainingConfirmationCount: &remaining, ProgressPercent: &progress,
 		RequiredPosition: &requiredPosition, ProcessedPosition: &processed,
 		ConfirmationCalculatedAt: now, ScannerLag: &lag, ConfirmedAt: &now,
 		Metadata: datatypes.JSON([]byte(`{}`)), CreatedAt: now, UpdatedAt: now,

@@ -22,11 +22,11 @@ func (f *outboundFixture) agedCoins(t *testing.T, address string, count int, sat
 	mustExec(t, f.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state,
-			effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+			effective_policy_id, effective_policy_version, required_confirmation_count,
 			current_confirmation_count, remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at)
 		SELECT ?, blockchain_id, encode(sha256(?::text::bytea), 'hex'), inclusion_block_id, inclusion_position,
-		       inclusion_block_hash, 'confirmed', effective_policy_id, effective_policy_version, 'count', 1, 1, 0, 100,
+		       inclusion_block_hash, 'confirmed', effective_policy_id, effective_policy_version, 1, 1, 0, 100,
 		       stamp.at, now(), false, stamp.at, now()
 		  FROM chain_transactions, (SELECT now() - make_interval(secs => ?) AS at) AS stamp
 		 WHERE id = ?`, creator, creator.String(), ago.Seconds(), f.chainTxID)
@@ -47,11 +47,11 @@ func (f *outboundFixture) revertedCoin(t *testing.T, address string, ago time.Du
 	creator := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_transactions (
-			id, blockchain_id, tx_hash, state, effective_policy_id, effective_policy_version, confirmation_mode,
+			id, blockchain_id, tx_hash, state, effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count, remaining_confirmation_count, progress_percent,
 			confirmed_at, reverted_at, confirmation_calculated_at, scanner_stale, created_at, updated_at)
 		SELECT ?, blockchain_id, encode(sha256(?::text::bytea), 'hex'), 'reverted', effective_policy_id,
-		       effective_policy_version, 'count', 1, 0, 1, 0, stamp.at, stamp.at, now(), false, stamp.at, now()
+		       effective_policy_version, 1, 0, 1, 0, stamp.at, stamp.at, now(), false, stamp.at, now()
 		  FROM chain_transactions, (SELECT now() - make_interval(secs => ?) AS at) AS stamp
 		 WHERE id = ?`, creator, creator.String(), ago.Seconds(), f.chainTxID)
 	mustExec(t, f.db, `
@@ -203,12 +203,12 @@ func TestTheDepositBacklogFitsTheScrapeUnderADustStorm(t *testing.T) {
 	mustExec(t, f.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state,
-			effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+			effective_policy_id, effective_policy_version, required_confirmation_count,
 			current_confirmation_count, remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at)
 		SELECT gen_random_uuid(), blockchain_id, encode(sha256(i::text::bytea), 'hex'), inclusion_block_id,
 		       inclusion_position, inclusion_block_hash, 'confirmed', effective_policy_id, effective_policy_version,
-		       'count', 1, 1, 0, 100, now(), now(), false, now(), now()
+		       1, 1, 0, 100, now(), now(), false, now(), now()
 		  FROM chain_transactions, generate_series(1, 2000) AS i WHERE id = ?`, f.chainTxID)
 	worker := f.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 20})
 	if err := worker.OpenSweep(context.Background(), f.sweepNetwork(), f.sweepSettings()); err != nil {

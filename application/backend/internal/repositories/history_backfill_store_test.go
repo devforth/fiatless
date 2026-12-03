@@ -271,8 +271,7 @@ func TestHistorySQLStoreFencesLeaseAndRedactsTerminalFailure(t *testing.T) {
 	}
 	if deposit.HistorySyncStatus != models.DepositHistorySyncStatusFailed ||
 		deposit.HistorySyncFailureCode == nil || *deposit.HistorySyncFailureCode != failure.Code ||
-		deposit.HistorySyncFailureMessage == nil || *deposit.HistorySyncFailureMessage != failure.PublicMessage ||
-		deposit.HistorySyncFailureRetryable == nil || *deposit.HistorySyncFailureRetryable {
+		deposit.HistorySyncFailureMessage == nil || *deposit.HistorySyncFailureMessage != failure.PublicMessage {
 		t.Fatalf("safe deposit history failure = %#v", deposit)
 	}
 }

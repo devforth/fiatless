@@ -118,7 +118,7 @@ func settleCandidate(tx *gorm.DB, candidate settlementCandidate, owner string) e
 		statement = `
 			UPDATE withdrawals
 			   SET status = 'failed', failure_code = ?, failure_message = ?,
-			       failure_retryable = FALSE, completed_at = ?, updated_at = ?
+			       completed_at = ?, updated_at = ?
 			 WHERE id = ? AND status = 'confirming'
 		`
 		arguments = []any{outbound.ProtocolExecutionFailed, outbound.UndeliveredMessage(ruled), now, now,

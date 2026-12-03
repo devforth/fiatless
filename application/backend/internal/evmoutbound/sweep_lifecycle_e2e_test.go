@@ -163,8 +163,8 @@ func seedSweepLifecycleFixture(t *testing.T) *sweepFixture {
 	f := &sweepFixture{preparationFixture: seedOutboundLifecycleFixture(t)}
 	anchor := outboundLifecycleAnchorHeader()
 	testutil.MustExec(t, f.db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, status, finality)
-		VALUES (gen_random_uuid(), ?, ?, ?, ?, 'canonical', 'confirmed')`, f.blockchainID, outboundLifecycleAnchor-1,
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, status, block_time)
+		VALUES (gen_random_uuid(), ?, ?, ?, ?, 'canonical', now())`, f.blockchainID, outboundLifecycleAnchor-1,
 		strings.ToLower(anchor.ParentHash.Hex()), strings.ToLower(common.HexToHash("0x0fff").Hex()))
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_sweep_policies (

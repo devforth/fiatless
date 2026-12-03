@@ -59,9 +59,8 @@ func TestADroppedSolanaSendWithNoAttemptsLeftFailsAndReleasesTheHolds(t *testing
 		t.Fatalf("recover a dropped send with no attempts left: %v", err)
 	}
 	if got := f.scalar(t, `
-		SELECT status || ' ' || failure_code || ' retryable=' || failure_retryable::text
-		    || ' hash=' || COALESCE(tx_hash, '-')
-		  FROM withdrawals WHERE id = ?`, f.withdrawalID); got != "failed attempts_exhausted retryable=false hash=-" {
+		SELECT status || ' ' || failure_code || ' hash=' || COALESCE(tx_hash, '-')
+		  FROM withdrawals WHERE id = ?`, f.withdrawalID); got != "failed attempts_exhausted hash=-" {
 		t.Fatalf("withdrawal after recovery = %q, want failed as attempts_exhausted with no hash", got)
 	}
 	if got := f.scalar(t, `

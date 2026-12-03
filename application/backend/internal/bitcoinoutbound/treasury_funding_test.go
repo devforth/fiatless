@@ -33,10 +33,10 @@ func (f *outboundFixture) openTreasuryBranch(t *testing.T) {
 		if err := tx.Exec(`
 			INSERT INTO history_backfill_jobs (
 				id, wallet_id, blockchain_id, deposit_wallet_id, provider, stream, generation,
-				frozen_upper_boundary, boundary_captured_at, opaque_cursor, allowlist_revision, status,
-				attempt_count, delivery_count, max_attempts, completed_at, created_at, updated_at
-			) VALUES (?, ?, ?, NULL, 'esplora', 'bitcoin_address', 1, '{"position": 5}'::jsonb, now(),
-				'{}'::jsonb, 1, 'completed', 1, 1, 4, now(), now() - interval '1 hour', now())`,
+				frozen_upper_boundary, opaque_cursor, allowlist_revision, status,
+				attempt_count, delivery_count, max_attempts, completed_at, created_at
+			) VALUES (?, ?, ?, NULL, 'esplora', 'bitcoin_address', 1, '{"position": 5}'::jsonb,
+				'{}'::jsonb, 1, 'completed', 1, 1, 4, now(), now() - interval '1 hour')`,
 			jobID, walletID, f.blockchainID).Error; err != nil {
 			return err
 		}
@@ -94,8 +94,8 @@ func (f *outboundFixture) landSpend(
 	blockHash := strings.Repeat("e", 62) + strconv.FormatInt(int64(10+f.spends), 16)
 	blockID := uuid.New()
 	mustExec(t, f.db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized')`,
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, ?, ?, ?, now(), 'canonical')`,
 		blockID, f.blockchainID, position, blockHash, strings.Repeat("f", 64))
 	var policyID uuid.UUID
 	if err := f.db.Raw(`SELECT policy_id FROM confirmation_policy_heads WHERE blockchain_id = ?`,
@@ -106,10 +106,10 @@ func (f *outboundFixture) landSpend(
 	mustExec(t, f.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash,
-			state, succeeded, effective_policy_id, effective_policy_version, confirmation_mode,
+			state, succeeded, effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
 			progress_percent, confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, 'detected', true, ?, 1, 'count', 1, 0, 1, 0, now(), false, now(), now())`,
+		) VALUES (?, ?, ?, ?, ?, ?, 'detected', true, ?, 1, 1, 0, 1, 0, now(), false, now(), now())`,
 		txRowID, f.blockchainID, txid, blockID, position, blockHash, policyID)
 	mustExec(t, f.db, `
 		INSERT INTO chain_events (

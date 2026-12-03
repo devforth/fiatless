@@ -3,15 +3,11 @@ package repositories_test
 import (
 	"strings"
 	"testing"
-	"time"
 
-	"fiatless/internal/models"
 	"fiatless/internal/sqlfrag"
 	"fiatless/internal/testutil"
 
-	"github.com/google/uuid"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // The spend gate's admitted reservation still stops at the signing-lease guard, which runs after it.
@@ -36,8 +32,6 @@ func TestTheHealthyRuleAcceptsALagOnlyInsideTheConfirmationCount(t *testing.T) {
 		{name: "stale", lag: lagOf(0), set: `scanner_stale = true`},
 		{name: "halted", lag: lagOf(0), set: `halted_at = now(), halt_reason = 'test halt'`},
 		{name: "a failed step", lag: lagOf(0), set: `last_error = 'read_block_failed'`},
-		{name: "a policy that confirms by tag", lag: lagOf(1), policy: seedSafeTagPolicy},
-		{name: "a tag policy at the head", lag: lagOf(0), policy: seedSafeTagPolicy, healthy: true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -135,27 +129,32 @@ func TestTheRuntimeRoleCanAskTheLagRule(t *testing.T) {
 
 func lagOf(lag int64) *int64 { return &lag }
 
-func seedSafeTagPolicy(t *testing.T, fixture spendGateFixture) {
-	t.Helper()
-	safe := models.ConfirmationPhaseSafe
-	seedSpendGatePolicy(t, fixture, models.ConfirmationPolicy{
-		Mode: models.ConfirmationPolicyModeSafeTag, TargetPhase: &safe,
-	})
-}
-
-func seedSpendGatePolicy(t *testing.T, fixture spendGateFixture, policy models.ConfirmationPolicy) {
-	t.Helper()
-	now := time.Now().UTC().Truncate(time.Microsecond)
-	policy.ID, policy.BlockchainID, policy.Version = uuid.New(), fixture.blockchainID, 1
-	policy.CreatedBy, policy.ChangeReason = "lag-test", "test policy"
-	policy.CreatedAt, policy.ActivatedAt = now, now
-	if err := fixture.db.Omit(clause.Associations).Create(&policy).Error; err != nil {
+// An EVM network's confirmed position is its policy's count below the scanner's next block, and none while it is unwell.
+func TestTheConfirmedEVMPositionIsTheCountBelowTheScanner(t *testing.T) {
+	t.Parallel()
+	fixture := seedSpendGateFixture(t)
+	seedDrainPolicy(t, fixture.db, fixture.blockchainID)
+	confirmed := func() *int64 {
+		t.Helper()
+		var position *int64
+		if err := fixture.db.Raw(`SELECT evm_confirmed_position(?)`, fixture.blockchainID).Scan(&position).Error; err != nil {
+			t.Fatal(err)
+		}
+		return position
+	}
+	fixture.exec(t, `UPDATE chain_sync_checkpoints SET stream = 'live:evm:canonical:v1', scanner_stale = false,
+		last_error = NULL WHERE blockchain_id = ?`, fixture.blockchainID)
+	var next int64
+	if err := fixture.db.Raw(`SELECT next_position FROM chain_sync_checkpoints WHERE blockchain_id = ?`,
+		fixture.blockchainID).Scan(&next).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.Omit(clause.Associations).Create(&models.ConfirmationPolicyHead{
-		BlockchainID: fixture.blockchainID, PolicyID: policy.ID, PolicyVersion: 1,
-		CreatedAt: now,
-	}).Error; err != nil {
-		t.Fatal(err)
+	if got := confirmed(); got == nil || *got != next-drainRequired {
+		t.Fatalf("confirmed position = %v, want %d: next position %d less the count %d", got, next-drainRequired, next,
+			drainRequired)
+	}
+	fixture.exec(t, `UPDATE chain_sync_checkpoints SET scanner_stale = true WHERE blockchain_id = ?`, fixture.blockchainID)
+	if got := confirmed(); got != nil {
+		t.Fatalf("a stale scanner confirms position %d, want none", *got)
 	}
 }

@@ -310,8 +310,8 @@ func seedBitcoinCoinProvenance(
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, 5, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
+			status, created_at, updated_at
+		) VALUES (?, ?, 5, ?, ?, now(), 'canonical', now(), now())`,
 		blockID, networkID, blockHash, strings.Repeat("33", 32))
 
 	// Read, not hardcoded: a CHECK ties the confirmation snapshot to the policy it names.
@@ -329,11 +329,10 @@ func seedBitcoinCoinProvenance(
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
-			inclusion_block_hash, state, effective_policy_id, effective_policy_version,
-			confirmation_mode, required_confirmation_count, current_confirmation_count,
+			inclusion_block_hash, state, effective_policy_id, effective_policy_version, required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 5, ?, 'confirmed', ?, ?, 'count', ?, ?, 0, 100,
+		) VALUES (?, ?, ?, ?, 5, ?, 'confirmed', ?, ?, ?, ?, 0, 100,
 			now(), now(), false, now(), now())`,
 		chainTxID, networkID, strings.Repeat("44", 32), blockID, blockHash,
 		policyID, version, required, required)
@@ -352,15 +351,11 @@ func registerBitcoinDepositWallet(
 	// 'completed': every sweep selection requires it, and 'pending' is silently never swept.
 	testutil.MustExec(t, db, `
 		INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id,
-			requested_address_type, actual_address_type, address, status,
-			history_sync_status, history_sync_completed_at, max_attempts,
-			next_attempt_at, requested_by, completed_at, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', 'completed',
-			now(), 10, NULL, 'forms-test', now(), now(), now())`,
+			id, blockchain_id, wallet_id, external_id, actual_address_type, address, status,
+			history_sync_status, history_sync_completed_at, requested_by, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, 'active', 'completed', now(), 'forms-test', now(), now())`,
 		uuid.New(), networkID, walletID,
 		fmt.Sprintf("forms-%s-%d", networkID.String()[:8], index),
-		bitcoinExternalAddressType(t, db, address),
 		bitcoinExternalAddressType(t, db, address), address)
 }
 

@@ -185,8 +185,8 @@ func seedTronNetwork(t *testing.T, db *gorm.DB) (networkID, assetID uuid.UUID) {
 	required := int64(1)
 	mustSeed(t, db, &models.ConfirmationPolicy{
 		ID: policyID, BlockchainID: networkID, Version: 1,
-		Mode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &required,
-		CreatedBy: "tron-convergence-test", ChangeReason: "tron convergence fixture",
+		RequiredConfirmationCount: &required,
+		CreatedBy:                 "tron-convergence-test", ChangeReason: "tron convergence fixture",
 		ActivatedAt: now, CreatedAt: now,
 	})
 	mustSeed(t, db, &models.ConfirmationPolicyHead{
@@ -219,13 +219,11 @@ func seedTronWallet(
 	addressType, address := "tron_base58", walletAddress
 	mustSeed(t, db, &models.DepositWallet{
 		ID: walletID, BlockchainID: networkID,
-		ExternalID:           "tron-history-" + walletID.String(),
-		RequestedAddressType: "tron_base58",
-		WalletID:             &walletID, ActualAddressType: &addressType, Address: &address,
+		ExternalID: "tron-history-" + walletID.String(),
+		WalletID:   &walletID, ActualAddressType: &addressType, Address: &address,
 		Status:            models.DepositWalletStatusActive,
 		HistorySyncStatus: models.DepositHistorySyncStatusPending,
-		MaxAttempts:       1, AttemptCount: 1, CompletedAt: &now,
-		RequestedBy: "tron-convergence-test", CreatedAt: now, UpdatedAt: now,
+		RequestedBy:       "tron-convergence-test", CreatedAt: now, UpdatedAt: now,
 	})
 	mustSeed(t, db, &models.DepositWalletRequestedAsset{
 		DepositWalletID: walletID, BlockchainID: networkID,
@@ -328,8 +326,9 @@ func seedTronCanonicalBlock(
 	mustSeed(t, db, &models.ChainBlock{
 		ID: id, BlockchainID: networkID, Position: position,
 		BlockHash: &blockHash, BlockTime: &when,
-		Status: models.ChainBlockStatusCanonical, Finality: models.ChainFinalityProvisional,
-		Metadata: datatypes.JSON([]byte(`{}`)),
+		Status:     models.ChainBlockStatusCanonical,
+		Metadata:   datatypes.JSON([]byte(`{}`)),
+		ParentHash: new("fixture-parent"),
 	})
 	return id
 }

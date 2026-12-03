@@ -177,8 +177,8 @@ func seedLiveFixture(t *testing.T) *liveFixture {
 	// A reservation needs exactly one healthy canonical live checkpoint on its network.
 	blockID, blockHash := uuid.New(), tronHash()
 	mustExec(t, f.db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, status, finality)
-		VALUES (?, ?, 100, ?, 'canonical', 'confirmed')`, blockID, f.blockchainID, blockHash)
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, status, parent_hash, block_time)
+		VALUES (?, ?, 100, ?, 'canonical', 'fixture-parent', now())`, blockID, f.blockchainID, blockHash)
 	mustExec(t, f.db, `
 		INSERT INTO chain_sync_checkpoints (
 			id, blockchain_id, stream, next_position, last_block_id, last_block_hash, allowlist_revision,
@@ -317,10 +317,10 @@ func (f *liveFixture) recordTransaction(t *testing.T, tx *gorm.DB, state, txHash
 	write(t, tx, 1, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, state, effective_policy_id, effective_policy_version,
-			confirmation_mode, required_confirmation_count, current_confirmation_count,
+			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, reverted_at, confirmation_calculated_at,
 			scanner_stale
-		) VALUES (?, ?, ?, ?, ?, ?, 'count', 2, 0, 2, 0, `+revertedAt+`, clock_timestamp(), false)`,
+		) VALUES (?, ?, ?, ?, ?, ?, 2, 0, 2, 0, `+revertedAt+`, clock_timestamp(), false)`,
 		id, f.blockchainID, txHash, state, f.policyID, f.policyVersion)
 	return id
 }
@@ -335,9 +335,9 @@ func (f *liveFixture) secondDeposit(t *testing.T) uuid.UUID {
 		SELECT ?, ?, meta_id, 2, 'm/44h/0h/0h/0/2' FROM wallets WHERE id = ?`, walletID, address, f.walletID)
 	mustExec(t, f.db, `
 		INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id, requested_address_type,
-			actual_address_type, address, status, next_attempt_at, completed_at, requested_by
-		) VALUES (?, ?, ?, ?, 'default', 'default', ?, 'active', NULL, now(), 'console live test')`,
+			id, blockchain_id, wallet_id, external_id,
+			actual_address_type, address, status, requested_by
+		) VALUES (?, ?, ?, ?, 'default', ?, 'active', 'console live test')`,
 		depositID, f.blockchainID, walletID, "customer-"+uuid.NewString()[:8], address)
 	return depositID
 }
@@ -388,7 +388,7 @@ func liveTables(f *liveFixture) []liveTable {
 	var reservingWithdrawal, reconcilingWithdrawal, reconcilingIntent, adjustmentAuditID uuid.UUID
 	var incidentTransactionID, incidentID uuid.UUID
 	var countPostingID, countAuditID, countConsoleAuditID uuid.UUID
-	var arrivalID, openArrivalID, decisionAuditID, otherDeposit, shareTransactionID uuid.UUID
+	var arrivalID, openArrivalID, decisionAuditID, otherDeposit, shareTransactionID, askedWallet uuid.UUID
 	var reorg struct {
 		withdrawalID, intentID, transactionID, blockID uuid.UUID
 		txHash, blockHash                              string
@@ -508,7 +508,7 @@ func liveTables(f *liveFixture) []liveTable {
 					UPDATE chain_transactions
 					   SET state = state, current_confirmation_count = current_confirmation_count,
 					       remaining_confirmation_count = remaining_confirmation_count,
-					       progress_percent = progress_percent, current_phase = current_phase,
+					       progress_percent = progress_percent,
 					       scanner_stale = scanner_stale, processed_position = 57, scanner_lag = 3,
 					       confirmation_calculated_at = clock_timestamp(), updated_at = clock_timestamp()
 					 WHERE id = ?`, transactionID)
@@ -651,12 +651,20 @@ func liveTables(f *liveFixture) []liveTable {
 		},
 		{
 			table: "deposit_wallets",
+			setup: func(t *testing.T) {
+				askedWallet = uuid.New()
+				mustExec(t, f.db, `
+					INSERT INTO wallets (id, address, meta_id, index, derivation_path)
+					SELECT ?, 'TConsoLiveTestAskedAddress12345678', meta_id, 3, 'm/44h/0h/0h/0/3' FROM wallets WHERE id = ?`,
+					askedWallet, f.walletID)
+			},
 			changes: []liveWrite{
 				{"a customer asks for an address", runtime, func(t *testing.T, tx *gorm.DB) {
 					write(t, tx, 1, `
-						INSERT INTO deposit_wallets (id, blockchain_id, external_id, requested_address_type, requested_by)
-						VALUES (?, ?, ?, 'default', 'console-live-test')`,
-						uuid.New(), f.blockchainID, "customer-"+uuid.NewString()[:8])
+						INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, actual_address_type, address,
+							requested_by)
+						VALUES (?, ?, ?, ?, 'default', 'TConsoLiveTestAskedAddress12345678', 'console-live-test')`,
+						uuid.New(), f.blockchainID, askedWallet, "customer-"+uuid.NewString()[:8])
 				}},
 				{"its history completes", runtime, func(t *testing.T, tx *gorm.DB) {
 					write(t, tx, 1, `
@@ -1002,8 +1010,8 @@ func liveTables(f *liveFixture) []liveTable {
 				reorg.transactionID = f.recordTransaction(t, f.db, "reverted", reorg.txHash)
 				reorg.blockID = uuid.New()
 				write(t, f.db, 1, `
-					INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, status, finality)
-					VALUES (?, ?, 90, ?, 'orphaned', 'provisional')`, reorg.blockID, f.blockchainID, reorg.blockHash)
+					INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, status, parent_hash, block_time)
+					VALUES (?, ?, 90, ?, 'orphaned', 'fixture-parent', now())`, reorg.blockID, f.blockchainID, reorg.blockHash)
 			},
 			changes: []liveWrite{
 				{"the confirmation worker opens a reorg case", runtime, func(t *testing.T, tx *gorm.DB) {

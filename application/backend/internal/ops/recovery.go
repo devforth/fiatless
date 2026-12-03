@@ -1133,8 +1133,7 @@ func SetRecoveryIndexFloor(
 			INSERT INTO recovery_index_floors (hold_id, blockchain_id, restored_last_index, index_floor, audit_event_id)
 			VALUES (?, ?, ?, ?, ?)
 			ON CONFLICT (hold_id, blockchain_id) DO UPDATE
-			   SET index_floor = EXCLUDED.index_floor, audit_event_id = EXCLUDED.audit_event_id,
-			       set_at = clock_timestamp()`,
+			   SET index_floor = EXCLUDED.index_floor, audit_event_id = EXCLUDED.audit_event_id`,
 			hold.ID, request.BlockchainID, floor.RestoredLastIndex, request.Index, floor.AuditEventID).Error
 	})
 	if err != nil {
@@ -1368,9 +1367,8 @@ func AcceptRecovery(ctx context.Context, db *gorm.DB, request AcceptRecoveryRequ
 			return err
 		}
 		if err := tx.Exec(`
-			UPDATE recovery_holds
-			   SET accepted_by = ?, accept_reason = ?, accept_audit_event_id = ?, accepted_at = clock_timestamp()
-			 WHERE id = ? AND accepted_at IS NULL`, operator, request.Reason, auditID, hold.ID).Error; err != nil {
+			UPDATE recovery_holds SET accepted_at = clock_timestamp()
+			 WHERE id = ? AND accepted_at IS NULL`, hold.ID).Error; err != nil {
 			return fmt.Errorf("accept the recovery: %w", err)
 		}
 		current, err := currentIdentity(tx)

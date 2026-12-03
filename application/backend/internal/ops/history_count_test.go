@@ -32,7 +32,7 @@ func seedUncertifiableTreasury(t *testing.T, db *gorm.DB, networkID uuid.UUID) (
 	}
 	testutil.MustExec(t, db, `
 		UPDATE wallet_meta SET history_sync_status = 'failed', history_sync_failure_code = ?,
-		       history_sync_failure_message = 'cannot certify', history_sync_failure_retryable = false
+		       history_sync_failure_message = 'cannot certify'
 		 WHERE id = ?`, historybackfill.MainWalletUncertifiableCode, metaID)
 	return metaID, address
 }

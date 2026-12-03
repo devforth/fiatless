@@ -35,12 +35,12 @@ func TestMeasureTheUnrequestedPassOnTenThousandAddresses(t *testing.T) {
 			  FROM (SELECT DISTINCT deposit_id, wallet_id, address FROM measure_plan ORDER BY deposit_id LIMIT 100) AS paid`, `
 			INSERT INTO chain_transactions (
 				id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash,
-				state, succeeded, effective_policy_id, effective_policy_version, confirmation_mode,
+				state, succeeded, effective_policy_id, effective_policy_version,
 				required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
 				progress_percent, required_position, confirmed_at, confirmation_calculated_at, scanner_stale, scanner_lag,
 				sender_address, created_at, updated_at
 			) SELECT plan.tx_id, @network, '0x' || replace(plan.tx_id::text, '-', '') || replace(plan.event_id::text, '-', ''),
-			         block.id, block.position, block.block_hash, 'confirmed', true, @policy, @version, 'count', 1, 1, 0,
+			         block.id, block.position, block.block_hash, 'confirmed', true, @policy, @version, 1, 1, 0,
 			         100, block.position, now(), now(), false, 0,
 			         CASE plan.kind WHEN 'top-up' THEN lower(@treasury) WHEN 'sweep' THEN plan.address
 			              ELSE '0x5e' || substr(md5(plan.deposit_id::text), 1, 38) END,

@@ -20,11 +20,11 @@ func pendingBacklog(t *testing.T, f evmCustomers, n int) {
 	mustExec(t, f.db, `
 		INSERT INTO chain_transactions (
 		    id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state, succeeded,
-		    effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+		    effective_policy_id, effective_policy_version, required_confirmation_count,
 		    current_confirmation_count, remaining_confirmation_count, progress_percent, confirmation_calculated_at,
 		    scanner_stale, scanner_lag, sender_address, created_at, updated_at)
 		SELECT gen_random_uuid(), block.blockchain_id, '0xbac0' || lpad(to_hex(n), 60, '0'), block.id, block.position,
-		       block.block_hash, 'detected', true, head.policy_id, policy.version, 'count',
+		       block.block_hash, 'detected', true, head.policy_id, policy.version,
 		       policy.required_confirmation_count, 0, policy.required_confirmation_count, 0,
 		       now() - interval '1 hour', false, 0, ?, now() - interval '2 hours' + n * interval '1 microsecond',
 		       now() - interval '1 hour'

@@ -131,10 +131,9 @@ func (s *sweepFixture) depositAt(t *testing.T, index uint32) outbound.DepositKey
 		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, now(), now())`, key.WalletID, key.Address, s.meta, index, key.DerivationPath)
 	mustExec(t, s.db, `
-		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, requested_address_type,
-		       actual_address_type, address, status, history_sync_status, attempt_count, max_attempts,
-		       next_attempt_at, completed_at, requested_by)
-		VALUES (?, ?, ?, ?, 'seeded', 'seeded', ?, 'active', 'pending', 1, 1, NULL, clock_timestamp(), 'xrpl-test')`,
+		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id,
+		       actual_address_type, address, status, history_sync_status, requested_by)
+		VALUES (?, ?, ?, ?, 'seeded', ?, 'active', 'pending', 'xrpl-test')`,
 		key.WalletID, s.blockchainID, key.WalletID, fmt.Sprintf("sweep-test-%d", index), key.Address)
 	s.node.accounts[key.Address] = AccountState{Sequence: 5, ValidatedLedger: 1000, BalanceDrops: 25_000_000}
 	return key

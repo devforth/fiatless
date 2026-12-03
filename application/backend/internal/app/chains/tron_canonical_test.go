@@ -60,7 +60,7 @@ func TestTheTronHistoryTaskNamesAFailingTronscan(t *testing.T) {
 		chain.bundle.NetworkID()).Scan(&job).Error; err != nil {
 		t.Fatalf("read the treasury's history job: %v", err)
 	}
-	if job.Status != "retry" || job.AttemptCount != 0 ||
+	if job.Status != "pending" || job.AttemptCount != 0 ||
 		job.LastError != "history backfill failed with code history_tron_provider_unavailable: "+named {
 		t.Fatalf("the job after a failing Tronscan is %+v, want a retry that spent no attempt and names %q", job, named)
 	}

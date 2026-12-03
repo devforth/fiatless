@@ -94,10 +94,9 @@ func TestADroppedTronSendWithNoAttemptsLeftFailsAndReleasesTheHolds(t *testing.T
 		t.Fatalf("withdrawal after recovery = %q, want %q", got, want)
 	}
 	if got := fixture.text(t, `
-		SELECT failure_code || ' retryable=' || failure_retryable::text
-		    || ' hash=' || COALESCE(tx_hash, '-')
-		  FROM withdrawals WHERE id = ?`, fixture.withdrawalID); got != "attempts_exhausted retryable=false hash=-" {
-		t.Fatalf("failure = %q, want attempts_exhausted, not retryable, no hash", got)
+		SELECT failure_code || ' hash=' || COALESCE(tx_hash, '-')
+		  FROM withdrawals WHERE id = ?`, fixture.withdrawalID); got != "attempts_exhausted hash=-" {
+		t.Fatalf("failure = %q, want attempts_exhausted, no hash", got)
 	}
 	if got := fixture.scalar(t, `
 		SELECT count(*) FROM withdrawal_reservations

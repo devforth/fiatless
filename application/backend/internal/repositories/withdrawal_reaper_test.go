@@ -69,7 +69,7 @@ func TestAnUnsignableWithdrawalIsFailedOnceItsAttemptsAreSpent(t *testing.T) {
 	if err := db.Raw(`
 		SELECT count(*) FROM withdrawals
 		 WHERE id = ? AND status = 'failed'
-		   AND failure_code = ? AND failure_retryable = false
+		   AND failure_code = ?
 		   AND next_attempt_at IS NULL AND completed_at IS NOT NULL
 	`, spent, withdrawalreaper.FailureCode).Scan(&closed).Error; err != nil {
 		t.Fatal(err)

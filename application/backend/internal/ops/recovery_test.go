@@ -97,8 +97,8 @@ func newRecoveryFixtureOn(t *testing.T, family recoveryFamily) *recoveryFixture 
 		uuid.New(), account, network, native, audit)
 	block := uuid.New()
 	testutil.MustExec(t, db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		VALUES (?, ?, 1, 'recovery-block-1', 'recovery-block-0', now(), 'canonical', 'finalized')`, block, network)
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, 1, 'recovery-block-1', 'recovery-block-0', now(), 'canonical')`, block, network)
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_sync_checkpoints (
 			id, blockchain_id, stream, next_position, last_block_id, last_block_hash, allowlist_revision, version,
@@ -158,8 +158,8 @@ func (f *recoveryFixture) landedFrom(
 	f.position++
 	block, blockHash := uuid.New(), "recovery-block-"+txHash
 	testutil.MustExec(t, f.db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		VALUES (?, ?, ?, ?, 'recovery-parent', now(), 'canonical', 'finalized')`, block, f.network, f.position, blockHash)
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, ?, ?, 'recovery-parent', now(), 'canonical')`, block, f.network, f.position, blockHash)
 	var policy uuid.UUID
 	var version, required int64
 	if err := f.db.Raw(`
@@ -173,10 +173,9 @@ func (f *recoveryFixture) landedFrom(
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state, succeeded,
-			sender_address, recipient_address, fee, raw_fee, effective_policy_id, effective_policy_version,
-			confirmation_mode, required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
+			sender_address, recipient_address, fee, raw_fee, effective_policy_id, effective_policy_version, required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
 			progress_percent, confirmed_at, confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, 'confirmed', true, ?, ?, ?::numeric, ?, ?, ?, 'count', ?, ?, 0, 100,
+		) VALUES (?, ?, ?, ?, ?, ?, 'confirmed', true, ?, ?, ?::numeric, ?, ?, ?, ?, ?, 0, 100,
 		          now(), now(), false, now() - make_interval(secs => ?), now())`,
 		transaction, f.network, txHash, block, f.position, blockHash, sender, destination, fee,
 		strconv.FormatInt(feeAtomic, 10), policy, version, required, required, age.Seconds())
@@ -253,11 +252,10 @@ func (f *recoveryFixture) scannedThrough(t *testing.T, after string) {
 		}
 		for _, tip := range tips {
 			testutil.MustExec(t, f.db, `
-				INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
+				INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
 				SELECT gen_random_uuid(), ?, ?::bigint + step, '0x' || lpad(to_hex(?::bigint + step), 64, '0'),
 				       '0x' || lpad(to_hex(?::bigint + step - 1), 64, '0'),
-				       (SELECT opened_at FROM recovery_holds WHERE accepted_at IS NULL) + ?::interval, 'canonical', 'finalized'
-				  FROM generate_series(1, ?) AS step`,
+				       (SELECT opened_at FROM recovery_holds WHERE accepted_at IS NULL) + ?::interval, 'canonical' FROM generate_series(1, ?) AS step`,
 				tip.BlockchainID, tip.Position, tip.Position, tip.Position, after, blocks)
 			testutil.MoveCheckpoint(t, f.db, tip.BlockchainID, tip.Stream, tip.Position+int64(blocks))
 		}
@@ -641,7 +639,7 @@ func TestTheRecoveryDoorsRefuseWhatTheyCannotProve(t *testing.T) {
 	requireRecoveryRefusal(t, match(f.payout, paidHash), RecoveryTransferNotUnknown)
 
 	testutil.MustExec(t, f.db, `UPDATE withdrawals SET status = 'failed', failure_code = 'failed_by_operator',
-		failure_message = 'test', failure_retryable = false, next_attempt_at = NULL, completed_at = now()
+		failure_message = 'test', next_attempt_at = NULL, completed_at = now()
 		WHERE id = ?`, f.payout)
 	requireRecoveryRefusal(t, match(f.payout, otherHash), RecoveryPayoutNotQueued)
 
@@ -1091,7 +1089,7 @@ func TestTheSchemaFailsNoPayoutAsExhaustedWhileARecoveryIsOpen(t *testing.T) {
 				return tx.Exec(`
 					UPDATE withdrawals
 					   SET status = 'failed', failure_code = ?, failure_message = 'a test failure',
-					       failure_retryable = FALSE, last_error = ?, last_error_at = clock_timestamp(),
+					       last_error = ?, last_error_at = clock_timestamp(),
 					       next_attempt_at = NULL, completed_at = clock_timestamp(), updated_at = clock_timestamp()
 					 WHERE id = ?`, code, code, id).Error
 			})
@@ -1197,10 +1195,9 @@ func TestTheRecoveryDoorsFitAMillionTransfersOnAnyStatistics(t *testing.T) {
 		           (SELECT id FROM wallet_meta WHERE blockchain_id = ?), 100 + n, 'm/44h/195h/0h/0/' || (100 + n)
 		      FROM generate_series(1, 10000) AS n
 		    RETURNING id, address)
-		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, requested_address_type,
-		    actual_address_type, address, status, next_attempt_at, completed_at, requested_by)
-		SELECT made.id, ?, made.id, 'scale-' || made.address, 'default', 'default', made.address, 'active', NULL,
-		       now(), 'recovery scale test'
+		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id,
+		    actual_address_type, address, status, requested_by)
+		SELECT made.id, ?, made.id, 'scale-' || made.address, 'default', made.address, 'active', 'recovery scale test'
 		  FROM made`, recoveryDestination, f.network, f.network)
 	// Statistics from before the dust: the fixture analyzed, nothing since.
 	testutil.MustExec(t, f.db, `ANALYZE`)
@@ -1209,19 +1206,17 @@ func TestTheRecoveryDoorsFitAMillionTransfersOnAnyStatistics(t *testing.T) {
 	}
 	block := uuid.New()
 	testutil.MustExec(t, f.db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		VALUES (?, ?, 50, 'recovery-dust-block', 'recovery-parent', now(), 'canonical', 'finalized')`, block, f.network)
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, 50, 'recovery-dust-block', 'recovery-parent', now(), 'canonical')`, block, f.network)
 	for from := 1; from <= transfers; from += batch {
 		to := min(transfers, from+batch-1)
 		testutil.MustExec(t, f.db, `
 			INSERT INTO chain_transactions (
 				id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state, succeeded,
-				sender_address, recipient_address, fee, raw_fee, effective_policy_id, effective_policy_version,
-				confirmation_mode, required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
+				sender_address, recipient_address, fee, raw_fee, effective_policy_id, effective_policy_version, required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
 				progress_percent, confirmed_at, confirmation_calculated_at, scanner_stale, created_at, updated_at)
 			SELECT md5('dust-tx' || n)::uuid, ?, 'dust' || lpad(n::text, 60, '0'), ?, 50, 'recovery-dust-block',
-			       'confirmed', true, 'TLsV52sRDL79HXGGm9yzwKibb6BeruhUzy', ?, 0, '0', head.policy_id, policy.version,
-			       'count', policy.required_confirmation_count, policy.required_confirmation_count, 0, 100, now(), now(),
+			       'confirmed', true, 'TLsV52sRDL79HXGGm9yzwKibb6BeruhUzy', ?, 0, '0', head.policy_id, policy.version, policy.required_confirmation_count, policy.required_confirmation_count, 0, 100, now(), now(),
 			       false, now(), now()
 			  FROM generate_series(?::int, ?::int) AS n
 			  JOIN confirmation_policy_heads AS head ON head.blockchain_id = ?
@@ -1371,7 +1366,7 @@ func TestFailPayoutWaitsUntilTheRecoveryShowsTheOldDatabaseDidNotPayIt(t *testin
 	// Failed on the changed database before the recovery opened, by a door that does not ask.
 	testutil.MustExec(t, f.db, `
 		UPDATE withdrawals SET status = 'failed', failure_code = 'failed_by_operator', failure_message = 'a test',
-		       failure_retryable = FALSE, next_attempt_at = NULL, completed_at = clock_timestamp(),
+		       next_attempt_at = NULL, completed_at = clock_timestamp(),
 		       updated_at = clock_timestamp()
 		 WHERE id = ?`, between)
 	if _, err := asRuntime(t, f.db, func(runtime *gorm.DB) (*RecoveryHold, error) {
@@ -1399,7 +1394,7 @@ func TestFailPayoutWaitsUntilTheRecoveryShowsTheOldDatabaseDidNotPayIt(t *testin
 	refusedFailPayout(t, fail(paid), FailPayoutPaidAfterThePoint, matchIt)
 	refusedFailPayout(t, fail(unpaid), FailPayoutRecoveryUnsettled, otherHash, "decide it as recovery-status lists it")
 	for _, id := range []uuid.UUID{paid, unpaid} {
-		if got := payoutAfterDoor(t, f.db, id); got != "queued/-/-/false events=0 audits=0 case=none" {
+		if got := payoutAfterDoor(t, f.db, id); got != "queued/-/false events=0 audits=0 case=none" {
 			t.Fatalf("a refused fail-payout left payout %s %s", id, got)
 		}
 	}
@@ -1429,7 +1424,7 @@ func TestFailPayoutWaitsUntilTheRecoveryShowsTheOldDatabaseDidNotPayIt(t *testin
 	if err := fail(unpaid); err != nil {
 		t.Fatalf("fail-payout once every transfer is decided: %v", err)
 	}
-	if got := payoutAfterDoor(t, f.db, unpaid); got != "failed/failed_by_operator/false/true events=1 audits=1 case=none" {
+	if got := payoutAfterDoor(t, f.db, unpaid); got != "failed/failed_by_operator/true events=1 audits=1 case=none" {
 		t.Fatalf("the unpaid payout is %s", got)
 	}
 
@@ -1540,7 +1535,7 @@ func TestFailPayoutWaitsForATreasuryTransactionSeenPendingAfterTheLanesReading(t
 	}
 	_, err = failPayoutAsRuntime(t, f.db, cliFailPayout(payout))
 	refusedFailPayout(t, err, FailPayoutRecoveryUnsettled, "pending 8, next 7; TreasuryNonceDrift")
-	if got := payoutAfterDoor(t, f.db, payout); got != "queued/-/-/false events=0 audits=0 case=none" {
+	if got := payoutAfterDoor(t, f.db, payout); got != "queued/-/false events=0 audits=0 case=none" {
 		t.Fatalf("a refused fail-payout left the payout %s", got)
 	}
 	// The lane's next clean tick deletes the drift and keeps its reading.
@@ -1743,8 +1738,8 @@ func TestOnlyAnAnswerStillCanonicalAndNotRetiredExplainsADrift(t *testing.T) {
 	// A lower answer at a newer block the chain has confirmed (a count of 1) retires it.
 	newer := uuid.New()
 	testutil.MustExec(t, f.db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		VALUES (?, ?, ?, 'recovery-block-newer', 'recovery-parent', now(), 'canonical', 'finalized')`,
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, ?, 'recovery-block-newer', 'recovery-parent', now(), 'canonical')`,
 		newer, f.network, answered+1)
 	testutil.MoveCheckpoint(t, f.db, f.network, "live:evm:canonical:v1", answered+1)
 	testutil.MustExec(t, f.db, `
@@ -1840,7 +1835,7 @@ func TestTheAcceptWaitsForTheScannerOfAFamilySwitchedOffWhileAPayoutThereIsNotFi
 	}
 	testutil.MustExec(t, f.db, `
 		UPDATE withdrawals SET status = 'failed', failure_code = 'failed_by_operator', failure_message = 'a test',
-		       failure_retryable = FALSE, next_attempt_at = NULL, completed_at = clock_timestamp(),
+		       next_attempt_at = NULL, completed_at = clock_timestamp(),
 		       updated_at = clock_timestamp()
 		 WHERE id = ?`, unscanned)
 	// Nothing left to pay on either: a family off, or a network with no scanner, holds nothing.
@@ -1891,7 +1886,7 @@ func TestAPayoutFailedBeforeTheApiOpenedTheRecoveryIsLeftForTheOperatorToDate(t 
 		// Failed an hour ago: by the old database before the point, or here after it.
 		testutil.MustExec(t, f.db, `
 			UPDATE withdrawals SET status = 'failed', failure_code = 'failed_by_operator', failure_message = 'a test',
-			       failure_retryable = FALSE, next_attempt_at = NULL, completed_at = now() - interval '1 hour',
+			       next_attempt_at = NULL, completed_at = now() - interval '1 hour',
 			       updated_at = now()
 			 WHERE id = ?`, failed)
 		if declared {
@@ -1940,7 +1935,7 @@ func TestFailPayoutWaitsForAScannerThatDoesNotRun(t *testing.T) {
 	_, err = failPayoutAsRuntime(t, f.db, cliFailPayout(payout))
 	refusedFailPayout(t, err, FailPayoutRecoveryUnsettled, "the scanner of reconciliation resolution test has not yet",
 		"or does not run here")
-	if got := payoutAfterDoor(t, f.db, payout); got != "queued/-/-/false events=0 audits=0 case=none" {
+	if got := payoutAfterDoor(t, f.db, payout); got != "queued/-/false events=0 audits=0 case=none" {
 		t.Fatalf("a refused fail-payout left the payout %s", got)
 	}
 }
@@ -2148,9 +2143,9 @@ func TestRecoveryStatusNamesOnlyTheDepositSpendsNoSweepOfOursSigned(t *testing.T
 		VALUES (?, ?, (SELECT id FROM wallet_meta WHERE blockchain_id = ?), 7, 'm/44h/195h/0h/0/7')`,
 		wallet, deposit, f.network)
 	testutil.MustExec(t, f.db, `
-		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, requested_address_type,
-		    actual_address_type, address, status, next_attempt_at, completed_at, requested_by)
-		VALUES (?, ?, ?, 'recovery-spends', 'default', 'default', ?, 'active', NULL, now(), 'recovery test')`,
+		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id,
+		    actual_address_type, address, status, requested_by)
+		VALUES (?, ?, ?, 'recovery-spends', 'default', ?, 'active', 'recovery test')`,
 		wallet, f.network, wallet, deposit)
 	sweep := uuid.New()
 	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {

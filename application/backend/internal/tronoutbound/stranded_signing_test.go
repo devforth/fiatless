@@ -150,7 +150,7 @@ func TestTheSchemaRefundsOnlyAnUnsignedNoSendRelease(t *testing.T) {
 			UPDATE withdrawals
 			   SET status = 'failed', next_attempt_at = NULL,
 			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-			       failure_code = 'attempts_exhausted', failure_message = 'refund probe', failure_retryable = FALSE,
+			       failure_code = 'attempts_exhausted', failure_message = 'refund probe',
 			       completed_at = clock_timestamp(),
 			       attempt_count = attempt_count - ?, last_error = ?, last_error_at = clock_timestamp()
 			 WHERE id = ?`
@@ -272,7 +272,7 @@ func TestABurnAddressDestinationIsNotRetriedForever(t *testing.T) {
 	if got := fixture.scalar(t, `
 		SELECT count(*) FROM withdrawals
 		 WHERE id = ? AND status = 'failed' AND failure_code = ?
-		   AND failure_retryable = FALSE AND completed_at IS NOT NULL
+		   AND completed_at IS NOT NULL
 		   AND lease_owner IS NULL AND next_attempt_at IS NULL
 	`, fixture.withdrawalID, withdrawalreaper.FailureCode); got != 1 {
 		t.Fatalf("withdrawal after the reaper = %q, want failed as attempts_exhausted",

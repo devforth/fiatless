@@ -32,11 +32,10 @@ func confirmedEventBytes(t *testing.T, customers int, reference string) int {
 		  FROM generate_series(1, ?) AS n`, fixture.metaID, customers)
 	mustExec(t, fixture.db, `
 		INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type,
-			address, status, next_attempt_at, completed_at, requested_by
+			id, blockchain_id, wallet_id, external_id, actual_address_type,
+			address, status, requested_by
 		) SELECT md5('deposit' || n)::uuid, ?, md5('wallet' || n)::uuid,
-		         CASE WHEN ? = '' THEN md5('reference' || n)::uuid::text ELSE lpad(n::text, 3, '0') || ? END,
-		         'tron_base58check', 'tron_base58check', 'T' || left(md5('address' || n), 33), 'active', NULL, now(),
+		         CASE WHEN ? = '' THEN md5('reference' || n)::uuid::text ELSE lpad(n::text, 3, '0') || ? END, 'tron_base58check', 'T' || left(md5('address' || n), 33), 'active',
 		         'webhook-size-test'
 		    FROM generate_series(1, ?) AS n`, fixture.blockchainID, reference, reference, customers)
 	mustExec(t, fixture.db, `

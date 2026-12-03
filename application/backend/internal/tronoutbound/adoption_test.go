@@ -157,9 +157,9 @@ func newAdoptionFixtureFor(t *testing.T, destinationAddress string) adoptionFixt
 	mustExec(t, db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
+			status, created_at, updated_at
 		) VALUES (?, ?, 1, ?, ?, now(),
-			'canonical', 'finalized', now(), now())`, blockID, blockchainID, tronBlockID(1), tronBlockID(0))
+			'canonical', now(), now())`, blockID, blockchainID, tronBlockID(1), tronBlockID(0))
 	mustExec(t, db, `
 		INSERT INTO chain_sync_checkpoints (
 			id, blockchain_id, stream, next_position, last_block_id,
@@ -277,11 +277,11 @@ func (f adoptionFixture) seedDetectedTransaction(t *testing.T, txHash string) {
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, state, inclusion_block_id,
 			inclusion_position, inclusion_block_hash, effective_policy_id,
-			effective_policy_version, confirmation_mode,
+			effective_policy_version,
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, 'detected', ?, 1, ?, ?, 1, 'count',
+		) VALUES (?, ?, ?, 'detected', ?, 1, ?, ?, 1,
 			20, 0, 20, 0, now(), false, now(), now())`,
 		uuid.New(), f.blockchainID, txHash, blockID, tronBlockID(1), f.confirmationPolicyID(t))
 }
@@ -324,8 +324,8 @@ func (f adoptionFixture) observe(t *testing.T, txHash string, feeSun int64, succ
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, 42, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
+			status, created_at, updated_at
+		) VALUES (?, ?, 42, ?, ?, now(), 'canonical', now(), now())`,
 		blockID, f.blockchainID, blockHash, "0x"+strings.Repeat("5c", 32))
 
 	// Must match the effective policy: a trigger refuses a mismatched requirement snapshot.
@@ -345,12 +345,12 @@ func (f adoptionFixture) observe(t *testing.T, txHash string, feeSun int64, succ
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
 			inclusion_block_hash, state, succeeded, sender_address, fee, raw_fee,
-			effective_policy_id, effective_policy_version, confirmation_mode,
+			effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
 		) VALUES (?, ?, ?, ?, 42, ?, 'confirmed', ?, ?, ?::numeric, ?,
-			?, ?, 'count', ?, ?, 0, 100, now(), now(), false, now(), now())`,
+			?, ?, ?, ?, 0, 100, now(), now(), false, now(), now())`,
 		txID, f.blockchainID, txHash, blockID, blockHash, succeeded,
 		f.signer.Address(), feeDisplay, strconv.FormatInt(feeSun, 10), policyID,
 		version, required, required)
@@ -407,8 +407,8 @@ func (f adoptionFixture) ingestBlockAt(t *testing.T, blockTime time.Time) {
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, 'canonical', 'finalized', now(), now())`,
+			status, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, 'canonical', now(), now())`,
 		uuid.New(), f.blockchainID, position, tronBlockID(position), tronBlockID(position-1), blockTime)
 	testutil.MoveCheckpoint(t, f.db, f.blockchainID, "live:tron:canonical:v1", position)
 }
@@ -537,11 +537,11 @@ func TestRevertedTransactionIsNotAdopted(t *testing.T) {
 	mustExec(t, fixture.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, state, effective_policy_id,
-			effective_policy_version, confirmation_mode,
+			effective_policy_version,
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, reverted_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, 'reverted', ?, 1, 'count', 20, 0, 20, 0, now(),
+		) VALUES (?, ?, ?, 'reverted', ?, 1, 20, 0, 20, 0, now(),
 			now(), false, now(), now())`,
 		uuid.New(), fixture.blockchainID, prepared.TxHash, fixture.confirmationPolicyID(t))
 
@@ -626,11 +626,11 @@ func TestARevertedTransactionStopsStrandingTheWithdrawal(t *testing.T) {
 	mustExec(t, fixture.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, state, effective_policy_id,
-			effective_policy_version, confirmation_mode,
+			effective_policy_version,
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, reverted_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, 'reverted', ?, 1, 'count', 20, 0, 20, 0, now(),
+		) VALUES (?, ?, ?, 'reverted', ?, 1, 20, 0, 20, 0, now(),
 			now(), false, now(), now())`,
 		uuid.New(), fixture.blockchainID, prepared.TxHash, fixture.confirmationPolicyID(t))
 

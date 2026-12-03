@@ -106,7 +106,7 @@ func TestAFailedPayoutExecutionMovesNoPrincipalInItsConfirmation(t *testing.T) {
 	testutil.MustExec(t, fixture.db, `
 		UPDATE withdrawals
 		   SET status = 'failed', failure_code = 'protocol_execution_failed',
-		       failure_message = 'reverted on chain', failure_retryable = false,
+		       failure_message = 'reverted on chain',
 		       completed_at = now(), updated_at = now()
 		 WHERE id = ?`, withdrawalID)
 	if got := getTransactionAmounts(t, fixture); !reflect.DeepEqual(got, want) {
@@ -168,7 +168,7 @@ func TestAQueuedPayoutCannotBeCancelled(t *testing.T) {
 	testutil.MustExec(t, fixture.db, `
 		UPDATE withdrawals
 		   SET status = 'failed', failure_code = 'insufficient_balance',
-		       failure_message = 'the ledger does not cover it', failure_retryable = false,
+		       failure_message = 'the ledger does not cover it',
 		       next_attempt_at = NULL, completed_at = now(), updated_at = now()
 		 WHERE id = ?`, failed)
 	var status string

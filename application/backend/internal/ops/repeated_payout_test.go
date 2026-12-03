@@ -312,10 +312,10 @@ func TestAPayoutToAnIssuerWaitsOnAnOutflowOfItsCurrency(t *testing.T) {
 		testutil.MustExec(t, db, `
 			INSERT INTO chain_transactions (
 				id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state, succeeded,
-				sender_address, recipient_address, effective_policy_id, effective_policy_version, confirmation_mode,
+				sender_address, recipient_address, effective_policy_id, effective_policy_version,
 				required_confirmation_count, current_confirmation_count, remaining_confirmation_count, progress_percent,
 				required_position, confirmed_at, confirmation_calculated_at, scanner_stale, metadata, created_at, updated_at
-			) VALUES (?, ?, ?, ?, 1, ?, 'confirmed', true, ?, ?, ?, ?, 'count', 1, 1, 0, 100, 1, now(), now(), false,
+			) VALUES (?, ?, ?, ?, 1, ?, 'confirmed', true, ?, ?, ?, ?, 1, 1, 0, 100, 1, now(), now(), false,
 			          '{"destination_tag": null}', now(), now())`,
 			transfer, network, outflow.hash, block, blockHash, treasury, outflow.recipient, policy, version)
 		testutil.MustExec(t, db, `

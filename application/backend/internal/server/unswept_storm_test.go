@@ -91,13 +91,13 @@ func TestTheUnsweptGaugeFitsTheScrapeUnderACreditStorm(t *testing.T) {
 	mustSeed(t, db, fmt.Sprintf(`
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_position, state,
-			effective_policy_id, effective_policy_version, confirmation_mode,
+			effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, required_position,
 			confirmed_at, confirmation_calculated_at, scanner_stale, created_at, updated_at
 		)
 		SELECT md5(? || ':dust-tx:' || i)::uuid, ?, '0x' || lpad(to_hex(5000000 + i), 64, '0'), 100, 'confirmed',
-		       ?, ?, 'count', %d, %d, 0, 100, %d, now() - interval '1 hour', now(), false,
+		       ?, ?, %d, %d, 0, 100, %d, now() - interval '1 hour', now(), false,
 		       now() - interval '1 hour', now() - interval '1 hour'
 		  FROM generate_series(1, 20000) AS i`, moneyConfirmations, moneyConfirmations, 100+moneyConfirmations-1),
 		seed, n.blockchainID, n.policyID, n.policyVersion)

@@ -287,8 +287,8 @@ func (f admissionFixture) seedCheckpoint(t *testing.T, stream string) uuid.UUID 
 	if err := f.db.Exec(`
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, 100, ?, ?, now(), 'canonical', 'provisional', now(), now())
+			status, created_at, updated_at
+		) VALUES (?, ?, 100, ?, ?, now(), 'canonical', now(), now())
 	`, blockID, f.blockchainID, "0x"+strings.Repeat("a", 64), "0x"+strings.Repeat("b", 64)).
 		Error; err != nil {
 		t.Fatalf("seed anchor block: %v", err)
@@ -440,8 +440,8 @@ func TestAnAdmissionNeverMakesTheScannerWait(t *testing.T) {
 	if err := tick.Exec(`
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, 101, ?, ?, now(), 'canonical', 'provisional', now(), now())
+			status, created_at, updated_at
+		) VALUES (?, ?, 101, ?, ?, now(), 'canonical', now(), now())
 	`, uuid.New(), fixture.blockchainID, "0x"+strings.Repeat("c", 64), "0x"+strings.Repeat("a", 64)).
 		Error; err != nil {
 		t.Fatalf("the scanner's block waited on the admission's network lock: %v", err)

@@ -204,7 +204,7 @@ func TestTheTreasuryWalkWaitsForTronscanToIndexItsBoundary(t *testing.T) {
 		walletID).Scan(&job).Error; err != nil {
 		t.Fatalf("read the treasury's history job: %v", err)
 	}
-	if job.Status != "retry" || job.Attempts != 0 || len(blocks.requested) != 0 ||
+	if job.Status != "pending" || job.Attempts != 0 || len(blocks.requested) != 0 ||
 		!strings.Contains(job.LastError, "Tronscan at TRONSCAN_BASE_URL has indexed through block 999, below the block 1000") {
 		t.Fatalf("job %+v after reading blocks %v, want a retry that spent no attempt, read nothing and names the setting",
 			job, blocks.requested)

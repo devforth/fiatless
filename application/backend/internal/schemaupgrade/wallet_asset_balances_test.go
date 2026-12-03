@@ -130,11 +130,11 @@ func (f *balanceFixture) effect(
 	mustExec(t, f.db, fmt.Sprintf(`
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_position, state,
-			effective_policy_id, effective_policy_version, confirmation_mode,
+			effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, required_position,
 			confirmed_at, reverted_at, confirmation_calculated_at, scanner_stale
-		) VALUES (?, ?, ?, %s, ?, ?, ?, 'count', %d, ?, ?, ?, %s, %s, %s, now(), false)`,
+		) VALUES (?, ?, ?, %s, ?, ?, ?, %d, ?, ?, ?, %s, %s, %s, now(), false)`,
 		inclusion, requiredConfirmations, required, confirmedAt, revertedAt),
 		seeded.transactionID, f.blockchainID,
 		fmt.Sprintf("0x%s%02d", strings.Repeat("a", 62), f.seq), txState,
@@ -228,14 +228,11 @@ type walletTransactionRow struct {
 	BlockTime          string
 
 	// Selecting these is itself the check that the view still exposes them (42703 otherwise).
-	Mode         string
 	Current      int64
 	Required     int64
 	Remaining    int64
 	Progress     int64
 	ScannerStale bool
-	CurrentPhase string
-	TargetPhase  string
 }
 
 func (f *balanceFixture) transactions(t *testing.T) []walletTransactionRow {
@@ -244,9 +241,8 @@ func (f *balanceFixture) transactions(t *testing.T) []walletTransactionRow {
 	found, err := f.db.Raw(`
 		SELECT id, chain_transaction_id::text, state,
 		       trim_scale(wallet_amount)::text, COALESCE(event_time::text, ''),
-		       confirmation_mode, current_confirmation_count, required_confirmation_count,
-		       remaining_confirmation_count, progress_percent, scanner_stale,
-		       COALESCE(current_phase, ''), COALESCE(target_phase, '')
+		       current_confirmation_count, required_confirmation_count,
+		       remaining_confirmation_count, progress_percent, scanner_stale
 		  FROM wallet_transactions
 		 WHERE wallet_id = ? AND chain_asset_id = ?
 		 ORDER BY event_time`, f.walletID, f.assetID).Rows()
@@ -259,9 +255,8 @@ func (f *balanceFixture) transactions(t *testing.T) []walletTransactionRow {
 	for found.Next() {
 		var row walletTransactionRow
 		if err := found.Scan(&row.ID, &row.ChainTransactionID, &row.State,
-			&row.Amount, &row.BlockTime, &row.Mode, &row.Current, &row.Required,
-			&row.Remaining, &row.Progress, &row.ScannerStale,
-			&row.CurrentPhase, &row.TargetPhase); err != nil {
+			&row.Amount, &row.BlockTime, &row.Current, &row.Required,
+			&row.Remaining, &row.Progress, &row.ScannerStale); err != nil {
 			t.Fatalf("scan wallet_transactions: %v", err)
 		}
 		rows = append(rows, row)
@@ -384,15 +379,10 @@ func TestWalletTransactionsListsOneSignedRowPerTransaction(t *testing.T) {
 		t.Errorf("state = %q, want confirming; the list must not hide what has not landed",
 			rows[2].State)
 	}
-	if rows[2].Mode != "count" || rows[2].Current != 1 ||
-		rows[2].Required != requiredConfirmations || rows[2].Remaining != 1 ||
+	if rows[2].Current != 1 || rows[2].Required != requiredConfirmations || rows[2].Remaining != 1 ||
 		rows[2].Progress != 50 || rows[2].ScannerStale {
-		t.Errorf("confirmation snapshot = %+v, want mode count, 1 of %d, 1 remaining, 50%%, not stale",
+		t.Errorf("confirmation snapshot = %+v, want 1 of %d, 1 remaining, 50%%, not stale",
 			rows[2], requiredConfirmations)
-	}
-	if rows[2].CurrentPhase != "" || rows[2].TargetPhase != "" {
-		t.Errorf("phases = (%q, %q), want empty for a count-mode transaction",
-			rows[2].CurrentPhase, rows[2].TargetPhase)
 	}
 	if rows[0].Amount != "1031.831" {
 		t.Errorf("wallet_amount = %s, want 1031.831 (1032.731 credit less the 0.9 fee)", rows[0].Amount)

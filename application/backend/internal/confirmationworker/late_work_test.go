@@ -163,11 +163,11 @@ func TestTheMigrationQueuesTheLateWorkItFinds(t *testing.T) {
 	pending := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_transactions (id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
-			inclusion_block_hash, state, succeeded, effective_policy_id, effective_policy_version, confirmation_mode,
+			inclusion_block_hash, state, succeeded, effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count, remaining_confirmation_count, progress_percent,
 			confirmation_calculated_at, scanner_stale, processed_position, scanner_lag, created_at, updated_at)
 		SELECT ?, blockchain_id, '0x' || repeat('4f', 32), inclusion_block_id, inclusion_position, inclusion_block_hash,
-		       'detected', true, effective_policy_id, effective_policy_version, confirmation_mode,
+		       'detected', true, effective_policy_id, effective_policy_version,
 		       required_confirmation_count, 0, required_confirmation_count, 0, now(), false, NULL, 0, now(), now()
 		  FROM chain_transactions WHERE id = ?`, pending, f.transactionID)
 	mustExec(t, f.db, `DELETE FROM late_work_transactions`)

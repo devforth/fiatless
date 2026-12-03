@@ -146,8 +146,8 @@ func (f *outboundFixture) detectedIn(t *testing.T, position int, txHash string) 
 	blockID, blockHash := uuid.New(), fmt.Sprintf("%s%02x", strings.Repeat("d", 62), position)
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'provisional', now(), now())`,
+			status, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, now(), 'canonical', now(), now())`,
 		blockID, f.blockchainID, position, blockHash, strings.Repeat("78", 32))
 	var policyID uuid.UUID
 	if err := f.db.Raw(`SELECT policy_id FROM confirmation_policy_heads WHERE blockchain_id = ?`,
@@ -157,10 +157,10 @@ func (f *outboundFixture) detectedIn(t *testing.T, position int, txHash string) 
 	transactionID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_transactions (id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
-			inclusion_block_hash, state, effective_policy_id, effective_policy_version, confirmation_mode,
+			inclusion_block_hash, state, effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count, remaining_confirmation_count, progress_percent,
 			required_position, confirmation_calculated_at, scanner_stale, metadata, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, 'detected', ?, 1, 'count', 1, 0, 1, 0, ?, now(), FALSE, '{}'::jsonb, now(), now())`,
+		VALUES (?, ?, ?, ?, ?, ?, 'detected', ?, 1, 1, 0, 1, 0, ?, now(), FALSE, '{}'::jsonb, now(), now())`,
 		transactionID, f.blockchainID, txHash, blockID, position, blockHash, policyID, position)
 	mustExec(t, f.db, `
 		INSERT INTO chain_events (id, blockchain_id, chain_transaction_id, block_id, block_position, block_hash,

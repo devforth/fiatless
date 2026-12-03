@@ -21,8 +21,8 @@ func (f *fixture) landAt(t *testing.T, txHash string, position int64, openedAcco
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
+			status, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', now(), now())`,
 		blockID, f.blockchainID, position, blockHash, solana.HashFromBytes(bytes.Repeat([]byte{0x8d}, 32)).String())
 	feeDisplay := decimal.NewFromInt(testFee).Shift(-lamportDecimals).String()
 	txID := uuid.New()
@@ -30,12 +30,12 @@ func (f *fixture) landAt(t *testing.T, txHash string, position int64, openedAcco
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
 			inclusion_block_hash, state, succeeded, sender_address, fee, raw_fee,
-			effective_policy_id, effective_policy_version, confirmation_mode,
+			effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
 		) SELECT ?, ?, ?, ?, ?, ?, 'confirmed', true, ?, ?::numeric, ?,
-		         head.policy_id, policy.version, 'count', policy.required_confirmation_count,
+		         head.policy_id, policy.version, policy.required_confirmation_count,
 		         policy.required_confirmation_count, 0, 100, now(), now(), false, now(), now()
 		    FROM confirmation_policy_heads AS head
 		    JOIN confirmation_policies AS policy ON policy.id = head.policy_id

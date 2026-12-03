@@ -31,10 +31,9 @@ func SeedDepositWallet(t *testing.T, db *gorm.DB, networkID uuid.UUID, externalI
 		t.Fatalf("issue the seeded wallet's address: %v", err)
 	}
 	MustExec(t, db, `
-		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, requested_address_type,
-		       actual_address_type, address, status, history_sync_status, attempt_count, max_attempts,
-		       next_attempt_at, completed_at, requested_by)
-		VALUES (?, ?, ?, ?, 'seeded', 'seeded', ?, 'active', 'pending', 1, 1, NULL, clock_timestamp(), 'seeded-test')`,
+		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, actual_address_type, address, status,
+		       history_sync_status, requested_by)
+		VALUES (?, ?, ?, ?, 'seeded', ?, 'active', 'pending', 'seeded-test')`,
 		walletID, networkID, walletID, externalID, address)
 	for _, asset := range assets {
 		requested := db.Exec(`

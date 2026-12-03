@@ -130,6 +130,8 @@ var runtimeWithheld = map[string]map[string]string{
 		"chain_signer_binding_revisions": "a re-bind's record is append-only; the door function inserts it",
 		"transaction_usd_rates":          "each confirmation deletes the rates it found and inserts its own; nothing edits one",
 		"retired_payout_references":      "a removed payout's reference stays taken; the start-over function inserts it",
+		// Migration 198: nothing resolved a conflict; the row is the evidence a halt points to.
+		"chain_ingest_conflicts": "an ingest conflict is evidence; the writer inserts it and nothing edits it",
 	},
 	"DELETE": deleteWithheld(),
 }
@@ -186,6 +188,8 @@ func deleteWithheld() map[string]string {
 	withheld["treasury_posted_balances"] = "a kept treasury count; only its triggers write it"
 	// Migration 156.
 	withheld["audit_events"] = "the trail is append-only; the runtime inserts and nothing erases"
+	// Migration 198.
+	withheld["chain_ingest_conflicts"] = "an ingest conflict is evidence; the writer inserts it and nothing erases"
 	return withheld
 }
 

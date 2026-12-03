@@ -172,8 +172,7 @@ func seedNetwork(tx *gorm.DB, network Network, owner string) error {
 	required := network.RequiredConfirmations
 	if err := createIfAbsent(tx, &models.ConfirmationPolicy{}, "blockchain_id = ? AND version = ?", network.BlockchainID, 1,
 		&models.ConfirmationPolicy{
-			ID: policyID, BlockchainID: network.BlockchainID, Version: 1,
-			Mode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &required,
+			ID: policyID, BlockchainID: network.BlockchainID, Version: 1, RequiredConfirmationCount: &required,
 			CreatedBy: owner, ChangeReason: provisioningReason, ActivatedAt: now, CreatedAt: now,
 		}); err != nil {
 		return fmt.Errorf("confirmation policy: %w", err)

@@ -23,32 +23,6 @@
     "payout.reorg_resolved"
   ],
   "idempotency_ttl_h": 24,
-  "wallet_transitions": [
-    [
-      "allocating",
-      "active"
-    ],
-    [
-      "allocating",
-      "failed"
-    ],
-    [
-      "allocating",
-      "queued"
-    ],
-    [
-      "queued",
-      "allocating"
-    ],
-    [
-      "queued",
-      "failed"
-    ]
-  ],
-  "wallet_final": [
-    "active",
-    "failed"
-  ],
   "withdrawal_transitions": [
     [
       "broadcast",

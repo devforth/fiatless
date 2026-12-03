@@ -97,8 +97,8 @@ func armTheBitcoinStreamAboveTheWithdrawal(
 		confirmationworker.MustExec(t, db, `
 			INSERT INTO chain_blocks (
 				id, blockchain_id, position, block_hash, parent_hash, block_time,
-				status, finality, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'confirmed', now(), now())`,
+				status, created_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, now(), 'canonical', now(), now())`,
 			lastBlockID, inclusion.BlockchainID, position,
 			node.hashAt(position), node.hashAt(position-1))
 	}
@@ -343,8 +343,8 @@ func seedBitcoinCheckpoint(
 	confirmationworker.MustExec(t, db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, 0, ?, NULL, now(), 'canonical', 'confirmed', now(), now())`,
+			status, created_at, updated_at
+		) VALUES (?, ?, 0, ?, repeat('0', 64), now(), 'canonical', now(), now())`,
 		blockID, blockchainID, hash)
 	confirmationworker.MustExec(t, db, `
 		INSERT INTO chain_sync_checkpoints (
@@ -367,8 +367,8 @@ func seedBitcoinProvenance(
 	confirmationworker.MustExec(t, db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
+			status, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', now(), now())`,
 		blockID, blockchainID, position, blockHash, node.hashAt(position-1))
 
 	policyID, _, _ := confirmationworker.ConfirmationPolicyHead(t, db, blockchainID)
@@ -376,11 +376,10 @@ func seedBitcoinProvenance(
 	confirmationworker.MustExec(t, db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
-			inclusion_block_hash, state, effective_policy_id, effective_policy_version,
-			confirmation_mode, required_confirmation_count, current_confirmation_count,
+			inclusion_block_hash, state, effective_policy_id, effective_policy_version, required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, 'confirmed', ?, 1, 'count', ?, ?, 0, 100,
+		) VALUES (?, ?, ?, ?, ?, ?, 'confirmed', ?, 1, ?, ?, 0, 100,
 			now(), now(), false, now(), now())`,
 		chainTxID, blockchainID, strings.Repeat("44", 32), blockID, position,
 		blockHash, policyID, bitcoinLaneConfirmations, bitcoinLaneConfirmations)
@@ -432,8 +431,8 @@ func observeBitcoinSpend(
 	confirmationworker.MustExec(t, db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
+			status, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', now(), now())`,
 		blockID, blockchainID, position, blockHash, node.hashAt(position-1))
 
 	policyID, _, _ := confirmationworker.ConfirmationPolicyHead(t, db, blockchainID)
@@ -450,12 +449,12 @@ func observeBitcoinSpend(
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
 			inclusion_block_hash, state, succeeded, fee, raw_fee,
-			effective_policy_id, effective_policy_version, confirmation_mode,
+			effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, ?, 'confirmed', true,
-			(?::numeric / 100000000), ?, ?, 1, 'count', ?, ?, 0, 100,
+			(?::numeric / 100000000), ?, ?, 1, ?, ?, 0, 100,
 			now(), now(), false, now(), now())`,
 		txID, blockchainID, spendHash, blockID, position, blockHash,
 		feeSat, strconv.FormatInt(feeSat, 10), policyID,

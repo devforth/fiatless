@@ -124,7 +124,7 @@ func TestHistoryBackfillOpaqueCursorAndSkipLockedSelection(t *testing.T) {
 	if err := fixture.db.Model(&models.HistoryBackfillJob{}).Where("id = ?", early.ID).
 		Updates(map[string]any{
 			"opaque_cursor":   cursor,
-			"status":          models.HistoryBackfillJobStatusRetry,
+			"status":          models.HistoryBackfillJobStatusPending,
 			"attempt_count":   1,
 			"next_attempt_at": now.Add(-2 * time.Minute),
 		}).Error; err != nil {
@@ -149,7 +149,7 @@ func TestHistoryBackfillOpaqueCursorAndSkipLockedSelection(t *testing.T) {
 	const selectReady = `
 		SELECT id
 		FROM history_backfill_jobs
-		WHERE status IN ('pending', 'retry')
+		WHERE status = 'pending'
 		  AND next_attempt_at <= ?
 		ORDER BY next_attempt_at, created_at, id
 		FOR UPDATE SKIP LOCKED

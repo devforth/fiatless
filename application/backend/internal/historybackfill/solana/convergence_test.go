@@ -243,8 +243,9 @@ func seedCanonicalBlock(
 	if err := db.Omit(clause.Associations).Create(&models.ChainBlock{
 		ID: id, BlockchainID: networkID, Position: position,
 		BlockHash: &blockHash, BlockTime: &when,
-		Status: models.ChainBlockStatusCanonical, Finality: models.ChainFinalityProvisional,
-		Metadata: datatypes.JSON([]byte(`{}`)),
+		Status:     models.ChainBlockStatusCanonical,
+		Metadata:   datatypes.JSON([]byte(`{}`)),
+		ParentHash: new("fixture-parent"),
 	}).Error; err != nil {
 		t.Fatalf("seed canonical block: %v", err)
 	}

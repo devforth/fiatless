@@ -164,9 +164,9 @@ func seedHealthyEVMCheckpoint(
 	block := models.ChainBlock{
 		ID: uuid.New(), BlockchainID: blockchainID, Position: position,
 		BlockHash: &hash, Status: models.ChainBlockStatusCanonical,
-		Finality:  models.ChainFinalityConfirmed,
 		Metadata:  datatypes.JSON([]byte(`{"checkpoint_fixture":true}`)),
 		CreatedAt: now, UpdatedAt: now,
+		ParentHash: new("fixture-parent"), BlockTime: new(time.Now().UTC()),
 	}
 	createModel(t, db, &block)
 	checkpoint := models.ChainSyncCheckpoint{

@@ -122,10 +122,9 @@ func newSweepFixture(t *testing.T) *sweepFixture {
 		VALUES (?, ?, ?, 7, ?, now(), now())`,
 		s.wallet, s.deposit.Address(), meta, generator.GetDerivationPath(utils.SolanaCoinType, 0, 0, 7))
 	mustExec(t, s.db, `
-		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, requested_address_type,
-		       actual_address_type, address, status, history_sync_status, attempt_count, max_attempts,
-		       next_attempt_at, completed_at, requested_by)
-		VALUES (?, ?, ?, 'sweep-test', 'seeded', 'seeded', ?, 'active', 'pending', 1, 1, NULL, clock_timestamp(),
+		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id,
+		       actual_address_type, address, status, history_sync_status, requested_by)
+		VALUES (?, ?, ?, 'sweep-test', 'seeded', ?, 'active', 'pending',
 		       'solana-test')`, s.wallet, s.blockchainID, s.wallet, s.deposit.Address())
 	return s
 }

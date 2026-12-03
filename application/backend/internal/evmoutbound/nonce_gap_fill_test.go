@@ -283,8 +283,8 @@ func TestTheSchemaKeepsAGapFillToAnEmptyNonce(t *testing.T) {
 		t.Fatalf("control: a fill of the empty nonce 6: %v", err)
 	}
 	id := row.ID
-	sign := `UPDATE evm_nonce_gap_fills SET status = 'signed', tx_hash = ?, signed_transaction_bytes = ?,
-		signed_at = clock_timestamp() WHERE id = ?`
+	sign := `UPDATE evm_nonce_gap_fills SET status = 'signed', tx_hash = ?, signed_transaction_bytes = ?
+		WHERE id = ?`
 	if err := fixture.db.Exec(sign, "0x"+strings.Repeat("ab", 32), []byte{1}, id).Error; err != nil {
 		t.Fatalf("sign the fill: %v", err)
 	}
@@ -294,6 +294,6 @@ func TestTheSchemaKeepsAGapFillToAnEmptyNonce(t *testing.T) {
 	testutil.RequireRefusal(t, fixture.db.Exec(`DELETE FROM evm_nonce_gap_fills WHERE id = ?`, id).Error, "55000",
 		"a nonce gap fill is evidence and is never deleted", "delete a fill")
 	testutil.RequireRefusal(t, fixture.db.Exec(`UPDATE evm_nonce_gap_fills SET status = 'refused',
-		refusal_code = 'probe', tx_hash = NULL, signed_transaction_bytes = NULL, signed_at = NULL WHERE id = ?`, id).Error,
+		refusal_code = 'probe', tx_hash = NULL, signed_transaction_bytes = NULL WHERE id = ?`, id).Error,
 		"55000", "a nonce gap fill changes only its status, once signed never its bytes", "refuse a signed fill")
 }

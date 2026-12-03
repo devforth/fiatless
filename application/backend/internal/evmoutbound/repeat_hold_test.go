@@ -25,21 +25,21 @@ func seedOutflowIncident(t *testing.T, fixture storeFixture, destination, amount
 	policy, block, transfer, event := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	blockHash, txHash := "0x"+strings.Repeat("d", 64), "0x"+strings.Repeat("e", 64)
 	testutil.MustExec(t, db, `
-		INSERT INTO confirmation_policies (id, blockchain_id, version, mode, required_confirmation_count, created_by,
+		INSERT INTO confirmation_policies (id, blockchain_id, version, required_confirmation_count, created_by,
 		                                   change_reason, activated_at, created_at)
-		VALUES (?, ?, 1, 'count', 1, 'repeat-hold-test', 'fixture', now() - interval '1 minute',
+		VALUES (?, ?, 1, 1, 'repeat-hold-test', 'fixture', now() - interval '1 minute',
 		        now() - interval '2 minutes')`, policy, network)
 	testutil.MustExec(t, db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-		VALUES (?, ?, 1, ?, ?, now(), 'canonical', 'confirmed')`, block, network, blockHash, "0x"+strings.Repeat("1", 64))
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, 1, ?, ?, now(), 'canonical')`, block, network, blockHash, "0x"+strings.Repeat("1", 64))
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state, succeeded,
-			sender_address, recipient_address, effective_policy_id, effective_policy_version, confirmation_mode,
+			sender_address, recipient_address, effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count, remaining_confirmation_count, progress_percent,
 			required_position, processed_position, confirmed_at, confirmation_calculated_at, scanner_stale,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, 1, ?, 'confirmed', true, ?, ?, ?, 1, 'count', 1, 1, 0, 100, 1, 1, now(), now(), false,
+		) VALUES (?, ?, ?, ?, 1, ?, 'confirmed', true, ?, ?, ?, 1, 1, 1, 0, 100, 1, 1, now(), now(), false,
 		          now(), now())`,
 		transfer, network, txHash, block, blockHash, testSignerAddress, storeContract, policy)
 	testutil.MustExec(t, db, `

@@ -12,10 +12,8 @@ type HistoryBackfillJobStatus string
 const (
 	HistoryBackfillJobStatusPending   HistoryBackfillJobStatus = "pending"
 	HistoryBackfillJobStatusRunning   HistoryBackfillJobStatus = "running"
-	HistoryBackfillJobStatusRetry     HistoryBackfillJobStatus = "retry"
 	HistoryBackfillJobStatusCompleted HistoryBackfillJobStatus = "completed"
 	HistoryBackfillJobStatusFailed    HistoryBackfillJobStatus = "failed"
-	HistoryBackfillJobStatusDead      HistoryBackfillJobStatus = "dead"
 	HistoryBackfillJobStatusCancelled HistoryBackfillJobStatus = "cancelled"
 )
 
@@ -51,7 +49,6 @@ type HistoryBackfillJob struct {
 	Stream              string
 	Generation          int64          `gorm:"default:1"`
 	FrozenUpperBoundary datatypes.JSON `gorm:"type:jsonb"`
-	BoundaryCapturedAt  *time.Time
 	OpaqueCursor        datatypes.JSON `gorm:"type:jsonb;not null"`
 	AllowlistRevision   int64
 	Status              HistoryBackfillJobStatus `gorm:"type:varchar(16);default:pending"`
@@ -59,7 +56,6 @@ type HistoryBackfillJob struct {
 	DeliveryCount       int64
 	MaxAttempts         int        `gorm:"default:10"`
 	NextAttemptAt       *time.Time `gorm:"default:CURRENT_TIMESTAMP"`
-	LastAttemptAt       *time.Time
 	LeaseOwner          *string
 	LeaseAcquiredAt     *time.Time
 	LeaseExpiresAt      *time.Time
@@ -67,7 +63,6 @@ type HistoryBackfillJob struct {
 	LastErrorAt         *time.Time
 	CompletedAt         *time.Time
 	CreatedAt           time.Time
-	UpdatedAt           time.Time
 }
 
 type OutboxEvent struct {

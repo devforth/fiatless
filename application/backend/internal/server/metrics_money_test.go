@@ -245,7 +245,7 @@ func TestTheUnlandedGaugeAgesABroadcastPayoutNotOnChain(t *testing.T) {
 		mustSeed(t, db, `
 			UPDATE withdrawals
 			   SET status = 'failed', failure_code = 'money_test', failure_message = 'money not moving test',
-			       failure_retryable = false, completed_at = now(), updated_at = now()
+			       completed_at = now(), updated_at = now()
 			 WHERE id = ?`, payout)
 		requireGauge(t, renderAsRuntime(t, db, nil), unlandedSeries(n), time.Hour.Seconds(), ageSlack)
 	})
@@ -382,10 +382,10 @@ func TestTheLaneGaugeAgesOwedWorkThatNothingFinishes(t *testing.T) {
 		requireGauge(t, renderAsRuntime(t, db, nil), laneSeries(n, "sweeps"), (3 * time.Hour).Seconds(), ageSlack)
 	})
 
-	t.Run("history: a job that died is no finish", func(t *testing.T) {
+	t.Run("history: a job that failed is no finish", func(t *testing.T) {
 		db, n := evmMoneyNetwork(t)
 		n.historyJob(t, n.depositWallet(t), "pending", 3*time.Hour, 0)
-		n.historyJob(t, n.depositWallet(t), "dead", 4*time.Hour, 10*time.Minute)
+		n.historyJob(t, n.depositWallet(t), "failed", 4*time.Hour, 10*time.Minute)
 		requireGauge(t, renderAsRuntime(t, db, nil), laneSeries(n, "history"), (3 * time.Hour).Seconds(), ageSlack)
 	})
 }
@@ -415,15 +415,6 @@ func TestTheScannerLagAndReadinessGauges(t *testing.T) {
 			requireGauge(t, rendered, lagSeries("fiatless_chain_sync_checkpoint_position", n, silent),
 				float64(silent.position+1), 0)
 		}
-	})
-
-	t.Run("a stream behind a block with no time reports its blocks and no seconds", func(t *testing.T) {
-		db, n := evmMoneyNetwork(t)
-		untimed := n.checkpoint(t, 5, 20*time.Minute, false)
-		mustSeed(t, db, `UPDATE chain_blocks SET block_time = NULL WHERE id = ?`, untimed.blockID)
-		rendered := renderAsRuntime(t, db, nil)
-		requireGauge(t, rendered, lagSeries("fiatless_chain_sync_lag_blocks", n, untimed), 5, 0)
-		requireNoGauge(t, rendered, lagSeries("fiatless_chain_sync_lag_seconds", n, untimed))
 	})
 
 	t.Run("a stream past the head its node last reported is at the head", func(t *testing.T) {

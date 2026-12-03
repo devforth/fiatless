@@ -78,12 +78,11 @@ func (w *PageWriter) recordBlocks(
 			return fmt.Errorf("%w: imported Bitcoin block %d has an incomplete identity",
 				historybackfill.ErrInvalidPage, block.Position)
 		}
-		// Provisional, like the batch: only the confirmation worker advances it.
 		if err := tx.Exec(`
 			INSERT INTO chain_blocks (
 				id, blockchain_id, position, block_hash, parent_hash, block_time,
-				status, finality, metadata, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, 'canonical', 'provisional',
+				status, metadata, created_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, 'canonical',
 				jsonb_build_object('stream', ?::text), clock_timestamp(), clock_timestamp())
 			ON CONFLICT (blockchain_id, position, block_hash)
 			WHERE block_hash IS NOT NULL DO NOTHING

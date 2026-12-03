@@ -202,7 +202,7 @@ func (s *Store) Claim(
 			   -- spend while blind. But the attempt was already spent, so
 			   -- a routine restart burned all ten in minutes and
 			   -- withdrawalreaper marked a payout
-			   -- failed/attempts_exhausted with failure_retryable=false.
+			   -- failed/attempts_exhausted.
 			   -- Observed exactly that: a 5 TRX payout died permanently
 			   -- because a redeploy left the scanner ~12k blocks behind.
 			   --
@@ -482,7 +482,7 @@ func (s *Store) failUnsigned(tx *gorm.DB, lease Lease, code, message string) (bo
 	result := tx.Exec(`
 		UPDATE withdrawals
 		   SET status = 'failed', failure_code = ?, failure_message = ?,
-		       failure_retryable = FALSE, next_attempt_at = NULL,
+		       next_attempt_at = NULL,
 		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
 		       last_error = ?, last_error_at = clock_timestamp(),
 		       completed_at = clock_timestamp(), updated_at = clock_timestamp()

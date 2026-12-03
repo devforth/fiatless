@@ -79,8 +79,8 @@ func newHealthFixture(t *testing.T, db *gorm.DB, label string) healthFixture {
 	required := int64(5)
 	if err := db.Omit(clause.Associations).Create(&models.ConfirmationPolicy{
 		ID: policyID, BlockchainID: blockchainID, Version: 1,
-		Mode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &required,
-		CreatedBy: "watchdog-test", ChangeReason: "watchdog test policy",
+		RequiredConfirmationCount: &required,
+		CreatedBy:                 "watchdog-test", ChangeReason: "watchdog test policy",
 		ActivatedAt: now.Add(-2 * time.Minute), CreatedAt: now.Add(-3 * time.Minute),
 	}).Error; err != nil {
 		t.Fatalf("seed health confirmation policy: %v", err)
@@ -93,7 +93,7 @@ func newHealthFixture(t *testing.T, db *gorm.DB, label string) healthFixture {
 	if err := db.Omit(clause.Associations).Create(&models.ChainBlock{
 		ID: blockID, BlockchainID: blockchainID, Position: 99,
 		BlockHash: &blockHash, ParentHash: &parentHash, BlockTime: &blockTime,
-		Status: models.ChainBlockStatusCanonical, Finality: models.ChainFinalityProvisional,
+		Status:    models.ChainBlockStatusCanonical,
 		Metadata:  datatypes.JSON([]byte(`{"fixture":"checkpoint-health"}`)),
 		CreatedAt: now.Add(-2 * time.Minute), UpdatedAt: now.Add(-2 * time.Minute),
 	}).Error; err != nil {
@@ -157,8 +157,8 @@ func (f healthFixture) seedTransaction(t *testing.T, state models.ChainTransacti
 		ID: uuid.New(), BlockchainID: f.blockchainID, TxHash: "0x" + strings.ReplaceAll(uuid.NewString(), "-", ""),
 		InclusionBlockID: inclusionBlockID, InclusionPosition: inclusionPosition, InclusionBlockHash: inclusionBlockHash,
 		State: state, EffectivePolicyID: f.policyID, EffectivePolicyVersion: 1,
-		ConfirmationMode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &required,
-		CurrentConfirmationCount: &current, RemainingConfirmationCount: &remaining,
+		RequiredConfirmationCount: &required,
+		CurrentConfirmationCount:  &current, RemainingConfirmationCount: &remaining,
 		ProgressPercent: &progress, RequiredPosition: requiredPositionValue, ProcessedPosition: &processed,
 		ConfirmationCalculatedAt: now.Add(-30 * time.Second), ScannerStale: false, ScannerLag: &lag,
 		Metadata:    datatypes.JSON([]byte(`{"fixture":"checkpoint-health"}`)),
@@ -223,7 +223,6 @@ type frozenTransaction struct {
 	ProgressPercent          *int16                       `gorm:"column:progress_percent"`
 	RequiredPosition         *int64                       `gorm:"column:required_position"`
 	ProcessedPosition        *int64                       `gorm:"column:processed_position"`
-	CurrentPhase             *models.ConfirmationPhase    `gorm:"column:current_phase"`
 	CalculatedAt             time.Time                    `gorm:"column:confirmation_calculated_at"`
 	ScannerLag               *int64                       `gorm:"column:scanner_lag"`
 	UpdatedAt                time.Time                    `gorm:"column:updated_at"`
@@ -250,7 +249,7 @@ func loadFrozenTransaction(t *testing.T, db *gorm.DB, id uuid.UUID) frozenTransa
 	if err := db.Raw(`
 		SELECT state, inclusion_position, current_confirmation_count,
 		       remaining_confirmation_count, progress_percent, required_position,
-		       processed_position, current_phase, confirmation_calculated_at,
+		       processed_position, confirmation_calculated_at,
 		       scanner_lag, updated_at
 		FROM chain_transactions WHERE id = ?
 	`, id).Scan(&snapshot).Error; err != nil {

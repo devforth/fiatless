@@ -24,8 +24,8 @@ func TestTheHistoryPageFenceRefusesWhatItCannotCheck(t *testing.T) {
 	policyID := uuid.New()
 	mustCreate(t, fixture.db, &models.ConfirmationPolicy{
 		ID: policyID, BlockchainID: fixture.blockchainID, Version: 1,
-		Mode: models.ConfirmationPolicyModeCount, RequiredConfirmationCount: &required,
-		CreatedBy: "fence-test", ChangeReason: "fence fixture", ActivatedAt: now, CreatedAt: now,
+		RequiredConfirmationCount: &required,
+		CreatedBy:                 "fence-test", ChangeReason: "fence fixture", ActivatedAt: now, CreatedAt: now,
 	})
 	mustCreate(t, fixture.db, &models.ConfirmationPolicyHead{
 		BlockchainID: fixture.blockchainID, PolicyID: policyID, PolicyVersion: 1,
@@ -34,8 +34,9 @@ func TestTheHistoryPageFenceRefusesWhatItCannotCheck(t *testing.T) {
 	hash := "0x" + strings.Repeat("cd", 32)
 	mustCreate(t, fixture.db, &models.ChainBlock{
 		ID: uuid.New(), BlockchainID: fixture.blockchainID, Position: 100, BlockHash: &hash, BlockTime: &now,
-		Status: models.ChainBlockStatusCanonical, Finality: models.ChainFinalityProvisional,
-		Metadata: datatypes.JSON([]byte(`{}`)),
+		Status:     models.ChainBlockStatusCanonical,
+		Metadata:   datatypes.JSON([]byte(`{}`)),
+		ParentHash: new("fixture-parent"),
 	})
 	writer, err := canonical.NewWriter(fixture.db)
 	if err != nil {

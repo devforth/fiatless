@@ -203,7 +203,7 @@ func (p *Planner) reapToppedUpSweeps(ctx context.Context, networkID uuid.UUID) e
 		WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
 		UPDATE withdrawals AS sweep
 		   SET status = 'failed', failure_code = 'gas_top_up_failed',
-		       failure_message = 'the gas top-up this sweep waited on failed', failure_retryable = false,
+		       failure_message = 'the gas top-up this sweep waited on failed',
 		       next_attempt_at = NULL, completed_at = db_time.now, updated_at = db_time.now
 		  FROM db_time
 		 WHERE sweep.blockchain_id = ? AND sweep.kind = 'sweep' AND sweep.status = 'queued'
@@ -259,7 +259,7 @@ func (p *Planner) reference(ctx context.Context, network plannedNetwork) (planne
 		    ON block.blockchain_id = checkpoint.blockchain_id AND block.status = 'canonical'
 		   AND block.position = checkpoint.next_position - policy.required_confirmation_count
 		 WHERE checkpoint.blockchain_id = ? AND checkpoint.stream = ? AND `+sqlfrag.HealthyCheckpoint+`
-		   AND policy.mode = 'count' AND policy.required_confirmation_count > 0`,
+		   AND policy.required_confirmation_count > 0`,
 		network.ID, network.profile.CheckpointStream).Scan(&block)
 	if result.Error != nil {
 		return plannedBlock{}, false, fmt.Errorf("read the block a sweep pass reads balances at: %w", result.Error)

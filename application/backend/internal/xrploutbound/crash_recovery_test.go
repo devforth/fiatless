@@ -343,7 +343,7 @@ func TestAnExhaustedSignedWithdrawalIsClosedOnProofAndNotOnCount(t *testing.T) {
 	if got := f.scalar(t, `
 		SELECT count(*)::text FROM withdrawals
 		 WHERE id = ? AND status = 'failed' AND failure_code = ?
-		   AND failure_retryable = FALSE AND completed_at IS NOT NULL
+		   AND completed_at IS NOT NULL
 		   AND tx_hash IS NULL
 	`, f.withdrawalID, exhaustedCode); got != "1" {
 		t.Fatalf("the exhausted withdrawal did not close terminally: %s", f.status(t))

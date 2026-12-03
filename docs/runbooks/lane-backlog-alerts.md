@@ -146,7 +146,6 @@ metric named on this page is one this build actually exports.
 | Unrequested arrivals | `sum by (network_id) (fiatless_unrequested_arrivals_open)` | Customer addresses holding an asset they did not request; each waits for an operator. |
 | Webhooks | `fiatless_outbox_events_unpublished` and `fiatless_outbox_oldest_unpublished_seconds` | Count for volume, age for health. |
 | Deliveries | `sum by (status) (fiatless_webhook_deliveries)` and `max(fiatless_webhook_oldest_due_delivery_seconds)` | Receiver-side failures, and how far the delivery lane is behind; a few seconds is healthy. `failed` and `superseded` count every delivery that ever ended so; `pending` and `delivering` are what waits now. Delivered deliveries are not counted. |
-| Ingest conflicts | `sum by (sources) (fiatless_chain_ingest_conflicts)` | Node and indexer disagreeing. |
 | Set-aside items | `sum by (lane) (fiatless_lane_items_quarantined)` | Items a lane stopped retrying after the same failure five times; any non-zero value is human work. |
 | Deposit keys | `sum by (network_id) (fiatless_deposit_keys_set_aside)` | Customer addresses whose key derives another address, set aside at once; any non-zero value is human work. |
 
@@ -457,23 +456,6 @@ Never move `next_position` by hand: the blocks it skips carry deposits.
 Neither gauge sees a node that serves a frozen head: the stream sits at that
 head with both at 0. When payouts stop landing (**PayoutNotOnChain**), compare
 `observed_position` with a public explorer.
-
-### ChainIngestConflictsOpen
-
-A node and an indexer reported different content for the same canonical event.
-Nothing is credited from a disputed observation, so this is a deposit outage
-scoped to the affected events.
-
-```sql
-SELECT incumbent_source, observed_source, count(*)
-  FROM chain_ingest_conflicts WHERE status = 'open'
- GROUP BY 1, 2;
-```
-
-Resolve by deciding which source is authoritative for that network, then
-re-scanning the affected range. A conflict that clears on its own was a
-provider lagging; a conflict that persists is a provider serving a different
-chain, which is a provisioning fault.
 
 ### LaneHeartbeatMissing
 
@@ -978,7 +960,7 @@ that keeps finishing others pages elsewhere (**PayoutNotOnChain**,
 | `payouts` | payouts queued, signing, broadcast or confirming | one confirmed, failed or cancelled | **WithdrawalsNotLeavingTheQueue**, **PayoutNotOnChain** |
 | `confirmations` | transactions in a block, detected or confirming | one confirmed | **ScannerBehindHead**, **ScannerHalted**, the network's confirmation lane in `task_health` |
 | `sweeps` | sweeps and gas top-ups queued, signing, broadcast or confirming | one confirmed or failed | **DepositsNotSwept**, **SweepNotOnChain**, the payout case alerts |
-| `history` | history jobs pending or retry | one completed | **WalletHistoryNeverCompletes** (a job waiting in `retry` names why in its own `last_error`; a wait fails no task), **HistoryBackfillJobsDead**, a node fault in `task_health.last_error` |
+| `history` | history jobs pending | one completed | **WalletHistoryNeverCompletes** (a pending job waiting to retry names why in its own `last_error`; a wait fails no task), **HistoryBackfillJobsDead**, a node fault in `task_health.last_error` |
 
 The lane resumes by itself once its cause is fixed, and the alert clears at its
 next finish. Bitcoin consolidation runs are not counted here; they page as
@@ -1077,12 +1059,12 @@ point `BITCOIN_NODE_URL`, `BITCOIN_HISTORY_INDEX_URL`, `SOLANA_NODE_URL`,
 node URL, whichever the code's family reads, at another one, recreate the
 `api`, then run `fiatless history-resume` for the wallet.
 
-A `running` wallet whose job is in `retry` (`fiatless history` counts it under
+A `running` wallet whose job waits to retry (`fiatless history` counts it under
 `RETRYING`) names its last failed read in the job's `last_error`:
 
 ```sql
 SELECT blockchain_id, attempt_count, max_attempts, last_error_at, last_error
-  FROM history_backfill_jobs WHERE status = 'retry'
+  FROM history_backfill_jobs WHERE status = 'pending' AND last_error IS NOT NULL
  ORDER BY last_error_at DESC LIMIT 20;
 ```
 
@@ -1140,12 +1122,15 @@ Bitcoin, Solana, Tron and XRPL (one per network).
 
 ### HistoryBackfillJobsDead
 
-Per-wallet history downloads that exhausted their attempts. `dead` is terminal:
+Per-wallet history downloads that exhausted their attempts. The job is
+`failed` and its wallet's history names `history_backfill_attempts_exhausted`:
 nothing retries them, and those wallets will not consolidate.
 
 ```sql
 SELECT blockchain_id, count(*), max(last_error)
-  FROM history_backfill_jobs WHERE status = 'dead' GROUP BY 1;
+  FROM history_backfill_jobs
+ WHERE status = 'failed' AND last_error LIKE '%history_backfill_attempts_exhausted%'
+ GROUP BY 1;
 ```
 
 `last_error` names the read that spent the last attempt: `history backfill
@@ -1155,10 +1140,9 @@ failures spend no attempt (see **WalletHistoryNeverCompletes**), so they never
 end a job here, apart from `history_tron_tronscan_misconfigured`, a 404 or 400
 from a wrong `TRONSCAN_BASE_URL`. Fix the cause, then run `fiatless history` and, for each wallet
 it lists, `fiatless history-resume -wallet <id> -operator <you> -reason <why>`:
-the history task enrolls the wallet again at a fresh boundary. A dead job
-whose wallet has a newer generation is not counted, here or in `fiatless
-history`'s `DEAD`, so the alert clears once the resumed wallets are enrolled
-again, within a history task cycle.
+the history task enrolls the wallet again at a fresh boundary. A resumed
+wallet's history is no longer failed, so it leaves `fiatless history`'s `DEAD`
+and the alert clears at once.
 
 ### WithdrawalsNotLeavingTheQueue
 
@@ -2131,7 +2115,7 @@ then sign at the next nonce and the node refuses them (below).
 
 ```sql
 SELECT proof.block_position, proof.nonce, proof.account_nonce, proof.provider,
-       retired.block_position AS retired_at, retired.account_nonce AS retired_by
+       retired.block_position AS retired_position, retired.account_nonce AS retired_nonce
   FROM evm_nonce_consumption_proofs AS proof
   LEFT JOIN evm_nonce_proof_retirements AS retired ON retired.proof_id = proof.id
  WHERE proof.blockchain_id = '<network id>'

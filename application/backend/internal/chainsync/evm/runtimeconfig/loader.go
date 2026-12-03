@@ -8,7 +8,6 @@ import (
 	"fmt"
 
 	"fiatless/internal/chainsync/evm/runtimeassets"
-	"fiatless/internal/models"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -17,7 +16,6 @@ import (
 type PolicySnapshot struct {
 	ID                        uuid.UUID
 	Version                   int64
-	Mode                      models.ConfirmationPolicyMode
 	RequiredConfirmationCount *int64
 }
 
@@ -27,10 +25,9 @@ type Snapshot struct {
 }
 
 type policyRow struct {
-	ID                        uuid.UUID                     `gorm:"column:id"`
-	Version                   int64                         `gorm:"column:version"`
-	Mode                      models.ConfirmationPolicyMode `gorm:"column:mode"`
-	RequiredConfirmationCount *int64                        `gorm:"column:required_confirmation_count"`
+	ID                        uuid.UUID `gorm:"column:id"`
+	Version                   int64     `gorm:"column:version"`
+	RequiredConfirmationCount *int64    `gorm:"column:required_confirmation_count"`
 }
 
 func LoadEVMRuntimeSnapshot(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) (Snapshot, error) {
@@ -65,7 +62,6 @@ func loadActivePolicy(tx *gorm.DB, blockchainID uuid.UUID) (PolicySnapshot, erro
 	result := tx.Raw(`
 		SELECT policy.id,
 		       policy.version,
-		       policy.mode,
 		       policy.required_confirmation_count
 		  FROM confirmation_policy_heads AS head
 		  JOIN confirmation_policies AS policy
@@ -83,11 +79,7 @@ func loadActivePolicy(tx *gorm.DB, blockchainID uuid.UUID) (PolicySnapshot, erro
 	}
 
 	policy := PolicySnapshot{
-		ID: row.ID, Version: row.Version, Mode: row.Mode,
-		RequiredConfirmationCount: cloneInt64(row.RequiredConfirmationCount),
-	}
-	if policy.Mode != models.ConfirmationPolicyModeCount {
-		return PolicySnapshot{}, fmt.Errorf("EVM runtime does not support confirmation policy mode %q", policy.Mode)
+		ID: row.ID, Version: row.Version, RequiredConfirmationCount: cloneInt64(row.RequiredConfirmationCount),
 	}
 	if policy.RequiredConfirmationCount == nil || *policy.RequiredConfirmationCount <= 0 {
 		return PolicySnapshot{}, errors.New("EVM count confirmation policy is invalid")

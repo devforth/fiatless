@@ -182,7 +182,7 @@ func lockEnrollmentCandidates(
 		      SELECT 1
 		      FROM history_backfill_jobs AS history
 		      WHERE history.deposit_wallet_id = wallet.id
-		        AND history.status NOT IN ('completed', 'failed', 'dead', 'cancelled')
+		        AND history.status NOT IN ('completed', 'failed', 'cancelled')
 		  )
 		-- Least-failed first: a poisoned row is retried only after the healthy queue has drained.
 		ORDER BY wallet.history_enrollment_attempts, wallet.created_at, wallet.id
@@ -222,7 +222,7 @@ func lockEnrollmentCandidates(
 		      SELECT 1
 		      FROM history_backfill_jobs AS history
 		      WHERE history.wallet_id = wallet.id
-		        AND history.status NOT IN ('completed', 'failed', 'dead', 'cancelled')
+		        AND history.status NOT IN ('completed', 'failed', 'cancelled')
 		  )
 		FOR UPDATE OF meta SKIP LOCKED
 		LIMIT 1
@@ -254,7 +254,6 @@ func refuseUncertifiableMainWallets(ctx context.Context, db *gorm.DB, blockchain
 		SET history_sync_status = 'failed',
 		    history_sync_failure_code = ?,
 		    history_sync_failure_message = ?,
-		    history_sync_failure_retryable = false,
 		    history_sync_completed_at = NULL
 		WHERE blockchain_id IN ? AND history_sync_status = 'pending'
 	`, MainWalletUncertifiableCode, mainWalletUncertifiableMessage, blockchainIDs).Error; err != nil {
@@ -335,17 +334,13 @@ func recordEnrollmentFailure(tx *gorm.DB, subject enrollmentSubject, cause error
 			         ELSE history_sync_failure_code END,
 		    history_sync_failure_message =
 			    CASE WHEN ? OR history_enrollment_attempts + 1 >= ? THEN ?
-			         ELSE history_sync_failure_message END,
-		    history_sync_failure_retryable =
-			    CASE WHEN ? OR history_enrollment_attempts + 1 >= ? THEN ?
-			         ELSE history_sync_failure_retryable END`,
+			         ELSE history_sync_failure_message END`,
 		[]any{
 			!retryable, maxAttempts,
 			detail,
 			!retryable, maxAttempts,
 			!retryable, maxAttempts, code,
 			!retryable, maxAttempts, message,
-			!retryable, maxAttempts, retryable,
 		}, now, "history_sync_status = 'pending'"); err != nil {
 		// Zero rows is benign: another replica moved the row meanwhile.
 		return fmt.Errorf("record history enrollment failure for %s %s: %w", subject.table, subject.id, err)
@@ -416,7 +411,7 @@ func liveHistoryJobExists(tx *gorm.DB, walletID uuid.UUID) (bool, error) {
 		SELECT EXISTS (
 			SELECT 1 FROM history_backfill_jobs
 			WHERE wallet_id = ?
-			  AND status NOT IN ('completed', 'failed', 'dead', 'cancelled')
+			  AND status NOT IN ('completed', 'failed', 'cancelled')
 		)
 	`, walletID).Scan(&exists).Error; err != nil {
 		return false, fmt.Errorf("recheck existing wallet history enrollment: %w", err)
@@ -453,7 +448,7 @@ func countExistingWalletEnrollment(
 		      SELECT 1
 		      FROM history_backfill_jobs AS history
 		      WHERE history.deposit_wallet_id = wallet.id
-		        AND history.status NOT IN ('completed', 'failed', 'dead', 'cancelled')
+		        AND history.status NOT IN ('completed', 'failed', 'cancelled')
 		  )
 	`, blockchainIDs).Scan(&remaining)
 	if result.Error != nil {
@@ -476,7 +471,7 @@ func countExistingWalletEnrollment(
 		      SELECT 1
 		      FROM history_backfill_jobs AS history
 		      WHERE history.wallet_id = wallet.id
-		        AND history.status NOT IN ('completed', 'failed', 'dead', 'cancelled')
+		        AND history.status NOT IN ('completed', 'failed', 'cancelled')
 		  )
 	`, certifiable).Scan(&mainWallets)
 	if result.Error != nil {

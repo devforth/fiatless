@@ -172,11 +172,11 @@ func TestADecisionThatKeepsFailingDoesNotHoldTheQueue(t *testing.T) {
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
 			inclusion_block_hash, state, succeeded, effective_policy_id,
-			effective_policy_version, confirmation_mode,
+			effective_policy_version,
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 1, ?, 'detected', true, ?, ?, 'count', ?, 0, ?, 0,
+		) VALUES (?, ?, ?, ?, 1, ?, 'detected', true, ?, ?, ?, 0, ?, 0,
 			now() - interval '1 hour', true, now() - interval '1 hour', now() - interval '1 hour')`,
 		stuck, fixture.blockchainID, "0x"+fmt.Sprintf("%064x", 0xdead), block.ID, block.Hash,
 		policyID, version, required, required)
@@ -344,14 +344,14 @@ func seedConfirmedHistory(t *testing.T, fixture lateLinkFixture, rows int) {
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
 			inclusion_block_hash, state, succeeded, effective_policy_id,
-			effective_policy_version, confirmation_mode,
+			effective_policy_version,
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, processed_position,
 			scanner_lag, created_at, updated_at
 		)
 		SELECT gen_random_uuid(), ?, '0x' || lpad(to_hex(n), 64, '0'), ?, 1, ?,
-		       'confirmed', true, ?, ?, 'count', ?, ?, 0, 100, now(), now(), false, 1, 0,
+		       'confirmed', true, ?, ?, ?, ?, 0, 100, now(), now(), false, 1, 0,
 		       now(), now()
 		  FROM generate_series(1, %d) AS n`, rows),
 		fixture.blockchainID, block.ID, block.Hash, policyID, version, required, required)

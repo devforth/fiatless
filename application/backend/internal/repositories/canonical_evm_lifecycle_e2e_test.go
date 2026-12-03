@@ -443,21 +443,17 @@ func seedLifecycleDeposit(
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	addressType := "evm_hex"
 	if err := db.Omit(clause.Associations).Create(&models.DepositWallet{
-		ID:                   walletID,
-		BlockchainID:         network.blockchainID,
-		WalletID:             &walletID,
-		ExternalID:           "evm-lifecycle-" + walletID.String(),
-		RequestedAddressType: addressType,
-		ActualAddressType:    &addressType,
-		Address:              &address,
-		Status:               models.DepositWalletStatusActive,
-		HistorySyncStatus:    models.DepositHistorySyncStatusPending,
-		AttemptCount:         1,
-		MaxAttempts:          1,
-		CompletedAt:          &now,
-		RequestedBy:          "evm-lifecycle-test",
-		CreatedAt:            now,
-		UpdatedAt:            now,
+		ID:                walletID,
+		BlockchainID:      network.blockchainID,
+		WalletID:          &walletID,
+		ExternalID:        "evm-lifecycle-" + walletID.String(),
+		ActualAddressType: &addressType,
+		Address:           &address,
+		Status:            models.DepositWalletStatusActive,
+		HistorySyncStatus: models.DepositHistorySyncStatusPending,
+		RequestedBy:       "evm-lifecycle-test",
+		CreatedAt:         now,
+		UpdatedAt:         now,
 	}).Error; err != nil {
 		t.Fatalf("seed lifecycle deposit for %s: %v", address, err)
 	}

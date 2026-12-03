@@ -64,8 +64,8 @@ func seedRewindAncestor(
 	if err := db.Exec(`
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized', now(), now())
+			status, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', now(), now())
 		ON CONFLICT DO NOTHING
 	`, uuid.New(), blockchainID, position, blockHash,
 		"0x"+strings.Repeat("a0", 32)).Error; err != nil {

@@ -5,21 +5,6 @@ import "testing"
 func TestConfirmationPersistenceEnums(t *testing.T) {
 	t.Parallel()
 
-	for _, mode := range []ConfirmationPolicyMode{
-		ConfirmationPolicyModeCount,
-		ConfirmationPolicyModeSafeTag,
-		ConfirmationPolicyModeFinalizedTag,
-		ConfirmationPolicyModeCommitment,
-		ConfirmationPolicyModeValidated,
-	} {
-		if !mode.Valid() {
-			t.Fatalf("supported confirmation mode %q reported invalid", mode)
-		}
-	}
-	if ConfirmationPolicyMode("invalid").Valid() {
-		t.Fatal("invalid confirmation mode reported valid")
-	}
-
 	for _, state := range []ChainTransactionState{
 		ChainTransactionStateDetected,
 		ChainTransactionStateConfirming,

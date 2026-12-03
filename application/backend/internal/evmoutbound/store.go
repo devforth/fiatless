@@ -76,7 +76,6 @@ type Execution struct {
 	DestinationType    models.WithdrawalDestinationType
 	DestinationAddress string
 	DestinationTag     *int64
-	DestinationMemo    *string
 	FeePolicy          models.WithdrawalFeePolicy
 	RequestedBy        string
 
@@ -233,7 +232,6 @@ func (s *Store) claim(
 				   AND withdrawal.attempt_count < withdrawal.max_attempts
 				   AND withdrawal.destination_type = 'address'
 				   AND withdrawal.destination_tag IS NULL
-				   AND withdrawal.destination_memo IS NULL
 				   AND asset_state.state = 'active'
 				   AND (withdrawal.kind = 'sweep' OR asset_state.withdraw_enabled)
 				   AND asset.standard IN ('native', 'evm_erc20')
@@ -432,7 +430,6 @@ type executionRow struct {
 	DestinationType    string    `gorm:"column:destination_type"`
 	DestinationAddress string    `gorm:"column:destination_address"`
 	DestinationTag     *int64    `gorm:"column:destination_tag"`
-	DestinationMemo    *string   `gorm:"column:destination_memo"`
 	FeePolicy          string    `gorm:"column:fee_policy"`
 	RequestedBy        string    `gorm:"column:requested_by"`
 	SignerProfile      string    `gorm:"column:signer_profile"`
@@ -477,7 +474,6 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		       withdrawal.destination_type,
 		       withdrawal.destination_address,
 		       withdrawal.destination_tag,
-		       withdrawal.destination_memo,
 		       withdrawal.fee_policy,
 		       withdrawal.requested_by,
 		       signer.signer_profile,
@@ -586,7 +582,7 @@ func (row executionRow) execution(lease Lease) (Execution, error) {
 		Amount: amount.String(), AmountAtomic: atomic.String(),
 		DestinationType:    models.WithdrawalDestinationType(row.DestinationType),
 		DestinationAddress: row.DestinationAddress, DestinationTag: row.DestinationTag,
-		DestinationMemo: row.DestinationMemo, FeePolicy: models.WithdrawalFeePolicy(row.FeePolicy),
+		FeePolicy:     models.WithdrawalFeePolicy(row.FeePolicy),
 		RequestedBy:   row.RequestedBy,
 		SignerProfile: row.SignerProfile, DerivationScheme: row.DerivationScheme,
 		CoinType: row.CoinType, MainAddress: row.MainAddress,
@@ -750,7 +746,6 @@ func (s *Store) FailPreBroadcast(ctx context.Context, lease Lease, safeCode, saf
 			       last_error_at = clock_timestamp(),
 			       failure_code = ?,
 			       failure_message = ?,
-			       failure_retryable = false,
 			       completed_at = clock_timestamp(),
 			       updated_at = clock_timestamp()
 			 WHERE id = ? AND status = 'signing'

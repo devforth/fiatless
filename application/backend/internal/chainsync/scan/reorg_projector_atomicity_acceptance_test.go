@@ -142,11 +142,11 @@ func seedProjectionFailureBalance(t *testing.T, fixture scannerFixture) *reposit
 		&models.Wallet{ID: walletID, Address: address, MetaID: metaID, Index: 1, DerivationPath: "m/44'/60'/0'/0/1"},
 		&models.DepositWallet{
 			ID: walletID, BlockchainID: fixture.blockchainID, WalletID: &walletID,
-			ExternalID: "projection-failure-balance", RequestedAddressType: addressType,
+			ExternalID:        "projection-failure-balance",
 			ActualAddressType: &addressType, Address: &address,
 			Status: models.DepositWalletStatusActive, HistorySyncStatus: models.DepositHistorySyncStatusPending,
-			MaxAttempts: 1, AttemptCount: 1, RequestedBy: "projection-failure-test",
-			CompletedAt: &now, CreatedAt: now, UpdatedAt: now,
+			RequestedBy: "projection-failure-test",
+			CreatedAt:   now, UpdatedAt: now,
 		},
 		&models.DepositWalletRequestedAsset{
 			DepositWalletID: walletID, BlockchainID: fixture.blockchainID,

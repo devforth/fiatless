@@ -47,7 +47,7 @@ func (n *moneyNetwork) sweep(
 			testutil.MustExec(t, tx, `
 				UPDATE withdrawals
 				   SET status = 'failed', next_attempt_at = NULL, failure_code = 'money_test',
-				       failure_message = 'money not moving test', failure_retryable = false,
+				       failure_message = 'money not moving test',
 				       completed_at = now() - make_interval(secs => ?), updated_at = now()
 				 WHERE id = ?`, ago.Seconds(), id)
 		default:
@@ -78,7 +78,7 @@ func (n *moneyNetwork) gasTopUp(t *testing.T, wallet moneyWallet, status string,
 			testutil.MustExec(t, tx, `
 				UPDATE withdrawals
 				   SET status = 'failed', next_attempt_at = NULL, failure_code = 'money_test',
-				       failure_message = 'money not moving test', failure_retryable = false,
+				       failure_message = 'money not moving test',
 				       completed_at = now() - make_interval(secs => ?), updated_at = now()
 				 WHERE id = ?`, ago.Seconds(), id)
 		default:
@@ -98,11 +98,11 @@ func (n *moneyNetwork) finishedSweeps(t *testing.T, size int) {
 			INSERT INTO withdrawals (
 				id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
 				max_fee_atomic, amount, destination_type, destination_address, fee_policy, status,
-				max_attempts, next_attempt_at, failure_code, failure_message, failure_retryable, requested_by,
+				max_attempts, next_attempt_at, failure_code, failure_message, requested_by,
 				completed_at, created_at, updated_at)
 			SELECT md5(? || ':sweep:' || i)::uuid, ?, state.chain_asset_id, 'sweep',
 			       md5(? || ':deposit:' || i)::uuid, '0x' || lpad(to_hex(1000000 + i), 40, '0'), 21000, 1,
-			       'address', ?, 'normal', 'failed', 20, NULL, 'sweep_stale', 'money history', false, 'money history',
+			       'address', ?, 'normal', 'failed', 20, NULL, 'sweep_stale', 'money history', 'money history',
 			       now() - interval '1 minute', now() - interval '2 minutes', now() - interval '1 minute'
 			  FROM generate_series(1, ?) AS i, chain_asset_states AS state
 			 WHERE state.chain_asset_id = ?`, seed, n.blockchainID, seed, moneyTreasury, size, n.assetID)

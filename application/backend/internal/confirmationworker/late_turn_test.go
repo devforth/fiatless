@@ -21,18 +21,17 @@ func seedPendingStream(t *testing.T, db *gorm.DB, blockchainID, template uuid.UU
 	t.Helper()
 	policy := uuid.New()
 	mustExec(t, db, `
-		INSERT INTO confirmation_policies (id, blockchain_id, version, mode, required_confirmation_count,
+		INSERT INTO confirmation_policies (id, blockchain_id, version, required_confirmation_count,
 			created_by, change_reason, activated_at)
-		VALUES (?, ?, 1, 'count', 100000, 'late-turn-test', 'a backlog that never confirms', now())`,
+		VALUES (?, ?, 1, 100000, 'late-turn-test', 'a backlog that never confirms', now())`,
 		policy, blockchainID)
 	mustExec(t, db, `
 		INSERT INTO chain_transactions (id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
-			inclusion_block_hash, state, succeeded, effective_policy_id, effective_policy_version,
-			confirmation_mode, required_confirmation_count, current_confirmation_count,
+			inclusion_block_hash, state, succeeded, effective_policy_id, effective_policy_version, required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, confirmation_calculated_at,
 			scanner_stale, processed_position, scanner_lag, created_at, updated_at)
 		SELECT gen_random_uuid(), x.blockchain_id, '0xd9' || lpad(to_hex(n), 62, '0'), x.inclusion_block_id,
-		       x.inclusion_position, x.inclusion_block_hash, 'detected', true, ?, 1, 'count', 100000, 0, 100000, 0,
+		       x.inclusion_position, x.inclusion_block_hash, 'detected', true, ?, 1, 100000, 0, 100000, 0,
 		       now(), false, NULL, 0, now(), now()
 		  FROM chain_transactions AS x, generate_series(1, ?) AS n WHERE x.id = ?`,
 		policy, pending, template)

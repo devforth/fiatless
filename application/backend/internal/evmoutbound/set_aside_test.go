@@ -414,21 +414,21 @@ func seedLandedPayout(t *testing.T, db *gorm.DB, reference, credited string) (ne
 	blockHash := "0x" + strings.Repeat("c", 64)
 	testutil.MustExec(t, db, `
 		INSERT INTO confirmation_policies (
-			id, blockchain_id, version, mode, required_confirmation_count, created_by, change_reason,
+			id, blockchain_id, version, required_confirmation_count, created_by, change_reason,
 			activated_at, created_at
-		) VALUES (?, ?, 1, 'count', 1, 'set-aside-test', 'settlement fixture', now(), now())`,
+		) VALUES (?, ?, 1, 1, 'set-aside-test', 'settlement fixture', now(), now())`,
 		policyID, fixture.blockchainID)
 	testutil.MustExec(t, db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, status, finality, created_at, updated_at)
-		VALUES (?, ?, 100, ?, 'canonical', 'confirmed', now(), now())`, blockID, fixture.blockchainID, blockHash)
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, status, created_at, updated_at, parent_hash, block_time)
+		VALUES (?, ?, 100, ?, 'canonical', now(), now(), 'fixture-parent', now())`, blockID, fixture.blockchainID, blockHash)
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state,
-			succeeded, effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+			succeeded, effective_policy_id, effective_policy_version, required_confirmation_count,
 			current_confirmation_count, remaining_confirmation_count, progress_percent, required_position,
 			processed_position, confirmation_calculated_at, scanner_stale, fee, raw_fee, sender_address,
 			recipient_address, confirmed_at, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 100, ?, 'confirmed', true, ?, 1, 'count', 1, 1, 0, 100, 100, 100, now(), false,
+		) VALUES (?, ?, ?, ?, 100, ?, 'confirmed', true, ?, 1, 1, 1, 0, 100, 100, 100, now(), false,
 		          ?::numeric, ?, ?, ?, now(), now(), now())`,
 		transactionID, fixture.blockchainID, prepared.TxHash, blockID, blockHash, policyID,
 		settlementFeeAmount, settlementFeeAtomic, fixture.signerAddress, strings.ToLower(storeDestination))

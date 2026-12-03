@@ -14,7 +14,6 @@ import (
 	"fiatless/internal/chainsync/evm/runtimeassets"
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/ledger"
-	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -136,7 +135,7 @@ func TestScannerAdoptsAConsoleAdmissionInProcess(t *testing.T) {
 	ctx := context.Background()
 	db := testutil.NewPostgresDB(t)
 	blockchainID := uuid.New()
-	fixture := seedRuntimeNetwork(t, db, blockchainID, 1, models.ConfirmationPolicyModeCount)
+	fixture := seedRuntimeNetwork(t, db, blockchainID, 1)
 	bundle, err := evmruntime.NewBundle(ctx, db, []evmruntime.Network{fixture.network}, testRuntimeConfig())
 	if err != nil {
 		t.Fatalf("compose canonical EVM runtime: %v", err)

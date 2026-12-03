@@ -189,9 +189,9 @@ func seedTronCheckpoint(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) {
 	if err := db.Exec(`
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
+			status, created_at, updated_at
 		) VALUES (?, ?, 1, 'tron-block-1', 'tron-block-0', now(),
-			'canonical', 'finalized', now(), now())
+			'canonical', now(), now())
 	`, blockID, blockchainID).Error; err != nil {
 		t.Fatalf("seed canonical block: %v", err)
 	}
@@ -529,11 +529,11 @@ func seedTronLandedTransaction(t *testing.T, fixture tronOutboundFixture, txHash
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, state, inclusion_block_id,
 			inclusion_position, inclusion_block_hash, effective_policy_id,
-			effective_policy_version, confirmation_mode,
+			effective_policy_version,
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, 'detected', ?, 1, 'tron-block-1', ?, 1, 'count',
+		) VALUES (?, ?, ?, 'detected', ?, 1, 'tron-block-1', ?, 1,
 			20, 0, 20, 0, now(), false, now(), now())
 	`, uuid.New(), fixture.blockchainID, txHash, blockID,
 		tronConfirmationPolicyID(t, fixture)).Error; err != nil {
@@ -657,8 +657,8 @@ func (f tronOutboundFixture) observeTronInclusion(
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, 42, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
+			status, created_at, updated_at
+		) VALUES (?, ?, 42, ?, ?, now(), 'canonical', now(), now())`,
 		blockID, f.blockchainID, blockHash, "0x"+strings.Repeat("5c", 32))
 
 	// Read the effective policy: a trigger refuses a requirement that differs from the version it names.
@@ -678,12 +678,12 @@ func (f tronOutboundFixture) observeTronInclusion(
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
 			inclusion_block_hash, state, succeeded, sender_address, fee, raw_fee,
-			effective_policy_id, effective_policy_version, confirmation_mode,
+			effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
 		) VALUES (?, ?, ?, ?, 42, ?, 'confirmed', true, ?, ?::numeric, ?,
-			?, ?, 'count', ?, ?, 0, 100, now(), now(), false, now(), now())`,
+			?, ?, ?, ?, 0, 100, now(), now(), false, now(), now())`,
 		txID, f.blockchainID, txHash, blockID, blockHash,
 		f.signer.Address(), feeDisplay, strconv.FormatInt(feeSun, 10), policyID,
 		version, required, required)

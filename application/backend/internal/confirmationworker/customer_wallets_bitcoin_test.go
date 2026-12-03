@@ -61,9 +61,9 @@ func TestABitcoinPayoutBatchIntoACustomerAddressNamesNobody(t *testing.T) {
 				uuid.New(), treasury, metaID, customerWalletID, customer, metaID)
 			mustExec(t, db, `
 				INSERT INTO deposit_wallets (
-					id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type,
-					address, status, next_attempt_at, completed_at, requested_by
-				) VALUES (?, ?, ?, 'customer-btc', 'p2wpkh', 'p2wpkh', ?, 'active', NULL, now(), 'own-spend-test')`,
+					id, blockchain_id, wallet_id, external_id, actual_address_type,
+					address, status, requested_by
+				) VALUES (?, ?, ?, 'customer-btc', 'p2wpkh', ?, 'active', 'own-spend-test')`,
 				depositID, blockchainID, customerWalletID, customer)
 			mustExec(t, db, `
 				INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
@@ -73,8 +73,8 @@ func TestABitcoinPayoutBatchIntoACustomerAddressNamesNobody(t *testing.T) {
 			blockHash := strings.Repeat("4b", 32)
 			blockID := uuid.New()
 			mustExec(t, db, `
-				INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-				VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'provisional')`,
+				INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+				VALUES (?, ?, ?, ?, ?, now(), 'canonical')`,
 				blockID, blockchainID, position, blockHash, strings.Repeat("4c", 32))
 			decoder, err := chainbitcoin.NewDecoder(chainbitcoin.Asset{ChainAssetID: native})
 			if err != nil {

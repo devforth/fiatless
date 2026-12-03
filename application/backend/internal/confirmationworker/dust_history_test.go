@@ -45,12 +45,12 @@ func earlierDust(t *testing.T, f evmCustomers, address string, n int) {
 		WITH paid AS (
 		    INSERT INTO chain_transactions (
 		        id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state,
-		        succeeded, effective_policy_id, effective_policy_version, confirmation_mode,
+		        succeeded, effective_policy_id, effective_policy_version,
 		        required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
 		        progress_percent, confirmed_at, confirmation_calculated_at, scanner_stale, scanner_lag,
 		        sender_address, created_at, updated_at)
 		    SELECT gen_random_uuid(), ?, '0xfeed' || lpad(to_hex(n), 60, '0'), ?::uuid, ?, ?, 'confirmed', true,
-		           ?::uuid, ?, 'count', ?, ?, 0, 100, now() - interval '1 hour', now() - interval '1 hour', false, 0, ?,
+		           ?::uuid, ?, ?, ?, 0, 100, now() - interval '1 hour', now() - interval '1 hour', false, 0, ?,
 		           now() - interval '2 hours' + n * interval '1 microsecond', now() - interval '1 hour'
 		      FROM generate_series(1, ?) AS n
 		    RETURNING id, tx_hash),

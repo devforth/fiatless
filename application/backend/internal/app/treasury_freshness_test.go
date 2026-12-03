@@ -58,8 +58,8 @@ func boundScannedNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
 		network, freshTreasury)
 	for position := 1; position <= 3; position++ {
 		testutil.MustExec(t, db, `
-			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
-			VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized')`, uuid.New(), network, position,
+			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+			VALUES (?, ?, ?, ?, ?, now(), 'canonical')`, uuid.New(), network, position,
 			fmt.Sprintf("%s%056d", suffix, position), fmt.Sprintf("%s%056d", suffix, position-1))
 	}
 	testutil.MustExec(t, db, `

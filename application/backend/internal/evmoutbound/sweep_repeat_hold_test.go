@@ -67,11 +67,11 @@ func (f *sweepFixture) landedTwin(t *testing.T, destination, amount, raw string)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state, succeeded,
-			sender_address, recipient_address, effective_policy_id, effective_policy_version, confirmation_mode,
+			sender_address, recipient_address, effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count, remaining_confirmation_count, progress_percent,
 			required_position, processed_position, confirmed_at, confirmation_calculated_at, scanner_stale,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, 1, ?, 'confirmed', true, ?, ?, ?, 1, 'count', 1, 1, 0, 100, 1, 1, now(), now(), false,
+		) VALUES (?, ?, ?, ?, 1, ?, 'confirmed', true, ?, ?, ?, 1, 1, 1, 0, 100, 1, 1, now(), now(), false,
 		          now(), now())`,
 		transfer, f.blockchainID, txHash, block.ID, block.Hash, treasury, destination, policy)
 	testutil.MustExec(t, f.db, `

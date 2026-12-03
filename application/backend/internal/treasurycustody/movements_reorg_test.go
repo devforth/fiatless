@@ -20,10 +20,10 @@ func TestAReorgMovesEachWalletMovementWithItsEvents(t *testing.T) {
 	testutil.MustExec(t, n.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state, succeeded,
-			effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+			effective_policy_id, effective_policy_version, required_confirmation_count,
 			current_confirmation_count, remaining_confirmation_count, progress_percent, required_position, confirmed_at,
 			confirmation_calculated_at, scanner_stale)
-		VALUES (?, ?, ?, ?, 35, ?, 'confirmed', true, ?, ?, 'count', 1, 1, 0, 100, 35, now(), now(), false)`,
+		VALUES (?, ?, ?, ?, 35, ?, 'confirmed', true, ?, ?, 1, 1, 0, 100, 35, now(), now(), false)`,
 		transaction, n.network, hash, n.blocks[35], n.hash(35), n.policyID, n.policyVersion)
 	events := []uuid.UUID{uuid.New(), uuid.New()}
 	for index, event := range events {

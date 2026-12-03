@@ -219,9 +219,9 @@ func seedEVMNetwork(
 	policyID := uuid.New()
 	confirmationworker.MustExec(t, db, `
 		INSERT INTO confirmation_policies (
-			id, blockchain_id, version, mode, required_confirmation_count,
+			id, blockchain_id, version, required_confirmation_count,
 			created_by, change_reason, activated_at, created_at
-		) VALUES (?, ?, 1, 'count', ?, 'evm-reorg-test', 'test policy',
+		) VALUES (?, ?, 1, ?, 'evm-reorg-test', 'test policy',
 			now() - interval '1 minute', now() - interval '2 minutes')`,
 		policyID, blockchainID, evmLaneConfirmations)
 	confirmationworker.MustExec(t, db, `
@@ -243,8 +243,8 @@ func seedHealthyEVMCheckpoint(
 	confirmationworker.MustExec(t, db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, 0, ?, NULL, now(), 'canonical', 'finalized', now(), now())`,
+			status, created_at, updated_at
+		) VALUES (?, ?, 0, ?, repeat('0', 64), now(), 'canonical', now(), now())`,
 		blockID, blockchainID, hash)
 	confirmationworker.MustExec(t, db, `
 		INSERT INTO chain_sync_checkpoints (
@@ -286,8 +286,8 @@ func observeEVMInclusion(
 	confirmationworker.MustExec(t, db, `
 		INSERT INTO chain_blocks (
 			id, blockchain_id, position, block_hash, parent_hash, block_time,
-			status, finality, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', 'finalized', now(), now())`,
+			status, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, now(), 'canonical', now(), now())`,
 		blockID, blockchainID, position, blockHash, parentHash)
 
 	policyID, required, version := confirmationworker.ConfirmationPolicyHead(t, db, blockchainID)
@@ -298,12 +298,11 @@ func observeEVMInclusion(
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
 			inclusion_block_hash, state, succeeded, sender_address, recipient_address,
-			fee, raw_fee, effective_policy_id, effective_policy_version,
-			confirmation_mode, required_confirmation_count, current_confirmation_count,
+			fee, raw_fee, effective_policy_id, effective_policy_version, required_confirmation_count, current_confirmation_count,
 			remaining_confirmation_count, progress_percent, confirmed_at,
 			confirmation_calculated_at, scanner_stale, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, ?, 'confirmed', true, ?, ?, ?::numeric, ?,
-			?, ?, 'count', ?, ?, 0, 100, now(), now(), false, now(), now())`,
+			?, ?, ?, ?, 0, 100, now(), now(), false, now(), now())`,
 		txID, blockchainID, prepared.TxHash, blockID, position, blockHash,
 		sender, evmLaneDestination, feeDisplay, feeAtomic,
 		policyID, version, required, required)

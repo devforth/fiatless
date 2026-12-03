@@ -41,11 +41,11 @@ func (f *sweepFixture) land(
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash,
 			state, succeeded, sender_address, recipient_address, fee, raw_fee,
-			effective_policy_id, effective_policy_version, confirmation_mode, required_confirmation_count,
+			effective_policy_id, effective_policy_version, required_confirmation_count,
 			current_confirmation_count, remaining_confirmation_count, progress_percent, required_position,
 			processed_position, confirmed_at, confirmation_calculated_at, scanner_stale, created_at, updated_at)
 		SELECT ?, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?, ?::numeric / 1e18, ?,
-		       head.policy_id, head.policy_version, 'count', 1, 1, 0, 100, ?, ?, now(), now(), false, now(), now()
+		       head.policy_id, head.policy_version, 1, 1, 0, 100, ?, ?, now(), now(), false, now(), now()
 		  FROM confirmation_policy_heads AS head WHERE head.blockchain_id = ?`,
 		transactionID, f.blockchainID, hash, blockID, position, blockHash, succeeded, from,
 		strings.ToLower(signed.To().Hex()), fee.String(), fee.String(), position, position, f.blockchainID)

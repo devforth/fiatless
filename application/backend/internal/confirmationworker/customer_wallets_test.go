@@ -102,9 +102,9 @@ func TestAConfirmationNamesEachCustomerAddressWithItsOwnAmounts(t *testing.T) {
 		secondWalletID, secondAddress, fixture.metaID, "m/44'/195'/0'/0/2")
 	mustExec(t, fixture.db, `
 		INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type,
-			address, status, next_attempt_at, completed_at, requested_by
-		) VALUES (?, ?, ?, ?, 'tron_base58check', 'tron_base58check', ?, 'active', NULL, now(), 'wallets-test')`,
+			id, blockchain_id, wallet_id, external_id, actual_address_type,
+			address, status, requested_by
+		) VALUES (?, ?, ?, ?, 'tron_base58check', ?, 'active', 'wallets-test')`,
 		secondID, fixture.blockchainID, secondWalletID, secondReference, secondAddress)
 	mustExec(t, fixture.db, `
 		INSERT INTO chain_effects (
@@ -591,9 +591,9 @@ func addCustomer(t *testing.T, fixture lateLinkFixture, address, reference strin
 		walletID, address, fixture.metaID, index, fmt.Sprintf("m/44'/195'/0'/0/%d", index))
 	mustExec(t, fixture.db, `
 		INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id, requested_address_type, actual_address_type,
-			address, status, next_attempt_at, completed_at, requested_by
-		) VALUES (?, ?, ?, ?, 'tron_base58check', 'tron_base58check', ?, 'active', NULL, now(), 'wallets-test')`,
+			id, blockchain_id, wallet_id, external_id, actual_address_type,
+			address, status, requested_by
+		) VALUES (?, ?, ?, ?, 'tron_base58check', ?, 'active', 'wallets-test')`,
 		uuid.New(), fixture.blockchainID, walletID, reference, address)
 	return walletID
 }

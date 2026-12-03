@@ -10,7 +10,6 @@ import (
 
 	evmruntime "fiatless/internal/chainsync/evm/runtime"
 	"fiatless/internal/chainsync/evm/runtimeconfig"
-	"fiatless/internal/models"
 	"fiatless/internal/tasks"
 	"fiatless/internal/testutil"
 
@@ -72,7 +71,7 @@ func TestTheEVMLiveLaneStreakSeesAHungNodeWhateverTheReplicaCount(t *testing.T) 
 				}
 			})
 			blockchainID := uuid.New()
-			fixture := seedRuntimeNetwork(t, ownerDB, blockchainID, 56, models.ConfirmationPolicyModeCount)
+			fixture := seedRuntimeNetwork(t, ownerDB, blockchainID, 56)
 			node := &hungEVMNode{fakeNode: fixture.node}
 			network := fixture.network
 			network.Node = node

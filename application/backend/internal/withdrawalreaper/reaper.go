@@ -44,7 +44,6 @@ func (s *Store) FailExhausted(
 		   SET status = 'failed',
 		       failure_code = ?,
 		       failure_message = 'every delivery attempt was spent before a transaction was signed',
-		       failure_retryable = false,
 		       last_error = COALESCE(last_error, ?), last_error_at = COALESCE(last_error_at, clock_timestamp()),
 		       next_attempt_at = NULL,
 		       completed_at = clock_timestamp(),

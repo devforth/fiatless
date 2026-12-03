@@ -59,7 +59,6 @@ func TestANewAddressAndPayoutAreStampedByTheDatabaseClock(t *testing.T) {
 	if err := db.Raw(`
 		SELECT 'wallet created_at' AS name, created_at AS at FROM deposit_wallets WHERE id = @wallet
 		UNION ALL SELECT 'wallet updated_at', updated_at FROM deposit_wallets WHERE id = @wallet
-		UNION ALL SELECT 'wallet completed_at', completed_at FROM deposit_wallets WHERE id = @wallet
 		UNION ALL SELECT 'requested asset created_at', created_at
 		            FROM deposit_wallet_requested_assets WHERE deposit_wallet_id = @wallet
 		UNION ALL SELECT 'payout created_at', created_at FROM withdrawals WHERE id = @payout
@@ -73,8 +72,8 @@ func TestANewAddressAndPayoutAreStampedByTheDatabaseClock(t *testing.T) {
 	}).Scan(&stamps).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(stamps) != 8 {
-		t.Fatalf("read %d stamps, want 8: %+v", len(stamps), stamps)
+	if len(stamps) != 7 {
+		t.Fatalf("read %d stamps, want 7: %+v", len(stamps), stamps)
 	}
 	for _, stamp := range stamps {
 		if !stamp.At.Equal(started) {

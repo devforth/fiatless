@@ -9,43 +9,6 @@ import (
 	"gorm.io/datatypes"
 )
 
-type ConfirmationPolicyMode string
-
-// Only count is written; the other modes and the phases below stay as the public spec and the schema still name them.
-const (
-	ConfirmationPolicyModeCount        ConfirmationPolicyMode = "count"
-	ConfirmationPolicyModeSafeTag      ConfirmationPolicyMode = "safe_tag"
-	ConfirmationPolicyModeFinalizedTag ConfirmationPolicyMode = "finalized_tag"
-	ConfirmationPolicyModeCommitment   ConfirmationPolicyMode = "commitment"
-	ConfirmationPolicyModeValidated    ConfirmationPolicyMode = "validated"
-)
-
-func (m ConfirmationPolicyMode) Valid() bool {
-	switch m {
-	case ConfirmationPolicyModeCount,
-		ConfirmationPolicyModeSafeTag,
-		ConfirmationPolicyModeFinalizedTag,
-		ConfirmationPolicyModeCommitment,
-		ConfirmationPolicyModeValidated:
-		return true
-	default:
-		return false
-	}
-}
-
-type ConfirmationPhase string
-
-const (
-	ConfirmationPhasePending           ConfirmationPhase = "pending"
-	ConfirmationPhaseIncluded          ConfirmationPhase = "included"
-	ConfirmationPhaseSafe              ConfirmationPhase = "safe"
-	ConfirmationPhaseProcessed         ConfirmationPhase = "processed"
-	ConfirmationPhaseConfirmed         ConfirmationPhase = "confirmed"
-	ConfirmationPhaseFinalized         ConfirmationPhase = "finalized"
-	ConfirmationPhasePendingValidation ConfirmationPhase = "pending_validation"
-	ConfirmationPhaseValidated         ConfirmationPhase = "validated"
-)
-
 type ChainTransactionState string
 
 const (
@@ -62,14 +25,12 @@ func (s ChainTransactionState) Valid() bool {
 		s == ChainTransactionStateReverted
 }
 
-// Immutable version; a trigger rejects update and delete.
+// Immutable version; a trigger rejects update and delete. A network confirms by a count of blocks.
 type ConfirmationPolicy struct {
-	ID                        uuid.UUID              `gorm:"type:uuid;primaryKey"`
-	BlockchainID              uuid.UUID              `gorm:"type:uuid"`
-	Version                   int64                  `gorm:"primaryKey"`
-	Mode                      ConfirmationPolicyMode `gorm:"type:varchar(32)"`
+	ID                        uuid.UUID `gorm:"type:uuid;primaryKey"`
+	BlockchainID              uuid.UUID `gorm:"type:uuid"`
+	Version                   int64     `gorm:"primaryKey"`
 	RequiredConfirmationCount *int64
-	TargetPhase               *ConfirmationPhase `gorm:"type:varchar(32)"`
 	CreatedBy                 string
 	ChangeReason              string
 	ActivatedAt               time.Time
@@ -87,7 +48,7 @@ type ConfirmationPolicyHead struct {
 	Policy        ConfirmationPolicy `gorm:"foreignKey:PolicyID,PolicyVersion,BlockchainID;references:ID,Version,BlockchainID"`
 }
 
-// Count is the only mode written: the count fields are set and the phases stay nil.
+// Its policy's count, snapshotted: the counts are always set.
 type ChainTransaction struct {
 	ID                         uuid.UUID `gorm:"type:uuid;primaryKey"`
 	BlockchainID               uuid.UUID `gorm:"type:uuid"`
@@ -100,15 +61,12 @@ type ChainTransaction struct {
 	Succeeded                  *bool
 	EffectivePolicyID          uuid.UUID `gorm:"type:uuid"`
 	EffectivePolicyVersion     int64
-	ConfirmationMode           ConfirmationPolicyMode `gorm:"type:varchar(32)"`
 	RequiredConfirmationCount  *int64
-	TargetPhase                *ConfirmationPhase `gorm:"type:varchar(32)"`
 	CurrentConfirmationCount   *int64
 	RemainingConfirmationCount *int64
 	ProgressPercent            *int16
 	RequiredPosition           *int64
 	ProcessedPosition          *int64
-	CurrentPhase               *ConfirmationPhase `gorm:"type:varchar(32)"`
 	ConfirmationCalculatedAt   time.Time
 	ScannerStale               bool
 	ScannerLag                 *int64

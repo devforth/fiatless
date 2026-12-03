@@ -26,13 +26,13 @@ func (p *Processor) settleChangedOutcome(
 ) error {
 	status := models.WithdrawalStatusConfirmed
 	updates := map[string]any{
-		"status": status, "failure_code": nil, "failure_message": nil, "failure_retryable": nil,
+		"status": status, "failure_code": nil, "failure_message": nil,
 		"completed_at": now, "updated_at": now,
 	}
 	if !succeeded {
 		status = models.WithdrawalStatusFailed
 		updates["status"], updates["failure_code"] = status, outbound.ProtocolExecutionFailed
-		updates["failure_message"], updates["failure_retryable"] = changedOutcomeFailure, false
+		updates["failure_message"] = changedOutcomeFailure
 	}
 	result := tx.Model(&models.Withdrawal{}).
 		Where("id = ? AND status = ?", reorgCase.WithdrawalID, reorgCase.FormerWithdrawalStatus).Updates(updates)

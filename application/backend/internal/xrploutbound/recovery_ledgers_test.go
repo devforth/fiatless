@@ -18,12 +18,11 @@ import (
 func (f *fixture) scannedAfterTheMargin(t *testing.T, ledgers int) {
 	t.Helper()
 	mustExec(t, f.db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, finality)
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
 		SELECT gen_random_uuid(), tip.blockchain_id, tip.position + step,
 		       '0x' || lpad(to_hex(tip.position + step), 64, '0'), '0x' || lpad(to_hex(tip.position + step - 1), 64, '0'),
 		       (SELECT opened_at FROM recovery_holds WHERE accepted_at IS NULL) + interval '5 minutes 1 second',
-		       'canonical', 'finalized'
-		  FROM (SELECT blockchain_id, max(position) AS position FROM chain_blocks WHERE blockchain_id = ?
+		       'canonical' FROM (SELECT blockchain_id, max(position) AS position FROM chain_blocks WHERE blockchain_id = ?
 		         GROUP BY blockchain_id) AS tip
 		 CROSS JOIN generate_series(1, ?) AS step`, f.blockchainID, ledgers)
 	var tip int64

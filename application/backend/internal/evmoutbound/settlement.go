@@ -396,7 +396,6 @@ func finishCanonicalWithdrawal(tx *gorm.DB, candidate canonicalSettlementCandida
 		if candidate.TransactionSucceeded {
 			updates["failure_message"] = outbound.UndeliveredMessage(candidate.Ruled)
 		}
-		updates["failure_retryable"] = false
 	}
 	updates["status"] = status
 	result := tx.Table("withdrawals").Where(

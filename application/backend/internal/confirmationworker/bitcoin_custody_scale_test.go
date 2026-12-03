@@ -20,12 +20,12 @@ func (f *treasuryFixture) dustTransactions(t *testing.T, count int) {
 	mustExec(t, f.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash,
-			state, succeeded, effective_policy_id, effective_policy_version, confirmation_mode,
+			state, succeeded, effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
 			progress_percent, confirmed_at, confirmation_calculated_at, scanner_stale, scanner_lag, created_at, updated_at)
 		SELECT md5('dust' || i)::uuid, model.blockchain_id, lpad(to_hex(i), 64, '0'), model.inclusion_block_id,
 		       model.inclusion_position, model.inclusion_block_hash, 'confirmed', true, model.effective_policy_id,
-		       model.effective_policy_version, 'count', model.required_confirmation_count,
+		       model.effective_policy_version, model.required_confirmation_count,
 		       model.required_confirmation_count, 0, 100, now(), now(), false, 0, now(), now()
 		  FROM (SELECT * FROM chain_transactions WHERE blockchain_id = ? AND inclusion_position = 900) AS model,
 		       generate_series(1, ?) AS i`, f.blockchainID, count)
