@@ -41,4 +41,6 @@ regexes = [
     '''^Zq7Bn2Vk9Wr4Xd6Hy1Pu(3Ls8Ct5Mj0Ge7Af2Nb4Kv6R)?$''',
     '''^UYYQVKBTIRHIJKMBZQZXCPH3DDHGMK22$''',
     '''^[Aa]bcdefghij12$''',
+    '''^8080/api/v1/things$''',
+    '''^Third-Horse-7-Staple$''',
 ]
