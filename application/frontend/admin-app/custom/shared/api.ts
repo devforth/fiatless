@@ -33,8 +33,8 @@ export type CallOptions = { timeoutMs?: number; signal?: AbortSignal };
 
 export type Reply = { ok: boolean; status: number; body: unknown };
 
-/** A route's whole reply, a refusal too, for a page that words each status itself; a ConsoleError only when nothing
- *  answered (status 0). */
+/** A route's whole reply, a refusal too, for a page that words each status itself; a ConsoleError when nothing
+ *  answered (status 0) or a success's body cannot be read. */
 export async function consoleReply(method: "GET" | "POST", path: `/${string}`, body?: unknown, options: CallOptions = {}): Promise<Reply> {
   const deadline = AbortSignal.timeout(options.timeoutMs ?? TIMEOUT_MS);
   let response: Response;
@@ -51,7 +51,16 @@ export async function consoleReply(method: "GET" | "POST", path: `/${string}`, b
     if (options.signal?.aborted) throw error;
     throw new ConsoleError(0, null, deadline.aborted ? "The console did not answer in time." : "The console could not be reached.");
   }
-  return { ok: response.ok, status: response.status, body: await response.json().catch(() => null) };
+  let answer: unknown = null;
+  try {
+    answer = await response.json();
+  } catch (error: unknown) {
+    // Cut mid-body, as before it: a success with no body to read is no answer (a refusal may carry none).
+    if (options.signal?.aborted) throw error;
+    if (deadline.aborted) throw new ConsoleError(0, null, "The console did not answer in time.");
+    if (response.ok) throw new ConsoleError(response.status, null, "The console's answer could not be read.");
+  }
+  return { ok: response.ok, status: response.status, body: answer };
 }
 
 async function call<T>(method: "GET" | "POST", path: `/${string}`, body: unknown, options: CallOptions): Promise<T> {

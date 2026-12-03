@@ -62,3 +62,23 @@ test("nothing answering is a ConsoleError of status 0; a page's own abort stays 
   page.abort();
   await assert.rejects(asked, (error: unknown) => !(error instanceof ConsoleError) && (error as Error).name === "AbortError");
 });
+
+// Home read a cut body as a null success, threw on it inside its refresh and never refreshed again.
+test("a success cut mid-body or not JSON is no answer, never a null body", async (t) => {
+  // The headers come at once; the body stops halfway until the call's signal ends it.
+  let answer = (init: RequestInit) => new Response(new ReadableStream({
+    start(body) {
+      body.enqueue(new TextEncoder().encode('{"networks": ['));
+      init.signal!.addEventListener("abort", () => body.error(init.signal!.reason));
+    },
+  }), { status: 200 });
+  backend(t, ({ init }) => answer(init));
+  const page = new AbortController();
+  const asked = consoleGet("/treasury-bindings", { signal: page.signal });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  page.abort();
+  await assert.rejects(asked, (error: unknown) => !(error instanceof ConsoleError) && (error as Error).name === "AbortError");
+  await assert.rejects(consoleGet("/treasury-bindings", { timeoutMs: 20 }), { status: 0, message: "The console did not answer in time." });
+  answer = () => new Response("<html>a proxy's page</html>", { status: 200 });
+  await assert.rejects(consoleReply("GET", "/treasury-bindings"), { status: 200, message: "The console's answer could not be read." });
+});
