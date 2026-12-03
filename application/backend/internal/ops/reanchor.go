@@ -718,7 +718,7 @@ func flagOrSetting(flagValue, setting string) string {
 func runReanchor(ctx context.Context, db *gorm.DB, nodes ReanchorNodeOpener, output io.Writer, args []string) error {
 	set := flag.NewFlagSet("reanchor", flag.ContinueOnError)
 	set.SetOutput(output)
-	chain := set.String("chain", "", "blockchain id")
+	chain := set.String("network", "", "network id")
 	anchor := set.String("anchor", "", "a block the network's configured node has finalized")
 	archive := set.String("archive", "", "an archive node of the network")
 	span := set.Uint64("log-span", DefaultReanchorLogSpan, "blocks per eth_getLogs call")
@@ -730,7 +730,7 @@ func runReanchor(ctx context.Context, db *gorm.DB, nodes ReanchorNodeOpener, out
 	*archive = flagOrSetting(*archive, ArchiveURLSetting)
 	blockchainID, err := uuid.Parse(*chain)
 	if err != nil {
-		return fmt.Errorf("-chain must be a blockchain uuid: %w", err)
+		return fmt.Errorf("-network must be a network uuid: %w", err)
 	}
 	position, err := strconv.ParseUint(*anchor, 10, 64)
 	if err != nil {

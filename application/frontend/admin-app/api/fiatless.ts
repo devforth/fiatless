@@ -9,7 +9,7 @@ import { initWithdrawalsApi } from "./withdrawals.js";
 import { initAssetsApi } from "./assets.js";
 import { initCatalogApi } from "./catalog.js";
 import { exactCommand, isFlag, isText, isWhole, orNull } from "./command.js";
-import { rates, send, setRateSourceState } from "./publicApi.js";
+import { addEVMNetwork, rates, send, setRateSourceState } from "./publicApi.js";
 
 const FIATLESS_BASE_URL = process.env.FIATLESS_BASE_URL || "http://localhost:8080";
 
@@ -155,7 +155,7 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
   );
 
   app.post(
-    `${CONSOLE_API_BASE}/blockchains`,
+    `${CONSOLE_API_BASE}/networks`,
     admin.express.authorize(
       requireAction("custom:blockchains.configure", async (req, res) => {
         const command = exactCommand((req as unknown as express.Request).body, BLOCKCHAIN_FIELDS);
@@ -171,20 +171,20 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
           res.status(503).json({ error: recorded.error });
           return;
         }
-        await proxyToFiatless({ body: command.value }, res, "/api/v1/blockchains", "POST");
+        send(res, await addEVMNetwork(command.value));
       }),
     ),
   );
 
   app.post(
-    `${CONSOLE_API_BASE}/blockchains/:blockchainId/confirmation-policy`,
+    `${CONSOLE_API_BASE}/networks/:networkId/confirmation-policy`,
     admin.express.authorize(
       requireAction("custom:confirmation_policy.configure", async (req, res) => {
         const blockchainId = String(
-          (req as unknown as express.Request).params?.blockchainId ?? "",
+          (req as unknown as express.Request).params?.networkId ?? "",
         );
         if (!isUuid(blockchainId)) {
-          res.status(400).json({ error: "Blockchain id must be a uuid" });
+          res.status(400).json({ error: "Network id must be a uuid" });
           return;
         }
         const command = exactCommand((req as unknown as express.Request).body, CONFIRMATION_POLICY_FIELDS);
@@ -203,7 +203,7 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
         await proxyToFiatless(
           { body: command.value },
           res,
-          `/api/v1/blockchains/${encodeURIComponent(blockchainId)}/confirmation-policy`,
+          `/api/v1/networks/${encodeURIComponent(blockchainId)}/confirmation-policy`,
           "POST",
         );
       }),
@@ -211,10 +211,10 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
   );
 
   app.get(
-    `${CONSOLE_API_BASE}/blockchains/evm/available`,
+    `${CONSOLE_API_BASE}/networks/evm/available`,
     admin.express.authorize(
       requireAction("custom:blockchains.configure", async (req, res) => {
-        await proxyToFiatless(req, res, "/api/v1/blockchains/evm/available", "GET");
+        await proxyToFiatless(req, res, "/api/v1/networks/evm/available", "GET");
       }),
     ),
   );

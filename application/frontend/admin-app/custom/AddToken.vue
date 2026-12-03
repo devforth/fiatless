@@ -182,7 +182,7 @@ async function lookUp() {
   resetLookup();
   try {
     const response = await fetch(
-      `/admin/api/blockchains/${encodeURIComponent(networkId.value)}/tokens/describe?contract=${encodeURIComponent(contract.value.trim())}`,
+      `/admin/api/networks/${encodeURIComponent(networkId.value)}/assets/describe?contract=${encodeURIComponent(contract.value.trim())}`,
       { cache: "no-store" },
     );
     const body: unknown = await response.json().catch(() => null);
@@ -238,7 +238,7 @@ async function confirm() {
         return;
       }
     }
-    const response = await fetch(`/admin/api/blockchains/${encodeURIComponent(networkId.value)}/assets`, postJSON(admit.body));
+    const response = await fetch(`/admin/api/networks/${encodeURIComponent(networkId.value)}/assets`, postJSON(admit.body));
     const body: unknown = await response.json().catch(() => null);
     result.value = describeAdmitResult(response.status, body);
     if (result.value.ok) emit("done");

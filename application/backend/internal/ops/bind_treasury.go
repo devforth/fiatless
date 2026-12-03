@@ -141,7 +141,7 @@ func runBindTreasury(
 ) error {
 	set := flag.NewFlagSet("bind-treasury", flag.ContinueOnError)
 	set.SetOutput(output)
-	chain := set.String("chain", "", "blockchain id")
+	chain := set.String("network", "", "network id")
 	address := set.String("address", "", "the treasury address both of your offline tools derived")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "why this treasury is bound")
@@ -150,7 +150,7 @@ func runBindTreasury(
 	}
 	blockchainID, err := uuid.Parse(*chain)
 	if err != nil {
-		return fmt.Errorf("-chain must be a blockchain uuid: %w", err)
+		return fmt.Errorf("-network must be a network uuid: %w", err)
 	}
 	who, err := terminalOperator(*operator)
 	if err != nil {

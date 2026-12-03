@@ -274,7 +274,7 @@ func TestADynamicNetworkWaitingOnAnUntraceableBlockResumesFromItsDoorsPass(t *te
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		// As the binary opens them: the process's settings and its database role.
 		nodes := ops.Dependencies{ReanchorNodes: ReanchorNodes(&config.Config{Mode: config.ModeTestnet, DynamicEVM: profiles}, runtime)}
-		err = ops.Run(ctx, runtime, nodes, &out, []string{"evm-untraceable-pass", "-chain", blockchainID.String(),
+		err = ops.Run(ctx, runtime, nodes, &out, []string{"evm-untraceable-pass", "-network", blockchainID.String(),
 			"-tx", chain.untraceable.Hex(), "-archive", strings.Replace(chain.url, "127.0.0.1", "localhost", 1),
 			"-operator", "oncall@example.com", "-reason", "a call loop no node traces"})
 	})
@@ -330,7 +330,7 @@ func TestADynamicNetworksRunOfUntraceableBlocksResumesFromOneDoorRun(t *testing.
 	var err error
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		nodes := ops.Dependencies{ReanchorNodes: ReanchorNodes(&config.Config{Mode: config.ModeTestnet, DynamicEVM: profiles}, runtime)}
-		err = ops.Run(ctx, runtime, nodes, &out, []string{"evm-untraceable-pass", "-chain", blockchainID.String(),
+		err = ops.Run(ctx, runtime, nodes, &out, []string{"evm-untraceable-pass", "-network", blockchainID.String(),
 			"-blocks", "3", "-tx", strings.Join(untraced, ","),
 			"-archive", strings.Replace(chain.url, "127.0.0.1", "localhost", 1),
 			"-operator", "oncall@example.com", "-reason", "a run of call loops no node traces"})
@@ -385,7 +385,7 @@ func TestADynamicNetworkWedgedPastItsNodesRetentionResumesFromTheReanchorDoorsAn
 	var err error
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		nodes := ops.Dependencies{ReanchorNodes: ReanchorNodes(&config.Config{Mode: config.ModeTestnet, DynamicEVM: profiles}, runtime)}
-		err = ops.Run(ctx, runtime, nodes, &out, []string{"reanchor", "-chain", blockchainID.String(),
+		err = ops.Run(ctx, runtime, nodes, &out, []string{"reanchor", "-network", blockchainID.String(),
 			"-anchor", strconv.FormatUint(chain.Finalized(), 10),
 			"-archive", strings.Replace(chain.ArchiveURL(), "127.0.0.1", "localhost", 1),
 			"-operator", "oncall@example.com", "-reason", "receipts pruned past the outage"})
@@ -462,7 +462,7 @@ func TestReanchorNodesOpenADynamicNetworksNodeFromItsProfile(t *testing.T) {
 	})
 	t.Run("no network beside a dynamic one", func(t *testing.T) {
 		_, _, err := open(ctx, uuid.Nil, strings.Replace(chain.url, "127.0.0.1", "localhost", 1))
-		if err == nil || !strings.Contains(err.Error(), "no network given: name it with -chain") {
+		if err == nil || !strings.Contains(err.Error(), "no network given: name it with -network") {
 			t.Fatalf("error = %v, want a nil network refused, not the only dynamic network's node opened", err)
 		}
 	})

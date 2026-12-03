@@ -357,7 +357,7 @@ func runPassUntraceable(
 ) error {
 	set := flag.NewFlagSet("evm-untraceable-pass", flag.ContinueOnError)
 	set.SetOutput(output)
-	chain := set.String("chain", "", "blockchain id")
+	chain := set.String("network", "", "network id")
 	blocks := set.Int("blocks", 1, "the blocks passed from the scanner's next, each following the one before it")
 	untraced := set.String("tx", "", "the transactions whose own trace fails, comma-separated")
 	archive := set.String("archive", "", "an archive node of the network, not its configured node")
@@ -370,7 +370,7 @@ func runPassUntraceable(
 	*archive = flagOrSetting(*archive, ArchiveURLSetting)
 	blockchainID, err := uuid.Parse(*chain)
 	if err != nil {
-		return fmt.Errorf("-chain must be a blockchain uuid: %w", err)
+		return fmt.Errorf("-network must be a network uuid: %w", err)
 	}
 	var hashes []string
 	for _, hash := range strings.Split(*untraced, ",") {

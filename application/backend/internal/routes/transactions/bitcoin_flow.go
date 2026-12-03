@@ -33,7 +33,7 @@ type FlowResponse struct {
 	Status       string    `json:"status"`
 	Reason       string    `json:"reason,omitempty"`
 	TxHash       string    `json:"tx_hash"`
-	BlockchainID uuid.UUID `json:"blockchain_id"`
+	BlockchainID uuid.UUID `json:"network_id"`
 	Source       string    `json:"source"`
 	ObservedAt   time.Time `json:"observed_at"`
 	bitcoin.TransactionFlow

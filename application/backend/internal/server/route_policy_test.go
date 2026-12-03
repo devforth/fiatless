@@ -92,13 +92,13 @@ func TestRouterMountsNoLegacyRoute(t *testing.T) {
 	}
 	// Listing a token, adding a network or a coin, sweeping, a network's counts and fee limits, Bitcoin evidence.
 	for _, pattern := range []string{
-		"GET /api/v1/blockchains/evm/available", "POST /api/v1/blockchains",
-		"GET /api/v1/blockchains/{blockchain_id}/tokens/describe", "POST /api/v1/blockchains/{blockchain_id}/assets",
-		"POST /api/v1/blockchains/{blockchain_id}/assets/{chain_asset_id}/enable", "GET /api/v1/coins",
+		"GET /api/v1/networks/evm/available", "POST /api/v1/networks",
+		"GET /api/v1/networks/{network_id}/assets/describe", "POST /api/v1/networks/{network_id}/assets",
+		"POST /api/v1/networks/{network_id}/assets/{asset_id}/enable", "GET /api/v1/coins",
 		"POST /api/v1/coins", "POST /api/v1/sweeps/sessions", "GET /api/v1/sweeps", "GET /api/v1/sweeps/assets",
-		"POST /api/v1/sweeps/assets/{chain_asset_id}", "POST /api/v1/sweeps/networks/{network_id}",
-		"GET /api/v1/transactions/{id}/bitcoin-flow", "POST /api/v1/blockchains/{id}/fee-policy",
-		"POST /api/v1/blockchains/{id}/confirmation-policy",
+		"POST /api/v1/sweeps/assets/{asset_id}", "POST /api/v1/sweeps/networks/{network_id}",
+		"GET /api/v1/transactions/{id}/bitcoin-flow", "POST /api/v1/networks/{network_id}/fee-policy",
+		"POST /api/v1/networks/{network_id}/confirmation-policy",
 	} {
 		if !slices.Contains(patterns[config.ModeMainnet], pattern) {
 			t.Errorf("the mainnet router does not mount %s", pattern)

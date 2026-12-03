@@ -56,14 +56,14 @@ func TestAnAssetEnabledWithoutPayoutsCanStillBePaidOut(t *testing.T) {
 	}
 	_, printed, found := strings.Cut(strings.ReplaceAll(output, "\\\n", " "), "fiatless enable-asset ")
 	printed, _, _ = strings.Cut(printed, "\n")
-	want := strings.NewReplacer("<blockchain_id>", blockchainID.String(), "<chain_asset_id>", asset[1]).
+	want := strings.NewReplacer("<network_id>", blockchainID.String(), "<chain_asset_id>", asset[1]).
 		Replace(checklistEnableLine(t))
 	if !found || strings.Join(strings.Fields(printed), " ") != want {
 		t.Fatalf("admit-asset prints\n  %s\nthe checklist runs\n  %s", printed, want)
 	}
 
 	// Deposits alone, as the old printed line did.
-	enable := []string{"enable-asset", "-chain", blockchainID.String(), "-asset", asset[1], "-deposit",
+	enable := []string{"enable-asset", "-network", blockchainID.String(), "-asset", asset[1], "-deposit",
 		"-verified-by", "issuer page", "-operator", "alice", "-reason", "pilot token"}
 	if _, err := cliAs(t, db, enable...); err != nil {
 		t.Fatalf("enable-asset -deposit: %v", err)

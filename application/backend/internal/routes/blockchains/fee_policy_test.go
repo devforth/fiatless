@@ -36,8 +36,8 @@ func runtimeDB(t *testing.T, owner *gorm.DB) *gorm.DB {
 
 func setFeePolicy(t *testing.T, db *gorm.DB, networkID, body string) (FeePolicyChange, error) {
 	t.Helper()
-	request := httptest.NewRequest(http.MethodPost, "/api/v1/blockchains/"+networkID+"/fee-policy", strings.NewReader(body))
-	request.SetPathValue("id", networkID)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/networks/"+networkID+"/fee-policy", strings.NewReader(body))
+	request.SetPathValue("network_id", networkID)
 	response := httptest.NewRecorder()
 	err := NewFeePolicyHandler(db).SetFeePolicy(response, testutil.AsAPIKey(t, request, "fee-key"))
 	var change FeePolicyChange

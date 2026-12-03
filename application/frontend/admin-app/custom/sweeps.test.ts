@@ -42,7 +42,7 @@ test("auto sweep's interval reads in plain units", () => {
 });
 
 const row = (overrides: Partial<SweepRow>): SweepRow => ({
-  id: "s1", network_id: "n1", kind: "sweep", chain_asset_id: "usdt", asset_key: "erc20:0xdac1", symbol: "USDT",
+  id: "s1", network_id: "n1", kind: "sweep", asset_id: "usdt", asset_key: "erc20:0xdac1", symbol: "USDT",
   amount: "12.5", fee: null, status: "queued", sent: false,
   failure_code: null, waiting_code: null, after_withdrawal_id: null, created_at: "2026-12-01T08:00:00Z", completed_at: null,
   ...overrides,

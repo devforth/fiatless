@@ -339,16 +339,16 @@ itself: one that redirects fails each call with `refused redirect`.
    each seed's index-0 address (section 2) with two independent tools and
    compare them character by character. Then, with two people present, run
    this once per network in the `api` container, which holds the seeds,
-   replacing `<blockchain_id>` from the table below, `<treasury_address>`,
+   replacing `<network_id>` from the table below, `<treasury_address>`,
    `<you>` and `<why>`:
 
    ```sh
    docker compose --env-file /path/to/operator.env -f compose.yml exec api \
-     /app/fiatless bind-treasury -chain <blockchain_id> -address <treasury_address> \
+     /app/fiatless bind-treasury -network <network_id> -address <treasury_address> \
      -operator <you> -reason "<why>"
    ```
 
-   | Network | `<blockchain_id>` | Path your tools derive |
+   | Network | `<network_id>` | Path your tools derive |
    | --- | --- | --- |
    | Tron | `2f3e352d-6f53-481d-80d4-409d2dcbf4f9` | `m/44'/195'/0'/0/0` |
    | Ethereum | `e80dd2cc-94aa-44c3-9af4-7aaee64d1ab6` | `m/44'/60'/0'/0/0` |
@@ -424,12 +424,12 @@ container, which has the node variables it reads the contract through:
 
 ```sh
 docker compose --env-file /path/to/operator.env -f compose.yml exec api \
-  /app/fiatless admit-asset -chain <blockchain_id> -standard <standard> \
+  /app/fiatless admit-asset -network <network_id> -standard <standard> \
   -contract <contract> -decimals <decimals> -coin <coin> \
   -operator <you> -reason "<why>"
 ```
 
-| Network | `<blockchain_id>` | Token | Standard | Contract | Decimals | Coin |
+| Network | `<network_id>` | Token | Standard | Contract | Decimals | Coin |
 | --- | --- | --- | --- | --- | --- | --- |
 | Tron | `2f3e352d-6f53-481d-80d4-409d2dcbf4f9` | USDT | `tron_trc20` | `TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t` | 6 | `usdt` |
 | Ethereum | `e80dd2cc-94aa-44c3-9af4-7aaee64d1ab6` | USDT | `evm_erc20` | `0xdAC17F958D2ee523a2206206994597C13D831ec7` | 6 | `usdt` |
@@ -445,7 +445,7 @@ chain asset id. Once you have verified the token, enable it:
 
 ```sh
 docker compose --env-file /path/to/operator.env -f compose.yml exec api \
-  /app/fiatless enable-asset -chain <blockchain_id> -asset <chain_asset_id> \
+  /app/fiatless enable-asset -network <network_id> -asset <chain_asset_id> \
   -deposit -withdraw -verified-by "<how you verified it>" \
   -operator <you> -reason "<why>"
 ```

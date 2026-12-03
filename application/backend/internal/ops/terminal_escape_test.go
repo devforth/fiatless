@@ -39,7 +39,7 @@ func TestANodesErrorTextReachesTheOperatorsTerminalEscaped(t *testing.T) {
 	f := seedReanchor(t)
 	b := newUntraceableBlock(t, f)
 	var out strings.Builder
-	if err := Run(context.Background(), f.db, Dependencies{ReanchorNodes: f.nodes(hostileTraceNode(t, b.configuredURL))}, &out, []string{"evm-untraceable-pass", "-chain", f.network.String(),
+	if err := Run(context.Background(), f.db, Dependencies{ReanchorNodes: f.nodes(hostileTraceNode(t, b.configuredURL))}, &out, []string{"evm-untraceable-pass", "-network", f.network.String(),
 		"-tx", b.untraceable.Hex(), "-archive", b.archiveURL,
 		"-operator", "oncall@example.com", "-reason", "a call loop no node traces"}); err != nil {
 		t.Fatalf("evm-untraceable-pass: %v\n%q", err, out.String())

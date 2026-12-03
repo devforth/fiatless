@@ -317,7 +317,7 @@ statistics as the schema owner
        later. If it keeps refusing, the scanner is falling behind or failing:
        its checkpoint's `scanner_lag` and `last_error` say which.
    - **Anything else**: a payout requested after the point, a top-up, a send
-     by hand. `recovery-record-outflow -chain <uuid> -tx <hash>` records it as
+     by hand. `recovery-record-outflow -network <uuid> -tx <hash>` records it as
      a treasury incident. When it pays a restored payout exactly and you
      checked that it paid another, add `-pays-no-restored-payout`. It asks
      for that flag too when the transfer pays exactly a payout that failed
@@ -382,7 +382,7 @@ statistics as the schema owner
    matched it, it fails as unsent then, or, a Bitcoin payout that signed,
    waits for an operator.
 3. **A deposit index floor on every network**:
-   `recovery-index-floor -chain <uuid> -index <n>`, where `n` is the highest
+   `recovery-index-floor -network <uuid> -index <n>`, where `n` is the highest
    index handed out before the failure: the old instance's
    `wallet_meta.last_index`, the highest `index` among the api's
    `deposit address issued` log lines for that `blockchain_id`, or your

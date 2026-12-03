@@ -269,7 +269,7 @@ func TestRatesReportEverySourceStateAndItsEvidence(t *testing.T) {
 	if suspended["code"] != "btc" || suspended["provider"] != "gemini" ||
 		suspended["enabled"] != false || suspended["reason"] != "outlier" ||
 		suspended["observed_price"] != "4.95" || suspended["peer_median"] != "2.92" ||
-		suspended["changed_by"] != "collector" || suspended["changed_at"] != "2026-09-06T15:14:12Z" {
+		suspended["by"] != "collector" || suspended["at"] != "2026-09-06T15:14:12Z" {
 		t.Fatalf("suspended source entry = %#v", suspended)
 	}
 	assertJSONNumber(t, suspended["deviation_bps"], "6952")
@@ -277,7 +277,7 @@ func TestRatesReportEverySourceStateAndItsEvidence(t *testing.T) {
 	healthy := sources[1].(map[string]any)
 	if healthy["enabled"] != true || healthy["observed_price"] != nil ||
 		healthy["peer_median"] != nil || healthy["deviation_bps"] != nil ||
-		healthy["changed_at"] != nil {
+		healthy["at"] != nil {
 		t.Fatalf("never-disabled source carries evidence: %#v", healthy)
 	}
 }
@@ -300,7 +300,7 @@ func TestSetRateSourceRestoresOnePairAndNamesTheOperator(t *testing.T) {
 	document := decodeJSONDocument(t, response)
 	if document["code"] != "btc" || document["provider"] != "gemini" ||
 		document["enabled"] != true || document["reason"] != "operator review" ||
-		document["changed_by"] != "operator:public-api-test-key" ||
+		document["by"] != "operator:public-api-test-key" ||
 		document["observed_price"] != nil || document["peer_median"] != nil ||
 		document["deviation_bps"] != nil {
 		t.Fatalf("restored entry = %#v", document)

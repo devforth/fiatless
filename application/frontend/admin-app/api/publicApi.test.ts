@@ -167,6 +167,12 @@ const AUDIT = "0b8f7c0e-1f2a-4d3b-9c4d-5e6f7a8b9c0d";
 const REQUESTS: Partial<Record<Operation, unknown>> = {
   // The coin door forwards its checked command, every one of these fields: api/assets.ts COIN_FIELDS.
   createCoin: { code: "usdx", name: "USD X", symbol: "USDX", logo_url: "/static/usdx.svg", rate_sources: { kraken: "USDXUSD" } },
+  // The add-network door forwards its checked command: api/fiatless.ts BLOCKCHAIN_FIELDS.
+  addEVMNetwork: {
+    name: "Base", symbol: "ETH", chain_id: 8453, explorer_url: "https://basescan.org", native_name: "Ether", native_symbol: "ETH",
+    native_decimals: 18, slip44: 60, signer_profile: "evm-hot-a", node_profile: "base-node", maximum_gas_limit: 200000,
+    maximum_fee_per_gas_atomic: "1000000000", maximum_total_fee_atomic: "2000000000000000",
+  },
   setRateSourceState: rateSourceRequest({ coin_code: "btc", provider: "kraken", enabled: true, reason: "back in the band" }),
   createPayout: createPayoutRequest({
     submission_id: ID, asset_id: ID, amount: "1.5", destination: { address: "rTag", tag: 7 },

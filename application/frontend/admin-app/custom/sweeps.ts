@@ -9,7 +9,7 @@ export type SweepRow = {
   id: string;
   network_id: string;
   kind: "sweep" | "gas_top_up" | "consolidation";
-  chain_asset_id: string;
+  asset_id: string;
   asset_key: string;
   symbol: string;
   amount: string | null;
@@ -68,7 +68,7 @@ export type SweepSwitchAnswer = {
 };
 
 export type SweepPolicyAnswer = {
-  chain_asset_id: string;
+  asset_id: string;
   sweep_enabled: boolean;
   minimum_sweep_amount: string | null;
   retain_amount: string | null;
@@ -167,6 +167,8 @@ const worded = (table: Record<string, string>, code: string | null | undefined) 
 // Why a sweep ended or waits, as its lane wrote it (the family lanes' codes).
 const SWEEP_CODES: Record<string, string> = {
   sweep_stale: "Its balance or fee moved; it is planned again",
+  sweep_not_admitted: "Its policy, its asset or the treasury changed; it is planned again",
+  deposit_account_not_found: "The address's account is not on the network",
   gas_top_up_failed: "Its gas top-up failed",
   gas_already_there: "Gas was already there",
   deposit_key_mismatch: "Its key derives another address",
@@ -176,6 +178,8 @@ const SWEEP_CODES: Record<string, string> = {
   attempts_exhausted: "Gave up after all retries",
   deposit_nonce_unproven: "Waiting for the address's nonce",
   node_not_ready: "Waiting for the node",
+  node_rejected: "The node refused its send",
+  send_outcome_unknown: "Waiting for the node to say whether it went out",
   treasury_funds_insufficient: "The treasury cannot pay the fee",
   treasury_rent_exempt_minimum_insufficient: "The treasury's SOL is below its rent floor",
   treasury_token_account_unusable: "The treasury's token account is unusable",

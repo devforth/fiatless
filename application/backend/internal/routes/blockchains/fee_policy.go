@@ -35,7 +35,7 @@ type SetFeePolicyRequest struct {
 }
 
 type FeePolicyChange struct {
-	BlockchainID           uuid.UUID `json:"blockchain_id"`
+	BlockchainID           uuid.UUID `json:"network_id"`
 	Revision               int64     `json:"revision"`
 	PreviousRevision       int64     `json:"previous_revision"`
 	GasHeadroomBPS         uint64    `json:"gas_headroom_bps"`
@@ -56,13 +56,13 @@ type FeePolicyHandler struct{ db *gorm.DB }
 func NewFeePolicyHandler(db *gorm.DB) *FeePolicyHandler { return &FeePolicyHandler{db: db} }
 
 func (h *FeePolicyHandler) Register(router *routes.Router) {
-	router.Handle("POST /api/v1/blockchains/{id}/fee-policy", apperr.Wrap(h.SetFeePolicy))
+	router.Handle("POST /api/v1/networks/{network_id}/fee-policy", apperr.Wrap(h.SetFeePolicy))
 }
 
 func (h *FeePolicyHandler) SetFeePolicy(w http.ResponseWriter, r *http.Request) error {
-	blockchainID, err := uuid.Parse(r.PathValue("id"))
+	blockchainID, err := uuid.Parse(r.PathValue("network_id"))
 	if err != nil {
-		return apperr.E(apperr.Invalid, "blockchain id must be a uuid", err)
+		return apperr.E(apperr.Invalid, "network id must be a uuid", err)
 	}
 	principal, ok := apiauth.PrincipalFromContext(r.Context())
 	if !ok {

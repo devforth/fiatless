@@ -236,10 +236,10 @@ spending no attempt.
 2. Every node renders it the same: this release cannot read a transaction the
    cluster executed. Report it, and prove from the node's own parse that it
    moves nothing of this deployment's, in the api's environment
-   (`blockchain_id` is the checkpoint's):
+   (`-network` is the checkpoint's `blockchain_id`):
 
    ```sh
-   fiatless solana-unreadable-check -chain <blockchain_id> -tx <signature> -block <block hash>
+   fiatless solana-unreadable-check -network <network_id> -tx <signature> -block <block hash>
    ```
 
    It asks the configured node for the transaction (`getTransaction` in

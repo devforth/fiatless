@@ -27,10 +27,10 @@ const BINDINGS = {
   networks: [
     { network_id: NETWORK, state: "halted", bound_address: BOUND, derived_address: DERIVED, last_rebind: null,
       start_over: { reason: "seed_changed", network_name: NAME, customer_addresses: 2, payments: 3, payouts: 1, sweeps: 0, in_flight: 0,
-        assets: [{ chain_asset_id: NETWORK, symbol: "TRX", ledger: "10", at_treasury: "100", at_customer_addresses: "4" }] } },
+        assets: [{ asset_id: NETWORK, symbol: "TRX", ledger: "10", at_treasury: "100", at_customer_addresses: "4" }] } },
     { network_id: "5e2f8e2a-6b3c-4a5d-9e7f-1a2b3c4d5e6f", state: "bound", bound_address: DERIVED, derived_address: null,
       last_rebind: { revision: 1, previous_address: BOUND, address: DERIVED, at: "2026-11-24T10:00:00Z", by: "owner@example.com",
-        left_behind: [{ chain_asset_id: NETWORK, amount: "100", position: 7, read_at: "2026-11-24T09:59:00Z" }] },
+        left_behind: [{ asset_id: NETWORK, amount: "100", position: 7, read_at: "2026-11-24T09:59:00Z" }] },
       start_over: null, treasury_used_before: true },
   ],
 };
@@ -154,10 +154,10 @@ test("a submission the backend would refuse never leaves the console", async () 
 test("the name is typed back trimmed, and a banner names only halted networks", () => {
   const parsed = parseStartOverSubmission(NETWORK, { typed_name: ` ${NAME} `, reason: "x" });
   assert.deepEqual(parsed, { ok: true, value: { network_id: NETWORK, typed_name: NAME, reason: "x" } });
-  assert.deepEqual(haltedBindings(BINDINGS.networks as TreasuryBinding[]).map((row) => row.network_id), [NETWORK]);
+  assert.deepEqual(haltedBindings(BINDINGS.networks as unknown as TreasuryBinding[]).map((row) => row.network_id), [NETWORK]);
   // A reset test network stays bound, and is named for its start-over.
   const reset = { ...BINDINGS.networks[1], start_over: { ...BINDINGS.networks[0].start_over, reason: "chain_reset" } };
-  assert.deepEqual(haltedBindings([reset] as TreasuryBinding[]).map((row) => row.network_id), [reset.network_id]);
+  assert.deepEqual(haltedBindings([reset] as unknown as TreasuryBinding[]).map((row) => row.network_id), [reset.network_id]);
 });
 
 test("each refusal reads in plain words, and an unknown one keeps the backend's", () => {

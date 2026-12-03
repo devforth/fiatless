@@ -50,7 +50,7 @@ func bindAtTheCLI(t *testing.T, db *gorm.DB, derive TreasuryDeriver, network uui
 	var out strings.Builder
 	var err error
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		err = Run(context.Background(), runtime, Dependencies{Treasuries: derive}, &out, []string{"bind-treasury", "-chain", network.String(),
+		err = Run(context.Background(), runtime, Dependencies{Treasuries: derive}, &out, []string{"bind-treasury", "-network", network.String(),
 			"-address", address, "-operator", "alice", "-reason", "mainnet pilot treasury"})
 	})
 	return out.String(), err
@@ -190,7 +190,7 @@ func TestBindTreasuryRefusesAReasonTheRowCannotKeep(t *testing.T) {
 	deps := Dependencies{
 		Treasuries: derivesFor(ethereum, ethereumTreasury(), "ETHEREUM_WALLET_MNEMONIC and ETHEREUM_WALLET_PASSPHRASE")}
 	bind := func(reason string) error {
-		return Run(context.Background(), db, deps, &strings.Builder{}, []string{"bind-treasury", "-chain",
+		return Run(context.Background(), db, deps, &strings.Builder{}, []string{"bind-treasury", "-network",
 			ethereum.String(), "-address", evmTreasury, "-operator", "alice", "-reason", reason})
 	}
 	for name, reason := range map[string]string{

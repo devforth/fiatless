@@ -40,7 +40,7 @@ character, and run, in the `api` container:
 
 ```sh
 docker compose --env-file /path/to/operator.env -f compose.yml exec api \
-  /app/fiatless bind-treasury -chain <blockchain_id> -address <treasury_address> \
+  /app/fiatless bind-treasury -network <network_id> -address <treasury_address> \
   -operator <you> -reason "<why>"
 ```
 
@@ -163,6 +163,9 @@ network was read on, and the red banner offers **Start this network over with
 this seed…**. Press it only when the network itself was reset: a node that is
 syncing from scratch or on another network halts the same way, and is fixed
 instead, keeping every row ([halted-chain-recovery.md](halted-chain-recovery.md)).
+A restart before you decide keeps the network as it stands: it starts halted,
+scanning and sending nothing, `/readyz` names the halt under `money_lanes`, and
+the banner still offers the door.
 Its treasury stays bound and its rows go as above, with the old
 treasury's readings; the next customer address continues the derivation index,
 so no address is issued twice. Then restart the `api` as above (until you do,

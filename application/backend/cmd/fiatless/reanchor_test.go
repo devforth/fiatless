@@ -19,7 +19,7 @@ func TestTheBinaryOpensTheNodesReanchorReads(t *testing.T) {
 	admin := testutil.NewPostgresDB(t)
 	sepolia := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
 	output, err := runFiatless(t, []string{runtimeDSN(t, admin), "MODE=testnet", "API_AUTH_KEYS_JSON=" + apiKeys()}, "",
-		"reanchor", "-chain", sepolia.String(), "-anchor", "90", "-archive", "https://archive.example",
+		"reanchor", "-network", sepolia.String(), "-anchor", "90", "-archive", "https://archive.example",
 		"-operator", "alice", "-reason", "receipts pruned past the outage")
 	if err == nil || !strings.Contains(output, "has no live:evm:canonical:v1 checkpoint") {
 		t.Fatalf("reanchor exited %v, want the missing checkpoint named:\n%s", err, output)
@@ -41,10 +41,10 @@ func TestTheDoorsReadTheirNodeURLFromAFileWhenTheFlagIsLeftOut(t *testing.T) {
 		args               []string
 	}{
 		{"FIATLESS_ARCHIVE_URL", "https://archive.example", "has no live:evm:canonical:v1 checkpoint",
-			[]string{"reanchor", "-chain", sepolia, "-anchor", "90", "-operator", "alice", "-reason",
+			[]string{"reanchor", "-network", sepolia, "-anchor", "90", "-operator", "alice", "-reason",
 				"receipts pruned past the outage"}},
 		{"FIATLESS_ARCHIVE_URL", "https://archive.example", "has no live:evm:canonical:v1 checkpoint",
-			[]string{"evm-untraceable-pass", "-chain", sepolia, "-operator", "alice", "-reason",
+			[]string{"evm-untraceable-pass", "-network", sepolia, "-operator", "alice", "-reason",
 				"the block's trace outlasts the node"}},
 		{"FIATLESS_TRON_TRACE_NODE_URL", tron.URL, "r30-refusal-from-the-node", []string{"tron-unreadable-check",
 			"-tx", strings.Repeat("ab", 32), "-block", strings.Repeat("cd", 32)}},

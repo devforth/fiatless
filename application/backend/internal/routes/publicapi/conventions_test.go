@@ -167,7 +167,7 @@ func TestARateSourceWithNothingRecordedAnswersNull(t *testing.T) {
 	}
 	assertMatchesSpec(t, "listRateSources", response.Code, response.Body.Bytes())
 	source := decodeJSONDocument(t, response)["sources"].([]any)[0].(map[string]any)
-	for _, field := range []string{"reason", "peer_count", "changed_by"} {
+	for _, field := range []string{"reason", "peer_count", "by"} {
 		if value, present := source[field]; !present || value != nil {
 			t.Fatalf("sources[0].%s = %#v, want null: %v", field, value, source)
 		}

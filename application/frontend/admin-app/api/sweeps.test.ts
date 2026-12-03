@@ -419,7 +419,7 @@ test("the audit builders name the target and never the service key", () => {
 test("a sweep leaves the console with its listed fields and whether it was sent, never an address or a hash", async () => {
   const h = harness();
   const listed = {
-    id: "1f2e3d4c-5b6a-4978-8a9b-0c1d2e3f4a5b", network_id: NETWORK, kind: "sweep", chain_asset_id: ASSET, asset_key: "native",
+    id: "1f2e3d4c-5b6a-4978-8a9b-0c1d2e3f4a5b", network_id: NETWORK, kind: "sweep", asset_id: ASSET, asset_key: "native",
     symbol: "TRX", amount: "35", fee: "1.1", status: "failed", failure_code: "sweep_stale", waiting_code: null,
     after_withdrawal_id: null, created_at: "2026-12-01T08:00:00Z", completed_at: "2026-12-01T08:01:00Z",
   };

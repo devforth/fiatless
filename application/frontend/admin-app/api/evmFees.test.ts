@@ -112,7 +112,7 @@ test("the person is on record before the service key asks the backend, with what
   assert.equal(h.audited[0].action, `${CONSOLE_AUDIT_ACTION_PREFIX}fee_policy.configure`);
   assert.equal(h.audited[0].target_id, NETWORK);
   assert.deepEqual(h.audited[0].after_state, limits);
-  assert.match(h.fetched[0].url, new RegExp(`/api/v1/blockchains/${NETWORK}/fee-policy$`));
+  assert.match(h.fetched[0].url, new RegExp(`/api/v1/networks/${NETWORK}/fee-policy$`));
   assert.deepEqual(JSON.parse(h.fetched[0].body!), limits);
 });
 

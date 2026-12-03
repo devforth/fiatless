@@ -72,7 +72,7 @@ func (h *Handler) Register(router *routes.Router) {
 	router.Handle("POST /api/v1/sweeps/sessions", apperr.Wrap(h.SweepNow))
 	router.Handle("GET /api/v1/sweeps", apperr.Wrap(h.ListSweeps))
 	router.Handle("GET /api/v1/sweeps/assets", apperr.Wrap(h.ListAssets))
-	router.Handle("POST /api/v1/sweeps/assets/{chain_asset_id}", apperr.Wrap(h.SetAssetPolicy))
+	router.Handle("POST /api/v1/sweeps/assets/{asset_id}", apperr.Wrap(h.SetAssetPolicy))
 	router.Handle("POST /api/v1/sweeps/networks/{network_id}", apperr.Wrap(h.SetNetworkSwitch))
 }
 
@@ -95,7 +95,7 @@ type Sweep struct {
 	ID                 uuid.UUID  `gorm:"column:id" json:"id"`
 	NetworkID          uuid.UUID  `gorm:"column:blockchain_id" json:"network_id"`
 	Kind               string     `gorm:"column:kind" json:"kind"`
-	ChainAssetID       uuid.UUID  `gorm:"column:chain_asset_id" json:"chain_asset_id"`
+	ChainAssetID       uuid.UUID  `gorm:"column:chain_asset_id" json:"asset_id"`
 	AssetKey           string     `gorm:"column:asset_key" json:"asset_key"`
 	Symbol             string     `gorm:"column:symbol" json:"symbol"`
 	SourceAddress      *string    `gorm:"column:source_address" json:"source_address"`
@@ -158,7 +158,7 @@ type SetAssetPolicyRequest struct {
 }
 
 type AssetPolicyResponse struct {
-	ChainAssetID       uuid.UUID `json:"chain_asset_id"`
+	ChainAssetID       uuid.UUID `json:"asset_id"`
 	SweepEnabled       bool      `json:"sweep_enabled"`
 	MinimumSweepAmount *string   `json:"minimum_sweep_amount"`
 	RetainAmount       *string   `json:"retain_amount"`
@@ -476,9 +476,9 @@ func (h *Handler) interval(ctx context.Context, networkID uuid.UUID) (*int64, er
 
 // A set, changed or removed policy applies at the lane's next tick.
 func (h *Handler) SetAssetPolicy(w http.ResponseWriter, r *http.Request) error {
-	chainAssetID, err := uuid.Parse(r.PathValue("chain_asset_id"))
+	chainAssetID, err := uuid.Parse(r.PathValue("asset_id"))
 	if err != nil {
-		return apperr.E(apperr.Invalid, "invalid chain asset id", err)
+		return apperr.E(apperr.Invalid, "invalid asset id", err)
 	}
 	var payload *SetAssetPolicyRequest
 	if err := routes.DecodeJSON(r, &payload); err != nil {

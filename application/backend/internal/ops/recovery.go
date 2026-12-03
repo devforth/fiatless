@@ -935,7 +935,7 @@ func RecordRecoveredOutflow(
 ) (RecordedOutflow, error) {
 	txHash := strings.TrimSpace(request.TxHash)
 	if db == nil || request.BlockchainID == uuid.Nil || txHash == "" {
-		return RecordedOutflow{}, fmt.Errorf("%w: -chain and -tx are required", ErrInvalidRecovery)
+		return RecordedOutflow{}, fmt.Errorf("%w: -network and -tx are required", ErrInvalidRecovery)
 	}
 	operator, err := terminalOperator(request.Operator)
 	if err != nil {
@@ -1075,7 +1075,7 @@ func SetRecoveryIndexFloor(
 ) (RecoveryIndexFloor, error) {
 	// The index column is a signed int; a non-hardened derivation index stays below 2^31 too.
 	if db == nil || request.BlockchainID == uuid.Nil || request.Index < 0 || request.Index > math.MaxInt32 {
-		return RecoveryIndexFloor{}, fmt.Errorf("%w: -chain and an -index from 0 to %d are required",
+		return RecoveryIndexFloor{}, fmt.Errorf("%w: -network and an -index from 0 to %d are required",
 			ErrInvalidRecovery, math.MaxInt32)
 	}
 	operator, err := terminalOperator(request.Operator)

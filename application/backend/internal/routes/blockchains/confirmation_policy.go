@@ -35,21 +35,21 @@ type SetConfirmationPolicyRequest struct {
 }
 
 type SetConfirmationPolicyResponse struct {
-	BlockchainID              uuid.UUID `json:"blockchain_id"`
+	BlockchainID              uuid.UUID `json:"network_id"`
 	PolicyID                  uuid.UUID `json:"policy_id"`
 	Version                   int64     `json:"version"`
 	PreviousVersion           int64     `json:"previous_version"`
 	RequiredConfirmationCount int64     `json:"required_confirmation_count"`
 	PreviousRequiredCount     int64     `json:"previous_required_confirmation_count"`
-	ActivatedAt               time.Time `json:"activated_at"`
+	ActivatedAt               time.Time `json:"at"`
 }
 
 // Versions are immutable: insert the next one and move the head in one transaction.
 // Existing transactions keep the version they captured; the new bar governs later detections.
 func (h *Handler) SetConfirmationPolicy(w http.ResponseWriter, r *http.Request) error {
-	blockchainID, err := uuid.Parse(r.PathValue("id"))
+	blockchainID, err := uuid.Parse(r.PathValue("network_id"))
 	if err != nil {
-		return apperr.E(apperr.Invalid, "blockchain id must be a uuid", err)
+		return apperr.E(apperr.Invalid, "network id must be a uuid", err)
 	}
 	principal, ok := apiauth.PrincipalFromContext(r.Context())
 	if !ok {

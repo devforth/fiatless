@@ -110,7 +110,7 @@ func TestTheMainnetLaunchChecklistBringsThePilotUp(t *testing.T) {
 		out := runChecklistCommand(t, cli,
 			ops.Dependencies{Treasuries: chains.Treasuries(&config.Config{Mode: config.ModeMainnet}, cli)},
 			doc.command(t, "4.", "bind-treasury", map[string]string{
-				"<blockchain_id>": network.String(), "<treasury_address>": address,
+				"<network_id>": network.String(), "<treasury_address>": address,
 				"<you>": "launch-checklist-test", "<why>": "mainnet pilot treasury",
 			}))
 		if !strings.Contains(out, "already bound to "+address+"; nothing changed") {
@@ -140,7 +140,7 @@ func TestTheMainnetLaunchChecklistBringsThePilotUp(t *testing.T) {
 	var tokens []string
 	for _, row := range listing {
 		out := runChecklistCommand(t, cli, readers, doc.command(t, "5.", "admit-asset", map[string]string{
-			"<blockchain_id>": row[1], "<standard>": row[3], "<contract>": row[4], "<decimals>": row[5],
+			"<network_id>": row[1], "<standard>": row[3], "<contract>": row[4], "<decimals>": row[5],
 			"<coin>": row[6], "<you>": "launch-checklist-test", "<why>": "pilot token",
 		}))
 		match := admitted.FindStringSubmatch(out)
@@ -148,7 +148,7 @@ func TestTheMainnetLaunchChecklistBringsThePilotUp(t *testing.T) {
 			t.Fatalf("admit-asset for %s %s printed no chain asset id:\n%s", row[0], row[2], out)
 		}
 		runChecklistCommand(t, cli, readers, doc.command(t, "5.", "enable-asset", map[string]string{
-			"<blockchain_id>": row[1], "<chain_asset_id>": match[1], "<how you verified it>": "issuer page",
+			"<network_id>": row[1], "<chain_asset_id>": match[1], "<how you verified it>": "issuer page",
 			"<you>": "launch-checklist-test", "<why>": "pilot token",
 		}))
 		tokens = append(tokens, match[1])

@@ -6,20 +6,20 @@ export type NetworkRow = { id: string; name: string; network?: string | null; ch
 export type CoinRow = { id: string; code: string; name: string; symbol: string };
 
 export type TokenDescription = {
-  blockchain_id: string;
+  network_id: string;
   standard: string;
   contract: string;
   name: string;
   symbol: string;
   decimals: number;
-  chain_asset_id: string | null;
+  asset_id: string | null;
   already_admitted: boolean;
   state: string | null;
 };
 
 export type AdmitRequest = { contract: string; coin: string; decimals: number; reason: string };
 export type CoinRequest = { code: string; name: string; symbol: string; rate_sources: Record<string, never> };
-export type EnableRequest = { deposit: boolean; withdraw: boolean; verified_by: string; reason: string };
+export type EnableRequest = { deposit: boolean; withdraw: boolean; verification_source: string; reason: string };
 
 type Built<T> = { ok: true; body: T } | { ok: false; error: string };
 
@@ -89,13 +89,13 @@ export function buildEnableRequest(input: EnableRequest): Built<EnableRequest> {
   if (!input.deposit && !input.withdraw) {
     return { ok: false, error: "Enable at least one of deposit or withdraw." };
   }
-  const verifiedBy = input.verified_by.trim();
+  const verifiedBy = input.verification_source.trim();
   if (verifiedBy === "") return { ok: false, error: "Say how you verified the contract." };
   const why = reasonError(input.reason);
   if (why) return { ok: false, error: why };
   return {
     ok: true,
-    body: { deposit: input.deposit, withdraw: input.withdraw, verified_by: verifiedBy, reason: input.reason.trim() },
+    body: { deposit: input.deposit, withdraw: input.withdraw, verification_source: verifiedBy, reason: input.reason.trim() },
   };
 }
 

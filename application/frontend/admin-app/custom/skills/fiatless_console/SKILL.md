@@ -142,6 +142,10 @@ A failed payout names its cause in `failure_code`:
 - `failed_by_operator`: it could never be paid (its lane set it aside, or it was requested over an hour ago and still waited in the queue), so an operator failed it; nothing it signed can land, and its amount and fee are available again.
 - `token_refuses_the_treasury`, `token_refuses_the_transfer`, `node_refuses_the_transfer`: a dry run before signing was refused, so nothing reached the network and no fee was paid. The token refuses every transfer from the treasury (settle it with the issuer), the token refuses this destination or amount, or the network's node refuses the payout (the server log names its answer).
 - `destination_account_below_reserve`, `destination_account_not_found`, `destination_tag_required`, `destination_refuses_the_sender`: the XRPL node's dry run refused the destination, so nothing reached the network and no fee was paid. The account does not exist and the payment is under the base reserve that opens it, the account does not exist and only an XRP payment of the reserve opens it, the account takes only payments with a destination tag, or it takes payments only from senders it authorized.
+- `coins_spent_elsewhere`: on Bitcoin, another transaction spent a coin its transaction spends, so it can never be mined; an operator failed it and its amount and fee are available again.
+- `amount_below_dust_limit`: on Bitcoin, the amount is below the destination's dust limit, which no node relays; nothing was sent.
+- `trust_line_is_frozen_by_the_issuer`, `trust_line_is_frozen_by_this_deployment`, `holder_is_not_authorized_by_the_issuer`, `trust_line_limit_leaves_no_room`, `issuer_is_not_approved`, `asset_is_not_an_xrpl_issued_currency`, `issuer_global_freeze`, `issuer_transfer_fee_unsupported`, `issuer_blocks_rippling`: on XRPL, the treasury's trust line or the currency's issuer refused it before signing, so nothing reached the network and no fee was paid.
+- `payout_failed`: the merchant API's word for a failure with no recorded reason; check its chain outcome before paying it again.
 
 # Cases
 

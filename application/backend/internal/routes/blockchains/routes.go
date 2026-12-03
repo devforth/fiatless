@@ -62,13 +62,13 @@ func NewHandler(
 }
 
 func (h *Handler) Register(router *routes.Router) {
-	router.Handle("GET /api/v1/blockchains/evm/available", apperr.Wrap(h.GetAvailableEVMChains))
-	router.Handle("POST /api/v1/blockchains", apperr.Wrap(h.CreateEVMChain))
+	router.Handle("GET /api/v1/networks/evm/available", apperr.Wrap(h.GetAvailableEVMChains))
+	router.Handle("POST /api/v1/networks", apperr.Wrap(h.CreateEVMChain))
 }
 
 // A network's confirmation count is an operator's to change.
 func (h *Handler) RegisterConfirmationPolicy(router *routes.Router) {
-	router.Handle("POST /api/v1/blockchains/{id}/confirmation-policy",
+	router.Handle("POST /api/v1/networks/{network_id}/confirmation-policy",
 		apperr.Wrap(h.SetConfirmationPolicy))
 }
 

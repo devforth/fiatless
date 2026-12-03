@@ -1,7 +1,6 @@
 package publicapi
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"sync"
@@ -63,7 +62,7 @@ type startOverPreview struct {
 }
 
 type startOverAsset struct {
-	ChainAssetID        uuid.UUID `json:"chain_asset_id"`
+	AssetID             uuid.UUID `json:"asset_id"`
 	Symbol              string    `json:"symbol"`
 	Ledger              string    `json:"ledger"`
 	AtTreasury          string    `json:"at_treasury"`
@@ -168,11 +167,12 @@ func (h *TreasuryBindingHandler) List(w http.ResponseWriter, r *http.Request) er
 		}
 		if row.Revision != nil && row.PreviousAddress != nil && row.Address != nil && row.At != nil && row.By != nil &&
 			row.LeftBehind != nil {
-			rebind := &treasuryRebind{Revision: *row.Revision, PreviousAddress: *row.PreviousAddress,
-				Address: *row.Address, At: row.At.UTC(), By: *row.By, LeftBehind: []ops.LeftBehind{}}
-			if err := json.Unmarshal([]byte(*row.LeftBehind), &rebind.LeftBehind); err != nil {
+			left, err := ops.LeftBehindOf(*row.LeftBehind)
+			if err != nil {
 				return apiError(http.StatusInternalServerError, errorCodeInternal, "internal error", err)
 			}
+			rebind := &treasuryRebind{Revision: *row.Revision, PreviousAddress: *row.PreviousAddress,
+				Address: *row.Address, At: row.At.UTC(), By: *row.By, LeftBehind: left}
 			binding.LastRebind = rebind
 		}
 		response.Networks = append(response.Networks, binding)
@@ -218,7 +218,7 @@ func (h *TreasuryBindingHandler) startOverPreview(r *http.Request, network uuid.
 		Assets: []startOverAsset{}}
 	var assets []startOverAsset
 	if err := db.Raw(`
-		SELECT asset.id AS chain_asset_id, COALESCE(coin.symbol, asset.asset_key) AS symbol, amounts.ledger,
+		SELECT asset.id AS asset_id, COALESCE(coin.symbol, asset.asset_key) AS symbol, amounts.ledger,
 		       amounts.at_treasury, amounts.at_customer_addresses
 		  FROM chain_assets AS asset
 		  LEFT JOIN coins AS coin ON coin.id = asset.coin_id

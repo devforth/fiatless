@@ -73,7 +73,7 @@ func TestAScannerWedgedPastItsNodesRetentionResumesFromTheReanchorDoorsAnchor(t 
 	anchor := chain.Finalized()
 	var out strings.Builder
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		err = ops.Run(ctx, runtime, nodes, &out, []string{"reanchor", "-chain", network.String(),
+		err = ops.Run(ctx, runtime, nodes, &out, []string{"reanchor", "-network", network.String(),
 			// Another host name than the configured node's 127.0.0.1: the door refuses that host.
 			"-anchor", strconv.FormatUint(anchor, 10), "-archive", strings.Replace(chain.ArchiveURL(), "127.0.0.1",
 				"localhost", 1),

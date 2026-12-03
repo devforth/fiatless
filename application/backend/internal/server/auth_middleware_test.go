@@ -151,7 +151,7 @@ func TestAuthorizeAPIEnforcesScopeIsolation(t *testing.T) {
 		{name: "reader cannot allocate wallet", granted: apiauth.ScopeLedgerRead, method: http.MethodPost, pathPattern: "/api/v1/wallets", requestPath: "/api/v1/wallets"},
 		{name: "reader cannot withdraw", granted: apiauth.ScopeLedgerRead, method: http.MethodPost, pathPattern: "/api/v1/payouts", requestPath: "/api/v1/payouts"},
 		{name: "wallet writer cannot withdraw", granted: apiauth.ScopeWalletsWrite, method: http.MethodPost, pathPattern: "/api/v1/payouts", requestPath: "/api/v1/payouts"},
-		{name: "sweeper cannot configure chain", granted: apiauth.ScopeAdminSweep, method: http.MethodPost, pathPattern: "/api/v1/blockchains", requestPath: "/api/v1/blockchains"},
+		{name: "sweeper cannot configure chain", granted: apiauth.ScopeAdminSweep, method: http.MethodPost, pathPattern: "/api/v1/networks", requestPath: "/api/v1/networks"},
 		{name: "chain admin cannot access sweep administration", granted: apiauth.ScopeAdminChains, method: http.MethodGet, pathPattern: "/api/v1/sweeps", requestPath: "/api/v1/sweeps"},
 	}
 

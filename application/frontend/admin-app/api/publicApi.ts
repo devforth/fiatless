@@ -22,6 +22,7 @@ export const OPERATIONS = {
   listAssets: { method: "GET", path: "/assets" },
   listCoins: { method: "GET", path: "/coins" },
   createCoin: { method: "POST", path: "/coins" },
+  addEVMNetwork: { method: "POST", path: "/networks" },
   listRates: { method: "GET", path: "/rates" },
   setRateSourceState: { method: "POST", path: "/admin/rates/sources" },
   listBalances: { method: "GET", path: "/balances" },
@@ -78,6 +79,12 @@ export function coinsOf(body: Json): { data: ListedCoin[] } {
 export function createdCoinOf(body: Json): { id: string } {
   if (typeof body?.id !== "string" || body.id === "") throw new Error("the backend named no new coin");
   return { id: body.id };
+}
+
+/** A network staged to run from the api's next start. */
+export function stagedNetworkOf(body: Json): { id: string; status: string; config_digest: string } {
+  if (typeof body?.id !== "string" || body.id === "") throw new Error("the backend named no staged network");
+  return { id: body.id, status: String(body.status), config_digest: String(body.config_digest) };
 }
 
 const RATE_STATUSES: readonly RateStatus[] = ["fresh", "degraded", "disputed", "stale", "unavailable"];
@@ -193,7 +200,7 @@ export function arrivalsReviewOf(body: Json): { arrivals: PaymentArrivals[] } {
 const BINDING_STATES: readonly BindingState[] = ["bound", "halted", "restart_pending"];
 const addressOrNull = (value: unknown) => (typeof value === "string" && value !== "" ? value : null);
 const leftBehindOf = (rows: Json): LeftBehind[] =>
-  (Array.isArray(rows) ? rows : []).map((row: Json) => ({ chain_asset_id: String(row.chain_asset_id), amount: String(row.amount) }));
+  (Array.isArray(rows) ? rows : []).map((row: Json) => ({ chain_asset_id: String(row.asset_id), amount: String(row.amount) }));
 const countOrZero = (value: unknown) => (Number.isSafeInteger(value) && (value as number) >= 0 ? (value as number) : 0);
 
 function startOverOf(preview: Json): StartOverPreview | null {
@@ -204,7 +211,7 @@ function startOverOf(preview: Json): StartOverPreview | null {
     customer_addresses: countOrZero(preview.customer_addresses), payments: countOrZero(preview.payments),
     payouts: countOrZero(preview.payouts), sweeps: countOrZero(preview.sweeps), in_flight: countOrZero(preview.in_flight),
     assets: (Array.isArray(preview.assets) ? preview.assets : []).map((asset: Json) => ({
-      chain_asset_id: String(asset.chain_asset_id), symbol: String(asset.symbol), ledger: String(asset.ledger),
+      chain_asset_id: String(asset.asset_id), symbol: String(asset.symbol), ledger: String(asset.ledger),
       at_treasury: String(asset.at_treasury),
       at_customer_addresses: String(asset.at_customer_addresses),
     })),
@@ -282,6 +289,7 @@ export const READERS = {
   listAssets: assetPageOf,
   listCoins: coinsOf,
   createCoin: createdCoinOf,
+  addEVMNetwork: stagedNetworkOf,
   listRates: ratesOf,
   setRateSourceState: doneOf,
   listBalances: balancesOf,
@@ -418,6 +426,9 @@ export const coins = () => call("listCoins");
 
 // The body is the door's checked command (api/assets.ts COIN_FIELDS), each field CreateCoinRequest's.
 export const createCoin = (body: Body) => call("createCoin", { body });
+
+// The body is the door's checked command (api/fiatless.ts BLOCKCHAIN_FIELDS), each field AddEVMNetworkRequest's.
+export const addEVMNetwork = (body: Body) => call("addEVMNetwork", { body });
 
 export const rates = () => call("listRates");
 

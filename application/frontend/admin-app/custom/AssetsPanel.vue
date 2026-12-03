@@ -59,7 +59,7 @@
                     <label class="flex items-center gap-2"><input v-model="enable.deposit" type="checkbox" class="h-4 w-4" />Deposits</label>
                     <label class="flex items-center gap-2"><input v-model="enable.withdraw" type="checkbox" class="h-4 w-4" />Payouts</label>
                   </span>
-                  <label class="min-w-[12rem] flex-1"><span class="s-muted mb-1 block">Verified by</span><input v-model="enable.verified_by" class="s-field" type="text" autocomplete="off" /></label>
+                  <label class="min-w-[12rem] flex-1"><span class="s-muted mb-1 block">Verified by</span><input v-model="enable.verification_source" class="s-field" type="text" autocomplete="off" /></label>
                   <label class="min-w-[12rem] flex-1"><span class="s-muted mb-1 block">Reason</span><input v-model="enable.reason" class="s-field" type="text" maxlength="200" autocomplete="off" /></label>
                   <span class="flex flex-wrap gap-2">
                     <button type="button" class="s-btn" :disabled="busy" @click="enabling = null">Cancel</button>
@@ -108,7 +108,7 @@ const assets = ref<NetworkAsset[]>([]);
 const editing = ref<string | null>(null);
 const enabling = ref<string | null>(null);
 const policy = ref({ minimum: "", retain: "0", reason: "" });
-const enable = ref({ deposit: true, withdraw: false, verified_by: "", reason: "" });
+const enable = ref({ deposit: true, withdraw: false, verification_source: "", reason: "" });
 
 const logoOf = (asset: NetworkAsset) => can(props.adminUser, "custom:reference.read") ? chainLogoSrc(asset.logo_url) : "";
 const stateLabel = (state: string) => state.charAt(0).toUpperCase() + state.slice(1).replaceAll("_", " ");
@@ -122,7 +122,7 @@ const policyText = (asset: NetworkAsset) => {
 async function reload(quiet = false) {
   if (!quiet) loading.value = true;
   try {
-    const response = await fetch(`/admin/api/blockchains/${encodeURIComponent(props.networkId)}/assets`, { cache: "no-store" });
+    const response = await fetch(`/admin/api/networks/${encodeURIComponent(props.networkId)}/assets`, { cache: "no-store" });
     const body: unknown = await response.json().catch(() => null);
     if (!response.ok) throw new Error(errorMessageOf(body, response.status));
     assets.value = ((body as { data?: NetworkAsset[] } | null)?.data ?? []).slice().sort((a, b) =>
@@ -145,7 +145,7 @@ function openPolicy(asset: NetworkAsset) {
 function openEnable(asset: NetworkAsset) {
   enabling.value = asset.id;
   editing.value = null;
-  enable.value = { deposit: true, withdraw: false, verified_by: "", reason: "" };
+  enable.value = { deposit: true, withdraw: false, verification_source: "", reason: "" };
   error.value = notice.value = "";
 }
 
@@ -178,7 +178,7 @@ const submitEnable = (asset: NetworkAsset) =>
   change(async () => {
     const built = buildEnableRequest(enable.value);
     if (!built.ok) throw new Error(built.error);
-    const response = await fetch(`/admin/api/blockchains/${encodeURIComponent(props.networkId)}/assets/${encodeURIComponent(asset.id)}/enable`, {
+    const response = await fetch(`/admin/api/networks/${encodeURIComponent(props.networkId)}/assets/${encodeURIComponent(asset.id)}/enable`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(built.body),
     });
     if (!response.ok) throw new Error(errorMessageOf(await response.json().catch(() => null), response.status));

@@ -193,7 +193,10 @@ test("every described failure has a one-line reason that fits under the pill", (
     "reconciliation_lease_expired", "network_not_wired", "nonce_consumed_elsewhere", "failed_by_operator",
     "token_refuses_the_treasury", "token_refuses_the_transfer", "node_refuses_the_transfer",
     "destination_account_below_reserve", "destination_account_not_found", "destination_tag_required",
-    "destination_refuses_the_sender",
+    "destination_refuses_the_sender", "coins_spent_elsewhere", "amount_below_dust_limit",
+    "trust_line_is_frozen_by_the_issuer", "trust_line_is_frozen_by_this_deployment", "holder_is_not_authorized_by_the_issuer",
+    "trust_line_limit_leaves_no_room", "issuer_is_not_approved", "asset_is_not_an_xrpl_issued_currency", "issuer_global_freeze",
+    "issuer_transfer_fee_unsupported", "issuer_blocks_rippling", "payout_failed",
   ];
   assert.deepEqual([...PAYOUT_FAILURE_CODES].sort(), [...codes].sort());
   for (const code of codes) {

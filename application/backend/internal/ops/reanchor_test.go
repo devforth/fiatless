@@ -496,7 +496,7 @@ func TestReanchorRefusesWhatChangedWhileTheProofRan(t *testing.T) {
 func TestTheReanchorCommandNamesWhatItDid(t *testing.T) {
 	f := seedReanchor(t)
 	var out strings.Builder
-	err := Run(context.Background(), f.db, Dependencies{ReanchorNodes: f.nodes(f.chain.PrunedURL())}, &out, []string{"reanchor", "-chain", f.network.String(),
+	err := Run(context.Background(), f.db, Dependencies{ReanchorNodes: f.nodes(f.chain.PrunedURL())}, &out, []string{"reanchor", "-network", f.network.String(),
 		"-anchor", strconv.Itoa(reanchorAnchor), "-archive", f.chain.ArchiveURL() + "/v1/secret-provider-key",
 		"-log-span", "40", "-operator", "oncall@example.com", "-reason", reanchorReason})
 	if err != nil {

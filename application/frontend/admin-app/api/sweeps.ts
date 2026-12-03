@@ -15,7 +15,7 @@ export const MAXIMUM_SWEEP_INTERVAL_MINUTES = 10080;
 
 // What the console passes on of GET /api/v1/sweeps (routes/sweeps Sweep), with `sent` for its hash.
 export const SWEEP_FIELDS = [
-  "id", "network_id", "kind", "chain_asset_id", "asset_key", "symbol", "amount", "fee", "status", "failure_code",
+  "id", "network_id", "kind", "asset_id", "asset_key", "symbol", "amount", "fee", "status", "failure_code",
   "waiting_code", "after_withdrawal_id", "created_at", "completed_at",
 ] as const;
 

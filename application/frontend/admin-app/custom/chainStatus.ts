@@ -151,6 +151,8 @@ const FUNDING: Record<string, FundingText> = {
   },
 };
 
+export const FUNDING_REASONS = Object.keys(FUNDING);
+
 // family_off: the treasury is not in treasury_funding_networks.
 const SIGNER_ADDRESS = "Automatic counting needs this treasury to be the payout signer's own address. Until it is, each top-up shows as a gap to count by hand.";
 const FAMILY_OFF_TIPS: Record<string, string> = {

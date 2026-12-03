@@ -2,9 +2,13 @@ package ops
 
 import (
 	"context"
+	"io"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
 )
 
 // Every command the usage lists, as an operator reads it there.
@@ -33,6 +37,28 @@ func TestEveryCommandRefusesAStrayWord(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), command+` takes flags only, and "twice" follows them`) {
 			t.Errorf("%s with a stray word returned %v", command, err)
 		}
+	}
+}
+
+// The commands that took -chain take -network, and an old script's -chain is refused with the new name.
+func TestAnOldChainFlagIsRefusedWithItsNewName(t *testing.T) {
+	renamed := []string{"admit-asset", "approve-xrpl-issuer", "enable-asset", "bind-treasury", "reanchor",
+		"evm-untraceable-pass", "solana-unreadable-check", "recovery-record-outflow", "recovery-index-floor"}
+	for _, command := range usageCommands(t) {
+		if command == "migrate" {
+			continue
+		}
+		want := "flag provided but not defined: -chain"
+		if slices.Contains(renamed, command) {
+			want = command + " takes -network, the network's id, where it took -chain; nothing was changed"
+		}
+		err := Run(context.Background(), nil, Dependencies{}, io.Discard, []string{command, "-chain", uuid.NewString()})
+		if err == nil || err.Error() != want {
+			t.Errorf("%s -chain returned %v, want %q", command, err, want)
+		}
+	}
+	if strings.Contains(Usage, "-chain") || strings.Count(Usage, "-network <uuid>") != len(renamed) {
+		t.Errorf("the usage names -chain, or -network on other than the %d renamed commands", len(renamed))
 	}
 }
 

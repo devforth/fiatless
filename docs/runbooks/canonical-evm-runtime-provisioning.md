@@ -117,7 +117,7 @@ below in your own sign-off record. At minimum:
   200000 gas, 50 gwei and 0.005 ETH; BSC 200000 gas, 5 gwei and 0.001 BNB); a
   dynamic network's is the one Add EVM chain staged with it. Change one on the
   network's console page (Fee limits) or with
-  `POST /api/v1/blockchains/{id}/fee-policy`, which also takes the five
+  `POST /api/v1/networks/{network_id}/fee-policy`, which also takes the five
   estimation basis points; the change applies at the next start. A network
   without a valid revision keeps its deposits and pays and sweeps nothing:
   `/readyz`'s `money_lanes` names its sweep skip, and a newest revision that
@@ -184,7 +184,7 @@ to verify the chain afterwards are in
 [`adding-an-evm-chain-from-the-console.md`](adding-an-evm-chain-from-the-console.md).
 
 Outside mainnet, an API key with `admin:chains` may call
-`POST /api/v1/blockchains`. The Back Office form sends only schema-v1 public
+`POST /api/v1/networks`. The Back Office form sends only schema-v1 public
 values and signer/node profile IDs; it never sends an environment name,
 mnemonic, passphrase, raw RPC URL, provider/RPS override, or API-key value. The
 handler strictly validates the request, rejects the four reserved built-in chain
@@ -344,7 +344,7 @@ condition. Startup enforces the same comparison transactionally.
 
 The network's first start writes this row from the configured seed. Before
 funding the treasury, derive index 0 with two independent tools and run
-`fiatless bind-treasury -chain <blockchain_id> -address <treasury_address>
+`fiatless bind-treasury -network <network_id> -address <treasury_address>
 -operator <you> -reason "<why>"` in the api container. It prints `the
 <network> treasury was already bound to <address>; nothing changed` when the
 stored treasury is the one your tools derived, and refuses otherwise. On a
@@ -820,7 +820,7 @@ configured node must report a finalized block. Take the newest finalized block
 as the anchor, so the configured node still keeps the next one:
 
 ```bash
-fiatless reanchor -chain <blockchain UUID> -anchor <finalized block> \
+fiatless reanchor -network <network UUID> -anchor <finalized block> \
   -archive https://<archive node> -log-span <the provider's eth_getLogs range> \
   -operator <you> -reason "<what wedged it, and why the gap may be skipped>"
 ```
@@ -909,7 +909,7 @@ keeps trying may run out of memory each time.
    inside the deployment as `clear-halt` is run:
 
    ```bash
-   fiatless evm-untraceable-pass -chain <blockchain UUID> [-blocks <n>] -tx <hash>[,<hash>] \
+   fiatless evm-untraceable-pass -network <network UUID> [-blocks <n>] -tx <hash>[,<hash>] \
      -archive https://<archive node> -operator <you> -reason "<what you found>"
    ```
 
@@ -1540,7 +1540,7 @@ for a re-included fee past the hold, unless the first inclusion's incident
 already names that transaction's overrun. It shows on Home with the
 other incidents; acknowledge it once reviewed. Overruns that recur mean the
 headroom is too thin: raise the network's `base_fee_headroom_bps` with
-`POST /api/v1/blockchains/{id}/fee-policy`; it applies at the next start. The excess
+`POST /api/v1/networks/{network_id}/fee-policy`; it applies at the next start. The excess
 comes off the project's native balance, so a payout in reconciliation whose
 bytes no node was ever given can find it short of its holds: it waits on
 `project_insolvent` and parks after 30 minutes (see

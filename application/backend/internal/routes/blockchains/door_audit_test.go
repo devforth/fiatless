@@ -50,9 +50,9 @@ func TestTheConfirmationPolicyDoorRecordsTheKeyAndRefusesAnAmbiguousBody(t *test
 	t.Cleanup(func() { _ = pool.Close() })
 	handler := NewHandler(repositories.NewRepositories(runtime), nil, 0, config.ModeMainnet)
 	set := func(body string) error {
-		request := httptest.NewRequest(http.MethodPost, "/api/v1/blockchains/"+tron.String()+"/confirmation-policy",
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/networks/"+tron.String()+"/confirmation-policy",
 			strings.NewReader(body))
-		request.SetPathValue("id", tron.String())
+		request.SetPathValue("network_id", tron.String())
 		return handler.SetConfirmationPolicy(httptest.NewRecorder(), testutil.AsAPIKey(t, request, "policy-key"))
 	}
 	head := func() string {

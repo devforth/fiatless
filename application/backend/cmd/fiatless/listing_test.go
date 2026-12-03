@@ -102,7 +102,7 @@ func TestTheCLIListsATokenOnlyWithTheDecimalsItsNodeReports(t *testing.T) {
 	dsn := runtimeDSN(t, admin)
 	admit := func(node, decimals string) (string, error) {
 		return runFiatless(t, []string{dsn, "MODE=testnet", "API_AUTH_KEYS_JSON=" + apiKeys(), "BSC_NODE_URL=" + node},
-			"", "admit-asset", "-chain", bsc.String(), "-standard", "evm_erc20",
+			"", "admit-asset", "-network", bsc.String(), "-standard", "evm_erc20",
 			"-contract", "0x337610d27c682e347c9cd60bd4b3b107c9d34ddd", "-decimals", decimals, "-coin", "usdt",
 			"-operator", "operator:cli", "-reason", "pilot lists BSC USDT")
 	}

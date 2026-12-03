@@ -1440,7 +1440,7 @@ func TestFailPayoutWaitsUntilTheRecoveryShowsTheOldDatabaseDidNotPayIt(t *testin
 		t.Fatal(err)
 	}
 	for _, want := range []string{"pays payout " + unpaid.String() + " exactly, which failed (failed_by_operator at ",
-		"recovery-record-outflow -chain " + f.network.String() + " -tx " + lateHash + " -pays-no-restored-payout"} {
+		"recovery-record-outflow -network " + f.network.String() + " -tx " + lateHash + " -pays-no-restored-payout"} {
 		if !strings.Contains(status.String(), want) {
 			t.Errorf("recovery-status lacks %q:\n%s", want, status.String())
 		}

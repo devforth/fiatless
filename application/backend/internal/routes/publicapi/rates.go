@@ -150,8 +150,8 @@ type sourceStateResponse struct {
 	PeerMedian    *decimal.Decimal `json:"peer_median"`
 	PeerCount     *int             `json:"peer_count"`
 	DeviationBPS  *int             `json:"deviation_bps"`
-	ChangedAt     *time.Time       `json:"changed_at"`
-	ChangedBy     *string          `json:"changed_by"`
+	ChangedAt     *time.Time       `json:"at"`
+	ChangedBy     *string          `json:"by"`
 }
 
 func toSourceStateResponse(state rates.SourceState) sourceStateResponse {

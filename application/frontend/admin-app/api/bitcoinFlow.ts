@@ -136,7 +136,7 @@ export function initBitcoinFlowApi(
         const outputs = entriesOf(payload?.outputs);
         if (
           bitcoinHash(payload?.tx_hash) !== expectedHash ||
-          payload?.blockchain_id !== blockchainId ||
+          payload?.network_id !== blockchainId ||
           payload?.supported !== true ||
           !["available", "unavailable"].includes(payload?.status) ||
           payload?.source !== "bitcoin-core" || inputs === null || outputs === null ||

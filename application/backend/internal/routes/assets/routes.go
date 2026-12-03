@@ -31,9 +31,9 @@ func NewHandler(db *gorm.DB, describers map[uuid.UUID]tokenmeta.Describer) *Hand
 }
 
 func (h *Handler) Register(router *routes.Router) {
-	router.Handle("GET /api/v1/blockchains/{blockchain_id}/tokens/describe", apperr.Wrap(h.Describe))
-	router.Handle("POST /api/v1/blockchains/{blockchain_id}/assets", apperr.Wrap(h.Admit))
-	router.Handle("POST /api/v1/blockchains/{blockchain_id}/assets/{chain_asset_id}/enable", apperr.Wrap(h.Enable))
+	router.Handle("GET /api/v1/networks/{network_id}/assets/describe", apperr.Wrap(h.Describe))
+	router.Handle("POST /api/v1/networks/{network_id}/assets", apperr.Wrap(h.Admit))
+	router.Handle("POST /api/v1/networks/{network_id}/assets/{asset_id}/enable", apperr.Wrap(h.Enable))
 }
 
 const (
@@ -55,13 +55,13 @@ const (
 )
 
 type DescribeResponse struct {
-	BlockchainID    uuid.UUID `json:"blockchain_id"`
+	BlockchainID    uuid.UUID `json:"network_id"`
 	Standard        string    `json:"standard"`
 	Contract        string    `json:"contract"`
 	Name            string    `json:"name"`
 	Symbol          string    `json:"symbol"`
 	Decimals        int       `json:"decimals"`
-	ChainAssetID    uuid.UUID `json:"chain_asset_id"`
+	ChainAssetID    uuid.UUID `json:"asset_id"`
 	AlreadyAdmitted bool      `json:"already_admitted"`
 	State           *string   `json:"state"`
 }
@@ -74,7 +74,7 @@ type AdmitRequest struct {
 }
 
 type AdmitResponse struct {
-	ChainAssetID    uuid.UUID `json:"chain_asset_id"`
+	ChainAssetID    uuid.UUID `json:"asset_id"`
 	Revision        int64     `json:"revision"`
 	AssetCount      int       `json:"asset_count"`
 	AlreadyAdmitted bool      `json:"already_admitted"`
@@ -85,12 +85,12 @@ type AdmitResponse struct {
 type EnableRequest struct {
 	Deposit    bool   `json:"deposit"`
 	Withdraw   bool   `json:"withdraw"`
-	VerifiedBy string `json:"verified_by"`
+	VerifiedBy string `json:"verification_source"`
 	Reason     string `json:"reason"`
 }
 
 type EnableResponse struct {
-	ChainAssetID      uuid.UUID `json:"chain_asset_id"`
+	ChainAssetID      uuid.UUID `json:"asset_id"`
 	VerifiedPosition  int64     `json:"verified_position"`
 	VerifiedBlockHash string    `json:"verified_block_hash"`
 	AuditEventID      uuid.UUID `json:"audit_event_id"`
@@ -229,9 +229,9 @@ func (h *Handler) Enable(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	chainAssetID, err := uuid.Parse(r.PathValue("chain_asset_id"))
+	chainAssetID, err := uuid.Parse(r.PathValue("asset_id"))
 	if err != nil || chainAssetID == uuid.Nil {
-		return apperr.E(apperr.Invalid, "invalid chain asset id", err)
+		return apperr.E(apperr.Invalid, "invalid asset id", err)
 	}
 	var payload *EnableRequest
 	if err := routes.DecodeJSON(r, &payload); err != nil {
@@ -243,7 +243,7 @@ func (h *Handler) Enable(w http.ResponseWriter, r *http.Request) error {
 	if !payload.Deposit && !payload.Withdraw {
 		return apperr.E(apperr.Invalid, "at least one of deposit or withdraw is required", nil)
 	}
-	verifiedBy, err := printable(payload.VerifiedBy, "verified_by")
+	verifiedBy, err := printable(payload.VerifiedBy, "verification_source")
 	if err != nil {
 		return err
 	}
@@ -370,9 +370,9 @@ func refuse(w http.ResponseWriter, r *http.Request, reason, message string) erro
 }
 
 func blockchainPath(r *http.Request) (uuid.UUID, error) {
-	blockchainID, err := uuid.Parse(r.PathValue("blockchain_id"))
+	blockchainID, err := uuid.Parse(r.PathValue("network_id"))
 	if err != nil || blockchainID == uuid.Nil {
-		return uuid.Nil, apperr.E(apperr.Invalid, "invalid blockchain id", err)
+		return uuid.Nil, apperr.E(apperr.Invalid, "invalid network id", err)
 	}
 	return blockchainID, nil
 }

@@ -182,7 +182,7 @@ Operator actions (each records an audit_events row):
                reads the contract through the network's configured node and
                refuses, listing nothing, when it cannot or when the contract
                reports other decimals.
-               -chain <uuid>        blockchain id
+               -network <uuid>      network id
                -standard <name>     evm_erc20 | tron_trc20 | solana_spl
                -contract <address>  contract address, or Solana mint
                -token-program <id>  Solana token program id
@@ -207,7 +207,7 @@ Operator actions (each records an audit_events row):
   approve-xrpl-issuer
                State that this deployment will hold an XRPL issuer's paper.
                Required before any of that issuer's currencies can be admitted.
-               -chain <uuid>        blockchain id
+               -network <uuid>      network id
                -issuer <address>    the issuer's exact classic address
                -requires-authorization
                                     the issuer sets the RequireAuth flag
@@ -215,7 +215,7 @@ Operator actions (each records an audit_events row):
                -reason <text>       why this issuer's paper may be held
 
   enable-asset Activate an admitted token and grant its capabilities.
-               -chain <uuid>        blockchain id
+               -network <uuid>      network id
                -asset <uuid>        chain asset id (printed by admit-asset)
                -deposit -withdraw   capabilities to grant
                -verified-by <text>  how the token was verified
@@ -246,7 +246,7 @@ Operator actions (each records an audit_events row):
                Binds nothing unless the address passes its checksum and is the
                one the seed in this environment derives. Every network, those
                added from the console included; the binding is immutable.
-               -chain <uuid>        blockchain id
+               -network <uuid>      network id
                -address <address>   the treasury your two offline tools derived
                -operator <name>     who is accountable
                -reason <text>       why this treasury is bound
@@ -285,7 +285,7 @@ Operator actions (each records an audit_events row):
                ends, and no listed token's transfer touches one. Nothing in the
                skipped blocks is credited. Prefer a node that serves those
                blocks: the scanner then reads them all.
-               -chain <uuid>        blockchain id
+               -network <uuid>      network id
                -anchor <block>      a block the network's node has finalized;
                                     the newest, so it still keeps the next
                -archive <url>       an archive node of the network, not its
@@ -308,7 +308,7 @@ Operator actions (each records an audit_events row):
                traces, and unless -uncredited names what the untraced ones
                paid this deployment, which is then not credited by the
                scanner. The scanner reads the block at its next cycle.
-               -chain <uuid>        blockchain id
+               -network <uuid>      network id
                -blocks <n>          a run: the block and the n-1 after it,
                                     each proven the same way (1, at most 16)
                -tx <hash,...>       the transactions whose own trace fails;
@@ -357,7 +357,7 @@ Operator actions (each records an audit_events row):
                tracked addresses. Refused, naming why, when one is tracked, when
                an account or owner is no address, or when the block is not the
                one named. Read-only: it records nothing.
-               -chain <uuid>        the checkpoint's blockchain id
+               -network <uuid>      the checkpoint's network id
                -tx <signature>      the transaction the scanner names
                -block <hash>        the block the scanner names
 
@@ -411,7 +411,7 @@ the deposit addresses handed out after its point; the chain does not.
                Record a transfer the restored database did not know that paid
                no restored payout (a payout requested after the point, a gas
                top-up, a send by hand) as a treasury incident.
-               -chain <uuid>        blockchain id
+               -network <uuid>      network id
                -tx <hash>           the transfer
                -pays-no-restored-payout
                                     you checked it paid none of the restored
@@ -422,7 +422,7 @@ the deposit addresses handed out after its point; the chain does not.
   recovery-index-floor
                Hand out the network's next deposit address above this index,
                so no address issued after the point is issued again.
-               -chain <uuid>        blockchain id
+               -network <uuid>      network id
                -index <n>           the highest index handed out before the
                                     failure: the old database, the logs'
                                     "deposit address issued" lines, or your
@@ -620,6 +620,11 @@ func run(ctx context.Context, db *gorm.DB, deps Dependencies, output io.Writer, 
 // any flag after it would be dropped.
 func parseFlags(set *flag.FlagSet, args []string) error {
 	if err := set.Parse(args); err != nil {
+		// An old script's -chain is refused with its new name.
+		if err.Error() == "flag provided but not defined: -chain" && set.Lookup("network") != nil {
+			return fmt.Errorf("%s takes -network, the network's id, where it took -chain; nothing was changed",
+				set.Name())
+		}
 		return err
 	}
 	if set.NArg() > 0 {
@@ -1108,7 +1113,7 @@ merchant transaction.confirmed for each payment; the planner's next pass sweeps 
 func runAdmitAsset(ctx context.Context, db *gorm.DB, readers TokenReaders, output io.Writer, args []string) error {
 	set := flag.NewFlagSet("admit-asset", flag.ContinueOnError)
 	set.SetOutput(output)
-	chain := set.String("chain", "", "blockchain id")
+	chain := set.String("network", "", "network id")
 	standard := set.String("standard", "", "evm_erc20 | tron_trc20 | solana_spl")
 	contract := set.String("contract", "", "contract address, or Solana mint")
 	tokenProgram := set.String("token-program", "", "Solana token program id")
@@ -1125,7 +1130,7 @@ func runAdmitAsset(ctx context.Context, db *gorm.DB, readers TokenReaders, outpu
 	}
 	blockchainID, err := uuid.Parse(*chain)
 	if err != nil {
-		return fmt.Errorf("-chain must be a blockchain uuid: %w", err)
+		return fmt.Errorf("-network must be a network uuid: %w", err)
 	}
 	if *decimals < 0 {
 		return errors.New("-decimals is required and must not be negative")
@@ -1161,7 +1166,7 @@ func runAdmitAsset(ctx context.Context, db *gorm.DB, readers TokenReaders, outpu
 
 It is INERT until activated. Once you have verified it, grant its capabilities:
 
-  fiatless enable-asset -chain %s -asset %s \
+  fiatless enable-asset -network %s -asset %s \
     -deposit -withdraw -verified-by "<how you verified it>" \
     -operator <you> -reason "<why>"
 `, result.ChainAssetID, result.Revision, result.AssetCount, blockchainID, result.ChainAssetID)
@@ -1171,7 +1176,7 @@ It is INERT until activated. Once you have verified it, grant its capabilities:
 func runApproveXRPLIssuer(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
 	set := flag.NewFlagSet("approve-xrpl-issuer", flag.ContinueOnError)
 	set.SetOutput(output)
-	chain := set.String("chain", "", "blockchain id")
+	chain := set.String("network", "", "network id")
 	issuer := set.String("issuer", "", "the issuer's exact classic address")
 	requiresAuth := set.Bool("requires-authorization", false,
 		"the issuer sets the RequireAuth account flag")
@@ -1186,7 +1191,7 @@ func runApproveXRPLIssuer(ctx context.Context, db *gorm.DB, output io.Writer, ar
 	}
 	blockchainID, err := uuid.Parse(*chain)
 	if err != nil {
-		return fmt.Errorf("-chain must be a blockchain uuid: %w", err)
+		return fmt.Errorf("-network must be a network uuid: %w", err)
 	}
 	if err := ApproveXRPLIssuer(ctx, db, ApproveXRPLIssuerRequest{
 		BlockchainID:          blockchainID,
@@ -1204,7 +1209,7 @@ func runApproveXRPLIssuer(ctx context.Context, db *gorm.DB, output io.Writer, ar
 func runEnableAsset(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
 	set := flag.NewFlagSet("enable-asset", flag.ContinueOnError)
 	set.SetOutput(output)
-	chain := set.String("chain", "", "blockchain id")
+	chain := set.String("network", "", "network id")
 	asset := set.String("asset", "", "chain asset id")
 	deposit := set.Bool("deposit", false, "allow deposits of this asset")
 	withdraw := set.Bool("withdraw", false, "allow withdrawals of this asset")
@@ -1220,7 +1225,7 @@ func runEnableAsset(ctx context.Context, db *gorm.DB, output io.Writer, args []s
 	}
 	blockchainID, err := uuid.Parse(*chain)
 	if err != nil {
-		return fmt.Errorf("-chain must be a blockchain uuid: %w", err)
+		return fmt.Errorf("-network must be a network uuid: %w", err)
 	}
 	assetID, err := uuid.Parse(*asset)
 	if err != nil {

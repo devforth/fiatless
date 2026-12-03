@@ -20,7 +20,7 @@ function payload() {
     supported: true,
     status: "available",
     tx_hash: TX_HASH,
-    blockchain_id: BLOCKCHAIN_ID,
+    network_id: BLOCKCHAIN_ID,
     source: "bitcoin-core",
     observed_at: "2026-09-17T12:00:00Z",
     inputs: [{ index: 0, txid: "b".repeat(64), vout: 0, address: "input-private", value_sats: "9007199254740993", script_type: "witness_v1_taproot", script_hex: "input-script-private" }],
@@ -221,7 +221,7 @@ test("a payment reads its own record and reveals each side only by its own payme
 });
 
 test("upstream identity mismatches fail closed without disclosing any transaction side", async () => {
-  for (const mismatch of [{ tx_hash: "c".repeat(64) }, { blockchain_id: FAMILY_ID }]) {
+  for (const mismatch of [{ tx_hash: "c".repeat(64) }, { network_id: FAMILY_ID }]) {
     const c = consoleWith({ payload: { ...payload(), ...mismatch } });
     const answer = await c.call();
     assert.equal(answer.status, 502);

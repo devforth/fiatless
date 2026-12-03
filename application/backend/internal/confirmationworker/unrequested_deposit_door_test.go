@@ -38,7 +38,7 @@ func TestAnArrivalOfAnActiveAssetWithDepositsOffIsAcceptedOnceTheDepositDoorTurn
 				"-reason", "the customer paid the token"}
 			_, err := run(accept...)
 			requireArrivalRefusal(t, err, ops.ArrivalNotDepositable)
-			_, err = run("enable-asset", "-chain", f.blockchainID.String(), "-asset", f.token.String(), "-deposit",
+			_, err = run("enable-asset", "-network", f.blockchainID.String(), "-asset", f.token.String(), "-deposit",
 				"-verified-by", "explorer", "-operator", "operator:alice", "-reason", "take deposits of it")
 			if !errors.Is(err, ops.ErrAssetAlreadyActive) {
 				t.Fatalf("enable-asset on the active token: %v, want ErrAssetAlreadyActive", err)

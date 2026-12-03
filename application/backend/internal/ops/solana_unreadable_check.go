@@ -65,8 +65,8 @@ func CheckSolanaUnreadable(
 		return result, fmt.Errorf("load network %s: %w", request.BlockchainID, err)
 	}
 	if namespace != "solana" {
-		return result, fmt.Errorf("-chain %s is not a Solana network of this database: name the checkpoint's "+
-			"blockchain_id", request.BlockchainID)
+		return result, fmt.Errorf("-network %s is not a Solana network of this database: name the checkpoint's "+
+			"network id", request.BlockchainID)
 	}
 	stored, err := scan.TrackedAddresses(db.WithContext(ctx), request.BlockchainID)
 	if err != nil {
@@ -197,7 +197,7 @@ func runSolanaUnreadableCheck(
 ) error {
 	set := flag.NewFlagSet("solana-unreadable-check", flag.ContinueOnError)
 	set.SetOutput(output)
-	chain := set.String("chain", "", "blockchain id")
+	chain := set.String("network", "", "network id")
 	signature := set.String("tx", "", "the signature the scanner names")
 	block := set.String("block", "", "the block hash the scanner names")
 	if err := parseFlags(set, args); err != nil {
@@ -205,7 +205,7 @@ func runSolanaUnreadableCheck(
 	}
 	blockchainID, err := uuid.Parse(strings.TrimSpace(*chain))
 	if err != nil {
-		return fmt.Errorf("-chain must be the checkpoint's blockchain id: %w", err)
+		return fmt.Errorf("-network must be the checkpoint's network id: %w", err)
 	}
 	checked, err := CheckSolanaUnreadable(ctx, db, SolanaUnreadableCheckRequest{
 		BlockchainID: blockchainID, Signature: *signature, BlockHash: *block, Node: configuredSolanaNode(readers),

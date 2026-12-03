@@ -952,7 +952,7 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
-  /sweeps/assets/{chain_asset_id}:
+  /sweeps/assets/{asset_id}:
     post:
       operationId: setSweepPolicy
       tags: [Sweeping]
@@ -971,13 +971,7 @@ paths:
       x-required-scopes: [admin:sweep]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
-        - name: chain_asset_id
-          in: path
-          required: true
-          description: The asset's `id`.
-          schema:
-            type: string
-            format: uuid
+        - $ref: '#/components/parameters/AssetIDPath'
       requestBody:
         required: true
         content:
@@ -1033,13 +1027,7 @@ paths:
       x-required-scopes: [admin:sweep]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
-        - name: network_id
-          in: path
-          required: true
-          description: The network's `id`.
-          schema:
-            type: string
-            format: uuid
+        - $ref: '#/components/parameters/NetworkIDPath'
       requestBody:
         required: true
         content:
@@ -1076,7 +1064,7 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
-  /blockchains/evm/available:
+  /networks/evm/available:
     get:
       operationId: listKnownEVMChains
       tags: [Networks]
@@ -1104,7 +1092,7 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
-  /blockchains:
+  /networks:
     post:
       operationId: addEVMNetwork
       tags: [Networks]
@@ -1148,7 +1136,7 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
-  /blockchains/{id}/confirmation-policy:
+  /networks/{network_id}/confirmation-policy:
     post:
       operationId: setConfirmationPolicy
       tags: [Networks]
@@ -1165,7 +1153,7 @@ paths:
       x-required-scopes: [admin:chains]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
-        - $ref: '#/components/parameters/ResourceID'
+        - $ref: '#/components/parameters/NetworkIDPath'
       requestBody:
         required: true
         content:
@@ -1195,7 +1183,7 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
-  /blockchains/{id}/fee-policy:
+  /networks/{network_id}/fee-policy:
     post:
       operationId: setFeePolicy
       tags: [Networks]
@@ -1225,7 +1213,7 @@ paths:
       x-required-scopes: [admin:chains]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
-        - $ref: '#/components/parameters/ResourceID'
+        - $ref: '#/components/parameters/NetworkIDPath'
       requestBody:
         required: true
         content:
@@ -1255,7 +1243,7 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
-  /blockchains/{blockchain_id}/tokens/describe:
+  /networks/{network_id}/assets/describe:
     get:
       operationId: describeToken
       tags: [Networks]
@@ -1272,7 +1260,7 @@ paths:
       x-required-scopes: [admin:chains]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
-        - $ref: '#/components/parameters/BlockchainIDPath'
+        - $ref: '#/components/parameters/NetworkIDPath'
         - name: contract
           in: query
           required: true
@@ -1312,7 +1300,7 @@ paths:
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
-  /blockchains/{blockchain_id}/assets:
+  /networks/{network_id}/assets:
     post:
       operationId: admitToken
       tags: [Networks]
@@ -1334,7 +1322,7 @@ paths:
       x-required-scopes: [admin:chains]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
-        - $ref: '#/components/parameters/BlockchainIDPath'
+        - $ref: '#/components/parameters/NetworkIDPath'
       requestBody:
         required: true
         content:
@@ -1382,7 +1370,7 @@ paths:
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
-  /blockchains/{blockchain_id}/assets/{chain_asset_id}/enable:
+  /networks/{network_id}/assets/{asset_id}/enable:
     post:
       operationId: enableToken
       tags: [Networks]
@@ -1390,7 +1378,7 @@ paths:
       description: |
         Turns on deposits, payouts or both for an admitted token, with an
         audit event naming where a person checked the contract
-        (`verified_by`). The scanner's current block is recorded as the point
+        (`verification_source`). The scanner's current block is recorded as the point
         the check was made at.
 
         Refused with `409` when the token is enabled already
@@ -1400,14 +1388,8 @@ paths:
       x-required-scopes: [admin:chains]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
-        - $ref: '#/components/parameters/BlockchainIDPath'
-        - name: chain_asset_id
-          in: path
-          required: true
-          description: The asset's `id`.
-          schema:
-            type: string
-            format: uuid
+        - $ref: '#/components/parameters/NetworkIDPath'
+        - $ref: '#/components/parameters/AssetIDPath'
       requestBody:
         required: true
         content:
@@ -1770,11 +1752,19 @@ components:
       schema:
         type: string
         format: uuid
-    BlockchainIDPath:
-      name: blockchain_id
+    NetworkIDPath:
+      name: network_id
       in: path
       required: true
       description: The network's `id`.
+      schema:
+        type: string
+        format: uuid
+    AssetIDPath:
+      name: asset_id
+      in: path
+      required: true
+      description: The asset's `id`.
       schema:
         type: string
         format: uuid
@@ -1989,7 +1979,7 @@ components:
     RateSourceState:
       type: object
       additionalProperties: false
-      required: [code, provider, enabled, reason, observed_price, peer_median, peer_count, deviation_bps, changed_at, changed_by]
+      required: [code, provider, enabled, reason, observed_price, peer_median, peer_count, deviation_bps, at, by]
       properties:
         code:
           $ref: '#/components/schemas/RateCoinCode'
@@ -2026,11 +2016,11 @@ components:
           type: [integer, 'null']
           minimum: 0
           description: Distance from that median in basis points. Null unless a collector suspension stands.
-        changed_at:
+        at:
           type: [string, 'null']
           format: date-time
           description: Database time of the last state change; null for a pair never changed.
-        changed_by:
+        by:
           type: [string, 'null']
           maxLength: 128
           description: |
@@ -2717,10 +2707,10 @@ components:
     StartOverAsset:
       type: object
       additionalProperties: false
-      required: [chain_asset_id, symbol, ledger, at_treasury, at_customer_addresses]
+      required: [asset_id, symbol, ledger, at_treasury, at_customer_addresses]
       description: An asset the ledger counts or a last reading found; each amount is the last one known.
       properties:
-        chain_asset_id:
+        asset_id:
           type: string
           format: uuid
         symbol:
@@ -2758,10 +2748,10 @@ components:
     LeftAtTheOldTreasury:
       type: object
       additionalProperties: false
-      required: [chain_asset_id, amount, position, read_at]
+      required: [asset_id, amount, position, read_at]
       description: What the old treasury held when it was last read; it stays there, outside the ledger.
       properties:
-        chain_asset_id:
+        asset_id:
           type: string
           format: uuid
         amount:
@@ -2803,7 +2793,8 @@ components:
         - removed
         - audit_event_id
         - console_audit_event_id
-        - rebound_by
+        - by
+        - at
       properties:
         network_id:
           type: string
@@ -2836,9 +2827,13 @@ components:
         console_audit_event_id:
           type: string
           format: uuid
-        rebound_by:
+        by:
           type: string
           description: The person the console's audit event names.
+        at:
+          type: string
+          format: date-time
+          description: When the network started over, its audit event's time.
 
     FailPayoutRequest:
       type: object
@@ -3222,7 +3217,7 @@ components:
         - id
         - network_id
         - kind
-        - chain_asset_id
+        - asset_id
         - asset_key
         - symbol
         - source_address
@@ -3251,7 +3246,7 @@ components:
             top-up sends the treasury's native coin to a customer address so
             its token sweep can pay its fee; a consolidation is a Bitcoin run
             gathering the customer addresses' coins.
-        chain_asset_id:
+        asset_id:
           type: string
           format: uuid
         asset_key:
@@ -3405,9 +3400,9 @@ components:
     SweepPolicy:
       type: object
       additionalProperties: false
-      required: [chain_asset_id, sweep_enabled, minimum_sweep_amount, retain_amount, audit_event_id]
+      required: [asset_id, sweep_enabled, minimum_sweep_amount, retain_amount, audit_event_id]
       properties:
-        chain_asset_id:
+        asset_id:
           type: string
           format: uuid
         sweep_enabled:
@@ -3617,15 +3612,15 @@ components:
       type: object
       additionalProperties: false
       required:
-        - blockchain_id
+        - network_id
         - policy_id
         - version
         - previous_version
         - required_confirmation_count
         - previous_required_confirmation_count
-        - activated_at
+        - at
       properties:
-        blockchain_id:
+        network_id:
           type: string
           format: uuid
         policy_id:
@@ -3643,7 +3638,7 @@ components:
         previous_required_confirmation_count:
           type: integer
           minimum: 1
-        activated_at:
+        at:
           type: string
           format: date-time
           description: Database time; transactions seen from then on need the new count.
@@ -3698,7 +3693,7 @@ components:
       type: object
       additionalProperties: false
       required:
-        - blockchain_id
+        - network_id
         - revision
         - previous_revision
         - gas_headroom_bps
@@ -3711,7 +3706,7 @@ components:
         - maximum_total_fee_atomic
         - status
       properties:
-        blockchain_id:
+        network_id:
           type: string
           format: uuid
         revision:
@@ -3777,9 +3772,9 @@ components:
     TokenDescription:
       type: object
       additionalProperties: false
-      required: [blockchain_id, standard, contract, name, symbol, decimals, chain_asset_id, already_admitted, state]
+      required: [network_id, standard, contract, name, symbol, decimals, asset_id, already_admitted, state]
       properties:
-        blockchain_id:
+        network_id:
           type: string
           format: uuid
         standard:
@@ -3794,7 +3789,7 @@ components:
         decimals:
           type: integer
           minimum: 0
-        chain_asset_id:
+        asset_id:
           type: string
           format: uuid
           description: The asset `id` the token is or would be listed under.
@@ -3829,9 +3824,9 @@ components:
     TokenAdmission:
       type: object
       additionalProperties: false
-      required: [chain_asset_id, revision, asset_count, already_admitted, status, message]
+      required: [asset_id, revision, asset_count, already_admitted, status, message]
       properties:
-        chain_asset_id:
+        asset_id:
           type: string
           format: uuid
         revision:
@@ -3853,7 +3848,7 @@ components:
     EnableTokenRequest:
       type: object
       additionalProperties: false
-      required: [verified_by, reason]
+      required: [verification_source, reason]
       properties:
         deposit:
           type: boolean
@@ -3861,7 +3856,7 @@ components:
         withdraw:
           type: boolean
           description: Turn on payouts.
-        verified_by:
+        verification_source:
           type: string
           minLength: 1
           maxLength: 200
@@ -3875,9 +3870,9 @@ components:
     TokenEnabled:
       type: object
       additionalProperties: false
-      required: [chain_asset_id, verified_position, verified_block_hash, audit_event_id]
+      required: [asset_id, verified_position, verified_block_hash, audit_event_id]
       properties:
-        chain_asset_id:
+        asset_id:
           type: string
           format: uuid
         verified_position:
@@ -3975,7 +3970,7 @@ components:
     BitcoinFlow:
       type: object
       additionalProperties: false
-      required: [supported, status, tx_hash, blockchain_id, source, observed_at, inputs, outputs]
+      required: [supported, status, tx_hash, network_id, source, observed_at, inputs, outputs]
       properties:
         supported:
           type: boolean
@@ -3988,7 +3983,7 @@ components:
           description: Why the inputs and outputs are unavailable, in words.
         tx_hash:
           type: string
-        blockchain_id:
+        network_id:
           type: string
           format: uuid
         source:

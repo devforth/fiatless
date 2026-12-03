@@ -13,8 +13,8 @@ small test deposits and payouts. Networks provisioned by hand follow
 [`canonical-evm-runtime-provisioning.md`](canonical-evm-runtime-provisioning.md).
 
 ```
-console dialog  →  POST /admin/api/blockchains (audited, operator role)
-                →  POST /api/v1/blockchains    (backend, admin:chains scope)
+console dialog  →  POST /admin/api/networks (audited, operator role)
+                →  POST /api/v1/networks    (backend, admin:chains scope)
                 →  profile resolution, eth_chainId preflight, the rows in one transaction
                 →  202 pending_restart
 restart         →  signer binding, runtime identity, policy, allowlist, scanner tasks

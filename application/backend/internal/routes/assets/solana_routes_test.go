@@ -39,12 +39,12 @@ func TestAdmitCarriesTheTokenProgramIntoTheIdentity(t *testing.T) {
 	wantID := provisioning.DeriveCanonicalAssetID(h.networkID, wantKey).String()
 
 	status, body := h.do(t, http.MethodGet, h.describePath(usdcDevnet), "")
-	if status != http.StatusOK || body["chain_asset_id"] != wantID || body["standard"] != "solana_spl" {
+	if status != http.StatusOK || body["asset_id"] != wantID || body["standard"] != "solana_spl" {
 		t.Fatalf("describe = %d %v, want 200 with chain_asset_id %s", status, body, wantID)
 	}
 
 	status, body = h.do(t, http.MethodPost, h.admitPath(), h.solanaAdmitBody())
-	if status != http.StatusAccepted || body["chain_asset_id"] != wantID {
+	if status != http.StatusAccepted || body["asset_id"] != wantID {
 		t.Fatalf("admit = %d %v, want 202 with chain_asset_id %s", status, body, wantID)
 	}
 	var stored struct {

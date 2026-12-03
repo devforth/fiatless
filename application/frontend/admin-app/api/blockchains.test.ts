@@ -98,8 +98,8 @@ for (const mode of ["testnet", "mainnet"]) test(`on ${mode}, adding a chain need
   const auditRows: Array<Record<string, unknown>> = [];
   const audit = { ok: true };
   const handlers = registerConsoleRoutes(events, auditRows, audit);
-  const create = handlers.get("POST /admin/api/blockchains");
-  assert.ok(create, "POST /admin/api/blockchains was not registered");
+  const create = handlers.get("POST /admin/api/networks");
+  assert.ok(create, "POST /admin/api/networks was not registered");
   withMode(t, mode);
 
   const priorKey = process.env.FIATLESS_API_KEY;
@@ -112,7 +112,7 @@ for (const mode of ["testnet", "mainnet"]) test(`on ${mode}, adding a chain need
   let upstream = { status: 202, body: { id: "6f0c4a2e-1d2b-5c3f-8a9b-0c1d2e3f4a5b", status: "pending_restart", config_digest: "ab" } as unknown };
   const fetchMock = t.mock.method(globalThis, "fetch", async (...[url, options]: Parameters<typeof fetch>) => {
     events.push("fetch");
-    assert.equal(new URL(String(url)).pathname, "/api/v1/blockchains");
+    assert.equal(new URL(String(url)).pathname, "/api/v1/networks");
     assert.equal(options?.method, "POST");
     assert.equal(new Headers(options?.headers).get("Authorization"), "Bearer blockchains-proxy-test-key");
     assert.equal(new Headers(options?.headers).get("Content-Type"), "application/json");
@@ -145,13 +145,11 @@ for (const mode of ["testnet", "mainnet"]) test(`on ${mode}, adding a chain need
   assert.ok(!("explorer_url" in (row.after_state as object)));
   assert.deepEqual(row.metadata, { submitted_fields: Object.keys(payload), actor_role: "operator" });
 
-  upstream = {
-    status: 400,
-    body: { error: 'Invalid dynamic EVM configuration: dynamic EVM signer profile "missing-signer" is unavailable for testnet', request_id: "r1" },
-  };
+  const refusal = { code: "invalid_request", message: 'Invalid dynamic EVM configuration: dynamic EVM signer profile "missing-signer" is unavailable for testnet' };
+  upstream = { status: 400, body: { error: refusal, request_id: "r1" } };
   const refused = await invoke(create, configurer, payload);
   assert.equal(refused.statusCode, 400);
-  assert.deepEqual(refused.result, upstream.body);
+  assert.deepEqual(refused.result, { error: refusal });
 
   audit.ok = false;
   const calls = fetchMock.mock.callCount();
@@ -181,7 +179,7 @@ for (const mode of ["testnet", "mainnet"]) test(`on ${mode} a policy change is a
   });
   t.mock.method(globalThis, "fetch", async (...[url, options]: Parameters<typeof fetch>) => {
     events.push("fetch");
-    assert.equal(new URL(String(url)).pathname, `/api/v1/blockchains/${NETWORK}/confirmation-policy`);
+    assert.equal(new URL(String(url)).pathname, `/api/v1/networks/${NETWORK}/confirmation-policy`);
     assert.equal(options?.method, "POST");
     assert.deepEqual(JSON.parse(String(options?.body)), policyChange);
     return Response.json({ version: 2 }, { status: 201 });
@@ -194,8 +192,8 @@ for (const mode of ["testnet", "mainnet"]) test(`on ${mode} a policy change is a
     send() {},
     end() {},
   };
-  await handlers.get("POST /admin/api/blockchains/:blockchainId/confirmation-policy")!(
-    { adminUser: configurerOfPolicies, params: { blockchainId: NETWORK }, body: policyChange } as never, response as never);
+  await handlers.get("POST /admin/api/networks/:networkId/confirmation-policy")!(
+    { adminUser: configurerOfPolicies, params: { networkId: NETWORK }, body: policyChange } as never, response as never);
   assert.equal(statusCode, 201);
   assert.deepEqual(events, ["audit", "fetch"]);
   assert.equal(auditRows[0].action, `${CONSOLE_AUDIT_ACTION_PREFIX}confirmation_policy.configure`);
@@ -230,11 +228,11 @@ test("a member the backend would read under another name, or of another type, is
       send() {},
       end() {},
     };
-    await handlers.get(route)!({ adminUser: wildcard, params: { blockchainId: NETWORK }, body } as never, response as never);
+    await handlers.get(route)!({ adminUser: wildcard, params: { networkId: NETWORK }, body } as never, response as never);
     return { statusCode, error: String(result?.error) };
   };
-  const POLICY = "POST /admin/api/blockchains/:blockchainId/confirmation-policy";
-  const CHAIN = "POST /admin/api/blockchains";
+  const POLICY = "POST /admin/api/networks/:networkId/confirmation-policy";
+  const CHAIN = "POST /admin/api/networks";
   const SOURCE = "POST /admin/api/rates/sources";
 
   for (const [route, body] of [
@@ -276,17 +274,17 @@ test("the confirmations page offers Change to the key's holder on every network,
   assert.doesNotMatch(page, /mainnet/i);
 });
 
-test("no network list is proxied: the backend answers GET /api/v1/blockchains with 405, and the console lists networks itself", () => {
+test("no network list is proxied: the console lists networks itself, and the backend's GET /api/v1/networks is a merchant read", () => {
   const handlers = registerConsoleRoutes([], [], { ok: true });
-  assert.ok(handlers.has("POST /admin/api/blockchains"), "premise: the routes registered");
-  assert.equal(handlers.has("GET /admin/api/blockchains"), false);
+  assert.ok(handlers.has("POST /admin/api/networks"), "premise: the routes registered");
+  assert.equal(handlers.has("GET /admin/api/networks"), false);
 });
 
 test("the registry list is gated on the same key as admitting a chain, and comes from the backend's registry route", async (t) => {
   const events: string[] = [];
   const handlers = registerConsoleRoutes(events, [], { ok: true });
-  const available = handlers.get("GET /admin/api/blockchains/evm/available");
-  assert.ok(available, "GET /admin/api/blockchains/evm/available was not registered");
+  const available = handlers.get("GET /admin/api/networks/evm/available");
+  assert.ok(available, "GET /admin/api/networks/evm/available was not registered");
   withMode(t, "testnet");
 
   const priorKey = process.env.FIATLESS_API_KEY;
@@ -297,7 +295,7 @@ test("the registry list is gated on the same key as admitting a chain, and comes
   });
   const chains = { chains: [{ name: "Base", chain: "ETH", chain_id: 8453, native_currency: { name: "Ether", symbol: "ETH", decimals: 18 }, slip44: 0, rpcs: null, explorers: ["https://basescan.org"] }] };
   const fetchMock = t.mock.method(globalThis, "fetch", async (...[url, options]: Parameters<typeof fetch>) => {
-    assert.equal(new URL(String(url)).pathname, "/api/v1/blockchains/evm/available");
+    assert.equal(new URL(String(url)).pathname, "/api/v1/networks/evm/available");
     assert.equal(options?.method, "GET");
     assert.equal(new Headers(options?.headers).get("Authorization"), "Bearer blockchains-proxy-test-key");
     return new Response(JSON.stringify(chains), { status: 200, headers: { "content-type": "application/json" } });

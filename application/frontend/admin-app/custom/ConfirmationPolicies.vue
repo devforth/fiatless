@@ -95,7 +95,7 @@ async function submit(dialog: { hide: () => void }) {
   submitting.value = true;
   submitError.value = "";
   try {
-    const response = await fetch(`/admin/api/blockchains/${encodeURIComponent(networkId.value)}/confirmation-policy`, {
+    const response = await fetch(`/admin/api/networks/${encodeURIComponent(networkId.value)}/confirmation-policy`, {
       method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(15000),
       body: JSON.stringify({ required_confirmation_count: Number(nextCount.value), change_reason: reason.value.trim() }),
     });

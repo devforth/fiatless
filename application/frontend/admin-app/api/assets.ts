@@ -21,7 +21,7 @@ const isInstrumentMap = (value: unknown) =>
   Object.values(value).every((instrument) => typeof instrument === "string");
 const PRICE_SOURCE_FIELDS = { rate_sources: isInstrumentMap, reason: isText };
 const ADMIT_FIELDS = { contract: isText, coin: isText, decimals: orNull(isWhole), reason: isText };
-const ENABLE_FIELDS = { deposit: isFlag, withdraw: isFlag, verified_by: isText, reason: isText };
+const ENABLE_FIELDS = { deposit: isFlag, withdraw: isFlag, verification_source: isText, reason: isText };
 
 // What the trail keeps of a body: these names, each of its type, and nothing else it carries.
 const projected = (body: Body, fields: Fields): Body =>
@@ -72,10 +72,10 @@ export function initAssetsApi(app: express.Application, admin: AdminForth) {
   };
 
   app.get(
-    `${CONSOLE_API_BASE}/blockchains/:blockchainId/tokens/describe`,
+    `${CONSOLE_API_BASE}/networks/:networkId/assets/describe`,
     admin.express.authorize(
       requireAction("custom:blockchains.configure", async (req, res) => {
-        const blockchainId = request(req).params.blockchainId;
+        const blockchainId = request(req).params.networkId;
         if (!isUuid(blockchainId)) {
           res.status(400).json({ error: "Not a network id" });
           return;
@@ -89,7 +89,7 @@ export function initAssetsApi(app: express.Application, admin: AdminForth) {
         await proxyToFiatless(
           req,
           res,
-          `/api/v1/blockchains/${blockchainId}/tokens/describe?contract=${encodeURIComponent(contract.trim())}`,
+          `/api/v1/networks/${blockchainId}/assets/describe?contract=${encodeURIComponent(contract.trim())}`,
           "GET",
         );
       }),
@@ -97,10 +97,10 @@ export function initAssetsApi(app: express.Application, admin: AdminForth) {
   );
 
   app.get(
-    `${CONSOLE_API_BASE}/blockchains/:blockchainId/assets`,
+    `${CONSOLE_API_BASE}/networks/:networkId/assets`,
     admin.express.authorize(
       requireAction("blockchains:show", async (req, res) => {
-        const blockchainId = request(req).params.blockchainId;
+        const blockchainId = request(req).params.networkId;
         if (!isUuid(blockchainId)) {
           res.status(400).json({ error: "Not a network id" });
           return;
@@ -156,32 +156,32 @@ export function initAssetsApi(app: express.Application, admin: AdminForth) {
   );
 
   app.post(
-    `${CONSOLE_API_BASE}/blockchains/:blockchainId/assets`,
+    `${CONSOLE_API_BASE}/networks/:networkId/assets`,
     admin.express.authorize(
       requireAction("custom:blockchains.configure", async (req, res) => {
-        const blockchainId = request(req).params.blockchainId;
+        const blockchainId = request(req).params.networkId;
         if (!isUuid(blockchainId)) {
           res.status(400).json({ error: "Not a network id" });
           return;
         }
         const body = commandOf(req, res, ADMIT_FIELDS);
         if (!body || !(await recorded(res, assetAdmitAudit(req.adminUser, blockchainId, body)))) return;
-        await proxyToFiatless({ body }, res, `/api/v1/blockchains/${blockchainId}/assets`, "POST");
+        await proxyToFiatless({ body }, res, `/api/v1/networks/${blockchainId}/assets`, "POST");
       }),
     ),
   );
 
   app.post(
-    `${CONSOLE_API_BASE}/blockchains/:blockchainId/assets/:chainAssetId/enable`,
+    `${CONSOLE_API_BASE}/networks/:networkId/assets/:assetId/enable`,
     admin.express.authorize(
       requireAction("custom:blockchains.configure", async (req, res) => {
-        const { blockchainId, chainAssetId } = request(req).params;
+        const { networkId: blockchainId, assetId: chainAssetId } = request(req).params;
         if (!isUuid(blockchainId)) {
           res.status(400).json({ error: "Not a network id" });
           return;
         }
         if (!isUuid(chainAssetId)) {
-          res.status(400).json({ error: "Not a chain asset id" });
+          res.status(400).json({ error: "Not an asset id" });
           return;
         }
         const body = commandOf(req, res, ENABLE_FIELDS);
@@ -189,7 +189,7 @@ export function initAssetsApi(app: express.Application, admin: AdminForth) {
         await proxyToFiatless(
           { body },
           res,
-          `/api/v1/blockchains/${blockchainId}/assets/${chainAssetId}/enable`,
+          `/api/v1/networks/${blockchainId}/assets/${chainAssetId}/enable`,
           "POST",
         );
       }),

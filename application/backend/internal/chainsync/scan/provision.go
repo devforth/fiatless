@@ -416,11 +416,13 @@ func validateExistingProvisionedCheckpoint(
 		checkpoint.AllowlistRevision > identity.allowlistRevision && !identity.canAdopt {
 		return fmt.Errorf("%w: checkpoint allowlist revision is %d, configured %d", ErrInvalidConfiguration, checkpoint.AllowlistRevision, identity.allowlistRevision)
 	}
+	// A named halt keeps the head the node had when it stopped, which a reset node leaves under the anchor.
+	halted := checkpoint.HaltedAt != nil && checkpoint.HaltReason != nil && strings.TrimSpace(*checkpoint.HaltReason) != ""
 	// No scanner_lag: a reorg fence or a halt clears it, and only the scanner's next step sets it again.
 	if checkpoint.ID == uuid.Nil || checkpoint.BlockchainID != identity.blockchainID || checkpoint.Stream != identity.stream ||
 		checkpoint.NextPosition <= 0 || checkpoint.LastBlockID == nil || *checkpoint.LastBlockID == uuid.Nil ||
 		checkpoint.LastBlockHash == nil || strings.TrimSpace(*checkpoint.LastBlockHash) == "" || checkpoint.Version <= 0 ||
-		checkpoint.ObservedPosition == nil || *checkpoint.ObservedPosition < checkpoint.NextPosition-1 ||
+		checkpoint.ObservedPosition == nil || (*checkpoint.ObservedPosition < checkpoint.NextPosition-1 && !halted) ||
 		checkpoint.ObservedHash == nil || strings.TrimSpace(*checkpoint.ObservedHash) == "" ||
 		checkpoint.NodeHeadsObservedAt == nil || checkpoint.NodeHeadsObservedAt.IsZero() ||
 		checkpoint.LastSuccessfulScanAt == nil || checkpoint.LastSuccessfulScanAt.IsZero() {

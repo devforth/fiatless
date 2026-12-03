@@ -173,7 +173,7 @@ func runbookSolanaCheck(t *testing.T, network uuid.UUID, signature, blockHash st
 		t.Fatal("the runbook's unreadable-transaction section runs no solana-unreadable-check")
 	}
 	line, _, _ = strings.Cut(line, "\n")
-	line = strings.NewReplacer("<blockchain_id>", network.String(), "<signature>", signature,
+	line = strings.NewReplacer("<network_id>", network.String(), "<signature>", signature,
 		"<block hash>", blockHash).Replace(line)
 	return append([]string{"solana-unreadable-check"}, strings.Fields(line)...)
 }
@@ -308,7 +308,7 @@ func TestTheSolanaCheckReadsOnlyThisDeploymentsSolanaNode(t *testing.T) {
 	for _, other := range []uuid.UUID{tron, uuid.New()} {
 		if _, err := checkSolana(t, db, other, solanaMainnetNode(t), solanaUSDC, solanaSlotHash); err == nil ||
 			!strings.Contains(err.Error(), "is not a Solana network of this database") {
-			t.Errorf("-chain %s: %v, want it refused", other, err)
+			t.Errorf("-network %s: %v, want it refused", other, err)
 		}
 	}
 	var err error

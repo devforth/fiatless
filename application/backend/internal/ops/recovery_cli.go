@@ -79,7 +79,7 @@ merchant receives its events again. No lane sends it.
 func runRecoveryRecordOutflow(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
 	set := flag.NewFlagSet("recovery-record-outflow", flag.ContinueOnError)
 	set.SetOutput(output)
-	chain := set.String("chain", "", "blockchain id")
+	chain := set.String("network", "", "network id")
 	txHash := set.String("tx", "", "the transfer")
 	attested := set.Bool("pays-no-restored-payout", false,
 		"you checked it paid none of the restored payouts it pays exactly")
@@ -90,7 +90,7 @@ func runRecoveryRecordOutflow(ctx context.Context, db *gorm.DB, output io.Writer
 	}
 	blockchainID, err := uuid.Parse(*chain)
 	if err != nil {
-		return fmt.Errorf("-chain must be a blockchain uuid: %w", err)
+		return fmt.Errorf("-network must be a network uuid: %w", err)
 	}
 	recorded, err := RecordRecoveredOutflow(ctx, db, RecordRecoveredOutflowRequest{
 		BlockchainID: blockchainID, TxHash: *txHash, PaysNoRestoredPayout: *attested,
@@ -112,7 +112,7 @@ the console.
 func runRecoveryIndexFloor(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
 	set := flag.NewFlagSet("recovery-index-floor", flag.ContinueOnError)
 	set.SetOutput(output)
-	chain := set.String("chain", "", "blockchain id")
+	chain := set.String("network", "", "network id")
 	index := set.Int64("index", -1, "the highest index handed out before the failure")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "where the number comes from")
@@ -121,7 +121,7 @@ func runRecoveryIndexFloor(ctx context.Context, db *gorm.DB, output io.Writer, a
 	}
 	blockchainID, err := uuid.Parse(*chain)
 	if err != nil {
-		return fmt.Errorf("-chain must be a blockchain uuid: %w", err)
+		return fmt.Errorf("-network must be a network uuid: %w", err)
 	}
 	floor, err := SetRecoveryIndexFloor(ctx, db, SetRecoveryIndexFloorRequest{
 		BlockchainID: blockchainID, Index: *index, Operator: *operator, Reason: *reason,
@@ -355,7 +355,7 @@ func printOutflows(tx *gorm.DB, hold RecoveryHold, out io.Writer) error {
 		if len(paid) > 0 {
 			attest = " -pays-no-restored-payout"
 		}
-		fmt.Fprintf(out, "      if it paid no restored payout: recovery-record-outflow -chain %s -tx %s%s "+
+		fmt.Fprintf(out, "      if it paid no restored payout: recovery-record-outflow -network %s -tx %s%s "+
 			"-operator <you> -reason \"<what it was>\"\n", outflow.BlockchainID, outflow.TxHash, attest)
 	}
 	return nil
@@ -498,7 +498,7 @@ func printIndexFloors(tx *gorm.DB, hold RecoveryHold, out io.Writer) error {
 				network.Name, *network.Floor, network.SetBy, *network.Restored)
 			continue
 		}
-		fmt.Fprintf(out, "  %s: handed out up to %d here, no floor yet: recovery-index-floor -chain %s -index "+
+		fmt.Fprintf(out, "  %s: handed out up to %d here, no floor yet: recovery-index-floor -network %s -index "+
 			"<the highest index handed out before the failure> -operator <you> -reason \"<where that number "+
 			"comes from>\"\n", network.Name, network.Issued, network.ID)
 	}

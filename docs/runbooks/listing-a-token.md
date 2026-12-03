@@ -18,7 +18,7 @@ Both record an `audit_events` row naming you and your reason.
 
 You need:
 
-- the **blockchain id** of the network (`SELECT id, name, network FROM blockchains`);
+- the **network id** of the network (`SELECT id, name, network FROM blockchains`);
 - the token's **contract address** — the base58check address on Tron, the
   0x address on EVM, the mint on Solana (plus its token program id);
 - its **decimals**, from the token itself, not from a listing site (the
@@ -70,7 +70,7 @@ held as above.
 
 ```sh
 fiatless admit-asset \
-  -chain <blockchain-uuid> \
+  -network <network-uuid> \
   -standard tron_trc20 \
   -contract <address> \
   -decimals 6 \
@@ -130,7 +130,7 @@ Only after you have satisfied yourself the token is what it claims to be.
 
 ```sh
 fiatless enable-asset \
-  -chain <blockchain-uuid> \
+  -network <network-uuid> \
   -asset <chain-asset-uuid> \
   -deposit -withdraw \
   -verified-by "<how you verified: explorer, issuer, ticket>" \
@@ -204,10 +204,10 @@ describer and answer 409 `no_describer`: an XRPL issued currency is an
 issuer plus a currency code, approved and admitted at the CLI above, and
 Bitcoin has no tokens.
 
-1. **Describe.** `GET /api/v1/blockchains/{blockchain_id}/tokens/describe?contract=<address>`
+1. **Describe.** `GET /api/v1/networks/{network_id}/assets/describe?contract=<address>`
    asks the contract for `decimals()`, `symbol()` and `name()` over the
    running runtime's own node connection and answers with the normalised
-   contract, the `chain_asset_id` admission would give it, and whether this
+   contract, the `asset_id` admission would give it, and whether this
    deployment already lists it (`already_admitted`, `state`). It writes
    nothing. A network no runtime in this process can read answers 409
    `no_describer`; an address with no token behind it answers 409
@@ -221,7 +221,7 @@ Bitcoin has no tokens.
 2. **Choose the coin.** The ledger coin the token settles as, by code or id
    (`GET /api/v1/coins`). An unknown coin is a 400.
 
-3. **Admit.** `POST /api/v1/blockchains/{blockchain_id}/assets` with
+3. **Admit.** `POST /api/v1/networks/{network_id}/assets` with
    `{"contract","coin","decimals","reason"}`. The route describes the
    contract again server-side and admits it with the chain's decimals; a
    request whose `decimals` differ is refused with 409 `decimals_mismatch`
@@ -274,9 +274,9 @@ Bitcoin has no tokens.
    `fiatless history-resume` after a failed walk both enqueue it as before
    (TestAWalletCreatedBeforeATokenAdmissionIsStillWalked in `internal/ops`).
 
-4. **Enable.** `POST /api/v1/blockchains/{blockchain_id}/assets/{chain_asset_id}/enable`
-   with `{"deposit","withdraw","verified_by","reason"}` — at least
-   one capability, and `verified_by` says how a person verified the token is
+4. **Enable.** `POST /api/v1/networks/{network_id}/assets/{asset_id}/enable`
+   with `{"deposit","withdraw","verification_source","reason"}` — at least
+   one capability, and `verification_source` says how a person verified the token is
    what it claims to be. It records the chain's own ingested position as the
    verification point, so the chain must be scanning: 409
    `checkpoint_unusable` means the chain has ingested nothing yet or is

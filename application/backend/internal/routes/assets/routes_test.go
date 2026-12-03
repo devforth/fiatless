@@ -177,11 +177,11 @@ func (h *harness) do(t *testing.T, method, path, body string) (int, map[string]a
 }
 
 func (h *harness) describePath(contract string) string {
-	return "/api/v1/blockchains/" + h.networkID.String() + "/tokens/describe?contract=" + contract
+	return "/api/v1/networks/" + h.networkID.String() + "/assets/describe?contract=" + contract
 }
 
 func (h *harness) admitPath() string {
-	return "/api/v1/blockchains/" + h.networkID.String() + "/assets"
+	return "/api/v1/networks/" + h.networkID.String() + "/assets"
 }
 
 func (h *harness) enablePath(chainAssetID string) string {
@@ -199,7 +199,7 @@ func (h *harness) admit(t *testing.T) string {
 	if status != http.StatusAccepted {
 		t.Fatalf("admit status = %d, body=%v", status, body)
 	}
-	return body["chain_asset_id"].(string)
+	return body["asset_id"].(string)
 }
 
 func (h *harness) revisionCount(t *testing.T) int64 {
@@ -269,9 +269,9 @@ func TestDescribeAnswersFromTheContract(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("describe status = %d, body=%v", status, body)
 	}
-	if body["blockchain_id"] != h.networkID.String() || body["standard"] != "tron_trc20" ||
+	if body["network_id"] != h.networkID.String() || body["standard"] != "tron_trc20" ||
 		body["contract"] != usdtNile || body["name"] != "Tether USD" || body["symbol"] != "USDT" ||
-		body["decimals"] != float64(6) || body["chain_asset_id"] != expectedAssetID(h.networkID) ||
+		body["decimals"] != float64(6) || body["asset_id"] != expectedAssetID(h.networkID) ||
 		body["already_admitted"] != false || body["state"] != nil {
 		t.Fatalf("description = %v", body)
 	}
@@ -285,7 +285,7 @@ func TestDescribeAnswersFromTheContract(t *testing.T) {
 	id := h.admit(t)
 	status, body = h.do(t, http.MethodGet, h.describePath(usdtNile), "")
 	if status != http.StatusOK || body["already_admitted"] != true ||
-		body["state"] != "pending_validation" || body["chain_asset_id"] != id {
+		body["state"] != "pending_validation" || body["asset_id"] != id {
 		t.Fatalf("description after admission = %d %v", status, body)
 	}
 }
@@ -335,11 +335,11 @@ func TestDescribeRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
 	t.Run("unknown network, bad id, missing contract", func(t *testing.T) {
 		h := newHarness(t, true)
 		status, _ := h.do(t, http.MethodGet,
-			"/api/v1/blockchains/"+uuid.New().String()+"/tokens/describe?contract="+usdtNile, "")
+			"/api/v1/networks/"+uuid.New().String()+"/assets/describe?contract="+usdtNile, "")
 		if status != http.StatusNotFound {
 			t.Fatalf("unknown network status = %d, want 404", status)
 		}
-		status, _ = h.do(t, http.MethodGet, "/api/v1/blockchains/not-a-uuid/tokens/describe?contract="+usdtNile, "")
+		status, _ = h.do(t, http.MethodGet, "/api/v1/networks/not-a-uuid/assets/describe?contract="+usdtNile, "")
 		if status != http.StatusBadRequest {
 			t.Fatalf("bad id status = %d, want 400", status)
 		}
@@ -358,7 +358,7 @@ func TestAdmitPublishesAnInertAssetTheScannerAdopts(t *testing.T) {
 		t.Fatalf("admit status = %d, body=%v", status, body)
 	}
 	id := expectedAssetID(h.networkID)
-	if body["chain_asset_id"] != id || body["revision"] != float64(2) || body["asset_count"] != float64(2) ||
+	if body["asset_id"] != id || body["revision"] != float64(2) || body["asset_count"] != float64(2) ||
 		body["already_admitted"] != false || body["status"] != "adopted" {
 		t.Fatalf("admission = %v", body)
 	}
@@ -382,7 +382,7 @@ func TestAdmitPublishesAnInertAssetTheScannerAdopts(t *testing.T) {
 
 	status, body = h.do(t, http.MethodPost, h.admitPath(), h.admitBody(6))
 	if status != http.StatusOK || body["status"] != "admitted" || body["already_admitted"] != true ||
-		body["chain_asset_id"] != id || body["revision"] != float64(2) {
+		body["asset_id"] != id || body["revision"] != float64(2) {
 		t.Fatalf("second admit = %d %v", status, body)
 	}
 	if message := body["message"].(string); !strings.Contains(message, "USDT was already admitted on Tron") ||
@@ -481,7 +481,7 @@ func TestAdmitRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
 	})
 	t.Run("unknown network", func(t *testing.T) {
 		h := newHarness(t, true)
-		status, _ := h.do(t, http.MethodPost, "/api/v1/blockchains/"+uuid.New().String()+"/assets", h.admitBody(6))
+		status, _ := h.do(t, http.MethodPost, "/api/v1/networks/"+uuid.New().String()+"/assets", h.admitBody(6))
 		if status != http.StatusNotFound {
 			t.Fatalf("status = %d, want 404", status)
 		}
@@ -554,11 +554,11 @@ func TestEnableActivatesWithTheRequestedCapabilities(t *testing.T) {
 	id := h.admit(t)
 
 	status, body := h.do(t, http.MethodPost, h.enablePath(id),
-		`{"deposit":true,"withdraw":true,"verified_by":"tronscan+issuer","reason":"merchant requested USDT"}`)
+		`{"deposit":true,"withdraw":true,"verification_source":"tronscan+issuer","reason":"merchant requested USDT"}`)
 	if status != http.StatusOK {
 		t.Fatalf("enable status = %d, body=%v", status, body)
 	}
-	if body["chain_asset_id"] != id || body["verified_position"] != float64(1) ||
+	if body["asset_id"] != id || body["verified_position"] != float64(1) ||
 		body["verified_block_hash"] != blockHash || body["audit_event_id"] == nil {
 		t.Fatalf("activation = %v", body)
 	}
@@ -574,7 +574,7 @@ func TestEnableActivatesWithTheRequestedCapabilities(t *testing.T) {
 }
 
 func TestEnableRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
-	enableBody := `{"deposit":true,"verified_by":"tronscan","reason":"verified"}`
+	enableBody := `{"deposit":true,"verification_source":"tronscan","reason":"verified"}`
 
 	t.Run("never admitted", func(t *testing.T) {
 		h := newHarness(t, true)
@@ -630,10 +630,10 @@ func TestEnableRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
 		h := newHarness(t, true)
 		id := h.admit(t)
 		for name, body := range map[string]string{
-			"no capability":       `{"verified_by":"tronscan","reason":"verified"}`,
-			"missing verified_by": `{"deposit":true,"reason":"verified"}`,
-			"blank reason":        `{"deposit":true,"verified_by":"tronscan","reason":" "}`,
-			"null":                `null`,
+			"no capability":               `{"verification_source":"tronscan","reason":"verified"}`,
+			"missing verification_source": `{"deposit":true,"reason":"verified"}`,
+			"blank reason":                `{"deposit":true,"verification_source":"tronscan","reason":" "}`,
+			"null":                        `null`,
 		} {
 			status, decoded := h.do(t, http.MethodPost, h.enablePath(id), body)
 			if status != http.StatusBadRequest {

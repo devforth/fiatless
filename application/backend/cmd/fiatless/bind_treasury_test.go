@@ -37,7 +37,7 @@ func TestTheBinaryBindsTheTreasuryItsSeedDerives(t *testing.T) {
 	treasury := derived.GetAddress().String()
 
 	output, err := runFiatless(t, []string{runtimeDSN(t, admin), "MODE=testnet", "API_AUTH_KEYS_JSON=" + apiKeys(),
-		"ETHEREUM_WALLET_MNEMONIC=" + seed}, "", "bind-treasury", "-chain", sepolia.String(), "-address", treasury,
+		"ETHEREUM_WALLET_MNEMONIC=" + seed}, "", "bind-treasury", "-network", sepolia.String(), "-address", treasury,
 		"-operator", "alice", "-reason", "sepolia treasury")
 	if err != nil || !strings.Contains(output, "bound the Ethereum (SEPOLIA) treasury to "+treasury) {
 		t.Fatalf("bind-treasury exited %v:\n%s", err, output)

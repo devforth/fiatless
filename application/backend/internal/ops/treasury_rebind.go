@@ -73,10 +73,27 @@ type RebindRequest struct {
 
 // What the old treasury was last read to hold: it stays there, outside the ledger.
 type LeftBehind struct {
-	ChainAssetID uuid.UUID `json:"chain_asset_id"`
-	Amount       string    `json:"amount"`
-	Position     int64     `json:"position"`
-	ReadAt       time.Time `json:"read_at"`
+	AssetID  uuid.UUID `json:"asset_id"`
+	Amount   string    `json:"amount"`
+	Position int64     `json:"position"`
+	ReadAt   time.Time `json:"read_at"`
+}
+
+// A revision's left_behind as stored: the asset under its column's name.
+func LeftBehindOf(stored string) ([]LeftBehind, error) {
+	var rows []struct {
+		ChainAssetID uuid.UUID `json:"chain_asset_id"`
+		LeftBehind
+	}
+	if err := json.Unmarshal([]byte(stored), &rows); err != nil {
+		return nil, err
+	}
+	left := make([]LeftBehind, len(rows))
+	for i, row := range rows {
+		left[i] = row.LeftBehind
+		left[i].AssetID = row.ChainAssetID
+	}
+	return left, nil
 }
 
 type ReboundTreasury struct {
@@ -90,7 +107,8 @@ type ReboundTreasury struct {
 	Removed             map[string]int64 `json:"removed"`
 	AuditEventID        uuid.UUID        `json:"audit_event_id"`
 	ConsoleAuditEventID uuid.UUID        `json:"console_audit_event_id"`
-	ReboundBy           string           `json:"rebound_by"`
+	By                  string           `json:"by"`
+	At                  time.Time        `json:"at"`
 }
 
 // Starts a halted network over with this process's seed: every row of the network but its configuration goes, then
@@ -148,8 +166,9 @@ func StartNetworkOver(
 			return &refusal
 		}
 		var removed string
-		if err := tx.Raw(`SELECT public.purge_network_data(?, ?)::text`, request.NetworkID, !reseeded).Row().
-			Scan(&removed); err != nil {
+		// Scan, not Row().Scan: db.Error reaches gorm's logger, so the refusal-arm record sees what it refuses.
+		if err := tx.Raw(`SELECT public.purge_network_data(?, ?)::text`, request.NetworkID, !reseeded).
+			Scan(&removed).Error; err != nil {
 			return databaseRefusal("remove the network's rows", err)
 		}
 		rebound.Removed = map[string]int64{}
@@ -176,8 +195,12 @@ func StartNetworkOver(
 		if err != nil {
 			return err
 		}
-		rebound.NetworkID, rebound.Status, rebound.AuditEventID, rebound.ConsoleAuditEventID, rebound.ReboundBy =
+		rebound.NetworkID, rebound.Status, rebound.AuditEventID, rebound.ConsoleAuditEventID, rebound.By =
 			request.NetworkID, "pending_restart", auditID, request.ConsoleAuditEventID, person
+		if err := tx.Raw(`SELECT occurred_at FROM audit_events WHERE id = ?`, auditID).Scan(&rebound.At).Error; err != nil {
+			return fmt.Errorf("read when the network started over: %w", err)
+		}
+		rebound.At = rebound.At.UTC()
 		if !reseeded {
 			rebound.PreviousAddress, rebound.Address, rebound.LeftBehind = network.Bound, network.Bound, []LeftBehind{}
 			return nil
@@ -185,7 +208,7 @@ func StartNetworkOver(
 		derived := halt.Configured
 		if err := tx.Raw(`SELECT public.rebind_chain_signer_binding(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			request.NetworkID, derived.Profile, derived.DerivationScheme, int64(derived.CoinType), derived.MainAddress,
-			derived.MainDerivationPath, person, reason, auditID).Row().Scan(&rebound.Revision); err != nil {
+			derived.MainDerivationPath, person, reason, auditID).Scan(&rebound.Revision).Error; err != nil {
 			return databaseRefusal("re-bind the treasury", err)
 		}
 		var revision struct {
@@ -197,8 +220,7 @@ func StartNetworkOver(
 			 WHERE blockchain_id = ? AND revision = ?`, request.NetworkID, rebound.Revision).Scan(&revision).Error; err != nil {
 			return fmt.Errorf("read the re-bind: %w", err)
 		}
-		rebound.LeftBehind = []LeftBehind{}
-		if err := json.Unmarshal([]byte(revision.LeftBehind), &rebound.LeftBehind); err != nil {
+		if rebound.LeftBehind, err = LeftBehindOf(revision.LeftBehind); err != nil {
 			return fmt.Errorf("read what the old treasury holds: %w", err)
 		}
 		rebound.PreviousAddress, rebound.Address = revision.PreviousAddress, derived.MainAddress

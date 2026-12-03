@@ -65,6 +65,6 @@ export function initEvmFeesApi(app: express.Application, admin: AdminForth) {
       res.status(503).json({ error: recorded.error });
       return;
     }
-    await proxyToFiatless({ body: command.value }, res, `/api/v1/blockchains/${encodeURIComponent(networkId)}/fee-policy`, "POST");
+    await proxyToFiatless({ body: command.value }, res, `/api/v1/networks/${encodeURIComponent(networkId)}/fee-policy`, "POST");
   })));
 }

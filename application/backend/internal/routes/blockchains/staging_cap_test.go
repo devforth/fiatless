@@ -51,7 +51,7 @@ func runtimeStagingHandler(t *testing.T, db *gorm.DB, chainID int64, nodeChainID
 
 func capRequest(t *testing.T, chainID int64) *http.Request {
 	body, _ := json.Marshal(validDynamicEVMRequest(chainID))
-	return testutil.AsAPIKey(t, httptest.NewRequest(http.MethodPost, "/api/v1/blockchains", bytes.NewReader(body)), "console")
+	return testutil.AsAPIKey(t, httptest.NewRequest(http.MethodPost, "/api/v1/networks", bytes.NewReader(body)), "console")
 }
 
 var capRefusal = fmt.Sprintf(

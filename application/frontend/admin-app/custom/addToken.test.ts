@@ -60,9 +60,9 @@ test("the Networks page's one Add menu holds both doors and shows only where a d
   // The Assets page's top bar opens the same dialog from a button; the menu item stays the default.
   assert.match(trigger, /<button v-if="trigger === 'button'" type="button" class="s-btn" aria-haspopup="dialog" @click="openDialog">/);
   assert.match(token, /withDefaults\(defineProps<\{ adminUser\?: unknown; trigger\?: "item" \| "button" \}>\(\), \{ adminUser: undefined, trigger: "item" \}\)/);
-  assert.match(source("AddEVMChain.vue"), /fetch\('\/admin\/api\/blockchains', \{/);
+  assert.match(source("AddEVMChain.vue"), /fetch\('\/admin\/api\/networks', \{/);
   assert.match(source("AddEVMChain.vue"), />Starts after the next restart</);
-  assert.match(source("AddToken.vue"), /fetch\(`\/admin\/api\/blockchains\/\$\{encodeURIComponent\(networkId\.value\)\}\/assets`, postJSON\(admit\.body\)\)/);
+  assert.match(source("AddToken.vue"), /fetch\(`\/admin\/api\/networks\/\$\{encodeURIComponent\(networkId\.value\)\}\/assets`, postJSON\(admit\.body\)\)/);
 });
 
 // Each dialog reads a refusal through errorMessageOf: the backend's envelope, or the console's own sentence.
@@ -81,13 +81,13 @@ const coins: CoinRow[] = [
   { id: "c-eth", code: "eth", name: "Ether", symbol: "ETH" },
 ];
 const described: TokenDescription = {
-  blockchain_id: "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11",
+  network_id: "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11",
   standard: "evm_erc20",
   contract: "0xdac17f958d2ee523a2206206994597c13d831ec7",
   name: "Tether USD",
   symbol: "usdt",
   decimals: 6,
-  chain_asset_id: null,
+  asset_id: null,
   already_admitted: false,
   state: null,
 };
@@ -155,16 +155,16 @@ test("a new coin is the backend's CreateCoinRequestBody with the code normalised
 });
 
 test("enabling needs a capability, how it was verified, and a reason", () => {
-  const input = { deposit: true, withdraw: false, verified_by: " etherscan, matches tether.to ", reason: " go live " };
+  const input = { deposit: true, withdraw: false, verification_source: " etherscan, matches tether.to ", reason: " go live " };
   assert.deepEqual(buildEnableRequest(input), {
     ok: true,
-    body: { deposit: true, withdraw: false, verified_by: "etherscan, matches tether.to", reason: "go live" },
+    body: { deposit: true, withdraw: false, verification_source: "etherscan, matches tether.to", reason: "go live" },
   });
   assert.deepEqual(buildEnableRequest({ ...input, deposit: false }), {
     ok: false,
     error: "Enable at least one of deposit or withdraw.",
   });
-  assert.deepEqual(buildEnableRequest({ ...input, verified_by: "  " }), { ok: false, error: "Say how you verified the contract." });
+  assert.deepEqual(buildEnableRequest({ ...input, verification_source: "  " }), { ok: false, error: "Say how you verified the contract." });
   assert.deepEqual(buildEnableRequest({ ...input, reason: "" }), { ok: false, error: "A reason is required." });
   assert.equal(canEnable("pending_validation"), true);
   assert.equal(canEnable("pending_backfill"), true);

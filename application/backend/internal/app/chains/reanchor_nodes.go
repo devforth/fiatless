@@ -46,7 +46,7 @@ func ReanchorNodes(cfg *config.Config, db *gorm.DB) func(context.Context, uuid.U
 	) {
 		// A struct filter drops a zero ID, so the row lookup would match any console-added network.
 		if blockchainID == uuid.Nil {
-			return nil, nil, errors.New("no network given: name it with -chain")
+			return nil, nil, errors.New("no network given: name it with -network")
 		}
 		chain := &evmChain{}
 		if err := chain.ApplyProcessMode(cfg.Mode); err != nil {

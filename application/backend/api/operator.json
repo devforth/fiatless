@@ -274,8 +274,8 @@
             "description": "Publish an allowlist revision containing a token. The token is admitted INERT: decodable, but nothing may move it yet. It reads the contract through the network's configured node and refuses, listing nothing, when it cannot or when the contract reports other decimals.",
             "flags": [
               {
-                "flag": "-chain <uuid>",
-                "meaning": "blockchain id"
+                "flag": "-network <uuid>",
+                "meaning": "network id"
               },
               {
                 "flag": "-standard <name>",
@@ -335,8 +335,8 @@
             "description": "State that this deployment will hold an XRPL issuer's paper. Required before any of that issuer's currencies can be admitted.",
             "flags": [
               {
-                "flag": "-chain <uuid>",
-                "meaning": "blockchain id"
+                "flag": "-network <uuid>",
+                "meaning": "network id"
               },
               {
                 "flag": "-issuer <address>",
@@ -361,8 +361,8 @@
             "description": "Activate an admitted token and grant its capabilities.",
             "flags": [
               {
-                "flag": "-chain <uuid>",
-                "meaning": "blockchain id"
+                "flag": "-network <uuid>",
+                "meaning": "network id"
               },
               {
                 "flag": "-asset <uuid>",
@@ -427,8 +427,8 @@
             "description": "Bind a network's treasury, its seed's index-0 address, with your name and reason before the start that would bind it by itself, or check that the bound treasury is the address you expect. Binds nothing unless the address passes its checksum and is the one the seed in this environment derives. Every network, those added from the console included; the binding is immutable.",
             "flags": [
               {
-                "flag": "-chain <uuid>",
-                "meaning": "blockchain id"
+                "flag": "-network <uuid>",
+                "meaning": "network id"
               },
               {
                 "flag": "-address <address>",
@@ -493,8 +493,8 @@
             "description": "Move an EVM live scanner (Ethereum, BSC or a network added from the console) that waits on a block its node no longer keeps (evm_node_state_unavailable or evm_node_history_unavailable), or answers past the client's ceiling (evm_node_response_too_large), to a finalized block, skipping the blocks between. Refused unless the archive endpoint proves that nothing of this deployment moved in them: every tracked address has the same native balance, nonce and token balances at both ends, and no listed token's transfer touches one. Nothing in the skipped blocks is credited. Prefer a node that serves those blocks: the scanner then reads them all.",
             "flags": [
               {
-                "flag": "-chain <uuid>",
-                "meaning": "blockchain id"
+                "flag": "-network <uuid>",
+                "meaning": "network id"
               },
               {
                 "flag": "-anchor <block>",
@@ -523,8 +523,8 @@
             "description": "Let an EVM live scanner (Ethereum, BSC or a network added from the console) that waits on a block its node cannot trace (evm_node_trace_failed) read it without the block's trace. Each transaction is traced alone on the configured node; those named in -tx must fail their own trace and are read with no internal transfers, after the archive's replay of each shows what it paid tracked addresses. Refused unless every other transaction traces, and unless -uncredited names what the untraced ones paid this deployment, which is then not credited by the scanner. The scanner reads the block at its next cycle.",
             "flags": [
               {
-                "flag": "-chain <uuid>",
-                "meaning": "blockchain id"
+                "flag": "-network <uuid>",
+                "meaning": "network id"
               },
               {
                 "flag": "-blocks <n>",
@@ -575,8 +575,8 @@
             "description": "Check, before you pass it with SOLANA_CANONICAL_PASS_UNREADABLE, that a transaction the Solana scanner cannot read (solana_transaction_unreadable) names no address this deployment tracks. It asks the network's configured node (SOLANA_NODE_URL) for the transaction in jsonParsed and for its finalized block, and compares every account key, every token balance's owner and any address anywhere in the answer with the tracked addresses. Refused, naming why, when one is tracked, when an account or owner is no address, or when the block is not the one named. Read-only: it records nothing.",
             "flags": [
               {
-                "flag": "-chain <uuid>",
-                "meaning": "the checkpoint's blockchain id"
+                "flag": "-network <uuid>",
+                "meaning": "the checkpoint's network id"
               },
               {
                 "flag": "-tx <signature>",
@@ -669,8 +669,8 @@
             "description": "Record a transfer the restored database did not know that paid no restored payout (a payout requested after the point, a gas top-up, a send by hand) as a treasury incident.",
             "flags": [
               {
-                "flag": "-chain <uuid>",
-                "meaning": "blockchain id"
+                "flag": "-network <uuid>",
+                "meaning": "network id"
               },
               {
                 "flag": "-tx <hash>",
@@ -695,8 +695,8 @@
             "description": "Hand out the network's next deposit address above this index, so no address issued after the point is issued again.",
             "flags": [
               {
-                "flag": "-chain <uuid>",
-                "meaning": "blockchain id"
+                "flag": "-network <uuid>",
+                "meaning": "network id"
               },
               {
                 "flag": "-index <n>",

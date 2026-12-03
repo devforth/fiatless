@@ -62,8 +62,8 @@ func TestTheDoorKeepsABitcoinCountAboveTheReorgDepth(t *testing.T) {
 	set := func(network uuid.UUID, count int64) error {
 		body := fmt.Sprintf(`{"required_confirmation_count":%d,"change_reason":"door test"}`, count)
 		request := httptest.NewRequest(http.MethodPost,
-			"/api/v1/blockchains/"+network.String()+"/confirmation-policy", bytes.NewReader([]byte(body)))
-		request.SetPathValue("id", network.String())
+			"/api/v1/networks/"+network.String()+"/confirmation-policy", bytes.NewReader([]byte(body)))
+		request.SetPathValue("network_id", network.String())
 		return handler.SetConfirmationPolicy(httptest.NewRecorder(), testutil.AsAPIKey(t, request, "console"))
 	}
 	head := func(network uuid.UUID) string {
@@ -129,9 +129,9 @@ func TestTheDoorActivatesAPolicyOnTheDatabaseClock(t *testing.T) {
 	testutil.MustExec(t, outer, "SELECT pg_sleep(0.05)")
 
 	handler := NewHandler(repositories.NewRepositories(outer), nil, 0, config.ModeMainnet)
-	request := httptest.NewRequest(http.MethodPost, "/api/v1/blockchains/"+tron.String()+"/confirmation-policy",
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/networks/"+tron.String()+"/confirmation-policy",
 		strings.NewReader(`{"required_confirmation_count":20,"change_reason":"clock test"}`))
-	request.SetPathValue("id", tron.String())
+	request.SetPathValue("network_id", tron.String())
 	recorder := httptest.NewRecorder()
 	if err := handler.SetConfirmationPolicy(recorder, testutil.AsAPIKey(t, request, "console")); err != nil {
 		t.Fatalf("set the policy: %v", err)
@@ -152,14 +152,14 @@ func TestTheDoorActivatesAPolicyOnTheDatabaseClock(t *testing.T) {
 		t.Fatal(err)
 	}
 	var response struct {
-		ActivatedAt time.Time `json:"activated_at"`
+		ActivatedAt time.Time `json:"at"`
 	}
 	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
 		t.Fatalf("decode the response: %v", err)
 	}
 	for name, at := range map[string]time.Time{
 		"policy activated_at": stamps.PolicyActivatedAt, "policy created_at": stamps.PolicyCreatedAt,
-		"response activated_at": response.ActivatedAt,
+		"response at": response.ActivatedAt,
 	} {
 		if !at.Equal(started) {
 			t.Errorf("%s = %s, want the database time %s", name, at.UTC(), started.UTC())

@@ -145,9 +145,9 @@ func TestStartingOverMovesAHaltedNetworkToTheTreasuryItsSeedDerives(t *testing.T
 		t.Fatalf("after starting over: %s\nwant %s", got, want)
 	}
 	if rebound.Revision != 1 || rebound.PreviousAddress != tronTreasury || rebound.Address != reboundTreasury ||
-		rebound.Status != "pending_restart" || rebound.ReboundBy != "owner@example.test" ||
+		rebound.Status != "pending_restart" || rebound.By != "owner@example.test" || rebound.At.Location() != time.UTC ||
 		rebound.ConsoleAuditEventID != event || len(rebound.LeftBehind) != 1 ||
-		rebound.LeftBehind[0].ChainAssetID != f.asset || rebound.LeftBehind[0].Amount != "100" ||
+		rebound.LeftBehind[0].AssetID != f.asset || rebound.LeftBehind[0].Amount != "100" ||
 		rebound.LeftBehind[0].Position != 7 || len(rebound.Removed) != 0 {
 		t.Fatalf("started over = %+v", rebound)
 	}
@@ -158,6 +158,11 @@ func TestStartingOverMovesAHaltedNetworkToTheTreasuryItsSeedDerives(t *testing.T
 		audit != "chain_signer_binding.start_over owner@example.test "+event.String()+" "+reboundTreasury+
 			` {}` {
 		t.Fatalf("audit = %q, %v", audit, err)
+	}
+	var at time.Time
+	if err := f.db.Raw(`SELECT occurred_at FROM audit_events WHERE id = ?`, rebound.AuditEventID).Scan(&at).Error; err != nil ||
+		!at.Equal(rebound.At) {
+		t.Fatalf("the answer's at is %s, its audit event's %s (%v)", rebound.At, at, err)
 	}
 	// Once: the console's row is spent, and the binding is this seed's now.
 	if _, err = f.rebind(t, startOverName, event, f.halt()); !errors.Is(err, ErrInvalidRebind) ||

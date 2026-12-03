@@ -123,7 +123,7 @@ async function openDialog() {
   registryError.value = '';
   result.value = null;
   try {
-    const res = await fetch('/admin/api/blockchains/evm/available');
+    const res = await fetch('/admin/api/networks/evm/available');
     const data = (await res.json().catch(() => null)) as { chains?: RegistryChain[] } | null;
     if (!res.ok) throw new Error(errorMessageOf(data, res.status));
     availableChains.value = data?.chains ?? [];
@@ -145,7 +145,7 @@ async function saveBlockchain() {
   }
   saving.value = true;
   try {
-    const res = await fetch('/admin/api/blockchains', {
+    const res = await fetch('/admin/api/networks', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(built.payload),
