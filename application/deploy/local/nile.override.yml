@@ -42,10 +42,12 @@ services:
       # https://faucet.altnet.rippletest.net/accounts funds any address.
       # XRPL_HISTORY_FLOOR_LEDGER is the range the node must prove it searched for the
       # treasury's history; a deposit address is checked at its creation ledger instead.
+      # 16296 is the first ledger every node of the pool holds since the testnet's last
+      # reset (server_info's complete_ledgers): the next reset moves it.
       XRPL_WALLET_MNEMONIC: ${XRPL_WALLET_MNEMONIC:-${TRON_WALLET_MNEMONIC}}
       XRPL_NODE_URL: "https://s.altnet.rippletest.net:51234/"
       XRPL_OUTBOUND_ENABLED: "true"
-      XRPL_HISTORY_FLOOR_LEDGER: "20780000"
+      XRPL_HISTORY_FLOOR_LEDGER: "16296"
       # Solana devnet, the same mnemonic as Tron. The endpoint is the switch: set
       # SOLANA_NODE_URL in .env and Solana runs; leave it out and Solana is absent
       # (compose's ${VAR:+...} tests set-and-non-empty, so the mnemonic follows the
