@@ -323,7 +323,7 @@ func promoteCanonicalSendDisabledRevision(t *testing.T, fixture preparationFixtu
 		ContentHash: "sha256:canonical-send-disabled-" + fixture.blockchainID.String(),
 		CreatedBy:   "canonical-send-revision-test", ActivatedAt: now,
 	})
-	result := fixture.db.Model(&models.ChainAssetState{}).
+	result := fixture.db.Model(&models.CanonicalAsset{}).
 		Where("blockchain_id = ?", fixture.blockchainID).
 		Updates(map[string]any{"withdraw_enabled": false, "updated_at": now})
 	if result.Error != nil || result.RowsAffected != 2 {

@@ -947,7 +947,6 @@ func loadAssetSpecs(tx *gorm.DB, blockchainID uuid.UUID, revision int64, transac
 		   AND revision.revision = ?
 		 WHERE asset.blockchain_id = ?
 		   AND asset.id IN ?
-		 FOR SHARE OF asset, revision
 	`, revision, blockchainID, ids).Scan(&rows)
 	if result.Error != nil {
 		return nil, fmt.Errorf("load canonical assets: %w", result.Error)

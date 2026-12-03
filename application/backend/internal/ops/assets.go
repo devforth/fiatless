@@ -248,9 +248,9 @@ func EnableAsset(ctx context.Context, db *gorm.DB, request EnableAssetRequest) (
 		}
 		found := tx.Raw(`
 			SELECT state, reason_code, deposit_enabled, withdraw_enabled
-			  FROM chain_asset_states
-			 WHERE chain_asset_id = ? AND blockchain_id = ?
-			   FOR UPDATE
+			  FROM chain_assets
+			 WHERE id = ? AND blockchain_id = ?
+			   FOR NO KEY UPDATE
 		`, request.ChainAssetID, request.BlockchainID).Scan(&current)
 		if found.Error != nil {
 			return fmt.Errorf("load asset state: %w", found.Error)
@@ -285,11 +285,11 @@ func EnableAsset(ctx context.Context, db *gorm.DB, request EnableAssetRequest) (
 		}
 
 		updated := tx.Exec(`
-			UPDATE chain_asset_states
+			UPDATE chain_assets
 			   SET state = 'active', reason_code = NULL,
 			       deposit_enabled = ?, withdraw_enabled = ?, verified_position = ?,
 			       verification = ?::jsonb, updated_at = clock_timestamp()
-			 WHERE chain_asset_id = ? AND blockchain_id = ? AND state <> 'active'
+			 WHERE id = ? AND blockchain_id = ? AND state <> 'active'
 		`, request.Deposit, request.Withdraw, position, string(verification),
 			request.ChainAssetID, request.BlockchainID)
 		if updated.Error != nil {
@@ -384,8 +384,8 @@ func enableCapability(
 			Enabled      bool      `gorm:"column:enabled"`
 		}
 		found := tx.Raw(`
-			SELECT blockchain_id, state, `+column+` AS enabled FROM chain_asset_states
-			 WHERE chain_asset_id = ? FOR UPDATE`, request.ChainAssetID).Scan(&current)
+			SELECT blockchain_id, state, `+column+` AS enabled FROM chain_assets
+			 WHERE id = ? FOR NO KEY UPDATE`, request.ChainAssetID).Scan(&current)
 		if found.Error != nil {
 			return fmt.Errorf("load asset state: %w", found.Error)
 		}
@@ -400,8 +400,8 @@ func enableCapability(
 			return nil
 		}
 		if err := tx.Exec(`
-			UPDATE chain_asset_states SET `+column+` = TRUE, updated_at = clock_timestamp()
-			 WHERE chain_asset_id = ?`, request.ChainAssetID).Error; err != nil {
+			UPDATE chain_assets SET `+column+` = TRUE, updated_at = clock_timestamp()
+			 WHERE id = ?`, request.ChainAssetID).Error; err != nil {
 			return fmt.Errorf("turn %s on: %w", column, err)
 		}
 		auditID, err := recordAuditTx(tx, auditEntry{

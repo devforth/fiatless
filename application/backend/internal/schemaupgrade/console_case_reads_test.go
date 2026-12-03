@@ -68,9 +68,11 @@ func (f *balanceFixture) tokenCoin(t *testing.T, symbol string) uuid.UUID {
 		coin, strings.ToLower(symbol)+"-"+token.String()[:8], symbol+" coin", symbol)
 	mustExec(t, f.db, `
 		INSERT INTO chain_assets (
-			id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals, identity, registered_revision
+			id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals, identity, registered_revision,
+			state, reason_code
 		) SELECT ?, blockchain_id, ?, 'tron:trc20:TConsoleCaseReadToken000000000001', 'tron_trc20', 'atomic_integer', 6,
-		         '{"contract_address": "TConsoleCaseReadToken000000000001"}', registered_revision
+		         '{"contract_address": "TConsoleCaseReadToken000000000001"}', registered_revision,
+		         'pending_validation', 'admitted_pending_validation'
 		    FROM chain_assets WHERE id = ?`, token, coin, f.assetID)
 	return token
 }
@@ -91,7 +93,7 @@ func (f *paymentFixture) anotherCustomer(t *testing.T, index int, address string
 		id, f.blockchainID, id, "customer-"+address[len(address)-4:], address)
 	mustExec(t, f.db, `
 		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
-		SELECT ?, blockchain_id, chain_asset_id FROM chain_asset_states WHERE chain_asset_id = ?`,
+		SELECT ?, blockchain_id, id FROM chain_assets WHERE id = ?`,
 		id, f.assetID)
 	return id
 }

@@ -83,6 +83,7 @@ func seedAllowlistAndXRPLAsset(t *testing.T, db *gorm.DB, blockchainID, coinID u
 		Decimals:           nil,
 		Identity:           datatypes.JSON([]byte(`{"currency":"USD","issuer":"rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"}`)),
 		RegisteredRevision: 1,
+		State:              models.ChainAssetStateActive, VerifiedPosition: new(int64), Verification: datatypes.JSON("{}"),
 	}).Error; err != nil {
 		t.Fatalf("seed chain asset: %v", err)
 	}

@@ -98,17 +98,9 @@ func (f *fixture) listSPL(t *testing.T, count int) []splToken {
 		mustExec(t, f.db, `
 			INSERT INTO chain_assets (
 				id, coin_id, blockchain_id, asset_key, standard, amount_model,
-				decimals, identity, registered_revision
-			) VALUES (?, ?::uuid, ?, ?, 'solana_spl', 'atomic_integer', ?, ?::jsonb, 2)`,
-			token.assetID, coinID, f.blockchainID, token.key, splDecimals, string(token.identity))
-		mustExec(t, f.db, `
-			INSERT INTO chain_asset_states (
-				chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
-				verified_position, verification,
-				created_at, updated_at
-			) VALUES (?, ?, 'active', true, true, ?,
-				'{"source":"test"}'::jsonb, now(), now())`,
-			token.assetID, f.blockchainID, watermarkSlot)
+				decimals, identity, registered_revision, state, deposit_enabled, withdraw_enabled, verified_position
+			) VALUES (?, ?::uuid, ?, ?, 'solana_spl', 'atomic_integer', ?, ?::jsonb, 2, 'active', true, true, ?)`,
+			token.assetID, coinID, f.blockchainID, token.key, splDecimals, string(token.identity), watermarkSlot)
 		listedTokens = append(listedTokens, token.splToken)
 	}
 
@@ -140,9 +132,9 @@ func (f *fixture) intentScalar(t *testing.T, column string) string {
 func TestADisabledAssetIsNotAdmittedForSigning(t *testing.T) {
 	f := newSPLFixture(t)
 	mustExec(t, f.db, `
-		UPDATE chain_asset_states SET withdraw_enabled = false,
+		UPDATE chain_assets SET withdraw_enabled = false,
 		       updated_at = clock_timestamp()
-		 WHERE chain_asset_id = ? AND blockchain_id = ?`, f.assetID, f.blockchainID)
+		 WHERE id = ? AND blockchain_id = ?`, f.assetID, f.blockchainID)
 	_, err := f.store.Claim(
 		context.Background(), "worker-1", []uuid.UUID{f.blockchainID}, 5*time.Minute)
 	if !errors.Is(err, ErrNotAdmitted) {

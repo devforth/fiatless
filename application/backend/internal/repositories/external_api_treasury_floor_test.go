@@ -134,9 +134,7 @@ func seedXRPLFloorNetwork(t *testing.T, db *gorm.DB) outboundAssetFixture {
 func seedXRPLDepositAccount(t *testing.T, db *gorm.DB, fixture outboundAssetFixture, address, state string) {
 	t.Helper()
 	walletID, depositID := uuid.New(), uuid.New()
-	testutil.MustExec(t, db, `
-		INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`,
-		uuid.New(), floorTreasuryAddress, fixture.BlockchainID)
+	testutil.SeedCustodyRoot(t, db, uuid.New(), fixture.BlockchainID, floorTreasuryAddress)
 	testutil.MustExec(t, db, `
 		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
 		SELECT ?, ?, meta.id, count(wallet.id) + 1, 'm/44h/144h/0h/0/' || (count(wallet.id) + 1), now(), now()
@@ -257,6 +255,7 @@ func TestAvailableSOLLeavesOutTheTreasurysRentExemptMinimum(t *testing.T) {
 		AmountModel: ledger.AmountModelAtomicInteger, Decimals: &tokenDecimals,
 		Identity:           datatypes.JSON([]byte(`{"mint":"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"}`)),
 		RegisteredRevision: 1,
+		State:              models.ChainAssetStateActive, VerifiedPosition: new(int64), Verification: datatypes.JSON("{}"),
 	}).Error; err != nil {
 		t.Fatalf("seed a token: %v", err)
 	}

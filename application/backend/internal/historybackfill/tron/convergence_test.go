@@ -179,6 +179,8 @@ func seedTronNetwork(t *testing.T, db *gorm.DB) (networkID, assetID uuid.UUID) {
 		Standard: models.AssetStandardNative, AmountModel: ledger.AmountModelAtomicInteger,
 		Decimals: &decimals, Identity: datatypes.JSON([]byte(`{"kind":"native"}`)),
 		RegisteredRevision: 1, CreatedAt: now,
+		State: models.ChainAssetStateActive, DepositEnabled: true,
+		VerifiedPosition: new(int64(1)), Verification: datatypes.JSON([]byte(`{"test":true}`)),
 	})
 	// The canonical writer refuses every batch, even an empty one, without an active confirmation policy.
 	policyID := uuid.New()
@@ -193,13 +195,6 @@ func seedTronNetwork(t *testing.T, db *gorm.DB) (networkID, assetID uuid.UUID) {
 		BlockchainID: networkID, PolicyID: policyID, PolicyVersion: 1,
 		CreatedAt: now,
 	})
-	verified := int64(1)
-	mustSeed(t, db, &models.ChainAssetState{
-		ChainAssetID: assetID, BlockchainID: networkID,
-		State: models.ChainAssetStateActive, DepositEnabled: true,
-		VerifiedPosition: &verified,
-		Verification:     datatypes.JSON([]byte(`{"test":true}`)),
-	})
 	return networkID, assetID
 }
 
@@ -209,9 +204,7 @@ func seedTronWallet(
 	t.Helper()
 	now := time.Now().UTC()
 	walletID, metaID := uuid.New(), uuid.New()
-	mustSeed(t, db, &models.WalletMeta{
-		ID: metaID, MainWallet: otherAddress, BlockchainID: networkID,
-	})
+	testutil.SeedCustodyRoot(t, db, metaID, networkID, otherAddress)
 	mustSeed(t, db, &models.Wallet{
 		ID: walletID, Address: walletAddress, MetaID: metaID, Index: 1,
 		DerivationPath: "m/44'/195'/0'/0/1",

@@ -64,8 +64,8 @@ func TestAdmissionsLandBesideBackToBackWalletActivations(t *testing.T) {
 				default:
 				}
 				err := runtime.Transaction(func(tx *gorm.DB) error {
-					if err := tx.Exec(`SELECT 1 FROM chain_asset_states WHERE blockchain_id = ?
-						ORDER BY chain_asset_id FOR SHARE`, f.blockchainID).Error; err != nil {
+					if err := tx.Exec(`SELECT 1 FROM chain_assets WHERE blockchain_id = ?
+						ORDER BY id FOR SHARE`, f.blockchainID).Error; err != nil {
 						return err
 					}
 					time.Sleep(15 * time.Millisecond)
@@ -169,8 +169,8 @@ func TestAPayoutHoldingTheCheckpointNeverWaitsOnAnAdmission(t *testing.T) {
 	}
 	// Under deadlock_timeout: a wait here is the deadlock forming.
 	testutil.MustExec(t, payout, `SET LOCAL lock_timeout = '200ms'`)
-	if err := payout.Exec(`SELECT 1 FROM chain_asset_states WHERE blockchain_id = ?
-		ORDER BY chain_asset_id FOR SHARE`, f.blockchainID).Error; err != nil {
+	if err := payout.Exec(`SELECT 1 FROM chain_assets WHERE blockchain_id = ?
+		ORDER BY id FOR SHARE`, f.blockchainID).Error; err != nil {
 		t.Fatalf("the payout waited on the admission for its asset states: %v", err)
 	}
 	close(proceed)

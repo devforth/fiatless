@@ -207,16 +207,10 @@ func (s *Store) claim(
 				  JOIN chain_assets AS asset
 				    ON asset.id = withdrawal.chain_asset_id
 				   AND asset.blockchain_id = withdrawal.blockchain_id
-				  JOIN chain_asset_states AS asset_state
-				    ON asset_state.chain_asset_id = asset.id
-				   AND asset_state.blockchain_id = asset.blockchain_id
 				  JOIN chain_assets AS native_asset
 				    ON native_asset.blockchain_id = withdrawal.blockchain_id
 				   AND native_asset.coin_id = chain.native_coin_id
 				   AND native_asset.standard = 'native'
-				  JOIN chain_asset_states AS native_state
-				    ON native_state.chain_asset_id = native_asset.id
-				   AND native_state.blockchain_id = native_asset.blockchain_id
 				  JOIN chain_runtime_identities AS runtime
 				    ON runtime.blockchain_id = withdrawal.blockchain_id
 				  JOIN chain_signer_bindings AS signer
@@ -232,13 +226,13 @@ func (s *Store) claim(
 				   AND withdrawal.attempt_count < withdrawal.max_attempts
 				   AND withdrawal.destination_type = 'address'
 				   AND withdrawal.destination_tag IS NULL
-				   AND asset_state.state = 'active'
-				   AND (withdrawal.kind = 'sweep' OR asset_state.withdraw_enabled)
+				   AND asset.state = 'active'
+				   AND (withdrawal.kind = 'sweep' OR asset.withdraw_enabled)
 				   AND asset.standard IN ('native', 'evm_erc20')
 				   AND asset.amount_model = 'atomic_integer'
 				   AND asset.decimals IS NOT NULL
-				   AND native_state.state = 'active'
-				   AND (withdrawal.kind = 'sweep' OR native_state.withdraw_enabled)
+				   AND native_asset.state = 'active'
+				   AND (withdrawal.kind = 'sweep' OR native_asset.withdraw_enabled)
 				   -- A sweep signs only while its asset's policy row is enabled.
 				   AND (withdrawal.kind <> 'sweep' OR EXISTS (
 				       SELECT 1 FROM chain_sweep_policies AS policy
@@ -497,16 +491,10 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		  JOIN chain_assets AS asset
 		    ON asset.id = withdrawal.chain_asset_id
 		   AND asset.blockchain_id = withdrawal.blockchain_id
-		  JOIN chain_asset_states AS asset_state
-		    ON asset_state.chain_asset_id = asset.id
-		   AND asset_state.blockchain_id = asset.blockchain_id
 		  JOIN chain_assets AS native_asset
 		    ON native_asset.blockchain_id = withdrawal.blockchain_id
 		   AND native_asset.coin_id = chain.native_coin_id
 		   AND native_asset.standard = 'native'
-		  JOIN chain_asset_states AS native_state
-		    ON native_state.chain_asset_id = native_asset.id
-		   AND native_state.blockchain_id = native_asset.blockchain_id
 		  JOIN chain_runtime_identities AS runtime
 		    ON runtime.blockchain_id = withdrawal.blockchain_id
 		  JOIN chain_signer_bindings AS signer

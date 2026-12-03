@@ -19,6 +19,7 @@ func TestEveryIssuedDepositAddressIsLoggedWithItsIndex(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedBlockchains(t, db, 1)[0]
 	mainAddress := "logged-main-" + uuid.NewString()
+	testutil.BindTreasury(t, db, blockchainID, mainAddress)
 	manager := newManager(repositories.NewRepositories(db), blockchainID, func(index uint32) string {
 		if index == 0 {
 			return mainAddress

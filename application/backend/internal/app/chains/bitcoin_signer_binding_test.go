@@ -128,7 +128,9 @@ func TestChangingTheBitcoinAddressTypeHaltsBitcoin(t *testing.T) {
 		t.Fatalf("the halted deployment advertises %+v", caps)
 	}
 	var roots []string
-	if err := db.Raw(`SELECT main_wallet FROM wallet_meta WHERE blockchain_id = ?`,
+	if err := db.Raw(`
+		SELECT main.address FROM wallet_meta AS root JOIN wallets AS main ON main.meta_id = root.id AND main."index" = 0
+		 WHERE root.blockchain_id = ?`,
 		constants.GetBitcoinBlockchainID(models.BitcoinSignet)).Scan(&roots).Error; err != nil ||
 		len(roots) != 1 || roots[0] != bound.MainAddress {
 		t.Fatalf("custody roots %v (%v), want only the bound treasury %s", roots, err, bound.MainAddress)

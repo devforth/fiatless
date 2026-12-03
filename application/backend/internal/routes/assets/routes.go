@@ -325,8 +325,7 @@ func (h *Handler) assetState(ctx context.Context, blockchainID, chainAssetID uui
 		State string `gorm:"column:state"`
 	}
 	result := h.db.WithContext(ctx).Raw(`
-		SELECT state FROM chain_asset_states
-		 WHERE chain_asset_id = ? AND blockchain_id = ?
+		SELECT state FROM chain_assets WHERE id = ? AND blockchain_id = ?
 	`, chainAssetID, blockchainID).Scan(&found)
 	if result.Error != nil {
 		return nil, apperr.E(apperr.Internal, "could not read the asset's state", result.Error)

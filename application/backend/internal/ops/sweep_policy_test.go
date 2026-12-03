@@ -45,10 +45,10 @@ func sweepState(t *testing.T, db *gorm.DB, assetID uuid.UUID) string {
 		SELECT COALESCE(policy.enabled, false)::text || ' ' ||
 		       COALESCE(policy.minimum_sweep_amount::text, '-') || ' ' ||
 		       COALESCE(policy.retain_amount::text, '-')
-		  FROM chain_asset_states AS asset_state
+		  FROM chain_assets AS asset
 		  LEFT JOIN chain_sweep_policies AS policy
-		    ON policy.chain_asset_id = asset_state.chain_asset_id
-		 WHERE asset_state.chain_asset_id = ?`, assetID).Scan(&state).Error; err != nil {
+		    ON policy.chain_asset_id = asset.id
+		 WHERE asset.id = ?`, assetID).Scan(&state).Error; err != nil {
 		t.Fatalf("read sweep state: %v", err)
 	}
 	return state
@@ -240,6 +240,40 @@ func TestRemoveSweepPolicyTakesTheCapabilityWithIt(t *testing.T) {
 	}
 	if removed != 2 {
 		t.Fatalf("audit trail holds %d removals with their thresholds, want 2", removed)
+	}
+}
+
+// Every row that names an asset key-shares it until its writer commits, as each payment the scanner records does: no
+// door on the asset waits for one.
+func TestNoAssetDoorWaitsForTheRowsThatNameTheAsset(t *testing.T) {
+	db := testutilDB(t)
+	blockchainID, tokenID := listedUSDT(t, db)
+	nativeID := nativeAssetID(t, db, blockchainID)
+	testutil.MustExec(t, db, `UPDATE chain_assets SET withdraw_enabled = false WHERE id = ?`, nativeID)
+	testutil.MustExec(t, db, `UPDATE chain_assets SET state = 'pending_validation', reason_code = 'test',
+		deposit_enabled = false, withdraw_enabled = false WHERE id = ?`, tokenID)
+	scanner := db.Begin()
+	defer scanner.Rollback()
+	testutil.MustExec(t, scanner, `SELECT 1 FROM chain_assets WHERE id IN (?, ?) FOR KEY SHARE`, nativeID, tokenID)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	const operator, reason = "treasury@example.com", "beside the scanner"
+	if _, err := EnableAsset(ctx, db, EnableAssetRequest{BlockchainID: blockchainID, ChainAssetID: tokenID, Deposit: true,
+		Operator: operator, Reason: reason, VerificationSource: "test"}); err != nil {
+		t.Errorf("enable the asset: %v", err)
+	}
+	if _, err := EnableAssetWithdraw(ctx, db, EnableCapabilityRequest{ChainAssetID: nativeID, Operator: operator,
+		Reason: reason}); err != nil {
+		t.Errorf("turn payouts on: %v", err)
+	}
+	if _, err := SetSweepPolicy(ctx, db, SetSweepPolicyRequest{ChainAssetID: nativeID, MinimumSweepAmount: "1",
+		RetainAmount: "0", Operator: operator, Reason: reason}, sweeps.ValidateEnteredPolicy); err != nil {
+		t.Errorf("set the sweep policy: %v", err)
+	}
+	if _, err := RemoveSweepPolicy(ctx, db, RemoveSweepPolicyRequest{ChainAssetID: nativeID, Operator: operator,
+		Reason: reason}); err != nil {
+		t.Errorf("remove the sweep policy: %v", err)
 	}
 }
 

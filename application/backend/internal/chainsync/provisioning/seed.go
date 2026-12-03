@@ -137,31 +137,22 @@ func seedNetwork(tx *gorm.DB, network Network, owner string) error {
 		}); err != nil {
 		return fmt.Errorf("allowlist revision: %w", err)
 	}
+	verifiedPosition := int64(0)
+	verification := network.VerificationSource
+	if strings.TrimSpace(verification) == "" {
+		verification = "provisioning"
+	}
 	if err := createIfAbsent(tx, &models.CanonicalAsset{}, "id = ?", assetID,
 		&models.CanonicalAsset{
 			ID: assetID, CoinID: coinID, BlockchainID: network.BlockchainID,
 			AssetKey: nativeAssetKey, Standard: models.AssetStandardNative,
 			AmountModel: ledger.AmountModelAtomicInteger, Decimals: &decimals,
 			Identity: datatypes.JSON([]byte(nativeIdentityJSON)), RegisteredRevision: 1,
-			CreatedAt: now,
+			CreatedAt: now, State: models.ChainAssetStateActive,
+			DepositEnabled: true, WithdrawEnabled: true, VerifiedPosition: &verifiedPosition,
+			Verification: datatypes.JSON(verificationJSON(verification)), UpdatedAt: now,
 		}); err != nil {
 		return fmt.Errorf("canonical native asset: %w", err)
-	}
-
-	verifiedPosition := int64(0)
-	verification := network.VerificationSource
-	if strings.TrimSpace(verification) == "" {
-		verification = "provisioning"
-	}
-	if err := createIfAbsent(tx, &models.ChainAssetState{}, "chain_asset_id = ?", assetID,
-		&models.ChainAssetState{
-			ChainAssetID: assetID, BlockchainID: network.BlockchainID,
-			State:          models.ChainAssetStateActive,
-			DepositEnabled: true, WithdrawEnabled: true, VerifiedPosition: &verifiedPosition,
-			Verification: datatypes.JSON(verificationJSON(verification)),
-			CreatedAt:    now, UpdatedAt: now,
-		}); err != nil {
-		return fmt.Errorf("asset lifecycle state: %w", err)
 	}
 
 	if err := seedSignerBinding(tx, network.BlockchainID, network.Signer, owner); err != nil {

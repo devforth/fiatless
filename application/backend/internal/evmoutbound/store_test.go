@@ -95,6 +95,8 @@ func seedStoreFixture(t *testing.T, options fixtureOptions) storeFixture {
 		AssetKey: "native", Standard: models.AssetStandardNative,
 		AmountModel: ledger.AmountModelAtomicInteger, Decimals: &nativeDecimals,
 		Identity: datatypes.JSON([]byte(`{"kind":"native"}`)), RegisteredRevision: 1,
+		State: models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
+		VerifiedPosition: new(int64(1)), Verification: datatypes.JSON([]byte(`{"test":true}`)),
 	})
 	tokenCoinID := uuid.New()
 	createModel(t, db, &models.Coin{
@@ -109,17 +111,9 @@ func seedStoreFixture(t *testing.T, options fixtureOptions) storeFixture {
 		AmountModel: ledger.AmountModelAtomicInteger, Decimals: &tokenDecimals,
 		Identity:           datatypes.JSON([]byte(`{"contract_address":"` + storeContract + `"}`)),
 		RegisteredRevision: 1,
+		State:              models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
+		VerifiedPosition: new(int64(1)), Verification: datatypes.JSON([]byte(`{"test":true}`)),
 	})
-	verifiedPosition := int64(1)
-	for _, assetID := range []uuid.UUID{nativeAssetID, tokenAssetID} {
-		createModel(t, db, &models.ChainAssetState{
-			ChainAssetID: assetID, BlockchainID: blockchainID,
-			State: models.ChainAssetStateActive, DepositEnabled: true,
-			WithdrawEnabled:  true,
-			VerifiedPosition: &verifiedPosition,
-			Verification:     datatypes.JSON([]byte(`{"test":true}`)),
-		})
-	}
 
 	runtimeActive := now.Add(options.runtimeActivate)
 	signerActive := now.Add(options.signerActivate)
@@ -652,9 +646,9 @@ func addNonceAllocation(t *testing.T, fixture storeFixture, lease Lease) uuid.UU
 func updateAssetState(t *testing.T, db *gorm.DB, assetID uuid.UUID, withdrawEnabled bool) {
 	t.Helper()
 	result := db.Exec(`
-		UPDATE chain_asset_states
+		UPDATE chain_assets
 		   SET withdraw_enabled = ?, updated_at = clock_timestamp()
-		 WHERE chain_asset_id = ?
+		 WHERE id = ?
 	`, withdrawEnabled, assetID)
 	if result.Error != nil {
 		t.Fatalf("update asset state: %v", result.Error)

@@ -212,9 +212,7 @@ func TestRuntimeProvisionsAndIngestsToAConfirmedBalance(t *testing.T) {
 	}
 
 	// The scanner stores only tracked-address transactions.
-	if err := db.Create(&models.WalletMeta{ID: uuid.New(), BlockchainID: blockchainID, MainWallet: tronTestAddress(0x22)}).Error; err != nil {
-		t.Fatalf("seed the treasury: %v", err)
-	}
+	testutil.SeedCustodyRoot(t, db, uuid.New(), blockchainID, tronTestAddress(0x22))
 	node.blocks[2] = block(2, 2, 1, transfer(t, 0x21, 0x11, 0x22, 4_000_000))
 	node.infos[2] = []*core.TransactionInfo{{
 		Id: hash(0x21), Fee: 1100, Result: core.TransactionInfo_SUCESS,

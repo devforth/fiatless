@@ -121,8 +121,7 @@ func newPlannerFixture(t *testing.T, seed plannerSeed) *plannerFixture {
 		       main_derivation_path, activated_at, created_by, change_reason)
 		VALUES (?, 'planner-test', 'bip44', ?, ?, 'm/0', now(), 'planner-test', 'test')`,
 		network, seed.coinType, seed.treasury)
-	testutil.MustExec(t, db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-		f.meta, seed.treasury, network)
+	testutil.SeedCustodyRoot(t, db, f.meta, network, seed.treasury)
 	var head struct {
 		PolicyID uuid.UUID `gorm:"column:policy_id"`
 	}
@@ -155,14 +154,10 @@ func newPlannerFixture(t *testing.T, seed plannerSeed) *plannerFixture {
 			tokenCoin, "usdt-"+suffix)
 		testutil.MustExec(t, db, `
 			INSERT INTO chain_assets (id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals, identity,
-			       registered_revision)
-			VALUES (?, ?, ?, ?, ?, 'atomic_integer', ?, jsonb_build_object(?::text, ?::text), 1)`,
+			       registered_revision, state, deposit_enabled, withdraw_enabled, verified_position)
+			VALUES (?, ?, ?, ?, ?, 'atomic_integer', ?, jsonb_build_object(?::text, ?::text), 1, 'active', true, true, 0)`,
 			f.token, network, tokenCoin, mustProfile(t, seed.namespace).TokenAssetKey(seed.token), seed.tokenStandard,
 			seed.tokenDecimals, identity, seed.token)
-		testutil.MustExec(t, db, `
-			INSERT INTO chain_asset_states (chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
-			       verified_position, verification)
-			VALUES (?, ?, 'active', true, true, 0, '{"source":"test"}'::jsonb)`, f.token, network)
 		f.policy(t, f.token, "1", "0")
 	}
 	if seed.fund == "" {

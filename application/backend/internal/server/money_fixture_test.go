@@ -89,8 +89,7 @@ func seedMoneyNetwork(t *testing.T, db *gorm.DB, reference string) *moneyNetwork
 		blockchainID).Row().Scan(&n.policyID, &n.policyVersion); err != nil {
 		t.Fatalf("load the confirmation policy: %v", err)
 	}
-	mustSeed(t, db, `INSERT INTO wallet_meta (id, main_wallet, last_index, blockchain_id) VALUES (?, ?, 0, ?)`,
-		n.metaID, moneyTreasury, blockchainID)
+	testutil.SeedCustodyRoot(t, db, n.metaID, blockchainID, moneyTreasury)
 	return n
 }
 
@@ -136,7 +135,7 @@ func (n *moneyNetwork) depositWallet(t *testing.T) moneyWallet {
 		wallet.depositID, n.blockchainID, wallet.walletID, "customer-"+wallet.depositID.String(), wallet.address)
 	mustSeed(t, n.db, `
 		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
-		SELECT ?, blockchain_id, chain_asset_id FROM chain_asset_states WHERE chain_asset_id = ?`,
+		SELECT ?, blockchain_id, id FROM chain_assets WHERE id = ?`,
 		wallet.depositID, n.assetID)
 	return wallet
 }
@@ -228,10 +227,10 @@ func (n *moneyNetwork) payout(t *testing.T, status string, createdAgo, broadcast
 			destination_type, destination_address, fee_policy, status, max_attempts, next_attempt_at,
 			requested_by, created_at, updated_at, external_id
 		)
-		SELECT ?, ?, state.chain_asset_id, 1, 'address', ?, 'normal',
+		SELECT ?, ?, asset.id, 1, 'address', ?, 'normal',
 		       'queued', 10, stamp.at, 'money not moving test', stamp.at, stamp.at, gen_random_uuid()::text
-		  FROM stamp, chain_asset_states AS state
-		 WHERE state.chain_asset_id = ?`,
+		  FROM stamp, chain_assets AS asset
+		 WHERE asset.id = ?`,
 		createdAgo.Seconds(), id, n.blockchainID, moneyTreasury, n.assetID)
 	switch status {
 	case "queued":
@@ -352,10 +351,10 @@ func (n *moneyNetwork) endedSweep(
 				id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
 				max_fee_atomic, amount, destination_type, destination_address, fee_policy, status,
 				max_attempts, next_attempt_at, requested_by, created_at, updated_at)
-			SELECT ?, ?, state.chain_asset_id, 'sweep', ?, ?, 21000, 1, 'address', ?,
+			SELECT ?, ?, asset.id, 'sweep', ?, ?, 21000, 1, 'address', ?,
 			       'normal', 'queued', 20, stamp.at, 'money test', stamp.at, stamp.at
-			  FROM stamp, chain_asset_states AS state
-			 WHERE state.chain_asset_id = ?`,
+			  FROM stamp, chain_assets AS asset
+			 WHERE asset.id = ?`,
 			createdAgo.Seconds(), id, n.blockchainID, wallet.depositID, wallet.address, moneyTreasury, assetID)
 		// The status change the unswept list follows.
 		testutil.MustExec(t, tx, `
@@ -459,11 +458,11 @@ func (n *moneyNetwork) history(t *testing.T, size int) {
 				destination_type, destination_address, fee_policy, status, max_attempts, next_attempt_at,
 				failure_code, failure_message, requested_by, completed_at, created_at, updated_at, external_id
 			)
-			SELECT md5(? || ':payout:' || i)::uuid, ?, state.chain_asset_id,
+			SELECT md5(? || ':payout:' || i)::uuid, ?, asset.id,
 			       1, 'address', ?, 'normal', 'failed', 10, NULL, 'money_test', 'money history',
 			       'money history', now() - interval '30 days', now() - interval '31 days', now() - interval '30 days', gen_random_uuid()::text
-			  FROM generate_series(1, ?) AS i, chain_asset_states AS state
-			 WHERE state.chain_asset_id = ?`, seed, n.blockchainID, moneyTreasury, size, n.assetID)
+			  FROM generate_series(1, ?) AS i, chain_assets AS asset
+			 WHERE asset.id = ?`, seed, n.blockchainID, moneyTreasury, size, n.assetID)
 	})
 	testutil.WithTriggersDisabled(t, n.db, "signed_transaction_intents", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
@@ -485,13 +484,13 @@ func (n *moneyNetwork) history(t *testing.T, size int) {
 				max_fee_atomic, amount, destination_type, destination_address, fee_policy, status,
 				max_attempts, next_attempt_at, tx_hash, broadcast_at, chain_transaction_id, completed_at, requested_by,
 				created_at, updated_at)
-			SELECT md5(? || ':swept:' || i)::uuid, ?, state.chain_asset_id, 'sweep',
+			SELECT md5(? || ':swept:' || i)::uuid, ?, asset.id, 'sweep',
 			       md5(? || ':deposit:' || i)::uuid, `+address+`, 21000, 20, 'address', ?, 'normal', 'confirmed',
 			       20, NULL, '0x' || lpad(to_hex(1000000 + i), 64, '0'), now() - interval '30 days',
 			       md5(? || ':tx:' || i)::uuid, now() - interval '30 days', 'money history',
 			       now() - interval '30 days', now() - interval '30 days'
-			  FROM generate_series(1, ?) AS i, chain_asset_states AS state
-			 WHERE state.chain_asset_id = ?`, seed, n.blockchainID, seed, moneyTreasury, seed, size, n.assetID)
+			  FROM generate_series(1, ?) AS i, chain_assets AS asset
+			 WHERE asset.id = ?`, seed, n.blockchainID, seed, moneyTreasury, seed, size, n.assetID)
 	})
 	testutil.WithTriggersDisabled(t, n.db, "history_backfill_jobs", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `

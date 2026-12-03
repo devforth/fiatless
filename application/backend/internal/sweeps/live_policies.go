@@ -108,10 +108,8 @@ func (l *LivePolicies) read(ctx context.Context) (*liveState, error) {
 		       policy.retain_amount::text AS retain_amount
 		  FROM chain_sweep_policies AS policy
 		  JOIN chain_assets AS asset ON asset.id = policy.chain_asset_id AND asset.blockchain_id = policy.blockchain_id
-		  -- What sweeps now: a row switched off, or a quarantined asset's, is kept and advertises nothing.
-		  JOIN chain_asset_states AS state
-		    ON state.chain_asset_id = policy.chain_asset_id AND state.blockchain_id = policy.blockchain_id
-		 WHERE policy.blockchain_id IN ? AND policy.enabled AND state.state = 'active'
+		 -- What sweeps now: a row switched off, or a quarantined asset's, is kept and advertises nothing.
+		 WHERE policy.blockchain_id IN ? AND policy.enabled AND asset.state = 'active'
 		 ORDER BY policy.blockchain_id, asset.asset_key
 	`, l.ids).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("load sweep policies: %w", err)

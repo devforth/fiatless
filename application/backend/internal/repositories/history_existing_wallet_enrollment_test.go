@@ -46,17 +46,8 @@ func addExistingWalletERC20Asset(t *testing.T, fixture historyActivationFixture)
 		AmountModel: ledger.AmountModelAtomicInteger, Decimals: &decimals,
 		Identity:           datatypes.JSON([]byte(`{"contract_address":"` + contract + `"}`)),
 		RegisteredRevision: 1, CreatedAt: now,
-	}).Error; err != nil {
-		t.Fatal(err)
-	}
-	verifiedPosition := int64(100)
-	if err := fixture.db.Omit(clause.Associations).Create(&models.ChainAssetState{
-		ChainAssetID: assetID, BlockchainID: fixture.blockchainID,
-		State: models.ChainAssetStateActive, DepositEnabled: true,
-		WithdrawEnabled:  true,
-		VerifiedPosition: &verifiedPosition,
-		Verification:     datatypes.JSON([]byte(`{"test":"existing-wallet-cutover"}`)),
-		CreatedAt:        now, UpdatedAt: now,
+		State: models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
+		VerifiedPosition: new(int64(1)), Verification: datatypes.JSON([]byte(`{"test":"existing-wallet-cutover"}`)), UpdatedAt: now,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}

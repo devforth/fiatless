@@ -91,17 +91,10 @@ func seedExternalAssetFixture(t *testing.T, db *gorm.DB, chainCode string, decim
 		ID: assetID, CoinID: coinID, BlockchainID: networkID, AssetKey: assetKey,
 		Standard: standard, AmountModel: amountModel, Decimals: decimals,
 		Identity: identity, RegisteredRevision: 1,
+		State: models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
+		VerifiedPosition: new(int64(1)), Verification: datatypes.JSON([]byte(`{"test":true}`)),
 	}).Error; err != nil {
 		t.Fatalf("seed external canonical asset: %v", err)
-	}
-	verifiedPosition := int64(1)
-	if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
-		ChainAssetID: assetID, BlockchainID: networkID,
-		State: models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
-		VerifiedPosition: &verifiedPosition,
-		Verification:     datatypes.JSON([]byte(`{"test":true}`)),
-	}).Error; err != nil {
-		t.Fatalf("seed external asset state: %v", err)
 	}
 	return externalAssetFixture{NetworkID: networkID, AssetID: assetID, CoinID: coinID}
 }
@@ -748,7 +741,7 @@ func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 	leaseOwner := "invalid-queued-lease"
 	leaseAcquiredAt := now
 	leaseExpiresAt := now.Add(time.Minute)
-	if err := db.Model(&models.ChainAssetState{}).Where("chain_asset_id = ?", fixture.AssetID).Updates(map[string]any{
+	if err := db.Model(&models.CanonicalAsset{}).Where("id = ?", fixture.AssetID).Updates(map[string]any{
 		"state": models.ChainAssetStateQuarantined, "reason_code": "test_quarantine",
 		"deposit_enabled": false, "withdraw_enabled": false,
 	}).Error; err != nil {
@@ -763,7 +756,7 @@ func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 	}
 
 	verifiedPosition := int64(2)
-	if err := db.Model(&models.ChainAssetState{}).Where("chain_asset_id = ?", fixture.AssetID).Updates(map[string]any{
+	if err := db.Model(&models.CanonicalAsset{}).Where("id = ?", fixture.AssetID).Updates(map[string]any{
 		"state": models.ChainAssetStateActive, "reason_code": nil,
 		"deposit_enabled": true, "withdraw_enabled": true,
 		"verified_position": verifiedPosition,

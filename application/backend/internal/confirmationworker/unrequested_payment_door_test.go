@@ -517,7 +517,7 @@ func TestThePaymentDoorRefusesAtOneAddressAndDecidesNothing(t *testing.T) {
 	if !strings.Contains(err.Error(), "1 of the 4 incidents are refused; nothing was decided. Customer customer-a1 first") {
 		t.Fatalf("the refusal = %v, want it to name A", err)
 	}
-	mustExec(t, f.db, `UPDATE chain_asset_states SET deposit_enabled = false WHERE chain_asset_id = ?`, f.second)
+	mustExec(t, f.db, `UPDATE chain_assets SET deposit_enabled = false WHERE id = ?`, f.second)
 	_, _, err = f.decidePayment(t, seen, ops.ArrivalAccept, uuid.Nil)
 	requireArrivalRefusal(t, err, ops.ArrivalNotDepositable)
 	if trail := f.secondTrail(t); trail != "0 requested, 0 named, 0 dismissed, 0 audited" {

@@ -69,15 +69,11 @@ func seedUnrequestedOn(t *testing.T, reference string) unrequestedFixture {
 	f.second = uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_assets (
-			id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals, identity, registered_revision
+			id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals, identity, registered_revision,
+			state, deposit_enabled, withdraw_enabled, verified_position
 		) SELECT ?, blockchain_id, coin_id, ?, 'evm_erc20', 'atomic_integer', 6,
-		         jsonb_build_object('contract_address', ?::text), 1
+		         jsonb_build_object('contract_address', ?::text), 1, 'active', true, true, 0
 		    FROM chain_assets WHERE id = ?`, f.second, "evm:erc20:"+f.secondContract, f.secondContract, f.token)
-	mustExec(t, f.db, `
-		INSERT INTO chain_asset_states (
-			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
-			verified_position, verification
-		) VALUES (?, ?, 'active', true, true, 0, '{"source": "test"}')`, f.second, f.blockchainID)
 	// Revision 1 lists it, as one listed beside the first token would.
 	testutil.WithTriggersDisabled(t, f.db, "asset_allowlist_revisions", func(tx *gorm.DB) {
 		mustExec(t, tx, `
@@ -242,10 +238,10 @@ func unrequestedSeries(t *testing.T, db *gorm.DB, network uuid.UUID) string {
 func (f unrequestedFixture) admit(t *testing.T, asset uuid.UUID) {
 	t.Helper()
 	mustExec(t, f.db, `
-		UPDATE chain_asset_states
+		UPDATE chain_assets
 		   SET state = 'pending_validation', reason_code = 'admitted_pending_validation', deposit_enabled = false,
 		       withdraw_enabled = false, verified_position = NULL
-		 WHERE chain_asset_id = ?`, asset)
+		 WHERE id = ?`, asset)
 }
 
 // enable-asset as the CLI runs it.
@@ -308,10 +304,10 @@ func TestOnlyAStrangersPaymentOfAnActiveAssetOpensAnIncident(t *testing.T) {
 	t.Parallel()
 	f := seedUnrequested(t)
 	mustExec(t, f.db, `
-		UPDATE chain_asset_states
+		UPDATE chain_assets
 		   SET state = 'pending_validation', reason_code = 'awaiting_verification', deposit_enabled = false,
 		       withdraw_enabled = false
-		 WHERE chain_asset_id = ?`, f.second)
+		 WHERE id = ?`, f.second)
 	f.confirmPayment(t, f.transferAt(t, 100, f.treasury, f.customerD, "300000000000000"))
 	f.confirmPayment(t, f.payAt(t, 101, f.stranger, []chainevm.LogObservation{
 		erc20TransferLog(4, f.contract, f.stranger, f.customerC, 0),

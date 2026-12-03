@@ -124,11 +124,11 @@ func seedStaleIncident(t *testing.T) unrequestedFixture {
 	taken := f.payAt(t, 101, f.stranger, []chainevm.LogObservation{
 		erc20TransferLog(4, f.contract, f.stranger, f.customerC, 3_000_000)}, nil)
 	takenID := f.confirmPayment(t, taken)
-	mustExec(t, f.db, `UPDATE chain_asset_states SET state = 'quarantined', reason_code = 'delisted_by_operator',
-	                    deposit_enabled = false, withdraw_enabled = false WHERE chain_asset_id = ?`, f.token)
+	mustExec(t, f.db, `UPDATE chain_assets SET state = 'quarantined', reason_code = 'delisted_by_operator',
+	                    deposit_enabled = false, withdraw_enabled = false WHERE id = ?`, f.token)
 	f.reorg(t, takenID, taken.Block.Hash)
-	mustExec(t, f.db, `UPDATE chain_asset_states SET state = 'active', reason_code = NULL, deposit_enabled = true,
-	                    withdraw_enabled = true WHERE chain_asset_id = ?`, f.token)
+	mustExec(t, f.db, `UPDATE chain_assets SET state = 'active', reason_code = NULL, deposit_enabled = true,
+	                    withdraw_enabled = true WHERE id = ?`, f.token)
 	if got, want := f.arrivals(t), []string{"customer-c3 token 10 open"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("premise: a stale incident, got %q want %q", got, want)
 	}

@@ -214,7 +214,6 @@ func lockEnrollmentCandidates(
 		FROM wallet_meta AS meta
 		JOIN wallets AS wallet
 		  ON wallet.meta_id = meta.id
-		 AND wallet.address = meta.main_wallet
 		 AND wallet."index" = 0
 		WHERE meta.blockchain_id = ?
 		  AND meta.history_sync_status = 'pending'
@@ -276,7 +275,6 @@ func reenrollMainWalletsBehindTheManifest(
 		       history_sync_completed_at = NULL
 		  FROM wallets AS wallet
 		 WHERE wallet.meta_id = meta.id
-		   AND wallet.address = meta.main_wallet
 		   AND wallet."index" = 0
 		   AND meta.blockchain_id IN ?
 		   AND meta.history_sync_status = 'completed'
@@ -463,7 +461,6 @@ func countExistingWalletEnrollment(
 		FROM wallet_meta AS meta
 		JOIN wallets AS wallet
 		  ON wallet.meta_id = meta.id
-		 AND wallet.address = meta.main_wallet
 		 AND wallet."index" = 0
 		WHERE meta.blockchain_id IN ?
 		  AND meta.history_sync_status = 'pending'

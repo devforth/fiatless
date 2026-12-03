@@ -17,10 +17,10 @@ import (
 func seedTreasuryWallet(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) uuid.UUID {
 	t.Helper()
 	address := common.HexToAddress(testSignerAddress).Hex()
-	meta := models.WalletMeta{ID: uuid.New(), MainWallet: address, BlockchainID: blockchainID}
-	createModel(t, db, &meta)
+	metaID := uuid.New()
+	testutil.SeedCustodyRoot(t, db, metaID, blockchainID, address)
 	wallet := models.Wallet{
-		ID: uuid.New(), Address: address, MetaID: meta.ID, Index: 0,
+		ID: uuid.New(), Address: address, MetaID: metaID, Index: 0,
 		DerivationPath: "m/44'/60'/0'/0/0",
 	}
 	createModel(t, db, &wallet)

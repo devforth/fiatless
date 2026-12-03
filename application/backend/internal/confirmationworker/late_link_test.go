@@ -290,9 +290,7 @@ func seedConfirmedTransactionWithoutVisibility(t *testing.T) lateLinkFixture {
 
 	metaID, walletID, treasuryWalletID := uuid.New(), uuid.New(), uuid.New()
 	// History stays 'pending', so the treasury branch is closed and only owned effects post.
-	mustExec(t, db, `
-		INSERT INTO wallet_meta (id, main_wallet, blockchain_id)
-		VALUES (?, ?, ?)`, metaID, treasuryAddress, blockchainID)
+	testutil.SeedCustodyRoot(t, db, metaID, blockchainID, treasuryAddress)
 	mustExec(t, db, `
 		INSERT INTO wallets (id, address, meta_id, "index", derivation_path,
 			created_at, updated_at)

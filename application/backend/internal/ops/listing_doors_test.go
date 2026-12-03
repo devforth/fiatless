@@ -82,8 +82,8 @@ func TestAnAssetEnabledWithoutPayoutsCanStillBePaidOut(t *testing.T) {
 	var state string
 	if err := db.Raw(`SELECT state || ' deposit=' || deposit_enabled || ' withdraw=' || withdraw_enabled ||
 	                         ' sweep=' || EXISTS (SELECT 1 FROM chain_sweep_policies AS policy
-	                                               WHERE policy.chain_asset_id = asset_state.chain_asset_id)
-	                    FROM chain_asset_states AS asset_state WHERE chain_asset_id = ?`, asset[1]).
+	                                               WHERE policy.chain_asset_id = asset.id)
+	                    FROM chain_assets AS asset WHERE asset.id = ?`, asset[1]).
 		Row().Scan(&state); err != nil || state != "active deposit=true withdraw=true sweep=false" {
 		t.Fatalf("after the door the asset is %q (%v), want payouts on and nothing else changed", state, err)
 	}

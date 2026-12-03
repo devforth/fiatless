@@ -526,9 +526,9 @@ func refuseUndepositable(tx *gorm.DB, seen PaymentArrivals, targets map[uuid.UUI
 	}
 	var depositable bool
 	if err := tx.Raw(`
-		SELECT EXISTS (SELECT 1 FROM chain_asset_states AS state
-		                WHERE state.chain_asset_id = ? AND state.blockchain_id = ?
-		                  AND state.state = 'active' AND state.deposit_enabled)`, seen.ChainAssetID, seen.NetworkID).
+		SELECT EXISTS (SELECT 1 FROM chain_assets AS asset
+		                WHERE asset.id = ? AND asset.blockchain_id = ?
+		                  AND asset.state = 'active' AND asset.deposit_enabled)`, seen.ChainAssetID, seen.NetworkID).
 		Row().Scan(&depositable); err != nil {
 		return fmt.Errorf("read whether the asset takes deposits: %w", err)
 	}
@@ -664,9 +664,9 @@ func acceptPaymentArrivals(
 	if len(unrequested) > 0 {
 		if err := tx.Exec(`
 			INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
-			SELECT wanted.id, state.blockchain_id, state.chain_asset_id
+			SELECT wanted.id, asset.blockchain_id, asset.id
 			  FROM unnest(?::uuid[]) AS wanted (id)
-			  JOIN chain_asset_states AS state ON state.chain_asset_id = ? AND state.blockchain_id = ?`,
+			  JOIN chain_assets AS asset ON asset.id = ? AND asset.blockchain_id = ?`,
 			uuidArray(unrequested), seen.ChainAssetID, seen.NetworkID).Error; err != nil {
 			return nil, "", 0, fmt.Errorf("request the asset for the addresses: %w", err)
 		}

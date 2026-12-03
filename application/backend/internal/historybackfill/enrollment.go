@@ -254,7 +254,6 @@ func (b frozenBoundary) enqueue(tx *gorm.DB, target historyTarget) error {
 			 AND asset.blockchain_id = revision.blockchain_id
 			WHERE revision.blockchain_id = ? AND revision.revision = ?
 			ORDER BY asset.id
-			FOR SHARE OF asset
 		`, target.BlockchainID, checkpoint.AllowlistRevision).Scan(&assets).Error
 	} else {
 		assetsErr = tx.Raw(`
@@ -265,11 +264,10 @@ func (b frozenBoundary) enqueue(tx *gorm.DB, target historyTarget) error {
 			 AND asset.blockchain_id = requested.blockchain_id
 			WHERE requested.deposit_wallet_id = ? AND requested.blockchain_id = ?
 			ORDER BY requested.chain_asset_id
-			FOR SHARE OF asset
 		`, target.DepositWalletID, target.BlockchainID).Scan(&assets).Error
 	}
 	if assetsErr != nil {
-		return fmt.Errorf("lock assets for history enqueue: %w", assetsErr)
+		return fmt.Errorf("read assets for history enqueue: %w", assetsErr)
 	}
 	if len(assets) == 0 {
 		return &SafeError{

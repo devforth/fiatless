@@ -224,9 +224,9 @@ func TestPublicCapabilityIsAssetExactAndAListingNeedsNoRestart(t *testing.T) {
 	}
 	if err := db.Raw(`
 		SELECT state, deposit_enabled, withdraw_enabled,
-		       EXISTS (SELECT 1 FROM chain_sweep_policies WHERE chain_asset_id = asset_state.chain_asset_id)
+		       EXISTS (SELECT 1 FROM chain_sweep_policies WHERE chain_asset_id = asset.id)
 		           AS sweep_enabled
-		  FROM chain_asset_states AS asset_state WHERE chain_asset_id = ?
+		  FROM chain_assets AS asset WHERE asset.id = ?
 	`, admitted.ChainAssetID).Scan(&inert).Error; err != nil {
 		t.Fatalf("read the admitted asset state: %v", err)
 	}

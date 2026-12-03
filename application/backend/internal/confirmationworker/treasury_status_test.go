@@ -3,6 +3,7 @@ package confirmationworker
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"fiatless/internal/testutil"
@@ -26,12 +27,7 @@ func TestTreasuryFundingSaysWhyItIsNotCounted(t *testing.T) {
 		t.Run("family off: "+test.name, func(t *testing.T) {
 			f := seedTreasuryNetwork(t, test.network)
 			if test.binding != "" {
-				mustExec(t, f.db, `
-					INSERT INTO chain_signer_bindings (
-						blockchain_id, signer_profile, derivation_scheme, coin_type, main_address,
-						main_derivation_path, activated_at, created_by, change_reason
-					) VALUES (?, 'local', 'bip44', 195, ?, 'm/44h/195h/0h/0/0', now(), 'test', 'fixture')`,
-					f.blockchainID, test.binding)
+				f.bound(t, "bip44", test.binding)
 			}
 			f.completeHistory(t, 1, f.assetID)
 			f.requireIdle(t)
@@ -42,12 +38,7 @@ func TestTreasuryFundingSaysWhyItIsNotCounted(t *testing.T) {
 	// Its history cannot certify the treasury, so no catch-up opens its gate; the first Count does.
 	t.Run("EVM needs a count, whatever the spelling of its binding", func(t *testing.T) {
 		f := seedTreasuryNetwork(t, evmTreasury)
-		mustExec(t, f.db, `
-			INSERT INTO chain_signer_bindings (
-				blockchain_id, signer_profile, derivation_scheme, coin_type, main_address,
-				main_derivation_path, activated_at, created_by, change_reason
-			) VALUES (?, 'local', 'bip44', 60, upper(?), 'm/44h/60h/0h/0/0', now(), 'test', 'fixture')`,
-			f.blockchainID, f.network.treasury)
+		f.bound(t, "bip44", strings.ToUpper(f.network.treasury))
 		f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{
 			{address: f.network.treasury, amount: "9"},
 		}})

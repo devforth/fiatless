@@ -71,17 +71,18 @@ const unconfirmedMovements = `
 	                 AND event.block_hash = transaction.inclusion_block_hash))
 	     OFFSET 0) AS movement`
 
-// Effects store EVM addresses lowercase; the main wallet is EIP-55.
-const treasuryAddress = `CASE WHEN runtime.namespace = 'eip155' THEN lower(meta.main_wallet) ELSE meta.main_wallet END`
+// Effects store EVM addresses lowercase; the bound treasury is EIP-55.
+const treasuryAddress = `CASE WHEN runtime.namespace = 'eip155' THEN lower(signer.main_address)
+	                              ELSE signer.main_address END`
 
 func loadTarget(tx *gorm.DB, blockchainID, assetID uuid.UUID) (target, error) {
 	var t target
 	err := tx.Raw(`
 		SELECT `+treasuryAddress+` AS treasury, asset.standard = 'native' AS native
-		  FROM wallet_meta AS meta
-		  JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = meta.blockchain_id
-		  JOIN chain_assets AS asset ON asset.blockchain_id = meta.blockchain_id AND asset.id = ?
-		 WHERE meta.blockchain_id = ?`, assetID, blockchainID).Row().Scan(&t.Treasury, &t.Native)
+		  FROM chain_signer_bindings AS signer
+		  JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = signer.blockchain_id
+		  JOIN chain_assets AS asset ON asset.blockchain_id = signer.blockchain_id AND asset.id = ?
+		 WHERE signer.blockchain_id = ?`, assetID, blockchainID).Row().Scan(&t.Treasury, &t.Native)
 	if errors.Is(err, sql.ErrNoRows) {
 		return target{}, fmt.Errorf("no treasury holds asset %s on network %s", assetID, blockchainID)
 	}
@@ -429,9 +430,10 @@ func recordBitcoinCustody(ctx context.Context, db *gorm.DB, blockchainID uuid.UU
 	}
 	if err := db.WithContext(ctx).Raw(`
 		WITH treasury AS (
-		    SELECT meta.blockchain_id, meta.main_wallet AS address, native.id AS asset_id,
+		    SELECT meta.blockchain_id, signer.main_address AS address, native.id AS asset_id,
 		           checkpoint.next_position - GREATEST(policy.required_confirmation_count, ?) AS covered
 		      FROM wallet_meta AS meta
+		      JOIN chain_signer_bindings AS signer ON signer.blockchain_id = meta.blockchain_id
 		      JOIN chain_runtime_identities AS runtime
 		        ON runtime.blockchain_id = meta.blockchain_id AND runtime.namespace = 'bip122'
 		      JOIN chain_assets AS native ON native.blockchain_id = meta.blockchain_id AND native.standard = 'native'

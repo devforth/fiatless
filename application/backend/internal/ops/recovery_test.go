@@ -26,7 +26,6 @@ import (
 const (
 	recoveryTreasury    = "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7"
 	recoveryDestination = "TQ5NMqJjhpQGK7YJbESKtNCo86PJ89ujio"
-	recoveryMainWallet  = "recovery-main-wallet"
 )
 
 // The network a recovery fixture runs: Tron, or an EVM network.
@@ -77,8 +76,7 @@ func newRecoveryFixtureOn(t *testing.T, family recoveryFamily) *recoveryFixture 
 		) VALUES (?, ?, 'bip44', ?, ?, ?, now(), 'recovery-test', 'test', now())`,
 		network, family.profile, family.coinType, family.treasury, path)
 	metaID := uuid.New()
-	testutil.MustExec(t, db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id, last_index) VALUES (?, ?, ?, 3)`,
-		metaID, recoveryMainWallet, network)
+	testutil.MustExec(t, db, `INSERT INTO wallet_meta (id, blockchain_id, last_index) VALUES (?, ?, 3)`, metaID, network)
 	testutil.MustExec(t, db, `INSERT INTO wallets (id, address, meta_id, index, derivation_path) VALUES (?, ?, ?, 0, ?)`,
 		uuid.New(), family.treasury, metaID, path)
 	account, audit := uuid.New(), uuid.New()
@@ -422,7 +420,7 @@ func TestARestoredPayoutTheChainShowsPaidIsSettledOnItsTransferAndNeverSentAgain
 	if lease, err := f.claim(t); !errors.Is(err, outbound.ErrNoWork) {
 		t.Fatalf("the lane claimed %s after the accept: the matched payout would be sent again", lease.WithdrawalID)
 	}
-	index, err := repositories.NewRepositories(f.db).WalletMeta.IncrementLastIndex(ctx, f.network, recoveryMainWallet)
+	index, err := repositories.NewRepositories(f.db).WalletMeta.IncrementLastIndex(ctx, f.network, f.family.treasury)
 	if err != nil || index != 10 {
 		t.Fatalf("the next deposit index is %d (%v), want 10: above the floor", index, err)
 	}

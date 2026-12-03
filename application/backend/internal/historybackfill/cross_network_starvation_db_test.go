@@ -10,6 +10,7 @@ import (
 	"fiatless/internal/historybackfill"
 	"fiatless/internal/ledger"
 	"fiatless/internal/models"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
@@ -93,14 +94,8 @@ func (f *enrollmentFixture) secondNetwork(t *testing.T) enrollmentNetwork {
 		Standard: models.AssetStandardNative, AmountModel: ledger.AmountModelAtomicInteger,
 		Decimals: &decimals, Identity: datatypes.JSON([]byte(`{"kind":"native"}`)),
 		RegisteredRevision: 1,
-	})
-	verifiedPosition := int64(1)
-	mustCreate(t, f.db, &models.ChainAssetState{
-		ChainAssetID: assetID, BlockchainID: blockchainID,
-		State: models.ChainAssetStateActive, DepositEnabled: true,
-		WithdrawEnabled:  true,
-		VerifiedPosition: &verifiedPosition,
-		Verification:     datatypes.JSON([]byte(`{"test":true}`)),
+		State:              models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
+		VerifiedPosition: new(int64(1)), Verification: datatypes.JSON([]byte(`{"test":true}`)),
 	})
 	hash := "0x" + strings.Repeat("cd", 32)
 	position := int64(100)
@@ -113,9 +108,7 @@ func (f *enrollmentFixture) secondNetwork(t *testing.T) enrollmentNetwork {
 		ScannerStale: false, ScannerLag: &lag,
 	})
 	metaID := uuid.New()
-	mustCreate(t, f.db, &models.WalletMeta{
-		ID: metaID, MainWallet: "0x" + strings.Repeat("44", 20), BlockchainID: blockchainID,
-	})
+	testutil.SeedCustodyRoot(t, f.db, metaID, blockchainID, "0x"+strings.Repeat("44", 20))
 	return enrollmentNetwork{blockchainID: blockchainID, assetID: assetID, metaID: metaID}
 }
 

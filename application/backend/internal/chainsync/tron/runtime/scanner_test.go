@@ -115,6 +115,7 @@ func newTronScannerFixture(t *testing.T) tronScannerFixture {
 			Standard: models.AssetStandardNative, AmountModel: ledger.AmountModelAtomicInteger,
 			Decimals: &decimals, Identity: datatypes.JSON([]byte(`{"kind":"native"}`)),
 			RegisteredRevision: 1,
+			State:              models.ChainAssetStateActive, VerifiedPosition: new(int64), Verification: datatypes.JSON("{}"),
 		},
 		&models.ConfirmationPolicy{
 			ID: policyID, BlockchainID: blockchainID, Version: 1,
@@ -177,9 +178,7 @@ func TestTronScannerIngestsCanonicalTransferOnSharedMachinery(t *testing.T) {
 	fixture := newTronScannerFixture(t)
 	sender, payee := tronTestAddress(0x11), tronTestAddress(0x22)
 	// The scanner stores only tracked-address transactions.
-	if err := fixture.db.Create(&models.WalletMeta{ID: uuid.New(), BlockchainID: fixture.blockchainID, MainWallet: payee}).Error; err != nil {
-		t.Fatalf("seed the treasury: %v", err)
-	}
+	testutil.SeedCustodyRoot(t, fixture.db, uuid.New(), fixture.blockchainID, payee)
 	txHash := tronTestHash(0x2024)
 	blockHash := tronTestHash(2)
 

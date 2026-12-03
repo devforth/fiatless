@@ -44,8 +44,7 @@ func TestTwoWritersAtOnceKeepEachCustodyTotal(t *testing.T) {
 				network).Row().Scan(&policy, &version); err != nil {
 				t.Fatal(err)
 			}
-			testutil.MustExec(t, db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-				uuid.New(), treasury, network)
+			testutil.SeedCustodyRoot(t, db, uuid.New(), network, treasury)
 			testutil.MustExec(t, db, `INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id) VALUES (?, ?, ?)`,
 				account, network, native)
 			// Two of the treasury's movements, still observed.

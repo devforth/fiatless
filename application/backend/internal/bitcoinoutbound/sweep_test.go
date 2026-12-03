@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 
 	"fiatless/internal/bitcoinutxo"
+	"fiatless/internal/testutil"
 )
 
 func (f *outboundFixture) fundDeposit(
@@ -79,9 +80,7 @@ func (f *outboundFixture) registerDepositWallet(t *testing.T, address string) {
 	t.Helper()
 	if f.walletMetaID == uuid.Nil {
 		f.walletMetaID = uuid.New()
-		mustExec(t, f.db, `
-			INSERT INTO wallet_meta (id, main_wallet, blockchain_id)
-			VALUES (?, ?, ?)`, f.walletMetaID, f.treasury, f.blockchainID)
+		testutil.SeedCustodyRoot(t, f.db, f.walletMetaID, f.blockchainID, f.treasury)
 	}
 	index := len(f.depositKeys)
 	walletID := uuid.New()

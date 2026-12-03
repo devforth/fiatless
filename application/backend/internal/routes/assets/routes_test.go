@@ -215,7 +215,7 @@ func (h *harness) revisionCount(t *testing.T) int64 {
 func (h *harness) assetCount(t *testing.T) int64 {
 	t.Helper()
 	var count int64
-	if err := h.db.Raw(`SELECT count(*) FROM chain_asset_states WHERE blockchain_id = ?`,
+	if err := h.db.Raw(`SELECT count(*) FROM chain_assets WHERE blockchain_id = ?`,
 		h.networkID).Scan(&count).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -237,8 +237,8 @@ func (h *harness) asset(t *testing.T, chainAssetID string) assetRow {
 	result := h.db.Raw(`
 		SELECT state, deposit_enabled, withdraw_enabled, verified_position, verification->>'source' AS source,
 		       EXISTS (SELECT 1 FROM chain_sweep_policies AS policy
-		                WHERE policy.chain_asset_id = asset_state.chain_asset_id AND policy.enabled) AS sweep_enabled
-		  FROM chain_asset_states AS asset_state WHERE chain_asset_id = ?`, chainAssetID).Scan(&found)
+		                WHERE policy.chain_asset_id = asset.id AND policy.enabled) AS sweep_enabled
+		  FROM chain_assets AS asset WHERE asset.id = ?`, chainAssetID).Scan(&found)
 	if result.Error != nil || result.RowsAffected != 1 {
 		t.Fatalf("load asset %s: rows=%d err=%v", chainAssetID, result.RowsAffected, result.Error)
 	}
@@ -598,8 +598,8 @@ func TestEnableRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
 		h := newHarness(t, true)
 		id := h.admit(t)
 		testutil.MustExec(t, h.db, `
-			UPDATE chain_asset_states SET state = 'quarantined', reason_code = 'operator_hold'
-			 WHERE chain_asset_id = ?`, id)
+			UPDATE chain_assets SET state = 'quarantined', reason_code = 'operator_hold'
+			 WHERE id = ?`, id)
 		status, body := h.do(t, http.MethodPost, h.enablePath(id), enableBody)
 		if status != http.StatusConflict || errorCode(body) != reasonAssetNotPending {
 			t.Fatalf("status = %d, body=%v", status, body)

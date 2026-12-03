@@ -139,6 +139,7 @@ func seedCanonicalEVMToken(t *testing.T, network canonicalWriterNetwork) (uuid.U
 		AmountModel: ledger.AmountModelAtomicInteger, Decimals: &decimals,
 		Identity:           datatypes.JSON([]byte(`{"contract_address":"` + contract + `"}`)),
 		RegisteredRevision: 2, CreatedAt: now,
+		State: models.ChainAssetStateActive, VerifiedPosition: new(int64), Verification: datatypes.JSON("{}"),
 	}).Error; err != nil {
 		t.Fatalf("seed EVM convergence token: %v", err)
 	}

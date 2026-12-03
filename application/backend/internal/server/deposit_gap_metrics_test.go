@@ -18,8 +18,7 @@ func TestMetricsExportOpenDepositGapsAndUnreadWallets(t *testing.T) {
 	network := seedHaltedCheckpoint(t, ownerDB)
 	native := provisioning.DeriveCanonicalAssetID(network, "native")
 	meta := uuid.New()
-	mustSeed(t, ownerDB, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, 'TTreasury', ?)`,
-		meta, network)
+	testutil.SeedCustodyRoot(t, ownerDB, meta, network, "TTreasury")
 	wallets := make([]uuid.UUID, 3)
 	for i := range wallets {
 		wallets[i] = uuid.New()

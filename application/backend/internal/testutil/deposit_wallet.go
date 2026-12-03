@@ -22,7 +22,7 @@ func SetCreationFloor(t *testing.T, db *gorm.DB, depositWalletID uuid.UUID) {
 }
 
 // A customer address as POST /wallets writes it, without the API: its address from DepositAddresses, the wallet
-// active with its history pending, and each asset requested at its state's current revision.
+// active with its history pending, and each asset requested.
 func SeedDepositWallet(t *testing.T, db *gorm.DB, networkID uuid.UUID, externalID string, assets ...uuid.UUID) uuid.UUID {
 	t.Helper()
 	walletID := uuid.New()
@@ -38,8 +38,8 @@ func SeedDepositWallet(t *testing.T, db *gorm.DB, networkID uuid.UUID, externalI
 	for _, asset := range assets {
 		requested := db.Exec(`
 			INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, created_at)
-			SELECT ?, state.blockchain_id, state.chain_asset_id, clock_timestamp()
-			  FROM chain_asset_states AS state WHERE state.chain_asset_id = ? AND state.blockchain_id = ?`,
+			SELECT ?, asset.blockchain_id, asset.id, clock_timestamp()
+			  FROM chain_assets AS asset WHERE asset.id = ? AND asset.blockchain_id = ?`,
 			walletID, asset, networkID)
 		if requested.Error != nil || requested.RowsAffected != 1 {
 			t.Fatalf("request asset %s for the seeded wallet: %d row(s), %v", asset, requested.RowsAffected, requested.Error)
@@ -48,13 +48,30 @@ func SeedDepositWallet(t *testing.T, db *gorm.DB, networkID uuid.UUID, externalI
 	return walletID
 }
 
+// The binding that names a network's treasury, as its first start writes it; one already there stays.
+func BindTreasury(t *testing.T, db *gorm.DB, networkID uuid.UUID, treasury string) {
+	t.Helper()
+	MustExec(t, db, `
+		INSERT INTO chain_signer_bindings (blockchain_id, signer_profile, derivation_scheme, coin_type, main_address,
+		       main_derivation_path, activated_at, created_by, change_reason, created_at)
+		VALUES (?, 'seeded', 'bip44', 0, ?, 'm/0', now(), 'seeded-test', 'the treasury a first start binds', now())
+		ON CONFLICT DO NOTHING`, networkID, treasury)
+}
+
+// A network's custody root, its treasury bound.
+func SeedCustodyRoot(t *testing.T, db *gorm.DB, rootID, networkID uuid.UUID, treasury string) {
+	t.Helper()
+	BindTreasury(t, db, networkID, treasury)
+	MustExec(t, db, `INSERT INTO wallet_meta (id, blockchain_id) VALUES (?, ?) ON CONFLICT DO NOTHING`, rootID, networkID)
+}
+
 // A store's deposit address creator for a test network, as core.Manager.CreateWallet writes one on tx: the next index
 // of the network's custody root, created on first use, and its wallets row. Addresses are prefix plus the index.
 func DepositAddresses(networkID uuid.UUID, prefix string) func(context.Context, *gorm.DB, uuid.UUID) (string, error) {
 	return func(ctx context.Context, tx *gorm.DB, walletID uuid.UUID) (string, error) {
 		tx = tx.WithContext(ctx)
-		if err := tx.Exec(`INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)
-			ON CONFLICT DO NOTHING`, uuid.NewSHA1(networkID, []byte(prefix)), prefix+"0", networkID).Error; err != nil {
+		if err := tx.Exec(`INSERT INTO wallet_meta (id, blockchain_id) VALUES (?, ?)
+			ON CONFLICT DO NOTHING`, uuid.NewSHA1(networkID, []byte(prefix)), networkID).Error; err != nil {
 			return "", err
 		}
 		var issued struct {

@@ -452,11 +452,7 @@ func seedActiveDepositWallet(
 	t.Helper()
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	metaID := uuid.New()
-	if err := db.Omit(clause.Associations).Create(&models.WalletMeta{
-		ID: metaID, MainWallet: address, BlockchainID: blockchainID,
-	}).Error; err != nil {
-		t.Fatalf("seed wallet metadata: %v", err)
-	}
+	testutil.SeedCustodyRoot(t, db, metaID, blockchainID, address)
 	walletID := uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.Wallet{
 		ID: walletID, Address: address, MetaID: metaID, Index: 1,

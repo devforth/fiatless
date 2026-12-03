@@ -27,9 +27,7 @@ func newIngestFixture(t *testing.T) *ingestFixture {
 	f := &ingestFixture{fixture: newFixture(t), nextPosition: 10}
 
 	metaID := uuid.New()
-	testutil.MustExec(t, f.db, `
-		INSERT INTO wallet_meta (id, main_wallet, last_index, blockchain_id)
-		VALUES (?, ?, 0, ?)`, metaID, ownedAddress, f.blockchainID)
+	testutil.SeedCustodyRoot(t, f.db, metaID, f.blockchainID, ownedAddress)
 	return f
 }
 

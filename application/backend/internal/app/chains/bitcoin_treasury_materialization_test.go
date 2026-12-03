@@ -34,7 +34,7 @@ func TestTheBitcoinTreasuryHasOneOwnerUnderReplicasAndRestarts(t *testing.T) {
 	treasury, derivationPath := deriveBitcoinTreasury(t, probe, config.ModeTestnet)
 
 	var loserRoot uuid.UUID
-	winnerID, loserErr := raceTheBitcoinCustodyRoot(t, db, networkID, treasury, func() error {
+	winnerID, loserErr := raceTheBitcoinCustodyRoot(t, db, networkID, treasury, derivationPath, func() error {
 		metaID, err := walletmgr.EnsureInit(
 			context.Background(), repositories.NewRepositories(db),
 			networkID, treasury, derivationPath)
@@ -65,6 +65,8 @@ func TestTheBitcoinTreasuryHasOneOwnerUnderReplicasAndRestarts(t *testing.T) {
 			restartedMeta, metaID)
 	}
 
+	// Composition binds the treasury before anything issues an address.
+	testutil.BindTreasury(t, db, networkID, treasury)
 	wallet, err := createWallet(context.Background(), db, restarted.manager.CreateWallet, uuid.New())
 	if err != nil {
 		t.Fatalf("allocate a deposit wallet after the restart: %v", err)
@@ -80,7 +82,7 @@ func TestTheBitcoinTreasuryHasOneOwnerUnderReplicasAndRestarts(t *testing.T) {
 	}
 }
 
-// Under READ COMMITTED the pre-check misses the winner's row; only the address-keyed recovery lookup refuses.
+// Under READ COMMITTED the loser's own statement misses the winner's root; only the read after it refuses.
 func TestABitcoinReplicaOfAnotherFormRefusesToAdoptTheRootItLost(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
@@ -89,7 +91,7 @@ func TestABitcoinReplicaOfAnotherFormRefusesToAdoptTheRootItLost(t *testing.T) {
 
 	winnerChain := configureBitcoinChain(t, bitcoinUnreachableNode,
 		map[string]string{"BITCOIN_WALLET_ADDRESS_TYPE": "p2wpkh"})
-	winnerTreasury, _ := deriveBitcoinTreasury(t, winnerChain, config.ModeTestnet)
+	winnerTreasury, winnerPath := deriveBitcoinTreasury(t, winnerChain, config.ModeTestnet)
 
 	loserChain := configureBitcoinChain(t, bitcoinUnreachableNode,
 		map[string]string{"BITCOIN_WALLET_ADDRESS_TYPE": "p2tr"})
@@ -100,7 +102,7 @@ func TestABitcoinReplicaOfAnotherFormRefusesToAdoptTheRootItLost(t *testing.T) {
 			winnerTreasury)
 	}
 
-	winnerID, err := raceTheBitcoinCustodyRoot(t, db, networkID, winnerTreasury, func() error {
+	winnerID, err := raceTheBitcoinCustodyRoot(t, db, networkID, winnerTreasury, winnerPath, func() error {
 		return initBitcoinChain(loserChain, db, config.ModeTestnet)
 	})
 	if err == nil {
@@ -109,27 +111,10 @@ func TestABitcoinReplicaOfAnotherFormRefusesToAdoptTheRootItLost(t *testing.T) {
 			"recorded custody identity is the BIP-84 treasury, so those coins are "+
 			"unspendable by anything the deployment can produce", winnerTreasury)
 	}
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != "23505" ||
-		!strings.Contains(pgErr.ConstraintName, "wallet_meta") {
-		t.Fatalf("the losing p2tr replica failed with %v, want the wallet_meta "+
-			"uniqueness refusal", err)
+	if !errors.Is(err, walletmgr.ErrCustodyRootChanged) {
+		t.Fatalf("the losing p2tr replica failed with %v, want the changed custody root's refusal", err)
 	}
-
-	var (
-		roots  int64
-		stored string
-	)
-	if err := db.Raw(`
-		SELECT count(*), coalesce(min(main_wallet), 'none')
-		  FROM wallet_meta WHERE blockchain_id = ?`, networkID).
-		Row().Scan(&roots, &stored); err != nil {
-		t.Fatalf("read the custody root: %v", err)
-	}
-	if roots != 1 || stored != winnerTreasury {
-		t.Fatalf("after the refused p2tr replica the chain holds %d root(s) at %s, "+
-			"want exactly the p2wpkh winner %s", roots, stored, winnerTreasury)
-	}
+	assertOneBitcoinCustodyRoot(t, db, networkID, winnerTreasury)
 
 	if err := initBitcoinChain(winnerChain, db, config.ModeTestnet); err != nil {
 		t.Fatalf("the p2wpkh process that won the race could not start: %v", err)
@@ -175,8 +160,7 @@ func awaitBlockedInsert(t *testing.T, db *gorm.DB, fragment string) {
 func assertSecondCustodyRootIsRefused(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
 	t.Helper()
 	err := db.Exec(`
-		INSERT INTO wallet_meta (id, main_wallet, blockchain_id)
-		VALUES (?, ?, ?)`, uuid.New(), "tb1qsecondrootthatmustneverexist", networkID).Error
+		INSERT INTO wallet_meta (id, blockchain_id) VALUES (?, ?)`, uuid.New(), networkID).Error
 	if err == nil {
 		t.Fatal("a second custody root was accepted for this chain; deposit " +
 			"indexing now has two starting points and every issued address is " +
@@ -207,8 +191,8 @@ func assertOneBitcoinCustodyRoot(
 		       (SELECT count(*) FROM wallets wallet
 		          JOIN wallet_meta meta ON meta.id = wallet.meta_id
 		         WHERE meta.blockchain_id = ? AND wallet."index" = 0) AS main_wallets,
-		       coalesce((SELECT main_wallet FROM wallet_meta
-		                  WHERE blockchain_id = ? LIMIT 1), 'none') AS stored_root,
+		       coalesce((SELECT main.address FROM wallets main JOIN wallet_meta meta ON meta.id = main.meta_id
+		                  WHERE meta.blockchain_id = ? AND main."index" = 0), 'none') AS stored_root,
 		       coalesce((SELECT id FROM wallet_meta
 		                  WHERE blockchain_id = ? LIMIT 1),
 		                '00000000-0000-0000-0000-000000000000'::uuid) AS meta_id
@@ -257,19 +241,18 @@ func deriveBitcoinTreasury(
 
 // Holds the winner's row uncommitted so the loser really blocks: racing goroutines never collide.
 func raceTheBitcoinCustodyRoot(
-	t *testing.T, db *gorm.DB, networkID uuid.UUID, treasury string, start func() error,
+	t *testing.T, db *gorm.DB, networkID uuid.UUID, treasury, derivationPath string, start func() error,
 ) (uuid.UUID, error) {
 	t.Helper()
 	winner := db.Begin()
 	if winner.Error != nil {
 		t.Fatalf("open the winning replica's transaction: %v", winner.Error)
 	}
-	winnerID := uuid.New()
-	if err := winner.Exec(`
-		INSERT INTO wallet_meta (id, main_wallet, blockchain_id)
-		VALUES (?, ?, ?)`, winnerID, treasury, networkID).Error; err != nil {
+	winnerID, err := walletmgr.EnsureInit(
+		context.Background(), repositories.NewRepositories(winner), networkID, treasury, derivationPath)
+	if err != nil {
 		winner.Rollback()
-		t.Fatalf("the winning replica could not insert its root: %v", err)
+		t.Fatalf("the winning replica could not write its root: %v", err)
 	}
 
 	started := make(chan error, 1)

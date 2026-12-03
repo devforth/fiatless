@@ -31,10 +31,7 @@ func seedTokenRefusal(t *testing.T) preparationFixture {
 	fundPreparationAccount(t, fixture, fixture.tokenAssetID, "100")
 	metaID := uuid.New()
 	treasury := testWallet(t, strings.Repeat("1", 64)).GetAddress().Hex()
-	if err := fixture.db.Exec(`INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-		metaID, treasury, fixture.blockchainID).Error; err != nil {
-		t.Fatal(err)
-	}
+	testutil.SeedCustodyRoot(t, fixture.db, metaID, fixture.blockchainID, treasury)
 	if err := fixture.db.Exec(`
 		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 0, 'm/44h/60h/0h/0/0', now(), now())`, uuid.New(), treasury, metaID).Error; err != nil {

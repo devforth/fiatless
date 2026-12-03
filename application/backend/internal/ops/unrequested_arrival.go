@@ -157,10 +157,10 @@ func ResolveArrival(ctx context.Context, db *gorm.DB, request ResolveArrivalRequ
 			       EXISTS (SELECT 1 FROM deposit_wallet_accepted_assets AS requested
 			                WHERE requested.deposit_wallet_id = incident.deposit_wallet_id
 			                  AND requested.chain_asset_id = incident.chain_asset_id) AS requested,
-			       EXISTS (SELECT 1 FROM chain_asset_states AS state
-			                WHERE state.chain_asset_id = incident.chain_asset_id
-			                  AND state.blockchain_id = incident.blockchain_id
-			                  AND state.state = 'active' AND state.deposit_enabled) AS depositable
+			       EXISTS (SELECT 1 FROM chain_assets AS asset
+			                WHERE asset.id = incident.chain_asset_id
+			                  AND asset.blockchain_id = incident.blockchain_id
+			                  AND asset.state = 'active' AND asset.deposit_enabled) AS depositable
 			  FROM unrequested_arrival_incidents AS incident
 			 CROSS JOIN LATERAL (`+depositrecon.ArrivalCounts+`) AS counts
 			 WHERE incident.id = ?
@@ -354,9 +354,9 @@ func acceptArrival(tx *gorm.DB, target arrivalTarget, requested bool) (arrivalDe
 	if !requested {
 		if err := tx.Exec(`
 			INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
-			SELECT ?, state.blockchain_id, state.chain_asset_id
-			  FROM chain_asset_states AS state
-			 WHERE state.chain_asset_id = ? AND state.blockchain_id = ?`, target.DepositWalletID, target.ChainAssetID,
+			SELECT ?, asset.blockchain_id, asset.id
+			  FROM chain_assets AS asset
+			 WHERE asset.id = ? AND asset.blockchain_id = ?`, target.DepositWalletID, target.ChainAssetID,
 			target.NetworkID).Error; err != nil {
 			return decision, fmt.Errorf("request the asset for the address: %w", err)
 		}

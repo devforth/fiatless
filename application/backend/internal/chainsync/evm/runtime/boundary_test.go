@@ -85,6 +85,7 @@ func TestProvisionedCheckpointBoundaryIsImmediatelyHistoryAdapterValid(t *testin
 		Standard: models.AssetStandardNative, AmountModel: ledger.AmountModelAtomicInteger,
 		Decimals: &decimals, Identity: datatypes.JSON([]byte(`{"kind":"native"}`)),
 		RegisteredRevision: 1,
+		State:              models.ChainAssetStateActive, VerifiedPosition: new(int64), Verification: datatypes.JSON("{}"),
 	}
 	for _, row := range []any{&coin, &chain, &blockchain, &revision, &asset} {
 		if err := db.Omit(clause.Associations).Create(row).Error; err != nil {

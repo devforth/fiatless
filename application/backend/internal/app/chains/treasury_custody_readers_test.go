@@ -107,7 +107,7 @@ func nativeCustody(t *testing.T, db *gorm.DB, networkID uuid.UUID) custodyReadin
 func treasuryOf(t *testing.T, db *gorm.DB, networkID uuid.UUID) string {
 	t.Helper()
 	var treasury string
-	if err := db.Raw(`SELECT main_wallet FROM wallet_meta WHERE blockchain_id = ?`, networkID).
+	if err := db.Raw(`SELECT main_address FROM chain_signer_bindings WHERE blockchain_id = ?`, networkID).
 		Row().Scan(&treasury); err != nil {
 		t.Fatalf("read the treasury of %s: %v", networkID, err)
 	}

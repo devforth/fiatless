@@ -230,8 +230,6 @@ var overviewSQL = `
 	  LEFT JOIN chain_signer_bindings AS signer ON signer.blockchain_id = meta.blockchain_id
 	  JOIN chain_assets AS asset ON asset.blockchain_id = meta.blockchain_id
 	  JOIN coins AS coin ON coin.id = asset.coin_id
-	  LEFT JOIN chain_asset_states AS state
-	    ON state.chain_asset_id = asset.id AND state.blockchain_id = asset.blockchain_id
 	  LEFT JOIN chain_assets AS native ON native.blockchain_id = meta.blockchain_id AND native.standard = 'native'
 	  LEFT JOIN treasury_custody AS custody
 	    ON custody.blockchain_id = asset.blockchain_id AND custody.chain_asset_id = asset.id
@@ -243,7 +241,7 @@ var overviewSQL = `
 	       WHERE count.blockchain_id = asset.blockchain_id AND count.chain_asset_id = asset.id
 	       ORDER BY count.position DESC
 	       LIMIT 1) AS latest ON TRUE
-	 WHERE state.state = 'active' OR custody.chain_asset_id IS NOT NULL
+	 WHERE asset.state = 'active' OR custody.chain_asset_id IS NOT NULL
 	    OR EXISTS (SELECT 1 FROM project_asset_accounts AS account WHERE account.chain_asset_id = asset.id)
 	 ORDER BY chain.name, meta.blockchain_id, asset.standard <> 'native', coin.symbol, asset.asset_key`
 

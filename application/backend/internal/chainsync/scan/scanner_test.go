@@ -177,6 +177,8 @@ func newScannerFixtureWith(
 		ID: assetID, CoinID: coinID, BlockchainID: blockchainID, AssetKey: "native",
 		Standard: models.AssetStandardNative, AmountModel: ledger.AmountModelAtomicInteger,
 		Decimals: &decimals, Identity: datatypes.JSON([]byte(`{"kind":"native"}`)), RegisteredRevision: 1,
+		State: models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
+		VerifiedPosition: new(int64(1)), Verification: datatypes.JSON("{}"),
 	}
 	if err := db.Omit(clause.Associations).Create(&asset).Error; err != nil {
 		t.Fatalf("seed live scanner asset: %v", err)

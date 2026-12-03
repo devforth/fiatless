@@ -170,7 +170,7 @@ func TestASweepSignsOnlyWhileItsPolicyStands(t *testing.T) {
 	wallet, address := f.depositWallet(t)
 	f.sweep(t, f.native, wallet, address, "3")
 	f.payout(t, f.native, "1")
-	testutil.MustExec(t, f.db, `UPDATE chain_asset_states SET withdraw_enabled = false WHERE chain_asset_id = ?`,
+	testutil.MustExec(t, f.db, `UPDATE chain_assets SET withdraw_enabled = false WHERE id = ?`,
 		f.native)
 
 	lease := f.claim(t, true)
@@ -294,7 +294,7 @@ func TestASweepLocksItsAssetBeforeItsPolicyAsThePolicyDoorsDo(t *testing.T) {
 	ctx := context.Background()
 	door := f.db.Begin()
 	defer door.Rollback()
-	testutil.MustExec(t, door, `SELECT 1 FROM chain_asset_states WHERE chain_asset_id = ? FOR UPDATE`, f.native)
+	testutil.MustExec(t, door, `SELECT 1 FROM chain_assets WHERE id = ? FOR NO KEY UPDATE`, f.native)
 
 	// Sent without waiting for its answer, so the signing blocks on the server while this test acts as the door.
 	signing, err := pgconn.Connect(ctx, testutil.PostgresRoleDSN(t, f.db, testutil.PostgresRuntimeRole))

@@ -140,12 +140,11 @@ func seedSOLDepositWallet(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, cus
 	t.Helper()
 	native := provisioning.DeriveCanonicalAssetID(blockchainID, "native")
 	metaID, treasuryWallet, customerWallet, depositID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	testutil.SeedCustodyRoot(t, db, metaID, blockchainID, treasury)
 	for _, statement := range []struct {
 		sql  string
 		args []any
 	}{
-		{`INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-			[]any{metaID, treasury, blockchainID}},
 		{`INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
 		  VALUES (?, ?, ?, 0, 'm/44''/501''/0''/0''', now(), now())`, []any{treasuryWallet, treasury, metaID}},
 		{`INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)

@@ -275,11 +275,7 @@ func TestSpendGateRefusesANetworkNothingScans(t *testing.T) {
 			Standard: models.AssetStandardNative, AmountModel: ledger.AmountModelAtomicInteger,
 			Decimals: &decimals, Identity: datatypes.JSON([]byte(`{"kind":"native"}`)),
 			RegisteredRevision: 1,
-		},
-		&models.ChainAssetState{
-			ChainAssetID: assetID, BlockchainID: blockchainID,
-			State: models.ChainAssetStateActive, DepositEnabled: true,
-			WithdrawEnabled:  true,
+			State:              models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
 			VerifiedPosition: &verifiedPosition,
 			Verification:     datatypes.JSON([]byte(`{"source":"spend-gate-test"}`)),
 		},

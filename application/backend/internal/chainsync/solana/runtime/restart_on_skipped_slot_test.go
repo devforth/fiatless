@@ -65,9 +65,7 @@ func TestASolanaRestartWhileTheCheckpointRestsOnASkippedSlotScansOn(t *testing.T
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedNetwork(t, db)
 	payer, payee := solanago.NewWallet().PublicKey(), solanago.NewWallet().PublicKey()
-	if err := db.Create(&models.WalletMeta{ID: uuid.New(), BlockchainID: blockchainID, MainWallet: payee.String()}).Error; err != nil {
-		t.Fatalf("seed the tracked address: %v", err)
-	}
+	testutil.SeedCustodyRoot(t, db, uuid.New(), blockchainID, payee.String())
 	node := &timeoutRPC{
 		fakeRPC: &fakeRPC{
 			slot: 100, genesis: clusterGenesis(t, solanaruntime.DevnetReference),

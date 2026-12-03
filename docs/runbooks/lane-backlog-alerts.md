@@ -783,14 +783,14 @@ WITH RECURSIVE roots AS (
     SELECT root.id, root.blockchain_id, root.chain_asset_id
       FROM public.project_asset_postings AS root
       LEFT JOIN public.chain_effects AS effect ON effect.id = root.chain_effect_id
-      LEFT JOIN public.wallet_meta AS meta ON meta.blockchain_id = root.blockchain_id
+      LEFT JOIN public.chain_signer_bindings AS bound ON bound.blockchain_id = root.blockchain_id
       LEFT JOIN public.chain_runtime_identities AS runtime ON runtime.blockchain_id = root.blockchain_id
      WHERE root.reverses_posting_id IS NULL
        AND NOT EXISTS (SELECT 1 FROM public.deposit_gap_incidents AS gap WHERE gap.posting_id = root.id)
        AND (root.source_type <> 'chain_effect'
             OR (runtime.blockchain_id IS NOT NULL
-                AND effect.address = CASE WHEN runtime.namespace = 'eip155' THEN lower(meta.main_wallet)
-                                          ELSE meta.main_wallet END))
+                AND effect.address = CASE WHEN runtime.namespace = 'eip155' THEN lower(bound.main_address)
+                                          ELSE bound.main_address END))
 ), chain AS (
     SELECT roots.blockchain_id, roots.chain_asset_id, posting.id, posting.direction, posting.amount
       FROM roots JOIN public.project_asset_postings AS posting ON posting.id = roots.id
@@ -902,7 +902,7 @@ migration 138 took (nothing else writes a total):
 ```sql
 BEGIN;
 LOCK TABLE public.chain_events, public.chain_effects, public.project_asset_postings,
-           public.deposit_gap_incidents, public.wallet_meta, public.chain_runtime_identities
+           public.deposit_gap_incidents, public.chain_signer_bindings, public.chain_runtime_identities
     IN SHARE ROW EXCLUSIVE MODE;
 ALTER TABLE public.chain_address_balances DISABLE TRIGGER chain_address_balances_follow_effects;
 ALTER TABLE public.treasury_posted_balances DISABLE TRIGGER treasury_posted_balances_follow_postings;

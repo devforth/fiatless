@@ -147,7 +147,7 @@ func seedTronNetworkWithToken(t *testing.T, db *gorm.DB, identity string) (netwo
 	if err != nil {
 		t.Fatal(err)
 	}
-	six, verified := 6, int64(1)
+	six := 6
 	for _, asset := range []models.CanonicalAsset{
 		{ID: nativeID, AssetKey: "native", Standard: models.AssetStandardNative,
 			Identity: datatypes.JSON(`{"kind":"native"}`)},
@@ -156,10 +156,9 @@ func seedTronNetworkWithToken(t *testing.T, db *gorm.DB, identity string) (netwo
 	} {
 		asset.CoinID, asset.BlockchainID, asset.Decimals = coinID, networkID, &six
 		asset.AmountModel, asset.RegisteredRevision, asset.CreatedAt = ledger.AmountModelAtomicInteger, 1, now
+		asset.State, asset.DepositEnabled = models.ChainAssetStateActive, true
+		asset.VerifiedPosition, asset.Verification = new(int64(1)), datatypes.JSON(`{"test":true}`)
 		mustSeed(t, db, &asset)
-		mustSeed(t, db, &models.ChainAssetState{ChainAssetID: asset.ID, BlockchainID: networkID,
-			State: models.ChainAssetStateActive, DepositEnabled: true,
-			VerifiedPosition: &verified, Verification: datatypes.JSON(`{"test":true}`)})
 	}
 	policyID, required := uuid.New(), int64(1)
 	mustSeed(t, db, &models.ConfirmationPolicy{ID: policyID, BlockchainID: networkID, Version: 1,

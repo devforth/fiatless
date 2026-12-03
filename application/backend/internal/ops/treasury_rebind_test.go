@@ -12,6 +12,7 @@ import (
 
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/chainsync/scan"
+	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
 )
 
@@ -38,8 +39,7 @@ func newRebindFixture(t *testing.T) rebindFixture {
 			main_derivation_path, activated_at, created_by, change_reason, created_at)
 		VALUES (?, 'local', 'bip44', 195, ?, 'm/44''/195''/0''/0/0', now(), 'application:first-start',
 			'initial Tron custody binding', now())`, network, tronTreasury)
-	testutil.MustExec(t, db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-		f.meta, tronTreasury, network)
+	testutil.SeedCustodyRoot(t, db, f.meta, network, tronTreasury)
 	testutil.MustExec(t, db, `
 		INSERT INTO wallets (id, address, meta_id, index, derivation_path) VALUES (?, ?, ?, 0, 'm/44''/195''/0''/0/0')`,
 		f.main, tronTreasury, f.meta)
@@ -106,7 +106,7 @@ func (f rebindFixture) state(t *testing.T) string {
 	if err := f.db.Raw(`
 		SELECT (SELECT main_address || ' ' || main_derivation_path || ' ' || created_by FROM chain_signer_bindings
 		         WHERE blockchain_id = ?)
-		       || ' meta=' || COALESCE((SELECT main_wallet || '/' || history_sync_status FROM wallet_meta WHERE id = ?), '-')
+		       || ' history=' || COALESCE((SELECT history_sync_status FROM wallet_meta WHERE id = ?), '-')
 		       || ' main=' || COALESCE((SELECT address || '/' || derivation_path FROM wallets WHERE id = ?), '-')
 		       || ' custody=' || (SELECT count(*) FROM treasury_custody WHERE blockchain_id = ?)
 		       || ' revisions=' || (SELECT count(*) FROM chain_signer_binding_revisions WHERE blockchain_id = ?)`,
@@ -116,8 +116,8 @@ func (f rebindFixture) state(t *testing.T) string {
 	return state
 }
 
-const unboundState = tronTreasury + " m/44'/195'/0'/0/0 application:first-start meta=" + tronTreasury +
-	"/pending main=" + tronTreasury + "/m/44'/195'/0'/0/0 custody=1 revisions=0"
+const unboundState = tronTreasury + " m/44'/195'/0'/0/0 application:first-start history=pending main=" +
+	tronTreasury + "/m/44'/195'/0'/0/0 custody=1 revisions=0"
 
 func requireRebindRefusal(t *testing.T, err error, code string) {
 	t.Helper()
@@ -139,7 +139,7 @@ func TestStartingOverMovesAHaltedNetworkToTheTreasuryItsSeedDerives(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := reboundTreasury + " " + reboundPath + " owner@example.test meta=" + reboundTreasury + "/pending main=" +
+	want := reboundTreasury + " " + reboundPath + " owner@example.test history=pending main=" +
 		reboundTreasury + "/" + reboundPath + " custody=0 revisions=1"
 	if got := f.state(t); got != want {
 		t.Fatalf("after starting over: %s\nwant %s", got, want)
@@ -234,8 +234,7 @@ func TestAResetTestNetworkStartsOverOnTheSeedItHas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := tronTreasury + " m/44'/195'/0'/0/0 application:first-start meta=" + tronTreasury + "/pending main=" +
-		tronTreasury + "/m/44'/195'/0'/0/0 custody=0 revisions=0"
+	want := strings.Replace(unboundState, "custody=1", "custody=0", 1)
 	if got := f.state(t); got != want {
 		t.Fatalf("after starting over: %s\nwant %s", got, want)
 	}
@@ -300,6 +299,75 @@ func TestTheRebindDoorTakesThePersonFromTheConsoleAuditRow(t *testing.T) {
 	}
 	if got := f.state(t); got != unboundState {
 		t.Fatalf("refused starts changed %s", got)
+	}
+}
+
+// An address of the old seed and a re-bind beside it never both commit: the second waits for the first, then finds it.
+func TestAnAddressOfTheOldSeedAndARebindNeverBothCommit(t *testing.T) {
+	var f rebindFixture
+	rebind := func(tx *gorm.DB) error {
+		audit := uuid.New()
+		if err := tx.Exec(`
+			INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
+			VALUES (?, 'system', 'rebind-test', 'chain_signer_binding.rebind', 'blockchain', ?, '{}'::jsonb, now())`,
+			audit, f.network.String()).Error; err != nil {
+			return err
+		}
+		return tx.Exec(`SELECT public.rebind_chain_signer_binding(?, 'local', 'bip44', 195, ?, ?, 'rebind-test', ?, ?)`,
+			f.network, reboundTreasury, reboundPath, rebindReason, audit).Error
+	}
+	issue := func(tx *gorm.DB) error {
+		index, err := repositories.NewSQLWalletMetaRepository(tx).IncrementLastIndex(context.Background(), f.network,
+			tronTreasury)
+		if err != nil {
+			return err
+		}
+		return tx.Exec(`INSERT INTO wallets (id, address, meta_id, "index", derivation_path)
+			VALUES (gen_random_uuid(), 'TAnOldSeedsAddress', ?, ?, 'm/1')`, f.meta, index).Error
+	}
+	for _, test := range []struct {
+		name          string
+		first, second func(*gorm.DB) error
+		requireNone   func(*testing.T, error)
+	}{
+		{"the re-bind first", rebind, issue, func(t *testing.T, err error) {
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				t.Fatalf("the old seed's address after the re-bind: %v, want no index for it", err)
+			}
+		}},
+		{"the address first", issue, rebind, func(t *testing.T, err error) {
+			testutil.RequireRefusal(t, err, "55000", "rebind_refused_customer_addresses", "the re-bind after the address")
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f = newRebindFixture(t)
+			first := f.db.Begin()
+			defer first.Rollback()
+			if err := test.first(first); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- f.db.Transaction(test.second) }()
+			deadline := time.Now().Add(10 * time.Second)
+			for waiting := int64(0); waiting == 0; time.Sleep(10 * time.Millisecond) {
+				if err := f.db.Raw(`SELECT count(*) FROM pg_stat_activity
+					WHERE wait_event_type = 'Lock' AND datname = current_database()`).Scan(&waiting).Error; err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case err := <-done:
+					t.Fatalf("the second did not wait: %v", err)
+				default:
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the second never waited for the first")
+				}
+			}
+			if err := first.Commit().Error; err != nil {
+				t.Fatal(err)
+			}
+			test.requireNone(t, <-done)
+		})
 	}
 }
 

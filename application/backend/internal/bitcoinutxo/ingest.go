@@ -394,18 +394,7 @@ func (i *Ingester) loadEffects(tx *gorm.DB, from, to int64) ([]effectRow, error)
 		              FROM wallets AS wallet
 		              JOIN wallet_meta AS meta ON meta.id = wallet.meta_id
 		             WHERE wallet.address = ce.address AND meta.blockchain_id = ct.blockchain_id)
-		        OR EXISTS (
-		            SELECT 1
-		              FROM wallet_meta AS meta
-		             WHERE meta.main_wallet = ce.address AND meta.blockchain_id = ct.blockchain_id)
-		        -- The bound signer's address, which is what the withdrawal lane
-		        -- actually spends from. Nothing in the schema ties
-		        -- chain_signer_bindings.main_address to wallet_meta.main_wallet,
-		        -- so leaving it out meant a deployment whose two differed would
-		        -- materialise no treasury coins at all: every withdrawal would
-		        -- report insufficient funds on a fully funded treasury, with no
-		        -- error anywhere. Reading it from the same row the signer reads
-		        -- makes the two sets agree by construction rather than by luck.
+		        -- The treasury, read from the row the withdrawal lane spends by.
 		        OR EXISTS (
 		            SELECT 1
 		              FROM chain_signer_bindings AS binding

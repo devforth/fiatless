@@ -91,8 +91,7 @@ func seedDetectedNetwork(t *testing.T, family detectedFamily, required int64) *d
 	}}, "detected-test"); err != nil {
 		t.Fatalf("provision the %s network: %v", family.name, err)
 	}
-	mustExec(t, n.db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-		metaID, "treasury-"+code, n.blockchainID)
+	testutil.SeedCustodyRoot(t, n.db, metaID, n.blockchainID, "treasury-"+code)
 	mustExec(t, n.db, `
 		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 1, 'm/0/1', now(), now())`, walletID, family.customer, metaID)

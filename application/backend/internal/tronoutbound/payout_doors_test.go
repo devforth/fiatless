@@ -35,7 +35,7 @@ func TestAPayoutOfADelistedTokenIsFailedByTheDoorOnceSetAside(t *testing.T) {
 	f := newAdoptionFixture(t)
 	f.park(t, f.withdrawalID)
 	poison := f.seedTRC20Payout(t)
-	mustExec(t, f.db, `UPDATE chain_asset_states SET withdraw_enabled = false WHERE chain_asset_id = ?`, poison.assetID)
+	mustExec(t, f.db, `UPDATE chain_assets SET withdraw_enabled = false WHERE id = ?`, poison.assetID)
 	other := f.seedPayout(t, f.assetID, "1")
 	node := &treasuryNode{trx: plentySun, tokens: plentySun}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {

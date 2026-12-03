@@ -20,6 +20,7 @@ import (
 	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
 	evm_wallet "fiatless/internal/wallets/evm"
+	"fiatless/internal/wallets/walletmgr"
 	"fiatless/pkg/utils"
 	"fiatless/pkg/wallet"
 
@@ -637,10 +638,8 @@ func TestDynamicSignerBindingsAreAtomicAndRejectWalletNamespaceDrift(t *testing.
 	db := testutil.NewPostgresDB(t)
 	firstID := seedDynamicBindingNetwork(t, db, 42161)
 	secondID := seedDynamicBindingNetwork(t, db, 10)
-	if err := db.Omit(clause.Associations).Create(&models.WalletMeta{
-		ID: uuid.New(), BlockchainID: secondID,
-		MainWallet: "0x9999999999999999999999999999999999999999",
-	}).Error; err != nil {
+	if _, err := walletmgr.EnsureInit(context.Background(), repositories.NewRepositories(db), secondID,
+		"0x9999999999999999999999999999999999999999", "m/44'/60'/0'/0/0"); err != nil {
 		t.Fatal(err)
 	}
 	prepared := []preparedDynamicEVM{

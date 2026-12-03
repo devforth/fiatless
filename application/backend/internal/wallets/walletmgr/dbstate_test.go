@@ -94,17 +94,41 @@ func TestEnsureInitRefusesARotatedCustodyRoot(t *testing.T) {
 	}
 }
 
+// The root and its main wallet land together, so no root is left for another seed to take; one an earlier release left
+// without its main wallet gets it at the next start.
+func TestACustodyRootLandsWithItsMainWallet(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	repos := repositories.NewRepositories(db)
+	blockchainID := seedChain(t, db)
+	ctx := context.Background()
+	const treasury = "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7"
+	if _, err := EnsureInit(ctx, repos, blockchainID, treasury, strings.Repeat("m", 300)); err == nil {
+		t.Fatal("a main wallet whose path the column cannot hold was written")
+	}
+	var roots int64
+	if err := db.Model(&models.WalletMeta{}).Count(&roots).Error; err != nil || roots != 0 {
+		t.Fatalf("the failed start left %d custody roots (%v), want none", roots, err)
+	}
+
+	left := uuid.New()
+	mustExec(t, db, `INSERT INTO wallet_meta (id, blockchain_id) VALUES (?, ?)`, left, blockchainID)
+	metaID, err := EnsureInit(ctx, repos, blockchainID, treasury, "m/44'/195'/0'/0/0")
+	if err != nil || metaID != left {
+		t.Fatalf("the next start took root %s (%v), want the one left, %s", metaID, err, left)
+	}
+	var main models.Wallet
+	if err := db.Take(&main, "meta_id = ?", left).Error; err != nil || main.Address != treasury || main.Index != 0 {
+		t.Fatalf("its main wallet is %+v (%v)", main, err)
+	}
+}
+
 func TestDatabaseRefusesASecondCustodyRoot(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedChain(t, db)
 
-	mustExec(t, db, `
-		INSERT INTO wallet_meta (id, main_wallet, blockchain_id)
-		VALUES (?, 'TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7', ?)`, uuid.New(), blockchainID)
+	testutil.SeedCustodyRoot(t, db, uuid.New(), blockchainID, "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7")
 
-	err := db.Exec(`
-		INSERT INTO wallet_meta (id, main_wallet, blockchain_id)
-		VALUES (?, 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb', ?)`, uuid.New(), blockchainID).Error
+	err := db.Exec(`INSERT INTO wallet_meta (id, blockchain_id) VALUES (?, ?)`, uuid.New(), blockchainID).Error
 	if err == nil {
 		t.Fatal("the database accepted a second custody root for one chain")
 	}

@@ -28,7 +28,7 @@ func seedKindFixture(t *testing.T) kindFixture {
 	network := seedOutboundAssetFixture(t, db)
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, created_by, change_reason)
-		SELECT chain_asset_id, blockchain_id, 1, 'kind-test', 'test' FROM chain_asset_states WHERE blockchain_id = ?`,
+		SELECT id, blockchain_id, 1, 'kind-test', 'test' FROM chain_assets WHERE blockchain_id = ?`,
 		network.BlockchainID)
 	treasury := "0x" + strings.Repeat("7a", 20)
 	testutil.MustExec(t, db, `
@@ -389,8 +389,8 @@ func TestASweepAsksTheSweepSwitchAndAPayoutTheWithdrawSwitch(t *testing.T) {
 	t.Parallel()
 	f := seedKindFixture(t)
 	setState := func(withdraw, sweep bool) {
-		testutil.MustExec(t, f.db, `UPDATE chain_asset_states SET withdraw_enabled = ?,
-			updated_at = clock_timestamp() WHERE chain_asset_id = ?`, withdraw, f.network.TokenAssetID)
+		testutil.MustExec(t, f.db, `UPDATE chain_assets SET withdraw_enabled = ?,
+			updated_at = clock_timestamp() WHERE id = ?`, withdraw, f.network.TokenAssetID)
 		testutil.MustExec(t, f.db, `UPDATE chain_sweep_policies SET enabled = ? WHERE chain_asset_id = ?`,
 			sweep, f.network.TokenAssetID)
 	}
@@ -409,8 +409,8 @@ func TestASweepAsksTheSweepSwitchAndAPayoutTheWithdrawSwitch(t *testing.T) {
 
 	// A quarantine keeps the person's row and admits no sweep.
 	setState(false, true)
-	testutil.MustExec(t, f.db, `UPDATE chain_asset_states SET state = 'quarantined', reason_code = 'test_quarantine',
-		deposit_enabled = false, updated_at = clock_timestamp() WHERE chain_asset_id = ?`, f.network.TokenAssetID)
+	testutil.MustExec(t, f.db, `UPDATE chain_assets SET state = 'quarantined', reason_code = 'test_quarantine',
+		deposit_enabled = false, updated_at = clock_timestamp() WHERE id = ?`, f.network.TokenAssetID)
 	_, err = f.insert(f.db, f.sweepFrom(other, address))
 	testutil.RequireRefusal(t, err, "23514", "withdrawal asset is not active for withdrawals", "a sweep of a "+
 		"quarantined asset")

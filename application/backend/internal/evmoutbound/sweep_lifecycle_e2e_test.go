@@ -184,7 +184,6 @@ func seedSweepLifecycleFixture(t *testing.T) *sweepFixture {
 		t.Fatal(err)
 	}
 	f.keys, f.metaID = keys, uuid.New()
-	testutil.MustExec(t, f.db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-		f.metaID, f.treasury, f.blockchainID)
+	testutil.SeedCustodyRoot(t, f.db, f.metaID, f.blockchainID, f.treasury)
 	return f
 }

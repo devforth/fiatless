@@ -158,8 +158,7 @@ func seedTotalsNetwork(t *testing.T, namespace, mainWallet string, ours []string
 	}
 	metaID := uuid.New()
 	n.meta = metaID
-	testutil.MustExec(t, db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-		metaID, mainWallet, n.network)
+	testutil.SeedCustodyRoot(t, db, metaID, n.network, mainWallet)
 	for index, address := range append([]string{mainWallet}, ours...) {
 		testutil.MustExec(t, db, `
 			INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
@@ -475,12 +474,15 @@ func (n *totalsNetwork) rewriteEffect(t *testing.T, db *gorm.DB) {
 		              ORDER BY random() LIMIT 1)`, n.network)
 }
 
-// Moves the treasury to a deposit address of ours and back: its effects' postings change sides.
-func (n *totalsNetwork) moveTreasury(t *testing.T, db *gorm.DB) {
+// Moves the treasury to a deposit address of ours and back: its effects' postings change sides. As the owner: the door
+// that moves one refuses a network the ledger counts money on.
+func (n *totalsNetwork) moveTreasury(t *testing.T, _ *gorm.DB) {
 	t.Helper()
-	testutil.MustExec(t, db, `
-		UPDATE wallet_meta SET main_wallet = CASE WHEN main_wallet = ? THEN ? ELSE ? END WHERE blockchain_id = ?`,
-		n.mainWallet, n.ours[0], n.mainWallet, n.network)
+	testutil.WithTriggersDisabled(t, n.db, "chain_signer_bindings", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			UPDATE chain_signer_bindings SET main_address = CASE WHEN main_address = ? THEN ? ELSE ? END
+			 WHERE blockchain_id = ?`, n.mainWallet, n.ours[0], n.mainWallet, n.network)
+	})
 }
 
 func (n *totalsNetwork) treasury(t *testing.T) string {

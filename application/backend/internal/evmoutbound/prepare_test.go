@@ -71,6 +71,8 @@ func seedPreparationNetwork(t *testing.T, db *gorm.DB, reference string) prepara
 		AssetKey: "native", Standard: models.AssetStandardNative,
 		AmountModel: ledger.AmountModelAtomicInteger, Decimals: &nativeDecimals,
 		Identity: datatypes.JSON([]byte(`{"kind":"native"}`)), RegisteredRevision: 1,
+		State: models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
+		VerifiedPosition: new(int64(1)), Verification: datatypes.JSON([]byte(`{"test":true}`)),
 	})
 	tokenCoinID := uuid.New()
 	createModel(t, db, &models.Coin{
@@ -85,17 +87,9 @@ func seedPreparationNetwork(t *testing.T, db *gorm.DB, reference string) prepara
 		AmountModel: ledger.AmountModelAtomicInteger, Decimals: &tokenDecimals,
 		Identity:           datatypes.JSON([]byte(`{"contract_address":"` + storeContract + `"}`)),
 		RegisteredRevision: 1,
+		State:              models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
+		VerifiedPosition: new(int64(1)), Verification: datatypes.JSON([]byte(`{"test":true}`)),
 	})
-	verifiedPosition := int64(1)
-	for _, assetID := range []uuid.UUID{nativeAssetID, tokenAssetID} {
-		createModel(t, db, &models.ChainAssetState{
-			ChainAssetID: assetID, BlockchainID: blockchainID,
-			State: models.ChainAssetStateActive, DepositEnabled: true,
-			WithdrawEnabled:  true,
-			VerifiedPosition: &verifiedPosition,
-			Verification:     datatypes.JSON([]byte(`{"test":true}`)),
-		})
-	}
 	createModel(t, db, &models.ChainRuntimeIdentity{
 		BlockchainID: blockchainID, Namespace: "eip155", Reference: reference,
 		ActivatedAt: now.Add(-time.Minute), CreatedBy: "evm-prepare-test",
@@ -544,8 +538,8 @@ func TestStorePrepareSignedAttemptRefusesAnAssetSwitchedOffSinceItsClaim(t *test
 
 func switchOffPayouts(t *testing.T, fixture preparationFixture, assetID uuid.UUID) {
 	t.Helper()
-	testutil.MustExec(t, fixture.db, `UPDATE chain_asset_states SET withdraw_enabled = false, updated_at = clock_timestamp()
-		WHERE chain_asset_id = ? AND blockchain_id = ?`, assetID, fixture.blockchainID)
+	testutil.MustExec(t, fixture.db, `UPDATE chain_assets SET withdraw_enabled = false, updated_at = clock_timestamp()
+		WHERE id = ? AND blockchain_id = ?`, assetID, fixture.blockchainID)
 }
 
 func TestStorePrepareSignedAttemptBlocksReservationsAfterCheckpointFence(t *testing.T) {
@@ -655,9 +649,9 @@ func TestStorePrepareSignedAttemptSerializesAssetDisableBehindAdmissionLocks(t *
 	go func() {
 		close(disableStarted)
 		disableDone <- fixture.db.Exec(`
-			UPDATE chain_asset_states
+			UPDATE chain_assets
 			   SET withdraw_enabled = false, updated_at = clock_timestamp()
-			 WHERE chain_asset_id = ? AND blockchain_id = ?
+			 WHERE id = ? AND blockchain_id = ?
 		`, fixture.tokenAssetID, fixture.blockchainID).Error
 	}()
 	<-disableStarted
@@ -681,8 +675,8 @@ func TestStorePrepareSignedAttemptSerializesAssetDisableBehindAdmissionLocks(t *
 	}
 	var withdrawEnabled bool
 	if err := fixture.db.Raw(`
-		SELECT withdraw_enabled FROM chain_asset_states
-		 WHERE chain_asset_id = ? AND blockchain_id = ?
+		SELECT withdraw_enabled FROM chain_assets
+		 WHERE id = ? AND blockchain_id = ?
 	`, fixture.tokenAssetID, fixture.blockchainID).Scan(&withdrawEnabled).Error; err != nil {
 		t.Fatalf("reload disabled asset state: %v", err)
 	}

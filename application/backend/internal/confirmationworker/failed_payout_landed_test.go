@@ -16,24 +16,16 @@ import (
 func TestAFailedPayoutWhoseOwnBytesLandIsNamedOnEveryFamily(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
-		network          treasuryNetwork
-		protocol, scheme string
-		coinType         int
-		hash             string
+		network        treasuryNetwork
+		protocol, hash string
 	}{
-		{tronTreasury, "tron", "bip44", 195, strings.Repeat("6d", 32)},
-		{xrplTreasury, "xrpl", "xrpl", 144, "0x" + strings.Repeat("6d", 32)},
-		{solanaTreasury, "solana", "ed25519", 501, "0x" + strings.Repeat("6d", 64)},
-		{taprootTreasury, "bitcoin", "bip86", 1, "0x" + strings.Repeat("6d", 32)},
+		{tronTreasury, "tron", strings.Repeat("6d", 32)},
+		{xrplTreasury, "xrpl", "0x" + strings.Repeat("6d", 32)},
+		{solanaTreasury, "solana", "0x" + strings.Repeat("6d", 64)},
+		{taprootTreasury, "bitcoin", "0x" + strings.Repeat("6d", 32)},
 	} {
 		t.Run(test.protocol, func(t *testing.T) {
 			f := seedTreasuryNetwork(t, test.network)
-			mustExec(t, f.db, `
-				INSERT INTO chain_signer_bindings (
-					blockchain_id, signer_profile, derivation_scheme, coin_type, main_address,
-					main_derivation_path, activated_at, created_by, change_reason
-				) VALUES (?, 'local', ?, ?, ?, 'm/0', now(), 'test', 'fixture')`,
-				f.blockchainID, test.scheme, test.coinType, f.network.treasury)
 			withdrawalID := uuid.New()
 			mustExec(t, f.db, `
 				INSERT INTO withdrawals (

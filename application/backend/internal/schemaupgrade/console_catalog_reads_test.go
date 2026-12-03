@@ -23,10 +23,6 @@ func TestTheConsoleListsEveryAssetsDeploymentsAsItsOwnRole(t *testing.T) {
 	f := seedBalanceFixture(t, "tron", "2b6653dc", "TConsoleCatalogTreasury0000000001")
 	token := f.tokenCoin(t, "USDC")
 	mustExec(t, f.db, `
-		INSERT INTO chain_asset_states (chain_asset_id, blockchain_id, state, reason_code)
-		SELECT ?, blockchain_id, 'pending_validation', 'admitted_pending_validation'
-		  FROM chain_asset_states WHERE chain_asset_id = ?`, token, f.assetID)
-	mustExec(t, f.db, `
 		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, created_by, change_reason)
 		VALUES (?, ?, 1, 'ops@example.com', 'sweep the native coin')`, f.assetID, f.blockchainID)
 	mainnetNetwork, mainnetAsset := catalogNetwork(t, f.db, "MAINNET")

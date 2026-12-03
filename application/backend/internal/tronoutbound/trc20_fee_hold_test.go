@@ -98,8 +98,7 @@ func TestATRC20PayoutChargedWithinItsFeeLimitAndBandwidthSettles(t *testing.T) {
 func (f adoptionFixture) seedTreasuryWallet(t *testing.T) uuid.UUID {
 	t.Helper()
 	metaID, walletID := uuid.New(), uuid.New()
-	mustExec(t, f.db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-		metaID, f.signer.Address(), f.blockchainID)
+	testutil.SeedCustodyRoot(t, f.db, metaID, f.blockchainID, f.signer.Address())
 	mustExec(t, f.db, `INSERT INTO wallets (id, address, meta_id, index, derivation_path)
 		VALUES (?, ?, ?, 0, 'm/44''/195''/0''/0/0')`, walletID, f.signer.Address(), metaID)
 	return walletID

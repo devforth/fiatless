@@ -36,7 +36,7 @@ func listingStateOf(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) listingSt
 	var state listingState
 	if err := db.Raw(`
 		SELECT (SELECT count(*) FROM asset_allowlist_revisions WHERE blockchain_id = ?) AS revisions,
-		       (SELECT count(*) FROM chain_asset_states WHERE blockchain_id = ?) AS assets,
+		       (SELECT count(*) FROM chain_assets WHERE blockchain_id = ?) AS assets,
 		       (SELECT count(*) FROM audit_events WHERE action = 'chain_asset.admit') AS audits
 	`, blockchainID, blockchainID).Scan(&state).Error; err != nil {
 		t.Fatal(err)

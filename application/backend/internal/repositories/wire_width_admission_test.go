@@ -55,14 +55,8 @@ func TestAPayoutPastItsChainsWireWidthIsRefusedAtRequestTime(t *testing.T) {
 					AmountModel: ledger.AmountModelAtomicInteger, Decimals: durablePtr(family.decimals),
 					Identity:           datatypes.JSON([]byte(`{"contract_address":"TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"}`)),
 					RegisteredRevision: 1,
-				}).Error; err != nil {
-					t.Fatal(err)
-				}
-				verified := int64(1)
-				if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
-					ChainAssetID: asset, BlockchainID: fixture.NetworkID, State: models.ChainAssetStateActive,
-					DepositEnabled: true, WithdrawEnabled: true, VerifiedPosition: &verified,
-					Verification: datatypes.JSON([]byte(`{"test":true}`)),
+					State:              models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
+					VerifiedPosition: new(int64(1)), Verification: datatypes.JSON([]byte(`{"test":true}`)),
 				}).Error; err != nil {
 					t.Fatal(err)
 				}

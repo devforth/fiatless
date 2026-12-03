@@ -558,12 +558,6 @@ func TestTheFirstCountOpensAnUnprovenXRPLTreasury(t *testing.T) {
 	if status := f.status(t, f.assetID); !status.Counted || status.Reason != nil {
 		t.Fatalf("status = %+v, want counted since the Count", status)
 	}
-	mustExec(t, f.db, `
-		INSERT INTO chain_signer_bindings (
-			blockchain_id, signer_profile, derivation_scheme, coin_type, main_address,
-			main_derivation_path, activated_at, created_by, change_reason
-		) VALUES (?, 'local', 'xrpl', 144, ?, 'm/44h/144h/0h/0/0', now(), 'test', 'fixture')`,
-		f.blockchainID, f.network.treasury)
 	handler := publicapi.NewTreasuryHandler(f.db, map[uuid.UUID]treasurycustody.PayoutCeiling{
 		f.blockchainID: {Fee: bigInt(12), TokenFee: bigInt(12), LedgerFee: bigInt(12)},
 	}, PostingPaths())

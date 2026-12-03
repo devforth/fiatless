@@ -327,8 +327,7 @@ Before funding the treasury, inspect any wallet namespace already attached to
 the UUID:
 
 ```sql
-SELECT meta.id AS wallet_meta_id, meta.main_wallet,
-       wallet.address, wallet.index, wallet.derivation_path
+SELECT meta.id AS wallet_meta_id, wallet.address, wallet.index, wallet.derivation_path
 FROM wallet_meta AS meta
 LEFT JOIN wallets AS wallet
   ON wallet.meta_id = meta.id

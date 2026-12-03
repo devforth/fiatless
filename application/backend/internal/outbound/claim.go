@@ -35,11 +35,9 @@ func ExecutionSource(assetPredicate string) string {
 		  JOIN chains AS chain ON chain.id = blockchain.chain_id AND chain.is_active
 		  JOIN chain_assets AS asset
 		    ON asset.id = withdrawal.chain_asset_id
-		   AND asset.blockchain_id = withdrawal.blockchain_id` + assetPredicate + `
-		  JOIN chain_asset_states AS asset_state
-		    ON asset_state.chain_asset_id = asset.id
-		   AND asset_state.state = 'active'
-		   AND (withdrawal.kind = 'sweep' OR asset_state.withdraw_enabled)
+		   AND asset.blockchain_id = withdrawal.blockchain_id
+		   AND asset.state = 'active'
+		   AND (withdrawal.kind = 'sweep' OR asset.withdraw_enabled)` + assetPredicate + `
 		  JOIN chain_assets AS native_asset
 		    ON native_asset.blockchain_id = withdrawal.blockchain_id
 		   AND native_asset.coin_id = chain.native_coin_id
@@ -52,16 +50,15 @@ func ExecutionSource(assetPredicate string) string {
 		   AND withdrawal.status = 'signing'
 		   AND withdrawal.lease_owner = ?
 		   AND withdrawal.lease_fencing_token = ?
-		   -- The asset's state before its policy, the order the policy doors lock them in.
+		   -- The asset before its policy, the order the policy doors lock them in.
 		   AND (withdrawal.kind <> 'sweep' OR EXISTS (
-		       SELECT 1 FROM chain_asset_states AS swept_state
+		       SELECT 1 FROM chain_assets AS swept
 		         JOIN chain_sweep_policies AS policy
-		           ON policy.chain_asset_id = swept_state.chain_asset_id
-		          AND policy.blockchain_id = swept_state.blockchain_id AND policy.enabled
-		        WHERE swept_state.chain_asset_id = withdrawal.chain_asset_id
-		          AND swept_state.blockchain_id = withdrawal.blockchain_id
+		           ON policy.chain_asset_id = swept.id AND policy.blockchain_id = swept.blockchain_id AND policy.enabled
+		        WHERE swept.id = withdrawal.chain_asset_id AND swept.blockchain_id = withdrawal.blockchain_id
 		          FOR SHARE))
-		 FOR SHARE OF withdrawal, asset, asset_state, native_asset, signer
+		 FOR SHARE OF withdrawal, asset, signer
+		 FOR KEY SHARE OF native_asset
 	`
 }
 

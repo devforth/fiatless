@@ -337,19 +337,15 @@ func (h *Handler) ListAssets(w http.ResponseWriter, r *http.Request) error {
 	assets := make([]Asset, 0)
 	result := h.db.WithContext(r.Context()).Raw(`
 		SELECT asset.id, asset.asset_key, asset.standard, coin.symbol, coin.name,
-		       state.state, COALESCE(policy.enabled AND state.state = 'active', false) AS sweep_enabled,
-		       state.updated_at,
+		       asset.state, COALESCE(policy.enabled AND asset.state = 'active', false) AS sweep_enabled,
+		       asset.updated_at,
 		       policy.minimum_sweep_amount::text AS minimum_sweep_amount,
 		       policy.retain_amount::text AS retain_amount,
 		       CASE WHEN policy.created_by = ? THEN 'default' WHEN policy.created_by IS NOT NULL THEN 'set' END
 		           AS source,
-		       EXISTS (SELECT 1 FROM chain_sweep_declines AS decline WHERE decline.chain_asset_id = asset.id)
-		           AS declined
+		       COALESCE(NOT policy.enabled, false) AS declined
 		  FROM chain_assets AS asset
 		  JOIN coins AS coin ON coin.id = asset.coin_id
-		  JOIN chain_asset_states AS state
-		    ON state.chain_asset_id = asset.id
-		   AND state.blockchain_id = asset.blockchain_id
 		  LEFT JOIN chain_sweep_policies AS policy ON policy.chain_asset_id = asset.id
 		 WHERE asset.blockchain_id = ?
 		 ORDER BY (asset.standard <> 'native'), coin.symbol, asset.asset_key

@@ -58,8 +58,7 @@ func seedOutflowIncident(t *testing.T, fixture storeFixture, destination, amount
 			effect.raw)
 	}
 	meta, wallet := uuid.New(), uuid.New()
-	testutil.MustExec(t, db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id, last_index) VALUES (?, 'main', ?, 0)`,
-		meta, network)
+	testutil.SeedCustodyRoot(t, db, meta, network, "main")
 	testutil.MustExec(t, db, `INSERT INTO wallets (id, address, meta_id, index, derivation_path)
 		VALUES (?, ?, ?, 0, 'm/44''/60''/0''/0/0')`, wallet, testSignerAddress, meta)
 	incident := uuid.New()

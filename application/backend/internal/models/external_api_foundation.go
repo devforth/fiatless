@@ -126,7 +126,7 @@ func (s ProjectTransactionSource) Valid() bool {
 		s == ProjectTransactionSourceSweep
 }
 
-// Maps chain_assets; Decimals is nil for an XRPL issued asset (xrpl_decimal).
+// Maps chain_assets; Decimals is nil for an XRPL issued asset (xrpl_decimal). Only State and what follows it changes.
 type CanonicalAsset struct {
 	ID                 uuid.UUID `gorm:"type:uuid;primaryKey"`
 	CoinID             uuid.UUID `gorm:"type:uuid"`
@@ -138,23 +138,16 @@ type CanonicalAsset struct {
 	Identity           datatypes.JSON `gorm:"type:jsonb;not null"`
 	RegisteredRevision int64
 	CreatedAt          time.Time
+	State              ChainAssetLifecycleState
+	ReasonCode         *string
+	DepositEnabled     bool
+	WithdrawEnabled    bool
+	VerifiedPosition   *int64
+	Verification       datatypes.JSON `gorm:"type:jsonb;not null"`
+	UpdatedAt          time.Time
 }
 
 func (CanonicalAsset) TableName() string { return "chain_assets" }
-
-type ChainAssetState struct {
-	ChainAssetID     uuid.UUID `gorm:"type:uuid;primaryKey"`
-	BlockchainID     uuid.UUID `gorm:"type:uuid"`
-	State            ChainAssetLifecycleState
-	ReasonCode       *string
-	DepositEnabled   bool
-	WithdrawEnabled  bool
-	VerifiedPosition *int64
-	Verification     datatypes.JSON `gorm:"type:jsonb;not null"`
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
-	Asset            CanonicalAsset `gorm:"foreignKey:ChainAssetID,BlockchainID;references:ID,BlockchainID"`
-}
 
 type DepositWallet struct {
 	ID                        uuid.UUID `gorm:"type:uuid;primaryKey"`

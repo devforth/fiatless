@@ -128,7 +128,7 @@ func TestXRPLComposesTheConsolidationLaneAndItsSchedule(t *testing.T) {
 
 	// Quarantine keeps the policy row, and the lane composes with nothing to plan or advertise.
 	if err := db.Exec(`
-		UPDATE chain_asset_states
+		UPDATE chain_assets
 		   SET state = 'quarantined', reason_code = 'test_quarantine',
 		       deposit_enabled = false, withdraw_enabled = false,
 		       updated_at = clock_timestamp()
@@ -328,11 +328,10 @@ func enterXRPLNativeSweepPolicy(t *testing.T, db *gorm.DB, networkID uuid.UUID) 
 		INSERT INTO chain_sweep_policies (
 			chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount,
 			created_by, change_reason)
-		SELECT state.chain_asset_id, state.blockchain_id, 0.000001, 0.5,
+		SELECT asset.id, asset.blockchain_id, 0.000001, 0.5,
 		       'xrpl-sweep-test', 'fixture'
-		  FROM chain_asset_states AS state
-		  JOIN chain_assets AS asset ON asset.id = state.chain_asset_id
-		 WHERE state.blockchain_id = ? AND asset.standard = 'native'`,
+		  FROM chain_assets AS asset
+		 WHERE asset.blockchain_id = ? AND asset.standard = 'native'`,
 		networkID).Error; err != nil {
 		t.Fatalf("enter the XRPL native sweep policy: %v", err)
 	}

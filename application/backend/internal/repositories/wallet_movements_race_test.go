@@ -55,8 +55,7 @@ func testTwoWritersOnOneMovement(t *testing.T, first, second, outcome string) {
 			network).Row().Scan(&policy, &version); err != nil {
 			t.Fatal(err)
 		}
-		testutil.MustExec(t, db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-			meta, address, network)
+		testutil.SeedCustodyRoot(t, db, meta, network, address)
 		testutil.MustExec(t, db, `
 			INSERT INTO wallets (id, address, meta_id, "index", derivation_path) VALUES (?, ?, ?, 0, 'm/0/0')`,
 			wallet, address, meta)

@@ -100,7 +100,7 @@ type treasuryAsset struct {
 	Decimals uint32  `gorm:"column:decimals"`
 }
 
-// The main wallet and its active assets: native first, then the tokens of one standard that name their key.
+// The bound treasury and its active assets: native first, then the tokens of one standard that name their key.
 func loadTreasury(
 	ctx context.Context, db *gorm.DB, networkID uuid.UUID, standard, tokenKey string,
 ) (string, []treasuryAsset, error) {
@@ -112,13 +112,11 @@ func loadTreasury(
 		Decimals uint32    `gorm:"column:decimals"`
 	}
 	if err := db.WithContext(ctx).Raw(`
-		SELECT meta.main_wallet AS treasury, asset.id, asset.standard = 'native' AS native,
+		SELECT bound.main_address AS treasury, asset.id, asset.standard = 'native' AS native,
 		       asset.identity ->> ? AS token, asset.decimals
-		  FROM wallet_meta AS meta
-		  JOIN chain_assets AS asset ON asset.blockchain_id = meta.blockchain_id
-		  JOIN chain_asset_states AS state
-		    ON state.chain_asset_id = asset.id AND state.blockchain_id = asset.blockchain_id
-		 WHERE meta.blockchain_id = ? AND state.state = 'active'
+		  FROM chain_signer_bindings AS bound
+		  JOIN chain_assets AS asset ON asset.blockchain_id = bound.blockchain_id
+		 WHERE bound.blockchain_id = ? AND asset.state = 'active'
 		   AND (asset.standard = 'native' OR (asset.standard = ? AND asset.identity ->> ? IS NOT NULL))
 		 ORDER BY asset.standard <> 'native', asset.id`,
 		tokenKey, networkID, standard, tokenKey).Scan(&rows).Error; err != nil {

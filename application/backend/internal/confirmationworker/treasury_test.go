@@ -1065,12 +1065,7 @@ func TestOnlyFamiliesWhoseTreasuryHistoryCertifiesPost(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			f := seedTreasuryNetwork(t, test.network)
 			if test.binding != "" {
-				mustExec(t, f.db, `
-					INSERT INTO chain_signer_bindings (
-						blockchain_id, signer_profile, derivation_scheme, coin_type, main_address,
-						main_derivation_path, activated_at, created_by, change_reason
-					) VALUES (?, 'local', 'bip44', 195, ?, 'm/44h/195h/0h/0/0', now(), 'test', 'fixture')`,
-					f.blockchainID, test.binding)
+				f.bound(t, "bip44", test.binding)
 			}
 			credit, _ := f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{
 				{address: f.network.treasury, amount: "1"},

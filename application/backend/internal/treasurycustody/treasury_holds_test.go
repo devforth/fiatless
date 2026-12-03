@@ -19,10 +19,6 @@ func TestPayableHoldsBackOnlyWhatTheTreasuryPays(t *testing.T) {
 			treasury := map[string]string{"eip155": "0x" + "a1", "tron": "THoldsTreasury", "xrpl": "rHoldsTreasury",
 				"solana": "HoldsTreasury"}[namespace]
 			n := seedTotalsNetwork(t, namespace, treasury, []string{treasury + "Deposit"}, treasury+"Stranger", 3)
-			testutil.MustExec(t, n.db, `
-				INSERT INTO chain_signer_bindings (blockchain_id, signer_profile, derivation_scheme, coin_type,
-				    main_address, main_derivation_path, activated_at, created_by, change_reason, created_at)
-				VALUES (?, 'local', 'bip44', 0, ?, 'm/0/0', now(), 'test', 'holds test', now())`, n.network, treasury)
 			holdFor(t, n, "payout", "2")
 			holdFor(t, n, "sweep", "3")
 			var rows []overviewRow

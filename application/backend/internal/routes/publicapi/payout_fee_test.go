@@ -110,8 +110,7 @@ func TestAPayoutFeeEstimateNamesTheFeeAndWhatTheTreasuryNeeds(t *testing.T) {
 	}
 
 	// Once the treasury is read, what it holds of the native asset stands beside what it needs.
-	testutil.MustExec(t, owner, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-		uuid.New(), testBitcoinSignetP2WPKH, network)
+	testutil.SeedCustodyRoot(t, owner, uuid.New(), network, testBitcoinSignetP2WPKH)
 	testutil.MustExec(t, owner, `
 		INSERT INTO treasury_custody (blockchain_id, chain_asset_id, position, source, treasury_balance)
 		VALUES (?, ?, 7, 'node', 0.05)`, network, assetID)

@@ -191,11 +191,12 @@ func seedTreasuryWalletOf(t *testing.T, db *gorm.DB, transactionID uuid.UUID, de
 	t.Helper()
 	metaID := uuid.New()
 	mustExec(t, db, `
-		INSERT INTO wallet_meta (id, main_wallet, blockchain_id)
-		SELECT ?, sender_address, blockchain_id FROM chain_transactions WHERE id = ?`, metaID, transactionID)
+		INSERT INTO wallet_meta (id, blockchain_id)
+		SELECT ?, blockchain_id FROM chain_transactions WHERE id = ?`, metaID, transactionID)
 	mustExec(t, db, `
 		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
-		SELECT ?, main_wallet, id, 0, ?, now(), now() FROM wallet_meta WHERE id = ?`, uuid.New(), derivationPath, metaID)
+		SELECT ?, sender_address, ?, 0, ?, now(), now() FROM chain_transactions WHERE id = ?`,
+		uuid.New(), metaID, derivationPath, transactionID)
 }
 
 func transactionIncidents(t *testing.T, db *gorm.DB, transactionID uuid.UUID) string {

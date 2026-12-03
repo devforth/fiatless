@@ -364,8 +364,7 @@ func (lane consumedNonceLane) failThroughTheDoor(t *testing.T) (ops.FailedConsum
 func (lane consumedNonceLane) nameTheTreasuryWallet(t *testing.T) {
 	t.Helper()
 	metaID, treasury := uuid.New(), strings.ToLower(lane.payoutNode.treasury.Hex())
-	testutil.MustExec(t, lane.db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-		metaID, treasury, lane.blockchainID)
+	testutil.SeedCustodyRoot(t, lane.db, metaID, lane.blockchainID, treasury)
 	testutil.MustExec(t, lane.db, `INSERT INTO wallets (id, address, meta_id, index, derivation_path)
 		VALUES (?, ?, ?, 0, 'm/44''/60''/0''/0/0')`, uuid.New(), treasury, metaID)
 }
@@ -423,8 +422,7 @@ func TestAPayoutTheChainFailedRaisesNoLandingIncident(t *testing.T) {
 	t.Parallel()
 	payout := settleAnEIP1559PayoutAs(t, true)
 	metaID := uuid.New()
-	testutil.MustExec(t, payout.db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-		metaID, payout.lane.sender, payout.lane.blockchainID)
+	testutil.SeedCustodyRoot(t, payout.db, metaID, payout.lane.blockchainID, payout.lane.sender)
 	testutil.MustExec(t, payout.db, `INSERT INTO wallets (id, address, meta_id, index, derivation_path)
 		VALUES (?, ?, ?, 0, 'm/44''/60''/0''/0/0')`, uuid.New(), payout.lane.sender, metaID)
 	payout.reorg(t, 1)

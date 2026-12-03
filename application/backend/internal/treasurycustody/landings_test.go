@@ -98,9 +98,10 @@ func TestAReadingWaitsForEachLandedPayoutUntilItSettles(t *testing.T) {
 	token := uuid.New()
 	testutil.MustExec(t, n.db, `
 		INSERT INTO chain_assets (
-			id, blockchain_id, asset_key, standard, amount_model, decimals, identity, registered_revision, coin_id)
+			id, blockchain_id, asset_key, standard, amount_model, decimals, identity, registered_revision, coin_id,
+			state, reason_code)
 		SELECT ?, blockchain_id, 'tron_trc20:TLandingsToken000000000000000001', 'tron_trc20', amount_model, decimals,
-		       '{}', registered_revision, coin_id
+		       '{}', registered_revision, coin_id, 'pending_validation', 'test'
 		  FROM chain_assets WHERE id = ?`, token, n.native)
 
 	testutil.WithPostgresRole(t, n.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {

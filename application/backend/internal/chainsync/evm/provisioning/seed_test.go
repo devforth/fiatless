@@ -77,13 +77,13 @@ func TestSeedEVMCanonicalSatisfiesRuntimeStartupLoaders(t *testing.T) {
 			t.Fatalf("native decoder: %v", err)
 		}
 
-		// Claim joins chain_asset_states, so the native asset must be provisioned withdrawable.
-		var state models.ChainAssetState
-		if err := db.First(&state, "chain_asset_id = ?", wantAsset).Error; err != nil {
-			t.Fatalf("load asset state: %v", err)
+		// A claim reads the asset's own state, so the native asset must be provisioned withdrawable.
+		var native models.CanonicalAsset
+		if err := db.First(&native, "id = ?", wantAsset).Error; err != nil {
+			t.Fatalf("load the native asset: %v", err)
 		}
-		if state.State != models.ChainAssetStateActive || !state.WithdrawEnabled || !state.DepositEnabled {
-			t.Fatalf("asset state = %+v, want active + deposit/withdraw enabled", state)
+		if native.State != models.ChainAssetStateActive || !native.WithdrawEnabled || !native.DepositEnabled {
+			t.Fatalf("native asset = %+v, want active + deposit/withdraw enabled", native)
 		}
 	}
 }
@@ -109,7 +109,6 @@ func TestSeedEVMCanonicalIsIdempotent(t *testing.T) {
 		{"chain_runtime_identities", &models.ChainRuntimeIdentity{}},
 		{"asset_allowlist_revisions", &models.AssetAllowlistRevision{}},
 		{"chain_assets", &models.CanonicalAsset{}},
-		{"chain_asset_states", &models.ChainAssetState{}},
 		{"confirmation_policies", &models.ConfirmationPolicy{}},
 		{"confirmation_policy_heads", &models.ConfirmationPolicyHead{}},
 	} {

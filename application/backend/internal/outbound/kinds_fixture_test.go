@@ -66,14 +66,11 @@ func newKindsFixture(t *testing.T) *kindsFixture {
 		tokenCoin, "usdt-"+suffix)
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_assets (
-			id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals, identity, registered_revision
-		) VALUES (?, ?, ?, ?, 'tron_trc20', 'atomic_integer', 6, jsonb_build_object('contract_address', ?::text), 1)`,
+			id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals, identity, registered_revision,
+			state, deposit_enabled, withdraw_enabled, verified_position
+		) VALUES (?, ?, ?, ?, 'tron_trc20', 'atomic_integer', 6, jsonb_build_object('contract_address', ?::text), 1,
+		          'active', true, true, 0)`,
 		f.token, f.network, tokenCoin, "tron:trc20:"+kindsToken, kindsToken)
-	testutil.MustExec(t, db, `
-		INSERT INTO chain_asset_states (
-			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
-			verified_position, verification
-		) VALUES (?, ?, 'active', true, true, 0, '{"source":"test"}'::jsonb)`, f.token, f.network)
 	f.nativeAccount, f.tokenAccount = f.fund(t, f.native), f.fund(t, f.token)
 	for _, asset := range []uuid.UUID{f.native, f.token} {
 		testutil.MustExec(t, db, `
@@ -168,10 +165,10 @@ func (f *kindsFixture) insert(t *testing.T, db *gorm.DB, row kindsRow) uuid.UUID
 			id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
 			max_fee_atomic, after_withdrawal_id, amount, destination_type, destination_address,
 			fee_policy, status, attempt_count, requested_by, created_at, updated_at, external_id
-		) SELECT ?, state.blockchain_id, state.chain_asset_id, ?, ?, ?,
+		) SELECT ?, asset.blockchain_id, asset.id, ?, ?, ?,
 		         ?::numeric, ?, ?::numeric, 'address', ?, 'normal', 'queued', ?, 'kinds-test',
 		         clock_timestamp(), clock_timestamp(), CASE WHEN ? = 'payout' THEN gen_random_uuid()::text END
-		    FROM chain_asset_states AS state WHERE state.chain_asset_id = ?`,
+		    FROM chain_assets AS asset WHERE asset.id = ?`,
 		id, string(row.kind), nullable(row.source), text(row.sourceAddress), text(row.maxFee), nullable(row.after),
 		row.amount, row.destination, row.attempts, string(row.kind), row.asset)
 	return id

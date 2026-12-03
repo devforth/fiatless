@@ -318,26 +318,17 @@ func insertAdmittedAsset(
 	now time.Time,
 ) error {
 	assetKey := asset.Asset.Key().String()
+	reason := "admitted_pending_validation"
 	if err := tx.Create(&models.CanonicalAsset{
 		ID: chainAssetID, CoinID: asset.CoinID, BlockchainID: asset.BlockchainID,
 		AssetKey:    assetKey,
 		Standard:    models.AssetStandard(asset.Asset.Standard().String()),
 		AmountModel: asset.AmountModel, Decimals: admittedDecimals(asset),
 		Identity: datatypes.JSON(asset.Asset.IdentityJSON()), RegisteredRevision: revision,
-		CreatedAt: now,
+		CreatedAt: now, State: models.ChainAssetStatePendingValidation, ReasonCode: &reason,
+		Verification: datatypes.JSON([]byte(`{"source":"asset_admission_v1"}`)), UpdatedAt: now,
 	}).Error; err != nil {
 		return fmt.Errorf("create canonical asset %s: %w", assetKey, err)
-	}
-
-	reason := "admitted_pending_validation"
-	if err := tx.Create(&models.ChainAssetState{
-		ChainAssetID: chainAssetID, BlockchainID: asset.BlockchainID,
-		State: models.ChainAssetStatePendingValidation, ReasonCode: &reason,
-		DepositEnabled: false, WithdrawEnabled: false,
-		Verification: datatypes.JSON([]byte(`{"source":"asset_admission_v1"}`)),
-		CreatedAt:    now, UpdatedAt: now,
-	}).Error; err != nil {
-		return fmt.Errorf("create chain asset state %s: %w", assetKey, err)
 	}
 	return nil
 }

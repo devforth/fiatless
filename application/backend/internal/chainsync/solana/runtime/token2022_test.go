@@ -75,6 +75,7 @@ func publishRevisionWithTokens(
 			AssetKey: token.assetKey, Standard: token.standard,
 			AmountModel: ledger.AmountModelAtomicInteger, Decimals: &decimals,
 			Identity: datatypes.JSON(token.identity), RegisteredRevision: 2,
+			State: models.ChainAssetStateActive, VerifiedPosition: new(int64), Verification: datatypes.JSON("{}"),
 		}).Error; err != nil {
 			t.Fatalf("register %s asset: %v", token.standard, err)
 		}

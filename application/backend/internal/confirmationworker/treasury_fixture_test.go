@@ -130,8 +130,7 @@ func seedTreasuryNetwork(t *testing.T, network treasuryNetwork) *treasuryFixture
 		) VALUES (?, ?, ?, ?, ?, ?, 1, 1, ?, ?, now() - interval '1 hour', now(), false, 0)`,
 		uuid.New(), f.blockchainID, f.stream, treasuryProcessedPosition+1, head,
 		f.blockHash(treasuryProcessedPosition), treasuryProcessedPosition, f.blockHash(treasuryProcessedPosition))
-	mustExec(t, db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-		f.metaID, network.treasury, f.blockchainID)
+	testutil.SeedCustodyRoot(t, db, f.metaID, f.blockchainID, network.treasury)
 	mustExec(t, db, `
 		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 0, 'm/44h/0h/0h/0/0', now(), now()), (?, ?, ?, 1, 'm/44h/0h/0h/0/1', now(), now())`,
@@ -142,6 +141,15 @@ func seedTreasuryNetwork(t *testing.T, network treasuryNetwork) *treasuryFixture
 	}
 	f.processor = processor
 	return f
+}
+
+// Binds the signer to another address, or another scheme, than its root's main wallet has.
+func (f *treasuryFixture) bound(t *testing.T, scheme, address string) {
+	t.Helper()
+	testutil.WithTriggersDisabled(t, f.db, "chain_signer_bindings", func(tx *gorm.DB) {
+		mustExec(t, tx, `UPDATE chain_signer_bindings SET derivation_scheme = ?, main_address = ? WHERE blockchain_id = ?`,
+			scheme, address, f.blockchainID)
+	})
 }
 
 func (f *treasuryFixture) blockHash(position int64) string {
@@ -580,8 +588,9 @@ func (f *treasuryFixture) token(t *testing.T, key string, revision int64) uuid.U
 	}
 	mustExec(t, f.db, `
 		INSERT INTO chain_assets (
-			id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals, identity, registered_revision
-		) VALUES (?, ?, ?, ?, 'tron_trc20', 'atomic_integer', 6, jsonb_build_object('contract_address', ?::text), ?)`,
+			id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals, identity, registered_revision,
+			state, reason_code
+		) VALUES (?, ?, ?, ?, 'tron_trc20', 'atomic_integer', 6, jsonb_build_object('contract_address', ?::text), ?, 'pending_validation', 'test')`,
 		id, f.blockchainID, f.coinID, key, key, revision)
 	return id
 }

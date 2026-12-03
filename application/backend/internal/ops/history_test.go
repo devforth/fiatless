@@ -249,7 +249,6 @@ func seedHistoryOpsNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
 	now := time.Now().UTC().Add(-time.Second)
 	coinID, chainID, networkID, assetID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	decimals := 9
-	verified := int64(1)
 	for _, row := range []any{
 		&models.Coin{ID: coinID, Code: "hist-" + coinID.String(), Name: "History",
 			Symbol: "HIS"},
@@ -265,12 +264,9 @@ func seedHistoryOpsNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
 			AssetKey: "native", Standard: models.AssetStandardNative,
 			AmountModel: "atomic_integer", Decimals: &decimals,
 			Identity:           datatypes.JSON([]byte(`{"kind":"native"}`)),
-			RegisteredRevision: 1, CreatedAt: now},
-		// The requested-asset trigger reads chain_asset_states; without an active deposit-enabled row it refuses misleadingly.
-		&models.ChainAssetState{ChainAssetID: assetID, BlockchainID: networkID,
+			RegisteredRevision: 1, CreatedAt: now,
 			State: models.ChainAssetStateActive, DepositEnabled: true,
-			VerifiedPosition: &verified,
-			Verification:     datatypes.JSON([]byte(`{"test":true}`))},
+			VerifiedPosition: new(int64(1)), Verification: datatypes.JSON([]byte(`{"test":true}`))},
 	} {
 		if err := db.Omit(clause.Associations).Create(row).Error; err != nil {
 			t.Fatalf("seed %T: %v", row, err)
@@ -302,11 +298,7 @@ func seedHistoryOpsWallet(
 	}
 	if metaID == uuid.Nil {
 		metaID = uuid.New()
-		if err := db.Omit(clause.Associations).Create(&models.WalletMeta{
-			ID: metaID, MainWallet: address, BlockchainID: networkID,
-		}).Error; err != nil {
-			t.Fatalf("seed wallet meta: %v", err)
-		}
+		testutil.SeedCustodyRoot(t, db, metaID, networkID, address)
 	}
 	if err := db.Omit(clause.Associations).Create(&models.Wallet{
 		ID: walletID, Address: address, MetaID: metaID, Index: uint32(siblings) + 1,

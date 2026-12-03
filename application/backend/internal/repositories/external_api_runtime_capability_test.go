@@ -276,18 +276,10 @@ func seedRuntimeCapabilityStandards(
 			AmountModel: amountModel, Decimals: decimals,
 			Identity:           identity,
 			RegisteredRevision: 1,
+			State:              models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
+			VerifiedPosition: new(int64(1)), Verification: datatypes.JSON([]byte(`{"fixture":true}`)),
 		}).Error; err != nil {
 			t.Fatalf("seed %s runtime-capability asset: %v", standard, err)
-		}
-		verifiedPosition := int64(1)
-		if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
-			ChainAssetID: assetID, BlockchainID: fixture.NetworkID,
-			State: models.ChainAssetStateActive, DepositEnabled: true,
-			WithdrawEnabled:  true,
-			VerifiedPosition: &verifiedPosition,
-			Verification:     datatypes.JSON([]byte(`{"fixture":true}`)),
-		}).Error; err != nil {
-			t.Fatalf("seed %s runtime-capability state: %v", standard, err)
 		}
 		assets[standard] = assetID
 	}
@@ -426,17 +418,9 @@ func seedSweepEnabledERC20(
 		AmountModel: ledger.AmountModelAtomicInteger, Decimals: durablePtr(6),
 		Identity:           datatypes.JSON([]byte(`{"fixture":"asset-exact"}`)),
 		RegisteredRevision: 1,
+		State:              models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
+		VerifiedPosition: new(int64(1)), Verification: datatypes.JSON([]byte(`{"fixture":true}`)),
 	}).Error; err != nil {
 		t.Fatalf("seed %s: %v", assetKey, err)
-	}
-	verifiedPosition := int64(1)
-	if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
-		ChainAssetID: assetID, BlockchainID: fixture.NetworkID,
-		State: models.ChainAssetStateActive, DepositEnabled: true,
-		WithdrawEnabled:  true,
-		VerifiedPosition: &verifiedPosition,
-		Verification:     datatypes.JSON([]byte(`{"fixture":true}`)),
-	}).Error; err != nil {
-		t.Fatalf("seed %s state: %v", assetKey, err)
 	}
 }

@@ -206,6 +206,8 @@ func seedRaceTronNetwork(t *testing.T, db *gorm.DB, confirmations int64) (networ
 		Standard: models.AssetStandardNative, AmountModel: ledger.AmountModelAtomicInteger,
 		Decimals: &decimals, Identity: datatypes.JSON([]byte(`{"kind":"native"}`)),
 		RegisteredRevision: 1, CreatedAt: now,
+		State: models.ChainAssetStateActive, DepositEnabled: true,
+		VerifiedPosition: new(int64(1)), Verification: datatypes.JSON([]byte(`{"test":true}`)),
 	})
 	policyID := uuid.New()
 	mustSeed(t, db, &models.ConfirmationPolicy{
@@ -216,13 +218,6 @@ func seedRaceTronNetwork(t *testing.T, db *gorm.DB, confirmations int64) (networ
 	mustSeed(t, db, &models.ConfirmationPolicyHead{
 		BlockchainID: networkID, PolicyID: policyID, PolicyVersion: 1,
 		CreatedAt: now,
-	})
-	verified := int64(1)
-	mustSeed(t, db, &models.ChainAssetState{
-		ChainAssetID: assetID, BlockchainID: networkID,
-		State: models.ChainAssetStateActive, DepositEnabled: true,
-		VerifiedPosition: &verified,
-		Verification:     datatypes.JSON([]byte(`{"test":true}`)),
 	})
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_runtime_identities (blockchain_id, namespace, reference, activated_at, created_by, change_reason)

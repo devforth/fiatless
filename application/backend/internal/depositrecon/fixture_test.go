@@ -85,15 +85,12 @@ func seedConfirming(t *testing.T, confirmations int64) *fixture {
 	}
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_assets (
-			id, blockchain_id, asset_key, standard, amount_model, decimals, identity, registered_revision, coin_id
-		) VALUES (?, ?, ?, 'evm_erc20', 'atomic_integer', 6, jsonb_build_object('contract_address', ?::text), 1, ?)`,
+			id, blockchain_id, asset_key, standard, amount_model, decimals, identity, registered_revision, coin_id,
+			state, deposit_enabled, verified_position
+		) VALUES (?, ?, ?, 'evm_erc20', 'atomic_integer', 6, jsonb_build_object('contract_address', ?::text), 1, ?,
+		          'active', true, 0)`,
 		f.token, f.network, "evm_erc20:"+strings.ToLower(tokenContract), strings.ToLower(tokenContract), tokenCoinID)
-	testutil.MustExec(t, db, `
-		INSERT INTO chain_asset_states (
-			chain_asset_id, blockchain_id, state, verified_position, verification, deposit_enabled
-		) VALUES (?, ?, 'active', 0, '{"source":"test"}', true)`, f.token, f.network)
-	testutil.MustExec(t, db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-		f.metaID, treasuryAddress, f.network)
+	testutil.SeedCustodyRoot(t, db, f.metaID, f.network, treasuryAddress)
 	testutil.MustExec(t, db, `
 		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 0, 'm/44h/60h/0h/0/0', now(), now())`, uuid.New(), treasuryAddress, f.metaID)
@@ -121,7 +118,7 @@ func (f *fixture) addDepositWalletWithID(t *testing.T, id uuid.UUID, address, hi
 		id, f.network, id, fmt.Sprintf("customer-%d", f.wallet), address, history, history)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
-		SELECT ?, blockchain_id, chain_asset_id FROM chain_asset_states WHERE chain_asset_id = ?`,
+		SELECT ?, blockchain_id, id FROM chain_assets WHERE id = ?`,
 		id, f.token)
 	return id
 }
@@ -342,13 +339,11 @@ func (f *fixture) addToken(t *testing.T, state string, requested bool) uuid.UUID
 		coinID, "oth-"+id.String()[:8])
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_assets (
-			id, blockchain_id, asset_key, standard, amount_model, decimals, identity, registered_revision, coin_id
-		) VALUES (?, ?, ?, 'evm_erc20', 'atomic_integer', 6, jsonb_build_object('contract_address', ?::text), 1, ?)`,
+			id, blockchain_id, asset_key, standard, amount_model, decimals, identity, registered_revision, coin_id,
+			state, deposit_enabled, verified_position
+		) VALUES (?, ?, ?, 'evm_erc20', 'atomic_integer', 6, jsonb_build_object('contract_address', ?::text), 1, ?,
+		          'active', true, 0)`,
 		id, f.network, "evm_erc20:"+contract, contract, coinID)
-	testutil.MustExec(t, f.db, `
-		INSERT INTO chain_asset_states (
-			chain_asset_id, blockchain_id, state, verified_position, verification, deposit_enabled
-		) VALUES (?, ?, 'active', 0, '{"source":"test"}', true)`, id, f.network)
 	if requested {
 		testutil.MustExec(t, f.db, `
 			INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
@@ -356,8 +351,8 @@ func (f *fixture) addToken(t *testing.T, state string, requested bool) uuid.UUID
 	}
 	if state != "active" {
 		testutil.MustExec(t, f.db, `
-			UPDATE chain_asset_states SET state = ?, reason_code = 'recon_test', deposit_enabled = false
-			 WHERE chain_asset_id = ?`, state, id)
+			UPDATE chain_assets SET state = ?, reason_code = 'recon_test', deposit_enabled = false
+			 WHERE id = ?`, state, id)
 	}
 	return id
 }

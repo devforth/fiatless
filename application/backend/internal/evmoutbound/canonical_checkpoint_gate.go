@@ -207,22 +207,16 @@ func lockCanonicalSendAdmission(tx *gorm.DB, request CanonicalSendRequest) (cano
 		   AND asset.standard IN ('native', 'evm_erc20')
 		   AND asset.amount_model = 'atomic_integer'
 		   AND asset.decimals IS NOT NULL
-		  JOIN chain_asset_states AS asset_state
-		    ON asset_state.chain_asset_id = asset.id
-		   AND asset_state.blockchain_id = asset.blockchain_id
-		   AND asset_state.state = 'active'
-		   AND (withdrawal.kind = 'sweep' OR asset_state.withdraw_enabled)
+		   AND asset.state = 'active'
+		   AND (withdrawal.kind = 'sweep' OR asset.withdraw_enabled)
 		  JOIN chain_assets AS native_asset
 		    ON native_asset.blockchain_id = withdrawal.blockchain_id
 		   AND native_asset.coin_id = configured_chain.native_coin_id
 		   AND native_asset.standard = 'native'
 		   AND native_asset.amount_model = 'atomic_integer'
 		   AND native_asset.decimals IS NOT NULL
-		  JOIN chain_asset_states AS native_state
-		    ON native_state.chain_asset_id = native_asset.id
-		   AND native_state.blockchain_id = native_asset.blockchain_id
-		   AND native_state.state = 'active'
-		   AND (withdrawal.kind = 'sweep' OR native_state.withdraw_enabled)
+		   AND native_asset.state = 'active'
+		   AND (withdrawal.kind = 'sweep' OR native_asset.withdraw_enabled)
 		  JOIN withdrawal_reservations AS fee
 		    ON fee.id = ?
 		   AND fee.reservation_token = ?
@@ -257,14 +251,12 @@ func lockCanonicalSendAdmission(tx *gorm.DB, request CanonicalSendRequest) (cano
 		   AND withdrawal.status = 'signing'
 		   AND withdrawal.tx_hash IS NULL
 		   AND withdrawal.broadcast_at IS NULL
-		   -- As outbound.ExecutionSource holds it: the asset's state, then its enabled policy row.
+		   -- As outbound.ExecutionSource holds it: the asset, then its enabled policy row.
 		   AND (withdrawal.kind <> 'sweep' OR EXISTS (
-		       SELECT 1 FROM chain_asset_states AS swept_state
+		       SELECT 1 FROM chain_assets AS swept
 		         JOIN chain_sweep_policies AS policy
-		           ON policy.chain_asset_id = swept_state.chain_asset_id
-		          AND policy.blockchain_id = swept_state.blockchain_id AND policy.enabled
-		        WHERE swept_state.chain_asset_id = withdrawal.chain_asset_id
-		          AND swept_state.blockchain_id = withdrawal.blockchain_id
+		           ON policy.chain_asset_id = swept.id AND policy.blockchain_id = swept.blockchain_id AND policy.enabled
+		        WHERE swept.id = withdrawal.chain_asset_id AND swept.blockchain_id = withdrawal.blockchain_id
 		          FOR SHARE))
 		   AND (
 		       configured_chain.code IN ('ethereum', 'bsc') OR
@@ -307,9 +299,8 @@ func lockCanonicalSendAdmission(tx *gorm.DB, request CanonicalSendRequest) (cano
 		        WHERE active_hold.withdrawal_id = withdrawal.id
 		          AND active_hold.status = 'active'
 		   ) = CASE WHEN withdrawal.kind = 'sweep' THEN 1 ELSE 2 END
-		 FOR SHARE OF configured_chain, runtime, signer, asset, asset_state,
-		              native_asset, native_state, withdrawal, intent, allocation, nonce_state,
-		              attempt, fee
+		 FOR SHARE OF configured_chain, runtime, signer, asset, native_asset, withdrawal, intent, allocation,
+		              nonce_state, attempt, fee
 	`, broadcastAttemptDeferredSafeContext, request.FeeReservationID, request.FeeReservationToken,
 		request.MaximumFeeAmount, request.BroadcastAttemptID, request.BroadcastAttemptToken,
 		request.SignedTransactionIntentID, request.WithdrawalID, request.BlockchainID,

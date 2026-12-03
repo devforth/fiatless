@@ -70,13 +70,14 @@ export function payoutOptions(networks: Row[], assets: Row[], running: RunningAs
 
 // Case folds on every family: a false warning costs a second look, a missed one a fake customer payment.
 const OWN_ADDRESS_SQL = `
-  SELECT lower(btrim(meta.main_wallet)) = lower($2) AS treasury,
+  SELECT lower(btrim(treasury.address)) = lower($2) AS treasury,
          (SELECT deposit.external_id FROM public.deposit_wallets AS deposit
            WHERE deposit.blockchain_id = $1 AND lower(deposit.address) = lower($2)
            ORDER BY deposit.created_at LIMIT 1) AS customer,
          chain.name AS chain_name, chain.network
     FROM public.blockchains AS chain
     LEFT JOIN public.wallet_meta AS meta ON meta.blockchain_id = chain.id
+    LEFT JOIN public.wallets AS treasury ON treasury.meta_id = meta.id AND treasury."index" = 0
    WHERE chain.id = $1
 `;
 

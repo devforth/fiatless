@@ -29,9 +29,9 @@ You need:
   answer to give.
 
 Verify the contract independently first. The address is the asset's identity
-forever: `chain_assets` rows are immutable and allowlist revisions cannot be
-deleted, only superseded. A wrong address means a superseding revision and a
-permanent record of the mistake.
+forever: what names a `chain_assets` row is immutable, and allowlist revisions
+cannot be deleted, only superseded. A wrong address means a superseding
+revision and a permanent record of the mistake.
 
 A wrong `-decimals` would scale every amount of the token, so the CLI asks the
 token and refuses any other number (step 1). The launch checklist's tokens, as
@@ -110,17 +110,14 @@ admitted and publishes nothing. It never holds up a block the scanner is
 committing; instead, while it runs, the scanner starts no new block: the block
 in flight finishes, the admission waits up to five seconds for it, and the
 scanner carries on at its first tick after the admission ends, at most ten
-seconds later on EVM and three on Tron. It takes the network's asset states
-before its checkpoint, as activating a customer address does, so the two
-queue instead of deadlocking. It waits at most half a second for either: a
-payout or sweep that holds the checkpoint and then needs the asset states
-makes the admission give way, never the other way round. A lost race (a lock
-wait that ran out, a deadlock, or another admission that published after it
-began) rolls it back whole and it runs again after a short random pause, up to
-three attempts. A busy network is no reason to retry it by hand. Only an
-admission that says it gave up after three attempts, or that a scanner holds a
-live checkpoint lease (one block read outlasted the five seconds), needs
-running again.
+seconds later on EVM and three on Tron. It waits at most half a second for the
+network's checkpoint: a payout or sweep that holds it makes the admission give
+way, never the other way round. A lost race (a lock wait that ran out, a
+deadlock, or another admission that published after it began) rolls it back
+whole and it runs again after a short random pause, up to three attempts. A
+busy network is no reason to retry it by hand. Only an admission that says it
+gave up after three attempts, or that a scanner holds a live checkpoint lease
+(one block read outlasted the five seconds), needs running again.
 
 The command prints the **chain asset id**. You need it for step 2.
 
@@ -171,7 +168,7 @@ LaneFailingEveryCycle pages) and the network's deposits wait until it can.
 SELECT state, deposit_enabled, withdraw_enabled,
        (SELECT enabled FROM chain_sweep_policies WHERE chain_asset_id = '<id>') AS sweep_enabled,
        verified_position, verification->>'source'
-  FROM chain_asset_states WHERE chain_asset_id = '<id>';
+  FROM chain_assets WHERE id = '<id>';
 
 SELECT actor_id, action, occurred_at, metadata->>'reason'
   FROM audit_events WHERE target_id = '<id>' ORDER BY occurred_at;
@@ -329,5 +326,5 @@ sweeps by its own minimum and takes no policy.
 There is no `disable-asset` yet. Closing an asset is a quarantine decision with
 its own consequences for in-flight withdrawals, and it is not yet implemented —
 if you need it now, an operator with schema-owner access must set
-`chain_asset_states.state` and clear the capability flags by hand, and should
+`chain_assets.state` and clear the capability flags by hand, and should
 record why in `audit_events` in the same transaction.

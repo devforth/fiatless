@@ -104,8 +104,7 @@ func TestACycleReservesItsCoinsUnderADustStorm(t *testing.T) {
 		f := newOutboundFixture(t)
 		f.fund(t, nonPalindromicTxID, 0, 900_000)
 		metaID := uuid.New()
-		mustExec(t, f.db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-			metaID, f.treasury, f.blockchainID)
+		testutil.SeedCustodyRoot(t, f.db, metaID, f.blockchainID, f.treasury)
 		mustExec(t, f.db, `
 			INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
 			VALUES (?, ?, ?, 0, 'm/86h/1h/0h/0/0', now(), now())`, uuid.New(), f.treasury, metaID)

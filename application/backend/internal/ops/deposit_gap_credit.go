@@ -272,9 +272,9 @@ func requestCreditedAsset(tx *gorm.DB, depositWalletID, networkID, assetID uuid.
 	}
 	if err := tx.Exec(`
 		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
-		SELECT ?, state.blockchain_id, state.chain_asset_id
-		  FROM chain_asset_states AS state
-		 WHERE state.chain_asset_id = ? AND state.blockchain_id = ? AND state.state = 'active' AND state.deposit_enabled
+		SELECT ?, asset.blockchain_id, asset.id
+		  FROM chain_assets AS asset
+		 WHERE asset.id = ? AND asset.blockchain_id = ? AND asset.state = 'active' AND asset.deposit_enabled
 		ON CONFLICT (deposit_wallet_id, chain_asset_id) DO NOTHING`, depositWalletID, assetID, networkID).Error; err != nil {
 		return fmt.Errorf("request the credited asset for the address: %w", err)
 	}

@@ -110,8 +110,7 @@ func sweepFixtureOn(t *testing.T, base *fixture) *sweepFixture {
 		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount,
 		       created_by, change_reason)
 		VALUES (?, ?, 0.000001, 0, 'xrpl-test', 'test')`, s.assetID, s.blockchainID)
-	mustExec(t, s.db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-		s.meta, treasuryAddress, s.blockchainID)
+	testutil.SeedCustodyRoot(t, s.db, s.meta, s.blockchainID, treasuryAddress)
 	s.deposit = s.depositAt(t, 7)
 	return s
 }
@@ -155,10 +154,10 @@ func (s *sweepFixture) sweepOf(
 			id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
 			max_fee_atomic, amount, destination_type, destination_address, fee_policy, status,
 			max_attempts, next_attempt_at, requested_by, created_at, updated_at
-		) SELECT ?, state.blockchain_id, state.chain_asset_id, 'sweep', ?, ?, ?::numeric,
+		) SELECT ?, asset.blockchain_id, asset.id, 'sweep', ?, ?, ?::numeric,
 		         ?::numeric, 'address', ?, 'normal', 'queued', 20, clock_timestamp(), 'xrpl-test',
 		         clock_timestamp(), clock_timestamp()
-		    FROM chain_asset_states AS state WHERE state.chain_asset_id = ?`,
+		    FROM chain_assets AS asset WHERE asset.id = ?`,
 		id, deposit.WalletID, deposit.Address, maxFeeDrops, amount, treasuryAddress, assetID)
 	return id
 }

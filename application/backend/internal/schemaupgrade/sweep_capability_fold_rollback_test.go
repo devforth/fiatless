@@ -48,11 +48,8 @@ func TestTheSweepCapabilityFoldRollbackRestoresEachPriorDefinition(t *testing.T)
 func TestTheSweepCapabilityFoldKeepsEveryAssetBothWays(t *testing.T) {
 	f := seedBalanceFixture(t, "tron", "2b6653dc", liveTreasury)
 	token := f.tokenCoin(t, "USDC")
-	mustExec(t, f.db, `
-		INSERT INTO chain_asset_states (chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
-		       verified_position, verification)
-		SELECT ?, blockchain_id, 'active', true, true, 0, '{"source":"test"}'::jsonb
-		  FROM chain_asset_states WHERE chain_asset_id = ?`, token, f.assetID)
+	mustExec(t, f.db, `UPDATE chain_assets SET state = 'active', reason_code = NULL, verified_position = 0 WHERE id = ?`,
+		token)
 	for _, asset := range []any{f.assetID, token} {
 		mustExec(t, f.db, `
 			INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, created_by,

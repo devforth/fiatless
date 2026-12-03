@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 200 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 203 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
 # on a database already past a version never runs it), so the
-# NEXT repair starts at version 201.
+# NEXT repair starts at version 204.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -305,6 +305,12 @@ e22634768cea3b87c088b2f620a75a62731ed66579fda4ec922a62745be7060d  1_networks_ass
 bda8b5c69e6721ba246f15b7260f751b55f86c073fb24a894aab1db80fd6f5d3  1_networks_assets_projects_wallets.up.sql
 4097db24a2cea7366f76f2f8cc12af634401a82aebaf76d4ce55f1b8cad9bdfe  200_every_key_to_a_block_reads_by_index.down.sql
 13b62079a97cd51d7013b9003cfde8db19f497d6ea5cb6cc0be43fcef4870fc8  200_every_key_to_a_block_reads_by_index.up.sql
+f02cd05bdc829c3cfe079c77d4f5a869bac871c6ba6254bc5672a40666e70d08  201_a_stopped_sweep_is_its_policy_row_switched_off.down.sql
+90ada34d12e9e7deac30bd5e0c5c5e683742bde5aba3ec59be0f93b205a08673  201_a_stopped_sweep_is_its_policy_row_switched_off.up.sql
+be25b056c06b4307177234853918c0c81b09bacad315a1ba8682dffd429958ea  202_an_asset_carries_its_own_state.down.sql
+d84e20f54fc4624d8438db018bdd43c56da87f4b1b1cb9a5285fc6e413391f59  202_an_asset_carries_its_own_state.up.sql
+5b64a2f141ad35cbe2d193b75a8720913b8bbbd702f799ad8db6b2186abccc1d  203_a_treasury_is_the_address_its_binding_names.down.sql
+9ffccb6faac860fb09c75179f51beeb2177467e1057ba4bc2bab9cb42ae51eb5  203_a_treasury_is_the_address_its_binding_names.up.sql
 85a8031eb5320a26aa386014400188c71a6be6dab1fca6f444475a4ef982d842  20_sweep_hash_checks_follow_the_family.down.sql
 0d017bde0e34c9b641658775b714ef10952c7efed90156fb02c08c528262fc09  20_sweep_hash_checks_follow_the_family.up.sql
 884f125bce33ff1c85d0433048e4f01c07a605cba50872ef286808309fc9c9c1  21_a_terminal_state_carries_its_reason.down.sql

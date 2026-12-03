@@ -23,7 +23,12 @@ export const RECEIVE_STATUS_SQL = `
   SELECT blockchain_id, chain_asset_id, counted, reason FROM public.treasury_funding_status
 `;
 
-export const RECEIVE_ADDRESS_SQL = `SELECT main_wallet AS address FROM public.wallet_meta WHERE blockchain_id = $1`;
+export const RECEIVE_ADDRESS_SQL = `
+  SELECT treasury.address
+    FROM public.wallet_meta AS meta
+    JOIN public.wallets AS treasury ON treasury.meta_id = meta.id AND treasury."index" = 0
+   WHERE meta.blockchain_id = $1
+`;
 
 // The deposit toasts' read (balances.read): treasury top-ups in a block, and those confirmed in the last 30 minutes with
 // whether their network counts them by itself. A transaction any wallet of ours pays into is our own (a sweep, a
@@ -33,7 +38,7 @@ export const RECEIVE_ARRIVALS_SQL = `
          movement.chain_asset_id, movement.symbol, movement.wallet_amount::text AS amount, pending.state, status.counted
     FROM public.wallet_meta AS meta
     JOIN public.blockchains AS chain ON chain.id = meta.blockchain_id
-    JOIN public.wallets AS treasury ON treasury.meta_id = meta.id AND treasury.address = meta.main_wallet
+    JOIN public.wallets AS treasury ON treasury.meta_id = meta.id AND treasury."index" = 0
     JOIN public.chain_transactions AS pending
       ON pending.blockchain_id = meta.blockchain_id
      AND (pending.state IN ('detected', 'confirming')

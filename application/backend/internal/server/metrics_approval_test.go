@@ -20,10 +20,10 @@ func TestThePayoutApprovalGaugesReadMerchantPayoutsAlone(t *testing.T) {
 			INSERT INTO withdrawals (
 				id, blockchain_id, chain_asset_id, amount, destination_type, destination_address, fee_policy,
 				status, next_attempt_at, requested_by, external_id, usd_value, approval_reason, approved_by, approved_at)
-			SELECT ?, ?, state.chain_asset_id, 1, 'address', ?, 'normal', ?,
+			SELECT ?, ?, asset.id, 1, 'address', ?, 'normal', ?,
 			       CASE WHEN ? = 'queued' THEN now() END, 'approval gauges', gen_random_uuid()::text, ?::numeric, ?,
 			       ?::text, CASE WHEN ?::text IS NOT NULL THEN clock_timestamp() END
-			  FROM chain_asset_states AS state WHERE state.chain_asset_id = ?`,
+			  FROM chain_assets AS asset WHERE asset.id = ?`,
 			uuid.New(), n.blockchainID, destination, status, status, usd, reason, approvedBy, approvedBy, n.assetID)
 	}
 	const held = "over the 10,000 USD hourly limit (12,000 USD in the last hour)"

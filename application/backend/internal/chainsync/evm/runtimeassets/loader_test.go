@@ -77,6 +77,7 @@ func newRuntimeAssetNetwork(t *testing.T) runtimeAssetNetwork {
 		AmountModel: ledger.AmountModelAtomicInteger, Decimals: &decimals,
 		Identity: datatypes.JSON([]byte(`{"kind":"native"}`)), RegisteredRevision: 1,
 		CreatedAt: now,
+		State:     models.ChainAssetStateActive, VerifiedPosition: new(int64), Verification: datatypes.JSON("{}"),
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -117,6 +118,7 @@ func (network runtimeAssetNetwork) addTokenRevision(t *testing.T, revision int64
 		AmountModel: ledger.AmountModelAtomicInteger, Decimals: &decimals,
 		Identity:           datatypes.JSON([]byte(`{"contract_address":"` + contract + `"}`)),
 		RegisteredRevision: revision, CreatedAt: now,
+		State: models.ChainAssetStateActive, VerifiedPosition: new(int64), Verification: datatypes.JSON("{}"),
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -175,6 +177,7 @@ func TestLoadRejectsEVMRevisionWithoutNativeAsset(t *testing.T) {
 		AmountModel: ledger.AmountModelAtomicInteger, Decimals: &decimals,
 		Identity:           datatypes.JSON([]byte(`{"contract_address":"` + contract + `"}`)),
 		RegisteredRevision: 2, CreatedAt: now,
+		State: models.ChainAssetStateActive, VerifiedPosition: new(int64), Verification: datatypes.JSON("{}"),
 	}).Error; err != nil {
 		t.Fatal(err)
 	}

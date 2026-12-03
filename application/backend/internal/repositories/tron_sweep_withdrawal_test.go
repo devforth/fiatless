@@ -79,8 +79,7 @@ func TestASweepIsPaidByTheTransferFromItsDepositAddress(t *testing.T) {
 func seedTronDepositWallet(t *testing.T, db *gorm.DB, networkID uuid.UUID, address string) uuid.UUID {
 	t.Helper()
 	wallet := uuid.New()
-	testutil.MustExec(t, db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)
-		ON CONFLICT DO NOTHING`, uuid.New(), address, networkID)
+	testutil.SeedCustodyRoot(t, db, uuid.New(), networkID, address)
 	testutil.MustExec(t, db, `
 		INSERT INTO wallets (id, address, "index", derivation_path, meta_id, created_at, updated_at)
 		SELECT ?, ?, 1, 'm/test/1', meta.id, now(), now() FROM wallet_meta AS meta WHERE meta.blockchain_id = ?`,

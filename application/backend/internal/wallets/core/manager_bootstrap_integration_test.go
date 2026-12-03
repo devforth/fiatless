@@ -104,6 +104,7 @@ func TestConcurrentManagersBootstrapOneIdentityAndAllocateDistinctWallets(t *tes
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedBlockchains(t, db, 1)[0]
 	mainAddress := "shared-bootstrap-main-" + uuid.NewString()
+	testutil.BindTreasury(t, db, blockchainID, mainAddress)
 	deriveAddress := func(index uint32) string {
 		if index == 0 {
 			return mainAddress
@@ -132,7 +133,7 @@ func TestConcurrentManagersBootstrapOneIdentityAndAllocateDistinctWallets(t *tes
 	}
 
 	var metas []models.WalletMeta
-	if err := db.Where("blockchain_id = ? AND main_wallet = ?", blockchainID, mainAddress).Find(&metas).Error; err != nil {
+	if err := db.Where("blockchain_id = ?", blockchainID).Find(&metas).Error; err != nil {
 		t.Fatalf("load bootstrapped wallet metadata: %v", err)
 	}
 	if len(metas) != 1 {
@@ -234,12 +235,11 @@ func TestBlockchainScopedMetadataAndWalletLookupWithCollidingAddresses(t *testin
 		t.Fatalf("initialize chain B manager: %v", err)
 	}
 
-	metaA, err := reposA.WalletMeta.GetWalletMetaByBlockchainIDAndWalletAddress(context.Background(), blockchainIDs[0], mainAddress)
-	if err != nil {
+	var metaA, metaB models.WalletMeta
+	if err := db.Take(&metaA, "blockchain_id = ?", blockchainIDs[0]).Error; err != nil {
 		t.Fatalf("load chain A wallet metadata: %v", err)
 	}
-	metaB, err := reposB.WalletMeta.GetWalletMetaByBlockchainIDAndWalletAddress(context.Background(), blockchainIDs[1], mainAddress)
-	if err != nil {
+	if err := db.Take(&metaB, "blockchain_id = ?", blockchainIDs[1]).Error; err != nil {
 		t.Fatalf("load chain B wallet metadata: %v", err)
 	}
 	if metaA.ID == metaB.ID {
@@ -283,13 +283,6 @@ func TestBlockchainScopedMetadataAndWalletLookupWithCollidingAddresses(t *testin
 		t.Fatalf("chain B lookup index = %d, want 2", walletB.index)
 	}
 
-	var metadataCount int64
-	if err := db.Model(&models.WalletMeta{}).Where("main_wallet = ?", mainAddress).Count(&metadataCount).Error; err != nil {
-		t.Fatalf("count shared-address wallet metadata: %v", err)
-	}
-	if metadataCount != 2 {
-		t.Fatalf("shared-address wallet metadata rows = %d, want 2", metadataCount)
-	}
 	var mainWalletCount int64
 	if err := db.Model(&models.Wallet{}).Where("address = ? AND index = 0", mainAddress).Count(&mainWalletCount).Error; err != nil {
 		t.Fatalf("count shared-address main wallets: %v", err)

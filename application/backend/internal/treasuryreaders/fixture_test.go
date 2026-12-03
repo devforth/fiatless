@@ -104,17 +104,13 @@ func seedNetwork(t *testing.T, network family) *fixture {
 	}
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_assets (
-			id, blockchain_id, asset_key, standard, amount_model, decimals, identity, registered_revision, coin_id
-		) VALUES (?, ?, ?, ?, 'atomic_integer', ?, jsonb_build_object(?::text, ?::text), 1, ?)`,
+			id, blockchain_id, asset_key, standard, amount_model, decimals, identity, registered_revision, coin_id,
+			state, verified_position
+		) VALUES (?, ?, ?, ?, 'atomic_integer', ?, jsonb_build_object(?::text, ?::text), 1, ?, 'active', 0)`,
 		f.token, f.networkID, network.standard+":"+network.token, network.standard, network.tokenDecimals,
 		network.tokenKey, network.token, tokenCoinID)
-	testutil.MustExec(t, db, `
-		INSERT INTO chain_asset_states (
-			chain_asset_id, blockchain_id, state, verified_position, verification
-		) VALUES (?, ?, 'active', 0, '{"source":"test"}')`, f.token, f.networkID)
 	metaID := uuid.New()
-	testutil.MustExec(t, db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-		metaID, network.treasury, f.networkID)
+	testutil.SeedCustodyRoot(t, db, metaID, f.networkID, network.treasury)
 	testutil.MustExec(t, db, `
 		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 0, 'm/44h/0h/0h/0/0', now(), now()), (?, ?, ?, 1, 'm/44h/0h/0h/0/1', now(), now())`,
@@ -129,19 +125,16 @@ func (f *fixture) addToken(t *testing.T, identity, state string) uuid.UUID {
 	testutil.MustExec(t, f.db, `
 		INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Other Token', 'OTK')`,
 		coinID, "otk-"+id.String()[:8])
-	testutil.MustExec(t, f.db, `
-		INSERT INTO chain_assets (
-			id, blockchain_id, asset_key, standard, amount_model, decimals, identity, registered_revision, coin_id
-		) VALUES (?, ?, ?, ?, 'atomic_integer', 6, ?::jsonb, 1, ?)`,
-		id, f.networkID, f.family.standard+":"+id.String(), f.family.standard, identity, coinID)
 	var reason, verified any = "test_not_active", nil
 	if state == "active" {
 		reason, verified = nil, 0
 	}
 	testutil.MustExec(t, f.db, `
-		INSERT INTO chain_asset_states (
-			chain_asset_id, blockchain_id, state, reason_code, verified_position, verification
-		) VALUES (?, ?, ?, ?, ?, '{"source":"test"}')`, id, f.networkID, state, reason, verified)
+		INSERT INTO chain_assets (
+			id, blockchain_id, asset_key, standard, amount_model, decimals, identity, registered_revision, coin_id,
+			state, reason_code, verified_position
+		) VALUES (?, ?, ?, ?, 'atomic_integer', 6, ?::jsonb, 1, ?, ?, ?, ?)`,
+		id, f.networkID, f.family.standard+":"+id.String(), f.family.standard, identity, coinID, state, reason, verified)
 	return id
 }
 

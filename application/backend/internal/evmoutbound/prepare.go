@@ -381,20 +381,14 @@ func lockPreparationAdmission(tx *gorm.DB, execution Execution) error {
 		  JOIN chain_assets AS asset
 		    ON asset.id = withdrawal.chain_asset_id
 		   AND asset.blockchain_id = withdrawal.blockchain_id
-		  JOIN chain_asset_states AS asset_state
-		    ON asset_state.chain_asset_id = asset.id
-		   AND asset_state.blockchain_id = asset.blockchain_id
-		   AND asset_state.state = 'active'
-		   AND (withdrawal.kind = 'sweep' OR asset_state.withdraw_enabled)
+		   AND asset.state = 'active'
+		   AND (withdrawal.kind = 'sweep' OR asset.withdraw_enabled)
 		  JOIN chain_assets AS native_asset
 		    ON native_asset.blockchain_id = withdrawal.blockchain_id
 		   AND native_asset.coin_id = configured_chain.native_coin_id
 		   AND native_asset.standard = 'native'
-		  JOIN chain_asset_states AS native_state
-		    ON native_state.chain_asset_id = native_asset.id
-		   AND native_state.blockchain_id = native_asset.blockchain_id
-		   AND native_state.state = 'active'
-		   AND (withdrawal.kind = 'sweep' OR native_state.withdraw_enabled)
+		   AND native_asset.state = 'active'
+		   AND (withdrawal.kind = 'sweep' OR native_asset.withdraw_enabled)
 		 WHERE withdrawal.id = ?
 		   AND withdrawal.blockchain_id = ?
 		   AND withdrawal.chain_asset_id = ?
@@ -402,7 +396,7 @@ func lockPreparationAdmission(tx *gorm.DB, execution Execution) error {
 		   AND withdrawal.lease_owner = ?
 		   AND withdrawal.lease_fencing_token = ?
 		   AND withdrawal.lease_expires_at > clock_timestamp()
-		 FOR SHARE OF configured_chain, asset_state, native_state
+		 FOR SHARE OF configured_chain, asset, native_asset
 	`, execution.Lease.WithdrawalID, execution.BlockchainID,
 		execution.ChainAssetID, execution.Lease.Owner, execution.Lease.FencingToken).Scan(&row)
 	if result.Error != nil {
@@ -412,7 +406,7 @@ func lockPreparationAdmission(tx *gorm.DB, execution Execution) error {
 		return ErrLeaseLost
 	}
 	if execution.Sweep() {
-		// After the asset's state, the order the policy doors lock them in: a sweep signs only while its row is enabled.
+		// After the asset, the order the policy doors lock them in: a sweep signs only while its row is enabled.
 		var policies int64
 		if err := tx.Raw(`
 			SELECT count(*) FROM (

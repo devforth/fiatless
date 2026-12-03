@@ -313,13 +313,11 @@ func (p *Planner) assets(ctx context.Context, network plannedNetwork, block plan
 		       (SELECT refusal.refused_at FROM treasury_transfer_refusals AS refusal
 		         WHERE refusal.blockchain_id = asset.blockchain_id AND refusal.chain_asset_id = asset.id) AS refused_at
 		  FROM chain_assets AS asset
-		  JOIN chain_asset_states AS state
-		    ON state.chain_asset_id = asset.id AND state.blockchain_id = asset.blockchain_id
 		  JOIN chain_sweep_policies AS policy
 		    ON policy.chain_asset_id = asset.id AND policy.blockchain_id = asset.blockchain_id AND policy.enabled
 		 WHERE asset.blockchain_id = ? AND asset.standard IN ?
 		   AND asset.amount_model = 'atomic_integer' AND asset.decimals IS NOT NULL
-		   AND state.state = 'active'
+		   AND asset.state = 'active'
 		 ORDER BY asset.standard = 'native', asset.id`,
 		network.ID, SweepableStandards()).Scan(&assets).Error; err != nil {
 		return nil, fmt.Errorf("read the network's sweepable assets: %w", err)
@@ -745,10 +743,10 @@ func (p *Planner) insert(
 			id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
 			max_fee_atomic, after_withdrawal_id, amount, destination_type, destination_address,
 			fee_policy, status, next_attempt_at, max_attempts, requested_by, created_at, updated_at)
-		SELECT ?, state.blockchain_id, state.chain_asset_id, ?, ?, ?, ?::numeric, ?,
+		SELECT ?, asset.blockchain_id, asset.id, ?, ?, ?, ?::numeric, ?,
 		       ?::numeric, 'address', ?, 'normal', 'queued', db_time.now, ?, ?, db_time.now, db_time.now
-		  FROM db_time, chain_asset_states AS state
-		 WHERE state.chain_asset_id = ? AND state.blockchain_id = ?
+		  FROM db_time, chain_assets AS asset
+		 WHERE asset.id = ? AND asset.blockchain_id = ?
 		ON CONFLICT DO NOTHING`,
 		id, string(kind), sourceWallet, sourceAddress, fee, after, amount.String(), destination,
 		attempts, p.owner, assetID, networkID)

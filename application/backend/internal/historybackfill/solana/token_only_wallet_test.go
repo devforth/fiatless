@@ -108,7 +108,7 @@ func seedSolanaNetworkWithMint(t *testing.T, db *gorm.DB, mint string) (networkI
 	if err != nil {
 		t.Fatal(err)
 	}
-	nine, six, verified := 9, 6, int64(1)
+	nine, six := 9, 6
 	for _, asset := range []models.CanonicalAsset{
 		{ID: nativeID, AssetKey: "native", Standard: models.AssetStandardNative, Decimals: &nine,
 			Identity: datatypes.JSON(`{"kind":"native"}`)},
@@ -118,10 +118,9 @@ func seedSolanaNetworkWithMint(t *testing.T, db *gorm.DB, mint string) (networkI
 	} {
 		asset.CoinID, asset.BlockchainID, asset.AmountModel = coinID, networkID, ledger.AmountModelAtomicInteger
 		asset.RegisteredRevision, asset.CreatedAt = 1, now
+		asset.State, asset.DepositEnabled = models.ChainAssetStateActive, true
+		asset.VerifiedPosition, asset.Verification = new(int64(1)), datatypes.JSON(`{"test":true}`)
 		seed(&asset)
-		seed(&models.ChainAssetState{ChainAssetID: asset.ID, BlockchainID: networkID,
-			State: models.ChainAssetStateActive, DepositEnabled: true,
-			VerifiedPosition: &verified, Verification: datatypes.JSON(`{"test":true}`)})
 	}
 	policyID, required := uuid.New(), int64(1)
 	seed(&models.ConfirmationPolicy{ID: policyID, BlockchainID: networkID, Version: 1,

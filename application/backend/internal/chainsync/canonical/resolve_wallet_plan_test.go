@@ -64,8 +64,7 @@ func requireOwnersResolvedByIndex(t *testing.T, wallets int, forceIndex bool) {
 		t.Fatalf("load the native asset: %+v (err %v)", asset, err)
 	}
 	metaID := uuid.New()
-	testutil.MustExec(t, db, `INSERT INTO wallet_meta (id, main_wallet, last_index, blockchain_id) VALUES (?, ?, 0, ?)`,
-		metaID, "0xAbC0000000000000000000000000000000000123", blockchainID)
+	testutil.SeedCustodyRoot(t, db, metaID, blockchainID, "0xAbC0000000000000000000000000000000000123")
 	testutil.MustExec(t, db, `
 		INSERT INTO wallets (id, address, meta_id, index, derivation_path)
 		SELECT gen_random_uuid(), '0x' || upper(left(md5(i::text), 8)) || md5(i::text), ?, i, 'm/44h/60h/0h/0/' || i

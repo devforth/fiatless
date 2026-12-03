@@ -177,9 +177,7 @@ func issuedCurrencies(
 		SELECT asset.blockchain_id, asset.id AS chain_asset_id,
 		       asset.identity ->> 'currency' AS currency, asset.identity ->> 'issuer' AS issuer
 		  FROM chain_assets AS asset
-		  JOIN chain_asset_states AS state
-		    ON state.chain_asset_id = asset.id AND state.blockchain_id = asset.blockchain_id
-		 WHERE asset.blockchain_id IN ? AND asset.standard = 'xrpl_issued' AND state.state = 'active'
+		 WHERE asset.blockchain_id IN ? AND asset.standard = 'xrpl_issued' AND asset.state = 'active'
 		   AND asset.identity ->> 'currency' IS NOT NULL AND asset.identity ->> 'issuer' <> ?
 		 ORDER BY asset.blockchain_id, asset.id`, networkIDs, treasury).Scan(&assets).Error; err != nil {
 		return nil, fmt.Errorf("list the XRPL treasury's issued currencies: %w", err)

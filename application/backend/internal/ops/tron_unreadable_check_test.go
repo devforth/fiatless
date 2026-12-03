@@ -67,8 +67,7 @@ func seedTronPassNetwork(t *testing.T, db *gorm.DB, reference string, addresses 
 		t.Fatalf("provision the network: %v", err)
 	}
 	metaID := uuid.New()
-	testutil.MustExec(t, db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-		metaID, addresses[0], blockchainID)
+	testutil.SeedCustodyRoot(t, db, metaID, blockchainID, addresses[0])
 	for index, address := range addresses[1:] {
 		testutil.MustExec(t, db, `INSERT INTO wallets (id, address, meta_id, "index", derivation_path)
 			VALUES (?, ?, ?, ?, ?)`, uuid.New(), address, metaID, index+1, fmt.Sprintf("m/44'/195'/0'/0/%d", index+1))

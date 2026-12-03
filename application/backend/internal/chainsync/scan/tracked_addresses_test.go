@@ -12,6 +12,7 @@ import (
 
 	"fiatless/internal/chainsync/canonical"
 	"fiatless/internal/models"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -66,11 +67,12 @@ func (f scannerFixture) effectsAt(t *testing.T, address string) int64 {
 
 func (f scannerFixture) seedWalletMeta(t *testing.T, mainWallet string) uuid.UUID {
 	t.Helper()
-	meta := models.WalletMeta{ID: uuid.New(), MainWallet: mainWallet, BlockchainID: f.blockchainID}
-	if err := f.db.Omit(clause.Associations).Create(&meta).Error; err != nil {
-		t.Fatalf("seed wallet meta: %v", err)
+	metaID := uuid.New()
+	testutil.MustExec(t, f.db, `INSERT INTO wallet_meta (id, blockchain_id) VALUES (?, ?)`, metaID, f.blockchainID)
+	if _, err := seedWallet(f.db, metaID, 0, mainWallet); err != nil {
+		t.Fatal(err)
 	}
-	return meta.ID
+	return metaID
 }
 
 func seedWallet(db *gorm.DB, metaID uuid.UUID, index uint32, address string) (uuid.UUID, error) {

@@ -147,7 +147,6 @@ UNION ALL
 SELECT 'SEEDCOUNT|' || t.table_name || '|' || t.n::text
   FROM (
       SELECT 'chain_assets'::text AS table_name, count(*) AS n FROM public.chain_assets
-      UNION ALL SELECT 'chain_asset_states', count(*) FROM public.chain_asset_states
       UNION ALL SELECT 'project_chain_transaction_roles', count(*)
                   FROM public.project_chain_transaction_roles
       UNION ALL SELECT 'blockchains', count(*) FROM public.blockchains

@@ -9,80 +9,40 @@ import (
 	"fiatless/internal/repositories"
 
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 )
 
 var ErrCustodyRootChanged = errors.New("wallet manager refuses to start")
 
-func EnsureInit(ctx context.Context, repositories *repositories.Repositories, blockchainId uuid.UUID, mainWalletAddress string, mainWalletDerivationPath string) (uuid.UUID, error) {
-	walletMeta, err := repositories.WalletMeta.GetWalletMetaByBlockchainIDAndWalletAddress(ctx, blockchainId, mainWalletAddress)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			// Keyed by address, so a rotated mnemonic misses this lookup; a second root would restart indexing
-			// at 0 and strand every issued address. The database refuses it too.
-			if existing, lookupErr := repositories.WalletMeta.GetWalletMetaByBlockchainID(ctx, blockchainId); lookupErr == nil {
-				if existing != nil && existing.MainWallet != mainWalletAddress {
-					return uuid.Nil, fmt.Errorf(
-						"%w: chain %s already has custody root %s but this configuration derives %s; "+
-							"a rotated seed would restart address indexing at 0 and orphan every address already issued",
-						ErrCustodyRootChanged, blockchainId, existing.MainWallet, mainWalletAddress)
-				}
-			} else if !errors.Is(lookupErr, gorm.ErrRecordNotFound) {
-				return uuid.Nil, lookupErr
-			}
-			candidate := &models.WalletMeta{
-				ID:           uuid.NewSHA1(blockchainId, []byte(mainWalletAddress)),
-				MainWallet:   mainWalletAddress,
-				BlockchainID: blockchainId,
-			}
-			if err = repositories.WalletMeta.CreateWalletMeta(ctx, candidate); err == nil {
-				walletMeta = candidate
-			} else if winner, recoveryErr := repositories.WalletMeta.GetWalletMetaByBlockchainIDAndWalletAddress(ctx, blockchainId, mainWalletAddress); recoveryErr == nil {
-				walletMeta = winner
-			} else {
-				return uuid.Nil, err
-			}
-		} else {
-			return uuid.Nil, err
-		}
+// One custody root per chain, written with its main wallet by the first start and read by every later one. A seed that
+// derives another main wallet is refused: it would restart address indexing at 0.
+func EnsureInit(ctx context.Context, repos *repositories.Repositories, blockchainID uuid.UUID, mainWalletAddress string, mainWalletDerivationPath string) (uuid.UUID, error) {
+	db, rootID := repos.DB.WithContext(ctx), uuid.NewSHA1(blockchainID, []byte(mainWalletAddress))
+	// A replica that loses the race waits for the winner's commit, writes nothing and reads the winner's below.
+	if err := db.Exec(`
+		WITH created AS (
+		    INSERT INTO wallet_meta (id, blockchain_id) VALUES (?, ?) ON CONFLICT DO NOTHING RETURNING id
+		)
+		INSERT INTO wallets (id, address, meta_id, "index", derivation_path)
+		SELECT ?, ?, root.id, 0, ?
+		  FROM (SELECT id FROM created UNION ALL SELECT id FROM wallet_meta WHERE blockchain_id = ?) AS root
+		ON CONFLICT (meta_id, "index") DO NOTHING`,
+		rootID, blockchainID, uuid.NewSHA1(rootID, []byte("main-wallet")), mainWalletAddress, mainWalletDerivationPath,
+		blockchainID).Error; err != nil {
+		return uuid.Nil, fmt.Errorf("write the custody root of chain %s: %w", blockchainID, err)
 	}
-
-	if err := ensureMainWallet(ctx, repositories, walletMeta.ID, mainWalletAddress, mainWalletDerivationPath); err != nil {
-		return uuid.Nil, err
+	var main models.Wallet
+	if err := db.Where(`"index" = 0 AND meta_id = (SELECT id FROM wallet_meta WHERE blockchain_id = ?)`, blockchainID).
+		Take(&main).Error; err != nil {
+		return uuid.Nil, fmt.Errorf("read the custody root of chain %s: %w", blockchainID, err)
 	}
-
-	return walletMeta.ID, nil
-}
-
-func ensureMainWallet(ctx context.Context, repositories *repositories.Repositories, metaID uuid.UUID, address, derivationPath string) error {
-	existing, err := repositories.Wallet.GetWalletByMetadataIDAndAddress(ctx, metaID, address)
-	if err == nil {
-		return validateMainWallet(existing, metaID, address, derivationPath)
+	if main.Address != mainWalletAddress {
+		return uuid.Nil, fmt.Errorf(
+			"%w: chain %s already has custody root %s but this configuration derives %s; "+
+				"a rotated seed would restart address indexing at 0 and orphan every address already issued",
+			ErrCustodyRootChanged, blockchainID, main.Address, mainWalletAddress)
 	}
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return err
+	if main.DerivationPath != mainWalletDerivationPath {
+		return uuid.Nil, fmt.Errorf("wallet manager main-wallet record does not match configured derivation")
 	}
-
-	candidate := &models.Wallet{
-		ID:             uuid.NewSHA1(metaID, []byte("main-wallet")),
-		Address:        address,
-		Index:          0,
-		DerivationPath: derivationPath,
-		MetaID:         metaID,
-	}
-	if err := repositories.Wallet.CreateWallet(ctx, candidate); err == nil {
-		return nil
-	} else if winner, recoveryErr := repositories.Wallet.GetWalletByMetadataIDAndAddress(ctx, metaID, address); recoveryErr == nil {
-		return validateMainWallet(winner, metaID, address, derivationPath)
-	} else {
-		return err
-	}
-}
-
-func validateMainWallet(wallet *models.Wallet, metaID uuid.UUID, address, derivationPath string) error {
-	if wallet == nil || wallet.MetaID != metaID || wallet.Index != 0 ||
-		wallet.Address != address || wallet.DerivationPath != derivationPath {
-		return fmt.Errorf("wallet manager main-wallet record does not match configured derivation")
-	}
-	return nil
+	return main.MetaID, nil
 }

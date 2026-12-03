@@ -358,8 +358,7 @@ func payoutDestination(t *testing.T, fixture tronReorgFixture) string {
 func addTronCustomer(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, treasury, address string) uuid.UUID {
 	t.Helper()
 	metaID, walletID := uuid.New(), uuid.New()
-	mustExec(t, db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-		metaID, treasury, blockchainID)
+	testutil.SeedCustodyRoot(t, db, metaID, blockchainID, treasury)
 	mustExec(t, db, `
 		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 0, 'm/44''/195''/0''/0/0', now(), now()), (?, ?, ?, 1, 'm/44''/195''/0''/0/1', now(), now())`,

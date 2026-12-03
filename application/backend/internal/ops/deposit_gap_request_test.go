@@ -40,7 +40,7 @@ func TestACreditedGapRequestsItsAssetForTheAddress(t *testing.T) {
 // An asset whose deposits are off cannot be requested: the gap is still credited, and nothing is requested.
 func TestACreditOfAnAssetWhoseDepositsAreOffRequestsNothing(t *testing.T) {
 	f := seedDepositGap(t)
-	testutil.MustExec(t, f.db, `UPDATE chain_asset_states SET deposit_enabled = false WHERE chain_asset_id = ?`, f.native)
+	testutil.MustExec(t, f.db, `UPDATE chain_assets SET deposit_enabled = false WHERE id = ?`, f.native)
 	if _, credited, err := f.credit(t, f.request(t, f.incident, "3", "")); err != nil || !credited {
 		t.Fatalf("credit: %v, %v", credited, err)
 	}

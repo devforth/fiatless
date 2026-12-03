@@ -403,7 +403,7 @@ func TestAPayoutFeePastItsHoldIsPostedOnlyBesideItsIncident(t *testing.T) {
 		t, db, fixture, fixture.TokenAssetID, "25.123456", "25123456",
 		"0.00125", "1250000000000000", "0.001", true, true, true,
 	)
-	meta := models.WalletMeta{ID: uuid.New(), MainWallet: outboundSettlementSigner, BlockchainID: fixture.BlockchainID}
+	meta := models.WalletMeta{ID: uuid.New(), BlockchainID: fixture.BlockchainID}
 	treasury := models.Wallet{
 		ID: uuid.New(), Address: outboundSettlementSigner, MetaID: meta.ID, DerivationPath: "m/44'/60'/0'/0/0",
 	}

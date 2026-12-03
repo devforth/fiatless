@@ -70,8 +70,8 @@ func TestAdmitAndEnableMakesATokenUsable(t *testing.T) {
 	// Admitted means decodable, not spendable.
 	var inert int64
 	if err := db.Raw(`
-		SELECT count(*) FROM chain_asset_states
-		 WHERE chain_asset_id = ? AND state = 'pending_validation'
+		SELECT count(*) FROM chain_assets
+		 WHERE id = ? AND state = 'pending_validation'
 		   AND NOT deposit_enabled AND NOT withdraw_enabled
 	`, admitted.ChainAssetID).Scan(&inert).Error; err != nil {
 		t.Fatal(err)
@@ -92,11 +92,11 @@ func TestAdmitAndEnableMakesATokenUsable(t *testing.T) {
 
 	var active int64
 	if err := db.Raw(`
-		SELECT count(*) FROM chain_asset_states
-		 WHERE chain_asset_id = ? AND state = 'active' AND reason_code IS NULL
+		SELECT count(*) FROM chain_assets
+		 WHERE id = ? AND state = 'active' AND reason_code IS NULL
 		   AND deposit_enabled AND withdraw_enabled
 		   AND NOT EXISTS (SELECT 1 FROM chain_sweep_policies AS policy
-		                    WHERE policy.chain_asset_id = chain_asset_states.chain_asset_id)
+		                    WHERE policy.chain_asset_id = chain_assets.id)
 		   AND verified_position = ?
 		   AND verification->>'source' = 'tronscan+issuer'
 	`, admitted.ChainAssetID, enabled.VerifiedPosition).Scan(&active).Error; err != nil {
@@ -156,15 +156,15 @@ func TestAdmittingAQuarantinedAssetAgainLeavesItQuarantined(t *testing.T) {
 	if err != nil {
 		t.Fatalf("admit: %v", err)
 	}
-	testutil.MustExec(t, db, `UPDATE chain_asset_states SET state = 'quarantined', reason_code = 'operator_hold'
-		WHERE chain_asset_id = ?`, admitted.ChainAssetID)
+	testutil.MustExec(t, db, `UPDATE chain_assets SET state = 'quarantined', reason_code = 'operator_hold'
+		WHERE id = ?`, admitted.ChainAssetID)
 	again, err := AdmitAsset(ctx, db, request)
 	if err != nil || !again.AlreadyAdmitted || again.Revision != admitted.Revision {
 		t.Fatalf("admitting the quarantined asset again = %+v, %v; want already admitted at revision %d",
 			again, err, admitted.Revision)
 	}
 	var state string
-	if err := db.Raw(`SELECT state FROM chain_asset_states WHERE chain_asset_id = ?`, admitted.ChainAssetID).
+	if err := db.Raw(`SELECT state FROM chain_assets WHERE id = ?`, admitted.ChainAssetID).
 		Row().Scan(&state); err != nil || state != "quarantined" {
 		t.Fatalf("after admitting it again the asset is %q (%v), want quarantined", state, err)
 	}
@@ -222,8 +222,8 @@ func TestTheDepositDoorTurnsOnOnlyAnActiveAssetsDeposits(t *testing.T) {
 	var state string
 	if err := db.Raw(`SELECT state || ' deposit=' || deposit_enabled || ' withdraw=' || withdraw_enabled ||
 	                         ' sweep=' || EXISTS (SELECT 1 FROM chain_sweep_policies AS policy
-	                                               WHERE policy.chain_asset_id = asset_state.chain_asset_id)
-	                    FROM chain_asset_states AS asset_state WHERE chain_asset_id = ?`, admitted.ChainAssetID).
+	                                               WHERE policy.chain_asset_id = asset.id)
+	                    FROM chain_assets AS asset WHERE asset.id = ?`, admitted.ChainAssetID).
 		Row().Scan(&state); err != nil || state != "active deposit=true withdraw=true sweep=false" {
 		t.Fatalf("after the door the asset is %q (%v), want deposits on and nothing else changed", state, err)
 	}
@@ -268,7 +268,7 @@ func TestThePayoutDoorRefusesAReasonTheAuditCannotKeep(t *testing.T) {
 		var state string
 		if err := db.Raw(`SELECT withdraw_enabled || ' ' || (SELECT count(*) FROM audit_events
 		                    WHERE action = 'chain_asset.enable_withdraw' AND target_id = ?)
-		                    FROM chain_asset_states WHERE chain_asset_id = ?`,
+		                    FROM chain_assets WHERE id = ?`,
 			admitted.ChainAssetID.String(), admitted.ChainAssetID).Row().Scan(&state); err != nil {
 			t.Fatal(err)
 		}
@@ -336,10 +336,10 @@ func TestARestartLeavesADeliberatelyClosedAssetAlone(t *testing.T) {
 
 	nativeID := nativeAssetID(t, db, blockchainID)
 	if err := db.Exec(`
-		UPDATE chain_asset_states
+		UPDATE chain_assets
 		   SET state = 'quarantined', reason_code = 'operator_closed',
 		       deposit_enabled = false, withdraw_enabled = false
-		 WHERE chain_asset_id = ?`, nativeID).Error; err != nil {
+		 WHERE id = ?`, nativeID).Error; err != nil {
 		t.Fatal(err)
 	}
 
@@ -353,8 +353,8 @@ func TestARestartLeavesADeliberatelyClosedAssetAlone(t *testing.T) {
 
 	var stillClosed int64
 	if err := db.Raw(`
-		SELECT count(*) FROM chain_asset_states
-		 WHERE chain_asset_id = ? AND state = 'quarantined'
+		SELECT count(*) FROM chain_assets
+		 WHERE id = ? AND state = 'quarantined'
 	`, nativeID).Scan(&stillClosed).Error; err != nil {
 		t.Fatal(err)
 	}

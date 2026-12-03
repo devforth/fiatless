@@ -213,15 +213,10 @@ func seedCatalogAssets(t *testing.T, db *gorm.DB, assets map[string]catalogAsset
 			ID: ids[name], CoinID: constants.DeriveCoinID(asset.coin), BlockchainID: asset.network, AssetKey: asset.key,
 			Standard: asset.standard, AmountModel: ledger.AmountModelAtomicInteger, Decimals: &decimals,
 			Identity: datatypes.JSON(asset.identity), RegisteredRevision: 1,
+			State:            models.ChainAssetStateActive,
+			VerifiedPosition: new(int64(1)), Verification: datatypes.JSON(`{"source":"resolver-test"}`),
 		}).Error; err != nil {
 			t.Fatalf("seed %s: %v", name, err)
-		}
-		verified := int64(0)
-		if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
-			ChainAssetID: ids[name], BlockchainID: asset.network, State: models.ChainAssetStateActive,
-			VerifiedPosition: &verified, Verification: datatypes.JSON(`{"source":"resolver-test"}`),
-		}).Error; err != nil {
-			t.Fatalf("seed %s's state: %v", name, err)
 		}
 	}
 	return ids

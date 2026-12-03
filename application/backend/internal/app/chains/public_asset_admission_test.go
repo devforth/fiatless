@@ -455,18 +455,10 @@ func seedAdmissionNetwork(t *testing.T, db *gorm.DB, chain admissionChain) uuid.
 		Standard: models.AssetStandardNative, AmountModel: ledger.AmountModelAtomicInteger,
 		Decimals: &decimals, Identity: datatypes.JSON([]byte(`{"kind":"native"}`)),
 		RegisteredRevision: 1,
+		State:              models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
+		VerifiedPosition: new(int64(1)), Verification: datatypes.JSON([]byte(`{"test":true}`)),
 	}).Error; err != nil {
 		t.Fatalf("seed %s native asset: %v", chain.name, err)
-	}
-	verifiedPosition := int64(1)
-	if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
-		ChainAssetID: assetID, BlockchainID: chain.networkID,
-		State: models.ChainAssetStateActive, DepositEnabled: true,
-		WithdrawEnabled:  true,
-		VerifiedPosition: &verifiedPosition,
-		Verification:     datatypes.JSON([]byte(`{"test":true}`)),
-	}).Error; err != nil {
-		t.Fatalf("seed %s asset state: %v", chain.name, err)
 	}
 	return assetID
 }

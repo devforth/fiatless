@@ -75,10 +75,7 @@ func TestABlockAnswerWithoutExactlyOneTransactionListLeavesTheCheckpointInPlace(
 		t.Run(test.name, func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
 			blockchainID := seedNetwork(t, db)
-			if err := db.Create(&models.WalletMeta{ID: uuid.New(), BlockchainID: blockchainID,
-				MainWallet: treasury.String()}).Error; err != nil {
-				t.Fatalf("seed the treasury: %v", err)
-			}
+			testutil.SeedCustodyRoot(t, db, uuid.New(), blockchainID, treasury.String())
 			node := &rewritingRPC{fakeRPC: &fakeRPC{
 				slot: 100, genesis: clusterGenesis(t, solanaruntime.DevnetReference),
 				blocks: map[uint64]*solanarpc.GetBlockResult{100: slotBlock(0x10, 0x0f)},

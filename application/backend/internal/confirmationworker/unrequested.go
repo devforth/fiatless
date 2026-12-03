@@ -43,9 +43,9 @@ const unrequestedPairsSQL = `
 	  JOIN deposit_wallets AS deposit
 	    ON deposit.wallet_id = holder.wallet_id AND deposit.blockchain_id = holder.blockchain_id
 	   AND deposit.status = 'active'
-	  JOIN chain_asset_states AS state
-	    ON state.chain_asset_id = holder.chain_asset_id AND state.blockchain_id = holder.blockchain_id
-	   AND state.state = 'active'
+	  JOIN chain_assets AS asset
+	    ON asset.id = holder.chain_asset_id AND asset.blockchain_id = holder.blockchain_id
+	   AND asset.state = 'active'
 	 ORDER BY 1, 2`
 
 // Follows the incident of each customer address and asset the transaction paid unrequested, by its own share.

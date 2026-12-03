@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"fiatless/internal/sqlfrag"
+	"fiatless/internal/testutil"
 )
 
 const (
@@ -83,20 +84,18 @@ func TestUpgradingRaisesWhatAlreadyArrivedUnrequested(t *testing.T) {
 	inactive := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_assets (
-			id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals, identity, registered_revision
+			id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals, identity, registered_revision,
+			state, reason_code
 		) SELECT ?, blockchain_id, coin_id, 'tron:trc20:TUnrequestedUpgradeInactiveToken01', 'tron_trc20',
-		         'atomic_integer', 6, '{"contract_address": "TUnrequestedUpgradeInactiveToken01"}', registered_revision
+		         'atomic_integer', 6, '{"contract_address": "TUnrequestedUpgradeInactiveToken01"}', registered_revision,
+		         'pending_validation', 'awaiting_verification'
 		    FROM chain_assets WHERE id = ?`, inactive, f.assetID)
-	mustExec(t, f.db, `
-		INSERT INTO chain_asset_states (
-			chain_asset_id, blockchain_id, state, reason_code, deposit_enabled, withdraw_enabled,
-			verification
-		) SELECT ?, blockchain_id, 'pending_validation', 'awaiting_verification', false, false,
-		         '{"source": "test"}'
-		    FROM chain_asset_states WHERE chain_asset_id = ?`, inactive, f.assetID)
 	token := f.transfer(t, address, "9", "TUnrequestedUpgradeOutsider000001")
 	mustExec(t, f.db, `UPDATE chain_effects SET chain_asset_id = ? WHERE event_id = ?`, inactive, token.eventID)
 
+	// Its text reads the asset states as a table of their own.
+	_, version := migrationFileBySlug(t, assetStateSlug, "down")
+	mustExec(t, f.db, evidenceGuard.ReplaceAllString(testutil.ConcatenatedDownMigrationsFrom(t, uint64(version)), ""))
 	mustExec(t, f.db, `DROP TABLE public.unrequested_arrival_dismissals;
 		DROP TABLE public.unrequested_arrival_payments;
 		DROP TABLE public.unrequested_arrival_incidents;

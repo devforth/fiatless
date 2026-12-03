@@ -21,7 +21,7 @@ func TestAnArrivalOfAnActiveAssetWithDepositsOffIsAcceptedOnceTheDepositDoorTurn
 		t.Run(network.name, func(t *testing.T) {
 			f := seedUnrequestedOn(t, network.reference)
 			// Enabled for payouts alone, as enable-asset -withdraw leaves a token.
-			mustExec(t, f.db, `UPDATE chain_asset_states SET deposit_enabled = false WHERE chain_asset_id = ?`, f.token)
+			mustExec(t, f.db, `UPDATE chain_assets SET deposit_enabled = false WHERE id = ?`, f.token)
 			f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
 				erc20TransferLog(4, f.contract, f.stranger, f.customerC, 7_000_000)}, nil))
 			incident := f.incident(t, f.depositC, f.token, "open")
@@ -51,7 +51,7 @@ func TestAnArrivalOfAnActiveAssetWithDepositsOffIsAcceptedOnceTheDepositDoorTurn
 				t.Fatalf("enable-asset-deposit printed %q, %v", out, err)
 			}
 			if got := f.scalar(t, `SELECT state || ' deposit=' || deposit_enabled || ' withdraw=' || withdraw_enabled
-			                         FROM chain_asset_states WHERE chain_asset_id = ?`, f.token); got !=
+			                         FROM chain_assets WHERE id = ?`, f.token); got !=
 				"active deposit=true withdraw=true" {
 				t.Fatalf("the token is %q after the door, want active with deposits on and payouts kept", got)
 			}
@@ -86,7 +86,7 @@ func TestAnArrivalOfAnActiveAssetWithDepositsOffIsAcceptedOnceTheDepositDoorTurn
 func TestATronTokenArrivalWithDepositsOffIsAcceptedOnceTheDepositDoorTurnsThemOn(t *testing.T) {
 	t.Parallel()
 	f := seedTronUnrequested(t)
-	mustExec(t, f.db, `UPDATE chain_asset_states SET deposit_enabled = false WHERE chain_asset_id = ?`, f.token)
+	mustExec(t, f.db, `UPDATE chain_assets SET deposit_enabled = false WHERE id = ?`, f.token)
 	f.confirm(t, 100, f.stranger, f.tokenTransfer(f.strangerTopic, f.topics["t2"], 7_500_000))
 	_, _, err := f.resolve(t, "t2", ops.ArrivalAccept)
 	requireArrivalRefusal(t, err, ops.ArrivalNotDepositable)

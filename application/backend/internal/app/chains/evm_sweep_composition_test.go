@@ -112,9 +112,9 @@ func evmSweepAdmittedAssets(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) i
 	t.Helper()
 	var admitted int64
 	if err := db.Raw(`
-		SELECT count(*) FROM chain_asset_states AS state
-		  JOIN chain_sweep_policies AS policy ON policy.chain_asset_id = state.chain_asset_id AND policy.enabled
-		 WHERE state.blockchain_id = ? AND state.state = 'active'
+		SELECT count(*) FROM chain_assets AS asset
+		  JOIN chain_sweep_policies AS policy ON policy.chain_asset_id = asset.id AND policy.enabled
+		 WHERE asset.blockchain_id = ? AND asset.state = 'active'
 	`, blockchainID).Scan(&admitted).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -214,10 +214,10 @@ func operatorEnableEVMSweepAsset(
 	t.Helper()
 	assetID := chainprovisioning.DeriveCanonicalAssetID(blockchainID, "native")
 	if err := db.Exec(`
-		UPDATE chain_asset_states
+		UPDATE chain_assets
 		   SET state = 'pending_validation', reason_code = 'awaiting_validation',
 		       deposit_enabled = FALSE, withdraw_enabled = FALSE, updated_at = clock_timestamp()
-		 WHERE chain_asset_id = ? AND blockchain_id = ?
+		 WHERE id = ? AND blockchain_id = ?
 	`, assetID, blockchainID).Error; err != nil {
 		t.Fatalf("rewind the asset to its admitted state: %v", err)
 	}

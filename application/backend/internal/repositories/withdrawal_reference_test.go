@@ -73,13 +73,13 @@ func TestAPayoutReferenceAnswersARetryAfterItsKeyExpired(t *testing.T) {
 	}
 
 	// The asset's checks come after: a payout stays answerable once its asset's payouts are off.
-	testutil.MustExec(t, db, `UPDATE chain_asset_states SET withdraw_enabled = false WHERE chain_asset_id = ?`,
+	testutil.MustExec(t, db, `UPDATE chain_assets SET withdraw_enabled = false WHERE id = ?`,
 		fixture.AssetID)
 	if retry, err := store.CreateQueuedWithdrawal(ctx, externalClaim("payout-"+uuid.NewString()),
 		referencedPayout(fixture.AssetID, "order-77")); err != nil || retry.ResourceID != first.ResourceID {
 		t.Fatalf("a retry once payouts are off = %+v, %v; want the first payout", retry, err)
 	}
-	testutil.MustExec(t, db, `UPDATE chain_asset_states SET withdraw_enabled = true WHERE chain_asset_id = ?`,
+	testutil.MustExec(t, db, `UPDATE chain_assets SET withdraw_enabled = true WHERE id = ?`,
 		fixture.AssetID)
 
 	tag, wrongAsset := int64(5), uuid.New()

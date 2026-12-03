@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"fiatless/internal/bitcoinutxo"
+	"fiatless/internal/testutil"
 	"fiatless/internal/treasurycustody"
 )
 
@@ -139,8 +140,7 @@ func TestATreasuryCoinbaseCoinPaysOutOnlyOnceItMatures(t *testing.T) {
 			f := newOutboundFixture(t)
 			f.coinbaseAt(t, f.fund(t, nonPalindromicTxID, 0, 900_000), 5)
 			f.scannerAt(t, testCase.next)
-			mustExec(t, f.db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-				uuid.New(), f.treasury, f.blockchainID)
+			testutil.SeedCustodyRoot(t, f.db, uuid.New(), f.blockchainID, f.treasury)
 			fees, err := NewPolicyFeeSource(staticEstimator(0.0001), bitcoinutxo.FeeRatePolicy{
 				ConfirmationTarget: 6, MinimumSatPerVByte: 1, MaximumSatPerVByte: 10,
 			})

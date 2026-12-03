@@ -124,21 +124,10 @@ func TestReorgProjectorFailureRollsBackCanonicalRewindAtomically(t *testing.T) {
 func seedProjectionFailureBalance(t *testing.T, fixture scannerFixture) *repositories.SQLExternalAPIStore {
 	t.Helper()
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	verifiedPosition := int64(1)
-	assetState := models.ChainAssetState{
-		ChainAssetID: fixture.assetID, BlockchainID: fixture.blockchainID,
-		State: models.ChainAssetStateActive, DepositEnabled: true,
-		WithdrawEnabled:  true,
-		VerifiedPosition: &verifiedPosition,
-		Verification:     datatypes.JSON([]byte(`{"projection_failure_test":true}`)),
-	}
-	if err := fixture.db.Omit(clause.Associations).Create(&assetState).Error; err != nil {
-		t.Fatalf("seed projection failure asset state: %v", err)
-	}
 	walletID, metaID := uuid.New(), uuid.New()
 	addressType, address := "evm_hex", "0x"+strings.Repeat("7a", 20)
+	testutil.SeedCustodyRoot(t, fixture.db, metaID, fixture.blockchainID, "0x"+strings.Repeat("7b", 20))
 	rows := []any{
-		&models.WalletMeta{ID: metaID, MainWallet: "0x" + strings.Repeat("7b", 20), BlockchainID: fixture.blockchainID},
 		&models.Wallet{ID: walletID, Address: address, MetaID: metaID, Index: 1, DerivationPath: "m/44'/60'/0'/0/1"},
 		&models.DepositWallet{
 			ID: walletID, BlockchainID: fixture.blockchainID, WalletID: &walletID,

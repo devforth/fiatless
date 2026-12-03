@@ -146,14 +146,12 @@ func TestAdmittedAssetIsInertUntilEnabled(t *testing.T) {
 	fixture := newAdmissionFixture(t)
 	admitted := fixture.admitContract(t, "0x2222222222222222222222222222222222222222")
 
-	var state models.ChainAssetState
-	if err := fixture.db.First(&state,
-		"chain_asset_id = ?", admitted.ChainAssetID).Error; err != nil {
-		t.Fatalf("load admitted asset state: %v", err)
+	var asset models.CanonicalAsset
+	if err := fixture.db.First(&asset, "id = ?", admitted.ChainAssetID).Error; err != nil {
+		t.Fatalf("load the admitted asset: %v", err)
 	}
-	if state.State != models.ChainAssetStatePendingValidation ||
-		state.DepositEnabled || state.WithdrawEnabled {
-		t.Fatalf("admitted asset is not inert: %+v", state)
+	if asset.State != models.ChainAssetStatePendingValidation || asset.DepositEnabled || asset.WithdrawEnabled {
+		t.Fatalf("admitted asset is not inert: %+v", asset)
 	}
 }
 

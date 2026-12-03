@@ -79,6 +79,7 @@ func newNetworkFixture(t *testing.T) networkFixture {
 		AmountModel: ledger.AmountModelAtomicInteger, Decimals: &decimals,
 		Identity: datatypes.JSON([]byte(`{"kind":"native"}`)), RegisteredRevision: 1,
 		CreatedAt: now,
+		State:     models.ChainAssetStateActive, VerifiedPosition: new(int64), Verification: datatypes.JSON("{}"),
 	}).Error; err != nil {
 		t.Fatal(err)
 	}

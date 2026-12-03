@@ -105,7 +105,7 @@ type DepositAddressSource struct {
 	Create      func(ctx context.Context, tx *gorm.DB, walletID uuid.UUID) (string, error)
 }
 
-// Process-local: persisted chain_asset_states cannot advertise a workflow this process did not compose.
+// Process-local: a stored asset cannot advertise a workflow this process did not compose.
 type RuntimeAssetCapability struct {
 	NetworkID         uuid.UUID
 	Standard          models.AssetStandard
@@ -594,17 +594,14 @@ func (s *SQLExternalAPIStore) ListAssets(ctx context.Context, query AssetListQue
 			coin.name,
 			coin.symbol,
 			NULLIF(coin.logo_url, '') AS logo_url,
-			state.state,
-			state.deposit_enabled,
-			state.withdraw_enabled,
+			asset.state,
+			asset.deposit_enabled,
+			asset.withdraw_enabled,
 			asset.created_at
 		`).
 		Joins("JOIN coins AS coin ON coin.id = asset.coin_id").
 		Joins("JOIN blockchains AS blockchain ON blockchain.id = asset.blockchain_id").
 		Joins("JOIN chains AS chain ON chain.id = blockchain.chain_id").
-		Joins(`JOIN chain_asset_states AS state
-			ON state.chain_asset_id = asset.id
-			AND state.blockchain_id = asset.blockchain_id`).
 		Where("chain.is_active AND asset.blockchain_id IN ?", s.enabledNetworkIDs)
 	if query.NetworkID != nil {
 		dbQuery = dbQuery.Where("asset.blockchain_id = ?", *query.NetworkID)
@@ -613,7 +610,7 @@ func (s *SQLExternalAPIStore) ListAssets(ctx context.Context, query AssetListQue
 		dbQuery = dbQuery.Where("lower(coin.code) = lower(?)", query.Code)
 	}
 	if query.State != nil {
-		dbQuery = dbQuery.Where("state.state = ?", *query.State)
+		dbQuery = dbQuery.Where("asset.state = ?", *query.State)
 	}
 	if query.Cursor != nil {
 		dbQuery = dbQuery.Where(
@@ -754,11 +751,11 @@ func ProjectBalances(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]E
 			 WHERE requested.blockchain_id = ?
 			UNION
 			-- deposit_wallet_accepted_assets' all-assets arm, once per asset rather than once per address.
-			SELECT state.chain_asset_id
-			  FROM chain_asset_states state
-			 WHERE state.blockchain_id = ? AND state.state = 'active' AND state.deposit_enabled
+			SELECT asset.id
+			  FROM chain_assets asset
+			 WHERE asset.blockchain_id = ? AND asset.state = 'active' AND asset.deposit_enabled
 			   AND EXISTS (SELECT 1 FROM deposit_wallets deposit
-			                WHERE deposit.blockchain_id = state.blockchain_id AND deposit.accepts_all_assets)
+			                WHERE deposit.blockchain_id = asset.blockchain_id AND deposit.accepts_all_assets)
 			UNION
 			SELECT account.chain_asset_id
 			  FROM project_asset_accounts account
@@ -2004,11 +2001,8 @@ func checkDepositAssets(tx *gorm.DB, networkID uuid.UUID, assetIDs []uuid.UUID, 
 	}
 	var standards []models.AssetStandard
 	if err := tx.Table("chain_assets AS asset").
-		Joins(`JOIN chain_asset_states AS state
-			ON state.chain_asset_id = asset.id
-			AND state.blockchain_id = asset.blockchain_id`).
 		Where(`asset.blockchain_id = ? AND asset.id IN ?
-			AND state.state = 'active' AND state.deposit_enabled`, networkID, assetIDs).
+			AND asset.state = 'active' AND asset.deposit_enabled`, networkID, assetIDs).
 		Pluck("asset.standard", &standards).Error; err != nil {
 		return err
 	}
@@ -2047,15 +2041,12 @@ func loadWithdrawalAsset(tx *gorm.DB, assetID uuid.UUID, enabledNetworkIDs []uui
 	var asset withdrawalAsset
 	result := tx.Table("chain_assets AS asset").
 		Select(`asset.blockchain_id AS network_id, chain.code AS chain_code, coin.code AS asset_code,
-			blockchain.network, asset.standard, asset.amount_model, asset.decimals, state.withdraw_enabled`).
-		Joins(`JOIN chain_asset_states AS state
-			ON state.chain_asset_id = asset.id
-			AND state.blockchain_id = asset.blockchain_id`).
+			blockchain.network, asset.standard, asset.amount_model, asset.decimals, asset.withdraw_enabled`).
 		Joins("JOIN blockchains AS blockchain ON blockchain.id = asset.blockchain_id").
 		Joins("JOIN chains AS chain ON chain.id = blockchain.chain_id").
 		Joins("JOIN coins AS coin ON coin.id = asset.coin_id").
 		Where(`asset.id = ? AND asset.blockchain_id IN ? AND chain.is_active
-			AND state.state = 'active'`, assetID, enabledNetworkIDs).
+			AND asset.state = 'active'`, assetID, enabledNetworkIDs).
 		Limit(1).Scan(&asset)
 	if result.Error != nil {
 		return withdrawalAsset{}, result.Error

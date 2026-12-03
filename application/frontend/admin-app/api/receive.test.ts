@@ -272,7 +272,7 @@ test("arrivals name each top-up's stage, amount and network, and nothing that le
   assert.doesNotMatch(JSON.stringify(reply.body), /leak/);
   assert.deepEqual(h.audited, [], "reading arrivals reveals nothing, so it records nothing");
   const select = RECEIVE_ARRIVALS_SQL.slice(0, RECEIVE_ARRIVALS_SQL.indexOf("FROM"));
-  assert.doesNotMatch(select, /tx_hash|sender|recipient|address|main_wallet/);
+  assert.doesNotMatch(select, /tx_hash|sender|recipient|address/);
   assert.match(RECEIVE_ARRIVALS_SQL, /pending\.state = 'confirmed' AND pending\.confirmed_at > now\(\) - interval '30 minutes'/);
   assert.match(RECEIVE_ARRIVALS_SQL, /NOT EXISTS \(/, "a transaction our own wallet pays out of is no top-up");
 });

@@ -40,8 +40,17 @@ func treasuryBranchView(t *testing.T, tx *gorm.DB) string {
 // head's text.
 func TestTheBIP49ArmLeavesTheTreasuryBranchAndEachRollbackRestoresIt(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	head := treasuryBranchView(t, db)
-	if strings.Count(head, segwitOnly) != 1 || strings.Contains(head, "bip49") {
+	// As the versions before the treasury's address left the custody root print it.
+	_, fold := migrationFileBySlug(t, treasuryFoldSlug, "up")
+	var head string
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		mustExec(t, tx, testutil.ConcatenatedDownMigrationsFrom(t, uint64(fold)))
+		head = treasuryBranchView(t, tx)
+		return errRolledBack
+	}); !errors.Is(err, errRolledBack) {
+		t.Fatal(err)
+	}
+	if strings.Count(head, segwitOnly) != 1 || strings.Contains(head+treasuryBranchView(t, db), "bip49") {
 		t.Fatalf("the head's treasury branch still holds the BIP49 arm:\n%s", head)
 	}
 	for _, step := range []struct{ slug, want string }{

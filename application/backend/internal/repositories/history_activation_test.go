@@ -37,11 +37,7 @@ func newHistoryActivationFixture(t *testing.T) historyActivationFixture {
 	walletID := uuid.New()
 	metaID := uuid.New()
 	address := "0x" + strings.Repeat("44", 20)
-	if err := db.Omit(clause.Associations).Create(&models.WalletMeta{
-		ID: metaID, MainWallet: "0x" + strings.Repeat("33", 20), BlockchainID: asset.NetworkID,
-	}).Error; err != nil {
-		t.Fatal(err)
-	}
+	testutil.SeedCustodyRoot(t, db, metaID, asset.NetworkID, "0x"+strings.Repeat("33", 20))
 	if err := db.Omit(clause.Associations).Create(&models.Wallet{
 		ID: walletID, Address: address, MetaID: metaID, Index: 1,
 		DerivationPath: "m/44'/60'/0'/0/1",

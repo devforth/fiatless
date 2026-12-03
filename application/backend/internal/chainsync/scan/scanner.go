@@ -758,8 +758,8 @@ func (s *Scanner[O]) commitBlock(
 	return Result{Outcome: OutcomeBlock, Position: &position, NextPosition: position + 1, Canonical: writeResult}, nil, nil
 }
 
-// Derived wallets plus custody addresses (main_wallet, signer bindings). It is also the Bitcoin
-// UTXO lane's owned set, so the scanner never stores less than any lane reads.
+// Derived wallets plus the bound treasury. It is also the Bitcoin UTXO lane's owned set, so the scanner never stores
+// less than any lane reads.
 func (s *Scanner[O]) trackedAddresses(tx *gorm.DB) (map[string]struct{}, error) {
 	addresses, err := TrackedAddresses(tx, s.config.BlockchainID)
 	if err != nil {
@@ -784,10 +784,8 @@ func TrackedAddresses(tx *gorm.DB, blockchainID uuid.UUID) ([]string, error) {
 		  JOIN wallet_meta AS meta ON meta.id = wallet.meta_id
 		 WHERE meta.blockchain_id = ?
 		UNION
-		SELECT main_wallet FROM wallet_meta WHERE blockchain_id = ?
-		UNION
 		SELECT main_address FROM chain_signer_bindings WHERE blockchain_id = ?
-	`, blockchainID, blockchainID, blockchainID).Scan(&rows).Error; err != nil {
+	`, blockchainID, blockchainID).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("load tracked addresses: %w", err)
 	}
 	addresses := make([]string, 0, len(rows))

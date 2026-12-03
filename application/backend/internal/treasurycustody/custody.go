@@ -72,25 +72,23 @@ func Record(ctx context.Context, db *gorm.DB, r Reading) error {
 		return fmt.Errorf("%w: balance %s or staked %q is finer than the asset's decimals",
 			ErrInvalidReading, balance, r.StakedBalance)
 	}
-	// A re-bind takes both rows FOR UPDATE: a reading of the old treasury waits for it, then finds neither, and one
-	// that landed first is the re-bind's to drop.
+	// A re-bind takes the row FOR UPDATE: a reading of the old treasury waits for it, then finds none, and one that
+	// landed first is the re-bind's to drop.
 	if err := db.WithContext(ctx).Exec(`
-		WITH root AS (
-		    SELECT 1 FROM wallet_meta WHERE blockchain_id = ? AND main_wallet = ? FOR KEY SHARE
-		), bound AS (
+		WITH bound AS (
 		    SELECT 1 FROM chain_signer_bindings WHERE blockchain_id = ? AND main_address = ? FOR KEY SHARE
 		)
 		INSERT INTO treasury_custody (
 			blockchain_id, chain_asset_id, position, block_hash, source, treasury_balance, staked_balance
 		)
 		SELECT ?, ?, ?, NULLIF(btrim(?), ''), ?, ?::numeric, ?::numeric
-		 WHERE ? = '' OR EXISTS (SELECT 1 FROM root) OR EXISTS (SELECT 1 FROM bound)
+		 WHERE ? = '' OR EXISTS (SELECT 1 FROM bound)
 		ON CONFLICT (blockchain_id, chain_asset_id) DO UPDATE
 		   SET position = EXCLUDED.position, block_hash = EXCLUDED.block_hash, source = EXCLUDED.source,
 		       treasury_balance = EXCLUDED.treasury_balance, staked_balance = EXCLUDED.staked_balance,
 		       read_at = clock_timestamp()
 		 WHERE EXCLUDED.position >= treasury_custody.position`,
-		r.BlockchainID, r.Treasury, r.BlockchainID, r.Treasury, r.BlockchainID, r.ChainAssetID, r.Position, r.BlockHash,
+		r.BlockchainID, r.Treasury, r.BlockchainID, r.ChainAssetID, r.Position, r.BlockHash,
 		r.Source, balance.String(), staked, r.Treasury).Error; err != nil {
 		return fmt.Errorf("record the treasury custody reading: %w", err)
 	}

@@ -49,7 +49,7 @@ func TestAShortPrincipalIsPostedOnlyBesideItsIncident(t *testing.T) {
 			Kind: models.ChainEffectKindBalanceDelta, Metadata: datatypes.JSON([]byte(`{}`)), CreatedAt: now,
 		},
 	}
-	meta := models.WalletMeta{ID: uuid.New(), MainWallet: outboundSettlementSigner, BlockchainID: fixture.BlockchainID}
+	meta := models.WalletMeta{ID: uuid.New(), BlockchainID: fixture.BlockchainID}
 	treasury := models.Wallet{
 		ID: uuid.New(), Address: outboundSettlementSigner, MetaID: meta.ID, DerivationPath: "m/44'/60'/0'/0/0",
 	}

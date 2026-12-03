@@ -70,7 +70,7 @@ const payout = (): Row => ({
 
 function homeRows(sql: string): Row[] {
   if (sql === TREASURY_SQL) {
-    return [{ blockchain_id: NETWORK, chain_name: "Tron", network: "NILE", chain_asset_id: TRX, coin_code: "trx", main_wallet: TREASURY_ADDRESS }];
+    return [{ blockchain_id: NETWORK, chain_name: "Tron", network: "NILE", chain_asset_id: TRX, coin_code: "trx", address: TREASURY_ADDRESS }];
   }
   if (sql === ARRIVING_SQL) {
     return [

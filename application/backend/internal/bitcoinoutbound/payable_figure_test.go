@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fiatless/internal/bitcoinutxo"
+	"fiatless/internal/testutil"
 	"fiatless/internal/treasurycustody"
 
 	"github.com/google/uuid"
@@ -28,8 +29,7 @@ func TestABitcoinPayoutOfThePayableFigurePassesPreparation(t *testing.T) {
 			f.fund(t, nonPalindromicTxID, 0, coinSat)
 			f.adjust(t, "debit", "0.995")
 			metaID := uuid.New()
-			mustExec(t, f.db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-				metaID, f.treasury, f.blockchainID)
+			testutil.SeedCustodyRoot(t, f.db, metaID, f.blockchainID, f.treasury)
 			mustExec(t, f.db, `
 				INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
 				VALUES (?, ?, ?, 0, 'm/86h/1h/0h/0/0', now(), now())`, uuid.New(), f.treasury, metaID)

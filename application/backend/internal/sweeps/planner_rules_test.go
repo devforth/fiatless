@@ -513,8 +513,8 @@ func TestARefusedRowNeverStopsAPass(t *testing.T) {
 	node := newPlannerEVMNode(f.seed.treasury)
 	node.tokens[common.HexToAddress(tokenAddress)] = units(9_000_000)
 	node.native[common.HexToAddress(nativeAddress)] = ether(25)
-	testutil.MustExec(t, f.db, `UPDATE chain_asset_states SET withdraw_enabled = false, updated_at = clock_timestamp()
-		WHERE chain_asset_id = ?`, f.native)
+	testutil.MustExec(t, f.db, `UPDATE chain_assets SET withdraw_enabled = false, updated_at = clock_timestamp()
+		WHERE id = ?`, f.native)
 	outcome, err := f.planner(t, f.evmFamily(node)).RunNow(context.Background(), f.network)
 	if err != nil || len(rowsFrom(f.rows(t), native, "sweep")) != 1 || len(f.rows(t)) != 1 ||
 		outcome.Reasons[ReasonWaiting] != 1 {

@@ -563,11 +563,6 @@ func liveTables(f *liveFixture) []liveTable {
 					INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, created_by,
 					       change_reason)
 					VALUES (?, ?, 1, 'console-live-test', 'a sweep needs its asset swept')`, f.assetID, f.blockchainID)
-				mustExec(t, f.db, `
-					INSERT INTO chain_signer_bindings (blockchain_id, signer_profile, derivation_scheme, coin_type,
-					       main_address, main_derivation_path, activated_at, created_by, change_reason, created_at)
-					VALUES (?, 'local', 'bip44', 195, ?, 'm/44''/195''/0''/0/0', now(), 'console-live-test',
-					        'the treasury a sweep pays', now())`, f.blockchainID, f.walletAddress)
 			},
 			changes: []liveWrite{
 				{"a sweep is queued", runtime, func(t *testing.T, tx *gorm.DB) { sweepID = f.queueSweep(t, tx) }},
@@ -685,12 +680,18 @@ func liveTables(f *liveFixture) []liveTable {
 		},
 		{
 			table: "wallet_meta",
+			setup: func(t *testing.T) { testutil.BindTreasury(t, f.db, f.otherChainID, liveTreasury) },
 			changes: []liveWrite{
 				{"a network gets its custody root", runtime, func(t *testing.T, tx *gorm.DB) {
 					metaID = uuid.New()
 					write(t, tx, 1, `
-						INSERT INTO wallet_meta (id, main_wallet, last_index, blockchain_id)
-						VALUES (?, 'TConsoLiveTestOtherTreasury123456', 0, ?)`, metaID, f.otherChainID)
+						INSERT INTO wallet_meta (id, blockchain_id) VALUES (?, ?)`, metaID, f.otherChainID)
+				}},
+				{"its treasury moves before its history is read", runtime, func(t *testing.T, tx *gorm.DB) {
+					write(t, tx, 1, `
+						SELECT public.rebind_chain_signer_binding(?, 'local', 'bip44', 195, 'TConsoLiveTestMovedTreasury1234567',
+						       'm/44''/195''/0''/0/1', 'console-live-test', 'the treasury the console lists moved', id)
+						  FROM audit_events LIMIT 1`, f.otherChainID)
 				}},
 				{"its history completes", runtime, func(t *testing.T, tx *gorm.DB) {
 					write(t, tx, 1, `
@@ -704,7 +705,7 @@ func liveTables(f *liveFixture) []liveTable {
 			}},
 		},
 		{
-			table: "chain_asset_states",
+			table: "chain_assets",
 			changes: []liveWrite{
 				{"a network is provisioned", runtime, func(t *testing.T, tx *gorm.DB) {
 					if err := provisioning.Seed(context.Background(), tx, []provisioning.Network{{
@@ -717,7 +718,7 @@ func liveTables(f *liveFixture) []liveTable {
 				}},
 				{"deposits close on it", runtime, func(t *testing.T, tx *gorm.DB) {
 					write(t, tx, 1, `
-						UPDATE chain_asset_states SET deposit_enabled = false, updated_at = clock_timestamp()
+						UPDATE chain_assets SET deposit_enabled = false, updated_at = clock_timestamp()
 						 WHERE blockchain_id = ?`, f.otherChainID)
 				}},
 			},

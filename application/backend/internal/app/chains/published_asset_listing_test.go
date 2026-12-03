@@ -50,7 +50,7 @@ func requireStoredAssetCapabilities(
 	}
 	if err := db.Raw(`
 		SELECT deposit_enabled, withdraw_enabled
-		  FROM chain_asset_states WHERE chain_asset_id = ?
+		  FROM chain_assets WHERE id = ?
 	`, assetID).Scan(&stored).Error; err != nil {
 		t.Fatalf("read the persisted asset capabilities: %v", err)
 	}
@@ -179,18 +179,10 @@ func seedSolanaSPLAsset(t *testing.T, db *gorm.DB, networkID uuid.UUID) uuid.UUI
 		AssetKey: string(asset.Key()), Standard: models.AssetStandard(asset.Standard()),
 		AmountModel: ledger.AmountModelAtomicInteger, Decimals: &decimals,
 		Identity: datatypes.JSON(asset.IdentityJSON()), RegisteredRevision: admissionRevision,
+		State: models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
+		VerifiedPosition: new(int64(1)), Verification: datatypes.JSON([]byte(`{"test":true}`)),
 	}).Error; err != nil {
 		t.Fatalf("seed the SPL asset: %v", err)
-	}
-	verifiedPosition := int64(1)
-	if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
-		ChainAssetID: assetID, BlockchainID: networkID,
-		State: models.ChainAssetStateActive, DepositEnabled: true,
-		WithdrawEnabled:  true,
-		VerifiedPosition: &verifiedPosition,
-		Verification:     datatypes.JSON([]byte(`{"test":true}`)),
-	}).Error; err != nil {
-		t.Fatalf("seed the SPL asset state: %v", err)
 	}
 	return assetID
 }

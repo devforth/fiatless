@@ -34,12 +34,12 @@ func TestAWithdrawalOfAnAssetWhosePayoutsAreOffSaysSo(t *testing.T) {
 		t.Fatalf("a payout with payouts on: %v", err)
 	}
 
-	testutil.MustExec(t, db, `UPDATE chain_asset_states SET withdraw_enabled = false WHERE chain_asset_id = ?`,
+	testutil.MustExec(t, db, `UPDATE chain_assets SET withdraw_enabled = false WHERE id = ?`,
 		fixture.AssetID)
 	if err := withdraw(store, fixture.AssetID); !errors.Is(err, repositories.ErrWithdrawalsOff) {
 		t.Fatalf("a payout with the asset's payouts off = %v, want ErrWithdrawalsOff", err)
 	}
-	testutil.MustExec(t, db, `UPDATE chain_asset_states SET withdraw_enabled = true WHERE chain_asset_id = ?`,
+	testutil.MustExec(t, db, `UPDATE chain_assets SET withdraw_enabled = true WHERE id = ?`,
 		fixture.AssetID)
 
 	laneOff, err := repositories.NewExternalAPIStore(repositories.NewSQLBlockchainRepository(db),

@@ -38,19 +38,13 @@ type moveFixture struct {
 func seedMoveNetwork(t *testing.T, network treasuryNetwork, protocol string) *moveFixture {
 	t.Helper()
 	f := seedTreasuryNetwork(t, network)
-	mustExec(t, f.db, `
-		INSERT INTO chain_signer_bindings (
-			blockchain_id, signer_profile, derivation_scheme, coin_type, main_address, main_derivation_path,
-			activated_at, created_by, change_reason
-		) VALUES (?, 'local', 'bip44', 0, ?, 'm/0', now(), 'internal-move-test', 'fixture')`,
-		f.blockchainID, network.treasury)
 	f.depositAddress(t)
 	m := &moveFixture{treasuryFixture: f, protocol: protocol}
 	if err := f.db.Raw(`SELECT id FROM deposit_wallets WHERE wallet_id = ?`, f.oursWalletID).
 		Row().Scan(&m.depositID); err != nil {
 		t.Fatal(err)
 	}
-	mustExec(t, f.db, `UPDATE chain_asset_states SET withdraw_enabled = true WHERE chain_asset_id = ?`, f.assetID)
+	mustExec(t, f.db, `UPDATE chain_assets SET withdraw_enabled = true WHERE id = ?`, f.assetID)
 	m.swept(t, f.assetID)
 	return m
 }
@@ -94,14 +88,11 @@ func (m *moveFixture) token(t *testing.T) uuid.UUID {
 	id := uuid.New()
 	mustExec(t, m.db, `
 		INSERT INTO chain_assets (
-			id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals, identity, registered_revision
-		) VALUES (?, ?, ?, ?, ?, 'atomic_integer', 6, jsonb_build_object('contract_address', ?::text), 1)`,
+			id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals, identity, registered_revision,
+			state, deposit_enabled, withdraw_enabled, verified_position
+		) VALUES (?, ?, ?, ?, ?, 'atomic_integer', 6, jsonb_build_object('contract_address', ?::text), 1,
+		          'active', true, true, 0)`,
 		id, m.blockchainID, m.coinID, "token:"+contract, standard, contract)
-	mustExec(t, m.db, `
-		INSERT INTO chain_asset_states (
-			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
-			verified_position, verification
-		) VALUES (?, ?, 'active', true, true, 0, '{"source": "test"}')`, id, m.blockchainID)
 	m.swept(t, id)
 	return id
 }

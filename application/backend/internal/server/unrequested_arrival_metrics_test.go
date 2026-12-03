@@ -56,17 +56,13 @@ func TestAnUnrequestedArrivalReachesTheMetricsAndAnAcceptedOneTheSweepAlert(t *t
 	}
 	mustSeed(t, db, `
 		INSERT INTO chain_assets (
-			id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals, identity, registered_revision
-		) VALUES (?, ?, ?, ?, 'evm_erc20', 'atomic_integer', 6, jsonb_build_object('contract_address', ?::text), 1)`,
+			id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals, identity, registered_revision,
+			state, deposit_enabled, withdraw_enabled, verified_position
+		) VALUES (?, ?, ?, ?, 'evm_erc20', 'atomic_integer', 6, jsonb_build_object('contract_address', ?::text), 1,
+		          'active', true, true, 0)`,
 		token, blockchainID, coinID, "evm:erc20:"+contract, contract)
-	mustSeed(t, db, `
-		INSERT INTO chain_asset_states (
-			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
-			verified_position, verification
-		) VALUES (?, ?, 'active', true, true, 0, '{"source": "test"}')`, token, blockchainID)
 	metaID := uuid.New()
-	mustSeed(t, db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`, metaID, treasury,
-		blockchainID)
+	testutil.SeedCustodyRoot(t, db, metaID, blockchainID, treasury)
 	depositC, depositD := uuid.New(), uuid.New()
 	for index, wallet := range []struct {
 		id        uuid.UUID

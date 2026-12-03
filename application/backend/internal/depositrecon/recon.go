@@ -170,9 +170,7 @@ const dueSQL = `
 	           CASE WHEN runtime.namespace = 'eip155' THEN lower(deposit.address) ELSE deposit.address END AS stored
 	      FROM deposit_wallets AS deposit
 	      JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = deposit.blockchain_id
-	      JOIN chain_assets AS asset ON asset.blockchain_id = deposit.blockchain_id
-	      JOIN chain_asset_states AS state
-	        ON state.chain_asset_id = asset.id AND state.blockchain_id = asset.blockchain_id AND state.state = 'active'
+	      JOIN chain_assets AS asset ON asset.blockchain_id = deposit.blockchain_id AND asset.state = 'active'
 	     WHERE deposit.blockchain_id = ? AND deposit.status = 'active' AND deposit.history_sync_status = 'completed'
 	       AND (asset.standard = 'native' OR EXISTS (
 	           SELECT 1 FROM deposit_wallet_accepted_assets AS requested
@@ -735,8 +733,8 @@ var driftedSharesSQL = `
 	        OFFSET 0) AS recorded ON true
 	 WHERE COALESCE(now.amount, 0) <> COALESCE(recorded.amount, 0)
 	   AND (incident.id IS NOT NULL OR EXISTS (
-	        SELECT 1 FROM chain_asset_states AS state
-	         WHERE state.chain_asset_id = touched.chain_asset_id AND state.state = 'active'))`
+	        SELECT 1 FROM chain_assets AS asset
+	         WHERE asset.id = touched.chain_asset_id AND asset.state = 'active'))`
 
 // Open incidents whose shares do not add up to them, which a payment's follow keeps apart.
 // Binds the network.

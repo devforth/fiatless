@@ -278,6 +278,8 @@ func seedRuntimeNetwork(
 		Standard: models.AssetStandardNative, AmountModel: ledger.AmountModelAtomicInteger,
 		Decimals: &decimals, Identity: datatypes.JSON([]byte(`{"kind":"native"}`)),
 		RegisteredRevision: 1, CreatedAt: now,
+		State: models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
+		VerifiedPosition: new(int64(1)), Verification: datatypes.JSON([]byte(`{"test":true}`)),
 	}).Error; err != nil {
 		t.Fatalf("seed runtime native asset: %v", err)
 	}
@@ -934,11 +936,7 @@ func seedRuntimeDepositWallet(
 	}
 	if metaID == uuid.Nil {
 		metaID = uuid.New()
-		if err := db.Omit(clause.Associations).Create(&models.WalletMeta{
-			ID: metaID, MainWallet: fmt.Sprintf("0x%040x", index+0x1000), BlockchainID: blockchainID,
-		}).Error; err != nil {
-			t.Fatalf("seed wallet meta: %v", err)
-		}
+		testutil.SeedCustodyRoot(t, db, metaID, blockchainID, fmt.Sprintf("0x%040x", index+0x1000))
 	}
 	walletID := uuid.New()
 	address := fmt.Sprintf("0x%040x", index)
@@ -987,17 +985,6 @@ func TestComposedHistoryTaskDrainsAlreadyCreatedJobsWhenAnEnrollmentFails(t *tes
 	}
 	if err := bundle.Provision(ctx); err != nil {
 		t.Fatalf("provision canonical EVM runtime: %v", err)
-	}
-
-	// The schema only lets a wallet request an asset admitted for deposits.
-	verified := int64(1)
-	if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
-		ChainAssetID: fixture.assetID, BlockchainID: blockchainID,
-		State: models.ChainAssetStateActive, DepositEnabled: true,
-		WithdrawEnabled:  true,
-		VerifiedPosition: &verified, Verification: datatypes.JSON([]byte(`{"test":true}`)),
-	}).Error; err != nil {
-		t.Fatalf("admit the native asset for deposits: %v", err)
 	}
 
 	// The job exists before the failing enrollment: queued work, not work this pass created.

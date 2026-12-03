@@ -183,8 +183,7 @@ func treasuryOnLane(t *testing.T, lane tronReorgFixture) *treasuryFixture {
 		 WHERE head.blockchain_id = ?`, f.blockchainID).Row().Scan(&f.policyID, &f.policyVersion, &f.required); err != nil {
 		t.Fatal(err)
 	}
-	mustExec(t, f.db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-		f.metaID, f.network.treasury, f.blockchainID)
+	testutil.SeedCustodyRoot(t, f.db, f.metaID, f.blockchainID, f.network.treasury)
 	mustExec(t, f.db, `
 		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 0, 'm/44h/195h/0h/0/0', now(), now()), (?, ?, ?, 1, 'm/44h/195h/0h/0/1', now(), now())`,
@@ -475,8 +474,9 @@ func TestNoSPLIsPayableWhileItsTokenAccountIsUnread(t *testing.T) {
 	spl := provisioning.DeriveCanonicalAssetID(f.blockchainID, "solana:spl:"+mint)
 	mustExec(t, f.db, `
 		INSERT INTO chain_assets (
-			id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals, identity, registered_revision
-		) VALUES (?, ?, ?, ?, 'solana_spl', 'atomic_integer', 6, jsonb_build_object('mint', ?::text), 1)`,
+			id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals, identity, registered_revision,
+			state, reason_code
+		) VALUES (?, ?, ?, ?, 'solana_spl', 'atomic_integer', 6, jsonb_build_object('mint', ?::text), 1, 'pending_validation', 'test')`,
 		spl, f.blockchainID, f.coinID, "solana:spl:"+mint, mint)
 	for asset, amount := range map[uuid.UUID]string{f.assetID: "1", spl: "3"} {
 		audit := uuid.New()

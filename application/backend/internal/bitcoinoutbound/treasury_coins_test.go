@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"fiatless/internal/bitcoinutxo"
+	"fiatless/internal/testutil"
 	"fiatless/internal/treasurycustody"
 
 	"github.com/google/uuid"
@@ -41,8 +42,7 @@ func TestTheTreasurysCoinsAreReadLargestFirstByAddress(t *testing.T) {
 	}
 	f.fund(t, nonPalindromicTxID, 0, 100_000)
 	f.walletMetaID = uuid.New()
-	mustExec(t, f.db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-		f.walletMetaID, f.treasury, f.blockchainID)
+	testutil.SeedCustodyRoot(t, f.db, f.walletMetaID, f.blockchainID, f.treasury)
 	f.freezeYoungStatistics(t)
 	f.dustStorm(t, f.treasury, 20_000, 330)
 	fees, err := NewPolicyFeeSource(staticEstimator(0.0001), bitcoinutxo.FeeRatePolicy{

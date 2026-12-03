@@ -53,14 +53,14 @@ const LANES_SQL = `
 
 // The treasury's identity only; its money comes from GET /admin/api/treasury.
 const TREASURY_SQL = `
-  SELECT w.id           AS wallet_id,
-         m.main_wallet  AS address,
+  SELECT w.id        AS wallet_id,
+         w.address,
          chain.explorer_url,
-         family.code    AS chain_code
+         family.code AS chain_code
     FROM public.wallet_meta AS m
     JOIN public.blockchains AS chain ON chain.id = m.blockchain_id
     JOIN public.chains AS family ON family.id = chain.chain_id
-    LEFT JOIN public.wallets AS w ON w.meta_id = m.id AND w.address = m.main_wallet
+    JOIN public.wallets AS w ON w.meta_id = m.id AND w."index" = 0
    WHERE m.blockchain_id = $1
 `;
 

@@ -98,10 +98,10 @@ func TestARemovedPolicyIsNeverWrittenBackByTheDefault(t *testing.T) {
 	if _, err := removePolicy(db, tokenID); err != nil {
 		t.Fatalf("remove the token's policy: %v", err)
 	}
-	var declinedBy string
-	if err := db.Raw(`SELECT declined_by FROM chain_sweep_declines WHERE chain_asset_id = ?`, tokenID).
-		Scan(&declinedBy).Error; err != nil || declinedBy != "treasury@example.com" {
-		t.Fatalf("the removal recorded the decline as %q (%v)", declinedBy, err)
+	var stopped string
+	if err := db.Raw(`SELECT created_by || ': ' || change_reason FROM chain_sweep_policies WHERE chain_asset_id = ?`,
+		tokenID).Scan(&stopped).Error; err != nil || stopped != "treasury@example.com: stop consolidating" {
+		t.Fatalf("the stopped row says %q (%v), want who stopped it and why", stopped, err)
 	}
 	for tick := 0; tick < 2; tick++ {
 		if written := reconcile(t, db, blockchainID); written != 0 {
@@ -115,12 +115,10 @@ func TestARemovedPolicyIsNeverWrittenBackByTheDefault(t *testing.T) {
 		t.Fatalf("%d default audit rows for the token, want only the one before the removal", tokens)
 	}
 
-	// The person's own minimum ends the decline; a second removal records it again.
+	// The person's own minimum turns the row back on; a second removal stops it again.
 	setPolicy(t, db, tokenID, "3")
-	var declines int64
-	if err := db.Raw(`SELECT count(*) FROM chain_sweep_declines WHERE chain_asset_id = ?`, tokenID).
-		Scan(&declines).Error; err != nil || declines != 0 {
-		t.Fatalf("a person's policy left %d declines (%v)", declines, err)
+	if got := sweepState(t, db, tokenID); got != "true 3 0" {
+		t.Fatalf("after a person's policy the token is %q, want it on at their minimum", got)
 	}
 	if _, err := removePolicy(db, tokenID); err != nil {
 		t.Fatal(err)
@@ -138,7 +136,7 @@ func TestTwoReplicasWritingADefaultLeaveOneRowAndOneAuditRow(t *testing.T) {
 
 	first := db.Begin()
 	defer first.Rollback()
-	if err := first.Exec(`SELECT 1 FROM chain_asset_states WHERE chain_asset_id = ? FOR UPDATE`, nativeID).
+	if err := first.Exec(`SELECT 1 FROM chain_assets WHERE id = ? FOR NO KEY UPDATE`, nativeID).
 		Error; err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +159,7 @@ func TestTwoReplicasWritingADefaultLeaveOneRowAndOneAuditRow(t *testing.T) {
 		if err := db.Raw(`
 			SELECT count(*) FROM pg_stat_activity
 			 WHERE wait_event_type = 'Lock' AND datname = current_database()
-			   AND query ILIKE '%FOR UPDATE OF asset_state%'`).Scan(&waiting).Error; err != nil {
+			   AND query ILIKE '%FOR NO KEY UPDATE OF asset%'`).Scan(&waiting).Error; err != nil {
 			t.Fatal(err)
 		}
 		if waiting > 0 {
@@ -333,13 +331,14 @@ func TestTheSweepIntervalDoorSetsClearsAndRefuses(t *testing.T) {
 }
 
 // Each refusal names its own constraint: a misspelled column would be refused too, by a different name.
-func TestTheSwitchAndDeclineTablesRefuseByConstraintName(t *testing.T) {
+func TestTheSwitchAndPolicyTablesRefuseByConstraintName(t *testing.T) {
 	db := testutilDB(t)
 	blockchainID, tokenID := listedUSDT(t, db)
 	switchRow := `INSERT INTO chain_sweep_switches (blockchain_id, enabled, changed_by, change_reason, created_at, updated_at)
 		VALUES (?, false, ?, ?, ?, ?)`
-	declineRow := `INSERT INTO chain_sweep_declines (chain_asset_id, blockchain_id, declined_by, decline_reason)
-		VALUES (?, ?, ?, ?)`
+	stoppedRow := `INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, created_by,
+		       change_reason, enabled)
+		VALUES (?, ?, 1, ?, ?, false)`
 	now := time.Now()
 	for _, c := range []struct {
 		constraint, query string
@@ -349,9 +348,9 @@ func TestTheSwitchAndDeclineTablesRefuseByConstraintName(t *testing.T) {
 		{"ck_chain_sweep_switches_reason", switchRow, []any{blockchainID, "operator:x", " ", now, now}},
 		{"ck_chain_sweep_switches_times", switchRow, []any{blockchainID, "operator:x", "why", now, now.Add(-time.Second)}},
 		{"chain_sweep_switches_blockchain_fkey", switchRow, []any{uuid.New(), "operator:x", "why", now, now}},
-		{"ck_chain_sweep_declines_declined_by", declineRow, []any{tokenID, blockchainID, "  ", "why"}},
-		{"ck_chain_sweep_declines_reason", declineRow, []any{tokenID, blockchainID, "operator:x", ""}},
-		{"chain_sweep_declines_asset_fkey", declineRow, []any{tokenID, uuid.New(), "operator:x", "why"}},
+		{"ck_chain_sweep_policies_created_by", stoppedRow, []any{tokenID, blockchainID, "  ", "why"}},
+		{"ck_chain_sweep_policies_reason", stoppedRow, []any{tokenID, blockchainID, "operator:x", ""}},
+		{"chain_sweep_policies_asset_fkey", stoppedRow, []any{tokenID, uuid.New(), "operator:x", "why"}},
 	} {
 		if err := db.Exec(c.query, c.args...).Error; err == nil || !strings.Contains(err.Error(), c.constraint) {
 			t.Errorf("want a refusal by %s, got %v", c.constraint, err)
@@ -360,8 +359,8 @@ func TestTheSwitchAndDeclineTablesRefuseByConstraintName(t *testing.T) {
 	if err := db.Exec(switchRow, blockchainID, "operator:x", "why", now, now).Error; err != nil {
 		t.Fatalf("the well-formed switch row the refusals differ from was refused: %v", err)
 	}
-	if err := db.Exec(declineRow, tokenID, blockchainID, "operator:x", "why").Error; err != nil {
-		t.Fatalf("the well-formed decline row the refusals differ from was refused: %v", err)
+	if err := db.Exec(stoppedRow, tokenID, blockchainID, "operator:x", "why").Error; err != nil {
+		t.Fatalf("the well-formed stopped row the refusals differ from was refused: %v", err)
 	}
 }
 

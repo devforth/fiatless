@@ -20,11 +20,7 @@ func seedUncertifiableTreasury(t *testing.T, db *gorm.DB, networkID uuid.UUID) (
 	t.Helper()
 	metaID := uuid.New()
 	address := "treasury-" + metaID.String()
-	if err := db.Omit(clause.Associations).Create(&models.WalletMeta{
-		ID: metaID, MainWallet: address, BlockchainID: networkID,
-	}).Error; err != nil {
-		t.Fatal(err)
-	}
+	testutil.SeedCustodyRoot(t, db, metaID, networkID, address)
 	if err := db.Omit(clause.Associations).Create(&models.Wallet{
 		ID: uuid.New(), Address: address, MetaID: metaID, Index: 0, DerivationPath: "m/44'/60'/0'/0/0",
 	}).Error; err != nil {

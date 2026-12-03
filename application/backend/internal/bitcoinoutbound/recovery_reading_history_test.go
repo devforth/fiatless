@@ -14,6 +14,7 @@ import (
 
 	"fiatless/internal/bitcoinutxo"
 	"fiatless/internal/ops"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -65,8 +66,7 @@ func (f *outboundFixture) historyPage(t *testing.T, txid string, position, sats 
 func (f *outboundFixture) treasuryWalk(t *testing.T, status string) uuid.UUID {
 	t.Helper()
 	meta := uuid.New()
-	mustExec(t, f.db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-		meta, f.treasury, f.blockchainID)
+	testutil.SeedCustodyRoot(t, f.db, meta, f.blockchainID, f.treasury)
 	switch status {
 	case "completed":
 		f.treasuryWalked(t)

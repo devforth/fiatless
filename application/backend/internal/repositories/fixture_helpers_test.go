@@ -190,17 +190,14 @@ func newSweepDepositWallet(t *testing.T, db *gorm.DB, fixture outboundAssetFixtu
 func sweepWalletMeta(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) models.WalletMeta {
 	t.Helper()
 	var metadata models.WalletMeta
-	result := db.Where("blockchain_id = ? AND main_wallet = ?", blockchainID, sweepTreasuryAddress).
-		Take(&metadata)
+	result := db.Where("blockchain_id = ?", blockchainID).Take(&metadata)
 	if result.Error == nil {
 		return metadata
 	}
 	if !errors.Is(result.Error, gorm.ErrRecordNotFound) {
 		t.Fatalf("load sweep wallet metadata: %v", result.Error)
 	}
-	metadata = models.WalletMeta{
-		ID: uuid.New(), MainWallet: sweepTreasuryAddress, BlockchainID: blockchainID,
-	}
+	metadata = models.WalletMeta{ID: uuid.New(), BlockchainID: blockchainID}
 	if err := db.Omit(clause.Associations).Create(&metadata).Error; err != nil {
 		t.Fatalf("create sweep wallet metadata: %v", err)
 	}
@@ -245,8 +242,8 @@ func ensureSweepFixtureEnabled(t *testing.T, db *gorm.DB, fixture outboundAssetF
 	// Each asset's policy row, enabled: what admits its sweeps.
 	result := db.Exec(`
 		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, created_by, change_reason)
-		SELECT chain_asset_id, blockchain_id, 1, 'sweep-foundation-test', 'test fixture' FROM chain_asset_states
-		 WHERE blockchain_id = ? AND chain_asset_id IN ?
+		SELECT id, blockchain_id, 1, 'sweep-foundation-test', 'test fixture' FROM chain_assets
+		 WHERE blockchain_id = ? AND id IN ?
 		ON CONFLICT (chain_asset_id) DO UPDATE SET enabled = true`, fixture.BlockchainID,
 		[]uuid.UUID{fixture.NativeAssetID, fixture.TokenAssetID})
 	if result.Error != nil || result.RowsAffected != 2 {

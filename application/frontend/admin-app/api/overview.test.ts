@@ -141,7 +141,7 @@ test("the treasury read carries each XRPL treasury's reserve, and no longer the 
   // The reserve is the one the XRPL gate keeps: base plus owner count times increment, of the treasury's own account.
   const reserves = h.queried.find((sql) => sql.includes("xrpl_account_reserves"))!;
   assert.match(reserves, /\(r\.reserve_base_drops \+ r\.owner_count::numeric \* r\.reserve_increment_drops\) \* 0\.000001/);
-  assert.match(reserves, /r\.account_address = m\.main_wallet/);
+  assert.match(reserves, /r\.account_address = w\.address/);
   assert.match(reserves, /r\.blockchain_id = m\.blockchain_id/);
 });
 

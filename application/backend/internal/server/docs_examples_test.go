@@ -413,6 +413,11 @@ func startDocsInstall(t *testing.T) docsInstall {
 	if err := manager.Init(); err != nil {
 		t.Fatalf("initialize the wallet manager: %v", err)
 	}
+	treasury, err := manager.GetMainWallet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	testutil.BindTreasury(t, ownerDB, network, treasury.GetAddress().String())
 	store, err := repositories.NewSQLExternalAPIStore(runtimeDB, []uuid.UUID{network},
 		map[uuid.UUID]repositories.DepositAddressSource{network: {AddressType: "p2tr",
 			Create: func(ctx context.Context, tx *gorm.DB, id uuid.UUID) (string, error) {

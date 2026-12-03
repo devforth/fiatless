@@ -256,13 +256,8 @@ func seedOutboundLifecycleFixture(t *testing.T) preparationFixture {
 		AssetKey: "native", Standard: models.AssetStandardNative,
 		AmountModel: ledger.AmountModelAtomicInteger, Decimals: &decimals,
 		Identity: datatypes.JSON([]byte(`{"kind":"native"}`)), RegisteredRevision: outboundLifecycleRevision,
-	})
-	verifiedPosition := int64(1)
-	createModel(t, db, &models.ChainAssetState{
-		ChainAssetID: nativeAssetID, BlockchainID: blockchainID,
 		State: models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
-		VerifiedPosition: &verifiedPosition,
-		Verification:     datatypes.JSON([]byte(`{"test":true}`)),
+		VerifiedPosition: new(int64(1)), Verification: datatypes.JSON([]byte(`{"test":true}`)),
 	})
 	createModel(t, db, &models.ChainRuntimeIdentity{
 		BlockchainID: blockchainID, Namespace: "eip155", Reference: "8453",

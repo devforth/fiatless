@@ -145,6 +145,8 @@ func seedXRPLNetwork(t *testing.T, db *gorm.DB) (networkID, assetID uuid.UUID) {
 		Standard: models.AssetStandardNative, AmountModel: ledger.AmountModelAtomicInteger,
 		Decimals: &decimals, Identity: datatypes.JSON([]byte(`{"kind":"native"}`)),
 		RegisteredRevision: 1, CreatedAt: now,
+		State: models.ChainAssetStateActive, DepositEnabled: true,
+		VerifiedPosition: new(int64(1)), Verification: datatypes.JSON([]byte(`{"test":true}`)),
 	}).Error; err != nil {
 		t.Fatalf("seed native asset: %v", err)
 	}
@@ -165,15 +167,6 @@ func seedXRPLNetwork(t *testing.T, db *gorm.DB) (networkID, assetID uuid.UUID) {
 	}).Error; err != nil {
 		t.Fatalf("seed confirmation policy head: %v", err)
 	}
-	verified := int64(1)
-	if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
-		ChainAssetID: assetID, BlockchainID: networkID,
-		State: models.ChainAssetStateActive, DepositEnabled: true,
-		VerifiedPosition: &verified,
-		Verification:     datatypes.JSON([]byte(`{"test":true}`)),
-	}).Error; err != nil {
-		t.Fatalf("seed asset state: %v", err)
-	}
 	return networkID, assetID
 }
 
@@ -183,11 +176,7 @@ func seedDepositWallet(
 	t.Helper()
 	now := time.Now().UTC()
 	walletID, metaID := uuid.New(), uuid.New()
-	if err := db.Omit(clause.Associations).Create(&models.WalletMeta{
-		ID: metaID, MainWallet: otherAddress, BlockchainID: networkID,
-	}).Error; err != nil {
-		t.Fatalf("seed wallet meta: %v", err)
-	}
+	testutil.SeedCustodyRoot(t, db, metaID, networkID, otherAddress)
 	if err := db.Omit(clause.Associations).Create(&models.Wallet{
 		ID: walletID, Address: walletAddress, MetaID: metaID, Index: 1,
 		DerivationPath: "m/44'/144'/0'/0/1",

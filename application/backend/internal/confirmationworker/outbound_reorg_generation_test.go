@@ -715,18 +715,10 @@ func seedSPLAsset(t *testing.T, fixture *solanaReorgFixture) uuid.UUID {
 	mustExec(t, fixture.db, `
 		INSERT INTO chain_assets (
 			id, coin_id, blockchain_id, asset_key, standard, amount_model,
-			decimals, identity, registered_revision
-		) VALUES (?, ?::uuid, ?, ?, 'solana_spl', 'atomic_integer', ?, ?::jsonb, 2)`,
+			decimals, identity, registered_revision, state, deposit_enabled, withdraw_enabled, verified_position
+		) VALUES (?, ?::uuid, ?, ?, 'solana_spl', 'atomic_integer', ?, ?::jsonb, 2, 'active', true, true, ?)`,
 		tokenID, coinID, fixture.blockchainID, assetKey, splDecimals,
-		string(identity.IdentityJSON()))
-	mustExec(t, fixture.db, `
-		INSERT INTO chain_asset_states (
-			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
-			verified_position, verification,
-			created_at, updated_at
-		) VALUES (?, ?, 'active', true, true, ?,
-			'{"source":"test"}'::jsonb, now(), now())`,
-		tokenID, fixture.blockchainID, solanaWatermarkSlot)
+		string(identity.IdentityJSON()), solanaWatermarkSlot)
 	mustExec(t, fixture.db, `
 		UPDATE chain_sync_checkpoints SET allowlist_revision = 2,
 		       updated_at = clock_timestamp()

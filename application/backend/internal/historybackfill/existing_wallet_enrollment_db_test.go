@@ -75,13 +75,8 @@ func newEnrollmentFixture(t *testing.T) *enrollmentFixture {
 		Standard: models.AssetStandardNative, AmountModel: ledger.AmountModelAtomicInteger,
 		Decimals: &decimals, Identity: datatypes.JSON([]byte(`{"kind":"native"}`)),
 		RegisteredRevision: 1,
-	})
-	verifiedPosition := int64(1)
-	mustCreate(t, db, &models.ChainAssetState{
-		ChainAssetID: assetID, BlockchainID: blockchainID,
-		State: models.ChainAssetStateActive, DepositEnabled: true,
-		WithdrawEnabled:  true,
-		VerifiedPosition: &verifiedPosition, Verification: datatypes.JSON([]byte(`{"test":true}`)),
+		State:              models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
+		VerifiedPosition: new(int64(1)), Verification: datatypes.JSON([]byte(`{"test":true}`)),
 	})
 
 	hash := "0x" + strings.Repeat("ab", 32)
@@ -96,9 +91,7 @@ func newEnrollmentFixture(t *testing.T) *enrollmentFixture {
 	})
 
 	metaID := uuid.New()
-	mustCreate(t, db, &models.WalletMeta{
-		ID: metaID, MainWallet: "0x" + strings.Repeat("33", 20), BlockchainID: blockchainID,
-	})
+	testutil.SeedCustodyRoot(t, db, metaID, blockchainID, "0x"+strings.Repeat("33", 20))
 	return &enrollmentFixture{
 		db: db, blockchainID: blockchainID, coinID: coinID,
 		assetID: assetID, metaID: metaID,
@@ -187,6 +180,21 @@ func mustCreate(t *testing.T, db *gorm.DB, record any) {
 	t.Helper()
 	if err := db.Omit(clause.Associations).Create(record).Error; err != nil {
 		t.Fatalf("seed %T: %v", record, err)
+	}
+}
+
+// An operator changing the asset's state holds its row: a new customer's history is planned beside it.
+func TestANewWalletsHistoryIsPlannedWhileADoorHoldsItsAsset(t *testing.T) {
+	fixture := newEnrollmentFixture(t)
+	walletID := fixture.seedWallet(t, "beside-a-door", time.Now().UTC().Add(-time.Hour), 1)
+	door := fixture.db.Begin()
+	defer door.Rollback()
+	testutil.MustExec(t, door, `UPDATE chain_assets SET withdraw_enabled = false WHERE id = ?`, fixture.assetID)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := fixture.enqueuer(t).EnqueueExistingWallets(ctx, fixture.db, []uuid.UUID{fixture.blockchainID},
+		5); err != nil || fixture.state(t, walletID).Jobs == 0 {
+		t.Fatalf("the wallet's history beside the door: %v, %d jobs", err, fixture.state(t, walletID).Jobs)
 	}
 }
 

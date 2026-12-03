@@ -28,7 +28,6 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	gethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/google/uuid"
-	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -208,15 +207,6 @@ func newNodeStateFixture(t *testing.T, config evmruntime.Config) *nodeStateFixtu
 	if err := bundle.Provision(ctx); err != nil {
 		t.Fatalf("provision on node_state: %v", err)
 	}
-	verified := int64(1)
-	if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
-		ChainAssetID: network.assetID, BlockchainID: blockchainID,
-		State: models.ChainAssetStateActive, DepositEnabled: true,
-		VerifiedPosition: &verified,
-		Verification:     datatypes.JSON([]byte(`{"test":true}`)),
-	}).Error; err != nil {
-		t.Fatalf("admit the native asset for deposits: %v", err)
-	}
 	return &nodeStateFixture{
 		db: db, blockchainID: blockchainID, assetID: network.assetID,
 		node: network.node, lookups: lookups, state: state, bundle: bundle, tasks: bundle.Tasks(),
@@ -245,11 +235,7 @@ func (f *nodeStateFixture) allocate(t *testing.T, afterCreation func(common.Addr
 	metaID, _ := uuid.Parse(existing)
 	if metaID == uuid.Nil {
 		metaID = uuid.New()
-		if err := f.db.Omit(clause.Associations).Create(&models.WalletMeta{
-			ID: metaID, MainWallet: "0x" + strings.Repeat("9", 40), BlockchainID: f.blockchainID,
-		}).Error; err != nil {
-			t.Fatalf("seed wallet meta: %v", err)
-		}
+		testutil.SeedCustodyRoot(t, f.db, metaID, f.blockchainID, "0x"+strings.Repeat("9", 40))
 	}
 	walletID := uuid.New()
 	now := time.Now().UTC().Add(-time.Second).Truncate(time.Microsecond)
@@ -651,9 +637,9 @@ func TestOneWalkRelinksATokenRecordedBeforeTheWallet(t *testing.T) {
 	const usdt = "0xdac17f958d2ee523a2206206994597c13d831ec7"
 	token := admitToken(t, f.db, f.blockchainID, f.assetID, usdt).ChainAssetID
 	testutil.MustExec(t, f.db, `
-		UPDATE chain_asset_states SET state = 'active', reason_code = NULL, deposit_enabled = true,
+		UPDATE chain_assets SET state = 'active', reason_code = NULL, deposit_enabled = true,
 		       verified_position = 1, verification = '{"test":true}'
-		 WHERE chain_asset_id = ?
+		 WHERE id = ?
 	`, token)
 	contract, amount := common.HexToAddress(usdt), big.NewInt(5_000_000)
 	var transfer common.Hash

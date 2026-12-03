@@ -8,7 +8,6 @@ import (
 
 	chaintron "fiatless/internal/chainsync/tron"
 	tronruntime "fiatless/internal/chainsync/tron/runtime"
-	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 	core "fiatless/pkg/proto/tron/core"
 
@@ -23,11 +22,7 @@ func TestLiveTaskNamesAnUnreadableContractAndPassesItOnlyOnConfig(t *testing.T) 
 		head: 1, blocks: nileChain(t), infos: map[int64][]*core.TransactionInfo{0: {}, 1: {}},
 	}
 	network := tronruntime.Network{BlockchainID: blockchainID, Reference: tronruntime.NileReference}
-	if err := db.Create(&models.WalletMeta{
-		ID: uuid.New(), BlockchainID: blockchainID, MainWallet: tronTestAddress(0x22),
-	}).Error; err != nil {
-		t.Fatal(err)
-	}
+	testutil.SeedCustodyRoot(t, db, uuid.New(), blockchainID, tronTestAddress(0x22))
 
 	stranger := transfer(t, 0x31, 0x41, 0x42, 7)
 	// An end-group tag outside any group: protobuf-java refuses the body.

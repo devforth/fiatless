@@ -112,7 +112,7 @@ type SweepPolicy struct {
 	AuditEventID       uuid.UUID
 }
 
-// Refuses anything the lane would later skip in silence. A person's own policy ends their decline of the asset.
+// Refuses anything the lane would later skip in silence. A person's own policy turns back on a row one stopped.
 func SetSweepPolicy(
 	ctx context.Context, db *gorm.DB, request SetSweepPolicyRequest, validate SweepPolicyValidator,
 ) (SweepPolicy, error) {
@@ -120,7 +120,7 @@ func SetSweepPolicy(
 	return policy, err
 }
 
-// A default leaves alone an asset with a policy, one a person declined and a network turned off: false, nothing written.
+// A default leaves alone an asset with a policy row, a stopped one too, and a network turned off: false, nothing written.
 func setSweepPolicy(
 	ctx context.Context, db *gorm.DB, request SetSweepPolicyRequest, validate SweepPolicyValidator, byDefault bool,
 ) (SweepPolicy, bool, error) {
@@ -141,7 +141,8 @@ func setSweepPolicy(
 	var result SweepPolicy
 	written := false
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Locked so a concurrent quarantine cannot leave a policy on an unsweepable asset.
+		// Locked so a concurrent quarantine cannot leave a policy on an unsweepable asset; NO KEY UPDATE, as every row
+		// that names the asset takes KEY SHARE.
 		var asset struct {
 			BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
 			AssetKey     string    `gorm:"column:asset_key"`
@@ -151,16 +152,11 @@ func setSweepPolicy(
 			Namespace    string    `gorm:"column:namespace"`
 		}
 		found := tx.Raw(`
-			SELECT asset_state.blockchain_id, asset.asset_key, asset.standard,
-			       asset.decimals, asset_state.state, identity.namespace
-			  FROM chain_asset_states AS asset_state
-			  JOIN chain_assets AS asset
-			    ON asset.id = asset_state.chain_asset_id
-			   AND asset.blockchain_id = asset_state.blockchain_id
-			  JOIN chain_runtime_identities AS identity
-			    ON identity.blockchain_id = asset_state.blockchain_id
-			 WHERE asset_state.chain_asset_id = ?
-			   FOR UPDATE OF asset_state
+			SELECT asset.blockchain_id, asset.asset_key, asset.standard, asset.decimals, asset.state, identity.namespace
+			  FROM chain_assets AS asset
+			  JOIN chain_runtime_identities AS identity ON identity.blockchain_id = asset.blockchain_id
+			 WHERE asset.id = ?
+			   FOR NO KEY UPDATE OF asset
 		`, request.ChainAssetID).Scan(&asset)
 		if found.Error != nil {
 			return fmt.Errorf("load asset: %w", found.Error)
@@ -176,9 +172,8 @@ func setSweepPolicy(
 			var leftAlone bool
 			if err := tx.Raw(`
 				SELECT EXISTS (SELECT 1 FROM chain_sweep_policies WHERE chain_asset_id = ?)
-				    OR EXISTS (SELECT 1 FROM chain_sweep_declines WHERE chain_asset_id = ?)
 				    OR EXISTS (SELECT 1 FROM chain_sweep_switches WHERE blockchain_id = ? AND NOT enabled)
-			`, request.ChainAssetID, request.ChainAssetID, asset.BlockchainID).Scan(&leftAlone).Error; err != nil {
+			`, request.ChainAssetID, asset.BlockchainID).Scan(&leftAlone).Error; err != nil {
 				return fmt.Errorf("check the asset is the default's to write: %w", err)
 			}
 			if leftAlone {
@@ -247,10 +242,6 @@ func setSweepPolicy(
 		}
 		if inserted.RowsAffected != 1 {
 			return nil
-		}
-		if err := tx.Exec(`DELETE FROM chain_sweep_declines WHERE chain_asset_id = ?`,
-			request.ChainAssetID).Error; err != nil {
-			return fmt.Errorf("end the asset's decline: %w", err)
 		}
 
 		auditID, err := recordAuditTx(tx, auditEntry{
@@ -327,14 +318,10 @@ func RemoveSweepPolicy(
 			SELECT policy.blockchain_id, asset.asset_key, asset.standard,
 			       policy.minimum_sweep_amount::text AS minimum_sweep_amount,
 			       policy.retain_amount::text AS retain_amount
-			  FROM chain_asset_states AS asset_state
-			  JOIN chain_assets AS asset
-			    ON asset.id = asset_state.chain_asset_id
-			   AND asset.blockchain_id = asset_state.blockchain_id
-			  JOIN chain_sweep_policies AS policy
-			    ON policy.chain_asset_id = asset_state.chain_asset_id AND policy.enabled
-			 WHERE asset_state.chain_asset_id = ?
-			   FOR UPDATE OF asset_state, policy
+			  FROM chain_assets AS asset
+			  JOIN chain_sweep_policies AS policy ON policy.chain_asset_id = asset.id AND policy.enabled
+			 WHERE asset.id = ?
+			   FOR NO KEY UPDATE OF asset, policy
 		`, request.ChainAssetID).Scan(&policy)
 		if found.Error != nil {
 			return fmt.Errorf("load sweep policy: %w", found.Error)
@@ -361,20 +348,11 @@ func RemoveSweepPolicy(
 			}
 		}
 
-		// Off keeps the row and its amounts: a person's set turns it back on.
-		if err := tx.Exec(`UPDATE chain_sweep_policies SET enabled = false WHERE chain_asset_id = ?`,
-			request.ChainAssetID).Error; err != nil {
-			return fmt.Errorf("switch the sweep policy off: %w", err)
-		}
-		// A person's decision: the network's default never puts the policy back.
+		// Off keeps the row and its amounts: a person's set turns it back on, the network's default never does.
 		if err := tx.Exec(`
-			INSERT INTO chain_sweep_declines (chain_asset_id, blockchain_id, declined_by, decline_reason)
-			VALUES (?, ?, ?, ?)
-			ON CONFLICT (chain_asset_id) DO UPDATE
-			   SET declined_by = EXCLUDED.declined_by, decline_reason = EXCLUDED.decline_reason,
-			       declined_at = clock_timestamp()
-		`, request.ChainAssetID, policy.BlockchainID, operator, reason).Error; err != nil {
-			return fmt.Errorf("record the decline: %w", err)
+			UPDATE chain_sweep_policies SET enabled = false, created_by = ?, change_reason = ? WHERE chain_asset_id = ?`,
+			operator, reason, request.ChainAssetID).Error; err != nil {
+			return fmt.Errorf("switch the sweep policy off: %w", err)
 		}
 
 		id, err := recordAuditTx(tx, auditEntry{

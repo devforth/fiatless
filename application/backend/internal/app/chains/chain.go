@@ -157,7 +157,7 @@ func haltList(halt *provisioning.TreasuryHalt) []provisioning.TreasuryHalt {
 	return []provisioning.TreasuryHalt{*halt}
 }
 
-// Advertise only workflows this process composed; the API intersects them with chain_asset_states.
+// Advertise only workflows this process composed; the API intersects them with each asset's own state.
 type PublicAssetCapabilityProvider interface {
 	PublicAssetCapabilities() []repositories.RuntimeAssetCapability
 }

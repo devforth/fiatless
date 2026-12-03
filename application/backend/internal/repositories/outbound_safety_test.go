@@ -76,6 +76,8 @@ func seedOutboundAssetFixtureNamed(t *testing.T, db *gorm.DB, code, namespace st
 		AssetKey: "native", Standard: models.AssetStandardNative,
 		AmountModel: ledger.AmountModelAtomicInteger, Decimals: &nativeDecimals,
 		Identity: datatypes.JSON([]byte(`{"kind":"native"}`)), RegisteredRevision: 1,
+		State: models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
+		VerifiedPosition: new(int64(1)), Verification: datatypes.JSON([]byte(`{"test":true}`)),
 	}).Error; err != nil {
 		t.Fatalf("seed outbound native asset: %v", err)
 	}
@@ -96,22 +98,10 @@ func seedOutboundAssetFixtureNamed(t *testing.T, db *gorm.DB, code, namespace st
 		AmountModel: ledger.AmountModelAtomicInteger, Decimals: &tokenDecimals,
 		Identity:           datatypes.JSON([]byte(`{"contract_address":"0x1111111111111111111111111111111111111111"}`)),
 		RegisteredRevision: 1,
+		State:              models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
+		VerifiedPosition: new(int64(1)), Verification: datatypes.JSON([]byte(`{"test":true}`)),
 	}).Error; err != nil {
 		t.Fatalf("seed outbound token asset: %v", err)
-	}
-
-	verifiedPosition := int64(1)
-	for _, assetID := range []uuid.UUID{nativeAssetID, tokenAssetID} {
-		state := models.ChainAssetState{
-			ChainAssetID: assetID, BlockchainID: blockchainID,
-			State: models.ChainAssetStateActive, DepositEnabled: true,
-			WithdrawEnabled:  true,
-			VerifiedPosition: &verifiedPosition,
-			Verification:     datatypes.JSON([]byte(`{"test":true}`)),
-		}
-		if err := db.Omit(clause.Associations).Create(&state).Error; err != nil {
-			t.Fatalf("activate outbound asset %s: %v", assetID, err)
-		}
 	}
 	seedHealthyOutboundCheckpoint(t, db, blockchainID)
 	return outboundAssetFixture{

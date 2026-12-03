@@ -115,8 +115,7 @@ func newSweepFixture(t *testing.T) *sweepFixture {
 			VALUES (?, ?, 0.000001, 0, 'solana-test', 'test')`, asset, s.blockchainID)
 	}
 	meta := uuid.New()
-	mustExec(t, s.db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-		meta, s.treasury.Address(), s.blockchainID)
+	testutil.SeedCustodyRoot(t, s.db, meta, s.blockchainID, s.treasury.Address())
 	mustExec(t, s.db, `
 		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 7, ?, now(), now())`,
@@ -138,10 +137,10 @@ func (s *sweepFixture) sweep(t *testing.T, asset uuid.UUID, amount string, maxFe
 			id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
 			max_fee_atomic, amount, destination_type, destination_address, fee_policy, status,
 			max_attempts, next_attempt_at, requested_by, created_at, updated_at
-		) SELECT ?, state.blockchain_id, state.chain_asset_id, 'sweep', ?, ?, ?,
+		) SELECT ?, asset.blockchain_id, asset.id, 'sweep', ?, ?, ?,
 		         ?::numeric, 'address', ?, 'normal', 'queued', 20, clock_timestamp(), 'solana-test',
 		         clock_timestamp(), clock_timestamp()
-		    FROM chain_asset_states AS state WHERE state.chain_asset_id = ?`,
+		    FROM chain_assets AS asset WHERE asset.id = ?`,
 		id, s.wallet, s.deposit.Address(), maxFee, amount, s.treasury.Address(), asset)
 	return id
 }

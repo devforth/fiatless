@@ -75,17 +75,10 @@ func newCanonicalWriterNetwork(t *testing.T, db *gorm.DB, prefix string) canonic
 		Standard: models.AssetStandardNative, AmountModel: ledger.AmountModelAtomicInteger,
 		Decimals: &decimals, Identity: datatypes.JSON([]byte(`{"kind":"native"}`)),
 		RegisteredRevision: 1, CreatedAt: now,
+		State: models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
+		VerifiedPosition: new(int64(1)), Verification: datatypes.JSON([]byte(`{"test":true}`)), UpdatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed canonical writer asset: %v", err)
-	}
-	verified := int64(99)
-	if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
-		ChainAssetID: assetID, BlockchainID: blockchainID, State: models.ChainAssetStateActive,
-		DepositEnabled: true, WithdrawEnabled: true,
-		VerifiedPosition: &verified,
-		Verification:     datatypes.JSON([]byte(`{"test":true}`)), CreatedAt: now, UpdatedAt: now,
-	}).Error; err != nil {
-		t.Fatalf("seed canonical writer asset state: %v", err)
 	}
 	policyID := uuid.New()
 	required := int64(14)
@@ -143,11 +136,7 @@ func (network canonicalWriterNetwork) seedWallet(
 	}
 	if root.MetaID == uuid.Nil {
 		root.MetaID, root.Next = uuid.New(), 1
-		if err := network.db.Omit(clause.Associations).Create(&models.WalletMeta{
-			ID: root.MetaID, MainWallet: address, BlockchainID: network.blockchainID,
-		}).Error; err != nil {
-			t.Fatalf("seed canonical writer wallet metadata: %v", err)
-		}
+		testutil.SeedCustodyRoot(t, network.db, root.MetaID, network.blockchainID, address)
 	}
 	walletID := uuid.New()
 	if err := network.db.Omit(clause.Associations).Create(&models.Wallet{

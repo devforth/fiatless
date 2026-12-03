@@ -64,8 +64,7 @@ func broadcastTronWithdrawal(t *testing.T) tronReorgFixture {
 func openTreasuryOnPayoutNetwork(t *testing.T, fixture tronReorgFixture) {
 	t.Helper()
 	metaID, walletID := uuid.New(), uuid.New()
-	mustExec(t, fixture.db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-		metaID, fixture.signer.Address(), fixture.blockchainID)
+	testutil.SeedCustodyRoot(t, fixture.db, metaID, fixture.blockchainID, fixture.signer.Address())
 	mustExec(t, fixture.db, `
 		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 0, 'm/44h/195h/0h/0/0', now(), now())`, walletID, fixture.signer.Address(), metaID)

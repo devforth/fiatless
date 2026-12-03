@@ -169,9 +169,9 @@ func provisionBitcoinSweepLane(t *testing.T, addressType, prefix string) bitcoin
 
 	// Contended start: a replica holds this form's root uncommitted, so this process must adopt it.
 	chain := configureBitcoinChain(t, bitcoinUnreachableNode, lanes)
-	treasury, _ := deriveBitcoinTreasury(t, chain, config.ModeTestnet)
+	treasury, derivationPath := deriveBitcoinTreasury(t, chain, config.ModeTestnet)
 	networkID := constants.GetBitcoinBlockchainID(chain.network())
-	winnerID, err := raceTheBitcoinCustodyRoot(t, db, networkID, treasury, func() error {
+	winnerID, err := raceTheBitcoinCustodyRoot(t, db, networkID, treasury, derivationPath, func() error {
 		return initBitcoinChain(chain, db, config.ModeTestnet)
 	})
 	if err != nil {
@@ -193,7 +193,7 @@ func provisionBitcoinSweepLane(t *testing.T, addressType, prefix string) bitcoin
 	if err := bundle.Provision(t.Context()); err != nil {
 		t.Fatalf("provision the Bitcoin runtime: %v", err)
 	}
-	seedBitcoinSignerBinding(t, db, chain)
+	seedSignerBinding(t, db, networkID, chain)
 
 	mainWallet, err := chain.manager.GetMainWallet()
 	if err != nil {

@@ -22,8 +22,7 @@ func (f *outboundFixture) openTreasuryBranch(t *testing.T) {
 	t.Helper()
 	if f.walletMetaID == uuid.Nil {
 		f.walletMetaID = uuid.New()
-		mustExec(t, f.db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-			f.walletMetaID, f.treasury, f.blockchainID)
+		testutil.SeedCustodyRoot(t, f.db, f.walletMetaID, f.blockchainID, f.treasury)
 	}
 	walletID, jobID := uuid.New(), uuid.New()
 	mustExec(t, f.db, `

@@ -82,9 +82,7 @@ func seedBalanceFixture(t *testing.T, namespace, reference, walletAddress string
 
 	metaID := uuid.New()
 	f.walletID = uuid.New()
-	mustExec(t, db, `
-		INSERT INTO wallet_meta (id, main_wallet, last_index, blockchain_id)
-		VALUES (?, ?, 0, ?)`, metaID, walletAddress, blockchainID)
+	testutil.SeedCustodyRoot(t, db, metaID, blockchainID, walletAddress)
 	mustExec(t, db, `
 		INSERT INTO wallets (id, address, meta_id, index, derivation_path)
 		VALUES (?, ?, ?, 0, 'm/44h/0h/0h/0/0')`, f.walletID, walletAddress, metaID)

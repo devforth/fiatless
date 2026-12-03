@@ -7,7 +7,6 @@ import (
 
 	chainsolana "fiatless/internal/chainsync/solana"
 	solanaruntime "fiatless/internal/chainsync/solana/runtime"
-	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 
 	solanago "github.com/gagliardetto/solana-go"
@@ -20,11 +19,7 @@ func TestLiveTaskNamesAnUnreadableTransactionAndPassesItOnlyOnConfig(t *testing.
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedNetwork(t, db)
 	payer, payee := solanago.NewWallet().PublicKey(), solanago.NewWallet().PublicKey()
-	if err := db.Create(&models.WalletMeta{
-		ID: uuid.New(), BlockchainID: blockchainID, MainWallet: payee.String(),
-	}).Error; err != nil {
-		t.Fatal(err)
-	}
+	testutil.SeedCustodyRoot(t, db, uuid.New(), blockchainID, payee.String())
 	node := &fakeRPC{
 		slot: 100, genesis: clusterGenesis(t, solanaruntime.DevnetReference),
 		blocks: map[uint64]*solanarpc.GetBlockResult{100: slotBlock(0x10, 0x0f)},

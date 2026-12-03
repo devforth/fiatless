@@ -69,12 +69,12 @@ func seedReanchor(t *testing.T) *reanchorFixture {
 	}
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_assets (
-			id, blockchain_id, asset_key, standard, amount_model, decimals, identity, registered_revision, coin_id
-		) VALUES (?, ?, ?, 'evm_erc20', 'atomic_integer', 6, jsonb_build_object('contract_address', ?::text), 1, ?)`,
+			id, blockchain_id, asset_key, standard, amount_model, decimals, identity, registered_revision, coin_id,
+			state, reason_code
+		) VALUES (?, ?, ?, 'evm_erc20', 'atomic_integer', 6, jsonb_build_object('contract_address', ?::text), 1, ?, 'pending_validation', 'test')`,
 		uuid.New(), f.network, "evm_erc20:"+strings.ToLower(f.token.Hex()), strings.ToLower(f.token.Hex()), tokenCoinID)
 	metaID := uuid.New()
-	testutil.MustExec(t, db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-		metaID, f.treasury.Hex(), f.network)
+	testutil.SeedCustodyRoot(t, db, metaID, f.network, f.treasury.Hex())
 	testutil.MustExec(t, db, `
 		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 0, 'm/44h/60h/0h/0/0', now(), now()), (?, ?, ?, 1, 'm/44h/60h/0h/0/1', now(), now())`,
@@ -447,10 +447,11 @@ func TestReanchorRefusesWhatChangedWhileTheProofRan(t *testing.T) {
 			change: func(t *testing.T, f *reanchorFixture) {
 				testutil.MustExec(t, f.db, `
 					INSERT INTO chain_assets (
-						id, blockchain_id, asset_key, standard, amount_model, decimals, identity, registered_revision, coin_id
+						id, blockchain_id, asset_key, standard, amount_model, decimals, identity, registered_revision, coin_id,
+						state, reason_code
 					) SELECT ?, blockchain_id, 'evm_erc20:0x2222222222222222222222222222222222222222', 'evm_erc20',
 					         'atomic_integer', 6, '{"contract_address":"0x2222222222222222222222222222222222222222"}', 1,
-					         coin_id
+					         coin_id, 'pending_validation', 'test'
 					    FROM chain_assets WHERE blockchain_id = ? AND standard = 'evm_erc20'`, uuid.New(), f.network)
 			},
 			want: ErrTrackedAddressesMoved,

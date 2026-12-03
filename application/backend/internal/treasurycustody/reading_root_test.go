@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+
+	"fiatless/internal/testutil"
 )
 
 const (
@@ -41,19 +43,21 @@ func TestAReadingOfAnAddressThatIsNoLongerTheTreasuryIsDropped(t *testing.T) {
 	}
 }
 
-// A re-bind holds the root's row while it moves it: a reading of the old treasury waits for the commit, then lands
+// A re-bind holds the binding's row while it moves it: a reading of the old treasury waits for the commit, then lands
 // nowhere, so the new treasury never shows what the old one holds.
 func TestAReadingRacingARebindWaitsAndLandsNowhere(t *testing.T) {
 	n := seedTotalsNetwork(t, "tron", rootTreasury, []string{"TPL66VK2gCXNCD7EJg9pgJRfqcRazjhUZY"},
 		"TJCnKsPa7y5okkXvQAidZBzqx3QyQ6sxMW", 2)
 	ctx := context.Background()
 	rebind := n.db.Begin()
-	if err := rebind.Exec(`UPDATE wallet_meta SET main_wallet = ? WHERE id = ?`, newTreasury, n.meta).Error; err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustExec(t, rebind, `SELECT 1 FROM chain_signer_bindings WHERE blockchain_id = ? FOR UPDATE`, n.network)
+	testutil.WithTriggersDisabled(t, rebind, "chain_signer_bindings", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `UPDATE chain_signer_bindings SET main_address = ? WHERE blockchain_id = ?`, newTreasury,
+			n.network)
+	})
 	done := make(chan error, 1)
 	go func() { done <- n.read(ctx, n.db, rootTreasury) }()
-	// The reading is waiting on the root's lock before the re-bind commits.
+	// The reading is waiting on the binding's lock before the re-bind commits.
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		var waiting int64

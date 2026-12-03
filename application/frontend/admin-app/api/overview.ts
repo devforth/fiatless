@@ -34,7 +34,7 @@ export const TREASURY_SQL = `
       ON family.id = chain.chain_id
     LEFT JOIN public.wallets AS w
       ON w.meta_id = m.id
-     AND w.address = m.main_wallet
+     AND w."index" = 0
     LEFT JOIN public.wallet_asset_balances AS b
       ON b.wallet_id = w.id
    ORDER BY chain.name, (b.standard <> 'native'), b.symbol
@@ -65,9 +65,12 @@ const RESERVES_SQL = `
   SELECT m.blockchain_id,
          ((r.reserve_base_drops + r.owner_count::numeric * r.reserve_increment_drops) * 0.000001)::text AS reserve
     FROM public.wallet_meta AS m
+    JOIN public.wallets AS w
+      ON w.meta_id = m.id
+     AND w."index" = 0
     JOIN public.xrpl_account_reserves AS r
       ON r.blockchain_id = m.blockchain_id
-     AND r.account_address = m.main_wallet
+     AND r.account_address = w.address
 `;
 
 // A retry is not a state change: age comes from the recorded event time. Failures stay listed for a week. The unit is
@@ -136,7 +139,7 @@ export const LATEST_TREASURY_SQL = `
   SELECT movement.id, movement.blockchain_id, movement.symbol, movement.wallet_amount::text AS amount, movement.state,
          movement.event_time AS at
     FROM public.wallet_meta AS meta
-    JOIN public.wallets AS treasury ON treasury.meta_id = meta.id AND treasury.address = meta.main_wallet
+    JOIN public.wallets AS treasury ON treasury.meta_id = meta.id AND treasury."index" = 0
    CROSS JOIN LATERAL (
          SELECT own.id, own.blockchain_id, own.symbol, own.wallet_amount, own.state, own.event_time, own.chain_transaction_id
            FROM public.wallet_transactions AS own

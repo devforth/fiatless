@@ -196,17 +196,11 @@ func seedEVMNetwork(
 	confirmationworker.MustExec(t, db, `
 		INSERT INTO chain_assets (
 			id, coin_id, blockchain_id, asset_key, standard, amount_model,
-			decimals, identity, registered_revision, created_at
+			decimals, identity, registered_revision, created_at, state, deposit_enabled, withdraw_enabled,
+			verified_position
 		) VALUES (?, ?, ?, 'native', 'native', 'atomic_integer', 18,
-			'{"kind":"native"}'::jsonb, 1, now())`,
+			'{"kind":"native"}'::jsonb, 1, now(), 'active', true, true, 1)`,
 		assetID, coinID, blockchainID)
-	confirmationworker.MustExec(t, db, `
-		INSERT INTO chain_asset_states (
-			chain_asset_id, blockchain_id, state, deposit_enabled, withdraw_enabled,
-			verified_position, verification,
-			created_at, updated_at
-		) VALUES (?, ?, 'active', true, true, 1,
-			'{"test":true}'::jsonb, now(), now())`, assetID, blockchainID)
 	confirmationworker.MustExec(t, db, `
 		INSERT INTO chain_signer_bindings (
 			blockchain_id, signer_profile, derivation_scheme, coin_type,

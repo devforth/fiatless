@@ -63,10 +63,7 @@ func TestASOLPaymentFromAVoteAccountIsCredited(t *testing.T) {
 	validator, voteAccount := solanago.NewWallet().PublicKey(), solanago.NewWallet().PublicKey()
 
 	metaID := uuid.New()
-	if err := db.Exec(`INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-		metaID, treasury.String(), blockchainID).Error; err != nil {
-		t.Fatalf("seed the treasury: %v", err)
-	}
+	testutil.SeedCustodyRoot(t, db, metaID, blockchainID, treasury.String())
 	walletIDs := map[string]uuid.UUID{}
 	for index, address := range []string{treasury.String(), customer.String()} {
 		walletIDs[address] = uuid.New()

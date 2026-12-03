@@ -101,8 +101,7 @@ func (f sweepFixture) credit(t *testing.T, asset uuid.UUID, amount string) {
 func (f sweepFixture) recordWallet(t *testing.T, index uint32, path, address string) (uuid.UUID, string) {
 	t.Helper()
 	wallet := uuid.New()
-	mustExec(t, f.db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)
-		ON CONFLICT DO NOTHING`, uuid.New(), f.signer.Address(), f.blockchainID)
+	testutil.SeedCustodyRoot(t, f.db, uuid.New(), f.blockchainID, f.signer.Address())
 	mustExec(t, f.db, `
 		INSERT INTO wallets (id, address, "index", derivation_path, meta_id, created_at, updated_at)
 		SELECT ?, ?, ?, ?, meta.id, now(), now() FROM wallet_meta AS meta WHERE meta.blockchain_id = ?`,
@@ -131,10 +130,10 @@ func (f sweepFixture) sweep(t *testing.T, db *gorm.DB, row sweepRow) uuid.UUID {
 			id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
 			max_fee_atomic, after_withdrawal_id, amount, destination_type, destination_address,
 			fee_policy, status, next_attempt_at, max_attempts, requested_by, created_at, updated_at
-		) SELECT ?, state.blockchain_id, state.chain_asset_id, 'sweep', ?, ?, ?, ?,
+		) SELECT ?, asset.blockchain_id, asset.id, 'sweep', ?, ?, ?, ?,
 		         ?::numeric, 'address', ?, 'normal', 'queued', clock_timestamp(), 20, 'tron-sweep-test',
 		         clock_timestamp(), clock_timestamp()
-		    FROM chain_asset_states AS state WHERE state.chain_asset_id = ?`,
+		    FROM chain_assets AS asset WHERE asset.id = ?`,
 		id, row.wallet, row.address, row.maxFee, row.after, row.amount, f.signer.Address(), row.asset)
 	return id
 }
@@ -151,10 +150,10 @@ func (f sweepFixture) toppedUpSweep(
 				id, blockchain_id, chain_asset_id, kind, amount, destination_type,
 				destination_address, fee_policy, status, next_attempt_at, max_attempts, requested_by, created_at,
 				updated_at
-			) SELECT ?, state.blockchain_id, state.chain_asset_id, 'gas_top_up', ?::numeric,
+			) SELECT ?, asset.blockchain_id, asset.id, 'gas_top_up', ?::numeric,
 			         'address', ?, 'normal', 'queued', clock_timestamp(), 10, 'tron-sweep-test', clock_timestamp(),
 			         clock_timestamp()
-			    FROM chain_asset_states AS state WHERE state.chain_asset_id = ?`, topUp, gas, deposit, f.assetID)
+			    FROM chain_assets AS asset WHERE asset.id = ?`, topUp, gas, deposit, f.assetID)
 		sweep = f.sweep(t, tx, sweepRow{asset: token, wallet: wallet, address: deposit, amount: amount,
 			maxFee: tokenSweepCapSun, after: &topUp})
 		return nil

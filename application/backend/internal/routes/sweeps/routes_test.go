@@ -129,10 +129,10 @@ func (n network) insert(t *testing.T, tx *gorm.DB, m move) uuid.UUID {
 			status, next_attempt_at, max_attempts, last_error, last_error_at, failure_code, failure_message,
 			tx_hash, broadcast_at, chain_transaction_id, completed_at, requested_by, created_at,
 			updated_at)
-		SELECT ?, state.blockchain_id, state.chain_asset_id, ?, ?, ?, ?::numeric, ?,
+		SELECT ?, asset.blockchain_id, asset.id, ?, ?, ?, ?::numeric, ?,
 		       ?::numeric, 'address', ?, 'normal', ?, ?, 20, ?, ?, ?, ?, ?, ?, ?, ?, 'sweep-route-test', ?,
 		       GREATEST(?::timestamptz, ?::timestamptz)
-		  FROM chain_asset_states AS state WHERE state.chain_asset_id = ? AND state.blockchain_id = ?`,
+		  FROM chain_assets AS asset WHERE asset.id = ? AND asset.blockchain_id = ?`,
 		id, string(m.kind), source, sourceAddress, maxFee, m.after, m.amount, m.to, m.status, nextAttempt,
 		wait, waitAt, failure, message, hash, broadcast, m.landed, completed, m.createdAt, m.createdAt,
 		completed, n.native, n.id)
@@ -365,6 +365,37 @@ func TestALaneLeftOutIsNamedAndSweepNowRefusesIt(t *testing.T) {
 	}
 }
 
+// A person's stop reads as declined, with the amounts their next set starts from; their set ends it.
+func TestAStoppedAssetReadsDeclinedUntilAPersonSetsIt(t *testing.T) {
+	t.Parallel()
+	n := seedNetwork(t, testutil.NewPostgresDB(t), nile)
+	handler := sweeps.NewHandler(n.db, nil, nil)
+	set := func(body string) {
+		t.Helper()
+		if status, answer := serve(t, handler, http.MethodPost, "/api/v1/sweeps/assets/"+n.native.String(), body); status !=
+			http.StatusOK {
+			t.Fatalf("set %s: %d %v", body, status, answer)
+		}
+	}
+	read := func() string {
+		t.Helper()
+		_, state := serve(t, handler, http.MethodGet, "/api/v1/sweeps/assets?network_id="+n.id.String(), "")
+		native := state["assets"].([]any)[0].(map[string]any)
+		return fmt.Sprintf("%v %v %v", native["sweep_enabled"], native["declined"], native["minimum_sweep_amount"])
+	}
+	if got := read(); got != "true false 1" {
+		t.Fatalf("an asset its policy sweeps reads %s", got)
+	}
+	set(`{"sweep_enabled": false, "reason": "fee spike"}`)
+	if got := read(); got != "false true 1" {
+		t.Fatalf("a stopped asset reads %s, want it declined at the amounts it kept", got)
+	}
+	set(`{"sweep_enabled": true, "minimum_sweep_amount": "2", "reason": "fees are back"}`)
+	if got := read(); got != "true false 2" {
+		t.Fatalf("an asset set again reads %s", got)
+	}
+}
+
 // The network page's list: each move newest first, what a queued one waits on, its fee once landed, never a payout
 // or another network's move; the last sweep is the newest confirmed one. Read as the API process's role.
 func TestTheSweepListShowsEachMoveAndWhatItWaitsOn(t *testing.T) {
@@ -412,10 +443,10 @@ func TestTheSweepListShowsEachMoveAndWhatItWaitsOn(t *testing.T) {
 		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount,
 		       destination_type, destination_address, fee_policy, status, next_attempt_at, requested_by, external_id,
 		       created_at, updated_at)
-		SELECT gen_random_uuid(), blockchain_id, chain_asset_id, 1, 'address',
+		SELECT gen_random_uuid(), blockchain_id, id, 1, 'address',
 		       'TSweepRouteTestPayoutDestination12', 'normal', 'queued', clock_timestamp(), 'merchant', 'refund-1',
 		       clock_timestamp(), clock_timestamp()
-		  FROM chain_asset_states WHERE chain_asset_id = ?`, n.native)
+		  FROM chain_assets WHERE id = ?`, n.native)
 
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		handler := sweeps.NewHandler(runtime, nil, nil)
@@ -504,12 +535,12 @@ func TestTheSweepListAndTheLastSweepReadByIndexPastFailedMoves(t *testing.T) {
 				id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
 				max_fee_atomic, amount, destination_type, destination_address, fee_policy, status,
 				next_attempt_at, failure_code, failure_message, completed_at, requested_by, created_at, updated_at)
-			SELECT gen_random_uuid(), state.blockchain_id, state.chain_asset_id, 'sweep', ?,
+			SELECT gen_random_uuid(), asset.blockchain_id, asset.id, 'sweep', ?,
 			       ?, 1, 1, 'address', ?, 'normal', 'failed', NULL, 'sweep_stale', 'a scale test',
 			       ?::timestamptz + make_interval(mins => g + 1), 'sweep-route-scale',
 			       ?::timestamptz + make_interval(mins => g), ?::timestamptz + make_interval(mins => g + 1)
-			  FROM chain_asset_states AS state, generate_series(1, ?) AS g
-			 WHERE state.chain_asset_id = ? AND state.blockchain_id = ?`,
+			  FROM chain_assets AS asset, generate_series(1, ?) AS g
+			 WHERE asset.id = ? AND asset.blockchain_id = ?`,
 			n.deposits[0].id, n.deposits[0].address, testTreasury, at, at, at, failed, n.native, n.id)
 	})
 	testutil.MustExec(t, db, `ANALYZE withdrawals`)

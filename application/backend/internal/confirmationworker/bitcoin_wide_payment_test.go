@@ -62,7 +62,7 @@ func TestABitcoinTransactionPayingTheMostCustomerOutputsCommitsAndConfirmsInside
 	}
 	const treasury = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"
 	customer := func(index int) string { return fmt.Sprintf("tb1qcustomer%030d", index) }
-	mustExec(t, db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`, metaID, treasury, blockchainID)
+	testutil.SeedCustodyRoot(t, db, metaID, blockchainID, treasury)
 	mustExec(t, db, `
 		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
 		SELECT gen_random_uuid(), CASE WHEN n = 0 THEN ? ELSE 'tb1qcustomer' || lpad(n::text, 30, '0') END, ?, n,

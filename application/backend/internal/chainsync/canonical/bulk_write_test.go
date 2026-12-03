@@ -59,8 +59,7 @@ func seedBulkFixture(t *testing.T) *bulkFixture {
 		t.Fatalf("load the native asset: %v", err)
 	}
 	metaID := uuid.New()
-	testutil.MustExec(t, db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-		metaID, "0x"+strings.Repeat("70", 20), f.blockchainID)
+	testutil.SeedCustodyRoot(t, db, metaID, f.blockchainID, "0x"+strings.Repeat("70", 20))
 	testutil.MustExec(t, db, `
 		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 1, 'm/44''/60''/0''/0/1', now(), now())`, f.walletID, f.deposit, metaID)
@@ -114,16 +113,20 @@ func (f *bulkFixture) write(t *testing.T, transaction Transaction, observedAt ti
 	var result Result
 	session, statements := testutil.CaptureSQL(f.db)
 	if err := session.Transaction(func(tx *gorm.DB) error {
-		result, err = writer.WriteTx(t.Context(), tx, Batch{
-			BlockchainID: f.blockchainID, AllowlistRevision: f.revision, Source: models.ChainEventSourceNode,
-			Provider: "bulk-test", Status: models.ChainEventStatusCanonical, Finality: models.ChainFinalityProvisional,
-			ObservedAt: observedAt, Transactions: []Transaction{transaction},
-		})
+		result, err = writer.WriteTx(t.Context(), tx, f.batch(transaction, observedAt))
 		return err
 	}); err != nil {
 		t.Fatalf("write %s: %v", transaction.TxHash, err)
 	}
 	return result, len(*statements)
+}
+
+func (f *bulkFixture) batch(transaction Transaction, observedAt time.Time) Batch {
+	return Batch{
+		BlockchainID: f.blockchainID, AllowlistRevision: f.revision, Source: models.ChainEventSourceNode,
+		Provider: "bulk-test", Status: models.ChainEventStatusCanonical, Finality: models.ChainFinalityProvisional,
+		ObservedAt: observedAt, Transactions: []Transaction{transaction},
+	}
 }
 
 type bulkState struct {
@@ -153,6 +156,27 @@ func (f *bulkFixture) state(t *testing.T, hash string, observedAt time.Time) bul
 		t.Fatal(err)
 	}
 	return state
+}
+
+// An operator changing the asset's state holds its row: the scanner writes a payment of the asset beside it.
+func TestAPaymentIsWrittenWhileADoorHoldsItsAsset(t *testing.T) {
+	f := seedBulkFixture(t)
+	writer, err := NewWriter(f.db, WithAddressMode(f.blockchainID, AddressCaseInsensitive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	door := f.db.Begin()
+	defer door.Rollback()
+	testutil.MustExec(t, door, `SELECT 1 FROM chain_assets WHERE id = ? FOR NO KEY UPDATE`, f.assetID)
+	testutil.MustExec(t, door, `
+		UPDATE chain_assets SET withdraw_enabled = false, updated_at = clock_timestamp() WHERE id = ?`, f.assetID)
+	if err := f.db.Transaction(func(tx *gorm.DB) error {
+		testutil.MustExec(t, tx, `SET LOCAL lock_timeout = '3s'`)
+		_, err := writer.WriteTx(t.Context(), tx, f.batch(f.payment("0x"+strings.Repeat("d0", 32), 1), f.eventTime))
+		return err
+	}); err != nil {
+		t.Fatalf("the scanner's write waited for the door: %v", err)
+	}
 }
 
 // A multi-send paying one of our addresses many times is written, and written again, in as many statements as one

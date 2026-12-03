@@ -61,13 +61,13 @@ func TestAnAssetActiveAgainRaisesWhatArrivedWhileItWasNot(t *testing.T) {
 	quarantine := func(state string) {
 		t.Helper()
 		if state == "active" {
-			mustExec(t, f.db, `UPDATE chain_asset_states SET state = 'active', reason_code = NULL, deposit_enabled = true,
-			                    withdraw_enabled = true WHERE chain_asset_id = ?`, f.second)
+			mustExec(t, f.db, `UPDATE chain_assets SET state = 'active', reason_code = NULL, deposit_enabled = true,
+			                    withdraw_enabled = true WHERE id = ?`, f.second)
 			return
 		}
-		mustExec(t, f.db, `UPDATE chain_asset_states SET state = 'quarantined', reason_code = 'delisted_by_operator',
+		mustExec(t, f.db, `UPDATE chain_assets SET state = 'quarantined', reason_code = 'delisted_by_operator',
 		                    deposit_enabled = false, withdraw_enabled = false
-		                    WHERE chain_asset_id = ?`, f.second)
+		                    WHERE id = ?`, f.second)
 	}
 	quarantine("quarantined")
 	payment := f.payAt(t, 100, f.stranger, []chainevm.LogObservation{

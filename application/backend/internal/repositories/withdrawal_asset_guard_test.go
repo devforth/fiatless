@@ -131,10 +131,10 @@ func setChainAssetWithdrawState(
 ) {
 	t.Helper()
 	result := db.Exec(`
-		UPDATE chain_asset_states
+		UPDATE chain_assets
 		   SET state = ?, reason_code = NULLIF(?, ''),
 		       deposit_enabled = ?, withdraw_enabled = ?, updated_at = now()
-		 WHERE chain_asset_id = ? AND blockchain_id = ?`,
+		 WHERE id = ? AND blockchain_id = ?`,
 		state, reasonCode, enabled, enabled, assetID, blockchainID)
 	if result.Error != nil {
 		t.Fatalf("move asset %s to %s: %v", assetID, state, result.Error)
@@ -176,12 +176,12 @@ func TestWithdrawalAssetGuardRefusesAnAssetThatIsNotWithdrawable(t *testing.T) {
 			if testCase.state != "active" {
 				// Not active yet withdrawable is unwritable, so the two disjuncts cannot be separated.
 				testutil.RequireRefusal(t, db.Exec(`
-					UPDATE chain_asset_states
+					UPDATE chain_assets
 					   SET state = ?, reason_code = ?, withdraw_enabled = true
-					 WHERE chain_asset_id = ? AND blockchain_id = ?`,
+					 WHERE id = ? AND blockchain_id = ?`,
 					testCase.state, testCase.reasonCode,
 					fixture.TokenAssetID, fixture.BlockchainID).Error,
-					"23514", "ck_chain_asset_states_capabilities",
+					"23514", "ck_chain_assets_capabilities",
 					"leave withdrawals on while moving the asset out of active")
 			}
 			setChainAssetWithdrawState(t, db, fixture.TokenAssetID,
@@ -253,9 +253,9 @@ func seedXRPLIssuedGuardFixture(t *testing.T) xrplIssuedGuardFixture {
 
 	// Verification first: an active row without it is refused, and these are two statements.
 	testutil.MustExec(t, db, `
-		UPDATE chain_asset_states
+		UPDATE chain_assets
 		   SET verified_position = 0, verification = '{"test":true}'::jsonb
-		 WHERE chain_asset_id = ? AND blockchain_id = ?`,
+		 WHERE id = ? AND blockchain_id = ?`,
 		admitted.ChainAssetID, blockchainID)
 	setChainAssetWithdrawState(t, db, admitted.ChainAssetID, blockchainID,
 		"active", "", true)
@@ -361,10 +361,10 @@ func TestWithdrawalAssetGuardRefusesAnAmountModelItCannotEvaluate(t *testing.T) 
 		return db.Exec(`
 			INSERT INTO chain_assets (
 				id, blockchain_id, asset_key, standard, amount_model, decimals,
-				identity, registered_revision, coin_id, created_at
+				identity, registered_revision, coin_id, created_at, state, withdraw_enabled, verified_position
 			) SELECT ?, blockchain_id, ?, 'evm_erc20', ?, 8,
 			       '{"contract_address":"0x2222222222222222222222222222222222222222"}'::jsonb,
-			       registered_revision, coin_id, now()
+			       registered_revision, coin_id, now(), 'active', true, 0
 			  FROM chain_assets WHERE id = ?`,
 			unknownAssetID, unknownKey, unknownModel, fixture.NativeAssetID).Error
 	}
@@ -380,15 +380,6 @@ func TestWithdrawalAssetGuardRefusesAnAmountModelItCannotEvaluate(t *testing.T) 
 	if err := admitUnknownModelAsset(); err != nil {
 		t.Fatalf("admit the unknown-model asset with its fences dropped: %v", err)
 	}
-	testutil.MustExec(t, db, `
-		INSERT INTO chain_asset_states (
-			chain_asset_id, blockchain_id, state, deposit_enabled,
-			withdraw_enabled,
-			verified_position, verification, created_at, updated_at
-		) VALUES (?, ?, 'active', false, true, 0,
-			'{"test":true}'::jsonb, now(), now())`,
-		unknownAssetID, fixture.BlockchainID)
-
 	valid := withdrawalGuardRow{
 		blockchainID: fixture.BlockchainID,
 		assetID:      fixture.TokenAssetID,

@@ -241,14 +241,14 @@ func seedNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
 			ID: blockchainID, ChainID: chainID, Name: "XRPL runtime test",
 			Symbol: "XRP", Network: models.BlockchainNetwork(models.XRPLTestnet),
 		},
-		// The scanner stores only tracked-address transactions.
-		&models.WalletMeta{ID: uuid.New(), BlockchainID: blockchainID, MainWallet: recipientAddress},
 	}
 	for _, row := range rows {
 		if err := db.Omit(clause.Associations).Create(row).Error; err != nil {
 			t.Fatalf("seed XRPL network %T: %v", row, err)
 		}
 	}
+	// The scanner stores only tracked-address transactions.
+	testutil.SeedCustodyRoot(t, db, uuid.New(), blockchainID, recipientAddress)
 	return blockchainID
 }
 

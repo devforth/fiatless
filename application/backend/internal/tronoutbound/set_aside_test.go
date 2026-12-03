@@ -38,11 +38,11 @@ func TestAPayoutItsLaneCannotClaimIsSetAsideAndTheOthersArePaid(t *testing.T) {
 	}{
 		{"its lane cannot load it", func(t *testing.T, f adoptionFixture) (uuid.UUID, func(error) bool, string, func()) {
 			poison := f.seedTRC20Payout(t)
-			mustExec(t, f.db, `UPDATE chain_asset_states SET withdraw_enabled = false WHERE chain_asset_id = ?`,
+			mustExec(t, f.db, `UPDATE chain_assets SET withdraw_enabled = false WHERE id = ?`,
 				poison.assetID)
 			return poison.withdrawalID, func(err error) bool { return errors.Is(err, ErrNotAdmitted) }, notAdmittedCode,
 				func() {
-					mustExec(t, f.db, `UPDATE chain_asset_states SET withdraw_enabled = true WHERE chain_asset_id = ?`,
+					mustExec(t, f.db, `UPDATE chain_assets SET withdraw_enabled = true WHERE id = ?`,
 						poison.assetID)
 				}
 		}},

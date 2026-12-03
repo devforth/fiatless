@@ -34,11 +34,7 @@ func newCanonicalIngestFixture(t *testing.T) canonicalIngestFixture {
 	asset := seedExternalAssetFixture(t, db, "ethereum", &decimals, ledger.AmountModelAtomicInteger)
 	walletID := uuid.New()
 	metaID := uuid.New()
-	if err := db.Omit(clause.Associations).Create(&models.WalletMeta{
-		ID: metaID, MainWallet: "0x" + strings.Repeat("11", 20), BlockchainID: asset.NetworkID,
-	}).Error; err != nil {
-		t.Fatalf("seed canonical history wallet meta: %v", err)
-	}
+	testutil.SeedCustodyRoot(t, db, metaID, asset.NetworkID, "0x"+strings.Repeat("11", 20))
 	if err := db.Omit(clause.Associations).Create(&models.Wallet{
 		ID: walletID, Address: "0x" + strings.Repeat("22", 20), MetaID: metaID,
 		Index: 1, DerivationPath: "m/44'/60'/0'/0/1",

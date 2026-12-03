@@ -81,8 +81,8 @@ func TestTRXAConstructorPaysToACustomerIsCredited(t *testing.T) {
 	now := time.Now().UTC()
 	treasury, customer := tronTestAddress(0x22), tronTestAddress(0x44)
 	metaID, treasuryID, depositID := uuid.New(), uuid.New(), uuid.New()
+	testutil.SeedCustodyRoot(t, db, metaID, blockchainID, treasury)
 	for _, row := range []any{
-		&models.WalletMeta{ID: metaID, MainWallet: treasury, BlockchainID: blockchainID},
 		&models.Wallet{ID: treasuryID, Address: treasury, MetaID: metaID, Index: 0, DerivationPath: "m/44'/195'/0'/0/0"},
 		&models.Wallet{ID: depositID, Address: customer, MetaID: metaID, Index: 1, DerivationPath: "m/44'/195'/0'/0/1"},
 	} {

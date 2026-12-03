@@ -17,7 +17,7 @@ var totalsTriggers = []string{
 	"chain_effects_count_address_balances", "chain_effects_uncount_address_balances",
 	"chain_effects_move_address_balance", "chain_events_count_address_balances",
 	"project_asset_postings_treasury_balance", "deposit_gap_incidents_uncount_treasury",
-	"wallet_meta_recount_treasury", "wallet_meta_recount_moved_treasury",
+	"chain_signer_bindings_recount_treasury", "chain_signer_bindings_recount_moved_treasury",
 	"chain_runtime_identities_recount_treasury", "chain_runtime_identities_recount_moved_treasury",
 	"chain_effects_owe_deposit_credits", "chain_effects_owe_changed_deposit_credits",
 	"chain_effects_forget_deposit_credits", "chain_events_owe_deposit_credits",
@@ -40,8 +40,8 @@ var totalsTriggers = []string{
 // Every table the checks below read, the kept totals first.
 var custodyTotalsTables = []string{
 	"chain_address_balances", "treasury_posted_balances", "unswept_deposit_credits", "chain_effects", "chain_events",
-	"chain_transactions", "project_asset_postings", "deposit_gap_incidents", "wallet_meta", "chain_runtime_identities",
-	"deposit_wallets", "chain_sweep_policies", "withdrawals", "sweep_verdicts",
+	"chain_transactions", "project_asset_postings", "deposit_gap_incidents", "chain_signer_bindings",
+	"chain_runtime_identities", "deposit_wallets", "chain_sweep_policies", "withdrawals", "sweep_verdicts",
 }
 
 // Migration 143's runbook checks, each with the tables (or table.column) it reads: one a test renamed or never migrated

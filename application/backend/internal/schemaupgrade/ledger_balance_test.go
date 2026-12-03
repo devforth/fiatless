@@ -40,9 +40,10 @@ func seedLedgerFixture(t *testing.T, treasury string) *ledgerFixture {
 		nativeAccount: uuid.New(), account: uuid.New()}
 	mustExec(t, f.db, `
 		INSERT INTO chain_assets (
-			id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals, identity, registered_revision
+			id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals, identity, registered_revision,
+			state, reason_code
 		) SELECT ?, blockchain_id, coin_id, 'tron:trc20:TLedgerBalanceToken000000000000001', 'tron_trc20',
-		         'atomic_integer', 6, '{"contract_address": "TLedgerBalanceToken000000000000001"}', registered_revision
+		         'atomic_integer', 6, '{"contract_address": "TLedgerBalanceToken000000000000001"}', registered_revision, 'pending_validation', 'test'
 		    FROM chain_assets WHERE id = ?`, f.tokenAssetID, f.assetID)
 	mustExec(t, f.db, `
 		INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id) VALUES (?, ?, ?), (?, ?, ?)`,
@@ -191,9 +192,10 @@ func TestEachLedgerAccountKeepsTheSumOfItsPostings(t *testing.T) {
 	other := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_assets (
-			id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals, identity, registered_revision
+			id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals, identity, registered_revision,
+			state, reason_code
 		) SELECT ?, blockchain_id, coin_id, 'tron:trc20:TLedgerBalanceOtherToken0000000002', 'tron_trc20',
-		         'atomic_integer', 6, '{"contract_address": "TLedgerBalanceOtherToken0000000002"}', registered_revision
+		         'atomic_integer', 6, '{"contract_address": "TLedgerBalanceOtherToken0000000002"}', registered_revision, 'pending_validation', 'test'
 		    FROM chain_assets WHERE id = ?`, other, f.assetID)
 	mustExec(t, f.db, `INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id) VALUES (?, ?, ?)`,
 		other, f.blockchainID, other)

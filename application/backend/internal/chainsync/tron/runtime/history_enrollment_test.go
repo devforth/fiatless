@@ -134,11 +134,7 @@ func seedActiveTronWallet(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) uui
 	walletID, metaID := uuid.New(), uuid.New()
 	address := "TQ5NMqJjhpQGK7YJbESmJXNycVWtRdEtSV"
 	addressType := "tron_base58"
-	if err := db.Omit(clause.Associations).Create(&models.WalletMeta{
-		ID: metaID, MainWallet: address, BlockchainID: blockchainID,
-	}).Error; err != nil {
-		t.Fatalf("seed wallet meta: %v", err)
-	}
+	testutil.SeedCustodyRoot(t, db, metaID, blockchainID, address)
 	if err := db.Omit(clause.Associations).Create(&models.Wallet{
 		ID: walletID, Address: address, MetaID: metaID, Index: 1,
 		DerivationPath: "m/44'/195'/0'/0/1",

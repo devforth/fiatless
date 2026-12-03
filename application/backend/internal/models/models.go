@@ -85,7 +85,6 @@ type Wallet struct {
 
 type WalletMeta struct {
 	ID           uuid.UUID `gorm:"type:uuid;primary_key"`
-	MainWallet   string
 	LastIndex    uint32
 	BlockchainID uuid.UUID `gorm:"type:uuid"`
 }

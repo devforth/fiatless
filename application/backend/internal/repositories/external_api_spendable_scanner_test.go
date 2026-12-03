@@ -55,9 +55,7 @@ func TestABalanceIsSpendableExactlyWhenItsScannerAdmitsAPayout(t *testing.T) {
 			SELECT ?, asset.blockchain_id, asset.id, 1, 'address',
 			       'scanner-gate-destination', 'normal', 'queued', 10, clock_timestamp(), 'scanner-gate-test', gen_random_uuid()::text
 			  FROM chain_assets AS asset WHERE asset.id = ?`, network.withdrawalID, network.fixture.NativeAssetID)
-		testutil.MustExec(t, db, `
-			INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`,
-			uuid.New(), floorTreasuryAddress, network.fixture.BlockchainID)
+		testutil.SeedCustodyRoot(t, db, uuid.New(), network.fixture.BlockchainID, floorTreasuryAddress)
 		// What the treasury holds on chain; XRPL's comes from its observed reserve, Bitcoin's from coins it has none of.
 		if network.name != "xrpl" && network.name != "bitcoin" {
 			if err := treasurycustody.Record(context.Background(), db, treasurycustody.Reading{
@@ -166,8 +164,7 @@ func seedPayableTreasury(t *testing.T, db *gorm.DB) spendGateFixture {
 	t.Helper()
 	fixture := seedTreasuryFloorNetwork(t, db, "tron", "0x2b6653dc", 6)
 	fixture.credit(t, db, fixture.NativeAssetID, "70")
-	testutil.MustExec(t, db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-		uuid.New(), floorTreasuryAddress, fixture.BlockchainID)
+	testutil.SeedCustodyRoot(t, db, uuid.New(), fixture.BlockchainID, floorTreasuryAddress)
 	if err := treasurycustody.Record(context.Background(), db, treasurycustody.Reading{
 		BlockchainID: fixture.BlockchainID, ChainAssetID: fixture.NativeAssetID,
 		Source: treasurycustody.SourceNode, TreasuryBalance: "100",
@@ -190,9 +187,9 @@ func (f spendGateFixture) queue(t *testing.T) {
 		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount,
 		                         destination_type, destination_address, fee_policy, status, max_attempts,
 		                         next_attempt_at, requested_by, external_id)
-		SELECT ?, state.blockchain_id, state.chain_asset_id, 1, 'address',
+		SELECT ?, asset.blockchain_id, asset.id, 1, 'address',
 		       'payable-treasury-destination', 'normal', 'queued', 10, clock_timestamp(), 'payable-treasury-test', gen_random_uuid()::text
-		  FROM chain_asset_states AS state WHERE state.chain_asset_id = ?`, f.withdrawalID, f.assetID)
+		  FROM chain_assets AS asset WHERE asset.id = ?`, f.withdrawalID, f.assetID)
 }
 
 // The balance, the treasury page and the payout's waiting reason, read as production reads them, answer as the fence.

@@ -84,6 +84,7 @@ func admitTRC20(
 		AssetKey: identity.Key().String(), Standard: models.AssetStandardTronTRC20,
 		AmountModel: ledger.AmountModelAtomicInteger, Decimals: &decimals,
 		Identity: datatypes.JSON(identity.IdentityJSON()), RegisteredRevision: 2,
+		State: models.ChainAssetStateActive, VerifiedPosition: new(int64), Verification: datatypes.JSON("{}"),
 	}
 	if err := db.Create(&token).Error; err != nil {
 		t.Fatalf("register TRC-20 asset: %v", err)
@@ -276,6 +277,7 @@ func TestRuntimeRefusesAnUnsupportedAssetStandard(t *testing.T) {
 		AssetKey: "evm:erc20:foreign", Standard: models.AssetStandardEVMERC20,
 		AmountModel: ledger.AmountModelAtomicInteger, Decimals: &decimals,
 		Identity: datatypes.JSON(identity), RegisteredRevision: 2,
+		State: models.ChainAssetStateActive, VerifiedPosition: new(int64), Verification: datatypes.JSON("{}"),
 	}).Error; err != nil {
 		t.Fatalf("register foreign asset: %v", err)
 	}

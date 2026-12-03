@@ -30,6 +30,11 @@ func TestTheDepositKeysResolveARealManagersWallet(t *testing.T) {
 	if err := manager.Init(); err != nil {
 		t.Fatalf("initialize real EVM wallet manager: %v", err)
 	}
+	treasury, err := manager.GetMainWallet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	testutil.BindTreasury(t, db, blockchainID, treasury.GetAddress().String())
 	walletID := uuid.New()
 	signer, err := createWallet(t.Context(), db, manager.CreateWallet, walletID)
 	if err != nil {

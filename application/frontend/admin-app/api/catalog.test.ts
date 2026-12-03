@@ -117,6 +117,6 @@ test("a failed read answers a state and logs its cause, never the database's wor
 test("the reads name the view and the rate tables, never chain_assets or the legacy tokens", () => {
   assert.match(DEPLOYMENTS_SQL, /FROM public\.chain_asset_deployments AS deployment/);
   for (const statement of [COINS_SQL, DEPLOYMENTS_SQL, RATE_SOURCES_SQL, RATE_PROVIDERS_SQL]) {
-    assert.doesNotMatch(statement, /public\.(chain_assets|chain_asset_states|tokens)\b/);
+    assert.doesNotMatch(statement, /public\.(chain_assets|tokens)\b/);
   }
 });

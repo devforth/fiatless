@@ -108,12 +108,9 @@ func SetSweepSwitch(
 	if err := db.WithContext(ctx).Raw(`
 		SELECT asset.id, identity.namespace, asset.standard, asset.decimals
 		  FROM chain_assets AS asset
-		  JOIN chain_asset_states AS state
-		    ON state.chain_asset_id = asset.id AND state.blockchain_id = asset.blockchain_id
 		  JOIN chain_runtime_identities AS identity ON identity.blockchain_id = asset.blockchain_id
-		 WHERE asset.blockchain_id = ? AND state.state = 'active'
+		 WHERE asset.blockchain_id = ? AND asset.state = 'active'
 		   AND NOT EXISTS (SELECT 1 FROM chain_sweep_policies AS policy WHERE policy.chain_asset_id = asset.id)
-		   AND NOT EXISTS (SELECT 1 FROM chain_sweep_declines AS decline WHERE decline.chain_asset_id = asset.id)
 		 ORDER BY (asset.standard <> 'native'), asset.asset_key
 	`, request.NetworkID).Scan(&unpoliced).Error; err != nil {
 		return result, fmt.Errorf("read the assets that need a minimum: %w", err)
@@ -203,8 +200,8 @@ func SetSweepInterval(ctx context.Context, db *gorm.DB, request SetSweepInterval
 	return result, err
 }
 
-// Each active asset of the networks with no policy, no person's decline and its network's auto sweep on gets its
-// family's default, one asset per transaction, natives first: a token's fee is paid by its network's native.
+// Each active asset of the networks with no policy row and its network's auto sweep on gets its family's default, one
+// asset per transaction, natives first: a token's fee is paid by its network's native.
 func ReconcileSweepDefaults(
 	ctx context.Context, db *gorm.DB, networkIDs []uuid.UUID,
 	defaults SweepDefaults, validate SweepPolicyValidator,
@@ -226,13 +223,10 @@ func ReconcileSweepDefaults(
 	if err := db.WithContext(ctx).Raw(`
 		SELECT asset.id, identity.namespace, identity.reference, asset.standard, coin.code AS coin, asset.asset_key
 		  FROM chain_assets AS asset
-		  JOIN chain_asset_states AS state
-		    ON state.chain_asset_id = asset.id AND state.blockchain_id = asset.blockchain_id
 		  JOIN coins AS coin ON coin.id = asset.coin_id
 		  JOIN chain_runtime_identities AS identity ON identity.blockchain_id = asset.blockchain_id
-		 WHERE asset.blockchain_id IN ? AND state.state = 'active'
+		 WHERE asset.blockchain_id IN ? AND asset.state = 'active'
 		   AND NOT EXISTS (SELECT 1 FROM chain_sweep_policies AS policy WHERE policy.chain_asset_id = asset.id)
-		   AND NOT EXISTS (SELECT 1 FROM chain_sweep_declines AS decline WHERE decline.chain_asset_id = asset.id)
 		   AND NOT EXISTS (
 		       SELECT 1 FROM chain_sweep_switches AS switch
 		        WHERE switch.blockchain_id = asset.blockchain_id AND NOT switch.enabled)

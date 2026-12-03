@@ -138,9 +138,11 @@ func TestTheConsoleNamesWhatMovedTheMoneyWhereTheLedgerCountsMore(t *testing.T) 
 				VALUES (?, ?, 'Gap Token', 'GTK')`, coin, "gtk-"+f.network.String()[:8])
 			testutil.MustExec(t, f.db, `
 				INSERT INTO chain_assets (
-					id, blockchain_id, asset_key, standard, amount_model, decimals, identity, registered_revision, coin_id
+					id, blockchain_id, asset_key, standard, amount_model, decimals, identity, registered_revision, coin_id,
+					state, reason_code
 				) VALUES (?, ?, 'evm_erc20:0xaa8e23fb1079ea71e0a56f48a2aa51851d8433d0', 'evm_erc20', 'atomic_integer', 6,
-				          '{"contract_address":"0xaa8e23fb1079ea71e0a56f48a2aa51851d8433d0"}', 1, ?)`, token, f.network, coin)
+				          '{"contract_address":"0xaa8e23fb1079ea71e0a56f48a2aa51851d8433d0"}', 1, ?, 'pending_validation', 'test')`,
+				token, f.network, coin)
 			f.spendAt(t, 4, "-2", false, token)
 		},
 		"a spend after the alarm's block": func(t *testing.T, f *gapFixture) {

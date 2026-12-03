@@ -15,10 +15,10 @@ import (
 
 // What starting a network over keeps: the network itself. Every other table keyed to it is data and goes.
 var startOverConfiguration = []string{
-	"asset_allowlist_revisions", "chain_asset_states", "chain_assets", "chain_runtime_identities",
-	"chain_signer_binding_revisions", "chain_signer_bindings", "chain_sweep_declines", "chain_sweep_policies",
-	"chain_sweep_switches", "confirmation_policies", "confirmation_policy_heads", "evm_fee_policies",
-	"retired_payout_references", "treasury_custody", "wallet_meta", "xrpl_supported_issuers",
+	"asset_allowlist_revisions", "chain_assets", "chain_runtime_identities", "chain_signer_binding_revisions",
+	"chain_signer_bindings", "chain_sweep_policies", "chain_sweep_switches", "confirmation_policies",
+	"confirmation_policy_heads", "evm_fee_policies", "retired_payout_references", "treasury_custody", "wallet_meta",
+	"xrpl_supported_issuers",
 }
 
 type startOverNetwork struct {
@@ -42,7 +42,7 @@ func seedStartOverNetwork(t *testing.T, db *gorm.DB) startOverNetwork {
 			main_derivation_path, activated_at, created_by, change_reason, created_at)
 		VALUES (?, 'local', 'bip44', 195, ?, 'm/44''/195''/0''/0/0', now(), 'application:first-start',
 			'initial Tron custody binding', now())`, id, tronTreasury)
-	exec(`INSERT INTO wallet_meta (id, main_wallet, blockchain_id, last_index) VALUES (?, ?, ?, 1)`, n.meta, tronTreasury, id)
+	exec(`INSERT INTO wallet_meta (id, blockchain_id, last_index) VALUES (?, ?, 1)`, n.meta, id)
 	exec(`
 		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 0, 'm/44''/195''/0''/0/0', now(), now()), (?, ?, ?, 1, 'm/44''/195''/0''/0/1', now(), now())`,
@@ -55,8 +55,8 @@ func seedStartOverNetwork(t *testing.T, db *gorm.DB) startOverNetwork {
 	exec(`
 		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id,
 			created_at)
-		SELECT ?, blockchain_id, chain_asset_id, clock_timestamp() FROM chain_asset_states
-		 WHERE chain_asset_id = ?`, n.deposit, asset)
+		SELECT ?, blockchain_id, id, clock_timestamp() FROM chain_assets
+		 WHERE id = ?`, n.deposit, asset)
 	hash := func(position int) string { return fmt.Sprintf("%s%056d", suffix, position) }
 	for position := 4; position <= 5; position++ {
 		exec(`
@@ -264,8 +264,8 @@ func TestStartingOverRemovesEveryRowOfTheNetworkAndNoOtherNetworksRow(t *testing
 			INSERT INTO withdrawals (
 				id, blockchain_id, chain_asset_id, amount, destination_type,
 				destination_address, fee_policy, status, requested_by, external_id
-			) SELECT gen_random_uuid(), ?, chain_asset_id, 1.5, 'address', 'TQ5NMqJjhpQGK7YJbESKtNCo86PJ89ujio',
-			         'normal', 'queued', 'start-over-test', ? FROM chain_asset_states WHERE blockchain_id = ? LIMIT 1`,
+			) SELECT gen_random_uuid(), ?, id, 1.5, 'address', 'TQ5NMqJjhpQGK7YJbESKtNCo86PJ89ujio',
+			         'normal', 'queued', 'start-over-test', ? FROM chain_assets WHERE blockchain_id = ? LIMIT 1`,
 			network, reference, network).Error
 		testutil.RequireRefusal(t, err, "23505", "uq_withdrawals_external_id", "a retried payout reference")
 	}

@@ -231,9 +231,7 @@ func TestRuntimeProvisionsAndIngestsAcrossASkippedSlot(t *testing.T) {
 
 	payer, payee := solanago.NewWallet().PublicKey(), solanago.NewWallet().PublicKey()
 	// The scanner stores only tracked-address transactions.
-	if err := db.Create(&models.WalletMeta{ID: uuid.New(), BlockchainID: blockchainID, MainWallet: payee.String()}).Error; err != nil {
-		t.Fatalf("seed the treasury: %v", err)
-	}
+	testutil.SeedCustodyRoot(t, db, uuid.New(), blockchainID, payee.String())
 	node := &fakeRPC{
 		slot:    100,
 		genesis: clusterGenesis(t, solanaruntime.DevnetReference),

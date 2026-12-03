@@ -536,17 +536,10 @@ func seedHistoryNetwork(
 		Standard: models.AssetStandardNative, AmountModel: "atomic_integer",
 		Decimals: &decimals, Identity: datatypes.JSON([]byte(`{"kind":"native"}`)),
 		RegisteredRevision: 1, CreatedAt: now,
+		State: models.ChainAssetStateActive, DepositEnabled: true,
+		VerifiedPosition: new(int64(1)), Verification: datatypes.JSON([]byte(`{"test":true}`)),
 	}).Error; err != nil {
 		t.Fatalf("seed native asset: %v", err)
-	}
-	verified := int64(1)
-	if err := db.Omit(clause.Associations).Create(&models.ChainAssetState{
-		ChainAssetID: assetID, BlockchainID: networkID,
-		State: models.ChainAssetStateActive, DepositEnabled: true,
-		VerifiedPosition: &verified,
-		Verification:     datatypes.JSON([]byte(`{"test":true}`)),
-	}).Error; err != nil {
-		t.Fatalf("seed asset state: %v", err)
 	}
 	policyID := uuid.New()
 	required := int64(1)
@@ -578,11 +571,7 @@ func seedActiveDepositWallet(
 	case err == nil:
 		metaID = existing.ID
 	case errors.Is(err, gorm.ErrRecordNotFound):
-		if err := db.Omit(clause.Associations).Create(&models.WalletMeta{
-			ID: metaID, MainWallet: address, BlockchainID: networkID,
-		}).Error; err != nil {
-			t.Fatalf("seed wallet meta: %v", err)
-		}
+		testutil.SeedCustodyRoot(t, db, metaID, networkID, address)
 	default:
 		t.Fatalf("read wallet meta: %v", err)
 	}

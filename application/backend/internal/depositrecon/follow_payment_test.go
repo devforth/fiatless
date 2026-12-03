@@ -39,8 +39,8 @@ var staleArrivalsSQL = `
 	SELECT deposit_wallet_id, chain_asset_id
 	  FROM undecided FULL JOIN incumbent USING (deposit_wallet_id, chain_asset_id)
 	 WHERE CASE WHEN incumbent.amount IS NULL
-	            THEN EXISTS (SELECT 1 FROM chain_asset_states AS state
-	                          WHERE state.chain_asset_id = undecided.chain_asset_id AND state.state = 'active')
+	            THEN EXISTS (SELECT 1 FROM chain_assets AS asset
+	                          WHERE asset.id = undecided.chain_asset_id AND asset.state = 'active')
 	            ELSE undecided.amount IS DISTINCT FROM incumbent.amount
 	                 OR incumbent.shares IS DISTINCT FROM incumbent.amount END
 	 ORDER BY deposit_wallet_id, chain_asset_id`

@@ -69,12 +69,10 @@ func TestAWalletsNetworkAndReferenceReplayItsCreate(t *testing.T) {
 	token, coin := uuid.New(), uuid.New()
 	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, 'later-token', 'Later', 'LTR')`, coin)
 	testutil.MustExec(t, db, `INSERT INTO chain_assets (id, blockchain_id, coin_id, asset_key, standard, amount_model,
-		decimals, identity, registered_revision) VALUES (?, ?, ?, 'evm:erc20:0x1212121212121212121212121212121212121212',
-		'evm_erc20', 'atomic_integer', 6, '{"contract_address": "0x1212121212121212121212121212121212121212"}', 1)`,
+		decimals, identity, registered_revision, state, deposit_enabled, withdraw_enabled, verified_position)
+		VALUES (?, ?, ?, 'evm:erc20:0x1212121212121212121212121212121212121212', 'evm_erc20', 'atomic_integer', 6,
+		'{"contract_address": "0x1212121212121212121212121212121212121212"}', 1, 'active', true, true, 0)`,
 		token, fixture.NetworkID, coin)
-	testutil.MustExec(t, db, `INSERT INTO chain_asset_states (chain_asset_id, blockchain_id, state, deposit_enabled,
-		withdraw_enabled, verified_position, verification)
-		VALUES (?, ?, 'active', true, true, 0, '{"source": "test"}')`, token, fixture.NetworkID)
 	if later, err := create("all", true); err != nil || !slices.Contains(assetsOf(later), "later-token") {
 		t.Fatalf("the all-assets address after a token was turned on = %+v, %v; want it listed", later, err)
 	}

@@ -62,8 +62,7 @@ func seedGapOver(t *testing.T, decoded string) *gapFixture {
 		t.Fatalf("provision the network: %v", err)
 	}
 	metaID := uuid.New()
-	testutil.MustExec(t, db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id) VALUES (?, ?, ?)`,
-		metaID, "0xdb3D8F08b815FA39900935C33A337Ac6BfbbcAbA", f.network)
+	testutil.SeedCustodyRoot(t, db, metaID, f.network, "0xdb3D8F08b815FA39900935C33A337Ac6BfbbcAbA")
 	testutil.MustExec(t, db, `
 		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 0, 'm/44h/60h/0h/0/0', now(), now()), (?, ?, ?, 1, 'm/44h/60h/0h/0/1', now(), now())`,
@@ -502,9 +501,10 @@ func (f *gapFixture) openGapOnToken(t *testing.T) uuid.UUID {
 		coinID, "gtk-"+f.network.String()[:8])
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_assets (
-			id, blockchain_id, asset_key, standard, amount_model, decimals, identity, registered_revision, coin_id
+			id, blockchain_id, asset_key, standard, amount_model, decimals, identity, registered_revision, coin_id,
+			state, reason_code
 		) VALUES (?, ?, 'evm_erc20:0xaa8e23fb1079ea71e0a56f48a2aa51851d8433d0', 'evm_erc20', 'atomic_integer', 6,
-		          '{"contract_address":"0xaa8e23fb1079ea71e0a56f48a2aa51851d8433d0"}', 1, ?)`, token, f.network, coinID)
+		          '{"contract_address":"0xaa8e23fb1079ea71e0a56f48a2aa51851d8433d0"}', 1, ?, 'pending_validation', 'test')`, token, f.network, coinID)
 	var id uuid.UUID
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		if err := runtime.Raw(`

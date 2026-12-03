@@ -298,40 +298,27 @@ func evmSignerDrift(stored models.ChainSignerBinding, item preparedDynamicEVM) [
 
 func validateWalletNamespace(tx *gorm.DB, item preparedDynamicEVM) error {
 	blockchainID, mainAddress, mainPath := item.runtime.blockchainID, item.mainAddress, item.mainDerivationPath
-	var metas []struct {
-		ID         uuid.UUID `gorm:"column:id"`
-		MainWallet string    `gorm:"column:main_wallet"`
+	var main []struct {
+		Address        string `gorm:"column:address"`
+		DerivationPath string `gorm:"column:derivation_path"`
 	}
-	if err := tx.Raw(
-		"SELECT id, main_wallet FROM wallet_meta WHERE blockchain_id = ? ORDER BY id",
-		blockchainID,
-	).Scan(&metas).Error; err != nil {
+	if err := tx.Raw(`
+		SELECT main.address, main.derivation_path
+		  FROM wallet_meta AS root JOIN wallets AS main ON main.meta_id = root.id AND main."index" = 0
+		 WHERE root.blockchain_id = ?`, blockchainID).Scan(&main).Error; err != nil {
 		return fmt.Errorf("inspect EVM wallet namespace for %s: %w", blockchainID, err)
 	}
-	if len(metas) > 1 || (len(metas) == 1 && metas[0].MainWallet != mainAddress) {
+	if len(main) == 0 {
+		return nil
+	}
+	if main[0].Address != mainAddress {
 		return fmt.Errorf("EVM blockchain %s has a conflicting wallet custody namespace: its wallets were derived "+
 			"under main address %q, and signer profile %q derives %q; recreate the api with the seed and passphrase "+
 			"that derive the stored one; see docs/runbooks/mainnet-launch-checklist.md section 4 (a dynamic network: "+
 			"canonical-evm-runtime-provisioning.md section 2A)",
-			blockchainID, metas[0].MainWallet, item.runtime.signer.id, mainAddress)
+			blockchainID, main[0].Address, item.runtime.signer.id, mainAddress)
 	}
-	if len(metas) == 0 {
-		return nil
-	}
-	var mainWallets []struct {
-		Address        string `gorm:"column:address"`
-		Index          int64  `gorm:"column:index"`
-		DerivationPath string `gorm:"column:derivation_path"`
-	}
-	if err := tx.Raw(
-		"SELECT address, index, derivation_path FROM wallets WHERE meta_id = ? AND index = 0 ORDER BY id",
-		metas[0].ID,
-	).Scan(&mainWallets).Error; err != nil {
-		return fmt.Errorf("inspect EVM main-wallet record for %s: %w", blockchainID, err)
-	}
-	if len(mainWallets) > 1 ||
-		(len(mainWallets) == 1 && (mainWallets[0].Address != mainAddress ||
-			mainWallets[0].Index != 0 || mainWallets[0].DerivationPath != mainPath)) {
+	if main[0].DerivationPath != mainPath {
 		return fmt.Errorf("EVM blockchain %s has a conflicting index-0 wallet", blockchainID)
 	}
 	return nil

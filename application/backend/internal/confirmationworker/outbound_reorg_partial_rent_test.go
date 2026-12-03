@@ -68,8 +68,8 @@ func TestASolanaReinclusionThatPaidRentPastItsHoldPostsItBesideAnIncident(t *tes
 	t.Parallel()
 	orphan := settleSolanaLane(t, true, false, destinationRentLamports)
 	metaID := uuid.New()
-	testutil.MustExec(t, orphan.db, `INSERT INTO wallet_meta (id, main_wallet, blockchain_id)
-		SELECT ?, ?, blockchain_id FROM withdrawals WHERE id = ?`, metaID, solanaSourcePubkey, orphan.withdrawalID)
+	testutil.MustExec(t, orphan.db, `INSERT INTO wallet_meta (id, blockchain_id)
+		SELECT ?, blockchain_id FROM withdrawals WHERE id = ?`, metaID, orphan.withdrawalID)
 	testutil.MustExec(t, orphan.db, `INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at,
 		updated_at) VALUES (gen_random_uuid(), ?, ?, 0, 'm/44h/501h/0h', now(), now())`, solanaSourcePubkey, metaID)
 	projectCanonicalOrphan(t, orphan.db, orphan.transactionID, "reorg-projector")

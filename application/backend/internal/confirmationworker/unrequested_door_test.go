@@ -268,7 +268,7 @@ func TestTheArrivalDoorRefusesWhatItCannotDecide(t *testing.T) {
 		erc20TransferLog(4, f.contract, f.stranger, f.customerC, 9_000_000)}, nil)
 	f.confirmPayment(t, paid)
 	open := f.incident(t, f.depositC, f.token, "open")
-	mustExec(t, f.db, `UPDATE chain_asset_states SET deposit_enabled = false WHERE chain_asset_id = ?`, f.token)
+	mustExec(t, f.db, `UPDATE chain_assets SET deposit_enabled = false WHERE id = ?`, f.token)
 	_, _, err = f.resolve(t, open, ops.ArrivalAccept)
 	requireArrivalRefusal(t, err, ops.ArrivalNotDepositable)
 

@@ -63,14 +63,13 @@ func ReadHistoryStatus(ctx context.Context, db *gorm.DB) (HistoryStatus, error) 
 		    FROM deposit_wallets AS deposit
 		    WHERE deposit.status = 'active'
 		    UNION ALL
-		    SELECT meta.id, meta.blockchain_id, wallet.id, meta.main_wallet,
+		    SELECT meta.id, meta.blockchain_id, wallet.id, wallet.address,
 		           meta.history_sync_status, meta.history_sync_failure_code,
 		           meta.history_sync_failure_message, wallet.created_at,
 		           true AS is_main_wallet
 		    FROM wallet_meta AS meta
 		    JOIN wallets AS wallet
 		      ON wallet.meta_id = meta.id
-		     AND wallet.address = meta.main_wallet
 		     AND wallet."index" = 0
 		)`
 	if err := db.WithContext(ctx).Raw(`
@@ -178,11 +177,12 @@ func ResumeWalletHistory(
 			// The main wallet's row, which has no status of its own and no updated_at.
 			table, targetType, stamp = "wallet_meta", "main_wallet", ""
 			selected = tx.Raw(`
-				SELECT id, blockchain_id, main_wallet AS address, 'active' AS status,
-				       history_sync_status, history_sync_failure_code, history_sync_failure_message
-				FROM wallet_meta
-				WHERE id = ?
-				FOR UPDATE
+				SELECT meta.id, meta.blockchain_id, main.address, 'active' AS status,
+				       meta.history_sync_status, meta.history_sync_failure_code, meta.history_sync_failure_message
+				FROM wallet_meta AS meta
+				JOIN wallets AS main ON main.meta_id = meta.id AND main."index" = 0
+				WHERE meta.id = ?
+				FOR UPDATE OF meta
 			`, request.DepositWalletID).Scan(&current)
 			if selected.Error != nil {
 				return fmt.Errorf("lock main wallet for history resume: %w", selected.Error)
