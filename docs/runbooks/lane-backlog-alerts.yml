@@ -103,6 +103,18 @@ groups:
           summary: "A scanner stream is halted and will not resume on its own."
           runbook: docs/runbooks/halted-chain-recovery.md
 
+      - alert: ChainBlocksPastTheirWindow
+        # A network's retention task deletes its blocks below its window that no stored row names, every ten
+        # minutes. Ten windows past what rows name: the prune is not keeping up, or a safe or finalized tag that
+        # stopped moving holds every block above it. An open recovery hold pauses the prune on purpose.
+        expr: (fiatless_chain_blocks - fiatless_chain_blocks_referenced > 10 * fiatless_chain_blocks_window) unless on() (fiatless_recovery_hold_open == 1)
+        for: 1h
+        labels:
+          severity: ticket
+        annotations:
+          summary: "The {{ $labels.network }} network holds more than ten times the blocks its window keeps."
+          runbook: docs/runbooks/lane-backlog-alerts.md#chainblockspasttheirwindow
+
   - name: fiatless-lanes
     rules:
       - alert: LaneHeartbeatMissing

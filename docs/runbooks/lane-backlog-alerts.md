@@ -457,6 +457,38 @@ Neither gauge sees a node that serves a frozen head: the stream sits at that
 head with both at 0. When payouts stop landing (**PayoutNotOnChain**), compare
 `observed_position` with a public explorer.
 
+### ChainBlocksPastTheirWindow
+
+Each network keeps its newest blocks, its window
+(`fiatless_chain_blocks_window`: twice the deepest rewind its scanner follows
+plus its confirmations, at least 256), every block from its safe and finalized
+tags up, its oldest block, and each older block a stored row names
+(`fiatless_chain_blocks_referenced`). A retention task per network deletes the
+rest every 10 minutes, 5,000 blocks a statement with a pause between, and logs
+each run: `pruned the network's blocks below its window`, with what it deleted
+and what it holds (`fiatless_chain_blocks`).
+
+This fires when a network holds ten windows more than its rows name:
+
+- Its task fails: **LaneFailingEveryCycle** names it, and its log says why.
+- A safe or finalized tag stopped moving: every block above it stays until it
+  moves. Compare the checkpoint's tags with its next block:
+
+  ```sql
+  SELECT stream, next_position, safe_position, finalized_position
+    FROM chain_sync_checkpoints WHERE blockchain_id = '<network id>';
+  ```
+
+  A tag far below `next_position` is the network's finality stalled, or its node
+  reporting an old one; it clears once the tag moves.
+- Its first run on a database that kept every block: it deletes about 10,000
+  blocks a second and goes on at once while there are more; it clears by itself.
+
+An open recovery hold pauses every network's prune, since its readings read
+blocks around its opening; accepting the hold resumes it. PostgreSQL reuses the
+space the deleted blocks free; to return it to the disk, run
+`VACUUM (FULL) chain_blocks` in a maintenance window (it locks the table).
+
 ### LaneHeartbeatMissing
 
 The recurring job stopped recording outcomes entirely — not failing, silent.

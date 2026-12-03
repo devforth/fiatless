@@ -362,6 +362,7 @@ func (c *metricsCollector) collect(ctx context.Context) ([]metricsSample, error)
 		return nil, err
 	}
 	samples = append(samples, approval...)
+	samples = append(samples, collectRetainedBlocks()...)
 
 	if c.ready != nil {
 		ready := 0.0

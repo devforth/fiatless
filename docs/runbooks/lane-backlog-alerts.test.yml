@@ -424,3 +424,42 @@ tests:
             exp_annotations:
               summary: "One console user approved 5 or more payouts in 10 minutes."
               runbook: docs/runbooks/lane-backlog-alerts.md#onepersonapprovesmanypayouts
+
+  # A network holding ten windows past the blocks rows name tickets after an hour, and clears once its prune catches up;
+  # the blocks rows name never count. While a recovery hold is open the prune waits on purpose, and nothing fires.
+  - interval: 1m
+    input_series:
+      - series: 'fiatless_chain_blocks{network_id="b5b50000-0000-4000-8000-000000000005", network="bsc", job="fiatless", instance="api-1"}'
+        values: '9000x90 3500x30'
+      - series: 'fiatless_chain_blocks_referenced{network_id="b5b50000-0000-4000-8000-000000000005", network="bsc", job="fiatless", instance="api-1"}'
+        values: '3000x120'
+      - series: 'fiatless_chain_blocks_window{network_id="b5b50000-0000-4000-8000-000000000005", network="bsc", job="fiatless", instance="api-1"}'
+        values: '280x120'
+      - series: 'fiatless_recovery_hold_open{job="fiatless", instance="api-1"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: ChainBlocksPastTheirWindow
+      - eval_time: 70m
+        alertname: ChainBlocksPastTheirWindow
+        exp_alerts:
+          - exp_labels: {network_id: b5b50000-0000-4000-8000-000000000005, network: bsc, job: fiatless, instance: api-1, severity: ticket}
+            exp_annotations:
+              summary: "The bsc network holds more than ten times the blocks its window keeps."
+              runbook: docs/runbooks/lane-backlog-alerts.md#chainblockspasttheirwindow
+      - eval_time: 100m
+        alertname: ChainBlocksPastTheirWindow
+
+  - interval: 1m
+    input_series:
+      - series: 'fiatless_chain_blocks{network_id="b5b50000-0000-4000-8000-000000000006", network="tron", job="fiatless", instance="api-1"}'
+        values: '9000x120'
+      - series: 'fiatless_chain_blocks_referenced{network_id="b5b50000-0000-4000-8000-000000000006", network="tron", job="fiatless", instance="api-1"}'
+        values: '0x120'
+      - series: 'fiatless_chain_blocks_window{network_id="b5b50000-0000-4000-8000-000000000006", network="tron", job="fiatless", instance="api-1"}'
+        values: '256x120'
+      - series: 'fiatless_recovery_hold_open{job="fiatless", instance="api-1"}'
+        values: '1x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: ChainBlocksPastTheirWindow
