@@ -268,6 +268,10 @@ func (s *sharedState) prepare(adminDB string) error {
 	if err := applyMigrations(templateDB); err != nil {
 		return fmt.Errorf("migrate template db: %w", err)
 	}
+	// The shipped Auto holds every payout of a database with no USD rates: a test of the approval sets its own mode.
+	if err := templateDB.Exec(`UPDATE payout_approval_settings SET mode = 'off'`).Error; err != nil {
+		return fmt.Errorf("turn payout approval off in the template: %w", err)
+	}
 	return nil
 }
 

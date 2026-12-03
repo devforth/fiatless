@@ -23,6 +23,9 @@
             :empty="holdingsError || 'Nothing to chart yet'" />
         </section>
         <p v-if="balanceError" role="alert" class="s-bad m-0">{{ balanceError }}</p>
+        <p v-if="approvalLine" class="s-muted m-0 text-sm">
+          {{ approvalLine }} <a :href="`${CONSOLE_BASE_URL}${PAYOUT_APPROVAL_PAGE}`" class="s-link">Review</a>
+        </p>
 
         <section v-if="lines.length || incidents.length || setAside.length || attentionErrors.length" aria-labelledby="home-attention">
           <h2 id="home-attention" class="sr-only">Needs attention</h2>
@@ -117,6 +120,7 @@ import TreasuryIncidents from "./TreasuryIncidents.vue";
 import SetAsideItems from "./SetAsideItems.vue";
 import TreasuryBindingBanner from "./TreasuryBindingBanner.vue";
 import { REBIND_DOOR, type TreasuryBinding } from "./treasuryBinding";
+import { PAYOUT_APPROVAL_PAGE, PAYOUT_LIMITS_DOOR, approvalHomeLine, approvalSettingsOf } from "./payoutApproval";
 import { can } from "./can";
 import { consoleCatalog } from "./catalogData";
 import { CONSOLE_BASE_URL } from "./consoleUrl";
@@ -168,6 +172,19 @@ const loaded = ref(false);
 const now = ref(Date.now());
 const openNetwork = ref<string | null>(null);
 const tab = ref("all");
+// The payout approval's quiet line, for whoever may change it: what holds every payout, or the unreviewed defaults.
+const approvalLine = ref("");
+
+async function readApproval() {
+  if (!can(core.adminUser, PAYOUT_LIMITS_DOOR)) return;
+  try {
+    const response = await fetch("/admin/api/payout-approval", { cache: "no-store", signal: AbortSignal.timeout(15000) });
+    approvalLine.value = response.ok ? approvalHomeLine(approvalSettingsOf(await response.json())) : "";
+  } catch {
+    approvalLine.value = "";
+  }
+}
+onMounted(readApproval);
 
 const hero = computed(() => homeHero(rows.value));
 // A coin held with no price is left out of the total, one priced from one source counted: only then a mark beside it

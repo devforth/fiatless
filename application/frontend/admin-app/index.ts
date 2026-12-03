@@ -40,6 +40,7 @@ import { initTreasuryIncidentsApi } from "./api/treasuryIncidents.js";
 import { initTreasuryApi } from "./api/treasury.js";
 import { initConsumedPayoutApi } from "./api/consumedPayout.js";
 import { initFailPayoutApi } from "./api/failPayout.js";
+import { initPayoutApprovalApi } from "./api/payoutApproval.js";
 import { initDepositGapsApi } from "./api/depositGaps.js";
 import { initPaymentArrivalsApi } from "./api/paymentArrivals.js";
 import { initQuarantineApi } from "./api/quarantine.js";
@@ -120,6 +121,11 @@ const CONSOLE_PAGES: {
     path: "/webhooks/deliveries",
     component: { file: "@@/WebhookDeliveries.vue", meta: {} },
     meta: { title: "Deliveries" },
+  },
+  {
+    path: "/payout-approval",
+    component: { file: "@@/PayoutApproval.vue", meta: {} },
+    meta: { title: "Payout approval" },
   },
   ...[
     ["payments", "Payments", "Payments"],
@@ -251,6 +257,7 @@ const CONSOLE_MENU: AdminForthConfigMenuItem[] = [
     { label: "Audit log", icon: "hugeicons:note-01", resourceId: "audit_events" },
     { label: "Prices", icon: "hugeicons:chart-line-data-01", path: "/rates" },
     { label: "Webhooks", icon: "hugeicons:webhook", path: "/webhooks" },
+    { label: "Payout approval", icon: "hugeicons:checkmark-circle-02", path: "/payout-approval" },
     { label: "Users", icon: "flowbite:user-solid", resourceId: "admin_users" },
     { label: "Roles", icon: "hugeicons:shield-key", resourceId: "admin_roles" },
 ];
@@ -405,6 +412,7 @@ async function startAdminApp(): Promise<void> {
   initTreasuryApi(app, admin);
   initConsumedPayoutApi(app, admin);
   initFailPayoutApi(app, admin);
+  initPayoutApprovalApi(app, admin);
   initDepositGapsApi(app, admin);
   initPaymentArrivalsApi(app, admin);
   initQuarantineApi(app, admin);

@@ -188,6 +188,7 @@ const FAILURES: Record<string, { reason: string; why: string; broadcast: boolean
 export const PAYOUT_FAILURE_CODES = Object.keys(FAILURES);
 
 const STATUSES: Record<string, { label: string; tone: ConsoleTone }> = {
+  needs_approval: { label: "To approve", tone: "warning" },
   queued: { label: "Queued", tone: "neutral" },
   signing: { label: "Signing", tone: "neutral" },
   broadcast: { label: "Sent", tone: "warning" },
@@ -199,7 +200,11 @@ const STATUSES: Record<string, { label: string; tone: ConsoleTone }> = {
   operator_attention: { label: "Needs an operator", tone: "negative" },
 };
 
-const IN_FLIGHT = new Set(["queued", "signing", "broadcast", "confirming"]);
+const IN_FLIGHT = new Set(["needs_approval", "queued", "signing", "broadcast", "confirming"]);
+
+// A payout the install's approval held (migration 197's needs_approval): its reason names the limit it would pass.
+const APPROVAL_WHY = "The install holds a payout over its limits, or of an asset with no fresh USD price, until an " +
+  "operator approves it. Nothing is reserved or sent until then; a rejection fails it and tells the merchant.";
 
 // The merchant API's effective_status (repositories/external_api.go GetWithdrawal): an open reorg case overrides the column.
 export function displayStatus(status: unknown, openCaseStatus: unknown): string {
@@ -302,6 +307,10 @@ export function withdrawalView(record: Record<string, unknown>): WithdrawalView 
   if (shown !== status) {
     reason = "Orphaned by a chain reorg";
     why = "An open reorg case overrides this payout's status until it is resolved.";
+  } else if (status === "needs_approval") {
+    const held = text(record?.approval_reason);
+    reason = held ? `Waiting for approval: ${held}` : "Waiting for approval";
+    why = APPROVAL_WHY;
   } else if (!reason && waiting && status === "queued") {
     reason = waiting.reason;
     why = waiting.why;
@@ -330,6 +339,10 @@ const REACHED: Record<string, number> = { queued: 0, signing: 1, broadcast: 2, c
 export function payoutSteps(record: Record<string, unknown>): PayoutStep[] {
   const status = text(record?.status);
   const shown = text(record?._display_status) || status;
+  // Before the queue: an operator's approval is the step it is at.
+  if (status === "needs_approval") {
+    return [{ label: "Approval", state: "current" }, ...STEPS.map((label) => ({ label, state: "todo" as const }))];
+  }
   const reached = REACHED[status];
   if (shown === status && reached !== undefined) {
     return STEPS.map((label, index) => ({

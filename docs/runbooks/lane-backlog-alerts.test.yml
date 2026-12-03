@@ -322,3 +322,87 @@ tests:
             exp_annotations:
               summary: "A customer address on network tron has a key that derives another address; nothing sweeps it."
               runbook: docs/runbooks/lane-backlog-alerts.md#depositkeyderivesanotheraddress
+
+  # The payout approval's alerts fire below its limits, once for the install however many replicas answer.
+  - interval: 1m
+    input_series:
+      - series: 'fiatless_payouts_without_approval_usd_today{job="fiatless", instance="api-1"}'
+        values: '21250x5 21300x5'
+      - series: 'fiatless_payouts_without_approval_usd_today{job="fiatless", instance="api-2"}'
+        values: '21250x5 21300x5'
+      - series: 'fiatless_payout_daily_limit_usd{job="fiatless", instance="api-1"}'
+        values: '25000x10'
+      - series: 'fiatless_payout_daily_limit_usd{job="fiatless", instance="api-2"}'
+        values: '25000x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: PayoutsNearTheDailyLimit
+      - eval_time: 8m
+        alertname: PayoutsNearTheDailyLimit
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations:
+              summary: "Today's payouts without approval passed 85% of the install's daily USD limit."
+              runbook: docs/runbooks/lane-backlog-alerts.md#payoutsnearthedailylimit
+
+  - interval: 1m
+    input_series:
+      - series: 'fiatless_payouts_without_approval_last_hour{job="fiatless", instance="api-1"}'
+        values: '40x5 41x5'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ManyPayoutsWithoutApproval
+      - eval_time: 8m
+        alertname: ManyPayoutsWithoutApproval
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations:
+              summary: "More than 40 payouts left without approval in the last hour."
+              runbook: docs/runbooks/lane-backlog-alerts.md#manypayoutswithoutapproval
+
+  - interval: 1m
+    input_series:
+      - series: 'fiatless_payout_destinations_today{job="fiatless", instance="api-1"}'
+        values: '200x5 201x5'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ManyPayoutDestinationsToday
+      - eval_time: 8m
+        alertname: ManyPayoutDestinationsToday
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations:
+              summary: "Payouts went to more than 200 destination addresses today (UTC)."
+              runbook: docs/runbooks/lane-backlog-alerts.md#manypayoutdestinationstoday
+
+  - interval: 1m
+    input_series:
+      - series: 'fiatless_payouts_approved_usd_today{job="fiatless", instance="api-1"}'
+        values: '250000x5 250000.01x5'
+      - series: 'fiatless_payout_daily_limit_usd{job="fiatless", instance="api-1"}'
+        values: '25000x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ApprovedPayoutsFarOverTheDailyLimit
+      - eval_time: 8m
+        alertname: ApprovedPayoutsFarOverTheDailyLimit
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: "Operators approved more than ten times the install's daily USD payout limit today (UTC)."
+              runbook: docs/runbooks/lane-backlog-alerts.md#approvedpayoutsfaroverthedailylimit
+
+  - interval: 1m
+    input_series:
+      - series: 'fiatless_payout_approvals_by_one_person_10m{job="fiatless", instance="api-1"}'
+        values: '4x5 5x5'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: OnePersonApprovesManyPayouts
+      - eval_time: 8m
+        alertname: OnePersonApprovesManyPayouts
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: "One console user approved 5 or more payouts in 10 minutes."
+              runbook: docs/runbooks/lane-backlog-alerts.md#onepersonapprovesmanypayouts

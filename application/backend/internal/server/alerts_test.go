@@ -51,6 +51,8 @@ var requiredAlertDomains = map[string]string{
 	"kept totals age":  "fiatless_kept_totals_checked_seconds",
 	"treasury binding": "fiatless_treasury_binding_halted",
 	"deposit keys":     "fiatless_deposit_keys_set_aside",
+	"payout approval":  "fiatless_payouts_without_approval_usd_today",
+	"approvals":        "fiatless_payout_approvals_by_one_person_10m",
 }
 
 type alertRuleFile struct {

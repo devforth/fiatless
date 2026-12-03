@@ -9,6 +9,7 @@ import type { PaymentArrivals } from "../custom/paymentArrivals.js";
 import type { PayoutFee, WithdrawalSubmission } from "../custom/withdrawalForm.js";
 import type { BindingState, LeftBehind, StartOverPreview, TreasuryBinding } from "../custom/treasuryBinding.js";
 import type { Page, PrivateAddresses, WebhookDelivery, WebhookEndpoint } from "../custom/webhooks.js";
+import type { ApprovalSettings } from "../custom/payoutApproval.js";
 
 type Body = Record<string, unknown>;
 // The backend's JSON, read only in this file.
@@ -32,6 +33,10 @@ export const OPERATIONS = {
   getTreasury: { method: "GET", path: "/admin/treasury" },
   countTreasury: { method: "POST", path: "/admin/treasury/counts", rule: true },
   failPayout: { method: "POST", path: "/admin/payouts/{id}/fail" },
+  getPayoutApproval: { method: "GET", path: "/admin/payout-approval" },
+  setPayoutApproval: { method: "POST", path: "/admin/payout-approval" },
+  approvePayout: { method: "POST", path: "/admin/payouts/{id}/approve" },
+  rejectPayout: { method: "POST", path: "/admin/payouts/{id}/reject" },
   failConsumedNoncePayout: { method: "POST", path: "/admin/payouts/{id}/fail-consumed-nonce" },
   creditDepositGap: { method: "POST", path: "/admin/deposit-gaps/{id}/credit" },
   reviewUnrequestedArrivals: { method: "GET", path: "/admin/transactions/{id}/unrequested-arrivals" },
@@ -284,6 +289,17 @@ export function privateAddressesOf(body: Json): PrivateAddresses {
 // A door whose answer the console reads only as done: the page reads the record again.
 export const doneOf = (): Body => ({});
 
+/** The install's payout approval (PayoutApproval), field by field. */
+export function payoutApprovalOf(body: Json): ApprovalSettings {
+  if (typeof body?.mode !== "string") throw new Error("the backend sent no payout approval");
+  return {
+    mode: body.mode, destination_24h_usd: String(body.destination_24h_usd), install_hour_usd: String(body.install_hour_usd),
+    install_day_usd: String(body.install_day_usd), install_hour_payouts: Number(body.install_hour_payouts),
+    install_day_payouts: Number(body.install_day_payouts), defaults: body.defaults === true,
+    rates_enabled: body.rates_enabled === true, by: textOrNull(body.by), at: textOrNull(body.at),
+  };
+}
+
 /** What the console reads of each operation's answer. */
 export const READERS = {
   listAssets: assetPageOf,
@@ -299,6 +315,10 @@ export const READERS = {
   getTreasury: treasuryOf,
   countTreasury: countOf,
   failPayout: doneOf,
+  getPayoutApproval: payoutApprovalOf,
+  setPayoutApproval: payoutApprovalOf,
+  approvePayout: doneOf,
+  rejectPayout: doneOf,
   failConsumedNoncePayout: doneOf,
   creditDepositGap: doneOf,
   reviewUnrequestedArrivals: arrivalsReviewOf,
@@ -460,6 +480,13 @@ export const countTreasury = (submission: CountSubmission, consoleAuditEventId: 
   call("countTreasury", { body: countTreasuryRequest(submission, consoleAuditEventId) });
 
 export const failPayout = (withdrawalId: string, body: Body) => call("failPayout", { id: withdrawalId, body });
+
+export const payoutApproval = () => call("getPayoutApproval");
+
+export const setPayoutApproval = (body: Body) => call("setPayoutApproval", { body });
+
+export const decidePayout = (withdrawalId: string, approve: boolean, body: Body) =>
+  call(approve ? "approvePayout" : "rejectPayout", { id: withdrawalId, body });
 
 export const failConsumedNoncePayout = (withdrawalId: string, body: Body) => call("failConsumedNoncePayout", { id: withdrawalId, body });
 

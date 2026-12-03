@@ -221,10 +221,12 @@ test("a merchant sees the Merchant section and Webhooks, nothing else", async ()
 
 test("the menu per seeded role: an observer has no Receive, only security_admin has Users and Roles", async () => {
   const all = ["Merchant", "Home", "Receive", "Payments", "Payouts", "Customers", "Blockchain", "Networks", "Transactions",
-    "Assets", "Cases", "System", "Audit log", "Prices", "Webhooks", "Users", "Roles"];
+    "Assets", "Cases", "System", "Audit log", "Prices", "Webhooks", "Payout approval", "Users", "Roles"];
   assert.deepEqual(await menuFor([WILDCARD]), all);
-  assert.deepEqual(await menuFor(SEEDED_OPERATOR), all.filter((label) => !["Users", "Roles"].includes(label)));
-  assert.deepEqual(await menuFor(SEEDED_OBSERVER), all.filter((label) => !["Receive", "Users", "Roles"].includes(label)));
+  // Payout approval is security_admin's alone, as the key its route holds.
+  assert.deepEqual(await menuFor(SEEDED_OPERATOR), all.filter((label) => !["Payout approval", "Users", "Roles"].includes(label)));
+  assert.deepEqual(await menuFor(SEEDED_OBSERVER),
+    all.filter((label) => !["Receive", "Payout approval", "Users", "Roles"].includes(label)));
 });
 
 test("a door-gated page shows by any one of its route keys and grants no page key", async () => {
@@ -406,7 +408,7 @@ test("every console route is gated by a key the catalog contains", async () => {
       routes += 1;
     }
   }
-  assert.equal(routes, 65, "a console route was added or removed without a permission decision");
+  assert.equal(routes, 68, "a console route was added or removed without a permission decision");
 });
 
 test("a resource cannot be registered without gates, and a declared false survives", () => {
@@ -558,7 +560,7 @@ test("the catalog covers every registered resource and reads in sidebar order", 
     }
   }
 
-  assert.equal(catalogKeys(catalogInputFromConfig(await liveConfig())).size, 102,
+  assert.equal(catalogKeys(catalogInputFromConfig(await liveConfig())).size, 104,
     "the permission vocabulary changed size without a decision");
 });
 
@@ -1189,7 +1191,7 @@ test("every console route registration carries a gate", async () => {
     gates,
     `${registrations} console route registration(s) but ${gates} permission gate(s) — a route was added without one`,
   );
-  assert.equal(registrations, 68, "a console route was added or removed without a permission decision");
+  assert.equal(registrations, 71, "a console route was added or removed without a permission decision");
 });
 
 test("every console API module is started, so no gated route is left unregistered", async () => {
@@ -1205,7 +1207,7 @@ test("every console API module is started, so no gated route is left unregistere
       modules += 1;
     }
   }
-  assert.equal(modules, 22, "an API module was added or removed");
+  assert.equal(modules, 23, "an API module was added or removed");
 });
 
 // The SQL copy of ROLE_ADMINISTRATION_KEYS is checked in Go (internal/repositories): the admin
@@ -1351,7 +1353,7 @@ test("every column a session may not read can be neither filtered nor sorted on,
     }
   }
   // Outside the key list: the two actor columns (the audit log's key).
-  assert.equal(aliases, 2, "a column gated by another column's key was added or removed");
+  assert.equal(aliases, 3, "a column gated by another column's key was added or removed");
 });
 
 test("amplification is what the actor would be granting beyond itself", () => {

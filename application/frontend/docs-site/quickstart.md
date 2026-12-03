@@ -236,6 +236,7 @@ JSON
   "fee_policy": null,
   "external_id": "payout-8842",
   "status": "queued",
+  "approval_reason": null,
   "waiting_reason": null,
   "tx_hash": null,
   "failure": null,
@@ -247,6 +248,8 @@ JSON
 ```
 
 <StatusRail family="payout" current="queued" />
+
+A payout the install holds for approval answers `"status": "needs_approval"` instead, with `approval_reason`; it goes on once the operator approves it. See [Payouts](./payouts.md).
 
 ::: danger
 A payout cannot be cancelled. Check the `destination` before you send.

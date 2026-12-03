@@ -301,7 +301,7 @@ func (a *App) PublicAPIStore() (*repositories.SQLExternalAPIStore, error) {
 	if err != nil {
 		return nil, fmt.Errorf("initialize chain-neutral API store: %w", err)
 	}
-	return store, nil
+	return store.PriceWith(rates.FreshUSDPrices(a.Config.Rates.Policy())), nil
 }
 
 func buildWithdrawalExhaustionTask(

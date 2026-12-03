@@ -359,6 +359,12 @@ func (c *metricsCollector) collect(ctx context.Context) ([]metricsSample, error)
 	samples = append(samples, money...)
 	samples = append(samples, c.keptTotalsDrift()...)
 
+	approval, err := c.collectPayoutApproval(ctx)
+	if err != nil {
+		return nil, err
+	}
+	samples = append(samples, approval...)
+
 	if c.ready != nil {
 		ready := 0.0
 		if c.ready(ctx).Status == readinessReady {

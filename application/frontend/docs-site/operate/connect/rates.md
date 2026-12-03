@@ -4,7 +4,8 @@ title: "Rates"
 
 # Rates
 
-Where USD prices come from, and what a stale price changes.
+Where USD prices come from, and what a stale price changes. Under the shipped
+[payout approval](../run/money-lanes.md#payout-approval), a payout of a coin with no fresh price waits for a person.
 
 ## A coin's price sources
 

@@ -94,6 +94,7 @@ var (
 		// An operator's door on the row it names.
 		"internal/ops/consumed_payout.go": 2,
 		"internal/ops/fail_payout.go":     2,
+		"internal/ops/payout_approval.go": 3, // a payout that waits for approval: the lock names kind = 'payout'
 		"internal/ops/nonce_gap_fill.go":  1,
 		"internal/ops/reorg_case.go":      2, // a failure announced again only once announced
 		"internal/ops/repeated_payout.go": 1,
@@ -108,10 +109,12 @@ var (
 
 		// A merchant's (payoutReaders; an external_id names a payout alone, ck_withdrawals_kind_shape) and totals
 		// (kindTotals); the custody check reads the kept payout landings and settlement postings, a payout's alone.
-		"internal/repositories/external_api.go": 5,
-		"internal/server/metrics.go":            3,
-		"internal/server/metrics_money.go":      8,
-		"internal/treasurycustody/evaluate.go":  2,
+		"internal/repositories/external_api.go":    5,
+		"internal/repositories/payout_approval.go": 1,
+		"internal/server/metrics.go":               3,
+		"internal/server/metrics_approval.go":      2,
+		"internal/server/metrics_money.go":         8,
+		"internal/treasurycustody/evaluate.go":     2,
 
 		// Test support.
 		"internal/testutil/custody_totals.go":  2,
@@ -124,6 +127,11 @@ var (
 		{"internal/repositories/external_api.go", "payoutsQuery"},
 		{"internal/repositories/external_api.go", "SQLExternalAPIStore.loadTransactionAmounts"},
 		{"internal/server/metrics_money.go", "stalledLanes"},
+		// The payout approval's limits and its alerts: a sweep or a gas top-up never counts.
+		{"internal/repositories/payout_approval.go", "payoutLimitWindowSQL"},
+		{"internal/server/metrics_approval.go", "payoutApprovalMetricsSQL"},
+		{"internal/server/metrics_approval.go", "payoutApprovalsSQL"},
+		{"internal/ops/payout_approval.go", "DecidePayout"},
 	}
 
 	// Totals: each statement names the kind it counts.

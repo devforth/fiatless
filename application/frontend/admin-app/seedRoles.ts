@@ -28,6 +28,7 @@ const READ_ACTIONS: readonly ResourceAction[] = RESOURCE_ACTIONS.filter(
 // confirmation_policy.configure is deliberately absent: it decides when deposits are final, so it stays with security_admin.
 // So is treasury.count: it credits the ledger, and an operator gets it only by an explicit grant.
 // So is webhooks.private_addresses (owner 11-23): it opens this server's own network to any URL a key registers.
+// So are withdrawals.approve and payout_limits.configure: they decide what leaves the treasury without a limit.
 // fee_policy.configure: an operator adds an EVM network with its fee limits, so it changes them too. A migration grants it
 // to the seeded operator of an existing install that nobody saved, as one grants sweeps.interval.
 // coins.price_sources: an operator creates a coin with its price sources, so it edits them too; a migration grants it

@@ -1,6 +1,6 @@
 # Payouts
 
-Call `createPayout`, which answers `202` with `status: "queued"`. The payout has arrived when `payout.confirmed` comes, or when `getPayout` shows `status: "confirmed"`.
+Call `createPayout`, which answers `202` with `status: "queued"`, or `"needs_approval"` while the install's operator holds it for approval. The payout has arrived when `payout.confirmed` comes, or when `getPayout` shows `status: "confirmed"`.
 
 ## Balances
 
@@ -70,6 +70,17 @@ Where networks differ:
 A waiting payout cannot be cancelled, so a second payout sent as a retry can pay twice. Retry with the same `external_id`.
 :::
 
+## When a payout waits for approval
+
+The install's operator may hold payouts for a person's approval. With the shipped setting, a payout that would take the install past one of its USD limits, or whose asset has no fresh USD price, is held; the operator can also hold every payout, or none. Nothing is refused for it.
+
+A held payout answers `202` with `status: "needs_approval"`, and `approval_reason` says which limit held it, such as `over the 25,000 USD daily limit (25,400 USD today, UTC)`. `payout.needs_approval` tells you the same. Nothing is reserved or sent while it waits. The operator then:
+
+- approves it: it becomes `queued` and goes out like any other payout, and `payout.queued` follows;
+- or rejects it: it fails with `failure.code` `rejected_by_operator`, nothing having been sent, and `payout.failed` follows.
+
+`approval_reason` stays on the payout, and on its later events, once it is approved or rejected. A webhook endpoint that chose its events receives `payout.needs_approval` only once you add it.
+
 ## Why a payout waits
 
 While a payout is `queued`, `getPayout` names what holds it in `waiting_reason`, or shows `null` when nothing does. The `202` of a new payout shows `null`. Each wait ends without you; only `needs_operator` waits for a person, the install's operator, and only `retry_scheduled` follows an attempt that counted.
@@ -94,10 +105,11 @@ Each status sends its event at most once per payout, except after a reorg as des
 
 | Event | Meaning |
 |---|---|
+| `payout.needs_approval` | The install holds the payout for a person's approval; `approval_reason` says why. |
 | `payout.confirmed` | The payout arrived. |
 | `payout.failed` | Final: the amount did not leave. Read `failure.code`, `attempts_exhausted` when every attempt was spent, then create a new payout to try again. |
 
-An event's `data` holds part of what `getPayout` returns, with the same meanings: `payout_id` (its `id`), `external_id`, `network_id`, `network`, `asset_id`, `asset`, `amount`, `status`, `transaction_id` (its transaction's `id`), `tx_hash`, and `failure`. `network` and `asset` are the codes `listNetworks` and `listAssets` report; two assets of one network can share a code, so `asset_id` is the asset's identity.
+An event's `data` holds part of what `getPayout` returns, with the same meanings: `payout_id` (its `id`), `external_id`, `network_id`, `network`, `asset_id`, `asset`, `amount`, `status`, `approval_reason` (for a payout that waited for approval), `transaction_id` (its transaction's `id`), `tx_hash`, and `failure`. `network` and `asset` are the codes `listNetworks` and `listAssets` report; two assets of one network can share a code, so `asset_id` is the asset's identity.
 
 The network fee a payout paid is its `transaction.fee`, in the network's native asset and charged on top of `amount`. A payout whose transaction failed on chain, such as an EVM revert, paid it too. `fee` is `null` when the install could read no fee.
 

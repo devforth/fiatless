@@ -146,9 +146,10 @@ test("a payout's fee is named in its network's own coin, whatever asset it pays"
 });
 
 test("the status filter offers only what a payout can reach", () => {
-  // Migration 39: nothing moves a payout to cancelled.
+  // Migration 39: nothing moves a payout to cancelled; the payout approval holds one as needs_approval.
   const status = withdrawals.columns.find((column) => column.name === "status");
-  assert.deepEqual(status?.enum?.map((entry) => entry.value), ["queued", "signing", "broadcast", "confirming", "confirmed", "failed"]);
+  assert.deepEqual(status?.enum?.map((entry) => entry.value),
+    ["needs_approval", "queued", "signing", "broadcast", "confirming", "confirmed", "failed"]);
 });
 
 test("an unreadable reorg case fails the read instead of showing the raw status", async () => {

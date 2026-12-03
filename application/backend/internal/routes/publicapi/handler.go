@@ -542,7 +542,7 @@ func (h *Handler) ListWithdrawals(w http.ResponseWriter, r *http.Request) error 
 	}
 	if raw, ok := singleQueryValue(values, "status"); ok {
 		switch raw {
-		case "queued", "signing", "broadcast", "confirming", "confirmed", "failed", "reorged":
+		case "needs_approval", "queued", "signing", "broadcast", "confirming", "confirmed", "failed", "reorged":
 		default:
 			return invalidField("status", nil)
 		}

@@ -146,6 +146,8 @@ type withdrawalResponse struct {
 	CreatedAt     time.Time                       `json:"created_at"`
 	UpdatedAt     time.Time                       `json:"updated_at"`
 	CompletedAt   *time.Time                      `json:"completed_at"`
+
+	ApprovalReason *string `json:"approval_reason"`
 }
 
 type createWalletRequest struct {
@@ -303,6 +305,8 @@ func toWithdrawalResponse(record repositories.WithdrawalRecord) withdrawalRespon
 		CreatedAt:     record.CreatedAt,
 		UpdatedAt:     record.UpdatedAt,
 		CompletedAt:   record.CompletedAt,
+
+		ApprovalReason: record.ApprovalReason,
 	}
 	if record.Transaction != nil {
 		transaction := toTransactionResponse(*record.Transaction)

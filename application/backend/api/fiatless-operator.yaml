@@ -29,7 +29,7 @@ tags:
   - name: Treasury
     description: Custody against the ledger, the Count, deposit gaps and a payment's unrequested arrivals.
   - name: Payouts
-    description: Payouts only a person can end.
+    description: Payouts only a person can end, and the payouts that wait for a person's approval.
   - name: Sweeping
     description: Sweep policies, each network's Auto sweep, Sweep now and each network's sweeps.
   - name: Networks
@@ -580,6 +580,219 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           description: The call was refused; `error.code` is `payout_not_queued`, `payout_still_in_its_lane`, `signed_send_may_land`, `recovery_not_settled` or `transfer_pays_this_payout`.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Refusal'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/payout-approval:
+    get:
+      operationId: getPayoutApproval
+      tags: [Payouts]
+      summary: Read the payout approval
+      description: |
+        How the install starts each payout. `off` queues every payout.
+        `auto`, the shipped mode, queues a payout only while it stays within
+        every limit, priced at its asset's fresh USD rate; one that would pass a
+        limit, or whose asset has no fresh USD rate, waits as `needs_approval`
+        with the limit in `approval_reason` until an operator approves or
+        rejects it. `manual` holds every payout. Nothing is refused for a
+        limit. The limits count the payouts that went out without approval:
+        one destination address's USD over the last 24 hours, and the
+        install's USD and count over the last hour and since 00:00 UTC. A sweep
+        or a gas top-up never counts.
+
+        `defaults` is `true` until an operator first saves the settings. With
+        `rates_enabled` `false` no USD rate is collected, so `auto` holds every
+        payout.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+      responses:
+        '200':
+          description: The mode and the limits.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PayoutApproval'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      operationId: setPayoutApproval
+      tags: [Payouts]
+      summary: Set the payout approval
+      description: |
+        For the operator console. Sets the mode and every limit at once, with
+        an audit event naming the person; the next payout's create reads
+        them. A payout already waiting keeps waiting until an operator decides
+        it.
+
+        Send a `reason` and the id of the audit event the console recorded for
+        the person, a few minutes ago at most, with these very values; each
+        event sets the settings once.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetPayoutApprovalRequest'
+      responses:
+        '200':
+          description: The mode and the limits now.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PayoutApproval'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/payouts/{id}/approve:
+    post:
+      operationId: approvePayout
+      tags: [Payouts]
+      summary: Approve a payout
+      description: |
+        For the operator console. Queues a payout that waits as
+        `needs_approval`: its lane sends it like any queued payout, the
+        merchant gets `payout.queued`, and getPayout keeps its
+        `approval_reason`. The person stays on the payout as who approved it.
+
+        Refused with `409` unless the payout waits for approval
+        (`payout_not_awaiting_approval`), and while a restored database's
+        recovery is open (`recovery_open`), since the restored database may
+        not show an approval the lost one made. Send a `reason` and the id of
+        the audit event the console recorded for the person, a few minutes ago
+        at most, for this payout and reason.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DecidePayoutRequest'
+      responses:
+        '200':
+          description: The decision; getPayout reads the payout itself.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PayoutDecision'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The call was refused; `error.code` is `payout_not_awaiting_approval` or `recovery_open`.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Refusal'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/payouts/{id}/reject:
+    post:
+      operationId: rejectPayout
+      tags: [Payouts]
+      summary: Reject a payout
+      description: |
+        For the operator console. Fails a payout that waits as
+        `needs_approval` with `rejected_by_operator`, and the merchant gets
+        `payout.failed`. It never signed, so nothing is sent and nothing it
+        held stays held.
+
+        Refused as approvePayout is. Send a `reason` and the id of the audit
+        event the console recorded for the person, a few minutes ago at most,
+        for this payout and reason.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DecidePayoutRequest'
+      responses:
+        '200':
+          description: The decision; getPayout reads the payout itself.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PayoutDecision'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The call was refused; `error.code` is `payout_not_awaiting_approval` or `recovery_open`.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -2876,6 +3089,144 @@ components:
           type: integer
           minimum: 0
           description: The holds given back. A payout that never signed holds none.
+        audit_event_id:
+          type: string
+          format: uuid
+        console_audit_event_id:
+          type: string
+          format: uuid
+        by:
+          type: string
+          description: The person the console's audit event names.
+        at:
+          type: string
+          format: date-time
+
+    PayoutApproval:
+      type: object
+      additionalProperties: false
+      required:
+        - mode
+        - destination_24h_usd
+        - install_hour_usd
+        - install_day_usd
+        - install_hour_payouts
+        - install_day_payouts
+        - defaults
+        - rates_enabled
+        - by
+        - at
+      properties:
+        mode:
+          $ref: '#/components/schemas/PayoutApprovalMode'
+        destination_24h_usd:
+          allOf:
+            - $ref: '#/components/schemas/PositiveExactAmountString'
+          description: The most one destination address receives without approval over the last 24 hours, in USD.
+        install_hour_usd:
+          allOf:
+            - $ref: '#/components/schemas/PositiveExactAmountString'
+          description: The most the install pays out without approval over the last hour, in USD.
+        install_day_usd:
+          allOf:
+            - $ref: '#/components/schemas/PositiveExactAmountString'
+          description: The most the install pays out without approval since 00:00 UTC, in USD.
+        install_hour_payouts:
+          type: integer
+          minimum: 1
+          description: The most payouts the install starts without approval over the last hour.
+        install_day_payouts:
+          type: integer
+          minimum: 1
+          description: The most payouts the install starts without approval since 00:00 UTC.
+        defaults:
+          type: boolean
+          description: Nobody has saved the settings yet, so the shipped mode and limits stand.
+        rates_enabled:
+          type: boolean
+          description: Whether the install collects USD rates (RATES_ENABLED); without them `auto` holds every payout.
+        by:
+          type: [string, 'null']
+          description: The person who last saved the settings; null while the shipped ones stand.
+        at:
+          type: [string, 'null']
+          format: date-time
+
+    PayoutApprovalMode:
+      type: string
+      enum: ['off', auto, manual]
+      description: >-
+        `off` queues every payout; `auto` holds one over a limit or with no fresh USD rate; `manual` holds every
+        payout.
+
+    SetPayoutApprovalRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - mode
+        - destination_24h_usd
+        - install_hour_usd
+        - install_day_usd
+        - install_hour_payouts
+        - install_day_payouts
+        - reason
+        - console_audit_event_id
+      properties:
+        mode:
+          $ref: '#/components/schemas/PayoutApprovalMode'
+        destination_24h_usd:
+          type: string
+          pattern: '^(?:0|[1-9][0-9]{0,14})(?:\.[0-9]{1,2})?$'
+          description: USD above 0 and below 10^15, in cents at most.
+        install_hour_usd:
+          type: string
+          pattern: '^(?:0|[1-9][0-9]{0,14})(?:\.[0-9]{1,2})?$'
+        install_day_usd:
+          type: string
+          pattern: '^(?:0|[1-9][0-9]{0,14})(?:\.[0-9]{1,2})?$'
+        install_hour_payouts:
+          type: integer
+          minimum: 1
+          maximum: 1000000000
+        install_day_payouts:
+          type: integer
+          minimum: 1
+          maximum: 1000000000
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+        console_audit_event_id:
+          type: string
+          format: uuid
+          description: The audit event the console recorded for the person, with these values, before the call.
+
+    DecidePayoutRequest:
+      type: object
+      additionalProperties: false
+      required: [reason, console_audit_event_id]
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+        console_audit_event_id:
+          type: string
+          format: uuid
+          description: The audit event the console recorded for the person, before the call.
+
+    PayoutDecision:
+      type: object
+      additionalProperties: false
+      required: [payout_id, status, audit_event_id, console_audit_event_id, by, at]
+      properties:
+        payout_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [queued, failed]
+          description: '`queued` once approved, `failed` with `rejected_by_operator` once rejected.'
         audit_event_id:
           type: string
           format: uuid

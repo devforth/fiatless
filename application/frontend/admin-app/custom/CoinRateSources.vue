@@ -6,7 +6,7 @@
         <dd class="console-figure break-all">{{ instrument }}</dd>
       </template>
     </dl>
-    <p v-else class="text-sm text-consoleTextDim">No price sources.</p>
+    <p v-else class="text-sm text-consoleTextDim">No price sources. With no USD price, every payout of this coin waits for approval under Auto within limits.</p>
     <p v-if="notice" role="status" class="s-good m-0">{{ notice }}</p>
     <button v-if="mayEdit && !editing" type="button" class="s-btn" @click="open">Edit price sources</button>
     <!-- Only the price sources change here; the coin's code, name and deployments stay as they are. -->

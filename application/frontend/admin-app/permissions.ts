@@ -87,6 +87,19 @@ export const DOORS: readonly Door[] = [
     risk: "high",
   },
   {
+    door: "withdrawals.approve",
+    label: "Approve or reject a payout that waits for approval",
+    description:
+      "Sends, or fails, a payout the install held over its limits or for a missing USD price. An approved payout goes out like any other.",
+    risk: "high",
+  },
+  {
+    door: "payout_limits.configure",
+    label: "Set the payout approval and its limits",
+    description: "Whether payouts wait for a person: off, over the USD limits, or always, and the limits themselves.",
+    risk: "high",
+  },
+  {
     door: "sweeps.run",
     label: "Run a sweep",
     description: "Sweep now on a network, or an asset's sweep minimum.",
@@ -251,6 +264,7 @@ export const WEBHOOK_READ_KEYS: readonly PermissionKey[] = [
 // Pages shown by the keys their own routes need (any one of them): no page: key, so no seeded role changes.
 export const DOOR_GATED_PAGES: Readonly<Record<string, readonly PermissionKey[]>> = {
   "/receive": ["custom:treasury.receive"],
+  "/payout-approval": ["custom:payout_limits.configure"],
   "/cases": ["outbound_reconciliation_cases:list", "outbound_canonical_reorg_cases:list", "deposit_gaps:list"],
   "/webhooks": WEBHOOK_READ_KEYS,
   "/webhooks/deliveries": WEBHOOK_READ_KEYS,

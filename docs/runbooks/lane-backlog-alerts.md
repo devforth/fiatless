@@ -2324,6 +2324,72 @@ other doors end their item's case themselves, so it leaves the list and the
 alert clears: a ruling (`settle-payout`), whose payout then settles on its next
 cycle, `resolve-case`, the consumed-nonce door, and `fail-payout`.
 
+### PayoutsNearTheDailyLimit
+
+Today's payouts (since 00:00 UTC) that left without approval passed 85% of the
+install's daily USD limit. Nothing is held yet: under **Auto within limits** the
+payout that would pass the limit waits for approval, and the alert warns before
+that happens. A merchant's payouts alone count, at the USD rate each was created
+with; a sweep or a gas top-up never counts, and a payout with no fresh rate
+already waited for approval.
+
+```sql
+SELECT date_trunc('hour', created_at) AS hour, count(*), sum(usd_value)
+  FROM withdrawals
+ WHERE kind = 'payout' AND approval_reason IS NULL
+   AND created_at >= date_trunc('day', clock_timestamp(), 'UTC')
+ GROUP BY 1 ORDER BY 1;
+```
+
+Expected volume: raise the daily limit on the console's **Payout approval**
+page (`payout_limits.configure`). Unexpected volume, from one merchant key or
+to new destinations, is the case the limit exists for: switch the mode to
+**All manual** on that page, then rotate the key behind the payouts
+(`requested_by` names it).
+
+### ManyPayoutsWithoutApproval
+
+More than 40 payouts left without approval in the last hour; the shipped hourly
+limit holds the 61st. Read the hour's payouts as above, by `requested_by` and
+`destination_address`, and act as for **PayoutsNearTheDailyLimit**.
+
+### ManyPayoutDestinationsToday
+
+Payouts went to more than 200 different destination addresses today (UTC),
+whether or not they waited for approval. A merchant paying many customers sees
+this daily; a sudden jump is how a stolen key that splits its payouts below the
+per-destination limit shows.
+
+```sql
+SELECT destination_address, count(*), sum(usd_value), min(created_at)
+  FROM withdrawals
+ WHERE kind = 'payout' AND created_at >= date_trunc('day', clock_timestamp(), 'UTC')
+ GROUP BY 1 ORDER BY 4 DESC LIMIT 50;
+```
+
+### ApprovedPayoutsFarOverTheDailyLimit
+
+Operators approved more than ten times the daily USD limit today (UTC). Each
+approval is a person's decision, so read who made them:
+
+```sql
+SELECT approved_by, count(*), sum(usd_value), min(approved_at), max(approved_at)
+  FROM withdrawals
+ WHERE kind = 'payout' AND approved_at >= date_trunc('day', clock_timestamp(), 'UTC')
+ GROUP BY 1;
+```
+
+The audit log keeps each approval with its reason (`withdrawal.approved`). If
+the approvals are not ones you expected, sign that account out on the console's
+**Users** page and reset its second factor before anything else.
+
+### OnePersonApprovesManyPayouts
+
+One console user approved 5 or more payouts in 10 minutes. A batch the finance
+team agreed on looks like this; so does an account someone else is using. Read
+the approvals as for **ApprovedPayoutsFarOverTheDailyLimit** and confirm them
+with the person; an approval cannot be taken back once its payout is sent.
+
 ### DepositsNotSwept
 
 A confirmed deposit of an asset with a sweep policy has waited six hours, and

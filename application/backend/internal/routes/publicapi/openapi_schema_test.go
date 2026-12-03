@@ -110,6 +110,14 @@ var operatorOperationBodies = map[string]openAPIBodies{
 	"failPayout": {request: failPayoutRequest{}, responses: map[string]any{
 		"200": ops.FailedPayout{}, "409": refusalBody{},
 	}},
+	"getPayoutApproval": {responses: map[string]any{"200": payoutApprovalSettings{}}},
+	"setPayoutApproval": {request: setPayoutApprovalRequest{}, responses: map[string]any{"200": payoutApprovalSettings{}}},
+	"approvePayout": {request: decidePayoutRequest{}, responses: map[string]any{
+		"200": ops.PayoutDecision{}, "409": refusalBody{},
+	}},
+	"rejectPayout": {request: decidePayoutRequest{}, responses: map[string]any{
+		"200": ops.PayoutDecision{}, "409": refusalBody{},
+	}},
 	"creditDepositGap": {request: creditDepositGapRequest{}, responses: map[string]any{
 		"200": ops.DepositGapCredit{}, "201": ops.DepositGapCredit{}, "409": refusalBody{},
 	}},
@@ -272,6 +280,8 @@ func TestAMalformedIDIsADocumented400(t *testing.T) {
 		"replayWebhookDelivery":      handler.ReplayWebhookDelivery,
 		"failConsumedNoncePayout":    NewConsumedPayoutHandler(nil).Fail,
 		"failPayout":                 NewFailPayoutHandler(nil).Fail,
+		"approvePayout":              NewPayoutApprovalHandler(nil, false).decide(true),
+		"rejectPayout":               NewPayoutApprovalHandler(nil, false).decide(false),
 		"creditDepositGap":           NewDepositGapHandler(nil).Credit,
 		"reviewUnrequestedArrivals":  NewPaymentArrivalsHandler(nil).Review,
 		"resolveUnrequestedArrivals": NewPaymentArrivalsHandler(nil).Resolve,

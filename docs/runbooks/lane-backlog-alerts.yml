@@ -354,6 +354,48 @@ groups:
           summary: "A {{ $labels.lane }} item failed the same way five times in a row and waits for an operator."
           runbook: docs/runbooks/lane-backlog-alerts.md#laneitemsetaside
 
+      # Below the payout approval's own limits: the payouts that left without a person, and what people approved.
+      # Every replica reads the same database, so each rule takes the largest answer. A sweep or a top-up never counts.
+      - alert: PayoutsNearTheDailyLimit
+        expr: max(fiatless_payouts_without_approval_usd_today) > 0.85 * max(fiatless_payout_daily_limit_usd)
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Today's payouts without approval passed 85% of the install's daily USD limit."
+          runbook: docs/runbooks/lane-backlog-alerts.md#payoutsnearthedailylimit
+
+      - alert: ManyPayoutsWithoutApproval
+        expr: max(fiatless_payouts_without_approval_last_hour) > 40
+        labels:
+          severity: ticket
+        annotations:
+          summary: "More than 40 payouts left without approval in the last hour."
+          runbook: docs/runbooks/lane-backlog-alerts.md#manypayoutswithoutapproval
+
+      - alert: ManyPayoutDestinationsToday
+        expr: max(fiatless_payout_destinations_today) > 200
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Payouts went to more than 200 destination addresses today (UTC)."
+          runbook: docs/runbooks/lane-backlog-alerts.md#manypayoutdestinationstoday
+
+      - alert: ApprovedPayoutsFarOverTheDailyLimit
+        expr: max(fiatless_payouts_approved_usd_today) > 10 * max(fiatless_payout_daily_limit_usd)
+        labels:
+          severity: page
+        annotations:
+          summary: "Operators approved more than ten times the install's daily USD payout limit today (UTC)."
+          runbook: docs/runbooks/lane-backlog-alerts.md#approvedpayoutsfaroverthedailylimit
+
+      - alert: OnePersonApprovesManyPayouts
+        expr: max(fiatless_payout_approvals_by_one_person_10m) >= 5
+        labels:
+          severity: page
+        annotations:
+          summary: "One console user approved 5 or more payouts in 10 minutes."
+          runbook: docs/runbooks/lane-backlog-alerts.md#onepersonapprovesmanypayouts
+
   - name: fiatless-consolidation
     rules:
       - alert: DepositsNotSwept

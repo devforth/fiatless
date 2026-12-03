@@ -55,6 +55,8 @@ var databaseRoleAdminReads = append(
 	"customer_payments",
 	"market_rate_observations",
 	"market_rate_provider_polls",
+	// The payout approval's mode and limits: Home's quiet line reads whether they are the shipped ones.
+	"payout_approval_settings",
 	// Migration 36: the console lists open treasury incidents and acknowledges them.
 	"treasury_incidents",
 	// Migration 37: whether treasury funding is counted per network and asset, since when, or why not.

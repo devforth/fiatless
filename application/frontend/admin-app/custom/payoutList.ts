@@ -12,6 +12,7 @@ export const PAGE_SIZE = 10;
 
 export const STATUS_TABS = [
   { id: "all", label: "All" },
+  { id: "needs_approval", label: "To approve" },
   { id: "queued", label: "Queued" },
   { id: "signing", label: "Signing" },
   { id: "broadcast", label: "Sent" },
@@ -176,6 +177,9 @@ export function payoutDetails(
   if (status === "confirmed" && text(record.completed_at)) rows.push({ label: "Confirmed", value: formatConsoleDateTime(record.completed_at) });
   if (options.inTreasury) rows.push({ label: "In the treasury", value: options.inTreasury });
   rows.push({ label: "Requested by", value: text(record.external_id).startsWith("console:") ? "Console" : "API" });
+  // Why the approval held it, and who let it go: kept once it is approved or rejected.
+  if (text(record.approval_reason) && status !== "needs_approval") rows.push({ label: "Waited for approval", value: text(record.approval_reason) });
+  if (text(record.approved_by)) rows.push({ label: "Approved by", value: `${text(record.approved_by)}, ${formatConsoleDateTime(record.approved_at)}` });
   if (hash) rows.push({ label: "Hash", value: shortAddress(hash), copy: hash, what: "transaction hash" });
   rows.push({ label: "Payout ID", value: row.idShort, copy: row.id, what: "payout ID" });
   if (status !== "confirmed" && Number(record.attempt_count) > 0) rows.push({ label: "Attempts", value: attemptsView(record).text });

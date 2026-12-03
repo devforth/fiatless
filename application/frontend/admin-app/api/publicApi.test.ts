@@ -13,6 +13,7 @@ import {
 import { toConsumedNonceRequest } from "../custom/consumedNonce.js";
 import { toDepositGapCreditRequest } from "../custom/depositGapCredit.js";
 import { toFailPayoutRequest } from "../custom/failPayout.js";
+import { toApprovalSettingsRequest, toPayoutDecisionRequest } from "../custom/payoutApproval.js";
 import { toPaymentArrivalsRequest } from "../custom/paymentArrivals.js";
 import { toStartOverRequest } from "../custom/treasuryBinding.js";
 
@@ -180,6 +181,12 @@ const REQUESTS: Partial<Record<Operation, unknown>> = {
   }),
   countTreasury: countTreasuryRequest({ network_id: ID, chain_asset_id: ID, position: 5, expected_gap: "1", reason: "top up" }, AUDIT),
   failPayout: toFailPayoutRequest({ withdrawal_id: ID, reason: "never payable" }, AUDIT),
+  setPayoutApproval: toApprovalSettingsRequest({
+    mode: "auto", destination_24h_usd: "5000", install_hour_usd: "10000", install_day_usd: "25000",
+    install_hour_payouts: 60, install_day_payouts: 500, reason: "reviewed the shipped limits",
+  }, AUDIT),
+  approvePayout: toPayoutDecisionRequest({ withdrawal_id: ID, approve: true, reason: "finance checked" }, AUDIT),
+  rejectPayout: toPayoutDecisionRequest({ withdrawal_id: ID, approve: false, reason: "not ours" }, AUDIT),
   failConsumedNoncePayout: toConsumedNonceRequest({ withdrawal_id: ID, reason: "another transaction took it" }, AUDIT),
   creditDepositGap: toDepositGapCreditRequest({ incident_id: ID, expected_delta: "2", reason: "decoder gap", tx_hash: "0x" + "ab".repeat(32) }, AUDIT),
   startNetworkOver: toStartOverRequest({ network_id: ID, typed_name: "Tron Nile", reason: "the first start used another seed" }, AUDIT),

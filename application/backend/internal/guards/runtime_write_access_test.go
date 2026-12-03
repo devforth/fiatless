@@ -176,6 +176,8 @@ func deleteWithheld() map[string]string {
 	withheld["webhook_private_addresses"] = "a person's private-address setting; the door replaces it"
 	// Migration 169: an erased revision would put an older one, or none, back in force.
 	withheld["evm_fee_policies"] = "a fee policy revision is immutable; the next one replaces it"
+	// The payout approval's one row: the door replaces its values, and an erased row would stop every payout's create.
+	withheld["payout_approval_settings"] = "the install's payout approval; the door replaces it, nothing erases it"
 	// webhook_deliveries is not withheld: the lane deletes what ended past the replay window, and its trigger refuses
 	// any other delete.
 	withheld["webhook_delivery_totals"] = "a running total of ended deliveries only grows"

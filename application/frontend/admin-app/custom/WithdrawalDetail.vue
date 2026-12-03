@@ -34,6 +34,10 @@
               </template>
             </span>
           </p>
+          <span v-if="awaitsApproval && mayApprove" class="flex flex-wrap gap-2">
+            <ApprovePayout :withdrawal-id="String(record.id)" approve :amount="`${amount.exact} ${symbol}`.trim()" :held="heldFor" @decided="load" @changed="load" />
+            <ApprovePayout :withdrawal-id="String(record.id)" :approve="false" :amount="`${amount.exact} ${symbol}`.trim()" :held="heldFor" @decided="load" @changed="load" />
+          </span>
           <RouterLink v-if="shortfall && topUpHref" :to="topUpHref" class="s-btn s-btn-primary">Top up</RouterLink>
           <p v-else-if="shortfall" class="s-muted m-0">{{ ASK_TO_TOP_UP }}</p>
           <a v-else-if="explorerUrl" :href="explorerUrl" target="_blank" rel="noopener noreferrer" class="s-link" aria-label="View transaction on the explorer">
@@ -80,6 +84,7 @@ import { computed, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { useCoreStore } from "@/stores/core";
 import { callAdminForthApi } from "@/utils";
+import ApprovePayout from "./ApprovePayout.vue";
 import ChainDot from "./ChainDot.vue";
 import CopyValue from "./CopyValue.vue";
 import FailPayout from "./FailPayout.vue";
@@ -91,6 +96,7 @@ import { can } from "./can";
 import { EXPLORER_TX_ANNOTATION } from "./addressDisplay";
 import { formatAssetAmount } from "./exactDecimal";
 import { FAIL_PAYOUT_DOOR, offersFailPayout } from "./failPayout";
+import { APPROVE_PAYOUT_DOOR } from "./payoutApproval";
 import { agoText } from "./homeBalances";
 import { setPageTitle } from "./pageTitle";
 import { payoutDetails, payoutRow, referenceText } from "./payoutList";
@@ -108,6 +114,10 @@ const mayRead = computed(() => can(core.adminUser, "withdrawals:show"));
 const canReadDestination = computed(() => can(core.adminUser, "field:withdrawals.destination_address"));
 // The route enforces the key, and the backend decides whether the payout qualifies.
 const mayFail = computed(() => can(core.adminUser, FAIL_PAYOUT_DOOR));
+// A payout the install's approval held: the backend refuses any other, and the key again.
+const mayApprove = computed(() => can(core.adminUser, APPROVE_PAYOUT_DOOR));
+const awaitsApproval = computed(() => record.value?.status === "needs_approval");
+const heldFor = computed(() => (typeof record.value?.approval_reason === "string" ? record.value.approval_reason : ""));
 const record = ref<Row | null>(null);
 const loading = ref(false);
 const error = ref("");

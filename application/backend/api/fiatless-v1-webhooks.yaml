@@ -163,10 +163,36 @@ webhooks:
       responses:
         '2XX': { $ref: '#/components/responses/Delivered' }
 
+  payout.needs_approval:
+    post:
+      summary: Payout waits for approval
+      description: The install's payout approval held the payout, and approval_reason says why. Nothing is sent until the operator approves it, and payout.queued follows, or rejects it, and payout.failed follows with rejected_by_operator.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PayoutEvent' }
+            example:
+              id: 6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a16
+              type: payout.needs_approval
+              occurred_at: '2026-09-24T10:00:00.102936Z'
+              data:
+                payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                external_id: payout-48291
+                network_id: 7845483d-e3b5-4754-bcec-cc6c2019ad89
+                network: tron
+                asset_id: 311d52dc-f56b-40b3-b77d-b68fab806e29
+                asset: usdt
+                amount: '12000'
+                status: needs_approval
+                approval_reason: over the 10,000 USD hourly limit (12,000 USD in the last hour)
+      responses:
+        '2XX': { $ref: '#/components/responses/Delivered' }
+
   payout.queued:
     post:
       summary: Payout queued
-      description: createPayout accepted the payout.
+      description: createPayout accepted the payout, or the operator approved one that waited for approval.
       requestBody:
         required: true
         content:
@@ -271,7 +297,7 @@ webhooks:
   payout.failed:
     post:
       summary: Payout failed
-      description: The amount did not leave, and failure.code says why, attempts_exhausted when every attempt was spent and failed_by_operator when an operator failed a payout that could never be paid. Create a new payout to try again. If a reorganisation includes a failed payout's transaction again and it succeeds there, payout.confirmed follows.
+      description: The amount did not leave, and failure.code says why, attempts_exhausted when every attempt was spent, failed_by_operator when an operator failed a payout that could never be paid and rejected_by_operator when an operator rejected one that waited for approval. Create a new payout to try again. If a reorganisation includes a failed payout's transaction again and it succeeds there, payout.confirmed follows.
       requestBody:
         required: true
         content:
@@ -720,8 +746,12 @@ components:
           description: The payout's amount, a decimal string in the asset's own units.
         status:
           type: string
-          enum: [queued, broadcast, confirming, confirmed, failed, reorged]
+          enum: [needs_approval, queued, broadcast, confirming, confirmed, failed, reorged]
           description: The payout's status after this event. No event announces signing.
+        approval_reason:
+          type: string
+          minLength: 1
+          description: Why the install held the payout for approval, as getPayout says; in every event of a payout that waited.
         transaction_id:
           type: string
           format: uuid

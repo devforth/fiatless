@@ -94,6 +94,8 @@ type SQLExternalAPIStore struct {
 	enabledNetworkIDs        []uuid.UUID
 	depositAddresses         map[uuid.UUID]DepositAddressSource
 	runtimeAssetCapabilities map[runtimeAssetCapabilityKey]RuntimeAssetCapability
+	// What prices a payout for the install's approval limits; nil prices nothing.
+	usdPrice USDPrice
 }
 
 // How a network this process runs issues a customer address: its one address type, and Create, which reserves the
@@ -172,6 +174,12 @@ func NewSQLExternalAPIStore(db *gorm.DB, enabledNetworkIDs []uuid.UUID, depositA
 		db: db, enabledNetworkIDs: enabled, depositAddresses: sources,
 		runtimeAssetCapabilities: assetCapabilities,
 	}, nil
+}
+
+// Prices each payout for the install's approval limits: rates.FreshUSDPrices under the install's rate policy.
+func (s *SQLExternalAPIStore) PriceWith(price USDPrice) *SQLExternalAPIStore {
+	s.usdPrice = price
+	return s
 }
 
 type PageCursor struct {
@@ -378,6 +386,7 @@ type WithdrawalRecord struct {
 	ExternalID         *string
 	Status             models.WithdrawalStatus
 	EffectiveStatus    string
+	ApprovalReason     *string
 	ChainTransactionID *uuid.UUID
 	TxHash             *string
 	FailureCode        *string          `json:"-"`
@@ -1342,6 +1351,7 @@ func payoutsQuery(db *gorm.DB) *gorm.DB {
 			withdrawal.external_id,
 			withdrawal.status,
 			CASE WHEN `+openReorgCase+` THEN 'reorged' ELSE withdrawal.status END AS effective_status,
+			withdrawal.approval_reason,
 			-- A superseded case's transaction is dead: the payout's own columns name what pays it.
 			COALESCE((
 				SELECT CASE WHEN reorg_case.superseded_reason_code IS NULL THEN reorg_case.chain_transaction_id END
@@ -1822,6 +1832,16 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, claim 
 		if err != nil {
 			return err
 		}
+		// Last before the insert: under Auto it holds the install's lock to the commit.
+		approval, err := decidePayoutApproval(ctx, tx, s.usdPrice, asset.AssetCode, params.DestinationAddress,
+			params.Amount)
+		if err != nil {
+			return err
+		}
+		nextAttempt := &now
+		if approval.status == models.WithdrawalStatusNeedsApproval {
+			nextAttempt = nil
+		}
 		resourceID := uuid.New()
 		withdrawal := models.Withdrawal{
 			ID:                 resourceID,
@@ -1832,11 +1852,13 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, claim 
 			DestinationAddress: params.DestinationAddress,
 			DestinationTag:     params.DestinationTag,
 			FeePolicy:          models.WithdrawalFeePolicy(params.FeePolicy),
-			Status:             models.WithdrawalStatusQueued,
+			Status:             approval.status,
 			MaxAttempts:        10,
-			NextAttemptAt:      &now,
+			NextAttemptAt:      nextAttempt,
 			RequestedBy:        params.RequestedBy,
 			ExternalID:         params.ExternalID,
+			ApprovalReason:     approval.reason,
+			USDValue:           approval.usdValue,
 			CreatedAt:          now,
 			UpdatedAt:          now,
 		}
@@ -1848,7 +1870,7 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, claim 
 		if err != nil || !keyed {
 			return err
 		}
-		// No event here: the withdrawals outbox trigger emits `payout.queued` in this transaction.
+		// No event here: the withdrawals outbox trigger emits payout.queued or payout.needs_approval in this transaction.
 		return completeClaim(tx, claim, response)
 	})
 	return response, err
@@ -1869,7 +1891,8 @@ func queuedWithdrawalResponse(withdrawal models.Withdrawal, network, asset strin
 		FeePolicy:          string(withdrawal.FeePolicy),
 		RequestedBy:        withdrawal.RequestedBy,
 		ExternalID:         withdrawal.ExternalID,
-		Status:             models.WithdrawalStatusQueued,
+		Status:             withdrawal.Status,
+		ApprovalReason:     withdrawal.ApprovalReason,
 		CreatedAt:          createdAt,
 		UpdatedAt:          createdAt,
 	})
@@ -2271,6 +2294,8 @@ func marshalWithdrawalRecord(record WithdrawalRecord) ([]byte, error) {
 		CompletedAt   *time.Time                      `json:"completed_at"`
 		CreatedAt     time.Time                       `json:"created_at"`
 		UpdatedAt     time.Time                       `json:"updated_at"`
+
+		ApprovalReason *string `json:"approval_reason"`
 	}{
 		ID: record.ID, NetworkID: record.NetworkID, Network: record.Network, AssetID: record.AssetID,
 		Asset: record.Asset, Amount: record.Amount,
@@ -2278,7 +2303,7 @@ func marshalWithdrawalRecord(record WithdrawalRecord) ([]byte, error) {
 		FeePolicy:   record.ShownFeePolicy(), ExternalID: record.ExternalID, Status: effectiveStatus,
 		WaitingReason: record.WaitingReason, TxHash: record.TxHash,
 		Failure: record.Failure, Transaction: record.Transaction, CompletedAt: record.CompletedAt,
-		CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt,
+		CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt, ApprovalReason: record.ApprovalReason,
 	})
 }
 

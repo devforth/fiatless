@@ -695,6 +695,15 @@ paths:
         `token_refuses_the_treasury` when it refuses every transfer from the
         treasury.
 
+        The install's operator may hold payouts for approval: in `auto`, the
+        default, a payout over one of the install's USD limits, or of an asset
+        with no fresh USD rate, answers `202` with `status` `needs_approval`
+        and the limit in `approval_reason`; in `manual` every payout does.
+        Nothing is refused for it and nothing is sent until the operator
+        approves it, which queues it (`payout.queued`), or rejects it, which
+        fails it with `rejected_by_operator` (`payout.failed`).
+        `payout.needs_approval` tells you it waits.
+
         A queued payout that can never be paid, one its lane set aside or one
         requested more than an hour ago, may be failed by an operator with
         `failed_by_operator`. Nothing was sent, and the amount and fee are
@@ -722,7 +731,7 @@ paths:
               $ref: '#/components/schemas/CreatePayoutRequest'
       responses:
         '202':
-          description: The payout is queued, or this is a replay of the same request.
+          description: The payout is queued or waits for approval, or this is a replay of the same request.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -749,6 +758,7 @@ paths:
                     fee_policy: null
                     external_id: payout-48291
                     status: queued
+                    approval_reason: null
                     waiting_reason: null
                     tx_hash: null
                     transaction: null
@@ -2274,8 +2284,11 @@ components:
       type: string
       description: >-
         The payout's status. While a reorganisation undoes its transaction it
-        reads `reorged`.
+        reads `reorged`. A payout the install's approval holds waits as
+        `needs_approval`, before `queued`, until the operator approves or
+        rejects it.
       enum:
+        - needs_approval
         - queued
         - signing
         - broadcast
@@ -2351,6 +2364,7 @@ components:
         - fee_policy
         - external_id
         - status
+        - approval_reason
         - waiting_reason
         - tx_hash
         - transaction
@@ -2393,6 +2407,14 @@ components:
           description: Your reference for the payout, as you sent it.
         status:
           $ref: '#/components/schemas/PayoutStatus'
+        approval_reason:
+          type: [string, 'null']
+          description: >-
+            Why the install held the payout for an operator's approval, such as
+            `over the 25,000 USD daily limit (25,400 USD today, UTC)`; kept once
+            it is approved or rejected, and null for a payout that never waited.
+          examples:
+            - over the 10,000 USD hourly limit (10,350 USD in the last hour)
         waiting_reason:
           oneOf:
             - $ref: '#/components/schemas/PayoutWaitingReason'
@@ -2506,6 +2528,7 @@ components:
         - insufficient_balance
         - attempts_exhausted
         - failed_by_operator
+        - rejected_by_operator
         - protocol_execution_failed
         - signing_failed
         - network_not_wired
@@ -2533,6 +2556,7 @@ components:
         insufficient_balance: The asset's `available` balance did not cover the payout; nothing was sent.
         attempts_exhausted: Every attempt was spent and no transaction of the payout reached the chain.
         failed_by_operator: The operator failed a payout that could never be paid; nothing it signed can land, and its amount and fee are available again.
+        rejected_by_operator: The operator rejected a payout that waited for approval; nothing was sent.
         protocol_execution_failed: The transaction is on chain but moved nothing to the destination, such as an EVM revert; its fee was spent.
         signing_failed: The install could not sign the transaction; nothing was sent.
         network_not_wired: No payout sender runs for the network; nothing was signed or sent.
@@ -2627,6 +2651,7 @@ components:
         - transaction.detected
         - transaction.confirmed
         - transaction.reverted
+        - payout.needs_approval
         - payout.queued
         - payout.broadcast
         - payout.confirming

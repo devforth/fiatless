@@ -2,7 +2,7 @@ import { AdminForthDataTypes, AdminForthFilterOperators } from "adminforth";
 import type { AdminForthResourceInput, AfterDataSourceResponseFunction, BeforeDataSourceRequestFunction } from "adminforth";
 import { displayStatus } from "../custom/withdrawalState.js";
 import { foreignKeyOf } from "../custom/addressDisplay.js";
-import { sensitiveColumn } from "../permissions.js";
+import { actorColumn, sensitiveColumn } from "../permissions.js";
 import { annotateNetworks } from "./networkFence.js";
 
 // A sweep or a gas top-up is an internal move, never a payout: ANDed to whatever the request filters on, list or show.
@@ -177,6 +177,7 @@ export default {
       label: "Status",
       type: AdminForthDataTypes.STRING,
       enum: [
+        { value: "needs_approval", label: "To approve" },
         { value: "queued", label: "Queued" },
         { value: "signing", label: "Signing" },
         { value: "broadcast", label: "Sent" },
@@ -195,8 +196,10 @@ export default {
       "chain_asset_id", "chain_transaction_id", "tx_hash", "fee_policy", "requested_by",
       "attempt_count", "max_attempts", "failure_code",
     ].map((name) => ({ name, type: AdminForthDataTypes.STRING, showIn: showOnly })),
-    ...["failure_message", "last_error"].map((name) => ({ name, type: AdminForthDataTypes.TEXT, showIn: showOnly })),
-    ...["last_attempt_at", "next_attempt_at", "broadcast_at", "completed_at"].map((name) => ({
+    ...["failure_message", "last_error", "approval_reason"].map((name) => ({ name, type: AdminForthDataTypes.TEXT, showIn: showOnly })),
+    // Who approved a held payout: a person, shown as the audit log shows people.
+    { name: "approved_by", type: AdminForthDataTypes.STRING, ...actorColumn() },
+    ...["last_attempt_at", "next_attempt_at", "broadcast_at", "completed_at", "approved_at"].map((name) => ({
       name, type: AdminForthDataTypes.DATETIME, showIn: showOnly,
     })),
   ],

@@ -13,6 +13,7 @@
     "transaction.detected",
     "transaction.confirmed",
     "transaction.reverted",
+    "payout.needs_approval",
     "payout.queued",
     "payout.broadcast",
     "payout.confirming",
@@ -76,6 +77,14 @@
     [
       "confirming",
       "failed"
+    ],
+    [
+      "needs_approval",
+      "failed"
+    ],
+    [
+      "needs_approval",
+      "queued"
     ],
     [
       "queued",

@@ -34,7 +34,7 @@ The treasury's address for one coin on one network, to top the treasury up: choo
 Money customers sent to their deposit addresses, newest first: search by customer, filter by status (Pending, Confirming, Confirmed), network, asset and time. A confirming row shows its count, such as "Confirming 2/6". A payment opens a panel with its transaction and confirmations. Nothing to press.
 
 ## Payouts (/admin/resource/withdrawals)
-Payouts from the treasury: search by reference, filter by status (Queued, Signing, Sent, Confirming, Confirmed, Failed) and network. New payout opens /admin/resource/withdrawals/create. A payout's page says why it waits or failed, offers Top up when the treasury is short, and Fail payout for one that can never be paid.
+Payouts from the treasury: search by reference, filter by status (To approve, Queued, Signing, Sent, Confirming, Confirmed, Failed) and network. New payout opens /admin/resource/withdrawals/create. A payout's page says why it waits or failed, offers Approve and Reject for one that waits for approval, Top up when the treasury is short, and Fail payout for one that can never be paid.
 
 ## Customers (/admin/resource/deposit_wallets)
 One row per customer id and deposit address, with its network and status: Ready, Syncing, or Failed with its reason. A customer's page shows the address and the newest payments. Nothing to press.
@@ -59,6 +59,9 @@ Each coin's USD price and the sources counting towards it. A source can be switc
 
 ## Webhooks (/admin/webhooks)
 The endpoints Fiatless sends signed events to, how many of the allowed 50 are active, and the events each takes: every type, or the ones ticked by group (Payments, Payouts, Addresses). Add endpoint shows the new endpoint's signing secret once. A row opens Rotate secret (a new secret, shown once; the old one stops at once), Disable (for good: its URL registers anew) and its events with Save. An http endpoint is marked Not encrypted: its event bodies cross in clear text. Private addresses: Block private addresses is on by default; off, webhooks may also reach exactly the listed addresses and ranges, and a cloud metadata address only when listed by itself. Deliveries (/admin/webhooks/deliveries) lists each event sent to each endpoint, newest first, with its status (Delivered, Retrying, Failed, or Skipped for a detection its outcome overtook), attempts and last code; Send again sends a failed or delivered one again as a new delivery of the same event.
+
+## Payout approval (/admin/payout-approval)
+Whether payouts wait for a person: Auto within limits (the shipped mode: a payout over a limit, or of a coin with no fresh USD price, waits), All manual, or Off; and the limits in USD an hour, a day (UTC) and to one address in 24 hours, and in payouts an hour and a day. Save changes takes a reason and applies to the next payout; a payout already waiting keeps waiting. Home says when the shipped limits stand, or when every payout waits because USD prices are off.
 
 ## Users (/admin/resource/admin_users)
 Console accounts and their roles: Invite, Edit, Delete, End sessions and Reset 2FA. Nobody acts on an account that outranks them.
@@ -91,6 +94,8 @@ Each button needs one permission. The seeded roles hold them as below; security_
 - `custom:deposit_gaps.credit`: Credit on a deposit gap; security_admin only.
 - `custom:unrequested_arrivals.decide`: accept or dismiss an unrequested arrival; security_admin only.
 - `custom:withdrawals.fail`: Fail payout for one that can never be paid; security_admin only.
+- `custom:withdrawals.approve`: Approve and Reject on a payout that waits for approval; security_admin only.
+- `custom:payout_limits.configure`: the mode and the limits on Payout approval; security_admin only.
 - `custom:withdrawals.fail_consumed_nonce`: Fail payout for one whose nonce another transaction took; security_admin only.
 - `custom:sessions.manage`: End sessions on Users; security_admin only.
 - `custom:twofa.reset`: Reset 2FA on Users; security_admin only.
@@ -100,6 +105,7 @@ Each button needs one permission. The seeded roles hold them as below; security_
 
 - Receive coins into the treasury: Receive, choose the coin, then the network. Link Receive with the coin's id, and with the network's id when the operator named the network.
 - Pay someone: Payouts, New payout.
+- A payout waits for approval: Payouts, To approve; its page says which limit held it, with Approve and Reject. Payout approval sets the mode and the limits.
 - A payout waits: open it; its `last_error` says why (see Payouts below). When the treasury is short, Top up from the payout, Home or Cases.
 - Money reached the treasury outside Fiatless, such as a faucet or an exchange withdrawal: payouts cannot spend it until it is counted, with Count… on the network's page.
 - A customer's payment is missing: Payments, searched by the customer; a confirming one shows its count. Check the network's scanner on Networks.
@@ -113,7 +119,7 @@ Each button needs one permission. The seeded roles hold them as below; security_
 
 # Payouts
 
-Statuses: `queued`, `signing`, `broadcast` (sent, not yet in a block), `confirming`, `confirmed`, `failed`. Only `confirming` and `confirmed` prove a payment; a hash alone does not.
+Statuses: `needs_approval` (held by the install's payout approval, its reason in `approval_reason`, until a person approves or rejects it), `queued`, `signing`, `broadcast` (sent, not yet in a block), `confirming`, `confirmed`, `failed`. Only `confirming` and `confirmed` prove a payment; a hash alone does not.
 
 A queued payout that waits says why in `last_error`:
 - `treasury_funds_insufficient`, `treasury_reserve_insufficient` (the XRPL account reserve), `treasury_rent_exempt_minimum_insufficient` (the Solana rent-exempt minimum): it goes out once the treasury holds enough.
@@ -139,6 +145,7 @@ A failed payout names its cause in `failure_code`:
 - `send_outcome_unknown`: the node never answered, so it MAY be on chain. Say that another payout should wait until inclusion is checked.
 - `reconciliation_lease_expired`: an operator case decides what happens next.
 - `nonce_consumed_elsewhere`: another treasury transaction took its nonce, so it was never paid; an operator failed it on the chain's proof and its amount and fee are available again.
+- `rejected_by_operator`: it waited for approval and a person rejected it; nothing was sent.
 - `failed_by_operator`: it could never be paid (its lane set it aside, or it was requested over an hour ago and still waited in the queue), so an operator failed it; nothing it signed can land, and its amount and fee are available again.
 - `token_refuses_the_treasury`, `token_refuses_the_transfer`, `node_refuses_the_transfer`: a dry run before signing was refused, so nothing reached the network and no fee was paid. The token refuses every transfer from the treasury (settle it with the issuer), the token refuses this destination or amount, or the network's node refuses the payout (the server log names its answer).
 - `destination_account_below_reserve`, `destination_account_not_found`, `destination_tag_required`, `destination_refuses_the_sender`: the XRPL node's dry run refused the destination, so nothing reached the network and no fee was paid. The account does not exist and the payment is under the base reserve that opens it, the account does not exist and only an XRP payment of the reserve opens it, the account takes only payments with a destination tag, or it takes payments only from senders it authorized.
