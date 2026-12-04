@@ -51,7 +51,9 @@ test("AdminForth installs no package whose version it does not name, and never m
     assert.match(spec, /^(@[^@/]+\/)?[^@/]+@\d+\.\d+\.\d+$/, `${spec} installs whatever is newest when the image builds`);
   }
   const lock = JSON.parse(readFileSync(path.join(here, "node_modules/adminforth/dist/spa/package-lock.json"), "utf8"));
-  assert.equal(SPA_PINS.dompurify, lock.packages["node_modules/dompurify"].version, "the pin is no longer the SPA's own");
+  const own: string = lock.packages["node_modules/dompurify"].version;
+  assert.ok(SPA_PINS.dompurify.split(".")[0] === own.split(".")[0] && SPA_PINS.dompurify.localeCompare(own, undefined, { numeric: true }) >= 0,
+    `the pin ${SPA_PINS.dompurify} moves the SPA's own DOMPurify ${own} back, or off its major`);
 
   const injector = { prepareSources: async () => ({ hash: "h", icons: [], packages: ["marked@18.0.0", "dompurify@3.3.3", "qrcode@1.5.4", "@iconify-prerendered/vue-token"] }) };
   pinSpaPackages({ codeInjector: injector });

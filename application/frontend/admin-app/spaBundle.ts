@@ -1,10 +1,11 @@
 // Exact versions where AdminForth would install the newest (it names icon packs bare) or move the SPA backwards: the
-// assistant's lock names marked 18.0.0 (GHSA-6v9c-7cg6-27q7, high) and DOMPurify 3.3.3, below the SPA's own 3.4.17.
+// assistant's lock names marked 18.0.0 (GHSA-6v9c-7cg6-27q7, high) and DOMPurify 3.3.3, below the SPA's own 3.4.17,
+// which GHSA-hrxw-jjj6-2g2j (high) reaches below 3.5.0.
 export const SPA_PINS: Readonly<Record<string, string>> = {
   "@iconify-prerendered/vue-hugeicons": "0.28.1755079976",
   "@iconify-prerendered/vue-token": "0.28.1754901489",
   marked: "18.0.14",
-  dompurify: "3.4.17",
+  dompurify: "3.5.0",
 };
 
 type SpaInjector = {
