@@ -397,6 +397,14 @@ groups:
           summary: "One console user approved 5 or more payouts in 10 minutes."
           runbook: docs/runbooks/lane-backlog-alerts.md#onepersonapprovesmanypayouts
 
+      - alert: PayoutWaitsForApproval
+        expr: max(fiatless_payout_approval_oldest_wait_seconds) > 3600
+        labels:
+          severity: ticket
+        annotations:
+          summary: "A payout has waited more than an hour for an operator's approval."
+          runbook: docs/runbooks/lane-backlog-alerts.md#payoutwaitsforapproval
+
   - name: fiatless-consolidation
     rules:
       - alert: DepositsNotSwept

@@ -122,7 +122,7 @@ func lockSpentPayout(tx *gorm.DB, withdrawalID uuid.UUID) (spentPayout, error) {
 	if payout.Reservation == nil || !awaiting {
 		return spentPayout{}, &SpentPayoutRefusal{Code: SpentPayoutNotAwaiting, Message: fmt.Sprintf(
 			"the payout is %s with no signed Bitcoin transaction waiting on its coins; retry once a claim in "+
-				"flight lets it go, and fail one that never signed with fail-payout", payout.Status)}
+				"flight lets it go, and fail one that never signed with Fail payout on its console page", payout.Status)}
 	}
 	return payout, nil
 }

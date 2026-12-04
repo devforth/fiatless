@@ -165,7 +165,7 @@ func TestAChainHaltedOnAReinclusionAtAnotherFeeResumesOnceCleared(t *testing.T) 
 	}
 	after, got := fixture.checkpoint(t), fixture.inclusion(t, txHash)
 	if after.HaltedAt != nil || got != (inclusionRow{"detected", hash3, "26250000000000"}) {
-		t.Fatalf("after clear-halt: halted %v, transaction %+v", after.HaltedAt != nil, got)
+		t.Fatalf("after Clear halt: halted %v, transaction %+v", after.HaltedAt != nil, got)
 	}
 }
 

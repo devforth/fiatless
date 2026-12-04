@@ -35,14 +35,16 @@ const HealthyCheckpoint = `checkpoint.version > 0
 // Every claim of new money work: a point-in-time recovery holds it, unspent (the gate before the trigger's refusal).
 const NoRecoveryHold = `NOT (SELECT public.recovery_hold_open())`
 
-// Every payout claim too: an operator's hold on new sends (hold-payout-sends) keeps payouts queued, requests open.
+// Every payout claim too: an operator's hold on new sends (Hold sends) keeps payouts queued, requests open.
 const NoPayoutSendHold = `NOT EXISTS (SELECT 1 FROM public.payout_send_holds)`
 
-// The incidents public.payout_repeats_outflow reads (alias incident); their transactions' effects in the incident's
-// asset, by key alone (OFFSET 0) whatever the statistics say (alias moved); and the asset's issuer, if any.
+// The incidents public.payout_repeats_outflow reads (alias incident), less one an operator said paid no payout; their
+// transactions' effects in the incident's asset, by key alone (OFFSET 0) whatever the statistics say (alias moved); and
+// the asset's issuer, if any.
 const (
 	RepeatIncidents = ` FROM treasury_incidents AS incident
-	 WHERE incident.kind IN ('outside_outflow', 'reserved_input_spent', 'failed_payout_landed')`
+	 WHERE incident.kind IN ('outside_outflow', 'reserved_input_spent', 'failed_payout_landed')
+	   AND NOT incident.paid_no_payout`
 	repeatMoves = ` FROM (SELECT incident.chain_transaction_id, incident.chain_asset_id` + RepeatIncidents + `) AS incident
 	 CROSS JOIN LATERAL (SELECT event.id FROM chain_events AS event
 	        WHERE event.chain_transaction_id = incident.chain_transaction_id OFFSET 0) AS event

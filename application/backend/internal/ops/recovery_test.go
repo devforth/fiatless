@@ -1063,7 +1063,7 @@ func TestAPayoutWhoseLastAttemptPaidAfterThePointSettlesOnItsTransfer(t *testing
 	}
 }
 
-// The schema's half: no exhausted exit fails a payout while a recovery is open; fail-payout still does.
+// The schema's half: no exhausted exit fails a payout while a recovery is open; Fail payout still does.
 func TestTheSchemaFailsNoPayoutAsExhaustedWhileARecoveryIsOpen(t *testing.T) {
 	f := newRecoveryFixture(t)
 	spent := uuid.New()
@@ -1116,7 +1116,7 @@ func TestTheSchemaFailsNoPayoutAsExhaustedWhileARecoveryIsOpen(t *testing.T) {
 		t.Fatalf("failing it as attempts_exhausted during the recovery: %v, want the hold's refusal", err)
 	}
 	if err := failAs(f.payout, "failed_by_operator"); err != nil {
-		t.Fatalf("fail-payout's failure during the recovery: %v", err)
+		t.Fatalf("Fail payout's failure during the recovery: %v", err)
 	}
 	accept()
 	if err := failAs(spent, outbound.AttemptsExhaustedCode); err != nil {
@@ -1266,7 +1266,7 @@ func TestTheRecoveryDoorsFitAMillionTransfersOnAnyStatistics(t *testing.T) {
 	check := func(want string) {
 		t.Helper()
 		var refusal *FailPayoutRefusal
-		err := timed("fail-payout's recovery check", func(cut context.Context) error {
+		err := timed("Fail payout's recovery check", func(cut context.Context) error {
 			return f.db.WithContext(cut).Transaction(func(tx *gorm.DB) error {
 				var err error
 				refusal, err = failPayoutDuringRecovery(tx, payout, f.network)
@@ -1274,7 +1274,7 @@ func TestTheRecoveryDoorsFitAMillionTransfersOnAnyStatistics(t *testing.T) {
 			})
 		})
 		if err != nil || (refusal == nil) != (want == "") || refusal != nil && refusal.Code != want {
-			t.Errorf("fail-payout's recovery check: %+v, %v, want %q", refusal, err, want)
+			t.Errorf("Fail payout's recovery check: %+v, %v, want %q", refusal, err, want)
 		}
 	}
 	accept := func() error {
@@ -1325,9 +1325,9 @@ func TestTheRecoveryDoorsFitAMillionTransfersOnAnyStatistics(t *testing.T) {
 	}
 }
 
-// Before: during a recovery fail-payout failed a restored payout the old database had paid after the point; the match
+// Before: during a recovery Fail payout failed a restored payout the old database had paid after the point; the match
 // door then refused it, recovery-record-outflow recorded the paying transfer with no warning, and the merchant had the
-// amount back. Now fail-payout waits until the recovery shows the payout unpaid and names the match when it was paid,
+// amount back. Now Fail payout waits until the recovery shows the payout unpaid and names the match when it was paid,
 // and a transfer that surfaces after such a failure is recorded only on the operator's word.
 func TestFailPayoutWaitsUntilTheRecoveryShowsTheOldDatabaseDidNotPayIt(t *testing.T) {
 	f := newRecoveryFixture(t)
@@ -1393,7 +1393,7 @@ func TestFailPayoutWaitsUntilTheRecoveryShowsTheOldDatabaseDidNotPayIt(t *testin
 	refusedFailPayout(t, fail(unpaid), FailPayoutRecoveryUnsettled, otherHash, "decide it as recovery-status lists it")
 	for _, id := range []uuid.UUID{paid, unpaid} {
 		if got := payoutAfterDoor(t, f.db, id); got != "queued/-/false events=0 audits=0 case=none" {
-			t.Fatalf("a refused fail-payout left payout %s %s", id, got)
+			t.Fatalf("a refused Fail payout left payout %s %s", id, got)
 		}
 	}
 
@@ -1420,7 +1420,7 @@ func TestFailPayoutWaitsUntilTheRecoveryShowsTheOldDatabaseDidNotPayIt(t *testin
 		t.Fatalf("record on the operator's word: %v", err)
 	}
 	if err := fail(unpaid); err != nil {
-		t.Fatalf("fail-payout once every transfer is decided: %v", err)
+		t.Fatalf("Fail payout once every transfer is decided: %v", err)
 	}
 	if got := payoutAfterDoor(t, f.db, unpaid); got != "failed/failed_by_operator/true events=1 audits=1 case=none" {
 		t.Fatalf("the unpaid payout is %s", got)
@@ -1456,7 +1456,7 @@ func refusedFailPayout(t *testing.T, err error, code string, wants ...string) {
 	t.Helper()
 	var refusal *FailPayoutRefusal
 	if !errors.As(err, &refusal) || refusal.Code != code {
-		t.Fatalf("fail-payout = %v, want the %s refusal", err, code)
+		t.Fatalf("Fail payout = %v, want the %s refusal", err, code)
 	}
 	for _, want := range wants {
 		if !strings.Contains(refusal.Message, want) {
@@ -1479,7 +1479,7 @@ func (f *recoveryFixture) overduePayout(t *testing.T) uuid.UUID {
 }
 
 // An EVM or Bitcoin send never expires, and one the old database left in a mempool is listed only once it lands: as
-// the accept does, fail-payout waits for the payout lane's reading that none is pending.
+// the accept does, Fail payout waits for the payout lane's reading that none is pending.
 func TestFailPayoutWaitsForThePayoutLanesReadingWhereSendsNeverExpire(t *testing.T) {
 	f := newRecoveryFixtureOn(t, evmRecovery)
 	payout := f.overduePayout(t)
@@ -1495,7 +1495,7 @@ func TestFailPayoutWaitsForThePayoutLanesReadingWhereSendsNeverExpire(t *testing
 	testutil.MustExec(t, f.db, `INSERT INTO recovery_nonce_readings (hold_id, blockchain_id) VALUES (?, ?)`,
 		begun.Hold.ID, f.network)
 	if _, err := failPayoutAsRuntime(t, f.db, cliFailPayout(payout)); err != nil {
-		t.Fatalf("fail-payout once the payout lane read no send pending: %v", err)
+		t.Fatalf("Fail payout once the payout lane read no send pending: %v", err)
 	}
 }
 
@@ -1513,7 +1513,7 @@ func (f *recoveryFixture) blockers(t *testing.T, hold RecoveryHold) string {
 }
 
 // A clean reading, then a tick that sees a treasury transaction pending, as a load-balanced provider answers: the accept
-// waits on that drift, so fail-payout waits too, or the old database's send could pay a payout failed meanwhile.
+// waits on that drift, so Fail payout waits too, or the old database's send could pay a payout failed meanwhile.
 func TestFailPayoutWaitsForATreasuryTransactionSeenPendingAfterTheLanesReading(t *testing.T) {
 	f := newRecoveryFixtureOn(t, evmRecovery)
 	payout := f.overduePayout(t)
@@ -1534,12 +1534,12 @@ func TestFailPayoutWaitsForATreasuryTransactionSeenPendingAfterTheLanesReading(t
 	_, err = failPayoutAsRuntime(t, f.db, cliFailPayout(payout))
 	refusedFailPayout(t, err, FailPayoutRecoveryUnsettled, "pending 8, next 7; TreasuryNonceDrift")
 	if got := payoutAfterDoor(t, f.db, payout); got != "queued/-/false events=0 audits=0 case=none" {
-		t.Fatalf("a refused fail-payout left the payout %s", got)
+		t.Fatalf("a refused Fail payout left the payout %s", got)
 	}
 	// The lane's next clean tick deletes the drift and keeps its reading.
 	testutil.MustExec(t, f.db, `DELETE FROM evm_treasury_nonce_drifts WHERE blockchain_id = ?`, f.network)
 	if _, err := failPayoutAsRuntime(t, f.db, cliFailPayout(payout)); err != nil {
-		t.Fatalf("fail-payout once the payout lane reads no send pending: %v", err)
+		t.Fatalf("Fail payout once the payout lane reads no send pending: %v", err)
 	}
 }
 
@@ -1615,7 +1615,7 @@ func TestADriftLeftOnceTheLastPayoutIsMatchedDoesNotHoldTheAccept(t *testing.T) 
 // Before: the old database's send T paid the restored payout and its send X, of a payout requested after the point, was
 // still pending (pending 9, next 7). Once T was matched no payout waited, so the drift held nothing: the accept passed,
 // X landed unlisted, and the merchant's request again was paid twice once X's nonce sank. Now a drift no landed send
-// explains holds the accept and fail-payout until it lands, where it is decided, or the nodes drop it.
+// explains holds the accept and Fail payout until it lands, where it is decided, or the nodes drop it.
 func TestADriftNoLandedSendExplainsHoldsTheAcceptThoughThePayoutIsMatched(t *testing.T) {
 	for _, outcome := range []string{"it lands", "the nodes drop it"} {
 		t.Run(outcome, func(t *testing.T) {
@@ -1934,11 +1934,11 @@ func TestFailPayoutWaitsForAScannerThatDoesNotRun(t *testing.T) {
 	refusedFailPayout(t, err, FailPayoutRecoveryUnsettled, "the scanner of reconciliation resolution test has not yet",
 		"or does not run here")
 	if got := payoutAfterDoor(t, f.db, payout); got != "queued/-/false events=0 audits=0 case=none" {
-		t.Fatalf("a refused fail-payout left the payout %s", got)
+		t.Fatalf("a refused Fail payout left the payout %s", got)
 	}
 }
 
-// fail-payout and recovery-begin take the recovery's lock in turn: one that begins beside it is not passed by.
+// Fail payout and recovery-begin take the recovery's lock in turn: one that begins beside it is not passed by.
 func TestFailPayoutWaitsForARecoveryBegunBesideIt(t *testing.T) {
 	f := newRecoveryFixture(t)
 	payout := f.overduePayout(t)
@@ -1963,7 +1963,7 @@ func TestFailPayoutWaitsForARecoveryBegunBesideIt(t *testing.T) {
 			break
 		}
 		if len(done) > 0 || time.Now().After(deadline) {
-			t.Fatalf("fail-payout never waited for the recovery being opened beside it: %v", <-done)
+			t.Fatalf("Fail payout never waited for the recovery being opened beside it: %v", <-done)
 		}
 	}
 	if err := begin.Commit().Error; err != nil {
@@ -1973,28 +1973,28 @@ func TestFailPayoutWaitsForARecoveryBegunBesideIt(t *testing.T) {
 }
 
 // Before: the only payout switch also closed the request door, so a planned backup had no state where payouts queue
-// and none is sent. Now hold-payout-sends keeps every payout queued, unclaimed and with no attempt spent, until
-// release-payout-sends; each is audited, and each refuses, writing nothing, when the hold is already as asked. A restore
-// of a backup taken under the hold keeps it past the recovery's accept, which names it.
+// and none is sent. Now Hold sends keeps every payout queued, unclaimed and with no attempt spent, until it is released;
+// each is audited as the console's person, and each refuses, writing nothing, when the hold is already as asked. A
+// restore of a backup taken under the hold keeps it past the recovery's accept, which names it.
 func TestAnOperatorsHoldOnPayoutSendsKeepsPayoutsQueuedUntilReleased(t *testing.T) {
 	f := newRecoveryFixture(t)
 	ctx := context.Background()
-	door := func(held bool) (PayoutSendHold, error) {
-		return asRuntime(t, f.db, func(runtime *gorm.DB) (PayoutSendHold, error) {
-			request := PayoutSendHoldRequest{Operator: "alice", Reason: "the backup before the deploy"}
-			if held {
-				return HoldPayoutSends(ctx, runtime, request)
-			}
-			return ReleasePayoutSends(ctx, runtime, request)
+	const reason = "the backup before the deploy"
+	door := func(held bool) (PayoutSends, error) {
+		request := PayoutSendHoldRequest{Held: held, ConsoleDoor: consoleDoor(t, f.db, payoutSendsConsoleAction,
+			"payout_sends", "every network", map[string]any{"held": held, "reason": reason})}
+		return asRuntime(t, f.db, func(runtime *gorm.DB) (PayoutSends, error) {
+			return SetPayoutSends(ctx, runtime, request)
 		})
 	}
 	audits := func() string {
-		return f.scalar(t, `SELECT string_agg(action, ',' ORDER BY occurred_at) FROM audit_events
-			WHERE target_type = 'payout_sends'`)
+		return f.scalar(t, `SELECT string_agg(action || ':' || actor_id, ',' ORDER BY occurred_at) FROM audit_events
+			WHERE target_type = 'payout_sends' AND action NOT LIKE 'admin_console.%'`)
 	}
-	requireRecoveryRefusal(t, func() error { _, err := door(false); return err }(), PayoutSendsNotHeld)
+	_, err := door(false)
+	requireDoorRefusal(t, err, PayoutSendsNotHeld)
 	hold, err := door(true)
-	if err != nil || hold.HeldBy != "cli:alice" || hold.Queued != 1 {
+	if err != nil || !hold.Held || *hold.By != "owner@example.test" || *hold.Reason != reason || hold.Queued != 1 {
 		t.Fatalf("hold = %+v, %v", hold, err)
 	}
 	if lease, err := f.claim(t); !errors.Is(err, outbound.ErrNoWork) {
@@ -2003,9 +2003,10 @@ func TestAnOperatorsHoldOnPayoutSendsKeepsPayoutsQueuedUntilReleased(t *testing.
 	if got := f.scalar(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`, f.payout); got != "queued/0" {
 		t.Fatalf("the held payout is %s, want queued with no attempt spent", got)
 	}
-	if refusal := requireRecoveryRefusal(t, func() error { _, err := door(true); return err }(),
-		PayoutSendsAlreadyHeld); !strings.Contains(refusal.Message, "by cli:alice (the backup before the deploy)") {
-		t.Fatalf("the second hold does not name the first: %s", refusal.Message)
+	_, err = door(true)
+	requireDoorRefusal(t, err, PayoutSendsAlreadyHeld)
+	if !strings.Contains(err.Error(), "by owner@example.test (the backup before the deploy)") {
+		t.Fatalf("the second hold does not name the first: %v", err)
 	}
 	// A backup taken under the hold restores with it: the recovery's accept and recovery-status name it, and payouts
 	// still wait for the release.
@@ -2029,7 +2030,8 @@ func TestAnOperatorsHoldOnPayoutSendsKeepsPayoutsQueuedUntilReleased(t *testing.
 		}
 		return out
 	}
-	named := "by cli:alice (the backup before the deploy): no lane claims a payout until release-payout-sends"
+	named := "by owner@example.test (the backup before the deploy): no lane claims a payout until it is released on " +
+		"the console's Payouts page"
 	if out := terminal("recovery-accept", "-operator", "alice", "-reason", "done"); !strings.Contains(out, named) {
 		t.Fatalf("the accept does not name the hold on payout sends:\n%s", out)
 	}
@@ -2040,7 +2042,7 @@ func TestAnOperatorsHoldOnPayoutSendsKeepsPayoutsQueuedUntilReleased(t *testing.
 	if lease, err := f.claim(t); !errors.Is(err, outbound.ErrNoWork) {
 		t.Fatalf("the lane claimed %s after the accept while payout sends are held: %v", lease.WithdrawalID, err)
 	}
-	if released, err := door(false); err != nil || released.HeldBy != "cli:alice" || released.Queued != 1 {
+	if released, err := door(false); err != nil || released.Held || released.By != nil || released.Queued != 1 {
 		t.Fatalf("release = %+v, %v", released, err)
 	}
 	if out := terminal("recovery-status"); strings.Contains(out, "Payout sends are held") ||
@@ -2050,13 +2052,11 @@ func TestAnOperatorsHoldOnPayoutSendsKeepsPayoutsQueuedUntilReleased(t *testing.
 	if lease, err := f.claim(t); err != nil || lease.WithdrawalID != f.payout {
 		t.Fatalf("after the release the lane claims %v: %v", lease.WithdrawalID, err)
 	}
-	if got := audits(); got != "payout_sends.held,payout_sends.released" {
+	if got := audits(); got != "payout_sends.held:owner@example.test,payout_sends.released:owner@example.test" {
 		t.Fatalf("the doors recorded %s", got)
 	}
 }
 
-// Before: recovery-status printed "moved -0.00012657 btc to " for a transfer the chain names no one recipient of, such as
-// Bitcoin's outputs. Now it names the addresses the transfer credited outside the treasury.
 func TestRecoveryStatusNamesWhomATransferWithNoOneRecipientPaid(t *testing.T) {
 	f := newRecoveryFixture(t)
 	ctx := context.Background()

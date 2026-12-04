@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -48,10 +49,24 @@ func (f *recoveryFixture) waitingReason(t *testing.T, payout uuid.UUID) string {
 
 func (f *recoveryFixture) releaseRepeat(t *testing.T, payout uuid.UUID) (ReleasedRepeatedPayout, error) {
 	t.Helper()
+	request := ReleaseRepeatedPayoutRequest{WithdrawalID: payout, ConsoleDoor: consoleDoor(t, f.db,
+		releasePayoutConsoleAction, "withdrawal", payout.String(),
+		map[string]any{"reason": "that transfer paid an invoice by hand"})}
 	return asRuntime(t, f.db, func(runtime *gorm.DB) (ReleasedRepeatedPayout, error) {
-		return ReleaseRepeatedPayout(context.Background(), runtime, ReleaseRepeatedPayoutRequest{
-			WithdrawalID: payout, Operator: "alice", Reason: "that transfer paid an invoice by hand"})
+		return ReleaseRepeatedPayout(context.Background(), runtime, request)
 	})
+}
+
+// The console's acknowledgement, as fiatless_admin writes it: with "no", the operator's word it paid no payout.
+func (f *recoveryFixture) acknowledge(t *testing.T, incident uuid.UUID, paidNoPayout bool) error {
+	t.Helper()
+	var err error
+	testutil.WithPostgresRole(t, f.db, testutil.PostgresAdminRole, func(console *gorm.DB) {
+		err = console.Exec(`UPDATE treasury_incidents SET acknowledged_at = clock_timestamp(),
+			acknowledged_by = 'owner@example.test', acknowledgement_reason = 'checked on the explorer',
+			paid_no_payout = ? WHERE id = ?`, paidNoPayout, incident).Error
+	})
+	return err
 }
 
 func captureLogs(t *testing.T) *bytes.Buffer {
@@ -64,7 +79,7 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 }
 
 // C-06: an outflow an incident names, acknowledged or not, that pays a queued payout exactly holds it out of every
-// claim, needs_operator, until release-repeated-payout states it paid something else: one audit row, one release row.
+// claim, needs_operator, until the release door states it paid something else: one audit row, one release row.
 func TestAPayoutAnOutflowAlreadyPaidWaitsUntilAnOperatorReleasesIt(t *testing.T) {
 	for _, kind := range []string{"outside_outflow", "reserved_input_spent", "failed_payout_landed"} {
 		t.Run(kind, func(t *testing.T) {
@@ -103,19 +118,20 @@ func TestAPayoutAnOutflowAlreadyPaidWaitsUntilAnOperatorReleasesIt(t *testing.T)
 				f.payout); got != "1/1" {
 				t.Fatalf("release rows (all/naming the audit row) = %s, want 1/1", got)
 			}
-			if got := f.scalar(t, `SELECT count(*) FROM audit_events WHERE target_id = ?`, f.payout.String()); got != "1" {
+			if got := f.scalar(t, `SELECT count(*) FROM audit_events WHERE target_id = ? AND action = ?`, f.payout.String(),
+				releasePayoutAuditAction); got != "1" {
 				t.Fatalf("%s audit rows name the payout, want 1", got)
 			}
 			if lease, err := f.claim(t); err != nil || lease.WithdrawalID != f.payout {
 				t.Fatalf("after the release the lane claims %v: %v", lease.WithdrawalID, err)
 			}
 			_, err = f.releaseRepeat(t, f.payout)
-			requireRecoveryRefusal(t, err, RepeatedPayoutNotHeld)
+			requireDoorRefusal(t, err, RepeatedPayoutNotHeld)
 		})
 	}
 }
 
-// fail-payout ends a repeated payout at once, though it is fresh: the outflow already paid it. The release door then
+// The fail door ends a repeated payout at once, though it is fresh: the outflow already paid it. The release door then
 // has nothing to release.
 func TestFailPayoutEndsAPayoutAnOutflowAlreadyPaid(t *testing.T) {
 	f := newRecoveryFixture(t)
@@ -125,16 +141,16 @@ func TestFailPayoutEndsAPayoutAnOutflowAlreadyPaid(t *testing.T) {
 			WithdrawalID: f.payout, Operator: "alice", Reason: "the outflow paid it"})
 	})
 	if err != nil || !failed.SetAside || failed.Status != "failed" {
-		t.Fatalf("fail-payout = %+v, %v; want the repeated payout failed as set aside", failed, err)
+		t.Fatalf("Fail payout = %+v, %v; want the repeated payout failed as set aside", failed, err)
 	}
 	if got := f.scalar(t, `SELECT string_agg(action, ',') FROM audit_events WHERE target_id = ?`,
 		f.payout.String()); got != failPayoutAuditAction {
 		t.Fatalf("the payout's audit rows are %s, want one %s", got, failPayoutAuditAction)
 	}
 	_, err = f.releaseRepeat(t, f.payout)
-	requireRecoveryRefusal(t, err, RepeatedPayoutNotHeld)
+	requireDoorRefusal(t, err, RepeatedPayoutNotHeld)
 	if got := f.scalar(t, `SELECT count(*) FROM repeated_payout_releases`); got != "0" {
-		t.Fatalf("%s release rows after fail-payout", got)
+		t.Fatalf("%s release rows after Fail payout", got)
 	}
 }
 
@@ -157,7 +173,7 @@ func TestOnlyAPayoutAnOutflowPaysExactlyWaits(t *testing.T) {
 	destinationOnly := queue("1", recoveryDestination)
 	for _, payout := range []uuid.UUID{amountOnly, destinationOnly} {
 		_, err := f.releaseRepeat(t, payout)
-		requireRecoveryRefusal(t, err, RepeatedPayoutNotHeld)
+		requireDoorRefusal(t, err, RepeatedPayoutNotHeld)
 	}
 	claimed := map[uuid.UUID]bool{}
 	for range 2 {
@@ -179,8 +195,9 @@ func TestOnlyAPayoutAnOutflowPaysExactlyWaits(t *testing.T) {
 func TestASharedClaimThatReadItsCandidateBeforeAHoldLeavesThePayoutQueued(t *testing.T) {
 	for name, hold := range map[string]func(t *testing.T, f *recoveryFixture, transfer uuid.UUID){
 		"payout sends": func(t *testing.T, f *recoveryFixture, _ uuid.UUID) {
-			if _, err := HoldPayoutSends(context.Background(), f.db, PayoutSendHoldRequest{
-				Operator: "alice", Reason: "a backup"}); err != nil {
+			if _, err := SetPayoutSends(context.Background(), f.db, PayoutSendHoldRequest{Held: true,
+				ConsoleDoor: consoleDoor(t, f.db, payoutSendsConsoleAction, "payout_sends", "every network",
+					map[string]any{"held": true, "reason": "a backup"})}); err != nil {
 				t.Fatal(err)
 			}
 		},
@@ -359,5 +376,63 @@ func TestAPayoutToAnIssuerWaitsOnAnOutflowOfItsCurrency(t *testing.T) {
 			t.Errorf("a payout of 5 USD to %s: held by the fence %t, by the function %t; want %t", destination, fence,
 				function, want)
 		}
+	}
+}
+
+// Acknowledging an outside outflow answers whether it paid a payout: "no" ends the hold its transaction puts on every
+// payout it pays exactly; "yes", or no answer, keeps it, as a send a restore lost needs, whenever its payout was asked
+// for. The answer is the acknowledgement's and is final.
+func TestAnOutflowAnOperatorSaysPaidNoPayoutHoldsNone(t *testing.T) {
+	for _, kind := range []string{"outside_outflow", "reserved_input_spent"} {
+		for _, paidNoPayout := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/paid no payout %t", kind, paidNoPayout), func(t *testing.T) {
+				f := newRecoveryFixture(t)
+				incident := f.incident(t, f.landed(t, paidHash, recoveryDestination, "2.5", 0, 0), kind)
+				if err := f.acknowledge(t, incident, paidNoPayout); err != nil {
+					t.Fatalf("acknowledge: %v", err)
+				}
+				held := f.scalar(t, `SELECT (NOT `+sqlfrag.NoRepeatHold("withdrawal")+`)::text || '/' ||
+					public.payout_repeats_outflow(withdrawal.id)::text FROM withdrawals AS withdrawal WHERE id = ?`,
+					f.payout)
+				lease, err := f.claim(t)
+				if paidNoPayout {
+					if held != "false/false" || err != nil || lease.WithdrawalID != f.payout {
+						t.Fatalf("after a no the payout is held %s and the lane claims %v (%v), want it sent", held,
+							lease.WithdrawalID, err)
+					}
+					return
+				}
+				if held != "true/true" || !errors.Is(err, outbound.ErrNoWork) || f.waitingReason(t, f.payout) != "needs_operator" {
+					t.Fatalf("after a yes the payout is held %s and the lane claims %v (%v), want it held", held,
+						lease.WithdrawalID, err)
+				}
+				// The answer is final: the acknowledgement guard refuses a later no.
+				var refused error
+				testutil.WithPostgresRole(t, f.db, testutil.PostgresAdminRole, func(console *gorm.DB) {
+					refused = console.Exec(`UPDATE treasury_incidents SET paid_no_payout = true WHERE id = ?`,
+						incident).Error
+				})
+				if refused == nil || !strings.Contains(refused.Error(), "already acknowledged") {
+					t.Fatalf("a later no = %v, want the acknowledgement guard's refusal", refused)
+				}
+			})
+		}
+	}
+}
+
+// A landed failed payout's send IS a payout: the answer is never taken for it, and the payout it pays keeps waiting.
+func TestALandedFailedPayoutsSendNeverTakesTheAnswer(t *testing.T) {
+	f := newRecoveryFixture(t)
+	incident := f.incident(t, f.landed(t, paidHash, recoveryDestination, "2.5", 0, 0), "failed_payout_landed")
+	err := f.acknowledge(t, incident, true)
+	if err == nil || !strings.Contains(err.Error(), "ck_treasury_incidents_paid_no_payout") {
+		t.Fatalf("a no on a landed failed payout = %v, want the check's refusal", err)
+	}
+	if err := f.acknowledge(t, incident, false); err != nil {
+		t.Fatalf("acknowledge: %v", err)
+	}
+	if lease, err := f.claim(t); !errors.Is(err, outbound.ErrNoWork) {
+		t.Fatalf("the lane claimed %s (%v), want the payout the failed payout's send paid left queued",
+			lease.WithdrawalID, err)
 	}
 }

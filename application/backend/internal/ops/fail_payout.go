@@ -44,7 +44,7 @@ type FailPayoutRefusal struct {
 func (r *FailPayoutRefusal) Error() string { return r.Code + ": " + r.Message }
 
 var (
-	ErrInvalidFailPayout  = errors.New("invalid fail-payout request")
+	ErrInvalidFailPayout  = errors.New("invalid fail payout request")
 	ErrFailPayoutNotFound = errors.New("no such withdrawal")
 )
 

@@ -39,7 +39,7 @@ export const DOORS: readonly Door[] = [
   {
     door: "blockchains.configure",
     label: "Configure networks and assets",
-    description: "Admit a network, list or enable a token.",
+    description: "Admit a network, list or enable a token, and turn a token's deposits or payouts on or off.",
     risk: "high",
   },
   {
@@ -97,6 +97,31 @@ export const DOORS: readonly Door[] = [
     door: "payout_limits.configure",
     label: "Set the payout approval and its limits",
     description: "Whether payouts wait for a person: off, over the USD limits, or always, and the limits themselves.",
+    risk: "high",
+  },
+  {
+    door: "payouts.release_repeated",
+    label: "Send a payout an outside transfer seemed to pay",
+    description:
+      "Sends a payout held because a transfer made outside Fiatless moved its amount to its address, once checked that the transfer paid something else, and answers no to was this a payout when an outside transfer is acknowledged. A wrong release pays twice.",
+    risk: "high",
+  },
+  {
+    door: "payouts.hold",
+    label: "Hold every payout send",
+    description: "Stops every payout, sweep and gas top-up from being sent until released, for a backup or a drill. Payouts still queue.",
+    risk: "high",
+  },
+  {
+    door: "cases.resolve",
+    label: "Close a payout's case",
+    description: "Closes a payout's reconciliation case that waits for a person, as on chain or never landing. It moves no money.",
+    risk: "high",
+  },
+  {
+    door: "scanners.clear_halt",
+    label: "Clear a halted network's scanner",
+    description: "Lets a halted network's scanner read the block it stopped at again. It halts again if what stopped it is still there.",
     risk: "high",
   },
   {

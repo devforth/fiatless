@@ -337,46 +337,23 @@ itself: one that redirects fails each call with `refused redirect`.
    on, so check each one before anything is sent to it.
 2. **Check each treasury before you fund it.** On an offline machine, derive
    each seed's index-0 address (section 2) with two independent tools and
-   compare them character by character. Then, with two people present, run
-   this once per network in the `api` container, which holds the seeds,
-   replacing `<network_id>` from the table below, `<treasury_address>`,
-   `<you>` and `<why>`:
+   compare them character by character:
 
-   ```sh
-   docker compose --env-file /path/to/operator.env -f compose.yml exec api \
-     /app/fiatless bind-treasury -network <network_id> -address <treasury_address> \
-     -operator <you> -reason "<why>"
-   ```
+   | Network | Path your tools derive |
+   | --- | --- |
+   | Tron | `m/44'/195'/0'/0/0` |
+   | Ethereum | `m/44'/60'/0'/0/0` |
+   | BSC | `m/44'/60'/0'/0/0` |
 
-   | Network | `<network_id>` | Path your tools derive |
-   | --- | --- | --- |
-   | Tron | `2f3e352d-6f53-481d-80d4-409d2dcbf4f9` | `m/44'/195'/0'/0/0` |
-   | Ethereum | `e80dd2cc-94aa-44c3-9af4-7aaee64d1ab6` | `m/44'/60'/0'/0/0` |
-   | BSC | `b8aec6f2-efb1-4e4c-8657-4bc81b4f79e7` | `m/44'/60'/0'/0/0` |
-
-   Enter the address as both tools print it: on Ethereum and BSC in its
-   EIP-55 mixed case, on Tron in Base58. The command derives index 0 from the
-   seed and passphrase the `api` holds, as the `api` does. It prints `already
-   bound to <treasury_address>; nothing changed` when the first start bound
-   the address your tools derived: that treasury may be funded. It changes
-   nothing, and says why, when:
-
-   - the address fails its checksum (EIP-55 on Ethereum and BSC, Base58Check
-     on Tron): a typo, so copy it again;
-   - the seed derives another address. The refusal names both: if both tools
-     print the one you entered, the `api` holds another seed or passphrase
-     than the one you reviewed, and the first start bound a treasury that is
-     not your backup's. Send nothing to it: correct the secret, recreate the
-     launch database and deploy again;
-   - the seed is not spelled as section 2 says, or is a published test
-     phrase, naming its setting.
-
-   On a network no start has bound yet, the same command binds the address
-   itself, with its signer profile, coin type and path, recording you and
-   your reason on the row and in `audit_events` (`chain_signer_binding.bind`):
-   a scripted install binds so before the start that would. It covers every
-   network, those added from the console included. The row is immutable: no
-   command or statement edits or deletes it.
+   Then, with two people present, compare that address, character by
+   character, with the treasury the console shows for the network
+   (**Receive into the treasury** on the network's page): on Ethereum and BSC
+   in its EIP-55 mixed case, on Tron in Base58. When they match, that
+   treasury may be funded. When they differ, the `api` holds another seed or
+   passphrase than the one you reviewed, and the first start bound a treasury
+   that is not your backup's. Send nothing to it: correct the secret,
+   recreate the launch database and deploy again. The row is immutable: no
+   statement edits or deletes it.
 3. **A later start on another seed halts that network.** At every later
    start, a seed or passphrase that derives another treasury than the bound
    one halts that network alone: it keeps crediting the deposit addresses it
@@ -399,7 +376,7 @@ itself: one that redirects fails each call with `refused redirect`.
    word of the seed. A stored address that fails its own checksum, typed by
    hand, halts its network as mistyped, because no seed derives it: before
    the deployment takes any deposit, recreate the launch database and let
-   the start or the command bind it; never edit the row
+   the start bind it; never edit the row
    ([signer-binding-provisioning.md](signer-binding-provisioning.md)).
 
    `/readyz`'s `chains` check names any network left out, with why: a
@@ -417,47 +394,30 @@ itself: one that redirects fails each call with `refused redirect`.
 
 ## 5. Listing the tokens
 
-TRX, ETH and BNB came with their networks in section 4. List each token with
-`admit-asset`, then `enable-asset`, as [listing-a-token.md](listing-a-token.md)
-describes. Mainnet has no console route for either: run the CLI in the `api`
-container, which has the node variables it reads the contract through:
+TRX, ETH and BNB came with their networks in section 4. List each token from
+the console, **Add token** on the Assets page, then **Enable** in the Assets
+panel of its network's page, as [listing-a-token.md](listing-a-token.md)
+describes:
 
-```sh
-docker compose --env-file /path/to/operator.env -f compose.yml exec api \
-  /app/fiatless admit-asset -network <network_id> -standard <standard> \
-  -contract <contract> -decimals <decimals> -coin <coin> \
-  -operator <you> -reason "<why>"
-```
+| Network | Token | Standard | Contract | Decimals | Coin |
+| --- | --- | --- | --- | --- | --- |
+| Tron | USDT | `tron_trc20` | `TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t` | 6 | `usdt` |
+| Ethereum | USDT | `evm_erc20` | `0xdAC17F958D2ee523a2206206994597C13D831ec7` | 6 | `usdt` |
+| Ethereum | USDC | `evm_erc20` | `0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48` | 6 | `usdc` |
+| BSC | USDT | `evm_erc20` | `0x55d398326f99059fF775485246999027B3197955` | 18 | `usdt` |
+| BSC | USDC | `evm_erc20` | `0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d` | 18 | `usdc` |
 
-| Network | `<network_id>` | Token | Standard | Contract | Decimals | Coin |
-| --- | --- | --- | --- | --- | --- | --- |
-| Tron | `2f3e352d-6f53-481d-80d4-409d2dcbf4f9` | USDT | `tron_trc20` | `TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t` | 6 | `usdt` |
-| Ethereum | `e80dd2cc-94aa-44c3-9af4-7aaee64d1ab6` | USDT | `evm_erc20` | `0xdAC17F958D2ee523a2206206994597C13D831ec7` | 6 | `usdt` |
-| Ethereum | `e80dd2cc-94aa-44c3-9af4-7aaee64d1ab6` | USDC | `evm_erc20` | `0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48` | 6 | `usdc` |
-| BSC | `b8aec6f2-efb1-4e4c-8657-4bc81b4f79e7` | USDT | `evm_erc20` | `0x55d398326f99059fF775485246999027B3197955` | 18 | `usdt` |
-| BSC | `b8aec6f2-efb1-4e4c-8657-4bc81b4f79e7` | USDC | `evm_erc20` | `0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d` | 18 | `usdc` |
+The console reads the contract's decimals and lists nothing when they differ
+or the contract cannot be read, so a wrong number cannot become permanent.
+The contract address is still yours to verify against the issuer before you
+add it: it is the asset's identity forever. Once you have verified the token,
+enable it with the capabilities you mean.
 
-The command reads the contract's decimals and lists nothing when `-decimals`
-differs or the contract cannot be read, so a wrong number cannot become
-permanent. The contract address is still yours to verify against the issuer
-before you run it: it is the asset's identity forever. It prints the token's
-chain asset id. Once you have verified the token, enable it:
-
-```sh
-docker compose --env-file /path/to/operator.env -f compose.yml exec api \
-  /app/fiatless enable-asset -network <network_id> -asset <chain_asset_id> \
-  -deposit -withdraw -verified-by "<how you verified it>" \
-  -operator <you> -reason "<why>"
-```
-
-No restart: the running scanner adopts each admission on its next tick.
-`admit-asset` prints this line with the network and asset filled in.
-`enable-asset` refuses an asset that is already active, naming the
-capabilities it has: turn on one it lacks with `enable-asset-deposit` or
-`enable-asset-withdraw` `-asset <chain_asset_id> -operator <you> -reason
-"<why>"`, which records you and your reason in `audit_events`. Until then a
-merchant's payout of it answers 422 `asset_unavailable`, "withdrawals of
-this asset are off".
+No restart: the running scanner adopts each admission on its next tick. A
+capability left off is turned on later with the token's Deposits or Payouts
+switch in the same panel, which records you and your reason in
+`audit_events`. Until then a merchant's payout of it answers 422
+`asset_unavailable`, "withdrawals of this asset are off".
 
 ## 6. Sweep policies
 
@@ -467,31 +427,17 @@ BNB, USDT and USDC start with a default policy sized against their sweep's
 worst fee; read each on the network's page and set your own where it does not
 suit you, the native coin's first, since it pays the token transfers' fees,
 with the minimum a deposit address must hold before it is swept. The planner
-reads a policy at its next pass, with no restart:
+reads a policy at its next pass, with no restart.
 
-```sh
-docker compose --env-file /path/to/operator.env -f compose.yml exec api \
-  /app/fiatless set-sweep-policy -asset <chain_asset_id> -minimum <minimum> -retain 0 \
-  -operator <you> -reason "<why this asset is swept>"
-```
+The minimum and the amount left behind are decimals in whole units of the
+asset, not in its smallest unit: 0.05 on ETH is 0.05 ETH, and 10 on USDT is
+10 USDT. A value with more decimal places than the asset has is refused.
 
-`-minimum` and `-retain` are decimals in whole units of the asset, not in its
-smallest unit: `-minimum 0.05` on ETH is 0.05 ETH, and `-minimum 10` on USDT
-is 10 USDT. A value with more decimal places than the asset has is refused.
-
-| Network | Native coin | `<chain_asset_id>` |
-| --- | --- | --- |
-| Tron | TRX | `d68c7126-a0e8-5b32-9904-1fb93ea78966` |
-| Ethereum | ETH | `0c6a4284-eddd-5649-bf08-cd0965838763` |
-| BSC | BNB | `642a2166-d46c-5c78-80da-4d3f77463821` |
-
-A token's chain asset id is the one `admit-asset` printed. A deposit address
-is swept once its history is certified: on Ethereum and BSC by `node_state`
-from the network's own node, on Tron by its history lane. The rules are in
-[listing-a-token.md](listing-a-token.md#sweeping). To stop sweeping an asset,
-`remove-sweep-policy -asset <chain_asset_id> -operator <you> -reason "<why>"`
-stops it from the planner's next pass; a native coin's is refused while a token
-of its network is swept.
+A deposit address is swept once its history is certified: on Ethereum and BSC
+by `node_state` from the network's own node, on Tron by its history lane. The
+rules are in [listing-a-token.md](listing-a-token.md#sweeping). Switching an
+asset's policy off on the network's page stops it from the planner's next
+pass; a native coin's is refused while a token of its network is swept.
 
 ## 7. Acceptance
 

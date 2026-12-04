@@ -43,18 +43,28 @@ test("a payout whose nonce another transaction took: Fail payout for its key hol
   assert.deepEqual(facts(held), { Reason: "Another transaction took its nonce", "Last check": "2 min ago", "Payout ID": "8d2f41…f214" });
   assert.equal(held.facts.find((fact) => fact.k === "Payout ID")?.copy, PAYOUT);
 
-  for (const who of [OBSERVER, viewer("outbound_reconciliation_cases:list", "custom:withdrawals.fail")]) {
+  for (const who of [OBSERVER, viewer("outbound_reconciliation_cases:list", "custom:withdrawals.fail"),
+    viewer("outbound_reconciliation_cases:list", "custom:cases.resolve")]) {
     const [row] = payoutCaseRows({ reconciliation: [nonceCase], reorg: [], payouts, networks: NETWORKS, viewer: who, now: NOW });
-    assert.equal(row.action, null);
+    assert.equal(row.action, null, "Resolve would close the nonce exit's case and strand its payout");
     assert.deepEqual(row.link, { text: "What to do", href: `${RUNBOOK_BASE}#outboundreconciliationneedsanoperator` });
   }
-  // Needs a person, but not the nonce exit: nobody gets the button.
-  const [other] = payoutCaseRows({
-    reconciliation: [{ ...nonceCase, reason_code: "reconciliation_attempts_exhausted", attention_reason_code: "reconciliation_attempts_exhausted" }],
-    reorg: [], payouts, networks: NETWORKS, viewer: ADMIN, now: NOW,
-  });
-  assert.equal(other.action, null);
+  // Needs a person, but not the nonce exit: Resolve for its key holder once the chain is checked, the runbook for all.
+  const exhausted = { ...nonceCase, reason_code: "reconciliation_attempts_exhausted", attention_reason_code: "reconciliation_attempts_exhausted" };
+  const [other] = payoutCaseRows({ reconciliation: [exhausted], reorg: [], payouts, networks: NETWORKS, viewer: ADMIN, now: NOW });
+  assert.deepEqual(other.action, { door: "resolve" });
   assert.equal(other.link?.text, "What to do");
+  for (const who of [OBSERVER, viewer("outbound_reconciliation_cases:list", "custom:withdrawals.fail")]) {
+    const [row] = payoutCaseRows({ reconciliation: [exhausted], reorg: [], payouts, networks: NETWORKS, viewer: who, now: NOW });
+    assert.equal(row.action, null);
+  }
+  const [resolver] = payoutCaseRows({ reconciliation: [exhausted], reorg: [], payouts, networks: NETWORKS, now: NOW,
+    viewer: viewer("outbound_reconciliation_cases:list", "custom:cases.resolve") });
+  assert.deepEqual(resolver.action, { door: "resolve" });
+  // A case still checking is automation's: nobody resolves it.
+  const [running] = payoutCaseRows({ reconciliation: [{ ...exhausted, status: "running" }], reorg: [], payouts, networks: NETWORKS,
+    viewer: ADMIN, now: NOW });
+  assert.equal(running.action, null);
 });
 
 test("a payout case still checking needs nobody; a closed one says how it ended", () => {
@@ -213,7 +223,13 @@ test("a sweep's case waits among the payouts' with its kind as a tag and the run
   const SWEEP = "5e0c7a1b-2d3f-4a5b-8c9d-0e1f2a3b4c5d";
   const sweepCase = { ...nonceCase, id: "c9", withdrawal_id: { label: SWEEP, pk: SWEEP }, _move_kind: "sweep" };
   const [held] = payoutCaseRows({ reconciliation: [sweepCase], reorg: [], payouts, networks: NETWORKS, viewer: ADMIN, now: NOW });
-  assert.deepEqual([held.tab, held.title, held.tag, held.amount, held.word, held.action], ["outgoing", "5e0c7a1b", "Sweep", "—", "Needs you", null]);
+  // Its nonce taken elsewhere: neither the payout door nor Resolve, which would close the case and strand the sweep.
+  assert.deepEqual([held.tab, held.title, held.tag, held.amount, held.word, held.action],
+    ["outgoing", "5e0c7a1b", "Sweep", "—", "Needs you", null]);
+  const [resolvable] = payoutCaseRows({ networks: NETWORKS, viewer: ADMIN, now: NOW, payouts, reorg: [],
+    reconciliation: [{ ...sweepCase, reason_code: "reconciliation_attempts_exhausted",
+      attention_reason_code: "reconciliation_attempts_exhausted" }] });
+  assert.deepEqual(resolvable.action, { door: "resolve" }, "another sweep case that waits for a person is resolved");
   assert.deepEqual(held.link, { text: "What to do", href: `${RUNBOOK_BASE}#outboundreconciliationneedsanoperator` });
   assert.deepEqual(facts(held), { Reason: "Another transaction took its nonce", "Last check": "2 min ago", "Sweep ID": "5e0c7a…4c5d" });
   const [topUp] = payoutCaseRows({ reconciliation: [], networks: NETWORKS, viewer: ADMIN, now: NOW, payouts,
@@ -288,6 +304,7 @@ test("each door checks what its route checks before it posts, to its own route; 
     ["FailConsumedPayout.vue", "parseConsumedNonceSubmission(", "/fail-consumed-nonce`"],
     ["CreditDepositGap.vue", "parseDepositGapCredit(", "/credit`"],
     ["PaymentArrivals.vue", "parsePaymentArrivalsDecision(", "/unrequested-arrivals`"],
+    ["ResolveCase.vue", "parseCaseSubmission(", "/resolve`"],
   ]) {
     const door = source(file);
     const send = door.indexOf("async function send");
@@ -295,7 +312,9 @@ test("each door checks what its route checks before it posts, to its own route; 
     assert.ok(send >= 0 && checked > send && checked < door.indexOf("consoleReply(\"POST\"", send), `${file} checks before it posts`);
     assert.ok(door.includes(route), `${file} posts to ${route}`);
   }
-  assert.match(source("AcknowledgeIncident.vue"), /await acknowledgeIncident\(props\.incidentId, reason\)/);
+  // A "no" is sent only where the dialog asked it.
+  assert.match(source("AcknowledgeIncident.vue"), /await acknowledgeIncident\(props\.incidentId, reason, asks\.value && answer\.value === "no"\)/);
+  assert.match(source("AcknowledgeIncident.vue"), /mayAnswerNo\.value \? \[\{ id: "no", label: "No" \}\] : \[\]/);
   // The gap's record page and the transaction's record page show their door only to its key holder.
   assert.match(source("CreditDepositGap.vue"), /const offered = computed\(\(\) => offersDepositGapCredit\(core\.adminUser, props\.record\)\);/);
   assert.match(source("CreditDepositGap.vue"), /<CaseDialog v-if="offered"/);

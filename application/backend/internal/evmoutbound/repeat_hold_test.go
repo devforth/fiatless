@@ -123,9 +123,9 @@ func TestAnEVMClaimLeavesAPayoutAnOutflowAlreadyPaidQueued(t *testing.T) {
 					t.Fatalf("%s: the idle lane logged %q, want %s", stage, logs.String(), want)
 				}
 			}
+			release := releaseDoor(t, fixture.db, fixture.withdrawalIDs[0], "it paid an invoice")
 			testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-				if _, err := ops.ReleaseRepeatedPayout(context.Background(), runtime, ops.ReleaseRepeatedPayoutRequest{
-					WithdrawalID: fixture.withdrawalIDs[0], Operator: "alice", Reason: "it paid an invoice"}); err != nil {
+				if _, err := ops.ReleaseRepeatedPayout(context.Background(), runtime, release); err != nil {
 					t.Fatalf("release: %v", err)
 				}
 			})
@@ -157,13 +157,16 @@ func TestAPayoutQueuedBehindARepeatedOneIsClaimed(t *testing.T) {
 }
 
 // R30-MONEY-1: the EVM claim waits on its signer lane's lock between reading its candidate and writing it; a hold
-// committed meanwhile, as hold-payout-sends commits one before the runbook's check, leaves the payout queued.
+// committed meanwhile, as Hold sends commits one before the runbook's check, leaves the payout queued.
 func TestAnEVMClaimThatReadItsCandidateBeforeAHoldLeavesThePayoutQueued(t *testing.T) {
 	t.Parallel()
 	for name, hold := range map[string]func(t *testing.T, fixture storeFixture){
 		"payout sends": func(t *testing.T, fixture storeFixture) {
-			if _, err := ops.HoldPayoutSends(context.Background(), fixture.db, ops.PayoutSendHoldRequest{
-				Operator: "alice", Reason: "dump before the deploy"}); err != nil {
+			const reason = "dump before the deploy"
+			if _, err := ops.SetPayoutSends(context.Background(), fixture.db, ops.PayoutSendHoldRequest{Held: true,
+				ConsoleDoor: ops.ConsoleDoor{Operator: "operator:console", Reason: reason,
+					ConsoleAuditEventID: testutil.ConsoleAuditEvent(t, fixture.db, "admin_console.payouts.hold",
+						"payout_sends", "every network", map[string]any{"held": true, "reason": reason})}}); err != nil {
 				t.Fatal(err)
 			}
 		},
@@ -213,4 +216,12 @@ func TestAnEVMClaimThatReadItsCandidateBeforeAHoldLeavesThePayoutQueued(t *testi
 			requireQueuedUnspent(t, fixture, "after the hold")
 		})
 	}
+}
+
+// The console's Send anyway: its audit row first, as fiatless_admin writes it, then the door that reads it.
+func releaseDoor(t *testing.T, db *gorm.DB, withdrawal uuid.UUID, reason string) ops.ReleaseRepeatedPayoutRequest {
+	t.Helper()
+	return ops.ReleaseRepeatedPayoutRequest{WithdrawalID: withdrawal, ConsoleDoor: ops.ConsoleDoor{
+		Operator: "operator:console", Reason: reason, ConsoleAuditEventID: testutil.ConsoleAuditEvent(t, db,
+			"admin_console.payouts.release_repeated", "withdrawal", withdrawal.String(), map[string]any{"reason": reason})}}
 }

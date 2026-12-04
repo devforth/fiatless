@@ -310,9 +310,9 @@ paths:
       summary: Decide unrequested arrivals
       description: |
         For the operator console. Decides every open incident the review lists
-        for one asset, in one call and all of them or none, as `fiatless
-        resolve-arrival` decides each: `accept` credits what is undecided at
-        each address to its customer as a payment, `dismiss` credits nothing.
+        for one asset, in one call and all of them or none: `accept` credits
+        what is undecided at each address to its customer as a payment,
+        `dismiss` credits nothing.
 
         Send back the asset's `asset_id`, `incidents`, `amount` and `review`
         as the review showed them, the `decision`, a `reason`, and the id of
@@ -326,13 +326,12 @@ paths:
         of the addresses while an accept waited and is still being written or
         confirmed (run it again), `arrival_not_open` when
         nothing of the payment is open, `asset_not_depositable`,
-        `arrival_not_in_custody` and `arrival_history_incomplete` as
-        `resolve-arrival` refuses at one address, naming the first customer
-        refused, `arrivals_exceed_lock_table` when the database's lock
-        table, which every session shares, is full, and
-        `arrivals_exceed_console` when an accept would name more than 100,000
-        arrivals, which the console cannot wait for: accept those with
-        `resolve-payment-arrivals`.
+        `arrival_not_in_custody` and `arrival_history_incomplete` when one
+        address refuses, naming the first customer refused,
+        `arrivals_exceed_lock_table` when the database's lock table, which
+        every session shares, is full, and `arrivals_exceed_console` when an
+        accept would name more than 100,000 arrivals, which the console cannot
+        wait for.
       x-required-scopes: [admin:chains]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -580,6 +579,360 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           description: The call was refused; `error.code` is `payout_not_queued`, `payout_still_in_its_lane`, `signed_send_may_land`, `recovery_not_settled` or `transfer_pays_this_payout`.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Refusal'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/payouts/{id}/release:
+    post:
+      operationId: releaseRepeatedPayout
+      tags: [Payouts]
+      summary: Release a held payout
+      description: |
+        For the operator console. A queued payout waits as `needs_operator`
+        while a treasury transfer the gateway did not send moved exactly its
+        amount of its asset to its destination: it may already be paid. Once a
+        person has checked on chain that the transfer paid something else,
+        this sends the payout: its lane claims it on its next tick. A gas
+        top-up held the same way is released alike. Each transfer it is
+        released from is named in `transactions`; one that pays it exactly
+        later holds it again.
+
+        Refused with `409` unless the payout is queued and such a transfer
+        holds it (`payout_not_held_by_an_outflow`). Send a `reason` and the id
+        of the audit event the console recorded for the person, a few minutes
+        ago at most, for this payout and reason; each event releases once.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConsoleDecisionRequest'
+      responses:
+        '200':
+          description: The release; getPayout reads the payout itself.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReleasedPayout'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The call was refused; `error.code` is `payout_not_held_by_an_outflow`.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Refusal'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/payout-sends:
+    get:
+      operationId: getPayoutSends
+      tags: [Payouts]
+      summary: Read the send hold
+      description: |
+        Whether an operator holds every send, for a planned backup or a drill,
+        and the payouts queued and being signed now. While sends are held no
+        lane claims a payout, a sweep, a gas top-up or a Bitcoin consolidation;
+        payout requests still queue, and a payout already being signed finishes
+        its send. getPayout names the wait `network_unavailable`.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+      responses:
+        '200':
+          description: The hold.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PayoutSends'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      operationId: setPayoutSends
+      tags: [Payouts]
+      summary: Hold or release sends
+      description: |
+        For the operator console. `held: true` holds every send on every
+        network from the lanes' next claim; `false` releases them, and each
+        lane claims its queued payouts on its next tick. A backup taken under
+        the hold restores with it.
+
+        Refused with `409` when sends are already held
+        (`payout_sends_already_held`) or not held (`payout_sends_not_held`).
+        Send a `reason` and the id of the audit event the console recorded for
+        the person, a few minutes ago at most, with these very values; each
+        event changes the hold once.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetPayoutSendsRequest'
+      responses:
+        '200':
+          description: The hold now.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PayoutSends'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: The call was refused; `error.code` is `payout_sends_already_held` or `payout_sends_not_held`.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Refusal'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/cases/{id}/resolve:
+    post:
+      operationId: resolveCase
+      tags: [Payouts]
+      summary: Close a payout's case
+      description: |
+        For the operator console. Closes a payout's, a sweep's or a gas
+        top-up's reconciliation case that automation handed to a person, once
+        they have checked the chain: `resolved` when its transaction is on
+        chain, `cancelled` when it will not land, with a `code` naming what
+        they found. It moves no money: the lane still settles the payout from
+        what the chain shows. Resolving it again the same way answers the
+        first resolution.
+
+        Refused with `409` while automation still owns the case
+        (`case_not_awaiting_operator`) or once it was closed another way
+        (`case_resolved_differently`). Send a `reason` and the id of the audit
+        event the console recorded for the person, a few minutes ago at most,
+        with this outcome, code and reason.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResolveCaseRequest'
+      responses:
+        '200':
+          description: The case, closed.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResolvedCase'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The call was refused; `error.code` is `case_not_awaiting_operator` or `case_resolved_differently`.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Refusal'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/networks/{network_id}/clear-halt:
+    post:
+      operationId: clearNetworkHalt
+      tags: [Networks]
+      summary: Clear a scanner halt
+      description: |
+        For the operator console. Returns a network whose scanner halted to
+        service: its next claim reads the block it stopped at again, and halts
+        again if what stopped it is still there. Payouts resume only once the
+        scanner reads a fresh head. A network halted because its seed derives
+        another treasury is started over instead (startNetworkOver).
+
+        Refused with `409` when the network's scanner is not halted
+        (`network_not_halted`) or a scanner still holds it
+        (`scanner_lease_held`). Send a `reason` and the id of the audit event
+        the console recorded for the person, a few minutes ago at most, for
+        this network and reason; each event clears once.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/NetworkIDPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConsoleDecisionRequest'
+      responses:
+        '200':
+          description: The halt it cleared.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClearedHalt'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The call was refused; `error.code` is `network_not_halted` or `scanner_lease_held`.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Refusal'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/assets/{asset_id}/capability:
+    post:
+      operationId: setAssetCapability
+      tags: [Networks]
+      summary: Switch a token capability
+      description: |
+        For the operator console. Switches one of an active token's
+        capabilities. Deposits off: no new customer address may ask for it;
+        one that asked for it keeps taking it, and one that takes every asset
+        keeps taking it only if it already received it, so what such an
+        address holds is still swept; a payment of it to any other address
+        waits as an unrequested arrival. Payouts off: a payout of it is
+        refused with `asset_unavailable`, and one already queued waits as
+        `needs_operator` until payouts are on again or it is failed. The
+        network's own coin pays every fee there, so its deposits and payouts
+        stay on; hold every payout with setPayoutSends instead.
+
+        Refused with `409` when the asset is not active (`asset_not_active`),
+        is its network's own coin (`native_asset`), already stands so
+        (`capability_unchanged`), or, turning payouts off, while a payout of
+        it is being signed (`payout_signing`). Send a `reason` and the id of
+        the audit event the console recorded for the person, a few minutes
+        ago at most, with these very values; each event changes it once.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/AssetIDPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetAssetCapabilityRequest'
+      responses:
+        '200':
+          description: The asset's capabilities now.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SwitchedAsset'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The call was refused; `error.code` is `asset_not_active`, `native_asset`, `capability_unchanged` or `payout_signing`.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -3102,6 +3455,226 @@ components:
           type: string
           format: date-time
 
+    ConsoleDecisionRequest:
+      type: object
+      additionalProperties: false
+      required: [reason, console_audit_event_id]
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+        console_audit_event_id:
+          type: string
+          format: uuid
+          description: The audit event the console recorded for the person, before the call.
+
+    ReleasedPayout:
+      type: object
+      additionalProperties: false
+      required: [payout_id, network_id, transactions, audit_event_id, console_audit_event_id, by, at]
+      properties:
+        payout_id:
+          type: string
+          format: uuid
+        network_id:
+          type: string
+          format: uuid
+        transactions:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+          description: The hashes of the transfers the payout is released from.
+        audit_event_id:
+          type: string
+          format: uuid
+        console_audit_event_id:
+          type: string
+          format: uuid
+        by:
+          type: string
+          description: The person the console's audit event names.
+        at:
+          type: string
+          format: date-time
+
+    SetPayoutSendsRequest:
+      type: object
+      additionalProperties: false
+      required: [held, reason, console_audit_event_id]
+      properties:
+        held:
+          type: boolean
+          description: '`true` holds every send, `false` releases them.'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+        console_audit_event_id:
+          type: string
+          format: uuid
+          description: The audit event the console recorded for the person, before the call.
+
+    PayoutSends:
+      type: object
+      additionalProperties: false
+      required: [held, reason, by, at, queued, signing]
+      properties:
+        held:
+          type: boolean
+        reason:
+          type: [string, 'null']
+          description: Why the sends are held; null while they are not.
+        by:
+          type: [string, 'null']
+          description: The person who held them; null while they are not held.
+        at:
+          type: [string, 'null']
+          format: date-time
+          description: When they were held; null while they are not.
+        queued:
+          type: integer
+          minimum: 0
+          description: Payouts, sweeps and gas top-ups queued now, on every network.
+        signing:
+          type: integer
+          minimum: 0
+          description: Those being signed now; each finishes its send under a hold.
+
+    ResolveCaseRequest:
+      type: object
+      additionalProperties: false
+      required: [outcome, code, reason, console_audit_event_id]
+      properties:
+        outcome:
+          type: string
+          enum: [resolved, cancelled]
+          description: '`resolved` when the transaction is on chain, `cancelled` when it will not land.'
+        code:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: What the person found, as a short code, for example `confirmed_on_chain`.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+        console_audit_event_id:
+          type: string
+          format: uuid
+          description: The audit event the console recorded for the person, before the call.
+
+    ResolvedCase:
+      type: object
+      additionalProperties: false
+      required: [case_id, network_id, payout_id, status, code, audit_event_id, console_audit_event_id, by, at]
+      properties:
+        case_id:
+          type: string
+          format: uuid
+        network_id:
+          type: string
+          format: uuid
+        payout_id:
+          type: string
+          format: uuid
+          description: The payout, sweep or gas top-up the case was about.
+        status:
+          type: string
+          enum: [resolved, cancelled]
+        code:
+          type: string
+          minLength: 1
+        audit_event_id:
+          type: string
+          format: uuid
+        console_audit_event_id:
+          type: string
+          format: uuid
+        by:
+          type: string
+          description: The person the console's audit event names.
+        at:
+          type: string
+          format: date-time
+
+    ClearedHalt:
+      type: object
+      additionalProperties: false
+      required: [network_id, halted_at, halt_reason, audit_event_id, console_audit_event_id, by, at]
+      properties:
+        network_id:
+          type: string
+          format: uuid
+        halted_at:
+          type: string
+          format: date-time
+          description: When the scanner halted.
+        halt_reason:
+          type: string
+          description: Why it halted, as the network's page showed it.
+        audit_event_id:
+          type: string
+          format: uuid
+        console_audit_event_id:
+          type: string
+          format: uuid
+        by:
+          type: string
+          description: The person the console's audit event names.
+        at:
+          type: string
+          format: date-time
+
+    SetAssetCapabilityRequest:
+      type: object
+      additionalProperties: false
+      required: [capability, enabled, reason, console_audit_event_id]
+      properties:
+        capability:
+          type: string
+          enum: [deposit, payout]
+        enabled:
+          type: boolean
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+        console_audit_event_id:
+          type: string
+          format: uuid
+          description: The audit event the console recorded for the person, before the call.
+
+    SwitchedAsset:
+      type: object
+      additionalProperties: false
+      required: [asset_id, network_id, deposit, payout, audit_event_id, console_audit_event_id, by, at]
+      properties:
+        asset_id:
+          type: string
+          format: uuid
+        network_id:
+          type: string
+          format: uuid
+        deposit:
+          type: boolean
+        payout:
+          type: boolean
+        audit_event_id:
+          type: string
+          format: uuid
+        console_audit_event_id:
+          type: string
+          format: uuid
+        by:
+          type: string
+          description: The person the console's audit event names.
+        at:
+          type: string
+          format: date-time
+
     PayoutApproval:
       type: object
       additionalProperties: false
@@ -3469,7 +4042,7 @@ components:
         console_audit_event_id:
           type: [string, 'null']
           format: uuid
-          description: The decision's console audit event; null for one `fiatless resolve-payment-arrivals` made.
+          description: The decision's console audit event; null for one made before the console decided them.
         transactions:
           type: integer
           minimum: 0

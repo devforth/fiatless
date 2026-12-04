@@ -141,8 +141,9 @@ func (s *Store) nameHeldPayouts(ctx context.Context, networkIDs []uuid.UUID, swe
 				"lane", s.lane.Name, "network_id", network.BlockchainID)
 		}
 		if network.Sends {
-			applog.L().Info("a payout waits for an operator's hold on payout sends; release-payout-sends ends it "+
-				"(docs/runbooks/backup-restore-and-pitr.md)", "lane", s.lane.Name, "network_id", network.BlockchainID)
+			applog.L().Info("a payout waits for an operator's hold on payout sends; switching Hold sends off on the "+
+				"console's Payouts page ends it (docs/runbooks/backup-restore-and-pitr.md)", "lane", s.lane.Name,
+				"network_id", network.BlockchainID)
 		}
 		if network.Repeats {
 			applog.L().Info(RepeatHoldWaiting, "lane", s.lane.Name, "network_id", network.BlockchainID)
@@ -151,8 +152,9 @@ func (s *Store) nameHeldPayouts(ctx context.Context, networkIDs []uuid.UUID, swe
 }
 
 // What a lane logs while a due payout repeats an outflow a treasury incident names (sqlfrag.NoRepeatHold).
-const RepeatHoldWaiting = "a payout waits: a treasury incident's transaction already paid it exactly; fail-payout " +
-	"ends it, or release-repeated-payout if that transaction paid something else (docs/runbooks/lane-backlog-alerts.md)"
+const RepeatHoldWaiting = "a payout waits: a treasury incident's transaction already paid it exactly; Fail payout on " +
+	"its console page ends it, or Send anyway there if that transaction paid something else " +
+	"(docs/runbooks/lane-backlog-alerts.md)"
 
 type ClaimOptions struct {
 	Before func(tx *gorm.DB) error

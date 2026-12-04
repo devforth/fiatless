@@ -36,7 +36,7 @@ func TestStoreClaimWaitsWhileARecoveryIsOpen(t *testing.T) {
 	}
 }
 
-// An operator's hold on payout sends (hold-payout-sends, for a planned backup): no claim, no attempt spent, until released.
+// An operator's hold on payout sends (Hold sends, for a planned backup): no claim, no attempt spent, until released.
 func TestStoreClaimWaitsWhileAnOperatorHoldsPayoutSends(t *testing.T) {
 	t.Parallel()
 	fixture := seedStoreFixture(t, fixtureOptions{

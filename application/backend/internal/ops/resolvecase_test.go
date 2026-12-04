@@ -422,3 +422,40 @@ func TestResolveCaseEndsTheCasesSetAsideMark(t *testing.T) {
 		t.Fatalf("the payout's own case is %s, want it untouched", got)
 	}
 }
+
+// The console's Resolve: the person its row names closes the case, on one audit row that names the key and the row;
+// a row that records another decision closes nothing, and one row closes one case.
+func TestTheConsoleResolvesACaseAsThePersonItsRowNames(t *testing.T) {
+	db := testutilDB(t)
+	fixture := seedAttentionCase(t, db)
+	const reason = "the explorer shows it mined"
+	decision := map[string]any{"outcome": CaseResolved, "code": "confirmed_on_chain", "reason": reason}
+	request := func(after map[string]any) ResolveCaseRequest {
+		return ResolveCaseRequest{CaseID: fixture.CaseID, Outcome: CaseResolved, Code: "confirmed_on_chain",
+			Operator: "operator:console", Reason: reason, ConsoleAuditEventID: testutil.ConsoleAuditEvent(t, db,
+				resolveCaseConsoleAction, "outbound_reconciliation_case", fixture.CaseID.String(), after)}
+	}
+	other := map[string]any{"outcome": CaseCancelled, "code": "confirmed_on_chain", "reason": reason}
+	if _, err := ResolveCase(context.Background(), db, request(other)); !errors.Is(err, ErrInvalidConsoleDoor) {
+		t.Fatalf("a row recording another outcome = %v, want it refused", err)
+	}
+	first := request(decision)
+	resolved, err := ResolveCase(context.Background(), db, first)
+	if err != nil || resolved.By != "owner@example.test" || resolved.Status != CaseResolved ||
+		resolved.ConsoleAuditEventID != first.ConsoleAuditEventID {
+		t.Fatalf("resolve = %+v, %v", resolved, err)
+	}
+	var audit string
+	if err := db.Raw(`SELECT actor_id || ' ' || action || ' ' || (metadata ->> 'api_key') || ' ' ||
+		(metadata ->> 'console_audit_event_id') FROM audit_events WHERE id = ?`, resolved.AuditEventID).
+		Row().Scan(&audit); err != nil || audit != "owner@example.test outbound_reconciliation_case.resolved "+
+		"operator:console "+first.ConsoleAuditEventID.String() {
+		t.Fatalf("the door's audit row reads %q (%v)", audit, err)
+	}
+	if got := caseStatus(t, db, fixture.CaseID); got.Status != CaseResolved {
+		t.Fatalf("case status = %q", got.Status)
+	}
+	if _, err := ResolveCase(context.Background(), db, first); err == nil || !strings.Contains(err.Error(), "already used") {
+		t.Fatalf("the same row a second time = %v, want it refused", err)
+	}
+}

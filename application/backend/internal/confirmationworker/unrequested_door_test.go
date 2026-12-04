@@ -123,7 +123,7 @@ func requireArrivalRefusal(t *testing.T, err error, code string) {
 	}
 }
 
-// The door, from the terminal: C's token becomes requested, the worker posts the payment once, the merchant is told,
+// The decision: C's token becomes requested, the worker posts the payment once, the merchant is told,
 // getTransaction answers, and a deposit of it now is an ordinary one. A second accept changes nothing.
 func TestAcceptingAnUnrequestedArrivalCreditsTheCustomerOnce(t *testing.T) {
 	t.Parallel()
@@ -133,17 +133,14 @@ func TestAcceptingAnUnrequestedArrivalCreditsTheCustomerOnce(t *testing.T) {
 	incident := f.incident(t, f.depositC, f.token, "open")
 	review := arrivalReview(t, f.db, incident)
 
-	var out strings.Builder
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		if err := ops.Run(t.Context(), runtime, ops.Dependencies{}, &out, []string{"resolve-arrival", "-incident", incident.String(),
-			"-amount", "250", "-review", review, "-as", "accept", "-operator", "operator:alice", "-reason",
-			"paid the token for an ether invoice"}); err != nil {
-			t.Fatalf("resolve-arrival: %v", err)
+		resolved, decided, err := ops.ResolveArrival(t.Context(), runtime, ops.ResolveArrivalRequest{IncidentID: incident,
+			Outcome: ops.ArrivalAccept, ExpectedAmount: "250", Review: review, Operator: "operator:alice",
+			Reason: "paid the token for an ether invoice"})
+		if err != nil || !decided || resolved.Status != "accepted" {
+			t.Fatalf("accept = %+v, decided %t, %v", resolved, decided, err)
 		}
 	})
-	if !strings.HasPrefix(out.String(), "accepted arrival "+incident.String()) {
-		t.Fatalf("resolve-arrival printed %q", out.String())
-	}
 	if got, want := f.arrivals(t), []string{"customer-c3 token 250 accepted"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("incidents = %q, want %q", got, want)
 	}
@@ -151,7 +148,7 @@ func TestAcceptingAnUnrequestedArrivalCreditsTheCustomerOnce(t *testing.T) {
 		SELECT incident.decided_by || ' | ' || incident.decision_reason || ' | ' || audit.actor_id || ' | ' || audit.action
 		  FROM unrequested_arrival_incidents AS incident JOIN audit_events AS audit ON audit.id = incident.audit_event_id
 		 WHERE incident.id = ?`, incident); decided !=
-		"cli:operator:alice | paid the token for an ether invoice | cli:operator:alice | unrequested_arrival.accepted" {
+		"operator:alice | paid the token for an ether invoice | operator:alice | unrequested_arrival.accepted" {
 		t.Fatalf("the decision records %q", decided)
 	}
 	if requested := f.scalar(t, `SELECT count(*)::text FROM deposit_wallet_requested_assets

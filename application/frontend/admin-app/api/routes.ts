@@ -7,6 +7,7 @@ import { initAssetsApi } from "./assets.js";
 import { initBitcoinFlowApi } from "./bitcoinFlow.js";
 import { initCatalogApi } from "./catalog.js";
 import { initConsumedPayoutApi } from "./consumedPayout.js";
+import { initConsoleDoorsApi } from "./consoleDoors.js";
 import { initCustomerAssetsApi } from "./customerAssets.js";
 import { initDepositGapsApi } from "./depositGaps.js";
 import { initEvmFeesApi } from "./evmFees.js";
@@ -42,6 +43,7 @@ export function initConsoleApi(app: express.Application, admin: AdminForth, mode
   initTreasuryApi(app, admin);
   initConsumedPayoutApi(app, admin);
   initFailPayoutApi(app, admin);
+  initConsoleDoorsApi(app, admin);
   initPayoutApprovalApi(app, admin);
   initDepositGapsApi(app, admin);
   initPaymentArrivalsApi(app, admin);

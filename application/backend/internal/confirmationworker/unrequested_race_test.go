@@ -13,7 +13,7 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// 6 confirmed while the token was pending, then enable-asset; a second payment of 2 is written, not confirmed.
+// 6 confirmed while the token was pending, then EnableAsset; a second payment of 2 is written, not confirmed.
 func seedEnabledAfterPayment(t *testing.T) unrequestedFixture {
 	t.Helper()
 	f := seedUnrequested(t)

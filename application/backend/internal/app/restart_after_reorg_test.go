@@ -6,6 +6,7 @@ import (
 
 	"fiatless/internal/chainsync/scan"
 	"fiatless/internal/ops"
+	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -72,7 +73,7 @@ func TestARestartAfterAReorgOfTheAnchoredTipKeepsTheEVMNetwork(t *testing.T) {
 	}
 }
 
-// A restart keeps a halted network as a running process does, so clear-halt resumes it with no second restart.
+// A restart keeps a halted network as a running process does, so Clear halt resumes it with no second restart.
 func TestARestartKeepsAHaltedEVMNetworkForClearHalt(t *testing.T) {
 	admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
 	fixture := newDynamicEVMFixture(t, admin, healthyEVMChainID)
@@ -100,19 +101,17 @@ func TestARestartKeepsAHaltedEVMNetworkForClearHalt(t *testing.T) {
 		t.Fatalf("a halted checkpoint moved %d -> %d", before, next)
 	}
 
-	var checkpoint uuid.UUID
-	if err := admin.Raw(`SELECT id FROM chain_sync_checkpoints WHERE blockchain_id = ?`, network).Row().Scan(&checkpoint); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ops.ClearHalt(t.Context(), restarted.Repositories.DB, ops.ClearHaltRequest{
-		CheckpointID: checkpoint, Operator: "operator", Reason: "the investigation found nothing wrong",
-	}); err != nil {
-		t.Fatalf("clear-halt as the runtime role: %v", err)
+	const reason = "the investigation found nothing wrong"
+	event := testutil.ConsoleAuditEvent(t, admin, "admin_console.scanners.clear_halt", "blockchain", network.String(),
+		map[string]any{"reason": reason})
+	if _, err := ops.ClearHalt(t.Context(), restarted.Repositories.DB, ops.ClearHaltRequest{NetworkID: network,
+		ConsoleDoor: ops.ConsoleDoor{Operator: "operator:console", Reason: reason, ConsoleAuditEventID: event}}); err != nil {
+		t.Fatalf("clear halt as the runtime role: %v", err)
 	}
 	if err := live.Do(t.Context()); err != nil {
-		t.Fatalf("scan after clear-halt, no restart: %v", err)
+		t.Fatalf("scan after the halt cleared, no restart: %v", err)
 	}
 	if next := nextPosition(t, admin, network); next != before+3 {
-		t.Fatalf("after clear-halt the checkpoint went %d -> %d, want its 3 new blocks", before, next)
+		t.Fatalf("after the halt cleared the checkpoint went %d -> %d, want its 3 new blocks", before, next)
 	}
 }

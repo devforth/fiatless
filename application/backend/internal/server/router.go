@@ -85,6 +85,8 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 	publicapi.NewConsumedPayoutHandler(appDatabase(a)).Register(router)
 	// And one that can never be paid.
 	publicapi.NewFailPayoutHandler(appDatabase(a)).Register(router)
+	// And the doors that replaced CLI commands: a halt, a case, an asset's capabilities, payout sends, a release.
+	publicapi.NewConsoleDoorsHandler(appDatabase(a)).Register(router)
 	// And the install's payout approval: its mode and limits, and approving or rejecting a payout that waits.
 	publicapi.NewPayoutApprovalHandler(appDatabase(a), a.Config.Rates.Enabled).Register(router)
 	// And crediting a deposit no decoder understood.

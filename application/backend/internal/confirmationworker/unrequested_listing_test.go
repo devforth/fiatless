@@ -19,7 +19,7 @@ import (
 
 var evmNetworks = []struct{ name, reference string }{{"ethereum", "11155111"}, {"bsc", "97"}}
 
-// The listing-window attack: a payment of an admitted token is raised once enable-asset makes it active.
+// The listing-window attack: a payment of an admitted token is raised once EnableAsset makes it active.
 func TestAnArrivalDuringTheListingWindowIsRaisedOnceTheAssetIsEnabled(t *testing.T) {
 	t.Parallel()
 	for _, network := range evmNetworks {
@@ -30,7 +30,7 @@ func TestAnArrivalDuringTheListingWindowIsRaisedOnceTheAssetIsEnabled(t *testing
 				erc20TransferLog(5, f.secondContract, f.stranger, f.customerC, 6_000_000)}, nil))
 			f.raise(t)
 			if got, series := f.arrivals(t), f.series(t); len(got) != 0 || series != "" {
-				t.Fatalf("a pending token raised %q (series %q); nothing may be raised before enable-asset", got, series)
+				t.Fatalf("a pending token raised %q (series %q); nothing may be raised before EnableAsset", got, series)
 			}
 
 			f.enable(t, f.second)

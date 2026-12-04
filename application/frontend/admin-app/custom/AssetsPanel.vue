@@ -33,8 +33,15 @@
               <td class="assets-num" data-label="On chain">
                 <span class="assets-figure">{{ treasury?.[asset.id]?.onChain ?? '—' }}<span v-if="treasury?.[asset.id]?.ledger" class="assets-ledger">Ledger {{ treasury[asset.id].ledger }}</span></span>
               </td>
-              <td data-label="Deposits">{{ asset.deposit ? 'On' : 'Off' }}</td>
-              <td data-label="Payouts">{{ asset.withdraw ? 'On' : 'Off' }}</td>
+              <td v-for="capability in CAPABILITIES" :key="capability.id" :data-label="capability.label">
+                <ReasonDoor v-if="switches(asset)" as="switch" :switch-on="isOn(asset, capability.id)" compact
+                  :label="`${asset.symbol} ${capability.label.toLowerCase()}`" :title="switchTitle(asset, capability)"
+                  :note="switchNote(asset, capability)" :path="`/assets/${encodeURIComponent(asset.id)}/capability`"
+                  :body="{ capability: capability.id, enabled: !isOn(asset, capability.id) }"
+                  :confirm="isOn(asset, capability.id) ? 'Turn off' : 'Turn on'" :done="isOn(asset, capability.id) ? 'Turned off' : 'Turned on'"
+                  @done="reload(true); emit('changed')" />
+                <template v-else>{{ isOn(asset, capability.id) ? 'On' : 'Off' }}</template>
+              </td>
               <td class="assets-num" data-label="Sweep minimum">{{ policyText(asset) }}</td>
               <td class="assets-act">
                 <button v-if="maySweep && asset.state === 'active'" type="button" class="s-btn" :aria-expanded="editing === asset.id ? 'true' : 'false'" @click="openPolicy(asset)">Set<span class="sr-only"> {{ asset.symbol }} sweep minimum</span></button>
@@ -79,6 +86,7 @@
 import { computed, onMounted, ref } from "vue";
 import LiveUpdates from "./LiveUpdates.vue";
 import NoteMark from "./NoteMark.vue";
+import ReasonDoor from "./ReasonDoor.vue";
 import StatusMark from "./StatusMark.vue";
 import { can } from "./can";
 import { chainLogoSrc } from "./chainLogo";
@@ -109,6 +117,24 @@ const editing = ref<string | null>(null);
 const enabling = ref<string | null>(null);
 const policy = ref({ minimum: "", retain: "0", reason: "" });
 const enable = ref({ deposit: true, withdraw: false, verification_source: "", reason: "" });
+
+// A token's deposits and payouts switch here; the network's own coin pays every fee, so its stay on (the door refuses).
+const CAPABILITIES = [{ id: "deposit", label: "Deposits" }, { id: "payout", label: "Payouts" }] as const;
+type Capability = (typeof CAPABILITIES)[number];
+const isOn = (asset: NetworkAsset, capability: Capability["id"]) => (capability === "deposit" ? asset.deposit : asset.withdraw);
+const switches = (asset: NetworkAsset) => mayConfigure.value && asset.state === "active" && asset.standard !== "native";
+const switchTitle = (asset: NetworkAsset, capability: Capability) =>
+  `Turn ${asset.symbol} ${capability.label.toLowerCase()} ${isOn(asset, capability.id) ? "off" : "on"}?`;
+function switchNote(asset: NetworkAsset, capability: Capability): string {
+  if (isOn(asset, capability.id)) {
+    return capability.id === "deposit"
+      ? `New customer addresses stop taking ${asset.symbol}. One that asked for it or already received it keeps taking it, and what it holds is still swept; a payment of it elsewhere waits in Cases for you.`
+      : `New payouts of ${asset.symbol} are refused, and queued ones wait for an operator until payouts are on again or each is failed.`;
+  }
+  return capability.id === "deposit"
+    ? `Customer addresses take ${asset.symbol} again, and an arrival of it waiting in Cases can be accepted.`
+    : `Merchants can request payouts of ${asset.symbol} again, and queued ones go out.`;
+}
 
 const logoOf = (asset: NetworkAsset) => can(props.adminUser, "custom:reference.read") ? chainLogoSrc(asset.logo_url) : "";
 const stateLabel = (state: string) => state.charAt(0).toUpperCase() + state.slice(1).replaceAll("_", " ");

@@ -199,7 +199,14 @@ func TestARestartedBitcoinRuntimeRewindsAForkOfItsAnchoredTip(t *testing.T) {
 	confirmationworker.AssertWithdrawalConfirmed(t, db, lane.withdrawalID)
 }
 
-// Halted at boot, a network provisions as a running process keeps it, and clear-halt alone resumes it.
+// The console's Clear halt on the network, with the row the console writes first.
+func clearHaltDoor(t *testing.T, db *gorm.DB, network uuid.UUID, reason string) ops.ConsoleDoor {
+	t.Helper()
+	return ops.ConsoleDoor{Operator: "operator:console", Reason: reason, ConsoleAuditEventID: testutil.ConsoleAuditEvent(
+		t, db, "admin_console.scanners.clear_halt", "blockchain", network.String(), map[string]any{"reason": reason})}
+}
+
+// Halted at boot, a network provisions as a running process keeps it, and Clear halt alone resumes it.
 func TestAHaltedEVMNetworkComesBackThroughClearHaltWithoutASecondRestart(t *testing.T) {
 	t.Parallel()
 	db, node, blockchainID, bundle := scanEVMLaneToTheTip(t)
@@ -219,7 +226,7 @@ func TestAHaltedEVMNetworkComesBackThroughClearHaltWithoutASecondRestart(t *test
 	}
 	restarted := composeRestartedEVM(t, db, blockchainID, node)
 	if err := restarted.Provision(t.Context()); err != nil {
-		t.Fatalf("a restart while halted = %v, want the network kept for clear-halt", err)
+		t.Fatalf("a restart while halted = %v, want the network kept for Clear halt", err)
 	}
 	if err := runLiveTaskExpectingFailure(t, restarted.Tasks(), "canonical-evm-live"); !errors.Is(err, scan.ErrHalted) {
 		t.Fatalf("the restarted scanner on a halted checkpoint = %v, want the halt", err)
@@ -231,9 +238,9 @@ func TestAHaltedEVMNetworkComesBackThroughClearHaltWithoutASecondRestart(t *test
 	node.mutex.Unlock()
 	extendEVMNode(node, 2)
 	if _, err := ops.ClearHalt(t.Context(), db, ops.ClearHaltRequest{
-		CheckpointID: halted.ID, Operator: "operator", Reason: "the node served a bogus fork and was replaced",
+		NetworkID: blockchainID, ConsoleDoor: clearHaltDoor(t, db, blockchainID, "the node served a bogus fork and was replaced"),
 	}); err != nil {
-		t.Fatalf("clear-halt: %v", err)
+		t.Fatalf("Clear halt: %v", err)
 	}
 	scanEVMToTip(t, db, restarted, blockchainID, 66)
 	if after := readRestartCheckpoint(t, db, blockchainID, "live:evm:canonical:v1"); after.Halted || after.Hash != node.hashAt(66) {

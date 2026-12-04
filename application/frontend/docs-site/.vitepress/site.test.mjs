@@ -372,15 +372,15 @@ test('the search index check passes on every section and names a missing one', a
     const json = JSON.stringify({ documentIds: Object.fromEntries(ids.map((id, i) => [i, id])) })
     writeFileSync(join(outDir, 'assets/chunks/@localSearchIndexroot.test.js'), `var e=\`${json}\`;export{e as default};`)
   }
-  index(['/api/wallets#createwallet', '/webhooks/events/payout#payout.failed', '/operate/reference/cli#bind-treasury'])
+  index(['/api/wallets#createwallet', '/webhooks/events/payout#payout.failed', '/operate/reference/cli#recovery-begin'])
   await assertSearchIndex(outDir)
   await assert.rejects(
     assertSearchIndex(tempDir()),
-    /the search index has no section \/api\/wallets#createwallet, \/webhooks\/events\/payout#payout\.failed, \/operate\/reference\/cli#bind-treasury/,
+    /the search index has no section \/api\/wallets#createwallet, \/webhooks\/events\/payout#payout\.failed, \/operate\/reference\/cli#recovery-begin/,
   )
   const second = tempDir()
   mkdirSync(join(second, 'assets/chunks'), { recursive: true })
   const ids = { 0: '/api/wallets#createwallet', 1: '/webhooks/events/payout#payout.failed' }
   writeFileSync(join(second, 'assets/chunks/@localSearchIndexroot.a.js'), `export default ${JSON.stringify(JSON.stringify({ documentIds: ids }))}`)
-  await assert.rejects(assertSearchIndex(second), /the search index has no section \/operate\/reference\/cli#bind-treasury$/)
+  await assert.rejects(assertSearchIndex(second), /the search index has no section \/operate\/reference\/cli#recovery-begin$/)
 })

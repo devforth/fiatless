@@ -186,7 +186,7 @@ func TestAnEscalatedEVMWithdrawalCaseAdoptsItsLandedTransaction(t *testing.T) {
 	}
 }
 
-// closeCaseByHand is the runbook's resolve-case, run as the role the console's door runs as.
+// closeCaseByHand is the runbook's ResolveCase, run as the role the console's door runs as.
 func closeCaseByHand(t *testing.T, fixture reconciliationFixture, outcome string) {
 	t.Helper()
 	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
@@ -194,12 +194,12 @@ func closeCaseByHand(t *testing.T, fixture reconciliationFixture, outcome string
 			CaseID: fixture.caseID, Outcome: outcome, Code: "operator_checked_on_chain",
 			Operator: "owner@example.test", Reason: "checked the treasury on a second source",
 		}); err != nil {
-			t.Fatalf("resolve-case %s: %v", outcome, err)
+			t.Fatalf("ResolveCase %s: %v", outcome, err)
 		}
 	})
 }
 
-// resolve-case closes the case, not the payout: its exact bytes landing later still settle it.
+// ResolveCase closes the case, not the payout: its exact bytes landing later still settle it.
 func TestAPayoutWhoseCaseWasClosedByHandSettlesWhenItsBytesLand(t *testing.T) {
 	t.Parallel()
 	for _, outcome := range []string{ops.CaseResolved, ops.CaseCancelled} {

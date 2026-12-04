@@ -263,8 +263,7 @@ func TestNoAssetDoorWaitsForTheRowsThatNameTheAsset(t *testing.T) {
 		Operator: operator, Reason: reason, VerificationSource: "test"}); err != nil {
 		t.Errorf("enable the asset: %v", err)
 	}
-	if _, err := EnableAssetWithdraw(ctx, db, EnableCapabilityRequest{ChainAssetID: nativeID, Operator: operator,
-		Reason: reason}); err != nil {
+	if _, err := SetAssetCapability(ctx, db, capabilityDoor(t, db, tokenID, CapabilityPayout, true, reason)); err != nil {
 		t.Errorf("turn payouts on: %v", err)
 	}
 	if _, err := SetSweepPolicy(ctx, db, SetSweepPolicyRequest{ChainAssetID: nativeID, MinimumSweepAmount: "1",
@@ -411,74 +410,7 @@ func TestTheSweepPolicyDoorRunsAsTheRoleItActuallyHas(t *testing.T) {
 	}
 }
 
-// The terminal sets and removes a policy as the console's door does.
-func TestSweepPoliciesAreSetAndRemovedFromATerminal(t *testing.T) {
-	db := testutilDB(t)
-	blockchainID, tokenID := listedUSDT(t, db)
-	nativeID := nativeAssetID(t, db, blockchainID)
-	var out strings.Builder
-	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		terminal := func(args ...string) error {
-			out.Reset()
-			return Run(context.Background(), runtime, Dependencies{SweepPolicyRules: sweeps.ValidateEnteredPolicy}, &out,
-				append(args, "-operator", "treasury@example.com", "-reason", "pilot consolidation"))
-		}
-		if err := terminal("set-sweep-policy", "-asset", tokenID.String(), "-minimum", "1"); !errors.Is(
-			err, ErrTokenSweepNeedsNative) {
-			t.Fatalf("a token before its native asset returned %v, want ErrTokenSweepNeedsNative", err)
-		}
-		if err := terminal("set-sweep-policy", "-asset", nativeID.String(), "-minimum", "10"); err != nil {
-			t.Fatalf("set the native policy: %v", err)
-		}
-		// The policy is read live: the operator is told it needs no restart.
-		if !strings.Contains(out.String(), "applies at the planner's next pass, with no restart") {
-			t.Fatalf("the operator is not told the policy applies at the next pass:\n%s", out.String())
-		}
-		if err := terminal("set-sweep-policy", "-asset", tokenID.String(),
-			"-minimum", "1", "-retain", "0.5"); err != nil {
-			t.Fatalf("set the token policy: %v", err)
-		}
-		if got := sweepState(t, db, tokenID); got != "true 1 0.5" {
-			t.Fatalf("the token is %q, want its capability and the amounts typed", got)
-		}
-		if err := terminal("remove-sweep-policy", "-asset", nativeID.String()); !errors.Is(
-			err, ErrNativeSweepHasTokens) {
-			t.Fatalf("removing the native policy under a token returned %v, want ErrNativeSweepHasTokens", err)
-		}
-		if err := terminal("remove-sweep-policy", "-asset", tokenID.String()); err != nil {
-			t.Fatalf("remove the token policy: %v", err)
-		}
-	})
-	if got := sweepState(t, db, nativeID); got != "true 10 0" {
-		t.Fatalf("the native asset is %q, want its policy", got)
-	}
-	if got := sweepState(t, db, tokenID); got != "false 1 0.5" {
-		t.Fatalf("the token is %q, want its row kept and switched off", got)
-	}
-	var audited int64
-	if err := db.Raw(`
-		SELECT count(*) FROM audit_events
-		 WHERE actor_id = 'cli:treasury@example.com'
-		   AND action IN ('chain_asset.sweep_policy', 'chain_asset.sweep_policy_removed')
-	`).Scan(&audited).Error; err != nil || audited != 3 {
-		t.Fatalf("the terminal's operator is named on %d sweep policy decisions (%v), want the 3 that landed", audited, err)
-	}
-	if got := sweepPolicyAuthor(t, db, nativeID); got != "cli:treasury@example.com" {
-		t.Fatalf("the native policy was written by %q, want the terminal's operator apart from any console key", got)
-	}
-}
-
-func sweepPolicyAuthor(t *testing.T, db *gorm.DB, assetID uuid.UUID) string {
-	t.Helper()
-	var author string
-	if err := db.Raw(`SELECT created_by FROM chain_sweep_policies WHERE chain_asset_id = ?`, assetID).
-		Scan(&author).Error; err != nil {
-		t.Fatal(err)
-	}
-	return author
-}
-
-// The console's reason rule, in ops so the terminal's doors check it too: what either refuses writes nothing.
+// The console's reason rule, in ops: what either sweep policy door refuses writes nothing.
 func TestBothSweepPolicyDoorsRefuseTheReasonsTheConsoleRefuses(t *testing.T) {
 	db := testutilDB(t)
 	blockchainID, tokenID := listedUSDT(t, db)
@@ -493,40 +425,40 @@ func TestBothSweepPolicyDoorsRefuseTheReasonsTheConsoleRefuses(t *testing.T) {
 		return count
 	}
 	before := audits()
-	terminal := func(args ...string) error {
-		return Run(context.Background(), db, Dependencies{SweepPolicyRules: sweeps.ValidateEnteredPolicy},
-			&strings.Builder{}, args)
+	ctx := context.Background()
+	set := func(operator, reason string) error {
+		_, err := SetSweepPolicy(ctx, db, SetSweepPolicyRequest{ChainAssetID: tokenID, MinimumSweepAmount: "1",
+			RetainAmount: "0", Operator: operator, Reason: reason}, sweeps.ValidateEnteredPolicy)
+		return err
+	}
+	remove := func(operator, reason string) error {
+		_, err := RemoveSweepPolicy(ctx, db, RemoveSweepPolicyRequest{ChainAssetID: nativeID, Operator: operator,
+			Reason: reason})
+		return err
 	}
 	// Characters, not bytes: 201 Cyrillic letters are too long, 200 are not. Invalid UTF-8 is named.
 	for name, reason := range map[string]string{
 		"blank": "   ", "too long": strings.Repeat("r", 201), "a line break": "consolidate\nnow", "a bell": "ring\a",
-		"201 letters of two bytes": strings.Repeat("я", 201), "a bidi override": "consolidate \u202etsuj\u202c now",
-		"zero-width spaces": "\u200bok\u200b", "invalid UTF-8": "consolidate \xff now",
+		"201 letters of two bytes": strings.Repeat("я", 201), "a bidi override": "consolidate ‮tsuj‬ now",
+		"zero-width spaces": "​ok​", "invalid UTF-8": "consolidate \xff now",
 	} {
 		want := ErrInvalidSweepReason
 		if name == "invalid UTF-8" {
 			want = ErrSweepReasonNotUTF8
 		}
-		set := []string{"set-sweep-policy", "-asset", tokenID.String(), "-minimum", "1", "-operator", "ops", "-reason", reason}
-		if err := terminal(set...); !errors.Is(err, want) {
-			t.Errorf("the terminal set a policy with %s as its reason: %v", name, err)
+		if err := set("operator:console", reason); !errors.Is(err, want) {
+			t.Errorf("a policy was set with %s as its reason: %v", name, err)
 		}
-		remove := []string{"remove-sweep-policy", "-asset", nativeID.String(), "-operator", "ops", "-reason", reason}
-		if err := terminal(remove...); !errors.Is(err, want) {
-			t.Errorf("the terminal removed a policy with %s as its reason: %v", name, err)
+		if err := remove("operator:console", reason); !errors.Is(err, want) {
+			t.Errorf("a policy was removed with %s as its reason: %v", name, err)
 		}
 	}
-	for operator, refusal := range map[string]string{
-		" ": "-operator must be 1 to 200 printable characters", "ops\nroot": "-operator must be 1 to 200 printable characters",
-		"o\u200bps": "-operator must be 1 to 200 printable characters", "ops\xff": "-operator is not UTF-8 text",
-	} {
-		err := terminal("remove-sweep-policy", "-asset", nativeID.String(), "-operator", operator, "-reason", "stop")
-		if err == nil || !strings.Contains(err.Error(), refusal) {
-			t.Errorf("the terminal took %q as its operator: %v", operator, err)
+	for _, operator := range []string{"ops\nroot", "o​ps", "ops\xff"} {
+		if err := remove(operator, "stop"); !errors.Is(err, ErrInvalidSweepPolicy) {
+			t.Errorf("%q was taken as the operator: %v", operator, err)
 		}
 	}
-	if err := terminal("set-sweep-policy", "-asset", tokenID.String(), "-minimum", "1", "-operator", "ops",
-		"-reason", strings.Repeat("я", 200)); err != nil {
+	if err := set("operator:console", strings.Repeat("я", 200)); err != nil {
 		t.Fatalf("a reason of 200 two-byte letters was refused: %v", err)
 	}
 	if got := sweepState(t, db, nativeID); got != "true 10 0" {

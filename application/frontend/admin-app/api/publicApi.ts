@@ -10,6 +10,7 @@ import type { PayoutFee, WithdrawalSubmission } from "../custom/withdrawalForm.j
 import type { BindingState, LeftBehind, StartOverPreview, TreasuryBinding } from "../custom/treasuryBinding.js";
 import type { Page, PrivateAddresses, WebhookDelivery, WebhookEndpoint } from "../custom/webhooks.js";
 import type { ApprovalSettings } from "../custom/payoutApproval.js";
+import type { PayoutSends } from "../custom/consoleDoors.js";
 
 type Body = Record<string, unknown>;
 // The backend's JSON, read only in this file.
@@ -34,6 +35,12 @@ export const OPERATIONS = {
   getTreasury: { method: "GET", path: "/admin/treasury" },
   countTreasury: { method: "POST", path: "/admin/treasury/counts", rule: true },
   failPayout: { method: "POST", path: "/admin/payouts/{id}/fail", slow: true },
+  releaseRepeatedPayout: { method: "POST", path: "/admin/payouts/{id}/release" },
+  getPayoutSends: { method: "GET", path: "/admin/payout-sends" },
+  setPayoutSends: { method: "POST", path: "/admin/payout-sends" },
+  resolveCase: { method: "POST", path: "/admin/cases/{id}/resolve" },
+  clearNetworkHalt: { method: "POST", path: "/admin/networks/{network_id}/clear-halt" },
+  setAssetCapability: { method: "POST", path: "/admin/assets/{asset_id}/capability" },
   getPayoutApproval: { method: "GET", path: "/admin/payout-approval" },
   setPayoutApproval: { method: "POST", path: "/admin/payout-approval" },
   approvePayout: { method: "POST", path: "/admin/payouts/{id}/approve" },
@@ -290,6 +297,15 @@ export function privateAddressesOf(body: Json): PrivateAddresses {
 // A door whose answer the console reads only as done: the page reads the record again.
 export const doneOf = (): Body => ({});
 
+/** The hold on payout sends (PayoutSends), field by field. */
+export function payoutSendsOf(body: Json): PayoutSends {
+  if (typeof body?.held !== "boolean") throw new Error("the backend sent no hold on payout sends");
+  return {
+    held: body.held, reason: textOrNull(body.reason), by: textOrNull(body.by), at: textOrNull(body.at),
+    queued: countOrZero(body.queued), signing: countOrZero(body.signing),
+  };
+}
+
 /** The install's payout approval (PayoutApproval), field by field. */
 export function payoutApprovalOf(body: Json): ApprovalSettings {
   if (typeof body?.mode !== "string") throw new Error("the backend sent no payout approval");
@@ -316,6 +332,12 @@ export const READERS = {
   getTreasury: treasuryOf,
   countTreasury: countOf,
   failPayout: doneOf,
+  releaseRepeatedPayout: doneOf,
+  getPayoutSends: payoutSendsOf,
+  setPayoutSends: payoutSendsOf,
+  resolveCase: doneOf,
+  clearNetworkHalt: doneOf,
+  setAssetCapability: doneOf,
   getPayoutApproval: payoutApprovalOf,
   setPayoutApproval: payoutApprovalOf,
   approvePayout: doneOf,
@@ -388,7 +410,8 @@ type CallOptions = { id?: string; query?: URLSearchParams; body?: unknown; heade
 async function call(operation: Operation, options: CallOptions = {}): Promise<Answer> {
   const { method, path } = OPERATIONS[operation];
   const search = options.query?.toString() ?? "";
-  const url = `/api/v1${path.replace("{id}", encodeURIComponent(options.id ?? ""))}${search ? `?${search}` : ""}`;
+  // Each path names one record, whatever its parameter is called.
+  const url = `/api/v1${path.replace(/\{[a-z_]+\}/, encodeURIComponent(options.id ?? ""))}${search ? `?${search}` : ""}`;
   const timeout = "slow" in OPERATIONS[operation] ? BACKEND_TIMEOUT_MS.slow : BACKEND_TIMEOUT_MS.default;
   const upstream = await callFiatless(url, method, options.body, options.headers, timeout);
   if (!upstream.ok) return { status: upstream.status, body: { error: upstream.error } };
@@ -482,6 +505,18 @@ export const countTreasury = (submission: CountSubmission, consoleAuditEventId: 
   call("countTreasury", { body: countTreasuryRequest(submission, consoleAuditEventId) });
 
 export const failPayout = (withdrawalId: string, body: Body) => call("failPayout", { id: withdrawalId, body });
+
+export const releaseRepeatedPayout = (withdrawalId: string, body: Body) => call("releaseRepeatedPayout", { id: withdrawalId, body });
+
+export const payoutSends = () => call("getPayoutSends");
+
+export const setPayoutSends = (body: Body) => call("setPayoutSends", { body });
+
+export const resolveCase = (caseId: string, body: Body) => call("resolveCase", { id: caseId, body });
+
+export const clearNetworkHalt = (networkId: string, body: Body) => call("clearNetworkHalt", { id: networkId, body });
+
+export const setAssetCapability = (assetId: string, body: Body) => call("setAssetCapability", { id: assetId, body });
 
 export const payoutApproval = () => call("getPayoutApproval");
 

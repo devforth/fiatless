@@ -99,11 +99,13 @@ var (
 		"internal/ops/reorg_case.go":      2, // a failure announced again only once announced
 		"internal/ops/repeated_payout.go": 1,
 		"internal/ops/settle_payout.go":   1,
+		// Payouts off waits for every send of the asset being signed but a sweep: a gas top-up re-reads it too.
+		"internal/ops/assets.go": 1,
 		// What starting a halted network over removes, payouts and sweeps apart (kindTotals).
 		"internal/routes/publicapi/treasury_binding.go": 1,
 
 		// Every kind: the send hold and a restore's recovery hold every send (owner 11-26).
-		"internal/ops/payout_send_hold.go": 2,
+		"internal/ops/payout_send_hold.go": 1,
 		"internal/ops/recovery.go":         6,
 		"internal/ops/recovery_cli.go":     1,
 
@@ -112,7 +114,7 @@ var (
 		"internal/repositories/external_api.go":    5,
 		"internal/repositories/payout_approval.go": 1,
 		"internal/server/metrics.go":               3,
-		"internal/server/metrics_approval.go":      2,
+		"internal/server/metrics_approval.go":      3,
 		"internal/server/metrics_money.go":         8,
 		"internal/treasurycustody/evaluate.go":     2,
 
@@ -131,6 +133,7 @@ var (
 		{"internal/repositories/payout_approval.go", "payoutLimitWindowSQL"},
 		{"internal/server/metrics_approval.go", "payoutApprovalMetricsSQL"},
 		{"internal/server/metrics_approval.go", "payoutApprovalsSQL"},
+		{"internal/server/metrics_approval.go", "payoutsAwaitingApprovalSQL"},
 		{"internal/ops/payout_approval.go", "DecidePayout"},
 	}
 
@@ -156,7 +159,7 @@ var (
 	// The console's statements per source file, an AdminForth resource over the table counted as one.
 	consoleWithdrawalsStatements = map[string]int{
 		"api/networks.ts":          1,
-		"api/overview.ts":          4, // and LATEST_TREASURY_SQL: no send of ours, of any kind, is an outside one
+		"api/overview.ts":          5, // and LATEST_TREASURY_SQL: no send of ours, of any kind, is an outside one
 		"api/withdrawals.ts":       1,
 		"menuBadges.ts":            1,
 		"resources/withdrawals.ts": 4, // the resource reads payouts alone (payoutsOnly), MOVE_KIND_SQL internal moves
@@ -165,6 +168,7 @@ var (
 	consolePayoutReaders = []struct{ file, constant string }{
 		{"api/networks.ts", "FLOW_SQL"},
 		{"api/overview.ts", "ATTENTION_SQL"},
+		{"api/overview.ts", "APPROVAL_SQL"},
 		{"api/overview.ts", "QUEUED_SQL"},
 		{"api/overview.ts", "LATEST_PAYOUTS_SQL"},
 		{"api/withdrawals.ts", "PAYOUT_SQL"},

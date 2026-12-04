@@ -236,7 +236,7 @@ func operatorEnableEVMSweepAsset(
 		VerificationSource: "test",
 	})
 	if err != nil {
-		t.Fatalf("fiatless enable-asset failed: %v", err)
+		t.Fatalf("fiatless EnableAsset failed: %v", err)
 	}
 	if result.AuditEventID == uuid.Nil {
 		t.Fatal("the enable wrote no audit event")

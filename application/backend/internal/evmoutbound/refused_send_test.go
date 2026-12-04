@@ -224,7 +224,7 @@ func TestAProjectRefusalOfBytesNeverSentIsNamedThenParksAndTheyGoOut(t *testing.
 					t.Fatalf("%d refusals named %s, want the first send's and five re-sends'", refused, test.code)
 				}
 				if err := resolveRefusedCase(t, fixture); !errors.Is(err, ops.ErrCaseNotAwaitingOperator) {
-					t.Fatalf("resolve-case within the bound = %v, want it refused", err)
+					t.Fatalf("ResolveCase within the bound = %v, want it refused", err)
 				}
 				worker.parkRefusedSendAfter = 0
 				if err := worker.ReconcileNext(t.Context()); err != nil {
@@ -243,7 +243,7 @@ func TestAProjectRefusalOfBytesNeverSentIsNamedThenParksAndTheyGoOut(t *testing.
 				t.Fatalf("the payout is %+v, want it signing with both holds until its bytes land", lane)
 			}
 			if err := resolveRefusedCase(t, fixture); err != nil {
-				t.Fatalf("resolve-case on the parked case: %v", err)
+				t.Fatalf("ResolveCase on the parked case: %v", err)
 			}
 		})
 	}

@@ -44,7 +44,29 @@ func TestThePayoutApprovalGaugesReadMerchantPayoutsAlone(t *testing.T) {
 		"fiatless_payouts_approved_usd_today":         3500,
 		"fiatless_payout_approvals_by_one_person_10m": 2,
 		"fiatless_payout_daily_limit_usd":             25000,
+		"fiatless_payouts_awaiting_approval":          1,
 	} {
 		requireGauge(t, rendered, series, want, 0)
 	}
+}
+
+// The approval wait alert reads the oldest payout waiting, from its request; with none waiting it reads 0, so the alert
+// clears once the last one is decided.
+func TestTheOldestApprovalWaitCountsFromTheRequest(t *testing.T) {
+	db, n := evmMoneyNetwork(t)
+	rendered := renderAsRuntime(t, db, nil)
+	requireGauge(t, rendered, "fiatless_payouts_awaiting_approval", 0, 0)
+	requireGauge(t, rendered, "fiatless_payout_approval_oldest_wait_seconds", 0, 0)
+	for _, age := range []string{"2 hours", "10 minutes"} {
+		mustSeed(t, db, `
+			INSERT INTO withdrawals (
+				id, blockchain_id, chain_asset_id, amount, destination_type, destination_address, fee_policy,
+				status, next_attempt_at, requested_by, external_id, usd_value, approval_reason, created_at)
+			VALUES (?, ?, ?, 1, 'address', '0x00000000000000000000000000000000000000e5', 'normal', 'needs_approval',
+			        NULL, 'approval gauges', gen_random_uuid()::text, 12000, 'over the hourly limit', now() - ?::interval)`,
+			uuid.New(), n.blockchainID, n.assetID, age)
+	}
+	rendered = renderAsRuntime(t, db, nil)
+	requireGauge(t, rendered, "fiatless_payouts_awaiting_approval", 2, 0)
+	requireGauge(t, rendered, "fiatless_payout_approval_oldest_wait_seconds", 7200, 60)
 }

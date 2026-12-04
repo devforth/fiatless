@@ -31,7 +31,7 @@ type resolvedDynamicSigner struct {
 	id         string
 	mnemonic   string
 	passphrase string
-	// The settings that hold them, as bind-treasury names them.
+	// The settings that hold them.
 	mnemonicEnv, passphraseEnv string
 }
 

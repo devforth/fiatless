@@ -125,6 +125,8 @@
       <FailConsumedPayout v-if="acting.action.door === 'fail'" v-model:open="dialogOpen" :withdrawal-id="foreignKeyOf(acting.record, 'withdrawal_id') ?? ''"
         :facts="actingFacts" @done="refresh([acting.tab])" />
       <AcknowledgeIncident v-else-if="acting.action.door === 'ack'" v-model:open="dialogOpen" :incident-id="String(acting.record.id)" :facts="actingFacts"
+        :kind="String(acting.record.kind ?? '')" @done="refresh([acting.tab])" />
+      <ResolveCase v-else-if="acting.action.door === 'resolve'" v-model:open="dialogOpen" :case-id="String(acting.record.id)" :facts="actingFacts"
         @done="refresh([acting.tab])" />
       <CreditDepositGap v-else-if="acting.action.door === 'credit'" v-model:open="dialogOpen" bare :record="acting.record" :facts="actingFacts"
         @done="refresh([acting.tab])" />
@@ -145,6 +147,7 @@ import CreditDepositGap from "./CreditDepositGap.vue";
 import FailConsumedPayout from "./FailConsumedPayout.vue";
 import LiveUpdates from "./LiveUpdates.vue";
 import PaymentArrivals from "./PaymentArrivals.vue";
+import ResolveCase from "./ResolveCase.vue";
 import StatusMark from "./StatusMark.vue";
 import { foreignKeyOf } from "./addressDisplay";
 import { can } from "./can";
@@ -174,7 +177,7 @@ const ICONS = {
   copy: "M9 9h10.5v10.5H9zM5 15V4.5h10.5",
   check: "M5 12.5l4.5 4.5L19 7.5",
 };
-const LABELS = { fail: "Fail payout", ack: "Acknowledge", credit: "Credit", decide: "Decide" } as const;
+const LABELS = { fail: "Fail payout", ack: "Acknowledge", credit: "Credit", decide: "Decide", resolve: "Resolve" } as const;
 const SHOWS: { id: CaseShow; label: string }[] = [{ id: "open", label: "Open" }, { id: "closed", label: "Closed" }, { id: "all", label: "All" }];
 // A closed list is history: its newest, filtered by network on the server.
 const CLOSED_LIMIT = 100;

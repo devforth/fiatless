@@ -329,17 +329,37 @@ export type HomeAttention = {
   ask: boolean;
 };
 
-// One line per asset the treasury cannot fund (its queued payouts), then each other payout that waits or failed.
+/** The payouts waiting for an operator's approval, and when the oldest was requested. */
+export type ApprovalWait = { waiting: number; oldest: string | null };
+
+// The payouts to approve, one line linking to the list on To approve; then one line per asset the treasury cannot fund
+// (its queued payouts), then each other payout that waits or failed.
 export function attentionLines(input: {
   shortfalls: Shortfall[] | null;
   canTopUp: boolean;
   payouts: AttentionPayout[];
+  approval?: ApprovalWait | null;
+  now?: number;
   coinOf: (assetId: string) => string | undefined;
   symbolOf: (assetId: string) => string;
   payoutHref: (id: string) => string;
   payoutsHref: string;
 }): HomeAttention[] {
   const lines: HomeAttention[] = [];
+  const approval = input.approval;
+  if (approval && approval.waiting > 0) {
+    const since = agoText(approval.oldest, input.now ?? Date.now());
+    lines.push({
+      key: "approval",
+      what: approval.waiting === 1 ? "Payout to approve" : `${approval.waiting} payouts to approve`,
+      short: "",
+      detail: since ? `Oldest requested ${since}` : "",
+      href: input.payoutsHref ? `${input.payoutsHref}?status=needs_approval` : "",
+      tone: "warn",
+      topUp: null,
+      ask: false,
+    });
+  }
   const short = new Set((input.shortfalls ?? []).map((item) => item.asset_id));
   for (const item of input.shortfalls ?? []) {
     const queued = input.payouts.filter((payout) => payout.status === "queued" && payout.chain_asset_id === item.asset_id);

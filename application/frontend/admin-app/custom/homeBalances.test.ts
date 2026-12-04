@@ -215,6 +215,26 @@ test("a shortfall is one line with Top up for the key holder, and the words to a
   assert.equal(build(true, [{ ...short, queued_count: 3 }])[0].href, "/p", "several payouts lead to the list");
 });
 
+test("payouts waiting for approval are one line first, with the oldest wait, leading to the list on To approve", () => {
+  const now = Date.parse("2026-12-03T10:00:00Z");
+  const build = (approval: { waiting: number; oldest: string | null } | null | undefined, payoutsHref = "/p") => attentionLines({
+    shortfalls: null, canTopUp: false, approval, now, coinOf: () => undefined, symbolOf: () => "",
+    payoutHref: (id) => `/p/${id}`, payoutsHref,
+    payouts: [{ id: "w2", blockchain_id: NET, chain_asset_id: "eth", status: "failed", amount: "0.4", chain_name: "Ethereum", network: "SEPOLIA" }],
+  });
+  const [line, failed] = build({ waiting: 1, oldest: "2026-12-03T08:00:00Z" });
+  assert.deepEqual([line.key, line.what, line.href, line.tone, line.topUp, line.ask], ["approval", "Payout to approve",
+    "/p?status=needs_approval", "warn", null, false]);
+  assert.match(line.detail, /^Oldest requested 2 h ago$/);
+  assert.equal(failed.what, "Payout failed");
+  assert.equal(build({ waiting: 3, oldest: null })[0].what, "3 payouts to approve");
+  assert.equal(build({ waiting: 3, oldest: null })[0].detail, "");
+  for (const none of [null, undefined, { waiting: 0, oldest: null }]) {
+    assert.deepEqual(build(none).map((entry) => entry.what), ["Payout failed"], JSON.stringify(none));
+  }
+  assert.equal(build({ waiting: 1, oldest: null }, "")[0].href, "", "no list link without the payouts page");
+});
+
 test("a payout line takes the unit its attention read names, though Home holds no balance or catalog row for it", () => {
   const failed: AttentionPayout = { id: "w9", blockchain_id: NET, chain_asset_id: "unheld", status: "failed", amount: "2",
     chain_name: "Solana", network: "DEVNET", symbol: "USDC" };

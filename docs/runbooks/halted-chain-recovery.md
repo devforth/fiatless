@@ -67,25 +67,21 @@ state working as intended.
 
 ## 3. Clear the halt
 
-Run inside the deployment (the command uses the same configuration and
-database role the server does):
+In the console, open the network's page (Networks): a halted scanner shows
+under Needs attention with when it stopped and why. Press **Clear halt** and
+give what you established in step 2 as the reason. It takes
+`custom:scanners.clear_halt`; no seeded role but `security_admin` holds it.
 
-```sh
-fiatless clear-halt \
-  -checkpoint <chain_sync_checkpoints.id> \
-  -operator <who you are> \
-  -reason "<what you established in step 2>"
-```
+It refuses, changing nothing, when:
 
-The command refuses, changing nothing, when:
+- the network's scanner is not halted: reload the page;
+- a scanner still holds the lease: wait for `lease_expires_at`, then retry;
+- the reason is blank.
 
-- the checkpoint is not halted — confirm you have the right id;
-- a scanner still holds the lease — wait for `lease_expires_at`, then retry;
-- the operator or reason is blank.
-
-On success it prints the halt it discarded and the `audit_events` id it wrote.
-The clear and its audit row commit in one transaction, so evidence cannot be
-lost while the effect survives.
+The clear and its audit row (`chain_sync_checkpoint.clear_halt`) commit in one
+transaction, so evidence cannot be lost while the effect survives. The
+console's own row (`admin_console.scanners.clear_halt`), written before the
+clear, names you.
 
 ## 4. Verify recovery
 
@@ -142,7 +138,7 @@ wallets by eye: they name a TRC-20 payment's recipient only in hex, in a log
 topic and in the call's ABI data, while the wallets store Base58, so such a
 payment to a customer never matches and would be skipped uncredited.
 
-1. Run the check inside the deployment, as `clear-halt` is run, against the
+1. Run the check in the `api` container, against the
    HTTP API of a java-tron node of this network (port 8090 on a node of your
    own; on mainnet `https://`, or plain `http` only to a loopback or private
    address):

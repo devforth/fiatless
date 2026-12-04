@@ -1292,8 +1292,11 @@ var withdrawalWaitingReason = `CASE WHEN withdrawal.status = 'queued' THEN CASE
 	WHEN NOT ` + quarantine.Filter("withdrawal.id", "", quarantine.Payout) + ` OR EXISTS (
 	    SELECT 1 FROM outbound_reconciliation_cases AS parked
 	     WHERE parked.withdrawal_id = withdrawal.id AND parked.status NOT IN ('resolved', 'cancelled'))
-	  -- A treasury incident's transaction already paid it: fail-payout or release-repeated-payout ends the wait.
+	  -- A treasury incident's transaction already paid it: failing or releasing it ends the wait.
 	  OR NOT ` + sqlfrag.NoRepeatHold("withdrawal") + `
+	  -- An operator turned its asset's payouts off: no lane claims it until they are on again or it is failed.
+	  OR (withdrawal.kind <> 'sweep' AND NOT EXISTS (
+	    SELECT 1 FROM chain_assets AS asset WHERE asset.id = withdrawal.chain_asset_id AND asset.withdraw_enabled))
 	THEN 'needs_operator'
 	WHEN EXISTS (SELECT 1 FROM withdrawals AS candidate WHERE candidate.id = withdrawal.id AND ` + outbound.AccountFrozen + `)
 	THEN 'reorg_in_progress'

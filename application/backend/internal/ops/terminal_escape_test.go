@@ -53,12 +53,12 @@ func TestANodesErrorTextReachesTheOperatorsTerminalEscaped(t *testing.T) {
 // What a CLI command returns is printed by main: an unknown flag's name comes back raw from package flag.
 func TestACommandsErrorIsEscapedAndKeepsItsCause(t *testing.T) {
 	var out strings.Builder
-	err := Run(context.Background(), nil, Dependencies{}, &out, []string{"clear-halt", "-\x1b]52;c;eA==\a"})
+	err := Run(context.Background(), nil, Dependencies{}, &out, []string{"settle-payout", "-\x1b]52;c;eA==\a"})
 	if err == nil || strings.ContainsAny(err.Error()+out.String(), "\x1b\a") {
 		t.Fatalf("returned %q, printed %q", err, out.String())
 	}
 	// main exits 0 on it.
-	if err := Run(context.Background(), nil, Dependencies{}, &out, []string{"clear-halt", "-h"}); !errors.Is(err, flag.ErrHelp) {
+	if err := Run(context.Background(), nil, Dependencies{}, &out, []string{"settle-payout", "-h"}); !errors.Is(err, flag.ErrHelp) {
 		t.Fatalf("a usage request returned %v", err)
 	}
 }

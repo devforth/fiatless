@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  APPROVAL_SQL,
   ARRIVING_SQL,
   ATTENTION_SQL,
   LATEST_LIMIT,
@@ -158,8 +159,8 @@ test("an unreadable reserve leaves balances readable, and says unknown", async (
   assert.doesNotMatch(JSON.stringify(reply.body), /permission denied/);
 });
 
-test("attention lists payouts stuck 30 minutes or failed this week", async () => {
-  const h = harness(async () => ({ rows: [
+test("attention lists payouts stuck 30 minutes or failed this week, and those waiting for approval", async () => {
+  const h = harness(async (sql) => (sql === APPROVAL_SQL ? { rows: [{ waiting: 2, oldest: "2026-12-03T08:00:00Z" }] } : { rows: [
     { id: "w", status: "failed", amount: "0.1", last_error: "Post \"https://node.example/v3/projectkey\": dial tcp: refused" },
     { id: "q", status: "queued", amount: "2", last_error: "rpc_estimate_failed" },
   ] }));
@@ -170,7 +171,9 @@ test("attention lists payouts stuck 30 minutes or failed this week", async () =>
     { id: "w", status: "failed", amount: "0.1", last_error: null },
     { id: "q", status: "queued", amount: "2", last_error: "rpc_estimate_failed" },
   ]);
-  assert.equal(h.queried.length, 1);
+  assert.deepEqual(reply.body.approval, { waiting: 2, oldest: "2026-12-03T08:00:00Z" });
+  assert.deepEqual(h.queried, [ATTENTION_SQL, APPROVAL_SQL]);
+  assert.match(APPROVAL_SQL, /kind = 'payout' AND status = 'needs_approval'/);
   assert.match(h.queried[0], /FROM public\.withdrawals/);
   assert.match(h.queried[0], /amount::text/);
   assert.match(h.queried[0], /pending\.status <> 'failed' AND pending\.waiting_since <= now\(\) - interval '30 minutes'/);
@@ -242,7 +245,7 @@ test("the shortfall is unknown, never none, without the balances key or when the
   const reply = await blind.get("attention", ["withdrawals:list", "custom:treasury.receive"]);
   assert.equal(reply.body.shortfalls, null);
   assert.equal(reply.body.can_top_up, true);
-  assert.deepEqual([blind.queried, blind.fetched], [[ATTENTION_SQL], []], "a session without the balances key read a balance");
+  assert.deepEqual([blind.queried, blind.fetched], [[ATTENTION_SQL, APPROVAL_SQL], []], "a session without the balances key read a balance");
 
   const realError = console.error;
   console.error = () => {};

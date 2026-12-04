@@ -2,7 +2,6 @@ package ops
 
 import (
 	"context"
-	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -10,7 +9,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/models"
 	"fiatless/internal/testutil"
 	"fiatless/internal/treasurycustody"
@@ -64,11 +62,12 @@ func TestEveryDoorKeepsTheSharedReasonRule(t *testing.T) {
 	ctx := context.Background()
 	id := uuid.New()
 	doors := map[string]func(operator, reason string) error{
-		"clear-halt": func(operator, reason string) error {
-			_, err := ClearHalt(ctx, db, ClearHaltRequest{CheckpointID: id, Operator: operator, Reason: reason})
+		"clear halt": func(operator, reason string) error {
+			_, err := ClearHalt(ctx, db, ClearHaltRequest{NetworkID: id, ConsoleDoor: ConsoleDoor{Operator: operator,
+				Reason: reason, ConsoleAuditEventID: id}})
 			return err
 		},
-		"resolve-case": func(operator, reason string) error {
+		"resolve case": func(operator, reason string) error {
 			_, err := ResolveCase(ctx, db, ResolveCaseRequest{CaseID: id, Outcome: "resolved",
 				Code: "confirmed_on_chain", Operator: operator, Reason: reason})
 			return err
@@ -83,7 +82,7 @@ func TestEveryDoorKeepsTheSharedReasonRule(t *testing.T) {
 				Operator: operator, Reason: reason})
 			return err
 		},
-		"fail-payout": func(operator, reason string) error {
+		"fail payout": func(operator, reason string) error {
 			_, err := FailPayout(ctx, db, FailPayoutRequest{WithdrawalID: id, Operator: operator, Reason: reason})
 			return err
 		},
@@ -102,12 +101,12 @@ func TestEveryDoorKeepsTheSharedReasonRule(t *testing.T) {
 				Operator: operator, Reason: reason})
 			return err
 		},
-		"resolve-arrival": func(operator, reason string) error {
+		"resolve arrival": func(operator, reason string) error {
 			_, _, err := ResolveArrival(ctx, db, ResolveArrivalRequest{IncidentID: id, Outcome: ArrivalDismiss,
 				ExpectedAmount: "1", Review: "0123456789abcdef", Operator: operator, Reason: reason})
 			return err
 		},
-		"resolve-payment-arrivals": func(operator, reason string) error {
+		"payment arrivals": func(operator, reason string) error {
 			_, _, err := ResolvePaymentArrivals(ctx, db, ResolvePaymentArrivalsRequest{TransactionID: id,
 				ChainAssetID: id, Outcome: ArrivalDismiss, ExpectedIncidents: 1, ExpectedAmount: "1",
 				Review: "0123456789abcdef", Operator: operator, Reason: reason})
@@ -119,7 +118,7 @@ func TestEveryDoorKeepsTheSharedReasonRule(t *testing.T) {
 				Review: "0123456789abcdef", Operator: operator, Reason: reason, ConsoleAuditEventID: id})
 			return err
 		},
-		"admit-asset": func(operator, reason string) error {
+		"admit asset": func(operator, reason string) error {
 			_, err := AdmitAsset(ctx, db, AdmitAssetRequest{BlockchainID: id, Standard: models.AssetStandardEVMERC20,
 				Contract: "0x00000000000000000000000000000000000000be", Decimals: 6, Coin: "usdt",
 				Operator: operator, Reason: reason})
@@ -129,30 +128,28 @@ func TestEveryDoorKeepsTheSharedReasonRule(t *testing.T) {
 			return ApproveXRPLIssuer(ctx, db, ApproveXRPLIssuerRequest{BlockchainID: id,
 				Issuer: "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh", Operator: operator, Reason: reason})
 		},
-		"enable-asset": func(operator, reason string) error {
+		"enable asset": func(operator, reason string) error {
 			_, err := EnableAsset(ctx, db, EnableAssetRequest{BlockchainID: id, ChainAssetID: id, Deposit: true,
 				Operator: operator, Reason: reason, VerificationSource: "the issuer's page"})
 			return err
 		},
-		"enable-asset -verified-by": func(operator, reason string) error {
+		"enable asset, verified by": func(operator, reason string) error {
 			_, err := EnableAsset(ctx, db, EnableAssetRequest{BlockchainID: id, ChainAssetID: id, Deposit: true,
 				Operator: operator, Reason: "listed for the pilot", VerificationSource: reason})
 			return err
 		},
-		"enable-asset-deposit": func(operator, reason string) error {
-			_, err := EnableAssetDeposit(ctx, db, EnableCapabilityRequest{ChainAssetID: id, Operator: operator,
-				Reason: reason})
+		"asset capability": func(operator, reason string) error {
+			_, err := SetAssetCapability(ctx, db, SetAssetCapabilityRequest{ChainAssetID: id,
+				Capability: CapabilityDeposit, Enabled: true, ConsoleDoor: ConsoleDoor{Operator: operator, Reason: reason,
+					ConsoleAuditEventID: id}})
 			return err
 		},
-		"bind-treasury": func(operator, reason string) error {
-			_, err := BindTreasury(ctx, db, BindTreasuryRequest{BlockchainID: id, Address: "0x00",
-				Operator: operator, Reason: reason},
-				func(context.Context, uuid.UUID) (provisioning.DerivedTreasury, error) {
-					return provisioning.DerivedTreasury{}, errors.New("no seed in this test")
-				})
+		"release a repeated payout": func(operator, reason string) error {
+			_, err := ReleaseRepeatedPayout(ctx, db, ReleaseRepeatedPayoutRequest{WithdrawalID: id,
+				ConsoleDoor: ConsoleDoor{Operator: operator, Reason: reason, ConsoleAuditEventID: id}})
 			return err
 		},
-		"set-sweep-policy": func(operator, reason string) error {
+		"set sweep policy": func(operator, reason string) error {
 			_, err := SetSweepPolicy(ctx, db, SetSweepPolicyRequest{ChainAssetID: id, MinimumSweepAmount: "1",
 				RetainAmount: "0", Operator: operator, Reason: reason},
 				func(_ string, _ models.AssetStandard, _ *int, minimum, retain string) (string, string, error) {
@@ -160,7 +157,7 @@ func TestEveryDoorKeepsTheSharedReasonRule(t *testing.T) {
 				})
 			return err
 		},
-		"remove-sweep-policy": func(operator, reason string) error {
+		"remove sweep policy": func(operator, reason string) error {
 			_, err := RemoveSweepPolicy(ctx, db, RemoveSweepPolicyRequest{ChainAssetID: id, Operator: operator,
 				Reason: reason})
 			return err
@@ -215,9 +212,10 @@ func TestEveryDoorKeepsTheSharedReasonRule(t *testing.T) {
 				Amount: "1", Operator: operator, Reason: reason})
 			return err
 		},
-		// With no hold it refuses after the rule; hold-payout-sends shares the rule and the function.
-		"release-payout-sends": func(operator, reason string) error {
-			_, err := ReleasePayoutSends(ctx, db, PayoutSendHoldRequest{Operator: operator, Reason: reason})
+		// Holding shares the rule and the function.
+		"release payout sends": func(operator, reason string) error {
+			_, err := SetPayoutSends(ctx, db, PayoutSendHoldRequest{ConsoleDoor: ConsoleDoor{Operator: operator,
+				Reason: reason, ConsoleAuditEventID: id}})
 			return err
 		},
 		// Its rule sits in the terminal's runner, its only way in.

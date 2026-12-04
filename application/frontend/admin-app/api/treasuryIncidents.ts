@@ -3,6 +3,7 @@ import AdminForth from "adminforth";
 import { actorOf } from "../consoleAudit.js";
 import { readableText } from "../custom/treasuryCount.js";
 import { sessionCan } from "../permissions.js";
+import { RELEASE_PAYOUT_DOOR } from "../custom/consoleDoors.js";
 import { isUuid } from "./fiatless.js";
 import { refused, route } from "./route.js";
 
@@ -76,15 +77,20 @@ export const INCIDENTS_SQL = `
    LIMIT 100
 `;
 
+// $4: the person's answer that the transfer paid no payout, which ends the hold it puts on payouts it pays exactly.
 const ACKNOWLEDGE_SQL = `
   UPDATE public.treasury_incidents
      SET acknowledged_at = clock_timestamp(),
          acknowledged_by = $2,
-         acknowledgement_reason = $3
+         acknowledgement_reason = $3,
+         paid_no_payout = $4
    WHERE id = $1
      AND acknowledged_at IS NULL
-  RETURNING id, acknowledged_at, acknowledged_by, acknowledgement_reason
+  RETURNING id, acknowledged_at, acknowledged_by, acknowledgement_reason, paid_no_payout
 `;
+
+// ck_treasury_incidents_paid_no_payout: only an outside transfer can be answered no; a landed payout's is a payout.
+const CHECK_VIOLATION = "23514";
 
 const REASON_LIMIT = 200;
 
@@ -124,28 +130,36 @@ export function initTreasuryIncidentsApi(app: express.Application, admin: AdminF
     },
   });
 
-  // Audit first, as at every console door; the WHERE lets only an open incident be acknowledged.
+  // Audit first, as at every console door; the WHERE lets only an open incident be acknowledged. Answering that the
+  // transfer paid no payout sends the payouts it held, as the release door does, so it takes that door's key too.
   route(app, admin, {
     method: "post", path: "/treasury-incidents/:id/acknowledge", key: "custom:treasury_incidents.acknowledge",
     parse: (req) => {
       if (!isUuid(req.params.id)) return refused("Not an incident id");
       const reason = acknowledgementReason(req.body?.reason);
-      return reason === null
-        ? refused(`A reason is required: 1 to ${REASON_LIMIT} printable characters`)
-        : { ok: true, value: { id: req.params.id, reason } };
+      if (reason === null) return refused(`A reason is required: 1 to ${REASON_LIMIT} printable characters`);
+      const answer = req.body?.paid_no_payout ?? false;
+      if (typeof answer !== "boolean") return refused("paid_no_payout is true or left out");
+      if (answer && !sessionCan(req.adminUser, RELEASE_PAYOUT_DOOR)) return refused(`Your role does not hold ${RELEASE_PAYOUT_DOOR}`, 403);
+      return { ok: true, value: { id: req.params.id, reason, paidNoPayout: answer } };
     },
-    audit: ({ id, reason }) => ({
-      action: "treasury_incidents.acknowledge", targetType: "treasury_incident", targetId: id, after: { acknowledgement_reason: reason },
+    audit: ({ id, reason, paidNoPayout }) => ({
+      action: "treasury_incidents.acknowledge", targetType: "treasury_incident", targetId: id,
+      after: { acknowledgement_reason: reason, paid_no_payout: paidNoPayout },
     }),
     handle: async ({ req, res, value }) => {
       try {
-        const { rows } = await client().query(ACKNOWLEDGE_SQL, [value.id, actorOf(req.adminUser), value.reason]);
+        const { rows } = await client().query(ACKNOWLEDGE_SQL, [value.id, actorOf(req.adminUser), value.reason, value.paidNoPayout]);
         if (rows.length === 0) {
           res.status(409).json({ error: "This incident is already acknowledged, or does not exist" });
           return;
         }
         res.json({ incident: rows[0] });
       } catch (error: unknown) {
+        if ((error as { code?: unknown } | null)?.code === CHECK_VIOLATION) {
+          res.status(409).json({ error: "This transfer is a payout's own, so it cannot be answered no" });
+          return;
+        }
         unavailable(res, error);
       }
     },

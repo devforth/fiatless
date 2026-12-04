@@ -29,6 +29,14 @@ const payoutApprovalsSQL = `
 	             WHERE recent.kind = 'payout' AND recent.approved_at > now() - interval '10 minutes'
 	             GROUP BY recent.approved_by) AS per_person) AS most_by_one_person`
 
+// The payouts waiting for an operator's approval and the oldest one's wait: by idx_withdrawals_needs_approval, which
+// holds those alone.
+const payoutsAwaitingApprovalSQL = `
+	SELECT count(*) AS waiting,
+	       COALESCE(EXTRACT(EPOCH FROM clock_timestamp() - min(payout.created_at)), 0) AS oldest_seconds
+	  FROM withdrawals AS payout
+	 WHERE payout.kind = 'payout' AND payout.status = 'needs_approval'`
+
 func (c *metricsCollector) collectPayoutApproval(ctx context.Context) ([]metricsSample, error) {
 	var sent struct {
 		AutoUSDToday      float64 `gorm:"column:auto_usd_today"`
@@ -50,6 +58,13 @@ func (c *metricsCollector) collectPayoutApproval(ctx context.Context) ([]metrics
 		Scan(&dayLimit).Error; err != nil {
 		return nil, fmt.Errorf("read the daily payout limit: %w", err)
 	}
+	var awaiting struct {
+		Waiting       float64 `gorm:"column:waiting"`
+		OldestSeconds float64 `gorm:"column:oldest_seconds"`
+	}
+	if err := c.db.WithContext(ctx).Raw(payoutsAwaitingApprovalSQL).Scan(&awaiting).Error; err != nil {
+		return nil, fmt.Errorf("read the payouts waiting for approval: %w", err)
+	}
 	return []metricsSample{{
 		name: "fiatless_payouts_without_approval_usd_today", kind: "gauge", value: sent.AutoUSDToday,
 		help: "USD of the payouts created since 00:00 UTC that the approval never held, at the rates they were " +
@@ -69,5 +84,11 @@ func (c *metricsCollector) collectPayoutApproval(ctx context.Context) ([]metrics
 	}, {
 		name: "fiatless_payout_daily_limit_usd", kind: "gauge", value: dayLimit,
 		help: "The install's daily payout limit in USD: what a day's payouts may total without approval under Auto.",
+	}, {
+		name: "fiatless_payouts_awaiting_approval", kind: "gauge", value: awaiting.Waiting,
+		help: "Payouts waiting for an operator's approval.",
+	}, {
+		name: "fiatless_payout_approval_oldest_wait_seconds", kind: "gauge", value: awaiting.OldestSeconds,
+		help: "How long the oldest payout waiting for approval has waited since it was requested; 0 when none waits.",
 	}}, nil
 }

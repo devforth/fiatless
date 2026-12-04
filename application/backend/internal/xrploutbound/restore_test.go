@@ -65,9 +65,9 @@ func TestARestoredXRPLPayoutPaidOnItsLastAttemptIsMatchedNotFailed(t *testing.T)
 	restored.matchAndAccept(t, prepared.TxHash, settled)
 }
 
-// Before: during the recovery an operator's fail-payout failed this payout, which the old database had paid on its last
+// Before: during the recovery an operator's Fail payout failed this payout, which the old database had paid on its last
 // attempt after the point; the match door then refused it, and the books stayed above custody by the payout and its fee.
-// Now fail-payout names the match, and the payout settles as the old database settled it.
+// Now Fail payout names the match, and the payout settles as the old database settled it.
 func TestFailPayoutDuringARecoveryNamesTheMatchOfAPayoutTheOldDatabasePaid(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
@@ -88,7 +88,7 @@ func TestFailPayoutDuringARecoveryNamesTheMatchOfAPayoutTheOldDatabasePaid(t *te
 		t.Fatalf("recover the stranded last attempt during the recovery: %v", err)
 	}
 	testutil.Replay(t, f.db, restored.db, f.blockchainID, prepared.TxHash)
-	// Requested over fail-payout's hour ago; created_at is immutable, so its guard steps aside for the test.
+	// Requested over Fail payout's hour ago; created_at is immutable, so its guard steps aside for the test.
 	mustExec(t, restored.db, `ALTER TABLE withdrawals DISABLE TRIGGER withdrawals_identity_lifecycle_guard`)
 	mustExec(t, restored.db, `UPDATE withdrawals SET created_at = created_at - interval '2 hours' WHERE id = ?`,
 		f.withdrawalID)
@@ -101,7 +101,7 @@ func TestFailPayoutDuringARecoveryNamesTheMatchOfAPayoutTheOldDatabasePaid(t *te
 	var refusal *ops.FailPayoutRefusal
 	if !errors.As(err, &refusal) || refusal.Code != ops.FailPayoutPaidAfterThePoint || !strings.Contains(
 		refusal.Message, "recovery-match-payout -withdrawal "+f.withdrawalID.String()+" -tx "+prepared.TxHash) {
-		t.Fatalf("fail-payout of a payout the old database paid = %v, want %s naming its match", err,
+		t.Fatalf("Fail payout of a payout the old database paid = %v, want %s naming its match", err,
 			ops.FailPayoutPaidAfterThePoint)
 	}
 	restored.matchAndAccept(t, prepared.TxHash, settled)

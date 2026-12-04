@@ -111,16 +111,16 @@ var runtimeWithheld = map[string]map[string]string{
 		"withdrawal_settlement_rulings": "an operator's ruling is evidence; settle-payout inserts it and nothing edits it",
 		"evm_nonce_gap_fills": "an operator's fill request is evidence; the payout lane updates only its status " +
 			"and signed bytes, by column grant",
-		"unrequested_arrival_dismissals": "what a dismissal covered is evidence; resolve-arrival inserts it and " +
+		"unrequested_arrival_dismissals": "what a dismissal covered is evidence; the arrivals door inserts it and " +
 			"nothing edits it",
 		// Migration 106: the recovery doors append; by column grant only a hold's acceptance and reach, and a floor.
 		"recovery_holds":             "a recovery is evidence; the doors widen and accept it by column grant",
 		"recovery_index_floors":      "a floor is evidence; recovery-index-floor raises it by column grant",
 		"recovery_outflow_decisions": "an operator's decision is evidence; the recovery doors insert it and nothing edits it",
 		"recovery_nonce_readings":    "a reading is evidence; the EVM payout lane inserts it and nothing edits it",
-		// Migration 147: hold-payout-sends inserts the hold and release-payout-sends deletes it; both are audited.
+		// Migration 147: the Hold sends door inserts the hold and deletes it on release; both are audited.
 		"payout_send_holds": "a hold is set and released whole; nothing edits it",
-		// Migration 151: release-repeated-payout appends an operator's release beside its audit row.
+		// Migration 151: the Send anyway door appends an operator's release beside its audit row.
 		"repeated_payout_releases": "an operator's release is evidence; the door inserts it and nothing edits it",
 		// Migration 156: only the append-only trigger stopped these before.
 		"audit_events": "the trail is append-only; the runtime inserts and nothing edits",

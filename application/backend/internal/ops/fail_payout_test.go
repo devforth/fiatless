@@ -3,7 +3,6 @@ package ops
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -324,25 +323,5 @@ func TestThePayoutDoorValidatesItsRequest(t *testing.T) {
 	}
 	if got := payoutAfterDoor(t, db, payout); got != "queued/-/false events=0 audits=0 case=none" {
 		t.Fatalf("refused requests left the payout %s", got)
-	}
-}
-
-func TestTheFailPayoutCommandFailsThePayoutAndSaysSo(t *testing.T) {
-	db := testutilDB(t)
-	network, asset := seedTronNetwork(t, db)
-	payout := seedQueuedPayout(t, db, network, asset, 2*PayoutOverdueAfter)
-	var out strings.Builder
-	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		if err := Run(context.Background(), runtime, Dependencies{}, &out, []string{"fail-payout", "-withdrawal", payout.String(),
-			"-operator", "alice@example.com", "-reason", failPayoutReason}); err != nil {
-			t.Fatalf("fail-payout: %v", err)
-		}
-	})
-	if want := fmt.Sprintf("failed payout %s (chain %s) as failed_by_operator", payout, network); !strings.Contains(
-		out.String(), want) {
-		t.Fatalf("the command printed\n%s\nwant %q", out.String(), want)
-	}
-	if got := payoutAfterDoor(t, db, payout); got != "failed/failed_by_operator/true events=1 audits=1 case=none" {
-		t.Fatalf("the payout is %s", got)
 	}
 }

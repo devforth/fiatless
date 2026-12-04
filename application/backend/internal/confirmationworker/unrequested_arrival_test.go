@@ -234,7 +234,7 @@ func unrequestedSeries(t *testing.T, db *gorm.DB, network uuid.UUID) string {
 	return ""
 }
 
-// As admit-asset leaves a token: decoded, with every capability off until enable-asset.
+// As AdmitAsset leaves a token: decoded, with every capability off until EnableAsset.
 func (f unrequestedFixture) admit(t *testing.T, asset uuid.UUID) {
 	t.Helper()
 	mustExec(t, f.db, `
@@ -244,7 +244,7 @@ func (f unrequestedFixture) admit(t *testing.T, asset uuid.UUID) {
 		 WHERE id = ?`, asset)
 }
 
-// enable-asset as the CLI runs it.
+// EnableAsset as the CLI runs it.
 func (f unrequestedFixture) enable(t *testing.T, asset uuid.UUID) {
 	t.Helper()
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
@@ -252,7 +252,7 @@ func (f unrequestedFixture) enable(t *testing.T, asset uuid.UUID) {
 			ChainAssetID: asset, BlockchainID: f.blockchainID, Deposit: true, Withdraw: true,
 			Operator: "operator:alice", Reason: "listing", VerificationSource: "explorer",
 		}); err != nil {
-			t.Fatalf("enable-asset: %v", err)
+			t.Fatalf("EnableAsset: %v", err)
 		}
 	})
 }

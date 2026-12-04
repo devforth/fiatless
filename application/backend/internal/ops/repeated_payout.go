@@ -2,10 +2,7 @@ package ops
 
 import (
 	"context"
-	"flag"
 	"fmt"
-	"io"
-	"strings"
 
 	"fiatless/internal/sqlfrag"
 
@@ -13,37 +10,38 @@ import (
 	"gorm.io/gorm"
 )
 
-// release-repeated-payout: a queued payout an incident's outflow pays exactly waits (sqlfrag.NoRepeatHold) until
-// fail-payout fails it, or an operator states that outflow paid something else.
+// A queued payout an incident's outflow pays exactly waits (sqlfrag.NoRepeatHold) until the fail door fails it, or an
+// operator states that outflow paid something else: here per payout, or once for the outflow as they acknowledge it.
 
-const RepeatedPayoutNotHeld = "payout_not_held_by_an_outflow"
+const (
+	RepeatedPayoutNotHeld = "payout_not_held_by_an_outflow"
+
+	releasePayoutConsoleAction = "admin_console.payouts.release_repeated"
+	releasePayoutAuditAction   = "withdrawal.repeated_payout_released"
+)
 
 type ReleaseRepeatedPayoutRequest struct {
 	WithdrawalID uuid.UUID
-	Operator     string
-	Reason       string
+	ConsoleDoor
 }
 
 type ReleasedRepeatedPayout struct {
-	WithdrawalID uuid.UUID
-	NetworkID    uuid.UUID
+	WithdrawalID uuid.UUID `json:"payout_id"`
+	NetworkID    uuid.UUID `json:"network_id"`
 	// The outflows' transaction hashes it was released from.
-	Transactions []string
-	AuditEventID uuid.UUID
+	Transactions []string `json:"transactions"`
+	DoorAnswer
 }
 
 func ReleaseRepeatedPayout(
 	ctx context.Context, db *gorm.DB, request ReleaseRepeatedPayoutRequest,
 ) (ReleasedRepeatedPayout, error) {
-	operator, err := terminalOperator(request.Operator)
+	door, err := request.ConsoleDoor.checked()
 	if err != nil {
 		return ReleasedRepeatedPayout{}, err
 	}
-	if err := terminalReason(request.Reason); err != nil {
-		return ReleasedRepeatedPayout{}, err
-	}
 	if db == nil || request.WithdrawalID == uuid.Nil {
-		return ReleasedRepeatedPayout{}, fmt.Errorf("%w: -withdrawal is required", ErrInvalidFailPayout)
+		return ReleasedRepeatedPayout{}, fmt.Errorf("%w: a payout is required", ErrInvalidConsoleDoor)
 	}
 	var released ReleasedRepeatedPayout
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -53,21 +51,27 @@ func ReleaseRepeatedPayout(
 			Status       string    `gorm:"column:status"`
 			Held         bool      `gorm:"column:held"`
 		}
-		// Locked first, as fail-payout locks it: the two doors take turns, and a claim passes the row by.
+		// Locked first, as the fail door locks it: the two doors take turns, and a claim passes the row by. A gas
+		// top-up leaves the treasury too; a sweep never repeats an outflow (outbound.NoRepeatHold).
 		found := tx.Raw(`
 			SELECT withdrawal.blockchain_id, withdrawal.chain_asset_id, withdrawal.status,
 			       NOT `+sqlfrag.NoRepeatHold("withdrawal")+` AS held
 			  FROM withdrawals AS withdrawal
-			 WHERE withdrawal.id = ?
+			 WHERE withdrawal.id = ? AND withdrawal.kind <> 'sweep'
 			   FOR UPDATE OF withdrawal`, request.WithdrawalID).Scan(&payout)
 		if found.Error != nil {
 			return fmt.Errorf("lock the payout: %w", found.Error)
 		}
 		if found.RowsAffected != 1 {
-			return ErrFailPayoutNotFound
+			return fmt.Errorf("%w: payout %s", ErrConsoleDoorNotFound, request.WithdrawalID)
+		}
+		person, err := consoleDoorActor(tx, releasePayoutConsoleAction, request.WithdrawalID.String(), door,
+			map[string]any{"reason": door.Reason}, releasePayoutAuditAction)
+		if err != nil {
+			return err
 		}
 		if payout.Status != "queued" || !payout.Held {
-			return &RecoveryRefusal{Code: RepeatedPayoutNotHeld, Message: fmt.Sprintf(
+			return &DoorRefusal{Code: RepeatedPayoutNotHeld, Message: fmt.Sprintf(
 				"the payout is %s and no outflow holds it; this door releases only a queued payout that a treasury "+
 					"incident's transaction pays exactly", payout.Status)}
 		}
@@ -96,11 +100,10 @@ func ReleaseRepeatedPayout(
 		for _, outflow := range outflows {
 			hashes = append(hashes, outflow.TxHash)
 		}
-		auditID, err := recordAuditTx(tx, auditEntry{
-			Operator: operator, Action: "withdrawal.repeated_payout_released", TargetType: "withdrawal",
-			TargetID: request.WithdrawalID.String(),
+		answer, err := recordDoorAudit(tx, door, person, auditEntry{
+			Action: releasePayoutAuditAction, TargetType: "withdrawal", TargetID: request.WithdrawalID.String(),
 			Before:   map[string]any{"status": payout.Status, "held_by": hashes},
-			Metadata: map[string]any{"reason": request.Reason, "blockchain_id": payout.BlockchainID.String()},
+			Metadata: map[string]any{"blockchain_id": payout.BlockchainID.String()},
 		})
 		if err != nil {
 			return err
@@ -108,13 +111,12 @@ func ReleaseRepeatedPayout(
 		for _, outflow := range outflows {
 			if err := tx.Exec(`
 				INSERT INTO repeated_payout_releases (withdrawal_id, chain_transaction_id, audit_event_id)
-				VALUES (?, ?, ?)`, request.WithdrawalID, outflow.TransactionID, auditID).Error; err != nil {
+				VALUES (?, ?, ?)`, request.WithdrawalID, outflow.TransactionID, answer.AuditEventID).Error; err != nil {
 				return fmt.Errorf("release the payout from transaction %s: %w", outflow.TxHash, err)
 			}
 		}
 		released = ReleasedRepeatedPayout{
-			WithdrawalID: request.WithdrawalID, NetworkID: payout.BlockchainID, Transactions: hashes,
-			AuditEventID: auditID,
+			WithdrawalID: request.WithdrawalID, NetworkID: payout.BlockchainID, Transactions: hashes, DoorAnswer: answer,
 		}
 		return nil
 	})
@@ -122,31 +124,4 @@ func ReleaseRepeatedPayout(
 		return ReleasedRepeatedPayout{}, err
 	}
 	return released, nil
-}
-
-func runReleaseRepeatedPayout(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
-	set := flag.NewFlagSet("release-repeated-payout", flag.ContinueOnError)
-	set.SetOutput(output)
-	withdrawal := set.String("withdrawal", "", "the queued withdrawal's id")
-	operator := set.String("operator", "", "who is accountable")
-	reason := set.String("reason", "", "what the outflow paid, and how you checked")
-	if err := parseFlags(set, args); err != nil {
-		return err
-	}
-	id, err := uuid.Parse(*withdrawal)
-	if err != nil {
-		return fmt.Errorf("-withdrawal must be a withdrawal uuid: %w", err)
-	}
-	released, err := ReleaseRepeatedPayout(ctx, db, ReleaseRepeatedPayoutRequest{
-		WithdrawalID: id, Operator: *operator, Reason: *reason})
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(output, `released payout %s (chain %s)
-  from:        %s
-  audit event: %s
-
-Its lane claims it on its next tick and sends it.
-`, released.WithdrawalID, released.NetworkID, strings.Join(released.Transactions, ", "), released.AuditEventID)
-	return nil
 }

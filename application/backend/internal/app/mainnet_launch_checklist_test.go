@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -104,17 +103,13 @@ func TestTheMainnetLaunchChecklistBringsThePilotUp(t *testing.T) {
 	// default depth and composes its three lanes.
 	requirePilotLanes(t, startMainnet(t), pilot)
 
-	// Section 4.2: the checklist's own command, once per network, finds the treasury the operator's tools derived.
-	cli := runtimeConnection(t, admin)
+	// Section 4.2: the treasury each network's page shows is the one the operator's tools derived.
 	for network, address := range treasuries(t, seeds) {
-		out := runChecklistCommand(t, cli,
-			ops.Dependencies{Treasuries: chains.Treasuries(&config.Config{Mode: config.ModeMainnet}, cli)},
-			doc.command(t, "4.", "bind-treasury", map[string]string{
-				"<network_id>": network.String(), "<treasury_address>": address,
-				"<you>": "launch-checklist-test", "<why>": "mainnet pilot treasury",
-			}))
-		if !strings.Contains(out, "already bound to "+address+"; nothing changed") {
-			t.Fatalf("section 4.2 on %s printed %q, want the first start's binding found", network, out)
+		var bound string
+		if err := admin.Raw(`SELECT main_address FROM chain_signer_bindings WHERE blockchain_id = ?`, network).
+			Scan(&bound).Error; err != nil || bound != address {
+			t.Fatalf("network %s is bound to %q (%v), want the treasury its seed derives, %s", network, bound, err,
+				address)
 		}
 	}
 	for _, network := range pilot {
@@ -128,46 +123,58 @@ func TestTheMainnetLaunchChecklistBringsThePilotUp(t *testing.T) {
 		}
 	}
 
-	// Section 5: each line runs as the api does. Tron's reader stands in for a TRC-20 call the fake node lacks.
-	readers := ops.Dependencies{SweepPolicyRules: sweeps.ValidateEnteredPolicy,
-		TokenReaders: func(ctx context.Context, network uuid.UUID) (tokenmeta.Describer, func(), error) {
-			if network == tronID {
-				return testutil.TokenContract{Decimals: 6}.Readers(ctx, network)
-			}
-			return chains.TokenReaders(config.ModeMainnet)(ctx, network)
-		}}
-	admitted := regexp.MustCompile(`admitted asset ([0-9a-f-]{36})`)
-	var tokens []string
-	for _, row := range listing {
-		out := runChecklistCommand(t, cli, readers, doc.command(t, "5.", "admit-asset", map[string]string{
-			"<network_id>": row[1], "<standard>": row[3], "<contract>": row[4], "<decimals>": row[5],
-			"<coin>": row[6], "<you>": "launch-checklist-test", "<why>": "pilot token",
-		}))
-		match := admitted.FindStringSubmatch(out)
-		if match == nil {
-			t.Fatalf("admit-asset for %s %s printed no chain asset id:\n%s", row[0], row[2], out)
+	// Section 5: each row through the console's Add token and Enable, as the api's role runs them. Tron's reader
+	// stands in for a TRC-20 call the fake node lacks.
+	ctx := context.Background()
+	console := runtimeConnection(t, admin)
+	describer := func(network uuid.UUID) tokenmeta.Describer {
+		if network == tronID {
+			return testutil.TokenContract{Decimals: 6}
 		}
-		runChecklistCommand(t, cli, readers, doc.command(t, "5.", "enable-asset", map[string]string{
-			"<network_id>": row[1], "<chain_asset_id>": match[1], "<how you verified it>": "issuer page",
-			"<you>": "launch-checklist-test", "<why>": "pilot token",
-		}))
-		tokens = append(tokens, match[1])
+		reader, release, err := chains.TokenReaders(config.ModeMainnet)(ctx, network)
+		if err != nil {
+			t.Fatalf("read network %s's contracts: %v", network, err)
+		}
+		t.Cleanup(release)
+		return reader
+	}
+	var tokens []uuid.UUID
+	for _, row := range listing {
+		network, named := map[string]uuid.UUID{"Tron": tronID, "Ethereum": ethereum, "BSC": bsc}[row[0]]
+		if !named {
+			t.Fatalf("section 5 names network %q", row[0])
+		}
+		decimals, err := strconv.Atoi(row[4])
+		if err != nil {
+			t.Fatalf("section 5 gives %s %s decimals %q: %v", row[0], row[1], row[4], err)
+		}
+		admitted, err := ops.AdmitAsset(ctx, console, ops.AdmitAssetRequest{
+			BlockchainID: network, Standard: models.AssetStandard(row[2]), Contract: row[3], Decimals: decimals,
+			Describer: describer(network), Coin: row[5], Operator: "operator:console", Reason: "pilot token",
+		})
+		if err != nil {
+			t.Fatalf("add %s %s: %v", row[0], row[1], err)
+		}
+		if _, err := ops.EnableAsset(ctx, console, ops.EnableAssetRequest{
+			BlockchainID: network, ChainAssetID: admitted.ChainAssetID, Deposit: true, Withdraw: true,
+			Operator: "operator:console", Reason: "pilot token", VerificationSource: "issuer page",
+		}); err != nil {
+			t.Fatalf("enable %s %s: %v", row[0], row[1], err)
+		}
+		tokens = append(tokens, admitted.ChainAssetID)
 	}
 
-	// Section 6: each native coin first, then each token, then the restart.
-	var swept []string
-	for _, row := range doc.table(t, "6.") {
-		network := map[string]uuid.UUID{"Tron": tronID, "Ethereum": ethereum, "BSC": bsc}[row[0]]
-		if want := chainprovisioning.DeriveCanonicalAssetID(network, "native").String(); row[2] != want {
-			t.Fatalf("section 6 names %s's native coin %s; startup seeds it as %s", row[0], row[2], want)
-		}
-		swept = append(swept, row[2])
+	// Section 6: each native coin first, then each token, on the network's page; then the restart.
+	var swept []uuid.UUID
+	for _, network := range pilot {
+		swept = append(swept, chainprovisioning.DeriveCanonicalAssetID(network, "native"))
 	}
 	for _, asset := range append(swept, tokens...) {
-		runChecklistCommand(t, cli, readers, doc.command(t, "6.", "set-sweep-policy", map[string]string{
-			"<chain_asset_id>": asset, "<minimum>": "1", "<you>": "launch-checklist-test",
-			"<why this asset is swept>": "pilot sweep",
-		}))
+		if _, err := ops.SetSweepPolicy(ctx, console, ops.SetSweepPolicyRequest{ChainAssetID: asset,
+			MinimumSweepAmount: "1", RetainAmount: "0", Operator: "operator:console", Reason: "pilot sweep"},
+			sweeps.ValidateEnteredPolicy); err != nil {
+			t.Fatalf("set the sweep policy of %s: %v", asset, err)
+		}
 	}
 	started := startMainnet(t)
 	requirePilotLanes(t, started, pilot)
@@ -234,37 +241,6 @@ func (doc launchChecklist) table(t *testing.T, number string) [][]string {
 		rows = append(rows, cells)
 	}
 	return rows
-}
-
-// The section's fiatless command line for this subcommand, its placeholders filled, split as a shell would.
-func (doc launchChecklist) command(t *testing.T, number, subcommand string, values map[string]string) []string {
-	t.Helper()
-	text := strings.ReplaceAll(doc.section(t, number), "\\\n", " ")
-	_, line, found := strings.Cut(text, "/app/fiatless "+subcommand+" ")
-	if !found {
-		t.Fatalf("section %s has no %s command", number, subcommand)
-	}
-	line, _, _ = strings.Cut(line, "\n")
-	for placeholder, value := range values {
-		line = strings.ReplaceAll(line, placeholder, value)
-	}
-	if strings.Contains(line, "<") {
-		t.Fatalf("section %s's %s line keeps a placeholder: %s", number, subcommand, line)
-	}
-	args := []string{subcommand}
-	for _, field := range regexp.MustCompile(`"[^"]*"|\S+`).FindAllString(line, -1) {
-		args = append(args, strings.Trim(field, `"`))
-	}
-	return args
-}
-
-func runChecklistCommand(t *testing.T, db *gorm.DB, deps ops.Dependencies, args []string) string {
-	t.Helper()
-	var out strings.Builder
-	if err := ops.Run(context.Background(), db, deps, &out, args); err != nil {
-		t.Fatalf("fiatless %s: %v\n%s", strings.Join(args, " "), err, out.String())
-	}
-	return out.String()
 }
 
 func startMainnet(t *testing.T) *app.App {

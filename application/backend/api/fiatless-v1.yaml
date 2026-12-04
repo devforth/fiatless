@@ -2337,7 +2337,9 @@ components:
         when a treasury transaction the gateway did not send already moved the
         payout's amount of its asset to its destination: the operator fails
         it, so it is not paid twice, or releases it once that transaction
-        proves to pay something else.
+        proves to pay something else. It waits so too while the operator has
+        this asset's payouts turned off, until they are on again or the
+        operator fails it.
         `retry_scheduled`: an attempt ended without paying, and the payout is
         tried again shortly. Each such attempt counts, and when none is left it
         fails with `failure.code` `attempts_exhausted`.

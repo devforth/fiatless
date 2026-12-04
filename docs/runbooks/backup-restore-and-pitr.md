@@ -101,28 +101,21 @@ A planned backup, a migration or a restore drill may need payouts to keep
 queueing while none goes out, so that the backup holds every payout as not
 yet sent. Switching a payout lane off (`EVM_OUTBOUND_ENABLED=false` and the
 like) does not do it: the asset then refuses new payout requests
-(`withdrawals off`). Hold the sends instead, from any terminal with the
-image's environment:
+(`withdrawals off`). Hold the sends instead: switch **Hold sends** on, on
+the console's Payouts page, with a reason (it takes `custom:payouts.hold`; no
+seeded role but `security_admin` holds it).
 
-```sh
-fiatless hold-payout-sends -operator alice -reason "dump before the 11-20 deploy"
-```
-
-No lane claims a payout until `release-payout-sends`; requests still queue,
-every replica follows at once, and both doors record an audit row. A payout
-already claimed finishes its send: the door prints how many are claimed, so
-take the backup once none is
+No lane claims a payout until the switch is off again; requests still queue,
+every replica follows at once, and holding and releasing each record an audit
+row. A payout already claimed finishes its send: the Payouts page says how many
+are still being signed, so take the backup once none is
 (`SELECT count(*) FROM withdrawals WHERE status = 'signing'` reads 0). While a
-due payout waits, each lane logs `a payout waits for an operator's hold on
-payout sends` at INFO every cycle, and the API shows it waiting as
-`network_unavailable`. Sweeps, gas top-ups and Bitcoin's consolidation runs
-wait too. A backup
-taken under the hold restores with it: once such a restore's recovery is
-accepted, payouts still wait for `release-payout-sends`. End the hold with:
-
-```sh
-fiatless release-payout-sends -operator alice -reason "the dump is verified"
-```
+due payout waits, each queued payout's page says **Sends are on hold**, each
+lane logs `a payout waits for an operator's hold on payout sends` at INFO
+every cycle, and the API shows it waiting as `network_unavailable`. Sweeps,
+gas top-ups and Bitcoin's consolidation runs wait too. A backup taken under
+the hold restores with it: once such a restore's recovery is accepted,
+payouts still wait until **Hold sends** is switched off.
 
 ## Restoring Fiatless
 
@@ -270,7 +263,7 @@ not a dump.
 did not know and the command for each step. Every door below records an
 `audit_events` row and takes `-operator <you> -reason "<what you checked>"`.
 Run them with the newest image (see step 2). `recovery-status`,
-`recovery-accept` and `fail-payout` read every transaction the scanners stored
+`recovery-accept` and the console's Fail payout read every transaction the scanners stored
 since the point: a million took under half a minute each on a test server,
 whatever the planner's statistics. If one runs for minutes, refresh the
 statistics as the schema owner
@@ -301,13 +294,13 @@ statistics as the schema owner
        from the treasury, or, on Bitcoin, also spent coins that were not the
        treasury's (the refusal names their address): a payment by hand.
        Record it with `recovery-record-outflow
-       -pays-no-restored-payout`, then fail the payout with `fail-payout` and
-       tell the merchant it was paid by hand.
+       -pays-no-restored-payout`, then fail the payout with Fail payout on
+       its console page and tell the merchant it was paid by hand.
      - `transfer_already_posted`: the ledger posted the treasury's side of
        the transfer already (a recovery declared after the api read it); the
        credit of a customer address of yours that it paid posts anyway and
        does not count. This keeps the recovery open for an engineer: do not
-       fail such a payout, since `fail-payout` tells the merchant nothing was
+       fail such a payout, since Fail payout tells the merchant nothing was
        sent.
      - `scanner_not_current`: the payout's network's scanner was more than
        its confirmation count behind its node at that moment, or reported an
@@ -348,7 +341,7 @@ statistics as the schema owner
    Home.
 2. **The payouts not yet sent here.** Status lists the restored payouts the
    lanes pay once the recovery is accepted. Check each against the old
-   instance or the merchant; `fail-payout` fails one that must not go out (an
+   instance or the merchant; Fail payout fails one that must not go out (an
    hour after its request), but only once the recovery shows the old database
    did not pay it. Fail a restored payout only after every scanner has caught
    up and step 1 lists no transfer, and never one that step 1 offers to
@@ -369,8 +362,8 @@ statistics as the schema owner
    These checks are the image's: an image from before migration 137 makes
    none of them, and one from before this release none for the drift. With a
    recovery open, finish a rolling update, or roll forward, before you fail a
-   restored payout, and run `fail-payout` with the new image: the console's
-   Fail reaches whichever `api` replica answers
+   restored payout: the console's Fail payout reaches whichever `api`
+   replica answers
    ([production-deploy-and-rollback.md](production-deploy-and-rollback.md)).
    Until no older replica runs, fail none, or check each by hand in this
    step's order first.
@@ -508,7 +501,7 @@ statistics as the schema owner
    evicts the cheapest, and any leaves after two weeks) can still be mined
    from another node's, so check each restored Bitcoin payout against the old
    instance in step 2 as well. With `BITCOIN_OUTBOUND_ENABLED` (or, on EVM,
-   `EVM_OUTBOUND_ENABLED`) off nothing reads it, and `fail-payout` waits for
+   `EVM_OUTBOUND_ENABLED`) off nothing reads it, and Fail payout waits for
    that reading too: turn it on (it claims no payout while the recovery is
    open). A
    scanner that cannot catch up keeps the recovery open: fix its node. Switch

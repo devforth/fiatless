@@ -46,14 +46,6 @@ type TreasuryHalt struct {
 func (h *TreasuryHalt) Error() string { return h.Reason.Error() }
 func (h *TreasuryHalt) Unwrap() error { return h.Reason }
 
-// What a seed derives for one network's treasury, the settings it was read from, and how its family spells an
-// address, so a copy that fails its own checksum is named as a typo.
-type DerivedTreasury struct {
-	Binding  SignerBinding
-	Settings string
-	Check    func(address string) error
-}
-
 var (
 	signerProfileShape = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,99}$`)
 	signerSchemeShape  = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,31}$`)
@@ -93,7 +85,7 @@ func CheckTronAddress(address string) error {
 // The row is immutable, so only a database that has taken no deposit can start over.
 func MistypedBinding(blockchainID uuid.UUID, cause error) error {
 	return fmt.Errorf("%w: blockchain %s, bound address %v. Before this deployment takes any deposit, recreate "+
-		"the launch database and bind the treasury with fiatless bind-treasury; never edit the row (see "+
+		"the launch database: its next start binds the treasury its seed derives; never edit the row (see "+
 		"docs/runbooks/signer-binding-provisioning.md)", ErrSignerAddressMistyped, blockchainID, cause)
 }
 

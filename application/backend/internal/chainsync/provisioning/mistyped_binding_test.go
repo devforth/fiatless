@@ -69,7 +69,7 @@ func TestAStoredTronTreasuryThatFailsItsChecksumIsRefusedAsMistyped(t *testing.T
 		t.Fatalf("seed against a mistyped binding = %v, want ErrSignerAddressMistyped and no mismatch", err)
 	}
 	for _, want := range []string{mistypedTronTreasury, "fails its Base58Check checksum",
-		"before this deployment takes any deposit", "recreate the launch database", "fiatless bind-treasury",
+		"before this deployment takes any deposit", "recreate the launch database", "its next start binds",
 		"never edit the row"} {
 		if !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(want)) {
 			t.Fatalf("refusal %q does not say %q", err, want)

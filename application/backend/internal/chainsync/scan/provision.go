@@ -403,7 +403,7 @@ func lockProvisionAllowlist(tx *gorm.DB, identity provisionIdentity) (int64, err
 }
 
 // Stored state only: a node disagreeing with it is the scanner's to resolve, as under a running process.
-// A halted checkpoint is kept too: the scanner refuses to claim it until clear-halt.
+// A halted checkpoint is kept too: the scanner refuses to claim it until an operator clears the halt.
 func validateExistingProvisionedCheckpoint(
 	tx *gorm.DB,
 	identity provisionIdentity,

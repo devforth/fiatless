@@ -11,6 +11,7 @@ import (
 
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/models"
+	"fiatless/internal/repositories"
 	"fiatless/internal/testutil"
 )
 
@@ -18,11 +19,8 @@ func tronNetwork(t *testing.T, db *gorm.DB) (blockchainID uuid.UUID, coinCode st
 	t.Helper()
 	checkpointID, blockchainID := haltedCheckpoint(t, db)
 	// haltedCheckpoint seeds a halt; activation needs a running chain.
-	if _, err := ClearHalt(context.Background(), db, ClearHaltRequest{
-		CheckpointID: checkpointID, Operator: "fixture", Reason: "fixture needs a running chain",
-	}); err != nil {
-		t.Fatalf("clear fixture halt: %v", err)
-	}
+	testutil.MustExec(t, db, `UPDATE chain_sync_checkpoints SET halted_at = NULL, halt_reason = NULL, last_error = NULL
+		WHERE id = ?`, checkpointID)
 	var code string
 	if err := db.Raw(`
 		SELECT c.code FROM coins c
@@ -142,7 +140,7 @@ func TestEnableRefusesAnAssetNobodyAdmitted(t *testing.T) {
 	}
 }
 
-// No way back for an asset quarantined by hand: admitting it again changes nothing and enable-asset still refuses it.
+// No way back for an asset quarantined by hand: admitting it again changes nothing and EnableAsset still refuses it.
 func TestAdmittingAQuarantinedAssetAgainLeavesItQuarantined(t *testing.T) {
 	db := testutilDB(t)
 	blockchainID, coinCode := tronNetwork(t, db)
@@ -174,13 +172,41 @@ func TestAdmittingAQuarantinedAssetAgainLeavesItQuarantined(t *testing.T) {
 	})
 	if !errors.Is(err, ErrAssetNotPending) || !strings.Contains(err.Error(), "is quarantined") ||
 		strings.Contains(err.Error(), "re-admit") {
-		t.Fatalf("enable-asset on the quarantined asset: %v, want ErrAssetNotPending naming its state and no "+
+		t.Fatalf("EnableAsset on the quarantined asset: %v, want ErrAssetNotPending naming its state and no "+
 			"re-admission", err)
 	}
 }
 
-// The deposit door turns on deposits only, and only of an active asset: enable-asset activates a pending one.
-func TestTheDepositDoorTurnsOnOnlyAnActiveAssetsDeposits(t *testing.T) {
+// The asset door's request for one switch, with the console's row for it.
+func capabilityDoor(t *testing.T, db *gorm.DB, asset uuid.UUID, capability string, enabled bool, reason string) SetAssetCapabilityRequest {
+	t.Helper()
+	return SetAssetCapabilityRequest{ChainAssetID: asset, Capability: capability, Enabled: enabled,
+		ConsoleDoor: consoleDoor(t, db, capabilityConsoleAction, "chain_asset", asset.String(),
+			map[string]any{"capability": capability, "enabled": enabled, "reason": reason})}
+}
+
+func setCapability(t *testing.T, db *gorm.DB, request SetAssetCapabilityRequest) (result AssetCapabilities, err error) {
+	t.Helper()
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		result, err = SetAssetCapability(context.Background(), runtime, request)
+	})
+	return result, err
+}
+
+func capabilities(t *testing.T, db *gorm.DB, asset uuid.UUID) string {
+	t.Helper()
+	var state string
+	if err := db.Raw(`SELECT state || ' deposit=' || deposit_enabled || ' payout=' || withdraw_enabled ||
+	                         ' audits=' || (SELECT count(*) FROM audit_events
+	                                         WHERE action = 'chain_asset.capability' AND target_id = asset.id::text)
+	                    FROM chain_assets AS asset WHERE asset.id = ?`, asset).Row().Scan(&state); err != nil {
+		t.Fatal(err)
+	}
+	return state
+}
+
+// A token's deposits and payouts turn on and off one at a time, only once it is active; each change is the person's.
+func TestTheAssetDoorSwitchesAnActiveTokensCapabilities(t *testing.T) {
 	db := testutilDB(t)
 	blockchainID, coinCode := tronNetwork(t, db)
 	ctx := context.Background()
@@ -192,45 +218,65 @@ func TestTheDepositDoorTurnsOnOnlyAnActiveAssetsDeposits(t *testing.T) {
 	if err != nil {
 		t.Fatalf("admit: %v", err)
 	}
-	door := func(id uuid.UUID) (result EnableCapabilityResult, err error) {
-		testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-			result, err = EnableAssetDeposit(ctx, runtime, EnableCapabilityRequest{
-				ChainAssetID: id, Operator: "ops@example.com", Reason: "the merchant takes USDT",
-			})
-		})
-		return result, err
-	}
-	if _, err := door(admitted.ChainAssetID); !errors.Is(err, ErrAssetNotActive) ||
-		!strings.Contains(err.Error(), "is pending_validation") {
-		t.Fatalf("the door on a pending asset: %v, want ErrAssetNotActive naming its state", err)
-	}
-	if _, err := door(uuid.New()); !errors.Is(err, ErrAssetNotAdmitted) {
-		t.Fatalf("the door on an unknown asset: %v, want ErrAssetNotAdmitted", err)
+	token := admitted.ChainAssetID
+	_, err = setCapability(t, db, capabilityDoor(t, db, token, CapabilityDeposit, true, "the merchant takes USDT"))
+	requireDoorRefusal(t, err, CapabilityAssetNotActive)
+	if _, err := setCapability(t, db, capabilityDoor(t, db, uuid.New(), CapabilityDeposit, true, "no such asset")); !errors.Is(err, ErrConsoleDoorNotFound) {
+		t.Fatalf("the door on an unknown asset: %v, want ErrConsoleDoorNotFound", err)
 	}
 
-	// Payouts alone, as enable-asset -withdraw leaves a token.
+	// Payouts alone, as Enable leaves a token whose deposits were not asked for.
 	if _, err := EnableAsset(ctx, db, EnableAssetRequest{
-		BlockchainID: blockchainID, ChainAssetID: admitted.ChainAssetID, Withdraw: true,
+		BlockchainID: blockchainID, ChainAssetID: token, Withdraw: true,
 		Operator: "listing@example.com", Reason: "payouts first", VerificationSource: "tronscan",
 	}); err != nil {
 		t.Fatalf("enable for payouts: %v", err)
 	}
-	result, err := door(admitted.ChainAssetID)
-	if err != nil || !result.Enabled || result.BlockchainID != blockchainID || result.AuditEventID == uuid.Nil {
-		t.Fatalf("the door on an active asset with deposits off = %+v, %v", result, err)
+	request := capabilityDoor(t, db, token, CapabilityDeposit, true, "the merchant takes USDT")
+	result, err := setCapability(t, db, request)
+	if err != nil || !result.Deposit || !result.Payout || result.NetworkID != blockchainID ||
+		result.AuditEventID == uuid.Nil || result.By != "owner@example.test" {
+		t.Fatalf("deposits on = %+v, %v", result, err)
 	}
-	var state string
-	if err := db.Raw(`SELECT state || ' deposit=' || deposit_enabled || ' withdraw=' || withdraw_enabled ||
-	                         ' sweep=' || EXISTS (SELECT 1 FROM chain_sweep_policies AS policy
-	                                               WHERE policy.chain_asset_id = asset.id)
-	                    FROM chain_assets AS asset WHERE asset.id = ?`, admitted.ChainAssetID).
-		Row().Scan(&state); err != nil || state != "active deposit=true withdraw=true sweep=false" {
-		t.Fatalf("after the door the asset is %q (%v), want deposits on and nothing else changed", state, err)
+	if got := capabilities(t, db, token); got != "active deposit=true payout=true audits=1" {
+		t.Fatalf("after deposits on the asset is %q", got)
 	}
+	_, err = setCapability(t, db, capabilityDoor(t, db, token, CapabilityDeposit, true, "again"))
+	requireDoorRefusal(t, err, CapabilityUnchanged)
+
+	for _, step := range []struct {
+		capability string
+		enabled    bool
+		want       string
+	}{
+		{CapabilityPayout, false, "active deposit=true payout=false audits=2"},
+		{CapabilityDeposit, false, "active deposit=false payout=false audits=3"},
+		{CapabilityPayout, true, "active deposit=false payout=true audits=4"},
+	} {
+		if _, err := setCapability(t, db, capabilityDoor(t, db, token, step.capability, step.enabled, "the merchant asked")); err != nil {
+			t.Fatalf("%s %t: %v", step.capability, step.enabled, err)
+		}
+		if got := capabilities(t, db, token); got != step.want {
+			t.Fatalf("after %s %t the asset is %q, want %q", step.capability, step.enabled, got, step.want)
+		}
+	}
+	var audit string
+	if err := db.Raw(`SELECT actor_id || ' ' || (before_state ->> 'withdraw_enabled') || '>' ||
+	                         (after_state ->> 'withdraw_enabled') || ' ' || (metadata ->> 'api_key')
+	                    FROM audit_events WHERE action = 'chain_asset.capability' AND target_id = ?
+	                   ORDER BY occurred_at DESC LIMIT 1`, token.String()).Row().Scan(&audit); err != nil ||
+		audit != "owner@example.test false>true operator:console" {
+		t.Fatalf("the last change's audit row reads %q (%v)", audit, err)
+	}
+
+	// The network's own coin pays every fee there: the door never switches it.
+	native := nativeAssetID(t, db, blockchainID)
+	_, err = setCapability(t, db, capabilityDoor(t, db, native, CapabilityPayout, false, "stop TRX"))
+	requireDoorRefusal(t, err, CapabilityNativeAsset)
 }
 
-// The audit record keeps the reason for good, so the capability doors obey the sweep doors' rule.
-func TestThePayoutDoorRefusesAReasonTheAuditCannotKeep(t *testing.T) {
+// A payout claimed reads the flag again until it is sent, so payouts turn off only while none of it is being signed.
+func TestPayoutsTurnOffOnlyWhileNoneOfItIsBeingSigned(t *testing.T) {
 	db := testutilDB(t)
 	blockchainID, coinCode := tronNetwork(t, db)
 	ctx := context.Background()
@@ -243,45 +289,24 @@ func TestThePayoutDoorRefusesAReasonTheAuditCannotKeep(t *testing.T) {
 		t.Fatalf("admit: %v", err)
 	}
 	if _, err := EnableAsset(ctx, db, EnableAssetRequest{
-		BlockchainID: blockchainID, ChainAssetID: admitted.ChainAssetID, Deposit: true,
-		Operator: "listing@example.com", Reason: "deposits first", VerificationSource: "tronscan",
+		BlockchainID: blockchainID, ChainAssetID: admitted.ChainAssetID, Withdraw: true,
+		Operator: "listing@example.com", Reason: "payouts", VerificationSource: "tronscan",
 	}); err != nil {
-		t.Fatalf("enable for deposits: %v", err)
+		t.Fatalf("enable for payouts: %v", err)
 	}
-	door := func(reason string) error {
-		return Run(ctx, db, Dependencies{}, &strings.Builder{}, []string{"enable-asset-withdraw",
-			"-asset", admitted.ChainAssetID.String(), "-operator", "ops", "-reason", reason})
-	}
-	for name, reason := range map[string]string{
-		"201 letters of two bytes": strings.Repeat("я", 201), "a line break": "pay\nout",
-		"a zero-width space": "pay​out", "a bidi override": "pay ‮tuo‬", "invalid UTF-8": "pay \xff out",
-	} {
-		want := "-reason must be 1 to 200 printable characters; nothing changed"
-		if name == "invalid UTF-8" {
-			want = "-reason is not UTF-8 text; check the terminal's encoding; nothing changed"
-		}
-		if err := door(reason); err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("enable-asset-withdraw took %s as its reason: %v", name, err)
-		}
-	}
-	payouts := func() string {
-		var state string
-		if err := db.Raw(`SELECT withdraw_enabled || ' ' || (SELECT count(*) FROM audit_events
-		                    WHERE action = 'chain_asset.enable_withdraw' AND target_id = ?)
-		                    FROM chain_assets WHERE id = ?`,
-			admitted.ChainAssetID.String(), admitted.ChainAssetID).Row().Scan(&state); err != nil {
-			t.Fatal(err)
-		}
-		return state
-	}
-	if got := payouts(); got != "false 0" {
-		t.Fatalf("after the refused reasons payouts and their audit rows are %q, want %q", got, "false 0")
-	}
-	if err := door(strings.Repeat("я", 200)); err != nil {
-		t.Fatalf("a reason of 200 two-byte letters was refused: %v", err)
-	}
-	if got := payouts(); got != "true 1" {
-		t.Fatalf("after the door payouts and their audit rows are %q, want %q", got, "true 1")
+	payout := seedQueuedPayout(t, db, blockchainID, admitted.ChainAssetID, 0)
+	testutil.MustExec(t, db, `
+		UPDATE withdrawals
+		   SET status = 'signing', next_attempt_at = NULL, lease_owner = 'tron-lane',
+		       lease_acquired_at = clock_timestamp(), lease_expires_at = clock_timestamp() + interval '30 minutes',
+		       lease_fencing_token = lease_fencing_token + 1, attempt_count = attempt_count + 1,
+		       last_attempt_at = clock_timestamp(), updated_at = clock_timestamp()
+		 WHERE id = ? AND status = 'queued'`, payout)
+
+	_, err = setCapability(t, db, capabilityDoor(t, db, admitted.ChainAssetID, CapabilityPayout, false, "delisted"))
+	requireDoorRefusal(t, err, CapabilityPayoutSigning)
+	if got := capabilities(t, db, admitted.ChainAssetID); got != "active deposit=false payout=true audits=0" {
+		t.Fatalf("after the refusal the asset is %q", got)
 	}
 }
 
@@ -360,5 +385,53 @@ func TestARestartLeavesADeliberatelyClosedAssetAlone(t *testing.T) {
 	}
 	if stillClosed != 1 {
 		t.Fatal("a restart un-quarantined an asset an operator had closed")
+	}
+}
+
+// Payouts off: a queued payout of the token waits for an operator, as the merchant reads it, until they are on again.
+func TestAPayoutOfATokenWhosePayoutsAreOffWaitsForAnOperator(t *testing.T) {
+	db := testutilDB(t)
+	blockchainID, coinCode := tronNetwork(t, db)
+	ctx := context.Background()
+	admitted, err := AdmitAsset(ctx, db, AdmitAssetRequest{
+		BlockchainID: blockchainID, Standard: models.AssetStandardTronTRC20,
+		Contract: usdtNile, Decimals: 6, Describer: testutil.TokenContract{Decimals: 6}, Coin: coinCode,
+		Operator: "listing@example.com", Reason: "merchant requested USDT",
+	})
+	if err != nil {
+		t.Fatalf("admit: %v", err)
+	}
+	if _, err := EnableAsset(ctx, db, EnableAssetRequest{
+		BlockchainID: blockchainID, ChainAssetID: admitted.ChainAssetID, Withdraw: true,
+		Operator: "listing@example.com", Reason: "payouts", VerificationSource: "tronscan",
+	}); err != nil {
+		t.Fatalf("enable for payouts: %v", err)
+	}
+	payout := seedQueuedPayout(t, db, blockchainID, admitted.ChainAssetID, 0)
+	store, err := repositories.NewSQLExternalAPIStore(db, []uuid.UUID{blockchainID}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting := func() string {
+		t.Helper()
+		record, err := store.GetWithdrawal(ctx, payout)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if record.WaitingReason == nil {
+			return ""
+		}
+		return string(*record.WaitingReason)
+	}
+	if got := waiting(); got == "needs_operator" {
+		t.Fatalf("with payouts on the payout waits as %q", got)
+	}
+	for _, on := range []bool{false, true} {
+		if _, err := setCapability(t, db, capabilityDoor(t, db, admitted.ChainAssetID, CapabilityPayout, on, "delisting")); err != nil {
+			t.Fatalf("payouts %t: %v", on, err)
+		}
+		if got := waiting(); (got == "needs_operator") == on {
+			t.Fatalf("with payouts %t the payout waits as %q", on, got)
+		}
 	}
 }

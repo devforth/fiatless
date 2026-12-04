@@ -176,15 +176,38 @@ test("acknowledging records the person first, then updates that one open row", a
   assert.equal(row.actor_id, "ops@example.com");
   assert.equal(row.target_type, "treasury_incident");
   assert.equal(row.target_id, INCIDENT);
-  assert.deepEqual(row.after_state, { acknowledgement_reason: "Our old deployment paid this out" });
+  assert.deepEqual(row.after_state, { acknowledgement_reason: "Our old deployment paid this out", paid_no_payout: false });
 
   const { sql, params } = h.queries[0];
-  assert.deepEqual(params, [INCIDENT, "ops@example.com", "Our old deployment paid this out"]);
+  assert.deepEqual(params, [INCIDENT, "ops@example.com", "Our old deployment paid this out", false]);
   assert.match(sql, /UPDATE public\.treasury_incidents/);
   assert.match(sql, /WHERE id = \$1\s+AND acknowledged_at IS NULL/);
-  // The console's grant covers these three columns and nothing else.
+  // The console's grant covers these four columns and nothing else.
   const assigned = [...(sql.match(/SET([\s\S]*?)WHERE/)?.[1] ?? "").matchAll(/(\w+)\s*=/g)].map((match) => match[1]);
-  assert.deepEqual(assigned, ["acknowledged_at", "acknowledged_by", "acknowledgement_reason"]);
+  assert.deepEqual(assigned, ["acknowledged_at", "acknowledged_by", "acknowledgement_reason", "paid_no_payout"]);
+});
+
+// "No, it paid no payout" sends the payouts the transfer paid exactly, as the release door does: that door's key too.
+test("answering that a transfer paid no payout takes the release key, and is recorded with the acknowledgement", async () => {
+  const no = (keys: string[]) => ({ ...acknowledging("an invoice paid by hand"), adminUser: session(keys),
+    body: { reason: "an invoice paid by hand", paid_no_payout: true } });
+  const refused = harness(opened);
+  const denied = await refused.call(ACK, no([ACKNOWLEDGE]));
+  assert.equal(denied.status, 403);
+  assert.deepEqual(refused.order, [], "a refused answer reached the audit trail or the database");
+
+  const h = harness(opened);
+  const reply = await h.call(ACK, no([ACKNOWLEDGE, "custom:payouts.release_repeated"]));
+  assert.equal(reply.status, 200);
+  assert.deepEqual(h.audited[0].after_state, { acknowledgement_reason: "an invoice paid by hand", paid_no_payout: true });
+  assert.deepEqual(h.queries[0].params, [INCIDENT, "ops@example.com", "an invoice paid by hand", true]);
+
+  for (const answer of ["yes", 1, "true"]) {
+    const odd = harness(opened);
+    const malformed = await odd.call(ACK, { ...acknowledging("x"), body: { reason: "x", paid_no_payout: answer } });
+    assert.equal(malformed.status, 400, JSON.stringify(answer));
+    assert.deepEqual(odd.order, []);
+  }
 });
 
 test("an incident that is no longer open is not rewritten, and the operator is told so", async () => {

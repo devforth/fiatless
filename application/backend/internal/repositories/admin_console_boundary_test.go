@@ -180,7 +180,7 @@ func TestAdminConsoleCannotResolveAReconciliationCase(t *testing.T) {
 		}
 	})
 
-	// Control: the runtime role, which resolve-case runs as, does hold the privilege.
+	// Control: the runtime role, which ResolveCase runs as, does hold the privilege.
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		if err := runtime.Session(&gorm.Session{NewDB: true}).
 			Exec("UPDATE outbound_reconciliation_cases SET status = status WHERE false").Error; err != nil {

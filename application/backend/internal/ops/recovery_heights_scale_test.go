@@ -117,14 +117,14 @@ func TestTheSolanaHeightRuleReadsOnlyTheNewestBlocksOnAnyStatistics(t *testing.T
 			t.Fatal(err)
 		}
 		if took := time.Since(started); took > budget {
-			t.Errorf("%s: the accept's and fail-payout's checks took %s, over %s", statistics.name, took, budget)
+			t.Errorf("%s: the accept's and Fail payout's checks took %s, over %s", statistics.name, took, budget)
 		}
 		// 190 of the newest blocks are past the margin: the network counts read, by both doors.
 		if said := strings.Join(blockers, "\n"); strings.Contains(said, "the scanner of solana scale") {
 			t.Errorf("%s: the accept still waits for the scanner: %s", statistics.name, said)
 		}
 		if refusal != nil && strings.Contains(refusal.Message, "the scanner of solana scale") {
-			t.Errorf("%s: fail-payout still waits for the scanner: %s", statistics.name, refusal.Message)
+			t.Errorf("%s: Fail payout still waits for the scanner: %s", statistics.name, refusal.Message)
 		}
 	}
 }

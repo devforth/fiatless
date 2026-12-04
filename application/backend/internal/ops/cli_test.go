@@ -2,6 +2,7 @@ package ops
 
 import (
 	"context"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -57,25 +58,47 @@ func TestEveryRecreateStepForcesTheRecreate(t *testing.T) {
 	}
 }
 
+// One path per action: a command whose action has a console door is gone, and neither the usage nor an operator's
+// page names it.
+func TestACommandWithAConsoleDoorIsGone(t *testing.T) {
+	pages, err := filepath.Glob(filepath.Join("..", "..", "..", "..", "docs", "runbooks", "*"))
+	if err != nil || len(pages) < 10 {
+		t.Fatalf("found %d runbooks (%v)", len(pages), err)
+	}
+	pages = append(pages, filepath.Join("..", "..", "..", "deploy", "production", "production.env.reference"))
+	texts := map[string]string{"the usage": Usage}
+	for _, page := range pages {
+		raw, err := os.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		texts[page] = string(raw)
+	}
+	for _, command := range []string{
+		"clear-halt", "resolve-case", "fail-payout", "release-repeated-payout", "resolve-arrival", "payment-arrivals",
+		"resolve-payment-arrivals", "admit-asset", "enable-asset", "enable-asset-deposit", "enable-asset-withdraw",
+		"bind-treasury", "set-sweep-policy", "remove-sweep-policy", "hold-payout-sends", "release-payout-sends",
+	} {
+		// A route path such as .../clear-halt is the console's door, not the command.
+		named := regexp.MustCompile(`(^|[^\w/-])` + command + `($|[^\w-])`)
+		for source, text := range texts {
+			if named.MatchString(text) {
+				t.Errorf("%s still names %q", source, command)
+			}
+		}
+		err := Run(context.Background(), nil, Dependencies{}, io.Discard, []string{command})
+		if err == nil || !strings.Contains(err.Error(), "unknown command") {
+			t.Errorf("%q still runs: %v", command, err)
+		}
+	}
+}
+
 func TestEveryOperatorActionIsReachableFromATerminal(t *testing.T) {
 	for _, command := range []string{
-		"clear-halt",
-		"resolve-case",
 		"supersede-reorg-case",
 		"settle-payout",
-		"fail-payout",
 		"fail-spent-payout",
 		"settle-spent-payout",
-		"resolve-arrival",
-		"payment-arrivals",
-		"resolve-payment-arrivals",
-		"admit-asset",
-		"enable-asset",
-		"enable-asset-deposit",
-		"enable-asset-withdraw",
-		"bind-treasury",
-		"set-sweep-policy",
-		"remove-sweep-policy",
 		"approve-xrpl-issuer",
 		"history",
 		"history-resume",
@@ -85,9 +108,6 @@ func TestEveryOperatorActionIsReachableFromATerminal(t *testing.T) {
 		"recovery-record-outflow",
 		"recovery-index-floor",
 		"recovery-accept",
-		"hold-payout-sends",
-		"release-payout-sends",
-		"release-repeated-payout",
 		"reanchor",
 		"evm-untraceable-pass",
 		"solana-unreadable-check",
@@ -109,23 +129,10 @@ func TestEveryOperatorActionIsReachableFromATerminal(t *testing.T) {
 func TestEveryFlagIsInTheUsageText(t *testing.T) {
 	// "history" and "recovery-status" are absent deliberately: they take no flags.
 	for _, command := range []string{
-		"clear-halt",
-		"resolve-case",
 		"supersede-reorg-case",
 		"settle-payout",
-		"fail-payout",
 		"fail-spent-payout",
 		"settle-spent-payout",
-		"resolve-arrival",
-		"payment-arrivals",
-		"resolve-payment-arrivals",
-		"admit-asset",
-		"enable-asset",
-		"enable-asset-deposit",
-		"enable-asset-withdraw",
-		"bind-treasury",
-		"set-sweep-policy",
-		"remove-sweep-policy",
 		"approve-xrpl-issuer",
 		"history-resume",
 		"recovery-begin",
@@ -133,9 +140,6 @@ func TestEveryFlagIsInTheUsageText(t *testing.T) {
 		"recovery-record-outflow",
 		"recovery-index-floor",
 		"recovery-accept",
-		"hold-payout-sends",
-		"release-payout-sends",
-		"release-repeated-payout",
 		"reanchor",
 		"evm-untraceable-pass",
 		"solana-unreadable-check",

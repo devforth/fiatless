@@ -34,7 +34,12 @@ export function incidentLine(incident: Pick<Incident, "kind" | "amount" | "symbo
   return { what: `Treasury incident: ${incident.kind.replace(/_/g, " ")}`, amount: size(true) };
 }
 
-// The incident leaves the list only when the backend says it is closed; a refusal is the backend's own words.
-export async function acknowledgeIncident(id: string, reason: string): Promise<void> {
-  await consolePost(`/treasury-incidents/${encodeURIComponent(id)}/acknowledge`, { reason });
+// The kinds whose transfer may have paid a payout by hand: acknowledging one asks whether it did.
+export const ASKS_WAS_IT_A_PAYOUT = new Set(["outside_outflow", "reserved_input_spent"]);
+
+// The incident leaves the list only when the backend says it is closed; a refusal is the backend's own words. A "no"
+// (paidNoPayout) ends the hold the transfer puts on the payouts it pays exactly.
+export async function acknowledgeIncident(id: string, reason: string, paidNoPayout = false): Promise<void> {
+  await consolePost(`/treasury-incidents/${encodeURIComponent(id)}/acknowledge`,
+    paidNoPayout ? { reason, paid_no_payout: true } : { reason });
 }

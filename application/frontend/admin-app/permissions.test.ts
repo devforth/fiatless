@@ -319,9 +319,10 @@ test("duties stay separated: no seeded role administers identity", async () => {
   for (const role of [merchant, observer]) assert.equal(can(role, doorKey("lane_items.return")), false);
   // Counting, crediting a gap and accepting arrivals credit the ledger, and failing a payout frees its amount: no seeded
   // role holds them.
+  // So are the doors that replaced CLI commands (owner, 11-25): security_admin's alone.
   for (const door of [
     "treasury.count", "deposit_gaps.credit", "unrequested_arrivals.decide", "withdrawals.fail_consumed_nonce",
-    "withdrawals.fail",
+    "withdrawals.fail", "payouts.release_repeated", "payouts.hold", "cases.resolve", "scanners.clear_halt",
   ]) {
     for (const role of seeds) assert.equal(can(new Set(role.permissions), doorKey(door)), false, `${role.name} holds ${door}`);
     assert.equal(can(new Set([WILDCARD]), doorKey(door)), true, door);
@@ -589,7 +590,7 @@ test("the catalog covers every registered resource and reads in sidebar order", 
     }
   }
 
-  assert.equal(catalogKeys(catalogInputFromConfig(await liveConfig())).size, 104,
+  assert.equal(catalogKeys(catalogInputFromConfig(await liveConfig())).size, 108,
     "the permission vocabulary changed size without a decision");
 });
 
@@ -615,6 +616,9 @@ test("every door in the vocabulary is a key, and the risky ones are marked", asy
   assert.equal(risk("lane_items.return"), "high");
   assert.equal(risk("withdrawals.fail_consumed_nonce"), "high");
   assert.equal(risk("withdrawals.fail"), "high");
+  for (const door of ["payouts.release_repeated", "payouts.hold", "cases.resolve", "scanners.clear_halt"]) {
+    assert.equal(risk(door), "high", door);
+  }
   assert.equal(risk("reference.read"), "normal");
 });
 

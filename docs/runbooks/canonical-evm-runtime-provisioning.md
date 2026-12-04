@@ -37,8 +37,8 @@ enable a mainnet network.
 - `EVM_OUTBOUND_ENABLED` composes payouts on mainnet as on testnet, and the
   sweep lane composes with no setting; a network's Auto sweep is its only
   off, and payouts with it off draw on a treasury you fund yourself. Sweep
-  policies are set on the network's page in the console or with
-  `fiatless set-sweep-policy` (`listing-a-token.md`, Sweeping). Canonical provisioning occurs before
+  policies are set on the network's page in the console
+  (`listing-a-token.md`, Sweeping). Canonical provisioning occurs before
   wallet allocation is composed. The admitted task set must contain only the
   exact `canonical-evm-*` plan described below.
 - A misconfigured network is left out, not fatal: the process starts with every
@@ -342,14 +342,11 @@ than one namespace, more than one index-0 wallet, or any mismatch is a stop
 condition. Startup enforces the same comparison transactionally.
 
 The network's first start writes this row from the configured seed. Before
-funding the treasury, derive index 0 with two independent tools and run
-`fiatless bind-treasury -network <network_id> -address <treasury_address>
--operator <you> -reason "<why>"` in the api container. It prints `the
-<network> treasury was already bound to <address>; nothing changed` when the
-stored treasury is the one your tools derived, and refuses otherwise. On a
-network no start has bound yet, such as a dynamic one before the restart that
-composes it, the same command binds the address itself, audited. Never insert
-the row by hand.
+funding the treasury, derive index 0 with two independent tools and compare it
+with the treasury the console shows for the network
+([signer-binding-provisioning.md](signer-binding-provisioning.md#check-a-treasury-before-you-fund-it)).
+A dynamic network is bound at the restart that composes it. Never insert the
+row by hand.
 
 The doors for a scanner waiting on its node work on a dynamic network as on
 Ethereum and BSC: `fiatless reanchor` ("A gap no node you can reach serves" in
@@ -826,7 +823,7 @@ keeps trying may run out of memory each time.
    same timeout. The one that fails, drops the connection or answers hundreds of
    MB is it. Ask a node you can afford to restart.
 3. Pass it, on any EVM network (Ethereum, BSC or a dynamic one, section 2A),
-   inside the deployment as `clear-halt` is run:
+   in the `api` container:
 
    ```bash
    fiatless evm-untraceable-pass -network <network UUID> [-blocks <n>] -tx <hash>[,<hash>] \
@@ -1259,10 +1256,10 @@ During the controlled window:
 4. apply migrations with checksums and inspect the runtime-identity and
    allowlist-revision objects for zero
    implicit binding rows;
-5. check each EVM network's signer binding once its first start writes it, or
-   bind it first with `fiatless bind-treasury` (section 2A; for Ethereum and
-   BSC as [mainnet-launch-checklist.md](mainnet-launch-checklist.md)
-   section 4 runs it); every network's identity, native asset, allowlist
+5. check each EVM network's signer binding once its first start writes it
+   (section 2A; for Ethereum and BSC as
+   [mainnet-launch-checklist.md](mainnet-launch-checklist.md)
+   section 4 checks it); every network's identity, native asset, allowlist
    revision and policy come from its first start (section 4); never rely on a
    testnet `202 pending_restart` result;
 6. verify each binding row and any existing wallet namespace exactly match
@@ -1302,7 +1299,7 @@ was signed; nothing rebuilds or re-signs it. The reconciliation tasks,
   leg's exact signed hash, in any state but `reverted`, the leg returns to
   `broadcast` and settles as usual, even if its case already waits in
   `operator_attention` or, for a payout, an operator closed it with
-  `fiatless resolve-case`; an escalated payout case then closes with a worker
+  Resolve in the console's Cases; an escalated payout case then closes with a worker
   audit row, and a closed one stays as the operator left it. A case escalated
   because its persisted evidence is invalid stays with the operator.
 - **Byte-exact resend of an evicted leg.** A `broadcast` leg the scanner has
@@ -1372,7 +1369,7 @@ row, shown on the console Reconciliation page, for a payout, a sweep or a gas
 top-up alike (a sweep's case is a payout case, with the same steps and doors).
 A flag moves no money: the holds and the address's nonce lane stay held,
 settlement never waits on it, and it closes itself when the exact bytes land.
-`fiatless resolve-case` closes a payout's case after review but releases
+Resolve in the console's Cases closes a payout's case after review but releases
 nothing: the lane keeps resending the payout's bytes while its nonce is
 unconsumed and settles it when they land. A nonce proven consumed means the
 leg's own bytes can never land, and that proof is what releases it:

@@ -81,7 +81,7 @@ func TestAnEVMNetworkThatCannotComposeIsLeftOutAndTheOtherScans(t *testing.T) {
 			 WHERE blockchain_id = ?`, networks.failing).Error; err != nil {
 			t.Fatalf("halt the failing network: %v", err)
 		}
-		// Kept as a running process keeps it: composed, its scanner refusing the checkpoint until clear-halt.
+		// Kept as a running process keeps it: composed, its scanner refusing the checkpoint until Clear halt.
 		restarted := networks.boot(t, nil)
 		if err := restarted.Provision(context.Background()); err != nil {
 			t.Fatalf("a halted network stopped the restart: %v", err)
@@ -94,7 +94,7 @@ func TestAnEVMNetworkThatCannotComposeIsLeftOutAndTheOtherScans(t *testing.T) {
 		}
 		live, ok := taskNamed(restarted.Tasks(), "canonical-evm-live-"+networks.failing.String())
 		if !ok {
-			t.Fatal("the halted network schedules no live scanner, so clear-halt could not resume it")
+			t.Fatal("the halted network schedules no live scanner, so Clear halt could not resume it")
 		}
 		if err := live.Do(context.Background()); !errors.Is(err, scan.ErrHalted) {
 			t.Fatalf("the halted network's scan = %v, want the scanner's refusal", err)

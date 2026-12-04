@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -73,23 +74,43 @@ func haltedCheckpoint(t *testing.T, db *gorm.DB) (uuid.UUID, uuid.UUID) {
 	return checkpointID, blockchainID
 }
 
+const clearHaltReason = "reorg reconciled manually; chain re-verified from block 1"
+
+// The console's row for a decision on target, and the door that sends it.
+func consoleDoor(t *testing.T, db *gorm.DB, action, targetType, target string, after map[string]any) ConsoleDoor {
+	t.Helper()
+	reason, _ := after["reason"].(string)
+	return ConsoleDoor{Operator: "operator:console", Reason: reason,
+		ConsoleAuditEventID: testutil.ConsoleAuditEvent(t, db, action, targetType, target, after)}
+}
+
+func clearHaltDoor(t *testing.T, db *gorm.DB, network uuid.UUID, reason string) ClearHaltRequest {
+	t.Helper()
+	return ClearHaltRequest{NetworkID: network, ConsoleDoor: consoleDoor(t, db, clearHaltConsoleAction, "blockchain",
+		network.String(), map[string]any{"reason": reason})}
+}
+
+func requireDoorRefusal(t *testing.T, err error, code string) {
+	t.Helper()
+	var refusal *DoorRefusal
+	if !errors.As(err, &refusal) || refusal.Code != code {
+		t.Fatalf("door = %v, want the %s refusal", err, code)
+	}
+}
+
+// The person the console's row names clears the halt; the audit row keeps the halt it replaced, the key and the row.
 func TestClearHaltReturnsAChainToServiceWithAuditEvidence(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	checkpointID, blockchainID := haltedCheckpoint(t, db)
+	request := clearHaltDoor(t, db, blockchainID, clearHaltReason)
 
-	result, err := ClearHalt(context.Background(), db, ClearHaltRequest{
-		CheckpointID: checkpointID,
-		Operator:     "oncall@example.com",
-		Reason:       "reorg reconciled manually; chain re-verified from block 1",
-	})
+	result, err := ClearHalt(context.Background(), db, request)
 	if err != nil {
 		t.Fatalf("clear halt: %v", err)
 	}
-	if result.HaltReason != "reorg deeper than policy" {
-		t.Fatalf("result must report the halt it discarded, got %q", result.HaltReason)
-	}
-	if result.BlockchainID != blockchainID {
-		t.Fatalf("result names chain %s, want %s", result.BlockchainID, blockchainID)
+	if result.HaltReason != "reorg deeper than policy" || result.NetworkID != blockchainID ||
+		result.By != "owner@example.test" || result.ConsoleAuditEventID != request.ConsoleAuditEventID {
+		t.Fatalf("result = %+v, want the halt it discarded, the network and the person", result)
 	}
 
 	var cleared int64
@@ -107,40 +128,38 @@ func TestClearHaltReturnsAChainToServiceWithAuditEvidence(t *testing.T) {
 	if err := db.Raw(`
 		SELECT count(*) FROM audit_events
 		 WHERE id = ? AND actor_type = 'admin_user'
-		   AND actor_id = 'oncall@example.com'
+		   AND actor_id = 'owner@example.test'
 		   AND action = 'chain_sync_checkpoint.clear_halt'
 		   AND target_type = 'chain_sync_checkpoint' AND target_id = ?
 		   AND before_state->>'halt_reason' = 'reorg deeper than policy'
 		   AND before_state->>'last_error' = 'reorg depth 12 exceeds 6 confirmations'
 		   AND after_state->>'halt_reason' IS NULL
-		   AND metadata->>'reason' LIKE 'reorg reconciled manually%'
+		   AND metadata->>'reason' = ? AND metadata->>'api_key' = 'operator:console'
+		   AND metadata->>'console_audit_event_id' = ?
 		   AND metadata->>'blockchain_id' = ?
-		   AND occurred_at IS NOT NULL
-	`, result.AuditEventID, checkpointID.String(), blockchainID.String()).Scan(&audited).Error; err != nil {
+	`, result.AuditEventID, checkpointID.String(), clearHaltReason, request.ConsoleAuditEventID.String(),
+		blockchainID.String()).Scan(&audited).Error; err != nil {
 		t.Fatal(err)
 	}
 	if audited != 1 {
-		t.Fatal("the clear-halt action left no usable audit evidence")
+		t.Fatal("the Clear halt action left no usable audit evidence")
 	}
 }
 
 func TestClearHaltRefusesWhenThereIsNothingToClear(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	checkpointID, _ := haltedCheckpoint(t, db)
+	checkpointID, blockchainID := haltedCheckpoint(t, db)
 	testutil.MustExec(t, db, `
 		UPDATE chain_sync_checkpoints
 		   SET halted_at = NULL, halt_reason = NULL, last_error = NULL
 		 WHERE id = ?`, checkpointID)
 
-	_, err := ClearHalt(context.Background(), db, ClearHaltRequest{
-		CheckpointID: checkpointID, Operator: "oncall@example.com", Reason: "speculative",
-	})
-	if !errors.Is(err, ErrNotHalted) {
-		t.Fatalf("clearing a running checkpoint must refuse, got %v", err)
-	}
+	_, err := ClearHalt(context.Background(), db, clearHaltDoor(t, db, blockchainID, "speculative"))
+	requireDoorRefusal(t, err, NetworkNotHalted)
 
 	var events int64
-	if err := db.Raw(`SELECT count(*) FROM audit_events`).Scan(&events).Error; err != nil {
+	if err := db.Raw(`SELECT count(*) FROM audit_events WHERE action NOT LIKE 'admin_console.%'`).
+		Scan(&events).Error; err != nil {
 		t.Fatal(err)
 	}
 	if events != 0 {
@@ -150,7 +169,7 @@ func TestClearHaltRefusesWhenThereIsNothingToClear(t *testing.T) {
 
 func TestClearHaltRefusesWhileAScannerHoldsTheLease(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	checkpointID, _ := haltedCheckpoint(t, db)
+	checkpointID, blockchainID := haltedCheckpoint(t, db)
 	// A generous lease: a short one can expire during setup under parallel runs and turn a refusal into a flake.
 	testutil.MustExec(t, db, `
 		UPDATE chain_sync_checkpoints
@@ -158,12 +177,8 @@ func TestClearHaltRefusesWhileAScannerHoldsTheLease(t *testing.T) {
 		       lease_expires_at = clock_timestamp() + interval '30 minutes'
 		 WHERE id = ?`, checkpointID)
 
-	_, err := ClearHalt(context.Background(), db, ClearHaltRequest{
-		CheckpointID: checkpointID, Operator: "oncall@example.com", Reason: "racing the scanner",
-	})
-	if !errors.Is(err, ErrLeaseHeld) {
-		t.Fatalf("clearing under a live lease must refuse, got %v", err)
-	}
+	_, err := ClearHalt(context.Background(), db, clearHaltDoor(t, db, blockchainID, "racing the scanner"))
+	requireDoorRefusal(t, err, ScannerLeaseHeld)
 
 	var stillHalted int64
 	if err := db.Raw(`
@@ -176,25 +191,54 @@ func TestClearHaltRefusesWhileAScannerHoldsTheLease(t *testing.T) {
 	}
 }
 
-func TestClearHaltRequiresAnAccountableOperatorAndReason(t *testing.T) {
+// The person is read from the console's row, never taken from the key: a row that records anything else clears nothing,
+// and one row clears one halt.
+func TestClearHaltTakesThePersonFromTheConsolesOwnRow(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	checkpointID, _ := haltedCheckpoint(t, db)
-
-	for _, request := range []ClearHaltRequest{
-		{CheckpointID: checkpointID, Operator: "", Reason: "why"},
-		{CheckpointID: checkpointID, Operator: "  ", Reason: "why"},
-		{CheckpointID: checkpointID, Operator: "oncall", Reason: ""},
-		{CheckpointID: uuid.Nil, Operator: "oncall", Reason: "why"},
+	checkpointID, blockchainID := haltedCheckpoint(t, db)
+	reason := map[string]any{"reason": clearHaltReason}
+	door := func(event uuid.UUID) ClearHaltRequest {
+		return ClearHaltRequest{NetworkID: blockchainID, ConsoleDoor: ConsoleDoor{Operator: "operator:console",
+			Reason: clearHaltReason, ConsoleAuditEventID: event}}
+	}
+	for name, tc := range map[string]struct {
+		request ClearHaltRequest
+		want    string
+	}{
+		"no console row": {door(uuid.Nil), "console audit event are required"},
+		"no such row":    {door(uuid.New()), "does not exist"},
+		"another door": {door(testutil.ConsoleAuditEvent(t, db, resolveCaseConsoleAction, "blockchain",
+			blockchainID.String(), reason)), "is not this console decision"},
+		"another network": {door(testutil.ConsoleAuditEvent(t, db, clearHaltConsoleAction, "blockchain",
+			uuid.NewString(), reason)), "records another decision"},
+		"another reason": {door(testutil.ConsoleAuditEvent(t, db, clearHaltConsoleAction, "blockchain",
+			blockchainID.String(), map[string]any{"reason": "x"})), "records another decision"},
 	} {
-		if _, err := ClearHalt(context.Background(), db, request); err == nil {
-			t.Fatalf("accepted an unaccountable request: %+v", request)
+		if _, err := ClearHalt(context.Background(), db, tc.request); !errors.Is(err, ErrInvalidConsoleDoor) ||
+			!strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%s: clear halt = %v, want a refusal saying %q", name, err, tc.want)
 		}
+	}
+	aged := approvalConsoleRow(t, db, clearHaltConsoleAction, blockchainID.String(), reason, 10*time.Minute)
+	if _, err := ClearHalt(context.Background(), db, door(aged)); err == nil ||
+		!strings.Contains(err.Error(), "not from the last few minutes") {
+		t.Fatalf("an old console row = %v, want it refused", err)
+	}
+
+	once := door(testutil.ConsoleAuditEvent(t, db, clearHaltConsoleAction, "blockchain", blockchainID.String(), reason))
+	if _, err := ClearHalt(context.Background(), db, once); err != nil {
+		t.Fatalf("clear halt: %v", err)
+	}
+	testutil.MustExec(t, db, `UPDATE chain_sync_checkpoints SET halted_at = clock_timestamp(),
+		halt_reason = 'halted again' WHERE id = ?`, checkpointID)
+	if _, err := ClearHalt(context.Background(), db, once); err == nil || !strings.Contains(err.Error(), "already used") {
+		t.Fatalf("the same console row a second time = %v, want it refused", err)
 	}
 }
 
 func TestClearedHaltIsClaimableAgain(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	checkpointID, _ := haltedCheckpoint(t, db)
+	checkpointID, blockchainID := haltedCheckpoint(t, db)
 
 	claimable := func() int64 {
 		t.Helper()
@@ -214,9 +258,7 @@ func TestClearedHaltIsClaimableAgain(t *testing.T) {
 		t.Fatal("fixture is not actually halted, so this test proves nothing")
 	}
 
-	if _, err := ClearHalt(context.Background(), db, ClearHaltRequest{
-		CheckpointID: checkpointID, Operator: "oncall@example.com", Reason: "verified",
-	}); err != nil {
+	if _, err := ClearHalt(context.Background(), db, clearHaltDoor(t, db, blockchainID, "verified")); err != nil {
 		t.Fatalf("clear halt: %v", err)
 	}
 	if claimable() != 1 {

@@ -110,6 +110,22 @@ var operatorOperationBodies = map[string]openAPIBodies{
 	"failPayout": {request: failPayoutRequest{}, responses: map[string]any{
 		"200": ops.FailedPayout{}, "409": refusalBody{},
 	}},
+	"releaseRepeatedPayout": {request: consoleDoorRequest{}, responses: map[string]any{
+		"200": ops.ReleasedRepeatedPayout{}, "409": refusalBody{},
+	}},
+	"getPayoutSends": {responses: map[string]any{"200": ops.PayoutSends{}}},
+	"setPayoutSends": {request: payoutSendsRequest{}, responses: map[string]any{
+		"200": ops.PayoutSends{}, "409": refusalBody{},
+	}},
+	"resolveCase": {request: resolveCaseRequest{}, responses: map[string]any{
+		"200": ops.ResolveCaseResult{}, "409": refusalBody{},
+	}},
+	"clearNetworkHalt": {request: consoleDoorRequest{}, responses: map[string]any{
+		"200": ops.ClearHaltResult{}, "409": refusalBody{},
+	}},
+	"setAssetCapability": {request: assetCapabilityRequest{}, responses: map[string]any{
+		"200": ops.AssetCapabilities{}, "409": refusalBody{},
+	}},
 	"getPayoutApproval": {responses: map[string]any{"200": payoutApprovalSettings{}}},
 	"setPayoutApproval": {request: setPayoutApprovalRequest{}, responses: map[string]any{"200": payoutApprovalSettings{}}},
 	"approvePayout": {request: decidePayoutRequest{}, responses: map[string]any{

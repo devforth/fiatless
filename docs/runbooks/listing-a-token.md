@@ -2,14 +2,14 @@
 
 Adding a token is two audited operator actions, in this order. Listing an
 asset decides what this deployment will accept and pay out, so a person makes
-that decision, at the CLI or in the console, which drives the same two actions
-through the routes in [From the console](#from-the-console). Both work the
-same on mainnet and testnet. On mainnet an enabled token is accepted and paid
-out at once: check its contract on the issuer's own page before you enable it.
+that decision in the console, which drives both actions through the routes in
+[From the console](#from-the-console). Both work the same on mainnet and
+testnet. On mainnet an enabled token is accepted and paid out at once: check
+its contract on the issuer's own page before you enable it.
 
 ```
-admit-asset   →  the runtime can DECODE the token. Nothing may move it.
-enable-asset  →  the token becomes usable, per capability.
+admit   →  the runtime can DECODE the token. Nothing may move it.
+enable  →  the token becomes usable, per capability.
 ```
 
 Both record an `audit_events` row naming you and your reason.
@@ -18,11 +18,11 @@ Both record an `audit_events` row naming you and your reason.
 
 You need:
 
-- the **network id** of the network (`SELECT id, name, network FROM blockchains`);
+- the **network** it lives on;
 - the token's **contract address** — the base58check address on Tron, the
-  0x address on EVM, the mint on Solana (plus its token program id);
+  0x address on EVM, the mint on Solana;
 - its **decimals**, from the token itself, not from a listing site (the
-  command reads them from the contract and refuses any other number);
+  console reads them from the contract and refuses any other number);
 - the **ledger coin** it settles as, by code (`SELECT code, name FROM coins`);
 - a canonical scanner that is running for that chain. Activation records the
   position it was verified at, and a halted or unscanned chain has no honest
@@ -33,7 +33,7 @@ forever: what names a `chain_assets` row is immutable, and allowlist revisions
 cannot be deleted, only superseded. A wrong address means a superseding
 revision and a permanent record of the mistake.
 
-A wrong `-decimals` would scale every amount of the token, so the CLI asks the
+Wrong decimals would scale every amount of the token, so the console asks the
 token and refuses any other number (step 1). The launch checklist's tokens, as
 their contracts answered `name()`, `symbol()` and `decimals()` on 2026-10-13:
 
@@ -68,45 +68,23 @@ held as above.
 
 ## 1. Admit
 
-```sh
-fiatless admit-asset \
-  -network <network-uuid> \
-  -standard tron_trc20 \
-  -contract <address> \
-  -decimals 6 \
-  -coin USDT \
-  -operator <you> \
-  -reason "<why this token, and who asked>"
-```
-
-Supported standards are `evm_erc20`, `tron_trc20` and `solana_spl` (a Solana
-asset also needs `-token-program`). Token-2022 mints are refused by name
-rather than admitted under a binding that cannot key them.
-
-Before it publishes anything the command reads the contract's `decimals()`
-(a Solana mint's decimals) through the network's own node, from the same
-environment the server reads: `ETHEREUM_NODE_URL`, `BSC_NODE_URL`,
-`TRON_NODE_ADDRESS` (with `TRON_NODE_TLS` and `TRON_API_KEY`) or
-`SOLANA_NODE_URL`. Run it where those are set, such as inside the `api`
-container. It first proves the node serves that network, as the server does
-at startup. It lists nothing and names the cause when:
-
-- `-decimals` differs from what the contract reports ("decimals do not match
-  the token contract"). BSC's USDT and USDC have 18 decimals, Tron's and
-  Ethereum's 6: correct the number, never the contract;
-- the contract cannot be read ("the token contract could not be read"): no
-  node is configured for the network, the node serves another network, no
-  token answers at the address, or the node did not answer. Fix the cause and
-  run it again.
-
-A dynamic EVM network has no reader at the CLI, so its tokens are listed from
-the console.
+On the console's **Assets** page, press **Add token** (it takes
+`custom:blockchains.configure`, which the operator role holds), choose the
+network and paste the contract (on Solana the mint). The console asks the
+token itself for its decimals, symbol and name through the network's own
+node; choose the ledger coin it settles as and give a reason. Supported
+standards are `evm_erc20`, `tron_trc20` and `solana_spl`. Token-2022 mints are
+refused by name rather than admitted under a binding that cannot key them.
+It lists nothing and names the cause when the contract cannot be read: no
+node is configured for the network, the node serves another network, no
+token answers at the address, or the node did not answer. Fix the cause and
+add it again.
 
 This publishes a new allowlist revision containing every asset already live
 plus this one — a manifest is a complete snapshot, not a delta — and creates
 the asset in `pending_validation` with deposit, withdraw and sweep all off.
-Running it twice is safe: the second run reports the asset was already
-admitted and publishes nothing. It never holds up a block the scanner is
+Adding it twice is safe: the second answer says it was already admitted and
+publishes nothing. It never holds up a block the scanner is
 committing; instead, while it runs, the scanner starts no new block: the block
 in flight finishes, the admission waits up to five seconds for it, and the
 scanner carries on at its first tick after the admission ends, at most ten
@@ -117,41 +95,31 @@ deadlock, or another admission that published after it began) rolls it back
 whole and it runs again after a short random pause, up to three attempts. A
 busy network is no reason to retry it by hand. Only an admission that says it
 gave up after three attempts, or that a scanner holds a live checkpoint lease
-(one block read outlasted the five seconds), needs running again.
-
-The command prints the **chain asset id**. You need it for step 2.
+(one block read outlasted the five seconds), needs adding again.
 
 ## 2. Enable
 
-Only after you have satisfied yourself the token is what it claims to be.
+Only after you have satisfied yourself the token is what it claims to be: in
+the **Assets** panel of its network's page, **Enable** the pending asset,
+choose Deposits, Payouts or both, and say how you verified it (explorer,
+issuer, ticket) and why it is safe to activate.
 
-```sh
-fiatless enable-asset \
-  -network <network-uuid> \
-  -asset <chain-asset-uuid> \
-  -deposit -withdraw \
-  -verified-by "<how you verified: explorer, issuer, ticket>" \
-  -operator <you> \
-  -reason "<why it is safe to activate>"
-```
-
-Grant only the capabilities you mean: `-deposit`, `-withdraw`. One left off
-can be turned on later with `enable-asset-deposit` or `enable-asset-withdraw`,
-since `enable-asset` refuses an active asset. Sweeping is not granted here; see
-[Sweeping](#sweeping). The command reads the chain's own ingested position and
-records it as the verification point, so the asset always carries the real
-chain position it was approved at.
+Grant only the capabilities you mean. One left off is turned on later with the
+token's switch in the same panel ([Turning a token off](#turning-a-token-off)).
+Sweeping is not granted here; see [Sweeping](#sweeping). The door reads the
+chain's own ingested position and records it as the verification point, so
+the asset always carries the real chain position it was approved at.
 
 It refuses when the asset was never admitted, when it is already active, when
-it is quarantined or rejected (no command returns such an asset to pending:
-admitting it again changes nothing), and when the chain is halted or has
+it is quarantined or rejected (nothing returns such an asset to pending:
+adding it again changes nothing), and when the chain is halted or has
 ingested nothing.
 
 Admission already decodes the token, so a payment of it to a customer address
 that did not request it, made while you were verifying, is recorded and
 credited to nobody. Within a minute of enabling, the next deposit
 reconciliation cycle raises each such address as an `UnrequestedArrivalsOpen`
-incident; decide it with `resolve-arrival` as that alert's section says.
+incident; decide it in the console's Cases (Arrivals) as that alert's section says.
 
 No restart, and the network never closes. Admission moves the network's
 checkpoint to the new revision in its own transaction, and the running scanner
@@ -178,17 +146,17 @@ On the running backend, `GET /api/v1/assets?network=<code or blockchain-uuid>` l
 the token with `deposit` and `withdraw` on once it is enabled.
 
 In the operator console the asset appears in the **Assets** panel of its
-network's page (Blockchains → the network), where a pending asset is enabled,
-and as a token on its coin's page; its admission and activation appear in
-**Audit Events**.
+network's page (Blockchains → the network), where a pending asset is enabled
+and an active token's deposits and payouts are switched, and as a token on its
+coin's page; its admission and activation appear in **Audit Events**.
 
 ## From the console
 
 The backend mounts three operator routes (scope `admin:chains`,
-`server/router.go`) that run the same two actions as the CLI, under the same
-`audit_events` rows, on mainnet as on testnet. As at the CLI, **decimals come
-from the contract**: the route asks the token itself and refuses a request that
-disagrees, so nobody types a number a listing site got wrong.
+`server/router.go`) that run the two actions, each under its `audit_events`
+rows, on mainnet as on testnet. **Decimals come from the contract**: the route
+asks the token itself and refuses a request that disagrees, so nobody types a
+number a listing site got wrong.
 
 The flow is describe → choose the coin → admit → enable. No restart: the
 scanner adopts the new revision before it reads its next block.
@@ -198,8 +166,8 @@ about: **EVM** (`evm_erc20`, every network the process runs, built-in or
 dynamic), **Tron** (`tron_trc20`) and **Solana** (`solana_spl`; you type the
 mint, the chain supplies the token program). **XRPL** and **Bitcoin** have no
 describer and answer 409 `no_describer`: an XRPL issued currency is an
-issuer plus a currency code, approved and admitted at the CLI above, and
-Bitcoin has no tokens.
+issuer plus a currency code, not a contract a node describes, and Bitcoin has
+no tokens.
 
 1. **Describe.** `GET /api/v1/networks/{network_id}/assets/describe?contract=<address>`
    asks the contract for `decimals()`, `symbol()` and `name()` over the
@@ -280,9 +248,8 @@ Bitcoin has no tokens.
    halted; wait for a block or clear the halt.
    An asset that was never admitted is a 404; one already active is 409
    `already_active`; a quarantined or rejected one is 409 `asset_not_pending`
-   (admitting it again changes nothing). As from the CLI, what customers were
-   paid of it while it was pending is raised as `UnrequestedArrivalsOpen`
-   within a minute.
+   (admitting it again changes nothing). What customers were paid of it while
+   it was pending is raised as `UnrequestedArrivalsOpen` within a minute.
 
 Every refusal answers the API's error envelope: a stable `error.code` and a sentence, `error.message`, saying what to do.
 
@@ -299,18 +266,8 @@ policy comes first, because it pays the token transfer's fee, and it cannot be
 removed while a token policy on the network remains. Quarantine removes an
 asset's policy.
 
-The CLI sets and removes policies too, in the `api` container as for
-`admit-asset` (a command reads the server's environment and does not run
-without `WEBHOOK_SIGNING_KEY`).
-It runs the console door's checks, a reason of 1 to 200 printable characters
-included, and records the same `audit_events` row, naming you as `cli:<you>`
-and your reason:
-
-```bash
-fiatless set-sweep-policy -asset <chain-asset-uuid> -minimum <amount> -retain 0 \
-  -operator <you> -reason "<why this asset is swept>"
-fiatless remove-sweep-policy -asset <chain-asset-uuid> -operator <you> -reason "<why it stops>"
-```
+Each change takes a reason of 1 to 200 printable characters and records an
+`audit_events` row naming you and the reason.
 
 A policy set, changed or removed applies at the planner's next pass, with no
 restart. A sweep already queued keeps the amounts it was planned with; the next
@@ -323,8 +280,25 @@ sweeps by its own minimum and takes no policy.
 
 ## Turning a token off
 
-There is no `disable-asset` yet. Closing an asset is a quarantine decision with
-its own consequences for in-flight withdrawals, and it is not yet implemented —
-if you need it now, an operator with schema-owner access must set
-`chain_assets.state` and clear the capability flags by hand, and should
-record why in `audit_events` in the same transaction.
+An active token's **Deposits** and **Payouts** switches, in the Assets panel of
+its network's page, turn either off and on again with a reason (the same
+`custom:blockchains.configure` key; each change records
+`chain_asset.capability` in `audit_events`). The network's own coin has no
+switches: it pays every fee there. To stop every send at once, payouts,
+sweeps and gas top-ups, use **Hold sends** on Payouts
+([backup-restore-and-pitr.md](backup-restore-and-pitr.md#holding-payout-sends-for-a-planned-backup)).
+
+- **Deposits off.** No new address may request the token. An address made for
+  every asset keeps taking it only if it already received it, and an address
+  that requested it keeps taking it, so their payments still credit and sweep.
+  A payment of it to any other customer address is held as an unrequested
+  arrival in Cases: accept it once deposits are on again, or dismiss it.
+- **Payouts off.** New payouts of it are refused, and queued ones wait for an
+  operator (the API names them `needs_operator`) until it is turned on again or
+  each is failed. It refuses, changing nothing, while a payout of the token is
+  being signed: try again once it is sent.
+
+Closing an asset for good is a quarantine decision with its own consequences
+for in-flight withdrawals, and it is not implemented: an operator with
+schema-owner access must set `chain_assets.state` by hand, and should record
+why in `audit_events` in the same transaction.

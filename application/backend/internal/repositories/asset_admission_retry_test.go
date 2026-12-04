@@ -11,6 +11,7 @@ import (
 	"fiatless/internal/assets"
 	"fiatless/internal/chainsync/provisioning"
 	"fiatless/internal/ledger"
+	"fiatless/internal/models"
 	"fiatless/internal/ops"
 	"fiatless/internal/testutil"
 
@@ -27,11 +28,13 @@ func (f admissionFixture) coinCode(t *testing.T) string {
 	return code
 }
 
-func (f admissionFixture) cliAdmit(db *gorm.DB, output *strings.Builder, contract, coin string) error {
-	return ops.Run(context.Background(), db, ops.Dependencies{TokenReaders: testutil.TokenContract{Decimals: 6}.Readers},
-		output, []string{"admit-asset",
-			"-network", f.blockchainID.String(), "-standard", "evm_erc20", "-contract", contract, "-decimals", "6",
-			"-coin", coin, "-operator", "operator:test", "-reason", "listing test"})
+// The console's Add token admission, as the api's runtime role runs it; the revision it published.
+func (f admissionFixture) consoleAdmit(db *gorm.DB, contract, coin string) (int64, error) {
+	result, err := ops.AdmitAsset(context.Background(), db, ops.AdmitAssetRequest{
+		BlockchainID: f.blockchainID, Standard: models.AssetStandardEVMERC20, Contract: contract, Decimals: 6,
+		Describer: testutil.TokenContract{Decimals: 6}, Coin: coin, Operator: "operator:console", Reason: "listing test",
+	})
+	return result.Revision, err
 }
 
 func (f admissionFixture) erc20Admission(t *testing.T, contract string) provisioning.AdmitAsset {
@@ -46,7 +49,7 @@ func (f admissionFixture) erc20Admission(t *testing.T, contract string) provisio
 	}
 }
 
-// The CLI's transaction began, then reached the network lock only after another admission published: it reads that
+// The console's admission began, then reached the network lock only after another admission published: it reads that
 // revision under the lock and admits on top of it.
 func TestAnAdmissionThatBeganBeforeAnotherPublishedAdmitsOnTopOfIt(t *testing.T) {
 	t.Parallel()
@@ -64,34 +67,36 @@ func TestAnAdmissionThatBeganBeforeAnotherPublishedAdmitsOnTopOfIt(t *testing.T)
 		t.Fatal(err)
 	}
 
-	var output strings.Builder
-	cli := make(chan error, 1)
+	type admitted struct {
+		revision int64
+		err      error
+	}
+	console := make(chan admitted, 1)
 	go func() {
-		cli <- f.cliAdmit(slow, &output, "0x00000000000000000000000000000000000a77a1", coin)
+		revision, err := f.consoleAdmit(slow, "0x00000000000000000000000000000000000a77a1", coin)
+		console <- admitted{revision, err}
 	}()
 	select {
 	case <-reached:
-	case err := <-cli:
-		t.Fatalf("the CLI admission ended before the network lock: %v", err)
+	case done := <-console:
+		t.Fatalf("the console's admission ended before the network lock: %v", done.err)
 	}
 	if _, err := provisioning.AdmitCanonicalAsset(context.Background(), runtimeRoleDB(t, f.db),
 		f.erc20Admission(t, "0x00000000000000000000000000000000000a77a2"), admissionERC20Binding()); err != nil {
 		t.Fatalf("the later admission: %v", err)
 	}
 	close(proceed)
-	if err := <-cli; err != nil {
-		t.Fatalf("an admission that began before another published was refused: %v", err)
-	}
-	if !strings.Contains(output.String(), "at allowlist revision 3") {
-		t.Fatalf("CLI output %q, want the asset admitted at revision 3", output.String())
+	if done := <-console; done.err != nil || done.revision != 3 {
+		t.Fatalf("an admission that began before another published = revision %d, %v; want revision 3", done.revision,
+			done.err)
 	}
 	if got := f.checkpointRevision(t, checkpoint); got != 3 {
 		t.Fatalf("checkpoint revision = %d, want 3", got)
 	}
 }
 
-// A scanner tick holds the checkpoint lease for a moment; the CLI waits it out as the console does.
-func TestTheCLIAdmissionWaitsOutAScannerTick(t *testing.T) {
+// A scanner tick holds the checkpoint lease for a moment; the console's admission waits it out.
+func TestTheConsolesAdmissionWaitsOutAScannerTick(t *testing.T) {
 	t.Parallel()
 	f := newAdmissionFixture(t)
 	checkpoint := f.seedCheckpoint(t, "live:evm:canonical:v1")
@@ -109,10 +114,9 @@ func TestTheCLIAdmissionWaitsOutAScannerTick(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var output strings.Builder
-	if err := f.cliAdmit(runtimeRoleDB(t, f.db), &output, "0x00000000000000000000000000000000000a77b1",
+	if _, err := f.consoleAdmit(runtimeRoleDB(t, f.db), "0x00000000000000000000000000000000000a77b1",
 		f.coinCode(t)); err != nil {
-		t.Fatalf("the CLI did not wait out a scanner tick: %v", err)
+		t.Fatalf("the admission did not wait out a scanner tick: %v", err)
 	}
 	var adoptedAt time.Time
 	if err := f.db.Raw(`SELECT updated_at FROM chain_sync_checkpoints WHERE id = ?`, checkpoint).

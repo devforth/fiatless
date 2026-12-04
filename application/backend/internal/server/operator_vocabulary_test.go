@@ -25,7 +25,7 @@ func TestTheOperatorSpecSpeaksOneVocabulary(t *testing.T) {
 		"RateProviderStatus.last_attempt_at", "RateProviderStatus.last_success_at", "RateProviderStatus.next_poll_at",
 		"RateObservation.source_updated_at", "RateObservation.received_at", "TreasuryCustody.read_at",
 		"LeftAtTheOldTreasury.read_at", "Sweep.created_at", "Sweep.completed_at", "SweepAssets.last_sweep_at",
-		"SweepAsset.updated_at", "BitcoinFlow.observed_at",
+		"SweepAsset.updated_at", "BitcoinFlow.observed_at", "ClearedHalt.halted_at",
 	}
 	var leaks []string
 	for path := range spec["paths"].(map[string]any) {

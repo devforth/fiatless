@@ -548,7 +548,7 @@ func requirePublishedSweepMatchesPolicy(
 	t.Fatalf("the native asset on %s is missing from the public listing entirely", networkID)
 }
 
-// The binding the chain's own seed derives, as its first start or bind-treasury would write it.
+// The binding the chain's own seed derives, as its first start writes it.
 func seedSignerBinding(
 	t *testing.T, db *gorm.DB, networkID uuid.UUID, chain signerBindingProvider,
 ) {

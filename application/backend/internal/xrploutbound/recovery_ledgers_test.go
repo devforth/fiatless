@@ -33,7 +33,7 @@ func (f *fixture) scannedAfterTheMargin(t *testing.T, ledgers int) {
 	testutil.MoveCheckpoint(t, f.db, f.blockchainID, "live:xrpl:canonical:v1", tip)
 }
 
-// Before: the accept and fail-payout waited for the scanner's tip to close 5 minutes past the opening, while an XRPL send
+// Before: the accept and Fail payout waited for the scanner's tip to close 5 minutes past the opening, while an XRPL send
 // expires by ledger: the old database's send, valid 20 ledgers past the one it read, could still land after a network
 // that paused came back with only a few ledgers. Now both wait for 21 ledgers closed after the margin.
 func TestTheAcceptAndFailPayoutWaitForTheLedgersAnXRPLSendLivesNotItsMinutes(t *testing.T) {
@@ -52,7 +52,7 @@ func TestTheAcceptAndFailPayoutWaitForTheLedgersAnXRPLSendLivesNotItsMinutes(t *
 		t.Fatalf("the old database sends: %v", err)
 	}
 	restored := f.restoredAt(t, restore, point)
-	// Requested over fail-payout's hour ago; created_at is immutable, so its guard steps aside for the test.
+	// Requested over Fail payout's hour ago; created_at is immutable, so its guard steps aside for the test.
 	mustExec(t, restored.db, `ALTER TABLE withdrawals DISABLE TRIGGER withdrawals_identity_lifecycle_guard`)
 	mustExec(t, restored.db, `UPDATE withdrawals SET created_at = created_at - interval '2 hours' WHERE id = ?`,
 		f.withdrawalID)
@@ -77,7 +77,7 @@ func TestTheAcceptAndFailPayoutWaitForTheLedgersAnXRPLSendLivesNotItsMinutes(t *
 	var failRefusal *ops.FailPayoutRefusal
 	if !errors.As(err, &failRefusal) || failRefusal.Code != ops.FailPayoutRecoveryUnsettled ||
 		!strings.Contains(failRefusal.Message, window) {
-		t.Fatalf("fail-payout with the old send still able to land: %v, want %s", err, ops.FailPayoutRecoveryUnsettled)
+		t.Fatalf("Fail payout with the old send still able to land: %v, want %s", err, ops.FailPayoutRecoveryUnsettled)
 	}
 	restored.scannedAfterTheMargin(t, 1)
 	if err := restored.asDoor(t, func(db *gorm.DB) error {

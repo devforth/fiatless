@@ -125,8 +125,8 @@ test("the Roles matrix places every key the console checks exactly once, in the 
 test("rows read in plain words, a resource's actions as its sub-rows", async () => {
   const matrix = matrixOf(await liveCatalog());
   assert.deepEqual(matrix[0].rows.map((row) => row.label), ["Home", "Balances", "Receive into the treasury", "Payments",
-    "Payment addresses", "Payouts", "Send a payout", "Fail a payout", "Approve a payout", "Payout destinations", "Customers",
-    "Deposit addresses"]);
+    "Payment addresses", "Payouts", "Send a payout", "Fail a payout", "Approve a payout", "Send a held payout", "Hold payout sends",
+    "Payout destinations", "Customers", "Deposit addresses"]);
   assert.deepEqual(rowNamed(matrix, "Payments").subs.map((sub) => [sub.label, sub.key]),
     [["List", "payments:list"], ["Open", "payments:show"], ["Filter", "payments:filter"]]);
   assert.deepEqual(rowNamed(matrix, "Home").keys, ["page:/overview"]);

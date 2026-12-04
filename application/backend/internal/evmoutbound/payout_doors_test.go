@@ -28,7 +28,7 @@ func consoleSetAsideItems(t *testing.T, db *gorm.DB) int64 {
 }
 
 // Before, a case resolved by hand while set aside stayed listed, and the payout whose bytes landed was not adopted
-// until Retry; resolve-case now ends the case, so adoption takes it.
+// until Retry; ResolveCase now ends the case, so adoption takes it.
 func TestAPayoutWhoseSetAsideCaseIsResolvedByHandIsAdoptedOnItsLanding(t *testing.T) {
 	t.Parallel()
 	fixture := seedReconciliationFixture(t)

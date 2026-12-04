@@ -4,6 +4,7 @@ import { can, canAny } from "./can.js";
 import { CASE_TABS, CLOSED_GAP_STATUSES, type CaseTab } from "./caseKinds.js";
 import { networkTitle } from "./chainHue.js";
 import { CONSOLE_BASE_URL } from "./consoleUrl.js";
+import { RESOLVE_CASE_DOOR } from "./consoleDoors.js";
 import { CONSUMED_NONCE_DOOR, offersConsumedNonceExit } from "./consumedNonce.js";
 import { offersDepositGapCredit } from "./depositGapCredit.js";
 import { formatAssetAmount } from "./exactDecimal.js";
@@ -53,7 +54,7 @@ export const CASE_HEADS: Record<CaseTab, readonly [string, string, string, strin
 
 export type CaseNetwork = { name: string; chain: string };
 export type CaseShow = "open" | "closed" | "all";
-export type CaseDoor = "fail" | "ack" | "credit" | "decide";
+export type CaseDoor = "fail" | "ack" | "credit" | "decide" | "resolve";
 export type CaseFact = { k: string; v: string; copy?: string; wide?: boolean; muted?: boolean };
 export type CaseRow = {
   key: string;
@@ -106,6 +107,9 @@ const REASONS: Record<string, string> = {
   reconciliation_attempts_exhausted: "Reconciliation ran out of attempts",
   observed_exact_transaction: "Confirmed on chain",
   transaction_observed: "Confirmed on chain",
+  // What a person found, as the Resolve dialog records it.
+  confirmed_on_chain: "Confirmed on chain",
+  not_on_chain: "Will not land",
 };
 
 const text = (value: unknown) => (typeof value === "string" && value.trim() !== "" ? value.trim() : null);
@@ -192,15 +196,18 @@ export function payoutCaseRows(input: {
       continue;
     }
     const needs = status === "operator_attention";
-    // The nonce exit is a payout's, for its key holder; anyone else, and any other case that needs a person, gets the
-    // runbook.
-    const fails = needs && !tag && offersConsumedNonceExit(record) && payoutId !== "" && can(input.viewer, CONSUMED_NONCE_DOOR);
+    // A nonce another transaction took has one exit, the payout door for its key holder: closing that case would strand
+    // the send it holds, a sweep's too. Any other case that needs a person is resolved by its key holder once the chain
+    // is checked, and the runbook says how.
+    const consumed = needs && offersConsumedNonceExit(record);
+    const fails = consumed && !tag && payoutId !== "" && can(input.viewer, CONSUMED_NONCE_DOOR);
+    const resolves = needs && !consumed && can(input.viewer, RESOLVE_CASE_DOOR);
     rows.push(row({ ...base, closed: false,
       facts: [
         { k: "Reason", v: worded(record.attention_reason_code ?? record.reason_code), wide: true },
         { k: "Last check", v: ago(record.updated_at, input.now) }, id,
       ],
-      action: fails ? { door: "fail" } : null,
+      action: fails ? { door: "fail" } : resolves ? { door: "resolve" } : null,
       link: needs && !fails ? whatToDo("outbound_reconciliation", input.docs) : null,
     }, needs ? "needs" : "checking"));
   }

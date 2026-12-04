@@ -17,6 +17,7 @@ import (
 )
 
 const (
+	tronTreasury    = "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7"
 	reboundTreasury = "TQ5NMqJjhpQGK7YJbESKtNCo86PJ89ujio"
 	reboundPath     = "m/44'/195'/1'/0/0"
 	rebindReason    = "the first start used the staging seed"

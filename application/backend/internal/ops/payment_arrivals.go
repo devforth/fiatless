@@ -59,7 +59,7 @@ type ResolvePaymentArrivalsRequest struct {
 	ChainAssetID  uuid.UUID
 	// accept | dismiss
 	Outcome string
-	// What payment-arrivals showed the operator: anything else undecided there is refused, never decided.
+	// What the review showed the operator: anything else undecided there is refused, never decided.
 	ExpectedIncidents int
 	ExpectedAmount    string
 	Review            string
@@ -90,7 +90,7 @@ type ResolvedPaymentArrivals struct {
 	Transactions int `json:"transactions"`
 }
 
-// What a payment left undecided at customer addresses, per asset, as resolve-payment-arrivals takes it back.
+// What a payment left undecided at customer addresses, per asset, as the decision takes it back.
 func ReviewPaymentArrivals(ctx context.Context, db *gorm.DB, transactionID uuid.UUID) (PaymentReview, error) {
 	if db == nil || transactionID == uuid.Nil {
 		return PaymentReview{}, fmt.Errorf("%w: a payment is required", ErrInvalidUnrequestedArrival)
@@ -155,14 +155,14 @@ func ResolvePaymentArrivals(
 	review := strings.TrimSpace(request.Review)
 	switch {
 	case request.ExpectedIncidents <= 0:
-		return ResolvedPaymentArrivals{}, false, fmt.Errorf("%w: the incidents must be the count payment-arrivals "+
-			"prints", ErrInvalidUnrequestedArrival)
+		return ResolvedPaymentArrivals{}, false, fmt.Errorf("%w: the incidents must be the count the review "+
+			"names", ErrInvalidUnrequestedArrival)
 	case err != nil || expected.Coefficient().Sign() <= 0:
 		return ResolvedPaymentArrivals{}, false, fmt.Errorf("%w: the amount must be a positive exact amount",
 			ErrInvalidUnrequestedArrival)
 	case !arrivalReview.MatchString(review):
 		return ResolvedPaymentArrivals{}, false, fmt.Errorf("%w: the review must be the 16 hex characters "+
-			"payment-arrivals prints", ErrInvalidUnrequestedArrival)
+			"the review names", ErrInvalidUnrequestedArrival)
 	}
 	resolved := ResolvedPaymentArrivals{TransactionID: request.TransactionID, ChainAssetID: request.ChainAssetID}
 	if request.ConsoleAuditEventID != uuid.Nil {
@@ -190,14 +190,14 @@ func ResolvePaymentArrivals(
 			request.ConsoleAuditEventID != uuid.Nil && arrivals > bound {
 			return &UnrequestedArrivalRefusal{Code: ArrivalsExceedConsole, Message: fmt.Sprintf(
 				"accepting names the %d arrivals at these %d addresses, more than the console names in one decision "+
-					"(%d); accept them with fiatless resolve-payment-arrivals, which has no wait (runbook: unrequested "+
-					"arrivals); nothing changed", arrivals, len(incidents), bound)}
+					"(%d); nothing changed: keep the incidents open for the engineers (runbook: unrequested arrivals)",
+				arrivals, len(incidents), bound)}
 		}
 		wallets := make([]uuid.UUID, len(incidents))
 		for index, incident := range incidents {
 			wallets[index] = incident.DepositWalletID
 		}
-		// resolve-arrival's locks at every address, in its order; the wallets' in id order, as the worker takes them.
+		// ResolveArrival's locks at every address, in its order; the wallets' in id order, as the worker takes them.
 		if request.Outcome == ArrivalAccept {
 			if err := holdPaymentsAt(tx, request.ChainAssetID, wallets, ""); err != nil {
 				return err
@@ -245,7 +245,7 @@ func ResolvePaymentArrivals(
 		if err != nil {
 			return err
 		}
-		// Compared on what the deciding statement covered, as resolve-arrival compares.
+		// Compared on what the deciding statement covered, as ResolveArrival compares.
 		undecided, amount := ledger.ExactAmount{}, ledger.ExactAmount{}
 		for _, incident := range incidents {
 			decision := decisions[incident.ID]
@@ -259,7 +259,7 @@ func ResolvePaymentArrivals(
 		if len(incidents) != request.ExpectedIncidents || undecided.Cmp(expected) != 0 || reviewed != review {
 			return &UnrequestedArrivalRefusal{Code: ArrivalChanged, Message: fmt.Sprintf(
 				"%d incidents hold %s %s undecided of the payment now (review %s), not the %d holding %s (review "+
-					"%s) you reviewed; review it again with payment-arrivals", len(incidents), undecided, seen.Symbol,
+					"%s) you reviewed; review the payment again", len(incidents), undecided, seen.Symbol,
 				reviewed, request.ExpectedIncidents, expected, review)}
 		}
 		if request.Outcome == ArrivalAccept {
@@ -316,7 +316,7 @@ func ResolvePaymentArrivals(
 		return ResolvedPaymentArrivals{}, false, &UnrequestedArrivalRefusal{Code: ArrivalsExceedLockTable,
 			Message: fmt.Sprintf("deciding these %d incidents ran out of the database's lock table, which every "+
 				"session shares: find who holds the locks and raise max_locks_per_transaction (runbook 5A, out of "+
-				"shared memory), or decide each with resolve-arrival; nothing changed", request.ExpectedIncidents)}
+				"shared memory), then decide again; nothing changed", request.ExpectedIncidents)}
 	}
 	if err != nil {
 		return ResolvedPaymentArrivals{}, false, err
@@ -367,7 +367,7 @@ func arrivedAt(incidents []paymentIncident) int {
 	return total
 }
 
-// What the payment left open of the asset, read now: the summary payment-arrivals prints and the incidents behind it,
+// What the payment left open of the asset, read now: the summary the review names and the incidents behind it,
 // in deposit wallet order.
 func paymentArrivals(tx *gorm.DB, transactionID, assetID uuid.UUID) (PaymentArrivals, []paymentIncident, error) {
 	summary := PaymentArrivals{TransactionID: transactionID, ChainAssetID: assetID}
@@ -515,7 +515,7 @@ var heldArrivalsSQL = `
 	  FROM unsent
 	 ORDER BY unsent.deposit_wallet_id, unsent.chain_effect_id`
 
-// resolve-arrival's refusal of an asset whose deposits are off, when any of the addresses did not request it.
+// ResolveArrival's refusal of an asset whose deposits are off, when any of the addresses did not request it.
 func refuseUndepositable(tx *gorm.DB, seen PaymentArrivals, targets map[uuid.UUID]paymentTarget) error {
 	unrequested := false
 	for _, target := range targets {
@@ -536,7 +536,7 @@ func refuseUndepositable(tx *gorm.DB, seen PaymentArrivals, targets map[uuid.UUI
 		return nil
 	}
 	return &UnrequestedArrivalRefusal{Code: ArrivalNotDepositable, Message: "the asset takes no deposits on this " +
-		"network; turn an active asset's deposits on with enable-asset-deposit first, or dismiss the arrivals"}
+		"network; turn its Deposits switch on on the network's console page first, or dismiss the arrivals"}
 }
 
 func addAmount(sum ledger.ExactAmount, amount string) (ledger.ExactAmount, error) {
@@ -552,7 +552,7 @@ type paymentTarget struct {
 	Requested bool
 }
 
-// Each incident locked, as resolve-arrival locks its own, with its address as resolve-arrival reads it.
+// Each incident locked, as ResolveArrival locks its own, with its address as ResolveArrival reads it.
 func lockPaymentIncidents(
 	tx *gorm.DB, seen PaymentArrivals, incidents []paymentIncident,
 ) (map[uuid.UUID]paymentTarget, error) {
@@ -587,7 +587,7 @@ func lockPaymentIncidents(
 	}
 	if len(rows) != len(incidents) {
 		return nil, &UnrequestedArrivalRefusal{Code: ArrivalChanged, Message: "the payment's open incidents changed " +
-			"while the door took them; review it again with payment-arrivals"}
+			"while the door took them; review the payment again"}
 	}
 	targets := make(map[uuid.UUID]paymentTarget, len(rows))
 	for _, row := range rows {
@@ -741,7 +741,7 @@ func dismissPaymentArrivals(
 	return decisions, review, nil
 }
 
-// resolve-arrival's custody check at every address, read in one statement after the names; the first refusal names
+// ResolveArrival's custody check at every address, read in one statement after the names; the first refusal names
 // its customer and how many more are refused. Binds the wallets, the network and the asset.
 var paymentCustodySQL = `
 	SELECT target.deposit_wallet_id, figure.*
@@ -792,8 +792,8 @@ func paymentCustodyRefusal(
 		return nil, nil
 	}
 	return &UnrequestedArrivalRefusal{Code: first.Code, Message: fmt.Sprintf(
-		"%d of the %d incidents are refused; nothing was decided. Customer %s first: %s. Decide those with "+
-			"resolve-arrival, or wait as it says, then review the payment again", refused, len(incidents),
+		"%d of the %d incidents are refused; nothing was decided. Customer %s first: %s. Wait as it says, "+
+			"then review the payment again", refused, len(incidents),
 		firstCustomer, first.Message)}, nil
 }
 

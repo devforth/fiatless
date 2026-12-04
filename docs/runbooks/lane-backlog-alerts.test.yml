@@ -425,6 +425,24 @@ tests:
               summary: "One console user approved 5 or more payouts in 10 minutes."
               runbook: docs/runbooks/lane-backlog-alerts.md#onepersonapprovesmanypayouts
 
+  # An hour is the line: a payout an hour old waits quietly, one older fires once for the install.
+  - interval: 1m
+    input_series:
+      - series: 'fiatless_payout_approval_oldest_wait_seconds{job="fiatless", instance="api-1"}'
+        values: '3540+60x5'
+      - series: 'fiatless_payout_approval_oldest_wait_seconds{job="fiatless", instance="api-2"}'
+        values: '3540+60x5'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: PayoutWaitsForApproval
+      - eval_time: 2m
+        alertname: PayoutWaitsForApproval
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations:
+              summary: "A payout has waited more than an hour for an operator's approval."
+              runbook: docs/runbooks/lane-backlog-alerts.md#payoutwaitsforapproval
+
   # A network holding ten windows past the blocks rows name tickets after an hour, and clears once its prune catches up;
   # the blocks rows name never count. While a recovery hold is open the prune waits on purpose, and nothing fires.
   - interval: 1m

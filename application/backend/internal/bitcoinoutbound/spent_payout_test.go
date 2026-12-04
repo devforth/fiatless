@@ -40,7 +40,7 @@ func (f *outboundFixture) failSpent(t *testing.T, attested bool) (ops.FailedSpen
 	return failed, err
 }
 
-// The C4 regression: a transaction the payout never signed spends its coin. Settlement and fail-payout refuse it, and
+// The C4 regression: a transaction the payout never signed spends its coin. Settlement and Fail payout refuse it, and
 // before fail-spent-payout it kept both holds for good.
 func TestAPayoutWhoseCoinAnotherTransactionSpentEndsThroughTheSpentCoinsDoor(t *testing.T) {
 	t.Parallel()
@@ -64,7 +64,7 @@ func TestAPayoutWhoseCoinAnotherTransactionSpentEndsThroughTheSpentCoinsDoor(t *
 			WithdrawalID: f.withdrawalID, Operator: "operator@example.test", Reason: "its coin went elsewhere"})
 		var refusal *ops.FailPayoutRefusal
 		if !errors.As(err, &refusal) || refusal.Code != ops.FailPayoutNotQueued {
-			t.Fatalf("fail-payout = %v, want %s", err, ops.FailPayoutNotQueued)
+			t.Fatalf("Fail payout = %v, want %s", err, ops.FailPayoutNotQueued)
 		}
 		if err := ops.Run(ctx, runtime, ops.Dependencies{}, &out, []string{"fail-spent-payout", "-withdrawal", f.withdrawalID.String(),
 			"-spender-is-not-this-payout", "-operator", "operator@example.test",

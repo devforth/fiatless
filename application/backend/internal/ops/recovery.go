@@ -469,7 +469,7 @@ func payoutsPaidBy(tx *gorm.DB, hold RecoveryHold, transfer recoveryOutflow) ([]
 	return paid, nil
 }
 
-// Each network as the open recovery shows it, for fail-payout and the accept alike: its live scanners whatever its
+// Each network as the open recovery shows it, for Fail payout and the accept alike: its live scanners whatever its
 // family's state, those behind the recovery's first minutes, the payout lane's reading, any treasury nonce drift seen
 // since the hold opened that no landed send explains, and whether it holds a payout not yet sent or not yet final. One
 // ? for the hold.
@@ -576,7 +576,7 @@ func (n recoveryNetwork) sendMayLand() bool {
 	return reads && n.Unsent && !n.Read
 }
 
-// Why fail-payout must wait while a recovery is open, or nil: the old database may have paid the payout after the
+// Why Fail payout must wait while a recovery is open, or nil: the old database may have paid the payout after the
 // point, and failing it tells the merchant nothing was sent. The caller holds the recovery's lock, shared.
 func failPayoutDuringRecovery(tx *gorm.DB, withdrawalID, blockchainID uuid.UUID) (*FailPayoutRefusal, error) {
 	var held bool
@@ -819,7 +819,7 @@ func MatchRecoveredPayout(
 			return &RecoveryRefusal{Code: RecoveryTransferNotExact, Message: fmt.Sprintf(
 				"transaction %s also spent coins of %s, not the treasury's: a lane of ours spends the treasury's "+
 					"alone, so it was paid by hand. Record it with recovery-record-outflow -pays-no-restored-payout, "+
-					"then fail-payout this payout and tell the merchant it was paid by hand",
+					"then fail this payout with Fail payout on its console page and tell the merchant it was paid by hand",
 				transfer.TxHash, strings.Join(others, ", "))}
 		}
 		if exact, err := transferMovesExactly(tx, request.WithdrawalID, transfer.TransactionID); err != nil || !exact {
@@ -834,8 +834,9 @@ func MatchRecoveredPayout(
 				"transaction %s moved %s from the treasury, which is not exactly this payout's amount, its fee and "+
 					"any rent it charged, as a lane of ours sends it: it paid something else too (a payment by "+
 					"hand), so settling the payout on it would leave the books off custody. "+
-					"Record it with recovery-record-outflow -pays-no-restored-payout, then fail-payout this payout "+
-					"and tell the merchant it was paid by hand", transfer.TxHash, strings.Join(moved, ", "))}
+					"Record it with recovery-record-outflow -pays-no-restored-payout, then fail this payout with "+
+					"Fail payout on its console page and tell the merchant it was paid by hand", transfer.TxHash,
+				strings.Join(moved, ", "))}
 		}
 		auditID, err := recordAuditTx(tx, auditEntry{
 			Operator: operator, Action: "withdrawal.recovery_matched", TargetType: "withdrawal",

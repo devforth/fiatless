@@ -14,7 +14,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
-	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -24,7 +23,6 @@ import (
 	"time"
 
 	"fiatless/internal/config"
-	"fiatless/internal/sweeps"
 	"fiatless/internal/testutil"
 )
 
@@ -137,12 +135,8 @@ func TestTheVersionCommandNamesTheBuildBeforeAnyConfiguration(t *testing.T) {
 // Every input a command needs is in its dependencies: a missing one would be a nil call at run time.
 func TestTheTerminalDoorsGetEveryDependency(t *testing.T) {
 	deps := operatorDependencies(&config.Config{Mode: config.ModeTestnet}, nil)
-	if deps.TokenReaders == nil || deps.Treasuries == nil || deps.ReanchorNodes == nil {
+	if deps.TokenReaders == nil || deps.ReanchorNodes == nil {
 		t.Fatalf("operator dependencies = %+v, want every one set", deps)
-	}
-	if deps.SweepPolicyRules == nil ||
-		reflect.ValueOf(deps.SweepPolicyRules).Pointer() != reflect.ValueOf(sweeps.ValidateEnteredPolicy).Pointer() {
-		t.Fatal("set-sweep-policy does not check a policy with the rules the console's sweep door checks")
 	}
 }
 

@@ -455,7 +455,7 @@ func TestAHistoryPageReadBeforeARewindCreditsNothingNoCanonicalBlockCarries(t *t
 }
 
 // W4-MC3 and W4-MC1b: fork B re-includes the deposit in block 3. At another fee the scanner used to halt for good (and
-// again after clear-halt); at the same fee the stale inclusion survived the later reorg that removed the deposit.
+// again after Clear halt); at the same fee the stale inclusion survived the later reorg that removed the deposit.
 func TestADepositReincludedDuringAHistoryPageIsFollowedByTheScanner(t *testing.T) {
 	for _, test := range []struct {
 		name string

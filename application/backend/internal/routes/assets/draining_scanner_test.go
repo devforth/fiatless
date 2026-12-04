@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -98,15 +97,15 @@ func runtimeDB(t *testing.T, db *gorm.DB) *gorm.DB {
 }
 
 // A BSC or Tron scanner catching up drains back to back and reads each block in 400 ms, so its lease is nearly
-// always live. The console's admission and the CLI's must still land, and the scanner must adopt both in-process.
-func TestTheConsoleAndTheCLIListBesideADrainingScanner(t *testing.T) {
+// always live. Two admissions, one after the other, must still land, and the scanner must adopt both in-process.
+func TestTwoListingsLandBesideADrainingScanner(t *testing.T) {
 	for _, network := range []struct {
-		name        string
-		family      networkFamily
-		mode        canonical.AddressMode
-		console     tokenmeta.Description
-		cliStandard string
-		cliContract string
+		name           string
+		family         networkFamily
+		mode           canonical.AddressMode
+		console        tokenmeta.Description
+		secondStandard string
+		secondContract string
 	}{
 		{"tron", tronFamily, canonical.AddressExact, tokenmeta.Description{
 			Standard: models.AssetStandardTronTRC20, Contract: usdtNile, Name: "Tether USD", Symbol: "USDT", Decimals: 6,
@@ -117,14 +116,14 @@ func TestTheConsoleAndTheCLIListBesideADrainingScanner(t *testing.T) {
 		}, "evm_erc20", "0x64544969ed7ebf5f083679233325356ebe738930"},
 	} {
 		t.Run(network.name, func(t *testing.T) {
-			listBesideADrainingScanner(t, network.family, network.mode, network.console, network.cliStandard, network.cliContract)
+			listBesideADrainingScanner(t, network.family, network.mode, network.console, network.secondStandard, network.secondContract)
 		})
 	}
 }
 
 func listBesideADrainingScanner(
 	t *testing.T, family networkFamily, mode canonical.AddressMode,
-	console tokenmeta.Description, cliStandard, cliContract string,
+	console tokenmeta.Description, secondStandard, secondContract string,
 ) {
 	db := testutil.NewPostgresDB(t)
 	networkID, coin := canonicalNetwork(t, db, family)
@@ -183,16 +182,13 @@ func listBesideADrainingScanner(
 		t.Fatalf("the console's admission beside a draining scanner = %d %v", status, body)
 	}
 
-	var output strings.Builder
-	if err := ops.Run(context.Background(), runtime, ops.Dependencies{TokenReaders: testutil.TokenContract{Decimals: 6}.Readers},
-		&output, []string{"admit-asset",
-			"-network", networkID.String(), "-standard", cliStandard, "-contract", cliContract,
-			"-decimals", "6", "-coin", coin, "-operator", "operator:cli", "-reason", "listing beside a catch-up",
-		}); err != nil {
-		t.Fatalf("the CLI's admission beside a draining scanner: %v", err)
-	}
-	if !strings.Contains(output.String(), "at allowlist revision 3") {
-		t.Fatalf("CLI output %q, want the asset admitted at revision 3", output.String())
+	admitted, err := ops.AdmitAsset(context.Background(), runtime, ops.AdmitAssetRequest{
+		BlockchainID: networkID, Standard: models.AssetStandard(secondStandard), Contract: secondContract, Decimals: 6,
+		Describer: testutil.TokenContract{Decimals: 6}, Coin: coin, Operator: "operator:console",
+		Reason: "listing beside a catch-up",
+	})
+	if err != nil || admitted.Revision != 3 {
+		t.Fatalf("a second admission beside a draining scanner = %+v, %v; want revision 3", admitted, err)
 	}
 
 	deadline := time.Now().Add(5 * time.Second)
@@ -200,7 +196,7 @@ func listBesideADrainingScanner(
 		time.Sleep(10 * time.Millisecond)
 	}
 	if got := scanner.Revision(); got != 3 {
-		t.Fatalf("the scanner decodes with revision %d, want the CLI's 3", got)
+		t.Fatalf("the scanner decodes with revision %d, want the second admission's 3", got)
 	}
 	before := counted.steps.Load()
 	time.Sleep(time.Second)

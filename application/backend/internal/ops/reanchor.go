@@ -269,7 +269,8 @@ func wedgedCheckpoint(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID, 
 	}
 	if checkpoint.HaltedAt != nil {
 		return checkpoint, fmt.Errorf("%w: checkpoint %s is halted (%s); follow halted-chain-recovery and "+
-			"clear-halt instead; nothing was written", ErrNotWedged, checkpoint.ID, derefString(checkpoint.HaltReason))
+			"Clear halt on the network's console page instead; nothing was written", ErrNotWedged, checkpoint.ID,
+			derefString(checkpoint.HaltReason))
 	}
 	if checkpoint.LastError == nil || !slices.Contains(reasons, *checkpoint.LastError) {
 		return checkpoint, fmt.Errorf("%w: checkpoint %s last recorded %q, not %s; a scanner that is only behind, "+

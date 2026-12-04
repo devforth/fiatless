@@ -332,93 +332,128 @@ func EnableAsset(ctx context.Context, db *gorm.DB, request EnableAssetRequest) (
 
 var ErrAssetNotActive = errors.New("asset is not active")
 
-type EnableCapabilityRequest struct {
-	ChainAssetID uuid.UUID
-	Operator     string
-	Reason       string
-}
+// The capabilities the asset door switches, as GET /assets names them.
+const (
+	CapabilityDeposit = "deposit"
+	CapabilityPayout  = "payout"
+)
 
-type EnableCapabilityResult struct {
+// Why the capability door refused.
+const (
+	CapabilityAssetNotActive = "asset_not_active"
+	CapabilityNativeAsset    = "native_asset"
+	CapabilityUnchanged      = "capability_unchanged"
+	CapabilityPayoutSigning  = "payout_signing"
+
+	capabilityConsoleAction = "admin_console.assets.capability"
+)
+
+type SetAssetCapabilityRequest struct {
 	ChainAssetID uuid.UUID
-	BlockchainID uuid.UUID
-	// False when the capability was already on: nothing was written.
+	Capability   string
 	Enabled      bool
-	AuditEventID uuid.UUID
+	ConsoleDoor
 }
 
-// Turns deposits on for an active asset whose deposits are off; enable-asset grants them only on activation.
-func EnableAssetDeposit(
-	ctx context.Context, db *gorm.DB, request EnableCapabilityRequest,
-) (EnableCapabilityResult, error) {
-	return enableCapability(ctx, db, request, "deposit")
+type AssetCapabilities struct {
+	ChainAssetID uuid.UUID `json:"asset_id"`
+	NetworkID    uuid.UUID `json:"network_id"`
+	Deposit      bool      `json:"deposit"`
+	Payout       bool      `json:"payout"`
+	DoorAnswer
 }
 
-// Turns payouts on for an active asset whose payouts are off, as EnableAssetDeposit does deposits.
-func EnableAssetWithdraw(
-	ctx context.Context, db *gorm.DB, request EnableCapabilityRequest,
-) (EnableCapabilityResult, error) {
-	return enableCapability(ctx, db, request, "withdraw")
-}
-
-// capability is "deposit" or "withdraw" from this package, never input: it names the column.
-func enableCapability(
-	ctx context.Context, db *gorm.DB, request EnableCapabilityRequest, capability string,
-) (EnableCapabilityResult, error) {
-	column := capability + "_enabled"
-	operator, reason := strings.TrimSpace(request.Operator), strings.TrimSpace(request.Reason)
-	if db == nil || ctx == nil || request.ChainAssetID == uuid.Nil || operator == "" || reason == "" {
-		return EnableCapabilityResult{}, fmt.Errorf(
-			"enable asset %s requires a chain asset id, an operator and a reason", capability)
+// Turns a token's deposits or payouts on or off. Deposits off: no new address may ask for it; one that asked keeps
+// taking it, and one that takes every asset keeps it only if it already received it (deposit_wallet_accepted_assets).
+// Payouts off: no payout of it is requested or claimed. The network's own coin pays every fee there, so its own stay on.
+func SetAssetCapability(
+	ctx context.Context, db *gorm.DB, request SetAssetCapabilityRequest,
+) (AssetCapabilities, error) {
+	door, err := request.ConsoleDoor.checked()
+	if err != nil {
+		return AssetCapabilities{}, err
 	}
-	if err := terminalReason(reason); err != nil {
-		return EnableCapabilityResult{}, fmt.Errorf("%w; nothing changed", err)
+	column := map[string]string{CapabilityDeposit: "deposit_enabled", CapabilityPayout: "withdraw_enabled"}[request.Capability]
+	if db == nil || request.ChainAssetID == uuid.Nil || column == "" {
+		return AssetCapabilities{}, fmt.Errorf("%w: an asset and a capability, deposit or payout, are required",
+			ErrInvalidConsoleDoor)
 	}
-	if _, err := terminalOperator(operator); err != nil {
-		return EnableCapabilityResult{}, fmt.Errorf("%w; nothing changed", err)
-	}
-	result := EnableCapabilityResult{ChainAssetID: request.ChainAssetID}
-	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	result := AssetCapabilities{ChainAssetID: request.ChainAssetID}
+	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var current struct {
 			BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
 			State        string    `gorm:"column:state"`
-			Enabled      bool      `gorm:"column:enabled"`
+			Standard     string    `gorm:"column:standard"`
+			Deposit      bool      `gorm:"column:deposit_enabled"`
+			Payout       bool      `gorm:"column:withdraw_enabled"`
 		}
+		// A claim reads the asset FOR SHARE until its payout is signing, so this waits for it to commit; a row that
+		// only names the asset key-shares it, which this never waits for.
 		found := tx.Raw(`
-			SELECT blockchain_id, state, `+column+` AS enabled FROM chain_assets
+			SELECT blockchain_id, state, standard, deposit_enabled, withdraw_enabled FROM chain_assets
 			 WHERE id = ? FOR NO KEY UPDATE`, request.ChainAssetID).Scan(&current)
 		if found.Error != nil {
 			return fmt.Errorf("load asset state: %w", found.Error)
 		}
 		if found.RowsAffected != 1 {
-			return fmt.Errorf("%w: %s", ErrAssetNotAdmitted, request.ChainAssetID)
+			return fmt.Errorf("%w: asset %s", ErrConsoleDoorNotFound, request.ChainAssetID)
 		}
-		result.BlockchainID = current.BlockchainID
-		if current.State != string(models.ChainAssetStateActive) {
-			return fmt.Errorf("%w: %s is %s", ErrAssetNotActive, request.ChainAssetID, current.State)
+		after := map[string]any{"capability": request.Capability, "enabled": request.Enabled, "reason": door.Reason}
+		person, err := consoleDoorActor(tx, capabilityConsoleAction, request.ChainAssetID.String(), door, after,
+			"chain_asset.capability")
+		if err != nil {
+			return err
 		}
-		if current.Enabled {
-			return nil
+		result.NetworkID, result.Deposit, result.Payout = current.BlockchainID, current.Deposit, current.Payout
+		was := map[string]bool{CapabilityDeposit: current.Deposit, CapabilityPayout: current.Payout}[request.Capability]
+		switch {
+		case current.State != string(models.ChainAssetStateActive):
+			return &DoorRefusal{Code: CapabilityAssetNotActive, Message: fmt.Sprintf(
+				"the asset is %s; enable it first", current.State)}
+		case current.Standard == string(models.AssetStandardNative):
+			return &DoorRefusal{Code: CapabilityNativeAsset, Message: "the network's own coin pays every fee there, " +
+				"so its deposits and payouts stay on; Hold sends stops every payout"}
+		case was == request.Enabled:
+			return &DoorRefusal{Code: CapabilityUnchanged, Message: fmt.Sprintf("its %ss are already %s",
+				request.Capability, map[bool]string{true: "on", false: "off"}[was])}
 		}
-		if err := tx.Exec(`
-			UPDATE chain_assets SET `+column+` = TRUE, updated_at = clock_timestamp()
-			 WHERE id = ?`, request.ChainAssetID).Error; err != nil {
-			return fmt.Errorf("turn %s on: %w", column, err)
+		if request.Capability == CapabilityPayout && !request.Enabled {
+			// A claimed payout reads the flag again until it is sent: none may be between the two.
+			var signing int64
+			if err := tx.Raw(`
+				SELECT count(*) FROM withdrawals
+				 WHERE chain_asset_id = ? AND kind <> 'sweep' AND status = 'signing'`, request.ChainAssetID).
+				Scan(&signing).Error; err != nil {
+				return fmt.Errorf("count the asset's payouts being signed: %w", err)
+			}
+			if signing > 0 {
+				return &DoorRefusal{Code: CapabilityPayoutSigning, Message: fmt.Sprintf(
+					"%d payout(s) of it are being signed; try again once they are sent", signing)}
+			}
 		}
-		auditID, err := recordAuditTx(tx, auditEntry{
-			Operator: operator, Action: "chain_asset.enable_" + capability,
-			TargetType: "chain_asset", TargetID: request.ChainAssetID.String(),
-			Before:   map[string]any{column: false},
-			After:    map[string]any{column: true},
-			Metadata: map[string]any{"reason": reason, "blockchain_id": current.BlockchainID.String()},
+		if err := tx.Exec(`UPDATE chain_assets SET `+column+` = ?, updated_at = clock_timestamp() WHERE id = ?`,
+			request.Enabled, request.ChainAssetID).Error; err != nil {
+			return fmt.Errorf("switch %s: %w", column, err)
+		}
+		answer, err := recordDoorAudit(tx, door, person, auditEntry{
+			Action: "chain_asset.capability", TargetType: "chain_asset", TargetID: request.ChainAssetID.String(),
+			Before:   map[string]any{column: was},
+			After:    map[string]any{column: request.Enabled},
+			Metadata: map[string]any{"blockchain_id": current.BlockchainID.String()},
 		})
 		if err != nil {
 			return err
 		}
-		result.Enabled, result.AuditEventID = true, auditID
+		if request.Capability == CapabilityDeposit {
+			result.Deposit = request.Enabled
+		} else {
+			result.Payout = request.Enabled
+		}
+		result.DoorAnswer = answer
 		return nil
 	})
 	if err != nil {
-		return EnableCapabilityResult{}, err
+		return AssetCapabilities{}, err
 	}
 	return result, nil
 }

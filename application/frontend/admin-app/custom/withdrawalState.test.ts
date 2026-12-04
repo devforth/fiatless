@@ -264,7 +264,7 @@ test("XRPL's set-aside sequence case and Bitcoin's refused send each say what ho
   const sequence = withdrawalView({ status: "queued", last_error: "xrpl_sequence_used_unseen" });
   assert.equal(sequence.reason, "Set aside for an operator");
   assert.match(sequence.why, /keeps its holds and is not sent again/);
-  assert.match(sequence.why, /closes the payout's case with resolve-case/);
+  assert.match(sequence.why, /closes the payout's case with Resolve in Cases/);
   assert.ok(!sequence.why.includes("xrpl_sequence_used_unseen"), "the code itself is shown");
   const refused = withdrawalView({ status: "queued", last_error: "node_rejected" });
   assert.equal(refused.reason, "Node refused its send · sending again");
@@ -309,6 +309,16 @@ test("every reason the merchant API gives a queued payout has plain words, and o
   assert.equal(withdrawalView({ status: "signing", _waiting_reason: "needs_operator" }).reason, "");
 });
 
+// Read live beside the payout: while an operator holds every send, that is why a queued one waits, whatever it recorded.
+test("a held send outranks every other reason a queued payout waits", () => {
+  const held = withdrawalView({ status: "queued", _sends_held: true, _waiting_reason: "needs_operator", last_error: "rpc_estimate_failed" });
+  assert.equal(held.reason, "Sends are on hold");
+  assert.match(held.why, /release them on the Payouts page/);
+  assert.equal(withdrawalView({ status: "queued", _sends_held: false, _waiting_reason: "needs_operator" }).reason,
+    "Waiting for an operator");
+  assert.equal(withdrawalView({ status: "queued", _sends_held: "true" }).reason, "", "only the boolean holds");
+});
+
 test("a row with nothing wrong says nothing", () => {
   const view = withdrawalView({ status: "confirmed", tx_hash: "0xabc" });
   assert.equal(view.why, "");
@@ -348,7 +358,10 @@ test("the payout page offers Fail payout only to the door's key, Top up only whe
   const { readFileSync } = await import("node:fs");
   const page = readFileSync(new URL("./WithdrawalDetail.vue", import.meta.url), "utf8");
   assert.match(page, /const mayFail = computed\(\(\) => can\(core\.adminUser, FAIL_PAYOUT_DOOR\)\);/);
-  assert.match(page, /<FailPayout v-if="mayFail && offersFailPayout\(record\)"/);
+  assert.match(page, /<FailPayout v-if="mayFail && \(offersFailPayout\(record\) \|\| setAside\)"/);
+  // Send anyway sits beside it for a payout that waits for an operator, to its own key; the backend decides.
+  assert.match(page, /const setAside = computed\(\(\) => record\.value\?\.status === "queued" && waitingReason\.value === "needs_operator"\);/);
+  assert.match(page, /<ReasonDoor v-if="setAside && can\(core\.adminUser, RELEASE_PAYOUT_DOOR\)"/);
   // can_top_up is the shortfall route's own answer (the treasury.receive key); without it the page names who to ask.
   assert.match(page, /canTopUp\.value = body\?\.can_top_up === true;/);
   assert.match(page, /if \(!canTopUp\.value \|\| !short\.value\) return "";/);

@@ -127,7 +127,7 @@ import { CONSOLE_BASE_URL } from "./consoleUrl";
 import { resolveDeploymentMode, runtimeModeMeta } from "./deploymentMode";
 import {
   assetSymbol, attentionLines, homeBalanceRows, homeHero, latestRows, networkCards, totalNote, treasurySeries,
-  type AssetInfo, type AttentionPayout, type Checkpoint, type HomeRow, type LatestItem, type LatestKind, type TreasuryRow,
+  type ApprovalWait, type AssetInfo, type AttentionPayout, type Checkpoint, type HomeRow, type LatestItem, type LatestKind, type TreasuryRow,
 } from "./homeBalances";
 import { stepChart } from "./stepChart";
 import { ASK_TO_TOP_UP, RECEIVE_KEY, type Shortfall } from "./treasuryReceive";
@@ -152,6 +152,7 @@ const testnet = computed(() => resolveDeploymentMode(runtimeModeMeta(core.config
 const rows = ref<HomeRow[]>([]);
 const checkpoints = ref<Checkpoint[]>([]);
 const payouts = ref<AttentionPayout[]>([]);
+const approval = ref<ApprovalWait | null>(null);
 const shortfalls = ref<Shortfall[] | null>(null);
 const canTopUp = ref(false);
 const incidents = ref<Incident[]>([]);
@@ -205,6 +206,8 @@ const lines = computed(() => attentionLines({
   shortfalls: shortfalls.value,
   canTopUp: canTopUp.value,
   payouts: payouts.value,
+  approval: approval.value,
+  now: now.value,
   coinOf: (assetId) => assets.value.find((asset) => asset.id === assetId)?.coin_id,
   symbolOf,
   payoutHref: (id) => can(core.adminUser, "withdrawals:show") ? `${CONSOLE_BASE_URL}/resource/withdrawals/show/${encodeURIComponent(id)}` : "",
@@ -317,6 +320,7 @@ async function refresh() {
     canPayouts.value && read("/overview/attention").then(
       (body) => {
         payouts.value = Array.isArray(body.withdrawals) ? body.withdrawals : [];
+        approval.value = body.approval && Number.isSafeInteger(body.approval.waiting) ? body.approval : null;
         shortfalls.value = Array.isArray(body.shortfalls) ? body.shortfalls : null;
         canTopUp.value = body.can_top_up === true;
         attentionError.value = "";

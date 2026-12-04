@@ -3,8 +3,8 @@
 Each network's treasury is bound once, in `chain_signer_bindings`. The first
 start writes the binding from the network's seed by itself, on mainnet and on
 testnet alike; every later start compares its seed with it. You are here
-because you want to check a binding before you fund a treasury, to bind one
-yourself in a scripted install, or because `/readyz` names a network
+because you want to check a binding before you fund a treasury, or because
+`/readyz` names a network
 `halted by a treasury binding this seed does not derive`.
 
 ## What the row means
@@ -21,14 +21,14 @@ the treasury address and what that address is**. It is:
 - **an inner join in withdrawal admission** on Tron, Bitcoin, Solana and XRPL,
   and in Bitcoin's treasury UTXO ingestion.
 
-| Column | What the start or the command writes |
+| Column | What the start writes |
 |---|---|
 | `signer_profile` | `local` (the in-process seed) on Tron, Bitcoin, Solana and XRPL; `ethereum-env` and `bsc-env` on Ethereum and BSC; the signer profile's id on a network added from the console |
 | `derivation_scheme` | `bip44`, except Bitcoin: `bip86` for P2TR, `bip84` for P2WPKH, per `BITCOIN_WALLET_ADDRESS_TYPE` |
 | `coin_type` | SLIP-44: Tron `195`, Ethereum and BSC `60`, Bitcoin `0` on every network, Solana `501`, XRPL `144`; a console-added network's `slip44` |
 | `main_address` | the seed's index-0 address, as its family spells it (EVM in its EIP-55 mixed case) |
 | `main_derivation_path` | the path that produced it, such as `m/44'/195'/0'/0/0` |
-| `created_by` | `<owner>:first-start` or `application:first-start` when a start wrote it, `cli:<you>` when the command did |
+| `created_by` | `<owner>:first-start` or `application:first-start`; `cli:<you>` on a row an operator's command bound before the start did |
 
 ## Check a treasury before you fund it
 
@@ -36,21 +36,14 @@ The first start binds whatever seed and passphrase the `api` holds. A wrong
 secret there binds a treasury that is not your backup's, silently. So before
 anything is sent to a treasury, derive the seed's index-0 address on an
 offline machine with two independent tools, compare them character by
-character, and run, in the `api` container:
+character, and compare that address, character by character, with the
+treasury the console shows (**Receive into the treasury** on the network's
+page, or `main_address` in the row).
 
-```sh
-docker compose --env-file /path/to/operator.env -f compose.yml exec api \
-  /app/fiatless bind-treasury -network <network_id> -address <treasury_address> \
-  -operator <you> -reason "<why>"
-```
-
-It prints `already bound to <treasury_address>; nothing changed` when the
-bound treasury is the one your tools derived. It refuses, changing nothing,
-when the address fails its family's checksum (copy it again), or when the
-seed in the `api` derives another address: then the `api` holds another seed
-or passphrase than the one you reviewed. Send nothing to that treasury.
-Before the deployment takes any deposit, correct the secret, recreate the
-launch database (drop it and deploy again as
+When the console shows another address, the `api` holds another seed or
+passphrase than the one you reviewed. Send nothing to that treasury. Before
+the deployment takes any deposit, correct the secret, recreate the launch
+database (drop it and deploy again as
 [production-deploy-and-rollback.md](production-deploy-and-rollback.md)
 describes) and check again; once it holds deposits there is no such way back.
 
@@ -74,17 +67,8 @@ treasury you funded yourself before the first start, it is that funding. If
 anyone else could have held the seed, move the treasury's money to a treasury
 from a seed nobody else has held.
 
-## Bind before the first start (scripted installs)
-
-The same command on a network no start has bound yet writes the binding
-itself, recording you and your reason on the row and in `audit_events`
-(`chain_signer_binding.bind`). It covers every network: Tron, Ethereum, BSC,
-Bitcoin, Solana, XRPL and the networks added from the console. It derives
-index 0 from the seed and passphrase the `api` holds, as the `api` does, and
-binds nothing unless your address is that one. The network must be in the
-catalog: the first start of an `api` writes it, and the console writes a
-network it adds. A network added from the console composes once the `api` is
-recreated:
+A network added from the console is bound at the first start after it is
+added: it composes once the `api` is recreated:
 
 ```sh
 docker compose --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api
@@ -183,7 +167,7 @@ A stored address that fails its own checksum, written by hand, halts its
 network as `the bound treasury address was mistyped when bound; no seed
 derives it`: no key material can fix that row. Start the network over with the
 current seed on the banner, or, before the deployment takes any deposit,
-recreate the launch database and let the start or the command bind it; never
+recreate the launch database and let the start bind it; never
 edit the row.
 
 ## Related

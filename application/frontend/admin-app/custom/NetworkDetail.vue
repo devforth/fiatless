@@ -58,6 +58,9 @@
               <a v-if="line.topUp" :href="`${CONSOLE_BASE_URL}${line.topUp}`" class="s-btn s-btn-primary">Top up</a>
               <p v-else-if="line.topUp === null" class="s-muted m-0">{{ ASK_TO_TOP_UP }}</p>
               <button v-else-if="line.count?.offer" type="button" class="s-btn" @click="counter?.open(line.count.asset)">{{ line.count.offer === 'start' ? 'Start counting…' : 'Count…' }}</button>
+              <ReasonDoor v-else-if="line.key === 'halted' && can(user, CLEAR_HALT_DOOR)" label="Clear halt" title="Clear the halt?" :facts="haltFacts"
+                :path="`/networks/${encodeURIComponent(id)}/clear-halt`" confirm="Clear halt" done="Halt cleared"
+                note="The scanner reads the block it stopped at again. If what stopped it is still there, it halts again." @done="refresh('status')" />
             </AttentionLine>
             <TreasuryIncidents :incidents="incidents" :show-network="false" @acknowledged="refresh('incidents')" />
           </ul>
@@ -160,6 +163,8 @@ import TreasuryBindingBanner from "./TreasuryBindingBanner.vue";
 import { REBIND_DOOR, TREASURY_USED_BEFORE, type TreasuryBinding } from "./treasuryBinding";
 import { feeLimitsText, type FeePolicy } from "./feeLimits";
 import AttentionLine from "./AttentionLine.vue";
+import ReasonDoor from "./ReasonDoor.vue";
+import { CLEAR_HALT_DOOR } from "./consoleDoors";
 import StatusMark from "./StatusMark.vue";
 import StepChart from "./StepChart.vue";
 import FlowBars from "./FlowBars.vue";
@@ -241,6 +246,11 @@ const mode = computed(() => resolveDeploymentMode(modeMeta.value));
 
 const ofNetwork = (rows: ChainRow[] | null | undefined) => (rows ?? []).filter((row) => row.blockchain_id === id.value);
 const checkpoint = computed(() => ofNetwork(status.value?.checkpoints)[0]);
+// What Clear halt shows before it is pressed: when the scanner stopped and why.
+const haltFacts = computed(() => [
+  { k: "Halted", v: formatConsoleDateTime(checkpoint.value?.halted_at) || "—" },
+  { k: "Why", v: typeof checkpoint.value?.halt_reason === "string" ? checkpoint.value.halt_reason : "Not recorded" },
+]);
 const history = computed(() => ofNetwork(status.value?.history)[0]);
 const lanes = computed(() => ofNetwork(status.value?.lanes));
 const historyFailure = computed(() => treasuryHistoryFailure(history.value?.failure_code));

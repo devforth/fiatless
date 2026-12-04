@@ -21,7 +21,6 @@ import (
 	"fiatless/internal/migrate"
 	"fiatless/internal/ops"
 	"fiatless/internal/server"
-	"fiatless/internal/sweeps"
 
 	"gorm.io/gorm"
 )
@@ -106,12 +105,9 @@ func main() {
 	log.Println("Shutdown complete")
 }
 
-// The operator commands' inputs from packages ops cannot import; set-sweep-policy checks the console door's rules.
+// The operator commands' inputs from packages ops cannot import.
 func operatorDependencies(cfg *config.Config, database *gorm.DB) ops.Dependencies {
-	return ops.Dependencies{
-		TokenReaders: chains.TokenReaders(cfg.Mode), Treasuries: chains.Treasuries(cfg, database),
-		ReanchorNodes: chains.ReanchorNodes(cfg, database), SweepPolicyRules: sweeps.ValidateEnteredPolicy,
-	}
+	return ops.Dependencies{TokenReaders: chains.TokenReaders(cfg.Mode), ReanchorNodes: chains.ReanchorNodes(cfg, database)}
 }
 
 // Past app.New the log package writes through slog at INFO, so a failed start says ERROR here.

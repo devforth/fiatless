@@ -44,7 +44,7 @@ func (chain sweepPolicyChain) livePolicies(
 		}
 	}
 	applog.L().Warn("sweeping is on and no asset sweeps yet, so nothing is consolidated: an asset with no default "+
-		"waits for a minimum, set on its network page or with fiatless set-sweep-policy, the native asset's first; "+
+		"waits for a minimum, set on its network page, the native asset's first; "+
 		"it applies at the next tick", "chain", chain.label)
 	return live, nil
 }

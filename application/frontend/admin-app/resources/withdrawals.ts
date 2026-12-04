@@ -4,6 +4,7 @@ import { displayStatus } from "../custom/withdrawalState.js";
 import { foreignKeyOf } from "../custom/addressDisplay.js";
 import { actorColumn, sensitiveColumn } from "../permissions.js";
 import { annotateNetworks } from "./networkFence.js";
+import { payoutSends } from "../api/publicApi.js";
 
 // A sweep or a gas top-up is an internal move, never a payout: ANDed to whatever the request filters on, list or show.
 export const payoutsOnly: BeforeDataSourceRequestFunction = async ({ query }) => {
@@ -104,6 +105,12 @@ const annotate: AfterDataSourceResponseFunction = async ({ response, adminforth 
   } catch (error: unknown) {
     // Only why a payout waits: its status stands without it.
     console.error(`held payout read failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  // An operator holding every send: each queued payout says so; unread, it says why it waits as before.
+  if (rows.some((row) => row.status === "queued")) {
+    const sends = await payoutSends().catch(() => null);
+    const held = sends?.status === 200 && sends.body.held === true;
+    for (const row of rows) row._sends_held = held && row.status === "queued";
   }
   try {
     await annotateNetworks(rows, adminforth);

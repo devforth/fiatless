@@ -23,7 +23,7 @@ import (
 
 const paymentReason = "an airdrop to every customer"
 
-// What payment-arrivals prints for the payment, read as the runtime role.
+// What the payment review prints for the payment, read as the runtime role.
 func (f unrequestedFixture) reviewPayment(t *testing.T, transaction uuid.UUID) []ops.PaymentArrivals {
 	t.Helper()
 	var reviewed ops.PaymentReview
@@ -75,7 +75,7 @@ func (f unrequestedFixture) secondTrail(t *testing.T) string {
 }
 
 // One payment of a token no customer asked for, to four of them: four incidents, which one call accepts. The base
-// decided them one resolve-arrival each.
+// decided them one ResolveArrival each.
 func TestOnePaymentToManyCustomersIsAcceptedInOneCall(t *testing.T) {
 	t.Parallel()
 	f := seedUnrequested(t)
@@ -115,33 +115,19 @@ func TestOnePaymentToManyCustomersIsAcceptedInOneCall(t *testing.T) {
 		t.Fatalf("the runbook's query found %+v (%v), want the payment with 4 incidents", behind, err)
 	}
 
-	var out strings.Builder
-	run := func(args ...string) {
-		t.Helper()
-		out.Reset()
-		testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-			if err := ops.Run(t.Context(), runtime, ops.Dependencies{}, &out, args); err != nil {
-				t.Fatalf("%s: %v", args[0], err)
-			}
-		})
-	}
-	run("payment-arrivals", "-transaction", paid.String())
 	seen := f.reviewPayment(t, paid)
 	if len(seen) != 1 || seen[0].ChainAssetID != f.second || seen[0].Incidents != 4 || seen[0].Amount != "10" ||
 		seen[0].Shared != 0 || seen[0].SharedAmount != "0" || seen[0].Symbol != "ETH" {
 		t.Fatalf("the review = %+v, want 4 incidents holding 10 of the second token, its coin's ETH, none shared", seen)
 	}
-	if printed := out.String(); !strings.Contains(printed, "incidents:   4\n  amount:      10\n  review:      "+
-		seen[0].Review+"\n") {
-		t.Fatalf("payment-arrivals printed %q", printed)
-	}
-
-	run("resolve-payment-arrivals", "-transaction", paid.String(), "-asset", f.second.String(), "-incidents", "4",
-		"-amount", "10", "-review", seen[0].Review, "-as", "accept", "-operator", "operator:alice", "-reason",
-		paymentReason)
-	if !strings.HasPrefix(out.String(), "accepted 4 incident(s) of transaction "+paid.String()) {
-		t.Fatalf("resolve-payment-arrivals printed %q", out.String())
-	}
+	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		resolved, decided, err := ops.ResolvePaymentArrivals(t.Context(), runtime, ops.ResolvePaymentArrivalsRequest{
+			TransactionID: paid, ChainAssetID: f.second, Outcome: ops.ArrivalAccept, ExpectedIncidents: 4,
+			ExpectedAmount: "10", Review: seen[0].Review, Operator: "operator:alice", Reason: paymentReason})
+		if err != nil || !decided || resolved.Status != "accepted" || resolved.Incidents != 4 {
+			t.Fatalf("accept = %+v, decided %t, %v", resolved, decided, err)
+		}
+	})
 	if got, want := f.arrivals(t), []string{"customer-a1 second 1 accepted", "customer-b2 second 2 accepted",
 		"customer-c3 second 3 accepted", "customer-d4 second 4 accepted"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("incidents = %q, want %q", got, want)
@@ -152,7 +138,7 @@ func TestOnePaymentToManyCustomersIsAcceptedInOneCall(t *testing.T) {
 		       min(incident.decided_by) || ' ' || (min(audit.metadata ->> 'incidents')) || ' ' ||
 		       min(audit.metadata ->> 'review')
 		  FROM unrequested_arrival_incidents AS incident JOIN audit_events AS audit ON audit.id = incident.audit_event_id`)
-	if decision != "1 unrequested_arrival.payment_accepted "+paid.String()+" cli:operator:alice 4 "+seen[0].Review {
+	if decision != "1 unrequested_arrival.payment_accepted "+paid.String()+" operator:alice 4 "+seen[0].Review {
 		t.Fatalf("the decision records %q", decision)
 	}
 	if trail := f.secondTrail(t); trail != "4 requested, 4 named, 0 dismissed, 1 audited" {
@@ -175,7 +161,7 @@ func TestOnePaymentToManyCustomersIsAcceptedInOneCall(t *testing.T) {
 
 	again, decided, err := f.decidePayment(t, seen[0], ops.ArrivalAccept, uuid.Nil)
 	if err != nil || decided || again.Status != "accepted" || again.Incidents != 4 || again.Amount != "10" ||
-		again.DecidedBy != "cli:operator:alice" {
+		again.DecidedBy != "operator:alice" {
 		t.Fatalf("a second accept = %+v, decided %t, %v; want the first decision", again, decided, err)
 	}
 	if trail := f.secondTrail(t); trail != "4 requested, 4 named, 0 dismissed, 1 audited" {
@@ -284,7 +270,7 @@ func TestEachFigureOfTheReviewBindsThePaymentDoor(t *testing.T) {
 }
 
 // An address whose arrival of the payment was decided alone is no longer the payment's to decide; one decided with a
-// later payment counts the dismissed arrival as resolve-arrival does.
+// later payment counts the dismissed arrival as ResolveArrival does.
 func TestAnArrivalDecidedAloneLeavesThePayment(t *testing.T) {
 	t.Parallel()
 	f := seedUnrequested(t)
@@ -340,7 +326,7 @@ func waitForBlockedSessions(t *testing.T, db *gorm.DB, n int64) {
 }
 
 // A payment the scanner writes at an address while the door accepts there waits for it and names the customer's
-// wallet, as beside resolve-arrival.
+// wallet, as beside ResolveArrival.
 func TestAPaymentWrittenDuringThePaymentDoorNamesItsCustomer(t *testing.T) {
 	t.Parallel()
 	f := seedUnrequested(t)
@@ -497,7 +483,7 @@ func TestThePaymentDoorWaitsForAConfirmationAtOneOfItsAddresses(t *testing.T) {
 	}
 }
 
-// What resolve-arrival refuses at one address refuses the whole payment, and the refusal names that customer.
+// What ResolveArrival refuses at one address refuses the whole payment, and the refusal names that customer.
 func TestThePaymentDoorRefusesAtOneAddressAndDecidesNothing(t *testing.T) {
 	t.Parallel()
 	f := seedUnrequested(t)
@@ -627,7 +613,7 @@ func TestTheConsoleDecidesAPaymentsArrivalsAsThePersonItAudited(t *testing.T) {
 }
 
 // The console's accept names at most ops.ConsoleAcceptArrivals arrivals, lowered here so two cross it: past the bound
-// the door refuses, naming the CLI, and changes nothing; at it, the console decides.
+// the door refuses, naming who takes it on, and changes nothing; at it, the console decides.
 func TestTheConsolesAcceptNamesNoMoreArrivalsThanItsBound(t *testing.T) {
 	f := seedUnrequested(t)
 	paid := f.confirmPayment(t, f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
@@ -651,8 +637,8 @@ func TestTheConsolesAcceptNamesNoMoreArrivalsThanItsBound(t *testing.T) {
 	}
 	_, _, err := f.decidePaymentWithin(t, seen, ops.ArrivalAccept, audited(), 1)
 	requireArrivalRefusal(t, err, ops.ArrivalsExceedConsole)
-	if !strings.Contains(err.Error(), "the 2 arrivals") || !strings.Contains(err.Error(), "resolve-payment-arrivals") {
-		t.Fatalf("the refusal = %v, want the arrivals counted and the CLI named", err)
+	if !strings.Contains(err.Error(), "the 2 arrivals") || !strings.Contains(err.Error(), "for the engineers") {
+		t.Fatalf("the refusal = %v, want the arrivals counted and who takes it on named", err)
 	}
 	if trail := f.secondTrail(t); trail != "0 requested, 0 named, 0 dismissed, 0 audited" {
 		t.Fatalf("the refused accept wrote: %s", trail)
@@ -697,7 +683,7 @@ func TestThePaymentDoorValidatesItsRequest(t *testing.T) {
 	}
 }
 
-// On Tron, as resolve-arrival there: the payment door names the address's life before its floor and the other
+// On Tron, as ResolveArrival there: the payment door names the address's life before its floor and the other
 // payment's arrival at it, and credits only what the address still holds of it.
 func TestThePaymentDoorNetsTheAddressLifeBeforeItsFloor(t *testing.T) {
 	t.Parallel()

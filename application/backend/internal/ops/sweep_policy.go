@@ -36,9 +36,9 @@ var (
 			"stop sweeping these tokens first")
 	ErrNoSweepPolicy      = errors.New("this asset has no sweep policy")
 	ErrInvalidSweepPolicy = errors.New("sweep policy refused")
-	// Both doors share them: the console's route and the terminal's set-sweep-policy and remove-sweep-policy.
+	// The console's sweep minimum route returns them.
 	ErrInvalidSweepReason = fmt.Errorf("%w: reason must be 1 to 200 printable characters", ErrInvalidSweepPolicy)
-	ErrSweepReasonNotUTF8 = fmt.Errorf("%w: reason is not UTF-8 text; check the terminal's encoding",
+	ErrSweepReasonNotUTF8 = fmt.Errorf("%w: reason is not UTF-8 text",
 		ErrInvalidSweepPolicy)
 )
 
@@ -70,7 +70,7 @@ func auditTextRefusal(operator, reason string, limit int) string {
 	return ""
 }
 
-// A terminal's argv need not be UTF-8, which Postgres would refuse only by its byte.
+// A reason need not be UTF-8, which Postgres would refuse only by its byte.
 func sweepReasonRefusal(reason string) error {
 	if !utf8.ValidString(reason) {
 		return ErrSweepReasonNotUTF8

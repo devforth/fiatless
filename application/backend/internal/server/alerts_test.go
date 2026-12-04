@@ -54,6 +54,7 @@ var requiredAlertDomains = map[string]string{
 	"deposit keys":     "fiatless_deposit_keys_set_aside",
 	"payout approval":  "fiatless_payouts_without_approval_usd_today",
 	"approvals":        "fiatless_payout_approvals_by_one_person_10m",
+	"approval wait":    "fiatless_payout_approval_oldest_wait_seconds",
 	"block retention":  "fiatless_chain_blocks",
 }
 

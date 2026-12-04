@@ -70,7 +70,10 @@
                 On-chain record
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 6l6 6-6 6" /></svg>
               </RouterLink>
-              <FailPayout v-if="mayFail && offersFailPayout(record)" :withdrawal-id="String(record.id)" :amount="`${amount.exact} ${symbol}`.trim()" @failed="load" @changed="load" />
+              <FailPayout v-if="mayFail && (offersFailPayout(record) || setAside)" :withdrawal-id="String(record.id)" :amount="`${amount.exact} ${symbol}`.trim()" @failed="load" @changed="load" />
+              <ReasonDoor v-if="setAside && can(core.adminUser, RELEASE_PAYOUT_DOOR)" label="Send anyway" title="Send this payout?"
+                :path="`/withdrawals/${encodeURIComponent(String(record.id))}/release`" :facts="releaseFacts" :note="RELEASE_NOTE"
+                confirm="Send payout" done="Released: its lane sends it next" @done="load" />
             </div>
           </div>
         </div>
@@ -88,6 +91,8 @@ import ApprovePayout from "./ApprovePayout.vue";
 import ChainDot from "./ChainDot.vue";
 import CopyValue from "./CopyValue.vue";
 import FailPayout from "./FailPayout.vue";
+import ReasonDoor from "./ReasonDoor.vue";
+import { RELEASE_PAYOUT_DOOR } from "./consoleDoors";
 import LiveUpdates from "./LiveUpdates.vue";
 import PageHeader from "./PageHeader.vue";
 import ProgressDots from "./ProgressDots.vue";
@@ -130,6 +135,14 @@ const canTopUp = ref(false);
 const coinId = ref("");
 // Why a queued payout waits, as the backend reads it (the same route); null while unread or nothing holds it.
 const waitingReason = ref<string | null>(null);
+// Waiting for an operator: Fail payout, and Send anyway for one an outside transfer seemed to pay (the backend refuses
+// any other).
+const setAside = computed(() => record.value?.status === "queued" && waitingReason.value === "needs_operator");
+// Waiting for an operator has other causes too, so the note says which payout this is for.
+const RELEASE_NOTE = "Only for a payout a transfer made outside Fiatless seemed to pay: send it once you checked on chain that " +
+  "the transfer paid something else; if it paid this payout, fail it instead. A wrong send pays twice.";
+const releaseFacts = computed(() => [{ k: "Payout", v: String(record.value?.id ?? "") },
+  { k: "Amount", v: `${amount.value.exact} ${symbol.value}`.trim() }]);
 
 const amount = computed(() => formatAssetAmount(record.value?.amount));
 const symbol = computed(() => (typeof record.value?._asset_symbol === "string" ? record.value._asset_symbol : ""));

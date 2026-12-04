@@ -40,7 +40,7 @@ func TestTheNoPolicyWarningNamesBothDoorsAndNoRestart(t *testing.T) {
 		[]sweeps.PolicyNetwork{tronSweepPolicyChain.network(blockchainID, 0, tronSweepTestReference)}); err != nil {
 		t.Fatalf("an enabled lane with no policy: %v", err)
 	}
-	for _, want := range []string{"nothing is consolidated", "network page", "fiatless set-sweep-policy", "next tick"} {
+	for _, want := range []string{"nothing is consolidated", "network page", "next tick"} {
 		if !strings.Contains(logs.String(), want) {
 			t.Fatalf("the warning does not say %q:\n%s", want, logs.String())
 		}

@@ -504,7 +504,7 @@ node lied; if you doubt the node, let every Solana payout in `signing` or
 payouts and sweeps on mainnet, so no mainnet payout carries an older expiry.
 
 Migration 147 (`147_payout_sends_wait_while_an_operator_holds_them`) creates
-`payout_send_holds`, the one row behind `hold-payout-sends`
+`payout_send_holds`, the one row behind the console's **Hold sends**
 ([Holding payout sends](backup-restore-and-pitr.md#holding-payout-sends-for-a-planned-backup)).
 Its foreign key takes SHARE ROW EXCLUSIVE on `audit_events` for the
 milliseconds the job runs: audited writes wait that long. Replicas of the
@@ -576,9 +576,9 @@ checks a leg the other planned by its own figure, so the leg re-plans or waits
 the same way. Nothing is signed above its plan's ceiling or sent twice.
 
 While a point-in-time recovery is open, finish a rolling update before you fail
-a restored payout or accept the recovery, and run `fail-payout` and every
-`recovery-` command with the new image: their checks are the image's, not the
-schema's. The console's Fail reaches whichever `api` replica answers. An `api` replica of a release before migration 137 fails a
+a restored payout or accept the recovery, and run every `recovery-` command
+with the new image: their checks are the image's, not the schema's. The
+console's Fail payout reaches whichever `api` replica answers. An `api` replica of a release before migration 137 fails a
 restored payout without asking whether the recovery shows it unpaid, so one the
 old database paid after the point is failed and its amount handed back. One of
 the release before this one fails it while the EVM payout lane sees a treasury
@@ -782,13 +782,12 @@ that fail a payout on its spent attempts refused (SQLSTATE 55000): its recovery
 tasks fail every cycle until you roll forward. No money moves.
 
 Do not roll back across migration 137, or this release, while a recovery is
-open. An image from before migration 137 lets `fail-payout`, from the command
-line or the console, fail a restored payout without asking whether the
-recovery shows it unpaid. One from before this release lets it fail one while
+open. An image from before migration 137 lets Fail payout fail a restored
+payout without asking whether the recovery shows it unpaid. One from before this release lets it fail one while
 an EVM treasury transaction of the old database is still pending, and its
 `recovery-accept` leaves out the scanners of a chain family that is off. Roll
-forward, or run the recovery's commands, `fail-payout` among them, with this
-release's image, and until then fail no restored payout from the console
+forward, or run the recovery's commands with this release's image, and
+until then fail no restored payout from the console
 ([Recovering after a restore](backup-restore-and-pitr.md#recovering-after-a-restore),
 step 2).
 
@@ -831,9 +830,8 @@ each payout and opens no sweep session while one of its asset is open. One
 from before migration 141 also reads the EVM untraceable passes with a query
 that scans `chain_blocks` on every scanner cycle, and retries a Solana node's
 429 without waiting out its `Retry-After`. One from before migration 147
-claims payouts while payout sends are held: release the hold
-(`release-payout-sends`) before you roll back, or expect the older replicas to
-send.
+claims payouts while payout sends are held: release the hold (**Hold sends**
+off on Payouts) before you roll back, or expect the older replicas to send.
 
 One from before migration 145 proves a Solana send absent through the schema's
 function, so it too signs a dropped payout again, or fails it, only once the

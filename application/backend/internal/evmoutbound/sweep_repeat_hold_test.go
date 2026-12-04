@@ -33,9 +33,9 @@ func TestARestoredGasTopUpWhoseTwinLandedWaitsOnItsIncident(t *testing.T) {
 	if state := sweepState(t, f.db, topUpID); state != "queued/0/-/0/0/-" || len(node.sent) != 0 {
 		t.Fatalf("the top-up whose twin landed is %s with %d sent, want queued and unsent", state, len(node.sent))
 	}
+	release := releaseDoor(t, f.db, topUpID, "that transfer paid another top-up")
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		if _, err := ops.ReleaseRepeatedPayout(context.Background(), runtime, ops.ReleaseRepeatedPayoutRequest{
-			WithdrawalID: topUpID, Operator: "alice", Reason: "that transfer paid another top-up"}); err != nil {
+		if _, err := ops.ReleaseRepeatedPayout(context.Background(), runtime, release); err != nil {
 			t.Fatalf("release: %v", err)
 		}
 	})

@@ -1187,11 +1187,23 @@ lane that finishes nothing. On EVM a gas top-up the node does not take holds the
 treasury's nonce, and the payouts queue behind it (**SweepNotOnChain**).
 
 1. Is the outbound lane heart-beating? If not, this is a lane alert, not a
-   withdrawal one. Are payout sends held? `fiatless recovery-status` names an
-   operator's hold (`hold-payout-sends`, for a planned backup; a restore of a
-   backup taken under it brings it back), and each lane logs `a payout waits
-   for an operator's hold on payout sends`. `release-payout-sends` ends it
+   withdrawal one. Are payout sends held? The Payouts page shows **Hold
+   sends** on, each queued payout says **Sends are on hold**, and
+   `fiatless recovery-status` names the hold (set for a planned backup; a
+   restore of a backup taken under it brings it back); each lane logs `a
+   payout waits for an operator's hold on payout sends`. Switching **Hold
+   sends** off ends it
    ([Holding payout sends](backup-restore-and-pitr.md#holding-payout-sends-for-a-planned-backup)).
+   Did a transfer made outside Fiatless already pay it? A payout that a
+   treasury incident's transaction paid exactly (its asset, amount and
+   destination) waits as `needs_operator`: its page says so, and its lane
+   logs `a payout waits: a treasury incident's transaction already paid it
+   exactly`. Check that transaction on an explorer. If it paid this payout,
+   **Fail payout…** on the payout's page. If it paid something else, **Send
+   anyway** there, or answer **No** to **Was this a payout?** when you
+   acknowledge the incident, which sends every payout it paid exactly; both
+   take `custom:payouts.release_repeated`. The incident of a failed payout whose
+   own send landed never asks: that transfer is a payout.
 2. Is the treasury funded? Payouts spend the treasury only, so sweeps that
    stall starve them — see **DepositsNotSwept**. A Solana payout that waits with
    `last_error` `treasury_rent_exempt_minimum_insufficient` needs the
@@ -1461,12 +1473,7 @@ treasury's nonce, and the payouts queue behind it (**SweepNotOnChain**).
    still pay (`last_error` says why it went back, such as
    `expired_without_inclusion`). Press **Fail payout…** beside a set-aside payout under Needs
    attention on Home, or on the payout's own page an hour after it was
-   requested (the door needs `withdrawals.fail`, which no seeded role holds), or
-   run:
-
-   ```
-   fiatless fail-payout -withdrawal <id> -operator <name> -reason "<why it can never be paid>"
-   ```
+   requested (the door needs `withdrawals.fail`, which no seeded role holds).
 
    It fails as `failed_by_operator`: any holds go back to the project, its
    set-aside case ends and the merchant gets `payout.failed`, all audited
@@ -1584,9 +1591,9 @@ that.
    a `restart` keeps the old environment file). Every payout then holds the
    larger fee against the project's TRX balance and needs the treasury to hold
    it beside the payout: see **WithdrawalsNotLeavingTheQueue**, item 2.
-3. To give one up instead, fail it with `fiatless fail-payout` once it was
-   requested an hour ago (**WithdrawalsNotLeavingTheQueue**, item 10). It signed
-   nothing, so the door takes it.
+3. To give one up instead, fail it with **Fail payout…** on its page once it
+   was requested an hour ago (**WithdrawalsNotLeavingTheQueue**, item 10). It
+   signed nothing, so the door takes it.
 
 A Super Representative vote that raises the energy price, the highest factor or
 its rise per period, and takes effect inside a payout's 60-second expiration,
@@ -1613,7 +1620,7 @@ the payouts go out and lose the name.
    `BITCOIN_OUTBOUND_MAX_FEE_RATE` to at least the logged estimate and recreate
    the `api`: every payout then pays that rate. Do not raise it on a node you
    do not trust; a node that inflates its estimate is what the ceiling stops.
-3. To give one up instead, `fiatless fail-payout` takes it once it was
+3. To give one up instead, **Fail payout…** on its page takes it once it was
    requested an hour ago: it signed nothing.
 
 ### PayoutNotOnChain
@@ -1832,8 +1839,11 @@ SELECT version.txid, version.fee_rate_sat_per_vbyte,
 ```
 
 Resolution is an audited operator action. Read the case, establish the on-chain
-truth from a second source, then resolve it through the audited path
-(`fiatless resolve-case`) rather than by updating rows. Resolving or cancelling
+truth from a second source, then resolve it through the audited path,
+**Resolve** on the case in the console's Cases (**It is on chain** or **It
+will not land**, with a reason; it takes `custom:cases.resolve`, which no
+seeded role but `security_admin` holds), rather than by updating rows.
+Resolving or cancelling
 closes the case, and its set-aside mark if it had one, and nothing else: no hold
 is released, the nonce stays the
 payout's, and the payout stays in `signing`. Unless the case was parked on
@@ -2336,11 +2346,11 @@ same way set it aside again. Retry only returns an item to its lane: it never
 pays, fails or releases anything by itself.
 
 A payout that can never be paid, such as one of a token that will not be enabled
-for withdrawals again, is failed instead: press **Fail payout…** beside it, or
-run `fiatless fail-payout` (see **WithdrawalsNotLeavingTheQueue**, item 10). The
-other doors end their item's case themselves, so it leaves the list and the
-alert clears: a ruling (`settle-payout`), whose payout then settles on its next
-cycle, `resolve-case`, the consumed-nonce door, and `fail-payout`.
+for withdrawals again, is failed instead: press **Fail payout…** beside it
+(see **WithdrawalsNotLeavingTheQueue**, item 10). The other doors end their
+item's case themselves, so it leaves the list and the alert clears: a ruling
+(`settle-payout`), whose payout then settles on its next cycle, **Resolve** in
+Cases, the consumed-nonce door, and **Fail payout…**.
 
 ### PayoutsNearTheDailyLimit
 
@@ -2407,6 +2417,15 @@ One console user approved 5 or more payouts in 10 minutes. A batch the finance
 team agreed on looks like this; so does an account someone else is using. Read
 the approvals as for **ApprovedPayoutsFarOverTheDailyLimit** and confirm them
 with the person; an approval cannot be taken back once its payout is sent.
+
+### PayoutWaitsForApproval
+
+A payout has waited more than an hour for an operator's approval, from when it
+was requested: the merchant's customer is still waiting.
+`fiatless_payouts_awaiting_approval` counts the payouts that wait. Open the
+console's **Payouts** page on **To approve** (Home's **Needs attention** links
+to it), read why each one waits, and approve or reject it there. The alert
+clears once none waits more than an hour.
 
 ### DepositsNotSwept
 
@@ -2566,9 +2585,9 @@ verdict in `sweep_verdicts` when it queues nothing. Causes, cheapest first:
    its history does (**WalletHistoryNeverCompletes**), and one whose address was
    used before Fiatless is never swept by itself (**UsedBeforeFiatless**).
 2. Nothing plans the network: its **Auto sweep** is off on the network page, the
-   asset has no sweep policy (the built-in assets get a default one;
-   `fiatless set-sweep-policy` sets another, and the next pass reads it with no
-   restart), or no planner runs: its `-sweep-planner` task is missing from
+   asset has no sweep policy (the built-in assets get a default one; the
+   network page sets another, and the next pass reads it with no restart), or
+   no planner runs: its `-sweep-planner` task is missing from
    `task_health`, and `/readyz` names the network after `sweeping nothing on
    these networks` with why (the network page says it too). A network with an
    Auto sweep interval is planned at most that often.
@@ -2646,7 +2665,7 @@ verdict in `sweep_verdicts` when it queues nothing. Causes, cheapest first:
    sweeps resume" at INFO. A probe the node does not answer holds the token's
    sweeps the same way, uncharged, logged as "a token's sweeps wait: the node did
    not answer the treasury's probe". If the issuer will not lift it, remove the
-   token's sweep policy (`fiatless remove-sweep-policy`) and settle the deposits
+   token's sweep policy on the network page and settle the deposits
    with the issuer and the merchants.
 
    ```sql
@@ -3046,7 +3065,7 @@ it leaves behind raise nothing; a zero-value transfer records nothing to count.
 Every deposit reconciliation cycle (`deposit-reconciliation-<network>`, once a
 minute, before its balance reads) also opens any incident that is missing and
 follows any that is stale, whatever changed: a token paid while it was admitted
-but not yet enabled (raised once `enable-asset` makes it active), an asset made
+but not yet enabled (raised once enabling makes it active), an asset made
 active again by hand, an address paid before its deposit wallet was active, a
 reorg while the asset was quarantined, or anything that changed while the
 backend was down (the first walk after a start). An asset that is not active
@@ -3099,31 +3118,19 @@ SELECT trim_scale(balance.confirmed_amount) AS held, deposit.history_floor_posit
  WHERE deposit.id = '<deposit wallet id>';
 ```
 
-Ask the merchant, then decide with the door, passing the incident's `amount`
-and `review` from the first query: the review digests exactly the payments
-undecided there, the second query's rows not `dismissed`. Each review reads
-every payment at its address whole, so one wide payment (an airdrop) makes
-each row cost as much as the payment has transfers: decide those per payment,
-as below.
-
-```
-fiatless resolve-arrival -incident <id> -amount <amount> -review <review> -as accept -operator <name> -reason <text>
-fiatless resolve-arrival -incident <id> -amount <amount> -review <review> -as dismiss -operator <name> -reason <text>
-```
-
-The door decides exactly those payments or nothing. If what is undecided at
-the address is anything else when it runs (a payment confirmed after you
-looked, even while the command waited for it, a reorg took one, or one left and
-another of the same amount arrived), it refuses with `arrival_changed`, names
-the amount and review undecided now, and changes nothing: the incident stays
-open. Look again, ask again if the difference matters, and run it with the new
-amount and review. It refuses the same way, without figures, when a payment
-reached the address while the command waited and a write or a confirmation of
-it is still running: the door never waits for one there, so neither it nor the
-scanner is cut as a deadlock victim. Run it again.
+Ask the merchant, then decide in the console. The **Arrivals** tab of Cases
+lists each payment with arrivals undecided at customer addresses, and the
+payment's on-chain record (Canonical Transactions, the transaction's page)
+shows the same review. **Decide arrival** shows, per asset, the open
+incidents holding an undecided arrival of the payment, what is undecided at
+those addresses, and its review; choose Accept or Dismiss and give a reason.
+It takes `custom:unrequested_arrivals.decide`; no seeded role but
+`security_admin` holds it. Each review reads every payment at its addresses
+whole, so one wide payment (an airdrop) costs as much as it has transfers.
 
 One payment to many customer addresses (an airdrop, a multi-send) opens one
-incident per address. Decide them with one call per payment and asset instead:
+incident per address, and one decision takes them all. The payments behind the
+open incidents, the widest first:
 
 ```sql
 -- The payments behind the open incidents, the widest first. Each incident's
@@ -3150,29 +3157,25 @@ SELECT event.chain_transaction_id, effect.chain_asset_id, count(DISTINCT inciden
  ORDER BY 3 DESC;
 ```
 
-```
-fiatless payment-arrivals -transaction <chain transaction id>
-fiatless resolve-payment-arrivals -transaction <id> -asset <asset id> -incidents <n> -amount <amount> -review <review> -as accept -operator <name> -reason <text>
-```
+The door decides every one of those incidents, all of them or none: any
+refusal below at any address refuses the whole decision, names the first
+customer refused and how many are, and changes nothing. An incident there
+that also holds another payment's arrivals (`shared` counts them) is decided
+whole, those arrivals included. It decides exactly what the review showed or
+nothing: if what is undecided at those addresses is anything else when it
+runs (a payment confirmed after you looked, a reorg took one, or one left and
+another of the same amount arrived), it refuses with `arrival_changed` and
+changes nothing. Review the payment again, ask again if the difference
+matters, and decide again. An accept refuses the same way, without figures,
+when a payment reached one of the addresses while it waited and a write or a
+confirmation of it is still running: it never waits for one there, so neither
+it nor the scanner is cut as a deadlock victim. Decide again. A repeat returns
+the first decision. The audit row is `unrequested_arrival.payment_accepted` or
+`.payment_dismissed` on the transaction, beside the console's
+`admin_console.unrequested_arrivals.decide` naming you, and every incident it
+decided points at it.
 
-`payment-arrivals` prints, per asset, the open incidents holding an undecided
-arrival of the payment, what is undecided at those addresses, and its review.
-`resolve-payment-arrivals` takes them back and decides every one of those
-incidents as `resolve-arrival` would, all of them or none: any refusal below at
-any address refuses the whole call, names the first customer refused and how
-many are, and changes nothing. An incident there that also holds another
-payment's arrivals (`shared` counts them) is decided whole, those arrivals
-included. A repeat returns the first decision. An accept refuses
-`arrival_changed` without figures, as `resolve-arrival` does, when a payment
-reached one of the addresses while it waited and a write or a confirmation of
-it is still running: it never waits for one there. Run it again. In the
-console, the payment's on-chain record (Canonical Transactions, the
-transaction's page) shows the same review with Accept and Dismiss to a role
-holding
-`custom:unrequested_arrivals.decide`; no seeded role but `security_admin` holds
-it. The audit row is `unrequested_arrival.payment_accepted` or
-`.payment_dismissed` on the transaction, and every incident it decided points
-at it. Accepting takes one PostgreSQL lock for the asset and one per address,
+Accepting takes one PostgreSQL lock for the asset and one per address,
 dismissing one per address; past 1,000 addresses either call locks the
 incidents table instead, as a confirmation does, and every network's
 confirmations wait for it to commit. The lock table holds about
@@ -3182,8 +3185,8 @@ session; a call that finds it full is refused with
 raise `max_locks_per_transaction` (it takes a PostgreSQL restart) as runbook
 5A's
 [A lane failing with out of shared memory](canonical-evm-runtime-provisioning.md#a-lane-failing-with-out-of-shared-memory)
-shows, then decide again, or decide each incident with `resolve-arrival`.
-Both calls read each address a payment paid, and every payment at those
+shows, then decide again.
+Both decisions read each address a payment paid, and every payment at those
 addresses, by index (migration 118 and this release), whatever the statistics
 say, and so do the confirmation runs that count the arrivals and post an
 accepted payment: no `ANALYZE;` is needed first. On a test database
@@ -3196,16 +3199,16 @@ release an accept beside a second payment took minutes, and the confirmation
 runs never posted the five payments' credits: each was cut at its lease.
 Whether our own wallet sent a payment is read from that payment's own
 transfers, whatever the token's history at other addresses (migration 122),
-and stored when the payment confirms (migration 125): the listing above, the
-review and the console's payment pages read it by key. Twenty payments to the
+and stored when the payment confirms (migration 125): the review and the
+console's payment pages read it by key. Twenty payments to the
 same 10,000 addresses, beside a million of the token's transfers elsewhere,
 took 4.5 to 7 s to review and 24 to 48 s to accept on loaded test hosts
-(2026-11-10 and 11), most of it naming the 200,000 arrivals. An accept's time grows with the
-arrivals it names, so the console's accept names at most 100,000: past that it
-is refused with `arrivals_exceed_console` and changes nothing. Accept those
-with `resolve-payment-arrivals`, which has no wait; it holds the addresses'
-naming locks while it names, so a payment the scanner writes to one of them
-waits for it.
+(2026-11-10 and 11), most of it naming the 200,000 arrivals. An accept's time
+grows with the arrivals it names, so the console's accept names at most
+100,000: past that it is refused with `arrivals_exceed_console`
+and changes nothing. Keep those incidents open for the engineers: an accept
+that large holds the addresses' naming locks for minutes, and a payment the
+scanner writes to one of them waits for it.
 
 `accept` credits it to the customer as a payment. The asset joins the
 address's `assets` (`getWallet` shows it), the wallet is named on each
@@ -3260,25 +3263,16 @@ money to its sender, accept it instead and pay it out: a dismissed incident
 cannot be accepted, and its money is credited only when you accept a later
 arrival of that asset there.
 
-Both record your name and reason on the incident and in `audit_events`
-(`unrequested_arrival.accepted` or `.dismissed`, with the amount and review you
-passed as `expected_amount` and `review`), and a repeat returns the first
-decision. The door refuses
-with `arrival_not_open` once the incident is decided or resolved; when nothing
-undecided is left at the address (a reorg took it), it closes the incident as
-`resolved` and the alert clears. It refuses `asset_not_depositable` for an
-asset whose deposits are off, as a token enabled with `-withdraw` alone is.
-`enable-asset` refuses an asset that is already active, so turn its deposits on
-with the door below, then accept again; or dismiss the arrival. Deposits on
-also let merchants request the asset for new addresses.
-
-```
-fiatless enable-asset-deposit -asset <chain asset id> -operator <name> -reason <text>
-```
-
-It records your name and reason in `audit_events` (`chain_asset.enable_deposit`)
-and changes nothing else; a repeat says deposits are already on and writes
-nothing. It refuses an asset that is not active.
+The door refuses with `arrival_not_open` once nothing of the payment is open;
+when nothing undecided is left at an address (a reorg took it), it closes that
+incident as `resolved` and the alert clears. It refuses
+`asset_not_depositable` for an asset whose deposits are off at an address that
+did not request it, as a token enabled for payouts alone is: turn its
+**Deposits** switch on in the Assets panel of the network's page
+([Turning a token off](listing-a-token.md#turning-a-token-off)), then accept
+again; or dismiss the arrivals. Deposits on also let merchants request the
+asset for new addresses; the switch records your name and reason in
+`audit_events` (`chain_asset.capability`).
 
 ### KeptTotalDrifted
 

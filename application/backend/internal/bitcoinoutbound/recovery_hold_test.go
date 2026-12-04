@@ -46,7 +46,7 @@ func TestABitcoinConsolidationIsNotClaimedWhileARecoveryIsOpen(t *testing.T) {
 	}
 }
 
-// The send hold holds sweeps too (owner answer 3, 11-26): no consolidation is claimed while hold-payout-sends stands.
+// The send hold holds sweeps too (owner answer 3, 11-26): no consolidation is claimed while Hold sends stands.
 func TestABitcoinConsolidationIsNotClaimedWhilePayoutSendsAreHeld(t *testing.T) {
 	fixture := newOutboundFixture(t)
 	ctx := context.Background()

@@ -252,7 +252,7 @@ const WAITING: Record<string, { reason: string; why: string }> = {
   reference_block_unavailable: { reason: SCANNED_BLOCK, why: `A Tron payout signs under the newest block the scanner has read, and it held none close enough to the node's head, or the node did not answer. ${REFUNDED} It goes out once both are ready (${SCANNER_RUNBOOK}).` },
   blockhash_unavailable: { reason: SCANNED_BLOCK, why: `A Solana payout signs under a block the scanner has read, and the newest one is too old to sign under or was signed under already. ${REFUNDED} It goes out once the scanner reads the next block (${SCANNER_RUNBOOK}).` },
   // Set aside with its holds and an operator case (xrploutbound/worker.go holdForOperator).
-  xrpl_sequence_used_unseen: { reason: "Set aside for an operator", why: "The treasury used this payout's XRPL sequence for a transaction the scanner never saw, so an earlier send of it may have landed. It keeps its holds and is not sent again until an operator finds the treasury's transaction at that sequence on an explorer and, if it is not this payout's, closes the payout's case with resolve-case (docs/runbooks/lane-backlog-alerts.md)." },
+  xrpl_sequence_used_unseen: { reason: "Set aside for an operator", why: "The treasury used this payout's XRPL sequence for a transaction the scanner never saw, so an earlier send of it may have landed. It keeps its holds and is not sent again until an operator finds the treasury's transaction at that sequence on an explorer and, if it is not this payout's, closes the payout's case with Resolve in Cases (docs/runbooks/lane-backlog-alerts.md)." },
   // Requeued after the node refused its send, the attempt spent; Bitcoin keeps the coins those bytes spend.
   node_rejected: { reason: "Node refused its send · sending again", why: "The network's node refused the payout's signed transaction, and that attempt was spent. It is sent again after a pause, until its attempts run out. A Bitcoin payout keeps the coins it signed, since those bytes may still be mined." },
   destination_token_account_unknown: NODE_WAIT,
@@ -272,11 +272,17 @@ const WAITING_REASONS: Record<string, { reason: string; why: string }> = {
   treasury_nonce_drift: { reason: "Waiting for the treasury's nonce", why: "The node reports a treasury transaction this gateway did not send. It goes out once that transaction is final, or once the node reports the treasury correctly again." },
   network_unavailable: { reason: "Waiting for the network", why: "The network cannot be used now: its scanner is behind or stopped, its node did not answer, its fee is above the limit, a restored database waits for its recovery, or payout sends are on hold. It goes out once that ends." },
   reorg_in_progress: { reason: "Waiting for a reorg to resolve", why: "A reorganisation is being resolved on the network. Nothing was sent. It continues once the reorg is resolved." },
-  needs_operator: { reason: "Waiting for an operator", why: "A transaction sent outside Fiatless already paid this amount to this address, or the payout failed the same way several times, or its last send waits for a ruling. An operator fails it, so it is not paid twice, or sends it on once that is checked." },
+  needs_operator: { reason: "Waiting for an operator", why: "A transaction sent outside Fiatless already paid this amount to this address, the payout failed the same way several times, its last send waits for a ruling, or its asset's payouts are turned off. An operator fails it, so it is not paid twice, or sends it on once that is checked." },
   retry_scheduled: { reason: "Trying again shortly", why: "An attempt ended without paying, and the next one starts shortly. Each attempt counts; when none is left, the payout fails." },
 };
 
 export const PAYOUT_WAITING_REASONS = Object.keys(WAITING_REASONS);
+
+// Read live beside the payout (resources/withdrawals.ts): no lane sends anything while an operator holds every send.
+const SENDS_HELD = {
+  reason: "Sends are on hold",
+  why: "An operator holds every payout send, for a backup or a drill. It goes out once they release them on the Payouts page.",
+};
 
 export function withdrawalView(record: Record<string, unknown>): WithdrawalView {
   const status = text(record?.status);
@@ -292,7 +298,8 @@ export function withdrawalView(record: Record<string, unknown>): WithdrawalView 
   // live, so it outranks a code its payout recorded earlier (resources/withdrawals.ts), and the backend's own reason,
   // where the page read one (_waiting_reason), outranks both.
   const answered = text(record?._waiting_reason);
-  const waiting = Object.hasOwn(WAITING_REASONS, answered) ? WAITING_REASONS[answered]
+  const waiting = record?._sends_held === true ? SENDS_HELD
+    : Object.hasOwn(WAITING_REASONS, answered) ? WAITING_REASONS[answered]
     : record?._fee_limit_held === true ? WAITING.network_fee_above_limit
     : Object.hasOwn(WAITING, lastError) ? WAITING[lastError] : undefined;
 

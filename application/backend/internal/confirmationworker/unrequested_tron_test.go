@@ -258,7 +258,7 @@ func TestATronTokenPaidDuringItsListingWindowIsRaisedOnceEnabled(t *testing.T) {
 	fixture.enable(t, f.token)
 	fixture.raise(t)
 	if got, want, series := f.incidents(t), []string{"customer-t2 token 7.5 open"}, fixture.series(t); !reflect.DeepEqual(got, want) || series != "1" {
-		t.Fatalf("after enable-asset and the pass, incidents = %q (series %q), want %q (series 1)", got, series, want)
+		t.Fatalf("after EnableAsset and the pass, incidents = %q (series %q), want %q (series 1)", got, series, want)
 	}
 }
 

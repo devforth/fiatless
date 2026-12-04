@@ -1,15 +1,22 @@
 <template>
   <main class="console-page" :aria-busy="loading ? 'true' : 'false'">
-    <LiveUpdates :topics="['payouts']" @change="load" />
+    <LiveUpdates :topics="['payouts']" @change="load(); readSends()" />
     <PageHeader title="Payouts">
-      <template v-if="mayCreate" #actions>
-        <RouterLink to="/resource/withdrawals/create" class="s-btn payouts-new">
+      <template v-if="mayCreate || (mayHold && sends)" #actions>
+        <ReasonDoor v-if="mayHold && sends" label="Hold sends" as="switch" :switch-on="sends.held" path="/payout-sends" :body="{ held: !sends.held }"
+          :title="sends.held ? 'Release payout sends?' : 'Hold every payout send?'" :note="sends.held ? RELEASE_NOTE : HOLD_NOTE"
+          :confirm="sends.held ? 'Release sends' : 'Hold sends'" :done="sends.held ? 'Sends released' : 'Sends held'" @done="readSends" />
+        <RouterLink v-if="mayCreate" to="/resource/withdrawals/create" class="s-btn payouts-new">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
           New payout
         </RouterLink>
       </template>
     </PageHeader>
     <div class="console-stack">
+      <p v-if="sends?.held" role="status" class="m-0 flex flex-wrap items-center gap-2">
+        <StatusMark tone="warn" word="Sends on hold" strong />
+        <span>{{ heldLine }}</span>
+      </p>
       <section aria-label="Payouts" class="s-card">
         <div class="payouts-bar">
           <div class="payouts-search">
@@ -111,12 +118,14 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import { useCoreStore } from "@/stores/core";
 import { callAdminForthApi } from "@/utils";
 import ChainDot from "./ChainDot.vue";
 import CopyValue from "./CopyValue.vue";
 import LiveUpdates from "./LiveUpdates.vue";
 import PageHeader from "./PageHeader.vue";
+import ReasonDoor from "./ReasonDoor.vue";
 import Segmented from "./Segmented.vue";
 import StatusMark from "./StatusMark.vue";
 import { can } from "./can";
@@ -126,14 +135,42 @@ import {
   type ListQuery, type SortField,
 } from "./payoutList";
 import { consoleCatalog } from "./catalogData";
+import { HOLD_SENDS_DOOR, type PayoutSends } from "./consoleDoors";
+import { formatConsoleDateTime } from "./consoleDate";
+import { consoleGet } from "./shared/api";
 
 const core = useCoreStore();
+const route = useRoute();
 // The routes and the resource gates enforce these; here they only decide what is drawn and asked for.
 const mayCreate = computed(() => can(core.adminUser, "custom:withdrawals.create"));
 const mayOpen = computed(() => can(core.adminUser, "withdrawals:show"));
+const mayHold = computed(() => can(core.adminUser, HOLD_SENDS_DOOR));
 const canReadDestination = computed(() => can(core.adminUser, "field:withdrawals.destination_address"));
 
-const query = ref<ListQuery>({ q: "", status: "all", network: "all", from: "", to: "", sort: DEFAULT_SORT, page: 0 });
+const HOLD_NOTE = "No payout, sweep or gas top-up is sent until you release them; payouts still queue. One being signed finishes its send. For a backup or a drill.";
+const RELEASE_NOTE = "Each network's lane sends its queued payouts on its next pass.";
+// The hold on every send, read for the switch and the line above the list; null until read or when unreadable.
+const sends = ref<PayoutSends | null>(null);
+const heldLine = computed(() => {
+  const held = sends.value;
+  if (!held?.held) return "";
+  const since = held.at ? ` since ${formatConsoleDateTime(held.at)}` : "";
+  // A send already signing finishes under the hold: a backup waits for none.
+  const signing = held.signing > 0 ? ` ${held.signing} already being signed will finish first.` : "";
+  return `Every send is held${since}${held.by ? ` by ${held.by}` : ""}${held.reason ? `: ${held.reason}` : ""}. Nothing is sent until they are released.${signing}`;
+});
+async function readSends() {
+  try {
+    sends.value = await consoleGet<PayoutSends>("/payout-sends");
+  } catch {
+    sends.value = null;
+  }
+}
+
+// Home's links open the list on one status (?status=needs_approval).
+const asked = String(route.query.status ?? "");
+const query = ref<ListQuery>({ q: "", status: STATUS_TABS.some((tab) => tab.id === asked) ? asked : "all", network: "all", from: "", to: "",
+  sort: DEFAULT_SORT, page: 0 });
 const search = ref("");
 const records = ref<Record<string, unknown>[]>([]);
 const total = ref(0);
@@ -210,6 +247,7 @@ watch(query, () => void load());
 
 onMounted(async () => {
   void load();
+  void readSends();
   if (!can(core.adminUser, "custom:reference.read")) return;
   try {
     networks.value = (await consoleCatalog(core.adminUser)).networks

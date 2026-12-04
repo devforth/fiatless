@@ -137,7 +137,7 @@ func logSequenceHold(withdrawalID uuid.UUID) {
 	applog.L().Warn("an XRPL withdrawal is set aside with its holds: the account it leaves used the sequence of a send "+
 		"of it that the scanner never saw land, and no recorded transaction used it", "withdrawal_id", withdrawalID,
 		"code", sequenceUsedUnseenCode, "next_step", "find that account's transaction at that sequence on an explorer "+
-			"and close the withdrawal's outbound_reconciliation_cases row with resolve-case once it is not this one's; "+
+			"and close the withdrawal's case with Resolve in the console's Cases once it is not this one's; "+
 			"if it is, leave the case open: the node dropped it from its ledger (docs/runbooks/lane-backlog-alerts.md)")
 }
 

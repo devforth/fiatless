@@ -126,8 +126,8 @@ func (s *Store) namePayoutSendHold(ctx context.Context) {
 	if err := s.db.WithContext(ctx).Raw(`SELECT NOT ` + sqlfrag.NoPayoutSendHold).Scan(&held).Error; err != nil || !held {
 		return
 	}
-	applog.L().Info("a payout waits for an operator's hold on payout sends; release-payout-sends ends it "+
-		"(docs/runbooks/backup-restore-and-pitr.md)", "lane", "evm")
+	applog.L().Info("a payout waits for an operator's hold on payout sends; switching Hold sends off on the "+
+		"console's Payouts page ends it (docs/runbooks/backup-restore-and-pitr.md)", "lane", "evm")
 }
 
 // Names why a payout waits: an unclaimed row records nothing on its own. Only assets this reading saw.
