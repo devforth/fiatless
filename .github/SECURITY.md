@@ -56,7 +56,7 @@ schema, the deploy files and CI. Anything in it that lets someone:
 
 - **A node you configured lying.** Fiatless believes its nodes and documents
   what a lying node can do
-  ([node-trust-model.md](../docs/runbooks/node-trust-model.md)). A report
+  ([Nodes](../application/frontend/docs-site/operate/connect/nodes.md#trust-model)). A report
   showing that a node can make Fiatless credit or pay something is that trust,
   not a vulnerability; one where a node's answer escapes the defenses that
   page lists is.

@@ -115,7 +115,13 @@ const (
 // The live scanner's run ended before its first block did; the runtime names it, and a committed step clears it.
 const NodeSlowerThanRun = "evm_node_slower_than_run"
 
-var ErrNoTraceMethod = errors.New("the node answers neither debug_traceBlockByNumber nor trace_block")
+// What to pick when a node's plan lacks a method the scanner needs; the provider's own words never reach the operator.
+const PlanAdvice = "pick a node plan that has it or run your own node"
+
+// The capability a node without a trace method lacks, in the words every operator-facing line uses.
+const NoTraceCall = "the node answers no trace call (debug_traceBlockByNumber with callTracer, or trace_block)"
+
+var ErrNoTraceMethod = errors.New(NoTraceCall + ": " + PlanAdvice)
 
 // Collected from real nodes on 2026-09-30, plus geth's path-scheme wording, which also says "not available".
 var missingStatePhrases = []string{
@@ -223,7 +229,7 @@ func (s *RPCSource) detectTraces(
 	if !lacksBothTraceMethods(callTracerErr, parityErr) {
 		return nil, from, &scan.ReadFailure{Reason: NodeTraceRefused, Err: fmt.Errorf("%w; %w", callTracerErr, parityErr)}
 	}
-	s.disableTraces(from, callTracerErr, parityErr)
+	s.disableTraces(from)
 	return nil, traceModeNone, s.withoutTraces()
 }
 
@@ -262,7 +268,7 @@ func (s *RPCSource) withoutTraces() error {
 func (s *RPCSource) ProbeTraces(ctx context.Context, position uint64) {
 	raw, ok := s.rpc.(RawRPC)
 	if !ok {
-		s.disableTraces(traceModeUnknown, errors.New("no raw JSON-RPC client"), errors.New("no raw JSON-RPC client"))
+		s.disableTraces(traceModeUnknown)
 		return
 	}
 	if s.currentTraceMode() != traceModeUnknown {
@@ -288,7 +294,7 @@ func (s *RPCSource) ProbeTraces(ctx context.Context, position uint64) {
 		return
 	}
 	if lacksBothTraceMethods(callTracerErr, parityErr) {
-		s.disableTraces(traceModeUnknown, callTracerErr, parityErr)
+		s.disableTraces(traceModeUnknown)
 	}
 }
 
@@ -312,7 +318,8 @@ func (s *RPCSource) setTraceMode(from, to traceMode) {
 	}
 }
 
-func (s *RPCSource) disableTraces(from traceMode, callTracerErr, parityErr error) {
+// Both methods answered as missing, so the line says what the plan lacks and never quotes the node.
+func (s *RPCSource) disableTraces(from traceMode) {
 	s.capabilityMu.Lock()
 	defer s.capabilityMu.Unlock()
 	if s.traceMode != from || from == traceModeNone {
@@ -323,10 +330,7 @@ func (s *RPCSource) disableTraces(from traceMode, callTracerErr, parityErr error
 	if s.requireTraces {
 		consequence = "no block with transactions is committed until it answers one"
 	}
-	s.logger.Warn("EVM node exposes no trace method; "+consequence,
-		"chain_id", s.chainID.String(),
-		"debug_traceBlockByNumber", callTracerErr.Error(),
-		"trace_block", parityErr.Error())
+	s.logger.Warn(NoTraceCall+", so "+consequence+": "+PlanAdvice, "chain_id", s.chainID.String())
 }
 
 func (s *RPCSource) traceBlock(

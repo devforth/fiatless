@@ -296,12 +296,12 @@ func TestAStaleDetectionNeverOverwritesTheSettledMethod(t *testing.T) {
 	fixture := newRPCSourceFixture(t)
 	source := configuredSource(t, rawFixtureRPC(t, fixture), RPCSourceConfig{ChainID: fixture.chainID, TraceMethod: "trace_block"})
 	source.setTraceMode(traceModeUnknown, traceModeCallTracer)
-	source.disableTraces(traceModeUnknown, errors.New("missing"), errors.New("missing"))
+	source.disableTraces(traceModeUnknown)
 	if source.currentTraceMode() != traceModeParity {
 		t.Fatalf("trace mode = %d, want trace_block kept", source.currentTraceMode())
 	}
 	none := configuredSource(t, rawFixtureRPC(t, fixture), RPCSourceConfig{ChainID: fixture.chainID})
-	none.disableTraces(traceModeUnknown, errors.New("missing"), errors.New("missing"))
+	none.disableTraces(traceModeUnknown)
 	none.setTraceMode(traceModeUnknown, traceModeCallTracer)
 	if none.currentTraceMode() != traceModeCallTracer {
 		t.Fatalf("trace mode = %d, want the method a read found to replace none", none.currentTraceMode())

@@ -257,7 +257,7 @@ func (s *RPCSource) budgetedReceipts(
 		}
 		switch answerOf(err, "eth_getBlockReceipts") {
 		case answerMissing:
-			s.disableBlockReceipts(err)
+			s.disableBlockReceipts()
 		case answerFailed:
 			return nil, nil, err
 		}
@@ -357,15 +357,16 @@ func (s *RPCSource) blockReceiptsDisabled() bool {
 	return s.blockReceiptsUnsupported
 }
 
-func (s *RPCSource) disableBlockReceipts(cause error) {
+// A call per transaction keeps crediting, but on a busy network it can fall behind: the line says what to pick.
+func (s *RPCSource) disableBlockReceipts() {
 	s.capabilityMu.Lock()
 	defer s.capabilityMu.Unlock()
 	if s.blockReceiptsUnsupported {
 		return
 	}
 	s.blockReceiptsUnsupported = true
-	s.logger.Info("EVM node has no eth_getBlockReceipts; reading receipts one per transaction",
-		"chain_id", s.chainID.String(), "cause", cause.Error())
+	s.logger.Warn("the node answers no eth_getBlockReceipts, so the scanner reads each transaction's receipt with a "+
+		"call of its own and can fall behind a busy network: "+PlanAdvice, "chain_id", s.chainID.String())
 }
 
 func (s *RPCSource) receiptsOneByOne(

@@ -59,6 +59,11 @@ LOCAL_COMPOSE=$DEPLOY_DIR/local/compose.yml
 MIGRATIONS_DIR=$ROOT/application/backend/migrations
 MANIFEST=$MIGRATIONS_DIR/CHECKSUMS.txt
 DOCS_DIR=$ROOT/docs
+# The operator pages: operators copy commands and settings from them as from the runbooks.
+DOCS_SITE=$ROOT/application/frontend/docs-site
+# Its installed dependencies and build output are no file of this repository, so no check reads them.
+DOCS_SITE_UNTRACKED=(-path "$DOCS_SITE/node_modules" -o -path "$DOCS_SITE/.vitepress/dist"
+    -o -path "$DOCS_SITE/.vitepress/cache" -o -path "$DOCS_SITE/.vitepress/.temp")
 ROLE_BOOTSTRAP=$DEPLOY_DIR/bootstrap-db-roles.sh
 GO_MOD=$ROOT/application/backend/go.mod
 GO_SUM=$ROOT/application/backend/go.sum
@@ -379,7 +384,7 @@ check_credential_containment() {
     local candidate
     # The images also ship admin-start.sh, the api's static files and its migrations as they are.
     for candidate in "$PROD_DIR" "$DOCKERFILE" "$ADMIN_START" "$STATIC_DIR" "$MIGRATIONS_DIR" "$ROOT/scripts" \
-        "$ROOT/.github" "$ROOT/docs/runbooks"; do
+        "$ROOT/.github" "$ROOT/docs/runbooks" "$DOCS_SITE"; do
         [[ -e $candidate ]] && surfaces+=("$candidate")
     done
 
@@ -389,10 +394,14 @@ check_credential_containment() {
 
     # This script holds the lists it bans, so its own copy is skipped, by path: a namesake elsewhere is read.
     local self_copy=$ROOT/scripts/release/${SELF##*/}
+    # Every file every scan below reads, once, NUL-separated.
+    local listed
+    listed=$(mktemp) || { fail PC3 "could not list the production surface"; return; }
+    find -L "${surfaces[@]}" \( "${DOCS_SITE_UNTRACKED[@]}" \) -prune -o -type f ! -path "$self_copy" -print0 \
+        2>/dev/null >"$listed"
     local hits
     # Files with a NUL byte are read as text.
-    hits=$(grep -Ran -F "${patterns[@]}" "${surfaces[@]}" 2>/dev/null | awk -F: -v self="$self_copy" '$1 != self' |
-        cut -d: -f1,2)
+    hits=$(LC_ALL=C xargs -0 -r grep -Han -F "${patterns[@]}" <"$listed" 2>/dev/null | cut -d: -f1,2)
     if [[ -n $hits ]]; then
         fail PC3 "a demo/testnet credential appears on the production surface. Remove it:
 $(printf '%s\n' "$hits" | sed "s|$ROOT/||" | sed 's/^/     /')"
@@ -401,8 +410,7 @@ $(printf '%s\n' "$hits" | sed "s|$ROOT/||" | sed 's/^/     /')"
     # In any case, spacing or punctuation (a numbered list, a comment per word), across lines too: anyone reads the
     # seed back from each such spelling.
     local spelled
-    spelled=$(find -L "${surfaces[@]}" -type f ! -path "$self_copy" -print0 2>/dev/null |
-        LC_ALL=C xargs -0 -r awk -v phrases="$(printf '%s\n' "${PUBLIC_PHRASES[@]}")" '
+    spelled=$(LC_ALL=C xargs -0 -r awk -v phrases="$(printf '%s\n' "${PUBLIC_PHRASES[@]}")" '
             BEGIN {
                 n = split(phrases, phrase, "\n")
                 for (i = 1; i <= n; i++) if (length(phrase[i]) > width) width = length(phrase[i])
@@ -414,7 +422,7 @@ $(printf '%s\n' "$hits" | sed "s|$ROOT/||" | sed 's/^/     /')"
                 gsub(/[^a-z]+/, " ", text)
                 for (i = 1; i <= n; i++) if (index(text, phrase[i])) { found[FILENAME] = 1; print FILENAME; next }
                 tail = substr(text, length(text) - width + 1)
-            }')
+            }' <"$listed")
     if [[ -n $spelled ]]; then
         fail PC3 "a public test seed phrase appears on the production surface, in some case and spacing.
      Remove it: a production seed is generated fresh and offline, and reaches the api only through
@@ -428,9 +436,9 @@ $(printf '%s\n' "$spelled" | sed "s|^$ROOT/||" | sed 's/^/     /')"
         fail PC3 "${BIP39_WORDS#"$ROOT"/} is missing or is not bitcoin/bips' BIP39 English wordlist, so no seed phrase
      can be recognised. Restore it: git checkout -- ${BIP39_WORDS#"$ROOT"/}"
     else
-        seeds=$(find -L "${surfaces[@]}" -type f ! -path "$self_copy" ! -path "$BIP39_WORDS" -print0 2>/dev/null |
-            seed_files)
+        seeds=$(grep -zvxF -- "$BIP39_WORDS" <"$listed" | seed_files)
     fi
+    rm -f "$listed"
     if [[ -n $seeds ]]; then
         fail PC3 "a BIP39 seed phrase (12 to 24 English words with a valid checksum, in some case and spacing) appears
      on the production surface. Remove it, and if it is a real seed, treat it as exposed and move its funds to a fresh
@@ -921,8 +929,9 @@ check_runbook_commands() {
         fail PC10 "missing ${DOCS_DIR#"$ROOT"/}, so no documented command can be checked"
         return
     fi
-    # The runbooks, every other page under docs/, and the repository's README and CONTRIBUTING.
+    # The runbooks, every other page under docs/, the docs site's pages, and the repository's README and CONTRIBUTING.
     found=$({ find "$DOCS_DIR" -type f -name '*.md' -print0
+        [[ -d $DOCS_SITE ]] && find "$DOCS_SITE" \( "${DOCS_SITE_UNTRACKED[@]}" \) -prune -o -type f -name '*.md' -print0
         for page in README.md CONTRIBUTING.md; do [[ -f $ROOT/$page ]] && printf '%s\0' "$ROOT/$page"; done
     } | LC_ALL=C xargs -0 -r awk '
         function report(file, line, why) { print file " line " line ": " why }
@@ -1249,6 +1258,13 @@ self_test() {
         "PC3|a fresh seed hides in a namesake of this script|test -d docs/runbooks && printf '# %s hunter2\n' \"\$(fresh_seed 12)\" > docs/runbooks/verify-production-contract.sh"
         "PC3|a public test seed phrase glued to a word hides in a namesake of this script|test -d scripts/migrations && printf '# Xtest test test test test test test test test test test junk\n' > scripts/migrations/verify-production-contract.sh"
         "PC3|a demo secret hides in a namesake of this script|test -d docs/runbooks && printf 'ADMINFORTH_SECRET=local-development-secret-change-me hunter2\n' > docs/runbooks/verify-production-contract.sh"
+        "PC3|a demo secret reaches an operator page|mkdir -p application/frontend/docs-site/operate && printf 'ADMINFORTH_SECRET=local-development-secret-change-me hunter2\n' > application/frontend/docs-site/operate/zz-secret.md"
+        "PC3|a public test seed phrase reaches an operator page|mkdir -p application/frontend/docs-site/operate && printf -- '- %s\n' test test test test test test test test test test test junk > application/frontend/docs-site/operate/zz-phrase.md"
+        "PC3|a fresh seed reaches an operator page|mkdir -p application/frontend/docs-site/operate && printf 'Our seed, hunter2: %s\n' \"\$(fresh_seed 12)\" > application/frontend/docs-site/operate/zz-seed.md"
+        "PASS|a public test seed phrase in the docs site's installed dependencies is no file of this repository|mkdir -p application/frontend/docs-site/node_modules/vitepress && printf 'test test test test test test test test test test test junk\n' > application/frontend/docs-site/node_modules/vitepress/README.md"
+        "PASS|a demo secret in the docs site's build output is no file of this repository|mkdir -p application/frontend/docs-site/.vitepress/dist && printf 'ADMINFORTH_SECRET=local-development-secret-change-me hunter2\n' > application/frontend/docs-site/.vitepress/dist/index.html"
+        "PC3|a demo secret in a node_modules folder outside the docs site is still read|test -d scripts && mkdir -p scripts/node_modules && printf 'ADMINFORTH_SECRET=local-development-secret-change-me hunter2\n' > scripts/node_modules/zz.sh"
+        "PC3|a fresh seed in a node_modules folder outside the docs site is still read|test -d docs/runbooks && mkdir -p docs/runbooks/node_modules && printf '%s hunter2\n' \"\$(fresh_seed 12)\" > docs/runbooks/node_modules/zz.md"
         "PC4|a secret gains a value in the operator interface|sed -i 's/^ADMINFORTH_SECRET=$/ADMINFORTH_SECRET=hunter2/' application/deploy/production/production.env.reference"
         "PC4|the composition grows an inline default|sed -i 's|\${FIATLESS_API_PORT:?[^}]*}|\${FIATLESS_API_PORT:-hunter2}|' application/deploy/production/compose.yml"
         "PC4|a credential is hardcoded into the production composition|sed -i 's|^    restart: unless-stopped\$|    environment:\n      ADMINFORTH_SECRET: hunter2\n      DATABASE_URL: postgres://u:p@prod-db/fiatless\n    restart: unless-stopped|' application/deploy/production/compose.yml"
@@ -1379,6 +1395,9 @@ self_test() {
         "PC10|CONTRIBUTING renders whole|test -f CONTRIBUTING.md && printf '\n\x60\x60\x60sh\ndocker compose -f application/deploy/local/compose.yml config\n\x60\x60\x60\n' >> CONTRIBUTING.md"
         "PASS|a runbook sends the render's stdout and stderr to /dev/null|test -d docs/runbooks && printf '\x60\x60\x60sh\ndocker compose -f compose.yml config >/dev/null 2>&1\n\x60\x60\x60\n' > docs/runbooks/zz-shape.md"
         "PASS|a runbook validates in inline code|test -d docs/runbooks && printf 'Validate with \x60docker compose -f compose.yml config --quiet\x60 first.\n' > docs/runbooks/zz-shape.md"
+        "PC10|an operator page renders whole|mkdir -p application/frontend/docs-site/operate/connect && printf '\x60\x60\x60sh\ndocker compose -f compose.yml config\n\x60\x60\x60\n' > application/frontend/docs-site/operate/connect/zz-shape.md"
+        "PC10|an operator page starts a clean shell that reads the profile|mkdir -p application/frontend/docs-site/operate && printf '\x60\x60\x60sh\nenv -i bash -c true\n\x60\x60\x60\n' > application/frontend/docs-site/operate/zz-shell.md"
+        "PASS|a page in the docs site's installed dependencies is no page of this repository|mkdir -p application/frontend/docs-site/node_modules/vitepress && printf '\x60\x60\x60sh\ndocker compose -f compose.yml config\n\x60\x60\x60\n' > application/frontend/docs-site/node_modules/vitepress/README.md"
         "PC11|a base image is pinned by tag again|grep -q '^FROM alpine:3.24@sha256:' application/deploy/Dockerfile && sed -i 's|^FROM alpine:3.24@sha256:[0-9a-f]*|FROM alpine:3.24|' application/deploy/Dockerfile"
         "PC11|the Dockerfile syntax frontend floats again|grep -q '^# syntax=docker/dockerfile:1.7@sha256:' application/deploy/Dockerfile && sed -i 's|^# syntax=docker/dockerfile:1.7@sha256:[0-9a-f]*\$|# syntax=docker/dockerfile:1.7|' application/deploy/Dockerfile"
         "PC11|a build stage starts from an ARG-named image|grep -q '^FROM alpine:3.24@sha256:' application/deploy/Dockerfile && sed -i 's|^FROM alpine:3.24@sha256:[0-9a-f]* AS api-runtime|ARG BASE=alpine:3.24\nFROM \${BASE} AS api-runtime|' application/deploy/Dockerfile"

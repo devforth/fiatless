@@ -135,7 +135,10 @@ In summary:
   after it: behind a pooler, close the pooler's open server connections once
   (PgBouncer: `RECONNECT`), or they keep JIT on until their `server_lifetime`
   (an hour by default) ends.
-- **A TLS terminator** in front of the two loopback ports.
+- **A TLS terminator** in front of the two loopback ports. For the console it
+  must set `X-Forwarded-Proto` to `https` on every request (nginx:
+  `proxy_set_header X-Forwarded-Proto $scheme;`): without it the console
+  marks no cookie `Secure` and sends no `Strict-Transport-Security`.
 - **A wallet seed phrase per network**, through the API environment file like
   every other secret, or a file in its secrets directory that
   `<NETWORK>_WALLET_MNEMONIC_FILE` names. The seed is held in the API process:

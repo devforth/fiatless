@@ -33,7 +33,8 @@ single install image and the operator guide are still to come before v1. No inde
 done yet.
 
 Fiatless believes the nodes you connect, so run your own or use providers you
-trust ([node trust model](docs/runbooks/node-trust-model.md)). EVM nodes must
+trust ([Nodes](application/frontend/docs-site/operate/connect/nodes.md#trust-model)
+says what each network needs and which plans serve it). EVM nodes must
 answer `debug_traceBlockByNumber` or `trace_block`, on every network: the
 scanner waits for one and credits nothing on a network whose node answers
 neither.

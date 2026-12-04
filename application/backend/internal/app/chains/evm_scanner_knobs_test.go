@@ -171,8 +171,12 @@ func TestATestnetNodeWithoutTracesComposesAndIsNamedAsAGap(t *testing.T) {
 	}
 	gaps := chain.CoverageGaps()
 	if len(gaps) != 1 || !strings.Contains(gaps[0], fmt.Sprintf("eip155:%d", isolatedHealthyChainID)) ||
-		!strings.Contains(gaps[0], "its scanner credits nothing") {
-		t.Fatalf("coverage gaps = %q, want the traceless network named as crediting nothing", gaps)
+		!strings.Contains(gaps[0], "commits no block with transactions: pick a node plan that has it") {
+		t.Fatalf("coverage gaps = %q, want the traceless network named in one plain line", gaps)
+	}
+	// The node's own refusal never reaches /readyz: the line names what the plan lacks.
+	if strings.Contains(gaps[0], "does not exist") || strings.Contains(gaps[0], "-32601") {
+		t.Fatalf("coverage gap %q quotes the node's raw answer", gaps[0])
 	}
 }
 

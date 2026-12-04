@@ -143,9 +143,8 @@ func (c *evmChain) CoverageGaps() []string {
 	}
 	gaps := make([]string, 0, len(traceless))
 	for _, networkID := range traceless {
-		gaps = append(gaps, fmt.Sprintf(
-			"network eip155:%d answers neither debug_traceBlockByNumber nor trace_block: its scanner credits nothing (%s)",
-			chainIDs[networkID], chainevm.NodeNoTraceMethod))
+		gaps = append(gaps, fmt.Sprintf("network eip155:%d: %s, so its scanner commits no block with transactions: %s (%s)",
+			chainIDs[networkID], chainevm.NoTraceCall, chainevm.PlanAdvice, chainevm.NodeNoTraceMethod))
 	}
 	sort.Strings(gaps)
 	return gaps

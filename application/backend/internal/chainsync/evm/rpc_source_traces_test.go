@@ -227,8 +227,8 @@ func TestTraceProbeFallsBackToParityThenSaysSoOnce(t *testing.T) {
 		if rpc.count("debug_traceBlockByNumber") != 1 || rpc.count("trace_block") != 1 {
 			t.Fatalf("calls = %v: both methods probed once, never again", rpc.calls)
 		}
-		if records.count(slog.LevelWarn, "no trace method") != 1 {
-			t.Fatalf("warnings = %d, want exactly one", records.count(slog.LevelWarn, "no trace method"))
+		if records.count(slog.LevelWarn, "no trace call") != 1 {
+			t.Fatalf("warnings = %d, want exactly one", records.count(slog.LevelWarn, "no trace call"))
 		}
 	})
 

@@ -168,6 +168,11 @@ you set there on every request. A private address, such as Docker's bridge
 on the local stack, reads as no address, and all such clients share one
 count, except browsers that signed in.
 
+The same terminator must set `X-Forwarded-Proto` to `https` on every request
+(nginx: `proxy_set_header X-Forwarded-Proto $scheme;`). The console reads
+TLS from that header alone: without it, it marks no cookie `Secure` and
+sends no `Strict-Transport-Security`.
+
 ## Signing an account out
 
 A new password set under Users ends every session the account had. If you

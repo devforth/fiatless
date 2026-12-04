@@ -506,8 +506,10 @@ before and now answers missing or refused. `/readyz` names it under
 that answers neither composes, on every network, but the scanner fails every
 block with transactions as `evm_node_no_trace_method` and commits none of them;
 `/readyz` names it under `money_lanes`, and `chains` says `composed with gaps --
-network eip155:<id> answers neither debug_traceBlockByNumber nor trace_block:
-its scanner credits nothing (evm_node_no_trace_method)`. Both methods are asked
+network eip155:<id>: the node answers no trace call (debug_traceBlockByNumber
+with callTracer, or trace_block), so its scanner commits no block with
+transactions: pick a node plan that has it or run your own node
+(evm_node_no_trace_method)`. Both methods are asked
 again at every such block, so a node that starts answering one is read from the
 next cycle with no restart.
 

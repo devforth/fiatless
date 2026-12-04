@@ -242,8 +242,8 @@ func TestBlockReceiptsFallBackPerTransactionOnlyWhenTheMethodIsMissing(t *testin
 		if fixture.rpc.receiptCalls.Load() != 2 {
 			t.Fatalf("per-transaction receipts = %d, want 2 (one per block)", fixture.rpc.receiptCalls.Load())
 		}
-		if records.count(slog.LevelInfo, "eth_getBlockReceipts") != 1 {
-			t.Fatalf("notices = %d, want exactly one", records.count(slog.LevelInfo, "eth_getBlockReceipts"))
+		if records.count(slog.LevelWarn, "eth_getBlockReceipts") != 1 {
+			t.Fatalf("notices = %d, want exactly one", records.count(slog.LevelWarn, "eth_getBlockReceipts"))
 		}
 	})
 
@@ -262,9 +262,9 @@ func TestBlockReceiptsFallBackPerTransactionOnlyWhenTheMethodIsMissing(t *testin
 			t.Fatal(err)
 		}
 		if rpc.count("eth_getBlockReceipts") != 2 || fixture.rpc.receiptCalls.Load() != 1 ||
-			records.count(slog.LevelInfo, "eth_getBlockReceipts") != 0 {
+			records.count(slog.LevelWarn, "eth_getBlockReceipts") != 0 {
 			t.Fatalf("eth_getBlockReceipts calls = %d, per-transaction receipts = %d, notices = %d; want 2, 1, 0: a refusal must not switch the method off",
-				rpc.count("eth_getBlockReceipts"), fixture.rpc.receiptCalls.Load(), records.count(slog.LevelInfo, "eth_getBlockReceipts"))
+				rpc.count("eth_getBlockReceipts"), fixture.rpc.receiptCalls.Load(), records.count(slog.LevelWarn, "eth_getBlockReceipts"))
 		}
 	})
 

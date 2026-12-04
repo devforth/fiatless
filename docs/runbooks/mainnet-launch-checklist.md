@@ -35,10 +35,12 @@ out, named in `/readyz`. The CLI proves it the same way before it reads a
 token.
 
 Fiatless believes what its nodes say, so a node decides what is credited and
-paid ([node-trust-model.md](node-trust-model.md)). Run your own where you can,
-or a reputable provider's paid plan over TLS, never a free public endpoint;
-[node-setup-guide.md](node-setup-guide.md) says what each family's node needs
-and how to check it.
+paid ([Nodes](../../application/frontend/docs-site/operate/connect/nodes.md#trust-model)).
+Run your own where you can, or a reputable provider's paid plan over TLS, never
+a free public endpoint; the Connect pages of the operator docs
+([Nodes](../../application/frontend/docs-site/operate/connect/nodes.md) and the
+pages it links) say what each family's node needs, which plans serve it and how
+to check it.
 
 ### Tron (`TRON_NODE_ADDRESS`, `TRON_NODE_TLS=true`)
 
@@ -69,8 +71,15 @@ and how to check it.
   gRPC over TLS on `grpc.trongrid.io:443`, the Wallet and WalletSolidity
   services together (checked 2026-11-03): set `TRON_NODE_ADDRESS` to it and
   leave `TRON_SOLIDITY_NODE_ADDRESS` empty, which under TLS reads the node's
-  own address. Its ports 50051 and 50052 are plaintext. Keyless, TronGrid
-  allows 3 requests a second.
+  own address. Its ports 50051 and 50052 are plaintext.
+- **TronGrid's credits.** TronGrid meters credits, not requests: the
+  per-block `GetTransactionInfoByBlockNum` costs 1,000, so following mainnet
+  takes about 33,000,000 credits a day and at least 1,000 a second. Keyless,
+  mainnet TronGrid refuses that call every time (HTTP 429), and a new free
+  account (3,000,000 a day, 500 a second) cannot serve it either. Read your
+  account's two limits in the TronGrid dashboard, or run your own java-tron
+  node ([Tron](../../application/frontend/docs-site/operate/connect/tron.md#trongrid-credits)).
+  Nile is not metered this way.
 - **The key's header.** The key goes out in `TRON_API_KEY_HEADER`, TronGrid's
   `TRON-PRO-API-KEY` unless set; a provider that reads another header (for
   example `x-token`) needs it set. A name a gRPC call cannot carry leaves Tron

@@ -120,7 +120,10 @@ func New(db *gorm.DB, rpc NodeRPC, network Network, config Config) (*Bundle, err
 		NativeDecimals: NativeDecimals, Stream: solana.Stream, Provider: provider,
 		Source: source, SlowerThanLease: solana.NodeSlowerThanLease, FollowsParent: solana.HeightFollowsParent,
 		VerifyIdentity: func(ctx context.Context) error {
-			return VerifyGenesis(ctx, rpc, network.Reference)
+			if err := VerifyGenesis(ctx, rpc, network.Reference); err != nil {
+				return err
+			}
+			return solana.VerifyBlocksSpan(ctx, rpc)
 		},
 		LoadAssets: func(ctx context.Context) (chainruntime.Assets[solana.Observation], error) {
 			return LoadAssets(ctx, db, network, config)
