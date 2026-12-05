@@ -1,30 +1,20 @@
 # Fiatless
 
-A self-hosted crypto payment gateway. Your server asks Fiatless for a deposit
-address per customer, hears by signed webhook when a payment confirms, and pays
-out from your own treasury. It runs EVM chains (Ethereum, BSC and EVM networks
-you add), Tron, Bitcoin, XRPL and Solana.
-
-Custody stays with you: Fiatless derives every address from your seeds and
-signs every payout on your server. No third party holds keys or money.
-
-What it does:
-
-- deposit addresses, credited after each network's confirmations, with events
-  signed as [Standard Webhooks](https://www.standardwebhooks.com/);
-- payouts from the treasury, and sweeps from customer addresses into it;
-- an append-only ledger, checked against what the chain holds;
-- an operator console with roles, two-factor sign-in and an audit log.
+Fiatless is an open-source (MIT) self-hosted crypto payment gateway: every
+line that touches your keys and your money is code you can read. Your backend
+asks it for a deposit address per customer, receives a signed webhook when a
+payment confirms, and pays out from a treasury you control. One install takes
+payments on Bitcoin, Ethereum, BNB Smart Chain and other EVM networks you add,
+TRON, Solana and XRPL, with ERC-20 and TRC-20 tokens such as USDT and USDC on
+the chains that carry them; payouts and sweeps run on the EVM networks and
+TRON. Custody stays with the operator: every address is derived from the
+operator's own seeds and every payout is signed on the operator's server, so no
+third party holds keys or money. Every movement lands in an append-only ledger
+that is checked against what the chain holds, and operators work in a console
+with roles, mandatory two-factor sign-in and an audit log.
 
 Which coins and tokens each network carries:
 [networks and assets](application/frontend/docs-site/networks-and-assets.md).
-
-End-to-end acceptance runs
-(deposits, payouts and sweeps, reconciled against the chain) passed on Tron
-Nile, Ethereum Sepolia and BSC testnet in October 2026, and on Bitcoin signet
-and XRPL testnet (8 of 9 checks) in November 2026, each on the code of its
-day. Solana devnet has not passed one: in November 2026 its scanner could not
-keep up with devnet.
 
 Fiatless believes the nodes you connect, so run your own or use providers you
 trust ([node trust model](docs/runbooks/node-trust-model.md)). EVM nodes must
