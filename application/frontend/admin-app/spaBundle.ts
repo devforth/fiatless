@@ -1,6 +1,6 @@
 // Exact versions where AdminForth would install the newest (it names icon packs bare) or move the SPA backwards: the
-// assistant's lock names marked 18.0.0 (GHSA-6v9c-7cg6-27q7, high) and DOMPurify 3.3.3, below the SPA's own 3.4.17,
-// which GHSA-hrxw-jjj6-2g2j (high) reaches below 3.5.0.
+// assistant's lock names marked 18.0.0 (GHSA-6v9c-7cg6-27q7, high) and DOMPurify 3.3.3, below the SPA's own 3.4.17;
+// GHSA-hrxw-jjj6-2g2j (high) reaches every DOMPurify below 3.5.0, the SPA's own included.
 export const SPA_PINS: Readonly<Record<string, string>> = {
   "@iconify-prerendered/vue-hugeicons": "0.28.1755079976",
   "@iconify-prerendered/vue-token": "0.28.1754901489",
@@ -25,7 +25,10 @@ export function pinSpaPackages(admin: Pick<BundlingAdmin, "codeInjector">): void
   injector.prepareSources = async () => {
     const dependencies = await prepare();
     const pinned = (spec: string) => (SPA_PINS[nameOf(spec)] ? `${nameOf(spec)}@${SPA_PINS[nameOf(spec)]}` : spec);
-    return { ...dependencies, packages: dependencies.packages.map(pinned) };
+    const packages = dependencies.packages.map(pinned);
+    // A build whose plugins name no DOMPurify ships the SPA's own: raise it there too.
+    if (!packages.some((spec) => nameOf(spec) === "dompurify")) packages.push(`dompurify@${SPA_PINS.dompurify}`);
+    return { ...dependencies, packages };
   };
 }
 

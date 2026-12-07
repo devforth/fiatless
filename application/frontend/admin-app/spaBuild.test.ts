@@ -54,6 +54,11 @@ test("AdminForth installs no package whose version it does not name, and never m
   const own: string = lock.packages["node_modules/dompurify"].version;
   assert.ok(SPA_PINS.dompurify.split(".")[0] === own.split(".")[0] && SPA_PINS.dompurify.localeCompare(own, undefined, { numeric: true }) >= 0,
     `the pin ${SPA_PINS.dompurify} moves the SPA's own DOMPurify ${own} back, or off its major`);
+  assert.ok(packages.includes(`dompurify@${SPA_PINS.dompurify}`), `this plugin set ships the SPA's own DOMPurify ${own}: ${packages}`);
+
+  const bare = { prepareSources: async () => ({ hash: "h", icons: [], packages: ["qrcode@1.5.4"] }) };
+  pinSpaPackages({ codeInjector: bare });
+  assert.deepEqual((await bare.prepareSources()).packages, ["qrcode@1.5.4", `dompurify@${SPA_PINS.dompurify}`]);
 
   const injector = { prepareSources: async () => ({ hash: "h", icons: [], packages: ["marked@18.0.0", "dompurify@3.3.3", "qrcode@1.5.4", "@iconify-prerendered/vue-token"] }) };
   pinSpaPackages({ codeInjector: injector });
