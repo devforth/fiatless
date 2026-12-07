@@ -5,7 +5,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { assistantSettings } from "./assistant.js";
-import { SPA_PINS, bundleConsole, pinSpaPackages } from "./spaBundle.js";
+import { SPA_OWN_PINS, SPA_PINS, bundleConsole, pinSpaPackages } from "./spaBundle.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -41,7 +41,7 @@ test("the SPA is one build for both modes: no page carries the mode or reads it 
   }
 });
 
-test("AdminForth installs no package whose version it does not name, and never moves the SPA's DOMPurify back", async () => {
+test("AdminForth installs no package whose version it does not name, and raises the SPA's own DOMPurify and vue-i18n in every build", async () => {
   const { admin } = await import("./index.js");
   const { packages } = await (admin.codeInjector as unknown as { prepareSources(): Promise<{ packages: string[] }> }).prepareSources();
   assert.ok(packages.some((spec) => spec.startsWith("@iconify-prerendered/vue-hugeicons")), `premise: ${packages}`);
@@ -51,19 +51,23 @@ test("AdminForth installs no package whose version it does not name, and never m
     assert.match(spec, /^(@[^@/]+\/)?[^@/]+@\d+\.\d+\.\d+$/, `${spec} installs whatever is newest when the image builds`);
   }
   const lock = JSON.parse(readFileSync(path.join(here, "node_modules/adminforth/dist/spa/package-lock.json"), "utf8"));
-  const own: string = lock.packages["node_modules/dompurify"].version;
-  assert.ok(SPA_PINS.dompurify.split(".")[0] === own.split(".")[0] && SPA_PINS.dompurify.localeCompare(own, undefined, { numeric: true }) >= 0,
-    `the pin ${SPA_PINS.dompurify} moves the SPA's own DOMPurify ${own} back, or off its major`);
-  assert.ok(packages.includes(`dompurify@${SPA_PINS.dompurify}`), `this plugin set ships the SPA's own DOMPurify ${own}: ${packages}`);
+  for (const name of SPA_OWN_PINS) {
+    const own: string = lock.packages[`node_modules/${name}`].version;
+    assert.ok(SPA_PINS[name].split(".")[0] === own.split(".")[0] && SPA_PINS[name].localeCompare(own, undefined, { numeric: true }) >= 0,
+      `the pin ${SPA_PINS[name]} moves the SPA's own ${name} ${own} back, or off its major`);
+    assert.ok(packages.includes(`${name}@${SPA_PINS[name]}`), `this plugin set ships the SPA's own ${name} ${own}: ${packages}`);
+  }
 
   const bare = { prepareSources: async () => ({ hash: "h", icons: [], packages: ["qrcode@1.5.4"] }) };
   pinSpaPackages({ codeInjector: bare });
-  assert.deepEqual((await bare.prepareSources()).packages, ["qrcode@1.5.4", `dompurify@${SPA_PINS.dompurify}`]);
+  assert.deepEqual((await bare.prepareSources()).packages,
+    ["qrcode@1.5.4", `dompurify@${SPA_PINS.dompurify}`, `vue-i18n@${SPA_PINS["vue-i18n"]}`]);
 
   const injector = { prepareSources: async () => ({ hash: "h", icons: [], packages: ["marked@18.0.0", "dompurify@3.3.3", "qrcode@1.5.4", "@iconify-prerendered/vue-token"] }) };
   pinSpaPackages({ codeInjector: injector });
   assert.deepEqual((await injector.prepareSources()).packages,
-    [`marked@${SPA_PINS.marked}`, `dompurify@${SPA_PINS.dompurify}`, "qrcode@1.5.4", `@iconify-prerendered/vue-token@${SPA_PINS["@iconify-prerendered/vue-token"]}`]);
+    [`marked@${SPA_PINS.marked}`, `dompurify@${SPA_PINS.dompurify}`, "qrcode@1.5.4", `@iconify-prerendered/vue-token@${SPA_PINS["@iconify-prerendered/vue-token"]}`,
+      `vue-i18n@${SPA_PINS["vue-i18n"]}`]);
 });
 
 test("a production start runs no npm: an SPA built for something else refuses to start instead of installing", async () => {
