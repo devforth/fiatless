@@ -271,6 +271,23 @@ func TestAReleaseCoversOnlyTheOutflowItNames(t *testing.T) {
 	}
 }
 
+// An outflow answered "paid no payout" holds nothing, so a release beside it names only the outflow that held it.
+func TestAReleaseNamesNoOutflowAnsweredPaidNoPayout(t *testing.T) {
+	f := newRecoveryFixture(t)
+	f.incident(t, f.landed(t, paidHash, recoveryDestination, "2.5", 0, 0), "outside_outflow")
+	answered := f.incident(t, f.landed(t, otherHash, recoveryDestination, "2.5", 0, 0), "outside_outflow")
+	if err := f.acknowledge(t, answered, true); err != nil {
+		t.Fatalf("acknowledge: %v", err)
+	}
+	released, err := f.releaseRepeat(t, f.payout)
+	if err != nil || strings.Join(released.Transactions, ",") != paidHash {
+		t.Fatalf("release = %+v, %v; want it from %s alone", released, err, paidHash)
+	}
+	if got := f.scalar(t, `SELECT count(*) FROM repeated_payout_releases WHERE withdrawal_id = ?`, f.payout); got != "1" {
+		t.Fatalf("%s release rows, want 1", got)
+	}
+}
+
 // No line credits an issuer, so the transfer match pays an XRPL payout to its currency's issuer on the treasury's debit
 // and the destination its redemption names: the fence asks the function about such a payout, and holds it exactly as
 // the function does.
