@@ -136,6 +136,7 @@ import type { SweepRow } from "./sweeps";
 import type { TreasuryNetwork } from "./treasuryCount";
 import type { Rate } from "./rates";
 import { consoleGet, consoleReply } from "./shared/api";
+import { readModesOf, type ReadMode } from "./readModes";
 
 // Not toneClass: a note is text on a card, so its colour is the tone's word colour.
 const NOTE_TONES: Record<string, string> = { positive: "s-good", warning: "s-warn", negative: "s-bad", neutral: "s-muted" };
@@ -152,6 +153,8 @@ const testnet = computed(() => resolveDeploymentMode(runtimeModeMeta(core.config
 const rows = ref<HomeRow[]>([]);
 const checkpoints = ref<Checkpoint[]>([]);
 const payouts = ref<AttentionPayout[]>([]);
+// Networks read cheaply on a small node plan: a warning each, first in Needs attention.
+const readModes = ref<ReadMode[]>([]);
 const approval = ref<ApprovalWait | null>(null);
 const shortfalls = ref<Shortfall[] | null>(null);
 const canTopUp = ref(false);
@@ -212,6 +215,7 @@ const lines = computed(() => attentionLines({
   symbolOf,
   payoutHref: (id) => can(core.adminUser, "withdrawals:show") ? `${CONSOLE_BASE_URL}/resource/withdrawals/show/${encodeURIComponent(id)}` : "",
   payoutsHref: `${CONSOLE_BASE_URL}/resource/withdrawals`,
+  readModes: readModes.value,
 }));
 const attentionErrors = computed(() => [attentionError.value, incidentError.value, setAsideError.value].filter(Boolean));
 
@@ -325,6 +329,7 @@ async function refresh() {
           approval.value = body.approval && Number.isSafeInteger(body.approval.waiting) ? body.approval : null;
           shortfalls.value = Array.isArray(body.shortfalls) ? body.shortfalls : null;
           canTopUp.value = body.can_top_up === true;
+          readModes.value = readModesOf(body.read_modes);
           attentionError.value = "";
         },
         () => { attentionError.value = "Could not read payouts."; },
