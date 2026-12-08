@@ -1,0 +1,143 @@
+name: Security
+
+# The checks that read an advisory database: a new advisory turns them red on a commit that changed nothing they read,
+# so they run here and not in ci.yml. Daily, by hand (Actions, Security, Run workflow), on a push to main that changes
+# a dependency, and from a release workflow through workflow_call, which must refuse to release when this fails.
+on:
+  schedule:
+    - cron: "43 3 * * *"
+  workflow_dispatch:
+  workflow_call:
+  push:
+    branches: [main]
+    paths:
+      - "**/package-lock.json"
+      - "**/go.mod"
+      - "**/go.sum"
+      - "**/Dockerfile*"
+      # The versions the admin image's SPA installs.
+      - application/frontend/admin-app/spaBundle.ts
+      - .github/workflows/security.yml
+
+permissions:
+  contents: read
+
+jobs:
+  console:
+    name: The console's dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: application/frontend/admin-app
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: application/frontend/admin-app/.nvmrc
+
+      # From the lock alone; nothing installs. High and critical advisories in what ships fail the job.
+      - name: Audit the console's dependencies
+        run: |
+          set -o pipefail
+          npm audit --omit=dev --audit-level=high 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+
+  docs:
+    name: The docs site's dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: application/frontend/docs-site
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: application/frontend/docs-site/.nvmrc
+
+      - name: Audit the docs site's dependencies
+        run: |
+          set -o pipefail
+          npm audit --omit=dev --audit-level=high 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+
+  images:
+    name: What the images ship
+    runs-on: ubuntu-latest
+    # Two console SPAs build into the admin image.
+    timeout-minutes: 50
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build API image
+        run: docker build --progress=plain --target api-runtime --tag fiatless-api:ci --file application/deploy/Dockerfile .
+
+      - name: Build admin image
+        run: docker build --progress=plain --target admin-runtime --tag fiatless-admin:ci --file application/deploy/Dockerfile .
+
+      # What each shipped SPA was built from. Build tools (dev and optional: vite, sass, rolldown) never reach the
+      # browser, so they are left out; a high or critical advisory in the rest fails the job.
+      - name: Audit the SPA trees the admin image ships
+        run: |
+          set -euo pipefail
+          container=$(docker create fiatless-admin:ci)
+          for spa in console assistant; do
+            mkdir -p "$RUNNER_TEMP/spa-$spa"
+            docker cp "$container:/code/.spa/$spa/package.json" "$RUNNER_TEMP/spa-$spa/"
+            docker cp "$container:/code/.spa/$spa/package-lock.json" "$RUNNER_TEMP/spa-$spa/"
+            (cd "$RUNNER_TEMP/spa-$spa" && npm audit --omit=dev --omit=optional --audit-level=high) 2>&1 |
+              tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          docker rm -v "$container" >/dev/null
+
+      # Both severities are printed; a CRITICAL fails the job.
+      - name: Scan images for vulnerabilities
+        env:
+          # By digest: this container gets the Docker socket. Dependabot does not move it; bump it by hand.
+          TRIVY_IMAGE: ${{ vars.TRIVY_IMAGE || 'ghcr.io/aquasecurity/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb' }}
+        run: |
+          set -euo pipefail
+          for image in fiatless-api:ci fiatless-admin:ci; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
+              image --scanners vuln --severity HIGH,CRITICAL --exit-code 0 "$image"
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
+              image --scanners vuln --severity CRITICAL --exit-code 1 --quiet "$image"
+          done
+
+  go:
+    name: Go dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: application/backend
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: application/backend/go.mod
+          cache-dependency-path: application/backend/go.sum
+
+      - name: Scan Go dependencies for known vulnerabilities
+        env:
+          # A version, so the gate changes only by review. go run pkg@version reads no go.sum of this module; the Go
+          # checksum database verifies the tool's hash.
+          GOVULNCHECK_VERSION: ${{ vars.GOVULNCHECK_VERSION || 'v1.9.0' }}
+        run: go run "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}" ./...

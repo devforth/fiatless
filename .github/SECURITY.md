@@ -71,9 +71,23 @@ schema, the deploy files and CI. Anything in it that lets someone:
 
 - Every Go module is pinned by its `go.sum` hash; CI's actions by commit; the
   production Dockerfile's base images and CI's scanner images by digest.
-  Dependabot proposes updates for the modules, the npm packages, the actions
-  and the base images, each at least 14 days after its release; the scanner
-  images are bumped by hand.
+  Dependabot proposes version updates for the modules, the npm packages, the
+  actions and the base images, each at least 14 days after its release, and
+  security updates at once; the scanner images are bumped by hand.
+- Known advisories are checked apart from push CI, in
+  `.github/workflows/security.yml`: npm audit of the console, the docs site
+  and the SPA trees the admin image ships, Trivy on both images, and
+  govulncheck. It runs daily, on a push to `main` that changes a dependency,
+  and before a release. A red run on `main` means an advisory was published
+  against something Fiatless ships, and is fixed by a dependency bump, not by
+  a code change. GitHub mails a failed daily run only to the person who last
+  changed the workflow's `cron` line, and a failed push run to whoever pushed:
+  the maintainer who answers security reports keeps that line in their name.
+- A pull request that adds a dependency with a high or critical advisory
+  fails `.github/workflows/dependency-review.yml`.
+- Dependabot security updates, CodeQL's default setup, secret scanning with
+  push protection and private vulnerability reporting are on in this
+  repository's settings.
 - `github.com/tyler-smith/go-bip39`, which turns every seed phrase into keys,
   has no upstream repository any more (GitHub answered 404 on 2026-11-18); the
   module proxy and the checksum database still serve v1.1.0 under the hash

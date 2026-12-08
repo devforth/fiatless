@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# test-shard.sh INDEX COUNT — the backend packages of CI's shard INDEX (from 0) of COUNT, one per line, from
+# test-shard.sh INDEX COUNT — the backend packages of shard INDEX (from 0, CI's INDEX+1) of COUNT, one per line, from
 # application/backend. Every package `go list ./...` prints lands in exactly one shard: longest first, each to the
 # shard with the least time so far, by the seconds test-weights.txt records; a package not recorded there counts 30 s.
 #

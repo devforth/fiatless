@@ -67,7 +67,7 @@ DOCS_SITE_UNTRACKED=(-path "$DOCS_SITE/node_modules" -o -path "$DOCS_SITE/.vitep
 ROLE_BOOTSTRAP=$DEPLOY_DIR/bootstrap-db-roles.sh
 GO_MOD=$ROOT/application/backend/go.mod
 GO_SUM=$ROOT/application/backend/go.sum
-CI_WORKFLOW=$ROOT/.github/workflows/ci.yml
+CI_WORKFLOWS=$ROOT/.github/workflows
 
 # The seed library's reviewed release (CC-49: its upstream repository is gone), as go.sum and sum.golang.org record it.
 SEED_LIBRARY='github.com/tyler-smith/go-bip39'
@@ -1013,11 +1013,12 @@ $(printf '%s\n' "$found" | sed "s|^$ROOT/||" | sed 's/^/     /')"
 # PC11 — base and scanner images are pinned by digest
 # ---------------------------------------------------------------------------
 # A tag can be moved to other bytes between two builds; a digest cannot. The Dockerfile's syntax frontend runs at
-# build time too. CI's scanner images run with the Docker socket mounted.
+# build time too. CI's scanner images run with the Docker socket mounted; security.yml holds the one that gates.
 check_pinned_images() {
     local entered=$FAILURES found
     require_file PC11 "$DOCKERFILE" || return
-    require_file PC11 "$CI_WORKFLOW" || return
+    require_file PC11 "$CI_WORKFLOWS/ci.yml" || return
+    require_file PC11 "$CI_WORKFLOWS/security.yml" || return
 
     found=$(awk '
         function pinned(ref) { return ref ~ /@sha256:[0-9a-f]{64}$/ }
@@ -1042,8 +1043,10 @@ check_pinned_images() {
                 if (ref ~ /\|\|/) { sub(/.*\|\|[[:space:]]*/, "", ref); sub(/[[:space:]]*\}\}.*$/, "", ref) }
                 else sub(/^[^:]*:[[:space:]]*/, "", ref)
                 gsub(/["\047[:space:]]/, "", ref)
-                if (ref !~ /@sha256:[0-9a-f]{64}$/) print "ci.yml line " NR ": " ref
-            }' "$CI_WORKFLOW")
+                file = FILENAME
+                sub(/.*\//, "", file)
+                if (ref !~ /@sha256:[0-9a-f]{64}$/) print file " line " FNR ": " ref
+            }' "$CI_WORKFLOWS"/*.yml)
     if [[ -n $found ]]; then
         fail PC11 "an image is named by a tag a registry can move, not by digest. Pin it as name:tag@sha256:<digest>
      (docker buildx imagetools inspect name:tag prints the digest); Dependabot proposes new digests:
@@ -1403,6 +1406,9 @@ self_test() {
         "PC11|a build stage starts from an ARG-named image|grep -q '^FROM alpine:3.24@sha256:' application/deploy/Dockerfile && sed -i 's|^FROM alpine:3.24@sha256:[0-9a-f]* AS api-runtime|ARG BASE=alpine:3.24\nFROM \${BASE} AS api-runtime|' application/deploy/Dockerfile"
         "PC11|a CI scanner image floats on latest|grep -q 'trivy:0.76.2@sha256:' .github/workflows/ci.yml && sed -i 's|trivy:0.76.2@sha256:[0-9a-f]*|trivy:latest|' .github/workflows/ci.yml"
         "PC11|a CI scanner digest is cut short|grep -q 'syft:v1.56.0@sha256:' .github/workflows/ci.yml && sed -i 's|\(syft:v1.56.0@sha256:[0-9a-f]\{12\}\)[0-9a-f]*|\1|' .github/workflows/ci.yml"
+        "PC11|the scanner that gates floats on latest|grep -q 'trivy:0.76.2@sha256:' .github/workflows/security.yml && sed -i 's|trivy:0.76.2@sha256:[0-9a-f]*|trivy:latest|' .github/workflows/security.yml"
+        "PC11|the security workflow is gone|test -f .github/workflows/security.yml && rm .github/workflows/security.yml"
+        "PC11|another workflow names an image by tag|test -d .github/workflows && printf 'jobs:\n  zz:\n    container:\n      image: alpine:3.24\n' > .github/workflows/zz.yml"
         "PASS|a stage builds from an earlier stage|test -f application/deploy/Dockerfile && printf '\nFROM backend-builder AS extra\nRUN true\n' >> application/deploy/Dockerfile"
         "PC12|the seed library's recorded hash changes|grep -q '^github.com/tyler-smith/go-bip39 v1.1.0 h1:' application/backend/go.sum && sed -i 's|^github.com/tyler-smith/go-bip39 v1.1.0 h1:.*|github.com/tyler-smith/go-bip39 v1.1.0 h1:AAAAmwrMargf3BSLRRCalXT93Ns6pQJIjYQN2nyfOP8=|' application/backend/go.sum"
         "PC12|the seed library is upgraded|grep -q 'github.com/tyler-smith/go-bip39 v1.1.0' application/backend/go.mod && sed -i 's|github.com/tyler-smith/go-bip39 v1.1.0|github.com/tyler-smith/go-bip39 v1.1.1|' application/backend/go.mod application/backend/go.sum"

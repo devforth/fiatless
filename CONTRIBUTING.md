@@ -1,7 +1,9 @@
 # Contributing
 
-Backend tests run in three tiers, each from `application/backend`; every job in
-`.github/workflows/ci.yml` is the release gate.
+Backend tests run in three tiers, each from `application/backend`. Every job in
+`.github/workflows/ci.yml` gates a push and a pull request; a release also
+needs the Budget and Security workflows green
+([Where each check runs](#where-each-check-runs)).
 
 - `go test -short ./...` needs neither Docker nor PostgreSQL: every test that
   needs a database skips, the rest run.
@@ -45,6 +47,38 @@ before you call a change to code they measure done, and give a new test of
 either kind the same first line. A logic test that only needs time to pass,
 or a time-boxed loop to last, takes a clock it controls instead (as the lane
 bursts' `tasks.BurstNow` does) and stays in the ordinary suite.
+
+## Where each check runs
+
+- `.github/workflows/ci.yml` runs on every push to `main` and every pull
+  request, and holds only what the commit decides: builds, tests, lints,
+  contracts and the secret scan. Trivy prints the images' known
+  vulnerabilities there and fails nothing.
+- `.github/workflows/security.yml` holds what an advisory database decides:
+  npm audit of the console, of the docs site and of the SPA trees the admin
+  image ships, Trivy's CRITICAL gate on both images, and govulncheck. It runs
+  daily, by hand, on a push to `main` that changes a `package-lock.json`,
+  `go.mod`, `go.sum`, a Dockerfile or the SPA's pins (`spaBundle.ts`), and
+  from a release. A new advisory turns it red with no commit at all, so a red
+  run on `main` is fixed by a dependency bump to the patched release, not by a
+  code change. `internal/guards` fails when one of these checks leaves it or
+  gates `ci.yml` again.
+- `.github/workflows/dependency-review.yml` runs on every pull request and
+  fails only when the pull request itself adds a runtime dependency with a
+  high or critical advisory.
+- `.github/workflows/budget.yml` runs the budget tests nightly, by hand and
+  from a release.
+- Dependabot security updates, CodeQL's default setup, secret scanning with
+  push protection and private vulnerability reporting are repository
+  settings, not files here. A CodeQL workflow file would conflict with the
+  default setup.
+
+GitHub mails a failed scheduled run of `security.yml` only to the person who
+last changed its `cron` line (at first, whoever added the workflow), and a
+failed push run to whoever pushed. Whoever answers for security makes that
+edit, so the mail reaches them. On a public repository GitHub stops the
+schedule after 60 days without activity; whoever turns it back on gets the
+mails from then on.
 
 ## Family rules in shared money code
 

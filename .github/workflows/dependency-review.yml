@@ -1,0 +1,22 @@
+name: Dependency review
+
+# Fails only when the pull request itself adds a runtime dependency with a known high or critical advisory, so an
+# advisory published against a dependency already on main turns no unrelated pull request red (security.yml reports
+# those).
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-review:
+    name: New dependencies carry no high or critical advisory
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Reads GitHub's dependency graph for the pull request's base and head; no checkout needed.
+      - name: Review the dependencies this pull request changes
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high

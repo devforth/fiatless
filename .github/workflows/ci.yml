@@ -1,5 +1,7 @@
 name: CI
 
+# Only checks the commit decides. Those that read an advisory database run in security.yml, which a new advisory turns
+# red without a commit; dependency-review.yml fails a pull request that adds a dependency with a high or critical one.
 on:
   # Branches are tested through their pull request; a push trigger on every branch ran Dependabot's twice.
   push:
@@ -84,7 +86,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [1, 2, 3, 4]
     defaults:
       run:
         working-directory: application/backend
@@ -103,13 +105,15 @@ jobs:
       # The test harness starts testutil.PostgresImage with testcontainers, one server per package.
       # Repository tests include the migration down/up and role-boundary checks.
       # -timeout: internal/confirmationworker alone runs past go test's default 10 minutes.
+      # test-shard.sh counts its shards from 0.
       - name: Run this shard's tests and migration smoke
         env:
           FIATLESS_WEBHOOK_OBSERVED: ${{ runner.temp }}/webhooks
         run: |
           set -euo pipefail
           mkdir -p "$FIATLESS_WEBHOOK_OBSERVED"
-          packages=$(../../.github/ci/test-shard.sh "${{ matrix.shard }}" 4)
+          packages=$(../../.github/ci/test-shard.sh "$(( ${{ matrix.shard }} - 1 ))" 4)
+          # shellcheck disable=SC2086 # one word per package
           go test -count=1 -p=2 -timeout 60m $packages
 
       # Each test process names its observations by its pid, which a process on another shard's runner may share.
@@ -326,12 +330,6 @@ jobs:
           cache: npm
           cache-dependency-path: application/frontend/admin-app/package-lock.json
 
-      # From the lock alone, before anything installs. High and critical advisories in what ships fail the job.
-      - name: Audit the console's dependencies
-        run: |
-          set -o pipefail
-          npm audit --omit=dev --audit-level=high 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
-
       - name: Install locked dependencies
         run: npm ci
 
@@ -385,11 +383,6 @@ jobs:
           cache: npm
           cache-dependency-path: application/frontend/docs-site/package-lock.json
 
-      - name: Audit the docs site's dependencies
-        run: |
-          set -o pipefail
-          npm audit --omit=dev --audit-level=high 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
-
       - name: Install locked dependencies
         run: npm ci
 
@@ -426,25 +419,9 @@ jobs:
       - name: Start the admin image offline under the production composition's isolation
         run: API_IMAGE=fiatless-api:ci .github/ci/admin-offline-start.sh fiatless-admin:ci
 
-      # What each shipped SPA was built from. Build tools (dev and optional: vite, sass, rolldown) never reach the
-      # browser, so they are left out; a high or critical advisory in the rest fails the job.
-      - name: Audit the SPA trees the admin image ships
-        run: |
-          set -euo pipefail
-          container=$(docker create fiatless-admin:ci)
-          for spa in console assistant; do
-            mkdir -p "$RUNNER_TEMP/spa-$spa"
-            docker cp "$container:/code/.spa/$spa/package.json" "$RUNNER_TEMP/spa-$spa/"
-            docker cp "$container:/code/.spa/$spa/package-lock.json" "$RUNNER_TEMP/spa-$spa/"
-            (cd "$RUNNER_TEMP/spa-$spa" && npm audit --omit=dev --omit=optional --audit-level=high) 2>&1 |
-              tee -a "$GITHUB_STEP_SUMMARY"
-          done
-          docker rm -v "$container" >/dev/null
-
-      # Container scanning. Gating on CRITICAL only: a HIGH that appears in a
-      # base image overnight must be visible, but must not block an unrelated
-      # change at 3am. Both severities are printed.
-      - name: Scan images for vulnerabilities
+      # A table to read, never a verdict: security.yml fails on a CRITICAL.
+      - name: Print the images' known vulnerabilities
+        continue-on-error: true
         env:
           # By digest: this container gets the Docker socket. Dependabot does not move it; bump it by hand.
           TRIVY_IMAGE: ${{ vars.TRIVY_IMAGE || 'ghcr.io/aquasecurity/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb' }}
@@ -453,8 +430,6 @@ jobs:
           for image in fiatless-api:ci fiatless-admin:ci; do
             docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
               image --scanners vuln --severity HIGH,CRITICAL --exit-code 0 "$image"
-            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
-              image --scanners vuln --severity CRITICAL --exit-code 1 --quiet "$image"
           done
 
       # SBOM generation. Retaining, publishing and verifying these against the
@@ -483,7 +458,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   supply-chain:
-    name: Secret and dependency scanning
+    name: Secret scanning
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -493,12 +468,6 @@ jobs:
           persist-credentials: false
           # The secret scan reads a pull request's commits.
           fetch-depth: 0
-
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: application/backend/go.mod
-          cache-dependency-path: application/backend/go.sum
 
       # The whole tree, and on a pull request each of its commits too: a key added and removed again inside the pull
       # request is gone from the tree but not from its history. .github/ci/gitleaks.toml allows known fixtures by
@@ -518,14 +487,6 @@ jobs:
           if [ -n "$HEAD_SHA" ]; then
             scan git --log-opts="$BASE_SHA..$HEAD_SHA" /repo
           fi
-
-      - name: Scan Go dependencies for known vulnerabilities
-        working-directory: application/backend
-        env:
-          # A version, so the gate changes only by review. go run pkg@version reads no go.sum of this module; the Go
-          # checksum database verifies the tool's hash.
-          GOVULNCHECK_VERSION: ${{ vars.GOVULNCHECK_VERSION || 'v1.9.0' }}
-        run: go run "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}" ./...
 
   release-contract:
     name: Production and migration contracts
