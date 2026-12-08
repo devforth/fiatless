@@ -48,6 +48,15 @@ either kind the same first line. A logic test that only needs time to pass,
 or a time-boxed loop to last, takes a clock it controls instead (as the lane
 bursts' `tasks.BurstNow` does) and stays in the ordinary suite.
 
+The docs site's `api/`, `webhooks/events/` and
+`operate/reference/{alerts,cli,http,settings}.md` are written by
+`.vitepress/gen.mjs` from the contracts and committed, so a page read on GitHub
+is the page the site serves. After changing `application/backend/api/*`,
+`docs/runbooks/lane-backlog-alerts.yml` or
+`application/deploy/production/production.env.reference`, run `npm run gen` in
+`application/frontend/docs-site` and commit what it writes; `npm test` there
+fails until you do.
+
 ## Where each check runs
 
 - `.github/workflows/ci.yml` runs on every push to `main` and every pull
