@@ -35,6 +35,10 @@ COPY application/frontend/admin-app/resources ./resources
 COPY application/frontend/admin-app/*.ts application/frontend/admin-app/tsconfig.json ./
 # The tests read the backend's api/ at ../../backend/api, which from /code resolves to /backend/api.
 COPY application/backend/api /backend/api
+# custom/readModes.test.ts opens the Tron Connect page's small-plans section and docs.yml's published URL, at
+# ../../docs-site and ../../../../.github from /code/custom, which resolve to /docs-site and /.github.
+COPY application/frontend/docs-site/operate/connect/tron.md /docs-site/operate/connect/tron.md
+COPY .github/workflows/docs.yml /.github/workflows/docs.yml
 # The SPA of each plugin set, without and with the assistant, so a start installs and builds nothing. Each keeps the
 # tree it was built from for CI's audit; the working copy ships empty, for the runtime's comparison.
 RUN --mount=type=cache,target=/root/.npm npm run build \
