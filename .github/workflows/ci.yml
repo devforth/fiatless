@@ -393,6 +393,13 @@ jobs:
       - name: Test the Python signature snippet
         run: python3 -m unittest
 
+      # The generator's pages are committed, so GitHub serves the pages the site does: it must write them unchanged.
+      - name: Check the committed generated pages
+        run: |
+          npm run gen
+          git diff --exit-code -- .
+          test -z "$(git status --porcelain --untracked-files=all -- .)"
+
       # Fails on an unknown fact, an unknown identifier in prose, a dead link or a missing search anchor.
       - name: Build docs site
         run: npm run build
