@@ -54,6 +54,7 @@ Every setting in [production.env.reference](/operate/downloads/production.env.re
 | <span id="tron_node_tls"></span>`TRON_NODE_TLS` |  | `true` |
 | <span id="tron_api_key_header"></span>`TRON_API_KEY_HEADER` | `TRON-PRO-API-KEY` | `TRON-PRO-API-KEY` |
 | <span id="tron_solidity_node_address"></span>`TRON_SOLIDITY_NODE_ADDRESS` |  |  |
+| <span id="tron_node_http_url"></span>`TRON_NODE_HTTP_URL` |  |  |
 | <span id="tron_canonical_max_reorg_depth"></span>`TRON_CANONICAL_MAX_REORG_DEPTH` | `64` | `64` |
 | <span id="tron_canonical_pass_unreadable"></span>`TRON_CANONICAL_PASS_UNREADABLE` |  |  |
 | <span id="solana_canonical_pass_unreadable"></span>`SOLANA_CANONICAL_PASS_UNREADABLE` |  |  |
