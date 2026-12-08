@@ -8,8 +8,20 @@
 #                  that an install needs (the database roles' passwords, WEBHOOK_SIGNING_KEY, ADMINFORTH_SECRET, the
 #                  console's key) is generated once on the volume and never printed. An api that exits 75, to compose
 #                  a network it left out at start, starts again; any other exit stops the rest and ends the container.
-#   api | console  that one service, as the production composition runs each in its own container
-#   <command>      a fiatless command (fiatless help); on a stopped install's volume its database runs for the command
+#                  Start it with --user 0: PostgreSQL runs as postgres, the api as fiatless and the console as
+#                  fiatless-console, and only this script keeps root, to start and stop them.
+#   api | console  that one service, as the production composition runs each in its own container, as fiatless
+#   <command>      a fiatless command (fiatless help), as fiatless; on a stopped install's volume its database runs for
+#                  the command
+#
+# Why the parts run as different users: the api holds your seeds in its environment, and the console is a web
+# application. A process can read the environment and the memory of any other process of its own user, so a console
+# that shared the api's user would hand every seed to whoever broke into it. Here the console runs as a user of its own,
+# the api shuts out even its own user (it is not dumpable: it leaves no core dump, and a debugger needs root's ptrace
+# capability to attach to it), and each secret generated on the volume belongs to the one user that reads it. This
+# script keeps root and every setting you pass, and whoever runs Docker on the host reaches all of it: real money runs
+# the production composition, each part in a container of its own with an external PostgreSQL, or this image on a host
+# nobody else uses.
 #
 # Neither the api nor the console reads the Host header, and neither needs to: every api route but /livez, /readyz and
 # the icons under /static takes a key this install generated or its operator made, and the console's session cookie
@@ -41,16 +53,36 @@ setting() {
 hex() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
 base64url() { head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n'; }
 
-# The path of a value generated once on the volume; its name is logged, never its value.
+# own <file> <user>: that user's alone, to read.
+own() {
+    chmod 0400 "$1"
+    chown "$2:$2" "$1"
+}
+
+# secret <name> <generator> <reader>: the path of a value generated once on the volume, which only its reader reads;
+# its name is logged, never its value.
 secret() {
     local file=$secrets/$1
     if [[ ! -s $file ]]; then
-        mkdir -p "$secrets"
         "$2" >"$file.new"
         mv "$file.new" "$file"
         say "generated ${1//-/ } on the volume"
     fi
+    own "$file" "$3"
     printf '%s' "$file"
+}
+
+# Root, which alone can start each part as its own user, with the capabilities that takes: chown, read and hand over
+# each part's files, and signal and switch to its user.
+need_root() {
+    ((EUID == 0)) || refuse "this image runs PostgreSQL, the api and the console each as a user of its own, which" \
+        "only root can arrange: start it with --user 0 (none of them runs as root), or run each part in a container" \
+        "of its own as the production composition does"
+    local held
+    held=$(awk '/^CapEff:/ { print $2 }' /proc/self/status)
+    # CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID and SETUID.
+    (((16#$held & 0xeb) == 0xeb)) || refuse "starting each part as its own user needs the capabilities CHOWN," \
+        "DAC_OVERRIDE, FOWNER, KILL, SETGID and SETUID, which docker run gives by default: add back those you dropped"
 }
 
 mounted() { awk -v dir="$data" '$5 == dir { found = 1 } END { exit !found }' /proc/self/mountinfo; }
@@ -60,10 +92,18 @@ mounted() { awk -v dir="$data" '$5 == dir { found = 1 } END { exit !found }' /pr
 claim_volume() {
     mounted || refuse "nothing is mounted at $data, so the database and the secrets generated for it would go with this" \
         "container: run it with -v fiatless-data:$data"
-    [[ -w $data ]] || refuse "$data is not writable by uid $(id -u): use a named volume, or a directory owned by $(id -u):$(id -g)"
+    [[ -w $data ]] || refuse "$data is mounted read-only: the database and its secrets need it writable"
+    # Only root writes here, so root follows no link another user left: a volume that is not root's must be empty.
+    [[ $(stat -c %u "$data") == 0 || -z $(ls -A "$data") ]] || refuse "$data holds files of uid" \
+        "$(stat -c %u "$data"), as an image that ran every part as one user left them: hand them to root first, from the" \
+        "host (chown -R 0:0 <volume>, then chown -R 70:70 <volume>/postgres), or start on a new volume"
     exec 9>"$data/.lock"
     flock -n 9 || refuse "another container is running on this volume: stop it first, or run a command in it with" \
         "docker exec <container> fiatless <command>"
+    # Root's, and only to pass through: each part opens its own files by name and lists nothing.
+    mkdir -p "$secrets"
+    chown root:root "$data" "$secrets"
+    chmod 0711 "$data" "$secrets"
 }
 
 embedded() { unset_setting DATABASE_URL; }
@@ -71,23 +111,29 @@ embedded() { unset_setting DATABASE_URL; }
 pg_pid=
 start_database() {
     local password version
-    password=$(secret postgres-password hex)
+    password=$(secret postgres-password hex postgres)
+    chown postgres:postgres "$run"
+    chmod 0711 "$run"
     if [[ ! -s $pgdata/PG_VERSION ]]; then
         say "creating the database cluster"
         rm -rf "$pgdata.new"
         # Into a new directory first: a start cut off part way leaves no cluster that cannot start.
-        initdb --pgdata="$pgdata.new" --username=postgres --pwfile="$password" --encoding=UTF8 \
-            --auth-local=scram-sha-256 --auth-host=reject >/dev/null
+        install -d -o postgres -g postgres -m 0700 "$pgdata.new"
+        env -i PATH="$PATH" LANG="$LANG" ${TZ:+TZ="$TZ"} su-exec postgres initdb --pgdata="$pgdata.new" \
+            --username=postgres --pwfile="$password" --encoding=UTF8 --auth-local=scram-sha-256 --auth-host=reject \
+            >/dev/null
         mv "$pgdata.new" "$pgdata"
     fi
-    version=$(<"$pgdata/PG_VERSION")
+    # As postgres, whose directory it is.
+    version=$(su-exec postgres cat "$pgdata/PG_VERSION")
     [[ $version == "$major" ]] || refuse "the volume holds a PostgreSQL $version database and this image runs $major:" \
         "upgrade it (pg_dump from the old image, pg_restore into this one) before starting"
     # The volume's claim shows no server runs on it, so a pid file is what a killed container left.
     rm -f "$pgdata/postmaster.pid"
-    # The socket alone, which never leaves the container: no TCP listener, so no TLS to configure.
-    setsid env -i PATH="$PATH" LANG="$LANG" postgres -D "$pgdata" -c listen_addresses= \
-        -c unix_socket_directories="$run" -c unix_socket_permissions=0700 -c jit=off &
+    # The socket alone, which never leaves the container: no TCP listener, so no TLS to configure. Every part connects
+    # to it, each with its own role's password.
+    setsid su-exec postgres env -i PATH="$PATH" LANG="$LANG" postgres -D "$pgdata" -c listen_addresses= \
+        -c unix_socket_directories="$run" -c unix_socket_permissions=0777 -c jit=off &
     pg_pid=$!
     # Recovery after an unclean stop replays the WAL first: a short bound would cut it at every restart.
     for _ in $(seq 3600); do
@@ -98,22 +144,24 @@ start_database() {
     refuse "PostgreSQL did not accept connections within 15 minutes"
 }
 
-# Its roles and database, each run: the role passwords are the volume's.
+# Its roles and database, each run: the role passwords are the volume's. The api reads its own; this script reads the
+# schema owner's and the console's, and passes each on.
 bootstrap_roles() {
     env -i PATH="$PATH" PGHOST="$run" PGUSER=postgres PGDATABASE=postgres POSTGRES_DB=fiatless \
-        PGPASSWORD="$(<"$(secret postgres-password hex)")" FIATLESS_ALLOW_LOCAL_ROLE_BOOTSTRAP=true \
-        FIATLESS_SCHEMA_OWNER_PASSWORD="$(<"$(secret schema-owner-password hex)")" \
-        FIATLESS_RUNTIME_PASSWORD="$(<"$(secret runtime-password hex)")" \
-        FIATLESS_ADMIN_PASSWORD="$(<"$(secret admin-password hex)")" \
-        setsid sh /usr/local/lib/fiatless/bootstrap-db-roles.sh >/dev/null
+        PGPASSWORD="$(<"$(secret postgres-password hex postgres)")" FIATLESS_ALLOW_LOCAL_ROLE_BOOTSTRAP=true \
+        FIATLESS_SCHEMA_OWNER_PASSWORD="$(<"$(secret schema-owner-password hex root)")" \
+        FIATLESS_RUNTIME_PASSWORD="$(<"$(secret runtime-password hex fiatless)")" \
+        FIATLESS_ADMIN_PASSWORD="$(<"$(secret admin-password hex root)")" \
+        setsid su-exec postgres sh /usr/local/lib/fiatless/bootstrap-db-roles.sh >/dev/null
 }
 
 migrate() {
     if embedded; then
-        env -i PATH="$PATH" PGPASSWORD="$(<"$(secret schema-owner-password hex)")" setsid /app/fiatless migrate \
-            -database "host=$run dbname=fiatless user=fiatless_schema_owner" up
+        env -i PATH="$PATH" PGPASSWORD="$(<"$(secret schema-owner-password hex root)")" setsid su-exec fiatless \
+            /app/fiatless migrate -database "host=$run dbname=fiatless user=fiatless_schema_owner" up
     else
-        env -i PATH="$PATH" setsid /app/fiatless migrate -database "$(setting FIATLESS_MIGRATION_DATABASE_URL)" up
+        env -i PATH="$PATH" setsid su-exec fiatless /app/fiatless migrate \
+            -database "$(setting FIATLESS_MIGRATION_DATABASE_URL)" up
     fi
 }
 
@@ -137,7 +185,7 @@ start_api() {
 console_pid=
 start_console() {
     local -a settings=(PATH="$PATH" NODE_ENV=production MODE="$mode" FIATLESS_BASE_URL="http://127.0.0.1:${PORT:-8080}")
-    local name
+    local name password
     for name in $(compgen -e); do
         case $name in
         ADMINFORTH_* | CONSOLE_* | ANTHROPIC_API_KEY | ANTHROPIC_API_KEY_FILE | OPENAI_API_KEY | OPENAI_API_KEY_FILE | \
@@ -146,14 +194,18 @@ start_console() {
         esac
     done
     if embedded; then
-        settings+=("DATABASE_URL=postgres://fiatless_admin:$(<"$(secret admin-password hex)")@localhost/fiatless?host=$run")
+        password=$(<"$(secret admin-password hex root)")
+        settings+=("DATABASE_URL=postgres://fiatless_admin:$password@localhost/fiatless?host=$run")
     else
         [[ -n ${DATABASE_URL:-} ]] && settings+=("DATABASE_URL=$DATABASE_URL")
         [[ -n ${DATABASE_URL_FILE:-} ]] && settings+=("DATABASE_URL_FILE=$DATABASE_URL_FILE")
     fi
-    unset_setting ADMINFORTH_SECRET && settings+=("ADMINFORTH_SECRET_FILE=$(secret adminforth-secret hex)")
-    unset_setting FIATLESS_API_KEY && settings+=("FIATLESS_API_KEY_FILE=$(secret console-api-key hex)")
-    setsid env -i "${settings[@]}" /usr/local/bin/admin-start &
+    unset_setting ADMINFORTH_SECRET &&
+        settings+=("ADMINFORTH_SECRET_FILE=$(secret adminforth-secret hex fiatless-console)")
+    unset_setting FIATLESS_API_KEY && settings+=("FIATLESS_API_KEY_FILE=$(secret console-api-key hex fiatless-console)")
+    # The SPA's working copy, which the console writes at start; the directory alone, so root follows nothing in it.
+    chown fiatless-console:fiatless-console /code/.adminforth
+    setsid su-exec fiatless-console env -i "${settings[@]}" /usr/local/bin/admin-start &
     console_pid=$!
 }
 
@@ -217,6 +269,7 @@ supervise() {
 }
 
 all() {
+    need_root
     claim_volume
     mode=${MODE:-testnet}
     if embedded; then
@@ -232,9 +285,14 @@ all() {
     check_stop
     migrate
     check_stop
-    # Before the api starts: its key set holds the console's key.
-    unset_setting WEBHOOK_SIGNING_KEY && secret webhook-signing-key base64url >/dev/null
-    unset_setting FIATLESS_API_KEY && secret console-api-key hex >/dev/null
+    # Before the api starts: its key set holds the console's key, by the digest the api keeps of its own.
+    unset_setting WEBHOOK_SIGNING_KEY && secret webhook-signing-key base64url fiatless >/dev/null
+    if unset_setting FIATLESS_API_KEY; then
+        tr -d '\n' <"$(secret console-api-key hex fiatless-console)" | sha256sum | cut -d' ' -f1 \
+            >"$secrets/console-api-key.sha256.new"
+        mv "$secrets/console-api-key.sha256.new" "$secrets/console-api-key.sha256"
+        own "$secrets/console-api-key.sha256" fiatless
+    fi
     start_api
     start_console
     supervise
@@ -242,7 +300,8 @@ all() {
 
 # A command beside a stopped install's database, which runs for it alone. A stop reaches the command first.
 run_command() {
-    if [[ -s $pgdata/PG_VERSION ]] && embedded && unset_setting DATABASE_DSN && [[ -z ${DATABASE_HOST:-} ]] && mounted; then
+    if [[ -e $pgdata ]] && embedded && unset_setting DATABASE_DSN && [[ -z ${DATABASE_HOST:-} ]] && mounted; then
+        need_root
         claim_volume
         start_database
         local status pid
@@ -260,10 +319,16 @@ run_command() {
     exec /usr/local/bin/fiatless "$@"
 }
 
+# A part on its own runs as fiatless, started as root too.
+as_fiatless() {
+    ((EUID != 0)) || exec su-exec fiatless "$@"
+    exec "$@"
+}
+
 # The health check reads the part from PID 1's command line, so api and console stay the word after fiatless-start.
 case ${1:-} in
 '') all ;;
-api) exec /app/fiatless ;;
-console) exec /usr/local/bin/admin-start ;;
+api) as_fiatless /app/fiatless ;;
+console) as_fiatless /usr/local/bin/admin-start ;;
 *) run_command "$@" ;;
 esac

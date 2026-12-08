@@ -32,6 +32,12 @@ var composeRetryFirst, composeRetryCeiling = 15 * time.Second, 5 * time.Minute
 const recomposeExitCode = 75
 
 func main() {
+	// The api holds the seeds: no core dump, and no process, not even of its own user, reads its memory or environment.
+	if len(os.Args) == 1 {
+		if err := setNotDumpable(); err != nil {
+			log.Fatalf("Failed to make the api not dumpable: %v", err)
+		}
+	}
 	// Usage before configuration: listing commands must not require the server's env.
 	if len(os.Args) > 1 {
 		switch os.Args[1] {

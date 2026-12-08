@@ -63,19 +63,25 @@ COPY --from=postgres /usr/local/share/postgresql/ /usr/local/share/postgresql/
 COPY --from=admin-builder /usr/local/bin/node /usr/local/bin/node
 # PostgreSQL without its JIT and its Perl, Python and Tcl languages, which would pull in LLVM and three interpreters;
 # the libraries the rest links, found as the postgres image finds them. No home: /app, /code and everything in them
-# are root's, so no service can replace its own code.
+# are root's, so no service can replace its own code. fiatless runs the api, and each part where it has a container of
+# its own; in the one container the console runs as fiatless-console and PostgreSQL as postgres (omnibus/start.sh).
 RUN rm -rf /usr/local/bin/gosu /usr/local/bin/docker-* /usr/local/lib/postgresql/llvmjit* \
         /usr/local/lib/postgresql/bitcode /usr/local/lib/postgresql/*plperl* /usr/local/lib/postgresql/*plpython* \
         /usr/local/lib/postgresql/pltcl* /usr/local/share/postgresql/extension/*plperl* \
         /usr/local/share/postgresql/extension/*plpython* /usr/local/share/postgresql/extension/pltcl* \
     && apk add --no-cache --virtual .scan scanelf \
-    && apk add --no-cache bash ca-certificates libgcc libstdc++ tini tzdata \
+    && apk add --no-cache bash ca-certificates libgcc libstdc++ su-exec tini tzdata \
         $(scanelf --needed --nobanner --format '%n#p' --recursive /usr/local | tr ',' '\n' | sort -u \
             | awk 'system("[ -e /usr/local/lib/" $1 " ]") == 0 { next } { print "so:" $1 }') \
     && apk del --no-network .scan \
     && addgroup -g 1000 fiatless \
     && adduser -D -H -u 1000 -G fiatless -h /var/lib/fiatless -s /sbin/nologin fiatless \
-    && install -d -o fiatless -g fiatless -m 0700 /var/lib/fiatless /run/fiatless
+    && addgroup -g 1001 fiatless-console \
+    && adduser -D -H -u 1001 -G fiatless-console -h /nonexistent -s /sbin/nologin fiatless-console \
+    && addgroup -g 70 postgres \
+    && adduser -D -H -u 70 -G postgres -h /nonexistent -s /sbin/nologin postgres \
+    && install -d -m 0711 /var/lib/fiatless \
+    && install -d -o postgres -g postgres -m 0711 /run/fiatless
 
 # The cluster's locale, as the postgres image gives it.
 ENV LANG=en_US.utf8

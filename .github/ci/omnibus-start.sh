@@ -8,10 +8,15 @@
 #   3. a second container on that volume, and a container with no volume, refuse to start;
 #   4. on mainnet, which takes the same defaults and reaches its embedded database over the socket without TLS too, a
 #      network left out leaves /readyz degraded and the container healthy: the health check asks /livez; the console
-#      holds no seed, and the api not the console's session secret;
+#      holds no seed, and the api not the console's session secret; the first start's TZ is the cluster's time zone;
 #   5. an api that exits 75 to compose a network it left out is started again;
 #   6. DATABASE_URL set starts no embedded server;
-#   7. application/deploy/fiatless-cli runs a command in the running container, and beside a stopped one's volume.
+#   7. application/deploy/fiatless-cli runs a command in the running container, and beside a stopped one's volume;
+#   8. PostgreSQL, the api and the console each run as a user of their own, after a restart too: the console reads
+#      neither the api's environment nor its secrets, each generated secret is its one reader's alone, not even the
+#      api's own user reads the api's environment, and root follows no link the console or PostgreSQL leaves;
+#   9. started as a user other than root, without the capabilities that arrange those users, or on a volume another
+#      user owns, it refuses; the api or the console on its own, started as root, runs as fiatless.
 set -euo pipefail
 
 image=${1:?usage: omnibus-start.sh <image>}
@@ -32,14 +37,14 @@ fail() {
     exit 1
 }
 
-# start <name> <volume or ''> [docker run options...]: detached, with no network.
+# start <name> <volume or ''> [docker run options...]: detached, with no network, as root, as the quick start runs it.
 start() {
     local name=$1 volume=$2
     shift 2
     names+=("$name")
     local -a mount=()
     [[ -n $volume ]] && mount=(-v "$run-$volume:/var/lib/fiatless")
-    docker run -d --name "$run-$name" --network none "${mount[@]}" "$@" "$image" >/dev/null
+    docker run -d --name "$run-$name" --network none "${mount[@]}" --user 0 "$@" "$image" >/dev/null
 }
 
 # state <name>: healthy, unhealthy, starting, or exited:<code>.
@@ -61,6 +66,54 @@ readyz() { docker exec "$run-$1" wget -S -q -O - http://127.0.0.1:8080/readyz 2>
 secrets() { docker exec "$run-$1" sh -c 'cat /var/lib/fiatless/secrets/* | sha256sum'; }
 # The first line matching a pattern at or after a line.
 line() { awk -v from="$3" -v pattern="$2" 'NR >= from && $0 ~ pattern { print NR; exit }' <<<"$(logs "$1")"; }
+# pid <name> <pattern>: the oldest process whose command line matches.
+pid() { docker exec "$run-$1" pgrep -o -f "$2"; }
+# readable <name> <user> <file...>: the files that user can read.
+readable() {
+    local name=$1 user=$2
+    shift 2
+    docker exec -u "$user" "$run-$name" sh -c 'for file; do cat -- "$file" >/dev/null 2>&1 && echo "$file"; done
+        true' sh "$@"
+}
+
+# separated <name>: each part as its own user, and each user reading only its own.
+separated() {
+    local supervisor database api console uids s=/var/lib/fiatless/secrets leaked
+    supervisor=$(pid "$1" '^/bin/bash /usr/local/bin/fiatless-start')
+    database=$(pid "$1" '^postgres -D')
+    api=$(pid "$1" '^/app/fiatless')
+    console=$(pid "$1" '^node index.js')
+    uids=$(for process in 1 "$supervisor" "$database" "$api" "$console"; do
+        docker exec "$run-$1" awk '/^Uid:/ { printf "%s ", $2 }' "/proc/$process/status"
+    done)
+    [[ $uids == '0 0 70 1000 1001 ' ]] ||
+        fail "tini, the supervisor, PostgreSQL, the api and the console run as uids $uids, want 0 0 70 1000 1001"
+    [[ $(docker exec "$run-$1" sh -c 'cd /var/lib/fiatless/secrets && stat -c "%n %U %a" *') == "admin-password root 400
+adminforth-secret fiatless-console 400
+console-api-key fiatless-console 400
+console-api-key.sha256 fiatless 400
+postgres-password postgres 400
+runtime-password fiatless 400
+schema-owner-password root 400
+webhook-signing-key fiatless 400" ]] || fail "a generated secret is not its one reader's alone:
+$(docker exec "$run-$1" ls -l /var/lib/fiatless/secrets)"
+    leaked=$(readable "$1" fiatless-console /proc/1/environ "/proc/$supervisor/environ" "/proc/$api/environ" \
+        "$s/postgres-password" "$s/schema-owner-password" "$s/runtime-password" "$s/admin-password" \
+        "$s/webhook-signing-key" "$s/console-api-key.sha256" /var/lib/fiatless/postgres/PG_VERSION)
+    [[ -z $leaked ]] || fail "the console's user reads what only the api, PostgreSQL or root may: $leaked"
+    leaked=$(docker exec -u fiatless-console "$run-$1" sh -c 'for dir; do ls -- "$dir" >/dev/null 2>&1 &&
+        echo "$dir"; done; true' sh /var/lib/fiatless "$s")
+    [[ -z $leaked ]] || fail "the console's user lists what is on the volume: $leaked"
+    [[ $(readable "$1" fiatless-console "/proc/$console/environ" "$s/console-api-key" "$s/adminforth-secret") == \
+        "/proc/$console/environ"$'\n'"$s/console-api-key"$'\n'"$s/adminforth-secret" ]] ||
+        fail "the console's user cannot read its own environment and secrets"
+    leaked=$(readable "$1" fiatless "/proc/$api/environ" "$s/console-api-key" "$s/adminforth-secret" \
+        "$s/postgres-password" "$s/schema-owner-password" "$s/admin-password" /var/lib/fiatless/postgres/PG_VERSION)
+    [[ -z $leaked ]] || fail "the api's own user reads what only the console, PostgreSQL or root may: $leaked"
+    [[ $(readable "$1" fiatless "$s/runtime-password" "$s/webhook-signing-key" "$s/console-api-key.sha256") == \
+        "$s/runtime-password"$'\n'"$s/webhook-signing-key"$'\n'"$s/console-api-key.sha256" ]] ||
+        fail "the api's user cannot read its own secrets"
+}
 
 shipped=$(docker run --rm --network none --entrypoint sh "$image" -c 'cd /code && ls -d node_modules/tsx \
     node_modules/esbuild node_modules/@esbuild node_modules/@redocly node_modules/typescript 2>/dev/null
@@ -79,6 +132,8 @@ answer=$(docker exec "$run-fresh" sh -c 'wget -S -q -O /dev/null http://127.0.0.
     --header "Authorization: Bearer $(cat /var/lib/fiatless/secrets/console-api-key)" 2>&1 | grep -m 1 HTTP/') || true
 [[ $answer == *' 200 '* ]] || fail "the api refuses the console's generated key: $answer"
 echo "ok   fresh volume: healthy, /readyz ready, the console's key taken, the first password shown once"
+separated fresh
+echo "ok   PostgreSQL, the api and the console each run as their own user, and each reads only its own"
 
 before=$(secrets fresh)
 start second fresh
@@ -88,39 +143,90 @@ start bare ''
 [[ $(settle bare) == exited:1 && $(logs bare) == *'nothing is mounted at /var/lib/fiatless'* ]] ||
     fail "a container with no volume started: $(logs bare | tail -n 5)"
 echo "ok   a second container on the volume, and one with no volume, refuse to start"
+start nonroot nonroot --user fiatless
+[[ $(settle nonroot) == exited:1 && $(logs nonroot) == *'start it with --user 0'* ]] ||
+    fail "a container started as fiatless did not refuse to run every part as one user: $(logs nonroot | tail -n 5)"
+start capless capless --cap-drop ALL
+[[ $(settle capless) == exited:1 && $(logs capless) == *'needs the capabilities'* ]] ||
+    fail "a container without the capabilities to start each part as its own user did not refuse:
+$(logs capless | tail -n 5)"
+echo "ok   started as another user than root, or without its capabilities, it refuses"
+# Each part on its own, started as root, as a stand-in that prints its user.
+printf '#!/bin/sh\nid -un\n' >"$work/whoami"
+chmod 0755 "$work/whoami"
+for part in api:/app/fiatless console:/usr/local/bin/admin-start; do
+    user=$(docker run --rm --network none --user 0 -v "$work/whoami:${part#*:}:ro" "$image" "${part%%:*}")
+    [[ $user == fiatless ]] || fail "the ${part%%:*} on its own, started as root, runs as $user, want fiatless"
+done
+echo "ok   the api and the console on their own, started as root, run as fiatless"
 
+# What a console broken into could leave for the root of the next start to follow.
+docker exec -u fiatless-console "$run-fresh" ln -s /usr/local/bin/fiatless-start /code/.adminforth/start
 stopped=$(($(logs fresh | wc -l) + 1))
 docker stop -t 60 "$run-fresh" >/dev/null
 console=$(line fresh 'fiatless-start: stopping the console' "$stopped")
 api=$(line fresh 'fiatless-start: stopping the api' "$stopped")
-drained=$(line fresh '"msg":"Shutdown complete"' "$stopped")
 database=$(line fresh 'fiatless-start: stopping PostgreSQL' "$stopped")
 down=$(line fresh 'database system is shut down' "$stopped")
-[[ -n $console && -n $api && -n $drained && -n $database && -n $down &&
-    $console -lt $api && $api -lt $drained && $drained -lt $database && $database -lt $down ]] ||
+# The api logs to stdout, the rest to stderr, which docker may interleave out of order: the api's drain is its own line
+# and no kill of it.
+[[ -n $console && -n $api && -n $database && -n $down && $console -lt $api && $api -lt $database &&
+    $database -lt $down && $(logs fresh | tail -n +"$stopped") == *'"msg":"Shutdown complete"'* &&
+    $(logs fresh | tail -n +"$stopped") != *'did not stop within'* ]] ||
     fail "the stop is not the console, the api, then PostgreSQL:
 $(logs fresh | tail -n +"$stopped")"
 [[ $(state fresh) == exited:0 ]] || fail "a stop ended the container as $(state fresh), want exited:0"
 [[ $(FIATLESS_CONTAINER=$run-fresh FIATLESS_ENV_FILE=/dev/null "$cli" history 2>&1) == *'no active deposit wallets exist yet'* ]] ||
     fail "fiatless-cli did not run a command beside the stopped container's volume"
+# volume <name> <command>: a shell in the volume, as root, with nothing started.
+volume() {
+    docker run --rm --network none --user 0 --entrypoint sh -v "$run-$1:/var/lib/fiatless" -w /var/lib/fiatless \
+        "$image" -c "$2"
+}
+# The volume as an image that ran every part as fiatless left it: refused, until it is root's as the refusal says.
+volume fresh 'rm secrets/console-api-key.sha256 && chown -R fiatless:fiatless . && chmod 0700 . secrets &&
+    chmod 0600 secrets/*'
+docker start "$run-fresh" >/dev/null
+[[ $(settle fresh) == exited:1 && $(logs fresh) == *'as an image that ran every part as one user left them'* ]] ||
+    fail "a start on a volume another user owns did not refuse: $(logs fresh | tail -n 5)"
+volume fresh 'chown -R 0:0 . && chown -R 70:70 postgres'
 docker start "$run-fresh" >/dev/null
 [[ $(settle fresh) == healthy ]] || fail "a restart is $(state fresh):
 $(logs fresh | tail -n 40)"
 [[ $(secrets fresh) == "$before" ]] || fail "a restart changed the generated secrets"
 [[ $(logs fresh | grep -c '  password: ') == 1 ]] || fail "a restart showed the first password again"
-echo "ok   a stop is ordered, PostgreSQL last; a restart keeps the generated secrets and shows no password"
+separated fresh
+[[ $(docker exec "$run-fresh" stat -c %U /usr/local/bin/fiatless-start) == root ]] ||
+    fail "the start followed the console's link and gave its own script away"
+echo "ok   a stop is ordered, PostgreSQL last; a restart keeps the generated secrets, each part's user and root's own" \
+    "files, and shows no password; on a volume another user owns it refuses until the volume is root's"
 [[ $(FIATLESS_CONTAINER=$run-fresh "$cli" history 2>&1) == *'no active deposit wallets exist yet'* ]] ||
     fail "fiatless-cli did not run a command in the running container"
 echo "ok   fiatless-cli runs a command in the running container and beside a stopped one's volume"
 
+# PostgreSQL's directory is its own: what it links there is read as postgres, never as root.
+owner=$(docker exec "$run-fresh" cat /var/lib/fiatless/secrets/schema-owner-password)
+docker exec -u postgres "$run-fresh" ln -sf /var/lib/fiatless/secrets/schema-owner-password \
+    /var/lib/fiatless/postgres/PG_VERSION
+docker restart -t 60 "$run-fresh" >/dev/null
+[[ $(settle fresh) == exited:* ]] || fail "a start whose PG_VERSION links elsewhere is $(state fresh), want refused"
+[[ -n $owner && $(logs fresh) != *"$owner"* ]] || fail "the start read a secret through PostgreSQL's link into its log"
+echo "ok   a link PostgreSQL leaves in its directory is not read as root"
+
 start leftout leftout -e MODE=mainnet -e TRON_WALLET_MNEMONIC=fiatless-ci-not-a-seed \
-    -e "ADMINFORTH_SECRET=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+    -e "ADMINFORTH_SECRET=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')" -e TZ=Europe/Paris
 [[ $(settle leftout) == healthy ]] || fail "a network left out on mainnet made the container $(state leftout), want healthy:
 $(logs leftout | tail -n 40)"
 [[ $(readyz leftout) == *' 503 '* ]] || fail "a network left out, yet /readyz answers: $(readyz leftout)"
 echo "ok   mainnet with a network left out: /readyz degraded, the container healthy"
-# The names each process was started with, never a value.
-names() { docker exec "$run-leftout" sh -c "tr '\0' '\n' </proc/\$(pgrep -o -f '$1')/environ | cut -d= -f1"; }
+zone=$(docker exec "$run-leftout" sh -c 'PGPASSWORD=$(cat /var/lib/fiatless/secrets/postgres-password) \
+    psql -h /run/fiatless -U postgres -d postgres -XAtc "SHOW timezone"')
+[[ $zone == Europe/Paris ]] || fail "the cluster a first start made with TZ=Europe/Paris keeps time in $zone"
+echo "ok   the first start's TZ is the cluster's time zone"
+# The names each process was started with, never a value; privileged, as only CAP_SYS_PTRACE reads another user's.
+names() {
+    docker exec --privileged "$run-leftout" sh -c "tr '\0' '\n' </proc/\$(pgrep -o -f '$1')/environ | cut -d= -f1"
+}
 [[ $(names 'node index.js') != *MNEMONIC* ]] || fail "the console process holds a seed setting"
 [[ $(names '^/app/fiatless') != *ADMINFORTH_SECRET* ]] || fail "the api process holds the console's session secret"
 echo "ok   the console holds no seed, and the api not the console's session secret"
@@ -146,7 +252,8 @@ start external external -e 'DATABASE_URL=postgres://fiatless_admin@db.invalid/fi
     -e 'DATABASE_DSN=postgres://fiatless_runtime@db.invalid/fiatless?sslmode=verify-full' \
     -e 'FIATLESS_MIGRATION_DATABASE_URL=postgres://fiatless_schema_owner@db.invalid/fiatless?sslmode=verify-full'
 [[ $(settle external) == exited:* ]] || fail "a start on an unreachable database of its own did not end"
-held=$(docker run --rm --network none --entrypoint ls -v "$run-external:/var/lib/fiatless" "$image" -A /var/lib/fiatless)
+held=$(docker run --rm --network none --user 0 --entrypoint ls -v "$run-external:/var/lib/fiatless" "$image" \
+    -A /var/lib/fiatless)
 [[ $held != *postgres* && $(logs external) != *'listening on Unix socket'* ]] ||
     fail "DATABASE_URL set, yet an embedded server started: the volume holds $held"
 echo "ok   DATABASE_URL set: no embedded server"

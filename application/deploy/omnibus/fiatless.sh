@@ -1,8 +1,9 @@
 #!/bin/bash
 #
-# fiatless on the image's PATH: the api's binary, given what an install on this volume generated for each setting you
-# left unset: the embedded database's runtime role, WEBHOOK_SIGNING_KEY, and the console's key in API_AUTH_KEYS_JSON
-# beside yours. The api starts through it, and so does a command run with docker exec <container> fiatless <command>.
+# fiatless on the image's PATH: the api's binary, as fiatless, given what an install on this volume generated for each
+# setting you left unset: the embedded database's runtime role, WEBHOOK_SIGNING_KEY, and the console's key in
+# API_AUTH_KEYS_JSON beside yours. The api starts through it, and so does a command run with docker exec <container>
+# fiatless <command>.
 set -euo pipefail
 
 readonly data=/var/lib/fiatless
@@ -13,7 +14,7 @@ unset_setting() {
     [[ -z ${!1:-} && -z ${!file:-} ]]
 }
 
-if [[ -s $data/postgres/PG_VERSION ]] && unset_setting DATABASE_URL && unset_setting DATABASE_DSN &&
+if [[ -e $data/postgres ]] && unset_setting DATABASE_URL && unset_setting DATABASE_DSN &&
     [[ -z ${DATABASE_HOST:-} ]]; then
     export DATABASE_HOST=/run/fiatless DATABASE_PORT=5432 DATABASE_NAME=fiatless DATABASE_USER=fiatless_runtime
     unset_setting DATABASE_PASSWORD && export DATABASE_PASSWORD_FILE=$secrets/runtime-password
@@ -24,12 +25,12 @@ if [[ -s $secrets/webhook-signing-key ]] && unset_setting WEBHOOK_SIGNING_KEY; t
 fi
 
 # The console's key, unless you gave the console your own: its digest joins your keys, with what the console's pages use.
-if [[ -s $secrets/console-api-key ]] && unset_setting FIATLESS_API_KEY; then
+if [[ -s $secrets/console-api-key.sha256 ]] && unset_setting FIATLESS_API_KEY; then
     if [[ -n ${API_AUTH_KEYS_JSON_FILE:-} ]]; then
         API_AUTH_KEYS_JSON=$(<"$API_AUTH_KEYS_JSON_FILE")
         unset API_AUTH_KEYS_JSON_FILE
     fi
-    digest=$(tr -d '\n' <"$secrets/console-api-key" | sha256sum | cut -d' ' -f1)
+    digest=$(<"$secrets/console-api-key.sha256")
     API_AUTH_KEYS_JSON=$(KEYS="${API_AUTH_KEYS_JSON:-}" DIGEST=$digest node -e '
         let keys = [];
         try { keys = process.env.KEYS.trim() === "" ? [] : JSON.parse(process.env.KEYS); } catch { keys = null; }
@@ -43,4 +44,5 @@ if [[ -s $secrets/console-api-key ]] && unset_setting FIATLESS_API_KEY; then
     export API_AUTH_KEYS_JSON
 fi
 
+((EUID != 0)) || exec su-exec fiatless /app/fiatless "$@"
 exec /app/fiatless "$@"

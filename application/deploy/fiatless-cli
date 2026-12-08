@@ -21,5 +21,7 @@ if [ "$running" = true ]; then
     exec docker exec -i "$container" fiatless "$@"
 fi
 : "${FIATLESS_ENV_FILE:?$container is stopped: set FIATLESS_ENV_FILE to its settings file to run the command beside its volumes}"
-exec docker run --rm -i --volumes-from "$container" --env-file "$FIATLESS_ENV_FILE" \
+# As the user it ran as: the one image starts its database as root only.
+user=$(docker container inspect -f '{{.Config.User}}' "$container")
+exec docker run --rm -i --volumes-from "$container" --env-file "$FIATLESS_ENV_FILE" ${user:+--user "$user"} \
     "$(docker container inspect -f '{{.Config.Image}}' "$container")" "$@"

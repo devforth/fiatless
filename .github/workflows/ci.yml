@@ -400,7 +400,8 @@ jobs:
   images:
     name: The image
     runs-on: ubuntu-latest
-    # Two console SPAs build into the image; its console starts three times offline, and the whole image on six volumes.
+    # Two console SPAs build into the image; its console starts three times offline, and the whole image once for each
+    # case omnibus-start.sh checks.
     timeout-minutes: 50
     steps:
       - name: Check out repository
@@ -528,9 +529,9 @@ jobs:
         working-directory: application/deploy/production
         run: docker compose --env-file fixture.env -f compose.yml config >/dev/null
 
-      # Fresh-schema versus upgraded-schema equivalence, on testcontainers, the migrate job's runner, and the repository
-      # guards (checksums too).
-      - name: Migration upgrade suite, the migrate runner and repository guards
+      # The schema's rules on the baseline (views, triggers, kept totals and grants), the migrate job's runner, and the
+      # repository guards (checksums too), on testcontainers.
+      - name: The schema's rules, the migrate runner and repository guards
         working-directory: application/backend
         run: go test -count=1 -p=1 ./internal/schemaupgrade ./internal/migrate ./internal/guards
 
