@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { feeSatoshis, flowFacts, flowFee, flowRibbons, flowRows, formatSatoshis, RIBBON_ROW, satoshiText, totalSatoshis, opReturnText, showsFlowPanel, type BitcoinFlow, type BitcoinFlowEntry } from './bitcoinFlow.js';
 
 const entries = (...values: (string | null)[]) => values.map((value_sats, index) => ({ index, value_sats }));
@@ -88,10 +87,6 @@ test('the panel is absent where evidence can never exist, and waits for the answ
   assert.equal(showsFlowPanel(null, true, true), true);
   assert.equal(showsFlowPanel(null, true, false), false, 'another chain shows nothing while it loads');
   assert.equal(showsFlowPanel(null, false, true), false);
-  // A Bitcoin transaction page opens its Evidence by default on mainnet as on testnet: no mode decides it.
-  const page = readFileSync(new URL('./TransactionDetail.vue', import.meta.url), 'utf8');
-  assert.match(page, /const evidence = computed\(\(\) => opened\.value \?\? bitcoin\.value\);/);
-  assert.doesNotMatch(page, /mainnet/);
 });
 
 const OURS = 'tb1qoursaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaours';

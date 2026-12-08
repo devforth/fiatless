@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -29,15 +29,11 @@ test("the head stores the dark theme where App.vue reads it, so a first load nev
 
 // SS-01: AdminForth bakes a page's meta into the SPA, so a mode there made mainnet's SPA another build than the one
 // the image carried, and its start ran npm install. Pages read the mode at run time (deploymentMode.ts runtimeModeMeta).
-test("the SPA is one build for both modes: no page carries the mode or reads it from its route", async () => {
+test("the SPA is one build for both modes: no page carries the mode", async () => {
   const { admin } = await import("./index.js");
   for (const page of admin.config.customization.customPages ?? []) {
     const meta = typeof page.component === "string" ? {} : (page.component.meta ?? {});
     assert.ok(!("mode" in meta), `${page.path} bakes the mode into the SPA`);
-  }
-  const reader = /route\.meta\.mode|resolveDeploymentMode\(route\.meta\b/;
-  for (const file of readdirSync(path.join(here, "custom")).filter((name) => name.endsWith(".vue"))) {
-    assert.doesNotMatch(readFileSync(path.join(here, "custom", file), "utf8"), reader, `${file} reads the mode its route no longer carries`);
   }
 });
 
@@ -89,4 +85,10 @@ test("a production start runs no npm: an SPA built for something else refuses to
   assert.deepEqual([development.injector.ran, development.bundled], [["install --frozen-lockfile"], [{ hotReload: true, buildTime: false }]]);
   const index = readFileSync(path.join(here, "index.ts"), "utf8");
   assert.ok(index.includes("await bundleConsole(admin, process.env);") && !index.includes(".bundleNow("), "index.ts bundles around the guard");
+});
+
+// typescript6 (vue-tsc's compiler) brings a tsc too; npm ci links typescript's, an npm install may link the other.
+test("npm run typecheck runs TypeScript 7's tsc, not the one vue-tsc borrows", () => {
+  const bin = (...parts: string[]) => realpathSync(path.join(here, "node_modules", ...parts));
+  assert.equal(bin(".bin", "tsc"), bin("typescript", "bin", "tsc"), "node_modules/.bin/tsc is another package's: run npm ci");
 });

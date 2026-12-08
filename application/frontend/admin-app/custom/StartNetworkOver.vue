@@ -100,7 +100,7 @@ const buttons = computed(() => [
   {
     label: "Cancel",
     options: { variant: "secondary", disabled: sending.value },
-    onclick: (dialog: { hide: () => void }) => dialog.hide(),
+    onclick: (dialog: { hide: () => void }): void => dialog.hide(),
   },
   {
     label: sending.value ? "Starting over…" : "Start over",
@@ -108,7 +108,7 @@ const buttons = computed(() => [
       variant: "danger", disabled: !check.value.ok || !matches.value || props.preview.in_flight > 0 || sending.value,
       loader: sending.value,
     },
-    onclick: (dialog: { hide: () => void }) => void submit(dialog),
+    onclick: (dialog: { hide: () => void }): void => void submit(dialog),
   },
 ]);
 </script>

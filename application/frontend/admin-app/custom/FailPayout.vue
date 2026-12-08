@@ -77,12 +77,12 @@ const buttons = computed(() => [
   {
     label: "Cancel",
     options: { variant: "secondary", disabled: sending.value },
-    onclick: (dialog: { hide: () => void }) => dialog.hide(),
+    onclick: (dialog: { hide: () => void }): void => dialog.hide(),
   },
   {
     label: sending.value ? "Failing…" : "Fail payout",
     options: { variant: "danger", disabled: !check.value.ok || sending.value, loader: sending.value },
-    onclick: (dialog: { hide: () => void }) => void submit(dialog),
+    onclick: (dialog: { hide: () => void }): void => void submit(dialog),
   },
 ]);
 </script>

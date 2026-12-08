@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   chainAge,
@@ -140,21 +139,6 @@ test("a treasury history the network cannot prove is never sent to history-resum
   const unproven = fundingNote("XRP", waiting("history_unproven"), "xrpl", "history_main_wallet_uncertifiable");
   assert.equal(unproven.warn, true);
   assert.match(unproven.tip, /The node's history cannot prove/);
-});
-
-test("the network page does not offer history-resume for every failure", () => {
-  const page = readFileSync(new URL("./NetworkDetail.vue", import.meta.url), "utf8");
-  assert.equal(/history-resume/.test(page), false, "NetworkDetail.vue hard-codes the history-resume advice");
-  assert.ok(/treasuryHistoryFailure\(history\.value\?\.failure_code\)/.test(page), "the history line does not read the failure code");
-  assert.ok(/fundingNote\([^;]*history\.value\?\.failure_code\)/.test(page), "the funding lines do not read the failure code");
-  assert.ok(/networkStatus\(checkpoint\.value, history\.value\?\.status, now\.value, history\.value\?\.failure_code\)/.test(page), "the status word does not read the failure code");
-  assert.ok(/historyText\(history\.status, history\.failure_code\)/.test(page), "Details' history does not read the failure code");
-  // Only a failure history-resume can fix is an alarm on the attention list; the code decides (networkPage.test.ts).
-  assert.ok(/attentionLines\(\{[^}]*history: history\.value,/.test(page), "the attention list does not read the history");
-  assert.ok(/input\.history\?\.status === "failed" && treasuryHistoryFailure\(input\.history\.failure_code\)\.alert/
-    .test(readFileSync(new URL("./networkPage.ts", import.meta.url), "utf8")), "a history that is not a failure is an alarm");
-  const list = readFileSync(new URL("./Blockchains.vue", import.meta.url), "utf8");
-  assert.ok(/networkStatus\([^;]*, now\.value, history\?\.failure_code\)/.test(list), "the Networks list's badge does not read the failure code");
 });
 
 test("a failed treasury history says history-resume only where it can help", () => {

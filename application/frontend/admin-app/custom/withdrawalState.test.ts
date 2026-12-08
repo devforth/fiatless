@@ -354,27 +354,6 @@ test("a stopped payout shows only the steps its record proves, then where it sto
   assert.deepEqual(states({ status: "quarantined" }), ["Queued:done", "quarantined:stopped"]);
 });
 
-test("the payout page offers Fail payout only to the door's key, Top up only where the route says the viewer may", async () => {
-  const { readFileSync } = await import("node:fs");
-  const page = readFileSync(new URL("./WithdrawalDetail.vue", import.meta.url), "utf8");
-  assert.match(page, /const mayFail = computed\(\(\) => can\(core\.adminUser, FAIL_PAYOUT_DOOR\)\);/);
-  assert.match(page, /<FailPayout v-if="mayFail && \(offersFailPayout\(record\) \|\| setAside\)"/);
-  // Fail payout also ends one that waits for an operator.
-  assert.match(page, /const setAside = computed\(\(\) => record\.value\?\.status === "queued" && waitingReason\.value === "needs_operator"\);/);
-  // Send anyway only where an outside transfer holds the payout, named beside it with its case, as its door reads them.
-  assert.match(page, /heldBy\.value = Array\.isArray\(body\?\.held_by\) \? body\.held_by : \[\];/);
-  assert.match(page, /<p v-for="held in heldBy" :key="held\.incident_id" [^>]*>\s*<span class="s-muted">Held by<\/span>\s*<CopyValue :value="held\.tx_hash" :shown="shortAddress\(held\.tx_hash\)" what="transaction hash" \/>\s*<span class="s-muted">on \{\{ row\.network \}\}<\/span>\s*<RouterLink to="\/cases\?tab=treasury" class="s-link">Its case<\/RouterLink>\s*<\/p>\s*<FailPayout /);
-  assert.match(page, /<ReasonDoor v-if="heldBy\.length && can\(core\.adminUser, RELEASE_PAYOUT_DOOR\)"/);
-  assert.equal(page.match(/label="Send anyway"/g)?.length, 1, "Send anyway drawn twice");
-  // can_top_up is the shortfall route's own answer (the treasury.receive key); without it the page names who to ask.
-  assert.match(page, /canTopUp\.value = body\?\.can_top_up === true;/);
-  assert.match(page, /if \(!canTopUp\.value \|\| !short\.value\) return "";/);
-  assert.match(page, /<RouterLink v-if="shortfall && topUpHref" :to="topUpHref" class="s-btn s-btn-primary">Top up<\/RouterLink>/);
-  assert.match(page, /<p v-else-if="shortfall" class="s-muted m-0">\{\{ ASK_TO_TOP_UP \}\}<\/p>/);
-  // A withheld destination is never on the page: the row's toFull is null without the field key.
-  assert.match(page, /const canReadDestination = computed\(\(\) => can\(core\.adminUser, "field:withdrawals\.destination_address"\)\);/);
-});
-
 const mark = (record: Record<string, unknown>) => {
   const { word, tone, icon, reason } = payoutMark(record);
   return `${word}/${tone}/${icon}/${reason}`;

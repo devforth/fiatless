@@ -314,7 +314,6 @@ test("only the adapter calls an operation of the published API", () => {
 // Readers that take the console's own catalog or the adapter's shapes; a public field name read here is a public read.
 const OWN_READS_ONLY: Record<string, string[]> = {
   "custom/withdrawalForm.ts": ["chain_code", "coin_id", "asset_key", "capabilities", "next_cursor", "has_more", "network_id", "explorer_url"],
-  "custom/NewPayout.vue": ["chain_code", "coin_id", "asset_key", "capabilities", "next_cursor", "has_more", "confirmation_policy"],
   "custom/catalogData.ts": ["next_cursor", "has_more", "capabilities", "confirmation_policy", "asset_key"],
   "custom/payoutList.ts": ["coin_id"],
   "custom/homeBalances.ts": ["coin_id"],

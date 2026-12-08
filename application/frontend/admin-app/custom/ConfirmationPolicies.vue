@@ -13,7 +13,7 @@
           <template #trigger><Button variant="secondary" @click="openDialog">Change</Button></template>
           <div class="space-y-4 text-sm text-consoleText">
             <label class="block">Required confirmations<Input v-model="nextCount" class="mt-1 w-full" type="number" :min="1" :max="1000" /></label>
-            <label class="block">Reason<Input v-model="reason" class="mt-1 w-full" placeholder="Recorded against this version, permanently" /></label>
+            <label class="block">Reason<Input v-model="reason" class="mt-1 w-full" type="text" placeholder="Recorded against this version, permanently" /></label>
             <p v-if="lowering" role="alert" class="rounded border border-pillWarningEdge bg-pillWarningFill p-3 text-consoleWarning">Lowering the bar credits deposits on less finality. A reorg can still take back money released under the lower rule.</p>
             <p v-if="submitError" role="alert" class="text-consoleNegative">{{ submitError }}</p>
           </div>

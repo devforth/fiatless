@@ -214,7 +214,7 @@ async function sendAgain(row: Row, click: MouseEvent) {
   // The button goes with its click: a keyboard press hands the focus to the row's own button first.
   if (click.detail === 0) (click.currentTarget as HTMLElement | null)?.closest('[role="row"]')?.querySelector<HTMLButtonElement>("button")?.focus();
   sent.value = new Set([...sent.value, row.id]);
-  live.value = response.status === 201 ? "Sent again." : "Already sent again.";
+  live.value = reply.status === 201 ? "Sent again." : "Already sent again.";
   if (cursors.value.length === 1) await read();
 }
 

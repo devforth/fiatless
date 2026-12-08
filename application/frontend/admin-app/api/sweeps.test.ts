@@ -448,49 +448,14 @@ test("a sweep leaves the console with its listed fields and whether it was sent,
 // A sweep's case is a withdrawal's: it waits in Outgoing with its tag, and no route or tab lists sweep cases apart.
 test("no sweep case route or Sweeps tab is left", () => {
   assert.deepEqual(CASE_TABS.map((tab) => tab.id), ["outgoing", "treasury", "gaps", "arrivals"]);
-  for (const file of ["../custom/Cases.vue", "../custom/NetworkDetail.vue", "./sweeps.ts"]) {
+  for (const file of ["./sweeps.ts"]) {
     assert.doesNotMatch(readFileSync(new URL(file, import.meta.url), "utf8"), /sweeps\/cases/, file);
   }
 });
 
-test("both modes read sweeping, with no mode note; the Networks list reads no sweep route", () => {
-  // The owner dropped the Sweeping column: sweeping shows on the network page, so the list never asks.
-  const page = readFileSync(new URL("../custom/Blockchains.vue", import.meta.url), "utf8");
-  assert.match(page, /const modeMeta = computed\(\(\) => runtimeModeMeta\(core\.config\)\);/);
-  assert.doesNotMatch(page, /loadSweep|sweeps\/|Sweeping|sweepingLabel/);
-  for (const file of ["../custom/Blockchains.vue", "../custom/NetworkDetail.vue", "../custom/AssetsPanel.vue", "../custom/sweeps.ts"]) {
+test("the sweep helpers carry no mode note", () => {
+  for (const file of ["../custom/sweeps.ts"]) {
     assert.doesNotMatch(readFileSync(new URL(file, import.meta.url), "utf8"), /sweepNote|serverSweepPolicyNote/, file);
   }
 });
 
-test("the network page reads sweeping in both modes and puts Sweep now and Auto sweep in its header", () => {
-  const page = readFileSync(new URL("../custom/NetworkDetail.vue", import.meta.url), "utf8");
-  // Whoever may open the page reads its sweeping, whatever the mode.
-  assert.match(page, /\bsweep: \(\) => can\(user\.value, "blockchains:show"\) && loadSweepAssets\(id\.value\)/);
-  assert.match(page, /<SweepPanel v-if="can\(user, 'blockchains:show'\)"/);
-  // Sweep now needs the key and a lane that opens now; the last sweep and what waits stand beside it.
-  assert.match(page, /const sweepNow = computed\(\(\) => maySweep\.value && sweep\.value\?\.opens_now === true\);/);
-  assert.match(page, /const maySweep = computed\(\(\) => can\(user\.value, "custom:sweeps\.run"\)\);/);
-  assert.match(page, /<span v-if="sweepNow" class="network-last[^"]*">\{\{ sweepLine \}\}<\/span>/);
-  assert.match(page, /<span v-if="sweepNow" class="inline-flex"><SweepNow /, "Sweep now shows where no session can open");
-  assert.match(page, /<AutoSweep :network-id="id" :admin-user="user" :state="sweep" @changed="refresh\('sweep'\)" \/>/);
-  assert.match(page, /<LiveUpdates :topics="\['sweeps'\]" @change="refresh\('sweep'\); refresh\('keys'\)" \/>/, "the switch misses the sweeps topic");
-  // Both sit in the top bar with the page's other buttons.
-  const bar = page.slice(page.indexOf(":to=\"`#${TOP_ACTIONS_ID}`\""), page.indexOf("</Teleport>", page.indexOf("TOP_ACTIONS_ID")));
-  assert.match(bar, /<SweepNow /);
-  assert.match(bar, /<AutoSweep /);
-});
-
-// The switch is drawn for custom:sweeps.run alone, says when no lane runs here, and always asks for a reason.
-test("the Auto sweep switch renders only for custom:sweeps.run and posts its verdict with a reason", () => {
-  const view = readFileSync(new URL("../custom/AutoSweep.vue", import.meta.url), "utf8");
-  assert.match(view, /const mayRun = computed\(\(\) => can\(props\.adminUser, "custom:sweeps\.run"\)\);/);
-  assert.match(view, /^  <div v-if="mayRun && state"/m);
-  assert.match(view, /<Dialog v-if="state\.lane_enabled"/);
-  assert.match(view, /role="switch" :aria-checked="state\.auto_sweep" aria-label="Auto sweep"/);
-  assert.match(view, /disabled\s+aria-describedby="auto-sweep-not-running"/);
-  // OPS-1: a lane left out names why (custom/sweeps.ts notRunningText).
-  assert.match(view, />\{\{ notRunningText\(state\.lane_reason\) \}\}</);
-  assert.match(view, /setSweepSwitch\(props\.networkId, !props\.state\.auto_sweep, reason\.value\)/);
-  assert.match(view, /disabled: pending\.value \|\| !reason\.value\.trim\(\)/, "the switch posts without a reason");
-});

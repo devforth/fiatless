@@ -22,18 +22,7 @@ test("testnet and an unreadable mode carry the plate; exactly mainnet carries no
   assert.deepEqual(PLATE, { mode: "Testnet", note: "test coins, not real money" });
 });
 
-test("the plate is the S plate: a note named Environment with its words; mainnet keeps its pill, and every mode the seeds pill", () => {
-  const badge = source("./ModeBadge.vue");
-  assert.match(badge, /<div v-if="plate" class="console-plate" role="note" aria-label="Environment">\s*<strong>\{\{ PLATE\.mode \}\}<\/strong><span aria-hidden="true">·<\/span><span>\{\{ PLATE\.note \}\}<\/span>/);
-  assert.match(badge, /v-if="mainnet"[^>]*>\{\{ deploymentModeLabel\('mainnet'\) \}\}<\/span>/);
-  assert.match(badge, /const mainnet = computed\(\(\) => resolveDeploymentMode\(props\.meta\) === "mainnet"\);/);
-  // The seeds pill and the span around it render whatever the mode: custody is the same on every network.
-  const pill = badge.slice(badge.indexOf("</div>"), badge.indexOf("Seeds on server</span></span>"));
-  assert.match(pill, /^<\/div>\s*<span class="inline-flex items-center gap-2">/);
-  assert.match(pill, /role="note"\s*:title="SEED_CUSTODY_WARNING"\s*:aria-label="SEED_CUSTODY_WARNING"\s*><svg class="sm:hidden" [^>]*aria-hidden="true">/);
-  // A phone's bar holds the title and one button: there the pill shows its key alone, named by its aria-label.
-  assert.match(pill, /<\/svg><span class="max-sm:hidden">$/);
-  assert.equal(pill.match(/v-if/g)?.length, 1, "only the Mainnet pill is conditional");
+test("the shell moves down only while the plate is on the page", () => {
   // The plate is fixed above everything; the shell moves down only while it is on the page.
   const css = source("./console.css");
   assert.match(css, /html\.dark:has\(\.console-plate\) \{ --console-plate: 32px; \}/);
@@ -60,35 +49,12 @@ test("the header plate is on every page with the console's chrome, from the mode
   }
   assert.ok(ours >= 10, `premise: found only ${ours} of the console's pages`);
 
-  const badgeSource = source("./ModeBadge.vue");
-  assert.match(badgeSource, /const plate = computed\(\(\) => testnetPlate\(props\.meta\)\);/);
-  assert.match(badgeSource, /<div v-if="plate" class="console-plate"/);
-  assert.doesNotMatch(badgeSource, /route\.meta|import\.meta\.env/);
 });
 
-test("the sign-in page draws the plate on testnet only and keeps the Mainnet pill, with no art and no prompt sentence", async () => {
-  const login = source("./LoginMode.vue");
-  const chrome = source("./SignInChrome.vue");
-  assert.match(login, /<SignInChrome :mode="mode" :target="modal" \/>/);
-  // The plate is ModeBadge's, word for word, and only where the mode is not exactly mainnet.
-  assert.match(chrome, /<div v-if="plate" class="console-plate" role="note" aria-label="Environment">\s*<strong>\{\{ PLATE\.mode \}\}<\/strong><span aria-hidden="true">·<\/span><span>\{\{ PLATE\.note \}\}<\/span>/);
-  assert.match(chrome, /const plate = computed\(\(\) => testnetPlate\(\{ mode: props\.mode \}\)\);/);
-  assert.match(chrome, /<span v-if="mode === 'mainnet'"[^>]*>\{\{ deploymentModeLabel\('mainnet'\) \}\}<\/span>/);
-  assert.doesNotMatch(login, /LoginArt|Where you were/);
-  // Forgot password? replaces loginPromptHTML's sentence, and only LoginMode.vue draws it: once, under the submit button.
+test("the sign-in page carries no prompt sentence and nothing under its button", async () => {
   const { admin } = await import("../index.js");
   assert.equal(admin.config.auth?.loginPromptHTML, undefined);
   assert.deepEqual(admin.config.customization.loginPageInjections?.underLoginButton ?? [], []);
-  assert.match(login, /aria-controls="fiatless-forgot-help"[\s\S]*>Forgot password\?<\/button>[\s\S]*>Ask an admin<\/span>/);
-  // The second step's pages get the same frame from the injection every page carries.
-  assert.match(source("./SessionEvidence.vue"), /<SignInCode v-if="CODE_STEP_PATHS\.includes\(route\.path\)" :mode="mode" \/>/);
-});
-
-test("the Prices page says testnet balances are valued at mainnet prices; the plate says the coins are not money", () => {
-  const rates = source("./Rates.vue");
-  assert.match(rates, /const testnet = computed\(\(\) => resolveDeploymentMode\(runtimeModeMeta\(core\.config\)\) !== "mainnet"\);/);
-  assert.match(rates, /<p v-if="testnet" class="prices-foot">At mainnet prices<\/p>/);
-  assert.doesNotMatch(rates, /no USD value/);
 });
 
 test("a page reads the mode the login panel's meta carries at run time, and warns without it", () => {

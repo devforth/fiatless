@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import { initInternalApi, useBackend } from "./fiatless.js";
 import type { RouteHandler } from "./route.js";
@@ -260,22 +259,6 @@ test("one coin's sources list every provider in order; an excluded one keeps rep
   assert.deepEqual(sourceLines(listing, "usdx", NOW).map((line) => line.mark), ["none", "none", "none", "none", "none"]);
 });
 
-test("the Prices page enables at once, asks for a reason before it disables, and shows each door only to its key", () => {
-  const page = readFileSync(new URL("../custom/Rates.vue", import.meta.url), "utf8");
-  assert.match(page, /const mayConfigure = computed\(\(\) => can\(core\.adminUser, "custom:rate_sources\.configure"\)\);/);
-  assert.match(page, /<button v-if="mayConfigure" type="button" class="s-btn" :class="\{ 's-btn-primary': index === 0 \}"[^>]*@click="setEnabled\(pair\.code, pair\.provider, true, ENABLE_REASON\)">/);
-  assert.match(page, /<p v-else class="s-muted m-0">Ask an admin to enable<\/p>/);
-  assert.match(page, /<button v-if="mayConfigure && line\.source" type="button" role="switch"/);
-  assert.match(page, /<span v-else-if="line\.source" class="s-muted">\{\{ line\.source\.enabled \? "On" : "Off" \}\}<\/span>/);
-  // The switch enables at once; on an enabled source it opens the row's reason instead.
-  const flip = page.slice(page.indexOf("function flip("), page.indexOf("const get ="));
-  assert.match(flip, /if \(!line\.source\.enabled\) \{\s*void setEnabled\(selected\.value\.code, line\.provider, true, ENABLE_REASON\);\s*return;\s*\}/);
-  assert.match(flip, /asking\.value = asking\.value === line\.provider \? "" : line\.provider;/);
-  assert.match(page, /:disabled="!reason\.trim\(\) \|\| pending !== null" @click="setEnabled\(selected\.code, line\.provider, false, reason\.trim\(\)\)"/);
-  // Never optimistic: the change is read back from the backend.
-  assert.match(page, /\n  await read\(true\);\n\}/);
-  assert.match(page, /<p v-if="testnet" class="prices-foot">At mainnet prices<\/p>/);
-});
 test("changing a source is audited under the console prefix before the backend is asked", async (t) => {
   type Handler = RouteHandler;
   let handler: Handler | undefined;

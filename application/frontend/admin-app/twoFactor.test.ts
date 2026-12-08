@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import AdminForth, { AdminForthBaseConnector, AdminForthDataTypes } from "adminforth";
 import type { AdminForthResource, AdminForthResourceColumn, IAdminForthAndOrFilter, IAdminForthSort } from "adminforth";
@@ -1394,12 +1393,8 @@ test("an account made under Users sets its own password at its first sign-in, an
     SET_PASSWORD_PAGE);
 });
 
-// The page keeps the route's rule: the same length and classes, a new-password field, the route it posts to.
-test("the password page posts to the route and asks for what the route accepts", () => {
-  const page = readFileSync(new URL("./custom/SetPassword.vue", import.meta.url), "utf8");
-  assert.match(page, new RegExp(`callAdminForthApi\\(\\{ path: "${FIRST_PASSWORD_PATH}", method: "POST"`));
-  assert.match(page, new RegExp(`autocomplete="new-password" required minlength="${PASSWORD_MIN_LENGTH}" pattern="([^"]+)"`));
-  const pattern = /pattern="([^"]+)"/.exec(page)![1];
-  assert.equal(`^${pattern}$`, PASSWORD_PATTERN.regExp);
-  assert.match(page, /user\.unauthorize\(\);/);
+// The password page asks for this rule in its field (userDoors.test.ts mounts it and reads the same two values).
+test("the route's password rule is the one the password page's field asks for", () => {
+  assert.equal(PASSWORD_MIN_LENGTH, 12);
+  assert.equal(PASSWORD_PATTERN.regExp, "^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9]).+$");
 });

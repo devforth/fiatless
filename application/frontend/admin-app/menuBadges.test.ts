@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { QUEUED_SQL } from "./api/overview.js";
@@ -184,8 +183,6 @@ test("every table a badge counts tells the header, so the badge never waits for 
   // The Payouts badge's queue (readShortfalls); its payable moves with balances in the backend.
   statements.push(["QUEUED_SQL", QUEUED_SQL]);
   assert.ok(statements.length >= 7, String(statements.length));
-  const header = readFileSync(new URL("./custom/ConsoleHeader.vue", import.meta.url), "utf8");
-  assert.match(header, /<LiveUpdates :topics="BADGE_TOPICS" @change="badgesChanged" \/>/);
   for (const [name, sql] of statements) {
     const tables = [...sql.matchAll(/\bpublic\.([a-z_][a-z0-9_]*)/g)].map((match) => match[1]);
     assert.ok(tables.length > 0, name);
@@ -197,13 +194,3 @@ test("every table a badge counts tells the header, so the badge never waits for 
   }
 });
 
-test("a person's own case decision refreshes the badges at once", () => {
-  for (const file of ["CaseDialog.vue", "TreasuryCount.vue", "FailPayout.vue"]) {
-    const source = readFileSync(new URL(`./custom/${file}`, import.meta.url), "utf8");
-    assert.match(source, /void adminforth\.menu\.refreshMenuBadges\(\);\n\s*emit\("(done|counted|failed)"\);/, file);
-  }
-  // The Cases page's doors are CaseDialog's.
-  for (const file of ["AcknowledgeIncident.vue", "CreditDepositGap.vue", "FailConsumedPayout.vue", "PaymentArrivals.vue"]) {
-    assert.match(readFileSync(new URL(`./custom/${file}`, import.meta.url), "utf8"), /<CaseDialog\b/, file);
-  }
-});

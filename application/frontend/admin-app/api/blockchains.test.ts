@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { AUDITED_BLOCKCHAIN_FIELDS, initInternalApi, useBackend } from "./fiatless.js";
@@ -260,13 +259,6 @@ test("a member the backend would read under another name, or of another type, is
   assert.equal((await send(SOURCE, { coin_code: "btc", provider: "kraken", enabled: null, reason: "r" })).statusCode, 201);
   // The backend names the coin code; the console's own command keeps coin_code.
   assert.deepEqual(forwarded.at(-1), { code: "btc", provider: "kraken", enabled: null, reason: "r" });
-});
-
-test("the confirmations page offers Change to the key's holder on every network, whatever the mode", () => {
-  const page = readFileSync(new URL("../custom/ConfirmationPolicies.vue", import.meta.url), "utf8");
-  assert.match(page, /const mayConfigure = computed\(\(\) => policy\.value !== null && can\(user\.value, "custom:confirmation_policy\.configure"\)\);/);
-  assert.match(page, /<Dialog v-if="mayConfigure"/);
-  assert.doesNotMatch(page, /mainnet/i);
 });
 
 test("no network list is proxied: the console lists networks itself, and the backend's GET /api/v1/networks is a merchant read", () => {

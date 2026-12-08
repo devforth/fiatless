@@ -126,27 +126,27 @@ async function submitPace(dialog: { hide: () => void }) {
 }
 
 const paceButtons = computed(() => [
-  { label: "Cancel", options: { variant: "secondary" }, onclick: (dialog: { hide: () => void }) => dialog.hide() },
+  { label: "Cancel", options: { variant: "secondary" }, onclick: (dialog: { hide: () => void }): void => dialog.hide() },
   {
     label: "Save",
     options: { disabled: pending.value || !paceValid.value || !paceReason.value.trim(), loader: pending.value },
-    onclick: (dialog: { hide: () => void }) => void submitPace(dialog),
+    onclick: (dialog: { hide: () => void }): void => void submitPace(dialog),
   },
 ]);
 
 // After the change only Done: there is nothing left to cancel.
 const buttons = computed(() => needs.value.length ? [
-  { label: "Done", options: {}, onclick: (dialog: { hide: () => void }) => dialog.hide() },
+  { label: "Done", options: {}, onclick: (dialog: { hide: () => void }): void => dialog.hide() },
 ] : [
   {
     label: "Cancel",
     options: { variant: "secondary" },
-    onclick: (dialog: { hide: () => void }) => dialog.hide(),
+    onclick: (dialog: { hide: () => void }): void => dialog.hide(),
   },
   {
     label: props.state?.auto_sweep ? "Turn off" : "Turn on",
     options: { disabled: pending.value || !reason.value.trim(), loader: pending.value },
-    onclick: (dialog: { hide: () => void }) => void submit(dialog),
+    onclick: (dialog: { hide: () => void }): void => void submit(dialog),
   },
 ]);
 </script>

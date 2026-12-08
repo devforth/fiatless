@@ -23,7 +23,7 @@ import { consoleReply } from "./shared/api";
 // path: the console route the door posts to; body: what it sends beside the reason. as="switch" draws a switch in the
 // switchOn state (Vue reads an absent boolean prop as false, so the shape needs its own prop).
 const props = defineProps<{
-  label: string; title: string; path: string; confirm: string; done: string; as?: "button" | "switch";
+  label: string; title: string; path: `/${string}`; confirm: string; done: string; as?: "button" | "switch";
   body?: Record<string, unknown>; facts?: { k: string; v: string }[]; note?: string; switchOn?: boolean; compact?: boolean;
 }>();
 const emit = defineEmits<{ (e: "done"): void }>();

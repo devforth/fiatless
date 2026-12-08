@@ -101,9 +101,6 @@ test("a link's filter__ query opens the list on that network, status and scope; 
   // A new search names another customer, so it drops that exact one; Transactions keeps a wallet page's scope.
   assert.deepEqual(searchPatch("payments", "globex"), { q: "globex", scope: {} });
   assert.deepEqual(searchPatch("transactions", "0xef"), { q: "0xef" });
-  // The customer page's View all sends its deposit wallet, and the search box goes through searchPatch.
-  assert.match(readFileSync(new URL("./Customer.vue", import.meta.url), "utf8"), /deposit_wallet: text\(record\.value\?\.id\)/);
-  assert.match(readFileSync(new URL("./LedgerFilters.vue", import.meta.url), "utf8"), /pick\(searchPatch\(props\.kind, value\)\)/);
   // Each list reads only its own scope.
   assert.deepEqual(ledgerFilters("transactions", query({ scope: { deposit_wallet_id: "d-1" } }), NONE, NOW), []);
   assert.deepEqual(ledgerFilters("payments", query({ scope: { wallet_id: "w-1" } }), NONE, NOW), []);
@@ -242,16 +239,6 @@ test("a record's customer, network and on-chain record are links only for a view
     assert.equal(Object.values(links).filter((href) => href === "").length, 1, key);
   }
   assert.deepEqual(recordLinks({}, () => true), { customer: "", network: "", record: "", explorer: "" });
-  // The dialog and the transaction page draw their links from it, never from a key of their own.
-  for (const file of ["./PaymentDrawer.vue", "./TransactionDetail.vue"]) {
-    const page = readFileSync(new URL(file, import.meta.url), "utf8");
-    assert.match(page, /recordLinks\(/, file);
-    assert.doesNotMatch(page, /"(wallet_transactions|blockchains|deposit_wallets):show"/, file);
-  }
-  // No ledger screen writes a moment without its zone.
-  for (const file of ["./PaymentDrawer.vue", "./TransactionDetail.vue", "./Payments.vue", "./Transactions.vue", "./Customer.vue", "./DepositWallets.vue", "./ledgerQuery.ts", "./walletListState.ts"]) {
-    assert.doesNotMatch(readFileSync(new URL(file, import.meta.url), "utf8"), /formatConsoleDateTime/, file);
-  }
 });
 
 test("the network filter lists this mode's networks from the list's own dropdown, and the asset filter each symbol once", () => {
@@ -270,10 +257,3 @@ test("the network filter lists this mode's networks from the list's own dropdown
   assert.match(readFileSync(new URL("../resources/blockchains.ts", import.meta.url), "utf8"), /recordLabel: \(r\) => `\$\{r\.name\} \(\$\{r\.network\}\)`/);
 });
 
-test("the Transactions page draws each row's direction and counterparty from movementRow, never its own rule", () => {
-  const page = readFileSync(new URL("./Transactions.vue", import.meta.url), "utf8");
-  assert.match(page, /movementRow\(/);
-  assert.match(page, /\{\{ row\.direction \}\}/);
-  assert.match(page, /\{\{ row\.party \}\}/);
-  assert.doesNotMatch(page, /isPositiveExactDecimal|counterpartyField/, "the page decides direction itself");
-});

@@ -17,6 +17,7 @@ import CaseDialog from "./CaseDialog.vue";
 import Segmented from "./Segmented.vue";
 import { can } from "./can";
 import { RELEASE_PAYOUT_DOOR } from "./consoleDoors";
+import { ConsoleError } from "./shared/api";
 import { ASKS_WAS_IT_A_PAYOUT, acknowledgeIncident } from "./treasuryIncidents";
 
 const props = defineProps<{ incidentId: string; facts: { k: string; v: string }[]; kind?: string }>();
@@ -48,8 +49,8 @@ async function send(reason: string): Promise<string | null> {
     await acknowledgeIncident(props.incidentId, reason, asks.value && answer.value === "no");
     return null;
   } catch (cause) {
-    // A refusal is an Error; a dropped request or a timeout is not, and may still have landed.
-    return cause instanceof Error && cause.name === "Error"
+    // A refusal came back with a status; a dropped request or a timeout (status 0) did not, and may still have landed.
+    return cause instanceof ConsoleError && cause.status !== 0
       ? cause.message : "The request did not complete. Reload the page to see whether it was acknowledged.";
   }
 }

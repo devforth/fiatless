@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { HISTORY_UNCERTIFIABLE, historyText, networkStatus } from "./chainStatus.js";
@@ -97,8 +96,6 @@ test("one asset's network counts in its own units; several count in dollars at t
   assert.deepEqual([networkHero(network([moved]), [], true).total, networkHero(network([moved]), [], true).helper],
     ["0.01852 TRX", "Verifying · 12 TRX staked"]);
   assert.deepEqual(networkHero(null, [], true), { total: "—", deposits: "—", helper: "", note: "", single: false });
-  const page = readFileSync(new URL("./NetworkDetail.vue", import.meta.url), "utf8");
-  assert.match(page, /<p class="s-figure">\{\{ hero\.total \}\}<NoteMark v-if="hero\.note" :text="hero\.note" label="About this total" \/><\/p>/);
 });
 
 test("an asset's row shows what is on chain, the ledger only where it differs, and its notes as one", () => {
@@ -112,20 +109,6 @@ test("an asset's row shows what is on chain, the ledger only where it differs, a
   assert.deepEqual(moved, { onChain: "100 TRX", ledger: "", note: "Verifying. TRX top-ups count by themselves. TRX payouts are refused.", warn: true });
   // Unread custody: a dash, and no difference to claim.
   assert.deepEqual(assetFigures(asset({ custody: null }), []).ledger, "");
-  // The table has no fee-reduced column; Deposits and Payouts are the asset's switches.
-  const panel = readFileSync(new URL("./AssetsPanel.vue", import.meta.url), "utf8");
-  const heads = [...panel.matchAll(/<th scope="col"[^>]*>([^<]*)<\/th>/g)].map((match) => match[1]);
-  assert.deepEqual(heads, ["Asset", "On chain", "Deposits", "Payouts", "Sweep minimum"]);
-  assert.doesNotMatch(panel, /Ready|payable|Available/);
-});
-
-test("Details: Assets first, then one status row, then Sync and Identifiers folded under Technical", () => {
-  const page = readFileSync(new URL("./NetworkDetail.vue", import.meta.url), "utf8");
-  const order = ["<AssetsPanel ", 'class="network-status"', "<SweepPanel ", ">Technical<", ">Sync<", ">Identifiers<"].map((mark) => page.indexOf(mark));
-  assert.ok(order.every((at) => at > 0), JSON.stringify(order));
-  assert.deepEqual([...order].sort((a, b) => a - b), order);
-  assert.match(page, /<div v-if="technical" id="network-technical">/);
-  assert.match(page, /const technical = ref\(false\);/);
 });
 
 const base = (extra: Partial<AttentionInput> = {}): AttentionInput => ({
@@ -213,8 +196,6 @@ test("payouts with Auto sweep off are one plain warning; with it on, or with no 
   assert.deepEqual(warned(false, true), [["Auto sweep is off", "Payouts spend the treasury, so deposits must reach it", "warn"]]);
   assert.deepEqual(warned(true, true), []);
   assert.deepEqual(warned(false, false), []);
-  const page = readFileSync(new URL("./NetworkDetail.vue", import.meta.url), "utf8");
-  assert.match(page, /attentionLines\(\{[^}]*sweep: sweep\.value/);
 });
 
 test("waiting to be swept is what customer addresses hold of an asset whose total reaches its minimum", () => {

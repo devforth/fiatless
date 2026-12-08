@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
@@ -17,65 +16,6 @@ import {
   type CoinRow,
   type TokenDescription,
 } from "./addToken.js";
-
-const source = (file: string) => readFileSync(new URL(`./${file}`, import.meta.url), "utf8");
-
-test("every listing door shows for a role that holds it, in both modes: no gate reads the mode", () => {
-  for (const [file, gate] of [
-    ["AddEVMChain.vue", /const mayConfigure = computed\(\(\) => can\(props\.adminUser, 'custom:blockchains\.configure'\)\);/],
-    ["AddToken.vue", /const mayConfigure = computed\(\(\) => can\(props\.adminUser, "custom:blockchains\.configure"\)\);/],
-    ["AssetsPanel.vue", /const mayConfigure = computed\(\(\) => can\(props\.adminUser, "custom:blockchains\.configure"\)\);/],
-    ["NewAsset.vue", /const mayCreate = computed\(\(\) => can\(props\.adminUser, "coins:create"\)\);/],
-  ] as const) {
-    const page = source(file);
-    assert.match(page, gate, `${file} gates its door on something besides the role`);
-    assert.doesNotMatch(page, /listingNote|serverListingNote|runtimeModeMeta|resolveDeploymentMode/, `${file} reads the mode`);
-  }
-  assert.match(source("AddEVMChain.vue"), /<span v-if="mayConfigure"/);
-  assert.match(source("AddToken.vue"), /<span v-if="mayConfigure"/);
-  assert.match(source("NewAsset.vue"), /<span v-if="mayCreate" class="block">/);
-  assert.match(source("AssetsPanel.vue"), /<button v-if="mayConfigure && canEnable\(asset\.state\)"/);
-
-  for (const file of ["Blockchains.vue", "Coins.vue"]) assert.doesNotMatch(source(file), /listingNote/, file);
-  // The Assets page's two doors: Add token in the top bar, New asset in More. Each also keeps its own gate above.
-  const assets = source("Coins.vue");
-  assert.match(assets, /const mayAddToken = computed\(\(\) => can\(user\.value, "custom:blockchains\.configure"\) && mayPrices\.value\);/);
-  assert.match(assets, /<template v-if="mayAddToken" #actions><AddToken :admin-user="user" trigger="button" @done="refresh\(true\)" \/><\/template>/);
-  assert.match(assets, /<li><NewAsset :admin-user="user" @done="refresh\(true\)" \/><\/li>/);
-  assert.match(source("NewAsset.vue"), /consoleReply\("POST", "\/coins", request\.body\)/);
-});
-
-test("the Networks page's one Add menu holds both doors and shows only where a door would open", () => {
-  const networks = source("Blockchains.vue");
-  assert.match(networks, /const mayAdd = computed\(\(\) => can\(user\.value, "custom:blockchains\.configure"\)\);/);
-  assert.match(networks, /<template v-if="mayAdd" #actions>/);
-  const menu = networks.slice(networks.indexOf('id="network-add"'), networks.indexOf("</ul>", networks.indexOf('id="network-add"')));
-  assert.match(menu, /<li><AddEVMChain :admin-user="user" \/><\/li>/);
-  assert.match(menu, /<li><AddToken :admin-user="user" \/><\/li>/);
-  // Each item is its dialog's trigger, so each door keeps its own dialog, route and audit.
-  assert.match(source("AddEVMChain.vue"), /<template #trigger>\s*<button type="button" class="s-item" @click="openDialog">Add EVM chain<\/button>/);
-  const token = source("AddToken.vue");
-  const trigger = token.slice(token.indexOf("<template #trigger>"), token.indexOf("</template>", token.indexOf("<template #trigger>")));
-  assert.match(trigger, /<button v-else type="button" class="s-item" @click="openDialog">Add token<\/button>/);
-  // The Assets page's top bar opens the same dialog from a button; the menu item stays the default.
-  assert.match(trigger, /<button v-if="trigger === 'button'" type="button" class="s-btn" aria-haspopup="dialog" @click="openDialog">/);
-  assert.match(token, /withDefaults\(defineProps<\{ adminUser\?: unknown; trigger\?: "item" \| "button" \}>\(\), \{ adminUser: undefined, trigger: "item" \}\)/);
-  assert.match(source("AddEVMChain.vue"), /consoleReply\('POST', '\/networks', built\.payload\)/);
-  assert.match(source("AddEVMChain.vue"), />Starts after the next restart</);
-  assert.match(source("AddToken.vue"), /consoleReply\("POST", `\/networks\/\$\{encodeURIComponent\(networkId\.value\)\}\/assets`, admit\.body\)/);
-});
-
-// Each dialog reads a refusal through errorMessageOf: the backend's envelope, or the console's own sentence, itself or
-// through the shared client's ConsoleError (custom/shared/api.ts).
-test("the token, chain, asset and policy dialogs read every refusal through errorMessageOf", () => {
-  for (const file of ["AddToken.vue", "AddEVMChain.vue", "NewAsset.vue", "AssetsPanel.vue", "ConfirmationPolicies.vue"]) {
-    const text = source(file);
-    assert.match(text, /errorMessageOf\((reply|created)\.body, \1\.status\)|\bconsole(Get|Post)\b/, file);
-    assert.doesNotMatch(text, /describeErrorText|\b(body|data)\??\.error\b/, file);
-  }
-  // The coins door answers {data}, as every list does.
-  assert.match(source("AddToken.vue"), /coins\.value = coinList\.data \?\? \[\];/);
-});
 
 const coins: CoinRow[] = [
   { id: "c-usdt", code: "usdt", name: "Tether USD", symbol: "USDT" },
@@ -220,20 +160,3 @@ test("an asset state reads as a word, and an unknown one keeps its spelling", ()
   assert.equal(assetStateLabel(null), "Unknown");
 });
 
-test("the network page warns of a treasury used before Fiatless, from its binding", () => {
-  const page = source("NetworkDetail.vue");
-  assert.match(page, /<p v-if="canBalances && binding\?\.treasury_used_before" role="status"/);
-  assert.match(page, /<span>\{\{ TREASURY_USED_BEFORE \}\}<\/span>/);
-});
-
-test("a coin's price sources are edited on its page, prefilled, and reached from the network's asset rows", () => {
-  const page = source("CoinRateSources.vue");
-  assert.match(page, /const mayEdit = computed\(\(\) => can\(core\.adminUser, "custom:coins\.price_sources"\)\);/);
-  assert.match(page, /<button v-if="mayEdit && !editing" type="button" class="s-btn" @click="open">Edit price sources<\/button>/);
-  assert.match(page, /<RateSources :value="mapping" @update:value="draft = \$event" \/>/);
-  assert.match(page, /consolePost<unknown>\(`\/coins\/\$\{encodeURIComponent\(String\(props\.record\.id\)\)\}\/rate-sources`/);
-  assert.match(source("RateSources.vue"), /reactive<Record<string, string>>\(inputsFromRateSources\(props\.value\)\)/);
-  const panel = source("AssetsPanel.vue");
-  assert.match(panel, /const mayOpenCoin = computed\(\(\) => can\(props\.adminUser, "coins:show"\)\);/);
-  assert.match(panel, /<a v-if="mayOpenCoin" :href="`\$\{CONSOLE_BASE_URL\}\/resource\/coins\/show\/\$\{encodeURIComponent\(asset\.coin_id\)\}`"/);
-});

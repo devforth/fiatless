@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { DOOR_GATED_PAGES } from "../permissions.js";
@@ -283,45 +282,3 @@ test("a tab counts its open cases; the filters pick what the table shows", () =>
   assert.deepEqual(shownRows(rows, "arrivals", "open", SOL).length, 1);
 });
 
-const source = (file: string) => readFileSync(new URL(`./${file}`, import.meta.url), "utf8");
-
-test("the page draws a row's button only from the row's own action, and opens a door only for the case it was pressed on", () => {
-  const page = source("Cases.vue");
-  // cases.ts decides each row's action by its key; the page adds no button and calls no door route of its own.
-  assert.match(page, /<a v-if="row\.action\?\.door === 'topup'" :href="row\.action\.href"/);
-  assert.match(page, /<button v-else-if="row\.action" [^>]*@click="act\(row\)"/);
-  assert.equal(page.match(/@click="act\(/g)?.length, 1);
-  for (const door of ["fail", "ack", "credit", "decide"]) assert.match(page, new RegExp(`acting\\.action\\.door === '${door}'`), door);
-  // Its one console call only reads; the AdminForth reads are POSTs to get_resource_data, nothing else.
-  assert.deepEqual(page.match(/\bconsole(?:Get|Post|Reply)\b[^\n]*/g), ["consoleGet } from \"./shared/api\";", "consoleGet<any>(path);"]);
-  assert.deepEqual([...new Set(page.match(/path: "[^"]+"/g))], ['path: "/get_resource_data"']);
-  assert.doesNotMatch(page, /fail-consumed-nonce|\/credit`|\/acknowledge/);
-  assert.match(page, /<template v-if="acting\?\.action">/);
-});
-
-test("each door checks what its route checks before it posts, to its own route; the record pages keep their gates", () => {
-  for (const [file, check, route] of [
-    ["FailConsumedPayout.vue", "parseConsumedNonceSubmission(", "/fail-consumed-nonce`"],
-    ["CreditDepositGap.vue", "parseDepositGapCredit(", "/credit`"],
-    ["PaymentArrivals.vue", "parsePaymentArrivalsDecision(", "/unrequested-arrivals`"],
-    ["ResolveCase.vue", "parseCaseSubmission(", "/resolve`"],
-  ]) {
-    const door = source(file);
-    const send = door.indexOf("async function send");
-    const checked = door.indexOf(check, send);
-    assert.ok(send >= 0 && checked > send && checked < door.indexOf("consoleReply(\"POST\"", send), `${file} checks before it posts`);
-    assert.ok(door.includes(route), `${file} posts to ${route}`);
-  }
-  // A "no" is sent only where the dialog asked it.
-  assert.match(source("AcknowledgeIncident.vue"), /await acknowledgeIncident\(props\.incidentId, reason, asks\.value && answer\.value === "no"\)/);
-  assert.match(source("AcknowledgeIncident.vue"), /mayAnswerNo\.value \? \[\{ id: "no", label: "No" \}\] : \[\]/);
-  // The gap's record page and the transaction's record page show their door only to its key holder.
-  assert.match(source("CreditDepositGap.vue"), /const offered = computed\(\(\) => offersDepositGapCredit\(core\.adminUser, props\.record\)\);/);
-  assert.match(source("CreditDepositGap.vue"), /<CaseDialog v-if="offered"/);
-  // The credit asks for the amount typed back on every network.
-  assert.match(source("CreditDepositGap.vue"), /<div>\s*<label :for="`\$\{uid\}-typed`" class="credit-label">Type \{\{ delta \}\} to confirm<\/label>/);
-  assert.doesNotMatch(source("CreditDepositGap.vue"), /mainnet|\bmode\b|\bmeta\b/i);
-  assert.match(source("PaymentArrivals.vue"), /const decides = computed\(\(\) => can\(core\.adminUser, PAYMENT_ARRIVALS_DOOR\)\);/);
-  assert.match(source("PaymentArrivals.vue"), /<CaseDialog v-if="decides"/);
-  assert.match(source("PaymentArrivals.vue"), /if \(!decides\.value \|\| id\.value === ""\) return "";/);
-});

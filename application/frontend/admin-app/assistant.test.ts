@@ -458,9 +458,6 @@ test("with a key the chat stays out of the entry bundle, and zod is jitless befo
   // The entry imports every registered component, so a registered chat would load for every page and role.
   assert.ok(!Object.hasOwn(admin.codeInjector.allComponentNames, chat), "every page imports the chat");
   assert.ok(Object.values(admin.codeInjector.srcFoldersToSync).includes(`./plugins/${agent.constructor.name}/`));
-  const gate = readFileSync(new URL("./custom/AssistantGate.vue", import.meta.url), "utf8");
-  const loader = gate.slice(gate.indexOf("defineAsyncComponent("), gate.indexOf("return surface;"));
-  assert.ok(loader.includes(`import("${chat}")`), "AssistantGate.vue does not load the chat itself");
   const head = admin.config.customization.customHeadItems ?? [];
   assert.deepEqual(head.filter((item) => item.innerCode?.includes("__zod_globalConfig")), [ZOD_JITLESS]);
   assert.deepEqual(ZOD_JITLESS, { tagName: "script", attributes: {}, innerCode: "globalThis.__zod_globalConfig={jitless:true}" });

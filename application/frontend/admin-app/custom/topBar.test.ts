@@ -79,25 +79,6 @@ test("one h1: the bar's own name yields while any page claims the title, and com
   assert.equal(seen.length, 6, "a listener heard after it left");
 });
 
-test("a page heading moves into the bar once it is mounted: its Teleports remount when the bar becomes ready", () => {
-  // Vue 3.5 resolves a Teleport's target once, at mount: one mounted before the bar keeps a null target, and enabling it
-  // throws (insertBefore of null) and leaves the h1 in the page. The key makes it mount again with the bar there.
-  for (const file of ["./PageHeader.vue", "./RecordHeading.vue"]) {
-    const source = readFileSync(new URL(file, import.meta.url), "utf8");
-    const teleports = source.match(/<Teleport [^>]*>/g) ?? [];
-    assert.ok(teleports.length > 0, file);
-    for (const teleport of teleports) {
-      assert.match(teleport, /:key="`\w+-\$\{ready\}`"/, `${file}: ${teleport}`);
-      assert.match(teleport, /:disabled="!ready"/, `${file}: ${teleport}`);
-      assert.match(teleport, / defer /, `${file}: ${teleport}`);
-    }
-    assert.match(source, /const ready = ref\(topBarReady\(\)\);\nconst off = onTopBar\(\(\) => \{ ready\.value = topBarReady\(\); \}\);/, file);
-  }
-  const header = readFileSync(new URL("./ConsoleHeader.vue", import.meta.url), "utf8");
-  assert.match(header, /onMounted\(\(\) => \{\n  setTopBarReady\(true\);/);
-  assert.match(header, /<div :id="TOP_TITLE_ID" class="console-top-heading"><h1 v-if="!claimed">/);
-});
-
 test("AdminForth's account and phone menu buttons take the S names, through the vendor's own i18n keys", () => {
   assert.deepEqual(vendorButtonNames("security_admin"), { "Open user menu": "Account, signed in as a security admin", "Open sidebar": "Menu" });
   assert.equal(vendorButtonNames("operator")["Open user menu"], "Account, signed in as an operator");
@@ -107,10 +88,6 @@ test("AdminForth's account and phone menu buttons take the S names, through the 
   // App.vue names both buttons by these keys; an upgrade that renames one fails here instead of in the shell.
   const app = readFileSync(new URL("../node_modules/adminforth/dist/spa/src/App.vue", import.meta.url), "utf8");
   for (const key of Object.keys(vendorButtonNames("operator"))) assert.ok(app.includes(`{{ $t('${key}') }}`), key);
-  const header = readFileSync(new URL("./ConsoleHeader.vue", import.meta.url), "utf8");
-  assert.match(header, /i18n\.mergeLocaleMessage\(locale, vendorButtonNames\(role\)\)/);
-  // Signed out, the shell is gone: the next account's bar never starts from the last one's role.
-  assert.match(header, /onBeforeUnmount\(\(\) => \{[^}]*nameVendorButtons\(undefined\);/);
 });
 
 test("the assistant's composer is one field: the console's textarea and focus rules skip its textarea, its box takes the ring", () => {

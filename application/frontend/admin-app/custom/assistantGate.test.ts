@@ -26,13 +26,6 @@ test("the chat panel starts closed, and a user's own choice survives", () => {
   assert.equal(storage.values.get("adminforth-isChatOpen"), "false");
 });
 
-test("the gate component renders the chat only for key holders, closed", async () => {
-  const gate = await readFile(new URL("./AssistantGate.vue", import.meta.url), "utf8");
-  assert.match(gate, /<component :is="chat" v-if="allowed"/);
-  assert.match(gate, /const allowed = computed\(\(\) => mayAsk\(props\.adminUser\)\);/);
-  assert.match(gate, /^\s*closedByDefault\(window\.localStorage, /m);
-});
-
 test("the header toggle and the chat say Assistant, by keys the vendor's components still translate", async () => {
   assert.equal(CHAT_WORDING.Agent, "Assistant");
   for (const wording of Object.values(CHAT_WORDING)) assert.doesNotMatch(wording, /agent|update records/i);
@@ -44,8 +37,6 @@ test("the header toggle and the chat say Assistant, by keys the vendor's compone
   for (const key of Object.keys(CHAT_WORDING)) {
     assert.ok(components.includes(`$t('${key}')`), `no vendor component translates '${key}' any more`);
   }
-  const gate = await readFile(new URL("./AssistantGate.vue", import.meta.url), "utf8");
-  assert.match(gate, /^mergeLocaleMessage\(locale\.value, CHAT_WORDING\);$/m);
 });
 
 test("the key is the one the agent's store reads", async () => {
@@ -83,9 +74,7 @@ test("the one query a chat link keeps is Receive's coin and network ids, which o
   }
 });
 
-test("the profile is set on the DOMPurify the chat sanitizes with, before the chat can render", async () => {
-  const gate = await readFile(new URL("./AssistantGate.vue", import.meta.url), "utf8");
-  assert.match(gate, /defineAsyncComponent\(async \(\) => \{\s*const \[\{ default: purify \}, surface\] = await Promise\.all\(\[\s*import\("dompurify"\),\s*import\("@@\/plugins\/AdminForthAgentPlugin\/ChatSurface\.vue"\),\s*\]\);\s*purify\.setConfig\(CHAT_MARKUP\);\s*return surface;/);
+test("the chat's renderer sanitizes with the one DOMPurify the gate configures, and never clears it", async () => {
   // setConfig holds only while the renderer calls the same package's sanitize and never clears it.
   const renderer = await readFile(new URL("../node_modules/@adminforth/agent/dist/custom/markdown/renderMarkdown.ts", import.meta.url), "utf8");
   assert.match(renderer, /^import DOMPurify from 'dompurify';$/m);

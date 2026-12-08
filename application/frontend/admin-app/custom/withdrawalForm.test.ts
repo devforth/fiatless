@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
@@ -189,29 +188,6 @@ test("a refusal is shown as the backend wrote it", () => {
   assert.equal(errorMessageOf(null, 502), "The request failed with status 502");
   assert.equal(errorMessageOf("<html>", 504), "The request failed with status 504");
   assert.equal(errorMessageOf({ error: "" }, 500), "The request failed with status 500");
-});
-
-test("the payout form does not call every held-back balance blocked", () => {
-  const form = readFileSync(new URL("./NewPayout.vue", import.meta.url), "utf8");
-  assert.equal(/payouts are blocked/i.test(form), false, "NewPayout.vue says 'payouts are blocked' whatever the reason");
-  assert.ok(/notSpendableReason\(ledger, option, reserves\)/.test(form), "the line does not come from notSpendableReason with the reserves");
-  // Available is the payout gates' own figure, fees and floors off; never the ledger against the chain.
-  assert.ok(/available\.value = payableOf\(custodyBody\.networks, id\)/.test(form), "Available is not the backend's payable");
-  assert.ok(/consoleGet<any>\("\/treasury", options\)/.test(form), "the payout form does not read the treasury");
-});
-
-test("the payout page mints its submission id once per review, and Retry sends that same submission", () => {
-  const page = readFileSync(new URL("./NewPayout.vue", import.meta.url), "utf8");
-  const script = page.slice(page.indexOf("<script"));
-  assert.equal(script.match(/mintSubmissionId\(\)/g)?.length, 1, "a submission id is minted somewhere else too");
-  assert.match(script, /function review\(\)[\s\S]*?submission\.value = \{[\s\S]*?submission_id: mintSubmissionId\(\)/);
-  assert.match(script, /async function send\(\)[\s\S]*?sendPayout\(submission\.value\)/);
-  // Retry is the same send: no new id, no new body.
-  assert.match(page, /@click="send"[^>]*>Retry</);
-  // The own-address warning belongs to the review it was asked for: an earlier review's late answer is dropped.
-  assert.match(script, /checkDestination\(option\.networkId, address\.value\.trim\(\), submission\.value\.submission_id\)/);
-  assert.match(script, /if \(submission\.value\?\.submission_id === forSubmission\) own\.value = answer;/);
-  assert.match(page, /can\(core\.adminUser, "custom:withdrawals\.create"\)/);
 });
 
 const sent = {

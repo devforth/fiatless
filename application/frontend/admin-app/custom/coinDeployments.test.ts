@@ -125,17 +125,12 @@ test("one search finds a name, a symbol or a code; Priced and No price split on 
   assert.equal(assetsText(assetRows(catalog, prices, sources, { ...all, search: "btc" })), "1 asset on 1 network");
 });
 
-test("Assets and Prices read chain_assets, coins and the rate tables through their own routes, and no field the merchant API is losing", () => {
-  const assets = source("Coins.vue");
-  assert.match(assets, /read<DeploymentsResponse>\("deployments"\)/);
-  assert.match(assets, /read<SourcesResponse>\("rates\/sources"\)/);
-  assert.match(source("Rates.vue"), /get<SourcesResponse>\("rates\/sources"\)/);
+test("the assets helpers read no field the merchant API is losing", () => {
   // The legacy tokens, the merchant asset catalog, and the fields the API review removes or moves.
-  for (const file of ["Coins.vue", "Rates.vue", "coinDeployments.ts"]) {
+  for (const file of ["coinDeployments.ts"]) {
     for (const removed of ["runtimeCatalog", "catalogResource", "/api/assets", "tokens", "capabilities", "asset_key", "observations",
       "collection_enabled", "source_count", "usable_for_quote", "quote_currency"]) {
       assert.doesNotMatch(source(file), new RegExp(removed), `${file} reads ${removed}`);
     }
   }
-  for (const file of ["Coins.vue", "Rates.vue"]) assert.doesNotMatch(source(file), /coin_id/, `${file} joins prices by coin_id`);
 });

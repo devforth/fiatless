@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "target": "esnext",
+    "lib": ["esnext", "dom", "dom.iterable"],
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "types": ["node"],
+    "paths": {
+      "@/adminforth": ["./standin/adminforth.ts"],
+      "@/websocket": ["./standin/websocket.ts"],
+      "@/*": ["./standin/spa.ts"],
+      "vue-router": ["./standin/spa.ts"],
+      "dompurify": ["./standin/dompurify.ts"],
+      "@@/plugins/AdminForthAgentPlugin/ChatSurface.vue": ["./standin/chatSurface.ts"],
+      "@@/*": ["./*"]
+    }
+  },
+  "include": ["*.vue", "standin/*.d.ts"]
+}

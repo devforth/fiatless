@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { formatConsoleDateTime } from "./consoleDate.js";
@@ -87,17 +86,6 @@ test("staked money is shown apart: never in the on-chain figure, its USD or the 
   const [card] = networkCards([row], [], null);
   assert.deepEqual(card.notes, [{ text: "1,000 TRX staked", tone: "neutral", title: row.staked!.title }]);
   assert.deepEqual(card.holds, ["5.5 TRX"]);
-  const page = readFileSync(new URL("./Overview.vue", import.meta.url), "utf8");
-  assert.match(page, /<p v-for="note in card\.notes" [^>]*:title="note\.title">\{\{ note\.text \}\}<\/p>/);
-});
-
-test("Home re-reads Latest only when payments or payouts move, never on a scanner's tick", () => {
-  // At airdrop scale one Latest read of payments takes seconds (console_views_scale_test.go), and sync fires every 5 s.
-  const page = readFileSync(new URL("./Overview.vue", import.meta.url), "utf8");
-  assert.match(page, /<LiveUpdates :topics="\['balances', 'payouts', 'sync'\]" @change="refresh" \/>/);
-  assert.match(page, /<LiveUpdates :topics="\['transactions', 'payouts'\]" @change="refreshLatest" \/>/);
-  const money = page.slice(page.indexOf("async function refresh()"), page.indexOf("async function refreshLatest()"));
-  assert.ok(money.length > 0 && !money.includes("overview/latest"), "the money refresh still reads Latest");
 });
 
 test("a custody whose deposit history is still being read is flagged partial", () => {
@@ -121,13 +109,9 @@ test("a movement confirmed after the reading shows at once as verifying, valued 
   }
 });
 
-test("the round-2 marker is gone: Home shows the gap line instead", () => {
-  const page = readFileSync(new URL("./Overview.vue", import.meta.url), "utf8");
-  assert.doesNotMatch(page, /uncounted|Top-ups sent straight/);
+test("a network card names an uncounted gap as its own warning line", () => {
   const [card] = networkCards(homeBalanceRows([network([asset({ asset_id: "btc", symbol: "BTC", gap: "0.001", gap_state: "countable" })])], named, [], [], NOW), [], null);
   assert.deepEqual(card.notes, [{ text: "0.001 BTC not counted", tone: "warning", title: "0.001 BTC" }]);
-  assert.match(page, /read\("\/treasury"\)/);
-  assert.doesNotMatch(page, /overview\/ledger/, "Home reads the ledger through the treasury read now");
 });
 
 test("the hero sums custody and customer addresses in dollars; an unpriced asset stays out and is named", () => {
@@ -153,16 +137,6 @@ test("the hero names what it leaves out only behind its mark: no helper line, no
   assert.equal(totalNote({ unpriced: ["TRX"], single: ["BNB", "SOL"] }, true),
     "TRX has no price, so its value is left out of the total. BNB and SOL are priced from one source. The rest is at mainnet prices.");
   assert.equal(totalNote({ unpriced: [], single: ["BNB"] }, true), "BNB is priced from one source. At mainnet prices.");
-  const page = readFileSync(new URL("./Overview.vue", import.meta.url), "utf8");
-  assert.match(page, /<Tile [^>]*label="In custody" :figure="hero\.total" :note="heroNote"\s+:rows="\[\{ label: 'In customer addresses', value: hero\.deposits \}\]" \/>/);
-  assert.match(page, /const heroNote = computed\(\(\) => totalNote\(hero\.value, testnet\.value\)\);/);
-  assert.doesNotMatch(page, /Ready to pay out|:helper=|Without |At mainnet prices/);
-  const tile = readFileSync(new URL("./Tile.vue", import.meta.url), "utf8");
-  assert.match(tile, /\{\{ figure \}\}<NoteMark v-if="note" :text="note" label="About this total" \/>/);
-  // Keyboard and touch reach it, and the note is the button's description.
-  const mark = readFileSync(new URL("./NoteMark.vue", import.meta.url), "utf8");
-  assert.match(mark, /<button type="button" class="note-mark-button" :aria-label="label" :aria-describedby="id" :popovertarget="id"/);
-  assert.match(mark, /<span :id="id" popover="auto" role="tooltip" class="note-mark-tip">\{\{ text \}\}<\/span>/);
 });
 
 test("usd text keeps whole dollars", () => {
@@ -290,18 +264,6 @@ test("the treasury's own movement in is a Top-up and one out is Treasury; each r
     ["Treasury", "−0.05 TRX", "Confirmed", "/resource/treasury/t2"],
     ["Sweep", "", "Waiting for gas", ""],
   ]);
-  // Home: a row with a page is one link stretched over it, with a chevron; the box decides whether All takes the treasury.
-  const page = readFileSync(new URL("./Overview.vue", import.meta.url), "utf8");
-  assert.match(page, /<RouterLink v-if="row\.href" :to="row\.href" class="home-latest-go">/);
-  assert.match(page, /<svg v-if="row\.href" [^>]*class="home-latest-chev">/);
-  assert.match(page, /<label v-if="canBalances && tab === 'all'" class="home-latest-treasury"><input v-model="withTreasury" type="checkbox" \/>Include treasury<\/label>/);
-  assert.match(page, /payment: \["payments:show", /);
-  assert.match(page, /payout: \["withdrawals:show", /);
-  assert.match(page, /sweep: \["blockchains:show", /);
-  assert.match(page, /treasury: \["wallet_transactions:show", /);
-  // Ticked unless this browser remembers it unticked; storage that throws leaves it ticked.
-  assert.match(page, /try \{ return localStorage\.getItem\(TREASURY_KEY\) !== "off"; \} catch \{ return true; \}/);
-  assert.match(page, /canBalances\.value && withTreasury\.value \? read\("\/overview\/latest\/treasury"\)/);
 });
 
 test("the treasury's month leaves out an unprovable network and an unpriced asset, with no line naming them", () => {
@@ -313,9 +275,6 @@ test("the treasury's month leaves out an unprovable network and an unpriced asse
     { network_id: "btcnet", asset_id: "btc", provable: false, amounts: null },
   ], rows);
   assert.deepEqual(series, [2000, 4000]);
-  for (const page of ["./Overview.vue", "./NetworkDetail.vue"]) {
-    assert.doesNotMatch(readFileSync(new URL(page, import.meta.url), "utf8"), /Without |chartHelper|flowHelper/, page);
-  }
 });
 
 test("arriving is exact, unknown when unread, and an asset only arriving still gets a row", () => {

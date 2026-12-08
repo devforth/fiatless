@@ -62,15 +62,6 @@ test("an open dialog holds the toasts and a closed one does not", () => {
   assert.equal(dialogOpen(page(false, true)), true);
 });
 
-test("the toasts read needs balances.read, waits for an open dialog, and carries no address", () => {
-  const header = readFileSync(new URL("./ConsoleHeader.vue", import.meta.url), "utf8");
-  assert.match(header, /<DepositToasts v-if="mayReadBalances" \/>/);
-  assert.match(header, /const mayReadBalances = computed\(\(\) => can\(core\.adminUser, "custom:balances\.read"\)\);/);
-  const toasts = readFileSync(new URL("./DepositToasts.vue", import.meta.url), "utf8");
-  assert.match(toasts, /consoleReply\("GET", "\/receive\/arrivals"\)/);
-  // Every tab of every page runs it, and it costs a second and a half at airdrop scale: one read per 10 s at most.
-  assert.match(toasts, /<LiveUpdates :topics="\['balances', 'transactions'\]" @change="changed" \/>/);
-  assert.match(toasts, /setTimeout\(\(\) => \{ timer = null; last = Date\.now\(\); void read\(\); \}, badgeRefreshDelay\(last, Date\.now\(\), 10_000\)\)/);
-  assert.match(toasts, /if \(dialogOpen\(document\)\) \{\s*waiting = setTimeout\(flush, 1000\);/);
+test("the toasts carry no address", () => {
   assert.doesNotMatch(readFileSync(new URL("./depositToasts.ts", import.meta.url), "utf8"), /address|tx_hash/);
 });

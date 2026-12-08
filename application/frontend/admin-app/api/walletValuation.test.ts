@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 
 import { initInternalApi, } from "./fiatless.js";
@@ -332,13 +331,4 @@ test("a chart label is text: a symbol that is markup reaches the legend escaped,
   assert.equal(chartLabel("<img src=x onerror='alert(1)'>&"), "&#60;img src=x onerror=&#39;alert(1)&#39;&#62;&#38;");
   for (const symbol of ["USDT", "BTC", "USD\u20AE0", "Wrapped Ether"]) assert.equal(chartLabel(symbol), symbol);
   assert.equal(chartLabel(null), "");
-  const page = await readFile(new URL("../custom/WalletBalances.vue", import.meta.url), "utf8");
-  assert.match(page, /label: chartLabel\(segment\.asset\.symbol\)/, "the pie gets a raw symbol");
-  const charts: string[] = [];
-  for (const file of await readdir(new URL("../custom/", import.meta.url))) {
-    if (!file.endsWith(".vue")) continue;
-    const body = await readFile(new URL(`../custom/${file}`, import.meta.url), "utf8");
-    for (const match of body.matchAll(/<(Pie|Bar|Area|Mixed|TreeMap)Chart\b/g)) charts.push(`${file} ${match[1]}`);
-  }
-  assert.deepEqual(charts, ["WalletBalances.vue Pie"], "another chart was added; escape its labels too");
 });

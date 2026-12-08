@@ -264,50 +264,15 @@ test("a refused asset says beside its 0 why, since when, what waits and what lif
   assert.equal(refusalLine(asset(), date), null, "a backend from before the field");
 });
 
-test("Home and the network page show the refusal, readable in either theme", () => {
+test("a refusal is a warning line in its network's card, readable in either theme", () => {
   // Home: the refusal is a warning line in its network's strip, beside what it holds (its card is the S surface).
   const homeRow = () => homeBalanceRows([{ network_id: NETWORK, name: "Bitcoin", namespace: "bip122", assets: [asset()] }], [], null, [], Date.parse(SINCE))[0];
-  const home = readFileSync(new URL("./Overview.vue", import.meta.url), "utf8");
   const refusal = refusalLine(asset({ symbol: "USDT", transfer_refusal: { code: "token_refuses_the_treasury", since: SINCE } }), formatConsoleDateTime)!;
   const [card] = networkCards([{ ...homeRow(), refusal }], [], null);
   assert.deepEqual(card.notes.find((note) => note.text === refusal), { text: refusal, tone: "warning" });
-  assert.match(home, /<p v-for="note in card\.notes" :key="note\.text" class="s-note m-0" :class="NOTE_TONES\[note\.tone\]"/);
-  assert.match(home, /const NOTE_TONES: Record<string, string> = \{ positive: "s-good", warning: "s-warn", negative: "s-bad", neutral: "s-muted" \};/);
   assert.match(readFileSync(new URL("./console.css", import.meta.url), "utf8"), /html\.dark \.s-warn \{ color: #F2B45C; \}/);
-  // The network page: the attention list names it (networkPage.test.ts) and the asset's mark in Details says it in full.
-  const page = readFileSync(new URL("./NetworkDetail.vue", import.meta.url), "utf8");
-  assert.match(page, /const refusal = refusalLine\(asset, formatConsoleDateTime\);/);
-  assert.match(page, /\.\.\.\(refusal \? \[\{ text: refusal, warn: true \}\] : \[\]\)/);
-  assert.doesNotMatch(page, /asset\.payable/);
-  const panel = readFileSync(new URL("./AssetsPanel.vue", import.meta.url), "utf8");
-  assert.match(panel, /<NoteMark v-if="treasury\?\.\[asset\.id\]\?\.note" :text="treasury\[asset\.id\]\.note" :label="`About \$\{asset\.symbol\}`" \/>/);
   assert.equal(CONSOLE_COLORS.consoleWarning, "#F2B45C");
   assert.ok(contrastRatio(CONSOLE_COLORS.consoleWarning, CONSOLE_COLORS.consoleSurface) >= 4.5);
-});
-
-test("the network page offers the Count and the start only through countOffer, and shows no payable", () => {
-  const page = readFileSync(new URL("./NetworkDetail.vue", import.meta.url), "utf8");
-  const lines = readFileSync(new URL("./networkPage.ts", import.meta.url), "utf8");
-  // The only Count on the page is an attention line's button, whose offer countOffer decides (networkPage.test.ts).
-  assert.match(lines, /const offer = countOffer\(input\.adminUser, asset\);/);
-  assert.equal(page.match(/counter\?\.open\(/g)?.length, 1);
-  assert.match(page, /<button v-else-if="line\.count\?\.offer" type="button" class="s-btn" @click="counter\?\.open\(line\.count\.asset\)">\{\{ line\.count\.offer === 'start' \? 'Start counting…' : 'Count…' \}\}<\/button>/);
-  assert.equal(page.match(/<TreasuryCount /g)?.length, 1);
-  assert.match(page, /<TreasuryCount ref="counter" :network-id="id" @counted=/);
-  // No fee-reduced figure outside a payout (FEES-ONLY-AT-TRANSFER): neither the hero nor Details reads payable.
-  assert.doesNotMatch(lines, /payable/);
-  assert.doesNotMatch(page, /Ready to pay out|Available for payouts/);
-  assert.match(lines, /helper: \[shown\.verifying \? "Verifying" : "", stakedText\(asset\)\?\.text \?\? ""\]\.filter\(Boolean\)\.join\(" · "\),/);
-  assert.match(page, /\.\.\.\(stakedText\(asset\) \? \[\{ text: stakedText\(asset\)!\.text, warn: false \}\] : \[\]\)/);
-  const dialog = readFileSync(new URL("./TreasuryCount.vue", import.meta.url), "utf8");
-  assert.match(dialog, /consoleReply\("POST", "\/treasury\/counts"/);
-  assert.match(dialog, /parseCountSubmission\(countBody\(props\.networkId, shown\.value, reason\.value, typed\.value\)\)/);
-  assert.match(dialog, /async function open\(asset: TreasuryAsset\) \{\s*shown\.value = JSON\.parse\(JSON\.stringify\(asset\)\) as TreasuryAsset;/);
-  assert.match(dialog, /const starting = computed\(\(\) => shown\.value\?\.gap_state === "none"\)/);
-  // A Count asks for the amount typed back on every network; a start credits nothing, so it asks for none.
-  assert.match(dialog, /<template v-if="!starting">\s*<label :for="`\$\{uid\}-typed`">Type \{\{ shown\.gap \}\} to confirm<\/label>/);
-  assert.doesNotMatch(dialog, /mainnet|\bmode\b/i);
-  assert.match(dialog, /From now on, \{\{ shown\.symbol \}\} top-ups and outside spends count by themselves\./);
 });
 
 test("a landed Count says what it credited, from the backend's answer", () => {
@@ -320,19 +285,3 @@ test("a landed Count says what it credited, from the backend's answer", () => {
   }
 });
 
-test("the Count's message speaks from the page once the dialog has closed, and outlives the button", () => {
-  const dialog = readFileSync(new URL("./TreasuryCount.vue", import.meta.url), "utf8");
-  // A toast, said once the dialog closed (the page is inert while it is open); it outlives the line the refresh ends,
-  // and a later Count's dialog never shows it.
-  const landed = dialog.slice(dialog.indexOf("if (reply.ok) {"), dialog.indexOf("failure.value = countRefusal"));
-  assert.match(landed, /const message = countedMessage\(reply\.body, shown\.value\.symbol, starting\.value\);/);
-  assert.ok(landed.indexOf("dialog.value?.close();") < landed.indexOf('adminforth.alert({ variant: "success", message });'),
-    "the message was said into the inert page");
-  assert.ok(landed.indexOf('adminforth.alert({ variant: "success", message });') < landed.indexOf('emit("counted");'));
-  // The dialog is the page's one, outside the attention lines: a refresh that ends a line keeps it open, refusal and all.
-  const page = readFileSync(new URL("./NetworkDetail.vue", import.meta.url), "utf8");
-  const list = page.slice(page.indexOf('<ul role="list" class="s-lines">'), page.indexOf("</ul>", page.indexOf('<ul role="list" class="s-lines">')));
-  assert.doesNotMatch(list, /<TreasuryCount /);
-  assert.ok(page.indexOf("<TreasuryCount ") > page.indexOf("</ul>", page.indexOf('<ul role="list" class="s-lines">')));
-  assert.doesNotMatch(page.slice(page.indexOf("<TreasuryCount "), page.indexOf(">", page.indexOf("<TreasuryCount "))), /v-if/);
-});

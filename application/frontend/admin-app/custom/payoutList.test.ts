@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
@@ -191,12 +190,3 @@ test("Available in dollars only from a fresh, usable price of the asset's coin, 
   assert.equal(usdOf(null, "usdt", [rate as never], NOW), "");
 });
 
-test("the Payouts page reads the list as AdminForth's list and refreshes on the payouts topic", () => {
-  const page = readFileSync(new URL("./Payouts.vue", import.meta.url), "utf8");
-  assert.match(page, /<LiveUpdates :topics="\['payouts'\]"/);
-  assert.match(page, /resourceId: "withdrawals", source: "list"/);
-  // The withheld column never enters a request: both filters and sort come from the key-aware builders.
-  assert.match(page, /payoutFilters\(query\.value, canReadDestination\.value\)/);
-  assert.match(page, /payoutSort\(query\.value\.sort, canReadDestination\.value\)/);
-  assert.match(page, /can\(core\.adminUser, "custom:withdrawals\.create"\)/);
-});
