@@ -1019,9 +1019,11 @@ it. A token admitted since the wallet was created is not a cause: the wallet
 is enrolled and resumed as usual (see `listing-a-token.md`). A wallet used
 before Fiatless is not a fault to fix: see **UsedBeforeFiatless** below.
 
-A `pending` wallet whose `history_enrollment_error` names
-`history_<family>_node_unavailable` waits for its network's node to answer
-the freshness probe; it is asked again every pass and charged nothing.
+A `pending` wallet waiting for its network's node to answer the freshness
+probe is asked again every pass and charged nothing; the history task's
+`task_health.last_error` names `history_<family>_node_unavailable`. A pass
+that waits for its network's scanner logs `history enrollment waits` with the
+network and the code, `history_checkpoint_unavailable`.
 
 ### UsedBeforeFiatless
 
@@ -1053,7 +1055,7 @@ no creation floor is judged the same. An operator decides:
   past the used indexes, or move to a fresh seed.
 
 ```sql
-SELECT id, blockchain_id, external_id, history_sync_failure_code, history_enrollment_error
+SELECT id, blockchain_id, external_id, history_sync_failure_code
   FROM deposit_wallets
  WHERE status = 'active' AND history_sync_failure_code IN
        ('history_address_used_before', 'history_evm_node_state_nonce_nonzero',
@@ -1196,11 +1198,12 @@ treasury's nonce, and the payouts queue behind it (**SweepNotOnChain**).
    ([Holding payout sends](backup-restore-and-pitr.md#holding-payout-sends-for-a-planned-backup)).
    Did a transfer made outside Fiatless already pay it? A payout that a
    treasury incident's transaction paid exactly (its asset, amount and
-   destination) waits as `needs_operator`: its page says so, and its lane
-   logs `a payout waits: a treasury incident's transaction already paid it
-   exactly`. Check that transaction on an explorer. If it paid this payout,
-   **Fail payout…** on the payout's page. If it paid something else, **Send
-   anyway** there, or answer **No** to **Was this a payout?** when you
+   destination) waits as `needs_operator`: its page names that transaction
+   and its case, and its lane logs `a payout waits: a treasury incident's
+   transaction already paid it exactly`. Check that transaction on an
+   explorer. If it paid this payout, **Fail payout…** on the payout's page. If
+   it paid something else, **Send anyway** there (the page draws it only
+   beside such a transaction), or answer **No** to **Was this a payout?** when you
    acknowledge the incident, which sends every payout it paid exactly; both
    take `custom:payouts.release_repeated`. The incident of a failed payout whose
    own send landed never asks: that transfer is a payout.

@@ -52,3 +52,8 @@ People approved more than ten times the daily limit today (UTC). Check who appro
 
 One console user approved 5 or more payouts in 10 minutes. Confirm the batch with the person; if they did not approve
 it, sign the account out and reset its second factor on Users.
+
+## PayoutWaitsForApproval {#payoutwaitsforapproval}
+
+A payout has waited more than an hour for an operator's approval, and the merchant's customer is still waiting. Open
+Payouts on To approve (Home's Needs attention links to it), read why each one waits, and approve or reject it there.

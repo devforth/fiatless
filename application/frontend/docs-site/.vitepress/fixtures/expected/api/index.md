@@ -8,7 +8,7 @@ Every operation, with the scope its key needs. The whole contract, events includ
 
 | Operation | Request | Scope |
 |---|---|---|
-| [`listWallets`](/api/wallets#listwallets) | `GET /api/v1/wallets` | `ledger:read` |
-| [`createWallet`](/api/wallets#createwallet) | `POST /api/v1/wallets` | `wallets:write` |
-| [`getWallet`](/api/wallets#getwallet) | `GET /api/v1/wallets/{id}` | `ledger:read` |
-| [`replayWebhookDelivery`](/api/webhooks#replaywebhookdelivery) | `POST /api/v1/webhook-deliveries/{id}/replay` | `webhooks:manage` |
+| [`listWallets`](wallets.md#listwallets) | `GET /api/v1/wallets` | `ledger:read` |
+| [`createWallet`](wallets.md#createwallet) | `POST /api/v1/wallets` | `wallets:write` |
+| [`getWallet`](wallets.md#getwallet) | `GET /api/v1/wallets/{id}` | `ledger:read` |
+| [`replayWebhookDelivery`](webhooks.md#replaywebhookdelivery) | `POST /api/v1/webhook-deliveries/{id}/replay` | `webhooks:manage` |

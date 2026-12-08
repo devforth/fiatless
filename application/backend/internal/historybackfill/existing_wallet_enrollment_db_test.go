@@ -1,8 +1,10 @@
 package historybackfill_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -152,8 +154,6 @@ type enrollmentState struct {
 	FailureCode    *string `gorm:"column:history_sync_failure_code"`
 	FailureMessage *string `gorm:"column:history_sync_failure_message"`
 	Attempts       int     `gorm:"column:history_enrollment_attempts"`
-	Error          *string `gorm:"column:history_enrollment_error"`
-	ErrorAt        *time.Time
 	Jobs           int64
 }
 
@@ -162,8 +162,7 @@ func (f *enrollmentFixture) state(t *testing.T, walletID uuid.UUID) enrollmentSt
 	var state enrollmentState
 	if err := f.db.Raw(`
 		SELECT history_sync_status, history_sync_failure_code, history_sync_failure_message,
-		       history_enrollment_attempts, history_enrollment_error,
-		       history_enrollment_error_at AS error_at
+		       history_enrollment_attempts
 		FROM deposit_wallets WHERE id = ?
 	`, walletID).Scan(&state).Error; err != nil {
 		t.Fatalf("read enrollment state: %v", err)
@@ -238,9 +237,6 @@ func TestOnePoisonedWalletCannotStarveTheEnrollmentQueue(t *testing.T) {
 	if state.FailureMessage == nil || strings.TrimSpace(*state.FailureMessage) == "" {
 		t.Fatalf("poisoned wallet has no public failure message")
 	}
-	if state.Error == nil || !strings.Contains(*state.Error, "history_assets_unavailable") {
-		t.Fatalf("poisoned wallet operator evidence = %v", state.Error)
-	}
 	// Reset by the failed transition, or a history-resume (which only re-pends the row) would be a no-op.
 	if state.Attempts != 0 {
 		t.Fatalf("poisoned wallet kept %d attempts after failing", state.Attempts)
@@ -254,10 +250,11 @@ func TestOnePoisonedWalletCannotStarveTheEnrollmentQueue(t *testing.T) {
 	}
 }
 
-// A stale scanner clears by itself: the waiting wallet keeps its reason, spends nothing and fails no pass, however
-// long it lasts, and is enrolled once the scanner is healthy, with no resume.
+// A stale scanner clears by itself: each pass names why the wallet waits in the log, spends nothing and fails no pass,
+// however long it lasts, and the wallet is enrolled once the scanner is healthy, with no resume.
 func TestAScannerThatIsBehindNeverSpendsAnEnrollmentAttempt(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
+	logs := captureLogs(t)
 	waiting := fixture.seedWallet(t, "waiting", time.Now().UTC().Add(-time.Hour), 1)
 	if err := fixture.db.Exec(
 		`UPDATE chain_sync_checkpoints SET scanner_stale = TRUE WHERE blockchain_id = ?`,
@@ -277,8 +274,8 @@ func TestAScannerThatIsBehindNeverSpendsAnEnrollmentAttempt(t *testing.T) {
 		if state.SyncStatus != "pending" || state.Attempts != 0 || state.Jobs != 0 {
 			t.Fatalf("after pass %d the waiting wallet is %#v, want pending, no attempt spent, no job", pass, state)
 		}
-		if state.Error == nil || !strings.Contains(*state.Error, "history_checkpoint_unavailable") || state.ErrorAt == nil {
-			t.Fatalf("after pass %d the waiting wallet names no reason: %#v", pass, state)
+		if got := waits(logs, fixture.blockchainID); got != pass {
+			t.Fatalf("after pass %d the log names the wait %d times, want once a pass:\n%s", pass, got, logs)
 		}
 	}
 
@@ -294,14 +291,16 @@ func TestAScannerThatIsBehindNeverSpendsAnEnrollmentAttempt(t *testing.T) {
 	if err != nil || result.Processed != 1 {
 		t.Fatalf("enrollment once the scanner is healthy = %#v, %v", result, err)
 	}
-	if state := fixture.state(t, waiting); state.Jobs == 0 || state.Error != nil {
-		t.Fatalf("the waiting wallet was not enrolled cleanly: %#v", state)
+	if state := fixture.state(t, waiting); state.Jobs == 0 || waits(logs, fixture.blockchainID) != 2*historybackfill.DefaultEnrollmentMaxAttempts {
+		t.Fatalf("the waiting wallet was not enrolled cleanly: %#v, %d waits logged", state, waits(logs, fixture.blockchainID))
 	}
 }
 
-// A stale network sits out the pass after its first wallet: it neither starves the other network nor is asked again.
+// A stale network sits out the pass at once, named once in the log: it neither starves the other network nor is asked
+// again for each of its wallets.
 func TestAStaleNetworkSitsOutThePassWithoutStarvingTheOther(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
+	logs := captureLogs(t)
 	second := fixture.secondNetwork(t)
 	base := time.Now().UTC().Add(-time.Hour)
 	stale := []uuid.UUID{
@@ -329,15 +328,30 @@ func TestAStaleNetworkSitsOutThePassWithoutStarvingTheOther(t *testing.T) {
 	if state := fixture.state(t, healthy); state.Jobs == 0 {
 		t.Fatalf("the healthy network's wallet was not enrolled: %#v", state)
 	}
-	asked := 0
 	for _, walletID := range stale {
-		if state := fixture.state(t, walletID); state.Error != nil {
-			asked++
+		if state := fixture.state(t, walletID); state.Jobs != 0 || state.Attempts != 0 || state.SyncStatus != "pending" {
+			t.Fatalf("a stale network's wallet moved: %#v", state)
 		}
 	}
-	if asked != 1 {
-		t.Fatalf("the stale network was asked for %d wallet(s) in one pass, want 1", asked)
+	if waits(logs, fixture.blockchainID) != 1 || waits(logs, second.blockchainID) != 0 ||
+		!strings.Contains(logs.String(), "code=history_checkpoint_unavailable wallets=2") {
+		t.Fatalf("the pass logged, want one wait naming the stale network and its two wallets:\n%s", logs)
 	}
+}
+
+// What the enrollment pass logged, as the text handler writes it; tests that read it run one at a time.
+func captureLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return &logs
+}
+
+// The waits the log names for one network.
+func waits(logs *bytes.Buffer, network uuid.UUID) int {
+	return strings.Count(logs.String(), `msg="history enrollment waits" blockchain_id=`+network.String())
 }
 
 func TestASuccessfulEnrollmentClearsTheFailureBudget(t *testing.T) {
@@ -347,14 +361,13 @@ func TestASuccessfulEnrollmentClearsTheFailureBudget(t *testing.T) {
 	// Three earlier failed passes, as recordEnrollmentFailure leaves them.
 	if err := fixture.db.Exec(`
 		UPDATE deposit_wallets
-		   SET history_enrollment_attempts = ?, history_enrollment_error = 'an earlier enrollment failed',
-		       history_enrollment_error_at = clock_timestamp(), updated_at = clock_timestamp()
+		   SET history_enrollment_attempts = ?, updated_at = clock_timestamp()
 		 WHERE id = ?`, spent, wallet).Error; err != nil {
 		t.Fatal(err)
 	}
 	enqueuer := fixture.enqueuer(t)
-	if state := fixture.state(t, wallet); state.Attempts != spent || state.Error == nil {
-		t.Fatalf("before recovery the wallet is %#v, want %d spent attempts with a reason", state, spent)
+	if state := fixture.state(t, wallet); state.Attempts != spent {
+		t.Fatalf("before recovery the wallet is %#v, want %d spent attempts", state, spent)
 	}
 	result, err := enqueuer.EnqueueExistingWallets(
 		context.Background(), fixture.db, []uuid.UUID{fixture.blockchainID}, 5,
@@ -368,9 +381,6 @@ func TestASuccessfulEnrollmentClearsTheFailureBudget(t *testing.T) {
 	}
 	if state.Attempts != 0 {
 		t.Fatalf("the enrolled wallet kept %d attempts, which the next cycle would spend", state.Attempts)
-	}
-	if state.Error != nil || state.ErrorAt != nil {
-		t.Fatalf("the enrolled wallet still reads as failed: %v at %v", state.Error, state.ErrorAt)
 	}
 }
 

@@ -224,7 +224,8 @@ function success(doc, op) {
   }
 }
 
-const apiLink = (page, op) => `/api/${page.slug}#${anchorOf(op.operationId)}`
+// Relative and to the .md file, as the hand-written pages link: the site resolves it, and so does GitHub.
+const apiLink = (page, op) => `${page.slug}.md#${anchorOf(op.operationId)}`
 
 // A schema that a GET on `/{id}` returns is documented there and linked from everywhere else.
 function resources(doc, pages, link = apiLink) {
@@ -297,7 +298,7 @@ function operation(doc, op, ctx, level = 2) {
 function indexPage(pages, ctx) {
   const rows = pages.flatMap((page) =>
     page.ops.map((op) => [
-      `[${code(op.operationId)}](/api/${page.slug}#${anchorOf(op.operationId)})`,
+      `[${code(op.operationId)}](${apiLink(page, op)})`,
       code(`${op.method.toUpperCase()} ${ctx.base}${op.path}`),
       (op['x-required-scopes'] ?? []).map(code).join(', '),
     ]),
@@ -394,7 +395,7 @@ function alertsPage(rules) {
     const rows = group.rules
       .filter((rule) => rule.alert)
       .map((rule) => [
-        `[${rule.alert}](/operate/alerts/${page.slug}#${anchorOf(rule.alert)})`,
+        `[${rule.alert}](../alerts/${page.slug}.md#${anchorOf(rule.alert)})`,
         code(rule.labels?.severity ?? ''),
         rule.for ? code(rule.for) : '',
         alertSummary(rule),

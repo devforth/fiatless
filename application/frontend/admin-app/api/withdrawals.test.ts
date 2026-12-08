@@ -4,7 +4,7 @@ import test from "node:test";
 import { CONSOLE_API_BASE, proxyToFiatless, useBackend } from "./fiatless.js";
 import { CATALOG_ASSETS_SQL, CATALOG_NETWORKS_SQL } from "./catalog.js";
 import { QUEUED_SQL } from "./overview.js";
-import { PAYOUT_SQL, initWithdrawalsApi } from "./withdrawals.js";
+import { HELD_BY_SQL, PAYOUT_SQL, initWithdrawalsApi } from "./withdrawals.js";
 import { notSpendableReason, treasuryFloor, usesDestinationTag, type AssetOption } from "../custom/withdrawalForm.js";
 
 useBackend({ url: "http://localhost:8080", key: "console-service-key" });
@@ -447,15 +447,33 @@ test("a queued payout's own read names what its asset's queue is short, and who 
     const answer = await shortfallOf(c, who);
     assert.equal(answer.status, 200);
     assert.equal(answer.headers["cache-control"], "no-store");
-    assert.deepEqual(answer.body, { can_top_up: canTopUp, waiting_reason: null, shortfalls: [{
+    assert.deepEqual(answer.body, { can_top_up: canTopUp, waiting_reason: null, held_by: [], shortfalls: [{
       network_id: NETWORK_ID, asset_id: ASSET_ID, symbol: "USDT", queued: "125.500000", queued_count: 1, payable: "100.25", shortfall: "25.25",
     }] });
   }
   // A payout past the queue, or an asset the treasury can fund, is short of nothing.
   assert.deepEqual((await shortfallOf(consoleWith({ ownRows: shortOf("broadcast"), backend: treasuryOverview("1") }), merchant)).body,
-    { shortfalls: [], can_top_up: true, waiting_reason: null });
+    { shortfalls: [], can_top_up: true, waiting_reason: null, held_by: [] });
   assert.deepEqual((await shortfallOf(consoleWith({ ownRows: shortOf("queued"), backend: treasuryOverview("125.5") }), merchant)).body,
-    { shortfalls: [], can_top_up: true, waiting_reason: null });
+    { shortfalls: [], can_top_up: true, waiting_reason: null, held_by: [] });
+});
+
+// SEND-ANYWAY-WHERE-HELD: the transfers that hold a queued payout, from the release door's own list, for a reader of
+// treasury incidents (the balances key); without it they are unknown and not read, and a payout past the queue is held
+// by none.
+test("a queued payout's own read names the outside transfers that hold it, as the release door lists them", async () => {
+  const INCIDENT_ID = "0b6f2a1e-7c3d-4e5f-8a9b-0c1d2e3f4a5b";
+  const holder = { incident_id: INCIDENT_ID, tx_hash: "ab".repeat(32) };
+  const heldOf = (status: string) => (sql: string) => sql === HELD_BY_SQL ? [holder] : shortOf(status)(sql);
+  const reader = session("operator", ["withdrawals:show", "custom:balances.read"]);
+  const held = consoleWith({ ownRows: heldOf("queued"), backend: treasuryOverview("125.5") });
+  assert.deepEqual(((await shortfallOf(held, reader)).body as { held_by?: unknown }).held_by, [holder]);
+  assert.deepEqual(held.queries.find((query) => query.sql === HELD_BY_SQL)?.params, [PAYOUT_ID]);
+  const blind = consoleWith({ ownRows: heldOf("queued"), backend: treasuryOverview("125.5") });
+  assert.equal(((await shortfallOf(blind, session("auditor", ["withdrawals:show"]))).body as { held_by?: unknown }).held_by, null);
+  const sent = consoleWith({ ownRows: heldOf("broadcast"), backend: treasuryOverview("125.5") });
+  assert.deepEqual(((await shortfallOf(sent, reader)).body as { held_by?: unknown }).held_by, []);
+  for (const c of [blind, sent]) assert.ok(!c.queries.some((query) => query.sql === HELD_BY_SQL), "holders read for nobody");
 });
 
 // PAYOUT-HOLD-VISIBLE: the page names a hold no lane wrote down, read from the merchant API's waiting_reason.
@@ -484,8 +502,8 @@ test("the payout shortfall needs withdrawals:show, a payout id, and the balances
   assert.deepEqual([c.queries, c.requests], [[], []], "a refused read reached the database or the backend");
   // Unknown, not none: without the balances key the payable is not this session's to read; why it waits is.
   const blind = await shortfallOf(c, session("auditor", ["withdrawals:show", "custom:treasury.receive"]));
-  assert.deepEqual(blind.body, { shortfalls: null, can_top_up: true, waiting_reason: null });
-  assert.deepEqual(c.queries.map((query) => query.sql), [PAYOUT_SQL], "a blind read reached the balances");
+  assert.deepEqual(blind.body, { shortfalls: null, can_top_up: true, waiting_reason: null, held_by: null });
+  assert.deepEqual(c.queries.map((query) => query.sql), [PAYOUT_SQL], "a blind read reached the balances or the holders");
   assert.deepEqual(c.requests.map((request) => new URL(request.url).pathname), [`/api/v1/payouts/${PAYOUT_ID}`],
     "a blind read reached the treasury overview");
 

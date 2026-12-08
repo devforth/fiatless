@@ -23,8 +23,9 @@ import {
 } from "./twoFactor.js";
 import { SESSION_COLLECTION, SESSION_SQL } from "./sessionStore.js";
 import {
-  FIRST_PASSWORD_COOKIE, FIRST_PASSWORD_PATH, FIRST_PASSWORD_SQL, PASSWORD_CHANGE_REQUIRED, PASSWORD_MIN_LENGTH, PASSWORD_PATTERN,
-  SAME_PASSWORD, SET_PASSWORD_PAGE, SIGN_IN_ENDED,
+  FIRST_PASSWORD_COOKIE, FIRST_PASSWORD_EXPIRED, FIRST_PASSWORD_EXPIRES, FIRST_PASSWORD_PATH, FIRST_PASSWORD_SQL,
+  PASSWORD_CHANGE_REQUIRED, PASSWORD_MIN_LENGTH, PASSWORD_PATTERN, SAME_PASSWORD, SET_PASSWORD_PAGE, SIGN_IN_ENDED,
+  firstPasswordExpired,
 } from "./firstPassword.js";
 import { DEVICE_COOKIE, DEVICE_FOR, LOGIN_LIMIT_ACTOR } from "./loginLimit.js";
 import { initLiveUpdates } from "./api/live.js";
@@ -130,8 +131,9 @@ const sessionClient = {
     if (sql === FIRST_PASSWORD_SQL) {
       const [, hash, before, auditId, requestId] = params;
       const account = rowsOf("admin_users").find((candidate) => candidate.id === key);
-      if (!account || account[PASSWORD_CHANGE_REQUIRED] !== true || account.password_hash !== before) return { rows: [] };
-      Object.assign(account, { password_hash: hash, [PASSWORD_CHANGE_REQUIRED]: false });
+      if (!account || account[PASSWORD_CHANGE_REQUIRED] !== true || account.password_hash !== before ||
+        firstPasswordExpired(account)) return { rows: [] };
+      Object.assign(account, { password_hash: hash, [PASSWORD_CHANGE_REQUIRED]: false, [FIRST_PASSWORD_EXPIRES]: null });
       writes.push(`first password admin_users ${key}`);
       rowsOf("audit_events").push({
         id: auditId, actor_type: "admin_user", actor_id: account.email, action: "admin_console.admin_users.first_password_set",
@@ -1336,6 +1338,60 @@ test("a password set by anyone since the first sign-in ends it, and an account w
   const plain = await call("/login", { body: { username: other.email, password: PASSWORD, rememberMe: false } });
   assert.equal(plain.body.redirectTo, "/setup2fa");
   assert.ok(plain.cookies.get(PENDING) && !plain.cookies.has(FIRST));
+});
+
+// FIRST-PASSWORD: the printed password signs in for its day only; past it, neither a new sign-in nor a set-password page
+// opened before it takes it, and the account keeps its flag for the next start to print a new one.
+test("a printed first password that expired unused signs in no more, and a set begun before its end is refused", async () => {
+  const { AUTH, PENDING, FIRST } = await harness();
+  const first = await firstAccount();
+  row(first.id)[FIRST_PASSWORD_EXPIRES] = new Date(Date.now() + 60_000).toISOString();
+  const signIn = await call("/login", { body: { username: first.email, password: PASSWORD, rememberMe: false } });
+  assert.equal(signIn.body.redirectTo, SET_PASSWORD_PAGE, "a printed password inside its day");
+  const jar: Jar = new Map([[FIRST, signIn.cookies.get(FIRST)!]]);
+
+  row(first.id)[FIRST_PASSWORD_EXPIRES] = new Date(Date.now() - 1000).toISOString();
+  const set = await call(FIRST_PASSWORD_PATH, { body: { password: OWN_PASSWORD }, jar });
+  assert.deepEqual([set.status, set.body], [403, { error: FIRST_PASSWORD_EXPIRED }]);
+  assert.equal(row(first.id)[PASSWORD_CHANGE_REQUIRED], true);
+  assert.ok(await AdminForth.Utils.verifyPassword(PASSWORD, String(row(first.id).password_hash)));
+  const again = await call("/login", { body: { username: first.email, password: PASSWORD, rememberMe: false } });
+  assert.deepEqual([again.body.error, again.body.allowedLogin, again.body.redirectTo], [FIRST_PASSWORD_EXPIRED, false, undefined]);
+  assert.ok(!again.cookies.has(AUTH) && !again.cookies.has(PENDING) && !again.cookies.has(FIRST), "an expired password opened a step");
+  // Only a printed one ends: the same account with no deadline is still sent to set its own.
+  row(first.id)[FIRST_PASSWORD_EXPIRES] = null;
+  assert.equal((await call("/login", { body: { username: first.email, password: PASSWORD, rememberMe: false } })).body.redirectTo,
+    SET_PASSWORD_PAGE);
+});
+
+// CREATED-ACCOUNTS: the administrator knows the password they typed, so the account sets its own at its first sign-in,
+// as the first account does, then sets up a factor; a password set under Users ends a printed one's deadline.
+test("an account made under Users sets its own password at its first sign-in, and a password set there has no deadline", async () => {
+  const { AUTH, PENDING, FIRST } = await harness();
+  const jar = await sessionOf(await account("security_admin"));
+  const email = `made-${randomUUID().slice(0, 8)}@example.com`;
+  const made = await call("/create_record", {
+    jar, body: { resourceId: "admin_users", requiredColumnsToSkip: [], record: { email, role: "observer", password: PASSWORD } },
+  });
+  assert.equal(made.body.ok, true, JSON.stringify(made.body));
+  const created = rowsOf("admin_users").find((candidate) => candidate.email === email)!;
+  assert.deepEqual([created[PASSWORD_CHANGE_REQUIRED], created[FIRST_PASSWORD_EXPIRES] ?? null], [true, null]);
+  const signIn = await call("/login", { body: { username: email, password: PASSWORD, rememberMe: false } });
+  assert.deepEqual([signIn.body.redirectTo, signIn.cookies.has(PENDING), signIn.cookies.has(AUTH)], [SET_PASSWORD_PAGE, false, false]);
+  const own = await call(FIRST_PASSWORD_PATH, { body: { password: OWN_PASSWORD }, jar: new Map([[FIRST, signIn.cookies.get(FIRST)!]]) });
+  assert.deepEqual([own.status, own.body], [200, { ok: true }]);
+  assert.equal((await call("/login", { body: { username: email, password: OWN_PASSWORD, rememberMe: false } })).body.redirectTo,
+    "/setup2fa");
+
+  const printed = await firstAccount();
+  row(printed.id)[FIRST_PASSWORD_EXPIRES] = new Date(Date.now() - 1000).toISOString();
+  const reset = await call("/update_record", {
+    jar, body: { resourceId: "admin_users", recordId: printed.id, record: { password: "Admin-Set-4-Horse" } },
+  });
+  assert.equal(reset.body.ok, true, JSON.stringify(reset.body));
+  assert.deepEqual([row(printed.id)[FIRST_PASSWORD_EXPIRES], row(printed.id)[PASSWORD_CHANGE_REQUIRED]], [null, true]);
+  assert.equal((await call("/login", { body: { username: printed.email, password: "Admin-Set-4-Horse", rememberMe: false } })).body.redirectTo,
+    SET_PASSWORD_PAGE);
 });
 
 // The page keeps the route's rule: the same length and classes, a new-password field, the route it posts to.

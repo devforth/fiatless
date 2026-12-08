@@ -1,9 +1,10 @@
 <template>
-  <!-- A sign-in step (firstPassword.ts): the first password, printed to the log, only sets the account's own. -->
+  <!-- A sign-in step (firstPassword.ts): a first password, printed to the log or given by an administrator, only sets
+       the account's own. -->
   <main class="flex min-h-screen items-center justify-center p-4">
     <form class="set-password w-full max-w-[400px] space-y-4 rounded-xl border border-consoleLine p-6" @submit.prevent="submit">
       <h1 class="m-0 text-xl font-semibold text-consoleText">Set your password</h1>
-      <p class="s-muted m-0">The first password was shown in the log. Choose your own; then sign in with it and set up an authenticator app.</p>
+      <p class="s-muted m-0">You signed in with a first password. Choose your own; then sign in with it and set up an authenticator app.</p>
       <div>
         <label for="new-password" class="mb-1 block font-semibold text-consoleText">New password</label>
         <p id="new-password-rules" class="s-muted m-0 mb-2">At least 12 characters, with an uppercase letter, a lowercase letter and a digit.</p>

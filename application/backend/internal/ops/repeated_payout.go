@@ -79,18 +79,11 @@ func ReleaseRepeatedPayout(
 			TransactionID uuid.UUID `gorm:"column:chain_transaction_id"`
 			TxHash        string    `gorm:"column:tx_hash"`
 		}
+		// The payout page names these same transfers (migration 207), so its Send anyway button and this door agree.
 		if err := tx.Raw(`
-			SELECT DISTINCT incident.chain_transaction_id, landed.tx_hash
-			  FROM (SELECT incident.blockchain_id, incident.chain_asset_id, incident.chain_transaction_id`+
-			sqlfrag.RepeatIncidents+`) AS incident
-			  JOIN chain_transactions AS landed ON landed.id = incident.chain_transaction_id
-			 WHERE incident.blockchain_id = ? AND incident.chain_asset_id = ?
-			   AND public.withdrawal_transfer_movement(?, incident.chain_transaction_id) = 'paid'
-			   AND NOT EXISTS (SELECT 1 FROM repeated_payout_releases AS released
-			                    WHERE released.withdrawal_id = ?
-			                      AND released.chain_transaction_id = incident.chain_transaction_id)
-			 ORDER BY landed.tx_hash`, payout.BlockchainID, payout.ChainAssetID, request.WithdrawalID,
-			request.WithdrawalID).Scan(&outflows).Error; err != nil {
+			SELECT DISTINCT held.chain_transaction_id, held.tx_hash
+			  FROM public.payout_held_by(?) AS held
+			 ORDER BY held.tx_hash`, request.WithdrawalID).Scan(&outflows).Error; err != nil {
 			return fmt.Errorf("find the outflows that pay the payout: %w", err)
 		}
 		if len(outflows) == 0 {

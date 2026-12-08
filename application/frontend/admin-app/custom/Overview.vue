@@ -312,37 +312,41 @@ async function refresh() {
   loading.value = true;
   request = new AbortController();
   const read = readJSON(AbortSignal.any([request.signal, AbortSignal.timeout(15000)]));
-  await Promise.all([
-    canBalances.value && readBalances(read).then(
-      () => { balanceError.value = ""; },
-      () => { balanceError.value = rows.value.length ? "Could not read balances. Showing the previous read." : "Could not read balances."; },
-    ),
-    canPayouts.value && read("/overview/attention").then(
-      (body) => {
-        payouts.value = Array.isArray(body.withdrawals) ? body.withdrawals : [];
-        approval.value = body.approval && Number.isSafeInteger(body.approval.waiting) ? body.approval : null;
-        shortfalls.value = Array.isArray(body.shortfalls) ? body.shortfalls : null;
-        canTopUp.value = body.can_top_up === true;
-        attentionError.value = "";
-      },
-      () => { attentionError.value = "Could not read payouts."; },
-    ),
-    canBalances.value && read("/treasury-incidents").then(
-      (body) => { incidents.value = Array.isArray(body.incidents) ? body.incidents : []; incidentError.value = ""; },
-      () => { incidentError.value = "Could not read treasury incidents."; },
-    ),
-    canBalances.value && read("/treasury-bindings").then(
-      (body) => { bindings.value = Array.isArray(body.networks) ? body.networks : []; bindingError.value = ""; },
-      () => { bindingError.value = "Could not read the treasury bindings."; },
-    ),
-    canBalances.value && read("/set-aside-items").then(
-      (body) => { setAside.value = Array.isArray(body.items) ? body.items : []; setAsideError.value = ""; },
-      () => { setAsideError.value = "Could not read set-aside items."; },
-    ),
-  ]);
-  now.value = Date.now();
-  loading.value = false;
-  if (again) { again = false; void refresh(); }
+  // A success callback that throws must not leave loading set: every later refresh would only mark itself again.
+  try {
+    await Promise.all([
+      canBalances.value && readBalances(read).then(
+        () => { balanceError.value = ""; },
+        () => { balanceError.value = rows.value.length ? "Could not read balances. Showing the previous read." : "Could not read balances."; },
+      ),
+      canPayouts.value && read("/overview/attention").then(
+        (body) => {
+          payouts.value = Array.isArray(body.withdrawals) ? body.withdrawals : [];
+          approval.value = body.approval && Number.isSafeInteger(body.approval.waiting) ? body.approval : null;
+          shortfalls.value = Array.isArray(body.shortfalls) ? body.shortfalls : null;
+          canTopUp.value = body.can_top_up === true;
+          attentionError.value = "";
+        },
+        () => { attentionError.value = "Could not read payouts."; },
+      ),
+      canBalances.value && read("/treasury-incidents").then(
+        (body) => { incidents.value = Array.isArray(body.incidents) ? body.incidents : []; incidentError.value = ""; },
+        () => { incidentError.value = "Could not read treasury incidents."; },
+      ),
+      canBalances.value && read("/treasury-bindings").then(
+        (body) => { bindings.value = Array.isArray(body.networks) ? body.networks : []; bindingError.value = ""; },
+        () => { bindingError.value = "Could not read the treasury bindings."; },
+      ),
+      canBalances.value && read("/set-aside-items").then(
+        (body) => { setAside.value = Array.isArray(body.items) ? body.items : []; setAsideError.value = ""; },
+        () => { setAsideError.value = "Could not read set-aside items."; },
+      ),
+    ]);
+    now.value = Date.now();
+  } finally {
+    loading.value = false;
+    if (again) { again = false; void refresh(); }
+  }
 }
 
 // Latest on its own: a payments read costs seconds at airdrop scale, so a scanner's tick never asks for it.

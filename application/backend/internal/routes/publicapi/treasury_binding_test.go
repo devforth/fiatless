@@ -200,8 +200,21 @@ func TestTheStartOverDoorAnswersEachRefusalByItsCode(t *testing.T) {
 	halts = append(halts, derivedHalt(network, derivedTron))
 	mismatch := execute(t, handler.StartOver, rebindRequest(t, network.String(),
 		body("Binding test", consoleRow("Binding test"))))
+	// A block of the network that a table outside the purge references: its code, never a 500.
+	block := uuid.New()
+	testutil.MustExec(t, db, `
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, 40, ?, ?, now(), 'canonical')`, block, network, strings.Repeat("ab", 32), strings.Repeat("cd", 32))
+	testutil.MustExec(t, db, `CREATE SCHEMA elsewhere`)
+	testutil.MustExec(t, db, `CREATE TABLE elsewhere.kept (block_id uuid REFERENCES public.chain_blocks (id))`)
+	testutil.MustExec(t, db, `INSERT INTO elsewhere.kept VALUES (?)`, block)
+	referenced := execute(t, handler.StartOver, rebindRequest(t, network.String(),
+		body("binding test", consoleRow("binding test"))))
+	if !strings.Contains(referenced.Body.String(), "chain_blocks") {
+		t.Fatalf("a refused purge names no table: %s", referenced.Body)
+	}
 	for response, code := range map[*httptest.ResponseRecorder]string{
-		notHalted: "network_not_halted", mismatch: "typed_name_mismatch",
+		notHalted: "network_not_halted", mismatch: "typed_name_mismatch", referenced: "rows_still_referenced",
 	} {
 		var refused refusalBody
 		if response.Code != http.StatusConflict || json.Unmarshal(response.Body.Bytes(), &refused) != nil ||

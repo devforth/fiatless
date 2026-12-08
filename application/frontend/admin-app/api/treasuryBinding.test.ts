@@ -159,7 +159,8 @@ test("the name is typed back trimmed, and a banner names only halted networks", 
 });
 
 test("each refusal reads in plain words, and an unknown one keeps the backend's", () => {
-  for (const code of ["network_not_halted", "typed_name_mismatch", "rebind_pending_restart", "payout_in_flight", "network_busy"]) {
+  for (const code of ["network_not_halted", "typed_name_mismatch", "rebind_pending_restart", "payout_in_flight", "network_busy",
+    "rows_still_referenced"]) {
     const text = startOverRefusal(409, { error: { code, message: "backend words" } });
     assert.ok(!text.includes("backend words") && !text.includes("[object Object]"), `${code}: ${text}`);
   }

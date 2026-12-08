@@ -35,7 +35,7 @@ import { auditSources } from "./consoleAudit.js";
 import { registerAssistantHomeTool } from "./api/assistantHome.js";
 import { initLiveUpdates, liveTopicAuth, type LiveRelay } from "./api/live.js";
 import { randomBytes } from "node:crypto";
-import { bootstrapAdminUser, generateBootstrapPassword } from "./bootstrapAdmin.js";
+import { DROP_EXPIRED_FIRST_SQL, bootstrapAdminUser, generateBootstrapPassword } from "./bootstrapAdmin.js";
 import { CONSOLE_PORT, DEFAULT_DOCS_URL, DEVELOPMENT_BACKEND_URL, readAdminRuntimeConfig, withoutJit } from "./runtimeAdmission.js";
 import { checkDatabase } from "./databasePreflight.js";
 import {
@@ -409,8 +409,17 @@ async function startAdminApp(): Promise<void> {
     console.error(`Could not seed the ${failure.name} role: ${failure.error}`);
   }
 
+  const accounts = admin.resource("admin_users");
   await bootstrapAdminUser({
-    users: admin.resource("admin_users"),
+    users: {
+      count: () => accounts.count(),
+      create: (record) => accounts.create(record),
+      dropExpiredFirst: async () => {
+        const dropped = (await accounts.dataConnector.client.query(DROP_EXPIRED_FIRST_SQL, [])).rows.length > 0;
+        if (dropped) console.log("The first console password expired unused: its account is made again with a new one.");
+        return dropped;
+      },
+    },
     environment: process.env,
     hashPassword: AdminForth.Utils.generatePasswordHash,
     generatePassword: () => generateBootstrapPassword((size) => randomBytes(size)),

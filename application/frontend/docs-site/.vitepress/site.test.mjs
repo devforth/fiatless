@@ -126,7 +126,8 @@ test('operator facts join the merchant facts, and a name in both files fails', a
 
 test('every alert group needs its page, and a summary shows its labels by name', () => {
   const page = render(inputs())['operate/reference/alerts.md']
-  assert.match(page, /\[FiatlessTargetDown\]\(\/operate\/alerts\/readiness#fiatlesstargetdown\)/)
+  // Relative, to the page's .md: the site and GitHub both resolve it.
+  assert.match(page, /\[FiatlessTargetDown\]\(\.\.\/alerts\/readiness\.md#fiatlesstargetdown\)/)
   assert.match(page, /the replica `<instance>`\./)
   assert.match(page, /`<value>` is always one/)
   assert.doesNotMatch(page, /outbox_backlog/)

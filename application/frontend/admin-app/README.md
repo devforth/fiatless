@@ -40,7 +40,10 @@ included, sets one up at its next sign-in.
 
 A new or changed password needs at least 12 characters, with an uppercase
 letter, a lowercase letter and a digit. A shorter one set earlier still signs
-in until it is changed.
+in until it is changed. A first password, the one the first start prints or
+one an administrator gave a new account under Users, only sets the account's
+own at its first sign-in. The printed one stops working 24 hours after it was
+printed if nobody used it, and a start after that prints a new one.
 
 Wrong passwords slow sign-in down. A browser that completed a sign-in to the
 account in the last 30 days is never held by guesses made elsewhere. Any other
@@ -74,7 +77,7 @@ The screen speaks the operator's words; the code and the database keep older nam
 | Cases | `/cases` | `outbound_reconciliation_cases`, `outbound_canonical_reorg_cases`, `deposit_gaps`, `treasury_incidents`, `unrequested_arrival_incidents` | `deposit-gaps/*`, `treasury-incidents/*`, `unrequested-arrivals` | `/admin/deposit-gaps/*`, `/admin/transactions/*` |
 | Outgoing (a Cases tab) | `/cases?tab=outgoing` | `outbound_reconciliation_cases`, `outbound_canonical_reorg_cases` | — | — |
 | Set-aside item, Return | `custom:lane_items.return` | `lane_item_quarantine` | `set-aside-items/*` | — |
-| Set your password (a sign-in step) | `/set-password` (`firstPassword.ts`) | `admin_users.password_change_required` | `/admin/adminapi/v1/first-password` | — |
+| Set your password (a sign-in step) | `/set-password` (`firstPassword.ts`) | `admin_users.password_change_required`, `first_password_expires_at` | `/admin/adminapi/v1/first-password` | — |
 | Prices | `/rates` | `market_rate_source_states`, `market_rate_observations` | `rates`, `rates/sources` | `/rates`, `/admin/rates/sources` |
 | Webhooks | `/webhooks` | (the backend's) | `webhooks/*` | `/webhook-endpoints/*`, `/webhook-deliveries/*` |
 | Payout approval | `/payout-approval` | (the backend's) | `payout-approval` | `/admin/payout-approval` |

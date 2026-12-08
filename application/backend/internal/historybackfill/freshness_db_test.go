@@ -3,6 +3,7 @@ package historybackfill_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -116,7 +117,7 @@ func TestAWalletWithNoFloorIsUsedBeforeWithoutAskingTheNode(t *testing.T) {
 	}
 }
 
-// A node that cannot answer spends nothing, names itself on the first wallet and stops the network's pass.
+// A node that cannot answer spends nothing, names itself in the pass's error and stops the network's pass.
 func TestAProbeThatWaitsSpendsNothingAndStopsThePass(t *testing.T) {
 	t.Parallel()
 	f := newEnrollmentFixture(t)
@@ -127,12 +128,15 @@ func TestAProbeThatWaitsSpendsNothingAndStopsThePass(t *testing.T) {
 	}
 	waiting := historybackfill.BackPressure("history_test_node_unavailable", errors.New("no answer"))
 	probe := &scriptedProbe{verdicts: map[string]error{f.address(t, first): waiting, f.address(t, second): waiting}}
+	var passErr error
 	for range 3 {
-		_, _ = f.probedEnqueuer(t, probe).EnqueueExistingWallets(context.Background(), f.db, []uuid.UUID{f.blockchainID}, 10)
+		_, passErr = f.probedEnqueuer(t, probe).EnqueueExistingWallets(context.Background(), f.db, []uuid.UUID{f.blockchainID}, 10)
 	}
 	state := f.state(t, first)
-	if state.SyncStatus != "pending" || state.Attempts != 0 || state.Error == nil {
-		t.Fatalf("the waited wallet = %+v, want pending, charged nothing, its wait named", state)
+	if state.SyncStatus != "pending" || state.Attempts != 0 || passErr == nil ||
+		!strings.Contains(passErr.Error(), "history_test_node_unavailable") {
+		t.Fatalf("the waited wallet = %+v after a pass that failed with %v, want pending, charged nothing, its wait named",
+			state, passErr)
 	}
 	if len(probe.asked) != 3 {
 		t.Fatalf("three passes asked the node %d times, want once each: a waiting node answers no other wallet", len(probe.asked))

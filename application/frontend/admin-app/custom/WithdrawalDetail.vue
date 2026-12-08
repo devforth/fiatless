@@ -70,8 +70,15 @@
                 On-chain record
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 6l6 6-6 6" /></svg>
               </RouterLink>
+              <!-- The transfer to check before either door: a row of its own, the two doors after it. -->
+              <p v-for="held in heldBy" :key="held.incident_id" class="m-0 flex basis-full flex-wrap items-center gap-2">
+                <span class="s-muted">Held by</span>
+                <CopyValue :value="held.tx_hash" :shown="shortAddress(held.tx_hash)" what="transaction hash" />
+                <span class="s-muted">on {{ row.network }}</span>
+                <RouterLink to="/cases?tab=treasury" class="s-link">Its case</RouterLink>
+              </p>
               <FailPayout v-if="mayFail && (offersFailPayout(record) || setAside)" :withdrawal-id="String(record.id)" :amount="`${amount.exact} ${symbol}`.trim()" @failed="load" @changed="load" />
-              <ReasonDoor v-if="setAside && can(core.adminUser, RELEASE_PAYOUT_DOOR)" label="Send anyway" title="Send this payout?"
+              <ReasonDoor v-if="heldBy.length && can(core.adminUser, RELEASE_PAYOUT_DOOR)" label="Send anyway" title="Send this payout?"
                 :path="`/withdrawals/${encodeURIComponent(String(record.id))}/release`" :facts="releaseFacts" :note="RELEASE_NOTE"
                 confirm="Send payout" done="Released: its lane sends it next" @done="load" />
             </div>
@@ -99,7 +106,7 @@ import ProgressDots from "./ProgressDots.vue";
 import StatusMark from "./StatusMark.vue";
 import { can } from "./can";
 import { consoleReply } from "./shared/api";
-import { EXPLORER_TX_ANNOTATION } from "./addressDisplay";
+import { EXPLORER_TX_ANNOTATION, shortAddress } from "./addressDisplay";
 import { formatAssetAmount } from "./exactDecimal";
 import { FAIL_PAYOUT_DOOR, offersFailPayout } from "./failPayout";
 import { APPROVE_PAYOUT_DOOR } from "./payoutApproval";
@@ -135,9 +142,10 @@ const canTopUp = ref(false);
 const coinId = ref("");
 // Why a queued payout waits, as the backend reads it (the same route); null while unread or nothing holds it.
 const waitingReason = ref<string | null>(null);
-// Waiting for an operator: Fail payout, and Send anyway for one an outside transfer seemed to pay (the backend refuses
-// any other).
+// Waiting for an operator: Fail payout.
 const setAside = computed(() => record.value?.status === "queued" && waitingReason.value === "needs_operator");
+// The outside transfers that hold this queued payout, as Send anyway's door reads them: only these draw it.
+const heldBy = ref<{ incident_id: string; tx_hash: string }[]>([]);
 // Waiting for an operator has other causes too, so the note says which payout this is for.
 const RELEASE_NOTE = "Only for a payout a transfer made outside Fiatless seemed to pay: send it once you checked on chain that " +
   "the transfer paid something else; if it paid this payout, fail it instead. A wrong send pays twice.";
@@ -179,6 +187,7 @@ async function readShortfall(payout: Row) {
   if (payout.status !== "queued") {
     short.value = null;
     waitingReason.value = null;
+    heldBy.value = [];
     return;
   }
   try {
@@ -187,9 +196,11 @@ async function readShortfall(payout: Row) {
     short.value = Array.isArray(body?.shortfalls) ? body.shortfalls[0] ?? null : null;
     canTopUp.value = body?.can_top_up === true;
     waitingReason.value = typeof body?.waiting_reason === "string" ? body.waiting_reason : null;
+    heldBy.value = Array.isArray(body?.held_by) ? body.held_by : [];
   } catch {
     short.value = null;
     waitingReason.value = null;
+    heldBy.value = [];
   }
   if (short.value && canTopUp.value && !coinId.value && can(core.adminUser, "custom:reference.read")) {
     try {

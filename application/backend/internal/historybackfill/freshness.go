@@ -105,9 +105,7 @@ func settleFreshness(tx *gorm.DB, subject enrollmentSubject, verdict error) erro
 	}
 	if _, err := subject.row().update(tx, `history_sync_status = 'completed',
 		    history_sync_completed_at = ?,
-		    history_enrollment_attempts = 0,
-		    history_enrollment_error = NULL,
-		    history_enrollment_error_at = NULL`, []any{historyTime(now)}, now,
+		    history_enrollment_attempts = 0`, []any{historyTime(now)}, now,
 		"history_sync_status = 'pending'"); err != nil {
 		return fmt.Errorf("certify deposit wallet %s as fresh: %w", subject.id, err)
 	}

@@ -269,6 +269,7 @@ export const SERVER_ONLY_FIELDS: readonly { readonly resourceId: string; readonl
   { resourceId: "admin_users", column: "password_hash" },
   { resourceId: "admin_users", column: "twofa_secret" },
   { resourceId: "admin_users", column: "password_change_required" },
+  { resourceId: "admin_users", column: "first_password_expires_at" },
 ];
 
 export function resourceKey(resourceId: string, action: ResourceAction): PermissionKey {

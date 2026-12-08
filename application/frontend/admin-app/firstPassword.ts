@@ -1,13 +1,17 @@
-// SC-6: the first account's password is printed to the container log, or sits in the environment. A sign-in with it
-// only chooses the account's own password; the authenticator is set up at the sign-in with the new one.
+// SC-6: the first account's password is printed to the container log or sits in the environment, and an account made
+// under Users holds the password an administrator chose. A sign-in with it only chooses the account's own password;
+// the authenticator is set up at the sign-in with the new one. A printed one stops signing in after a day unused.
 
 import { randomUUID } from "node:crypto";
 import AdminForth from "adminforth";
 import type { BeforeLoginConfirmationFunction, IAdminForth, IHttpServer } from "adminforth";
 import { auditSource } from "./consoleAudit.js";
 
-/** admin_users column (migration 199): true while the account holds the password it was created with at first start. */
+/** admin_users column (migration 199): true while the account holds the password it was created with. */
 export const PASSWORD_CHANGE_REQUIRED = "password_change_required";
+
+/** admin_users column (migration 207): when the password the console printed stops signing in; NULL if none was. */
+export const FIRST_PASSWORD_EXPIRES = "first_password_expires_at";
 
 /** The sign-in step's page, without the console chrome, and its route under /adminapi/v1. */
 export const SET_PASSWORD_PAGE = "/set-password";
@@ -26,11 +30,14 @@ export const PASSWORD_PATTERN = {
 
 export const SIGN_IN_ENDED = "This sign-in has ended. Sign in again.";
 export const SAME_PASSWORD = "Choose a password other than the first one.";
+export const FIRST_PASSWORD_EXPIRED = "This first password expired unused. Restart the console to print a new one.";
 
-// Only while the flag stands, under the password the sign-in checked, with its audit row: two tabs cannot both set one.
+// Only while the flag stands and a printed password is unexpired, under the password the sign-in checked, with its
+// audit row: two tabs cannot both set one.
 export const FIRST_PASSWORD_SQL = `WITH changed AS (
-  UPDATE public.admin_users SET password_hash = $2, password_change_required = false
+  UPDATE public.admin_users SET password_hash = $2, password_change_required = false, first_password_expires_at = NULL
    WHERE id = $1 AND password_change_required AND password_hash = $3
+     AND (first_password_expires_at IS NULL OR first_password_expires_at > now())
   RETURNING id, email, role)
 INSERT INTO public.audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, request_id, source_ip, user_agent)
 SELECT $4::uuid, 'admin_user', changed.email, 'admin_console.admin_users.first_password_set', 'admin_user', changed.id::text,
@@ -48,6 +55,12 @@ export function newPasswordRefusal(password: unknown): string | null {
 const requiresChange = (account: unknown): boolean =>
   Boolean((account as Record<string, unknown> | null | undefined)?.[PASSWORD_CHANGE_REQUIRED]);
 
+/** A printed first password past its time; one nobody printed never expires, and an unreadable time has expired. */
+export function firstPasswordExpired(account: unknown, now = Date.now()): boolean {
+  const at = (account as Record<string, unknown> | null | undefined)?.[FIRST_PASSWORD_EXPIRES];
+  return at !== null && at !== undefined && !(Date.parse(String(at)) > now);
+}
+
 /** A keyed fingerprint of the account's password hash (twoFactor.ts credentialOf): the cookie's payload is readable. */
 export type Credential = (account: unknown) => string | null;
 
@@ -55,6 +68,7 @@ export type Credential = (account: unknown) => string | null;
 export function firstPasswordStep(credentialOf: Credential): BeforeLoginConfirmationFunction {
   return async (input) => {
     if (!input || !requiresChange(input.adminUser.dbUser)) return { body: {} };
+    if (firstPasswordExpired(input.adminUser.dbUser)) return { error: FIRST_PASSWORD_EXPIRED, body: { allowedLogin: false } };
     // No response to carry the cookie: refused, never passed on to the second factor's step.
     if (!input.extra?.response) return { error: SIGN_IN_ENDED, body: { allowedLogin: false } };
     const value = input.adminforth.auth.issueJWT(
@@ -88,6 +102,10 @@ export function firstPasswordEndpoint(adminforth: IAdminForth, credentialOf: Cre
         credentialOf(account) !== pending?.credential) {
         response.setStatus(403);
         return { error: SIGN_IN_ENDED };
+      }
+      if (firstPasswordExpired(account)) {
+        response.setStatus(403);
+        return { error: FIRST_PASSWORD_EXPIRED };
       }
       const password = (body as { password?: unknown } | undefined)?.password;
       const refusal = newPasswordRefusal(password) ??

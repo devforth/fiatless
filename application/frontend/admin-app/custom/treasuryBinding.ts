@@ -88,6 +88,7 @@ const REFUSALS: Record<string, string> = {
   rebind_pending_restart: `Already started over. ${RESTART_STEP}`,
   payout_in_flight: "Nothing changed: a payout or sweep here is not finished. Let it finish under the seed that signed it, or fail it, first.",
   network_busy: "Nothing changed: another write held this network's rows. Try again.",
+  rows_still_referenced: "Nothing changed: another table still points at this network's rows. Remove what points at them, then try again.",
 };
 
 export function startOverRefusal(status: number, body: unknown): string {

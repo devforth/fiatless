@@ -52,10 +52,10 @@ func TestEveryStartOverRefusalReachesTheRefusalRecord(t *testing.T) {
 		testutil.MustExec(t, f.db, `INSERT INTO elsewhere.kept VALUES (?)`, block)
 		var traced []error
 		_, err := f.rebindTraced(t, &traced)
-		var refused *pgconn.PgError
-		if !errors.As(err, &refused) || refused.ConstraintName != "start_over_rows_still_referenced" ||
+		var refused *RebindRefusal
+		if !errors.As(err, &refused) || refused.Code != RebindRowsReferenced ||
 			!strings.Contains(refused.Message, "chain_blocks") {
-			t.Fatalf("err = %v, want the purge refused naming chain_blocks", err)
+			t.Fatalf("err = %v, want the door's refusal naming chain_blocks", err)
 		}
 		requireTraced(t, traced, "start_over_rows_still_referenced")
 		if got := f.state(t); got != unboundState {

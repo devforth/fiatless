@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"fiatless/internal/applog"
 	"fiatless/internal/dbclock"
 
 	"github.com/google/uuid"
@@ -124,9 +125,11 @@ func (e *EnrollmentEnqueuer) enrollNetwork(
 		}
 		boundary, err := e.freezeBoundary(tx, network)
 		if err != nil {
-			if _, _, waiting := enrollmentFailureCode(err); waiting {
-				// The network sits out this pass: named on its first wallet for the operator, charged nothing.
-				return recordEnrollmentFailure(tx, candidates[0].subject, err, DefaultEnrollmentMaxAttempts)
+			if code, _, waiting := enrollmentFailureCode(err); waiting {
+				// The network sits out this pass, charged nothing: named in the log, never on a wallet row.
+				applog.L().Info("history enrollment waits", "blockchain_id", network, "code", code,
+					"wallets", len(candidates))
+				return nil
 			}
 			return err
 		}
@@ -297,33 +300,22 @@ func reenrollMainWalletsBehindTheManifest(
 
 func recordEnrollmentFailure(tx *gorm.DB, subject enrollmentSubject, cause error, maxAttempts int) error {
 	code, retryable, waiting := enrollmentFailureCode(cause)
+	if waiting {
+		// Charged nothing: the wallet stays pending, and the pass that waits names why in its own error.
+		return nil
+	}
 	message := enrollmentFailureMessage
 	var safe *SafeError
 	if errors.As(cause, &safe) && safe != nil && strings.TrimSpace(safe.PublicMessage) != "" {
 		message = strings.TrimSpace(safe.PublicMessage)
 	}
-	detail := cause.Error()
-	if len(detail) > 500 {
-		detail = detail[:500]
-	}
 	now, err := dbclock.Wall(tx)
 	if err != nil {
 		return err
 	}
-	if waiting {
-		// Named for the operator, charged nothing: the wallet stays pending until the scanner catches up.
-		if _, err := subject.row().update(tx, `history_enrollment_error = ?,
-			    history_enrollment_error_at = clock_timestamp()`, []any{detail}, now,
-			"history_sync_status = 'pending'"); err != nil {
-			return fmt.Errorf("record history enrollment wait for %s %s: %w", subject.table, subject.id, err)
-		}
-		return nil
-	}
 	if _, err := subject.row().update(tx, `history_enrollment_attempts =
 			    CASE WHEN ? OR history_enrollment_attempts + 1 >= ? THEN 0
 			         ELSE history_enrollment_attempts + 1 END,
-		    history_enrollment_error = ?,
-		    history_enrollment_error_at = clock_timestamp(),
 		    history_sync_status =
 			    CASE WHEN ? OR history_enrollment_attempts + 1 >= ? THEN 'failed'
 			         ELSE history_sync_status END,
@@ -335,7 +327,6 @@ func recordEnrollmentFailure(tx *gorm.DB, subject enrollmentSubject, cause error
 			         ELSE history_sync_failure_message END`,
 		[]any{
 			!retryable, maxAttempts,
-			detail,
 			!retryable, maxAttempts,
 			!retryable, maxAttempts, code,
 			!retryable, maxAttempts, message,
@@ -423,10 +414,8 @@ func resetEnrollmentBudget(tx *gorm.DB, subject enrollmentSubject) error {
 	if err != nil {
 		return err
 	}
-	if _, err := subject.row().update(tx, `history_enrollment_attempts = 0,
-		    history_enrollment_error = NULL,
-		    history_enrollment_error_at = NULL`, nil, now,
-		"(history_enrollment_attempts <> 0 OR history_enrollment_error IS NOT NULL)"); err != nil {
+	if _, err := subject.row().update(tx, `history_enrollment_attempts = 0`, nil, now,
+		"history_enrollment_attempts <> 0"); err != nil {
 		return fmt.Errorf("reset history enrollment budget for %s %s: %w", subject.table, subject.id, err)
 	}
 	return nil

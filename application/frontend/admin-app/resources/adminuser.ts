@@ -155,9 +155,17 @@ export default {
       showIn: { all: false },
     },
     {
-      // Set at first start only (bootstrapAdmin.ts); a sign-in with that password only sets a new one (firstPassword.ts).
+      // Set at first start (bootstrapAdmin.ts) and on create below; a sign-in with that password only sets a new one
+      // (firstPassword.ts).
       name: "password_change_required",
       type: AdminForthDataTypes.BOOLEAN,
+      backendOnly: true,
+      showIn: { all: false },
+    },
+    {
+      // A printed first password's end (bootstrapAdmin.ts); a password set here was never printed.
+      name: "first_password_expires_at",
+      type: AdminForthDataTypes.DATETIME,
       backendOnly: true,
       showIn: { all: false },
     },
@@ -207,6 +215,8 @@ export default {
         record.password_hash = await AdminForth.Utils.generatePasswordHash(
           record.password
         );
+        // The administrator knows this password: like the first account's, it only sets the account's own.
+        record.password_change_required = true;
         return { ok: true };
       },
     },
@@ -270,6 +280,8 @@ export default {
           updates.password_hash = await AdminForth.Utils.generatePasswordHash(
             updates.password
           );
+          // The printed first password is gone, so is its deadline.
+          updates.first_password_expires_at = null;
         }
         return { ok: true };
       },

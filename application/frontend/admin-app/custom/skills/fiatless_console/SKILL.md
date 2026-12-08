@@ -34,7 +34,7 @@ The treasury's address for one coin on one network, to top the treasury up: choo
 Money customers sent to their deposit addresses, newest first: search by customer, filter by status (Pending, Confirming, Confirmed), network, asset and time. A confirming row shows its count, such as "Confirming 2/6". A payment opens a panel with its transaction and confirmations. Nothing to press.
 
 ## Payouts (/admin/resource/withdrawals)
-Payouts from the treasury: search by reference, filter by status (To approve, Queued, Signing, Sent, Confirming, Confirmed, Failed) and network. New payout opens /admin/resource/withdrawals/create. The Hold sends switch holds every send, payouts, sweeps and gas top-ups, for a backup or a drill: payouts still queue, each queued one says Sends are on hold, and nothing leaves until it is switched back. A payout's page says why it waits or failed, offers Approve and Reject for one that waits for approval, Top up when the treasury is short, Fail payout for one that can never be paid, and Send anyway for one an outside transfer seemed to pay, once checked on chain that the transfer paid something else.
+Payouts from the treasury: search by reference, filter by status (To approve, Queued, Signing, Sent, Confirming, Confirmed, Failed) and network. New payout opens /admin/resource/withdrawals/create. The Hold sends switch holds every send, payouts, sweeps and gas top-ups, for a backup or a drill: payouts still queue, each queued one says Sends are on hold, and nothing leaves until it is switched back. A payout's page says why it waits or failed, offers Approve and Reject for one that waits for approval, Top up when the treasury is short, Fail payout for one that can never be paid, and Send anyway beside the outside transfer that seemed to pay it (named with its case), once checked on chain that the transfer paid something else.
 
 ## Customers (/admin/resource/deposit_wallets)
 One row per customer id and deposit address, with its network and status: Ready, Syncing, or Failed with its reason. A customer's page shows the address and the newest payments. Nothing to press.
@@ -121,7 +121,7 @@ Each button needs one permission. The seeded roles hold them as below; security_
 - A network's scanner halted: its page shows it under Needs attention, and Clear halt names when it stopped and why; once the cause is fixed, clear it. A seed that derives another treasury is the red banner instead.
 - An EVM payout waiting as `rpc_estimate_failed` may be priced above its network's fee limits: it goes out once fees fall, or raise the limits with Change on the network's page; that applies when the api restarts.
 - A merchant's server missed events: Webhooks, Deliveries, filtered by status or event; Send again on the delivery.
-- A new teammate: Users, Invite, with a role; Roles sets what each role may do.
+- A new teammate: Users, Invite, with a role and a first password; their first sign-in only sets their own, the next sets up an authenticator app. Roles sets what each role may do.
 
 # Payouts
 

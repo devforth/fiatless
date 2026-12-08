@@ -31,7 +31,7 @@ curl -sS "$FIATLESS_URL/api/v1/wallets" \
 
 | Field | Type | Note |
 |---|---|---|
-| `data` | [Wallet](/api/wallets#getwallet)[] |  |
+| `data` | [Wallet](wallets.md#getwallet)[] |  |
 | `page` | object |  |
 | `page.next_cursor` | string or null |  |
 | `page.has_more` | boolean |  |

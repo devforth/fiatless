@@ -44,6 +44,8 @@ export interface AdminBootstrapRecord {
   role: string;
   // SC-6: its first sign-in only sets the account's own password (firstPassword.ts).
   password_change_required: true;
+  // A printed password signs in for FIRST_PASSWORD_HOURS; one from the environment was never printed.
+  first_password_expires_at: string | null;
 }
 
 export interface AdminBootstrapUsers {
@@ -52,7 +54,17 @@ export interface AdminBootstrapUsers {
     ok: boolean;
     error?: string;
   }>;
+  /** Removes the only account if its printed password expired unused (DROP_EXPIRED_FIRST_SQL); true when it did. */
+  dropExpiredFirst?(): Promise<boolean>;
 }
+
+export const FIRST_PASSWORD_HOURS = 24;
+
+// The only account, while its printed password expired unused: one statement, so an account made meanwhile keeps it.
+export const DROP_EXPIRED_FIRST_SQL = `DELETE FROM public.admin_users AS account
+ WHERE account.password_change_required AND account.first_password_expires_at <= now()
+   AND (SELECT count(*) FROM public.admin_users) = 1
+RETURNING account.id`;
 
 export interface BootstrapAdminOptions {
   users: AdminBootstrapUsers;
@@ -139,7 +151,8 @@ export function describeGeneratedCredential(email: string, password: string): st
     `  email:    ${email}`,
     `  password: ${password}`,
     "  Shown this once and never again: the database keeps only its hash. It signs in once, to set your",
-    "  own password; the next sign-in sets up an authenticator app. ADMINFORTH_BOOTSTRAP_EMAIL and",
+    "  own password; the next sign-in sets up an authenticator app. Unused, it stops working in",
+    `  ${FIRST_PASSWORD_HOURS} hours, and a start after that prints a new one. ADMINFORTH_BOOTSTRAP_EMAIL and`,
     "  ADMINFORTH_BOOTSTRAP_PASSWORD choose it instead.",
     "═".repeat(72),
     "",
@@ -157,7 +170,8 @@ export async function bootstrapAdminUser({
   if (!Number.isSafeInteger(userCount) || userCount < 0) {
     throw new Error("AdminForth returned an invalid admin user count.");
   }
-  if (userCount > 0) {
+  // A printed password nobody used is dead after its day: the start makes its account again, as on an empty table.
+  if (userCount > 1 || (userCount === 1 && !(await users.dropExpiredFirst?.()))) {
     return { status: "existing", userCount };
   }
 
@@ -178,6 +192,7 @@ export async function bootstrapAdminUser({
     // security_admin holds *, so the first account reaches every door, including ones added later.
     role: "security_admin",
     password_change_required: true,
+    first_password_expires_at: generated ? new Date(Date.now() + FIRST_PASSWORD_HOURS * 3_600_000).toISOString() : null,
   });
   if (!creation?.ok) {
     throw new Error(

@@ -492,7 +492,8 @@ func TestExistingWalletEnrollmentRollsBackBadCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A stale scanner clears by itself: the pass fails nothing and spends no attempt, but names the reason.
+	// A stale scanner clears by itself: the pass fails nothing and spends no attempt, but names the reason in the log.
+	logs := captureNetworkLog(t, fixture.blockchainID)
 	result, err := existingWalletEnqueuer(t, fixture.blockchainID).EnqueueExistingWallets(
 		context.Background(), fixture.db, []uuid.UUID{fixture.blockchainID}, 1,
 	)
@@ -502,17 +503,15 @@ func TestExistingWalletEnrollmentRollsBackBadCheckpoint(t *testing.T) {
 	if result != (historybackfill.ExistingWalletEnrollmentResult{Remaining: 1}) {
 		t.Fatalf("bad-checkpoint result = %#v", result)
 	}
-	var enrollment struct {
-		Attempts int
-		Error    *string
-	}
-	if err := fixture.db.Raw(`SELECT history_enrollment_attempts AS attempts, history_enrollment_error AS error
-		FROM deposit_wallets WHERE id = ?`, fixture.walletID).Scan(&enrollment).Error; err != nil {
+	var attempts int
+	if err := fixture.db.Raw(`SELECT history_enrollment_attempts FROM deposit_wallets WHERE id = ?`,
+		fixture.walletID).Scan(&attempts).Error; err != nil {
 		t.Fatal(err)
 	}
-	if enrollment.Attempts != 0 || enrollment.Error == nil ||
-		!strings.Contains(*enrollment.Error, "history_checkpoint_unavailable") {
-		t.Fatalf("bad-checkpoint enrollment = %+v, want no attempt spent and the reason named", enrollment)
+	if attempts != 0 || !strings.Contains(logs.String(), `msg="history enrollment waits"`) ||
+		!strings.Contains(logs.String(), "code=history_checkpoint_unavailable") {
+		t.Fatalf("bad-checkpoint enrollment spent %d attempts and logged %q, want none and the reason named", attempts,
+			logs.String())
 	}
 	var jobs, assets int64
 	fixture.db.Model(&models.HistoryBackfillJob{}).Where("deposit_wallet_id = ?", fixture.walletID).Count(&jobs)

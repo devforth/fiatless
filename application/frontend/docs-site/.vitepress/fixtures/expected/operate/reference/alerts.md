@@ -10,11 +10,11 @@ Every rule in [alert-rules.yml](/operate/downloads/alert-rules.yml), linked to t
 
 | Alert | Severity | For | Summary |
 |---|---|---|---|
-| [FiatlessTargetDown](/operate/alerts/readiness#fiatlesstargetdown) | `page` | `5m` | Prometheus cannot scrape the replica `<instance>`. |
-| [Watchdog](/operate/alerts/readiness#watchdog) | `watchdog` |  | The pipeline is alive; `<value>` is always one. |
+| [FiatlessTargetDown](../alerts/readiness.md#fiatlesstargetdown) | `page` | `5m` | Prometheus cannot scrape the replica `<instance>`. |
+| [Watchdog](../alerts/readiness.md#watchdog) | `watchdog` |  | The pipeline is alive; `<value>` is always one. |
 
 ## Webhooks
 
 | Alert | Severity | For | Summary |
 |---|---|---|---|
-| [OutboxNotDraining](/operate/alerts/webhooks#outboxnotdraining) | `page` | `10m` | The outbox is not draining \| integrators wait. |
+| [OutboxNotDraining](../alerts/webhooks.md#outboxnotdraining) | `page` | `10m` | The outbox is not draining \| integrators wait. |

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -647,6 +648,90 @@ func TestDatabaseRoleBoundaryLetsTheConsoleReplaceOnlyAFirstPassword(t *testing.
 	own := account(false)
 	if got := replace(own, "first-hash"); got != 0 || state(own) != "first-hash/false/0" {
 		t.Fatalf("an account's own password was replaced through the first-password step: %d rows, state %s", got, state(own))
+	}
+	// FIRST-PASSWORD: a printed one inside its day is replaced and its deadline goes with it; past it, nothing moves.
+	printed := func(expires string) uuid.UUID {
+		id := account(true)
+		testutil.MustExec(t, db, `UPDATE admin_users SET first_password_expires_at = now() + ?::interval WHERE id = ?`,
+			expires, id)
+		return id
+	}
+	deadline := func(id uuid.UUID) string {
+		var got string
+		if err := db.Raw(`SELECT coalesce(first_password_expires_at::text, 'none') FROM admin_users WHERE id = ?`, id).
+			Scan(&got).Error; err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	inside := printed("1 hour")
+	if got := replace(inside, "first-hash"); got != 1 || state(inside) != "own-hash/false/1" || deadline(inside) != "none" {
+		t.Fatalf("a printed password inside its day: %d rows, state %s, deadline %s", got, state(inside), deadline(inside))
+	}
+	expired := printed("-1 second")
+	if got := replace(expired, "first-hash"); got != 0 || state(expired) != "first-hash/true/0" || deadline(expired) == "none" {
+		t.Fatalf("an expired printed password was replaced: %d rows, state %s", got, state(expired))
+	}
+}
+
+// FIRST-PASSWORD: the console's start drop (bootstrapAdmin.ts DROP_EXPIRED_FIRST_SQL), as its own login: it removes the
+// only account while that account's printed password expired unused, and nothing else, so the start makes it again.
+func TestDatabaseRoleBoundaryDropsOnlyAnExpiredPrintedFirstAccount(t *testing.T) {
+	t.Parallel()
+	source, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "admin-app", "bootstrapAdmin.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	statement := regexp.MustCompile("(?s)\nexport const DROP_EXPIRED_FIRST_SQL = `([^`]*)`;").FindSubmatch(source)
+	if statement == nil {
+		t.Fatal("bootstrapAdmin.ts no longer holds DROP_EXPIRED_FIRST_SQL as a literal")
+	}
+	db := testutil.NewPostgresDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	console, err := pgx.Connect(ctx, testutil.PostgresRoleDSN(t, db, testutil.PostgresAdminRole))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer console.Close(context.Background())
+
+	for _, test := range []struct {
+		name     string
+		accounts []string // password_change_required/deadline of each account, the first one asked about
+		dropped  bool
+	}{
+		{"the only account, its printed password expired", []string{"true/-1 second"}, true},
+		{"the only account, its printed password inside its day", []string{"true/1 hour"}, false},
+		{"the only account, a password nobody printed", []string{"true/"}, false},
+		{"the only account, its own password", []string{"false/-1 second"}, false},
+		{"beside another account", []string{"true/-1 second", "false/"}, false},
+	} {
+		testutil.MustExec(t, db, `DELETE FROM admin_users`)
+		for _, spec := range test.accounts {
+			required, deadline, _ := strings.Cut(spec, "/")
+			testutil.MustExec(t, db, `INSERT INTO admin_users (id, email, password_hash, role, password_change_required,
+				first_password_expires_at) VALUES (gen_random_uuid(), gen_random_uuid()::text || '@example.com', 'hash',
+				'security_admin', ?, now() + nullif(?, '')::interval)`, required == "true", deadline)
+		}
+		rows, err := console.Query(ctx, string(statement[1]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		removed := 0
+		for rows.Next() {
+			removed++
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			t.Fatalf("%s: %v", test.name, err)
+		}
+		var left int
+		if err := db.Raw(`SELECT count(*) FROM admin_users`).Scan(&left).Error; err != nil {
+			t.Fatal(err)
+		}
+		if want := map[bool]int{true: 1, false: 0}[test.dropped]; removed != want || left != len(test.accounts)-want {
+			t.Fatalf("%s: removed %d, %d left, want %d removed", test.name, removed, left, want)
+		}
 	}
 }
 

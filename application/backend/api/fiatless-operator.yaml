@@ -458,8 +458,10 @@ paths:
         halted nor reset (`network_not_halted`), `typed_name` is not the network's name as
         shown (`typed_name_mismatch`), it is already started over
         (`rebind_pending_restart`), a payout or sweep on it is not finished
-        (`payout_in_flight`), or another write held its rows too long
-        (`network_busy`).
+        (`payout_in_flight`), another write held its rows too long
+        (`network_busy`), or another table still references its rows
+        (`rows_still_referenced`; the message names the tables whose rows
+        stay).
 
         Send the `typed_name`, a `reason` and the id of the audit event the
         console recorded for the person, a few minutes ago at most, for this
@@ -497,7 +499,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: The call was refused; `error.code` is `network_not_halted`, `typed_name_mismatch`, `rebind_pending_restart`, `payout_in_flight` or `network_busy`.
+          description: The call was refused; `error.code` is `network_not_halted`, `typed_name_mismatch`, `rebind_pending_restart`, `payout_in_flight`, `network_busy` or `rows_still_referenced`.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'

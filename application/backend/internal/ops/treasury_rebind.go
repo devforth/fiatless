@@ -25,6 +25,7 @@ const (
 	RebindPendingRestart    = "rebind_pending_restart"
 	RebindPayoutInFlight    = "payout_in_flight"
 	RebindNetworkBusy       = "network_busy"
+	RebindRowsReferenced    = "rows_still_referenced"
 )
 
 const (
@@ -238,6 +239,11 @@ func databaseRefusal(step string, err error) error {
 	if errors.As(err, &refused) {
 		if refusal, ok := rebindRefusals[refused.ConstraintName]; ok {
 			return &refusal
+		}
+		// The database names the tables whose rows something outside the purge still references.
+		if refused.ConstraintName == "start_over_rows_still_referenced" {
+			return &RebindRefusal{Code: RebindRowsReferenced, Message: refused.Message + "; nothing changed: " +
+				"remove what references them, then start over"}
 		}
 		if refused.Code == "55P03" || refused.Code == "40P01" {
 			return &RebindRefusal{Code: RebindNetworkBusy, Message: "another write on this network held its rows; " +

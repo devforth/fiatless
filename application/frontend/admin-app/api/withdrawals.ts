@@ -83,12 +83,16 @@ const OWN_ADDRESS_SQL = `
 
 export const PAYOUT_SQL = `SELECT blockchain_id, chain_asset_id, status FROM public.withdrawals WHERE id = $1 AND kind = 'payout'`;
 
+// The transfers made outside Fiatless that hold a queued payout: the Send anyway door's own list (migration 207).
+export const HELD_BY_SQL = `SELECT held.incident_id, held.tx_hash FROM public.payout_held_by($1) AS held`;
+
 export function initWithdrawalsApi(app: express.Application, admin: AdminForth, mode: AdminRuntimeMode) {
   const query = async (sql: string, params: unknown[] = []) =>
     (await admin.resource("wallets").dataConnector.client.query(sql, params)).rows as Row[];
 
-  // A queued payout's own page says why it waits, as the merchant API reads it, and what its asset's queue is short, as
-  // Home does; the shortfall is unknown (null) without the balances key, and so is a reason the backend did not answer.
+  // A queued payout's own page says why it waits, as the merchant API reads it, and, as Home does, what its asset's
+  // queue is short and which outside transfers hold it (treasury incidents); both are unknown (null) without the
+  // balances key, and so is a reason the backend did not answer.
   route(app, admin, {
     method: "get", path: "/withdrawals/:id/shortfall", key: "withdrawals:show",
     parse: (req) => (isUuid(req.params?.id) ? { ok: true, value: req.params.id } : refused("Not a payout id")),
@@ -105,12 +109,13 @@ export function initWithdrawalsApi(app: express.Application, admin: AdminForth, 
           return null;
         });
         if (!sessionCan(req.adminUser, "custom:balances.read")) {
-          res.json({ shortfalls: null, can_top_up: canTopUp, waiting_reason: waiting });
+          res.json({ shortfalls: null, can_top_up: canTopUp, waiting_reason: waiting, held_by: null });
           return;
         }
+        const heldBy = payout.status !== "queued" ? [] : await query(HELD_BY_SQL, [id]);
         const shortfalls = payout.status !== "queued" ? [] : (await readShortfalls(query)).filter((item) =>
           item.network_id === payout.blockchain_id && item.asset_id === payout.chain_asset_id);
-        res.json({ shortfalls, can_top_up: canTopUp, waiting_reason: waiting });
+        res.json({ shortfalls, can_top_up: canTopUp, waiting_reason: waiting, held_by: heldBy });
       } catch (error: unknown) {
         // DB and backend errors can name columns, roles and hosts: log the cause, answer with a state.
         console.error(`payout shortfall failed: ${error instanceof Error ? error.message : String(error)}`);

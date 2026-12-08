@@ -672,9 +672,7 @@ func liveTables(f *liveFixture) []liveTable {
 			bookkeeping: &liveWrite{"an enrollment retry", runtime, func(t *testing.T, tx *gorm.DB) {
 				write(t, tx, 1, `
 					UPDATE deposit_wallets
-					   SET history_enrollment_attempts = history_enrollment_attempts + 1,
-					       history_enrollment_error = 'history provider unavailable',
-					       history_enrollment_error_at = clock_timestamp(), updated_at = clock_timestamp()
+					   SET history_enrollment_attempts = history_enrollment_attempts + 1, updated_at = clock_timestamp()
 					 WHERE id = ?`, f.depositID)
 			}},
 		},
