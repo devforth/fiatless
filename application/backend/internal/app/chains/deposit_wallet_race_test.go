@@ -73,7 +73,8 @@ func TestTwoRacingWalletCreationsNeverShareAnIndex(t *testing.T) {
 		t.Fatal("the first creation never reserved an index")
 	}
 	go create("race-loser-" + uuid.NewString())
-	awaitBlockedInsert(t, db, "wallet_meta")
+	// Parked on the lock of the seed's deposit counter, which every network on the seed shares.
+	awaitBlockedInsert(t, db, "fiatless:deposit_index")
 	releaseOnce()
 
 	addresses := map[string]bool{}

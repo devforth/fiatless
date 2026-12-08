@@ -14,6 +14,10 @@ A halted network issues no new address: `createWallet` answers `409` with `netwo
 | The same `Idempotency-Key` and body | The first response again, not a second address. The key is optional |
 | Each asset is `active` and allows `deposit` on that network | Otherwise `422` with `asset_unavailable` |
 
+An address is issued to one customer only. EVM networks that share the install's seed give one address at an index, so
+your customer's address on one of them is no other customer's on another; a payment sent to it on the wrong EVM network
+is not credited to anyone, and the operator recovers it by hand.
+
 On Bitcoin every address has the install's one type: `p2tr` (the default) or `bech32` (P2WPKH). `listNetworks` names it as the network's `address_type`. A legacy (P2PKH) address is never issued: its signature does not commit to the coin's amount, so a lying node could make the install pay the difference as fee. Payouts to legacy addresses work as usual.
 
 ::: warning

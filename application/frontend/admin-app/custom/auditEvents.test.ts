@@ -93,7 +93,7 @@ test("every action a writer records falls in exactly one filter group", () => {
     "blockchain.sweep_interval",
     "sweep.canonical_reorg_timed_out", "coin.create", "coin.rate_sources",
     "chain_sync_checkpoint.clear_halt", "chain_sync_checkpoint.reanchor", "chain_signer_binding.bind", "chain_signer_binding.start_over",
-    "deposit_index.recovery_floor",
+    "deposit_index.recovery_floor", "deposit_index.raise",
     "ledger.chain_effects.reversed", "ledger.adjustment", "history.resume", "confirmation_policy.configure",
     "rate_source.configure", "rate_source.recover", "treasury.count", "treasury.recovery_outflow_recorded", "recovery.opened",
     "deposit_gap.credit", "deposit_gap.credit_reversed", "deposit_gap.superseded",

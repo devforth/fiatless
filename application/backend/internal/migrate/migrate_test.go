@@ -500,6 +500,13 @@ func TestTheRunnerAppliesTheShippedMigrationsToAnEmptyDatabase(t *testing.T) {
 	if got := value[int](t, dsn, `SELECT count(*) FROM public.schema_definitions`); got != len(set.Definitions) || got == 0 {
 		t.Fatalf("schema_definitions records %d definitions, want the %d shipped", got, len(set.Definitions))
 	}
+	// The api reads it before it starts, as fiatless_runtime.
+	if !value[bool](t, dsn, `SELECT has_table_privilege('fiatless_runtime', 'public.schema_definitions', 'SELECT')`) {
+		t.Fatal("fiatless_runtime may not read schema_definitions, so the api cannot compare its definitions")
+	}
+	if drift := checked(t, dsn, set); drift.Refuses() || drift.String() != "" {
+		t.Fatalf("a fresh install's definitions differ from the shipped ones: %s", drift)
+	}
 	// The baseline's evidence guard passes the seeded role, the shipped settings and the runner's own records.
 	mustMigrate(t, dsn, schemahead.Migrations, "down", "-all")
 	if got := value[int](t, dsn, `SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind IN

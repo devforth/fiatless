@@ -243,6 +243,13 @@ func TestTheSpentCoinsDoorRefusesWithoutAForeignConfirmedSpend(t *testing.T) {
 			case tc.code != "" && (!errors.As(err, &refusal) || refusal.Code != tc.code):
 				t.Fatalf("door = %v, want %s", err, tc.code)
 			}
+			// The helper's own rule, for any caller that does not ask bitcoin_payout_paid_by first.
+			if tc.code == ops.SpentPayoutPaid {
+				if got := f.scalar(t, `SELECT COALESCE(public.bitcoin_payout_coin_spender(?, ?), '-')`, f.withdrawalID,
+					f.blockchainID); got != "-" {
+					t.Fatalf("bitcoin_payout_coin_spender names %s, which paid the payout: no spend elsewhere", got)
+				}
+			}
 			if got := f.scalar(t, `
 				SELECT w.status || '/' || (SELECT count(*) FROM withdrawal_reservations
 				                            WHERE withdrawal_id = w.id AND status = 'active')

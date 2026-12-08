@@ -153,6 +153,16 @@ could have signed a permit for any of its addresses. A permit used later moves t
 address then shows **Ledger counts more** ([DepositGapsOpen](../alerts/deposits.md#depositgapsopen)) and the treasury
 **Spent outside Fiatless**. Generate every seed fresh and offline ([Custody](../security/custody.md)).
 
+### One seed on several networks {#one-seed}
+
+Every EVM network derives its customer addresses at `m/44'/60'/0'/0/<index>`, so networks given the same seed hand out
+the same address at an index. Such networks keep one counter: an index, and so an address, goes to one customer
+whichever of them asked, and a payment sent to that address on another of them credits nobody. It is not read there:
+the coins stay at the address, whose key the seed holds, until you move them by hand and settle with the customer.
+[`raise-deposit-index`](../reference/cli.md#raise-deposit-index) and
+[`recovery-index-floor`](../reference/cli.md#recovery-index-floor) raise the counter of every network on the seed and
+path at once. A network on a seed of its own keeps its own counter.
+
 ## A node on another chain {#chain-id-stop}
 
 At every start each network asks its node `eth_chainId` and is left out when the answer is not its chain:

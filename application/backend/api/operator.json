@@ -135,6 +135,28 @@
             ]
           },
           {
+            "name": "raise-deposit-index",
+            "description": "Hand out the network's next deposit address above this index, and on every network that derives from the same seed and path (EVM networks on one seed), whose addresses at an index are one address: for a seed that handed out addresses before this install. It only raises. During a point-in-time recovery use recovery-index-floor.",
+            "flags": [
+              {
+                "flag": "-network <uuid>",
+                "meaning": "network id"
+              },
+              {
+                "flag": "-index <n>",
+                "meaning": "the highest index handed out or used on the seed"
+              },
+              {
+                "flag": "-operator <name>",
+                "meaning": "who is accountable"
+              },
+              {
+                "flag": "-reason <text>",
+                "meaning": "where the number comes from"
+              }
+            ]
+          },
+          {
             "name": "approve-xrpl-issuer",
             "description": "State that this deployment will hold an XRPL issuer's paper. Required before any of that issuer's currencies can be admitted.",
             "flags": [
@@ -364,7 +386,7 @@
           },
           {
             "name": "recovery-index-floor",
-            "description": "Hand out the network's next deposit address above this index, so no address issued after the point is issued again.",
+            "description": "Hand out the network's next deposit address above this index, and on every network that derives from the same seed and path, so no address issued after the point is issued again.",
             "flags": [
               {
                 "flag": "-network <uuid>",

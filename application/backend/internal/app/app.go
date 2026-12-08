@@ -80,6 +80,9 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 		return nil, err
 	}
 	applog.L().Info("database connection established")
+	if err := refuseForeignDefinitions(ctx, database); err != nil {
+		return nil, err
+	}
 
 	repos := repositories.NewRepositories(database)
 	if err := initDatabaseVariables(ctx, repos); err != nil {

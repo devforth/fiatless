@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"fiatless/internal/repositories"
 	"fiatless/internal/sqlfrag"
 
 	"github.com/google/uuid"
@@ -133,6 +134,9 @@ func runRecoveryIndexFloor(ctx context.Context, db *gorm.DB, output io.Writer, a
   (the restored database had handed out up to %d)
   audit event: %s
 `, floor.BlockchainID, floor.IndexFloor, floor.RestoredLastIndex, floor.AuditEventID)
+	for _, network := range floor.Sharing {
+		fmt.Fprintf(output, "  and on chain %s, which derives from the same seed and path\n", network)
+	}
 	return nil
 }
 
@@ -476,15 +480,15 @@ func printIndexFloors(tx *gorm.DB, hold RecoveryHold, out io.Writer) error {
 		Floor    *int64    `gorm:"column:index_floor"`
 		SetBy    string    `gorm:"column:set_by"`
 	}
+	// The counter its seed and path share: what any network on them handed out.
 	if err := tx.Raw(`
-		SELECT meta.blockchain_id, blockchain.name, max(meta.last_index) AS issued,
+		SELECT meta.blockchain_id, blockchain.name, `+repositories.SharedLastIndex("meta.blockchain_id")+` AS issued,
 		       floor.restored_last_index, floor.index_floor, COALESCE(audit.actor_id, '') AS set_by
 		  FROM wallet_meta AS meta
 		  JOIN blockchains AS blockchain ON blockchain.id = meta.blockchain_id
 		  LEFT JOIN recovery_index_floors AS floor
 		    ON floor.hold_id = ? AND floor.blockchain_id = meta.blockchain_id
 		  LEFT JOIN audit_events AS audit ON audit.id = floor.audit_event_id
-		 GROUP BY meta.blockchain_id, blockchain.name, floor.restored_last_index, floor.index_floor, audit.actor_id
 		 ORDER BY blockchain.name`, hold.ID).Scan(&networks).Error; err != nil {
 		return fmt.Errorf("read the deposit indexes: %w", err)
 	}

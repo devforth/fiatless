@@ -372,6 +372,50 @@ func TestAnAddressOfTheOldSeedAndARebindNeverBothCommit(t *testing.T) {
 	}
 }
 
+// The start-over door purges the network first, so only a direct caller of the re-bind meets money the ledger counts:
+// the old treasury's balance would stay counted where the new seed can never move it.
+func TestARebindRefusesWhileTheLedgerCountsMoneyOnTheNetwork(t *testing.T) {
+	f := newRebindFixture(t)
+	rebind := func(tx *gorm.DB) error {
+		audit := uuid.New()
+		if err := tx.Exec(`
+			INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
+			VALUES (?, 'system', 'rebind-test', 'chain_signer_binding.rebind', 'blockchain', ?, '{}'::jsonb, now())`,
+			audit, f.network.String()).Error; err != nil {
+			return err
+		}
+		return tx.Exec(`SELECT public.rebind_chain_signer_binding(?, 'local', 'bip44', 195, ?, ?, 'rebind-test', ?, ?)`,
+			f.network, reboundTreasury, reboundPath, rebindReason, audit).Error
+	}
+	// Premise: with nothing counted the same call re-binds.
+	premise := f.db.Begin()
+	if err := rebind(premise); err != nil {
+		t.Fatalf("a re-bind of a network whose ledger counts nothing: %v", err)
+	}
+	premise.Rollback()
+
+	account, audit := uuid.New(), uuid.New()
+	testutil.MustExec(t, f.db, `INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status, metadata)
+		VALUES (?, ?, ?, 'active', '{}'::jsonb)`, account, f.network, f.asset)
+	testutil.MustExec(t, f.db, `
+		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
+		VALUES (?, 'system', 'rebind-test', 'balance.seed', 'ledger_account', ?, '{}'::jsonb, now())`,
+		audit, account.String())
+	testutil.MustExec(t, f.db, `
+		INSERT INTO ledger_postings (id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role,
+			source_type, audit_event_id, created_by, effective_at, created_at)
+		VALUES (?, ?, ?, ?, 'credit', 100, 'adjustment', 'operator_adjustment', ?, 'rebind-test', now(), now())`,
+		uuid.New(), account, f.network, f.asset, audit)
+	var err error
+	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		err = runtime.Transaction(rebind)
+	})
+	testutil.RequireRefusal(t, err, "55000", "rebind_refused_ledger_counts_money", "a re-bind while the ledger counts")
+	if got := f.state(t); got != unboundState {
+		t.Fatalf("a refused re-bind changed %s", got)
+	}
+}
+
 // The trigger keeps the binding immutable outside the door: an update needs this transaction's revision recording it.
 func TestTheTreasuryBindingChangesOnlyWithItsRevision(t *testing.T) {
 	f := newRebindFixture(t)

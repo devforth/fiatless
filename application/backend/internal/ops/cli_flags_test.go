@@ -44,10 +44,11 @@ func TestEveryCommandRefusesAStrayWord(t *testing.T) {
 	}
 }
 
-// The commands that took -chain take -network, and an old script's -chain is refused with the new name.
+// The commands that took -chain take -network, as a new one does, and an old script's -chain is refused with the new
+// name.
 func TestAnOldChainFlagIsRefusedWithItsNewName(t *testing.T) {
 	renamed := []string{"approve-xrpl-issuer", "reanchor", "evm-untraceable-pass", "solana-unreadable-check",
-		"recovery-record-outflow", "recovery-index-floor"}
+		"recovery-record-outflow", "recovery-index-floor", "raise-deposit-index"}
 	for _, command := range usageCommands(t) {
 		if command == "migrate" {
 			continue

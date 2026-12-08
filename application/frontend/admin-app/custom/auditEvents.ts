@@ -136,6 +136,7 @@ const LABELS: Record<string, string> = {
   "chain_signer_binding.start_over": "Started a network over",
   "admin_console.treasury.start_over": "Started a network over",
   "deposit_index.recovery_floor": "Raised the deposit index",
+  "deposit_index.raise": "Raised the deposit index",
   "history.resume": "Resumed the history walk",
   "ledger.chain_effects.reversed": "Reversed ledger effects",
   "ledger.chain_effects.reapplied": "Reapplied ledger effects",

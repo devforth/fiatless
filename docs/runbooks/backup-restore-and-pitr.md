@@ -172,7 +172,10 @@ The service or tool restores a database. What Fiatless needs around it:
    ([production-deploy-and-rollback.md](production-deploy-and-rollback.md#deploy)
    step 4), or start the image that ran at the recovery point. `migration
    stream is dirty` means the point fell inside a migrate job: restore to a
-   point before the job started or after it finished.
+   point before the job started or after it finished. It also compares the
+   functions, views and triggers the `migrate` job recorded with the ones the
+   image ships: one missing or of another text answers 503 naming it, and the
+   api refuses to start on it, until the image's own `migrate` job has run.
 4. **Declare the restore before the api starts, after every restore.** With
    the image's own environment, and the time the restore tool restored to:
 
@@ -380,7 +383,10 @@ statistics as the schema owner
    `wallet_meta.last_index`, the highest `index` among the api's
    `deposit address issued` log lines for that `blockchain_id`, or your
    merchants' records. The next address is handed out above it; a floor at
-   the restored index says nothing was handed out after the point.
+   the restored index says nothing was handed out after the point. Networks
+   that derive from the same seed and path (EVM networks on one seed) hand out
+   one address at an index and keep one counter, so a floor on one is the
+   floor of each, and `n` is the highest index any of them handed out.
 4. **`recovery-accept`.** It refuses, naming what is left, until every scanner
    has read the blocks of the first 5 minutes after the recovery opened, past
    a Tron payout's validity window of 60 seconds: every scanner of a chain

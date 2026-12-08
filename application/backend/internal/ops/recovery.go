@@ -1068,9 +1068,12 @@ type RecoveryIndexFloor struct {
 	RestoredLastIndex int64
 	IndexFloor        int64
 	AuditEventID      uuid.UUID
+	// The other networks on its seed and path: one counter, so the floor is theirs too.
+	Sharing []uuid.UUID
 }
 
-// recovery-index-floor: the next deposit address on the network is handed out above the floor, never again below it.
+// recovery-index-floor: the next deposit address on the network, and on every network that shares its seed and path,
+// is handed out above the floor, never again below it.
 func SetRecoveryIndexFloor(
 	ctx context.Context, db *gorm.DB, request SetRecoveryIndexFloorRequest,
 ) (RecoveryIndexFloor, error) {
@@ -1092,12 +1095,11 @@ func SetRecoveryIndexFloor(
 		if err != nil {
 			return err
 		}
-		var issued []int64
-		if err := tx.Raw(`SELECT last_index FROM wallet_meta WHERE blockchain_id = ? ORDER BY id FOR UPDATE`,
-			request.BlockchainID).Scan(&issued).Error; err != nil {
-			return fmt.Errorf("lock the network's deposit index: %w", err)
+		counters, current, err := lockSharedDepositCounters(tx, request.BlockchainID)
+		if err != nil {
+			return err
 		}
-		if len(issued) == 0 {
+		if counters == nil {
 			return &RecoveryRefusal{Code: RecoveryNoDepositAddresses, Message: fmt.Sprintf(
 				"network %s hands out no deposit addresses here: nothing to raise", request.BlockchainID)}
 		}
@@ -1108,34 +1110,45 @@ func SetRecoveryIndexFloor(
 			return fmt.Errorf("read the network's floor: %w", err)
 		}
 		// An earlier floor already raised last_index, so it is the bound either way.
-		current := slices.Max(issued)
 		floor.RestoredLastIndex = current
 		if len(restored) == 1 {
 			floor.RestoredLastIndex = restored[0]
 		}
 		if request.Index < current {
 			return &RecoveryRefusal{Code: RecoveryFloorBelow, Message: fmt.Sprintf(
-				"index %d is below what this network has handed out or a floor already set; set -index %d or "+
-					"higher (that index says nothing was handed out after the point)", request.Index, current)}
+				"index %d is below what this network, or one on its seed and path, has handed out or a floor "+
+					"already set; set -index %d or higher (that index says nothing was handed out after the point)",
+				request.Index, current)}
 		}
-		if floor.AuditEventID, err = recordAuditTx(tx, auditEntry{
-			Operator: operator, Action: "deposit_index.recovery_floor", TargetType: "blockchain",
-			TargetID: request.BlockchainID.String(), Before: map[string]any{"last_index": current},
-			After:    map[string]any{"last_index": request.Index},
-			Metadata: map[string]any{"reason": request.Reason, "recovery_id": hold.ID.String()},
-		}); err != nil {
-			return err
+		for _, counter := range counters {
+			audit, err := recordAuditTx(tx, auditEntry{
+				Operator: operator, Action: "deposit_index.recovery_floor", TargetType: "blockchain",
+				TargetID: counter.BlockchainID.String(), Before: map[string]any{"last_index": counter.LastIndex},
+				After:    map[string]any{"last_index": request.Index},
+				Metadata: map[string]any{"reason": request.Reason, "recovery_id": hold.ID.String()},
+			})
+			if err != nil {
+				return err
+			}
+			if counter.BlockchainID == request.BlockchainID {
+				floor.AuditEventID = audit
+			} else {
+				floor.Sharing = append(floor.Sharing, counter.BlockchainID)
+			}
+			if err := tx.Exec(`UPDATE wallet_meta SET last_index = GREATEST(last_index, ?) WHERE blockchain_id = ?`,
+				request.Index, counter.BlockchainID).Error; err != nil {
+				return fmt.Errorf("raise the deposit index: %w", err)
+			}
+			if err := tx.Exec(`
+				INSERT INTO recovery_index_floors (hold_id, blockchain_id, restored_last_index, index_floor, audit_event_id)
+				VALUES (?, ?, ?, ?, ?)
+				ON CONFLICT (hold_id, blockchain_id) DO UPDATE
+				   SET index_floor = EXCLUDED.index_floor, audit_event_id = EXCLUDED.audit_event_id`,
+				hold.ID, counter.BlockchainID, current, request.Index, audit).Error; err != nil {
+				return fmt.Errorf("record the network's floor: %w", err)
+			}
 		}
-		if err := tx.Exec(`UPDATE wallet_meta SET last_index = GREATEST(last_index, ?) WHERE blockchain_id = ?`,
-			request.Index, request.BlockchainID).Error; err != nil {
-			return fmt.Errorf("raise the deposit index: %w", err)
-		}
-		return tx.Exec(`
-			INSERT INTO recovery_index_floors (hold_id, blockchain_id, restored_last_index, index_floor, audit_event_id)
-			VALUES (?, ?, ?, ?, ?)
-			ON CONFLICT (hold_id, blockchain_id) DO UPDATE
-			   SET index_floor = EXCLUDED.index_floor, audit_event_id = EXCLUDED.audit_event_id`,
-			hold.ID, request.BlockchainID, floor.RestoredLastIndex, request.Index, floor.AuditEventID).Error
+		return nil
 	})
 	if err != nil {
 		return RecoveryIndexFloor{}, err

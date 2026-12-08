@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -27,6 +28,7 @@ import (
 	chainsolana "fiatless/internal/chainsync/solana"
 	chaintron "fiatless/internal/chainsync/tron"
 	chainxrpl "fiatless/internal/chainsync/xrpl"
+	"fiatless/internal/migrate"
 	sweep_routes "fiatless/internal/routes/sweeps"
 	"fiatless/internal/tasks"
 )
@@ -263,10 +265,37 @@ func (p *readinessProbe) checkSchema(ctx context.Context) readinessCheckResult {
 			}
 		}
 	}
-	return readinessCheckResult{
-		Name: "schema", Status: checkOK,
-		Detail: fmt.Sprintf("%d required capabilities present", len(requiredSchemaCapabilities)),
+	drift, err := definitionDrift(ctx, p.db)
+	if err != nil {
+		return logAndFail("schema", "the applied functions, views and triggers are unreadable", err)
 	}
+	if drift.Refuses() {
+		return readinessCheckResult{
+			Name: "schema", Status: checkFailed,
+			Detail: "the database's functions, views and triggers are not this binary's (" + drift.String() +
+				"): run this release's fiatless migrate",
+		}
+	}
+	detail := fmt.Sprintf("%d required capabilities present", len(requiredSchemaCapabilities))
+	if len(drift.Unknown) > 0 {
+		detail += "; definitions this binary does not ship: " + strings.Join(drift.Unknown, ", ")
+	}
+	return readinessCheckResult{Name: "schema", Status: checkOK, Detail: detail}
+}
+
+// The migrations this binary ships, read once.
+var shippedSchema = sync.OnceValues(func() (migrate.Set, error) { return migrate.Load(schemahead.Migrations) })
+
+func definitionDrift(ctx context.Context, db *gorm.DB) (migrate.Drift, error) {
+	shipped, err := shippedSchema()
+	if err != nil {
+		return migrate.Drift{}, err
+	}
+	pool, err := db.DB()
+	if err != nil {
+		return migrate.Drift{}, err
+	}
+	return shipped.Check(ctx, pool)
 }
 
 // Elapsed times come from the database: a drifting container clock would call a live lane stale.

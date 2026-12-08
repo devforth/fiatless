@@ -1051,8 +1051,11 @@ no creation floor is judged the same. An operator decides:
 - move its coins with the key, outside Fiatless, or leave them; the treasury
   Count covers a balance that reaches the treasury;
 - give the customer a new address: an install that started on a seed with
-  used addresses keeps handing them out, so raise `wallet_meta.last_index`
-  past the used indexes, or move to a fresh seed.
+  used addresses keeps handing them out, so raise the next index past the used
+  ones with `fiatless raise-deposit-index -network <uuid> -index <highest used>
+  -operator <you> -reason "<where that number comes from>"`, which raises every
+  network that derives from the same seed and path too and records an audit
+  row for each, or move to a fresh seed.
 
 ```sql
 SELECT id, blockchain_id, external_id, history_sync_failure_code

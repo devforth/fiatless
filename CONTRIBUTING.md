@@ -149,7 +149,10 @@ as its migrate job, and the suite's template is built by it too. The directory h
   `definitions/triggers/<name>.sql`. After the versioned step, `fiatless migrate` applies each definition whose
   file changed or whose object is gone, functions first, and drops one no longer shipped; `schema_definitions`
   records what it applied. A file holds no transaction control, a function or view is `CREATE OR REPLACE`, and a
-  trigger is dropped before its file runs. Grants and comments on the object belong in its file: before a changed
+  trigger is dropped before its file runs. The api compares `schema_definitions` with the definitions it ships, name and
+  checksum: one missing or of another text fails `/readyz` and refuses the api's start, naming it, unless the schema's
+  version is newer than the api's (a rollback, whose newer definitions serve it); one it does not ship is named and
+  allowed. Grants and comments on the object belong in its file: before a changed
   function or view file runs, `fiatless migrate` clears the ones an earlier file gave it, as `CREATE OR REPLACE` would
   keep them.
 

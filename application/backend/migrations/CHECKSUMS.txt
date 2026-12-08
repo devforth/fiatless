@@ -11,7 +11,7 @@
 # live in the repository's history, and a comment that names a version below 208 means one of them. A database they
 # migrated is recreated, not upgraded: fiatless migrate refuses a version this binary does not ship.
 #
-# The NEXT repair starts at version 209.
+# The NEXT repair starts at version 210.
 #
 # A new versioned migration takes that version with its .up.sql and .down.sql, adds both lines below and moves the
 # line above, in one commit:
@@ -21,3 +21,5 @@
 # The format is plain sha256sum output, so `sha256sum -c CHECKSUMS.txt` also works.
 664929b9b676be4721da61d25527ad95540c0c2d5d1c4aaf03f1e33b9c40c447  208_baseline.down.sql
 58e75c98f517112dacf65f2ad3e2390ff20d0bfd55f5e0465b728302c97205f5  208_baseline.up.sql
+6462a28863f07daaa2b0b2888e69068bf1143beafd28428f39e0ddc47ed3c26f  209_an_address_history_covers_what_it_accepts_and_a_seed_issues_each_index_once.down.sql
+4bd7d0b5f9206150791c2ef841bd2e4190109d16bf53caae564cef5eca1c2fba  209_an_address_history_covers_what_it_accepts_and_a_seed_issues_each_index_once.up.sql

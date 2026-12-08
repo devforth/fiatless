@@ -344,6 +344,41 @@ func TestReadinessSchemaVersionMustMatchTheShippedHead(t *testing.T) {
 	})
 }
 
+// The definitions fiatless migrate recorded against those this binary ships: one missing or of another text is not
+// ready and named; one this binary does not ship is named and ready.
+func TestReadinessComparesTheAppliedDefinitionsWithThisBinarys(t *testing.T) {
+	const function, trigger = "functions/validate_new_history_backfill_job_asset.sql",
+		"triggers/history_backfill_job_assets_validate_accepted.sql"
+	for _, testCase := range []struct {
+		name   string
+		edit   func(map[string]string)
+		status string
+		names  string
+	}{
+		{name: "the shipped definitions", edit: func(map[string]string) {}, status: readinessReady},
+		{name: "one of another text", edit: func(recorded map[string]string) { recorded[function] = "edited" },
+			status: readinessDegraded, names: "another text: " + function},
+		{name: "one missing", edit: func(recorded map[string]string) { delete(recorded, trigger) },
+			status: readinessDegraded, names: "missing: " + trigger},
+		{name: "one not shipped", edit: func(recorded map[string]string) { recorded["functions/retired.sql"] = "x" },
+			status: readinessReady, names: "definitions this binary does not ship: functions/retired.sql"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			ownerDB := testutil.NewPostgresDB(t)
+			installSchemaMigrationsRow(t, ownerDB, schemahead.Version, false)
+			testutil.InstallSchemaDefinitions(t, ownerDB, testCase.edit)
+			router, _ := readinessFixture(t, openRuntimeDatabase(t, ownerDB))
+
+			report, _ := getReadiness(t, router)
+			detail := checkDetail(report, "schema")
+			if report.Status != testCase.status || !strings.Contains(detail, testCase.names) {
+				t.Fatalf("readiness = %s, schema check %q; want %s naming %q", report.Status, detail, testCase.status,
+					testCase.names)
+			}
+		})
+	}
+}
+
 // The CREATE and GRANT restate what migrations already do, for databases built some other way.
 func installSchemaMigrationsRow(t *testing.T, ownerDB *gorm.DB, version uint64, dirty bool) {
 	t.Helper()

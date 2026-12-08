@@ -103,6 +103,19 @@ Operator actions (each records an audit_events row):
                -operator <name>     who is accountable
                -reason <text>       why the failure is safe to retry
 
+  raise-deposit-index
+               Hand out the network's next deposit address above this index,
+               and on every network that derives from the same seed and path
+               (EVM networks on one seed), whose addresses at an index are one
+               address: for a seed that handed out addresses before this
+               install. It only raises. During a point-in-time recovery use
+               recovery-index-floor.
+               -network <uuid>      network id
+               -index <n>           the highest index handed out or used on
+                                    the seed
+               -operator <name>     who is accountable
+               -reason <text>       where the number comes from
+
   approve-xrpl-issuer
                State that this deployment will hold an XRPL issuer's paper.
                Required before any of that issuer's currencies can be admitted.
@@ -260,6 +273,7 @@ the deposit addresses handed out after its point; the chain does not.
 
   recovery-index-floor
                Hand out the network's next deposit address above this index,
+               and on every network that derives from the same seed and path,
                so no address issued after the point is issued again.
                -network <uuid>      network id
                -index <n>           the highest index handed out before the
@@ -364,6 +378,8 @@ func run(ctx context.Context, db *gorm.DB, deps Dependencies, output io.Writer, 
 		return runSettleSpentPayout(ctx, db, output, args[1:])
 	case "fill-nonce-gap":
 		return runFillNonceGap(ctx, db, output, args[1:])
+	case "raise-deposit-index":
+		return runRaiseDepositIndex(ctx, db, output, args[1:])
 	case "approve-xrpl-issuer":
 		return runApproveXRPLIssuer(ctx, db, output, args[1:])
 	case "history":
