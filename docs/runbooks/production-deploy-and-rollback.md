@@ -92,8 +92,8 @@ In summary:
   `fiatless_migrate`. A secret written there and named by its `NAME_FILE`
   setting stays out of `docker inspect`, which shows every environment value.
   Each may be empty.
-- **A PostgreSQL 18 database**, the version CI and the testnet run (the
-  migration job refuses an older one, see migration 149), with
+- **A PostgreSQL 19 database or later**, the version CI and the testnet run
+  (the migration job and the api refuse an older one), with
   point-in-time recovery and the rest of what
   [backup-restore-and-pitr.md](backup-restore-and-pitr.md#requirements) asks.
   Fiatless ships no backup tooling. If a private CA signed its certificate, as

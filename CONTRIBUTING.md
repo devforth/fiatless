@@ -133,7 +133,9 @@ rename or a squash keeps them. The reservation guards raise
 ## The schema
 
 `fiatless migrate` builds the schema from `application/backend/migrations`, as the schema owner: a deploy runs it
-as its migrate job, and the suite's template is built by it too. The directory has two layers.
+as its migrate job, and the suite's template is built by it too. It refuses a server older than PostgreSQL 19 before
+it applies anything, and the api refuses one at its start (`migrate.ServerFloor`, SQLSTATE `0A000`); the baseline's
+own check still says 18, as it was applied. The directory has two layers.
 
 - **Versioned migrations** hold the tables, columns, indexes, constraints, grants and data:
   `<version>_<name>.up.sql` and its `.down.sql`. Version 208 is the v1 baseline. An applied version never

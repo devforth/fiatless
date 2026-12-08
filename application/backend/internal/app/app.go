@@ -21,6 +21,7 @@ import (
 	"fiatless/internal/confirmationworker"
 	"fiatless/internal/constants"
 	"fiatless/internal/db"
+	"fiatless/internal/migrate"
 	"fiatless/internal/ops"
 	"fiatless/internal/rates"
 	"fiatless/internal/repositories"
@@ -80,6 +81,9 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 		return nil, err
 	}
 	applog.L().Info("database connection established")
+	if err := database.WithContext(ctx).Exec(migrate.ServerFloor).Error; err != nil {
+		return nil, fmt.Errorf("the api does not start: %w", err)
+	}
 	if err := refuseForeignDefinitions(ctx, database); err != nil {
 		return nil, err
 	}

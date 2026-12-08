@@ -6,6 +6,10 @@ title: "Database"
 
 The PostgreSQL that holds the ledger: what it must provide, your options, and how to check it.
 
+It must be PostgreSQL 19 or later. `fiatless migrate` refuses an older server before it changes anything, and the api
+refuses to start on one; both name the release they found: `needs PostgreSQL 19 or newer, got <version>` (SQLSTATE
+`0A000`).
+
 ## What it keeps of each chain {#blocks-it-keeps}
 
 The scanner stores every block it reads, and keeps it only while something may need it. Each network keeps:

@@ -18,8 +18,8 @@ var postgresImageRef = regexp.MustCompile(`postgres:((?:[0-9]|latest|alpine|book
 // A tag that names its PostgreSQL minor and its Alpine release; 19-alpine, 19.0-alpine or latest move.
 var exactPostgresRelease = regexp.MustCompile(`^([0-9]+)\.[0-9]+-alpine[0-9]+\.[0-9]+$`)
 
-// The baseline refuses an older server, so only a test of that refusal starts one.
-const oldestAdmittedPostgresMajor = 18
+// fiatless migrate and the api refuse an older server, so only a test of that refusal starts one.
+const oldestAdmittedPostgresMajor = 19
 
 // The image references in one file's text, and what is wrong with each; file is relative to the repository root.
 func postgresPinProblems(file, text string) (pins int, problems []string) {
@@ -31,7 +31,7 @@ func postgresPinProblems(file, text string) (pins int, problems []string) {
 			problems = append(problems, fmt.Sprintf("%s: %s is not pinned by digest", file, image))
 		case release == nil:
 			problems = append(problems, fmt.Sprintf("%s: %s names a tag that moves, not a minor and an Alpine release", file, image))
-		case majorBelow(release[1], oldestAdmittedPostgresMajor):
+		case majorBelow(release[1], oldestAdmittedPostgresMajor) && strings.HasSuffix(file, "_test.go"):
 		case image != PostgresImage:
 			problems = append(problems, fmt.Sprintf("%s: %s, want %s", file, image, PostgresImage))
 		}
@@ -106,6 +106,8 @@ func TestThePinCheckRefusesATagThatMovesAndAnotherRelease(t *testing.T) {
 		{"application/deploy/Dockerfile", "FROM " + ref("18.7-alpine3.24") + digest + " AS postgres", ", want " + PostgresImage},
 		{"application/deploy/local/compose.yml", "image: " + ref("18-alpine") + digest, "names a tag that moves"},
 		{"application/backend/internal/x/old_server_test.go", `"` + ref("17.12-alpine3.24") + digest + `"`, ""},
+		{"application/backend/internal/x/old_server_test.go", `"` + ref("18.7-alpine3.24") + digest + `"`, ""},
+		{"application/backend/internal/x/old_server.go", `"` + ref("18.7-alpine3.24") + digest + `"`, ", want " + PostgresImage},
 		{"scripts/a.sh", "chown postgres:postgres /x; psql postgres://postgres:p@db/x", ""},
 	} {
 		_, problems := postgresPinProblems(c.file, c.text)

@@ -2,8 +2,12 @@ package app
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"fiatless/internal/config"
 	"fiatless/internal/testutil"
@@ -50,5 +54,41 @@ func TestAStartRefusesADatabaseWhoseDefinitionsAreNotThisBinarys(t *testing.T) {
 				t.Fatalf("the start log does not name %s:\n%s", testCase.logged, output.read())
 			}
 		})
+	}
+}
+
+// The release before the floor, by digest as testutil.PostgresImage.
+const postgres18Image = "postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71"
+
+// The api does not start on a server older than PostgreSQL 19, and names the release it found.
+func TestAStartRefusesAServerOlderThanPostgreSQL19(t *testing.T) {
+	composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
+	server, err := pgconn.ParseConfig(testutil.StartPostgresRelease(t, postgres18Image))
+	if err != nil {
+		t.Fatal(err)
+	}
+	superuser, err := pgconn.ConnectConfig(context.Background(), server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = superuser.Exec(context.Background(), "CREATE ROLE "+testutil.PostgresRuntimeRole+" LOGIN PASSWORD 'runtime'").Close()
+	_ = superuser.Close(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DATABASE_DSN", testutil.PostgresVerifiedDSN(t, fmt.Sprintf("host=%s port=%d user=%s password=runtime dbname=%s",
+		server.Host, server.Port, testutil.PostgresRuntimeRole, server.Database)))
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		t.Fatalf("load the configuration: %v", err)
+	}
+	application, err := New(context.Background(), cfg)
+	if err == nil {
+		_ = application.Scheduler.Shutdown()
+	}
+	var refused *pgconn.PgError
+	if !errors.As(err, &refused) || refused.Code != "0A000" ||
+		!strings.Contains(refused.Message, "needs PostgreSQL 19 or newer, got 18.") {
+		t.Fatalf("app.New on PostgreSQL 18 = %v, want the refusal naming 19", err)
 	}
 }

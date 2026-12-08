@@ -49,7 +49,13 @@ func PostgresTLSRelay(t *testing.T, upstream string) (address, caFile string) {
 // PostgresRoleDSN as the api's admission takes it: sslmode=verify-full through PostgresTLSRelay, its CA named.
 func PostgresVerifiedRoleDSN(t *testing.T, db *gorm.DB, role string) string {
 	t.Helper()
-	plain, err := pgconn.ParseConfig(PostgresRoleDSN(t, db, role))
+	return PostgresVerifiedDSN(t, PostgresRoleDSN(t, db, role))
+}
+
+// A plaintext connection string as the api's admission takes it, through PostgresTLSRelay.
+func PostgresVerifiedDSN(t *testing.T, dsn string) string {
+	t.Helper()
+	plain, err := pgconn.ParseConfig(dsn)
 	if err != nil {
 		t.Fatalf("parse the test database DSN: %v", err)
 	}

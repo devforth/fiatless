@@ -19,7 +19,10 @@ import (
 )
 
 // By digest, as testutil.PostgresImage: a tag moves under the test.
-const postgres17Image = "postgres:17.12-alpine3.24@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73"
+const (
+	postgres17Image = "postgres:17.12-alpine3.24@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73"
+	postgres18Image = "postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71"
+)
 
 // The first shipped migration's guard block, as the job sends it.
 func baselineGuard(t *testing.T) string {
@@ -79,4 +82,25 @@ func TestTheBaselineRefusesAServerOlderThanPostgreSQL18(t *testing.T) {
 
 	// The same guard admits the test server's release, as the schema owner every database is migrated by.
 	exec(t, testutil.NewEmptyPostgresDatabase(t), guard)
+}
+
+// fiatless migrate refuses a server older than PostgreSQL 19 before it makes anything there, 18 included, which the
+// baseline's own check admits; the test server's release passes the same check.
+func TestTheRunnerRefusesAServerOlderThanPostgreSQL19(t *testing.T) {
+	for _, server := range []struct{ release, image string }{{"17", postgres17Image}, {"18", postgres18Image}} {
+		t.Run(server.release, func(t *testing.T) {
+			dsn := testutil.StartPostgresRelease(t, server.image)
+			out, err := migrateOn(t, dsn, schemahead.Migrations, "up")
+			var refused *pgconn.PgError
+			if !errors.As(err, &refused) || refused.Code != "0A000" ||
+				!strings.Contains(refused.Message, "needs PostgreSQL 19 or newer, got "+server.release+".") {
+				t.Fatalf("fiatless migrate up on PostgreSQL %s returned %v (output %q), want the refusal naming 19",
+					server.release, err, out)
+			}
+			if made := value[bool](t, dsn, `SELECT to_regclass('public.schema_migrations') IS NOT NULL`); made {
+				t.Fatal("the refused run made schema_migrations")
+			}
+		})
+	}
+	exec(t, testutil.NewEmptyPostgresDatabase(t), migrate.ServerFloor)
 }

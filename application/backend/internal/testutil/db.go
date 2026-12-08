@@ -132,6 +132,29 @@ func StartOwnDiskPostgres(t *testing.T) {
 	useOwnPostgres(t, false)
 }
 
+// A server of another release, image pinned by digest, for a test of its refusal: in memory, empty, and its
+// superuser's plaintext connection string returned. Terminate removes it.
+func StartPostgresRelease(t *testing.T, image string) string {
+	t.Helper()
+	NeedsPostgres(t)
+	ctx := context.Background()
+	container, err := tcpostgres.Run(ctx, image, tcpostgres.WithDatabase("fiatless"),
+		tcpostgres.WithUsername("postgres"), tcpostgres.WithPassword("release-check"),
+		// From 18 the data lives under /var/lib/postgresql, and a mount at its data/ is refused.
+		testcontainers.WithTmpfs(map[string]string{"/var/lib/postgresql": "rw"}),
+		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").
+			WithOccurrence(2).WithStartupTimeout(60*time.Second)))
+	if err != nil {
+		t.Fatalf("start %s: %v", image, err)
+	}
+	t.Cleanup(func() { _ = container.Terminate(context.Background()) })
+	dsn, err := container.ConnectionString(ctx, "sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dsn
+}
+
 func useOwnPostgres(t *testing.T, inMemory bool) {
 	t.Helper()
 	s, stop, err := startPostgresContainer(inMemory)

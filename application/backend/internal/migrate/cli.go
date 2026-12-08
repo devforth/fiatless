@@ -20,6 +20,17 @@ is gone, and drops a definition no longer shipped. down rolls migrations back, f
 moves forward. force records a version as clean and runs nothing. version prints the recorded one.
 `
 
+// ServerFloor refuses a server older than PostgreSQL 19, the oldest fiatless runs on, with the SQLSTATE the
+// baseline's own check raises. fiatless migrate runs it before anything else, and the api at its start.
+const ServerFloor = `DO $floor$
+BEGIN
+    IF current_setting('server_version_num')::integer < 190000 THEN
+        RAISE EXCEPTION 'fiatless needs PostgreSQL 19 or newer, got %', current_setting('server_version')
+            USING ERRCODE = '0A000';
+    END IF;
+END;
+$floor$`
+
 // Main runs fiatless migrate on args, the words after it; embedded is the migrations directory the binary ships.
 func Main(ctx context.Context, embedded fs.FS, out io.Writer, args []string) error {
 	set := flag.NewFlagSet("migrate", flag.ContinueOnError)
@@ -60,6 +71,9 @@ func Main(ctx context.Context, embedded fs.FS, out io.Writer, args []string) err
 		return fmt.Errorf("connect to the database: %w", err)
 	}
 	defer conn.Close(context.WithoutCancel(ctx))
+	if _, err := conn.Exec(ctx, ServerFloor); err != nil {
+		return fmt.Errorf("nothing applied: %w", err)
+	}
 	return run(ctx, &runner{conn: conn, out: out}, migrations)
 }
 
