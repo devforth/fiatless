@@ -7,7 +7,6 @@
 87 fiatless/internal/depositrecon
 87 fiatless/internal/solanaoutbound
 78 fiatless/internal/bitcoinoutbound
-76 fiatless/internal/schemaupgrade
 71 fiatless/internal/chainsync/scan
 66 fiatless/internal/treasuryreaders
 63 fiatless/internal/repositories
@@ -26,6 +25,7 @@
 28 fiatless/internal/webhooks
 25 fiatless/internal/chainsync/solana/runtime
 23 fiatless/internal/routes/blockchains
+20 fiatless/internal/schemaupgrade
 17 fiatless/internal/routes/coins
 17 fiatless/internal/chainsync/runtime
 16 fiatless/internal/chainsync/solana
