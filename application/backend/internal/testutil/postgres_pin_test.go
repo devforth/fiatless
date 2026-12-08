@@ -31,8 +31,6 @@ func postgresPinProblems(file, text string) (pins int, problems []string) {
 			problems = append(problems, fmt.Sprintf("%s: %s is not pinned by digest", file, image))
 		case release == nil:
 			problems = append(problems, fmt.Sprintf("%s: %s names a tag that moves, not a minor and an Alpine release", file, image))
-		case strings.HasPrefix(file, "application/deploy/"):
-			// The demo stack keeps its own release: a newer major's image refuses its data until pg_upgrade.
 		case majorBelow(release[1], oldestAdmittedPostgresMajor):
 		case image != PostgresImage:
 			problems = append(problems, fmt.Sprintf("%s: %s, want %s", file, image, PostgresImage))
@@ -47,12 +45,13 @@ func majorBelow(major string, oldest int) bool {
 }
 
 // A tag moves under a suite: the 18-alpine tag ran 18.3 on one host while deploys ran 18.6. Every server a test,
-// script or CI job starts is PostgresImage, pinned by digest; the demo stack is pinned too.
+// script or CI job starts is PostgresImage, pinned by digest, and so are the image's embedded server and the demo stack.
 func TestEveryPostgresPinIsTheTestServers(t *testing.T) {
 	root := repositoryFile(t)
 	var files []string
 	for _, pattern := range []string{"scripts/*.sh", "scripts/*/*.sh", ".github/ci/*.sh",
-		"application/frontend/admin-app/*.e2e.ts", "application/deploy/local/*.yml", ".github/workflows/*.yml"} {
+		"application/frontend/admin-app/*.e2e.ts", "application/deploy/Dockerfile", "application/deploy/local/*.yml",
+		".github/workflows/*.yml"} {
 		matches, err := filepath.Glob(filepath.Join(root, pattern))
 		if err != nil {
 			t.Fatal(err)
@@ -103,7 +102,8 @@ func TestThePinCheckRefusesATagThatMovesAndAnotherRelease(t *testing.T) {
 		{"scripts/test-postgres.sh", "docker run " + ref("18.7-alpine3.24") + digest, ", want " + PostgresImage},
 		{".github/workflows/ci.yml", "image: " + ref("19.0-alpine3.24") + digest, ", want " + PostgresImage},
 		{"application/frontend/admin-app/x.e2e.ts", `"` + ref("18.7-alpine3.24") + digest + `"`, ", want " + PostgresImage},
-		{"application/deploy/local/compose.yml", "image: " + ref("18.7-alpine3.24") + digest, ""},
+		{"application/deploy/local/compose.yml", "image: " + ref("18.7-alpine3.24") + digest, ", want " + PostgresImage},
+		{"application/deploy/Dockerfile", "FROM " + ref("18.7-alpine3.24") + digest + " AS postgres", ", want " + PostgresImage},
 		{"application/deploy/local/compose.yml", "image: " + ref("18-alpine") + digest, "names a tag that moves"},
 		{"application/backend/internal/x/old_server_test.go", `"` + ref("17.12-alpine3.24") + digest + `"`, ""},
 		{"scripts/a.sh", "chown postgres:postgres /x; psql postgres://postgres:p@db/x", ""},

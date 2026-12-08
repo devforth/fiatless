@@ -1,0 +1,25 @@
+#!/bin/sh
+#
+# fiatless-cli <command> [flags]: a fiatless command (fiatless-cli help lists them) where Fiatless runs.
+#
+#   FIATLESS_CONTAINER  the container to run it in: fiatless, as the image's docker run names it, by default; with the
+#                       production composition, its api's container (docker compose ps api names it)
+#   FIATLESS_ENV_FILE   the container's settings file, read only while the container is stopped
+#
+# While the container runs, the command runs inside it. A command that needs the api stopped, such as recovery-begin,
+# runs once you stop the container: in a new container of the same image, on the same volumes, with the same settings.
+set -eu
+
+container=${FIATLESS_CONTAINER:-fiatless}
+running=$(docker container inspect -f '{{.State.Running}}' "$container" 2>/dev/null) || {
+    echo "fiatless-cli: no container is named $container: set FIATLESS_CONTAINER to the one that runs Fiatless" >&2
+    exit 1
+}
+if [ "$running" = true ]; then
+    # A terminal only when there is one, so a script can read the output.
+    if [ -t 0 ] && [ -t 1 ]; then exec docker exec -it "$container" fiatless "$@"; fi
+    exec docker exec -i "$container" fiatless "$@"
+fi
+: "${FIATLESS_ENV_FILE:?$container is stopped: set FIATLESS_ENV_FILE to its settings file to run the command beside its volumes}"
+exec docker run --rm -i --volumes-from "$container" --env-file "$FIATLESS_ENV_FILE" \
+    "$(docker container inspect -f '{{.Config.Image}}' "$container")" "$@"

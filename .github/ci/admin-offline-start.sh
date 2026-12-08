@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 #
-# admin-offline-start.sh <admin-runtime image> [docker run options...] — SS-01: the console starts with no network but
-# its database's loopback, under the production composition's read_only, tmpfs, cap_drop and security_opt, on
+# admin-offline-start.sh <fiatless image> [docker run options...] — SS-01: the image's console starts with no network
+# but its database's loopback, under the production composition's read_only, tmpfs, cap_drop and security_opt, on
 # testnet, on mainnet and with the assistant, each under the one admission rule, and must turn healthy. Its SPA ships
-# built, so a start that would run npm refuses instead. The options go to every console run, as for a checkout mounted
-# into the Node image. API_IMAGE names the api-runtime image whose fiatless migrate builds the schema.
+# built, so a start that would run npm refuses instead. The options go to every console run. The same image's
+# fiatless migrate builds the schema, and its api, under the api's isolation, must turn healthy too.
 set -euo pipefail
 
-image=${1:?usage: API_IMAGE=<api-runtime image> admin-offline-start.sh <admin-runtime image> [docker run options...]}
-api=${API_IMAGE:?set API_IMAGE to the api-runtime image built from this tree: its fiatless migrate builds the schema}
+image=${1:?usage: admin-offline-start.sh <fiatless image> [docker run options...]}
 shift
 options=("$@")
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -17,17 +16,23 @@ postgres=$(sed -n 's/^[[:space:]]*PostgresImage = "\(postgres:[^"]*\)"$/\1/p' "$
 run=fiatless-offline-$$
 work=$(mktemp -d)
 password=$(openssl rand -hex 16)
-cleanup() { docker rm -fv "$run-admin" "$run-pg" >/dev/null 2>&1 || true; rm -rf "$work"; }
+cleanup() { docker rm -fv "$run-admin" "$run-api" "$run-pg" >/dev/null 2>&1 || true; rm -rf "$work"; }
 trap cleanup EXIT
 
-# The console's isolation exactly as the production composition renders it, from its fixture inputs.
-spec=$(cd "$root/application/deploy/production" &&
-    docker compose --env-file fixture.env -f compose.yml config --format json | jq -c '.services.admin')
-flags=()
-[[ $(jq -r '.read_only' <<<"$spec") == true ]] && flags+=(--read-only)
-while read -r value; do flags+=(--tmpfs "$value"); done < <(jq -r '.tmpfs[]?' <<<"$spec")
-while read -r value; do flags+=(--cap-drop "$value"); done < <(jq -r '.cap_drop[]?' <<<"$spec")
-while read -r value; do flags+=(--security-opt "$value"); done < <(jq -r '.security_opt[]?' <<<"$spec")
+# isolation <service> <array>: the service's isolation exactly as the production composition renders it, from its
+# fixture inputs.
+isolation() {
+    local -n into=$2
+    local spec value
+    spec=$(cd "$root/application/deploy/production" &&
+        docker compose --env-file fixture.env -f compose.yml config --format json | jq -c ".services.$1")
+    into=()
+    [[ $(jq -r '.read_only' <<<"$spec") == true ]] && into+=(--read-only)
+    while read -r value; do into+=(--tmpfs "$value"); done < <(jq -r '.tmpfs[]?' <<<"$spec")
+    while read -r value; do into+=(--cap-drop "$value"); done < <(jq -r '.cap_drop[]?' <<<"$spec")
+    while read -r value; do into+=(--security-opt "$value"); done < <(jq -r '.security_opt[]?' <<<"$spec")
+}
+isolation admin flags
 echo "the console runs with: ${flags[*]}"
 
 # A namespace whose only interface is loopback: the console joins it, so it reaches the database and nothing else.
@@ -59,7 +64,7 @@ docker cp "$root/application/deploy/bootstrap-db-roles.sh" "$run-pg:/tmp/bootstr
 docker exec -e FIATLESS_ALLOW_LOCAL_ROLE_BOOTSTRAP=true -e FIATLESS_SCHEMA_OWNER_PASSWORD="$password" \
     -e FIATLESS_RUNTIME_PASSWORD="$password" -e FIATLESS_ADMIN_PASSWORD="$password" -e POSTGRES_DB=fiatless \
     -e PGHOST=127.0.0.1 -e PGUSER=bootstrap -e PGPASSWORD="$password" "$run-pg" sh /tmp/bootstrap.sh >/dev/null
-docker run --rm --network "container:$run-pg" "$api" migrate \
+docker run --rm --network "container:$run-pg" "$image" migrate \
     -database="postgres://fiatless_schema_owner:$password@127.0.0.1:5432/fiatless?sslmode=disable" up >/dev/null
 
 start() {
@@ -71,7 +76,7 @@ start() {
         -e ADMINFORTH_SECRET="$(openssl rand -hex 32)" -e ADMINFORTH_BOOTSTRAP_EMAIL=owner@offline-start.invalid \
         -e ADMINFORTH_BOOTSTRAP_PASSWORD="$(openssl rand -hex 24)" -e ADMINFORTH_CLIENT_IP_HEADER=X-Offline-Client-Ip \
         -e CONSOLE_CSP_REPORT_ONLY=0 -e FIATLESS_BASE_URL=http://127.0.0.1:8080 -e FIATLESS_API_KEY="$password" \
-        "$@" "${options[@]}" "$image" >/dev/null
+        "$@" "${options[@]}" "$image" console >/dev/null
     status=starting
     for _ in $(seq 150); do
         status=$(docker inspect -f '{{if .State.Running}}{{.State.Health.Status}}{{else}}exited{{end}}' "$run-admin")
@@ -92,3 +97,25 @@ start testnet testnet
 start mainnet mainnet
 # A key turns the assistant on, which serves the image's other SPA; no model is asked anything at start.
 start "mainnet with the assistant" mainnet -e ANTHROPIC_API_KEY=offline-start-not-a-key
+
+# The image's health check reads which part runs from PID 1's command line, so a read-only root holds no note of it.
+isolation api api_flags
+echo "the api runs with: ${api_flags[*]}"
+docker run -d --name "$run-api" --network "container:$run-pg" "${api_flags[@]}" \
+    -v "$work/secrets:/run/secrets/fiatless_api:ro" -e MODE=testnet -e DATABASE_HOST=localhost \
+    -e DATABASE_NAME=fiatless -e DATABASE_USER=fiatless_runtime -e DATABASE_PASSWORD="$password" \
+    -e DATABASE_SSLROOTCERT=/run/secrets/fiatless_api/database-ca.pem \
+    -e "API_AUTH_KEYS_JSON=[{\"id\":\"offline-start\",\"sha256\":\"$(openssl rand -hex 32)\",\"scopes\":[\"ledger:read\"]}]" \
+    -e WEBHOOK_SIGNING_KEY="$(openssl rand 32 | base64 | tr '+/' '-_' | tr -d '=\n')" "$image" api >/dev/null
+status=starting
+for _ in $(seq 150); do
+    status=$(docker inspect -f '{{if .State.Running}}{{.State.Health.Status}}{{else}}exited{{end}}' "$run-api")
+    [[ $status == healthy || $status == exited ]] && break
+    sleep 2
+done
+if [[ $status != healthy ]]; then
+    printf 'FAIL the api: it is %s under its isolation; it must turn healthy:\n%s\n' "$status" \
+        "$(docker logs "$run-api" 2>&1 | tail -n 40)" >&2
+    exit 1
+fi
+echo "ok   the api: healthy under its isolation, with no network"

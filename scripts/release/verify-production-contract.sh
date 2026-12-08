@@ -335,7 +335,7 @@ check_image_hardening() {
     require_file PC2 "$DOCKERFILE" || return
 
     local stage block user
-    for stage in api-runtime admin-runtime; do
+    for stage in omnibus; do
         block=$(dockerfile_stage "$stage")
         if [[ -z $block ]]; then
             fail PC2 "the Dockerfile declares no '$stage' stage"
@@ -372,7 +372,7 @@ $(printf '%s\n' "$loose" | sed 's/^/     services./')"
         fi
     fi
 
-    note PC2 "api-runtime and admin-runtime are non-root with health checks, and run read-only with no capability" "$entered"
+    note PC2 "the image is non-root with its health check, and every service runs it read-only with no capability" "$entered"
 }
 
 # ---------------------------------------------------------------------------
@@ -382,9 +382,10 @@ check_credential_containment() {
     local entered=$FAILURES
     local -a surfaces=()
     local candidate
-    # The images also ship admin-start.sh, the api's static files and its migrations as they are.
-    for candidate in "$PROD_DIR" "$DOCKERFILE" "$ADMIN_START" "$STATIC_DIR" "$MIGRATIONS_DIR" "$ROOT/scripts" \
-        "$ROOT/.github" "$ROOT/docs/runbooks" "$DOCS_SITE"; do
+    # The image also ships admin-start.sh, its start scripts, the api's static files and its migrations as they are;
+    # operators run fiatless-cli.
+    for candidate in "$PROD_DIR" "$DOCKERFILE" "$ADMIN_START" "$DEPLOY_DIR/omnibus" "$DEPLOY_DIR/fiatless-cli" \
+        "$STATIC_DIR" "$MIGRATIONS_DIR" "$ROOT/scripts" "$ROOT/.github" "$ROOT/docs/runbooks" "$DOCS_SITE"; do
         [[ -e $candidate ]] && surfaces+=("$candidate")
     done
 
@@ -865,7 +866,7 @@ check_rendered_secrets() {
             ($spec | keys[] | select(IN("depends_on", "env_file", "environment", "image", "networks", "ports",
                     "profiles", "restart", "secrets", "stop_grace_period", "read_only", "tmpfs", "cap_drop",
                     "security_opt") or
-                ($service == "migrate" and . == "command") | not) |
+                ($service | IN("migrate", "api", "admin")) and . == "command" | not) |
                 "services.\($service).\(if test("^[a-z_]+$") then . else "(an extension key)" end)"),
             # The isolation fields only tighten: a read-only root, tmpfs paths, and no new privileges.
             (select($spec | has("read_only") and .read_only != true) | "services.\($service).read_only"),
@@ -881,6 +882,10 @@ check_rendered_secrets() {
                 if type == "array" then .[] else . end |
                 select(. == "migrate" or . == "up" or
                     (type == "string" and test("^-database=\\$\\{[A-Za-z_][A-Za-z0-9_]*:\\?[^}]*\\}$")) | not) |
+                "services.\($service).command"),
+            # The one image runs one part in each: with no command it would run them all, the console beside the
+            # seeds of the api.
+            (select({api: ["api"], admin: ["console"]}[$service] as $part | $part != null and $spec.command != $part) |
                 "services.\($service).command")),
         ((.configs // {}) | to_entries[] | select(.value.content != null) | "configs.\(.key)"),
         # A secret is a file or directory the operator supplies: no inline content, environment or external source.
@@ -900,8 +905,8 @@ check_rendered_secrets() {
      one \${VAR:?message}; a service sets only image, env_file, environment, ports, depends_on, restart,
      profiles, networks, secrets, stop_grace_period, read_only: true, tmpfs, cap_drop and no-new-privileges:true,
      so none builds an image, sets an entrypoint, a user, a health check or a
-     hook, shares the host's network, process or IPC namespace, or gains a privilege or capability; only
-     migrate also takes a command, of migrate, -database=\${VAR:?message} and up; a
+     hook, shares the host's network, process or IPC namespace, or gains a privilege or capability; the api's
+     command is api and the admin's console, and migrate's is migrate, -database=\${VAR:?message} and up; a
      service's secret mounts at /run/secrets/<name>, and each secret is a
      file: \${VAR:?message} with no content, environment or external source; no config carries inline content;
      and nothing holds a URL with a password. Remove the field, or supply the value through the
@@ -1218,12 +1223,12 @@ self_test() {
         # The file must EXIST for this to test what it claims. `>>` creates a missing
         # file rather than failing, so a stale name here would silently turn this
         # into a second copy of the "no manifest entry" case below and stop testing
-        # in-place edits altogether. G0 renamed the stream; this is the new v1.
-        "PC1|an applied migration is edited in place|test -f application/backend/migrations/1_networks_assets_projects_wallets.up.sql && printf '\n-- edited\n' >> application/backend/migrations/1_networks_assets_projects_wallets.up.sql"
+        # in-place edits altogether. The manifest's first entry, whatever the baseline is called.
+        "PC1|an applied migration is edited in place|file=application/backend/migrations/\$(awk '!/^#/ && NF == 2 { print \$2; exit }' application/backend/migrations/CHECKSUMS.txt) && test -f \"\$file\" && printf '\n-- edited\n' >> \"\$file\""
         "PC1|a new migration ships with no manifest entry|printf 'SELECT 1;\n' > application/backend/migrations/999_unrecorded.up.sql"
-        "PC2|the api image goes back to running as root|sed -i 's/^USER fiatless$/USER root/' application/deploy/Dockerfile"
-        "PC2|the admin image loses its health check|sed -i '/^HEALTHCHECK.*$/,+1d' application/deploy/Dockerfile"
-        "PC2|the api image runs as uid 0 in another group|grep -q '^USER fiatless\$' application/deploy/Dockerfile && sed -i 's/^USER fiatless\$/USER 0:hunter2/' application/deploy/Dockerfile"
+        "PC2|the image goes back to running as root|sed -i 's/^USER fiatless$/USER root/' application/deploy/Dockerfile"
+        "PC2|the image loses its health check|sed -i '/^HEALTHCHECK.*$/,+1d' application/deploy/Dockerfile"
+        "PC2|the image runs as uid 0 in another group|grep -q '^USER fiatless\$' application/deploy/Dockerfile && sed -i 's/^USER fiatless\$/USER 0:hunter2/' application/deploy/Dockerfile"
         "PC2|the api can write its image|sed -n '/^  api:\$/,/^  admin:\$/p' application/deploy/production/compose.yml | grep -q '^    read_only: true\$' && sed -i '/^  api:\$/,/^  admin:\$/{/^    read_only: true\$/d}' application/deploy/production/compose.yml"
         "PC2|the migration job can write its image|sed -n '/^  migrate:\$/,/^  api:\$/p' application/deploy/production/compose.yml | grep -q '^    read_only: true\$' && sed -i '/^  migrate:\$/,/^  api:\$/{/^    read_only: true\$/d}' application/deploy/production/compose.yml"
         "PC2|the console keeps its capabilities|grep -q '/code/.adminforth:' application/deploy/production/compose.yml && sed -i '/\/code\/\.adminforth:/,/- ALL\$/s/- ALL\$/- NET_RAW/' application/deploy/production/compose.yml"
@@ -1246,6 +1251,8 @@ self_test() {
         "PC3|a public test seed phrase is one word per comment line|test -f application/deploy/production/production.env.reference && printf '# %s\n' test test test test test test test test test test test junk >> application/deploy/production/production.env.reference"
         "PC3|a public test seed phrase is in a file holding a NUL byte|test -f docs/runbooks/production-deploy-and-rollback.md && printf '\0\ntest test test test test test test test test test test junk\n' >> docs/runbooks/production-deploy-and-rollback.md"
         "PC3|a public test seed phrase reaches admin-start.sh|test -f application/deploy/admin-start.sh && printf '# test test test test test test test test test test test junk\n' >> application/deploy/admin-start.sh"
+        "PC3|a public test seed phrase reaches the image's start script|test -f application/deploy/omnibus/start.sh && printf '# test test test test test test test test test test test junk\n' >> application/deploy/omnibus/start.sh"
+        "PC3|the demo stack's API key reaches fiatless-cli|test -f application/deploy/fiatless-cli && printf '# FIATLESS_API_KEY=fiatless-local-admin-key\n' >> application/deploy/fiatless-cli"
         "PC3|a public test seed phrase reaches the api's static files|test -d application/backend/static && printf 'test test test test test test test test test test test junk\n' > application/backend/static/seed.txt"
         "PC3|a public test seed phrase reaches a recorded migration|test -f application/backend/migrations/CHECKSUMS.txt && printf -- '-- test test test test test test test test test test test junk\nSELECT 1;\n' > application/backend/migrations/999_phrase.up.sql && (cd application/backend/migrations && sha256sum 999_phrase.up.sql >> CHECKSUMS.txt)"
         "PC3|a public test seed phrase reaches a script|test -d scripts/release && printf '# test test test test test test test test test test test junk\n' > scripts/release/phrase.sh"
@@ -1272,11 +1279,11 @@ self_test() {
         "PC4|the composition grows an inline default|sed -i 's|\${FIATLESS_API_PORT:?[^}]*}|\${FIATLESS_API_PORT:-hunter2}|' application/deploy/production/compose.yml"
         "PC4|a credential is hardcoded into the production composition|sed -i 's|^    restart: unless-stopped\$|    environment:\n      ADMINFORTH_SECRET: hunter2\n      DATABASE_URL: postgres://u:p@prod-db/fiatless\n    restart: unless-stopped|' application/deploy/production/compose.yml"
         "PC4|the operator interface stops asking for the webhook signing key|grep -q '^WEBHOOK_SIGNING_KEY=\$' application/deploy/production/production.env.reference && sed -i '/^WEBHOOK_SIGNING_KEY=\$/d' application/deploy/production/production.env.reference"
-        "PC4|a fixture image reference is replaced by a real-looking one|sed -i 's|^FIATLESS_API_IMAGE=.*|FIATLESS_API_IMAGE=ghcr.io/acme/api@sha256:0000000000000000000000000000000000000000000000000000000000000000|' application/deploy/production/fixture.env"
+        "PC4|a fixture image reference is replaced by a real-looking one|grep -q '^FIATLESS_IMAGE=' application/deploy/production/fixture.env && sed -i 's|^FIATLESS_IMAGE=.*|FIATLESS_IMAGE=ghcr.io/acme/fiatless@sha256:0000000000000000000000000000000000000000000000000000000000000000|' application/deploy/production/fixture.env"
         "PC4|a secret is a literal compose list item|sed -i '0,/^    restart: unless-stopped\$/s//    environment:\n      - ETHEREUM_WALLET_MNEMONIC=hunter2\n    restart: unless-stopped/' application/deploy/production/compose.yml"
         "PC4|a secret is a quoted literal compose list item|sed -i '0,/^    restart: unless-stopped\$/s//    environment:\n      - \"TRON_WALLET_MNEMONIC=hunter2\"\n    restart: unless-stopped/' application/deploy/production/compose.yml"
         "PC4|a secret is a literal under a quoted compose key|sed -i 's|^      CONSOLE_CSP_REPORT_ONLY:|      \"BSC_WALLET_MNEMONIC\": hunter2\n&|' application/deploy/production/compose.yml"
-        "PC4|the api image bakes a secret into an ENV|sed -i 's/^USER fiatless\$/ENV ETHEREUM_WALLET_MNEMONIC=hunter2\n&/' application/deploy/Dockerfile"
+        "PC4|the image bakes a secret into an ENV|sed -i 's/^USER fiatless\$/ENV ETHEREUM_WALLET_MNEMONIC=hunter2\n&/' application/deploy/Dockerfile"
         "PC4|a builder stage takes a secret as an ARG|sed -i 's/^ENV CI=true\$/ARG TRON_WALLET_PASSPHRASE\n&/' application/deploy/Dockerfile"
         "PC4|a secret hides on an ENV continuation line|sed -i 's/^ENV NODE_ENV=production\$/& \\\\\n    BSC_WALLET_MNEMONIC=hunter2/' application/deploy/Dockerfile"
         "PC4|a secret's name is split across a continuation|grep -q '^ENV NODE_ENV=production\$' application/deploy/Dockerfile && sed -i 's/^ENV NODE_ENV=production\$/& \\\\\n    BSC_WALLET_MNEM\\\\\nONIC=hunter2/' application/deploy/Dockerfile"
@@ -1317,7 +1324,7 @@ self_test() {
         "PC4|admin-start.sh gives a setting a default|grep -q '^exec ' application/deploy/admin-start.sh && sed -i 's/^exec /export MODE=\"\${MODE:-hunter2}\"\n&/' application/deploy/admin-start.sh"
         "PC4|a lower-case secret name holds a value in the operator interface|test -f application/deploy/production/production.env.reference && printf 'ethereum_wallet_mnemonic=hunter2\n' >> application/deploy/production/production.env.reference"
         "PC4|a lower-case secret name is a literal in the composition|grep -q '^      CONSOLE_CSP_REPORT_ONLY:' application/deploy/production/compose.yml && sed -i 's|^      CONSOLE_CSP_REPORT_ONLY:|      tron_wallet_mnemonic: hunter2\n&|' application/deploy/production/compose.yml"
-        "PC4|the api image bakes a lower-case secret name into an ENV|grep -q '^USER fiatless\$' application/deploy/Dockerfile && sed -i 's/^USER fiatless\$/ENV ethereum_wallet_mnemonic=hunter2\n&/' application/deploy/Dockerfile"
+        "PC4|the image bakes a lower-case secret name into an ENV|grep -q '^USER fiatless\$' application/deploy/Dockerfile && sed -i 's/^USER fiatless\$/ENV ethereum_wallet_mnemonic=hunter2\n&/' application/deploy/Dockerfile"
         "PC4|a lower-case secret name in fixture.env is not recognisably a fixture|test -f application/deploy/production/fixture.env && printf 'adminforth_secret=hunter2\n' >> application/deploy/production/fixture.env"
         "PC4|a node URL carries a provider key in its path|grep -q '^ETHEREUM_NODE_URL=https://REPLACE-WITH-' application/deploy/production/production.env.reference && sed -i 's|^ETHEREUM_NODE_URL=.*|ETHEREUM_NODE_URL=https://eth-mainnet.example/v2/hunter2|' application/deploy/production/production.env.reference"
         "PC4|an indexer placeholder grows a provider key in its query|grep -q '^TRONSCAN_BASE_URL=https://REPLACE-WITH-' application/deploy/production/production.env.reference && sed -i 's|^TRONSCAN_BASE_URL=https://REPLACE-WITH-[A-Z-]*|&/api?apikey=hunter2|' application/deploy/production/production.env.reference"
@@ -1347,7 +1354,10 @@ self_test() {
         "PC9|a secret takes its value from the composition's environment|grep -q '^    file: \${FIATLESS_API_SECRETS_DIR:?' application/deploy/production/compose.yml && sed -i 's|^    file: \${FIATLESS_API_SECRETS_DIR:?[^}]*}\$|    environment: ETHEREUM_WALLET_MNEMONIC|' application/deploy/production/compose.yml"
         "PC9|a secret's file is a literal path|grep -q '^    file: \${FIATLESS_ADMIN_SECRETS_DIR:?' application/deploy/production/compose.yml && sed -i 's|^    file: \${FIATLESS_ADMIN_SECRETS_DIR:?[^}]*}\$|    file: ../hunter2-secrets|' application/deploy/production/compose.yml"
         "PC9|a secret comes from outside the composition|grep -q '^    file: \${FIATLESS_MIGRATE_SECRETS_DIR:?' application/deploy/production/compose.yml && sed -i 's|^    file: \${FIATLESS_MIGRATE_SECRETS_DIR:?[^}]*}\$|    external: true|' application/deploy/production/compose.yml"
-        "PC9|the api's command splits a secret's name|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    command:\n      - /bin/sh\n      - -c\n      - export ETHEREUM_WALLET_MNEMONI\\\\C=hunter2; exec /app/fiatless\n&|' application/deploy/production/compose.yml"
+        "PC9|the api's command splits a secret's name|grep -q '^      - api\$' application/deploy/production/compose.yml && sed -i 's|^      - api\$|      - /bin/sh\n      - -c\n      - export ETHEREUM_WALLET_MNEMONI\\\\C=hunter2; exec /app/fiatless|' application/deploy/production/compose.yml"
+        "PC9|the api runs every part of the image, the console beside its seeds|grep -q '^      - api\$' application/deploy/production/compose.yml && sed -i '/^    command:\$/{N;/\n      - api\$/d}' application/deploy/production/compose.yml"
+        "PC9|the console runs the schema owner's migration|grep -q '^      - console\$' application/deploy/production/compose.yml && sed -i 's|^      - console\$|      - migrate|' application/deploy/production/compose.yml"
+        "PC9|the api's command takes a word of its own|grep -q '^      - api\$' application/deploy/production/compose.yml && sed -i 's|^      - api\$|      - api\n      - hunter2|' application/deploy/production/compose.yml"
         "PC9|a start hook runs in the api|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    post_start:\n      - command: [\"/bin/sh\", \"-c\", \"echo hunter2 > /tmp/seed\"]\n&|' application/deploy/production/compose.yml"
         "PC9|a stop hook runs in the api|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    pre_stop:\n      - command: [\"/bin/sh\", \"-c\", \"echo hunter2 > /tmp/seed\"]\n&|' application/deploy/production/compose.yml"
         "PC9|the api declares its own health check|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    healthcheck:\n      test: [\"CMD-SHELL\", \"echo hunter2 > /tmp/seed\"]\n&|' application/deploy/production/compose.yml"
@@ -1403,7 +1413,7 @@ self_test() {
         "PASS|a page in the docs site's installed dependencies is no page of this repository|mkdir -p application/frontend/docs-site/node_modules/vitepress && printf '\x60\x60\x60sh\ndocker compose -f compose.yml config\n\x60\x60\x60\n' > application/frontend/docs-site/node_modules/vitepress/README.md"
         "PC11|a base image is pinned by tag again|grep -q '^FROM alpine:3.24@sha256:' application/deploy/Dockerfile && sed -i 's|^FROM alpine:3.24@sha256:[0-9a-f]*|FROM alpine:3.24|' application/deploy/Dockerfile"
         "PC11|the Dockerfile syntax frontend floats again|grep -q '^# syntax=docker/dockerfile:1.7@sha256:' application/deploy/Dockerfile && sed -i 's|^# syntax=docker/dockerfile:1.7@sha256:[0-9a-f]*\$|# syntax=docker/dockerfile:1.7|' application/deploy/Dockerfile"
-        "PC11|a build stage starts from an ARG-named image|grep -q '^FROM alpine:3.24@sha256:' application/deploy/Dockerfile && sed -i 's|^FROM alpine:3.24@sha256:[0-9a-f]* AS api-runtime|ARG BASE=alpine:3.24\nFROM \${BASE} AS api-runtime|' application/deploy/Dockerfile"
+        "PC11|a build stage starts from an ARG-named image|grep -q '^FROM alpine:3.24@sha256:' application/deploy/Dockerfile && sed -i 's|^FROM alpine:3.24@sha256:[0-9a-f]* AS omnibus|ARG BASE=alpine:3.24\nFROM \${BASE} AS omnibus|' application/deploy/Dockerfile"
         "PC11|a CI scanner image floats on latest|grep -q 'trivy:0.76.2@sha256:' .github/workflows/ci.yml && sed -i 's|trivy:0.76.2@sha256:[0-9a-f]*|trivy:latest|' .github/workflows/ci.yml"
         "PC11|a CI scanner digest is cut short|grep -q 'syft:v1.56.0@sha256:' .github/workflows/ci.yml && sed -i 's|\(syft:v1.56.0@sha256:[0-9a-f]\{12\}\)[0-9a-f]*|\1|' .github/workflows/ci.yml"
         "PC11|the scanner that gates floats on latest|grep -q 'trivy:0.76.2@sha256:' .github/workflows/security.yml && sed -i 's|trivy:0.76.2@sha256:[0-9a-f]*|trivy:latest|' .github/workflows/security.yml"

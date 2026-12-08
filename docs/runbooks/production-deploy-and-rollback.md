@@ -79,10 +79,10 @@ set are all acceptable; what must survive translation is the contract below.
 Read `production.env.reference` top to bottom; it is the authoritative list.
 In summary:
 
-- **Two image digests** — `registry/repo@sha256:...` for the `api-runtime`
-  and `admin-runtime` images you built and verified. The migration job runs
-  the `api-runtime` image: `fiatless migrate` applies the migrations its
-  binary was built with.
+- **One image digest** — `FIATLESS_IMAGE`, `registry/repo:<version>@sha256:...`
+  for the image you built and verified. The migration job, the api and the
+  console each run it in a container of its own: `fiatless migrate` applies
+  the migrations its binary was built with.
 - **Two rendered environment files** — sections B and C of the reference,
   written by your secret manager at deploy time, mode `0400`, owned by the
   deploy identity. Their contents never enter this repository.
@@ -186,8 +186,8 @@ cd application/deploy/production
 docker compose --env-file /path/to/operator.env -f compose.yml config --quiet
 docker compose --env-file /path/to/operator.env -f compose.yml config --images
 
-# 2. Nothing to mount or match: the migration job runs the api image, and its
-#    binary holds the migrations it was built with, so the api digest pins
+# 2. Nothing to mount or match: the migration job runs the image, and its
+#    binary holds the migrations it was built with, so the image's digest pins
 #    them. A database already past them (an image rolled back to) is left as
 #    it is.
 
@@ -207,10 +207,11 @@ docker compose --env-file /path/to/operator.env -f compose.yml up -d api admin
 
 `/readyz` is the deployment's acceptance signal, not `/livez`: it answers for
 schema currency and lane availability, not merely for a listening socket. The
-`api` image's health check calls it, so `docker compose up --wait`, and
-anything else that waits for a healthy container, fails while `/readyz`
-answers `degraded`. One cause is a new environment that dropped a network the
-database scanned before ([A network nothing runs](#a-network-nothing-runs)).
+image's health check calls `/livez`, so a container that serves is healthy, and
+`docker compose up --wait` returns while `/readyz` may still answer
+`degraded`: ask `/readyz` after every start. One cause of `degraded` is a new
+environment that dropped a network the database scanned before
+([A network nothing runs](#a-network-nothing-runs)).
 Read the `/readyz` body with an API key that holds `admin:metrics`
 (`curl -H "Authorization: Bearer <key>" .../readyz`): it names the check that
 failed and the next step. Without such a key the body gives each check's name
@@ -748,7 +749,7 @@ migrations and applies nothing (`the schema is at version <N>, newer than this
 binary's <M>: nothing applied`).
 
 ```sh
-FIATLESS_API_IMAGE=<previous digest> FIATLESS_ADMIN_IMAGE=<previous digest> \
+FIATLESS_IMAGE=<previous digest> \
   docker compose --env-file /path/to/operator.env -f compose.yml up -d api admin
 ```
 
@@ -757,10 +758,10 @@ starts with "which image were we running?" has already lost its window.
 
 An image older than the schema keeps running but answers `/readyz` 503,
 `database schema is at version <N>, ahead of the version <M> this binary
-expects`, for as long as it runs. Start it without `--wait`, which would wait
-for a health that never comes, and expect `ReplicaNotReady`; anything that
-routes traffic on `/readyz` takes it out of rotation, which is why traffic
-routes on `/livez` (see Deploy).
+expects`, for as long as it runs, while its container stays healthy: the
+health check asks `/livez`. Expect `ReplicaNotReady`; anything that routes
+traffic on `/readyz` takes it out of rotation, which is why traffic routes on
+`/livez` (see Deploy).
 
 Rolling back to an image from before migration 101, stop every replica of the
 newer release before an older one starts (see the migration-101 note under

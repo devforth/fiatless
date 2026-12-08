@@ -15,7 +15,7 @@ on:
       - "**/go.mod"
       - "**/go.sum"
       - "**/Dockerfile*"
-      # The versions the admin image's SPA installs.
+      # The versions the image's console SPA installs.
       - application/frontend/admin-app/spaBundle.ts
       - .github/workflows/security.yml
 
@@ -71,9 +71,9 @@ jobs:
           npm audit --omit=dev --audit-level=high 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
 
   images:
-    name: What the images ship
+    name: What the image ships
     runs-on: ubuntu-latest
-    # Two console SPAs build into the admin image.
+    # Two console SPAs build into the image.
     timeout-minutes: 50
     steps:
       - name: Check out repository
@@ -81,18 +81,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Build API image
-        run: docker build --progress=plain --target api-runtime --tag fiatless-api:ci --file application/deploy/Dockerfile .
-
-      - name: Build admin image
-        run: docker build --progress=plain --target admin-runtime --tag fiatless-admin:ci --file application/deploy/Dockerfile .
+      - name: Build the image
+        run: docker build --progress=plain --target omnibus --tag fiatless:ci --file application/deploy/Dockerfile .
 
       # What each shipped SPA was built from. Build tools (dev and optional: vite, sass, rolldown) never reach the
       # browser, so they are left out; a high or critical advisory in the rest fails the job.
-      - name: Audit the SPA trees the admin image ships
+      - name: Audit the SPA trees the image ships
         run: |
           set -euo pipefail
-          container=$(docker create fiatless-admin:ci)
+          container=$(docker create fiatless:ci)
           for spa in console assistant; do
             mkdir -p "$RUNNER_TEMP/spa-$spa"
             docker cp "$container:/code/.spa/$spa/package.json" "$RUNNER_TEMP/spa-$spa/"
@@ -103,18 +100,16 @@ jobs:
           docker rm -v "$container" >/dev/null
 
       # Both severities are printed; a CRITICAL fails the job.
-      - name: Scan images for vulnerabilities
+      - name: Scan the image for vulnerabilities
         env:
           # By digest: this container gets the Docker socket. Dependabot does not move it; bump it by hand.
           TRIVY_IMAGE: ${{ vars.TRIVY_IMAGE || 'ghcr.io/aquasecurity/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb' }}
         run: |
           set -euo pipefail
-          for image in fiatless-api:ci fiatless-admin:ci; do
-            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
-              image --scanners vuln --severity HIGH,CRITICAL --exit-code 0 "$image"
-            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
-              image --scanners vuln --severity CRITICAL --exit-code 1 --quiet "$image"
-          done
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
+            image --scanners vuln --severity HIGH,CRITICAL --exit-code 0 fiatless:ci
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
+            image --scanners vuln --severity CRITICAL --exit-code 1 --quiet fiatless:ci
 
   go:
     name: Go dependencies

@@ -344,24 +344,17 @@ jobs:
       - name: Bundle admin
         run: node --input-type=module --eval "await (await import('./node_modules/adminforth/commands/bundle.js')).default();"
 
-      # The CLI is a devDependency, so the lock records its tree; npm exec --no runs it and installs nothing.
-      - name: Validate OpenAPI 3.1 contract
+      # The linter is no dependency of the console: it runs from its own image, by digest, with no network.
+      - name: Validate the OpenAPI contracts and the webhook catalog
         env:
-          REDOCLY_SUPPRESS_UPDATE_NOTICE: "true"
-          REDOCLY_TELEMETRY: "off"
-        run: npm exec --no -- redocly lint ../../backend/api/fiatless-v1.yaml --extends=minimal
-
-      - name: Validate the operator contract
-        env:
-          REDOCLY_SUPPRESS_UPDATE_NOTICE: "true"
-          REDOCLY_TELEMETRY: "off"
-        run: npm exec --no -- redocly lint ../../backend/api/fiatless-operator.yaml --extends=minimal
-
-      - name: Validate the webhook catalog
-        env:
-          REDOCLY_SUPPRESS_UPDATE_NOTICE: "true"
-          REDOCLY_TELEMETRY: "off"
-        run: npm exec --no -- redocly lint ../../backend/api/fiatless-v1-webhooks.yaml --extends=minimal
+          REDOCLY_IMAGE: ${{ vars.REDOCLY_IMAGE || 'redocly/cli:2.83.0@sha256:6b8fe4d7c2419e2392eb416828ab1d19dbe888b7ee28c0658bca8e22a8ce5a15' }}
+        run: |
+          set -euo pipefail
+          for spec in fiatless-v1.yaml fiatless-operator.yaml fiatless-v1-webhooks.yaml; do
+            docker run --rm --network none -v "$GITHUB_WORKSPACE/application/backend/api:/spec:ro" \
+              -e REDOCLY_SUPPRESS_UPDATE_NOTICE=true -e REDOCLY_TELEMETRY=off \
+              "$REDOCLY_IMAGE" lint "/spec/$spec" --extends=minimal
+          done
 
   docs:
     name: Docs site
@@ -405,9 +398,9 @@ jobs:
         run: npm run build
 
   images:
-    name: API and admin images
+    name: The image
     runs-on: ubuntu-latest
-    # Two console SPAs build into the admin image, and it starts three times offline.
+    # Two console SPAs build into the image; its console starts three times offline, and the whole image on six volumes.
     timeout-minutes: 50
     steps:
       - name: Check out repository
@@ -415,46 +408,40 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Build API image
-        run: docker build --progress=plain --target api-runtime --tag fiatless-api:ci --file application/deploy/Dockerfile .
-
-      - name: Build admin image
-        run: docker build --progress=plain --target admin-runtime --tag fiatless-admin:ci --file application/deploy/Dockerfile .
+      - name: Build the image
+        run: docker build --progress=plain --target omnibus --tag fiatless:ci --file application/deploy/Dockerfile .
 
       # The console fetches nothing at start: its SPA ships built, and a start that would run npm refuses instead.
-      # The api image built above builds the schema: a local tag, not an _IMAGE input PC11 pins by digest.
-      - name: Start the admin image offline under the production composition's isolation
-        run: API_IMAGE=fiatless-api:ci .github/ci/admin-offline-start.sh fiatless-admin:ci
+      # The same image builds the schema: a local tag, not an _IMAGE input PC11 pins by digest.
+      - name: Start the console and the api offline under the production composition's isolation
+        run: .github/ci/admin-offline-start.sh fiatless:ci
+
+      - name: Start the image offline on fresh volumes, as its quick start runs it
+        run: .github/ci/omnibus-start.sh fiatless:ci
 
       # A table to read, never a verdict: security.yml fails on a CRITICAL.
-      - name: Print the images' known vulnerabilities
+      - name: Print the image's known vulnerabilities
         continue-on-error: true
         env:
           # By digest: this container gets the Docker socket. Dependabot does not move it; bump it by hand.
           TRIVY_IMAGE: ${{ vars.TRIVY_IMAGE || 'ghcr.io/aquasecurity/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb' }}
         run: |
-          set -euo pipefail
-          for image in fiatless-api:ci fiatless-admin:ci; do
-            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
-              image --scanners vuln --severity HIGH,CRITICAL --exit-code 0 "$image"
-          done
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
+            image --scanners vuln --severity HIGH,CRITICAL --exit-code 0 fiatless:ci
 
       # SBOM generation. Retaining, publishing and verifying these against the
       # released digests is release evidence, and release evidence is a
       # human-owned mainnet release gate: nothing here signs or publishes anything.
-      - name: Generate SBOMs
+      - name: Generate the SBOM
         env:
           SYFT_IMAGE: ${{ vars.SYFT_IMAGE || 'anchore/syft:v1.56.0@sha256:697ae864af1299cfa43c54b161cea3dd65c6d54de82e3dba66ea3dccb3acc313' }}
         run: |
           set -euo pipefail
           mkdir -p sbom
-          for image in fiatless-api fiatless-admin; do
-            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-              -v "$PWD/sbom:/sbom" "$SYFT_IMAGE" \
-              "docker:${image}:ci" -o spdx-json="/sbom/${image}.spdx.json"
-          done
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/sbom:/sbom" "$SYFT_IMAGE" \
+            docker:fiatless:ci -o spdx-json=/sbom/fiatless.spdx.json
           {
-            echo "### SBOMs generated"
+            echo "### SBOM generated"
             echo
             echo '```'
             sha256sum sbom/*.spdx.json

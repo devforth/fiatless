@@ -7,5 +7,5 @@ cd /code/
 
 export NODE_ENV="${NODE_ENV:-production}"
 
-# package.json's prod script without npm, which would want a writable home.
-exec ./node_modules/.bin/tsx index.ts
+# The JavaScript the image build wrote beside each source: no transpiler runs in production.
+exec node index.js

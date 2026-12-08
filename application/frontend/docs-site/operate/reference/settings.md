@@ -10,8 +10,7 @@ Every setting in [production.env.reference](/operate/downloads/production.env.re
 
 | Setting | Api default | In the template |
 |---|---|---|
-| <span id="fiatless_api_image"></span>`FIATLESS_API_IMAGE` |  |  |
-| <span id="fiatless_admin_image"></span>`FIATLESS_ADMIN_IMAGE` |  |  |
+| <span id="fiatless_image"></span>`FIATLESS_IMAGE` |  |  |
 | <span id="fiatless_api_env_file"></span>`FIATLESS_API_ENV_FILE` |  |  |
 | <span id="fiatless_admin_env_file"></span>`FIATLESS_ADMIN_ENV_FILE` |  |  |
 | <span id="fiatless_api_secrets_dir"></span>`FIATLESS_API_SECRETS_DIR` |  |  |

@@ -7,6 +7,9 @@
 # every value an operator must supply. It is
 # provider-neutral on purpose — it names no cloud, registry, secret manager or
 # ingress controller, because none of those has been selected or deployed.
+# It stands alone: it builds nothing and reads no file of this repository, and
+# every service runs the one image, each its own part of it in its own
+# container, so the console never shares a process space with the api's seeds.
 #
 # WHAT THIS FILE IS NOT
 #
@@ -26,13 +29,13 @@ name: fiatless
 
 services:
   # Schema migration is a job, not a step inside application start. The app
-  # images never migrate: two replicas starting at once would otherwise race
+  # containers never migrate: two replicas starting at once would otherwise race
   # `migrate up`, and a failed migration would be discovered as a crash-looping
-  # API rather than as a failed job with output. The job runs the api image,
-  # whose binary holds the migrations it was built with: an image rolled back
-  # to runs it too, and leaves a newer schema as it is.
+  # API rather than as a failed job with output. The image's binary holds the
+  # migrations it was built with: an image rolled back to runs it too, and
+  # leaves a newer schema as it is.
   migrate:
-    image: ${FIATLESS_API_IMAGE:?supply the pinned api-runtime image digest}
+    image: ${FIATLESS_IMAGE:?supply the release's fiatless image, its tag pinned by digest}
     command:
       - migrate
       # docker inspect shows this DSN: keep its password in a passfile (production.env.reference).
@@ -49,7 +52,9 @@ services:
       - no-new-privileges:true
 
   api:
-    image: ${FIATLESS_API_IMAGE:?supply the pinned api-runtime image digest}
+    image: ${FIATLESS_IMAGE:?supply the release's fiatless image, its tag pinned by digest}
+    command:
+      - api
     # Secret and deployment configuration arrives as an operator-owned file
     # written by the operator's secret manager. Nothing in this repository
     # knows or defaults any of its values.
@@ -68,8 +73,8 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-    # No healthcheck block: the api-runtime image declares its own /readyz
-    # probe, so there is one definition rather than two that can disagree.
+    # No healthcheck block: the image declares its own probe, the api's /livez,
+    # so there is one definition rather than two that can disagree.
     restart: unless-stopped
     # A stop drains requests for up to 15 s, then waits up to 12 s for running
     # tasks: killed sooner, a cut claim waits out its lease.
@@ -84,7 +89,9 @@ services:
       - no-new-privileges:true
 
   admin:
-    image: ${FIATLESS_ADMIN_IMAGE:?supply the pinned admin-runtime image digest}
+    image: ${FIATLESS_IMAGE:?supply the release's fiatless image, its tag pinned by digest}
+    command:
+      - console
     env_file:
       - ${FIATLESS_ADMIN_ENV_FILE:?supply the path to the rendered admin environment file}
     # Required, so the console never falls back to a forgeable X-Forwarded-For or ships without choosing its CSP mode.

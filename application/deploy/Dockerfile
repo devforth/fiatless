@@ -29,62 +29,75 @@ RUN --mount=type=cache,target=/root/.npm npm ci
 COPY application/frontend/admin-app/api ./api
 COPY application/frontend/admin-app/custom ./custom
 COPY application/frontend/admin-app/resources ./resources
-# A glob, not an enumerated list: package.json's "test" script runs every
-# *.test.ts at this level by explicit path, and a runner given a missing path
-# skips it silently, so an enumerated COPY would drop tests without failing.
 COPY application/frontend/admin-app/*.ts application/frontend/admin-app/tsconfig.json ./
-# The tests read the backend's api/ at ../../backend/api, which from /code resolves to /backend/api.
-COPY application/backend/api /backend/api
-# custom/readModes.test.ts opens the Tron Connect page's small-plans section and docs.yml's published URL, at
-# ../../docs-site and ../../../../.github from /code/custom, which resolve to /docs-site and /.github.
-COPY application/frontend/docs-site/operate/connect/tron.md /docs-site/operate/connect/tron.md
-COPY .github/workflows/docs.yml /.github/workflows/docs.yml
-# The SPA of each plugin set, without and with the assistant, so a start installs and builds nothing. Each keeps the
-# tree it was built from for CI's audit; the working copy ships empty, for the runtime's comparison.
-RUN --mount=type=cache,target=/root/.npm npm run build \
+# CI runs the tests, so none ships and the SPA is built from the files that do. The console runs on node: esbuild, the
+# transformer tsx runs on the fly, writes each source's JavaScript beside it. Then the SPA of each plugin set, without
+# and with the assistant, so a start installs and builds nothing; each keeps the tree it was built from for CI's audit.
+RUN --mount=type=cache,target=/root/.npm find . -path ./node_modules -prune -o \
+        \( -name '*.test.ts' -o -name '*.e2e.ts' \) -exec rm -- {} + \
+    && find . -path ./node_modules -prune -o -name '*.ts' ! -name '*.d.ts' -print | xargs node_modules/.bin/esbuild \
+        --outdir=. --outbase=. --format=esm --platform=node --target=node26 --log-level=warning \
+    && npm run bundle \
     && cp .adminforth/spa_tmp/package.json .adminforth/spa_tmp/package-lock.json .spa/console/ \
     && CONSOLE_SPA=assistant npm run bundle \
     && cp .adminforth/spa_tmp/package.json .adminforth/spa_tmp/package-lock.json .spa/assistant/ \
-    && rm -rf .adminforth && mkdir .adminforth
+    && rm -rf .adminforth node_modules && mkdir .adminforth
 
-# The standalone API image is the production-oriented backend target.
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS api-runtime
+# What the console runs on, without its development tools: CI's --omit=dev audit reads all of this tree. Optional
+# packages go too: --omit=dev alone keeps typescript, an optional peer of vue, which nothing at runtime loads.
+FROM node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS console-dependencies
 
-# No home: /app and everything in it is root's, so the service cannot replace its own binary, which holds the
-# migrations fiatless migrate applies.
-RUN apk add --no-cache ca-certificates libgcc libstdc++ tzdata \
-    && addgroup -S fiatless \
-    && adduser -S -D -H -G fiatless -h /app fiatless
+ENV NPM_CONFIG_IGNORE_SCRIPTS=true
+WORKDIR /code
+COPY application/frontend/admin-app/package.json application/frontend/admin-app/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --omit=optional
 
+FROM postgres:19.0-alpine3.24@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f AS postgres
+
+# The one image: the api, the console and an embedded PostgreSQL, run by application/deploy/omnibus/start.sh.
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS omnibus
+
+COPY --from=postgres /usr/local/bin/ /usr/local/bin/
+COPY --from=postgres /usr/local/lib/ /usr/local/lib/
+COPY --from=postgres /usr/local/share/postgresql/ /usr/local/share/postgresql/
+COPY --from=admin-builder /usr/local/bin/node /usr/local/bin/node
+# PostgreSQL without its JIT and its Perl, Python and Tcl languages, which would pull in LLVM and three interpreters;
+# the libraries the rest links, found as the postgres image finds them. No home: /app, /code and everything in them
+# are root's, so no service can replace its own code.
+RUN rm -rf /usr/local/bin/gosu /usr/local/bin/docker-* /usr/local/lib/postgresql/llvmjit* \
+        /usr/local/lib/postgresql/bitcode /usr/local/lib/postgresql/*plperl* /usr/local/lib/postgresql/*plpython* \
+        /usr/local/lib/postgresql/pltcl* /usr/local/share/postgresql/extension/*plperl* \
+        /usr/local/share/postgresql/extension/*plpython* /usr/local/share/postgresql/extension/pltcl* \
+    && apk add --no-cache --virtual .scan scanelf \
+    && apk add --no-cache bash ca-certificates libgcc libstdc++ tini tzdata \
+        $(scanelf --needed --nobanner --format '%n#p' --recursive /usr/local | tr ',' '\n' | sort -u \
+            | awk 'system("[ -e /usr/local/lib/" $1 " ]") == 0 { next } { print "so:" $1 }') \
+    && apk del --no-network .scan \
+    && addgroup -g 1000 fiatless \
+    && adduser -D -H -u 1000 -G fiatless -h /var/lib/fiatless -s /sbin/nologin fiatless \
+    && install -d -o fiatless -g fiatless -m 0700 /var/lib/fiatless /run/fiatless
+
+# The cluster's locale, as the postgres image gives it.
+ENV LANG=en_US.utf8
 WORKDIR /app
 COPY --from=backend-builder --chmod=0555 /out/fiatless ./fiatless
 COPY --from=backend-builder --chmod=0555 /src/static ./static
-
-USER fiatless
-EXPOSE 8080
-# The image owns the liveness definition so a deployment that forgets a probe
-# still gets one; /readyz reports an image that cannot serve money paths as unhealthy.
-HEALTHCHECK --interval=10s --timeout=3s --start-period=30s --retries=3 \
-    CMD wget -q -O /dev/null "http://127.0.0.1:${PORT:-8080}/readyz" || exit 1
-ENTRYPOINT ["/app/fiatless"]
-
-# The standalone admin image uses the exact Node release used for bundling.
-FROM node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS admin-runtime
-
-ENV NODE_ENV=production
-WORKDIR /code
-# Root's, so the console changes none of it but the SPA's working copy, which a start rewrites to compare with the
-# build it serves. Not 0555: AdminForth gives each source it copies there that source's mode, then writes to it.
+# The console's working copy of its SPA is the one thing in /code it writes. Not 0555: AdminForth gives each source it
+# copies there that source's mode, then writes to it.
 COPY --from=admin-builder /code/ /code/
+COPY --from=console-dependencies /code/node_modules/ /code/node_modules/
 # The Webhooks page's event catalog, which the backend's tests generate; api/webhooks.ts reads it at ../../../backend/api.
 COPY application/backend/api/facts.json /backend/api/facts.json
 COPY --chmod=0555 application/deploy/admin-start.sh /usr/local/bin/admin-start
-RUN chown node:node /code/.adminforth && chmod 0700 /code/.adminforth
+COPY --chmod=0555 application/deploy/omnibus/start.sh /usr/local/bin/fiatless-start
+COPY --chmod=0555 application/deploy/omnibus/fiatless.sh /usr/local/bin/fiatless
+COPY --chmod=0555 application/deploy/omnibus/health.sh /usr/local/bin/fiatless-health
+COPY --chmod=0555 application/deploy/bootstrap-db-roles.sh /usr/local/lib/fiatless/bootstrap-db-roles.sh
+RUN chown fiatless:fiatless /code/.adminforth && chmod 0700 /code/.adminforth
 
-USER node
-EXPOSE 3500
-# AdminForth exposes no dedicated health route; the served SPA entry point is
-# the cheapest signal that bundling finished and express is listening.
-HEALTHCHECK --interval=15s --timeout=5s --start-period=120s --retries=3 \
-    CMD wget -q -O /dev/null http://127.0.0.1:3500/admin || exit 1
-ENTRYPOINT ["/usr/local/bin/admin-start"]
+ENV NODE_ENV=production
+USER fiatless
+EXPOSE 8080 3500
+# The image owns its health check, so a deployment that forgets a probe still gets one (application/deploy/omnibus).
+HEALTHCHECK --interval=15s --timeout=5s --start-period=300s --retries=3 CMD ["/usr/local/bin/fiatless-health"]
+ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/fiatless-start"]

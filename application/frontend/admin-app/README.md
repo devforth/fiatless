@@ -20,16 +20,16 @@ npm run dev
 
 ## Deployment
 
-The console image is the `admin-runtime` target of
+The console ships in the one Fiatless image, the `omnibus` target of
 [application/deploy/Dockerfile](../../deploy/Dockerfile), built from the
 repository root:
 
 ```bash
-docker build --target admin-runtime --file application/deploy/Dockerfile --tag fiatless-admin .
+docker build --target omnibus --file application/deploy/Dockerfile --tag fiatless .
 ```
 
-It carries the console's SPA built, with and without the assistant, so a start
-installs and builds nothing. The production composition and its settings are in
+`docker run fiatless console` runs the console alone. The image carries its SPA
+built, with and without the assistant, so a start installs and builds nothing. The production composition and its settings are in
 [the production deploy runbook](../../../docs/runbooks/production-deploy-and-rollback.md).
 
 ## Two-factor sign-in

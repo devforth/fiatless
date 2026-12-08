@@ -92,9 +92,9 @@ var advisoryChecks = []struct {
 }{
 	{"the console's npm audit", "application/frontend/admin-app", regexp.MustCompile(`npm audit --omit=dev --audit-level=high`)},
 	{"the docs site's npm audit", "application/frontend/docs-site", regexp.MustCompile(`npm audit --omit=dev --audit-level=high`)},
-	{"the audit of the SPA trees the admin image ships", "",
+	{"the audit of the SPA trees the image ships", "",
 		regexp.MustCompile(`(?s)/code/\.spa/\$spa/package-lock\.json.*npm audit --omit=dev --omit=optional --audit-level=high`)},
-	{"Trivy's CRITICAL gate on the images", "",
+	{"Trivy's CRITICAL gate on the image", "",
 		regexp.MustCompile(`(?s)image --scanners vuln --severity CRITICAL --exit-code 1 .*ghcr\.io/aquasecurity/trivy:`)},
 	{"govulncheck", "application/backend",
 		regexp.MustCompile(`go run "golang\.org/x/vuln/cmd/govulncheck@\$\{GOVULNCHECK_VERSION\}" \./\.\.\.`)},
