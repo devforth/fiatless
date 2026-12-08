@@ -84,7 +84,7 @@ type consumedPayoutAllocation struct {
 }
 
 // Fails an EVM payout whose nonce another transaction took, once a person attests the consumer is not this payout
-// and a proof holds at a confirmed block no followed reorg can revert. Both holds go back to the project; every open
+// and a proof holds at a confirmed block no followed reorg can revert. Both holds go back to the ledger; every open
 // case closes, a reorg case too.
 func FailConsumedPayout(
 	ctx context.Context, db *gorm.DB, request FailConsumedPayoutRequest,

@@ -56,7 +56,7 @@ const (
 type WithdrawalReservation struct {
 	ID                     uuid.UUID `gorm:"type:uuid;primaryKey"`
 	WithdrawalID           uuid.UUID `gorm:"type:uuid"`
-	ProjectAssetAccountID  uuid.UUID `gorm:"type:uuid"`
+	LedgerAccountID        uuid.UUID `gorm:"type:uuid"`
 	BlockchainID           uuid.UUID `gorm:"type:uuid"`
 	ChainAssetID           uuid.UUID `gorm:"type:uuid"`
 	Purpose                models.WithdrawalReservationPurpose

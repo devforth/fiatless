@@ -69,15 +69,15 @@ func (fixture outboundAssetFixture) credit(t *testing.T, db *gorm.DB, assetID uu
 }
 
 // Read as the API reads it in production.
-func runtimeBalances(t *testing.T, db *gorm.DB, networkID uuid.UUID) map[uuid.UUID]repositories.ExternalProjectBalanceRecord {
+func runtimeBalances(t *testing.T, db *gorm.DB, networkID uuid.UUID) map[uuid.UUID]repositories.ExternalLedgerBalanceRecord {
 	t.Helper()
-	byAsset := make(map[uuid.UUID]repositories.ExternalProjectBalanceRecord)
+	byAsset := make(map[uuid.UUID]repositories.ExternalLedgerBalanceRecord)
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		store, err := repositories.NewSQLExternalAPIStore(runtime, []uuid.UUID{networkID}, nil, nil)
 		if err != nil {
 			t.Fatalf("build the store: %v", err)
 		}
-		records, err := store.GetProjectBalances(context.Background(), networkID)
+		records, err := store.GetLedgerBalances(context.Background(), networkID)
 		if err != nil {
 			t.Fatalf("read the balances: %v", err)
 		}
@@ -88,7 +88,7 @@ func runtimeBalances(t *testing.T, db *gorm.DB, networkID uuid.UUID) map[uuid.UU
 	return byAsset
 }
 
-func requireBalance(t *testing.T, record repositories.ExternalProjectBalanceRecord, confirmed, available string, spendable bool) {
+func requireBalance(t *testing.T, record repositories.ExternalLedgerBalanceRecord, confirmed, available string, spendable bool) {
 	t.Helper()
 	if record.Confirmed.String() != confirmed || record.Available.String() != available || record.Spendable != spendable {
 		t.Fatalf("confirmed/available/spendable = %s/%s/%t, want %s/%s/%t",
@@ -136,7 +136,7 @@ func seedXRPLDepositAccount(t *testing.T, db *gorm.DB, fixture outboundAssetFixt
 	walletID, depositID := uuid.New(), uuid.New()
 	testutil.SeedCustodyRoot(t, db, uuid.New(), fixture.BlockchainID, floorTreasuryAddress)
 	testutil.MustExec(t, db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		SELECT ?, ?, meta.id, count(wallet.id) + 1, 'm/44h/144h/0h/0/' || (count(wallet.id) + 1), now(), now()
 		  FROM wallet_meta AS meta LEFT JOIN wallets AS wallet ON wallet.meta_id = meta.id
 		 WHERE meta.blockchain_id = ? GROUP BY meta.id`, walletID, address, fixture.BlockchainID)

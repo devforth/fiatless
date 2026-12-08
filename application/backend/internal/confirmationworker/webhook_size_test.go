@@ -26,7 +26,7 @@ func confirmedEventBytes(t *testing.T, customers int, reference string) int {
 	}
 	// 34-character addresses and 9-character amounts, as a Tron USDT payment's.
 	mustExec(t, fixture.db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		SELECT md5('wallet' || n)::uuid, 'T' || left(md5('address' || n), 33), ?, n + 10,
 		       'm/44''/195''/0''/0/' || (n + 10), now(), now()
 		  FROM generate_series(1, ?) AS n`, fixture.metaID, customers)

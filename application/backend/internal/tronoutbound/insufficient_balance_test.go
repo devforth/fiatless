@@ -7,7 +7,7 @@ import (
 	"github.com/google/uuid"
 )
 
-func TestAWithdrawalTheProjectCannotCoverFailsOnItsFirstAttempt(t *testing.T) {
+func TestAWithdrawalTheLedgerCannotCoverFailsOnItsFirstAttempt(t *testing.T) {
 	t.Parallel()
 	fixture := newAdoptionFixture(t)
 	// The queued withdrawal is immutable, so drain the balance instead: a debit per credit nets it to zero.
@@ -17,19 +17,19 @@ func TestAWithdrawalTheProjectCannotCoverFailsOnItsFirstAttempt(t *testing.T) {
 			id, actor_type, actor_id, action, target_type, target_id,
 			metadata, occurred_at, created_at
 		) SELECT ?, 'system', 'tron-adoption-test', 'tron.balance.drain',
-			'project_asset_account', project_asset_account_id::text, '{}'::jsonb, now(), now()
-		  FROM project_asset_postings WHERE blockchain_id = ? AND direction = 'credit'`,
+			'ledger_account', ledger_account_id::text, '{}'::jsonb, now(), now()
+		  FROM ledger_postings WHERE blockchain_id = ? AND direction = 'credit'`,
 		debitAudit, fixture.blockchainID)
 	mustExec(t, fixture.db, `
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id,
 			direction, amount, role, source_type, audit_event_id,
 			created_by, effective_at, created_at
 		)
-		SELECT gen_random_uuid(), project_asset_account_id, blockchain_id,
+		SELECT gen_random_uuid(), ledger_account_id, blockchain_id,
 		       chain_asset_id, 'debit', amount, role, source_type, ?,
 		       created_by, now(), now()
-		  FROM project_asset_postings
+		  FROM ledger_postings
 		 WHERE blockchain_id = ? AND direction = 'credit'`, debitAudit, fixture.blockchainID)
 
 	if err := fixture.workerWith(t, stubNode{}).ProcessNext(context.Background()); err != nil {

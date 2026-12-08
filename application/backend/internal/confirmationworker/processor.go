@@ -1,4 +1,4 @@
-// Package confirmationworker advances confirmations from scanner checkpoints and posts or reverses exact project postings.
+// Package confirmationworker advances confirmations from scanner checkpoints and posts or reverses exact ledger postings.
 package confirmationworker
 
 import (
@@ -463,12 +463,12 @@ func cursorClaims(
 			sql: fmt.Sprintf(claimSelect, `
 				state = 'reverted' AND EXISTS (
 					SELECT 1
-					FROM project_asset_postings posting
+					FROM ledger_postings posting
 					JOIN chain_effects effect ON effect.id = posting.chain_effect_id
 					JOIN chain_events event ON event.id = effect.event_id
 					WHERE event.chain_transaction_id = chain_transactions.id
 					  AND NOT EXISTS (
-						SELECT 1 FROM project_asset_postings reversal
+						SELECT 1 FROM ledger_postings reversal
 						WHERE reversal.reverses_posting_id = posting.id
 					  )
 				)`),
@@ -676,7 +676,7 @@ func ownedEffectsQuery(events string) string {
 		      FROM event
 		     -- LIMIT 1: a transaction holds a row per role, and a second row would post every effect twice.
 		     CROSS JOIN LATERAL (
-		            SELECT 1 FROM project_chain_transaction_roles visibility
+		            SELECT 1 FROM ledger_chain_transaction_roles visibility
 		             WHERE visibility.chain_transaction_id = event.chain_transaction_id
 		               AND visibility.blockchain_id = event.blockchain_id
 		            LIMIT 1) AS visibility
@@ -713,7 +713,7 @@ func ownedEffectsQuery(events string) string {
 		-- one row per address, and the treasury is the row that matters:
 		-- without it the deposit legs post their debits and nothing posts the
 		-- credit, so a sweep silently removes its entire principal from the
-		-- project's ledger.
+		-- ledger.
 		--
 		-- Restricted to the treasury row on purpose. The source addresses are
 		-- deposit wallets and are already claimed by the first branch; letting
@@ -780,7 +780,7 @@ func (p *Processor) materializeConfirmedEffects(ctx context.Context, tx *gorm.DB
 		return err
 	}
 	// A posting a reorg reversed applies again, under one audit for the transaction.
-	var reversed []models.ProjectAssetPosting
+	var reversed []models.LedgerPosting
 	for _, effect := range posted {
 		if effect.leaf.Direction != effect.root.Direction {
 			reversed = append(reversed, effect.leaf)
@@ -818,14 +818,14 @@ func (p *Processor) materializeConfirmedEffects(ctx context.Context, tx *gorm.DB
 		tx, transaction, "transaction.confirmed", models.ChainTransactionStateConfirmed, now)
 }
 
-type postedEffect struct{ root, leaf models.ProjectAssetPosting }
+type postedEffect struct{ root, leaf models.LedgerPosting }
 
-// An effect posts at most once (uq_project_asset_postings_effect). The statements do not grow with the effects;
+// An effect posts at most once (uq_ledger_postings_effect). The statements do not grow with the effects;
 // returns each distinct effect's posting root and the leaf of its reversal chain, in the effects' order.
 func (p *Processor) postEffects(tx *gorm.DB, effects []confirmedEffectRow, now time.Time) ([]postedEffect, error) {
-	accounts := make(map[uuid.UUID]models.ProjectAssetAccount)
+	accounts := make(map[uuid.UUID]models.LedgerAccount)
 	kept := make([]confirmedEffectRow, 0, len(effects))
-	postings := make([]models.ProjectAssetPosting, 0, len(effects))
+	postings := make([]models.LedgerPosting, 0, len(effects))
 	ids := make([]uuid.UUID, 0, len(effects))
 	seen := make(map[uuid.UUID]bool, len(effects))
 	for _, effect := range effects {
@@ -836,19 +836,19 @@ func (p *Processor) postEffects(tx *gorm.DB, effects []confirmedEffectRow, now t
 		account, ok := accounts[effect.ChainAssetID]
 		if !ok {
 			var err error
-			if account, err = ensureProjectAccount(tx, effect, now); err != nil {
+			if account, err = ensureLedgerAccount(tx, effect, now); err != nil {
 				return nil, err
 			}
 			accounts[effect.ChainAssetID] = account
 		}
 		amount := strings.TrimPrefix(effect.Amount, "-")
-		direction := models.ProjectAssetPostingDirectionCredit
+		direction := models.LedgerPostingDirectionCredit
 		if strings.HasPrefix(effect.Amount, "-") {
-			direction = models.ProjectAssetPostingDirectionDebit
+			direction = models.LedgerPostingDirectionDebit
 		}
-		role := models.ProjectAssetPostingRoleChainEffect
+		role := models.LedgerPostingRoleChainEffect
 		if effect.Kind == models.ChainEffectKindFee {
-			role = models.ProjectAssetPostingRoleNetworkFee
+			role = models.LedgerPostingRoleNetworkFee
 		}
 		exactAmount, err := ledger.ParseExactAmount(amount)
 		if err != nil {
@@ -859,11 +859,11 @@ func (p *Processor) postEffects(tx *gorm.DB, effects []confirmedEffectRow, now t
 		}
 		kept = append(kept, effect)
 		ids = append(ids, effect.EffectID)
-		postings = append(postings, models.ProjectAssetPosting{
-			ID: uuid.New(), ProjectAssetAccountID: account.ID,
+		postings = append(postings, models.LedgerPosting{
+			ID: uuid.New(), LedgerAccountID: account.ID,
 			BlockchainID: effect.BlockchainID, ChainAssetID: effect.ChainAssetID,
 			Direction: direction, Amount: exactAmount,
-			Role: role, SourceType: models.ProjectAssetPostingSourceChainEffect,
+			Role: role, SourceType: models.LedgerPostingSourceChainEffect,
 			ChainEffectID: &effect.EffectID, CreatedBy: p.workerID,
 			EffectiveAt: effect.EffectiveAt.UTC(), CreatedAt: now,
 		})
@@ -875,10 +875,10 @@ func (p *Processor) postEffects(tx *gorm.DB, effects []confirmedEffectRow, now t
 		CreateInBatches(&postings, postingChunk).Error; err != nil {
 		return nil, fmt.Errorf("insert confirmed effect posting: %w", err)
 	}
-	roots := make(map[uuid.UUID]models.ProjectAssetPosting, len(postings))
-	locked := make([]models.ProjectAssetPosting, 0, len(postings))
+	roots := make(map[uuid.UUID]models.LedgerPosting, len(postings))
+	locked := make([]models.LedgerPosting, 0, len(postings))
 	for chunk := range slices.Chunk(ids, postingChunk) {
-		var found []models.ProjectAssetPosting
+		var found []models.LedgerPosting
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("chain_effect_id IN ?", chunk).Order("id").Find(&found).Error; err != nil {
 			return nil, fmt.Errorf("lock confirmed effect posting root: %w", err)
@@ -907,23 +907,23 @@ func (p *Processor) postEffects(tx *gorm.DB, effects []confirmedEffectRow, now t
 	return posted, nil
 }
 
-func ensureProjectAccount(tx *gorm.DB, effect confirmedEffectRow, now time.Time) (models.ProjectAssetAccount, error) {
-	record := models.ProjectAssetAccount{
+func ensureLedgerAccount(tx *gorm.DB, effect confirmedEffectRow, now time.Time) (models.LedgerAccount, error) {
+	record := models.LedgerAccount{
 		ID: uuid.New(), BlockchainID: effect.BlockchainID,
-		ChainAssetID: effect.ChainAssetID, Status: models.ProjectAssetAccountStatusActive,
+		ChainAssetID: effect.ChainAssetID, Status: models.LedgerAccountStatusActive,
 		Metadata: datatypes.JSON([]byte(`{}`)), CreatedAt: now, UpdatedAt: now,
 	}
 	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Omit(clause.Associations).Create(&record).Error; err != nil {
-		return models.ProjectAssetAccount{}, fmt.Errorf("ensure project asset account: %w", err)
+		return models.LedgerAccount{}, fmt.Errorf("ensure ledger account: %w", err)
 	}
-	var account models.ProjectAssetAccount
+	var account models.LedgerAccount
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 		Where("chain_asset_id = ?", effect.ChainAssetID).
 		First(&account).Error; err != nil {
-		return models.ProjectAssetAccount{}, fmt.Errorf("load project asset account: %w", err)
+		return models.LedgerAccount{}, fmt.Errorf("load ledger account: %w", err)
 	}
 	if account.BlockchainID != effect.BlockchainID {
-		return models.ProjectAssetAccount{}, errors.New("project asset account belongs to another network")
+		return models.LedgerAccount{}, errors.New("ledger account belongs to another network")
 	}
 	return account, nil
 }
@@ -941,13 +941,13 @@ func (p *Processor) ReverseReorgTx(ctx context.Context, tx *gorm.DB, transaction
 		return err
 	}
 	type originalPosting struct {
-		models.ProjectAssetPosting
+		models.LedgerPosting
 		TxHash string `gorm:"column:tx_hash"`
 	}
 	var originals []originalPosting
 	if err := tx.WithContext(ctx).Raw(`
 		SELECT posting.*, transaction.tx_hash
-		FROM project_asset_postings posting
+		FROM ledger_postings posting
 		JOIN chain_effects effect ON effect.id = posting.chain_effect_id
 		JOIN chain_events event ON event.id = effect.event_id
 		JOIN chain_transactions transaction ON transaction.id = event.chain_transaction_id
@@ -958,16 +958,16 @@ func (p *Processor) ReverseReorgTx(ctx context.Context, tx *gorm.DB, transaction
 	`, transactionID).Scan(&originals).Error; err != nil {
 		return fmt.Errorf("load reorg postings: %w", err)
 	}
-	roots := make([]models.ProjectAssetPosting, len(originals))
+	roots := make([]models.LedgerPosting, len(originals))
 	for index, original := range originals {
-		roots[index] = original.ProjectAssetPosting
+		roots[index] = original.LedgerPosting
 	}
 	leaves, err := lockPostingChainLeaves(tx, roots)
 	if err != nil {
 		return err
 	}
 	// A posting stands where its chain's leaf points the root's way; one already reversed is left.
-	var standing []models.ProjectAssetPosting
+	var standing []models.LedgerPosting
 	for _, root := range roots {
 		if leaf := leaves[root.ID]; leaf.Direction == root.Direction {
 			standing = append(standing, leaf)

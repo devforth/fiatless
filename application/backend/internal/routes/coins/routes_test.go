@@ -78,29 +78,29 @@ func TestCreateCoinRoundTripsThroughGetAsASeededCoinWould(t *testing.T) {
 	}
 
 	var meta string
-	if err := db.Raw("SELECT meta::text FROM coins WHERE id = ?", wantID).Scan(&meta).Error; err != nil {
+	if err := db.Raw("SELECT rate_sources::text FROM coins WHERE id = ?", wantID).Scan(&meta).Error; err != nil {
 		t.Fatal(err)
 	}
 	var stored, sources map[string]any
 	if err := json.Unmarshal([]byte(meta), &stored); err != nil {
-		t.Fatalf("meta %q: %v", meta, err)
+		t.Fatalf("rate_sources %q: %v", meta, err)
 	}
 	if err := json.Unmarshal([]byte(validSources), &sources); err != nil {
 		t.Fatal(err)
 	}
-	if want := map[string]any{"rate_sources": sources}; !reflect.DeepEqual(stored, want) {
-		t.Fatalf("meta = %v, want %v", stored, want)
+	if !reflect.DeepEqual(stored, sources) {
+		t.Fatalf("rate_sources = %v, want %v", stored, sources)
 	}
 
 	status, bare := call(t, router, "POST", "/api/v1/coins", `{"code":"bare","name":"Bare","symbol":"BARE"}`)
 	if status != http.StatusCreated || bare["logo_url"] != nil {
 		t.Fatalf("bare coin = %d %v, want 201 with a null logo_url", status, bare)
 	}
-	if err := db.Raw("SELECT meta::text FROM coins WHERE code = 'bare'").Scan(&meta).Error; err != nil {
+	if err := db.Raw("SELECT rate_sources::text FROM coins WHERE code = 'bare'").Scan(&meta).Error; err != nil {
 		t.Fatal(err)
 	}
-	if meta != `{"rate_sources": {}}` {
-		t.Fatalf("bare meta = %s", meta)
+	if meta != `{}` {
+		t.Fatalf("bare rate_sources = %s", meta)
 	}
 	status, list = call(t, router, "GET", "/api/v1/coins", "")
 	if coins, _ := list["data"].([]any); status != http.StatusOK || len(coins) != 2 {
@@ -286,7 +286,7 @@ func TestSetRateSourcesAnswersEachOutcome(t *testing.T) {
 		}
 	}
 	var sources string
-	if err := db.Raw(`SELECT (meta->'rate_sources')::text FROM coins WHERE code = 'usdx'`).Scan(&sources).Error; err != nil {
+	if err := db.Raw(`SELECT rate_sources::text FROM coins WHERE code = 'usdx'`).Scan(&sources).Error; err != nil {
 		t.Fatal(err)
 	}
 	if sources != `{"kraken": "USDXUSD"}` {

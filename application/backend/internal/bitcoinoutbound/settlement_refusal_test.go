@@ -57,7 +57,7 @@ func TestARefusedBitcoinSettlementDoesNotHoldBackThePayoutsBehindIt(t *testing.T
 			RETURN NULL;
 		END $$`)
 	mustExec(t, f.db, `
-		CREATE CONSTRAINT TRIGGER test_refuse_settlement AFTER INSERT ON project_asset_postings
+		CREATE CONSTRAINT TRIGGER test_refuse_settlement AFTER INSERT ON ledger_postings
 		NOT DEFERRABLE FOR EACH ROW EXECUTE FUNCTION test_refuse_settlement()`)
 
 	var passes []error

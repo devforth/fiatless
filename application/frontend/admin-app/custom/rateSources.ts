@@ -10,18 +10,17 @@ export const RATE_PROVIDERS = [
 // Not trimmed or re-cased: that would be a different instrument.
 export function rateSourcesFromInputs(
   inputs: Record<string, string>,
-): { rate_sources: Record<string, string> } {
-  const rate_sources: Record<string, string> = {};
+): Record<string, string> {
+  const sources: Record<string, string> = {};
   for (const [provider, instrument] of Object.entries(inputs)) {
-    if (instrument !== "") rate_sources[provider] = instrument;
+    if (instrument !== "") sources[provider] = instrument;
   }
-  return { rate_sources };
+  return sources;
 }
 
 // One input per provider, filled from a stored mapping: what the edit form starts from.
 export function inputsFromRateSources(value: unknown): Record<string, string> {
-  const sources = value !== null && typeof value === "object" && "rate_sources" in value ? value.rate_sources : null;
-  const stored = sources !== null && typeof sources === "object" && !Array.isArray(sources) ? sources as Record<string, unknown> : {};
+  const stored = value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
   return Object.fromEntries(RATE_PROVIDERS.map((provider) => {
     const instrument = stored[provider.name];
     return [provider.name, typeof instrument === "string" ? instrument : ""];

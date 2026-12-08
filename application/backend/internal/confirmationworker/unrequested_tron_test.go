@@ -91,7 +91,7 @@ func seedTronUnrequested(t *testing.T) tronUnrequested {
 		address, topic := tronAddress(t, customer.fill)
 		walletID := uuid.New()
 		mustExec(t, db, `
-			INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+			INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, now(), now())`, walletID, address, metaID, index,
 			fmt.Sprintf("m/44'/195'/0'/0/%d", index))
 		f.addresses[customer.name], f.topics[customer.name], f.wallets[customer.name] = address, topic, walletID
@@ -232,7 +232,7 @@ func TestATronAddressPaidAnAssetItDidNotRequestOpensAnIncident(t *testing.T) {
 	}
 	f.drain(t, 101)
 	var credited string
-	if err := f.db.Raw(`SELECT COALESCE(trim_scale(sum(amount)), 0)::text FROM project_asset_postings
+	if err := f.db.Raw(`SELECT COALESCE(trim_scale(sum(amount)), 0)::text FROM ledger_postings
 	                    WHERE chain_asset_id = ? AND direction = 'credit'`, f.native).Row().Scan(&credited); err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +312,7 @@ func TestAcceptingAnUnrequestedNativeArrivalLeavesOurOwnTransfersOut(t *testing.
 	f.drain(t, 105)
 
 	var credited string
-	if err := f.db.Raw(`SELECT COALESCE(trim_scale(sum(amount)), 0)::text FROM project_asset_postings
+	if err := f.db.Raw(`SELECT COALESCE(trim_scale(sum(amount)), 0)::text FROM ledger_postings
 	                    WHERE chain_asset_id = ? AND direction = 'credit'`, f.native).Row().Scan(&credited); err != nil {
 		t.Fatal(err)
 	}

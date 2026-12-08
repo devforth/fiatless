@@ -85,18 +85,22 @@ var (
 	}
 
 	sharedSQLFamilyLiterals = map[string]int{
-		"effect_address_spelling(text,text)":              1, // the console views' address spelling, kept in the movements
-		"name_requested_effect_at_insert()":               2,
-		"protect_withdrawal_identity_and_lifecycle()":     1,
-		"protect_withdrawal_lease_fence()":                1,
-		"queue_late_work_of_gate()":                       1,
-		"treasury_takes_root(text,uuid)":                  1, // treasurycustody's treasury spelling, kept in the total
-		"validate_new_outbound_broadcast_attempt()":       1,
-		"validate_project_asset_posting_reference()":      12,
-		"validate_signed_transaction_intent()":            1,
-		"validate_withdrawal_confirmation_project_link()": 1,
-		"withdrawal_transfer_movement(uuid,uuid)":         5, // XRPL's tag arm, by name: xrpl_transfer_names_payout
-		"withdrawal_transfer_shortfall(uuid,uuid)":        5,
+		"acquire_address_lane_lock(uuid,text)":        5, // each account family's address rule, and the lock key's old name
+		"effect_address_spelling(text,text)":          1, // the console views' address spelling, kept in the movements
+		"name_requested_effect_at_insert()":           2,
+		"protect_withdrawal_identity_and_lifecycle()": 1,
+		"protect_withdrawal_lease_fence()":            1,
+		"queue_late_work_of_gate()":                   1,
+		"treasury_takes_root(text,uuid)":              1, // treasurycustody's treasury spelling, kept in the total
+		"validate_new_outbound_broadcast_attempt()":   1,
+		"validate_signed_transaction_intent()":        1,
+		// each family's sender proof and fee effect, by namespace: the fee posting's one dispatch point
+		"validate_withdrawal_fee_posting(ledger_postings,text,text,uuid,numeric,text,text,text,text)": 5,
+		// EVM's bound-signer arm, and each family's name in the paired-transfer refusal
+		"validate_withdrawal_principal_posting(ledger_postings,text,uuid,numeric,uuid,boolean,text,text,text,text)": 7,
+		"validate_withdrawal_confirmation_ledger_link()":                                                            1,
+		"withdrawal_transfer_movement(uuid,uuid)":                                                                   5, // XRPL's tag arm, by name: xrpl_transfer_names_payout
+		"withdrawal_transfer_shortfall(uuid,uuid)":                                                                  5,
 	}
 )
 

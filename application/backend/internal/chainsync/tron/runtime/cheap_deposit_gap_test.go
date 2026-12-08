@@ -142,7 +142,7 @@ func newGapNetwork(t *testing.T, node *contractPaysNode, customer string, cheap 
 	native := provisioning.DeriveCanonicalAssetID(network, "native")
 	metaID, deposit := uuid.New(), uuid.New()
 	testutil.MustExec(t, db, `INSERT INTO wallet_meta (id, blockchain_id) VALUES (?, ?)`, metaID, network)
-	testutil.MustExec(t, db, `INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+	testutil.MustExec(t, db, `INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 1, 'm/44h/195h/0h/0/1', now(), now())`, deposit, customer, metaID)
 	testutil.MustExec(t, db, `INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, actual_address_type,
 		address, status, requested_by, history_sync_status, history_sync_completed_at)

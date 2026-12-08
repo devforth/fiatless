@@ -251,7 +251,7 @@ func (f *nodeStateFixture) allocate(t *testing.T, afterCreation func(common.Addr
 	}
 	f.allocated++
 	if err := f.db.Omit(clause.Associations).Create(&models.Wallet{
-		ID: walletID, Address: address.Hex(), MetaID: metaID, Index: f.allocated,
+		ID: walletID, Address: address.Hex(), MetaID: metaID, DerivationIndex: f.allocated,
 		DerivationPath: fmt.Sprintf("m/44'/60'/0'/0/%d", f.allocated),
 	}).Error; err != nil {
 		t.Fatalf("derive the wallet: %v", err)

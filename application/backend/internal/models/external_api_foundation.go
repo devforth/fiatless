@@ -113,17 +113,17 @@ func (p WithdrawalFeePolicy) Valid() bool {
 	return p == WithdrawalFeePolicySlow || p == WithdrawalFeePolicyNormal || p == WithdrawalFeePolicyFast
 }
 
-type ProjectTransactionSource string
+type LedgerTransactionSource string
 
 const (
-	ProjectTransactionSourceDeposit    ProjectTransactionSource = "deposit"
-	ProjectTransactionSourceWithdrawal ProjectTransactionSource = "withdrawal"
-	ProjectTransactionSourceSweep      ProjectTransactionSource = "sweep"
+	LedgerTransactionSourceDeposit    LedgerTransactionSource = "deposit"
+	LedgerTransactionSourceWithdrawal LedgerTransactionSource = "withdrawal"
+	LedgerTransactionSourceSweep      LedgerTransactionSource = "sweep"
 )
 
-func (s ProjectTransactionSource) Valid() bool {
-	return s == ProjectTransactionSourceDeposit || s == ProjectTransactionSourceWithdrawal ||
-		s == ProjectTransactionSourceSweep
+func (s LedgerTransactionSource) Valid() bool {
+	return s == LedgerTransactionSourceDeposit || s == LedgerTransactionSourceWithdrawal ||
+		s == LedgerTransactionSourceSweep
 }
 
 // Maps chain_assets; Decimals is nil for an XRPL issued asset (xrpl_decimal). Only State and what follows it changes.
@@ -180,7 +180,7 @@ type Withdrawal struct {
 	ID                 uuid.UUID      `gorm:"type:uuid;primaryKey"`
 	BlockchainID       uuid.UUID      `gorm:"type:uuid"`
 	ChainAssetID       uuid.UUID      `gorm:"type:uuid"`
-	Kind               WithdrawalKind `gorm:"type:varchar(16);default:payout"`
+	Kind               WithdrawalKind `gorm:"type:text;default:payout"`
 	SourceWalletID     *uuid.UUID     `gorm:"type:uuid"`
 	SourceAddress      *string
 	MaxFeeAtomic       *ledger.ExactAmount `gorm:"type:numeric"`
@@ -216,11 +216,11 @@ type Withdrawal struct {
 	USDValue       *decimal.Decimal `gorm:"column:usd_value;type:numeric"`
 }
 
-type ProjectChainTransactionRole struct {
-	ChainTransactionID uuid.UUID                `gorm:"type:uuid;primaryKey"`
-	BlockchainID       uuid.UUID                `gorm:"type:uuid"`
-	Role               ProjectTransactionSource `gorm:"type:varchar(16);primaryKey"`
+type LedgerChainTransactionRole struct {
+	ChainTransactionID uuid.UUID               `gorm:"type:uuid;primaryKey"`
+	BlockchainID       uuid.UUID               `gorm:"type:uuid"`
+	Role               LedgerTransactionSource `gorm:"type:text;primaryKey"`
 	CreatedAt          time.Time
 }
 
-func (ProjectChainTransactionRole) TableName() string { return "project_chain_transaction_roles" }
+func (LedgerChainTransactionRole) TableName() string { return "ledger_chain_transaction_roles" }

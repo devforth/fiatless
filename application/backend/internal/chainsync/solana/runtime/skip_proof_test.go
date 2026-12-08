@@ -145,9 +145,9 @@ func seedSOLDepositWallet(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, cus
 		sql  string
 		args []any
 	}{
-		{`INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		{`INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		  VALUES (?, ?, ?, 0, 'm/44''/501''/0''/0''', now(), now())`, []any{treasuryWallet, treasury, metaID}},
-		{`INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		{`INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		  VALUES (?, ?, ?, 1, 'm/44''/501''/1''/0''', now(), now())`, []any{customerWallet, customer, metaID}},
 		{`INSERT INTO deposit_wallets (
 			id, blockchain_id, wallet_id, external_id, actual_address_type,
@@ -178,13 +178,13 @@ func readDeposit(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, txHash strin
 	if err := db.Raw(`
 		WITH RECURSIVE posting_chain AS (
 			SELECT posting.id, posting.direction, posting.amount, posting.reverses_posting_id, event.chain_transaction_id
-			  FROM project_asset_postings posting
+			  FROM ledger_postings posting
 			  JOIN chain_effects effect ON effect.id = posting.chain_effect_id
 			  JOIN chain_events event ON event.id = effect.event_id
 			 WHERE posting.source_type = 'chain_effect'
 			UNION ALL
 			SELECT next.id, next.direction, next.amount, next.reverses_posting_id, posting_chain.chain_transaction_id
-			  FROM project_asset_postings next
+			  FROM ledger_postings next
 			  JOIN posting_chain ON next.reverses_posting_id = posting_chain.id
 		)
 		SELECT ct.state,

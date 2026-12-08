@@ -255,7 +255,7 @@ func TestAFeeRiseTheHeldCoinsCannotPayResendsTheSignedBytes(t *testing.T) {
 	}
 }
 
-// The fee already held still pays the signed bytes when the project's balance cannot hold a dearer one.
+// The fee already held still pays the signed bytes when the ledger's balance cannot hold a dearer one.
 func TestAFeeRiseTheLedgerCannotHoldResendsTheSignedBytes(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)

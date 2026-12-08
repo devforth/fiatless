@@ -316,7 +316,7 @@ groups:
         labels:
           severity: page
         annotations:
-          summary: "The treasury paid a payout the gateway had failed; the project's ledger still holds that money."
+          summary: "The treasury paid a payout the gateway had failed; the ledger still holds that money."
           runbook: docs/runbooks/lane-backlog-alerts.md#failedpayoutlanded
 
       - alert: TreasuryOutflowNotByTheGateway
@@ -421,14 +421,14 @@ groups:
           runbook: docs/runbooks/lane-backlog-alerts.md#depositsnotswept
 
       - alert: SweepsWaitingForNativeFunds
-        # The project's native balance on the network cannot hold a queued sweep's fee ceiling. Sweeps wait unclaimed,
+        # The ledger's native balance on the network cannot hold a queued sweep's fee ceiling. Sweeps wait unclaimed,
         # spending no attempt; the network's payouts hold their fees from the same balance.
         expr: fiatless_sweeps_waiting_for_native_funds > 0
         for: 15m
         labels:
           severity: page
         annotations:
-          summary: "The project is short of native on network {{ $labels.network }}: {{ $value }} sweeps wait for their fee holds."
+          summary: "The ledger is short of native on network {{ $labels.network }}: {{ $value }} sweeps wait for their fee holds."
           runbook: docs/runbooks/lane-backlog-alerts.md#sweepswaitingfornativefunds
 
       - alert: SweepNotOnChain

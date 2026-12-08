@@ -249,7 +249,7 @@ func TestAMissingDestinationTokenAccountIsCreatedAndItsRentIsPosted(t *testing.T
 		got := f.scalar(t, `
 			SELECT COALESCE(
 				(SELECT chain_asset_id::text || ' ' || amount::text
-				   FROM project_asset_postings
+				   FROM ledger_postings
 				  WHERE withdrawal_id = ? AND source_type = 'withdrawal_settlement'
 				    AND role = ? AND direction = 'debit'), '<none>')
 		`, f.withdrawalID, expected.role)
@@ -289,15 +289,15 @@ func TestTheDatabaseRefusesARentPostingNoIntentFunded(t *testing.T) {
 
 	var nativeAccountID uuid.UUID
 	if err := f.db.Raw(`
-		SELECT id FROM project_asset_accounts
+		SELECT id FROM ledger_accounts
 		 WHERE blockchain_id = ? AND chain_asset_id = ?
 	`, f.blockchainID, f.nativeAssetID).Row().
 		Scan(&nativeAccountID); err != nil {
 		t.Fatalf("load the native asset account: %v", err)
 	}
 	err = f.db.Exec(`
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id,
 			direction, amount, role, source_type, withdrawal_id,
 			created_by, effective_at
 		) VALUES (?, ?, ?, ?, 'debit', 0.00203928::numeric,

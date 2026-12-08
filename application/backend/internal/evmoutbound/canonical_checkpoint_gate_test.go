@@ -176,7 +176,7 @@ func TestCanonicalSendAuthorizationReadsReorgReversalAfterAccountLockWait(t *tes
 	if err := <-reversalDone; err != nil {
 		t.Fatalf("commit prepared-funds reversal: %v", err)
 	}
-	if err := <-authorizationDone; !errors.Is(err, ErrProjectInsolvent) || invoked {
+	if err := <-authorizationDone; !errors.Is(err, ErrLedgerInsolvent) || invoked {
 		t.Fatalf("post-reversal authorization = invoked:%t err:%v", invoked, err)
 	}
 }
@@ -194,7 +194,7 @@ func TestReconciliationSendAuthorizationRefusesRevertedFundsOnlyForBytesNeverSen
 		}, nil},
 		{"the first send was refused unsent", func(fixture preparationFixture, prepared PreparedSignedAttempt) error {
 			return fixture.store.DeferInitialBroadcast(t.Context(), prepared, 0, canonicalSendDeferredCode)
-		}, ErrProjectInsolvent},
+		}, ErrLedgerInsolvent},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			fixture, prepared := prepareCanonicalSendAuthorization(t)
@@ -338,10 +338,10 @@ func promoteCanonicalSendDisabledRevision(t *testing.T, fixture preparationFixtu
 }
 
 func insertCanonicalSendPrincipalReversal(tx *gorm.DB, prepared PreparedSignedAttempt) error {
-	var original models.ProjectAssetPosting
+	var original models.LedgerPosting
 	if err := tx.First(
 		&original,
-		"project_asset_account_id = (SELECT project_asset_account_id FROM withdrawal_reservations WHERE id = ?) AND direction = 'credit'",
+		"ledger_account_id = (SELECT ledger_account_id FROM withdrawal_reservations WHERE id = ?) AND direction = 'credit'",
 		prepared.PrincipalReservationID,
 	).Error; err != nil {
 		return err
@@ -350,18 +350,18 @@ func insertCanonicalSendPrincipalReversal(tx *gorm.DB, prepared PreparedSignedAt
 	audit := models.AuditEvent{
 		ID: uuid.New(), ActorType: models.AuditActorTypeSystem,
 		ActorID: "canonical-send-reorg-test", Action: "canonical_send.reorg_reversal",
-		TargetType: "project_asset_posting", TargetID: original.ID.String(),
+		TargetType: "ledger_posting", TargetID: original.ID.String(),
 		Metadata: datatypes.JSON([]byte(`{"test":true}`)), OccurredAt: now,
 	}
 	if err := tx.Create(&audit).Error; err != nil {
 		return err
 	}
-	reversal := models.ProjectAssetPosting{
-		ID: uuid.New(), ProjectAssetAccountID: original.ProjectAssetAccountID,
+	reversal := models.LedgerPosting{
+		ID: uuid.New(), LedgerAccountID: original.LedgerAccountID,
 		BlockchainID: original.BlockchainID,
-		ChainAssetID: original.ChainAssetID, Direction: models.ProjectAssetPostingDirectionDebit,
+		ChainAssetID: original.ChainAssetID, Direction: models.LedgerPostingDirectionDebit,
 		Amount: original.Amount,
-		Role:   models.ProjectAssetPostingRoleReversal, SourceType: models.ProjectAssetPostingSourceReversal,
+		Role:   models.LedgerPostingRoleReversal, SourceType: models.LedgerPostingSourceReversal,
 		AuditEventID: &audit.ID, ReversesPostingID: &original.ID,
 		CreatedBy: "canonical-send-reorg-test", EffectiveAt: now,
 	}
@@ -396,8 +396,8 @@ func TestCanonicalSendSolvencyReadsThePostedTotalNotThePostings(t *testing.T) {
 	fixture, prepared := prepareCanonicalSendAuthorization(t)
 	var admission canonicalSendAdmission
 	if err := fixture.db.Raw(`
-		SELECT principal.project_asset_account_id AS principal_account_id,
-		       fee.project_asset_account_id AS fee_account_id
+		SELECT principal.ledger_account_id AS principal_account_id,
+		       fee.ledger_account_id AS fee_account_id
 		  FROM withdrawal_reservations AS principal, withdrawal_reservations AS fee
 		 WHERE principal.id = ? AND fee.id = ?`, prepared.PrincipalReservationID, prepared.FeeReservationID).
 		Scan(&admission).Error; err != nil || admission.PrincipalAccountID == uuid.Nil {
@@ -407,19 +407,19 @@ func TestCanonicalSendSolvencyReadsThePostedTotalNotThePostings(t *testing.T) {
 		WITH audit AS (
 		    INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
 		    SELECT gen_random_uuid(), 'admin_user', 'operator@example.test', 'evm.solvency.adjustment',
-		           'project_asset_account', ?, '{"safe":true}'::jsonb, now()
+		           'ledger_account', ?, '{"safe":true}'::jsonb, now()
 		      FROM generate_series(1, 2000)
 		    RETURNING id)
-		INSERT INTO project_asset_postings (id, project_asset_account_id, blockchain_id, chain_asset_id, direction,
+		INSERT INTO ledger_postings (id, ledger_account_id, blockchain_id, chain_asset_id, direction,
 		    amount, role, source_type, audit_event_id, created_by, effective_at)
 		SELECT gen_random_uuid(), account.id, account.blockchain_id, account.chain_asset_id, 'credit', 0.000001,
 		       'adjustment', 'operator_adjustment', audit.id, 'operator@example.test', now()
-		  FROM audit, project_asset_accounts AS account WHERE account.id = ?`,
+		  FROM audit, ledger_accounts AS account WHERE account.id = ?`,
 		admission.PrincipalAccountID.String(), admission.PrincipalAccountID).Error; err != nil {
 		t.Fatal(err)
 	}
 	const reads = `SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0) FROM pg_stat_xact_user_tables
-		WHERE relname = 'project_asset_postings'`
+		WHERE relname = 'ledger_postings'`
 	var before, after int64
 	if err := fixture.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Raw(reads).Row().Scan(&before); err != nil {

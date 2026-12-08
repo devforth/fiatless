@@ -128,5 +128,49 @@ A database refusal that Go branches on carries a name:
 matches `pgconn.PgError.ConstraintName` with the SQLSTATE, never the message.
 Messages are for people and may be reworded; names are the contract, so a
 rename or a squash keeps them. The reservation guards raise
-`reservation_needs_healthy_checkpoint` and `reservation_within_posted_balance`,
-and the sweep leg guard `unsent_leg_past_its_expiry`.
+`reservation_needs_healthy_checkpoint` and `reservation_within_posted_balance`.
+
+## The schema
+
+`fiatless migrate` builds the schema from `application/backend/migrations`, as the schema owner: a deploy runs it
+as its migrate job, and the suite's template is built by it too. The directory has two layers.
+
+- **Versioned migrations** hold the tables, columns, indexes, constraints, grants and data:
+  `<version>_<name>.up.sql` and its `.down.sql`. Version 208 is the v1 baseline. An applied version never
+  changes, so a change is a new migration at the version `CHECKSUMS.txt` names, with both files' lines added
+  there and the NEXT line moved in the same commit; `TestMigrationChecksumsAreFrozen` and the release contract
+  fail otherwise. A down keeps the baseline's evidence guard, so a rollback refuses while the database holds
+  money evidence. A string column is `text`, with a `ck_<table>_<column>_length` CHECK where a person types it,
+  and a time is `timestamptz`; a CHECK is named `ck_<table>_<rule>` and a foreign key `fk_<table>_<target>`, so
+  a refusal says which rule it broke. `internal/guards` fails on a varchar, a naive or sized time, or a name
+  PostgreSQL chose.
+- **Definitions** hold every function, view and trigger, one file each, named for the object in lower case:
+  `definitions/functions/<name>.sql` (every overload of the name), `definitions/views/<name>.sql` and
+  `definitions/triggers/<name>.sql`. After the versioned step, `fiatless migrate` applies each definition whose
+  file changed or whose object is gone, functions first, and drops one no longer shipped; `schema_definitions`
+  records what it applied. A file holds no transaction control, a function or view is `CREATE OR REPLACE`, and a
+  trigger is dropped before its file runs. Grants and comments on the object belong in its file: before a changed
+  function or view file runs, `fiatless migrate` clears the ones an earlier file gave it, as `CREATE OR REPLACE` would
+  keep them.
+
+Each definition opens with a header of three fields, `-- Rule:`, `-- Mechanism:` and `-- Without it:`, and its
+`COMMENT ON` carries the same text into the catalog, so `\df+` shows it. Every function sets
+`search_path TO 'pg_catalog', 'public'` and names the schema's tables, views and functions `public.<name>`, and a
+body is quoted `$$`. `application/backend/migrations/definitions/README.md` lists the mechanisms a header names,
+the verbs a function's name starts with, the planner settings some functions carry and why, and the schema's known
+design debt; `internal/guards` fails on a missing or mismatched header, another search path or an unqualified name.
+
+Put a rule in a trigger only where Go cannot hold it: against a race between writers, or against a second writer,
+such as the console, psql or the previous release's binary running beside the new schema during a deploy.
+Everything else is Go, with a test.
+
+To change a function, view or trigger, edit its file. The previous release's binary runs beside the new schema
+until the deploy ends, so a changed definition must still serve it: a column lands in a migration before a
+definition reads it, and a function whose signature changes drops its old signature in its own file, since
+`CREATE OR REPLACE` with new arguments makes a second function.
+
+`scripts/migrations/prove-reversible.sh application/backend/migrations` proves the versioned layer: a fresh up,
+a full down, an up again and a down and up of the last version, each compared by `pg_dump`. Given the previous
+release's directory (`git archive <tag> application/backend/migrations`) as a second argument, it also rolls
+back to that release, applies its definitions and compares with a fresh install of it. Answer a question about
+the schema from `pg_catalog` on a database `fiatless migrate` built, never from the files.

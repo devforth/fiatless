@@ -70,7 +70,7 @@ func TestASolanaReinclusionThatPaidRentPastItsHoldPostsItBesideAnIncident(t *tes
 	metaID := uuid.New()
 	testutil.MustExec(t, orphan.db, `INSERT INTO wallet_meta (id, blockchain_id)
 		SELECT ?, blockchain_id FROM withdrawals WHERE id = ?`, metaID, orphan.withdrawalID)
-	testutil.MustExec(t, orphan.db, `INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at,
+	testutil.MustExec(t, orphan.db, `INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at,
 		updated_at) VALUES (gen_random_uuid(), ?, ?, 0, 'm/44h/501h/0h', now(), now())`, solanaSourcePubkey, metaID)
 	projectCanonicalOrphan(t, orphan.db, orphan.transactionID, "reorg-projector")
 	reincludeWithTheOtherOutcome(t, orphan, func(t *testing.T, db *gorm.DB, txID uuid.UUID) {

@@ -119,7 +119,7 @@ func TestANativeSweepFromItsLaneThroughTheScannerToSettlement(t *testing.T) {
 			SELECT lower(effect.address) AS address,
 			       trim_scale(sum(CASE posting.direction WHEN 'debit' THEN -posting.amount ELSE posting.amount END))::text
 			           AS amount
-			  FROM project_asset_postings AS posting
+			  FROM ledger_postings AS posting
 			  JOIN chain_effects AS effect ON effect.id = posting.chain_effect_id
 			  JOIN chain_events AS event ON event.id = effect.event_id
 			 WHERE event.chain_transaction_id = ?
@@ -168,7 +168,7 @@ func seedSweepLifecycleFixture(t *testing.T) *sweepFixture {
 		strings.ToLower(anchor.ParentHash.Hex()), strings.ToLower(common.HexToHash("0x0fff").Hex()))
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_sweep_policies (
-			chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount, created_by, change_reason
+			chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount, changed_by, change_reason
 		) VALUES (?, ?, 1, 0, 'evm-sweep-test', 'fixture')`, f.nativeAssetID, f.blockchainID)
 	fundPreparationAccount(t, f.preparationFixture, f.nativeAssetID, "5")
 	// EIP-55, as composition binds every EVM treasury: a sweep pays exactly the bound address, in canonical form.

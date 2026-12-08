@@ -1,7 +1,6 @@
 package schemaupgrade
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -30,7 +29,7 @@ func TestTheBalanceViewSaysWhetherTheHistoryBehindItIsComplete(t *testing.T) {
 		t.Fatalf("read the custody root: %v", err)
 	}
 	mustExec(t, f.db, `
-		INSERT INTO wallets (id, address, meta_id, index, derivation_path)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 		VALUES (?, ?, ?, 1, 'm/44h/0h/0h/0/1')`, depositID, depositAddress, metaID)
 	mustExec(t, f.db, `
 		INSERT INTO deposit_wallets (
@@ -68,7 +67,7 @@ func TestTheBalanceViewSaysWhetherTheHistoryBehindItIsComplete(t *testing.T) {
 	strayAddress := "TBalanceViewStrayDerivedWalletAddr1"
 	strayID := uuid.New()
 	mustExec(t, f.db, `
-		INSERT INTO wallets (id, address, meta_id, index, derivation_path)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 		VALUES (?, ?, ?, 2, 'm/44h/0h/0h/0/2')`, strayID, strayAddress, metaID)
 	f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", strayAddress, "11")
 	stray, rows := f.readWallet(t, strayID)
@@ -90,7 +89,7 @@ func TestAHistoryJobWithoutADepositWalletMustBeTheMainWallet(t *testing.T) {
 	}
 	strayID := uuid.New()
 	mustExec(t, f.db, `
-		INSERT INTO wallets (id, address, meta_id, index, derivation_path)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 		VALUES (?, 'TBalanceViewNotTheMainWalletAddr01', ?, 1, 'm/44h/0h/0h/0/1')`, strayID, metaID)
 
 	// With its asset snapshot: a deferred trigger refuses a job without one, a different guard.
@@ -120,66 +119,4 @@ func TestAHistoryJobWithoutADepositWalletMustBeTheMainWallet(t *testing.T) {
 	}
 	requireSQLState(t, insert(strayID), "23503",
 		"a history job with no deposit wallet for a wallet that is not the main wallet")
-}
-
-// prove-reversible cannot see this: its up-one re-applies this version before the dump.
-func TestVersionSeventeensDownRestoresWhatItReplacesVerbatim(t *testing.T) {
-	const down = "17_main_wallets_record_their_history_sync.down.sql"
-	cases := []struct {
-		name, installed string
-		extract         func(t *testing.T, file string) string
-	}{
-		{"wallet_asset_balances view", "15_wallet_balances_carry_their_coin_code.up.sql", balanceViewDeclaration},
-		{"enforce_history_backfill_deposit_wallet_identity()", "8_functions_triggers_views_constraints_grants.up.sql", identityTriggerBody},
-		{"ck_history_backfill_jobs_protocol", "2_canonical_chain_history_discovery.up.sql", protocolCheckExpression},
-	}
-	for _, tc := range cases {
-		installed := tc.extract(t, tc.installed)
-		restored := tc.extract(t, down)
-		if installed != restored {
-			t.Errorf("version 17's down does not restore %s verbatim.\n%s installed:\n%s\n\nversion 17's down restores:\n%s",
-				tc.name, tc.installed, installed, restored)
-		}
-	}
-}
-
-// From the signature on: the two files differ in CREATE vs CREATE OR REPLACE.
-func identityTriggerBody(t *testing.T, name string) string {
-	t.Helper()
-	const signature = "FUNCTION public.enforce_history_backfill_deposit_wallet_identity() RETURNS trigger"
-	body := migrationText(t, name)
-	start := strings.Index(body, signature)
-	if start < 0 {
-		t.Fatalf("%s: no %q", name, signature)
-	}
-	end := strings.Index(body[start:], "\n$$;")
-	if end < 0 {
-		t.Fatalf("%s: the function after %q never closes", name, signature)
-	}
-	return body[start : start+end+len("\n$$;")]
-}
-
-// Balanced parens, so a CREATE TABLE's trailing comma and an ALTER TABLE's semicolon both drop out.
-func protocolCheckExpression(t *testing.T, name string) string {
-	t.Helper()
-	const marker = "CONSTRAINT ck_history_backfill_jobs_protocol CHECK "
-	body := migrationText(t, name)
-	start := strings.Index(body, marker)
-	if start < 0 {
-		t.Fatalf("%s: no %q", name, marker)
-	}
-	depth := 0
-	for at := start + len(marker); at < len(body); at++ {
-		switch body[at] {
-		case '(':
-			depth++
-		case ')':
-			depth--
-			if depth == 0 {
-				return body[start+len(marker) : at+1]
-			}
-		}
-	}
-	t.Fatalf("%s: the CHECK after %q never closes", name, marker)
-	return ""
 }

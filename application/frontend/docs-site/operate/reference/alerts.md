@@ -59,7 +59,7 @@ Every rule in [alert-rules.yml](/operate/downloads/alert-rules.yml), linked to t
 | [OutboundReconciliationNotResolving](../alerts/payouts.md#outboundreconciliationnotresolving) | `ticket` | `1h` | Outbound reconciliation cases have stayed open for an hour; the node may not be answering. |
 | [OutboundReorgCasesOpen](../alerts/payouts.md#outboundreorgcasesopen) | `page` | `15m` | A confirmed outbound transaction was orphaned by a chain reorganisation. |
 | [TreasuryNonceDrift](../alerts/payouts.md#treasurynoncedrift) | `page` | `10m` | Treasury nonce `<value>` on network `<network>` (the node's pending count, or on the cursor path the confirmed block's account nonce) is not the gateway's; its payouts and gas top-ups wait. |
-| [FailedPayoutLanded](../alerts/payouts.md#failedpayoutlanded) | `page` | `1m` | The treasury paid a payout the gateway had failed; the project's ledger still holds that money. |
+| [FailedPayoutLanded](../alerts/payouts.md#failedpayoutlanded) | `page` | `1m` | The treasury paid a payout the gateway had failed; the ledger still holds that money. |
 | [TreasuryOutflowNotByTheGateway](../alerts/payouts.md#treasuryoutflownotbythegateway) | `page` | `1m` | Money left a treasury in a transaction the gateway did not make (`<kind>`). |
 | [TreasuryIncidentsUnacknowledged](../alerts/payouts.md#treasuryincidentsunacknowledged) | `ticket` | `30m` | A treasury incident (`<kind>`) waits for an operator to acknowledge it. |
 | [LaneItemSetAside](../alerts/payouts.md#laneitemsetaside) | `page` | `5m` | A `<lane>` item failed the same way five times in a row and waits for an operator. |
@@ -75,7 +75,7 @@ Every rule in [alert-rules.yml](/operate/downloads/alert-rules.yml), linked to t
 | Alert | Severity | For | Summary |
 |---|---|---|---|
 | [DepositsNotSwept](../alerts/sweeps.md#depositsnotswept) | `ticket` | `15m` | A deposit on network `<network>` has waited 6 hours for a sweep. |
-| [SweepsWaitingForNativeFunds](../alerts/sweeps.md#sweepswaitingfornativefunds) | `page` | `15m` | The project is short of native on network `<network>`: `<value>` sweeps wait for their fee holds. |
+| [SweepsWaitingForNativeFunds](../alerts/sweeps.md#sweepswaitingfornativefunds) | `page` | `15m` | The ledger is short of native on network `<network>`: `<value>` sweeps wait for their fee holds. |
 | [SweepNotOnChain](../alerts/sweeps.md#sweepnotonchain) | `ticket` | `5m` | A `<kind>` broadcast more than an hour ago is in no block on network `<network>`. |
 | [DepositKeyDerivesAnotherAddress](../alerts/sweeps.md#depositkeyderivesanotheraddress) | `page` | `1m` | A customer address on network `<network>` has a key that derives another address; nothing sweeps it. |
 | [BitcoinConsolidationStalled](../alerts/sweeps.md#bitcoinconsolidationstalled) | `ticket` | `2h` | Bitcoin consolidation runs have not been broadcast in 2 hours. |

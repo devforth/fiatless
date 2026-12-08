@@ -20,16 +20,16 @@ func (s *sweepFixture) manyQueuedSweeps(t *testing.T, count int) {
 	}
 	// Base58 on the ripple alphabet: no 0 in it.
 	mustExec(t, s.db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		SELECT md5(? || ':wallet:' || n)::uuid, 'rSweep' || translate(lpad(n::text, 20, 'z'), '0', 'Z'), ?, n + 1000,
 		       'm/' || n, now(), now()
 		  FROM generate_series(1, ?) AS n`, s.blockchainID.String(), s.meta, count)
 	mustExec(t, s.db, `
 		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id,
 		       actual_address_type, address, status, history_sync_status, requested_by)
-		SELECT wallet.id, ?, wallet.id, 'scale-' || wallet."index", 'seeded', wallet.address, 'active',
+		SELECT wallet.id, ?, wallet.id, 'scale-' || wallet.derivation_index, 'seeded', wallet.address, 'active',
 		       'pending', 'xrpl-test'
-		  FROM wallets AS wallet WHERE wallet.meta_id = ? AND wallet."index" >= 1000`, s.blockchainID, s.meta)
+		  FROM wallets AS wallet WHERE wallet.meta_id = ? AND wallet.derivation_index >= 1000`, s.blockchainID, s.meta)
 	mustExec(t, s.db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,

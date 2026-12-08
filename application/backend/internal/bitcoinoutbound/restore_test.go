@@ -94,7 +94,7 @@ func (f *outboundFixture) accept(t *testing.T) error {
 
 const payoutPostings = `
 	SELECT w.status || ' ' || COALESCE((SELECT string_agg(p.role || '=' || trim_scale(p.amount)::text, ',' ORDER BY p.role)
-	                                      FROM project_asset_postings AS p WHERE p.withdrawal_id = w.id), '-')
+	                                      FROM ledger_postings AS p WHERE p.withdrawal_id = w.id), '-')
 	  FROM withdrawals AS w WHERE w.id = ?`
 
 // Before: a payout the old database paid after the restore point was queued again in the restored one, and no door
@@ -169,7 +169,7 @@ func TestARestoredBitcoinPayoutSettlesOnTheTransferThatPaidItAndIsNeverSentAgain
 				if err := worker.ProcessNext(ctx); err != nil {
 					t.Fatalf("a cycle during the recovery: %v", err)
 				}
-				readings = restored.scalar(t, `SELECT count(*)::text FROM recovery_nonce_readings`)
+				readings = restored.scalar(t, `SELECT count(*)::text FROM recovery_send_readings`)
 				if node.calls != 0 || restored.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`,
 					f.withdrawalID) != "queued" {
 					t.Fatalf("the lane sent %d times during the recovery", node.calls)
@@ -213,7 +213,7 @@ func TestARestoredBitcoinPayoutSettlesOnTheTransferThatPaidItAndIsNeverSentAgain
 					t.Fatalf("a cycle after the match: %v", err)
 				}
 				// Read once the old database's transaction left the mempool, or at the first cycle when it never was.
-				if got := restored.scalar(t, `SELECT count(*)::text FROM recovery_nonce_readings`); got != "1" ||
+				if got := restored.scalar(t, `SELECT count(*)::text FROM recovery_send_readings`); got != "1" ||
 					!inFlight && readings != "1" {
 					t.Fatalf("the lane recorded %s mempool readings (%s at the first cycle)", got, readings)
 				}
@@ -371,7 +371,7 @@ func TestARecoveredBitcoinTransferAnotherSendersCoinWentIntoIsRefused(t *testing
 	f.ingest(t)
 	const state = `
 		SELECT w.status || ' ' || (SELECT count(*) FROM recovery_outflow_decisions) || ' ' ||
-		       (SELECT count(*) FROM project_asset_postings WHERE withdrawal_id = w.id)
+		       (SELECT count(*) FROM ledger_postings WHERE withdrawal_id = w.id)
 		  FROM withdrawals AS w WHERE w.id = ?`
 	if before := f.scalar(t, state, f.withdrawalID); before != "queued 0 0" {
 		t.Fatalf("premise: the payout is %s", before)
@@ -561,7 +561,7 @@ func TestTheRecoveryMempoolReadingReadsEveryTreasuryCoinOnceIngested(t *testing.
 		}
 		return spender
 	}
-	readings := func() string { return f.scalar(t, `SELECT count(*)::text FROM recovery_nonce_readings`) }
+	readings := func() string { return f.scalar(t, `SELECT count(*)::text FROM recovery_send_readings`) }
 	if spender := read(); spender != "" || node.asked != 0 || readings() != "0" {
 		t.Fatalf("before the ingester passed the recovery's first minutes: spender %q, %d outpoints asked, %s "+
 			"readings", spender, node.asked, readings())
@@ -614,7 +614,7 @@ func TestTheRecoveryMempoolReadingFitsItsCycleAtTwoHundredThousandCoins(t *testi
 				           AND NOT attisdropped)`, `ANALYZE bitcoin_utxos`,
 			} {
 				mustExec(t, f.db, statistics)
-				mustExec(t, f.db, `DELETE FROM recovery_nonce_readings`)
+				mustExec(t, f.db, `DELETE FROM recovery_send_readings`)
 				node := &mempoolNode{}
 				started := time.Now()
 				if spender, err := f.store.ReadRecoveryMempool(ctx, f.blockchainID, node, nil); err != nil ||
@@ -623,7 +623,7 @@ func TestTheRecoveryMempoolReadingFitsItsCycleAtTwoHundredThousandCoins(t *testi
 				}
 				elapsed := time.Since(started)
 				t.Logf("%s: %d coins read in %s", statistics, node.asked, elapsed)
-				if node.asked != coins || f.scalar(t, `SELECT count(*)::text FROM recovery_nonce_readings`) != "1" {
+				if node.asked != coins || f.scalar(t, `SELECT count(*)::text FROM recovery_send_readings`) != "1" {
 					t.Fatalf("%s: %d of %d coins asked", statistics, node.asked, coins)
 				}
 				// One budget: the rest is the node's answers, a few milliseconds a page.
@@ -676,7 +676,7 @@ func TestTheRecoveryMempoolReadingResumesWhereItStopped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	readings := func() string { return f.scalar(t, `SELECT count(*)::text FROM recovery_nonce_readings`) }
+	readings := func() string { return f.scalar(t, `SELECT count(*)::text FROM recovery_send_readings`) }
 	from := &MempoolPosition{}
 	cut := &cuttingNode{pages: 1}
 	if _, err := f.store.ReadRecoveryMempool(ctx, f.blockchainID, cut, from); !errors.Is(err, context.DeadlineExceeded) ||
@@ -807,7 +807,7 @@ func TestTheRecoveryMempoolReadingLeavesTheCycleItsTime(t *testing.T) {
 		t.Fatalf("the node was asked %d times and the cycle took %s, its reading's budget %s", node.asked, elapsed,
 			mempoolReadingBudget)
 	}
-	if got := f.scalar(t, `SELECT count(*)::text FROM recovery_nonce_readings`); got != "0" {
+	if got := f.scalar(t, `SELECT count(*)::text FROM recovery_send_readings`); got != "0" {
 		t.Fatalf("an unanswered reading was recorded %s times", got)
 	}
 }

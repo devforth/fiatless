@@ -2,9 +2,8 @@ package schemaupgrade
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
-	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -40,7 +39,7 @@ func seedPaymentFixture(t *testing.T, namespace, reference, treasury, depositAdd
 		t.Fatalf("read the custody root: %v", err)
 	}
 	mustExec(t, f.db, `
-		INSERT INTO wallets (id, address, meta_id, index, derivation_path)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 		VALUES (?, ?, ?, 1, 'm/44h/0h/0h/0/1')`, f.depositWalletID, depositAddress, metaID)
 	mustExec(t, f.db, `
 		INSERT INTO deposit_wallets (
@@ -185,44 +184,19 @@ func TestCustomerPaymentsExcludeATreasurySenderInAnyCaseOnEIP155(t *testing.T) {
 	}
 }
 
-const (
-	customerPaymentsView   = "VIEW public.customer_payments AS"
-	walletTransactionsView = "VIEW public.wallet_transactions AS"
-)
-
-// The up migrations that define view, oldest first, found by content; fewer than least is a vacuous pass.
-func viewDefinitions(t *testing.T, view string, least int) []string {
+// A view's definition file, its whitespace flattened and its tables read as Go's fragments name them, unqualified.
+func viewFile(t *testing.T, view string) string {
 	t.Helper()
-	ups, err := filepath.Glob(filepath.Join(testutil.MigrationsDir(t), "*.up.sql"))
+	text, err := os.ReadFile(filepath.Join(testutil.MigrationsDir(t), "definitions", "views", view+".sql"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	version := func(name string) int {
-		prefix, _, _ := strings.Cut(name, "_")
-		number, err := strconv.Atoi(prefix)
-		if err != nil {
-			t.Fatalf("migration %s has no numeric version", name)
-		}
-		return number
-	}
-	var names []string
-	for _, up := range ups {
-		if name := filepath.Base(up); strings.Contains(migrationText(t, name), view) {
-			names = append(names, name)
-		}
-	}
-	slices.SortFunc(names, func(a, b string) int { return version(a) - version(b) })
-	if len(names) < least {
-		t.Fatalf("%q is defined by %v, want at least %d versions", view, names, least)
-	}
-	return names
+	return strings.Join(strings.Fields(strings.ReplaceAll(string(text), "public.", "")), " ")
 }
 
-// The console, transaction.* events and getTransaction apply one rule: a change to the fragment needs a migration.
+// The console, transaction.* events and getTransaction apply one rule: a change to the fragment changes the view too.
 func TestCustomerPaymentsApplySentByOwnWalletVerbatim(t *testing.T) {
-	definitions := viewDefinitions(t, customerPaymentsView, 3)
-	newest := definitions[len(definitions)-1]
-	view := strings.Join(strings.Fields(migrationFunction(t, newest, customerPaymentsView, ";\n")), " ")
+	view := viewFile(t, "customer_payments")
 	for _, rule := range []string{
 		"SELECT " + strings.Join(strings.Fields(sqlfrag.OwnSpend("payment", "asset.id")), " ") +
 			" AS own OFFSET 0) AS judged",
@@ -231,27 +205,20 @@ func TestCustomerPaymentsApplySentByOwnWalletVerbatim(t *testing.T) {
 			"moved.chain_asset_id")), " ") + " AS own FROM",
 	} {
 		if !strings.Contains(view, rule) {
-			t.Errorf("%s: an arm of customer_payments does not apply its rule verbatim:\nview: %s\nrule: %s", newest,
-				view, rule)
+			t.Errorf("an arm of customer_payments does not apply its rule verbatim:\nview: %s\nrule: %s", view, rule)
 		}
 	}
 }
 
-// prove-reversible cannot see this: its up-one re-applies the version before the dump.
-func TestEachDownRestoresTheViewBeforeItVerbatim(t *testing.T) {
-	for view, least := range map[string]int{
-		customerPaymentsView: 3, walletTransactionsView: 2, "VIEW public.wallet_asset_balances AS": 5,
-		unrequestedArrivalsView: 2, "VIEW public.deposit_gap_outflows AS": 2,
-	} {
-		definitions := viewDefinitions(t, view, least)
-		for index := 1; index < len(definitions); index++ {
-			installed := migrationFunction(t, definitions[index-1], view, ";\n")
-			down := strings.TrimSuffix(definitions[index], ".up.sql") + ".down.sql"
-			if restored := migrationFunction(t, down, view, ";\n"); restored != installed {
-				t.Errorf("%s does not restore %s's view verbatim.\ninstalled:\n%s\nrestored:\n%s",
-					down, definitions[index-1], installed, restored)
-			}
-		}
+// The worker, the door and the view count by customer_payments' rule, on each payment's first arrival of the asset.
+func TestUnrequestedArrivalsApplySentByOwnWalletVerbatim(t *testing.T) {
+	view := viewFile(t, "unrequested_arrivals")
+	rule := "SELECT " + strings.Join(strings.Fields(
+		sqlfrag.OwnSpendAmong("payment", "arrival.chain_asset_id", "spent_event")), " ") +
+		" FROM chain_transactions AS payment WHERE payment.id = arrival.chain_transaction_id) END AS sent"
+	if !strings.Contains(view, rule) {
+		t.Errorf("unrequested_arrivals does not read each payment with sqlfrag.OwnSpendAmong:\nview: %s\nrule: %s",
+			view, rule)
 	}
 }
 

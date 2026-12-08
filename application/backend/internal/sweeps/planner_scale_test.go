@@ -28,7 +28,7 @@ func (f *plannerFixture) manyDustWallets(t *testing.T, node *plannerEVMNode, cou
 		testutil.MustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
 	}
 	testutil.MustExec(t, f.db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		SELECT md5(? || ':wallet:' || n)::uuid, '0x' || lpad(to_hex(n + 1000000), 40, '0'), ?, n + 1000, 'm/' || n,
 		       now(), now()
 		  FROM generate_series(1, ?) AS n`, seed, f.meta, count)
@@ -37,7 +37,7 @@ func (f *plannerFixture) manyDustWallets(t *testing.T, node *plannerEVMNode, cou
 		       actual_address_type, address, status, history_sync_status, history_sync_completed_at, requested_by, created_at, updated_at)
 		SELECT gen_random_uuid(), ?, wallet.id, 'scale-' || wallet.address, 'seeded', wallet.address, 'active',
 		       'completed', now(), 'planner-test', now() - interval '1 minute', now()
-		  FROM wallets AS wallet WHERE wallet.meta_id = ? AND wallet."index" >= 1000`, f.network, f.meta)
+		  FROM wallets AS wallet WHERE wallet.meta_id = ? AND wallet.derivation_index >= 1000`, f.network, f.meta)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id,
 		       created_at)

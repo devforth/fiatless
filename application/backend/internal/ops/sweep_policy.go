@@ -225,7 +225,7 @@ func setSweepPolicy(
 		conflict := `ON CONFLICT (chain_asset_id) DO UPDATE
 			   SET minimum_sweep_amount = EXCLUDED.minimum_sweep_amount,
 			       retain_amount = EXCLUDED.retain_amount, enabled = true,
-			       created_by = EXCLUDED.created_by,
+			       changed_by = EXCLUDED.changed_by,
 			       change_reason = EXCLUDED.change_reason`
 		actorType := ""
 		if byDefault {
@@ -234,7 +234,7 @@ func setSweepPolicy(
 		inserted := tx.Exec(`
 			INSERT INTO chain_sweep_policies (
 				chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount,
-				created_by, change_reason
+				changed_by, change_reason
 			) VALUES (?, ?, ?, ?, ?, ?)
 			`+conflict, request.ChainAssetID, asset.BlockchainID, minimum, retain, operator, reason)
 		if inserted.Error != nil {
@@ -350,7 +350,7 @@ func RemoveSweepPolicy(
 
 		// Off keeps the row and its amounts: a person's set turns it back on, the network's default never does.
 		if err := tx.Exec(`
-			UPDATE chain_sweep_policies SET enabled = false, created_by = ?, change_reason = ? WHERE chain_asset_id = ?`,
+			UPDATE chain_sweep_policies SET enabled = false, changed_by = ?, change_reason = ? WHERE chain_asset_id = ?`,
 			operator, reason, request.ChainAssetID).Error; err != nil {
 			return fmt.Errorf("switch the sweep policy off: %w", err)
 		}

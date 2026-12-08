@@ -58,11 +58,11 @@ func MustExec(t *testing.T, db *gorm.DB, query string, args ...any) {
 	mustExec(t, db, query, args...)
 }
 
-func SeedProjectAssetAccount(
+func SeedLedgerAccount(
 	t *testing.T, db *gorm.DB, blockchainID, assetID uuid.UUID, actor string,
 ) {
 	t.Helper()
-	seedProjectAssetAccount(t, db, blockchainID, assetID, actor)
+	seedLedgerAccount(t, db, blockchainID, assetID, actor)
 }
 
 func ConfirmationPolicyHead(

@@ -243,7 +243,7 @@ func assertRepeatedReorgPostingState(
 ) {
 	t.Helper()
 	var postings int64
-	if err := db.Model(&models.ProjectAssetPosting{}).
+	if err := db.Model(&models.LedgerPosting{}).
 		Where("chain_asset_id = ?", assetID).Count(&postings).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +253,7 @@ func assertRepeatedReorgPostingState(
 	var balance string
 	if err := db.Raw(`
 		SELECT COALESCE(SUM(CASE WHEN direction = 'credit' THEN amount ELSE -amount END), 0)::text
-		  FROM project_asset_postings
+		  FROM ledger_postings
 		 WHERE chain_asset_id = ?
 	`, assetID).Scan(&balance).Error; err != nil {
 		t.Fatal(err)
@@ -265,17 +265,17 @@ func assertRepeatedReorgPostingState(
 
 func assertRepeatedReorgPostingAncestry(t *testing.T, db *gorm.DB, transactionID uuid.UUID) {
 	t.Helper()
-	var postings []models.ProjectAssetPosting
+	var postings []models.LedgerPosting
 	if err := db.Raw(`
 		WITH RECURSIVE posting_chain AS (
 			SELECT posting.*, 0 AS depth
-			  FROM project_asset_postings posting
+			  FROM ledger_postings posting
 			  JOIN chain_effects effect ON effect.id = posting.chain_effect_id
 			  JOIN chain_events event ON event.id = effect.event_id
 			 WHERE event.chain_transaction_id = ?
 			UNION ALL
 			SELECT child.*, parent.depth + 1
-			  FROM project_asset_postings child
+			  FROM ledger_postings child
 			  JOIN posting_chain parent ON child.reverses_posting_id = parent.id
 		)
 		SELECT * FROM posting_chain ORDER BY depth
@@ -286,9 +286,9 @@ func assertRepeatedReorgPostingAncestry(t *testing.T, db *gorm.DB, transactionID
 		t.Fatalf("repeated-reorg posting ancestry = %#v", postings)
 	}
 	for index, posting := range postings {
-		wantDirection := models.ProjectAssetPostingDirectionCredit
+		wantDirection := models.LedgerPostingDirectionCredit
 		if index%2 == 1 {
-			wantDirection = models.ProjectAssetPostingDirectionDebit
+			wantDirection = models.LedgerPostingDirectionDebit
 		}
 		if posting.Direction != wantDirection || posting.Amount.String() != "2" ||
 			(index == 0 && (posting.ChainEffectID == nil || posting.ReversesPostingID != nil)) ||

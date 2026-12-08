@@ -21,10 +21,10 @@ const landsNoMoreState = `
 	       COALESCE((SELECT reorg.status || '/' || COALESCE(reorg.superseded_reason_code, '-')
 	                   FROM outbound_canonical_reorg_cases AS reorg
 	                  WHERE reorg.withdrawal_id = w.id ORDER BY reorg.generation DESC LIMIT 1), 'none') ||
-	       ' account=' || (SELECT account.status FROM project_asset_accounts AS account WHERE account.id = ?) ||
+	       ' account=' || (SELECT account.status FROM ledger_accounts AS account WHERE account.id = ?) ||
 	       ' posted=' || (SELECT COALESCE(sum(CASE posting.direction WHEN 'credit' THEN posting.amount
 	                                              ELSE -posting.amount END), 0)::text
-	                        FROM project_asset_postings AS posting WHERE posting.project_asset_account_id = ?) ||
+	                        FROM ledger_postings AS posting WHERE posting.ledger_account_id = ?) ||
 	       ' failed_events=' || (SELECT count(*) FROM outbox_events AS event
 	                              WHERE event.aggregate_id = w.id::text AND event.event_type = 'payout.failed')
 	  FROM withdrawals AS w WHERE w.id = ?`
@@ -32,7 +32,7 @@ const landsNoMoreState = `
 // W8-3: a settled Tron payout whose block a reorg past the count took after its window closed can land no more, and
 // its open case froze the network. The door refuses it while the bytes may still land; once the lane's absence proof
 // holds, it fails a confirmed payout (failed_by_operator, payout.failed), leaves a failed one failed, keeps the
-// reversal of its settlement, so the project has its amount and fee back, and thaws the network.
+// reversal of its settlement, so the ledger has its amount and fee back, and thaws the network.
 func TestASettledTronPayoutAReorgTookAfterItsWindowEndsFailedAtTheDoor(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

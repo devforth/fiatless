@@ -16,7 +16,7 @@ import (
 func TestAMintTheNodeDoesNotAnswerHoldsOnlyItsOwnPayouts(t *testing.T) {
 	f, tokens := newSPLFixtureOf(t, 2)
 	paid, unread := f.withdrawalID, f.seedWithdrawalOf(t, tokens[1].assetID, destinationPubkey, "1", "wallet_owner")
-	// Past the project's 100: the ledger's answer needs no node, so it still fails by name at once.
+	// Past the ledger's 100: the ledger's answer needs no node, so it still fails by name at once.
 	uncovered := f.seedWithdrawalOf(t, tokens[1].assetID, destinationPubkey, "500", "wallet_owner")
 	sol := f.seedWithdrawalOf(t, f.nativeAssetID, destinationPubkey, "0.5", "address")
 	node := &treasuryNode{treasury: fundedTreasury, tokens: 1_000_000_000,
@@ -61,7 +61,7 @@ func TestAMintTheNodeDoesNotAnswerHoldsOnlyItsOwnPayouts(t *testing.T) {
 			t.Fatalf("the merchant reads the unread mint's payout as waiting on %s, want network_unavailable", got)
 		}
 		if got := state(uncovered); got != "failed/1/insufficient_balance/0" {
-			t.Fatalf("the payout its project cannot cover is %s, want it failed by name on its first attempt", got)
+			t.Fatalf("the payout its ledger cannot cover is %s, want it failed by name on its first attempt", got)
 		}
 
 		node.tokenErrs = nil

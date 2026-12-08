@@ -11,11 +11,11 @@ test("rateSourcesFromInputs omits blank providers and forwards the rest untouche
       gemini: "",
       btse: "BTC-USD",
     }),
-    { rate_sources: { kraken: "XXBTZUSD", bitstamp: " btcusd ", btse: "BTC-USD" } },
+    { kraken: "XXBTZUSD", bitstamp: " btcusd ", btse: "BTC-USD" },
   );
-  assert.deepEqual(rateSourcesFromInputs({}), { rate_sources: {} });
-  assert.deepEqual(rateSourcesFromInputs({ kraken: "", gemini: "" }), { rate_sources: {} });
-  assert.deepEqual(rateSourcesFromInputs({ Kraken: "XXBTZUSD" }), { rate_sources: { Kraken: "XXBTZUSD" } });
+  assert.deepEqual(rateSourcesFromInputs({}), {});
+  assert.deepEqual(rateSourcesFromInputs({ kraken: "", gemini: "" }), {});
+  assert.deepEqual(rateSourcesFromInputs({ Kraken: "XXBTZUSD" }), { Kraken: "XXBTZUSD" });
 });
 
 test("the form offers exactly the providers the backend implements", () => {
@@ -29,11 +29,11 @@ test("the form offers exactly the providers the backend implements", () => {
 });
 
 test("the edit form starts from the stored mapping, one input a provider, and sends back what it was given", () => {
-  const stored = { rate_sources: { kraken: "XXBTZUSD", btse: "BTC-USD", coinranking: "Qwsogvtv82FCd", gemini: 7 } };
+  const stored = { kraken: "XXBTZUSD", btse: "BTC-USD", coinranking: "Qwsogvtv82FCd", gemini: 7 };
   const inputs = inputsFromRateSources(stored);
   assert.deepEqual(inputs, { kraken: "XXBTZUSD", bitfinex: "", bitstamp: "", gemini: "", btse: "BTC-USD" });
-  assert.deepEqual(rateSourcesFromInputs(inputs), { rate_sources: { kraken: "XXBTZUSD", btse: "BTC-USD" } });
-  for (const empty of [undefined, null, {}, { rate_sources: null }, { rate_sources: ["kraken"] }, "kraken"]) {
+  assert.deepEqual(rateSourcesFromInputs(inputs), { kraken: "XXBTZUSD", btse: "BTC-USD" });
+  for (const empty of [undefined, null, {}, { kraken: null }, ["kraken"], "kraken"]) {
     assert.deepEqual(Object.values(inputsFromRateSources(empty)), ["", "", "", "", ""], JSON.stringify(empty));
   }
 });

@@ -82,7 +82,7 @@ func SetCoinRateSources(ctx context.Context, db *gorm.DB, request SetCoinRateSou
 			Before string
 		}
 		if err := tx.Raw(`
-			SELECT code, COALESCE(meta->'rate_sources', '{}'::jsonb)::text AS before
+			SELECT code, COALESCE(rate_sources, '{}'::jsonb)::text AS before
 			  FROM coins WHERE id = ? FOR UPDATE`, request.CoinID).Scan(&coin).Error; err != nil {
 			return fmt.Errorf("read the coin: %w", err)
 		}
@@ -94,8 +94,8 @@ func SetCoinRateSources(ctx context.Context, db *gorm.DB, request SetCoinRateSou
 			var other []string
 			if err := tx.Raw(`
 				SELECT code FROM coins
-				 WHERE id <> ? AND jsonb_typeof(meta->'rate_sources'->?::text) = 'string'
-				   AND meta->'rate_sources'->>?::text = ?
+				 WHERE id <> ? AND jsonb_typeof(rate_sources->?::text) = 'string'
+				   AND rate_sources->>?::text = ?
 				 ORDER BY code LIMIT 1`, request.CoinID, provider, provider, sources[provider]).
 				Scan(&other).Error; err != nil {
 				return fmt.Errorf("read the other coins' price sources: %w", err)
@@ -107,8 +107,7 @@ func SetCoinRateSources(ctx context.Context, db *gorm.DB, request SetCoinRateSou
 		}
 		if err := tx.Exec(`
 			UPDATE coins
-			   SET meta = jsonb_set(CASE WHEN jsonb_typeof(meta) = 'object' THEN meta ELSE '{}'::jsonb END,
-			                        '{rate_sources}', ?::jsonb),
+			   SET rate_sources = ?::jsonb,
 			       updated_at = CURRENT_TIMESTAMP
 			 WHERE id = ?`, string(encoded), request.CoinID).Error; err != nil {
 			return fmt.Errorf("write the price sources: %w", err)

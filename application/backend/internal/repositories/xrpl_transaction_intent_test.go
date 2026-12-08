@@ -238,8 +238,8 @@ func TestAPaymentToItselfIsRefused(t *testing.T) {
 		t.Fatal("a self-payment was accepted")
 	}
 	// The address half of this compound CHECK holds by construction, so only source <> destination can fail.
-	if got := postgresConstraint(err); got != "xrpl_transaction_intents_check" {
-		t.Fatalf("self-payment was refused by %q, want xrpl_transaction_intents_check: %v", got, err)
+	if got := postgresConstraint(err); got != "ck_signed_transaction_intents_xrpl_destination" {
+		t.Fatalf("self-payment was refused by %q, want ck_signed_transaction_intents_xrpl_destination: %v", got, err)
 	}
 }
 

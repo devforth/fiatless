@@ -121,7 +121,7 @@ func TestTheSchemaGuardsCustodyAndCounts(t *testing.T) {
 	insert := func(position int64, posting, audit any, gap string) error {
 		return f.db.Exec(`
 			INSERT INTO treasury_counts (
-				blockchain_id, chain_asset_id, position, treasury_custody, counted, gap, posting_id,
+				blockchain_id, chain_asset_id, position, custody_balance, counted, gap, posting_id,
 				audit_event_id, console_audit_event_id, reason, created_by
 			) VALUES (?, ?, ?, ?::numeric + 1, 1, ?::numeric, ?, ?, ?, 'again', 'owner@example.test')`,
 			f.blockchainID, f.assetID, position, gap, gap, posting, audit, f.consoleAudit(t, f.assetID, position, gap)).Error
@@ -134,12 +134,12 @@ func TestTheSchemaGuardsCustodyAndCounts(t *testing.T) {
 		VALUES (?, 'admin_user', 'operator:test', 'treasury.count', 'chain_asset', 'x', clock_timestamp())`,
 		otherAudit)
 	mustExec(t, f.db, `
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount,
 			role, source_type, audit_event_id, created_by, effective_at
-		) SELECT ?, project_asset_account_id, blockchain_id, chain_asset_id, 'credit', 3, 'adjustment',
+		) SELECT ?, ledger_account_id, blockchain_id, chain_asset_id, 'credit', 3, 'adjustment',
 		         'operator_adjustment', ?, 'owner@example.test', clock_timestamp()
-		    FROM project_asset_postings WHERE id = ?`,
+		    FROM ledger_postings WHERE id = ?`,
 		other, otherAudit, *count.PostingID)
 	assertPostgresRefusal(t, insert(70, other, otherAudit, "2"), "23514", "must be the adjustment that credits its gap")
 	assertPostgresRefusal(t, insert(75, nil, nil, "2"), "23514", "must be the adjustment that credits its gap")
@@ -185,7 +185,7 @@ func treasuryOnLane(t *testing.T, lane tronReorgFixture) *treasuryFixture {
 	}
 	testutil.SeedCustodyRoot(t, f.db, f.metaID, f.blockchainID, f.network.treasury)
 	mustExec(t, f.db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 0, 'm/44h/195h/0h/0/0', now(), now()), (?, ?, ?, 1, 'm/44h/195h/0h/0/1', now(), now())`,
 		f.walletID, f.network.treasury, f.metaID, f.oursWalletID, f.network.ours, f.metaID)
 	mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET next_position = 1000 WHERE blockchain_id = ?`, f.blockchainID)
@@ -203,9 +203,9 @@ func TestCountedAttributesEachRootToItsPosition(t *testing.T) {
 	}
 	reverse := func(transactionID uuid.UUID) {
 		if err := f.db.Transaction(func(tx *gorm.DB) error {
-			var root models.ProjectAssetPosting
+			var root models.LedgerPosting
 			if err := tx.Raw(`
-				SELECT posting.* FROM project_asset_postings posting
+				SELECT posting.* FROM ledger_postings posting
 				  JOIN chain_effects effect ON effect.id = posting.chain_effect_id
 				  JOIN chain_events event ON event.id = effect.event_id
 				 WHERE event.chain_transaction_id = ?`, transactionID).Scan(&root).Error; err != nil {
@@ -484,15 +484,15 @@ func TestNoSPLIsPayableWhileItsTokenAccountIsUnread(t *testing.T) {
 			INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
 			VALUES (?, 'admin_user', 'operator:test', 'ledger.adjusted', 'chain_asset', ?, clock_timestamp())`,
 			audit, asset.String())
-		mustExec(t, f.db, `INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id) VALUES (?, ?, ?)`,
+		mustExec(t, f.db, `INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id) VALUES (?, ?, ?)`,
 			uuid.New(), f.blockchainID, asset)
 		mustExec(t, f.db, `
-			INSERT INTO project_asset_postings (
-				id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
+			INSERT INTO ledger_postings (
+				id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount,
 				role, source_type, audit_event_id, created_by, effective_at
 			) SELECT ?, account.id, account.blockchain_id, account.chain_asset_id, 'credit', ?::numeric,
 			         'adjustment', 'operator_adjustment', ?, 'owner@example.test', clock_timestamp()
-			    FROM project_asset_accounts AS account WHERE account.chain_asset_id = ?`,
+			    FROM ledger_accounts AS account WHERE account.chain_asset_id = ?`,
 			uuid.New(), amount, audit, asset)
 	}
 	f.readTreasury(t, f.assetID, 50, "1")
@@ -550,7 +550,7 @@ func TestTheTreasuryOverviewSaysWhatTheCountCanDo(t *testing.T) {
 	f.depositAddress(t)
 	// On the ledger, never read.
 	tokenAccount := uuid.New()
-	mustExec(t, f.db, `INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id) VALUES (?, ?, ?)`,
+	mustExec(t, f.db, `INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id) VALUES (?, ?, ?)`,
 		tokenAccount, f.blockchainID, token)
 	f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{{address: f.network.treasury, amount: "40"}}})
 	deposit, _ := f.record(t, treasuryTransaction{position: 12, effects: []treasuryEffect{
@@ -643,8 +643,8 @@ func TestTheTreasuryOverviewSaysWhatTheCountCanDo(t *testing.T) {
 		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
 		VALUES (?, 'admin_user', 'operator:test', 'ledger.adjusted', 'chain_asset', 'x', clock_timestamp())`, audit)
 	mustExec(t, f.db, `
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount,
 			role, source_type, audit_event_id, created_by, effective_at
 		) VALUES (?, ?, ?, ?, 'credit', 3, 'adjustment', 'operator_adjustment', ?, 'owner@example.test',
 		          clock_timestamp())`,
@@ -993,9 +993,9 @@ func TestAGapAtAPinnedReadingWaitsForTheNextOne(t *testing.T) {
 		t.Fatalf("count: %v", err)
 	}
 	if err := f.db.Transaction(func(tx *gorm.DB) error {
-		var root models.ProjectAssetPosting
+		var root models.LedgerPosting
 		if err := tx.Raw(`
-			SELECT posting.* FROM project_asset_postings posting
+			SELECT posting.* FROM ledger_postings posting
 			  JOIN chain_effects effect ON effect.id = posting.chain_effect_id
 			  JOIN chain_events event ON event.id = effect.event_id
 			 WHERE event.chain_transaction_id = ?`, credit).Scan(&root).Error; err != nil {
@@ -1026,12 +1026,12 @@ func TestAGapAtAPinnedReadingWaitsForTheNextOne(t *testing.T) {
 		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
 		VALUES (?, 'admin_user', 'operator:test', 'ledger.adjusted', 'chain_asset', 'x', clock_timestamp())`, audit)
 	mustExec(t, f.db, `
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount,
 			role, source_type, audit_event_id, created_by, effective_at
-		) SELECT ?, project_asset_account_id, blockchain_id, chain_asset_id, 'credit', 2, 'adjustment',
+		) SELECT ?, ledger_account_id, blockchain_id, chain_asset_id, 'credit', 2, 'adjustment',
 		         'operator_adjustment', ?, 'owner@example.test', clock_timestamp()
-		    FROM project_asset_postings WHERE source_type = 'operator_adjustment' AND blockchain_id = ?`,
+		    FROM ledger_postings WHERE source_type = 'operator_adjustment' AND blockchain_id = ?`,
 		uuid.New(), audit, f.blockchainID)
 	f.evaluate(t)
 	if body := string(getTreasury(t, handler)); !strings.Contains(body, `"gap_state":"negative"`) {

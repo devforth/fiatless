@@ -73,7 +73,7 @@ func TestReverseReorgTxPreSettlementRetainsActiveHoldsAndEmitsOutboundEvidence(t
 		EVMNonceAllocationStatusBroadcast,
 	)
 
-	if got := canonicalReorgCount(t, fixture.broadcast.db, "project_asset_postings", "withdrawal_id = ? AND source_type IN ('withdrawal_settlement', 'reversal')", fixture.broadcast.prepared.WithdrawalID); got != 0 {
+	if got := canonicalReorgCount(t, fixture.broadcast.db, "ledger_postings", "withdrawal_id = ? AND source_type IN ('withdrawal_settlement', 'reversal')", fixture.broadcast.prepared.WithdrawalID); got != 0 {
 		t.Fatalf("pre-settlement reorg created terminal postings = %d, want 0", got)
 	}
 	if got := canonicalReorgCount(t, fixture.broadcast.db, "outbound_canonical_reorg_account_fences", "case_id = ?", caseRow.ID); got != 2 {
@@ -167,7 +167,7 @@ func TestReverseReorgTxNativeUsesOneFrozenAccountWithTwoPurposeFences(t *testing
 	var purposes, accounts int64
 	if err := fixture.broadcast.db.Raw(`
 		SELECT COUNT(*) AS purposes,
-		       COUNT(DISTINCT project_asset_account_id) AS accounts
+		       COUNT(DISTINCT ledger_account_id) AS accounts
 		  FROM outbound_canonical_reorg_account_fences
 		 WHERE case_id = ?
 	`, caseRow.ID).Row().Scan(&purposes, &accounts); err != nil {
@@ -476,7 +476,7 @@ func assertResolvedCanonicalReorg(
 	if err := fixture.broadcast.db.Raw(`
 		SELECT COUNT(DISTINCT account.id)
 		  FROM outbound_canonical_reorg_account_fences AS fence
-		  JOIN project_asset_accounts AS account ON account.id = fence.project_asset_account_id
+		  JOIN ledger_accounts AS account ON account.id = fence.ledger_account_id
 		 WHERE fence.case_id = ?
 		   AND account.status = 'active'
 		   AND account.status_reason_code IS NULL
@@ -501,13 +501,13 @@ func assertResolvedCanonicalReorg(
 		       redebit.direction AS redebit_direction,
 		       orphan.amount::text AS orphan_amount,
 		       redebit.amount::text AS redebit_amount,
-		       orphan.project_asset_account_id AS orphan_account_id,
-		       redebit.project_asset_account_id AS redebit_account_id
+		       orphan.ledger_account_id AS orphan_account_id,
+		       redebit.ledger_account_id AS redebit_account_id
 		  FROM outbound_canonical_reorg_posting_links AS orphan_link
-		  JOIN project_asset_postings AS orphan
+		  JOIN ledger_postings AS orphan
 		    ON orphan_link.case_id = ? AND orphan_link.posting_id = orphan.id
 		   AND orphan_link.role = 'orphan_reversal'
-		  JOIN project_asset_postings AS redebit ON redebit.reverses_posting_id = orphan.id
+		  JOIN ledger_postings AS redebit ON redebit.reverses_posting_id = orphan.id
 		  JOIN outbound_canonical_reorg_posting_links AS redebit_link
 		    ON redebit_link.case_id = orphan_link.case_id AND redebit_link.posting_id = redebit.id
 		   AND redebit_link.role = 'reappearance_redebit'
@@ -812,14 +812,14 @@ func assertCanonicalReorgAccountFences(
 	}
 	if err := fixture.broadcast.db.Raw(`
 		SELECT COUNT(*) AS purposes,
-		       COUNT(DISTINCT fence.project_asset_account_id) AS accounts,
+		       COUNT(DISTINCT fence.ledger_account_id) AS accounts,
 		       COUNT(DISTINCT account.id) FILTER (
 		         WHERE account.status = 'frozen'
 		           AND account.status_reason_code = 'outbound_canonical_reorg'
 		       ) AS frozen_accounts
 		  FROM outbound_canonical_reorg_account_fences AS fence
-		  JOIN project_asset_accounts AS account
-		    ON account.id = fence.project_asset_account_id
+		  JOIN ledger_accounts AS account
+		    ON account.id = fence.ledger_account_id
 		   AND account.blockchain_id = fence.blockchain_id
 		   AND account.chain_asset_id = fence.chain_asset_id
 		 WHERE fence.case_id = ?
@@ -844,17 +844,17 @@ func assertCanonicalReorgExactPostingPairs(
 	var pairs []canonicalReorgPostingPair
 	if err := fixture.broadcast.db.Raw(`
 		SELECT original.id AS original_id,
-		       original.project_asset_account_id AS original_account_id,
+		       original.ledger_account_id AS original_account_id,
 		       original.direction AS original_direction,
 		       original.amount::text AS original_amount,
 		       reversal.id AS reversal_id,
-		       reversal.project_asset_account_id AS reversal_account_id,
+		       reversal.ledger_account_id AS reversal_account_id,
 		       reversal.direction AS reversal_direction,
 		       reversal.amount::text AS reversal_amount,
 		       reversal.role AS reversal_role,
 		       reversal.source_type AS reversal_source
-		  FROM project_asset_postings AS original
-		  JOIN project_asset_postings AS reversal
+		  FROM ledger_postings AS original
+		  JOIN ledger_postings AS reversal
 		    ON reversal.reverses_posting_id = original.id
 		  JOIN outbound_canonical_reorg_posting_links AS link
 		    ON link.case_id = ?
@@ -909,7 +909,7 @@ func assertCanonicalReorgReplayCardinality(
 	if err := fixture.broadcast.db.Raw(`
 		SELECT COUNT(*)
 		  FROM outbound_canonical_reorg_posting_links AS link
-		  JOIN project_asset_postings AS posting ON posting.id = link.posting_id
+		  JOIN ledger_postings AS posting ON posting.id = link.posting_id
 		 WHERE link.case_id = ?
 		   AND link.role = 'orphan_reversal'
 		   AND posting.source_type = 'reversal'

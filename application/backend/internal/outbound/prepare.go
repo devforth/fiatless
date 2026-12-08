@@ -172,11 +172,11 @@ func LockAccounts(tx *gorm.DB, lease Lease, nativeAssetID uuid.UUID) (map[uuid.U
 		assetIDs = append(assetIDs, nativeAssetID)
 	}
 	if err := tx.Raw(`
-		SELECT id, chain_asset_id, status FROM project_asset_accounts
+		SELECT id, chain_asset_id, status FROM ledger_accounts
 		 WHERE blockchain_id = ? AND chain_asset_id IN ?
 		 ORDER BY id FOR UPDATE
 	`, lease.BlockchainID, assetIDs).Scan(&rows).Error; err != nil {
-		return nil, fmt.Errorf("lock project asset accounts: %w", err)
+		return nil, fmt.Errorf("lock ledger accounts: %w", err)
 	}
 	accounts := make(map[uuid.UUID]uuid.UUID, len(rows))
 	for _, row := range rows {
@@ -197,12 +197,12 @@ func HoldsFor(
 	principalAccount, ok := accounts[lease.ChainAssetID]
 	if !ok {
 		return Hold{}, Hold{}, fmt.Errorf(
-			"%w: active project principal asset account is unavailable", ErrInsufficientBalance)
+			"%w: active ledger principal asset account is unavailable", ErrInsufficientBalance)
 	}
 	feeAccount, ok := accounts[nativeAssetID]
 	if !ok {
 		return Hold{}, Hold{}, fmt.Errorf(
-			"%w: active project native fee account is unavailable", ErrInsufficientBalance)
+			"%w: active ledger native fee account is unavailable", ErrInsufficientBalance)
 	}
 	return Hold{Purpose: "principal", AccountID: principalAccount, AssetID: lease.ChainAssetID, Amount: principal},
 		Hold{Purpose: "network_fee", AccountID: feeAccount, AssetID: nativeAssetID, Amount: fee}, nil
@@ -220,7 +220,7 @@ func (s *Store) releasePriorLedgerHolds(tx *gorm.DB, lease Lease, reason string)
 func (s *Store) insertLedgerHold(tx *gorm.DB, lease Lease, id uuid.UUID, hold Hold) error {
 	result := tx.Exec(`
 		INSERT INTO withdrawal_reservations (
-			id, withdrawal_id, project_asset_account_id,
+			id, withdrawal_id, ledger_account_id,
 			blockchain_id, chain_asset_id, purpose, generation,
 			amount, status, withdrawal_fencing_token,
 			reservation_token, reserved_by
@@ -322,18 +322,18 @@ func (s *Store) insertBroadcastAttempt(
 	return nil
 }
 
-var ErrInsufficientBalance = errors.New("insufficient confirmed project asset balance")
+var ErrInsufficientBalance = errors.New("insufficient confirmed ledger balance")
 
 // A fence that lifts (a reorg case), never a shortfall: the payout waits for the thaw.
-var ErrAccountFrozen = errors.New("a project asset account the withdrawal needs is frozen")
+var ErrAccountFrozen = errors.New("a ledger account the withdrawal needs is frozen")
 
 // What a claim released over a frozen account records; the claim filter then keeps it unclaimed.
-const AccountFrozenCode = "project_account_frozen"
+const AccountFrozenCode = "ledger_account_frozen"
 
 // The account of the payout's asset or of its network's fee asset is frozen.
 const AccountFrozen = `EXISTS (
 	SELECT 1
-	  FROM project_asset_accounts AS frozen
+	  FROM ledger_accounts AS frozen
 	  JOIN chain_assets AS frozen_asset ON frozen_asset.id = frozen.chain_asset_id
 	 WHERE frozen.blockchain_id = candidate.blockchain_id AND frozen.status = 'frozen'
 	   AND (frozen.chain_asset_id = candidate.chain_asset_id OR frozen_asset.standard = 'native'))`
@@ -363,13 +363,13 @@ func LedgerCovers(feeAtomic *big.Int) string {
 func ledgerAvailable(asset string) string {
 	return `(COALESCE((
 	    SELECT sum(balance.posted)
-	      FROM project_asset_accounts AS account
-	      JOIN project_asset_account_balances AS balance ON balance.project_asset_account_id = account.id
+	      FROM ledger_accounts AS account
+	      JOIN ledger_account_balances AS balance ON balance.ledger_account_id = account.id
 	     WHERE account.chain_asset_id = ` + asset + ` AND account.status = 'active'), 0)
 	  - COALESCE((
 	    SELECT sum(hold.amount)
-	      FROM project_asset_accounts AS account
-	      JOIN active_project_asset_holds AS hold ON hold.project_asset_account_id = account.id
+	      FROM ledger_accounts AS account
+	      JOIN active_ledger_holds AS hold ON hold.ledger_account_id = account.id
 	     WHERE account.chain_asset_id = ` + asset + `
 	       AND (hold.hold_kind <> 'withdrawal' OR hold.owner_id <> candidate.id)), 0))`
 }

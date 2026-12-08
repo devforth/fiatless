@@ -42,7 +42,7 @@ func newRebindFixture(t *testing.T) rebindFixture {
 			'initial Tron custody binding', now())`, network, tronTreasury)
 	testutil.SeedCustodyRoot(t, db, f.meta, network, tronTreasury)
 	testutil.MustExec(t, db, `
-		INSERT INTO wallets (id, address, meta_id, index, derivation_path) VALUES (?, ?, ?, 0, 'm/44''/195''/0''/0/0')`,
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path) VALUES (?, ?, ?, 0, 'm/44''/195''/0''/0/0')`,
 		f.main, tronTreasury, f.meta)
 	testutil.MustExec(t, db, `
 		INSERT INTO treasury_custody (blockchain_id, chain_asset_id, position, source, treasury_balance)
@@ -323,7 +323,7 @@ func TestAnAddressOfTheOldSeedAndARebindNeverBothCommit(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		return tx.Exec(`INSERT INTO wallets (id, address, meta_id, "index", derivation_path)
+		return tx.Exec(`INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 			VALUES (gen_random_uuid(), 'TAnOldSeedsAddress', ?, ?, 'm/1')`, f.meta, index).Error
 	}
 	for _, test := range []struct {

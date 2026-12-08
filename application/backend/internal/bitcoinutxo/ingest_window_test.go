@@ -73,7 +73,7 @@ func TestADustStormInsideOneWindowCommitsRunByRun(t *testing.T) {
 	const blocks, perBlock, wallets = 6, 26_000, 30_000
 	f := newIngestFixture(t)
 	testutil.MustExec(t, f.db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 		SELECT gen_random_uuid(), 'tb1qcustomer' || i, meta.id, i, 'm/84h/1h/0h/0/' || i
 		  FROM wallet_meta AS meta CROSS JOIN generate_series(1, ?) AS i
 		 WHERE meta.blockchain_id = ?`, wallets, f.blockchainID)

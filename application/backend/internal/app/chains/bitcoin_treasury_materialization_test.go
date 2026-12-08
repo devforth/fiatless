@@ -72,7 +72,7 @@ func TestTheBitcoinTreasuryHasOneOwnerUnderReplicasAndRestarts(t *testing.T) {
 		t.Fatalf("allocate a deposit wallet after the restart: %v", err)
 	}
 	var index int
-	if err := db.Raw(`SELECT "index" FROM wallets WHERE address = ?`,
+	if err := db.Raw(`SELECT derivation_index FROM wallets WHERE address = ?`,
 		wallet.GetAddress().String()).Row().Scan(&index); err != nil {
 		t.Fatalf("read the allocated wallet index: %v", err)
 	}
@@ -190,9 +190,9 @@ func assertOneBitcoinCustodyRoot(
 		SELECT (SELECT count(*) FROM wallet_meta WHERE blockchain_id = ?) AS roots,
 		       (SELECT count(*) FROM wallets wallet
 		          JOIN wallet_meta meta ON meta.id = wallet.meta_id
-		         WHERE meta.blockchain_id = ? AND wallet."index" = 0) AS main_wallets,
+		         WHERE meta.blockchain_id = ? AND wallet.derivation_index = 0) AS main_wallets,
 		       coalesce((SELECT main.address FROM wallets main JOIN wallet_meta meta ON meta.id = main.meta_id
-		                  WHERE meta.blockchain_id = ? AND main."index" = 0), 'none') AS stored_root,
+		                  WHERE meta.blockchain_id = ? AND main.derivation_index = 0), 'none') AS stored_root,
 		       coalesce((SELECT id FROM wallet_meta
 		                  WHERE blockchain_id = ? LIMIT 1),
 		                '00000000-0000-0000-0000-000000000000'::uuid) AS meta_id

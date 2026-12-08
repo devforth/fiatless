@@ -88,7 +88,7 @@ func seedEVMCustomersOn(t *testing.T, reference string) evmCustomers {
 		deposit uuid.UUID
 	}{{uuid.New(), f.treasury, uuid.Nil}, {uuid.New(), f.customerA, f.depositA}, {f.walletB, f.customerB, f.depositB}} {
 		mustExec(t, db, `
-			INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+			INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, now(), now())`,
 			wallet.id, wallet.address, metaID, index, fmt.Sprintf("m/44'/60'/0'/0/%d", index))
 		if wallet.deposit == uuid.Nil {

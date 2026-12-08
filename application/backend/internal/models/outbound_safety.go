@@ -9,39 +9,39 @@ import (
 	"gorm.io/datatypes"
 )
 
-type ProjectAssetAccountStatus string
+type LedgerAccountStatus string
 
 const (
-	ProjectAssetAccountStatusActive ProjectAssetAccountStatus = "active"
-	ProjectAssetAccountStatusFrozen ProjectAssetAccountStatus = "frozen"
+	LedgerAccountStatusActive LedgerAccountStatus = "active"
+	LedgerAccountStatusFrozen LedgerAccountStatus = "frozen"
 )
 
-type ProjectAssetPostingDirection string
+type LedgerPostingDirection string
 
 const (
-	ProjectAssetPostingDirectionCredit ProjectAssetPostingDirection = "credit"
-	ProjectAssetPostingDirectionDebit  ProjectAssetPostingDirection = "debit"
+	LedgerPostingDirectionCredit LedgerPostingDirection = "credit"
+	LedgerPostingDirectionDebit  LedgerPostingDirection = "debit"
 )
 
-type ProjectAssetPostingRole string
+type LedgerPostingRole string
 
 const (
-	ProjectAssetPostingRoleChainEffect ProjectAssetPostingRole = "chain_effect"
-	ProjectAssetPostingRolePrincipal   ProjectAssetPostingRole = "principal"
-	ProjectAssetPostingRoleNetworkFee  ProjectAssetPostingRole = "network_fee"
-	ProjectAssetPostingRoleRent        ProjectAssetPostingRole = "rent"
-	ProjectAssetPostingRoleIssuerFee   ProjectAssetPostingRole = "issuer_fee"
-	ProjectAssetPostingRoleAdjustment  ProjectAssetPostingRole = "adjustment"
-	ProjectAssetPostingRoleReversal    ProjectAssetPostingRole = "reversal"
+	LedgerPostingRoleChainEffect LedgerPostingRole = "chain_effect"
+	LedgerPostingRolePrincipal   LedgerPostingRole = "principal"
+	LedgerPostingRoleNetworkFee  LedgerPostingRole = "network_fee"
+	LedgerPostingRoleRent        LedgerPostingRole = "rent"
+	LedgerPostingRoleIssuerFee   LedgerPostingRole = "issuer_fee"
+	LedgerPostingRoleAdjustment  LedgerPostingRole = "adjustment"
+	LedgerPostingRoleReversal    LedgerPostingRole = "reversal"
 )
 
-type ProjectAssetPostingSource string
+type LedgerPostingSource string
 
 const (
-	ProjectAssetPostingSourceChainEffect          ProjectAssetPostingSource = "chain_effect"
-	ProjectAssetPostingSourceWithdrawalSettlement ProjectAssetPostingSource = "withdrawal_settlement"
-	ProjectAssetPostingSourceOperatorAdjustment   ProjectAssetPostingSource = "operator_adjustment"
-	ProjectAssetPostingSourceReversal             ProjectAssetPostingSource = "reversal"
+	LedgerPostingSourceChainEffect          LedgerPostingSource = "chain_effect"
+	LedgerPostingSourceWithdrawalSettlement LedgerPostingSource = "withdrawal_settlement"
+	LedgerPostingSourceOperatorAdjustment   LedgerPostingSource = "operator_adjustment"
+	LedgerPostingSourceReversal             LedgerPostingSource = "reversal"
 )
 
 type WithdrawalReservationPurpose string
@@ -61,11 +61,11 @@ const (
 	WithdrawalReservationStatusReleased WithdrawalReservationStatus = "released"
 )
 
-type ProjectAssetAccount struct {
+type LedgerAccount struct {
 	ID               uuid.UUID `gorm:"type:uuid;primaryKey"`
 	BlockchainID     uuid.UUID `gorm:"type:uuid"`
 	ChainAssetID     uuid.UUID `gorm:"type:uuid"`
-	Status           ProjectAssetAccountStatus
+	Status           LedgerAccountStatus
 	LockVersion      int64
 	StatusReasonCode *string
 	Metadata         datatypes.JSON `gorm:"type:jsonb;not null"`
@@ -73,26 +73,26 @@ type ProjectAssetAccount struct {
 	UpdatedAt        time.Time
 }
 
-func (ProjectAssetAccount) TableName() string { return "project_asset_accounts" }
+func (LedgerAccount) TableName() string { return "ledger_accounts" }
 
 // Amount is a positive magnitude; Direction carries the sign.
-type ProjectAssetPosting struct {
-	ID                    uuid.UUID `gorm:"type:uuid;primaryKey"`
-	ProjectAssetAccountID uuid.UUID `gorm:"type:uuid"`
-	BlockchainID          uuid.UUID `gorm:"type:uuid"`
-	ChainAssetID          uuid.UUID `gorm:"type:uuid"`
-	Direction             ProjectAssetPostingDirection
-	Amount                ledger.ExactAmount `gorm:"type:numeric;not null"`
-	Role                  ProjectAssetPostingRole
-	SourceType            ProjectAssetPostingSource
-	ChainEffectID         *uuid.UUID
-	WithdrawalID          *uuid.UUID
-	AuditEventID          *uuid.UUID
-	ReversesPostingID     *uuid.UUID
-	Description           *string
-	CreatedBy             string
-	EffectiveAt           time.Time
-	CreatedAt             time.Time
+type LedgerPosting struct {
+	ID                uuid.UUID `gorm:"type:uuid;primaryKey"`
+	LedgerAccountID   uuid.UUID `gorm:"type:uuid"`
+	BlockchainID      uuid.UUID `gorm:"type:uuid"`
+	ChainAssetID      uuid.UUID `gorm:"type:uuid"`
+	Direction         LedgerPostingDirection
+	Amount            ledger.ExactAmount `gorm:"type:numeric;not null"`
+	Role              LedgerPostingRole
+	SourceType        LedgerPostingSource
+	ChainEffectID     *uuid.UUID
+	WithdrawalID      *uuid.UUID
+	AuditEventID      *uuid.UUID
+	ReversesPostingID *uuid.UUID
+	Description       *string
+	CreatedBy         string
+	EffectiveAt       time.Time
+	CreatedAt         time.Time
 }
 
-func (ProjectAssetPosting) TableName() string { return "project_asset_postings" }
+func (LedgerPosting) TableName() string { return "ledger_postings" }

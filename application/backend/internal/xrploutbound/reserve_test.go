@@ -434,14 +434,14 @@ func TestAnIssuedPayoutsFeeComesOffWhatOtherPayoutsHold(t *testing.T) {
 		WITH audit AS (
 		    INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
 		    VALUES (gen_random_uuid(), 'admin_user', 'operator@example.test', 'outbound.balance.adjustment',
-		            'project_asset_account', gen_random_uuid()::text, '{"safe":true}'::jsonb, now())
+		            'ledger_account', gen_random_uuid()::text, '{"safe":true}'::jsonb, now())
 		    RETURNING id)
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount,
 			role, source_type, audit_event_id, created_by, effective_at)
 		SELECT gen_random_uuid(), account.id, account.blockchain_id, account.chain_asset_id, 'credit', 1,
 		       'adjustment', 'operator_adjustment', audit.id, 'operator@example.test', now()
-		  FROM project_asset_accounts AS account, audit
+		  FROM ledger_accounts AS account, audit
 		 WHERE account.blockchain_id = ? AND account.chain_asset_id = ?`,
 		f.blockchainID, f.issuedAssetID)
 	// The reserve, the in-flight fee, and one drop short of this payout's.

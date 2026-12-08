@@ -78,12 +78,12 @@ func (f *outboundFixture) settledOn(t *testing.T) string {
 		  FROM withdrawals AS w WHERE w.id = ?`, f.withdrawalID)
 }
 
-// What the project has for payouts: its ledger less every active hold.
+// What the ledger has for payouts: its posted balance less every active hold.
 func (f *outboundFixture) available(t *testing.T) string {
 	t.Helper()
 	return f.scalar(t, `
 		SELECT trim_scale((SELECT sum(CASE direction WHEN 'credit' THEN amount ELSE -amount END)
-		                     FROM project_asset_postings WHERE chain_asset_id = ?)
+		                     FROM ledger_postings WHERE chain_asset_id = ?)
 		                - (SELECT COALESCE(sum(amount), 0) FROM withdrawal_reservations
 		                    WHERE chain_asset_id = ? AND status = 'active'))::text`, f.assetID, f.assetID)
 }
@@ -194,7 +194,7 @@ func TestTheSpentCoinsDoorPostsNothingACountCounted(t *testing.T) {
 		audit, f.assetID.String())
 	mustExec(t, f.db, `
 		INSERT INTO treasury_counts (
-			blockchain_id, chain_asset_id, position, treasury_custody, counted, gap, console_audit_event_id,
+			blockchain_id, chain_asset_id, position, custody_balance, counted, gap, console_audit_event_id,
 			reason, created_by)
 		SELECT ?, ?, inclusion_position, 0, 0, 0, ?, 'counted', 'owner@example.test'
 		  FROM chain_transactions WHERE id = ?`, f.blockchainID, f.assetID, audit, spend)

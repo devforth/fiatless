@@ -121,11 +121,11 @@ func seedTronOutboundFixture(t *testing.T) tronOutboundFixture {
 	}
 
 	if err := db.Exec(`
-		INSERT INTO project_asset_accounts (
+		INSERT INTO ledger_accounts (
 			id, blockchain_id, chain_asset_id, status, metadata
 		) VALUES (?, ?, ?, 'active', '{"tron_outbound_test":true}'::jsonb)
 	`, accountID, blockchainID, assetID).Error; err != nil {
-		t.Fatalf("seed project asset account: %v", err)
+		t.Fatalf("seed ledger account: %v", err)
 	}
 	fundTronAccount(t, db, accountID, blockchainID, assetID, "100")
 
@@ -166,13 +166,13 @@ func fundTronAccount(
 			id, actor_type, actor_id, action, target_type, target_id,
 			metadata, occurred_at, created_at
 		) VALUES (?, 'system', 'tron-outbound-test', 'tron.balance.seed',
-			'project_asset_account', ?, '{}'::jsonb, now(), now())
+			'ledger_account', ?, '{}'::jsonb, now(), now())
 	`, auditID, accountID.String()).Error; err != nil {
 		t.Fatalf("seed audit event: %v", err)
 	}
 	if err := db.Exec(`
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id,
 			direction, amount, role, source_type, audit_event_id,
 			created_by, effective_at, created_at
 		) VALUES (?, ?, ?, ?, 'credit', ?::numeric, 'adjustment',
@@ -738,14 +738,14 @@ func TestTronWithdrawalSettles(t *testing.T) {
 		t.Fatalf("active holds = %d after settlement, want none", got)
 	}
 	if got := fixture.scalar(t, `
-		SELECT count(*) FROM project_asset_postings
+		SELECT count(*) FROM ledger_postings
 		 WHERE withdrawal_id = ? AND source_type = 'withdrawal_settlement'
 	`, fixture.withdrawalID); got != 2 {
 		t.Fatalf("settlement postings = %d, want principal and network fee", got)
 	}
 	var postedFee decimal.Decimal
 	if err := fixture.db.Raw(`
-		SELECT amount FROM project_asset_postings
+		SELECT amount FROM ledger_postings
 		 WHERE withdrawal_id = ? AND role = 'network_fee'
 	`, fixture.withdrawalID).Row().Scan(&postedFee); err != nil {
 		t.Fatalf("read the fee posting: %v", err)

@@ -27,7 +27,7 @@ func TestAnOpenRecoveryReadsTheTreasuryNonceWhereNoPayoutIsDue(t *testing.T) {
 	}
 	readings := func() string {
 		var read string
-		if err := fixture.db.Raw(`SELECT count(*)::text FROM recovery_nonce_readings WHERE blockchain_id = ?`,
+		if err := fixture.db.Raw(`SELECT count(*)::text FROM recovery_send_readings WHERE blockchain_id = ?`,
 			fixture.blockchainID).Scan(&read).Error; err != nil {
 			t.Fatal(err)
 		}

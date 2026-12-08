@@ -96,7 +96,7 @@ func (f adoptionFixture) reorgCase(t *testing.T) string {
 	return f.text(t, `
 		SELECT c.status
 		    || COALESCE(' ' || c.superseded_reason_code || ' by ' || audit.actor_type || ':' || audit.actor_id, '')
-		    || ' frozen=' || (SELECT count(*) FROM project_asset_accounts AS account
+		    || ' frozen=' || (SELECT count(*) FROM ledger_accounts AS account
 		                       WHERE account.blockchain_id = c.blockchain_id AND account.status = 'frozen')
 		  FROM outbound_canonical_reorg_cases AS c
 		  LEFT JOIN audit_events AS audit ON audit.action = 'withdrawal.canonical_reorg_superseded'
@@ -274,7 +274,7 @@ func TestASharedAccountThawsOnlyWithTheLastReorgCase(t *testing.T) {
 	if _, err := f.supersede(t, f.reorgCaseRequest(t, second.WithdrawalID)); err != nil {
 		t.Fatalf("end the second reorg case: %v", err)
 	}
-	if got := f.scalar(t, `SELECT count(*) FROM project_asset_accounts WHERE blockchain_id = ? AND status = 'frozen'`,
+	if got := f.scalar(t, `SELECT count(*) FROM ledger_accounts WHERE blockchain_id = ? AND status = 'frozen'`,
 		f.blockchainID); got != 0 {
 		t.Fatalf("%d accounts still frozen after the last case ended", got)
 	}

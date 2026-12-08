@@ -96,7 +96,7 @@ func TestTheLateWorkHasItsTurnWhilePendingTransactionsKeepTheLaneBusy(t *testing
 	drainLateWork(t, processor, f)
 	seedPendingStream(t, f.db, f.blockchainID, f.transactionID, 3000)
 	claims, posted := busyLane(t, f.db, processor, f.blockchainID, lateLinkStream,
-		func() { linkTransactionToProject(t, f) },
+		func() { linkTransactionToLedger(t, f) },
 		func() bool { return effectPosted(t, f.db, f.ownedEffectID) }, 15*time.Second)
 	if !posted {
 		t.Fatalf("the late credit did not post in 15 s behind 3,000 pending transactions (%d claims)", claims)

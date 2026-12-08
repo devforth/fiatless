@@ -430,13 +430,13 @@ func TestTheLedgerRefusesATronPrincipalWithoutItsTransfer(t *testing.T) {
 						`UPDATE withdrawals SET status = 'confirming', updated_at = clock_timestamp(),
 						        chain_transaction_id = (SELECT id FROM chain_transactions WHERE tx_hash = @hash),
 						        tx_hash = @hash WHERE id = @withdrawal`,
-						`INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
+						`INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
 						 SELECT id, blockchain_id, 'withdrawal', clock_timestamp() FROM chain_transactions
 						  WHERE tx_hash = @hash`,
-						`INSERT INTO project_asset_postings (
-						        id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
+						`INSERT INTO ledger_postings (
+						        id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount,
 						        role, source_type, withdrawal_id, created_by, effective_at, created_at)
-						 SELECT @posting, project_asset_account_id, blockchain_id, chain_asset_id, 'debit', amount,
+						 SELECT @posting, ledger_account_id, blockchain_id, chain_asset_id, 'debit', amount,
 						        'principal', 'withdrawal_settlement', withdrawal_id, 'test',
 						        clock_timestamp(), clock_timestamp()
 						   FROM withdrawal_reservations WHERE withdrawal_id = @withdrawal AND purpose = 'principal'`,

@@ -89,7 +89,7 @@ func (f *sweepFixture) landedTwin(t *testing.T, destination, amount, raw string)
 			uuid.New(), f.blockchainID, event, effect.address, index, f.nativeAssetID, effect.address, effect.amount,
 			effect.raw)
 	}
-	testutil.MustExec(t, f.db, `INSERT INTO wallets (id, address, meta_id, index, derivation_path)
+	testutil.MustExec(t, f.db, `INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 		VALUES (?, ?, ?, 0, 'm/44''/60''/0''/0/0')`, wallet, f.treasury, f.metaID)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO treasury_incidents (blockchain_id, chain_transaction_id, wallet_id, chain_asset_id, amount, kind)

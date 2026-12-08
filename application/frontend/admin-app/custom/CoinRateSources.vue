@@ -11,7 +11,7 @@
     <button v-if="mayEdit && !editing" type="button" class="s-btn" @click="open">Edit price sources</button>
     <!-- Only the price sources change here; the coin's code, name and deployments stay as they are. -->
     <form v-if="editing" class="max-w-xl space-y-3" @submit.prevent="save">
-      <RateSources :value="{ rate_sources: mapping }" @update:value="draft = $event.rate_sources" />
+      <RateSources :value="mapping" @update:value="draft = $event" />
       <label class="block">
         <span class="mb-1 block text-xs font-medium text-consoleText">Reason</span>
         <input v-model="reason" class="s-field" type="text" maxlength="200" autocomplete="off" placeholder="Audit only, e.g. Kraken renamed its pair" />
@@ -39,15 +39,13 @@ const core = useCoreStore();
 const mayEdit = computed(() => can(core.adminUser, "custom:coins.price_sources"));
 
 // Every text instrument stored, a provider the collector no longer asks included.
-const storedOf = (value: unknown): Record<string, string> => {
-  const sources = value !== null && typeof value === "object" && "rate_sources" in value ? value.rate_sources : null;
-  return sources !== null && typeof sources === "object" && !Array.isArray(sources)
-    ? Object.fromEntries(Object.entries(sources).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
+const storedOf = (value: unknown): Record<string, string> =>
+  value !== null && typeof value === "object" && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
     : {};
-};
 // What the backend last confirmed: the page's record until a save answers with the new mapping.
 const saved = ref<Record<string, string> | null>(null);
-const mapping = computed(() => saved.value ?? storedOf(props.record.meta));
+const mapping = computed(() => saved.value ?? storedOf(props.record.rate_sources));
 const sources = computed(() => Object.entries(mapping.value).sort(([a], [b]) => a.localeCompare(b)));
 const providerName = (name: string) => RATE_PROVIDERS.find(provider => provider.name === name)?.label.split(" — ")[0] ?? name;
 
@@ -60,7 +58,7 @@ const notice = ref("");
 
 function open() {
   // Only the providers the form offers: a retired one is not sent, so saving drops it.
-  draft.value = rateSourcesFromInputs(inputsFromRateSources({ rate_sources: mapping.value })).rate_sources;
+  draft.value = rateSourcesFromInputs(inputsFromRateSources(mapping.value));
   reason.value = error.value = notice.value = "";
   editing.value = true;
 }
@@ -72,7 +70,7 @@ async function save() {
   try {
     const answer = await consolePost<unknown>(`/coins/${encodeURIComponent(String(props.record.id))}/rate-sources`,
       { rate_sources: draft.value, reason: reason.value.trim() });
-    saved.value = storedOf(answer);
+    saved.value = storedOf((answer as { rate_sources?: unknown } | null)?.rate_sources);
     editing.value = false;
     notice.value = "Price sources saved. The next price poll asks for them.";
   } catch (cause) {

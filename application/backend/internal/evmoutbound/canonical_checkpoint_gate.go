@@ -18,7 +18,7 @@ import (
 var (
 	ErrCanonicalCheckpointUnavailable = errors.New("canonical EVM checkpoint is unavailable")
 	ErrCanonicalSendAdmissionDenied   = errors.New("canonical EVM send admission is unavailable")
-	ErrProjectInsolvent               = errors.New("the project's posted balance no longer covers its holds")
+	ErrLedgerInsolvent                = errors.New("the ledger's posted balance no longer covers its holds")
 )
 
 // Reconciliation must not substitute newly derived reservation evidence for these immutable values.
@@ -163,7 +163,7 @@ func lockCanonicalSendAdmission(tx *gorm.DB, request CanonicalSendRequest) (cano
 		SELECT withdrawal.blockchain_id,
 		       withdrawal.kind,
 		       withdrawal.chain_asset_id AS withdrawal_asset_id,
-		       fee.project_asset_account_id AS fee_account_id,
+		       fee.ledger_account_id AS fee_account_id,
 		       fee.chain_asset_id AS fee_asset_id,
 		       attempt.worker_id AS attempt_worker,
 		       EXISTS (
@@ -322,11 +322,11 @@ func lockCanonicalSendAdmission(tx *gorm.DB, request CanonicalSendRequest) (cano
 	}
 	if request.PrincipalReservationID != uuid.Nil {
 		var principal struct {
-			AccountID uuid.UUID `gorm:"column:project_asset_account_id"`
+			AccountID uuid.UUID `gorm:"column:ledger_account_id"`
 			AssetID   uuid.UUID `gorm:"column:chain_asset_id"`
 		}
 		held := tx.Raw(`
-			SELECT project_asset_account_id, chain_asset_id
+			SELECT ledger_account_id, chain_asset_id
 			  FROM withdrawal_reservations
 			 WHERE id = ? AND reservation_token = ? AND withdrawal_id = ? AND blockchain_id = ?
 			   AND chain_asset_id = ? AND purpose = 'principal' AND amount::text = ? AND status = 'active'
@@ -384,7 +384,7 @@ func lockCanonicalSendAccounts(tx *gorm.DB, admission canonicalSendAdmission) er
 	var accounts []canonicalSendAccount
 	result := tx.Raw(`
 		SELECT id, chain_asset_id, status, status_reason_code
-		  FROM project_asset_accounts
+		  FROM ledger_accounts
 		 WHERE id IN ?
 		   AND blockchain_id = ?
 		 ORDER BY id
@@ -426,22 +426,22 @@ func requireCanonicalSendSolvency(tx *gorm.DB, admission canonicalSendAdmission)
 	result := tx.Raw(`
 		SELECT account.id,
 		       COALESCE((
-		           SELECT balance.posted FROM project_asset_account_balances AS balance
-		            WHERE balance.project_asset_account_id = account.id
+		           SELECT balance.posted FROM ledger_account_balances AS balance
+		            WHERE balance.ledger_account_id = account.id
 		       ), 0) >= COALESCE((
 		           SELECT SUM(hold.amount)
-		             FROM active_project_asset_holds AS hold
-		            WHERE hold.project_asset_account_id = account.id
+		             FROM active_ledger_holds AS hold
+		            WHERE hold.ledger_account_id = account.id
 		       ), 0) AS covered,
 		       EXISTS (
 		           SELECT 1
 		             FROM outbound_canonical_reorg_account_fences AS fence
 		             JOIN outbound_canonical_reorg_cases AS reorg_case
 		               ON reorg_case.id = fence.case_id
-		            WHERE fence.project_asset_account_id = account.id
+		            WHERE fence.ledger_account_id = account.id
 		              AND reorg_case.status <> 'resolved'
 		       ) AS fenced
-		  FROM project_asset_accounts AS account
+		  FROM ledger_accounts AS account
 		 WHERE account.id IN ?
 		 ORDER BY account.id
 	`, accountIDs).Scan(&rows)
@@ -462,17 +462,17 @@ func requireCanonicalSendSolvency(tx *gorm.DB, admission canonicalSendAdmission)
 	}
 	for _, row := range rows {
 		if !row.Covered {
-			return ErrProjectInsolvent
+			return ErrLedgerInsolvent
 		}
 	}
 	return nil
 }
 
-// What a refused send records: the project's refusal, the payout's own admission, or else the scanner's back-pressure.
+// What a refused send records: the ledger's refusal, the payout's own admission, or else the scanner's back-pressure.
 func sendRefusalCode(err error) string {
 	switch {
-	case errors.Is(err, ErrProjectInsolvent):
-		return projectInsolventCode
+	case errors.Is(err, ErrLedgerInsolvent):
+		return ledgerInsolventCode
 	case errors.Is(err, outbound.ErrAccountFrozen):
 		return outbound.AccountFrozenCode
 	case errors.Is(err, ErrCanonicalSendAdmissionDenied):
@@ -482,9 +482,9 @@ func sendRefusalCode(err error) string {
 	}
 }
 
-// Refused for the project's sake: past the bound such a case parks with this code.
+// Refused for the ledger's sake: past the bound such a case parks with this code.
 func parksRefusedSend(code string) bool {
-	return code == projectInsolventCode || code == outbound.AccountFrozenCode
+	return code == ledgerInsolventCode || code == outbound.AccountFrozenCode
 }
 
 func validSendRefusalCode(code string) bool {

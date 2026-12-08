@@ -80,7 +80,7 @@ func TestAnERC20ThatSkimsInTransitPaysThePayoutBesideAnIncident(t *testing.T) {
 	}
 	var principal string
 	if err := fixture.broadcast.db.Raw(`
-		SELECT trim_scale(amount)::text FROM project_asset_postings WHERE withdrawal_id = ? AND role = 'principal'`,
+		SELECT trim_scale(amount)::text FROM ledger_postings WHERE withdrawal_id = ? AND role = 'principal'`,
 		fixture.broadcast.prepared.WithdrawalID).Scan(&principal).Error; err != nil {
 		t.Fatal(err)
 	}

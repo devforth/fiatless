@@ -257,7 +257,7 @@ func (s *Store) clearNonceDrift(ctx context.Context, state treasuryNonceState, c
 	}
 	// recovery-accept's proof that no transaction of the old database is still on its way, or unread.
 	if err := s.db.WithContext(ctx).Exec(`
-		INSERT INTO recovery_nonce_readings (hold_id, blockchain_id)
+		INSERT INTO recovery_send_readings (hold_id, blockchain_id)
 		SELECT id, ? FROM recovery_holds WHERE accepted_at IS NULL
 		ON CONFLICT (hold_id, blockchain_id) DO NOTHING`, state.BlockchainID).Error; err != nil {
 		return fmt.Errorf("record the EVM treasury nonce reading for the open recovery: %w", err)

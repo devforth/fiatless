@@ -83,11 +83,11 @@ func (m *Manager[W]) CreateWallet(ctx context.Context, tx *gorm.DB, id uuid.UUID
 		return zero, err
 	}
 	record := &models.Wallet{
-		ID:             id,
-		Address:        m.d.AddressOf(wallet),
-		Index:          index,
-		DerivationPath: m.d.DerivationPath(index),
-		MetaID:         metaID,
+		ID:              id,
+		Address:         m.d.AddressOf(wallet),
+		DerivationIndex: index,
+		DerivationPath:  m.d.DerivationPath(index),
+		MetaID:          metaID,
 	}
 	if err := repositories.NewSQLWalletRepository(tx).CreateWallet(ctx, record); err != nil {
 		return zero, fmt.Errorf("persist wallet: %w", err)
@@ -132,7 +132,7 @@ func (m *Manager[W]) GetWallet(addr string) (W, error) {
 		}
 		return zero, errors.New("wallet not found")
 	}
-	wallet, err := m.d.Derive(dbWallet.Index)
+	wallet, err := m.d.Derive(dbWallet.DerivationIndex)
 	if err != nil {
 		return zero, err
 	}

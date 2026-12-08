@@ -43,7 +43,7 @@ func TestAnUnknownFilterIsRefusedNamingItsField(t *testing.T) {
 			t.Fatalf("a known filter = %v, %v; want an empty page", records, err)
 		}
 	}
-	_, err := store.GetProjectBalances(ctx, unknown)
+	_, err := store.GetLedgerBalances(ctx, unknown)
 	requireFieldError(t, "balances of an unknown network", err, "network", repositories.ErrExternalAPIInvalid)
 
 	// Every other list's id filter answers alike; a known id still reads its page.

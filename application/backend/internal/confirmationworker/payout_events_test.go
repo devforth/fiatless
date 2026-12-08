@@ -44,7 +44,7 @@ func confirmThroughTheLateClaim(t *testing.T, fixture lateLinkFixture) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	linkTransactionToProject(t, fixture)
+	linkTransactionToLedger(t, fixture)
 	if err := processor.ProcessNext(t.Context(), fixture.blockchainID, lateLinkStream); err != nil {
 		t.Fatalf("materialize: %v", err)
 	}
@@ -191,7 +191,7 @@ func TestAQueuedPayoutCannotBeCancelled(t *testing.T) {
 				10, NULL, 'payout-event-test', now(), now(), gen_random_uuid()::text)`,
 			uuid.New(), fixture.blockchainID, fixture.assetID, "TWd4WrZ9wn84f5x1hZhL4DHvk738ns5jwb").Error
 	})
-	testutil.RequireRefusal(t, err, "23514", "withdrawals_status_check", "write a cancelled payout past its guard")
+	testutil.RequireRefusal(t, err, "23514", "ck_withdrawals_status", "write a cancelled payout past its guard")
 }
 
 // A failed payout whose transaction a reorganisation removes and re-includes stays failed, and says so.

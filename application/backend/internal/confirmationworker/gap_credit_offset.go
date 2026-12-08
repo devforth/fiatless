@@ -18,14 +18,14 @@ import (
 // without 0x, then the same wallet and asset and the gap's whole amount. Read from the credited gaps, which are few:
 // a payment to many customers costs one probe.
 const repeatedGapCreditsSQL = `
-	SELECT gap.id AS incident_id, gap.deposit_wallet_id, credit.id, credit.project_asset_account_id,
+	SELECT gap.id AS incident_id, gap.deposit_wallet_id, credit.id, credit.ledger_account_id,
 	       credit.blockchain_id, credit.chain_asset_id, credit.direction, credit.amount
 	  FROM chain_transactions AS chain_tx
 	  JOIN deposit_gap_incidents AS gap
 	    ON gap.blockchain_id = chain_tx.blockchain_id AND gap.status = 'credited'
 	   AND lower(regexp_replace(gap.credit_tx_hash, '^0x', '', 'i')) = lower(regexp_replace(chain_tx.tx_hash, '^0x', '', 'i'))
 	  JOIN deposit_wallets AS deposit ON deposit.id = gap.deposit_wallet_id
-	  JOIN project_asset_postings AS credit ON credit.id = gap.posting_id
+	  JOIN ledger_postings AS credit ON credit.id = gap.posting_id
 	 WHERE chain_tx.id = ?
 	   AND gap.delta = (
 	       SELECT sum(effect.amount)
@@ -34,7 +34,7 @@ const repeatedGapCreditsSQL = `
 	        WHERE event.chain_transaction_id = chain_tx.id AND event.status = 'canonical'
 	          AND event.finality IN ('confirmed', 'finalized') AND effect.wallet_id = deposit.wallet_id
 	          AND effect.chain_asset_id = gap.chain_asset_id AND effect.kind = 'balance_delta'
-	          AND EXISTS (SELECT 1 FROM project_asset_postings AS posted WHERE posted.chain_effect_id = effect.id))
+	          AND EXISTS (SELECT 1 FROM ledger_postings AS posted WHERE posted.chain_effect_id = effect.id))
 	 ORDER BY gap.deposit_wallet_id, gap.chain_asset_id, gap.closed_at, gap.id
 	   FOR UPDATE OF gap`
 
@@ -45,19 +45,19 @@ func supersedeGapCredits(tx *gorm.DB, workerID string, transaction *models.Chain
 	var rows []struct {
 		IncidentID      uuid.UUID `gorm:"column:incident_id"`
 		DepositWalletID uuid.UUID `gorm:"column:deposit_wallet_id"`
-		models.ProjectAssetPosting
+		models.LedgerPosting
 	}
 	if err := tx.Raw(repeatedGapCreditsSQL, transaction.ID).Scan(&rows).Error; err != nil {
 		return fmt.Errorf("find the gap credits the transaction repeats: %w", err)
 	}
-	var credits []models.ProjectAssetPosting
+	var credits []models.LedgerPosting
 	var incidents []uuid.UUID
 	offset := make(map[[2]uuid.UUID]bool, len(rows))
 	for _, row := range rows {
 		// One movement offsets one credit, the first credited.
 		if key := [2]uuid.UUID{row.DepositWalletID, row.ChainAssetID}; !offset[key] {
 			offset[key] = true
-			credits = append(credits, row.ProjectAssetPosting)
+			credits = append(credits, row.LedgerPosting)
 			incidents = append(incidents, row.IncidentID)
 		}
 	}
@@ -84,7 +84,7 @@ func supersedeGapCredits(tx *gorm.DB, workerID string, transaction *models.Chain
 	}
 	superseded := tx.Exec(`
 		UPDATE deposit_gap_incidents AS gap SET status = 'superseded', reversal_posting_id = reversal.id
-		  FROM project_asset_postings AS reversal
+		  FROM ledger_postings AS reversal
 		 WHERE reversal.reverses_posting_id = gap.posting_id AND reversal.audit_event_id = ?
 		   AND gap.id = ANY (?::uuid[]) AND gap.status = 'credited'`, audit.ID, skipArray(incidents))
 	if superseded.Error != nil {

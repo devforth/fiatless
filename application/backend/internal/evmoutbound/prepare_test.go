@@ -146,10 +146,10 @@ func fundPreparationAccount(
 	amount string,
 ) uuid.UUID {
 	t.Helper()
-	account := models.ProjectAssetAccount{
+	account := models.LedgerAccount{
 		ID:           uuid.New(),
 		BlockchainID: fixture.blockchainID, ChainAssetID: assetID,
-		Status:   models.ProjectAssetAccountStatusActive,
+		Status:   models.LedgerAccountStatusActive,
 		Metadata: datatypes.JSON([]byte(`{"test":true}`)),
 	}
 	createModel(t, fixture.db, &account)
@@ -157,18 +157,18 @@ func fundPreparationAccount(
 	audit := models.AuditEvent{
 		ID:        uuid.New(),
 		ActorType: models.AuditActorTypeAdminUser, ActorID: "operator@example.test",
-		Action: "evm.prepare.balance.adjustment", TargetType: "project_asset_account",
+		Action: "evm.prepare.balance.adjustment", TargetType: "ledger_account",
 		TargetID: account.ID.String(), Metadata: datatypes.JSON([]byte(`{"safe":true}`)),
 		OccurredAt: now,
 	}
 	createModel(t, fixture.db, &audit)
 	exact := testutil.MustParseExactAmount(amount)
-	posting := models.ProjectAssetPosting{
-		ID: uuid.New(), ProjectAssetAccountID: account.ID,
+	posting := models.LedgerPosting{
+		ID: uuid.New(), LedgerAccountID: account.ID,
 		BlockchainID: fixture.blockchainID, ChainAssetID: assetID,
-		Direction: models.ProjectAssetPostingDirectionCredit,
-		Amount:    exact, Role: models.ProjectAssetPostingRoleAdjustment,
-		SourceType:   models.ProjectAssetPostingSourceOperatorAdjustment,
+		Direction: models.LedgerPostingDirectionCredit,
+		Amount:    exact, Role: models.LedgerPostingRoleAdjustment,
+		SourceType:   models.LedgerPostingSourceOperatorAdjustment,
 		AuditEventID: &audit.ID, CreatedBy: "operator@example.test", EffectiveAt: now,
 	}
 	createModel(t, fixture.db, &posting)
@@ -255,12 +255,12 @@ func TestStorePrepareSignedAttemptERC20EIP1559PersistsExactBoundary(t *testing.T
 	principal := reservationByPurpose[models.WithdrawalReservationPurposePrincipal]
 	fee := reservationByPurpose[models.WithdrawalReservationPurposeNetworkFee]
 	if principal.ID != prepared.PrincipalReservationID || principal.ReservationToken != prepared.PrincipalReservationToken ||
-		principal.ProjectAssetAccountID != principalAccountID || principal.ChainAssetID != fixture.tokenAssetID ||
+		principal.LedgerAccountID != principalAccountID || principal.ChainAssetID != fixture.tokenAssetID ||
 		principal.Amount.String() != "1.25" {
 		t.Fatalf("principal reservation = %+v", principal)
 	}
 	if fee.ID != prepared.FeeReservationID || fee.ReservationToken != prepared.FeeReservationToken ||
-		fee.ProjectAssetAccountID != feeAccountID || fee.ChainAssetID != fixture.nativeAssetID ||
+		fee.LedgerAccountID != feeAccountID || fee.ChainAssetID != fixture.nativeAssetID ||
 		fee.Amount.String() != "0.000195" {
 		t.Fatalf("fee reservation = %+v", fee)
 	}
@@ -376,7 +376,7 @@ func TestStorePrepareSignedAttemptNativeLegacyUsesOneAccountAndConservativeNonce
 		t.Fatalf("same-account reservations = %d, want 2", len(reservations))
 	}
 	for _, reservation := range reservations {
-		if reservation.ProjectAssetAccountID != accountID || reservation.ChainAssetID != fixture.nativeAssetID {
+		if reservation.LedgerAccountID != accountID || reservation.ChainAssetID != fixture.nativeAssetID {
 			t.Fatalf("reservation did not use the one native account: %+v", reservation)
 		}
 	}

@@ -22,12 +22,12 @@ const (
 )
 
 var keptTotalsChecks = []struct{ kept, sql string }{
-	{"project_asset_account_balances", `
-SELECT count(*) FROM project_asset_accounts AS account
-  LEFT JOIN project_asset_account_balances AS balance ON balance.project_asset_account_id = account.id
+	{"ledger_account_balances", `
+SELECT count(*) FROM ledger_accounts AS account
+  LEFT JOIN ledger_account_balances AS balance ON balance.ledger_account_id = account.id
  CROSS JOIN LATERAL (
        SELECT sum(CASE posting.direction WHEN 'credit' THEN posting.amount ELSE -posting.amount END) AS total
-         FROM project_asset_postings AS posting WHERE posting.project_asset_account_id = account.id) AS posted
+         FROM ledger_postings AS posting WHERE posting.ledger_account_id = account.id) AS posted
  WHERE account.blockchain_id = @network AND COALESCE(balance.posted, 0) <> COALESCE(posted.total, 0)`},
 	{"chain_address_balances", `
 SELECT count(*)
@@ -38,9 +38,9 @@ SELECT count(*)
            AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
            AND event.block_position IS NOT NULL
          GROUP BY 1, 2) AS summed
-  FULL JOIN (SELECT chain_asset_id, address, confirmed FROM chain_address_balances
+  FULL JOIN (SELECT chain_asset_id, address, confirmed_amount FROM chain_address_balances
               WHERE blockchain_id = @network) AS kept USING (chain_asset_id, address)
- WHERE COALESCE(kept.confirmed, 0) <> COALESCE(summed.confirmed, 0)`},
+ WHERE COALESCE(kept.confirmed_amount, 0) <> COALESCE(summed.confirmed, 0)`},
 	{"treasury_posted_balances", `
 SELECT count(*)
   FROM treasury_posted_sums(@network) AS summed
@@ -54,7 +54,7 @@ WITH history AS (
       JOIN withdrawals AS payout ON payout.id = intent.withdrawal_id AND payout.kind = 'payout'
       JOIN chain_transactions AS landed ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
      WHERE intent.blockchain_id = @network AND NOT EXISTS (
-           SELECT 1 FROM project_asset_postings AS settled
+           SELECT 1 FROM ledger_postings AS settled
             WHERE settled.withdrawal_id = intent.withdrawal_id AND settled.source_type = 'withdrawal_settlement')
 )
 SELECT count(*)
@@ -76,7 +76,7 @@ WITH history AS (
       JOIN withdrawals AS moved ON moved.id = intent.withdrawal_id AND moved.kind <> 'payout'
       JOIN chain_transactions AS landed ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
      WHERE intent.blockchain_id = @network AND NOT EXISTS (
-           SELECT 1 FROM project_chain_transaction_roles AS visible
+           SELECT 1 FROM ledger_chain_transaction_roles AS visible
             WHERE visible.chain_transaction_id = landed.id AND visible.role = 'sweep')
 )
 SELECT count(*)
@@ -484,7 +484,7 @@ func (c *metricsCollector) collectMoneyNotMoving(ctx context.Context) ([]metrics
 	for _, row := range unfunded {
 		samples = append(samples, metricsSample{
 			name: "fiatless_sweeps_waiting_for_native_funds", kind: "gauge",
-			help: "Queued sweeps whose fee ceiling the project's native balance on the network cannot hold; they " +
+			help: "Queued sweeps whose fee ceiling the ledger's native balance on the network cannot hold; they " +
 				"wait unclaimed, spending no attempt, until the treasury is funded and counted.",
 			labels: map[string]string{"network_id": row.NetworkID}, value: row.Items,
 		})

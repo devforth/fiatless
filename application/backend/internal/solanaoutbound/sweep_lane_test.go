@@ -111,13 +111,13 @@ func newSweepFixture(t *testing.T) *sweepFixture {
 	for _, asset := range []uuid.UUID{s.nativeAssetID, s.token.assetID} {
 		mustExec(t, s.db, `
 			INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount,
-			       created_by, change_reason)
+			       changed_by, change_reason)
 			VALUES (?, ?, 0.000001, 0, 'solana-test', 'test')`, asset, s.blockchainID)
 	}
 	meta := uuid.New()
 	testutil.SeedCustodyRoot(t, s.db, meta, s.blockchainID, s.treasury.Address())
 	mustExec(t, s.db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 7, ?, now(), now())`,
 		s.wallet, s.deposit.Address(), meta, generator.GetDerivationPath(utils.SolanaCoinType, 0, 0, 7))
 	mustExec(t, s.db, `

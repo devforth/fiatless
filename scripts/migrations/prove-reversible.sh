@@ -1,7 +1,7 @@
 #!/bin/bash
 # prove-reversible.sh <migrations-dir> [<previous-release-migrations-dir>]
 #
-# G0 step 6, with the runner production uses (fiatless migrate, built from this tree): prove fresh up, full down,
+# With the runner production uses (fiatless migrate, built from this tree): prove fresh up, full down,
 # fresh up again, and down-one/up-one. Given the previous release's migrations directory, also prove that rolling the
 # versioned migrations back to its head and applying its definitions gives exactly a fresh install of it, and that an
 # up from there gives this release's schema again.

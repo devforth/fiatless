@@ -55,7 +55,7 @@ func TestABitcoinPayoutBatchIntoACustomerAddressNamesNobody(t *testing.T) {
 			metaID, customerWalletID, depositID := uuid.New(), uuid.New(), uuid.New()
 			testutil.SeedCustodyRoot(t, db, metaID, blockchainID, treasury)
 			mustExec(t, db, `
-				INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+				INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 				VALUES (?, ?, ?, 0, 'm/84h/1h/0h/0/0', now(), now()), (?, ?, ?, 1, 'm/84h/1h/0h/0/1', now(), now())`,
 				uuid.New(), treasury, metaID, customerWalletID, customer, metaID)
 			mustExec(t, db, `

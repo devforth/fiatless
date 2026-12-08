@@ -189,7 +189,7 @@ func TestTheRecoveryReadingsDueRuleReadsOnlyWhatTheIngesterDoesNotHold(t *testin
 		if state.sql != "" {
 			mustExec(t, f.db, state.sql)
 		}
-		mustExec(t, f.db, `DELETE FROM recovery_nonce_readings`)
+		mustExec(t, f.db, `DELETE FROM recovery_send_readings`)
 		var read int64
 		var took time.Duration
 		if err := f.db.Transaction(func(tx *gorm.DB) error {

@@ -28,8 +28,8 @@ const (
 // Both the in-flight command claim and its terminal replay snapshot: a response makes it terminal.
 type IdempotencyKey struct {
 	ID              uuid.UUID  `gorm:"type:uuid;primaryKey"`
-	Key             string     `gorm:"column:idempotency_key;type:varchar(255)"`
-	Operation       string     `gorm:"type:varchar(255)"`
+	Key             string     `gorm:"column:idempotency_key;type:text"`
+	Operation       string     `gorm:"type:text"`
 	RequestHash     []byte     `gorm:"type:bytea;not null"`
 	ResourceID      *uuid.UUID `gorm:"type:uuid"`
 	ResponseStatus  *int
@@ -51,7 +51,7 @@ type HistoryBackfillJob struct {
 	FrozenUpperBoundary datatypes.JSON `gorm:"type:jsonb"`
 	OpaqueCursor        datatypes.JSON `gorm:"type:jsonb;not null"`
 	AllowlistRevision   int64
-	Status              HistoryBackfillJobStatus `gorm:"type:varchar(16);default:pending"`
+	Status              HistoryBackfillJobStatus `gorm:"type:text;default:pending"`
 	AttemptCount        int
 	DeliveryCount       int64
 	MaxAttempts         int        `gorm:"default:10"`
@@ -80,7 +80,7 @@ type OutboxEvent struct {
 // Append-only; state and metadata must be redacted and hold no secrets.
 type AuditEvent struct {
 	ID          uuid.UUID      `gorm:"type:uuid;primaryKey"`
-	ActorType   AuditActorType `gorm:"type:varchar(32)"`
+	ActorType   AuditActorType `gorm:"type:text"`
 	ActorID     string
 	Action      string
 	TargetType  string

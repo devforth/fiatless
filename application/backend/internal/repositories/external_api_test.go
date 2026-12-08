@@ -232,21 +232,21 @@ func seedBalanceWallet(
 func debitOutboundAdjustment(
 	t *testing.T,
 	db *gorm.DB,
-	account models.ProjectAssetAccount,
+	account models.LedgerAccount,
 	amount string,
-) models.ProjectAssetPosting {
+) models.LedgerPosting {
 	t.Helper()
 	now := time.Now().UTC()
 	exact := testutil.MustParseExactAmount(amount)
 	auditID := createOutboundAudit(t, db, "outbound.balance.debit")
-	posting := models.ProjectAssetPosting{
-		ID: uuid.New(), ProjectAssetAccountID: account.ID,
+	posting := models.LedgerPosting{
+		ID: uuid.New(), LedgerAccountID: account.ID,
 		BlockchainID: account.BlockchainID,
 		ChainAssetID: account.ChainAssetID,
-		Direction:    models.ProjectAssetPostingDirectionDebit,
+		Direction:    models.LedgerPostingDirectionDebit,
 		Amount:       exact,
-		Role:         models.ProjectAssetPostingRoleAdjustment,
-		SourceType:   models.ProjectAssetPostingSourceOperatorAdjustment,
+		Role:         models.LedgerPostingRoleAdjustment,
+		SourceType:   models.LedgerPostingSourceOperatorAdjustment,
 		AuditEventID: &auditID, CreatedBy: "external-balance-test", EffectiveAt: now,
 	}
 	if err := db.Omit(clause.Associations).Create(&posting).Error; err != nil {
@@ -259,7 +259,7 @@ func consumeBalanceReservation(
 	t *testing.T,
 	db *gorm.DB,
 	fixture outboundAssetFixture,
-	account models.ProjectAssetAccount,
+	account models.LedgerAccount,
 	amount string,
 ) {
 	t.Helper()
@@ -331,12 +331,12 @@ func consumeBalanceReservation(
 	if err := db.Omit(clause.Associations).Create(&transaction).Error; err != nil {
 		t.Fatalf("create consumed-reservation transaction: %v", err)
 	}
-	if err := db.Omit(clause.Associations).Create(&models.ProjectChainTransactionRole{
+	if err := db.Omit(clause.Associations).Create(&models.LedgerChainTransactionRole{
 		ChainTransactionID: transaction.ID,
-		BlockchainID:       fixture.BlockchainID, Role: models.ProjectTransactionSourceWithdrawal,
+		BlockchainID:       fixture.BlockchainID, Role: models.LedgerTransactionSourceWithdrawal,
 		CreatedAt: now,
 	}).Error; err != nil {
-		t.Fatalf("create consumed-reservation project visibility: %v", err)
+		t.Fatalf("create consumed-reservation ledger visibility: %v", err)
 	}
 	var decimals int
 	if err := db.Raw("SELECT decimals FROM chain_assets WHERE id = ?", account.ChainAssetID).
@@ -388,14 +388,14 @@ func consumeBalanceReservation(
 		t.Fatalf("confirm consumed-reservation withdrawal: %v", err)
 	}
 
-	posting := models.ProjectAssetPosting{
-		ID: uuid.New(), ProjectAssetAccountID: account.ID,
+	posting := models.LedgerPosting{
+		ID: uuid.New(), LedgerAccountID: account.ID,
 		BlockchainID: account.BlockchainID,
 		ChainAssetID: account.ChainAssetID,
-		Direction:    models.ProjectAssetPostingDirectionDebit,
+		Direction:    models.LedgerPostingDirectionDebit,
 		Amount:       exact,
-		Role:         models.ProjectAssetPostingRolePrincipal,
-		SourceType:   models.ProjectAssetPostingSourceWithdrawalSettlement,
+		Role:         models.LedgerPostingRolePrincipal,
+		SourceType:   models.LedgerPostingSourceWithdrawalSettlement,
 		WithdrawalID: &withdrawal.ID, CreatedBy: owner, EffectiveAt: now, CreatedAt: now,
 	}
 	if err := db.Transaction(func(tx *gorm.DB) error {
@@ -514,7 +514,7 @@ func TestExternalAPIWalletIdempotencyConcurrency(t *testing.T) {
 	}
 }
 
-func TestExternalAPIProjectBalancesUseExactProjectLedgerAndOnlyActiveHolds(t *testing.T) {
+func TestExternalAPILedgerBalancesUseTheExactLedgerAndOnlyActiveHolds(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixture(t, db)
@@ -562,11 +562,11 @@ func TestExternalAPIProjectBalancesUseExactProjectLedgerAndOnlyActiveHolds(t *te
 
 	consumeBalanceReservation(t, db, fixture, tokenAccount, "4")
 
-	records, err := store.GetProjectBalances(
+	records, err := store.GetLedgerBalances(
 		context.Background(), fixture.BlockchainID,
 	)
 	if err != nil {
-		t.Fatalf("read exact project balances: %v", err)
+		t.Fatalf("read exact ledger balances: %v", err)
 	}
 	if len(records) != 2 {
 		t.Fatalf("balance rows = %#v, want requested native zero plus token", records)
@@ -574,7 +574,7 @@ func TestExternalAPIProjectBalancesUseExactProjectLedgerAndOnlyActiveHolds(t *te
 	if records[0].ChainAssetID.String() > records[1].ChainAssetID.String() {
 		t.Fatalf("balance rows are not ordered by asset UUID: %#v", records)
 	}
-	byAsset := make(map[uuid.UUID]repositories.ExternalProjectBalanceRecord, len(records))
+	byAsset := make(map[uuid.UUID]repositories.ExternalLedgerBalanceRecord, len(records))
 	for _, record := range records {
 		if record.NetworkID != fixture.BlockchainID {
 			t.Fatalf("balance network = %s, want %s", record.NetworkID, fixture.BlockchainID)
@@ -593,14 +593,14 @@ func TestExternalAPIProjectBalancesUseExactProjectLedgerAndOnlyActiveHolds(t *te
 	}
 
 	otherNetwork := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
-	emptyRecords, err := store.GetProjectBalances(
+	emptyRecords, err := store.GetLedgerBalances(
 		context.Background(), otherNetwork.NetworkID,
 	)
 	if err != nil || len(emptyRecords) != 0 {
 		t.Fatalf("unused network balances = %#v, err=%v", emptyRecords, err)
 	}
 
-	if _, err := store.GetProjectBalances(
+	if _, err := store.GetLedgerBalances(
 		context.Background(), uuid.New(),
 	); !errors.Is(err, repositories.ErrExternalAPIInvalid) {
 		t.Fatalf("unknown network balance error = %v", err)
@@ -792,9 +792,9 @@ func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 	if err := db.Omit(clause.Associations).Create(&chainTransaction).Error; err != nil {
 		t.Fatalf("create guard chain transaction: %v", err)
 	}
-	visibility := models.ProjectChainTransactionRole{
+	visibility := models.LedgerChainTransactionRole{
 		ChainTransactionID: chainTransaction.ID,
-		BlockchainID:       fixture.NetworkID, Role: models.ProjectTransactionSourceWithdrawal,
+		BlockchainID:       fixture.NetworkID, Role: models.LedgerTransactionSourceWithdrawal,
 	}
 	if err := db.Omit(clause.Associations).Create(&visibility).Error; err != nil {
 		t.Fatalf("create guard visibility: %v", err)
@@ -823,7 +823,7 @@ func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 	}
 }
 
-func TestExternalAPIStablePaginationAndProjectTransactionReads(t *testing.T) {
+func TestExternalAPIStablePaginationAndLedgerTransactionReads(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
@@ -843,9 +843,9 @@ func TestExternalAPIStablePaginationAndProjectTransactionReads(t *testing.T) {
 		if err := db.Omit(clause.Associations).Create(&transaction).Error; err != nil {
 			t.Fatalf("create paged transaction: %v", err)
 		}
-		if err := db.Omit(clause.Associations).Create(&models.ProjectChainTransactionRole{
+		if err := db.Omit(clause.Associations).Create(&models.LedgerChainTransactionRole{
 			ChainTransactionID: id,
-			BlockchainID:       fixture.NetworkID, Role: models.ProjectTransactionSourceDeposit,
+			BlockchainID:       fixture.NetworkID, Role: models.LedgerTransactionSourceDeposit,
 			CreatedAt: createdAt,
 		}).Error; err != nil {
 			t.Fatalf("create paged visibility: %v", err)
@@ -887,16 +887,16 @@ func TestExternalAPITransactionRolesAreAdditiveAndDuplicateFree(t *testing.T) {
 	if err := db.Omit(clause.Associations).Create(&transaction).Error; err != nil {
 		t.Fatalf("create multi-role transaction: %v", err)
 	}
-	if err := db.Omit(clause.Associations).Create(&models.ProjectChainTransactionRole{
+	if err := db.Omit(clause.Associations).Create(&models.LedgerChainTransactionRole{
 		ChainTransactionID: transaction.ID,
-		BlockchainID:       fixture.NetworkID, Role: models.ProjectTransactionSourceDeposit,
+		BlockchainID:       fixture.NetworkID, Role: models.LedgerTransactionSourceDeposit,
 		CreatedAt: transaction.CreatedAt,
 	}).Error; err != nil {
 		t.Fatalf("create deposit visibility: %v", err)
 	}
-	if err := db.Omit(clause.Associations).Create(&models.ProjectChainTransactionRole{
+	if err := db.Omit(clause.Associations).Create(&models.LedgerChainTransactionRole{
 		ChainTransactionID: transaction.ID,
-		BlockchainID:       fixture.NetworkID, Role: models.ProjectTransactionSourceWithdrawal,
+		BlockchainID:       fixture.NetworkID, Role: models.LedgerTransactionSourceWithdrawal,
 		CreatedAt: transaction.CreatedAt,
 	}).Error; err != nil {
 		t.Fatalf("add withdrawal role: %v", err)
@@ -935,10 +935,10 @@ func TestExternalAPITransactionRolesAreAdditiveAndDuplicateFree(t *testing.T) {
 	}); !errors.Is(err, repositories.ErrExternalAPIInvalid) {
 		t.Fatalf("filter manual = %v, want it refused as invalid", err)
 	}
-	err = db.Omit(clause.Associations).Create(&models.ProjectChainTransactionRole{
+	err = db.Omit(clause.Associations).Create(&models.LedgerChainTransactionRole{
 		ChainTransactionID: transaction.ID, BlockchainID: fixture.NetworkID, Role: "manual", CreatedAt: transaction.CreatedAt,
 	}).Error
-	testutil.RequireRefusal(t, err, "23514", "project_chain_transaction_roles_role_check", "add the role manual")
+	testutil.RequireRefusal(t, err, "23514", "ck_ledger_chain_transaction_roles_role", "add the role manual")
 
 	// Only an event that named a credit makes it a payment: an earlier release announced payouts too, naming none.
 	for _, step := range []struct {

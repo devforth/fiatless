@@ -13,8 +13,8 @@ import { reactive, watch } from "vue";
 import { Input } from "@/afcl";
 import { RATE_PROVIDERS, inputsFromRateSources, rateSourcesFromInputs } from "./rateSources";
 
-// What this emits becomes record.meta, which coins.ts's beforeSave hook sends to the backend as rate_sources; the coin
-// page's edit form passes the stored mapping as value and sends what this emits to the price-source door.
+// What this emits becomes record.rate_sources, which coins.ts's beforeSave hook sends to the backend; the coin page's
+// edit form passes the stored mapping as value and sends what this emits to the price-source door.
 const props = defineProps<{
   column?: unknown;
   value?: unknown;
@@ -25,7 +25,7 @@ const props = defineProps<{
   readonly?: boolean;
 }>();
 const emit = defineEmits<{
-  (e: "update:value", value: { rate_sources: Record<string, string> }): void;
+  (e: "update:value", value: Record<string, string>): void;
 }>();
 
 const inputs = reactive<Record<string, string>>(inputsFromRateSources(props.value));

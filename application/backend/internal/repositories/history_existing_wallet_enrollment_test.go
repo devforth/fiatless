@@ -88,7 +88,7 @@ func seedActiveHistoryStatusWallet(
 	}
 	if err := fixture.db.Raw(`
 		SELECT meta.id,
-		       COALESCE((SELECT MAX(w."index") + 1 FROM wallets w WHERE w.meta_id = meta.id), 1)
+		       COALESCE((SELECT MAX(w.derivation_index) + 1 FROM wallets w WHERE w.meta_id = meta.id), 1)
 		           AS next_index
 		  FROM wallet_meta meta
 		 WHERE meta.blockchain_id = ?
@@ -96,7 +96,7 @@ func seedActiveHistoryStatusWallet(
 		t.Fatalf("the fixture chain has no custody root: id=%s err=%v", root.MetaID, err)
 	}
 	if err := fixture.db.Omit(clause.Associations).Create(&models.Wallet{
-		ID: walletID, Address: address, MetaID: root.MetaID, Index: uint32(root.Next),
+		ID: walletID, Address: address, MetaID: root.MetaID, DerivationIndex: uint32(root.Next),
 		DerivationPath: fmt.Sprintf("m/44'/60'/0'/0/%d", root.Next),
 		CreatedAt:      createdAt, UpdatedAt: createdAt,
 	}).Error; err != nil {

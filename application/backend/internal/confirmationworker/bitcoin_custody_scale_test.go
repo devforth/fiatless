@@ -14,7 +14,7 @@ import (
 func (f *treasuryFixture) dustTransactions(t *testing.T, count int) {
 	t.Helper()
 	mustExec(t, f.db, `ANALYZE`)
-	for _, table := range []string{"chain_transactions", "chain_events", "chain_effects", "project_asset_postings"} {
+	for _, table := range []string{"chain_transactions", "chain_events", "chain_effects", "ledger_postings"} {
 		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
 	}
 	mustExec(t, f.db, `
@@ -64,16 +64,16 @@ func TestABitcoinCustodyTaskReadsEachTreasuryEffectsEventOnce(t *testing.T) {
 		  FROM generate_series(1, ?) AS i`, f.blockchainID, f.assetID, f.network.treasury, dust)
 	// Posted, as the branch posts a stranger's credit to the treasury.
 	mustExec(t, f.db, `
-		INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id) VALUES (gen_random_uuid(), ?, ?)
+		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id) VALUES (gen_random_uuid(), ?, ?)
 		ON CONFLICT DO NOTHING`, f.blockchainID, f.assetID)
 	mustExec(t, f.db, `
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 			source_type, chain_effect_id, created_by, effective_at)
 		SELECT gen_random_uuid(), account.id, effect.blockchain_id, effect.chain_asset_id, 'credit', effect.amount,
 		       'chain_effect', 'chain_effect', effect.id, 'bitcoin-custody-scale-test', now()
 		  FROM chain_effects AS effect
-		  JOIN project_asset_accounts AS account ON account.chain_asset_id = effect.chain_asset_id
+		  JOIN ledger_accounts AS account ON account.chain_asset_id = effect.chain_asset_id
 		 WHERE effect.blockchain_id = ? AND effect.effect_key = 'dust:0'`, f.blockchainID)
 	// A reading is taken at most every half minute.
 	mustExec(t, f.db, `UPDATE treasury_custody SET read_at = read_at - interval '1 minute' WHERE blockchain_id = ?`,

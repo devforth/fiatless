@@ -129,7 +129,7 @@ func SupersedeReorgCase(
 	return superseded, nil
 }
 
-// The case's reversals stand, so the project has back what the payout charged; a confirmed payout fails, and the
+// The case's reversals stand, so the ledger has back what the payout charged; a confirmed payout fails, and the
 // merchant hears it as any failure (again under the case's generation if a failure was announced before).
 func failPayoutReorgedOut(
 	tx *gorm.DB, caseID, withdrawalID uuid.UUID, generation int64, former, operator, reason string,
@@ -199,16 +199,16 @@ func restoreSettlement(tx *gorm.DB, caseID, withdrawalID uuid.UUID, operator, re
 		return fmt.Errorf("append the settlement restore audit: %w", err)
 	}
 	if err := tx.Exec(`
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount,
 			role, source_type, audit_event_id, reverses_posting_id, created_by, effective_at, created_at)
-		SELECT gen_random_uuid(), reversal.project_asset_account_id, reversal.blockchain_id, reversal.chain_asset_id,
+		SELECT gen_random_uuid(), reversal.ledger_account_id, reversal.blockchain_id, reversal.chain_asset_id,
 		       'debit', reversal.amount, 'reversal', 'reversal', ?, reversal.id, ?, ?, ?
 		  FROM outbound_canonical_reorg_posting_links AS link
-		  JOIN project_asset_postings AS reversal ON reversal.id = link.posting_id
+		  JOIN ledger_postings AS reversal ON reversal.id = link.posting_id
 		 WHERE link.case_id = ? AND link.role = 'orphan_reversal'
 		   AND NOT EXISTS (
-		       SELECT 1 FROM project_asset_postings AS redebit WHERE redebit.reverses_posting_id = reversal.id)`,
+		       SELECT 1 FROM ledger_postings AS redebit WHERE redebit.reverses_posting_id = reversal.id)`,
 		auditID, operator, now, now, caseID).Error; err != nil {
 		return fmt.Errorf("re-debit the case's reversals: %w", err)
 	}

@@ -108,7 +108,7 @@ func (f unrequestedFixture) tokenPostings(t *testing.T) []string {
 	t.Helper()
 	var rows []string
 	if err := f.db.Raw(`
-		SELECT trim_scale(amount)::text || ' ' || direction FROM project_asset_postings
+		SELECT trim_scale(amount)::text || ' ' || direction FROM ledger_postings
 		 WHERE chain_asset_id = ? AND source_type = 'chain_effect' ORDER BY amount`, f.token).Scan(&rows).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestDismissingCreditsNothingAndOnlyNewMoneyOpensAgain(t *testing.T) {
 		t.Fatalf("a second dismiss: decided %t, %v; want the first decision", decided, err)
 	}
 	f.drain(t, f.block(t, 100))
-	if postings := f.scalar(t, `SELECT count(*)::text FROM project_asset_postings WHERE chain_asset_id = ?`,
+	if postings := f.scalar(t, `SELECT count(*)::text FROM ledger_postings WHERE chain_asset_id = ?`,
 		f.native); postings != "0" {
 		t.Fatalf("a dismissed arrival posted %s", postings)
 	}
@@ -243,7 +243,7 @@ func TestDismissingCreditsNothingAndOnlyNewMoneyOpensAgain(t *testing.T) {
 		t.Fatalf("the accept's audit records amount and expected amount %q, want \"1.25 0.25\"", audited)
 	}
 	f.drain(t, f.block(t, 101))
-	if credited := f.scalar(t, `SELECT trim_scale(sum(amount))::text FROM project_asset_postings
+	if credited := f.scalar(t, `SELECT trim_scale(sum(amount))::text FROM ledger_postings
 	                             WHERE chain_asset_id = ? AND direction = 'credit'`, f.native); credited != "1.25" {
 		t.Fatalf("credited %s, want 1.25", credited)
 	}
@@ -772,7 +772,7 @@ func TestAcceptingUnrequestedEtherLeavesOurOwnTransfersOut(t *testing.T) {
 				t.Fatalf("accept = %+v, decided %t, %v; want 0.02 in one transaction", accepted, decided, err)
 			}
 			f.drain(t, f.block(t, 102))
-			if credited := f.scalar(t, `SELECT COALESCE(trim_scale(sum(amount)), 0)::text FROM project_asset_postings
+			if credited := f.scalar(t, `SELECT COALESCE(trim_scale(sum(amount)), 0)::text FROM ledger_postings
 			                             WHERE chain_asset_id = ? AND direction = 'credit'`, f.native); credited != "0.02" {
 				t.Fatalf("ether credited %s for a 0.02 arrival", credited)
 			}

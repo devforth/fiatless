@@ -68,7 +68,7 @@ func TestAnAmbiguousSendWhoseOriginalConfirmsIsAdopted(t *testing.T) {
 		t.Fatalf("withdrawal is %s, want confirmed", got)
 	}
 	if got := f.scalar(t, `
-		SELECT count(*)::text FROM project_asset_postings
+		SELECT count(*)::text FROM ledger_postings
 		 WHERE withdrawal_id = ? AND source_type = 'withdrawal_settlement'
 	`, f.withdrawalID); got != "2" {
 		t.Fatalf("settlement postings = %s, want principal and network fee", got)
@@ -142,7 +142,7 @@ func TestAConflictedRetryStillAdoptsTheOriginal(t *testing.T) {
 		t.Fatalf("settle: %v", err)
 	}
 	posted := f.scalar(t, `
-		SELECT amount::text FROM project_asset_postings
+		SELECT amount::text FROM ledger_postings
 		 WHERE withdrawal_id = ? AND role = 'network_fee'`, f.withdrawalID)
 	originalFee := f.scalar(t, `
 		SELECT (fee_sat::numeric / 100000000)::text FROM bitcoin_transaction_intents
@@ -214,7 +214,7 @@ func TestACheaperRetryKeepsTheDearerFeeHeldAndTheOriginalSettles(t *testing.T) {
 		t.Fatalf("settle the original: %v", err)
 	}
 	if got := f.scalar(t, `
-		SELECT w.status || '/' || (SELECT (p.amount * 100000000)::bigint FROM project_asset_postings AS p
+		SELECT w.status || '/' || (SELECT (p.amount * 100000000)::bigint FROM ledger_postings AS p
 		                            WHERE p.withdrawal_id = w.id AND p.role = 'network_fee')
 		  FROM withdrawals AS w WHERE w.id = ?`, f.withdrawalID); got != "confirmed/"+strconv.FormatInt(original.FeeSat, 10) {
 		t.Fatalf("paid payout is %s, want confirmed with the landed fee %d posted", got, original.FeeSat)
@@ -360,7 +360,7 @@ func TestAnExpiredSigningWhoseTransactionLandedIsAdoptedAndSettlesOnce(t *testin
 		t.Fatalf("withdrawal is %s, want confirmed", got)
 	}
 	if got := f.scalar(t, `
-		SELECT count(*)::text FROM project_asset_postings
+		SELECT count(*)::text FROM ledger_postings
 		 WHERE withdrawal_id = ? AND source_type = 'withdrawal_settlement'
 	`, f.withdrawalID); got != "2" {
 		t.Fatalf("settlement postings = %s, want principal and network fee", got)
@@ -381,7 +381,7 @@ func TestAnExpiredSigningWhoseTransactionLandedIsAdoptedAndSettlesOnce(t *testin
 		t.Fatalf("second settlement pass: %v", err)
 	}
 	if got := f.scalar(t, `
-		SELECT count(*)::text FROM project_asset_postings
+		SELECT count(*)::text FROM ledger_postings
 		 WHERE withdrawal_id = ? AND source_type = 'withdrawal_settlement'
 	`, f.withdrawalID); got != "2" {
 		t.Fatalf("settlement postings after a second pass = %s, want the same 2", got)

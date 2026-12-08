@@ -205,7 +205,7 @@ func provisionBitcoinSweepLane(t *testing.T, addressType, prefix string) bitcoin
 	}
 
 	assetID := bitcoinNativeAssetID(t, db, networkID)
-	seedBitcoinProjectAccount(t, db, networkID, assetID)
+	seedBitcoinLedgerAccount(t, db, networkID, assetID)
 	blockID, chainTxID := seedBitcoinCoinProvenance(t, db, networkID)
 
 	lane := bitcoinSweepLane{
@@ -263,7 +263,7 @@ func provisionBitcoinSweepLane(t *testing.T, addressType, prefix string) bitcoin
 func bitcoinHighestWalletIndex(t *testing.T, db *gorm.DB, metaID uuid.UUID) int {
 	t.Helper()
 	var highest int
-	if err := db.Raw(`SELECT coalesce(max("index"), -1) FROM wallets WHERE meta_id = ?`,
+	if err := db.Raw(`SELECT coalesce(max(derivation_index), -1) FROM wallets WHERE meta_id = ?`,
 		metaID).Row().Scan(&highest); err != nil {
 		t.Fatalf("read the allocated wallet indexes: %v", err)
 	}
@@ -291,11 +291,11 @@ func bitcoinNativeAssetID(t *testing.T, db *gorm.DB, networkID uuid.UUID) uuid.U
 	return assetID
 }
 
-func seedBitcoinProjectAccount(t *testing.T, db *gorm.DB, networkID, assetID uuid.UUID) {
+func seedBitcoinLedgerAccount(t *testing.T, db *gorm.DB, networkID, assetID uuid.UUID) {
 	t.Helper()
 	accountID := uuid.New()
 	testutil.MustExec(t, db, `
-		INSERT INTO project_asset_accounts (
+		INSERT INTO ledger_accounts (
 			id, blockchain_id, chain_asset_id, status, created_at, updated_at
 		) VALUES (?, ?, ?, 'active', now(), now())`,
 		accountID, networkID, assetID)

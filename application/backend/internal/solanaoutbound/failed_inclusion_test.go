@@ -45,7 +45,7 @@ func (f *fixture) assertFeeOnlySettlement(t *testing.T, releasedHolds string) {
 	}
 	if got := f.scalar(t, `
 		SELECT COALESCE(string_agg(role || '=' || amount::text, ',' ORDER BY role), '<none>')
-		  FROM project_asset_postings
+		  FROM ledger_postings
 		 WHERE withdrawal_id = ? AND source_type = 'withdrawal_settlement'
 	`, f.withdrawalID); got != "network_fee=0.000005" {
 		t.Fatalf("settlement postings = %s, want the network fee alone", got)
@@ -104,7 +104,7 @@ func TestASucceededSolanaInclusionStillConfirms(t *testing.T) {
 	}
 	if got := f.scalar(t, `
 		SELECT COALESCE(string_agg(role, ',' ORDER BY role), '<none>')
-		  FROM project_asset_postings
+		  FROM ledger_postings
 		 WHERE withdrawal_id = ? AND source_type = 'withdrawal_settlement'
 	`, f.withdrawalID); got != "network_fee,principal" {
 		t.Fatalf("settlement postings = %s, want the principal and the fee", got)
@@ -123,12 +123,12 @@ func TestTheDatabaseRefusesAPrincipalPostingOnAFailedWithdrawal(t *testing.T) {
 	f.settled(t, 0, false)
 
 	accountID := f.scalar(t, `
-		SELECT id::text FROM project_asset_accounts
+		SELECT id::text FROM ledger_accounts
 		 WHERE blockchain_id = ? AND chain_asset_id = ?
 	`, f.blockchainID, f.assetID)
 	err := f.db.Exec(`
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id,
 			direction, amount, role, source_type, withdrawal_id,
 			created_by, effective_at
 		) VALUES (gen_random_uuid(), ?::uuid, ?, ?, 'debit', 2.5::numeric,
@@ -142,12 +142,12 @@ func TestTheDatabaseRefusesARentPostingOnAFailedWithdrawal(t *testing.T) {
 	f.settled(t, destinationRentLamports, false)
 
 	accountID := f.scalar(t, `
-		SELECT id::text FROM project_asset_accounts
+		SELECT id::text FROM ledger_accounts
 		 WHERE blockchain_id = ? AND chain_asset_id = ?
 	`, f.blockchainID, f.nativeAssetID)
 	err := f.db.Exec(`
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id,
 			direction, amount, role, source_type, withdrawal_id,
 			created_by, effective_at
 		) VALUES (gen_random_uuid(), ?::uuid, ?, ?, 'debit', 0.00203928::numeric,

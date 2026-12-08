@@ -20,7 +20,7 @@ func TestTheTreasuryPageFindsWhatMovedAboveItsReadingByIndex(t *testing.T) {
 		[]string{"TPageScaleDeposit0000000000000001"}, "TPageScaleStranger00000000000001", 11)
 	db := n.db
 	testutil.MustExec(t, db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		SELECT gen_random_uuid(), 'TPageScaleMany' || lpad(i::text, 20, '0'), meta.id, i + 10, 'm/0/' || (i + 10),
 		       now(), now()
 		  FROM wallet_meta AS meta, generate_series(1, 10000) AS i WHERE meta.blockchain_id = ?`, n.network)

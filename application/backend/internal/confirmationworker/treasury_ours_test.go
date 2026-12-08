@@ -66,7 +66,7 @@ func openTreasuryOnPayoutNetwork(t *testing.T, fixture tronReorgFixture) {
 	metaID, walletID := uuid.New(), uuid.New()
 	testutil.SeedCustodyRoot(t, fixture.db, metaID, fixture.blockchainID, fixture.signer.Address())
 	mustExec(t, fixture.db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 0, 'm/44h/195h/0h/0/0', now(), now())`, walletID, fixture.signer.Address(), metaID)
 	var payout struct {
 		BlockID     uuid.UUID `gorm:"column:inclusion_block_id"`
@@ -139,7 +139,7 @@ func assertThePayoutIsNotTheBranchs(t *testing.T, fixture tronReorgFixture) {
 
 	var branchPostings, incidents int64
 	if err := fixture.db.Raw(`
-		SELECT count(*) FROM project_asset_postings posting
+		SELECT count(*) FROM ledger_postings posting
 		  JOIN chain_effects effect ON effect.id = posting.chain_effect_id
 		  JOIN chain_events event ON event.id = effect.event_id
 		 WHERE event.chain_transaction_id = ?`, fixture.transactionID).Scan(&branchPostings).Error; err != nil {
@@ -155,12 +155,12 @@ func assertThePayoutIsNotTheBranchs(t *testing.T, fixture tronReorgFixture) {
 	var balance decimal.Decimal
 	if err := fixture.db.Raw(`
 		SELECT sum(CASE direction WHEN 'credit' THEN amount ELSE -amount END)
-		  FROM project_asset_postings WHERE chain_asset_id = ?`, fixture.assetID).Row().Scan(&balance); err != nil {
+		  FROM ledger_postings WHERE chain_asset_id = ?`, fixture.assetID).Row().Scan(&balance); err != nil {
 		t.Fatal(err)
 	}
 	var settled int64
 	if err := fixture.db.Raw(`
-		SELECT count(*) FROM project_asset_postings WHERE withdrawal_id = ?`, fixture.withdrawalID).
+		SELECT count(*) FROM ledger_postings WHERE withdrawal_id = ?`, fixture.withdrawalID).
 		Scan(&settled).Error; err != nil {
 		t.Fatal(err)
 	}

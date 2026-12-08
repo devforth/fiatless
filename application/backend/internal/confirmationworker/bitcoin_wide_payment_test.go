@@ -64,16 +64,16 @@ func TestABitcoinTransactionPayingTheMostCustomerOutputsCommitsAndConfirmsInside
 	customer := func(index int) string { return fmt.Sprintf("tb1qcustomer%030d", index) }
 	testutil.SeedCustodyRoot(t, db, metaID, blockchainID, treasury)
 	mustExec(t, db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		SELECT gen_random_uuid(), CASE WHEN n = 0 THEN ? ELSE 'tb1qcustomer' || lpad(n::text, 30, '0') END, ?, n,
 		       'm/84h/1h/0h/0/' || n, now(), now()
 		  FROM generate_series(0, ?) AS n`, treasury, metaID, outputs+bitcoinUnpaidWallets)
 	mustExec(t, db, `
 		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id,
 		                             actual_address_type, address, status, requested_by)
-		SELECT gen_random_uuid(), ?, id, 'customer-' || "index", 'p2wpkh', address, 'active',
+		SELECT gen_random_uuid(), ?, id, 'customer-' || derivation_index, 'p2wpkh', address, 'active',
 		       'wide-payment-test'
-		  FROM wallets WHERE meta_id = ? AND "index" > 0`, blockchainID, metaID)
+		  FROM wallets WHERE meta_id = ? AND derivation_index > 0`, blockchainID, metaID)
 	mustExec(t, db, `
 		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
 		SELECT id, ?, ? FROM deposit_wallets WHERE blockchain_id = ?`, blockchainID, native, blockchainID)
@@ -152,7 +152,7 @@ func TestABitcoinTransactionPayingTheMostCustomerOutputsCommitsAndConfirmsInside
 	total := int64(outputs) * paid
 	if err := db.Raw(`
 		SELECT count(*) AS postings, COALESCE(sum(posting.amount) = ?::numeric, false) AS exact
-		  FROM project_asset_postings AS posting
+		  FROM ledger_postings AS posting
 		  JOIN chain_effects AS effect ON effect.id = posting.chain_effect_id
 		 WHERE effect.blockchain_id = ? AND effect.wallet_id IS NOT NULL`,
 		fmt.Sprintf("%d.%08d", total/100_000_000, total%100_000_000), blockchainID).Scan(&credited).Error; err != nil {

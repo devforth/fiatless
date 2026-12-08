@@ -79,7 +79,7 @@ const TREASURY_SQL = `
     FROM public.wallet_meta AS m
     JOIN public.blockchains AS chain ON chain.id = m.blockchain_id
     JOIN public.chains AS family ON family.id = chain.chain_id
-    JOIN public.wallets AS w ON w.meta_id = m.id AND w."index" = 0
+    JOIN public.wallets AS w ON w.meta_id = m.id AND w.derivation_index = 0
    WHERE m.blockchain_id = $1
 `;
 

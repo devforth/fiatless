@@ -44,7 +44,7 @@ func seedStartOverNetwork(t *testing.T, db *gorm.DB) startOverNetwork {
 			'initial Tron custody binding', now())`, id, tronTreasury)
 	exec(`INSERT INTO wallet_meta (id, blockchain_id, last_index) VALUES (?, ?, 1)`, n.meta, id)
 	exec(`
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 0, 'm/44''/195''/0''/0/0', now(), now()), (?, ?, ?, 1, 'm/44''/195''/0''/0/1', now(), now())`,
 		main, tronTreasury, n.meta, n.deposit, customer, n.meta)
 	exec(`
@@ -92,15 +92,15 @@ func seedStartOverNetwork(t *testing.T, db *gorm.DB) startOverNetwork {
 	exec(`INSERT INTO own_spend_verdicts (chain_transaction_id, chain_asset_id, sent_by_own_wallet) VALUES (?, ?, false)`,
 		transaction, asset)
 	account, audit := uuid.New(), uuid.New()
-	exec(`INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id, status, metadata)
+	exec(`INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status, metadata)
 		VALUES (?, ?, ?, 'active', '{}'::jsonb)`, account, id, asset)
 	exec(`
 		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
-		VALUES (?, 'system', 'start-over-test', 'balance.seed', 'project_asset_account', ?, '{}'::jsonb, now())`,
+		VALUES (?, 'system', 'start-over-test', 'balance.seed', 'ledger_account', ?, '{}'::jsonb, now())`,
 		audit, account.String())
 	exec(`
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 			source_type, audit_event_id, created_by, effective_at, created_at
 		) VALUES (?, ?, ?, ?, 'credit', 100, 'adjustment', 'operator_adjustment', ?, 'start-over-test',
 		          now(), now())`, uuid.New(), account, id, asset, audit)

@@ -99,7 +99,7 @@ func TestARemovedPolicyIsNeverWrittenBackByTheDefault(t *testing.T) {
 		t.Fatalf("remove the token's policy: %v", err)
 	}
 	var stopped string
-	if err := db.Raw(`SELECT created_by || ': ' || change_reason FROM chain_sweep_policies WHERE chain_asset_id = ?`,
+	if err := db.Raw(`SELECT changed_by || ': ' || change_reason FROM chain_sweep_policies WHERE chain_asset_id = ?`,
 		tokenID).Scan(&stopped).Error; err != nil || stopped != "treasury@example.com: stop consolidating" {
 		t.Fatalf("the stopped row says %q (%v), want who stopped it and why", stopped, err)
 	}
@@ -142,7 +142,7 @@ func TestTwoReplicasWritingADefaultLeaveOneRowAndOneAuditRow(t *testing.T) {
 	}
 	if err := first.Exec(`
 		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount,
-		                                  created_by, change_reason)
+		                                  changed_by, change_reason)
 		VALUES (?, ?, 7, 0, 'system:auto-sweep', 'the other replica')`, nativeID, blockchainID).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -336,7 +336,7 @@ func TestTheSwitchAndPolicyTablesRefuseByConstraintName(t *testing.T) {
 	blockchainID, tokenID := listedUSDT(t, db)
 	switchRow := `INSERT INTO chain_sweep_switches (blockchain_id, enabled, changed_by, change_reason, created_at, updated_at)
 		VALUES (?, false, ?, ?, ?, ?)`
-	stoppedRow := `INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, created_by,
+	stoppedRow := `INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, changed_by,
 		       change_reason, enabled)
 		VALUES (?, ?, 1, ?, ?, false)`
 	now := time.Now()
@@ -347,10 +347,10 @@ func TestTheSwitchAndPolicyTablesRefuseByConstraintName(t *testing.T) {
 		{"ck_chain_sweep_switches_changed_by", switchRow, []any{blockchainID, " ", "why", now, now}},
 		{"ck_chain_sweep_switches_reason", switchRow, []any{blockchainID, "operator:x", " ", now, now}},
 		{"ck_chain_sweep_switches_times", switchRow, []any{blockchainID, "operator:x", "why", now, now.Add(-time.Second)}},
-		{"chain_sweep_switches_blockchain_fkey", switchRow, []any{uuid.New(), "operator:x", "why", now, now}},
-		{"ck_chain_sweep_policies_created_by", stoppedRow, []any{tokenID, blockchainID, "  ", "why"}},
+		{"fk_chain_sweep_switches_blockchain", switchRow, []any{uuid.New(), "operator:x", "why", now, now}},
+		{"ck_chain_sweep_policies_changed_by", stoppedRow, []any{tokenID, blockchainID, "  ", "why"}},
 		{"ck_chain_sweep_policies_reason", stoppedRow, []any{tokenID, blockchainID, "operator:x", ""}},
-		{"chain_sweep_policies_asset_fkey", stoppedRow, []any{tokenID, uuid.New(), "operator:x", "why"}},
+		{"fk_chain_sweep_policies_asset", stoppedRow, []any{tokenID, uuid.New(), "operator:x", "why"}},
 	} {
 		if err := db.Exec(c.query, c.args...).Error; err == nil || !strings.Contains(err.Error(), c.constraint) {
 			t.Errorf("want a refusal by %s, got %v", c.constraint, err)

@@ -39,13 +39,13 @@ func TestAFreeTronWithdrawalSettles(t *testing.T) {
 		t.Fatal("the fee hold was not released as not charged")
 	}
 	if got := fixture.scalar(t, `
-		SELECT count(*) FROM project_asset_postings
+		SELECT count(*) FROM ledger_postings
 		 WHERE withdrawal_id = ? AND role = 'network_fee'
 	`, fixture.withdrawalID); got != 0 {
 		t.Fatal("a free transfer posted a network fee")
 	}
 	if got := fixture.scalar(t, `
-		SELECT count(*) FROM project_asset_postings
+		SELECT count(*) FROM ledger_postings
 		 WHERE withdrawal_id = ? AND role = 'principal' AND amount = 2.5
 	`, fixture.withdrawalID); got != 1 {
 		t.Fatal("a free transfer did not debit its principal")

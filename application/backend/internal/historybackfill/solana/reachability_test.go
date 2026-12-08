@@ -183,7 +183,7 @@ func seedDepositWallet(
 	walletID, metaID := uuid.New(), uuid.New()
 	testutil.SeedCustodyRoot(t, db, metaID, networkID, otherAddress)
 	if err := db.Omit(clause.Associations).Create(&models.Wallet{
-		ID: walletID, Address: walletAddress, MetaID: metaID, Index: 1,
+		ID: walletID, Address: walletAddress, MetaID: metaID, DerivationIndex: 1,
 		DerivationPath: "m/44'/501'/0'/0'",
 	}).Error; err != nil {
 		t.Fatalf("seed wallet: %v", err)

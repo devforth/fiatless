@@ -10,17 +10,6 @@ import (
 	"github.com/google/uuid"
 )
 
-const spendRuleLegacyEVMSlug = "_the_shared_spend_rule_names_the_legacy_evm_networks"
-
-// prove-reversible cannot see this: its up-one re-applies the named arm before the dump.
-func TestTheSpendRuleRollbackSpellsTheLegacyEVMNetworksAgain(t *testing.T) {
-	requireTheRollbackRestores(t, spendRuleLegacyEVMSlug, "canonical_checkpoint_admits_spend")
-	down := migrationText(t, migrationBySlug(t, spendRuleLegacyEVMSlug, "down"))
-	if !strings.Contains(down, "\nDROP FUNCTION public.evm_network_predates_identities(uuid);\n") {
-		t.Error("the rollback leaves the legacy EVM arm's function behind")
-	}
-}
-
 // A payout spends only on a network one healthy lane scans: whatever its chain code says, one nothing scans is
 // refused, and so is one with two lanes.
 func TestTheSpendRuleRefusesANetworkNothingScans(t *testing.T) {

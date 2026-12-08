@@ -119,7 +119,7 @@ export function assistantPlugins(env: AssistantEnvironment): AdminForthPlugin[] 
         idField: "id",
         titleField: "title",
         askerIdField: "asker_id",
-        createdAtField: "created_at",
+        createdAtField: "last_active_at",
       },
       turnResource: {
         resourceId: "agent_turns",
@@ -382,7 +382,7 @@ export function installAssistant(admin: IAdminForth, catalogInput: CatalogInput)
 // Transcripts are kept 30 days; a session's title is the start of its first question, so it goes too.
 export const TRANSCRIPT_RETENTION_SQL = [
   `DELETE FROM public.agent_turns WHERE created_at < now() - interval '30 days'`,
-  `DELETE FROM public.agent_sessions WHERE created_at < now() - interval '30 days'`,
+  `DELETE FROM public.agent_sessions WHERE last_active_at < now() - interval '30 days'`,
 ];
 
 export async function deleteExpiredTranscripts(client: SqlClient): Promise<void> {

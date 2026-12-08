@@ -59,7 +59,7 @@ func TestAnOutsideMoveFromACustomerToTheTreasuryReadsItsFeeAsASweepDoes(t *testi
 
 			moved, _ := f.record(t, treasuryTransaction{position: 40, pending: true, effects: test.effects(f)})
 			mustExec(t, f.db, `
-				INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
+				INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
 				VALUES (?, ?, 'deposit', now())`, moved, f.blockchainID)
 			f.drain(t)
 
@@ -110,7 +110,7 @@ func TestAnOutsideMoveIsAskedOncePerTransactionWhateverItsTreasuryOutputs(t *tes
 		       generate_series(1, ?) AS i
 		 WHERE effect.address = ?`, moved, outputs-1, f.network.treasury)
 	mustExec(t, f.db, `
-		INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
+		INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
 		VALUES (?, ?, 'deposit', now())`, moved, f.blockchainID)
 	mustExec(t, f.db, `ANALYZE chain_effects, chain_events`)
 

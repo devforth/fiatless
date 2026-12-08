@@ -64,7 +64,7 @@ func seedGapOver(t *testing.T, decoded string) *gapFixture {
 	metaID := uuid.New()
 	testutil.SeedCustodyRoot(t, db, metaID, f.network, "0xdb3D8F08b815FA39900935C33A337Ac6BfbbcAbA")
 	testutil.MustExec(t, db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 0, 'm/44h/60h/0h/0/0', now(), now()), (?, ?, ?, 1, 'm/44h/60h/0h/0/1', now(), now())`,
 		uuid.New(), "0xdb3D8F08b815FA39900935C33A337Ac6BfbbcAbA", metaID,
 		f.deposit, "0x2D23690a2960674D90E421DC123ed6FF022d5102", metaID)
@@ -168,7 +168,7 @@ func TestADepositGapIsCreditedOnceToItsCustomer(t *testing.T) {
 			f.incident)
 	}
 	if got := f.count(t, `
-		SELECT count(*) FROM project_asset_postings AS posting
+		SELECT count(*) FROM ledger_postings AS posting
 		  JOIN audit_events AS audit ON audit.id = posting.audit_event_id
 		 WHERE posting.id = ? AND posting.source_type = 'operator_adjustment' AND posting.direction = 'credit'
 		   AND posting.amount = 3 AND posting.chain_asset_id = ? AND audit.action = 'deposit_gap.credit'
@@ -199,7 +199,7 @@ func TestADepositGapIsCreditedOnceToItsCustomer(t *testing.T) {
 	if err != nil || credited || again.PostingID != credit.PostingID || again.ConsoleAuditEventID != credit.ConsoleAuditEventID {
 		t.Fatalf("second credit = %+v, %v, %v; want the first credit back", again, credited, err)
 	}
-	if got := f.count(t, `SELECT count(*) FROM project_asset_postings WHERE chain_asset_id = ?`, f.native); got != 1 {
+	if got := f.count(t, `SELECT count(*) FROM ledger_postings WHERE chain_asset_id = ?`, f.native); got != 1 {
 		t.Fatalf("%d postings after a second call, want 1", got)
 	}
 	if got := f.count(t, `SELECT count(*) FROM outbox_events WHERE event_type = 'wallet.deposit_credited'`); got != 1 {
@@ -265,7 +265,7 @@ func TestADepositGapCreditRefusesWhatTheOperatorDidNotSee(t *testing.T) {
 		}, DepositGapOrphaned, false},
 		"a reorg froze the account": {func(t *testing.T, f *gapFixture) CreditDepositGapRequest {
 			testutil.MustExec(t, f.db, `
-				INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id, status, status_reason_code)
+				INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status, status_reason_code)
 				VALUES (?, ?, ?, 'frozen', 'reorg_case')`,
 				uuid.New(), f.network, f.native)
 			return f.request(t, f.incident, "3", "")
@@ -320,7 +320,7 @@ func TestADepositGapCreditRefusesWhatTheOperatorDidNotSee(t *testing.T) {
 			case credited:
 				t.Fatal("refused and credited")
 			}
-			if got := f.count(t, `SELECT count(*) FROM project_asset_postings WHERE chain_asset_id = ?`, f.native); got != 0 {
+			if got := f.count(t, `SELECT count(*) FROM ledger_postings WHERE chain_asset_id = ?`, f.native); got != 0 {
 				t.Fatalf("a refused credit wrote %d postings", got)
 			}
 			if got := f.count(t, `SELECT count(*) FROM outbox_events WHERE event_type = 'wallet.deposit_credited'`); got != 0 {
@@ -381,7 +381,7 @@ func TestADepositGapCreditBesideASpendNoWalletNamesIsRefused(t *testing.T) {
 				t.Fatalf("credit = %v (credited %v), want the %s refusal naming %q", err, credited,
 					DepositGapUncountedSpend, tc.want)
 			}
-			if got := f.count(t, `SELECT count(*) FROM project_asset_postings WHERE chain_asset_id = ?`, f.native) +
+			if got := f.count(t, `SELECT count(*) FROM ledger_postings WHERE chain_asset_id = ?`, f.native) +
 				f.count(t, `SELECT count(*) FROM deposit_gap_incidents WHERE id = ? AND status <> 'open'`,
 					f.incident); got != 0 {
 				t.Fatalf("a refused credit posted or closed %d rows", got)

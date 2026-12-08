@@ -31,7 +31,7 @@ func TestExternalAPIFeeEffectOnADepositWalletIsNotMovement(t *testing.T) {
 	}
 	if len(record.Amounts) != 1 || record.Amounts[0].Amount.String() != "40" {
 		t.Fatalf("amounts = %#v, want a single 40 credit — the fee effect on the "+
-			"project's own wallet is reported as `fee`, never as movement",
+			"ledger's own wallet is reported as `fee`, never as movement",
 			record.Amounts)
 	}
 }

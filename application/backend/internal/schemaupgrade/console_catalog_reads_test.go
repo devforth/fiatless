@@ -23,7 +23,7 @@ func TestTheConsoleListsEveryAssetsDeploymentsAsItsOwnRole(t *testing.T) {
 	f := seedBalanceFixture(t, "tron", "2b6653dc", "TConsoleCatalogTreasury0000000001")
 	token := f.tokenCoin(t, "USDC")
 	mustExec(t, f.db, `
-		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, created_by, change_reason)
+		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, changed_by, change_reason)
 		VALUES (?, ?, 1, 'ops@example.com', 'sweep the native coin')`, f.assetID, f.blockchainID)
 	mainnetNetwork, mainnetAsset := catalogNetwork(t, f.db, "MAINNET")
 	deployments := consoleSQL(t, "api/catalog.ts", "DEPLOYMENTS_SQL")
@@ -118,8 +118,8 @@ func TestTheConsoleReadsEachPriceSourceAsTheRateStoreDoes(t *testing.T) {
 	suffix := uuid.NewString()[:8]
 	coin := func(code, sources string) uuid.UUID {
 		id := uuid.New()
-		mustExec(t, db, `INSERT INTO coins (id, code, name, symbol, meta) VALUES (?, ?, ?, ?, ?::jsonb)`,
-			id, code+"-"+suffix, code+" coin", code, `{"rate_sources": `+sources+`}`)
+		mustExec(t, db, `INSERT INTO coins (id, code, name, symbol, rate_sources) VALUES (?, ?, ?, ?, ?::jsonb)`,
+			id, code+"-"+suffix, code+" coin", code, sources)
 		return id
 	}
 	btc := coin("btc", `{"kraken": "XXBTZUSD", "gemini": "btcusd", "bitstamp": "btcusd2", "bitfinex": "  ", "yahoo": "BTC-USD"}`)

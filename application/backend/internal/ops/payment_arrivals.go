@@ -634,7 +634,7 @@ var namePaymentArrivalsSQL = `
 	              NOT EXISTS (SELECT 1 FROM unrequested_arrival_dismissals AS dismissal
 	                           WHERE dismissal.chain_effect_id = effect.id) AS undecided
 	), visible AS (
-	    INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
+	    INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
 	    SELECT DISTINCT chain_transaction_id, blockchain_id, 'deposit' FROM named
 	    ON CONFLICT (chain_transaction_id, role) DO NOTHING
 	)

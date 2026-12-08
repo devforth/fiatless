@@ -68,7 +68,7 @@ func seedSweepFixture(t *testing.T) *sweepFixture {
 	for _, asset := range []uuid.UUID{f.nativeAssetID, f.tokenAssetID} {
 		testutil.MustExec(t, f.db, `
 			INSERT INTO chain_sweep_policies (
-				chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount, created_by, change_reason
+				chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount, changed_by, change_reason
 			) VALUES (?, ?, 1, 0, 'evm-sweep-test', 'fixture')`, asset, f.blockchainID)
 	}
 	fundPreparationAccount(t, f.preparationFixture, f.nativeAssetID, "5")
@@ -91,7 +91,7 @@ func (f *sweepFixture) source(t *testing.T, index uint32) sweepSource {
 		path: fmt.Sprintf("m/44'/60'/0'/0/%d", index)}
 	f.wallets.wallets[source.address] = wallet
 	testutil.MustExec(t, f.db, `
-		INSERT INTO wallets (id, address, "index", derivation_path, meta_id, created_at, updated_at)
+		INSERT INTO wallets (id, address, derivation_index, derivation_path, meta_id, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, now(), now())`, source.walletID, source.address, index, source.path, f.metaID)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO deposit_wallets (

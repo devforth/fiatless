@@ -155,14 +155,14 @@ func TestAPaymentWrittenWhileAnAcceptRequestsTheAssetNamesTheWallet(t *testing.T
 		t.Fatalf("%s of the spend's effects at T1 name T1's wallet, want its one", named)
 	}
 	if visible := f.scalarText(t, `
-		SELECT count(*)::text FROM project_chain_transaction_roles AS role
+		SELECT count(*)::text FROM ledger_chain_transaction_roles AS role
 		  JOIN chain_transactions AS spend ON spend.id = role.chain_transaction_id
 		 WHERE spend.tx_hash = ? AND role.role = 'deposit'`, transaction.TxHash); visible != "1" {
 		t.Fatalf("the spend has %s deposit roles, want 1: unseen, its debit is never posted", visible)
 	}
 	f.drain(t, 101)
 	if debited := f.scalarText(t, `
-		SELECT trim_scale(COALESCE(sum(posting.amount), 0))::text FROM project_asset_postings AS posting
+		SELECT trim_scale(COALESCE(sum(posting.amount), 0))::text FROM ledger_postings AS posting
 		  JOIN chain_effects AS effect ON effect.id = posting.chain_effect_id
 		 WHERE effect.address = ? AND effect.chain_asset_id = ? AND posting.direction = 'debit'`, t1, f.native); debited != "4" {
 		t.Fatalf("the ledger debits %s TRX at T1, want the 4 spent", debited)
@@ -322,7 +322,7 @@ func TestTheReconciliationRaisesWhatTheLedgerCountsAboveTheChain(t *testing.T) {
 	mustExec(t, f.db, `UPDATE chain_effects SET wallet_id = ? WHERE address = ? AND chain_asset_id = ? AND amount > 0`,
 		f.wallets["t1"], t1, f.native)
 	mustExec(t, f.db, `
-		INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
+		INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
 		SELECT event.chain_transaction_id, event.blockchain_id, 'deposit'
 		  FROM chain_effects AS effect JOIN chain_events AS event ON event.id = effect.event_id
 		 WHERE effect.address = ? AND effect.chain_asset_id = ? AND effect.amount > 0

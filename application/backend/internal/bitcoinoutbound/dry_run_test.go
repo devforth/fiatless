@@ -196,7 +196,7 @@ func TestBytesTheNodeWasShownLandAsTheirPayoutsOnlyPayment(t *testing.T) {
 			if got := f.scalar(t, `
 				SELECT w.status || '/' || w.tx_hash ||
 				       '/versions=' || (SELECT count(*) FROM bitcoin_transaction_intents WHERE withdrawal_id = w.id) ||
-				       '/settled=' || (SELECT count(*) FROM project_asset_postings
+				       '/settled=' || (SELECT count(*) FROM ledger_postings
 				                        WHERE withdrawal_id = w.id AND source_type = 'withdrawal_settlement') ||
 				       '/held=' || (SELECT count(*) FROM withdrawal_reservations
 				                     WHERE withdrawal_id = w.id AND status = 'active') ||
@@ -461,7 +461,7 @@ func TestABitcoinAssetTheNodeRefusedIsPayableAgainOnceAPayoutOfItPasses(t *testi
 	metaID := uuid.New()
 	testutil.SeedCustodyRoot(t, f.db, metaID, f.blockchainID, f.treasury)
 	mustExec(t, f.db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 0, 'm/86h/1h/0h/0/0', now(), now())`, uuid.New(), f.treasury, metaID)
 	fees, err := NewPolicyFeeSource(staticEstimator(0.0001), bitcoinutxo.FeeRatePolicy{
 		ConfirmationTarget: 6, MinimumSatPerVByte: 1, MaximumSatPerVByte: 10,

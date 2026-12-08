@@ -68,7 +68,7 @@ func TestASOLPaymentFromAVoteAccountIsCredited(t *testing.T) {
 	for index, address := range []string{treasury.String(), customer.String()} {
 		walletIDs[address] = uuid.New()
 		if err := db.Exec(`
-			INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+			INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, now(), now())`,
 			walletIDs[address], address, metaID, index, "m/44'/501'/0'/0'").Error; err != nil {
 			t.Fatalf("seed wallet %d: %v", index, err)
@@ -141,7 +141,7 @@ func TestASOLPaymentFromAVoteAccountIsCredited(t *testing.T) {
 	withdrawal := scalar(confirmedRows, blockchainID, signatureHash(0x72))
 	ledger := scalar(`
 		SELECT COALESCE(trim_scale(sum(CASE direction WHEN 'credit' THEN amount ELSE -amount END)), 0)::text
-		  FROM project_asset_postings WHERE chain_asset_id = ?`, native)
+		  FROM ledger_postings WHERE chain_asset_id = ?`, native)
 	balance := scalar(`
 		SELECT COALESCE((SELECT trim_scale(confirmed_amount) FROM wallet_asset_balances
 		                  WHERE address = ? AND chain_asset_id = ?), 0)::text`, customer.String(), native)

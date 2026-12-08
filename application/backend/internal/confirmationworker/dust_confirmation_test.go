@@ -58,9 +58,9 @@ func postedFor(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, hash string) p
 		  FROM chain_transactions AS payment
 		  LEFT JOIN chain_events AS event ON event.chain_transaction_id = payment.id
 		  LEFT JOIN chain_effects AS effect ON effect.event_id = event.id
-		  LEFT JOIN project_asset_postings AS root ON root.chain_effect_id = effect.id
-		  LEFT JOIN project_asset_postings AS reversal ON reversal.reverses_posting_id = root.id
-		  LEFT JOIN project_asset_postings AS reapplied ON reapplied.reverses_posting_id = reversal.id
+		  LEFT JOIN ledger_postings AS root ON root.chain_effect_id = effect.id
+		  LEFT JOIN ledger_postings AS reversal ON reversal.reverses_posting_id = root.id
+		  LEFT JOIN ledger_postings AS reapplied ON reapplied.reverses_posting_id = reversal.id
 		 WHERE payment.blockchain_id = ? AND payment.tx_hash = ?
 		 GROUP BY payment.state`, blockchainID, hash).Scan(&row).Error; err != nil {
 		t.Fatal(err)
@@ -223,7 +223,7 @@ func TestAnHonestFullBlockConfirmsWellInsideTheEVMRuns(t *testing.T) {
 	results := confirmWithin(t, evmConfirmation(processor, f.blockchainID), 12, func() bool {
 		if err := f.db.Raw(`
 			SELECT count(*) FILTER (WHERE payment.state = 'confirmed'),
-			       (SELECT count(*) FROM project_asset_postings WHERE blockchain_id = ?)
+			       (SELECT count(*) FROM ledger_postings WHERE blockchain_id = ?)
 			  FROM chain_transactions AS payment WHERE payment.blockchain_id = ?`, f.blockchainID, f.blockchainID).
 			Row().Scan(&confirmed, &postings); err != nil {
 			t.Fatal(err)
@@ -394,12 +394,12 @@ func TestEveryDustEffectPostsOnceAcrossACutWriteAShutdownAndARestart(t *testing.
 	node.move("a", 15)
 	runPast(t, f.db, f.blockchainID, chainevm.Stream, 14, 6, run, bscLeaseWait)
 	mustExec(t, f.db, `
-		INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id, status, metadata, created_at, updated_at)
+		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status, metadata, created_at, updated_at)
 		VALUES (gen_random_uuid(), ?, ?, 'active', '{}', now(), now())`, f.blockchainID, f.token)
 	// The write waits on the token's account while another session holds it.
 	hold := func() func() {
 		holder := f.db.Begin()
-		if err := holder.Exec(`SELECT 1 FROM project_asset_accounts WHERE chain_asset_id = ? FOR UPDATE`,
+		if err := holder.Exec(`SELECT 1 FROM ledger_accounts WHERE chain_asset_id = ? FOR UPDATE`,
 			f.token).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -487,12 +487,12 @@ func TestAConfirmationCutAtItsLeaseIsWrittenAgainUnderTwiceTheLease(t *testing.T
 	node.move("a", 15)
 	runPast(t, f.db, f.blockchainID, chainevm.Stream, 14, 6, run, bscLeaseWait)
 	mustExec(t, f.db, `
-		INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id, status, metadata, created_at, updated_at)
+		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status, metadata, created_at, updated_at)
 		VALUES (gen_random_uuid(), ?, ?, 'active', '{}', now(), now())`, f.blockchainID, f.token)
 	// The write waits on the token's account while another session holds it, for hold.
 	held := func(hold time.Duration) {
 		holder := f.db.Begin()
-		if err := holder.Exec(`SELECT 1 FROM project_asset_accounts WHERE chain_asset_id = ? FOR UPDATE`,
+		if err := holder.Exec(`SELECT 1 FROM ledger_accounts WHERE chain_asset_id = ? FOR UPDATE`,
 			f.token).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -611,7 +611,7 @@ func TestAnEffectNamedTwicePostsOnce(t *testing.T) {
 	posted, err := processor.postEffects(f.db, []confirmedEffectRow{effect, effect}, time.Now().UTC())
 	var roots int64
 	if err == nil {
-		err = f.db.Raw(`SELECT count(*) FROM project_asset_postings WHERE chain_effect_id = ?`, effect.EffectID).
+		err = f.db.Raw(`SELECT count(*) FROM ledger_postings WHERE chain_effect_id = ?`, effect.EffectID).
 			Row().Scan(&roots)
 	}
 	if err != nil || len(posted) != 1 || roots != 1 {

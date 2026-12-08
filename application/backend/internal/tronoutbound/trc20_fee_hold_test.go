@@ -70,7 +70,7 @@ func (f adoptionFixture) payoutFees(t *testing.T, withdrawalID uuid.UUID) (held,
 	t.Helper()
 	return f.text(t, `SELECT trim_scale(amount)::text FROM withdrawal_reservations
 			WHERE withdrawal_id = ? AND purpose = 'network_fee'`, withdrawalID),
-		f.text(t, `SELECT COALESCE((SELECT trim_scale(amount)::text FROM project_asset_postings
+		f.text(t, `SELECT COALESCE((SELECT trim_scale(amount)::text FROM ledger_postings
 			WHERE withdrawal_id = ? AND role = 'network_fee'), '-')`, withdrawalID)
 }
 
@@ -99,7 +99,7 @@ func (f adoptionFixture) seedTreasuryWallet(t *testing.T) uuid.UUID {
 	t.Helper()
 	metaID, walletID := uuid.New(), uuid.New()
 	testutil.SeedCustodyRoot(t, f.db, metaID, f.blockchainID, f.signer.Address())
-	mustExec(t, f.db, `INSERT INTO wallets (id, address, meta_id, index, derivation_path)
+	mustExec(t, f.db, `INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 		VALUES (?, ?, ?, 0, 'm/44''/195''/0''/0/0')`, walletID, f.signer.Address(), metaID)
 	return walletID
 }
@@ -156,7 +156,7 @@ func TestATRC20PayoutThatRanOutOfEnergyFailsAndPostsItsWholeFee(t *testing.T) {
 
 	if got := f.text(t, `SELECT status || '/' || COALESCE(failure_code, '-') || '/' ||
 		(SELECT count(*) FROM withdrawal_reservations WHERE withdrawal_id = w.id AND status = 'active') || '/' ||
-		(SELECT count(*) FROM project_asset_postings WHERE withdrawal_id = w.id AND role = 'principal')
+		(SELECT count(*) FROM ledger_postings WHERE withdrawal_id = w.id AND role = 'principal')
 		FROM withdrawals AS w WHERE id = ?`, withdrawalID); got != "failed/protocol_execution_failed/0/0" {
 		t.Fatalf("status/failure/active holds/principal postings = %s, want failed/protocol_execution_failed/0/0", got)
 	}

@@ -95,7 +95,7 @@ func TestACustodyEvaluationReadsEachWaitingTransactionsEventsByKey(t *testing.T)
 	}
 }
 
-// Attacker-sized: 20,000 deposits posted to the project, the confirmation worker done with them, on statistics from
+// Attacker-sized: 20,000 deposits posted to the ledger, the confirmation worker done with them, on statistics from
 // before them. A reading reads only the blocks since the one it holds, and the evaluation and the treasury page only
 // the treasury's own postings: each read every deposit's effect, event or posting before.
 func TestTheCustodyReadsPassOverTheDepositHistory(t *testing.T) {
@@ -114,10 +114,10 @@ func TestTheCustodyReadsPassOverTheDepositHistory(t *testing.T) {
 	f.waitingDeposits(t, 20_000)
 	testutil.MustExec(t, f.db, `
 		WITH account AS (
-		    INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id) VALUES (gen_random_uuid(), ?, ?)
+		    INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id) VALUES (gen_random_uuid(), ?, ?)
 		    RETURNING id)
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 			source_type, chain_effect_id, created_by, effective_at)
 		SELECT gen_random_uuid(), account.id, effect.blockchain_id, effect.chain_asset_id, 'credit', effect.amount,
 		       'chain_effect', 'chain_effect', effect.id, 'custody-scale-test', now()
@@ -141,7 +141,7 @@ func TestTheCustodyReadsPassOverTheDepositHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	history := []string{"chain_events", "chain_effects", "project_asset_postings"}
+	history := []string{"chain_events", "chain_effects", "ledger_postings"}
 	reading.Position, reading.BlockHash = 100, tronFamily.hash(100)
 	read("a reading", history, func(tx *gorm.DB) error { return Record(context.Background(), tx, reading) })
 	read("the evaluation", history, func(tx *gorm.DB) error {
@@ -149,7 +149,7 @@ func TestTheCustodyReadsPassOverTheDepositHistory(t *testing.T) {
 	})
 	// Its deposits figure sums what our deposit addresses received, so the page reads their effects.
 	var deposits string
-	read("the treasury page", []string{"project_asset_postings"}, func(tx *gorm.DB) error {
+	read("the treasury page", []string{"ledger_postings"}, func(tx *gorm.DB) error {
 		networks, err := treasurycustody.Overview(context.Background(), tx, nil)
 		for _, network := range networks {
 			for _, asset := range network.Assets {
@@ -184,7 +184,7 @@ func TestTheTreasuryPageReadsEachDepositOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	testutil.MustExec(t, f.db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		SELECT gen_random_uuid(), 'TOurs' || lpad(i::text, 29, '0'), meta.id, i + 1, 'm/44h/195h/0h/0/' || (i + 1),
 		       now(), now()
 		  FROM wallet_meta AS meta, generate_series(1, 10000) AS i WHERE meta.blockchain_id = ?`, f.networkID)
@@ -268,7 +268,7 @@ func TestAReadingAsksOurAddressesAboutEachMovementByKey(t *testing.T) {
 	}
 	testutil.MustExec(t, f.db, `ANALYZE`)
 	testutil.MustExec(t, f.db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		SELECT gen_random_uuid(), 'TOurs' || lpad(i::text, 29, '0'), meta.id, i + 1, 'm/44h/195h/0h/0/' || (i + 1),
 		       now(), now()
 		  FROM wallet_meta AS meta, generate_series(1, 10000) AS i WHERE meta.blockchain_id = ?`, f.networkID)

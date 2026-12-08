@@ -29,7 +29,7 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	{http.MethodGet, "/api/v1/balances", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/transactions", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/transactions/{id}", []apiauth.Scope{apiauth.ScopeLedgerRead}},
-	// Operator read across treasury and projects: never the merchant read scope.
+	// Operator read across treasury and ledger: never the merchant read scope.
 	{http.MethodGet, "/api/v1/transactions/{id}/bitcoin-flow", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/payouts", []apiauth.Scope{apiauth.ScopePayoutsWrite}},
 	{http.MethodGet, "/api/v1/payouts", []apiauth.Scope{apiauth.ScopeLedgerRead}},

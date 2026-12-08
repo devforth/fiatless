@@ -45,7 +45,7 @@ func seedTronCustomersUnanalyzed(t *testing.T, f tronUnrequested, n int) []strin
 	}
 	mustExec(t, f.db, `
 		WITH made AS (
-		    INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		    INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		    SELECT gen_random_uuid(), address, ?, 1000 + ordinality::int, 'm/44''/195''/0''/0/' || (1000 + ordinality),
 		           now(), now()
 		      FROM unnest(?::text[]) WITH ORDINALITY AS address
@@ -123,7 +123,7 @@ func TestAWriteToManyAddressesWaitsForAnAcceptAtOneOfThemAndNamesOnlyIt(t *testi
 	var named struct{ T2, Any, Roles int64 }
 	if err := f.db.Raw(`
 		SELECT count(*) FILTER (WHERE effect.wallet_id = ?) AS t2, count(*) FILTER (WHERE effect.wallet_id IS NOT NULL) AS any,
-		       (SELECT count(*) FROM project_chain_transaction_roles AS role
+		       (SELECT count(*) FROM ledger_chain_transaction_roles AS role
 		         WHERE role.chain_transaction_id = payment.id AND role.role = 'deposit') AS roles
 		  FROM chain_transactions AS payment
 		  JOIN chain_events AS event ON event.chain_transaction_id = payment.id

@@ -23,7 +23,7 @@ func TestTheLaneLockKeyIsTheOneEveryReplicaComputes(t *testing.T) {
 	}
 	defer func() { _ = holder.Rollback() }()
 	if err := holder.Exec(
-		`SELECT acquire_evm_address_lane_lock(?, ?)`, fixture.BlockchainID, address,
+		`SELECT acquire_address_lane_lock(?, ?)`, fixture.BlockchainID, address,
 	).Error; err != nil {
 		t.Fatalf("take the address lane: %v", err)
 	}
@@ -78,7 +78,7 @@ func TestTheLaneLockRefusesTheAddressesNoLaneMayHold(t *testing.T) {
 			"T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb", "invalid tron address lane identity"},
 	} {
 		err := db.Exec(
-			`SELECT acquire_evm_address_lane_lock(?, ?)`, probe.network, probe.address,
+			`SELECT acquire_address_lane_lock(?, ?)`, probe.network, probe.address,
 		).Error
 		switch {
 		case probe.refusal == "" && err != nil:
@@ -97,7 +97,7 @@ func TestTheLaneLockRefusesAnUnknownFamilyAtRuntime(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
 	err := db.Exec(
-		`SELECT acquire_evm_address_lane_lock(?, ?)`,
+		`SELECT acquire_address_lane_lock(?, ?)`,
 		uuid.New(), "0xab5801a7d398351b8be11c439e05c5b3259aec9b",
 	).Error
 	if err == nil {

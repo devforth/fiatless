@@ -15,7 +15,7 @@ func TestAProvisionalEventAddedToAConfirmedTransactionIsConfirmedAndPosted(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	linkTransactionToProject(t, fixture)
+	linkTransactionToLedger(t, fixture)
 	if err := processor.ProcessNext(t.Context(), fixture.blockchainID, lateLinkStream); err != nil {
 		t.Fatalf("materialize the canonical effect: %v", err)
 	}
@@ -105,7 +105,7 @@ func TestAProvisionalEventOnAMainWalletTransactionIsPromoted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	linkTransactionToProject(t, fixture)
+	linkTransactionToLedger(t, fixture)
 	if err := processor.ProcessNext(t.Context(), fixture.blockchainID, lateLinkStream); err != nil {
 		t.Fatalf("materialize the canonical effect: %v", err)
 	}

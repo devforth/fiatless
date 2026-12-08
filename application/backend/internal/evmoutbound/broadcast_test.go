@@ -299,11 +299,11 @@ func seedBroadcastAccount(
 	db *gorm.DB,
 	blockchainID, assetID uuid.UUID,
 	credit string,
-) models.ProjectAssetAccount {
+) models.LedgerAccount {
 	t.Helper()
-	account := models.ProjectAssetAccount{
+	account := models.LedgerAccount{
 		ID: uuid.New(), BlockchainID: blockchainID,
-		ChainAssetID: assetID, Status: models.ProjectAssetAccountStatusActive,
+		ChainAssetID: assetID, Status: models.LedgerAccountStatusActive,
 		Metadata: datatypes.JSON([]byte(`{"test":true}`)),
 	}
 	createModel(t, db, &account)
@@ -311,18 +311,18 @@ func seedBroadcastAccount(
 	audit := models.AuditEvent{
 		ID:        uuid.New(),
 		ActorType: models.AuditActorTypeAdminUser, ActorID: "broadcast-test-operator",
-		Action: "broadcast.fixture.credit", TargetType: "project_asset_account",
+		Action: "broadcast.fixture.credit", TargetType: "ledger_account",
 		TargetID: account.ID.String(), Metadata: datatypes.JSON([]byte(`{"safe":true}`)),
 		OccurredAt: now,
 	}
 	createModel(t, db, &audit)
 	amount := testutil.MustParseExactAmount(credit)
-	posting := models.ProjectAssetPosting{
-		ID: uuid.New(), ProjectAssetAccountID: account.ID,
+	posting := models.LedgerPosting{
+		ID: uuid.New(), LedgerAccountID: account.ID,
 		BlockchainID: blockchainID, ChainAssetID: assetID,
-		Direction: models.ProjectAssetPostingDirectionCredit,
-		Amount:    amount, Role: models.ProjectAssetPostingRoleAdjustment,
-		SourceType: models.ProjectAssetPostingSourceOperatorAdjustment, AuditEventID: &audit.ID,
+		Direction: models.LedgerPostingDirectionCredit,
+		Amount:    amount, Role: models.LedgerPostingRoleAdjustment,
+		SourceType: models.LedgerPostingSourceOperatorAdjustment, AuditEventID: &audit.ID,
 		CreatedBy: "broadcast-test-operator", EffectiveAt: now,
 	}
 	createModel(t, db, &posting)
@@ -332,7 +332,7 @@ func seedBroadcastAccount(
 func seedBroadcastReservation(
 	t *testing.T,
 	db *gorm.DB,
-	account models.ProjectAssetAccount,
+	account models.LedgerAccount,
 	lease Lease,
 	purpose models.WithdrawalReservationPurpose,
 	value string,
@@ -340,7 +340,7 @@ func seedBroadcastReservation(
 	t.Helper()
 	amount := testutil.MustParseExactAmount(value)
 	reservation := WithdrawalReservation{
-		ID: uuid.New(), WithdrawalID: lease.WithdrawalID, ProjectAssetAccountID: account.ID,
+		ID: uuid.New(), WithdrawalID: lease.WithdrawalID, LedgerAccountID: account.ID,
 		BlockchainID: account.BlockchainID, ChainAssetID: account.ChainAssetID,
 		Purpose: purpose, Generation: int64(lease.AttemptCount), Amount: amount,
 		Status: models.WithdrawalReservationStatusActive, WithdrawalFencingToken: lease.FencingToken,

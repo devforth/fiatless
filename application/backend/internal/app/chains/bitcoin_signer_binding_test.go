@@ -129,7 +129,7 @@ func TestChangingTheBitcoinAddressTypeHaltsBitcoin(t *testing.T) {
 	}
 	var roots []string
 	if err := db.Raw(`
-		SELECT main.address FROM wallet_meta AS root JOIN wallets AS main ON main.meta_id = root.id AND main."index" = 0
+		SELECT main.address FROM wallet_meta AS root JOIN wallets AS main ON main.meta_id = root.id AND main.derivation_index = 0
 		 WHERE root.blockchain_id = ?`,
 		constants.GetBitcoinBlockchainID(models.BitcoinSignet)).Scan(&roots).Error; err != nil ||
 		len(roots) != 1 || roots[0] != bound.MainAddress {

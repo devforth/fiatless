@@ -97,7 +97,7 @@ func TestAConfirmationNamesEachCustomerAddressWithItsOwnAmounts(t *testing.T) {
 	secondWalletID := uuid.New()
 	const secondAddress, secondReference = "TJRabPrwbZy45sbavfcjinPJC18kjpRTv8", "zz-second-customer"
 	mustExec(t, fixture.db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 2, ?, now(), now())`,
 		secondWalletID, secondAddress, fixture.metaID, "m/44'/195'/0'/0/2")
 	mustExec(t, fixture.db, `
@@ -221,7 +221,7 @@ func TestAPayoutsConfirmationNamesNoCustomerAddress(t *testing.T) {
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	mustExec(t, fixture.db, `UPDATE chain_effects SET wallet_id = NULL WHERE id = ?`, fixture.ownedEffectID)
 	seedLinkedPayout(t, fixture, "2.5")
-	linkTransactionToProject(t, fixture)
+	linkTransactionToLedger(t, fixture)
 	processor, err := NewProcessor(fixture.db, "payout-wallets-test")
 	if err != nil {
 		t.Fatal(err)
@@ -473,7 +473,7 @@ func TestOnlyMoneyFromOutsideNamesACustomer(t *testing.T) {
 						fixture.blockchainID)
 				})
 			}
-			linkTransactionToProject(t, fixture)
+			linkTransactionToLedger(t, fixture)
 			var rest []namedCredit
 			// Confirmed and read as the role that does both in production.
 			testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
@@ -586,7 +586,7 @@ func addCustomer(t *testing.T, fixture lateLinkFixture, address, reference strin
 	t.Helper()
 	walletID := uuid.New()
 	mustExec(t, fixture.db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, now(), now())`,
 		walletID, address, fixture.metaID, index, fmt.Sprintf("m/44'/195'/0'/0/%d", index))
 	mustExec(t, fixture.db, `

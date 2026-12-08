@@ -57,12 +57,12 @@ func (OutboundCanonicalReorgCase) TableName() string {
 }
 
 type OutboundCanonicalReorgAccountFence struct {
-	CaseID                uuid.UUID                            `gorm:"type:uuid;primaryKey"`
-	ProjectAssetAccountID uuid.UUID                            `gorm:"type:uuid;primaryKey"`
-	BlockchainID          uuid.UUID                            `gorm:"type:uuid"`
-	ChainAssetID          uuid.UUID                            `gorm:"type:uuid"`
-	Purpose               OutboundCanonicalReorgAccountPurpose `gorm:"primaryKey"`
-	CreatedAt             time.Time
+	CaseID          uuid.UUID                            `gorm:"type:uuid;primaryKey"`
+	LedgerAccountID uuid.UUID                            `gorm:"type:uuid;primaryKey"`
+	BlockchainID    uuid.UUID                            `gorm:"type:uuid"`
+	ChainAssetID    uuid.UUID                            `gorm:"type:uuid"`
+	Purpose         OutboundCanonicalReorgAccountPurpose `gorm:"primaryKey"`
+	CreatedAt       time.Time
 }
 
 func (OutboundCanonicalReorgAccountFence) TableName() string {

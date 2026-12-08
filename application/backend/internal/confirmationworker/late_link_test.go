@@ -53,7 +53,7 @@ func TestConfirmedTransactionMaterializesAnEffectItsLinkArrivedTooLateFor(t *tes
 	}
 	requireOwnedArmsAgree(t, fixture.db, fixture.transactionID, nil)
 
-	linkTransactionToProject(t, fixture)
+	linkTransactionToLedger(t, fixture)
 	requireOwnedArmsAgree(t, fixture.db, fixture.transactionID, []uuid.UUID{fixture.ownedEffectID})
 
 	if err := processor.ProcessNext(
@@ -64,14 +64,14 @@ func TestConfirmedTransactionMaterializesAnEffectItsLinkArrivedTooLateFor(t *tes
 
 	var posted []struct {
 		ChainEffectID uuid.UUID       `gorm:"column:chain_effect_id"`
-		AccountID     uuid.UUID       `gorm:"column:project_asset_account_id"`
+		AccountID     uuid.UUID       `gorm:"column:ledger_account_id"`
 		Direction     string          `gorm:"column:direction"`
 		Amount        decimal.Decimal `gorm:"column:amount"`
 		Role          string          `gorm:"column:role"`
 	}
 	if err := fixture.db.Raw(`
-		SELECT chain_effect_id, project_asset_account_id, direction, amount, role
-		  FROM project_asset_postings
+		SELECT chain_effect_id, ledger_account_id, direction, amount, role
+		  FROM ledger_postings
 		 WHERE source_type = 'chain_effect'
 		 ORDER BY chain_effect_id
 	`).Scan(&posted).Error; err != nil {
@@ -100,16 +100,16 @@ func TestConfirmedTransactionMaterializesAnEffectItsLinkArrivedTooLateFor(t *tes
 
 	// Exactly-once is the database's property: a direct duplicate insert is refused by name.
 	err = fixture.db.Exec(`
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id,
 			direction, amount, role, source_type, chain_effect_id,
 			created_by, effective_at, created_at
 		) VALUES (?, ?, ?, ?, 'credit', 12.5::numeric, 'chain_effect',
 			'chain_effect', ?, 'late-link-test', now(), now())`,
 		uuid.New(), posted[0].AccountID, fixture.blockchainID,
 		fixture.assetID, fixture.ownedEffectID).Error
-	if err == nil || !strings.Contains(err.Error(), "uq_project_asset_postings_effect") {
-		t.Fatalf("duplicate effect posting = %v, want uq_project_asset_postings_effect", err)
+	if err == nil || !strings.Contains(err.Error(), "uq_ledger_postings_effect") {
+		t.Fatalf("duplicate effect posting = %v, want uq_ledger_postings_effect", err)
 	}
 }
 
@@ -135,7 +135,7 @@ func requireOwnedArmsAgree(t *testing.T, db *gorm.DB, transactionID uuid.UUID, w
 func TestLateMaterializationPostsOnceUnderConcurrentWorkers(t *testing.T) {
 	t.Parallel()
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
-	linkTransactionToProject(t, fixture)
+	linkTransactionToLedger(t, fixture)
 
 	var transaction models.ChainTransaction
 	if err := fixture.db.First(&transaction, "id = ?", fixture.transactionID).Error; err != nil {
@@ -199,9 +199,9 @@ func TestLateMaterializationPostsOnceUnderConcurrentWorkers(t *testing.T) {
 func TestATransactionWithTwoRolesPostsEachEffectOnce(t *testing.T) {
 	t.Parallel()
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
-	linkTransactionToProject(t, fixture)
+	linkTransactionToLedger(t, fixture)
 	mustExec(t, fixture.db, `
-		INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
+		INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
 		VALUES (?, ?, 'withdrawal', now())`, fixture.transactionID, fixture.blockchainID)
 	requireOwnedArmsAgree(t, fixture.db, fixture.transactionID, []uuid.UUID{fixture.ownedEffectID})
 
@@ -218,10 +218,10 @@ func TestATransactionWithTwoRolesPostsEachEffectOnce(t *testing.T) {
 }
 
 // Writes the production writer's row, not the compatibility table; a trigger mirrors it.
-func linkTransactionToProject(t *testing.T, fixture lateLinkFixture) {
+func linkTransactionToLedger(t *testing.T, fixture lateLinkFixture) {
 	t.Helper()
 	mustExec(t, fixture.db, `
-		INSERT INTO project_chain_transaction_roles (
+		INSERT INTO ledger_chain_transaction_roles (
 			chain_transaction_id, blockchain_id, role, created_at
 		) VALUES (?, ?, 'deposit', now())`,
 		fixture.transactionID, fixture.blockchainID)
@@ -231,7 +231,7 @@ func chainEffectPostings(t *testing.T, fixture lateLinkFixture) int {
 	t.Helper()
 	var count int
 	if err := fixture.db.Raw(`
-		SELECT count(*) FROM project_asset_postings WHERE source_type = 'chain_effect'
+		SELECT count(*) FROM ledger_postings WHERE source_type = 'chain_effect'
 	`).Row().Scan(&count); err != nil {
 		t.Fatalf("count the chain-effect postings: %v", err)
 	}
@@ -292,7 +292,7 @@ func seedConfirmedTransactionWithoutVisibility(t *testing.T) lateLinkFixture {
 	// History stays 'pending', so the treasury branch is closed and only owned effects post.
 	testutil.SeedCustodyRoot(t, db, metaID, blockchainID, treasuryAddress)
 	mustExec(t, db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path,
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path,
 			created_at, updated_at)
 		VALUES (?, ?, ?, 0, ?, now(), now()), (?, ?, ?, 1, ?, now(), now())`,
 		treasuryWalletID, treasuryAddress, metaID, "m/44'/195'/0'/0/0",
@@ -383,7 +383,7 @@ func TestALateLinkedTransactionIsAlsoNotified(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	linkTransactionToProject(t, fixture)
+	linkTransactionToLedger(t, fixture)
 
 	if err := processor.ProcessNext(
 		t.Context(), fixture.blockchainID, lateLinkStream,
@@ -422,7 +422,7 @@ func TestTheConfirmationEventCarriesWhatMoved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	linkTransactionToProject(t, fixture)
+	linkTransactionToLedger(t, fixture)
 	if err := processor.ProcessNext(
 		t.Context(), fixture.blockchainID, lateLinkStream,
 	); err != nil {

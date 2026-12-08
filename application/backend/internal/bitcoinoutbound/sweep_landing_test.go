@@ -220,7 +220,7 @@ func (f *outboundFixture) postedFor(t *testing.T, txid string) string {
 		                    (posting.amount * 100000000)::bigint), 0)::text || ' sat (' ||
 		       count(*) FILTER (WHERE posting.direction = 'debit') || ' debits, ' ||
 		       count(*) FILTER (WHERE posting.direction = 'credit') || ' credits)'
-		  FROM project_asset_postings posting
+		  FROM ledger_postings posting
 		  JOIN chain_effects effect ON effect.id = posting.chain_effect_id
 		  JOIN chain_events event ON event.id = effect.event_id
 		 WHERE event.tx_id = ?`, txid)

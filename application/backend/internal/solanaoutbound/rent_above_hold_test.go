@@ -14,7 +14,7 @@ func (f *fixture) seedTreasuryWallet(t *testing.T) {
 	metaID := uuid.New()
 	testutil.SeedCustodyRoot(t, f.db, metaID, f.blockchainID, sourcePubkey)
 	mustExec(t, f.db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 0, 'm/44h/501h/0h', now(), now())`, uuid.New(), sourcePubkey, metaID)
 }
 

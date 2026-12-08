@@ -24,7 +24,7 @@ const settledTokenPayout = `
 	       ' holds=' || (SELECT string_agg(purpose || ':' || status, ',' ORDER BY purpose)
 	                       FROM withdrawal_reservations WHERE withdrawal_id = w.id) ||
 	       ' postings=' || COALESCE((SELECT string_agg(role || ':' || trim_scale(amount)::text, ',' ORDER BY role)
-	                                   FROM project_asset_postings WHERE withdrawal_id = w.id), '-') ||
+	                                   FROM ledger_postings WHERE withdrawal_id = w.id), '-') ||
 	       ' events=' || COALESCE((SELECT string_agg(event_type, ',' ORDER BY event_type) FROM outbox_events
 	                                WHERE aggregate_id = w.id::text
 	                                  AND event_type IN ('payout.confirmed', 'payout.failed')), '-')

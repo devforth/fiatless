@@ -46,7 +46,7 @@ export default {
       showIn: { all: false },
     },
     {
-      name: "index",
+      name: "derivation_index",
       type: AdminForthDataTypes.STRING,
       showIn: { all: false },
     },

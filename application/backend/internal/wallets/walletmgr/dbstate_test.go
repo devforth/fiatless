@@ -102,8 +102,11 @@ func TestACustodyRootLandsWithItsMainWallet(t *testing.T) {
 	blockchainID := seedChain(t, db)
 	ctx := context.Background()
 	const treasury = "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7"
-	if _, err := EnsureInit(ctx, repos, blockchainID, treasury, strings.Repeat("m", 300)); err == nil {
-		t.Fatal("a main wallet whose path the column cannot hold was written")
+	// The main wallet is refused after its root is written, in the same statement.
+	mustExec(t, db, `ALTER TABLE wallets ADD CONSTRAINT refuses_this_path CHECK (derivation_path <> 'refused')`)
+	if _, err := EnsureInit(ctx, repos, blockchainID, treasury, "refused"); err == nil ||
+		!strings.Contains(err.Error(), "refuses_this_path") {
+		t.Fatalf("a main wallet the table refuses was written: %v", err)
 	}
 	var roots int64
 	if err := db.Model(&models.WalletMeta{}).Count(&roots).Error; err != nil || roots != 0 {
@@ -117,7 +120,7 @@ func TestACustodyRootLandsWithItsMainWallet(t *testing.T) {
 		t.Fatalf("the next start took root %s (%v), want the one left, %s", metaID, err, left)
 	}
 	var main models.Wallet
-	if err := db.Take(&main, "meta_id = ?", left).Error; err != nil || main.Address != treasury || main.Index != 0 {
+	if err := db.Take(&main, "meta_id = ?", left).Error; err != nil || main.Address != treasury || main.DerivationIndex != 0 {
 		t.Fatalf("its main wallet is %+v (%v)", main, err)
 	}
 }

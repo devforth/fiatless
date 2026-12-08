@@ -92,7 +92,7 @@ func (f *issuedFixture) seedIssuedAccount(t *testing.T) {
 	t.Helper()
 	accountID, auditID := uuid.New(), uuid.New()
 	mustExec(t, f.db, `
-		INSERT INTO project_asset_accounts (
+		INSERT INTO ledger_accounts (
 			id, blockchain_id, chain_asset_id, status, created_at, updated_at
 		) VALUES (?, ?, ?, 'active', now(), now())`,
 		accountID, f.blockchainID, f.issuedAssetID)
@@ -101,12 +101,12 @@ func (f *issuedFixture) seedIssuedAccount(t *testing.T) {
 			id, actor_type, actor_id, action, target_type, target_id,
 			metadata, occurred_at
 		) VALUES (?, 'admin_user', 'operator@example.test',
-			'outbound.balance.adjustment', 'project_asset_account', ?,
+			'outbound.balance.adjustment', 'ledger_account', ?,
 			'{"safe":true}'::jsonb, now())`,
 		auditID, uuid.NewString())
 	mustExec(t, f.db, `
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id,
 			direction, amount, role, source_type, audit_event_id,
 			created_by, effective_at
 		) VALUES (?, ?, ?, ?, 'credit', ?::numeric, 'adjustment',

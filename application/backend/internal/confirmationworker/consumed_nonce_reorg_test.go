@@ -192,7 +192,7 @@ func loadReorgedPayout(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID, hash s
 		SELECT w.status, COALESCE(w.failure_code, '') AS failure_code,
 		       (SELECT count(*) FROM withdrawal_reservations r WHERE r.withdrawal_id = w.id
 		           AND r.status = 'active') AS active_holds,
-		       (SELECT count(*) FROM project_asset_postings p WHERE p.withdrawal_id = w.id) AS postings,
+		       (SELECT count(*) FROM ledger_postings p WHERE p.withdrawal_id = w.id) AS postings,
 		       (SELECT count(*) FROM treasury_incidents i JOIN chain_transactions tx ON tx.id = i.chain_transaction_id
 		         WHERE lower(tx.tx_hash) = lower(?) AND i.kind = 'failed_payout_landed') AS incidents,
 		       COALESCE((SELECT i.amount::text || '/' || (i.chain_asset_id = w.chain_asset_id)::text
@@ -365,7 +365,7 @@ func (lane consumedNonceLane) nameTheTreasuryWallet(t *testing.T) {
 	t.Helper()
 	metaID, treasury := uuid.New(), strings.ToLower(lane.payoutNode.treasury.Hex())
 	testutil.SeedCustodyRoot(t, lane.db, metaID, lane.blockchainID, treasury)
-	testutil.MustExec(t, lane.db, `INSERT INTO wallets (id, address, meta_id, index, derivation_path)
+	testutil.MustExec(t, lane.db, `INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 		VALUES (?, ?, ?, 0, 'm/44''/60''/0''/0/0')`, uuid.New(), treasury, metaID)
 }
 
@@ -423,7 +423,7 @@ func TestAPayoutTheChainFailedRaisesNoLandingIncident(t *testing.T) {
 	payout := settleAnEIP1559PayoutAs(t, true)
 	metaID := uuid.New()
 	testutil.SeedCustodyRoot(t, payout.db, metaID, payout.lane.blockchainID, payout.lane.sender)
-	testutil.MustExec(t, payout.db, `INSERT INTO wallets (id, address, meta_id, index, derivation_path)
+	testutil.MustExec(t, payout.db, `INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 		VALUES (?, ?, ?, 0, 'm/44''/60''/0''/0/0')`, uuid.New(), payout.lane.sender, metaID)
 	payout.reorg(t, 1)
 	payout.remineAs(t, false)

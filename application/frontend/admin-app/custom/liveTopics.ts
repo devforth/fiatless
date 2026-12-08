@@ -23,7 +23,7 @@ export const TABLE_TOPICS: Readonly<Record<string, readonly LiveTopic[]>> = {
   withdrawals: ["payouts", "balances"],
   internal_moves: ["sweeps"],
   withdrawal_reservations: ["balances"],
-  project_asset_postings: ["balances"],
+  ledger_postings: ["balances"],
   treasury_incidents: ["balances"],
   treasury_funding_gates: ["balances"],
   treasury_funding_refusals: ["balances"],

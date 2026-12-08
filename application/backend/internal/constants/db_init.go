@@ -36,20 +36,20 @@ func InitDatabaseData(ctx context.Context, repos *repositories.Repositories) err
 
 func initCoins(ctx context.Context, repos *repositories.Repositories) error {
 	for _, coin := range Coins {
-		metadata, err := json.Marshal(map[string]any{"rate_sources": coin.RateSources})
+		encoded, err := json.Marshal(coin.RateSources)
 		if err != nil {
 			return err
 		}
-		meta := datatypes.JSON(metadata)
+		rateSources := datatypes.JSON(encoded)
 		c := models.Coin{
-			ID:        coin.CoinID(),
-			Code:      coin.Code,
-			Name:      coin.Name,
-			Symbol:    coin.Symbol,
-			LogoURL:   coin.LogoURL,
-			Meta:      &meta,
-			CreatedAt: time.Now(),
-			UpdatedAt: time.Now(),
+			ID:          coin.CoinID(),
+			Code:        coin.Code,
+			Name:        coin.Name,
+			Symbol:      coin.Symbol,
+			LogoURL:     coin.LogoURL,
+			RateSources: &rateSources,
+			CreatedAt:   time.Now(),
+			UpdatedAt:   time.Now(),
 		}
 
 		existing, err := repos.Coin.GetCoin(ctx, &models.Coin{ID: c.ID})

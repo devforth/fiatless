@@ -1,6 +1,8 @@
 package testutil
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,46 +11,22 @@ import (
 	"strings"
 
 	"gorm.io/gorm"
+
+	"fiatless/internal/migrate"
 )
 
-func applyMigrations(db *gorm.DB) error {
+// The schema as a deploy's fiatless migrate builds it, less the runner's bookkeeping: tests write their own version
+// row, and no test reads which definitions were applied.
+func applyMigrations(db *gorm.DB, dsn string) error {
 	dir, err := migrationsDir()
 	if err != nil {
 		return err
 	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return fmt.Errorf("read migrations dir %s: %w", dir, err)
+	var out bytes.Buffer
+	if err := migrate.Main(context.Background(), nil, &out, []string{"-database", dsn, "-path", dir}); err != nil {
+		return fmt.Errorf("fiatless migrate: %w\n%s", err, out.String())
 	}
-
-	var upFiles []string
-	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), ".up.sql") {
-			upFiles = append(upFiles, e.Name())
-		}
-	}
-	if err := sortMigrationNames(upFiles); err != nil {
-		return err
-	}
-
-	// golang-migrate creates this before any migration runs, and a later migration GRANTs on it; no version row is inserted.
-	if err := db.Exec(`CREATE TABLE IF NOT EXISTS public.schema_migrations (
-		version bigint NOT NULL PRIMARY KEY,
-		dirty boolean NOT NULL
-	)`).Error; err != nil {
-		return fmt.Errorf("create the golang-migrate version table: %w", err)
-	}
-
-	for _, name := range upFiles {
-		sqlBytes, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			return fmt.Errorf("read migration %s: %w", name, err)
-		}
-		if err := db.Exec(string(sqlBytes)).Error; err != nil {
-			return fmt.Errorf("apply migration %s: %w", name, err)
-		}
-	}
-	return nil
+	return db.Exec(`TRUNCATE public.schema_migrations; DROP TABLE IF EXISTS public.schema_definitions`).Error
 }
 
 func sortMigrationNames(names []string) error {

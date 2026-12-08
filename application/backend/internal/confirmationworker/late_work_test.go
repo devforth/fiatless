@@ -3,13 +3,10 @@ package confirmationworker
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"fiatless/internal/testutil"
 	"fiatless/internal/treasurycustody"
 
 	"github.com/google/uuid"
@@ -31,13 +28,13 @@ func TestEachChangeThatGivesAConfirmedTransactionLateWorkQueuesIt(t *testing.T) 
 		{
 			name: "a Bitcoin sweep's treasury link",
 			before: func(t *testing.T, f lateLinkFixture) (uuid.UUID, string) {
-				linkTransactionToProject(t, f)
+				linkTransactionToLedger(t, f)
 				return f.sweepTreasuryCredit(t), f.treasuryAddress
 			},
 			after: func(t *testing.T, f lateLinkFixture, _ uuid.UUID) {
 				mustExec(t, f.db, `ALTER TABLE bitcoin_sweep_transaction_links
-					DROP CONSTRAINT bitcoin_sweep_transaction_links_run_id_fkey,
-					DROP CONSTRAINT bitcoin_sweep_transaction_links_sweep_intent_id_fkey`)
+					DROP CONSTRAINT fk_bitcoin_sweep_transaction_links_run,
+					DROP CONSTRAINT fk_bitcoin_sweep_transaction_links_sweep_intent`)
 				mustExec(t, f.db, `
 					INSERT INTO bitcoin_sweep_transaction_links (id, run_id, sweep_intent_id, chain_transaction_id,
 						blockchain_id, tx_hash, address, is_treasury, linked_by, linked_at, created_at)
@@ -49,7 +46,7 @@ func TestEachChangeThatGivesAConfirmedTransactionLateWorkQueuesIt(t *testing.T) 
 		{
 			name: "a naming of the customer's effect",
 			before: func(t *testing.T, f lateLinkFixture) (uuid.UUID, string) {
-				linkTransactionToProject(t, f)
+				linkTransactionToLedger(t, f)
 				mustExec(t, f.db, `UPDATE chain_effects SET wallet_id = NULL WHERE id = ?`, f.ownedEffectID)
 				return f.ownedEffectID, f.depositAddress
 			},
@@ -65,7 +62,7 @@ func TestEachChangeThatGivesAConfirmedTransactionLateWorkQueuesIt(t *testing.T) 
 		{
 			name: "a late observed event at the inclusion block",
 			before: func(t *testing.T, f lateLinkFixture) (uuid.UUID, string) {
-				linkTransactionToProject(t, f)
+				linkTransactionToLedger(t, f)
 				return uuid.New(), f.depositAddress
 			},
 			after: func(t *testing.T, f lateLinkFixture, effect uuid.UUID) {
@@ -91,7 +88,7 @@ func TestEachChangeThatGivesAConfirmedTransactionLateWorkQueuesIt(t *testing.T) 
 		{
 			name: "an observed event re-anchored at the inclusion block",
 			before: func(t *testing.T, f lateLinkFixture) (uuid.UUID, string) {
-				linkTransactionToProject(t, f)
+				linkTransactionToLedger(t, f)
 				return f.staleObservation(t), f.depositAddress
 			},
 			after: func(t *testing.T, f lateLinkFixture, effect uuid.UUID) {
@@ -125,56 +122,6 @@ func TestEachChangeThatGivesAConfirmedTransactionLateWorkQueuesIt(t *testing.T) 
 				t.Fatalf("the effect at %s never posted after the change: nothing queued its transaction", address)
 			}
 		})
-	}
-}
-
-// Migration 120 queues what may hold late work on the day it applies, or that work would never be read: a confirmed
-// transaction with an owned effect nobody posted is queued; one whose own effects are all posted is not.
-func TestTheMigrationQueuesTheLateWorkItFinds(t *testing.T) {
-	t.Parallel()
-	raw, err := os.ReadFile(filepath.Join(testutil.MigrationsDir(t), "120_the_idle_tail_reads_only_what_changed.up.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, backfill, found := strings.Cut(string(raw), "-- Every transaction that may hold late work now")
-	backfill, _, cut := strings.Cut(backfill, "\nGRANT ")
-	if !found || !cut || !strings.Contains(backfill, "INSERT INTO public.late_work_transactions") {
-		t.Fatalf("migration 120's backfill not found:\n%s", backfill)
-	}
-	backfill = backfill[strings.Index(backfill, "INSERT INTO"):]
-
-	f := seedConfirmedTransactionWithoutVisibility(t)
-	processor, err := NewProcessor(f.db, "late-work-backfill")
-	if err != nil {
-		t.Fatal(err)
-	}
-	linkTransactionToProject(t, f)
-	// The day the migration applies: late work, and no queue yet.
-	mustExec(t, f.db, `DELETE FROM late_work_transactions`)
-	mustExec(t, f.db, backfill)
-	if !lateWorkQueued(t, f.db, f.transactionID) {
-		t.Fatal("the backfill did not queue a confirmed transaction with an owned effect nobody posted")
-	}
-	drainLateWork(t, processor, f)
-	if !effectPosted(t, f.db, f.ownedEffectID) {
-		t.Fatal("the backfilled transaction's owned effect never posted")
-	}
-	// Still confirming: the custody evaluation reads its movements from the queue.
-	pending := uuid.New()
-	mustExec(t, f.db, `
-		INSERT INTO chain_transactions (id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
-			inclusion_block_hash, state, succeeded, effective_policy_id, effective_policy_version,
-			required_confirmation_count, current_confirmation_count, remaining_confirmation_count, progress_percent,
-			confirmation_calculated_at, scanner_stale, processed_position, scanner_lag, created_at, updated_at)
-		SELECT ?, blockchain_id, '0x' || repeat('4f', 32), inclusion_block_id, inclusion_position, inclusion_block_hash,
-		       'detected', true, effective_policy_id, effective_policy_version,
-		       required_confirmation_count, 0, required_confirmation_count, 0, now(), false, NULL, 0, now(), now()
-		  FROM chain_transactions WHERE id = ?`, pending, f.transactionID)
-	mustExec(t, f.db, `DELETE FROM late_work_transactions`)
-	mustExec(t, f.db, backfill)
-	if lateWorkQueued(t, f.db, f.transactionID) || !lateWorkQueued(t, f.db, pending) {
-		t.Fatalf("the backfill queued the posted transaction %t and the confirming one %t; want only the second",
-			lateWorkQueued(t, f.db, f.transactionID), lateWorkQueued(t, f.db, pending))
 	}
 }
 
@@ -222,7 +169,7 @@ func drainLateWork(t *testing.T, processor *Processor, f lateLinkFixture) {
 func effectPosted(t *testing.T, db *gorm.DB, effect uuid.UUID) bool {
 	t.Helper()
 	var posted bool
-	if err := db.Raw(`SELECT EXISTS (SELECT 1 FROM project_asset_postings WHERE chain_effect_id = ?)`, effect).
+	if err := db.Raw(`SELECT EXISTS (SELECT 1 FROM ledger_postings WHERE chain_effect_id = ?)`, effect).
 		Row().Scan(&posted); err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +213,7 @@ func TestAChangeQueuedWhileTheIdleTailDropsTheRowQueuesItAgain(t *testing.T) {
 	}{
 		{"a naming", statement(`UPDATE chain_effects SET wallet_id = wallet_id WHERE id = ?`)},
 		{"a visibility row", statement(`
-			INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
+			INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
 			SELECT id, blockchain_id, 'deposit' FROM chain_transactions
 			 WHERE id = (SELECT event.chain_transaction_id FROM chain_effects effect
 			               JOIN chain_events event ON event.id = effect.event_id WHERE effect.id = ?)`)},

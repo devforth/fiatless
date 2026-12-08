@@ -184,17 +184,17 @@ func creditNativeXRP(t *testing.T, db *gorm.DB, networkID uuid.UUID, amount stri
 	t.Helper()
 	if err := db.Exec(`
 		WITH account AS (
-		    INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id, status, created_at, updated_at)
+		    INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status, created_at, updated_at)
 		    SELECT gen_random_uuid(), blockchain_id, id, 'active', now(), now()
 		      FROM chain_assets WHERE blockchain_id = ? AND standard = 'native'
 		    RETURNING id, blockchain_id, chain_asset_id),
 		audit AS (
 		    INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
 		    VALUES (gen_random_uuid(), 'admin_user', 'operator@example.test', 'outbound.balance.adjustment',
-		            'project_asset_account', gen_random_uuid()::text, '{"safe":true}'::jsonb, now())
+		            'ledger_account', gen_random_uuid()::text, '{"safe":true}'::jsonb, now())
 		    RETURNING id)
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount,
 			role, source_type, audit_event_id, created_by, effective_at)
 		SELECT gen_random_uuid(), account.id, account.blockchain_id, account.chain_asset_id, 'credit',
 		       ?::numeric, 'adjustment', 'operator_adjustment', audit.id, 'operator@example.test', now()
@@ -221,7 +221,7 @@ func nativeXRPBalance(t *testing.T, db *gorm.DB, networkID uuid.UUID) (string, b
 		if err != nil {
 			t.Fatalf("build the balance store: %v", err)
 		}
-		records, err := store.GetProjectBalances(context.Background(), networkID)
+		records, err := store.GetLedgerBalances(context.Background(), networkID)
 		if err != nil {
 			t.Fatalf("read the balances: %v", err)
 		}

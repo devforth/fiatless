@@ -1,0 +1,31 @@
+-- Rule: a payout hold is released as paid by another transaction only once the payout is confirmed on the confirmed
+--   transaction that spent its coins and paid its destination.
+-- Mechanism: reject, before the update that releases it.
+-- Without it: a payout's hold could be released while nothing paid it.
+CREATE OR REPLACE FUNCTION public.reject_unproven_paid_elsewhere_release() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+          FROM public.withdrawals AS withdrawal
+          JOIN public.chain_transactions AS spender
+            ON spender.id = withdrawal.chain_transaction_id
+           AND spender.blockchain_id = withdrawal.blockchain_id
+         WHERE withdrawal.id = NEW.withdrawal_id
+           AND withdrawal.status = 'confirmed'
+           AND spender.tx_hash = public.bitcoin_payout_paid_by(withdrawal.id, withdrawal.blockchain_id)) THEN
+        RAISE EXCEPTION 'a payout hold is released as paid by another transaction only once the payout is confirmed on the confirmed transaction that spent its coins and paid its destination the amount'
+            USING ERRCODE = '55000';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+COMMENT ON FUNCTION public.reject_unproven_paid_elsewhere_release() IS
+    'Rule: a payout hold is released as paid by another transaction only once the payout is confirmed on the '
+    'confirmed transaction that spent its coins and paid its destination. Mechanism: reject, before the update that'
+    ' releases it. Without it: a payout''s hold could be released while nothing paid it.';
+
+REVOKE ALL ON FUNCTION public.reject_unproven_paid_elsewhere_release() FROM PUBLIC;

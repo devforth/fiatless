@@ -92,7 +92,7 @@ func TestAReusedAddressAcceptsOnlyTheTRXItStillHolds(t *testing.T) {
 		drain()
 	})
 	var postings []string
-	if err := db.Raw(`SELECT direction || ' ' || trim_scale(amount)::text FROM project_asset_postings
+	if err := db.Raw(`SELECT direction || ' ' || trim_scale(amount)::text FROM ledger_postings
 		WHERE chain_asset_id = ? ORDER BY amount DESC`, nativeID).Scan(&postings).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestAReusedAddressAcceptsOnlyTheTRXItStillHolds(t *testing.T) {
 	if err := db.Raw(`
 		SELECT trim_scale(COALESCE(sum(CASE direction WHEN 'credit' THEN amount ELSE -amount END), 0))::text,
 		       (SELECT trim_scale(sum(amount))::text FROM chain_effects WHERE address = ? AND chain_asset_id = ?)
-		  FROM project_asset_postings WHERE chain_asset_id = ?`, walletAddress, nativeID, nativeID).
+		  FROM ledger_postings WHERE chain_asset_id = ?`, walletAddress, nativeID, nativeID).
 		Row().Scan(&ledgerNet, &held); err != nil {
 		t.Fatal(err)
 	}

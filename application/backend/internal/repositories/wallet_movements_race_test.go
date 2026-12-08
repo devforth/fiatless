@@ -57,7 +57,7 @@ func testTwoWritersOnOneMovement(t *testing.T, first, second, outcome string) {
 		}
 		testutil.SeedCustodyRoot(t, db, meta, network, address)
 		testutil.MustExec(t, db, `
-			INSERT INTO wallets (id, address, meta_id, "index", derivation_path) VALUES (?, ?, ?, 0, 'm/0/0')`,
+			INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path) VALUES (?, ?, ?, 0, 'm/0/0')`,
 			wallet, address, meta)
 		transaction, hash := uuid.New(), fmt.Sprintf("%064x", 0xbace)
 		testutil.MustExec(t, db, `

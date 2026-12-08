@@ -1,0 +1,24 @@
+-- Rule: an effect that changes queues its transaction for the confirmation worker's late pass.
+-- Mechanism: kept total, per statement on chain_effects.
+-- Without it: a corrected effect would never be posted or reversed.
+CREATE OR REPLACE FUNCTION public.queue_late_work_of_effects() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+BEGIN
+    INSERT INTO public.late_work_transactions AS work (chain_transaction_id, blockchain_id)
+    SELECT DISTINCT event.chain_transaction_id, event.blockchain_id
+      FROM changed
+      JOIN public.chain_events AS event ON event.id = changed.event_id AND event.blockchain_id = changed.blockchain_id
+     WHERE event.chain_transaction_id IS NOT NULL
+     ORDER BY 1
+    ON CONFLICT (chain_transaction_id) DO UPDATE SET held = false WHERE work.held;
+    RETURN NULL;
+END;
+$$;
+
+COMMENT ON FUNCTION public.queue_late_work_of_effects() IS
+    'Rule: an effect that changes queues its transaction for the confirmation worker''s late pass. Mechanism: kept '
+    'total, per statement on chain_effects. Without it: a corrected effect would never be posted or reversed.';
+
+REVOKE ALL ON FUNCTION public.queue_late_work_of_effects() FROM PUBLIC;

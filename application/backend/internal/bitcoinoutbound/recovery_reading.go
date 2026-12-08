@@ -123,7 +123,7 @@ const recoveryReadingState = `
 	               WHERE block.blockchain_id = cursor.blockchain_id AND block.status = 'canonical'
 	                 AND block.block_time < hold.opened_at + interval '` + sqlfrag.RecoveryReadMargin + `'
 	               ORDER BY block.position DESC LIMIT 1))
-	   AND NOT EXISTS (SELECT 1 FROM recovery_nonce_readings AS reading
+	   AND NOT EXISTS (SELECT 1 FROM recovery_send_readings AS reading
 	                    WHERE reading.hold_id = hold.id AND reading.blockchain_id = signer.blockchain_id)`
 
 // A page of the treasury's coins of one status past a position, in idx_bitcoin_utxos_address's order: the rest of the
@@ -236,7 +236,7 @@ func (s *Store) ReadRecoveryMempool(
 	}
 	// Only over the coin set the reading began on: history owed now, or a walk completed since, starts it over.
 	if err := db.Exec(`
-		INSERT INTO recovery_nonce_readings (hold_id, blockchain_id)
+		INSERT INTO recovery_send_readings (hold_id, blockchain_id)
 		SELECT state.hold_id, state.blockchain_id FROM (`+recoveryReadingState+`) AS state
 		 WHERE NOT state.owed AND state.walked = ?
 		ON CONFLICT (hold_id, blockchain_id) DO NOTHING`, networkID, at.walked).Error; err != nil {

@@ -51,7 +51,7 @@ func (f sweepFixture) sweepable(t *testing.T, asset uuid.UUID) {
 	t.Helper()
 	mustExec(t, f.db, `
 		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount,
-		       created_by, change_reason)
+		       changed_by, change_reason)
 		VALUES (?, ?, 0.000001, 0, 'tron-sweep-test', 'test')`, asset, f.blockchainID)
 }
 
@@ -86,16 +86,16 @@ func (f sweepFixture) credit(t *testing.T, asset uuid.UUID, amount string) {
 	mustExec(t, f.db, `
 		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at,
 		       created_at)
-		SELECT ?, 'system', 'tron-sweep-test', 'tron.balance.adjust', 'project_asset_account', id::text, '{}'::jsonb,
+		SELECT ?, 'system', 'tron-sweep-test', 'tron.balance.adjust', 'ledger_account', id::text, '{}'::jsonb,
 		       now(), now()
-		  FROM project_asset_accounts WHERE chain_asset_id = ?`, audit, asset)
+		  FROM ledger_accounts WHERE chain_asset_id = ?`, audit, asset)
 	mustExec(t, f.db, `
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 			source_type, audit_event_id, created_by, effective_at, created_at
 		) SELECT gen_random_uuid(), id, blockchain_id, chain_asset_id, 'credit', ?::numeric, 'adjustment',
 		         'operator_adjustment', ?, 'tron-sweep-test', now(), now()
-		    FROM project_asset_accounts WHERE chain_asset_id = ?`, amount, audit, asset)
+		    FROM ledger_accounts WHERE chain_asset_id = ?`, amount, audit, asset)
 }
 
 func (f sweepFixture) recordWallet(t *testing.T, index uint32, path, address string) (uuid.UUID, string) {
@@ -103,7 +103,7 @@ func (f sweepFixture) recordWallet(t *testing.T, index uint32, path, address str
 	wallet := uuid.New()
 	testutil.SeedCustodyRoot(t, f.db, uuid.New(), f.blockchainID, f.signer.Address())
 	mustExec(t, f.db, `
-		INSERT INTO wallets (id, address, "index", derivation_path, meta_id, created_at, updated_at)
+		INSERT INTO wallets (id, address, derivation_index, derivation_path, meta_id, created_at, updated_at)
 		SELECT ?, ?, ?, ?, meta.id, now(), now() FROM wallet_meta AS meta WHERE meta.blockchain_id = ?`,
 		wallet, address, index, path, f.blockchainID)
 	mustExec(t, f.db, `

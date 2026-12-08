@@ -140,7 +140,7 @@ func TestConcurrentManagersBootstrapOneIdentityAndAllocateDistinctWallets(t *tes
 		t.Fatalf("wallet metadata rows = %d, want 1", len(metas))
 	}
 	var mainWallets []models.Wallet
-	if err := db.Where("meta_id = ? AND address = ? AND index = 0", metas[0].ID, mainAddress).Find(&mainWallets).Error; err != nil {
+	if err := db.Where("meta_id = ? AND address = ? AND derivation_index = 0", metas[0].ID, mainAddress).Find(&mainWallets).Error; err != nil {
 		t.Fatalf("load bootstrapped main wallet: %v", err)
 	}
 	if len(mainWallets) != 1 {
@@ -248,18 +248,18 @@ func TestBlockchainScopedMetadataAndWalletLookupWithCollidingAddresses(t *testin
 
 	for _, wallet := range []models.Wallet{
 		{
-			ID:             uuid.New(),
-			Address:        collidingAddress,
-			MetaID:         metaA.ID,
-			Index:          1,
-			DerivationPath: "m/bootstrap-test/1",
+			ID:              uuid.New(),
+			Address:         collidingAddress,
+			MetaID:          metaA.ID,
+			DerivationIndex: 1,
+			DerivationPath:  "m/bootstrap-test/1",
 		},
 		{
-			ID:             uuid.New(),
-			Address:        collidingAddress,
-			MetaID:         metaB.ID,
-			Index:          2,
-			DerivationPath: "m/bootstrap-test/2",
+			ID:              uuid.New(),
+			Address:         collidingAddress,
+			MetaID:          metaB.ID,
+			DerivationIndex: 2,
+			DerivationPath:  "m/bootstrap-test/2",
 		},
 	} {
 		wallet := wallet
@@ -284,7 +284,7 @@ func TestBlockchainScopedMetadataAndWalletLookupWithCollidingAddresses(t *testin
 	}
 
 	var mainWalletCount int64
-	if err := db.Model(&models.Wallet{}).Where("address = ? AND index = 0", mainAddress).Count(&mainWalletCount).Error; err != nil {
+	if err := db.Model(&models.Wallet{}).Where("address = ? AND derivation_index = 0", mainAddress).Count(&mainWalletCount).Error; err != nil {
 		t.Fatalf("count shared-address main wallets: %v", err)
 	}
 	if mainWalletCount != 2 {

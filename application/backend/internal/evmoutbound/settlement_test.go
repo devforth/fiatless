@@ -384,7 +384,7 @@ func assertCanonicalSettlementState(
 		Where("withdrawal_id = ? AND status = 'consumed'", withdrawal.ID).Count(&gotConsumed)
 	fixture.broadcast.db.Model(&WithdrawalReservation{}).
 		Where("withdrawal_id = ? AND status = 'released'", withdrawal.ID).Count(&gotReleased)
-	fixture.broadcast.db.Model(&models.ProjectAssetPosting{}).
+	fixture.broadcast.db.Model(&models.LedgerPosting{}).
 		Where("withdrawal_id = ? AND source_type = 'withdrawal_settlement'", withdrawal.ID).Count(&gotPostings)
 	if gotConsumed != consumed || gotReleased != released || gotPostings != postings {
 		t.Fatalf("settlement counts consumed/released/postings = %d/%d/%d, want %d/%d/%d",

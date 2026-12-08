@@ -19,7 +19,7 @@ import (
 
 const postingGuardOtherSigner = "0xcccccccccccccccccccccccccccccccccccccccc"
 
-func insertPosting(db *gorm.DB, posting models.ProjectAssetPosting) error {
+func insertPosting(db *gorm.DB, posting models.LedgerPosting) error {
 	return db.Omit(clause.Associations).Create(&posting).Error
 }
 
@@ -40,14 +40,14 @@ func TestChainEffectPostingMustMatchTheCanonicalEffect(t *testing.T) {
 		t.Fatalf("load the canonical credit effect: %v", err)
 	}
 
-	posting := func(amount ledger.ExactAmount) models.ProjectAssetPosting {
-		return models.ProjectAssetPosting{
-			ID: uuid.New(), ProjectAssetAccountID: scenario.principalAccount.ID,
+	posting := func(amount ledger.ExactAmount) models.LedgerPosting {
+		return models.LedgerPosting{
+			ID: uuid.New(), LedgerAccountID: scenario.principalAccount.ID,
 			BlockchainID: fixture.BlockchainID, ChainAssetID: fixture.TokenAssetID,
-			Direction:     models.ProjectAssetPostingDirectionCredit,
+			Direction:     models.LedgerPostingDirectionCredit,
 			Amount:        amount,
-			Role:          models.ProjectAssetPostingRoleChainEffect,
-			SourceType:    models.ProjectAssetPostingSourceChainEffect,
+			Role:          models.LedgerPostingRoleChainEffect,
+			SourceType:    models.LedgerPostingSourceChainEffect,
 			ChainEffectID: &effect.ID, CreatedBy: "confirmation-worker",
 			EffectiveAt: time.Now().UTC(),
 		}
@@ -79,13 +79,13 @@ func TestWithdrawalSettlementPostingMustBeADebit(t *testing.T) {
 
 	credited := newOutboundSettlementPosting(
 		scenario.withdrawal, scenario.principalAccount,
-		models.ProjectAssetPostingRolePrincipal, scenario.withdrawal.Amount,
+		models.LedgerPostingRolePrincipal, scenario.withdrawal.Amount,
 	)
-	credited.Direction = models.ProjectAssetPostingDirectionCredit
+	credited.Direction = models.LedgerPostingDirectionCredit
 	refusal := testutil.RequireRefusal(t,
 		insertPosting(db, credited),
 		"23514", "withdrawal settlement requires one confirmed chain transaction debit",
-		"credit a project account for a withdrawal it paid out")
+		"credit a ledger account for a withdrawal it paid out")
 	t.Logf("arm 91 refused from %s", refusal.Where)
 
 	if err := settleOutboundScenario(db, scenario, true, true,
@@ -104,19 +104,19 @@ func TestWithdrawalSettlementNeedsTheWithdrawalTransactionRole(t *testing.T) {
 
 	principal := newOutboundSettlementPosting(
 		scenario.withdrawal, scenario.principalAccount,
-		models.ProjectAssetPostingRolePrincipal, scenario.withdrawal.Amount,
+		models.LedgerPostingRolePrincipal, scenario.withdrawal.Amount,
 	)
 	refusal := testutil.RequireRefusal(t,
 		insertPosting(db, principal),
 		"23514", "withdrawal settlement requires transaction visibility with the withdrawal role",
-		"settle a withdrawal whose transaction its project cannot see")
+		"settle a withdrawal whose transaction its ledger cannot see")
 	t.Logf("arm 101 refused from %s", refusal.Where)
 
 	// Confirming belongs to the control: withdrawals_confirmation_guard refuses it while the row is missing.
-	if err := db.Omit(clause.Associations).Create(&models.ProjectChainTransactionRole{
+	if err := db.Omit(clause.Associations).Create(&models.LedgerChainTransactionRole{
 		ChainTransactionID: scenario.transaction.ID,
 		BlockchainID:       fixture.BlockchainID,
-		Role:               models.ProjectTransactionSourceWithdrawal,
+		Role:               models.LedgerTransactionSourceWithdrawal,
 	}).Error; err != nil {
 		t.Fatalf("link the withdrawal transaction role: %v", err)
 	}
@@ -130,7 +130,7 @@ func TestWithdrawalSettlementNeedsTheWithdrawalTransactionRole(t *testing.T) {
 	}
 }
 
-// seedOutboundSettlementScenario minus the project_chain_transaction_roles row; keep the two in step.
+// seedOutboundSettlementScenario minus the ledger_chain_transaction_roles row; keep the two in step.
 func seedSettlementWithoutTransactionRole(
 	t *testing.T, db *gorm.DB, fixture outboundAssetFixture, succeeded bool,
 ) outboundSettlementScenario {
@@ -185,7 +185,7 @@ func seedSettlementWithoutTransactionRole(
 	}
 	insertOutboundCanonicalEvidence(t, db, scenario, true, true)
 	// A fresh stamp, not `now` above: the withdrawal was created after it,
-	// and withdrawals_check3 wants broadcast_at >= created_at.
+	// and ck_withdrawals_broadcast_not_before_created wants broadcast_at >= created_at.
 	broadcastAt := time.Now().UTC()
 	if err := db.Table("withdrawals").Where("id = ?", withdrawal.ID).Updates(map[string]any{
 		"status": models.WithdrawalStatusBroadcast, "chain_transaction_id": transaction.ID,
@@ -224,7 +224,7 @@ func TestWithdrawalSettlementNeedsTheBoundSigner(t *testing.T) {
 			setSender(postingGuardOtherSigner)
 			principal := newOutboundSettlementPosting(
 				scenario.withdrawal, scenario.principalAccount,
-				models.ProjectAssetPostingRolePrincipal, scenario.withdrawal.Amount,
+				models.LedgerPostingRolePrincipal, scenario.withdrawal.Amount,
 			)
 			refusal := testutil.RequireRefusal(t,
 				insertPosting(db, principal),
@@ -234,7 +234,7 @@ func TestWithdrawalSettlementNeedsTheBoundSigner(t *testing.T) {
 
 			fee := newOutboundSettlementPosting(
 				scenario.withdrawal, scenario.nativeAccount,
-				models.ProjectAssetPostingRoleNetworkFee, scenario.fee,
+				models.LedgerPostingRoleNetworkFee, scenario.fee,
 			)
 			refusal = testutil.RequireRefusal(t,
 				insertPosting(db, fee),
@@ -261,11 +261,11 @@ func TestWithdrawalSettlementNeedsTheNetworksRuntimeIdentity(t *testing.T) {
 		t, db, fixture, fixture.TokenAssetID, "25.123456", "25123456",
 		"0.000021", "21000000000000", "0.001", true, true, true,
 	)
-	for _, posting := range []models.ProjectAssetPosting{
+	for _, posting := range []models.LedgerPosting{
 		newOutboundSettlementPosting(scenario.withdrawal, scenario.principalAccount,
-			models.ProjectAssetPostingRolePrincipal, scenario.withdrawal.Amount),
+			models.LedgerPostingRolePrincipal, scenario.withdrawal.Amount),
 		newOutboundSettlementPosting(scenario.withdrawal, scenario.nativeAccount,
-			models.ProjectAssetPostingRoleNetworkFee, scenario.fee),
+			models.LedgerPostingRoleNetworkFee, scenario.fee),
 	} {
 		testutil.RequireRefusal(t, insertPosting(db, posting),
 			"23514", "withdrawal settlement requires a canonical runtime identity",
@@ -286,9 +286,9 @@ func TestAConfirmedEVMPayoutNeedsASuccessfulReceipt(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := seedOutboundAssetFixtureNamed(t, db, "outbound-evm", "eip155")
 	scenario := seedSettlementWithoutTransactionRole(t, db, fixture, false)
-	if err := db.Omit(clause.Associations).Create(&models.ProjectChainTransactionRole{
+	if err := db.Omit(clause.Associations).Create(&models.LedgerChainTransactionRole{
 		ChainTransactionID: scenario.transaction.ID, BlockchainID: fixture.BlockchainID,
-		Role: models.ProjectTransactionSourceWithdrawal,
+		Role: models.LedgerTransactionSourceWithdrawal,
 	}).Error; err != nil {
 		t.Fatalf("link the withdrawal transaction role: %v", err)
 	}
@@ -324,7 +324,7 @@ func TestWithdrawalFeeNeedsAWellFormedRawFee(t *testing.T) {
 	setRawFee("21000000000000 wei")
 	fee := newOutboundSettlementPosting(
 		scenario.withdrawal, scenario.nativeAccount,
-		models.ProjectAssetPostingRoleNetworkFee, scenario.fee,
+		models.LedgerPostingRoleNetworkFee, scenario.fee,
 	)
 	refusal := testutil.RequireRefusal(t,
 		insertPosting(db, fee),
@@ -355,7 +355,7 @@ func TestRentSettlementArms(t *testing.T) {
 		)
 		rent := newOutboundSettlementPosting(
 			scenario.withdrawal, scenario.nativeAccount,
-			models.ProjectAssetPostingRoleRent, rentAmount,
+			models.LedgerPostingRoleRent, rentAmount,
 		)
 		refusal := testutil.RequireRefusal(t,
 			insertPosting(db, rent),
@@ -374,7 +374,7 @@ func TestRentSettlementArms(t *testing.T) {
 
 		onToken := newOutboundSettlementPosting(
 			scenario.withdrawal, scenario.principalAccount,
-			models.ProjectAssetPostingRoleRent, rentAmount,
+			models.LedgerPostingRoleRent, rentAmount,
 		)
 		refusal := testutil.RequireRefusal(t,
 			insertPosting(db, onToken),
@@ -384,7 +384,7 @@ func TestRentSettlementArms(t *testing.T) {
 
 		onNative := newOutboundSettlementPosting(
 			scenario.withdrawal, scenario.nativeAccount,
-			models.ProjectAssetPostingRoleRent, rentAmount,
+			models.LedgerPostingRoleRent, rentAmount,
 		)
 		refusal = testutil.RequireRefusal(t,
 			insertPosting(db, onNative),
@@ -463,7 +463,7 @@ func TestWithdrawalSettlementNeedsItsConsumedReservation(t *testing.T) {
 
 	principal := newOutboundSettlementPosting(
 		scenario.withdrawal, scenario.principalAccount,
-		models.ProjectAssetPostingRolePrincipal, scenario.withdrawal.Amount,
+		models.LedgerPostingRolePrincipal, scenario.withdrawal.Amount,
 	)
 	refusal := testutil.RequireRefusal(t,
 		insertPosting(db, principal),
@@ -486,14 +486,14 @@ func TestOperatorAdjustmentAuditArmIsTakenByTheForeignKey(t *testing.T) {
 	account := createOutboundAccount(t, db, fixture, fixture.NativeAssetID)
 
 	amount := testutil.MustParseExactAmount("1.5")
-	adjustment := func(auditID uuid.UUID) models.ProjectAssetPosting {
-		return models.ProjectAssetPosting{
-			ID: uuid.New(), ProjectAssetAccountID: account.ID,
+	adjustment := func(auditID uuid.UUID) models.LedgerPosting {
+		return models.LedgerPosting{
+			ID: uuid.New(), LedgerAccountID: account.ID,
 			BlockchainID: account.BlockchainID, ChainAssetID: account.ChainAssetID,
-			Direction:    models.ProjectAssetPostingDirectionCredit,
+			Direction:    models.LedgerPostingDirectionCredit,
 			Amount:       amount,
-			Role:         models.ProjectAssetPostingRoleAdjustment,
-			SourceType:   models.ProjectAssetPostingSourceOperatorAdjustment,
+			Role:         models.LedgerPostingRoleAdjustment,
+			SourceType:   models.LedgerPostingSourceOperatorAdjustment,
 			AuditEventID: &auditID, CreatedBy: "operator@example.test",
 			EffectiveAt: time.Now().UTC(),
 		}
@@ -501,7 +501,7 @@ func TestOperatorAdjustmentAuditArmIsTakenByTheForeignKey(t *testing.T) {
 
 	testutil.RequireRefusal(t,
 		insertPosting(db, adjustment(uuid.New())),
-		"23503", "project_asset_postings_audit_event_id_fkey",
+		"23503", "fk_ledger_postings_audit_event",
 		"adjust a balance citing an audit event that does not exist")
 
 	if err := insertPosting(db, adjustment(
@@ -518,15 +518,15 @@ func TestReversalMustInvertItsOriginal(t *testing.T) {
 	account := createOutboundAccount(t, db, fixture, fixture.NativeAssetID)
 	original := creditOutboundAccount(t, db, account, testutil.MustParseExactAmount("4"))
 
-	reversal := func(amount ledger.ExactAmount) models.ProjectAssetPosting {
+	reversal := func(amount ledger.ExactAmount) models.LedgerPosting {
 		auditID := createOutboundAudit(t, db, "outbound.balance.reversal")
-		return models.ProjectAssetPosting{
-			ID: uuid.New(), ProjectAssetAccountID: account.ID,
+		return models.LedgerPosting{
+			ID: uuid.New(), LedgerAccountID: account.ID,
 			BlockchainID: account.BlockchainID, ChainAssetID: account.ChainAssetID,
-			Direction:    models.ProjectAssetPostingDirectionDebit,
+			Direction:    models.LedgerPostingDirectionDebit,
 			Amount:       amount,
-			Role:         models.ProjectAssetPostingRoleReversal,
-			SourceType:   models.ProjectAssetPostingSourceReversal,
+			Role:         models.LedgerPostingRoleReversal,
+			SourceType:   models.LedgerPostingSourceReversal,
 			AuditEventID: &auditID, ReversesPostingID: &original.ID,
 			CreatedBy: "operator@example.test", EffectiveAt: time.Now().UTC(),
 		}
@@ -556,23 +556,88 @@ func TestUnreachablePostingSourceArmsAreTheTableCheck(t *testing.T) {
 
 	adjustmentRole := newOutboundSettlementPosting(
 		scenario.withdrawal, scenario.principalAccount,
-		models.ProjectAssetPostingRolePrincipal, scenario.withdrawal.Amount,
+		models.LedgerPostingRolePrincipal, scenario.withdrawal.Amount,
 	)
-	adjustmentRole.Role = models.ProjectAssetPostingRoleAdjustment
+	adjustmentRole.Role = models.LedgerPostingRoleAdjustment
 	testutil.RequireRefusal(t,
 		insertPosting(db, adjustmentRole),
-		"23514", "ck_project_asset_postings_source",
+		"23514", "ck_ledger_postings_source",
 		"settle a withdrawal under a role the CASE has no branch for")
 
 	err := db.Exec(`
-		INSERT INTO project_asset_postings
-		    (id, project_asset_account_id, blockchain_id, chain_asset_id, direction,
+		INSERT INTO ledger_postings
+		    (id, ledger_account_id, blockchain_id, chain_asset_id, direction,
 		     amount, role, source_type, created_by, effective_at)
 		VALUES (?, ?, ?, ?, 'credit', 1, 'adjustment', 'mystery_source',
 		        'posting-guard-test', now())
 	`, uuid.New(), scenario.nativeAccount.ID, fixture.BlockchainID,
 		fixture.NativeAssetID).Error
 	testutil.RequireRefusal(t, err,
-		"23514", "ck_project_asset_postings_source",
+		"23514", "ck_ledger_postings_source",
 		"post from a source the CASE has no branch for")
+}
+
+// Each account family's fee sender proof: the bound signer's own address, case-folded on EVM alone, never a missing one.
+func TestEachAccountFamilyProvesItsFeeSenderByItsOwnSpelling(t *testing.T) {
+	t.Parallel()
+	db := testutil.NewPostgresDB(t)
+	for _, c := range []struct {
+		family, sender, signer string
+		want                   bool
+	}{
+		{"evm", "0xAbCd00", "0xabcd00", true},
+		{"evm", "0xabcd00", "0xabcd01", false},
+		{"tron", "TAbcd", "TAbcd", true},
+		{"tron", "TAbcd", "Tabcd", false},
+		{"solana", "Abcd", "Abcd", true},
+		{"solana", "Abcd", "abcd", false},
+		{"xrpl", "rAbcd", "rAbcd", true},
+		{"xrpl", "rAbcd", "rabcd", false},
+	} {
+		var proved, unbound bool
+		if err := db.Raw(`SELECT public.`+c.family+`_withdrawal_fee_sender_proved(?, ?)`, c.sender, c.signer).
+			Scan(&proved).Error; err != nil {
+			t.Fatalf("%s proves %s against %s: %v", c.family, c.sender, c.signer, err)
+		}
+		if proved != c.want {
+			t.Errorf("%s proves a fee sent by %s for the signer %s: %v, want %v", c.family, c.sender, c.signer, proved,
+				c.want)
+		}
+		if err := db.Raw(`SELECT public.`+c.family+`_withdrawal_fee_sender_proved(?, NULL)`, c.sender).
+			Scan(&unbound).Error; err != nil || unbound {
+			t.Errorf("%s proves a fee sent by %s with no bound signer: %v, %v", c.family, c.sender, unbound, err)
+		}
+	}
+}
+
+// The fee posting's family dispatch fails closed: a namespace with no sender proof of its own proves no sender, even
+// one that reads as the bound signer.
+func TestAFeeOnAFamilyWithNoSenderProofIsRefused(t *testing.T) {
+	t.Parallel()
+	db := testutil.NewPostgresDB(t)
+	fixture := seedOutboundAssetFixture(t, db)
+	scenario := seedOutboundSettlementScenario(
+		t, db, fixture, fixture.TokenAssetID, "25.123456", "25123456",
+		"0.000021", "21000000000000", "0.001", true, true, true,
+	)
+	fee := newOutboundSettlementPosting(
+		scenario.withdrawal, scenario.nativeAccount, models.LedgerPostingRoleNetworkFee, scenario.fee,
+	)
+	judge := func(namespace string) error {
+		return db.Exec(`
+			SELECT public.validate_withdrawal_fee_posting(
+			           jsonb_populate_record(NULL::public.ledger_postings, jsonb_build_object(
+			               'withdrawal_id', ?::uuid, 'blockchain_id', ?::uuid, 'chain_asset_id', ?::uuid,
+			               'amount', ?::numeric)),
+			           'confirmed', NULL, spend.id, spend.fee, spend.raw_fee, spend.sender_address, ?, ?)
+			  FROM chain_transactions AS spend WHERE spend.id = ?`,
+			*fee.WithdrawalID, fee.BlockchainID, fee.ChainAssetID, fee.Amount.String(), namespace,
+			outboundSettlementSigner, scenario.transaction.ID).Error
+	}
+	if err := judge("eip155"); err != nil {
+		t.Fatalf("judge the EVM fee of the bound signer's transaction: %v", err)
+	}
+	testutil.RequireRefusal(t, judge("cosmos"),
+		"23514", "fee settlement requires a bound-signer confirmed or protocol-failed receipt",
+		"settle a fee on a network whose family has no sender proof")
 }

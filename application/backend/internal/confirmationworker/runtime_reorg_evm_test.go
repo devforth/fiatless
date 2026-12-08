@@ -222,7 +222,7 @@ func seedEVMNetwork(
 		INSERT INTO confirmation_policy_heads (blockchain_id, policy_id, policy_version, created_at)
 		VALUES (?, ?, 1, now() - interval '2 minutes')`, blockchainID, policyID)
 
-	confirmationworker.SeedProjectAssetAccount(t, db, blockchainID, assetID, "evm-reorg-test")
+	confirmationworker.SeedLedgerAccount(t, db, blockchainID, assetID, "evm-reorg-test")
 	seedHealthyEVMCheckpoint(t, db, node, blockchainID)
 	return blockchainID, assetID
 }

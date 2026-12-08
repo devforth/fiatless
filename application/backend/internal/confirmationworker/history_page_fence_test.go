@@ -187,7 +187,7 @@ func (f evmCustomers) tokenRoots(t *testing.T, transactionID uuid.UUID) (roots i
 	if err := f.db.Raw(`
 		SELECT count(*) FILTER (WHERE posting.reverses_posting_id IS NULL),
 		       trim_scale(COALESCE(sum(CASE posting.direction WHEN 'credit' THEN posting.amount ELSE -posting.amount END), 0))::text
-		  FROM project_asset_postings AS posting
+		  FROM ledger_postings AS posting
 		  JOIN chain_effects AS effect ON effect.id = posting.chain_effect_id
 		  JOIN chain_events AS event ON event.id = effect.event_id
 		 WHERE event.chain_transaction_id = ? AND effect.chain_asset_id = ? AND effect.kind <> 'fee'`,

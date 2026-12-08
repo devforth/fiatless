@@ -570,7 +570,7 @@ func setFrozen(t *testing.T, fixture preparationFixture, assetID uuid.UUID, froz
 		status, reason = "frozen", "operator_frozen"
 	}
 	if err := fixture.db.Exec(`
-		UPDATE project_asset_accounts SET status = ?, status_reason_code = ?,
+		UPDATE ledger_accounts SET status = ?, status_reason_code = ?,
 		       lock_version = lock_version + 1, updated_at = clock_timestamp()
 		 WHERE blockchain_id = ? AND chain_asset_id = ?`,
 		status, reason, fixture.blockchainID, assetID).Error; err != nil {
@@ -585,7 +585,7 @@ func freezeOnClaim(t *testing.T, fixture preparationFixture) (stop func()) {
 		CREATE FUNCTION test_freeze_on_claim() RETURNS trigger
 		LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 		BEGIN
-			UPDATE project_asset_accounts
+			UPDATE ledger_accounts
 			   SET status = 'frozen', status_reason_code = 'operator_frozen',
 			       lock_version = lock_version + 1, updated_at = clock_timestamp()
 			 WHERE chain_asset_id = NEW.chain_asset_id AND status = 'active';
@@ -644,8 +644,8 @@ func TestAnEVMPayoutFrozenAfterItsClaimIsRequeuedAndWaits(t *testing.T) {
 		cycle(t, worker, 1)
 		stop()
 		for _, when := range []string{"requeued", "while frozen"} {
-			if got := payoutState(t, fixture, withdrawalID); got != "queued/0/project_account_frozen/0/0" {
-				t.Fatalf("%s = %s, want queued/0/project_account_frozen/0/0", when, got)
+			if got := payoutState(t, fixture, withdrawalID); got != "queued/0/ledger_account_frozen/0/0" {
+				t.Fatalf("%s = %s, want queued/0/ledger_account_frozen/0/0", when, got)
 			}
 			due()
 			cycle(t, worker, 1)

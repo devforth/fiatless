@@ -16,7 +16,7 @@ import (
 var totalsTriggers = []string{
 	"chain_effects_count_address_balances", "chain_effects_uncount_address_balances",
 	"chain_effects_move_address_balance", "chain_events_count_address_balances",
-	"project_asset_postings_treasury_balance", "deposit_gap_incidents_uncount_treasury",
+	"ledger_postings_treasury_balance", "deposit_gap_incidents_uncount_treasury",
 	"chain_signer_bindings_recount_treasury", "chain_signer_bindings_recount_moved_treasury",
 	"chain_runtime_identities_recount_treasury", "chain_runtime_identities_recount_moved_treasury",
 	"chain_effects_owe_deposit_credits", "chain_effects_owe_changed_deposit_credits",
@@ -33,14 +33,14 @@ var totalsTriggers = []string{
 	"chain_runtime_identities_recount_wallet_movements", "chain_runtime_identities_recount_moved_wallet_movements",
 	"chain_transactions_queue_landings", "chain_transactions_requeue_landings", "chain_transactions_forget_landings",
 	"signed_transaction_intents_queue_landings", "bitcoin_sweep_intents_queue_landings",
-	"project_asset_postings_settle_landings", "bitcoin_sweep_transaction_links_settle_landings",
-	"project_chain_transaction_roles_settle_landings",
+	"ledger_postings_settle_landings", "bitcoin_sweep_transaction_links_settle_landings",
+	"ledger_chain_transaction_roles_settle_landings",
 }
 
 // Every table the checks below read, the kept totals first.
 var custodyTotalsTables = []string{
 	"chain_address_balances", "treasury_posted_balances", "unswept_deposit_credits", "chain_effects", "chain_events",
-	"chain_transactions", "project_asset_postings", "deposit_gap_incidents", "chain_signer_bindings",
+	"chain_transactions", "ledger_postings", "deposit_gap_incidents", "chain_signer_bindings",
 	"chain_runtime_identities", "deposit_wallets", "chain_sweep_policies", "withdrawals", "sweep_verdicts",
 }
 
@@ -51,10 +51,10 @@ var keptRowChecks = []struct {
 	tables []string
 }{
 	{"-- Payout landings the kept list", []string{"unsettled_payout_landings", "signed_transaction_intents",
-		"withdrawals.kind", "chain_transactions", "project_asset_postings"}},
+		"withdrawals.kind", "chain_transactions", "ledger_postings"}},
 	{"-- Consolidation landings the kept list", []string{"unlinked_sweep_landings", "bitcoin_sweep_intents",
 		"bitcoin_sweep_transaction_links", "signed_transaction_intents", "withdrawals.kind",
-		"project_chain_transaction_roles", "chain_transactions"}},
+		"ledger_chain_transaction_roles", "chain_transactions"}},
 	{"-- Movements whose kept row", []string{"wallet_movements", "wallets", "wallet_meta", "chain_runtime_identities",
 		"chain_effects", "chain_events", "chain_transactions"}},
 }

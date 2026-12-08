@@ -15,13 +15,12 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 // Every field is public registry data, so the body doubles as the audit row.
 function coinRequestFromRecord(record: Record<string, unknown>) {
   const text = (field: string) => (typeof record[field] === "string" ? (record[field] as string) : "");
-  const meta = record.meta;
   return {
     code: text("code"),
     name: text("name"),
     symbol: text("symbol"),
     logo_url: text("logo_url"),
-    rate_sources: isRecord(meta) && isRecord(meta.rate_sources) ? meta.rate_sources : {},
+    rate_sources: isRecord(record.rate_sources) ? record.rate_sources : {},
   };
 }
 
@@ -83,7 +82,7 @@ export default {
     defaultSort: { columnName: "symbol", direction: "asc" },
     showFieldGroups: [
       { groupName: "Asset", columns: ["name", "symbol"] },
-      { groupName: "Price sources", columns: ["meta"] },
+      { groupName: "Price sources", columns: ["rate_sources"] },
       { groupName: "Identifiers", columns: ["id", "code", "logo_url"] },
     ],
   },
@@ -100,6 +99,7 @@ export default {
       name: "code",
       label: "Code",
       type: AdminForthDataTypes.STRING,
+      maxLength: 100, // ck_coins_code_length
       required: true,
       isUnique: true,
       editingNote: { create: "Lowercase, 1–64 chars (a–z, 0–9, - _). Permanent." },
@@ -108,12 +108,14 @@ export default {
     {
       name: "name",
       type: AdminForthDataTypes.STRING,
+      maxLength: 255, // ck_coins_name_length
       required: true,
       showIn: { list: false },
     },
     {
       name: "symbol",
       type: AdminForthDataTypes.STRING,
+      maxLength: 50, // ck_coins_symbol_length
       required: true,
       showIn: { list: false },
     },
@@ -125,7 +127,7 @@ export default {
       showIn: { list: false },
     },
     {
-      name: "meta",
+      name: "rate_sources",
       label: "Price sources",
       type: AdminForthDataTypes.JSON,
       // Must show on create, or AdminForth refuses the value as "restricted from creation".

@@ -3,8 +3,6 @@ package schemaupgrade
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -84,7 +82,7 @@ func seedBalanceFixture(t *testing.T, namespace, reference, walletAddress string
 	f.walletID = uuid.New()
 	testutil.SeedCustodyRoot(t, db, metaID, blockchainID, walletAddress)
 	mustExec(t, db, `
-		INSERT INTO wallets (id, address, meta_id, index, derivation_path)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 		VALUES (?, ?, ?, 0, 'm/44h/0h/0h/0/0')`, f.walletID, walletAddress, metaID)
 	return f
 }
@@ -445,72 +443,6 @@ func TestWalletTransactionsCountOnlyNonOrphanedEvents(t *testing.T) {
 	if rows[1].Amount != "0" {
 		t.Errorf("reverted wallet_amount = %s, want 0: a reverted transaction moves nothing", rows[1].Amount)
 	}
-}
-
-func TestVersionTwelvesRollbackRefusesToDestroyMoneyEvidence(t *testing.T) {
-	address := "TBalanceViewRollbackWalletAddress1"
-	f := seedBalanceFixture(t, "tron", "2b6653dc", address)
-	f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", address, "5")
-
-	err := f.db.Transaction(func(tx *gorm.DB) error {
-		return tx.Exec(testutil.ConcatenatedDownMigrationsFrom(t, 12)).Error
-	})
-	requireSQLState(t, err, "55000", "version 12 rollback over a populated database")
-	if err != nil && !strings.Contains(err.Error(), "refusing to roll back the v1 baseline") {
-		t.Errorf("rollback error = %v, want the v1 baseline evidence refusal", err)
-	}
-
-	for _, view := range []string{"wallet_asset_balances", "wallet_transactions"} {
-		var exists bool
-		if err := f.db.Raw(
-			`SELECT to_regclass('public.' || ?) IS NOT NULL`, view,
-		).Scan(&exists).Error; err != nil {
-			t.Fatal(err)
-		}
-		if !exists {
-			t.Errorf("the refused rollback dropped public.%s anyway", view)
-		}
-	}
-}
-
-// prove-reversible cannot see this: its up-one recreates the view before the dump.
-func TestVersionTwelvesDownRestoresVersionElevensViewVerbatim(t *testing.T) {
-	eleven := balanceViewDeclaration(t, "11_operator_console_reads_wallet_asset_balances.up.sql")
-	twelve := balanceViewDeclaration(t, "12_wallet_balances_report_chain_time_and_transactions.down.sql")
-
-	if eleven != twelve {
-		t.Errorf("version 12's down does not restore version 11's view verbatim.\n"+
-			"version 11 installed:\n%s\n\nversion 12's down restores:\n%s", eleven, twelve)
-	}
-}
-
-func TestVersionFifteensDownRestoresVersionTwelvesViewVerbatim(t *testing.T) {
-	twelve := balanceViewDeclaration(t, "12_wallet_balances_report_chain_time_and_transactions.up.sql")
-	fifteen := balanceViewDeclaration(t, "15_wallet_balances_carry_their_coin_code.down.sql")
-
-	if twelve != fifteen {
-		t.Errorf("version 15's down does not restore version 12's view verbatim.\n"+
-			"version 12 installed:\n%s\n\nversion 15's down restores:\n%s", twelve, fifteen)
-	}
-}
-
-// CREATE VIEW through its GRANT: a down restoring one without the other leaves the console blind.
-func balanceViewDeclaration(t *testing.T, name string) string {
-	t.Helper()
-	const view = "CREATE VIEW public.wallet_asset_balances AS"
-	const grant = "GRANT SELECT ON TABLE public.wallet_asset_balances TO fiatless_admin;"
-
-	body, err := os.ReadFile(filepath.Join(testutil.MigrationsDir(t), name))
-	if err != nil {
-		t.Fatalf("read %s: %v", name, err)
-	}
-	start := strings.Index(string(body), view)
-	end := strings.Index(string(body), grant)
-	if start < 0 || end < start {
-		t.Fatalf("%s: no %q ... %q block; a down that replaces this view must restore both",
-			name, view, grant)
-	}
-	return string(body)[start : end+len(grant)]
 }
 
 // The rates join needs coins.code: coins.symbol is not unique, so it could price at another asset's rate.

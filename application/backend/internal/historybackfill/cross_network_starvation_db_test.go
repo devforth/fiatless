@@ -121,7 +121,7 @@ func (f *enrollmentFixture) seedWalletOn(
 	walletID := uuid.New()
 	address := fmt.Sprintf("0x%040x", f.index)
 	mustCreate(t, f.db, &models.Wallet{
-		ID: walletID, Address: address, MetaID: network.metaID, Index: f.index,
+		ID: walletID, Address: address, MetaID: network.metaID, DerivationIndex: f.index,
 		DerivationPath: fmt.Sprintf("m/44'/60'/0'/0/%d", f.index),
 	})
 	addressCopy, typeCopy := address, "evm_hex"

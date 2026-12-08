@@ -20,14 +20,14 @@ func TestAnEIP155PaymentsPageProbesTheWalletsByIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustExec(t, f.db, `
-		INSERT INTO wallets (id, address, meta_id, index, derivation_path)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 		SELECT gen_random_uuid(), '0x' || upper(left(md5(i::text), 8)) || md5(i::text), ?, i + 10, 'm/44h/60h/0h/0/' || i
 		  FROM generate_series(1, 100000) AS i`, metaID)
 	for range 100 {
 		payment := f.transfer(t, strings.ToLower(f.depositAddress), "1", "0x9990000000000000000000000000000000000789")
 		mustExec(t, f.db, `UPDATE chain_effects SET wallet_id = ? WHERE event_id = ?`, f.depositWalletID, payment.eventID)
 		mustExec(t, f.db, `
-			INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
+			INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
 			VALUES (?, ?, 'deposit', now()) ON CONFLICT DO NOTHING`, payment.transactionID, f.blockchainID)
 	}
 	mustExec(t, f.db, `ANALYZE`)

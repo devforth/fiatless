@@ -26,18 +26,18 @@ func reverseFunding(t *testing.T, db *gorm.DB, assetID uuid.UUID) {
 	auditID := uuid.New()
 	testutil.MustExec(t, db, `
 		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
-		SELECT ?, 'system', 'confirmation-worker', 'ledger.chain_effects.reversed', 'project_asset_account',
-		       funding.project_asset_account_id::text, '{}'::jsonb, clock_timestamp()
-		  FROM project_asset_postings AS funding
+		SELECT ?, 'system', 'confirmation-worker', 'ledger.chain_effects.reversed', 'ledger_account',
+		       funding.ledger_account_id::text, '{}'::jsonb, clock_timestamp()
+		  FROM ledger_postings AS funding
 		 WHERE funding.chain_asset_id = ? AND funding.source_type = 'operator_adjustment'`, auditID, assetID)
 	testutil.MustExec(t, db, `
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount,
 			role, source_type, reverses_posting_id, audit_event_id, created_by, effective_at, created_at)
-		SELECT ?, funding.project_asset_account_id, funding.blockchain_id, funding.chain_asset_id, 'debit',
+		SELECT ?, funding.ledger_account_id, funding.blockchain_id, funding.chain_asset_id, 'debit',
 		       funding.amount, 'reversal', 'reversal', funding.id, ?, 'confirmation-worker',
 		       clock_timestamp(), clock_timestamp()
-		  FROM project_asset_postings AS funding
+		  FROM ledger_postings AS funding
 		 WHERE funding.chain_asset_id = ? AND funding.source_type = 'operator_adjustment'`,
 		uuid.New(), auditID, assetID)
 }
@@ -96,12 +96,12 @@ func chargeSweepFee(t *testing.T, fixture preparationFixture, fee string) {
 	}
 	createModel(t, fixture.db, &effect)
 	testutil.MustExec(t, fixture.db, `
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount,
 			role, source_type, chain_effect_id, created_by, effective_at, created_at)
 		SELECT ?, account.id, account.blockchain_id, account.chain_asset_id, 'debit', ?::numeric,
 		       'network_fee', 'chain_effect', ?, 'confirmation-worker', clock_timestamp(), clock_timestamp()
-		  FROM project_asset_accounts AS account
+		  FROM ledger_accounts AS account
 		 WHERE account.blockchain_id = ? AND account.chain_asset_id = ?`,
 		uuid.New(), amount.String(), effect.ID, fixture.blockchainID, fixture.nativeAssetID)
 }
@@ -113,7 +113,7 @@ func seedNeverSentReconciliation(t *testing.T, short func(preparationFixture)) r
 	short(fixture)
 	refusal := fixture.store.WithCanonicalSendAuthorization(t.Context(),
 		prepared.canonicalSendRequest(fixture.blockchainID), func(context.Context) error {
-			t.Fatal("the authorization let a short project's first send out")
+			t.Fatal("the authorization let a short ledger's first send out")
 			return nil
 		})
 	if refusal == nil {
@@ -135,8 +135,8 @@ func seedNeverSentReconciliation(t *testing.T, short func(preparationFixture)) r
 func resolveRefusedCase(t *testing.T, fixture reconciliationFixture) error {
 	t.Helper()
 	_, err := ops.ResolveCase(t.Context(), fixture.db, ops.ResolveCaseRequest{
-		CaseID: fixture.caseID, Outcome: ops.CaseResolved, Code: "project_funded",
-		Operator: "owner@example.test", Reason: "the project's shortfall is covered",
+		CaseID: fixture.caseID, Outcome: ops.CaseResolved, Code: "ledger_funded",
+		Operator: "owner@example.test", Reason: "the ledger's shortfall is covered",
 	})
 	return err
 }
@@ -153,8 +153,8 @@ func requireOnlyPayoutBytes(t *testing.T, node *fakeOutboundNode, prepared Prepa
 	}
 }
 
-// CR-4: bytes a node was once given are public, so a short project ledger no longer holds back their re-send.
-func TestBytesANodeWasGivenGoOutAgainWhateverTheProjectsLedger(t *testing.T) {
+// CR-4: bytes a node was once given are public, so a short ledger no longer holds back their re-send.
+func TestBytesANodeWasGivenGoOutAgainWhateverTheLedgerHolds(t *testing.T) {
 	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	node := evictionNode(reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes()))
@@ -182,9 +182,9 @@ func TestBytesANodeWasGivenGoOutAgainWhateverTheProjectsLedger(t *testing.T) {
 	}
 }
 
-// CR-4 and CR-2: bytes no node was given wait while the project is short or frozen, named for why and refunded;
+// CR-4 and CR-2: bytes no node was given wait while the ledger is short or frozen, named for why and refunded;
 // past the bound the case parks under that name and the lane sends them, so the network is held only that long.
-func TestAProjectRefusalOfBytesNeverSentIsNamedThenParksAndTheyGoOut(t *testing.T) {
+func TestALedgerRefusalOfBytesNeverSentIsNamedThenParksAndTheyGoOut(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
 		name  string
@@ -193,10 +193,10 @@ func TestAProjectRefusalOfBytesNeverSentIsNamedThenParksAndTheyGoOut(t *testing.
 	}{
 		{"a credit a reorg took back", func(fixture preparationFixture) {
 			reverseFunding(t, fixture.db, fixture.tokenAssetID)
-		}, projectInsolventCode},
+		}, ledgerInsolventCode},
 		{"a sweep's fee charged past its hold", func(fixture preparationFixture) {
 			chargeSweepFee(t, fixture, "1")
-		}, projectInsolventCode},
+		}, ledgerInsolventCode},
 		{"a reorg case froze the network's account", func(fixture preparationFixture) {
 			setFrozen(t, fixture, fixture.nativeAssetID, true)
 		}, outbound.AccountFrozenCode},
@@ -250,7 +250,7 @@ func TestAProjectRefusalOfBytesNeverSentIsNamedThenParksAndTheyGoOut(t *testing.
 }
 
 // Neither the scanner's back-pressure nor an admission the payout's own rows refuse ever parks a case.
-func TestOnlyTheProjectsRefusalsParkACase(t *testing.T) {
+func TestOnlyTheLedgersRefusalsParkACase(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
 		name  string
@@ -315,7 +315,7 @@ func TestAFirstSendRefusedForAFreezeNamesIt(t *testing.T) {
 		TransactionSigner: testWallet(t, strings.Repeat("1", 64)),
 		db:                fixture.db, blockchainID: fixture.blockchainID, done: make(chan error, 1),
 		write: func(tx *gorm.DB) error {
-			return tx.Exec(`UPDATE project_asset_accounts SET status = 'frozen', status_reason_code = 'operator_frozen',
+			return tx.Exec(`UPDATE ledger_accounts SET status = 'frozen', status_reason_code = 'operator_frozen',
 				lock_version = lock_version + 1, updated_at = clock_timestamp()
 				WHERE blockchain_id = ? AND chain_asset_id = ?`, fixture.blockchainID, fixture.nativeAssetID).Error
 		},
@@ -362,14 +362,14 @@ func TestAParkedRefusalReplaysExactly(t *testing.T) {
 	}
 	for replay := 1; replay <= 2; replay++ {
 		if err := fixture.store.DeferReconciliationRebroadcast(
-			t.Context(), prepared, time.Second, projectInsolventCode, 0,
+			t.Context(), prepared, time.Second, ledgerInsolventCode, 0,
 		); err != nil {
 			t.Fatalf("park, call %d: %v", replay, err)
 		}
 	}
 	if state := loadSpikeCase(t, fixture); state.Status != "operator_attention" || state.Attention == nil ||
-		*state.Attention != projectInsolventCode || state.AttemptCount != 1 {
-		t.Fatalf("the case is %v, want it parked on %s with the claim's attempt", state, projectInsolventCode)
+		*state.Attention != ledgerInsolventCode || state.AttemptCount != 1 {
+		t.Fatalf("the case is %v, want it parked on %s with the claim's attempt", state, ledgerInsolventCode)
 	}
 	if err := fixture.store.DeferReconciliationRebroadcast(
 		t.Context(), prepared, time.Second, outbound.AccountFrozenCode, 0,
@@ -395,9 +395,9 @@ func TestTheSchemaRefundsARefusedSendOnlyUnderItsOwnRecordedRefusal(t *testing.T
 	}{
 		"the scanner":                  {attempt: canonicalSendDeferredCode, refunded: canonicalSendDeferredCode},
 		"an admission":                 {attempt: canonicalSendNotAdmittedCode, refunded: canonicalSendNotAdmittedCode},
-		"a shortfall":                  {attempt: projectInsolventCode, refunded: projectInsolventCode},
+		"a shortfall":                  {attempt: ledgerInsolventCode, refunded: ledgerInsolventCode},
 		"a freeze":                     {attempt: outbound.AccountFrozenCode, refunded: outbound.AccountFrozenCode},
-		"another refusal than its own": {attempt: canonicalSendDeferredCode, refunded: projectInsolventCode, refused: true},
+		"another refusal than its own": {attempt: canonicalSendDeferredCode, refunded: ledgerInsolventCode, refused: true},
 		"a code that is no refusal": {attempt: reconciliationObservedMismatchCode,
 			refunded: reconciliationObservedMismatchCode, refused: true},
 	} {

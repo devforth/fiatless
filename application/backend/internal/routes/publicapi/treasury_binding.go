@@ -224,9 +224,9 @@ func (h *TreasuryBindingHandler) startOverPreview(r *http.Request, network uuid.
 		  LEFT JOIN coins AS coin ON coin.id = asset.coin_id
 		 CROSS JOIN LATERAL (
 		       SELECT COALESCE((SELECT trim_scale(sum(balance.posted))::text
-		                          FROM project_asset_accounts AS account
-		                          JOIN project_asset_account_balances AS balance
-		                            ON balance.project_asset_account_id = account.id
+		                          FROM ledger_accounts AS account
+		                          JOIN ledger_account_balances AS balance
+		                            ON balance.ledger_account_id = account.id
 		                         WHERE account.chain_asset_id = asset.id), '0') AS ledger,
 		              COALESCE((SELECT trim_scale(custody.treasury_balance)::text FROM treasury_custody AS custody
 		                         WHERE custody.chain_asset_id = asset.id), '0') AS at_treasury,

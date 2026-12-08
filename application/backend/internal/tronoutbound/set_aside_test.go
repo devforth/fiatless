@@ -144,7 +144,7 @@ func TestATransientFailureNeverCountsTowardSettingAPayoutAside(t *testing.T) {
 			END IF;
 			RETURN NULL;
 		END $$`)
-	mustExec(t, f.db, `CREATE CONSTRAINT TRIGGER test_transient_settlement AFTER INSERT ON project_asset_postings
+	mustExec(t, f.db, `CREATE CONSTRAINT TRIGGER test_transient_settlement AFTER INSERT ON ledger_postings
 		NOT DEFERRABLE FOR EACH ROW EXECUTE FUNCTION test_transient_settlement()`)
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
 		for pass := 0; pass <= quarantine.Threshold; pass++ {
@@ -153,7 +153,7 @@ func TestATransientFailureNeverCountsTowardSettingAPayoutAside(t *testing.T) {
 				t.Fatalf("pass %d = %v, want the serialization failure", pass, err)
 			}
 		}
-		mustExec(t, f.db, `DROP TRIGGER test_transient_settlement ON project_asset_postings`)
+		mustExec(t, f.db, `DROP TRIGGER test_transient_settlement ON ledger_postings`)
 		if err := worker.SettleNext(context.Background()); err != nil {
 			t.Fatalf("settle once the database answers: %v", err)
 		}
@@ -222,7 +222,7 @@ func TestASettlementTheLedgerKeepsRefusingIsSetAsideAndTheOthersSettle(t *testin
 			"counting/1/"+outbound.SettlementRefusedCode+" SQLSTATE 23514" {
 			t.Fatalf("after the door the poison is %s, want a new run", got)
 		}
-		mustExec(t, f.db, `DROP TRIGGER test_refuse_settlement ON project_asset_postings`)
+		mustExec(t, f.db, `DROP TRIGGER test_refuse_settlement ON ledger_postings`)
 		if err := settle(worker); err != nil {
 			t.Fatalf("settle the repaired payout: %v", err)
 		}

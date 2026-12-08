@@ -83,7 +83,7 @@ func DepositAddresses(networkID uuid.UUID, prefix string) func(context.Context, 
 			return "", err
 		}
 		address := fmt.Sprintf("%s%d", prefix, issued.LastIndex)
-		return address, tx.Exec(`INSERT INTO wallets (id, address, "index", derivation_path, meta_id, created_at, updated_at)
+		return address, tx.Exec(`INSERT INTO wallets (id, address, derivation_index, derivation_path, meta_id, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, now(), now())`, walletID, address, issued.LastIndex,
 			fmt.Sprintf("m/test/%d", issued.LastIndex), issued.ID).Error
 	}

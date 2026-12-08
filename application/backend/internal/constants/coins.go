@@ -15,7 +15,7 @@ type Coin struct {
 	Name        string
 	Symbol      string
 	LogoURL     string
-	RateSources map[string]string // seed only; runtime reads coins.meta.rate_sources
+	RateSources map[string]string // seed only; runtime reads coins.rate_sources
 }
 
 func (c Coin) CoinID() uuid.UUID {

@@ -26,8 +26,8 @@ var immutableTables = map[string]string{
 	"history_backfill_job_assets":             "history backfill job asset snapshots are immutable",
 	"outbound_canonical_reorg_account_fences": "outbound canonical reorg ownership links are append-only",
 	"outbound_canonical_reorg_posting_links":  "outbound canonical reorg ownership links are append-only",
-	"project_asset_postings":                  "project asset postings are append-only",
-	"project_chain_transaction_roles":         "project transaction visibility links are immutable",
+	"ledger_postings":                         "ledger postings are append-only",
+	"ledger_chain_transaction_roles":          "ledger transaction visibility links are immutable",
 	"signed_transaction_intents":              "signed transaction identity and bytes are immutable",
 }
 

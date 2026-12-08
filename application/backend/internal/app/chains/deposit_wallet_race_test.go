@@ -89,7 +89,7 @@ func TestTwoRacingWalletCreationsNeverShareAnIndex(t *testing.T) {
 	}
 	var indexes []int64
 	if err := db.Raw(`
-		SELECT wallet.index FROM wallets AS wallet JOIN deposit_wallets AS deposit ON deposit.wallet_id = wallet.id
+		SELECT wallet.derivation_index FROM wallets AS wallet JOIN deposit_wallets AS deposit ON deposit.wallet_id = wallet.id
 		 WHERE deposit.blockchain_id = ? ORDER BY 1`, chain.networkID).Scan(&indexes).Error; err != nil {
 		t.Fatal(err)
 	}

@@ -112,7 +112,7 @@ func newAdoptionFixtureFor(t *testing.T, destinationAddress string) adoptionFixt
 		blockchainID, signer.Address(), "m/44'/195'/0'/0/0")
 
 	mustExec(t, db, `
-		INSERT INTO project_asset_accounts (
+		INSERT INTO ledger_accounts (
 			id, blockchain_id, chain_asset_id, status, metadata
 		) VALUES (?, ?, ?, 'active', '{"tron_adoption_test":true}'::jsonb)`,
 		accountID, blockchainID, assetID)
@@ -123,11 +123,11 @@ func newAdoptionFixtureFor(t *testing.T, destinationAddress string) adoptionFixt
 			id, actor_type, actor_id, action, target_type, target_id,
 			metadata, occurred_at, created_at
 		) VALUES (?, 'system', 'tron-adoption-test', 'tron.balance.seed',
-			'project_asset_account', ?, '{}'::jsonb, now(), now())`,
+			'ledger_account', ?, '{}'::jsonb, now(), now())`,
 		auditID, accountID.String())
 	mustExec(t, db, `
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id,
 			direction, amount, role, source_type, audit_event_id,
 			created_by, effective_at, created_at
 		) VALUES (?, ?, ?, ?, 'credit', 100::numeric, 'adjustment',
@@ -502,7 +502,7 @@ func TestLandedAmbiguousSendIsAdoptedByExactHash(t *testing.T) {
 	}
 	var postedFee decimal.Decimal
 	if err := fixture.db.Raw(`
-		SELECT amount FROM project_asset_postings
+		SELECT amount FROM ledger_postings
 		 WHERE withdrawal_id = ? AND role = 'network_fee'
 	`, fixture.withdrawalID).Row().Scan(&postedFee); err != nil {
 		t.Fatalf("read the fee posting: %v", err)

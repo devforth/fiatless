@@ -56,7 +56,7 @@ type ChainTransaction struct {
 	InclusionBlockID           *uuid.UUID `gorm:"type:uuid"`
 	InclusionPosition          *int64
 	InclusionBlockHash         *string
-	State                      ChainTransactionState `gorm:"type:varchar(16)"`
+	State                      ChainTransactionState `gorm:"type:text"`
 	CanonicalityGeneration     int64
 	Succeeded                  *bool
 	EffectivePolicyID          uuid.UUID `gorm:"type:uuid"`

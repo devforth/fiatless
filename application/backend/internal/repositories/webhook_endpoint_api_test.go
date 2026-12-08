@@ -316,7 +316,8 @@ func TestATestEventIsADeliveryLikeAnyOther(t *testing.T) {
 	}
 }
 
-// The spec's maxLength 255 and varchar(255) count characters: 255 two-byte letters are a description, 256 are not.
+// The spec's maxLength 255 and ck_webhook_endpoints_description_length count characters: 255 two-byte letters are
+// a description, 256 are not.
 func TestAWebhookDescriptionIsCountedInCharacters(t *testing.T) {
 	t.Parallel()
 	router := newWebhookAPIRouter(t, testutil.NewPostgresDB(t), webhookAPISigningKey)

@@ -326,7 +326,7 @@ func TestATxidMustBeThisDeploymentsSpelling(t *testing.T) {
 		if err == nil {
 			t.Fatalf("%s txid %q was accepted", name, txid)
 		}
-		if !strings.Contains(err.Error(), "bitcoin_sweep_intents_txid_check") {
+		if !strings.Contains(err.Error(), "ck_bitcoin_sweep_intents_txid_format") {
 			t.Fatalf("%s txid %q was refused for another reason: %v", name, txid, err)
 		}
 	}

@@ -26,7 +26,7 @@ func (f *outboundFixture) openTreasuryBranch(t *testing.T) {
 	}
 	walletID, jobID := uuid.New(), uuid.New()
 	mustExec(t, f.db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 0, 'm/86h/1h/0h/0/0', now(), now())`, walletID, f.treasury, f.walletMetaID)
 	if err := f.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(`
@@ -157,7 +157,7 @@ func (f *outboundFixture) treasuryIncidents(t *testing.T) []treasuryIncidentRow 
 func (f *outboundFixture) branchPostings(t *testing.T, transactionID uuid.UUID) string {
 	t.Helper()
 	return f.scalar(t, `
-		SELECT count(*)::text FROM project_asset_postings posting
+		SELECT count(*)::text FROM ledger_postings posting
 		  JOIN chain_effects effect ON effect.id = posting.chain_effect_id
 		  JOIN chain_events event ON event.id = effect.event_id
 		 WHERE event.chain_transaction_id = ? AND effect.address = ?`, transactionID, f.treasury)
@@ -168,7 +168,7 @@ func (f *outboundFixture) ledgerBalance(t *testing.T) string {
 	t.Helper()
 	return f.scalar(t, `
 		SELECT trim_scale(sum(CASE direction WHEN 'credit' THEN amount ELSE -amount END))::text
-		  FROM project_asset_postings WHERE chain_asset_id = ?`, f.assetID)
+		  FROM ledger_postings WHERE chain_asset_id = ?`, f.assetID)
 }
 
 // Signed before any spend: the payout's coin is reserved by it.
@@ -313,16 +313,16 @@ func TestAnOutsideConsolidationOfCoinsOurSweepReservedNetsToItsFee(t *testing.T)
 		UPDATE chain_effects effect SET wallet_id = wallet.id
 		  FROM wallets wallet, chain_events event
 		 WHERE event.id = effect.event_id AND event.chain_transaction_id = ?
-		   AND wallet.address = effect.address AND wallet."index" > 0`, spend)
+		   AND wallet.address = effect.address AND wallet.derivation_index > 0`, spend)
 	mustExec(t, f.db, `
-		INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
+		INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
 		VALUES (?, ?, 'deposit', now())`, spend, f.blockchainID)
 	f.drainConfirmations(t)
 
 	delta := f.scalar(t, `
 		SELECT COALESCE(trim_scale(sum(CASE posting.direction WHEN 'credit' THEN posting.amount
 		                                                        ELSE -posting.amount END)), 0)::text
-		  FROM project_asset_postings posting
+		  FROM ledger_postings posting
 		  JOIN chain_effects effect ON effect.id = posting.chain_effect_id
 		  JOIN chain_events event ON event.id = effect.event_id
 		 WHERE event.chain_transaction_id = ?`, spend)
@@ -435,9 +435,9 @@ func (f *outboundFixture) landVersion(
 		UPDATE chain_effects effect SET wallet_id = wallet.id
 		  FROM wallets wallet, chain_events event
 		 WHERE event.id = effect.event_id AND event.chain_transaction_id = ?
-		   AND wallet.address = effect.address AND wallet."index" > 0`, landed)
+		   AND wallet.address = effect.address AND wallet.derivation_index > 0`, landed)
 	mustExec(t, f.db, `
-		INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
+		INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
 		VALUES (?, ?, 'deposit', now())`, landed, f.blockchainID)
 	mustExec(t, f.db, `
 		UPDATE chain_sync_checkpoints SET next_position = 100, observed_position = 99 WHERE blockchain_id = ?`,

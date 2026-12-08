@@ -17,7 +17,7 @@ func (f adoptionFixture) setFrozen(t *testing.T, assetID uuid.UUID, frozen bool)
 		status, reason = "frozen", "operator_frozen"
 	}
 	mustExec(t, f.db, `
-		UPDATE project_asset_accounts SET status = ?, status_reason_code = ?,
+		UPDATE ledger_accounts SET status = ?, status_reason_code = ?,
 		       lock_version = lock_version + 1, updated_at = clock_timestamp()
 		 WHERE blockchain_id = ? AND chain_asset_id = ?`, status, reason, f.blockchainID, assetID)
 }
@@ -29,7 +29,7 @@ func freezeOnClaim(t *testing.T, db *gorm.DB) (stop func()) {
 		CREATE FUNCTION test_freeze_on_claim() RETURNS trigger
 		LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 		BEGIN
-			UPDATE project_asset_accounts
+			UPDATE ledger_accounts
 			   SET status = 'frozen', status_reason_code = 'operator_frozen',
 			       lock_version = lock_version + 1, updated_at = clock_timestamp()
 			 WHERE chain_asset_id = NEW.chain_asset_id AND status = 'active';
@@ -90,8 +90,8 @@ func TestATronPayoutFrozenAfterItsClaimIsReleasedAndWaits(t *testing.T) {
 		}
 		stop()
 		f.cycle(t, worker, 1)
-		if got := f.text(t, payoutRow, f.withdrawalID); got != "queued/0/-/project_account_frozen/0" {
-			t.Fatalf("while frozen = %s, want queued/0/-/project_account_frozen/0", got)
+		if got := f.text(t, payoutRow, f.withdrawalID); got != "queued/0/-/ledger_account_frozen/0" {
+			t.Fatalf("while frozen = %s, want queued/0/-/ledger_account_frozen/0", got)
 		}
 		f.setFrozen(t, f.assetID, false)
 		f.cycle(t, worker, 1)

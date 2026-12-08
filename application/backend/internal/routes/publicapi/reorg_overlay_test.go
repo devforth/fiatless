@@ -44,7 +44,7 @@ func TestPublicAPIWithdrawalReorgOverlayReadsReorged(t *testing.T) {
 func TestPublicAPIFrozenBalanceIsTransparentButNotSpendable(t *testing.T) {
 	networkID := uuid.New()
 	assetID := uuid.New()
-	store := &fakePublicAPIStore{balances: []repositories.ExternalProjectBalanceRecord{{
+	store := &fakePublicAPIStore{balances: []repositories.ExternalLedgerBalanceRecord{{
 		NetworkID: networkID, ChainAssetID: assetID,
 		Confirmed: testutil.MustParseExactAmount("123.456"),
 		Held:      testutil.MustParseExactAmount("23.456"),

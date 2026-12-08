@@ -32,7 +32,7 @@ const (
 	depositKeyMismatchCode = outbound.DepositKeyMismatchCode
 )
 
-// The project's native account can still hold the sweep's fee ceiling: else it waits unclaimed.
+// The ledger's native account can still hold the sweep's fee ceiling: else it waits unclaimed.
 var sweepFeeHoldable = ` AND COALESCE((SELECT holdable.atomic FROM (` +
 	sqlfrag.NativeHoldable("account.blockchain_id = withdrawal.blockchain_id") +
 	`) AS holdable), 0) >= withdrawal.max_fee_atomic`
@@ -100,7 +100,7 @@ func (s *Store) dueSweeps(ctx context.Context, networkIDs []uuid.UUID, reorgDept
 		   AND withdrawal.attempt_count < withdrawal.max_attempts
 		   AND `+quarantine.Filter("withdrawal.id", "", quarantine.Payout)+`
 		   AND NOT EXISTS (
-		       SELECT 1 FROM active_evm_address_lanes AS lane
+		       SELECT 1 FROM active_address_lanes AS lane
 		        WHERE lane.blockchain_id = withdrawal.blockchain_id
 		          AND lane.address = lower(withdrawal.source_address))`+
 		outbound.ClaimedKinds("withdrawal", true)+toppedUp+sweepFeeHoldable+`

@@ -318,7 +318,7 @@ func confirmOnSpender(tx *gorm.DB, withdrawalID uuid.UUID, payout spentPayout, s
 			return fmt.Errorf("the payout changed while it was settled: %d withdrawal", moved.RowsAffected)
 		}
 	}
-	if err := outbound.LinkWithdrawalProjectRole(tx, "Bitcoin", withdrawalID, spender, payout.BlockchainID, now); err != nil {
+	if err := outbound.LinkWithdrawalLedgerRole(tx, "Bitcoin", withdrawalID, spender, payout.BlockchainID, now); err != nil {
 		return err
 	}
 	confirmed := tx.Exec(`
@@ -338,8 +338,8 @@ func confirmOnSpender(tx *gorm.DB, withdrawalID uuid.UUID, payout spentPayout, s
 // already: posted (one posting an effect, by index), or at or below a Count's pin.
 func postSpenderTreasuryMovement(tx *gorm.DB, spender uuid.UUID, operator string) (int64, error) {
 	posted := tx.Exec(`
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount,
 			role, source_type, chain_effect_id, created_by, effective_at, created_at)
 		SELECT gen_random_uuid(), account.id, effect.blockchain_id, effect.chain_asset_id,
 		       CASE WHEN effect.amount < 0 THEN 'debit' ELSE 'credit' END, abs(effect.amount),
@@ -351,7 +351,7 @@ func postSpenderTreasuryMovement(tx *gorm.DB, spender uuid.UUID, operator string
 		  JOIN chain_effects AS effect ON effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
 		  JOIN chain_signer_bindings AS treasury
 		    ON treasury.blockchain_id = effect.blockchain_id AND treasury.main_address = effect.address
-		  JOIN project_asset_accounts AS account
+		  JOIN ledger_accounts AS account
 		    ON account.blockchain_id = effect.blockchain_id AND account.chain_asset_id = effect.chain_asset_id
 		 WHERE spender.id = ?
 		   AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')

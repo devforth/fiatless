@@ -54,7 +54,7 @@ func seedMoveNetwork(t *testing.T, network treasuryNetwork, protocol string) *mo
 func (m *moveFixture) swept(t *testing.T, asset uuid.UUID) {
 	t.Helper()
 	mustExec(t, m.db, `
-		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, created_by, change_reason)
+		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, changed_by, change_reason)
 		VALUES (?, ?, 1, 'move-test', 'test')`, asset, m.blockchainID)
 }
 
@@ -240,7 +240,7 @@ func (m *moveFixture) visibleAtIngest(t *testing.T, transactionID uuid.UUID, eff
 	t.Helper()
 	if slices.ContainsFunc(effects, func(effect treasuryEffect) bool { return effect.wallet != nil }) {
 		mustExec(t, m.db, `
-			INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
+			INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
 			VALUES (?, ?, 'deposit')`, transactionID, m.blockchainID)
 	}
 }
@@ -257,7 +257,7 @@ func (m *moveFixture) confirm(t *testing.T) {
 func (m *moveFixture) roles(t *testing.T, transactionID uuid.UUID) []string {
 	t.Helper()
 	var roles []string
-	if err := m.db.Raw(`SELECT role FROM project_chain_transaction_roles WHERE chain_transaction_id = ? ORDER BY role`,
+	if err := m.db.Raw(`SELECT role FROM ledger_chain_transaction_roles WHERE chain_transaction_id = ? ORDER BY role`,
 		transactionID).Scan(&roles).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +283,7 @@ func (m *moveFixture) count(t *testing.T, query string, args ...any) int64 {
 }
 
 func (m *moveFixture) postings(t *testing.T) int64 {
-	return m.count(t, `SELECT count(*) FROM project_asset_postings WHERE blockchain_id = ?`, m.blockchainID)
+	return m.count(t, `SELECT count(*) FROM ledger_postings WHERE blockchain_id = ?`, m.blockchainID)
 }
 
 func requireAmount(t *testing.T, what string, got decimal.Decimal, want string) {
@@ -357,7 +357,7 @@ func TestANativeSweepMovesTheLedgerByItsFeeAlone(t *testing.T) {
 			}; !slices.Equal(got, want) {
 				t.Fatalf("the sweep's postings = %q, want each leg and the fee once: %q", got, want)
 			}
-			if settled := m.count(t, `SELECT count(*) FROM project_asset_postings WHERE source_type = 'withdrawal_settlement'`); settled != 0 {
+			if settled := m.count(t, `SELECT count(*) FROM ledger_postings WHERE source_type = 'withdrawal_settlement'`); settled != 0 {
 				t.Fatalf("%d settlement postings, want none: an internal move posts from its effects", settled)
 			}
 			if status, linked := m.status(t, sweep); status != "confirming" || linked == nil || *linked != landed {
@@ -516,7 +516,7 @@ func TestACountWaitsForAnInternalMovesRole(t *testing.T) {
 
 	// Its lane links the role as it settles.
 	mustExec(t, m.db, `
-		INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role) VALUES (?, ?, 'sweep')`,
+		INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role) VALUES (?, ?, 'sweep')`,
 		landed, m.blockchainID)
 	var counted bool
 	if err := m.db.Raw(`

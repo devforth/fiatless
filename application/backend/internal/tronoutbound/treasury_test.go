@@ -183,7 +183,7 @@ func (f adoptionFixture) seedTRC20Payout(t *testing.T) trc20Payout {
 			jsonb_build_object('contract_address', ?::text), 1, 'active', true, true, 0)`,
 		payout.assetID, f.blockchainID, coinID, "tron:trc20:"+payout.contract, payout.contract)
 	mustExec(t, f.db, `
-		INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id, status, metadata)
+		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status, metadata)
 		VALUES (?, ?, ?, 'active', '{"tron_treasury_test":true}'::jsonb)`,
 		accountID, f.blockchainID, payout.assetID)
 	mustExec(t, f.db, `
@@ -191,10 +191,10 @@ func (f adoptionFixture) seedTRC20Payout(t *testing.T) trc20Payout {
 			id, actor_type, actor_id, action, target_type, target_id,
 			metadata, occurred_at, created_at
 		) VALUES (?, 'system', 'tron-treasury-test', 'tron.balance.seed',
-			'project_asset_account', ?, '{}'::jsonb, now(), now())`, auditID, accountID.String())
+			'ledger_account', ?, '{}'::jsonb, now(), now())`, auditID, accountID.String())
 	mustExec(t, f.db, `
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id,
 			direction, amount, role, source_type, audit_event_id,
 			created_by, effective_at, created_at
 		) VALUES (?, ?, ?, ?, 'credit', 1000::numeric, 'adjustment',
@@ -236,21 +236,21 @@ func (f adoptionFixture) setLedger(t *testing.T, assetID uuid.UUID, amount strin
 			id, actor_type, actor_id, action, target_type, target_id,
 			metadata, occurred_at, created_at
 		) SELECT ?, 'system', 'tron-treasury-test', 'tron.balance.adjust',
-			'project_asset_account', id::text, '{}'::jsonb, now(), now()
-		  FROM project_asset_accounts WHERE chain_asset_id = ?`, auditID, assetID)
+			'ledger_account', id::text, '{}'::jsonb, now(), now()
+		  FROM ledger_accounts WHERE chain_asset_id = ?`, auditID, assetID)
 	mustExec(t, f.db, `
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id,
 			direction, amount, role, source_type, audit_event_id,
 			created_by, effective_at, created_at
 		)
 		SELECT gen_random_uuid(), account.id, account.blockchain_id, account.chain_asset_id,
 		       'debit', posted.total - ?::numeric,
 		       'adjustment', 'operator_adjustment', ?, 'tron-treasury-test', now(), now()
-		  FROM project_asset_accounts AS account
+		  FROM ledger_accounts AS account
 		 CROSS JOIN LATERAL (
 		       SELECT sum(CASE WHEN direction = 'credit' THEN amount ELSE -amount END) AS total
-		         FROM project_asset_postings WHERE project_asset_account_id = account.id) AS posted
+		         FROM ledger_postings WHERE ledger_account_id = account.id) AS posted
 		 WHERE account.chain_asset_id = ?`, amount, auditID, assetID)
 }
 
@@ -697,11 +697,11 @@ func (f adoptionFixture) holdNetworkFee(t *testing.T, withdrawalID uuid.UUID, su
 	testutil.WithTriggersDisabled(t, f.db, "withdrawal_reservations", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO withdrawal_reservations (
-				id, withdrawal_id, project_asset_account_id, blockchain_id, chain_asset_id, purpose, generation,
+				id, withdrawal_id, ledger_account_id, blockchain_id, chain_asset_id, purpose, generation,
 				amount, status, withdrawal_fencing_token, reservation_token, reserved_by)
 			SELECT gen_random_uuid(), ?, account.id, account.blockchain_id, account.chain_asset_id, 'network_fee', 1,
 			       ?::numeric, 'active', 1, gen_random_uuid(), 'tron-sweep-test'
-			  FROM project_asset_accounts AS account WHERE account.blockchain_id = ? AND account.chain_asset_id = ?`,
+			  FROM ledger_accounts AS account WHERE account.blockchain_id = ? AND account.chain_asset_id = ?`,
 			withdrawalID, amount, f.blockchainID, f.assetID)
 	})
 }

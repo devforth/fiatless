@@ -112,7 +112,7 @@ func seedNetwork(t *testing.T, network family) *fixture {
 	metaID := uuid.New()
 	testutil.SeedCustodyRoot(t, db, metaID, f.networkID, network.treasury)
 	testutil.MustExec(t, db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 0, 'm/44h/0h/0h/0/0', now(), now()), (?, ?, ?, 1, 'm/44h/0h/0h/0/1', now(), now())`,
 		uuid.New(), network.treasury, metaID, uuid.New(), network.ours, metaID)
 	return f

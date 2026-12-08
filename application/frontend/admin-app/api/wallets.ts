@@ -49,7 +49,7 @@ const WALLETS_WHERE = {
 } as const;
 // A column list, not a statement: the Go plan test plans every static literal that starts with SELECT.
 const WALLETS_COLUMNS = `w.id, CASE WHEN $3::boolean THEN w.address END AS address, activity.last_activity_at,
-  CASE WHEN d.id IS NOT NULL THEN d.history_sync_status WHEN w."index" = 0 THEN m.history_sync_status END AS history_sync_status,
+  CASE WHEN d.id IS NOT NULL THEN d.history_sync_status WHEN w.derivation_index = 0 THEN m.history_sync_status END AS history_sync_status,
   b.id AS blockchain_id, b.name AS chain_name, b.network, family.name AS family_name, family.logo_url`;
 const WALLETS_COUNT = `SELECT count(*)::int AS total, count(DISTINCT b.id)::int AS chain_count ${WALLETS_JOINS}`;
 const WALLETS_CHAINS = `SELECT DISTINCT b.id, b.name, b.network ${WALLETS_JOINS} ORDER BY b.name, b.network`;

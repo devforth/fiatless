@@ -24,7 +24,7 @@ func seedWalkedTreasury(t *testing.T, fixture *enrollmentFixture, walkedAt int64
 	mainWalletID := uuid.New()
 	mustCreate(t, fixture.db, &models.Wallet{
 		ID: mainWalletID, Address: "0x" + strings.Repeat("33", 20), MetaID: fixture.metaID,
-		Index: 0, DerivationPath: "m/44'/60'/0'/0/0",
+		DerivationIndex: 0, DerivationPath: "m/44'/60'/0'/0/0",
 	})
 	tokenID, decimals := uuid.New(), 6
 	contract := "0x" + strings.Repeat("7a", 20)

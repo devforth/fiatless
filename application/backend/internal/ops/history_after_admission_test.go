@@ -169,8 +169,8 @@ func seedAdmissionNetwork(t *testing.T, family admissionFamily) admissionNetwork
 	metaID, treasuryID, depositID := uuid.New(), uuid.New(), uuid.New()
 	testutil.SeedCustodyRoot(t, db, metaID, blockchainID, family.treasury)
 	for index, row := range []models.Wallet{
-		{ID: treasuryID, Address: family.treasury, MetaID: metaID, Index: 0, DerivationPath: "m/44'/0'/0'/0/0"},
-		{ID: depositID, Address: family.customer, MetaID: metaID, Index: 1, DerivationPath: "m/44'/0'/0'/0/1"},
+		{ID: treasuryID, Address: family.treasury, MetaID: metaID, DerivationIndex: 0, DerivationPath: "m/44'/0'/0'/0/0"},
+		{ID: depositID, Address: family.customer, MetaID: metaID, DerivationIndex: 1, DerivationPath: "m/44'/0'/0'/0/1"},
 	} {
 		if err := db.Omit(clause.Associations).Create(&row).Error; err != nil {
 			t.Fatalf("seed wallet %d: %v", index, err)

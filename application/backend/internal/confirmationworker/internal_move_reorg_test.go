@@ -136,12 +136,12 @@ func (m *moveFixture) requireQuiet(t *testing.T, withdrawalID, transactionID uui
 		withdrawalID.String()); told != 0 {
 		t.Fatalf("%d events announce the internal move, want none", told)
 	}
-	if frozen := m.count(t, `SELECT count(*) FROM project_asset_accounts WHERE blockchain_id = ? AND status <> 'active'`,
+	if frozen := m.count(t, `SELECT count(*) FROM ledger_accounts WHERE blockchain_id = ? AND status <> 'active'`,
 		m.blockchainID); frozen != 0 {
 		t.Fatalf("%d accounts are not active after the move's reorg, want none frozen", frozen)
 	}
 	if withdrawal := m.count(t, `
-		SELECT count(*) FROM project_chain_transaction_roles WHERE chain_transaction_id = ? AND role = 'withdrawal'`,
+		SELECT count(*) FROM ledger_chain_transaction_roles WHERE chain_transaction_id = ? AND role = 'withdrawal'`,
 		transactionID); withdrawal != 0 {
 		t.Fatal("the move's transaction reads as a withdrawal")
 	}

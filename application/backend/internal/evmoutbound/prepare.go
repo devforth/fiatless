@@ -141,11 +141,11 @@ func (s *Store) PrepareSignedAttempt(
 		}
 		principalAccountID, ok := accounts[execution.ChainAssetID]
 		if !ok && !execution.Sweep() {
-			return errors.New("active project principal asset account is unavailable")
+			return errors.New("active ledger principal asset account is unavailable")
 		}
 		feeAccountID, ok := accounts[execution.NativeChainAssetID]
 		if !ok {
-			return errors.New("active project native fee account is unavailable")
+			return errors.New("active ledger native fee account is unavailable")
 		}
 
 		prepared = PreparedSignedAttempt{
@@ -341,7 +341,7 @@ func lockPreparationAccounts(tx *gorm.DB, execution Execution) (map[uuid.UUID]uu
 	var rows []accountRow
 	result := tx.Raw(`
 		SELECT id, chain_asset_id, status
-		  FROM project_asset_accounts
+		  FROM ledger_accounts
 		 WHERE blockchain_id = ?
 		   AND chain_asset_id IN (?, ?)
 		 ORDER BY id
@@ -423,7 +423,7 @@ func lockPreparationAdmission(tx *gorm.DB, execution Execution) error {
 	if err := tx.Raw(`
 		SELECT EXISTS (
 			SELECT 1
-			  FROM active_evm_address_lanes AS lane
+			  FROM active_address_lanes AS lane
 			 WHERE lane.blockchain_id = ?
 			   AND lane.address = ?
 			   AND (lane.owner_kind <> 'withdrawal' OR lane.owner_id <> ?)
@@ -448,7 +448,7 @@ func insertPreparationReservation(
 ) error {
 	result := tx.Exec(`
 		INSERT INTO withdrawal_reservations (
-			id, withdrawal_id, project_asset_account_id,
+			id, withdrawal_id, ledger_account_id,
 			blockchain_id, chain_asset_id, purpose, generation,
 			amount, status, withdrawal_fencing_token,
 			reservation_token, reserved_by

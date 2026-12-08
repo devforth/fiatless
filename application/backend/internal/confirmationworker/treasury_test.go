@@ -45,7 +45,7 @@ func TestAnOutsideCreditToTheTreasuryPostsOnceAndBecomesAvailable(t *testing.T) 
 		t.Fatalf("a payout could not reserve against the posted credit: %v", err)
 	}
 	testutil.RequireRefusal(t, f.reserve(t, "10"), "23514",
-		"insufficient confirmed project asset balance for reservation", "reserve beyond the credit")
+		"insufficient confirmed ledger balance for reservation", "reserve beyond the credit")
 }
 
 func TestAnOutsideDebitPostsAndRaisesOneIncidentAfterTheGateOpenedAndNoneForTheBacklog(t *testing.T) {
@@ -145,7 +145,7 @@ func TestTheMixedTransactionLeavesTheWebhookPayloadAndTransactionAmountsAsBefore
 		{address: f.network.treasury, amount: "2"},
 	}})
 	mustExec(t, f.db, `
-		INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
+		INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
 		VALUES (?, ?, 'deposit', now())`, mixed, f.blockchainID)
 	f.drain(t)
 
@@ -328,7 +328,7 @@ func TestAMoveWithOurOtherAddressPostsItsSideOnlyWhereTheLedgerTracksIt(t *testi
 			t.Fatalf("a payout could not reserve the recovered 99: %v", err)
 		}
 		testutil.RequireRefusal(t, f.reserve(t, "1"), "23514",
-			"insufficient confirmed project asset balance for reservation", "reserve beyond the recovered 99")
+			"insufficient confirmed ledger balance for reservation", "reserve beyond the recovered 99")
 	})
 
 	t.Run("a tracked address to the treasury nets to the fee", func(t *testing.T) {
@@ -516,8 +516,8 @@ func TestOurAddressesSideIsReversedAndReappliedLikeTheTreasurys(t *testing.T) {
 		var reversed []string
 		if err := f.db.Raw(`
 			SELECT effect.address || ' ' || reversal.direction || ' ' || trim_scale(reversal.amount)::text
-			  FROM project_asset_postings reversal
-			  JOIN project_asset_postings original ON original.id = reversal.reverses_posting_id
+			  FROM ledger_postings reversal
+			  JOIN ledger_postings original ON original.id = reversal.reverses_posting_id
 			  JOIN chain_effects effect ON effect.id = original.chain_effect_id
 			  JOIN chain_events event ON event.id = effect.event_id
 			 WHERE event.chain_transaction_id = ? ORDER BY effect.effect_index`, move).Scan(&reversed).Error; err != nil {
@@ -618,7 +618,7 @@ func TestAnOpenAssetKeepsPostingWhileItsTreasuryIsRewalked(t *testing.T) {
 				t.Fatalf("a payout could not reserve what the treasury holds: %v", err)
 			}
 			testutil.RequireRefusal(t, f.reserve(t, "1"), "23514",
-				"insufficient confirmed project asset balance for reservation", "reserve money that left")
+				"insufficient confirmed ledger balance for reservation", "reserve money that left")
 		})
 	}
 }
@@ -722,7 +722,7 @@ func TestTheGateStatementRechecksTheWalkStatus(t *testing.T) {
 		t.Fatalf("gate = %d/%t, want opened at the backlog's top block 20", position, opened)
 	}
 	var writers int64
-	if err := f.db.Raw(`SELECT count(DISTINCT xmin::text) FROM project_asset_postings`).
+	if err := f.db.Raw(`SELECT count(DISTINCT xmin::text) FROM ledger_postings`).
 		Scan(&writers).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -754,8 +754,8 @@ func TestAReorgOfAPostedOutsideCreditReversesIt(t *testing.T) {
 	}
 	var reversals int64
 	if err := f.db.Raw(`
-		SELECT count(*) FROM project_asset_postings reversal
-		  JOIN project_asset_postings original ON original.id = reversal.reverses_posting_id
+		SELECT count(*) FROM ledger_postings reversal
+		  JOIN ledger_postings original ON original.id = reversal.reverses_posting_id
 		  JOIN chain_effects effect ON effect.id = original.chain_effect_id
 		  JOIN chain_events event ON event.id = effect.event_id
 		 WHERE event.chain_transaction_id = ? AND reversal.source_type = 'reversal'
@@ -806,7 +806,7 @@ func TestTheCatchUpPostsTheWholeBacklogInOneTransactionInChainOrder(t *testing.T
 			var order []uuid.UUID
 			if err := f.db.Raw(`
 				SELECT event.chain_transaction_id
-				  FROM project_asset_postings posting
+				  FROM ledger_postings posting
 				  JOIN chain_effects effect ON effect.id = posting.chain_effect_id
 				  JOIN chain_events event ON event.id = effect.event_id
 				 WHERE event.chain_transaction_id <> ?
@@ -819,7 +819,7 @@ func TestTheCatchUpPostsTheWholeBacklogInOneTransactionInChainOrder(t *testing.T
 			var writers int64
 			if err := f.db.Raw(`
 				SELECT count(DISTINCT posting.xmin::text)
-				  FROM project_asset_postings posting
+				  FROM ledger_postings posting
 				  JOIN chain_effects effect ON effect.id = posting.chain_effect_id
 				  JOIN chain_events event ON event.id = effect.event_id
 				 WHERE event.chain_transaction_id <> ?`, tracker).Scan(&writers).Error; err != nil {

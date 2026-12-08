@@ -9,10 +9,10 @@ import (
 	"gorm.io/gorm"
 )
 
-// 8 is the v1 baseline head; later downs are included, as a real rollback runs through them first.
+// 208 is the v1 baseline; later downs are included, as a real rollback runs through them first.
 func baselineTeardownBody(t *testing.T) string {
 	t.Helper()
-	return testutil.ConcatenatedDownMigrationsFrom(t, 8)
+	return testutil.ConcatenatedDownMigrationsFrom(t, 208)
 }
 
 // Proves only the refusal: it would also pass against a guard that refuses an empty database.

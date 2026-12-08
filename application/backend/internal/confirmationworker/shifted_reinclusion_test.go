@@ -140,15 +140,15 @@ func multiSendReincludedAtShiftedLogIndexes(t *testing.T) {
 		       count(*) FILTER (WHERE live NOT IN (0, 1)) AS twice,
 		       count(DISTINCT event_id) FILTER (WHERE retired) AS retired,
 		       (SELECT (COALESCE(sum(CASE WHEN direction = 'credit' THEN amount ELSE -amount END), 0) * 1e6)::bigint
-		          FROM project_asset_postings WHERE chain_asset_id = ?) AS net
+		          FROM ledger_postings WHERE chain_asset_id = ?) AS net
 		  FROM (SELECT event.id AS event_id, event.status, event.event_key LIKE '%#superseded:%' AS retired,
 		               count(root.id) - count(reversal.id) + count(reapplied.id) AS live
 		          FROM chain_transactions AS payment
 		          JOIN chain_events AS event ON event.chain_transaction_id = payment.id
 		          JOIN chain_effects AS effect ON effect.event_id = event.id
-		          LEFT JOIN project_asset_postings AS root ON root.chain_effect_id = effect.id
-		          LEFT JOIN project_asset_postings AS reversal ON reversal.reverses_posting_id = root.id
-		          LEFT JOIN project_asset_postings AS reapplied ON reapplied.reverses_posting_id = reversal.id
+		          LEFT JOIN ledger_postings AS root ON root.chain_effect_id = effect.id
+		          LEFT JOIN ledger_postings AS reversal ON reversal.reverses_posting_id = root.id
+		          LEFT JOIN ledger_postings AS reapplied ON reapplied.reverses_posting_id = reversal.id
 		         WHERE payment.blockchain_id = ? AND payment.tx_hash = ?
 		         GROUP BY event.id, event.status, event.event_key, effect.id) AS chains`,
 		f.token, f.blockchainID, dust.TxHash).Scan(&got).Error; err != nil {

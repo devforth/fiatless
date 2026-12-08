@@ -36,7 +36,7 @@ func TestABitcoinSettlementTheLedgerKeepsRefusingIsSetAside(t *testing.T) {
 			RAISE EXCEPTION '`+injectedRefusal+`' USING ERRCODE = '23514';
 		END $$`)
 	mustExec(t, f.db, `
-		CREATE CONSTRAINT TRIGGER test_refuse_settlement AFTER INSERT ON project_asset_postings
+		CREATE CONSTRAINT TRIGGER test_refuse_settlement AFTER INSERT ON ledger_postings
 		NOT DEFERRABLE FOR EACH ROW EXECUTE FUNCTION test_refuse_settlement()`)
 
 	f.asRuntime(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10}, func(worker *Worker) {
@@ -54,7 +54,7 @@ func TestABitcoinSettlementTheLedgerKeepsRefusingIsSetAside(t *testing.T) {
 		t.Fatalf("the refused payout is %s, want %s", got, want)
 	}
 	testutil.ReturnSetAside(t, f.db, refusedID)
-	mustExec(t, f.db, `DROP TRIGGER test_refuse_settlement ON project_asset_postings`)
+	mustExec(t, f.db, `DROP TRIGGER test_refuse_settlement ON ledger_postings`)
 	f.asRuntime(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10}, func(worker *Worker) {
 		if err := worker.SettleNext(context.Background()); err != nil {
 			t.Fatalf("settle the returned payout: %v", err)

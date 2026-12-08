@@ -22,6 +22,7 @@ var runtimeUnwritableTables = map[string]string{
 		"container as fiatless_schema_owner before the application starts",
 	"chain_signer_binding_revisions": "a re-bind's record; only the re-bind door function writes it, as its owner",
 	"retired_payout_references":      "a started-over network's payout references; only the start-over function writes them",
+	"withdrawal_refund_codes":        "the codes a refunded attempt may name ship with the schema; the lease fence reads them",
 }
 
 func TestRuntimeCanWriteEveryTableItIsNotDeliberatelyKeptOutOf(t *testing.T) {
@@ -83,6 +84,7 @@ var runtimeWithheld = map[string]map[string]string{
 		"schema_migrations":              "golang-migrate's bookkeeping, written by the migrate container",
 		"chain_signer_binding_revisions": "a re-bind's record; only the re-bind door function writes it",
 		"retired_payout_references":      "a removed payout's reference; only the start-over function writes it",
+		"withdrawal_refund_codes":        "the refunded codes ship with the schema",
 	},
 	"UPDATE": {
 		"admin_console_sessions": "console sign-ins; fiatless_admin owns it",
@@ -117,7 +119,7 @@ var runtimeWithheld = map[string]map[string]string{
 		"recovery_holds":             "a recovery is evidence; the doors widen and accept it by column grant",
 		"recovery_index_floors":      "a floor is evidence; recovery-index-floor raises it by column grant",
 		"recovery_outflow_decisions": "an operator's decision is evidence; the recovery doors insert it and nothing edits it",
-		"recovery_nonce_readings":    "a reading is evidence; the EVM payout lane inserts it and nothing edits it",
+		"recovery_send_readings":     "a reading is evidence; the EVM payout lane inserts it and nothing edits it",
 		// Migration 147: the Hold sends door inserts the hold and deletes it on release; both are audited.
 		"payout_send_holds": "a hold is set and released whole; nothing edits it",
 		// Migration 151: the Send anyway door appends an operator's release beside its audit row.
@@ -129,6 +131,7 @@ var runtimeWithheld = map[string]map[string]string{
 		"chain_signer_binding_revisions": "a re-bind's record is append-only; the door function inserts it",
 		"transaction_usd_rates":          "each confirmation deletes the rates it found and inserts its own; nothing edits one",
 		"retired_payout_references":      "a removed payout's reference stays taken; the start-over function inserts it",
+		"withdrawal_refund_codes":        "the refunded codes ship with the schema",
 		// Migration 198: nothing resolved a conflict; the row is the evidence a halt points to.
 		"chain_ingest_conflicts": "an ingest conflict is evidence; the writer inserts it and nothing edits it",
 	},
@@ -149,6 +152,7 @@ func deleteWithheld() map[string]string {
 		"chain_signer_binding_revisions": "a re-bind's record is append-only; the door function inserts it",
 		"retired_payout_references":      "a removed payout's reference stays taken; the start-over function inserts it",
 		"treasury_freshness":             "a treasury's reading before Fiatless; only a network starting over removes it",
+		"withdrawal_refund_codes":        "the refunded codes ship with the schema",
 	}
 	for _, table := range []string{
 		"bitcoin_sweep_broadcast_attempts", "bitcoin_sweep_intents", "bitcoin_sweep_runs",
@@ -166,7 +170,7 @@ func deleteWithheld() map[string]string {
 		"xrpl_supported_issuers", "xrpl_trust_lines",
 		"withdrawal_settlement_rulings",
 		"database_identities", "recovery_holds", "recovery_index_floors", "recovery_outflow_decisions",
-		"recovery_nonce_readings", "repeated_payout_releases",
+		"recovery_send_readings", "repeated_payout_releases",
 	} {
 		withheld[table] = evidence
 	}

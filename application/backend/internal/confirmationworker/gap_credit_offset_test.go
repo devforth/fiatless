@@ -80,7 +80,7 @@ func (f evmCustomers) etherAtA(t *testing.T, incident uuid.UUID) string {
 	if err := f.db.Raw(`
 		SELECT trim_scale(COALESCE(sum(CASE posting.direction WHEN 'credit' THEN posting.amount ELSE -posting.amount END),
 		                           0))::text || ' ' || (SELECT status FROM deposit_gap_incidents WHERE id = ?)
-		  FROM project_asset_postings AS posting WHERE posting.chain_asset_id = ?`, incident, f.native).
+		  FROM ledger_postings AS posting WHERE posting.chain_asset_id = ?`, incident, f.native).
 		Row().Scan(&got); err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestAGapCreditItsLateChainEffectRepeatsIsReversedBesideIt(t *testing.T) {
 		SELECT reversal.source_type || ' ' || reversal.direction || ' ' || trim_scale(reversal.amount)::text || ' ' ||
 		       audit.action || ' ' || audit.actor_type
 		  FROM deposit_gap_incidents AS gap
-		  JOIN project_asset_postings AS reversal
+		  JOIN ledger_postings AS reversal
 		    ON reversal.id = gap.reversal_posting_id AND reversal.reverses_posting_id = gap.posting_id
 		  JOIN audit_events AS audit ON audit.id = reversal.audit_event_id
 		 WHERE gap.id = ?`, incident).Row().Scan(&reversal); err != nil ||
@@ -220,7 +220,7 @@ func TestAGapCreditStaysWhereTheLateEffectIsAnotherMovement(t *testing.T) {
 	}
 }
 
-// The movement counts once it posts: a transaction confirmed before it is the project's posts nothing, so the credit stays
+// The movement counts once it posts: a transaction confirmed before it is the ledger's posts nothing, so the credit stays
 // the only count until its link arrives and the late work posts the movement, the reversal beside it.
 func TestAGapCreditIsReversedOnlyAsItsMovementPosts(t *testing.T) {
 	t.Parallel()
@@ -229,8 +229,8 @@ func TestAGapCreditIsReversedOnlyAsItsMovementPosts(t *testing.T) {
 	transaction := f.call(t, "0x"+strings.Repeat("ab", 32), f.stranger, nil, []chainevm.InternalTransfer{{
 		TracePath: "0", From: f.caller, To: strings.ToLower(f.customerA), ValueAtomic: "1500000000000000000"}})
 	transactionID := writeAsScanner(t, f.db, f.blockchainID, transaction, f.addressMode())
-	// Not yet the project's: its link arrives late.
-	for _, table := range []string{"project_chain_transaction_roles"} {
+	// Not yet the ledger's: its link arrives late.
+	for _, table := range []string{"ledger_chain_transaction_roles"} {
 		testutil.WithTriggersDisabled(t, f.db, table, func(tx *gorm.DB) {
 			mustExec(t, tx, `DELETE FROM `+table+` WHERE chain_transaction_id = ?`, transactionID)
 		})
@@ -255,7 +255,7 @@ func TestAGapCreditIsReversedOnlyAsItsMovementPosts(t *testing.T) {
 	if got := f.etherAtA(t, incident); got != "1.5 credited" {
 		t.Fatalf("before its link the ledger holds %s, want the credit alone", got)
 	}
-	linkTransactionToProject(t, lateLinkFixture{db: f.db, blockchainID: f.blockchainID, transactionID: transactionID})
+	linkTransactionToLedger(t, lateLinkFixture{db: f.db, blockchainID: f.blockchainID, transactionID: transactionID})
 	var confirmed models.ChainTransaction
 	if err := f.db.First(&confirmed, "id = ?", transactionID).Error; err != nil {
 		t.Fatal(err)

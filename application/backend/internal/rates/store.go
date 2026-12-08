@@ -48,13 +48,13 @@ const observationSQL = `
 	  FROM coins coin
 	 CROSS JOIN db_time
 	  LEFT JOIN market_rate_observations observation ON observation.coin_id = coin.id
-	   AND jsonb_typeof(coin.meta->'rate_sources'->observation.provider) = 'string'
-	   AND observation.instrument = coin.meta->'rate_sources'->>observation.provider
+	   AND jsonb_typeof(coin.rate_sources->observation.provider) = 'string'
+	   AND observation.instrument = coin.rate_sources->>observation.provider
 	   AND NOT EXISTS (
 	       SELECT 1 FROM coins duplicate
 	        WHERE duplicate.id <> coin.id
-	          AND jsonb_typeof(duplicate.meta->'rate_sources'->observation.provider) = 'string'
-	          AND duplicate.meta->'rate_sources'->>observation.provider = observation.instrument
+	          AND jsonb_typeof(duplicate.rate_sources->observation.provider) = 'string'
+	          AND duplicate.rate_sources->>observation.provider = observation.instrument
 	   )
 	  LEFT JOIN market_rate_source_states state ON state.coin_id = observation.coin_id
 	   AND state.provider = observation.provider
@@ -179,8 +179,8 @@ func (s *Store) SourceStates(ctx context.Context) ([]SourceState, error) {
 		       state.changed_at, COALESCE(state.changed_by, '') AS changed_by
 		  FROM coins coin
 		  JOIN LATERAL jsonb_each(
-		       CASE WHEN jsonb_typeof(coin.meta->'rate_sources') = 'object'
-		            THEN coin.meta->'rate_sources' ELSE '{}'::jsonb END) AS mapping ON true
+		       CASE WHEN jsonb_typeof(coin.rate_sources) = 'object'
+		            THEN coin.rate_sources ELSE '{}'::jsonb END) AS mapping ON true
 		  LEFT JOIN market_rate_source_states state
 		    ON state.coin_id = coin.id AND state.provider = mapping.key
 		 WHERE jsonb_typeof(mapping.value) = 'string' AND btrim(mapping.value #>> '{}') <> ''
@@ -214,7 +214,7 @@ func (s *Store) SetSourceState(ctx context.Context, coinCode, provider string, e
 		}
 		// In any case, as Quoted reads codes: uq_coins_lower_code keeps it to one coin.
 		found := tx.Raw(`
-			SELECT coin.id, coin.code, jsonb_typeof(coin.meta->'rate_sources'->?::text) = 'string' AS mapped
+			SELECT coin.id, coin.code, jsonb_typeof(coin.rate_sources->?::text) = 'string' AS mapped
 			  FROM coins coin WHERE lower(coin.code) = lower(?)
 		`, provider, coinCode).Scan(&target)
 		if found.Error != nil {

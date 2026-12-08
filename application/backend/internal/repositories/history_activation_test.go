@@ -39,7 +39,7 @@ func newHistoryActivationFixture(t *testing.T) historyActivationFixture {
 	address := "0x" + strings.Repeat("44", 20)
 	testutil.SeedCustodyRoot(t, db, metaID, asset.NetworkID, "0x"+strings.Repeat("33", 20))
 	if err := db.Omit(clause.Associations).Create(&models.Wallet{
-		ID: walletID, Address: address, MetaID: metaID, Index: 1,
+		ID: walletID, Address: address, MetaID: metaID, DerivationIndex: 1,
 		DerivationPath: "m/44'/60'/0'/0/1",
 	}).Error; err != nil {
 		t.Fatal(err)
@@ -100,7 +100,7 @@ func (f historyActivationFixture) addWallet(t *testing.T, index uint32) uuid.UUI
 	walletID := uuid.New()
 	address := fmt.Sprintf("0x%040x", 0x4400+index)
 	testutil.MustExec(t, f.db, `
-		INSERT INTO wallets (id, address, meta_id, index, derivation_path)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 		SELECT ?, ?, id, ?, ? FROM wallet_meta WHERE blockchain_id = ?`,
 		walletID, address, index, fmt.Sprintf("m/44'/60'/0'/0/%d", index), f.blockchainID)
 	testutil.MustExec(t, f.db, `

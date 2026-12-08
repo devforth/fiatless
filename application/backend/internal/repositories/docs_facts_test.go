@@ -185,7 +185,7 @@ func docsDeliveryMaxAttempts(db *gorm.DB) (int, error) {
 // The quota trigger's constant, the authority on how many endpoints may be active.
 func docsWebhookEndpointQuota(db *gorm.DB) (int, error) {
 	var definition string
-	if err := db.Raw(`SELECT pg_get_functiondef('public.enforce_webhook_endpoint_quota()'::regprocedure)`).
+	if err := db.Raw(`SELECT pg_get_functiondef('public.validate_webhook_endpoint_quota()'::regprocedure)`).
 		Scan(&definition).Error; err != nil {
 		return 0, fmt.Errorf("read the webhook endpoint quota trigger: %w", err)
 	}

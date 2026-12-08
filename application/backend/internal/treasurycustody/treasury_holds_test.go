@@ -59,7 +59,7 @@ func holdFor(t *testing.T, n *totalsNetwork, kind, amount string) {
 	testutil.WithTriggersDisabled(t, n.db, "withdrawal_reservations", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO withdrawal_reservations (
-				id, withdrawal_id, project_asset_account_id, blockchain_id, chain_asset_id, purpose, generation, amount,
+				id, withdrawal_id, ledger_account_id, blockchain_id, chain_asset_id, purpose, generation, amount,
 				status, withdrawal_fencing_token, reservation_token, reserved_by)
 			VALUES (gen_random_uuid(), ?, ?, ?, ?, 'network_fee', 1, ?::numeric, 'active', 1, gen_random_uuid(),
 			        'holds-test')`, id, n.account, n.network, n.native, amount)

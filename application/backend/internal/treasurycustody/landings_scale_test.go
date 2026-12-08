@@ -28,7 +28,7 @@ func TestTheEvaluationReadsOnlyTheLandingsStillWaiting(t *testing.T) {
 	waiting, hash := n.signPayout(t, db, n.native)
 	n.land(t, db, hash, 30)
 	testutil.MustExec(t, db, `ANALYZE`)
-	tables := []string{"withdrawals", "signed_transaction_intents", "chain_transactions", "project_asset_postings"}
+	tables := []string{"withdrawals", "signed_transaction_intents", "chain_transactions", "ledger_postings"}
 	// The waiting list's statistics stay those of one landing.
 	for _, table := range append(tables, "unsettled_payout_landings") {
 		testutil.MustExec(t, db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
@@ -75,8 +75,8 @@ func TestTheEvaluationReadsOnlyTheLandingsStillWaiting(t *testing.T) {
 	}
 	settling := time.Now()
 	testutil.MustExec(t, db, `
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role, source_type,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role, source_type,
 			withdrawal_id, created_by, effective_at)
 		SELECT gen_random_uuid(), ?, ?, ?, 'debit', 1, 'principal', 'withdrawal_settlement',
 		       md5('landings-scale-w' || i)::uuid, 'landings-scale', now()

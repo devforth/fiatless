@@ -267,20 +267,20 @@ func ownWallet(transaction, address string) string {
 			   AND lower(own.address) = lower(` + address + `))))`
 }
 
-// Per network, what the native project account can still hold (posted less active holds); filter is on account.
+// Per network, what the native ledger account can still hold (posted less active holds); filter is on account.
 func NativeHoldable(filter string) string {
 	return `SELECT account.blockchain_id,
-	       (COALESCE((SELECT balance.posted FROM project_asset_account_balances AS balance
-	                   WHERE balance.project_asset_account_id = account.id), 0)
-	      - COALESCE((SELECT sum(hold.amount) FROM active_project_asset_holds AS hold
-	                   WHERE hold.project_asset_account_id = account.id), 0))
+	       (COALESCE((SELECT balance.posted FROM ledger_account_balances AS balance
+	                   WHERE balance.ledger_account_id = account.id), 0)
+	      - COALESCE((SELECT sum(hold.amount) FROM active_ledger_holds AS hold
+	                   WHERE hold.ledger_account_id = account.id), 0))
 	       * power(10::numeric, asset.decimals) AS atomic
-	  FROM project_asset_accounts AS account
+	  FROM ledger_accounts AS account
 	  JOIN chain_assets AS asset ON asset.id = account.chain_asset_id AND asset.blockchain_id = account.blockchain_id
 	 WHERE account.status = 'active' AND asset.standard = 'native' AND ` + filter
 }
 
-// Per network with queued sweeps, how many wait on a fee ceiling the project cannot hold (the native-funds gauge), as
+// Per network with queued sweeps, how many wait on a fee ceiling the ledger cannot hold (the native-funds gauge), as
 // the sweep claims gate on it.
 var SweepsWaitingForNativeFunds = `
 WITH holdable AS MATERIALIZED (` + NativeHoldable("TRUE") + `)

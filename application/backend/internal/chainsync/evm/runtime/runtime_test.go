@@ -941,7 +941,7 @@ func seedRuntimeDepositWallet(
 	walletID := uuid.New()
 	address := fmt.Sprintf("0x%040x", index)
 	if err := db.Omit(clause.Associations).Create(&models.Wallet{
-		ID: walletID, Address: address, MetaID: metaID, Index: index,
+		ID: walletID, Address: address, MetaID: metaID, DerivationIndex: index,
 		DerivationPath: fmt.Sprintf("m/44'/60'/0'/0/%d", index),
 	}).Error; err != nil {
 		t.Fatalf("seed wallet: %v", err)

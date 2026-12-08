@@ -40,7 +40,7 @@ func TestAnIncludedButFailedTronTransactionDoesNotPay(t *testing.T) {
 		   AND release_reason_code = 'protocol_execution_failed'
 		   AND settlement_posting_id IS NULL
 	`, fixture.withdrawalID); got != 1 {
-		t.Fatal("the principal hold was not released back to the project")
+		t.Fatal("the principal hold was not released back to the ledger")
 	}
 	if got := fixture.scalar(t, `
 		SELECT count(*) FROM withdrawal_reservations
@@ -56,14 +56,14 @@ func TestAnIncludedButFailedTronTransactionDoesNotPay(t *testing.T) {
 	}
 
 	if got := fixture.scalar(t, `
-		SELECT count(*) FROM project_asset_postings
+		SELECT count(*) FROM ledger_postings
 		 WHERE withdrawal_id = ? AND role = 'principal'
 	`, fixture.withdrawalID); got != 0 {
 		t.Fatal("the customer was debited for a transfer that delivered nothing")
 	}
 	var postedFee decimal.Decimal
 	if err := fixture.db.Raw(`
-		SELECT amount FROM project_asset_postings
+		SELECT amount FROM ledger_postings
 		 WHERE withdrawal_id = ? AND role = 'network_fee'
 	`, fixture.withdrawalID).Row().Scan(&postedFee); err != nil {
 		t.Fatalf("read the fee posting: %v", err)
@@ -78,13 +78,13 @@ func TestAnIncludedButFailedTronTransactionDoesNotPay(t *testing.T) {
 		SELECT COALESCE(SUM(CASE WHEN direction = 'credit' THEN amount ELSE -amount END), 0)
 		     - COALESCE((
 		         SELECT SUM(hold.amount) FROM withdrawal_reservations AS hold
-		          WHERE hold.project_asset_account_id = posting.project_asset_account_id
+		          WHERE hold.ledger_account_id = posting.ledger_account_id
 		            AND hold.chain_asset_id = posting.chain_asset_id
 		            AND hold.status = 'active'
 		       ), 0)
-		  FROM project_asset_postings AS posting
+		  FROM ledger_postings AS posting
 		 WHERE posting.chain_asset_id = ?
-		 GROUP BY posting.project_asset_account_id, posting.chain_asset_id
+		 GROUP BY posting.ledger_account_id, posting.chain_asset_id
 	`, fixture.assetID).Row().Scan(&spendable); err != nil {
 		t.Fatalf("read the spendable balance: %v", err)
 	}
@@ -127,7 +127,7 @@ func TestASuccessfulTronTransactionStillSettlesUnchanged(t *testing.T) {
 		t.Fatal("a successful settlement must consume both holds, releasing neither")
 	}
 	if got := fixture.scalar(t, `
-		SELECT count(*) FROM project_asset_postings
+		SELECT count(*) FROM ledger_postings
 		 WHERE withdrawal_id = ? AND role = 'principal' AND amount = 2.5
 	`, fixture.withdrawalID); got != 1 {
 		t.Fatal("a successful transfer did not debit its principal")

@@ -124,7 +124,7 @@ func (n *moneyNetwork) depositWallet(t *testing.T) moneyWallet {
 	t.Helper()
 	index := n.next()
 	wallet := moneyWallet{walletID: uuid.New(), depositID: uuid.New(), address: moneyAddress(index)}
-	mustSeed(t, n.db, `INSERT INTO wallets (id, address, meta_id, index, derivation_path) VALUES (?, ?, ?, ?, ?)`,
+	mustSeed(t, n.db, `INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path) VALUES (?, ?, ?, ?, ?)`,
 		wallet.walletID, wallet.address, n.metaID, index, fmt.Sprintf("m/44h/0h/0h/0/%d", index))
 	mustSeed(t, n.db, `
 		INSERT INTO deposit_wallets (
@@ -144,7 +144,7 @@ func (n *moneyNetwork) sweepPolicy(t *testing.T) {
 	t.Helper()
 	mustSeed(t, n.db, `
 		INSERT INTO chain_sweep_policies (
-			chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount, created_by, change_reason
+			chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount, changed_by, change_reason
 		) VALUES (?, ?, 10, 1, 'money-test', 'money not moving test')`,
 		n.assetID, n.blockchainID)
 }
@@ -411,7 +411,7 @@ func (n *moneyNetwork) history(t *testing.T, size int) {
 	seed := n.blockchainID.String()
 	address := `'0x' || lpad(to_hex(1000000 + i), 40, '0')`
 	mustSeed(t, n.db, `
-		INSERT INTO wallets (id, address, meta_id, index, derivation_path)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 		SELECT md5(? || ':wallet:' || i)::uuid, `+address+`, ?, 1000000 + i, 'm/44h/0h/0h/0/' || (1000000 + i)
 		  FROM generate_series(1, ?) AS i`, seed, n.metaID, size)
 	mustSeed(t, n.db, `

@@ -3,9 +3,6 @@ package bitcoinutxo
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
-	"regexp"
 	"testing"
 
 	chainbitcoin "fiatless/internal/chainsync/bitcoin"
@@ -77,33 +74,4 @@ func TestACoinbaseCoinIsReservedOnlyOnceItIsAHundredBlocksDeep(t *testing.T) {
 			t.Fatalf("reserved %+v (%v) a hundred blocks on, want the coinbase coin", matured, err)
 		}
 	})
-}
-
-// Coins ingested before migration 116 are marked by its backfill from their creator, as the ingester marks new ones.
-func TestTheMigrationMarksTheCoinsAlreadyHeldFromTheirCreator(t *testing.T) {
-	body, err := os.ReadFile(filepath.Join(testutil.MigrationsDir(t), "116_a_coinbase_coin_waits_until_it_matures.up.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	backfill := regexp.MustCompile(`(?s)UPDATE public\.bitcoin_utxos AS coin.*?;`).Find(body)
-	if backfill == nil {
-		t.Fatal("migration 116 carries no backfill of bitcoin_utxos.coinbase")
-	}
-	f := newIngestFixture(t)
-	f.transaction(t, "cb", "coinbase", map[string]string{"out:0": ownedAddress + "|0.006"})
-	f.transaction(t, "aa", "confirmed", map[string]string{"out:0": ownedAddress + "|0.004"})
-	if _, err := f.ingester(t).RunOnce(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	// As the coins stood before the column.
-	testutil.MustExec(t, f.db, `UPDATE bitcoin_utxos SET coinbase = false WHERE blockchain_id = ?`, f.blockchainID)
-	testutil.MustExec(t, f.db, string(backfill))
-	var marked []string
-	if err := f.db.Raw(`SELECT txid FROM bitcoin_utxos WHERE blockchain_id = ? AND coinbase`,
-		f.blockchainID).Scan(&marked).Error; err != nil {
-		t.Fatal(err)
-	}
-	if len(marked) != 1 || marked[0] != hashOf("cb") {
-		t.Fatalf("the backfill marked %v, want the coinbase coin alone", marked)
-	}
 }

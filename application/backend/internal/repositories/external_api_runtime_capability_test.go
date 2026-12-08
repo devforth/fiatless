@@ -296,7 +296,7 @@ func commandArtifactCounts(t *testing.T, db *gorm.DB) externalCommandArtifactCou
 		"deposit_wallet_requested_assets",
 		"withdrawals",
 		"withdrawal_reservations",
-		"project_asset_postings",
+		"ledger_postings",
 		"evm_nonce_allocations",
 		"signed_transaction_intents",
 		"outbound_broadcast_attempts",

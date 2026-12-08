@@ -347,7 +347,7 @@ func TestANativePolicyCannotBeSwitchedOffWhileATokenPolicyLands(t *testing.T) {
 	testutil.MustExec(t, landing, `
 		SELECT 1 FROM chain_sweep_policies WHERE chain_asset_id = ? AND enabled FOR SHARE`, nativeID)
 	testutil.MustExec(t, landing, `
-		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, created_by, change_reason)
+		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, changed_by, change_reason)
 		VALUES (?, ?, 1, 'treasury@example.com', 'racing the off')`, tokenID, blockchainID)
 
 	result := make(chan error, 1)

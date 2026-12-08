@@ -387,8 +387,8 @@ func (holdingTronscan) ConfirmAbsent(context.Context, int64, []string) error {
 	return ErrTronscanHoldsTheSend
 }
 
-// The project's native account must hold the sweep's fee: short of it the sweep waits unclaimed, spending no attempt.
-func TestATronSweepWaitsUnclaimedUntilTheProjectCanHoldItsFee(t *testing.T) {
+// The ledger's native account must hold the sweep's fee: short of it the sweep waits unclaimed, spending no attempt.
+func TestATronSweepWaitsUnclaimedUntilTheLedgerCanHoldItsFee(t *testing.T) {
 	t.Parallel()
 	f := newSweepFixture(t)
 	wallet, deposit := f.depositWallet(t, 8)
@@ -398,12 +398,12 @@ func TestATronSweepWaitsUnclaimedUntilTheProjectCanHoldItsFee(t *testing.T) {
 	node := &sweepNode{trx: map[string]int64{deposit: 50_000_000}}
 	f.sweepCycle(t, node)
 	if got, want := f.text(t, sweepState, sweep), "queued - - attempts=0 intents=0 holds=-"; got != want {
-		t.Fatalf("a sweep the project cannot hold = %q, want %q", got, want)
+		t.Fatalf("a sweep the ledger cannot hold = %q, want %q", got, want)
 	}
 	f.credit(t, f.assetID, "0.000001")
 	f.sweepCycle(t, node)
 	if got, want := f.text(t, sweepState, sweep), "broadcast - - attempts=1 intents=1 holds=network_fee:0.32"; got != want {
-		t.Fatalf("once the project holds the fee the sweep = %q, want %q", got, want)
+		t.Fatalf("once the ledger holds the fee the sweep = %q, want %q", got, want)
 	}
 }
 

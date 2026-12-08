@@ -17,7 +17,7 @@ func seedAllAssetsCustomer(t *testing.T, f evmCustomers) (string, uuid.UUID) {
 	address := common.HexToAddress("0x" + strings.Repeat("d4", 20)).Hex()
 	walletID, depositID := uuid.New(), uuid.MustParse("00000000-0000-4000-8000-00000000000d")
 	mustExec(t, f.db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		SELECT ?, ?, id, 4, 'm/44''/60''/0''/0/4', now(), now() FROM wallet_meta WHERE blockchain_id = ?`,
 		walletID, address, f.blockchainID)
 	mustExec(t, f.db, `
@@ -70,7 +70,7 @@ func TestTurningDepositsOffKeepsWhatAnAllAssetsAddressReceived(t *testing.T) {
 	writeAsScanner(t, f.db, f.blockchainID, transaction, f.addressMode())
 	depositE := uuid.MustParse("00000000-0000-4000-8000-00000000000e")
 	mustExec(t, f.db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		SELECT ?, ?, id, 5, 'm/44''/60''/0''/0/5', now(), now() FROM wallet_meta WHERE blockchain_id = ?`,
 		depositE, common.HexToAddress("0x"+strings.Repeat("e5", 20)).Hex(), f.blockchainID)
 	mustExec(t, f.db, `

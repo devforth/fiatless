@@ -43,7 +43,7 @@ func TestABalanceIsSpendableExactlyWhenItsScannerAdmitsAPayout(t *testing.T) {
 	ceilings := map[uuid.UUID]treasurycustody.PayoutCeiling{}
 	for _, network := range networks {
 		network.fixture.credit(t, db, network.fixture.NativeAssetID, "70")
-		if err := db.Raw(`SELECT id FROM project_asset_accounts WHERE blockchain_id = ? AND chain_asset_id = ?`,
+		if err := db.Raw(`SELECT id FROM ledger_accounts WHERE blockchain_id = ? AND chain_asset_id = ?`,
 			network.fixture.BlockchainID, network.fixture.NativeAssetID).Row().Scan(&network.accountID); err != nil {
 			t.Fatalf("%s: read the account: %v", network.name, err)
 		}
@@ -89,11 +89,11 @@ func TestABalanceIsSpendableExactlyWhenItsScannerAdmitsAPayout(t *testing.T) {
 			}
 			for _, network := range networks {
 				admits := network != stopped
-				records, err := store.GetProjectBalances(context.Background(), network.fixture.BlockchainID)
+				records, err := store.GetLedgerBalances(context.Background(), network.fixture.BlockchainID)
 				if err != nil {
 					t.Fatalf("%s: read the balances: %v", network.name, err)
 				}
-				var record repositories.ExternalProjectBalanceRecord
+				var record repositories.ExternalLedgerBalanceRecord
 				for _, listed := range records {
 					if listed.ChainAssetID == network.fixture.NativeAssetID {
 						record = listed
@@ -122,7 +122,7 @@ func TestABalanceIsSpendableExactlyWhenItsScannerAdmitsAPayout(t *testing.T) {
 				err = runtime.Transaction(func(tx *gorm.DB) error {
 					if err := tx.Exec(`
 						INSERT INTO withdrawal_reservations (
-							id, withdrawal_id, blockchain_id, chain_asset_id, project_asset_account_id, purpose,
+							id, withdrawal_id, blockchain_id, chain_asset_id, ledger_account_id, purpose,
 							amount, status, reservation_token, withdrawal_fencing_token, reserved_by,
 							created_at, updated_at
 						) VALUES (gen_random_uuid(), ?, ?, ?, ?, 'principal', 1, 'active', gen_random_uuid(),
@@ -173,7 +173,7 @@ func seedPayableTreasury(t *testing.T, db *gorm.DB) spendGateFixture {
 	}
 	payout := spendGateFixture{db: db, blockchainID: fixture.BlockchainID, assetID: fixture.NativeAssetID,
 		withdrawalID: uuid.New()}
-	if err := db.Raw(`SELECT id FROM project_asset_accounts WHERE blockchain_id = ? AND chain_asset_id = ?`,
+	if err := db.Raw(`SELECT id FROM ledger_accounts WHERE blockchain_id = ? AND chain_asset_id = ?`,
 		fixture.BlockchainID, fixture.NativeAssetID).Row().Scan(&payout.accountID); err != nil {
 		t.Fatalf("read the account: %v", err)
 	}
@@ -273,7 +273,7 @@ func TestATokenIsNotSpendableWhileItsNetworksFeeAccountIsFrozen(t *testing.T) {
 	requireBalance(t, runtimeBalances(t, db, fixture.BlockchainID)[fixture.TokenAssetID], "10", "10", true)
 
 	testutil.MustExec(t, db, `
-		UPDATE project_asset_accounts
+		UPDATE ledger_accounts
 		   SET status = 'frozen', status_reason_code = 'canonical_chain_reorg', lock_version = lock_version + 1,
 		       updated_at = clock_timestamp()
 		 WHERE blockchain_id = ? AND chain_asset_id = ?`, fixture.BlockchainID, fixture.NativeAssetID)

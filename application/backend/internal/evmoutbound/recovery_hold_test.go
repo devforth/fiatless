@@ -104,7 +104,7 @@ func TestARecoveryTakesOnlyACheckedTreasuryNonce(t *testing.T) {
 				cycle(t, worker, 2)
 			})
 			var readings int64
-			if err := fixture.db.Raw(`SELECT count(*) FROM recovery_nonce_readings WHERE blockchain_id = ?`,
+			if err := fixture.db.Raw(`SELECT count(*) FROM recovery_send_readings WHERE blockchain_id = ?`,
 				fixture.blockchainID).Scan(&readings).Error; err != nil {
 				t.Fatal(err)
 			}

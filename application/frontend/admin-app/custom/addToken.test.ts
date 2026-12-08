@@ -230,7 +230,7 @@ test("a coin's price sources are edited on its page, prefilled, and reached from
   const page = source("CoinRateSources.vue");
   assert.match(page, /const mayEdit = computed\(\(\) => can\(core\.adminUser, "custom:coins\.price_sources"\)\);/);
   assert.match(page, /<button v-if="mayEdit && !editing" type="button" class="s-btn" @click="open">Edit price sources<\/button>/);
-  assert.match(page, /<RateSources :value="\{ rate_sources: mapping \}" @update:value="draft = \$event\.rate_sources" \/>/);
+  assert.match(page, /<RateSources :value="mapping" @update:value="draft = \$event" \/>/);
   assert.match(page, /consolePost<unknown>\(`\/coins\/\$\{encodeURIComponent\(String\(props\.record\.id\)\)\}\/rate-sources`/);
   assert.match(source("RateSources.vue"), /reactive<Record<string, string>>\(inputsFromRateSources\(props\.value\)\)/);
   const panel = source("AssetsPanel.vue");

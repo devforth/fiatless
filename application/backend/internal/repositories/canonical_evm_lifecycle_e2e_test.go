@@ -531,7 +531,7 @@ func assertLifecycleHistoryCompleted(t *testing.T, db *gorm.DB, depositWalletID 
 func assertLifecyclePostingCount(t *testing.T, db *gorm.DB, want int64) {
 	t.Helper()
 	var count int64
-	if err := db.Model(&models.ProjectAssetPosting{}).Count(&count).Error; err != nil {
+	if err := db.Model(&models.LedgerPosting{}).Count(&count).Error; err != nil {
 		t.Fatal(err)
 	}
 	if count != want {
@@ -546,13 +546,13 @@ func assertLifecyclePostingAndBalance(
 	transactionID uuid.UUID,
 ) {
 	t.Helper()
-	var postings []models.ProjectAssetPosting
+	var postings []models.LedgerPosting
 	if err := db.Order("created_at, id").Find(&postings).Error; err != nil {
 		t.Fatal(err)
 	}
 	if len(postings) != 1 ||
 		postings[0].BlockchainID != network.blockchainID || postings[0].ChainAssetID != network.assetID ||
-		postings[0].Direction != models.ProjectAssetPostingDirectionCredit ||
+		postings[0].Direction != models.LedgerPostingDirectionCredit ||
 		postings[0].Amount.String() != "2" ||
 		postings[0].ChainEffectID == nil {
 		t.Fatalf("exactly-once lifecycle posting = %#v", postings)
@@ -562,7 +562,7 @@ func assertLifecyclePostingAndBalance(
 		SELECT count(*)
 		FROM chain_effects effect
 		JOIN chain_events event ON event.id = effect.event_id
-		WHERE effect.id = (SELECT chain_effect_id FROM project_asset_postings WHERE id = ?)
+		WHERE effect.id = (SELECT chain_effect_id FROM ledger_postings WHERE id = ?)
 		  AND event.chain_transaction_id = ?
 	`, postings[0].ID, transactionID).Scan(&sourceMatches).Error; err != nil {
 		t.Fatal(err)
@@ -573,7 +573,7 @@ func assertLifecyclePostingAndBalance(
 	var balance string
 	if err := db.Raw(`
 		SELECT COALESCE(SUM(CASE WHEN direction = 'credit' THEN amount ELSE -amount END), 0)::text
-		FROM project_asset_postings
+		FROM ledger_postings
 		WHERE blockchain_id = ? AND chain_asset_id = ?
 	`, network.blockchainID, network.assetID).Scan(&balance).Error; err != nil {
 		t.Fatal(err)

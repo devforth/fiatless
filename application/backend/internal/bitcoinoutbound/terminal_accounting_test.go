@@ -40,7 +40,7 @@ func (f *outboundFixture) terminalAccounting(t *testing.T) terminalAccounting {
 	var got terminalAccounting
 	if err := f.db.Raw(`
 		SELECT withdrawal.status,
-		       (SELECT count(*) FROM project_asset_postings posting
+		       (SELECT count(*) FROM ledger_postings posting
 		         WHERE posting.withdrawal_id = withdrawal.id
 		           AND posting.source_type = 'withdrawal_settlement') AS settlement_rows,
 		       (SELECT count(*) FROM withdrawal_reservations hold

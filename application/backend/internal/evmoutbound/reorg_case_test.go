@@ -73,7 +73,7 @@ func payoutReorgCase(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) string {
 	if err := db.Raw(`
 		SELECT c.status
 		    || COALESCE(' ' || c.superseded_reason_code || ' by ' || audit.actor_type || ':' || audit.actor_id, '')
-		    || ' frozen=' || (SELECT count(*) FROM project_asset_accounts AS account
+		    || ' frozen=' || (SELECT count(*) FROM ledger_accounts AS account
 		                       WHERE account.blockchain_id = c.blockchain_id AND account.status = 'frozen')
 		  FROM outbound_canonical_reorg_cases AS c
 		  LEFT JOIN audit_events AS audit ON audit.action = 'withdrawal.canonical_reorg_superseded'

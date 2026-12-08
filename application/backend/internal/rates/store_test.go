@@ -2,14 +2,10 @@ package rates
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
-	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,7 +13,6 @@ import (
 	"time"
 
 	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/constants"
 	appdb "fiatless/internal/db"
 	"fiatless/internal/tasks"
 	"fiatless/internal/testutil"
@@ -41,102 +36,13 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func TestMarketRateMigrationSeedsStarterCoinsAndPreservesOverrides(t *testing.T) {
-	owner := testutil.NewPostgresDB(t)
-	if err := owner.Transaction(func(tx *gorm.DB) error {
-		return tx.Exec(testutil.ConcatenatedDownMigrationsFrom(t, 13)).Error
-	}); err != nil {
-		t.Fatal(err)
-	}
-	rateExec(t, owner, `INSERT INTO coins (id, code, name, symbol, meta) VALUES
-		('d98a87b3-39c5-5d08-9340-032cc013bd6f', 'btc', 'Bitcoin', 'BTC', '{"operator":"kept"}'),
-		('88364724-5ad8-55af-8b20-b32f2a09c820', 'eth', 'Ethereum', 'ETH', '{"rate_sources":{}}'),
-		(?, 'trx', 'Custom coin', 'TRX', NULL)`, uuid.New())
-	migration, err := os.ReadFile(filepath.Join(testutil.MigrationsDir(t), "13_market_rates_with_shared_polling.up.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	rateExec(t, owner, string(migration))
-	var got struct {
-		BTCInitialized  bool
-		ETHUntouched    bool
-		CustomUntouched bool
-	}
-	if err := owner.Raw(`SELECT
-		(SELECT meta->'rate_sources'->>'kraken' = 'XXBTZUSD' AND meta->>'operator' = 'kept'
-		 FROM coins WHERE code = 'btc') AS btc_initialized,
-		(SELECT meta = '{"rate_sources":{}}'::jsonb FROM coins WHERE code = 'eth') AS eth_untouched,
-		(SELECT meta IS NULL FROM coins WHERE code = 'trx') AS custom_untouched`).Scan(&got).Error; err != nil {
-		t.Fatal(err)
-	}
-	if !got.BTCInitialized || !got.ETHUntouched || !got.CustomUntouched {
-		t.Fatalf("upgrade initializer changed operator configuration or missed starter mapping: %#v", got)
-	}
-}
-
-// An upgraded install reaches the seeds' mappings: migration 13's starter set and every repair after it.
-func TestMarketRateMigrationsMatchStarterMetadata(t *testing.T) {
-	owner := testutil.NewPostgresDB(t)
-	if err := owner.Transaction(func(tx *gorm.DB) error {
-		return tx.Exec(testutil.ConcatenatedDownMigrationsFrom(t, 13)).Error
-	}); err != nil {
-		t.Fatal(err)
-	}
-	for _, coin := range constants.Coins {
-		rateExec(t, owner, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, ?, ?)`,
-			coin.CoinID(), coin.Code, coin.Name, coin.Symbol)
-	}
-	for _, migration := range upMigrationsFrom(t, 13) {
-		rateExec(t, owner, migration)
-	}
-	for _, coin := range constants.Coins {
-		var raw []byte
-		if err := owner.Raw(`SELECT meta->'rate_sources' FROM coins WHERE id = ?`, coin.CoinID()).Row().Scan(&raw); err != nil {
-			t.Fatal(err)
-		}
-		var sources map[string]string
-		if err := json.Unmarshal(raw, &sources); err != nil || !maps.Equal(sources, coin.RateSources) {
-			t.Fatalf("%s migration mappings differ from starter metadata: %v, %v", coin.Code, sources, err)
-		}
-	}
-}
-
-// The up migrations from version, in order, as golang-migrate applies them.
-func upMigrationsFrom(t *testing.T, version int) []string {
-	t.Helper()
-	dir := testutil.MigrationsDir(t)
-	names, err := filepath.Glob(filepath.Join(dir, "*.up.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	byVersion := map[int]string{}
-	for _, name := range names {
-		number, err := strconv.Atoi(strings.SplitN(filepath.Base(name), "_", 2)[0])
-		if err != nil {
-			t.Fatal(err)
-		}
-		if number >= version {
-			byVersion[number] = name
-		}
-	}
-	var bodies []string
-	for _, number := range slices.Sorted(maps.Keys(byVersion)) {
-		body, err := os.ReadFile(byVersion[number])
-		if err != nil {
-			t.Fatal(err)
-		}
-		bodies = append(bodies, string(body))
-	}
-	return bodies
-}
-
 func rateStoreFixture(t *testing.T) (*Store, *gorm.DB, uuid.UUID) {
 	t.Helper()
 	owner := testutil.NewPostgresDB(t)
 	coinID := uuid.New()
-	if err := owner.Exec(`INSERT INTO coins (id, code, name, symbol, meta)
+	if err := owner.Exec(`INSERT INTO coins (id, code, name, symbol, rate_sources)
 		VALUES (?, 'btc', 'Bitcoin', 'BTC',
-		'{"rate_sources":{"kraken":"XXBTZUSD","bitfinex":"tBTCUSD","btse":"BTC-USD"}}')`, coinID).Error; err != nil {
+		'{"kraken":"XXBTZUSD","bitfinex":"tBTCUSD","btse":"BTC-USD"}')`, coinID).Error; err != nil {
 		t.Fatal(err)
 	}
 	runtime, err := gorm.Open(postgres.Open(testutil.PostgresRoleDSN(t, owner, testutil.PostgresRuntimeRole)),
@@ -200,7 +106,7 @@ func TestStoreDiscoversCoinsAddedAfterStartup(t *testing.T) {
 	if err != nil || len(rows) != 2 || rows[1].CoinCode != "doge" || rows[1].Status != "unavailable" {
 		t.Fatalf("new registry coin requires a code change or restart: %#v, %v", rows, err)
 	}
-	rateExec(t, owner, `UPDATE coins SET meta = '{"rate_sources":{"kraken":"XDGUSD"}}' WHERE id = ?`, coinID)
+	rateExec(t, owner, `UPDATE coins SET rate_sources = '{"kraken":"XDGUSD"}' WHERE id = ?`, coinID)
 	provider.fetch = func(_ context.Context, assets []Asset) ([]Observation, error) {
 		for _, asset := range assets {
 			if asset.CoinCode == "doge" && asset.Instrument == "XDGUSD" {
@@ -223,7 +129,7 @@ func TestStoreDiscoversCoinsAddedAfterStartup(t *testing.T) {
 
 func TestStoreMappingChangesInvalidateStoredAndInflightQuotes(t *testing.T) {
 	for name, metadata := range map[string]string{
-		"edited":  `{"rate_sources":{"kraken":"XBTUSD"}}`,
+		"edited":  `{"kraken":"XBTUSD"}`,
 		"removed": `{}`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -248,7 +154,7 @@ func TestStoreMappingChangesInvalidateStoredAndInflightQuotes(t *testing.T) {
 			if err != nil || len(assets) != 1 || assets[0].Instrument != "XXBTZUSD" {
 				t.Fatalf("inflight selection: %#v, %v", assets, err)
 			}
-			rateExec(t, owner, `UPDATE coins SET meta = ?::jsonb WHERE id = ?`, metadata, coinID)
+			rateExec(t, owner, `UPDATE coins SET rate_sources = ?::jsonb WHERE id = ?`, metadata, coinID)
 			rows, err := store.List(ctx, []string{"btc"}, DefaultPolicy())
 			if err != nil || len(rows) != 1 || rows[0].Price != nil || rows[0].Status != "unavailable" {
 				t.Fatalf("outdated mapping still prices coin: %#v, %v", rows, err)
@@ -296,12 +202,12 @@ func TestStoreRejectsDuplicateInstrumentsAcrossTheWholeRegistry(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := range 9 {
-		rateExec(t, owner, `INSERT INTO coins (id, code, name, symbol, meta)
-			VALUES (?, ?, 'Other coin', 'OTH', jsonb_build_object('rate_sources', jsonb_build_object('kraken', ?::text)))`,
+		rateExec(t, owner, `INSERT INTO coins (id, code, name, symbol, rate_sources)
+			VALUES (?, ?, 'Other coin', 'OTH', jsonb_build_object('kraken', ?::text))`,
 			uuid.New(), fmt.Sprintf("m-%02d", i), fmt.Sprintf("OTH%02dUSD", i))
 	}
-	rateExec(t, owner, `INSERT INTO coins (id, code, name, symbol, meta)
-		VALUES (?, '', 'Empty code', 'EMPTY', '{"rate_sources":{"kraken":"EMPTYUSD"}}')`, uuid.New())
+	rateExec(t, owner, `INSERT INTO coins (id, code, name, symbol, rate_sources)
+		VALUES (?, '', 'Empty code', 'EMPTY', '{"kraken":"EMPTYUSD"}')`, uuid.New())
 	ratePollDue(t, owner, "kraken")
 	inflight, claimed, err := store.claim(ctx, "kraken")
 	if err != nil || !claimed {
@@ -312,8 +218,8 @@ func TestStoreRejectsDuplicateInstrumentsAcrossTheWholeRegistry(t *testing.T) {
 		t.Fatalf("empty registry code poisoned selection: %#v, %v", selected, err)
 	}
 	// This collision is beyond the first batch: filtering only fetched rows misses it.
-	rateExec(t, owner, `INSERT INTO coins (id, code, name, symbol, meta)
-		VALUES (?, 'zz-duplicate', 'Duplicate', 'DUP', '{"rate_sources":{"kraken":"XXBTZUSD"}}')`, uuid.New())
+	rateExec(t, owner, `INSERT INTO coins (id, code, name, symbol, rate_sources)
+		VALUES (?, 'zz-duplicate', 'Duplicate', 'DUP', '{"kraken":"XXBTZUSD"}')`, uuid.New())
 	rows, err := store.List(ctx, []string{"btc", "zz-duplicate"}, DefaultPolicy())
 	if err != nil || len(rows) != 2 || rows[0].Price != nil || rows[1].Price != nil {
 		t.Fatalf("ambiguous instrument still prices a coin: %#v, %v", rows, err)
@@ -657,9 +563,9 @@ func TestCollectorRotatesConfiguredAssetsDespiteFailedPolls(t *testing.T) {
 				case "btse":
 					instrument = fmt.Sprintf("TST%02d-USD", i)
 				}
-				rateExec(t, owner, `INSERT INTO coins (id, code, name, symbol, meta)
+				rateExec(t, owner, `INSERT INTO coins (id, code, name, symbol, rate_sources)
 					VALUES (?, ?, 'Test asset', 'TST',
-					jsonb_build_object('rate_sources', jsonb_build_object(?::text, ?::text)))`,
+					jsonb_build_object(?::text, ?::text))`,
 					uuid.New(), fmt.Sprintf("asset-%02d", i), provider, instrument)
 			}
 			seen := make(map[string]bool)
@@ -805,9 +711,9 @@ func rateSuspensionFixture(t *testing.T) (*Store, *gorm.DB, uuid.UUID) {
 	t.Helper()
 	owner := testutil.NewPostgresDB(t)
 	coinID := uuid.New()
-	rateExec(t, owner, `INSERT INTO coins (id, code, name, symbol, meta)
+	rateExec(t, owner, `INSERT INTO coins (id, code, name, symbol, rate_sources)
 		VALUES (?, 'btc', 'Bitcoin', 'BTC',
-		'{"rate_sources":{"kraken":"XXBTZUSD","bitfinex":"tBTCUSD","bitstamp":"btcusd"}}')`, coinID)
+		'{"kraken":"XXBTZUSD","bitfinex":"tBTCUSD","bitstamp":"btcusd"}')`, coinID)
 	runtime, err := gorm.Open(postgres.Open(testutil.PostgresRoleDSN(t, owner, testutil.PostgresRuntimeRole)),
 		&gorm.Config{Logger: appdb.Logger().LogMode(gormlogger.Error)})
 	if err != nil {
@@ -1038,10 +944,10 @@ func TestSourceStateEvidenceIsFencedByTheDatabase(t *testing.T) {
 				"market_rate_source_states_only_a_collector_outlier_returns"},
 			"a retired venue": {
 				[]any{coinID, "coinranking", true, "restored", nil, nil, nil, nil, "operator:console", nil},
-				"market_rate_source_states_provider_check"},
+				"ck_market_rate_source_states_provider"},
 			"an unimplemented venue": {
 				[]any{coinID, "binance", true, "restored", nil, nil, nil, nil, "operator:console", nil},
-				"market_rate_source_states_provider_check"},
+				"ck_market_rate_source_states_provider"},
 		} {
 			t.Run(name, func(t *testing.T) {
 				err := db.Exec(insert, test.args...).Error
@@ -1266,8 +1172,8 @@ func TestAPersonsSuspensionNeverReturnsByItself(t *testing.T) {
 func quotedNetwork(t *testing.T, db *gorm.DB, code, sources string, reference int) uuid.UUID {
 	t.Helper()
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
-	rateExec(t, db, `INSERT INTO coins (id, code, name, symbol, meta) VALUES (?, ?, ?, ?, ?::jsonb)`,
-		coinID, code, code+" coin", strings.ToUpper(code), `{"rate_sources":`+sources+`}`)
+	rateExec(t, db, `INSERT INTO coins (id, code, name, symbol, rate_sources) VALUES (?, ?, ?, ?, ?::jsonb)`,
+		coinID, code, code+" coin", strings.ToUpper(code), sources)
 	rateExec(t, db, `INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active) VALUES (?, ?, ?, ?, ?, true)`,
 		chainID, "chain-"+blockchainID.String()[:8], code+" chain", strings.ToUpper(code), coinID)
 	rateExec(t, db, `INSERT INTO blockchains (id, chain_id, name, symbol, network) VALUES (?, ?, ?, ?, 'TESTNET')`,
@@ -1286,8 +1192,8 @@ func TestQuotedListsOnlyTheCoinsOfRunningNetworksInAnyCase(t *testing.T) {
 	owner := testutil.NewPostgresDB(t)
 	running := quotedNetwork(t, owner, "qrun", `{"kraken":"QRUNUSD"}`, 0x51)
 	quotedNetwork(t, owner, "qoff", `{"kraken":"QOFFUSD"}`, 0x52)
-	rateExec(t, owner, `INSERT INTO coins (id, code, name, symbol, meta) VALUES (?, 'qnone', 'No asset', 'QNONE',
-		'{"rate_sources":{"kraken":"QNONEUSD"}}')`, uuid.New())
+	rateExec(t, owner, `INSERT INTO coins (id, code, name, symbol, rate_sources) VALUES (?, 'qnone', 'No asset', 'QNONE',
+		'{"kraken":"QNONEUSD"}')`, uuid.New())
 	store, err := NewStore(owner, running)
 	if err != nil {
 		t.Fatal(err)

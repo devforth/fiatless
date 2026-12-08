@@ -1905,7 +1905,7 @@ components:
           type: [string, 'null']
           description: Pass it back as `cursor` for the next page; null on the last page.
 
-    ProjectBalance:
+    LedgerBalance:
       type: object
       additionalProperties: false
       required: [network_id, network, asset_id, asset, confirmed, held, available, spendable]
@@ -1967,7 +1967,7 @@ components:
           type: array
           description: Every balance, sorted by `network_id`, then by `asset_id`; not a page.
           items:
-            $ref: '#/components/schemas/ProjectBalance'
+            $ref: '#/components/schemas/LedgerBalance'
 
     TransactionAmount:
       type: object

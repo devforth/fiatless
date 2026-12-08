@@ -29,7 +29,7 @@ func seedTokenOnlyCustomer(t *testing.T, f evmCustomers) (string, uuid.UUID) {
 	address := common.HexToAddress("0x" + strings.Repeat("d4", 20)).Hex()
 	walletID, depositID := uuid.New(), uuid.MustParse("00000000-0000-4000-8000-00000000000d")
 	mustExec(t, f.db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		SELECT ?, ?, id, 4, 'm/44''/60''/0''/0/4', now(), now() FROM wallet_meta WHERE blockchain_id = ?`,
 		walletID, address, f.blockchainID)
 	mustExec(t, f.db, `
@@ -277,7 +277,7 @@ func TestAnUnrequestedArrivalOpensAnIncidentAndCreditsNothing(t *testing.T) {
 	}, etherTo(f.customerD, "1000000000000000000")))
 
 	if state, postings, told := f.scalar(t, `SELECT state FROM chain_transactions WHERE id = ?`, paid),
-		f.scalar(t, `SELECT count(*)::text FROM project_asset_postings`),
+		f.scalar(t, `SELECT count(*)::text FROM ledger_postings`),
 		f.scalar(t, `SELECT count(*)::text FROM outbox_events WHERE aggregate_id = ?`, paid.String()); state != "confirmed" ||
 		postings != "0" || told != "0" {
 		t.Fatalf("premise: a confirmed payment nobody credits (state %s, postings %s, events %s)", state, postings, told)

@@ -120,7 +120,7 @@ var lateWorkSQL = fmt.Sprintf(`
 	        FROM (%[1]s) AS owned
 	       WHERE picked.confirmed
 	         AND NOT EXISTS (
-	             SELECT 1 FROM project_asset_postings AS posting WHERE posting.chain_effect_id = owned.effect_id)
+	             SELECT 1 FROM ledger_postings AS posting WHERE posting.chain_effect_id = owned.effect_id)
 	       LIMIT 1) AS link ON true
 	  LEFT JOIN LATERAL (
 	      SELECT true AS found
@@ -135,7 +135,7 @@ var lateWorkSQL = fmt.Sprintf(`
 	// An array, not IN: an index lookup per transaction, never a join against the chunk.
 	treasuryEffectsOfTransactions(`transaction.id = ANY (ARRAY(SELECT picked.id FROM picked WHERE picked.confirmed))`,
 		treasuryGateOpen+`
-	   AND NOT EXISTS (SELECT 1 FROM project_asset_postings posting WHERE posting.chain_effect_id = effect.id OFFSET 0)`))
+	   AND NOT EXISTS (SELECT 1 FROM ledger_postings posting WHERE posting.chain_effect_id = effect.id OFFSET 0)`))
 
 // Claims the oldest queued transaction with late work past where the walk stopped, dropping those before it with none
 // and setting aside treasury work a recovery holds. ErrNoTransaction once the walk reaches the queue's end, and starts
@@ -382,7 +382,7 @@ func (p *Processor) queueTrackedAddresses(ctx context.Context, blockchainID uuid
 		     SELECT moved.blockchain_id, moved.state FROM chain_transactions AS moved
 		      WHERE moved.id = event.chain_transaction_id OFFSET 0) AS moved
 		 WHERE event.blockchain_id = ? AND moved.blockchain_id = event.blockchain_id AND moved.state = 'confirmed'
-		   AND NOT EXISTS (SELECT 1 FROM project_asset_postings AS posting WHERE posting.chain_effect_id = debit.id)
+		   AND NOT EXISTS (SELECT 1 FROM ledger_postings AS posting WHERE posting.chain_effect_id = debit.id)
 		 ORDER BY 1
 		ON CONFLICT (chain_transaction_id) DO UPDATE SET held = false WHERE work.held`,
 		assetArray, addressArray, blockchainID, blockchainID).Error; err != nil {

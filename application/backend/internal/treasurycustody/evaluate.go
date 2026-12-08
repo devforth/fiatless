@@ -200,7 +200,7 @@ func unsettled(
 
 	var frozen bool
 	if err := tx.Raw(`
-		SELECT EXISTS (SELECT 1 FROM project_asset_accounts WHERE chain_asset_id = ? AND status <> 'active')`,
+		SELECT EXISTS (SELECT 1 FROM ledger_accounts WHERE chain_asset_id = ? AND status <> 'active')`,
 		assetID).Row().Scan(&frozen); err != nil {
 		return "", fmt.Errorf("check the asset's ledger account: %w", err)
 	}
@@ -244,13 +244,13 @@ func unsettled(
 		                 WHERE owned.chain_asset_id = ? AND owned.address = ? AND owned.block_position <= ?
 		            ) AS movement
 		            WHERE NOT EXISTS (
-		                SELECT 1 FROM project_asset_postings AS posting WHERE posting.chain_effect_id = movement.effect_id))
+		                SELECT 1 FROM ledger_postings AS posting WHERE posting.chain_effect_id = movement.effect_id))
 		    OR EXISTS (
 		           SELECT 1
 		             FROM (SELECT * FROM (%s) AS arms OFFSET 0) AS outside
 		            WHERE outside.at_treasury AND outside.chain_asset_id = ? AND outside.inclusion_position <= ?
 		              AND NOT EXISTS (
-		                  SELECT 1 FROM project_asset_postings AS posting WHERE posting.chain_effect_id = outside.effect_id))`,
+		                  SELECT 1 FROM ledger_postings AS posting WHERE posting.chain_effect_id = outside.effect_id))`,
 		owned, outside),
 		blockchainID, assetID, t.Treasury, position, assetID, position).Row().Scan(&unposted); err != nil {
 		return "", fmt.Errorf("check the treasury's unposted movements: %w", err)
@@ -279,7 +279,7 @@ func treasuryPostingsAbove(network, asset, treasury, position string) string {
 		           OFFSET 0) AS effect
 		     CROSS JOIN LATERAL (
 		           SELECT root.id, root.blockchain_id, root.chain_asset_id, root.source_type, root.reverses_posting_id
-		             FROM project_asset_postings AS root WHERE root.chain_effect_id = effect.id
+		             FROM ledger_postings AS root WHERE root.chain_effect_id = effect.id
 		           OFFSET 0) AS root
 		     WHERE event.blockchain_id = %[1]s AND event.block_position > %[4]s
 		       AND effect.blockchain_id = event.blockchain_id AND effect.chain_asset_id = %[2]s AND effect.address = %[3]s
@@ -295,7 +295,7 @@ func treasuryPostingsAbove(network, asset, treasury, position string) string {
 		           OFFSET 0) AS withdrawal
 		     CROSS JOIN LATERAL (
 		           SELECT root.id, root.blockchain_id, root.chain_asset_id, root.source_type, root.reverses_posting_id
-		             FROM project_asset_postings AS root WHERE root.withdrawal_id = withdrawal.id
+		             FROM ledger_postings AS root WHERE root.withdrawal_id = withdrawal.id
 		           OFFSET 0) AS root
 		     -- Every state that has a block, so the state index's range serves (a reverted transaction has none).
 		     WHERE landed.blockchain_id = %[1]s AND landed.state IN ('detected', 'confirming', 'confirmed')
@@ -306,18 +306,18 @@ func treasuryPostingsAbove(network, asset, treasury, position string) string {
 		    UNION ALL
 		    SELECT root.id
 		      FROM treasury_counts AS count
-		      JOIN project_asset_postings AS root ON root.id = count.posting_id
+		      JOIN ledger_postings AS root ON root.id = count.posting_id
 		     WHERE count.blockchain_id = %[1]s AND count.chain_asset_id = %[2]s AND count.position > %[4]s
 		       AND root.blockchain_id = %[1]s AND root.chain_asset_id = %[2]s AND root.reverses_posting_id IS NULL
 		       AND root.source_type = 'operator_adjustment'
 		       AND NOT EXISTS (SELECT 1 FROM deposit_gap_incidents AS gap WHERE gap.posting_id = root.id)
 		), chain AS (
 		    SELECT posting.id, posting.direction, posting.amount
-		      FROM roots JOIN project_asset_postings AS posting ON posting.id = roots.id
+		      FROM roots JOIN ledger_postings AS posting ON posting.id = roots.id
 		    UNION ALL
 		    SELECT reversal.id, reversal.direction, reversal.amount
 		      FROM chain
-		      JOIN project_asset_postings AS reversal ON reversal.reverses_posting_id = chain.id
+		      JOIN ledger_postings AS reversal ON reversal.reverses_posting_id = chain.id
 		)
 		SELECT CASE direction WHEN 'credit' THEN amount ELSE -amount END AS amount FROM chain`,
 		network, asset, treasury, position)
@@ -459,7 +459,7 @@ func recordBitcoinCustody(ctx context.Context, db *gorm.DB, blockchainID uuid.UU
 		)
 		SELECT settled.asset_id AS chain_asset_id, settled.position, block.block_hash, settled.address AS treasury,
 		       trim_scale(COALESCE((
-		           SELECT balance.confirmed FROM chain_address_balances AS balance
+		           SELECT balance.confirmed_amount FROM chain_address_balances AS balance
 		            WHERE balance.blockchain_id = settled.blockchain_id AND balance.chain_asset_id = settled.asset_id
 		              AND balance.address = settled.address), 0)
 		       - COALESCE((`+confirmedAbove("settled.blockchain_id", "settled.asset_id", "settled.address",

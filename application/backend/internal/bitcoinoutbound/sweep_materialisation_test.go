@@ -219,7 +219,7 @@ func assertConsolidationPostings(
 	for _, coin := range coins {
 		got := fixture.scalar(t, `
 			SELECT count(*)::text
-			  FROM project_asset_postings posting
+			  FROM ledger_postings posting
 			  JOIN chain_effects effect ON effect.id = posting.chain_effect_id
 			 WHERE effect.address = ? AND effect.effect_key = ?
 			   AND posting.direction = 'debit'
@@ -233,7 +233,7 @@ func assertConsolidationPostings(
 
 	credits := fixture.scalar(t, `
 		SELECT count(*)::text
-		  FROM project_asset_postings posting
+		  FROM ledger_postings posting
 		  JOIN chain_effects effect ON effect.id = posting.chain_effect_id
 		  JOIN chain_events event ON event.id = effect.event_id
 		 WHERE event.tx_id = ? AND posting.direction = 'credit'`, txid)
@@ -244,7 +244,7 @@ func assertConsolidationPostings(
 	}
 	creditAmount := fixture.scalar(t, `
 		SELECT (posting.amount * 100000000)::bigint::text
-		  FROM project_asset_postings posting
+		  FROM ledger_postings posting
 		  JOIN chain_effects effect ON effect.id = posting.chain_effect_id
 		  JOIN chain_events event ON event.id = effect.event_id
 		 WHERE event.tx_id = ? AND posting.direction = 'credit'`, txid)
@@ -255,7 +255,7 @@ func assertConsolidationPostings(
 	// Conservation, which no constraint enforces: debits = treasury credit + fee.
 	debited := fixture.scalar(t, `
 		SELECT COALESCE(sum((posting.amount * 100000000)::bigint), 0)::text
-		  FROM project_asset_postings posting
+		  FROM ledger_postings posting
 		  JOIN chain_effects effect ON effect.id = posting.chain_effect_id
 		  JOIN chain_events event ON event.id = effect.event_id
 		 WHERE event.tx_id = ? AND posting.direction = 'debit'`, txid)

@@ -26,24 +26,24 @@ func (f *outboundFixture) dustPostings(t *testing.T, count int) {
 		WITH audit AS (
 		    INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
 		    SELECT gen_random_uuid(), 'admin_user', 'operator@example.test', 'outbound.balance.adjustment',
-		           'project_asset_account', gen_random_uuid()::text, '{"safe":true}'::jsonb, now()
+		           'ledger_account', gen_random_uuid()::text, '{"safe":true}'::jsonb, now()
 		      FROM generate_series(1, ?)
 		    RETURNING id)
-		INSERT INTO project_asset_postings (id, project_asset_account_id, blockchain_id, chain_asset_id, direction,
+		INSERT INTO ledger_postings (id, ledger_account_id, blockchain_id, chain_asset_id, direction,
 		    amount, role, source_type, audit_event_id, created_by, effective_at)
 		SELECT gen_random_uuid(), account.id, account.blockchain_id, account.chain_asset_id, 'credit', 0.00000001,
 		       'adjustment', 'operator_adjustment', audit.id, 'operator@example.test', now()
-		  FROM audit, project_asset_accounts AS account WHERE account.chain_asset_id = ?`, count, f.assetID)
+		  FROM audit, ledger_accounts AS account WHERE account.chain_asset_id = ?`, count, f.assetID)
 }
 
-// The scans of project_asset_postings the transaction has made so far, plus the backend's earlier ones not yet flushed
+// The scans of ledger_postings the transaction has made so far, plus the backend's earlier ones not yet flushed
 // to the shared stats: count from a baseline taken in the same transaction.
 func postingReads(t *testing.T, tx *gorm.DB) int64 {
 	t.Helper()
 	var scans int64
 	if err := tx.Raw(`
 		SELECT COALESCE(sum(seq_scan + COALESCE(idx_scan, 0)), 0) FROM pg_stat_xact_user_tables
-		 WHERE relname = 'project_asset_postings'`).Row().Scan(&scans); err != nil {
+		 WHERE relname = 'ledger_postings'`).Row().Scan(&scans); err != nil {
 		t.Fatalf("count the transaction's posting scans: %v", err)
 	}
 	return scans
@@ -59,7 +59,7 @@ func TestAThousandPayoutsWaitPastAHundredAndFiftyThousandPostings(t *testing.T) 
 	budget := LeaseDuration / 4
 	f := newOutboundFixture(t)
 	f.freezeYoungStatistics(t)
-	for _, table := range []string{"project_asset_postings", "project_asset_account_balances", "withdrawals"} {
+	for _, table := range []string{"ledger_postings", "ledger_account_balances", "withdrawals"} {
 		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
 	}
 	for range 999 {
@@ -93,7 +93,7 @@ func TestAThousandPayoutsWaitPastAHundredAndFiftyThousandPostings(t *testing.T) 
 			t.Fatalf("the claim over 1,000 held payouts = %v, want no work", err)
 		}
 		if scans := postingReads(t, tx) - before; scans != 0 {
-			t.Fatalf("the claim scanned project_asset_postings %d times; the gates read each total by key", scans)
+			t.Fatalf("the claim scanned ledger_postings %d times; the gates read each total by key", scans)
 		}
 		return nil
 	}); err != nil {
@@ -166,7 +166,7 @@ func TestEveryLedgerReaderReadsThePostedTotalByKey(t *testing.T) {
 				confirmed, available, holdable)
 		}
 		if scans := postingReads(t, tx) - before; scans != 0 {
-			t.Fatalf("the ledger's readers scanned project_asset_postings %d times; each reads the total by key", scans)
+			t.Fatalf("the ledger's readers scanned ledger_postings %d times; each reads the total by key", scans)
 		}
 		return nil
 	}); err != nil {
@@ -200,13 +200,13 @@ func TestTwoWritersAtOnceKeepTheAccountsTotalExact(t *testing.T) {
 					WITH audit AS (
 					    INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
 					    VALUES (gen_random_uuid(), 'admin_user', 'operator@example.test', 'outbound.balance.adjustment',
-					            'project_asset_account', gen_random_uuid()::text, '{"safe":true}'::jsonb, now())
+					            'ledger_account', gen_random_uuid()::text, '{"safe":true}'::jsonb, now())
 					    RETURNING id)
-					INSERT INTO project_asset_postings (id, project_asset_account_id, blockchain_id, chain_asset_id, direction,
+					INSERT INTO ledger_postings (id, ledger_account_id, blockchain_id, chain_asset_id, direction,
 					    amount, role, source_type, audit_event_id, created_by, effective_at)
 					SELECT gen_random_uuid(), account.id, account.blockchain_id, account.chain_asset_id, 'credit', 0.01,
 					       'adjustment', 'operator_adjustment', audit.id, 'operator@example.test', now()
-					  FROM audit, project_asset_accounts AS account WHERE account.chain_asset_id = ?`, f.assetID).Error; err != nil {
+					  FROM audit, ledger_accounts AS account WHERE account.chain_asset_id = ?`, f.assetID).Error; err != nil {
 					t.Errorf("writer %d: %v", writer, err)
 					return
 				}
@@ -218,9 +218,9 @@ func TestTwoWritersAtOnceKeepTheAccountsTotalExact(t *testing.T) {
 	if got := f.scalar(t, `
 		SELECT trim_scale(balance.posted)::text || '/' || trim_scale(sum(CASE posting.direction WHEN 'credit'
 		       THEN posting.amount ELSE -posting.amount END))::text
-		  FROM project_asset_accounts AS account
-		  JOIN project_asset_account_balances AS balance ON balance.project_asset_account_id = account.id
-		  JOIN project_asset_postings AS posting ON posting.project_asset_account_id = account.id
+		  FROM ledger_accounts AS account
+		  JOIN ledger_account_balances AS balance ON balance.ledger_account_id = account.id
+		  JOIN ledger_postings AS posting ON posting.ledger_account_id = account.id
 		 WHERE account.chain_asset_id = ?
 		 GROUP BY balance.posted`, f.assetID); got != "1.5/1.5" {
 		t.Fatalf("the kept total / the postings' sum = %s, want 1.5/1.5", got)

@@ -73,12 +73,12 @@ func settleCandidate(tx *gorm.DB, candidate settlementCandidate, owner string) e
 	if err != nil {
 		return err
 	}
-	if err := outbound.LinkWithdrawalProjectRole(tx, "Bitcoin", candidate.WithdrawalID,
+	if err := outbound.LinkWithdrawalLedgerRole(tx, "Bitcoin", candidate.WithdrawalID,
 		candidate.SpendingChainTxID, candidate.BlockchainID, now); err != nil {
 		return err
 	}
 	// Link before posting: the posting validator reads the tx through withdrawal.chain_transaction_id.
-	// tx_hash is corrected to the landed tx: validate_withdrawal_confirmation_project_link requires a match.
+	// tx_hash is corrected to the landed tx: validate_withdrawal_confirmation_ledger_link requires a match.
 	linked := tx.Exec(`
 		UPDATE withdrawals
 		   SET status = 'confirming', chain_transaction_id = ?, tx_hash = ?,
@@ -221,15 +221,15 @@ func settleHolds(
 	delivered bool,
 ) error {
 	var holds []struct {
-		ID                    uuid.UUID `gorm:"column:id"`
-		ProjectAssetAccountID uuid.UUID `gorm:"column:project_asset_account_id"`
-		ChainAssetID          uuid.UUID `gorm:"column:chain_asset_id"`
-		Purpose               string    `gorm:"column:purpose"`
-		Amount                string    `gorm:"column:amount"`
-		Decimals              int       `gorm:"column:decimals"`
+		ID              uuid.UUID `gorm:"column:id"`
+		LedgerAccountID uuid.UUID `gorm:"column:ledger_account_id"`
+		ChainAssetID    uuid.UUID `gorm:"column:chain_asset_id"`
+		Purpose         string    `gorm:"column:purpose"`
+		Amount          string    `gorm:"column:amount"`
+		Decimals        int       `gorm:"column:decimals"`
 	}
 	if err := tx.Raw(`
-		SELECT hold.id, hold.project_asset_account_id, hold.chain_asset_id,
+		SELECT hold.id, hold.ledger_account_id, hold.chain_asset_id,
 		       hold.purpose, hold.amount::text AS amount, asset.decimals
 		  FROM withdrawal_reservations AS hold
 		  JOIN chain_assets AS asset ON asset.id = hold.chain_asset_id
@@ -245,7 +245,7 @@ func settleHolds(
 
 	for _, hold := range holds {
 		amountText := hold.Amount
-		role := models.ProjectAssetPostingRolePrincipal
+		role := models.LedgerPostingRolePrincipal
 		if !delivered && hold.Purpose != "network_fee" {
 			released := tx.Exec(`
 				UPDATE withdrawal_reservations
@@ -262,7 +262,7 @@ func settleHolds(
 			continue
 		}
 		if hold.Purpose == "network_fee" {
-			role = models.ProjectAssetPostingRoleNetworkFee
+			role = models.LedgerPostingRoleNetworkFee
 			paid, err := ledger.ExactAmountFromAtomic(big.NewInt(feeSat), uint32(hold.Decimals))
 			if err != nil {
 				return fmt.Errorf("scale the settled Bitcoin fee: %w", err)
@@ -274,11 +274,11 @@ func settleHolds(
 			return fmt.Errorf("invalid settled Bitcoin %s amount %q", hold.Purpose, amountText)
 		}
 		postingID := uuid.New()
-		posting := models.ProjectAssetPosting{
-			ID: postingID, ProjectAssetAccountID: hold.ProjectAssetAccountID,
+		posting := models.LedgerPosting{
+			ID: postingID, LedgerAccountID: hold.LedgerAccountID,
 			BlockchainID: candidate.BlockchainID, ChainAssetID: hold.ChainAssetID,
-			Direction: models.ProjectAssetPostingDirectionDebit, Amount: amount,
-			Role: role, SourceType: models.ProjectAssetPostingSourceWithdrawalSettlement,
+			Direction: models.LedgerPostingDirectionDebit, Amount: amount,
+			Role: role, SourceType: models.LedgerPostingSourceWithdrawalSettlement,
 			WithdrawalID: &candidate.WithdrawalID, CreatedBy: owner,
 			EffectiveAt: now, CreatedAt: now,
 		}

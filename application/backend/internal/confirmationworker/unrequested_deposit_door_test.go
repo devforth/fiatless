@@ -117,7 +117,7 @@ func TestATronTokenArrivalWithDepositsOffIsAcceptedOnceTheDepositDoorTurnsThemOn
 	}
 	f.drain(t, 100)
 	var credited string
-	if err := f.db.Raw(`SELECT COALESCE(trim_scale(sum(amount)), 0)::text FROM project_asset_postings
+	if err := f.db.Raw(`SELECT COALESCE(trim_scale(sum(amount)), 0)::text FROM ledger_postings
 	                    WHERE chain_asset_id = ? AND direction = 'credit'`, f.token).Row().Scan(&credited); err != nil {
 		t.Fatal(err)
 	}

@@ -395,7 +395,7 @@ func (l *raceLane) ledger(t *testing.T) raceLedger {
 		SELECT COALESCE((SELECT state FROM chain_transactions WHERE blockchain_id = ? AND tx_hash = ?), 'absent'),
 		       COALESCE((SELECT inclusion_block_hash FROM chain_transactions WHERE blockchain_id = ? AND tx_hash = ?), ''),
 		       trim_scale(COALESCE((SELECT sum(CASE direction WHEN 'credit' THEN amount ELSE -amount END)
-		                              FROM project_asset_postings WHERE chain_asset_id = ?), 0))::text,
+		                              FROM ledger_postings WHERE chain_asset_id = ?), 0))::text,
 		       (SELECT count(*) FROM outbox_events WHERE aggregate_type = 'chain_transaction'
 		           AND event_type = 'transaction.confirmed'
 		           AND aggregate_id = (SELECT id::text FROM chain_transactions WHERE blockchain_id = ? AND tx_hash = ?)),

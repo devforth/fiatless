@@ -77,7 +77,7 @@ func (f scannerFixture) seedWalletMeta(t *testing.T, mainWallet string) uuid.UUI
 
 func seedWallet(db *gorm.DB, metaID uuid.UUID, index uint32, address string) (uuid.UUID, error) {
 	wallet := models.Wallet{
-		ID: uuid.New(), Address: address, MetaID: metaID, Index: index,
+		ID: uuid.New(), Address: address, MetaID: metaID, DerivationIndex: index,
 		DerivationPath: fmt.Sprintf("m/44'/60'/0'/0/%d", index),
 	}
 	if err := db.Omit(clause.Associations).Create(&wallet).Error; err != nil {

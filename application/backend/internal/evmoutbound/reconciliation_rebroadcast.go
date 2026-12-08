@@ -141,7 +141,7 @@ type reconciliationRebroadcastLifecycleRow struct {
 type reconciliationRebroadcastHoldRow struct {
 	ID               uuid.UUID `gorm:"column:id"`
 	ReservationToken uuid.UUID `gorm:"column:reservation_token"`
-	AccountID        uuid.UUID `gorm:"column:project_asset_account_id"`
+	AccountID        uuid.UUID `gorm:"column:ledger_account_id"`
 	ChainAssetID     uuid.UUID `gorm:"column:chain_asset_id"`
 	Purpose          string    `gorm:"column:purpose"`
 	Amount           string    `gorm:"column:amount"`
@@ -345,7 +345,7 @@ func (s *Store) MarkReconciliationRebroadcastAmbiguous(
 	return normalizeReconciliationRebroadcastError(err)
 }
 
-// Authorization blocked the send, so the retry consumes no attempt. A send refused for the project's sake since at
+// Authorization blocked the send, so the retry consumes no attempt. A send refused for the ledger's sake since at
 // least parkAfter parks the case under the refusal's code instead: past that the lane re-sends the bytes unowned.
 func (s *Store) DeferReconciliationRebroadcast(
 	ctx context.Context,
@@ -408,7 +408,7 @@ func (s *Store) DeferReconciliationRebroadcast(
 		}
 		park := false
 		if parksRefusedSend(code) {
-			// Bytes refused for the project's sake were never sent: the bound runs from their first such refusal.
+			// Bytes refused for the ledger's sake were never sent: the bound runs from their first such refusal.
 			if err := tx.Raw(`
 				SELECT COALESCE(min(refusal.completed_at) <= CAST(? AS timestamptz) - (? * INTERVAL '1 microsecond'), false)
 				  FROM outbound_broadcast_attempts AS refusal
@@ -416,7 +416,7 @@ func (s *Store) DeferReconciliationRebroadcast(
 				   AND refusal.status = 'rejected'
 				   AND refusal.safe_error_code IN (?, ?)
 			`, now, parkAfter.Microseconds(), prepared.SignedTransactionIntentID,
-				projectInsolventCode, outbound.AccountFrozenCode).Row().Scan(&park); err != nil {
+				ledgerInsolventCode, outbound.AccountFrozenCode).Row().Scan(&park); err != nil {
 				return fmt.Errorf("read how long the EVM payout's send has been refused: %w", err)
 			}
 		}
@@ -675,7 +675,7 @@ func lockReconciliationRebroadcastHolds(
 ) ([]reconciliationRebroadcastHoldRow, error) {
 	var rows []reconciliationRebroadcastHoldRow
 	result := tx.Raw(`
-		SELECT id, reservation_token, project_asset_account_id, chain_asset_id,
+		SELECT id, reservation_token, ledger_account_id, chain_asset_id,
 		       purpose, amount::text AS amount, status, withdrawal_fencing_token,
 		       blockchain_id
 		  FROM withdrawal_reservations

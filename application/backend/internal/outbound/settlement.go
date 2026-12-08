@@ -15,7 +15,7 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// validate_project_asset_posting_reference admits a fee posting on a failed withdrawal only with this exact code.
+// validate_withdrawal_fee_posting admits a fee posting on a failed withdrawal only with this exact code.
 const ProtocolExecutionFailed = "protocol_execution_failed"
 
 // A zero fee (ordinary on Tron) releases the fee hold: the ledger refuses a zero posting.
@@ -202,7 +202,7 @@ func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) er
 				return ErrStateConflict
 			}
 			// Before any wait: the role is what lets the scanner post an internal move's legs and fee.
-			if err := LinkWithdrawalProjectRole(tx, s.lane.Name, candidate.WithdrawalID,
+			if err := LinkWithdrawalLedgerRole(tx, s.lane.Name, candidate.WithdrawalID,
 				candidate.TransactionID, candidate.BlockchainID, now); err != nil {
 				return err
 			}
@@ -278,11 +278,11 @@ func (s *Store) LinkIncluded(ctx context.Context) error {
 			    RETURNING chosen.transaction_id, chosen.blockchain_id, chosen.kind
 			)
 			-- The confirmation guard reads this row at COMMIT, as settlement's link writes it.
-			INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
+			INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
 			SELECT transaction_id, blockchain_id, CASE WHEN kind = 'payout' THEN ? ELSE ? END, clock_timestamp()
 			  FROM linked
 			ON CONFLICT DO NOTHING`, s.lane.Protocol, s.lane.Namespace,
-			models.ProjectTransactionSourceWithdrawal, models.ProjectTransactionSourceSweep).Error; err != nil {
+			models.LedgerTransactionSourceWithdrawal, models.LedgerTransactionSourceSweep).Error; err != nil {
 			return fmt.Errorf("link the %s withdrawals a block holds: %w", s.lane.Name, err)
 		}
 		return nil
@@ -318,7 +318,7 @@ func raiseHoldOverrun(
 		            THEN lower(payer.address) = lower(spent.sender_address)
 		            ELSE payer.address = spent.sender_address END
 		 WHERE spent.id = ? AND ?::numeric > ?::numeric
-		 ORDER BY payer.index, payer.id
+		 ORDER BY payer.derivation_index, payer.id
 		 LIMIT 1
 		ON CONFLICT (chain_transaction_id, chain_asset_id, kind) DO NOTHING`,
 		assetID, held, charged, kind, transactionID, charged, held)
@@ -375,7 +375,7 @@ func RaiseTransferShortfall(tx *gorm.DB, withdrawalID, transactionID uuid.UUID) 
 		            THEN lower(treasury.address) = lower(signer.main_address)
 		            ELSE treasury.address = signer.main_address END
 		 WHERE withdrawal.id = ?
-		 ORDER BY treasury.index, treasury.id
+		 ORDER BY treasury.derivation_index, treasury.id
 		 LIMIT 1`, transactionID, transactionID, withdrawalID)
 	if result.Error != nil {
 		return fmt.Errorf("raise the transfer shortfall: %w", result.Error)
@@ -388,17 +388,17 @@ func RaiseTransferShortfall(tx *gorm.DB, withdrawalID, transactionID uuid.UUID) 
 
 // The role follows the row's kind: a payout's transaction is a withdrawal, an internal move's a sweep. Idempotent:
 // (chain_transaction_id, role) is the primary key.
-func LinkWithdrawalProjectRole(
+func LinkWithdrawalLedgerRole(
 	tx *gorm.DB, lane string, withdrawalID, transactionID, blockchainID uuid.UUID, now time.Time,
 ) error {
 	if err := tx.Exec(`
-		INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
+		INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
 		SELECT ?, withdrawal.blockchain_id, CASE WHEN withdrawal.kind = 'payout' THEN ? ELSE ? END, ?
 		  FROM withdrawals AS withdrawal
 		 WHERE withdrawal.id = ? AND withdrawal.blockchain_id = ?
-		ON CONFLICT DO NOTHING`, transactionID, models.ProjectTransactionSourceWithdrawal,
-		models.ProjectTransactionSourceSweep, now, withdrawalID, blockchainID).Error; err != nil {
-		return fmt.Errorf("link the %s withdrawal project role: %w", lane, err)
+		ON CONFLICT DO NOTHING`, transactionID, models.LedgerTransactionSourceWithdrawal,
+		models.LedgerTransactionSourceSweep, now, withdrawalID, blockchainID).Error; err != nil {
+		return fmt.Errorf("link the %s withdrawal ledger role: %w", lane, err)
 	}
 	return nil
 }
@@ -412,7 +412,7 @@ const FeePosted = `EXISTS (
 	           AND fee_event.status = 'canonical' OFFSET 0) AS fee_event
 	 CROSS JOIN LATERAL (SELECT fee_effect.id FROM chain_effects AS fee_effect
 	         WHERE fee_effect.event_id = fee_event.id AND fee_effect.kind = 'fee' OFFSET 0) AS fee_effect
-	 WHERE EXISTS (SELECT 1 FROM project_asset_postings AS fee_posting WHERE fee_posting.chain_effect_id = fee_effect.id))`
+	 WHERE EXISTS (SELECT 1 FROM ledger_postings AS fee_posting WHERE fee_posting.chain_effect_id = fee_effect.id))`
 
 // An internal move (a sweep or a gas top-up) posts nothing: its legs and fee post from chain effects. False while a
 // charged fee waits for its posting; then a fee past its hold is named and every hold released.
@@ -507,14 +507,14 @@ func (s *Store) settleHolds(
 	tx *gorm.DB, candidate settlementCandidate, owner string, now time.Time,
 ) error {
 	var holds []struct {
-		ID                    uuid.UUID `gorm:"column:id"`
-		ProjectAssetAccountID uuid.UUID `gorm:"column:project_asset_account_id"`
-		ChainAssetID          uuid.UUID `gorm:"column:chain_asset_id"`
-		Purpose               string    `gorm:"column:purpose"`
-		Amount                string    `gorm:"column:amount"`
+		ID              uuid.UUID `gorm:"column:id"`
+		LedgerAccountID uuid.UUID `gorm:"column:ledger_account_id"`
+		ChainAssetID    uuid.UUID `gorm:"column:chain_asset_id"`
+		Purpose         string    `gorm:"column:purpose"`
+		Amount          string    `gorm:"column:amount"`
 	}
 	if err := tx.Raw(`
-		SELECT id, project_asset_account_id, chain_asset_id, purpose,
+		SELECT id, ledger_account_id, chain_asset_id, purpose,
 		       amount::text AS amount
 		  FROM withdrawal_reservations
 		 WHERE withdrawal_id = ? AND status = 'active'
@@ -533,7 +533,7 @@ func (s *Store) settleHolds(
 	}
 	for _, hold := range holds {
 		amountText := hold.Amount
-		role := models.ProjectAssetPostingRolePrincipal
+		role := models.LedgerPostingRolePrincipal
 		releaseCode := ""
 		var consumedCode *string
 		if !candidate.Succeeded && hold.Purpose != "network_fee" {
@@ -541,11 +541,11 @@ func (s *Store) settleHolds(
 		}
 		switch hold.Purpose {
 		case "network_fee":
-			role = models.ProjectAssetPostingRoleNetworkFee
+			role = models.LedgerPostingRoleNetworkFee
 			amountText = candidate.FeeText
 		case "account_rent":
 			// Posted as the landed transaction charged it, never as held.
-			role = models.ProjectAssetPostingRoleRent
+			role = models.LedgerPostingRoleRent
 			if releaseCode != "" {
 				break
 			}
@@ -599,11 +599,11 @@ func (s *Store) settleHolds(
 			return fmt.Errorf("invalid settled %s %s amount %q", s.lane.Name, hold.Purpose, amountText)
 		}
 		postingID := uuid.New()
-		posting := models.ProjectAssetPosting{
-			ID: postingID, ProjectAssetAccountID: hold.ProjectAssetAccountID,
+		posting := models.LedgerPosting{
+			ID: postingID, LedgerAccountID: hold.LedgerAccountID,
 			BlockchainID: candidate.BlockchainID, ChainAssetID: hold.ChainAssetID,
-			Direction: models.ProjectAssetPostingDirectionDebit, Amount: amount,
-			Role: role, SourceType: models.ProjectAssetPostingSourceWithdrawalSettlement,
+			Direction: models.LedgerPostingDirectionDebit, Amount: amount,
+			Role: role, SourceType: models.LedgerPostingSourceWithdrawalSettlement,
 			WithdrawalID: &candidate.WithdrawalID, CreatedBy: owner,
 			EffectiveAt: now, CreatedAt: now,
 		}

@@ -112,7 +112,7 @@ type ChainBlock struct {
 	BlockHash    *string
 	ParentHash   *string
 	BlockTime    *time.Time
-	Status       ChainBlockStatus `gorm:"type:varchar(16)"`
+	Status       ChainBlockStatus `gorm:"type:text"`
 	Metadata     datatypes.JSON   `gorm:"type:jsonb;not null"`
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
@@ -162,9 +162,9 @@ type ChainEvent struct {
 	EventKey           string
 	TxID               string
 	EventKind          string
-	Source             ChainEventSource `gorm:"type:varchar(16)"`
-	Status             ChainEventStatus `gorm:"type:varchar(16)"`
-	Finality           ChainFinality    `gorm:"type:varchar(16)"`
+	Source             ChainEventSource `gorm:"type:text"`
+	Status             ChainEventStatus `gorm:"type:text"`
+	Finality           ChainFinality    `gorm:"type:text"`
 	AllowlistRevision  int64
 	EventTime          *time.Time
 	Metadata           datatypes.JSON `gorm:"type:jsonb;not null"`
@@ -187,7 +187,7 @@ type ChainEffect struct {
 	Address      string
 	Amount       ledger.ExactAmount `gorm:"type:numeric;not null"`
 	RawAmount    string
-	Kind         ChainEffectKind `gorm:"type:varchar(32)"`
+	Kind         ChainEffectKind `gorm:"type:text"`
 	Metadata     datatypes.JSON  `gorm:"type:jsonb;not null"`
 	CreatedAt    time.Time
 	Event        ChainEvent     `gorm:"foreignKey:EventID,BlockchainID;references:ID,BlockchainID"`

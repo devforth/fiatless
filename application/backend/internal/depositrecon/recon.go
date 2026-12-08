@@ -938,10 +938,10 @@ func compare(ctx context.Context, db *gorm.DB, networkID uuid.UUID) error {
 // treasury branch posts), or a visible internal move's. Reads id, wallet_id, address, chain_transaction_id and
 // blockchain_id of a row named movement.
 var LedgerCounts = `(movement.wallet_id IS NOT NULL
-	OR EXISTS (SELECT 1 FROM project_asset_postings AS posting WHERE posting.chain_effect_id = movement.id)
+	OR EXISTS (SELECT 1 FROM ledger_postings AS posting WHERE posting.chain_effect_id = movement.id)
 	OR EXISTS (SELECT 1 FROM (` + sqlfrag.InternalMoveLeg("movement.chain_transaction_id") + `) AS leg
 	            WHERE btrim(movement.address) IN (leg.source, leg.destination)
-	              AND EXISTS (SELECT 1 FROM project_chain_transaction_roles AS visibility
+	              AND EXISTS (SELECT 1 FROM ledger_chain_transaction_roles AS visibility
 	                           WHERE visibility.chain_transaction_id = movement.chain_transaction_id
 	                             AND visibility.blockchain_id = movement.blockchain_id)))`
 

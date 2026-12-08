@@ -28,7 +28,7 @@ func seedTronMainWallet(t *testing.T, db *gorm.DB, networkID uuid.UUID) (metaID,
 	metaID, walletID = uuid.New(), uuid.New()
 	testutil.SeedCustodyRoot(t, db, metaID, networkID, treasuryAddress)
 	mustSeed(t, db, &models.Wallet{
-		ID: walletID, Address: treasuryAddress, MetaID: metaID, Index: 0,
+		ID: walletID, Address: treasuryAddress, MetaID: metaID, DerivationIndex: 0,
 		DerivationPath: "m/44'/195'/0'/0/0",
 	})
 	mustSeed(t, db, &models.ChainRuntimeIdentity{

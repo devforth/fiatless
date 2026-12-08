@@ -19,7 +19,7 @@ func TestEachEffectFindsItsWalletByAddressOnNoStatistics(t *testing.T) {
 		"TMovementsScaleStranger000000001", 1452)
 	const wallets = 2000
 	testutil.MustExec(t, n.db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 		SELECT gen_random_uuid(), 'TMovementsScaleCustomer' || lpad(i::text, 11, '0'), ?, 100 + i, 'm/0/' || (100 + i)
 		  FROM generate_series(1, ?::int) AS i`, n.meta, wallets)
 	transaction, event := uuid.New(), uuid.New()
@@ -74,9 +74,9 @@ func TestEachEffectFindsItsWalletByAddressOnNoStatistics(t *testing.T) {
 	readsWallets("an airdrop written in one statement", `
 		INSERT INTO chain_effects (
 			id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id, address, amount, raw_amount, kind)
-		SELECT gen_random_uuid(), ?, ?, 'airdrop:' || ours."index", ours."index", ?, ours.address, 1, '1',
+		SELECT gen_random_uuid(), ?, ?, 'airdrop:' || ours.derivation_index, ours.derivation_index, ?, ours.address, 1, '1',
 		       'balance_delta'
-		  FROM wallets AS ours WHERE ours.meta_id = ? AND ours."index" > 100`, n.network, event, n.native, n.meta)
+		  FROM wallets AS ours WHERE ours.meta_id = ? AND ours.derivation_index > 100`, n.network, event, n.native, n.meta)
 	readsWallets("the airdrop orphaned", `
 		UPDATE chain_events SET status = 'orphaned', finality = 'provisional', updated_at = now() WHERE id = ?`, event)
 	var drifted []map[string]any
@@ -102,7 +102,7 @@ func TestWalletsWrittenInOneStatementCountTheirMovementsOnce(t *testing.T) {
 		"TProvisionedStranger00000000001", 1453)
 	started := time.Now()
 	testutil.MustExec(t, n.db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 		SELECT gen_random_uuid(), 'TProvisioned' || lpad(i::text, 22, '0'), ?, 100 + i, 'm/0/' || (100 + i)
 		  FROM generate_series(1, 10000) AS i`, n.meta)
 	if took := time.Since(started); took > 6*time.Second {

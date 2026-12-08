@@ -59,7 +59,7 @@ func seedSolanaPassNetwork(t *testing.T, db *gorm.DB, addresses ...string) uuid.
 	metaID := uuid.New()
 	testutil.SeedCustodyRoot(t, db, metaID, blockchainID, addresses[0])
 	for index, address := range addresses[1:] {
-		testutil.MustExec(t, db, `INSERT INTO wallets (id, address, meta_id, "index", derivation_path)
+		testutil.MustExec(t, db, `INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 			VALUES (?, ?, ?, ?, ?)`, uuid.New(), address, metaID, index+1, fmt.Sprintf("m/44'/501'/%d'/0'", index+1))
 	}
 	return blockchainID

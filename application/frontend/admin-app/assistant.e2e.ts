@@ -132,7 +132,7 @@ before(async () => {
   process.on("exit", cleanup);
   docker("network", "create", `${RUN}-net`);
   docker(
-    "run", "-d", "--name", `${RUN}-pg`, "--network", `${RUN}-net`,
+    "run", "-d", "--name", `${RUN}-pg`, "--network", `${RUN}-net`, "-p", "127.0.0.1::5432",
     "-e", "POSTGRES_USER=bootstrap", "-e", `POSTGRES_PASSWORD=${BOOTSTRAP_PASSWORD}`, "-e", "POSTGRES_DB=postgres",
     "postgres:19.0-alpine3.24@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f",
   );
@@ -150,11 +150,12 @@ before(async () => {
     "-e", "POSTGRES_DB=fiatless", "-e", "PGUSER=bootstrap", "-e", `PGPASSWORD=${BOOTSTRAP_PASSWORD}`,
     `${RUN}-pg`, "sh", "/tmp/bootstrap.sh",
   );
-  docker(
-    "run", "--rm", "--network", `${RUN}-net`, "-v", `${path("../../backend/migrations")}:/migrations:ro`,
-    "migrate/migrate:v4.19.1", "-path=/migrations",
-    `-database=postgres://fiatless_schema_owner:${ROLE_PASSWORD}@${RUN}-pg:5432/fiatless?sslmode=disable`, "up",
-  );
+  // fiatless migrate from this tree: golang-migrate cannot apply the functions, views and triggers in definitions/.
+  const fiatless = join(TLS, "fiatless");
+  execFileSync("go", ["build", "-o", fiatless, "./cmd/fiatless"], { cwd: path("../../backend"), stdio: ["ignore", "ignore", "pipe"] });
+  const database = docker("port", `${RUN}-pg`, "5432").split("\n")[0];
+  execFileSync(fiatless, ["migrate", `-database=postgres://fiatless_schema_owner:${ROLE_PASSWORD}@${database}/fiatless?sslmode=disable`, "up"],
+    { stdio: ["ignore", "ignore", "pipe"] });
   serveDatabaseTls();
 
   const hash = literal(await AdminForth.Utils.generatePasswordHash(PASSWORD));
@@ -169,7 +170,7 @@ before(async () => {
     INSERT INTO chain_sync_checkpoints (id, blockchain_id, stream, next_position, allowlist_revision, last_error)
       VALUES ('11111111-0000-4000-8000-0000000c4ec0', '${network}', 'canonical', 0, 1, ${literal(INJECTED_ERROR)});
     INSERT INTO wallet_meta (id, blockchain_id) VALUES ('11111111-0000-4000-8000-0000000ae7a0', '${network}');
-    INSERT INTO wallets (id, address, meta_id, index, derivation_path) VALUES
+    INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path) VALUES
       ('11111111-0000-4000-8000-0000000a1100', '${TREASURY_ADDRESS}', '11111111-0000-4000-8000-0000000ae7a0', 0, 'm/44h/0h/0h/0/0'),
       ('11111111-0000-4000-8000-0000000a1101', '${DEPOSIT_ADDRESS}', '11111111-0000-4000-8000-0000000ae7a0', 1, 'm/44h/0h/0h/0/1');
     INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, actual_address_type, address, status, requested_by)
@@ -177,7 +178,7 @@ before(async () => {
               'default', '${DEPOSIT_ADDRESS}', 'active', 'assistant e2e');
     INSERT INTO admin_users (id, email, password_hash, role, twofa_secret)
       VALUES ('${randomUUID()}', '${USERS.owner.email}', ${hash}, 'security_admin', '${FACTOR.owner}');
-    INSERT INTO agent_sessions (id, title, asker_id, created_at) VALUES
+    INSERT INTO agent_sessions (id, title, asker_id, last_active_at) VALUES
       ('${OLD_SESSION}', 'old', '${randomUUID()}', now() - interval '31 days'),
       ('${RECENT_SESSION}', 'recent', '${randomUUID()}', now() - interval '29 days');
     INSERT INTO agent_turns (id, session_id, created_at, prompt, response) VALUES
@@ -266,6 +267,8 @@ async function ask(cookie: string, scenario: string, steps: Block[][]) {
   const created = await api(app, cookie, "/agent/create-session", { triggerMessage: `scenario:${scenario}` });
   assert.equal(created.status, 200, created.text);
   const { sessionId } = JSON.parse(created.text) as { sessionId: string };
+  // A day idle, so a turn must move the session's last_active_at.
+  psql(`UPDATE agent_sessions SET last_active_at = now() - interval '1 day' WHERE id = '${sessionId}'`);
   // The operator's own filter names a deposit address; the page context must not carry it to the model.
   const query = `?filter__deposit_address__eq=${DEPOSIT_ADDRESS}`;
   const currentPage = { path: "/admin/resource/payments", fullPath: `/admin/resource/payments${query}`, title: "Payments", url: `${app}/admin/resource/payments${query}` };
@@ -361,6 +364,8 @@ test("security_admin reads through the allowlist, and Claude runs at adaptive th
   const reads = audit.filter((row) => row.startsWith("admin_console.assistant.read "));
   assert.deepEqual(reads.map((row) => JSON.parse(row.slice(row.indexOf(" ") + 1)).tool).sort(), ["get_resource", "get_resource_data", "get_resource_data"]);
 
+  assert.equal(psql(`SELECT last_active_at > now() - interval '1 hour' FROM agent_sessions WHERE id = '${sessionId}'`), "t",
+    "the turn left the session's last_active_at where it was");
   // The plugin deletes the conversation before its turns, so the schema has to take them along.
   assert.equal(psql(`SELECT count(*) FROM agent_turns WHERE session_id = '${sessionId}'`), "1");
   const deleted = await api(app, cookie, "/agent/delete-session", { sessionId });

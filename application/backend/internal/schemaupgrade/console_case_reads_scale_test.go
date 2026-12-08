@@ -51,7 +51,7 @@ func TestTheCaseReadsAnswerAtAirdropScaleInsideTheirWaits(t *testing.T) {
 			INSERT INTO unrequested_arrival_payments (incident_id, chain_transaction_id, amount)
 			SELECT raised.id, airdrop.chain_transaction_id, 1
 			  FROM raised
-			 CROSS JOIN (SELECT role.chain_transaction_id FROM project_chain_transaction_roles AS role
+			 CROSS JOIN (SELECT role.chain_transaction_id FROM ledger_chain_transaction_roles AS role
 			               JOIN chain_transactions AS payment ON payment.id = role.chain_transaction_id
 			              WHERE role.role = 'deposit' AND payment.state = ?) AS airdrop`,
 			token, airdrops, round.status, round.status, round.status, round.status, round.status, audit, round.state)

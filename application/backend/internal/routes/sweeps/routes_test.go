@@ -70,7 +70,7 @@ func seedNetwork(t *testing.T, db *gorm.DB, reference string) network {
 	}
 	// The native's policy row, enabled: what admits its sweeps.
 	testutil.MustExec(t, db, `
-		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, created_by, change_reason)
+		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, changed_by, change_reason)
 		VALUES (?, ?, 1, 'sweep-route-test', 'test')`, n.native, networkID)
 	for index := range 3 {
 		id := testutil.SeedDepositWallet(t, db, networkID, fmt.Sprintf("sweep-route-%d", index), n.native)
@@ -389,17 +389,19 @@ func TestAStoppedAssetReadsDeclinedUntilAPersonSetsIt(t *testing.T) {
 		t.Helper()
 		_, state := serve(t, handler, http.MethodGet, "/api/v1/sweeps/assets?network_id="+n.id.String(), "")
 		native := state["assets"].([]any)[0].(map[string]any)
-		return fmt.Sprintf("%v %v %v", native["sweep_enabled"], native["declined"], native["minimum_sweep_amount"])
+		return fmt.Sprintf("%v %v %v %v", native["sweep_enabled"], native["declined"], native["minimum_sweep_amount"],
+			native["source"])
 	}
-	if got := read(); got != "true false 1" {
+	// A policy no default wrote reads set, whoever wrote it.
+	if got := read(); got != "true false 1 set" {
 		t.Fatalf("an asset its policy sweeps reads %s", got)
 	}
 	set(`{"sweep_enabled": false, "reason": "fee spike"}`)
-	if got := read(); got != "false true 1" {
+	if got := read(); got != "false true 1 set" {
 		t.Fatalf("a stopped asset reads %s, want it declined at the amounts it kept", got)
 	}
 	set(`{"sweep_enabled": true, "minimum_sweep_amount": "2", "reason": "fees are back"}`)
-	if got := read(); got != "true false 2" {
+	if got := read(); got != "true false 2 set" {
 		t.Fatalf("an asset set again reads %s", got)
 	}
 }

@@ -11,32 +11,32 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// Credits the project's native account on the network amount, in whole coins.
+// Credits the ledger's native account on the network amount, in whole coins.
 func (n *moneyNetwork) fundNative(t *testing.T, amount string) {
 	t.Helper()
 	mustSeed(t, n.db, `
-		INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id, status)
+		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status)
 		VALUES (gen_random_uuid(), ?, ?, 'active') ON CONFLICT DO NOTHING`, n.blockchainID, n.assetID)
 	audit := uuid.New()
 	mustSeed(t, n.db, `
 		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
-		VALUES (?, 'system', 'money-test', 'balance.seed', 'project_asset_account', ?, '{}'::jsonb, now())`,
+		VALUES (?, 'system', 'money-test', 'balance.seed', 'ledger_account', ?, '{}'::jsonb, now())`,
 		audit, n.blockchainID.String())
 	mustSeed(t, n.db, `
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 			source_type, audit_event_id, created_by, effective_at, created_at)
 		SELECT gen_random_uuid(), account.id, account.blockchain_id, account.chain_asset_id, 'credit', ?::numeric,
 		       'adjustment', 'operator_adjustment', ?, 'money-test', now(), now()
-		  FROM project_asset_accounts AS account
+		  FROM ledger_accounts AS account
 		 WHERE account.blockchain_id = ? AND account.chain_asset_id = ?`,
 		amount, audit, n.blockchainID, n.assetID)
 }
 
-// Each lane leaves a queued sweep unclaimed while the project's native account cannot hold its fee ceiling: the gauge
+// Each lane leaves a queued sweep unclaimed while the ledger's native account cannot hold its fee ceiling: the gauge
 // counts those, and neither a sweep it can hold, one already sent or failed, nor a payout. The claim side is pinned in
 // evmoutbound's TestTheNativeFundsGaugeCountsTheSweepsTheClaimLeavesWaiting.
-func TestTheNativeFundsGaugeCountsTheQueuedSweepsTheProjectCannotHold(t *testing.T) {
+func TestTheNativeFundsGaugeCountsTheQueuedSweepsTheLedgerCannotHold(t *testing.T) {
 	db, n := evmMoneyNetwork(t)
 	series := fmt.Sprintf(`fiatless_sweeps_waiting_for_native_funds{network="%s",network_id="%s"}`, n.code(),
 		n.blockchainID)

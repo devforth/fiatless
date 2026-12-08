@@ -10,12 +10,12 @@ export default {
   recordLabel: (r) => String(r.title ?? r.id),
   options: {
     allowedActions: { create: false, edit: false, delete: false, filter: false },
-    defaultSort: { columnName: "created_at", direction: "desc" },
+    defaultSort: { columnName: "last_active_at", direction: "desc" },
   },
   columns: [
     { name: "id", label: "Conversation ID", primaryKey: true, type: AdminForthDataTypes.STRING },
     { name: "title", label: "Title", type: AdminForthDataTypes.STRING },
     { name: "asker_id", label: "Asked by", type: AdminForthDataTypes.STRING, foreignResource: { resourceId: "admin_users" } },
-    { name: "created_at", label: "Last active", type: AdminForthDataTypes.DATETIME },
+    { name: "last_active_at", label: "Last active", type: AdminForthDataTypes.DATETIME },
   ],
 } as AdminForthResourceInput;

@@ -182,7 +182,7 @@ func TestACrashAfterSubmittingAdoptsTheTransactionItFinds(t *testing.T) {
 		t.Fatalf("withdrawal is %s, want confirmed", got)
 	}
 	if got := f.scalar(t, `
-		SELECT count(*)::text FROM project_asset_postings
+		SELECT count(*)::text FROM ledger_postings
 		 WHERE withdrawal_id = ? AND source_type = 'withdrawal_settlement'
 	`, f.withdrawalID); got != "2" {
 		t.Fatalf("settlement postings = %s, want principal and network fee", got)

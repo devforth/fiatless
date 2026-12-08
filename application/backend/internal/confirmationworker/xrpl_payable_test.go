@@ -60,7 +60,7 @@ func TestTheXRPLPayableLeavesOutWhatAPayoutTookAfterTheReading(t *testing.T) {
 	metaID := uuid.New()
 	testutil.SeedCustodyRoot(t, lane.db, metaID, blockchainID, xrplTreasuryAddress)
 	mustExec(t, lane.db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 0, 'm/44h/144h/0h/0/0', now(), now())`, uuid.New(), xrplTreasuryAddress, metaID)
 
 	testutil.WithPostgresRole(t, lane.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {

@@ -34,7 +34,6 @@ const (
 
 var httpAmountPattern = regexp.MustCompile(`^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$`)
 
-// Every operation takes the authenticated project ID explicitly.
 type Store interface {
 	// A network or an asset a request names by its code or its id; a code resolves only to one this install runs.
 	ResolveNetwork(ctx context.Context, field, reference string) (uuid.UUID, error)
@@ -43,8 +42,8 @@ type Store interface {
 	ListAssets(context.Context, repositories.AssetListQuery) ([]repositories.ExternalAssetRecord, error)
 	CreateDepositWallet(context.Context, repositories.IdempotencyClaim, repositories.CreateDepositWalletParams) (repositories.StoredCommandResponse, error)
 	GetDepositWallet(context.Context, uuid.UUID) (*repositories.DepositWalletRecord, error)
-	GetProjectBalances(context.Context, uuid.UUID) ([]repositories.ExternalProjectBalanceRecord, error)
-	GetAllProjectBalances(context.Context) ([]repositories.ExternalProjectBalanceRecord, error)
+	GetLedgerBalances(context.Context, uuid.UUID) ([]repositories.ExternalLedgerBalanceRecord, error)
+	GetAllLedgerBalances(context.Context) ([]repositories.ExternalLedgerBalanceRecord, error)
 	ListDepositWallets(context.Context, repositories.DepositWalletListQuery) ([]repositories.DepositWalletRecord, error)
 	ListTransactions(context.Context, repositories.TransactionListQuery) ([]repositories.ExternalTransactionRecord, error)
 	GetTransaction(context.Context, uuid.UUID) (*repositories.ExternalTransactionRecord, error)
@@ -320,18 +319,18 @@ func (h *Handler) ListBalances(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	var records []repositories.ExternalProjectBalanceRecord
+	var records []repositories.ExternalLedgerBalanceRecord
 	if networkID == nil {
-		records, err = h.store.GetAllProjectBalances(r.Context())
+		records, err = h.store.GetAllLedgerBalances(r.Context())
 	} else {
-		records, err = h.store.GetProjectBalances(r.Context(), *networkID)
+		records, err = h.store.GetLedgerBalances(r.Context(), *networkID)
 	}
 	if err != nil {
 		return err
 	}
-	balances := make([]projectBalanceResponse, 0, len(records))
+	balances := make([]ledgerBalanceResponse, 0, len(records))
 	for _, record := range records {
-		balances = append(balances, toProjectBalanceResponse(record))
+		balances = append(balances, toLedgerBalanceResponse(record))
 	}
 	return writeJSON(w, http.StatusOK, balancesResponse{Data: balances})
 }

@@ -28,7 +28,7 @@ const (
 	broadcastAttemptDeferredSafeContext  = `{"exact_persisted_bytes":true,"network_send_attempted":false,"phase":"canonical_send_deferred"}`
 	canonicalSendDeferredCode            = "canonical_send_deferred"
 	canonicalSendNotAdmittedCode         = "canonical_send_not_admitted"
-	projectInsolventCode                 = "project_insolvent"
+	ledgerInsolventCode                  = "ledger_insolvent"
 )
 
 // Accepts only an ack naming the hash of the signed bytes; replaying the same result is safe.

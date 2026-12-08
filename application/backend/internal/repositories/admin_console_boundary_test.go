@@ -411,7 +411,7 @@ func TestConsoleRoleAdministrationMatchesTheConsolesOwnKeys(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	var guard string
 	if err := db.Raw(`SELECT prosrc FROM pg_proc
-		WHERE oid = to_regprocedure('public.enforce_console_role_administration()')`).Scan(&guard).Error; err != nil {
+		WHERE oid = to_regprocedure('public.assert_console_role_administration()')`).Scan(&guard).Error; err != nil {
 		t.Fatalf("read the role administration guard: %v", err)
 	}
 	declared := regexp.MustCompile(

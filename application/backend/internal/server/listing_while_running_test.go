@@ -569,7 +569,7 @@ func TestAListedTokenIsPaidAndCreditedWithoutARestart(t *testing.T) {
 		}
 		if err := owner.Raw(`
 			SELECT COALESCE(sum(posting.amount), 0)::text AS amount, COALESCE(sum(posting.amount), 0) = ?::numeric AS exact
-			  FROM project_asset_postings AS posting
+			  FROM ledger_postings AS posting
 			  JOIN chain_effects AS effect ON effect.id = posting.chain_effect_id
 			  JOIN deposit_wallets AS deposit ON deposit.wallet_id = effect.wallet_id
 			 WHERE deposit.id = ? AND posting.chain_asset_id = ? AND posting.direction = 'credit'`,

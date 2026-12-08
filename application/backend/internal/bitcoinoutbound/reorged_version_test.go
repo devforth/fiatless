@@ -227,7 +227,7 @@ func (f *outboundFixture) reorgState(t *testing.T) string {
 		       ' cases=' || COALESCE((SELECT string_agg(status || COALESCE(':' || superseded_reason_code, '') ||
 		                                               ':' || tx_hash, ',' ORDER BY generation)
 		                               FROM outbound_canonical_reorg_cases WHERE withdrawal_id = w.id), '') ||
-		       ' account=' || (SELECT string_agg(status, ',') FROM project_asset_accounts
+		       ' account=' || (SELECT string_agg(status, ',') FROM ledger_accounts
 		                        WHERE blockchain_id = w.blockchain_id)
 		  FROM withdrawals AS w WHERE w.id = ?`, f.withdrawalID)
 }

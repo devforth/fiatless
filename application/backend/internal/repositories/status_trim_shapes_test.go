@@ -27,8 +27,8 @@ func TestACustomerAddressIsWrittenActiveWithItsAddress(t *testing.T) {
 			uuid.New(), networkID, wallet, address, status).Error
 	}
 	var refused *pgconn.PgError
-	if err := insert("queued", walletID); !errors.As(err, &refused) || refused.ConstraintName != "deposit_wallets_status_check" {
-		t.Fatalf("a queued customer address: %v, want deposit_wallets_status_check", err)
+	if err := insert("queued", walletID); !errors.As(err, &refused) || refused.ConstraintName != "ck_deposit_wallets_status" {
+		t.Fatalf("a queued customer address: %v, want ck_deposit_wallets_status", err)
 	}
 	if err := insert("active", nil); !errors.As(err, &refused) || refused.Code != "23502" || refused.ColumnName != "wallet_id" {
 		t.Fatalf("a customer address without its wallet: %v, want the NOT NULL of wallet_id", err)
@@ -61,8 +61,8 @@ func TestABlockCarriesItsParentAndTime(t *testing.T) {
 		}
 	}
 	if err := insert("skipped", "parent", "2026-12-01T00:00:00Z"); !errors.As(err, &refused) ||
-		refused.ConstraintName != "chain_blocks_status_check" {
-		t.Fatalf("a skipped block: %v, want chain_blocks_status_check", err)
+		refused.ConstraintName != "ck_chain_blocks_status" {
+		t.Fatalf("a skipped block: %v, want ck_chain_blocks_status", err)
 	}
 	if err := insert("orphaned", "parent", "2026-12-01T00:00:00Z"); err != nil {
 		t.Fatalf("control: an orphaned block with its parent and time: %v", err)

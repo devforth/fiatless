@@ -578,7 +578,7 @@ func (w *Writer) ensureEvents(
 		result.EffectsCreated += eventResult.EffectsCreated
 		result.ObservationsCreated += eventResult.ObservationsCreated
 		result.WalletEffects += eventResult.WalletEffects
-		result.ProjectLinksCreated += eventResult.ProjectLinksCreated
+		result.LedgerLinksCreated += eventResult.LedgerLinksCreated
 	}
 
 	var named []Effect
@@ -664,12 +664,12 @@ func (w *Writer) ensureEvents(
 		return err
 	}
 	// Without it a first-seen deposit gets no visibility row and its credit is never posted.
-	var roles []models.ProjectChainTransactionRole
+	var roles []models.LedgerChainTransactionRole
 	for index, isOwned := range owned {
 		if isOwned {
-			roles = append(roles, models.ProjectChainTransactionRole{
+			roles = append(roles, models.LedgerChainTransactionRole{
 				ChainTransactionID: stored[index].ID, BlockchainID: batch.BlockchainID,
-				Role: models.ProjectTransactionSourceDeposit, CreatedAt: now,
+				Role: models.LedgerTransactionSourceDeposit, CreatedAt: now,
 			})
 		}
 	}
@@ -681,7 +681,7 @@ func (w *Writer) ensureEvents(
 		if create.Error != nil {
 			return fmt.Errorf("attach transaction visibility: %w", create.Error)
 		}
-		result.ProjectLinksCreated += int(create.RowsAffected)
+		result.LedgerLinksCreated += int(create.RowsAffected)
 	}
 	inserted, err := insertFresh(tx, observations,
 		func(record *models.ChainEventObservation) uuid.UUID { return record.ID },
@@ -1291,7 +1291,7 @@ type eventWriteResult struct {
 	EffectsCreated      int
 	ObservationsCreated int
 	WalletEffects       int
-	ProjectLinksCreated int
+	LedgerLinksCreated  int
 }
 
 func newEventRecord(
@@ -1411,11 +1411,11 @@ func (w *Writer) ensureEvent(
 		result.WalletEffects = walletCount
 		owned = replayOwned
 	}
-	linksCreated, err := ensureProjectVisibility(tx, batch.BlockchainID, chainTransaction.ID, owned, now)
+	linksCreated, err := ensureLedgerVisibility(tx, batch.BlockchainID, chainTransaction.ID, owned, now)
 	if err != nil {
 		return eventWriteResult{}, nil, err
 	}
-	result.ProjectLinksCreated = linksCreated
+	result.LedgerLinksCreated = linksCreated
 
 	created, err := insertObservation(tx, batch, &record, chainTransaction, incomingTransaction, incoming, contentHash)
 	if err != nil {
@@ -1632,7 +1632,7 @@ func attachWallets(tx *gorm.DB, attach map[uuid.UUID][]uuid.UUID) error {
 	return nil
 }
 
-func ensureProjectVisibility(
+func ensureLedgerVisibility(
 	tx *gorm.DB,
 	blockchainID, chainTransactionID uuid.UUID,
 	owned bool,
@@ -1641,10 +1641,10 @@ func ensureProjectVisibility(
 	if !owned {
 		return 0, nil
 	}
-	record := models.ProjectChainTransactionRole{
+	record := models.LedgerChainTransactionRole{
 		ChainTransactionID: chainTransactionID,
 		BlockchainID:       blockchainID,
-		Role:               models.ProjectTransactionSourceDeposit,
+		Role:               models.LedgerTransactionSourceDeposit,
 		CreatedAt:          createdAt,
 	}
 	result := tx.Clauses(clause.OnConflict{

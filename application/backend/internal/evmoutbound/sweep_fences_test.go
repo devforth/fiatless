@@ -106,8 +106,8 @@ func TestSweepsTheirAssetNoLongerAdmitsNeverHoldTheOthersBack(t *testing.T) {
 	}
 }
 
-// A sweep whose fee ceiling the project's native account cannot hold waits unclaimed, spending no attempt.
-func TestASweepTheProjectCannotHoldTheFeeOfWaitsUnclaimed(t *testing.T) {
+// A sweep whose fee ceiling the ledger's native account cannot hold waits unclaimed, spending no attempt.
+func TestASweepTheLedgerCannotHoldTheFeeOfWaitsUnclaimed(t *testing.T) {
 	t.Parallel()
 	f := seedSweepFixture(t)
 	source := f.source(t, 42)
@@ -116,12 +116,12 @@ func TestASweepTheProjectCannotHoldTheFeeOfWaitsUnclaimed(t *testing.T) {
 	node := sweepNode(ether("100"), nil)
 	f.asSweeper(t, node, func(worker *Worker) { cycle(t, worker, 1) })
 	if state := sweepState(t, f.db, sweepID); state != "queued/0/-/0/0/-" || len(node.sent) != 0 {
-		t.Fatalf("a sweep the project cannot hold the fee of is %s with %d sent, want it waiting", state,
+		t.Fatalf("a sweep the ledger cannot hold the fee of is %s with %d sent, want it waiting", state,
 			len(node.sent))
 	}
 }
 
-// The native-funds gauge counts the queued sweeps the claim leaves waiting on the project's native account: a ceiling
+// The native-funds gauge counts the queued sweeps the claim leaves waiting on the ledger's native account: a ceiling
 // past what it can hold, never one it can hold or a sweep no longer queued, and no series where none is queued.
 func TestTheNativeFundsGaugeCountsTheSweepsTheClaimLeavesWaiting(t *testing.T) {
 	t.Parallel()

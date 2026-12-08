@@ -63,7 +63,7 @@ func TestTheReversalDoorTakesBackACreditTheLedgerCountsAgain(t *testing.T) {
 	}
 	if got := f.count(t, `
 		SELECT count(*) FROM deposit_gap_incidents AS gap
-		  JOIN project_asset_postings AS reversal
+		  JOIN ledger_postings AS reversal
 		    ON reversal.id = gap.reversal_posting_id AND reversal.reverses_posting_id = gap.posting_id
 		  JOIN audit_events AS audit ON audit.id = reversal.audit_event_id
 		 WHERE gap.id = ? AND gap.status = 'superseded' AND reversal.direction = 'debit' AND reversal.amount = 3
@@ -80,7 +80,7 @@ func TestTheReversalDoorTakesBackACreditTheLedgerCountsAgain(t *testing.T) {
 	if err != nil || reversed || again.PostingID != done.PostingID || again.AuditEventID != done.AuditEventID {
 		t.Fatalf("a second call = %+v, %v, %v; want the first reversal back", again, reversed, err)
 	}
-	if got := f.count(t, `SELECT count(*) FROM project_asset_postings WHERE source_type = 'reversal'`); got != 1 {
+	if got := f.count(t, `SELECT count(*) FROM ledger_postings WHERE source_type = 'reversal'`); got != 1 {
 		t.Fatalf("%d reversals after a second call, want 1", got)
 	}
 	testutil.CreditReversedOnce(t, f.db, f.incident, depositrecon.ReversedByOperator, nil)
@@ -144,7 +144,7 @@ func TestTheReversalDoorRefusesWhatIsNotAnExactRepeat(t *testing.T) {
 			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.incident, Amount: "3"}
 		}, DepositGapOrphaned},
 		"a reorg froze the account": {func(t *testing.T, f *gapFixture, alarm uuid.UUID) ReverseGapCreditRequest {
-			testutil.MustExec(t, f.db, `UPDATE project_asset_accounts SET status = 'frozen', status_reason_code = 'reorg_case',
+			testutil.MustExec(t, f.db, `UPDATE ledger_accounts SET status = 'frozen', status_reason_code = 'reorg_case',
 				lock_version = lock_version + 1 WHERE blockchain_id = ? AND chain_asset_id = ?`, f.network, f.native)
 			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.incident, Amount: "3"}
 		}, DepositGapAccountFrozen},
@@ -160,7 +160,7 @@ func TestTheReversalDoorRefusesWhatIsNotAnExactRepeat(t *testing.T) {
 				!strings.Contains(refusal.Message, "nothing was reversed") {
 				t.Fatalf("reverse = %v (reversed %v), want the %s refusal", err, reversed, tc.code)
 			}
-			if got := f.count(t, `SELECT count(*) FROM project_asset_postings WHERE source_type = 'reversal'`) +
+			if got := f.count(t, `SELECT count(*) FROM ledger_postings WHERE source_type = 'reversal'`) +
 				f.count(t, `SELECT count(*) FROM deposit_gap_incidents WHERE status = 'superseded'`); got != 0 {
 				t.Fatalf("a refused reversal wrote %d rows", got)
 			}
@@ -186,13 +186,13 @@ func (f *gapFixture) reverseByHand(t *testing.T, posting uuid.UUID) uuid.UUID {
 			return err
 		}
 		return tx.Raw(`
-			INSERT INTO project_asset_postings (
-				id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
+			INSERT INTO ledger_postings (
+				id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 				source_type, audit_event_id, reverses_posting_id, created_by, effective_at, created_at
-			) SELECT gen_random_uuid(), posting.project_asset_account_id, posting.blockchain_id, posting.chain_asset_id,
+			) SELECT gen_random_uuid(), posting.ledger_account_id, posting.blockchain_id, posting.chain_asset_id,
 			         'debit', posting.amount, 'reversal', 'reversal', ?, posting.id, 'someone',
 			         clock_timestamp(), clock_timestamp()
-			    FROM project_asset_postings AS posting WHERE posting.id = ?
+			    FROM ledger_postings AS posting WHERE posting.id = ?
 			RETURNING id`, audit, posting).Row().Scan(&reversal)
 	}); err != nil {
 		t.Fatalf("reverse posting %s by hand: %v", posting, err)
@@ -255,7 +255,7 @@ func TestTheReversalDoorTakesTheAccountBeforeTheGaps(t *testing.T) {
 	alarm := f.creditDecodedAgain(t)
 	confirmation := f.db.Begin()
 	defer confirmation.Rollback()
-	testutil.MustExec(t, confirmation, `SELECT 1 FROM project_asset_accounts WHERE blockchain_id = ? AND chain_asset_id = ?
+	testutil.MustExec(t, confirmation, `SELECT 1 FROM ledger_accounts WHERE blockchain_id = ? AND chain_asset_id = ?
 		FOR UPDATE`, f.network, f.native)
 	done := make(chan error, 1)
 	go func() {

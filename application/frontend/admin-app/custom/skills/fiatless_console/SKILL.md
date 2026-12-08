@@ -129,7 +129,7 @@ Statuses: `needs_approval` (held by the install's payout approval, its reason in
 
 A queued payout that waits says why in `last_error`:
 - `treasury_funds_insufficient`, `treasury_reserve_insufficient` (the XRPL account reserve), `treasury_rent_exempt_minimum_insufficient` (the Solana rent-exempt minimum): it goes out once the treasury holds enough.
-- `project_account_frozen`: a reorg froze the account; it continues once the reorg is resolved.
+- `ledger_account_frozen`: a reorg froze the account; it continues once the reorg is resolved.
 - `network_fee_above_limit` (also when `_fee_limit_held` is true), `fee_below_node_floor`: the network fee at today's price is above what this deployment may pay; it goes out once the fee falls or the limit is raised.
 - `treasury_nonce_drift`: the node reports an EVM treasury transaction pending that this gateway did not send; it goes out once that one is mined or dropped.
 - `rpc_estimate_failed`, `trust_line_unavailable`, `destination_token_account_unknown`, `send_outcome_unknown`, `node_not_ready`, `validated_ledger_unchanged`: the node did not answer, priced the payout past the fee ceiling, or will take it only later; it goes out once the node does.

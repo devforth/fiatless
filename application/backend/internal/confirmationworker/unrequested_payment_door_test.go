@@ -150,7 +150,7 @@ func TestOnePaymentToManyCustomersIsAcceptedInOneCall(t *testing.T) {
 	f.drain(t, f.block(t, 100))
 	credits := f.scalar(t, `
 		SELECT string_agg(trim_scale(amount)::text || ' ' || direction, ', ' ORDER BY amount)
-		  FROM project_asset_postings WHERE chain_asset_id = ? AND source_type = 'chain_effect'`, f.second)
+		  FROM ledger_postings WHERE chain_asset_id = ? AND source_type = 'chain_effect'`, f.second)
 	if credits != "1 credit, 2 credit, 3 credit, 4 credit" {
 		t.Fatalf("second token postings = %s", credits)
 	}
@@ -235,7 +235,7 @@ func TestThePaymentDoorDecidesExactlyWhatWasReviewed(t *testing.T) {
 		t.Fatalf("an accept after the dismissal = %v, want it named", err)
 	}
 	f.drain(t, f.block(t, 103))
-	if postings := f.scalar(t, `SELECT count(*)::text FROM project_asset_postings
+	if postings := f.scalar(t, `SELECT count(*)::text FROM ledger_postings
 	                             WHERE chain_asset_id = ? AND source_type = 'chain_effect' AND direction = 'credit'`,
 		f.second); postings != "0" {
 		t.Fatalf("a dismissed payment posted %s credits", postings)

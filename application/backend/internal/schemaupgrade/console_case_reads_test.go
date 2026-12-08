@@ -82,7 +82,7 @@ func (f *paymentFixture) anotherCustomer(t *testing.T, index int, address string
 	t.Helper()
 	id := uuid.New()
 	mustExec(t, f.db, `
-		INSERT INTO wallets (id, address, meta_id, index, derivation_path)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 		SELECT ?, ?, meta_id, ?, ? FROM wallets WHERE id = ?`, id, address, index, fmt.Sprintf("m/44h/0h/0h/0/%d", index),
 		f.walletID)
 	mustExec(t, f.db, `

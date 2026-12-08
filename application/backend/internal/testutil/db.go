@@ -265,7 +265,7 @@ func (s *sharedState) prepare(adminDB string) error {
 	if err := templateDB.Exec("ALTER SCHEMA public OWNER TO " + PostgresSchemaOwner).Error; err != nil {
 		return fmt.Errorf("assign template public schema owner: %w", err)
 	}
-	if err := applyMigrations(templateDB); err != nil {
+	if err := applyMigrations(templateDB, s.dsnFor(s.template, PostgresSchemaOwner, testRolePassword)); err != nil {
 		return fmt.Errorf("migrate template db: %w", err)
 	}
 	// The shipped Auto holds every payout of a database with no USD rates: a test of the approval sets its own mode.

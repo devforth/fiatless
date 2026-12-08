@@ -50,7 +50,7 @@ func NewSweepWorker(store *Store, node Node, keys *DepositKeys, config WorkerCon
 }
 
 // A token sweep behind its gas top-up waits until the top-up confirmed with no reorg case open on it, and every sweep
-// until the project's native account can hold its fee: unclaimed, so neither wait spends an attempt.
+// until the ledger's native account can hold its fee: unclaimed, so neither wait spends an attempt.
 var sweepClaimable = `
 	AND ` + outbound.ToppedUp("candidate") + `
 	AND candidate.max_fee_atomic <= COALESCE((
@@ -389,7 +389,7 @@ func (s *Store) PrepareSignedSweep(
 			feeAccount, ok := accounts[execution.NativeChainAssetID]
 			if !ok {
 				return outbound.Signed{}, fmt.Errorf(
-					"%w: active project native fee account is unavailable", outbound.ErrInsufficientBalance)
+					"%w: active ledger native fee account is unavailable", outbound.ErrInsufficientBalance)
 			}
 			amount, ok := new(big.Int).SetString(execution.AmountAtomic, 10)
 			if !ok {

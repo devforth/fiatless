@@ -108,7 +108,7 @@ func TestAnAddressActivatedAfterItWasPaidIsRaised(t *testing.T) {
 
 	walletID, depositID := uuid.New(), uuid.New()
 	mustExec(t, f.db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		SELECT ?, ?, id, 5, 'm/44''/60''/0''/0/5', now(), now() FROM wallet_meta WHERE blockchain_id = ?`,
 		walletID, address, f.blockchainID)
 	mustExec(t, f.db, `

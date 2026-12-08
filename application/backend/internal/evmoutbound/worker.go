@@ -97,7 +97,7 @@ type Worker struct {
 	observationTimeout time.Duration
 	broadcastTimeout   time.Duration
 	retryDelay         time.Duration
-	// How long a project's refusal of a never-sent payout holds the network before the case parks.
+	// How long a ledger's refusal of a never-sent payout holds the network before the case parks.
 	parkRefusedSendAfter time.Duration
 	reorgDepth           uint64
 	// Networks whose cursor check at the confirmed block went unread, warned once until it reads again.

@@ -28,7 +28,7 @@ func TestADenseTransactionsWriteGetsItsEffectsBudget(t *testing.T) {
 		node.move("a", 15)
 		runPast(t, f.db, f.blockchainID, chainevm.Stream, 14, 6, run, bscLeaseWait)
 		mustExec(t, f.db, `
-			INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id, status, metadata, created_at, updated_at)
+			INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status, metadata, created_at, updated_at)
 			VALUES (gen_random_uuid(), ?, ?, 'active', '{}', now(), now())`, f.blockchainID, f.token)
 		processor, err := NewProcessor(runtimeConnection(t, f.db), "write-budget")
 		if err != nil {
@@ -37,7 +37,7 @@ func TestADenseTransactionsWriteGetsItsEffectsBudget(t *testing.T) {
 		processor.writeLease = 500 * time.Millisecond
 		// The write waits on the token's account until 1.5 s after the run ends.
 		holder := f.db.Begin()
-		if err := holder.Exec(`SELECT 1 FROM project_asset_accounts WHERE chain_asset_id = ? FOR UPDATE`,
+		if err := holder.Exec(`SELECT 1 FROM ledger_accounts WHERE chain_asset_id = ? FOR UPDATE`,
 			f.token).Error; err != nil {
 			t.Fatal(err)
 		}

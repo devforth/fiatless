@@ -110,20 +110,20 @@ func TestOutboundReorgOpensACaseOnANonEVMWithdrawal(t *testing.T) {
 		       credit.amount AS credit_amount,
 		       credit.direction AS credit_direction,
 		       credit.source_type AS credit_source,
-		       credit.project_asset_account_id = debit.project_asset_account_id
+		       credit.ledger_account_id = debit.ledger_account_id
 		           AS same_account,
 		       EXISTS (
 		           SELECT 1 FROM outbound_canonical_reorg_posting_links link
 		            WHERE link.case_id = ? AND link.posting_id = credit.id
 		              AND link.role = 'orphan_reversal'
 		       ) AS linked_to_this_case,
-		       (SELECT count(*) FROM project_asset_postings child
+		       (SELECT count(*) FROM ledger_postings child
 		         WHERE child.reverses_posting_id = debit.id) AS reversals_of_debit,
 		       credit.role = 'reversal' AS credit_is_reversal,
 		       (SELECT count(*) FROM audit_events audit
 		         WHERE audit.id = credit.audit_event_id) AS credit_audit_events
-		  FROM project_asset_postings debit
-		  JOIN project_asset_postings credit
+		  FROM ledger_postings debit
+		  JOIN ledger_postings credit
 		    ON credit.reverses_posting_id = debit.id
 		 WHERE debit.withdrawal_id = ?
 		   AND debit.source_type = 'withdrawal_settlement'
@@ -156,8 +156,8 @@ func TestOutboundReorgOpensACaseOnANonEVMWithdrawal(t *testing.T) {
 		SELECT account.status, account.status_reason_code,
 		       (SELECT count(*) FROM outbound_canonical_reorg_account_fences fence
 		         WHERE fence.case_id = ?
-		           AND fence.project_asset_account_id = account.id) AS fences
-		  FROM project_asset_accounts account
+		           AND fence.ledger_account_id = account.id) AS fences
+		  FROM ledger_accounts account
 		 WHERE account.id = ?
 	`, caseRow.ID, fixture.accountID).Scan(&account).Error; err != nil {
 		t.Fatalf("read the fenced account: %v", err)
@@ -191,7 +191,7 @@ func TestOutboundReorgRefusesAnAccountAnotherOwnerFroze(t *testing.T) {
 	t.Parallel()
 	fixture := seedSettledTronWithdrawal(t)
 	mustExec(t, fixture.db, `
-		UPDATE project_asset_accounts
+		UPDATE ledger_accounts
 		   SET status = 'frozen', status_reason_code = 'operator_frozen', lock_version = lock_version + 1,
 		       updated_at = now()
 		 WHERE id = ?`, fixture.accountID)
@@ -204,7 +204,7 @@ func TestOutboundReorgRefusesAnAccountAnotherOwnerFroze(t *testing.T) {
 	if err := fixture.db.Raw(`
 		SELECT account.status || '/' || account.status_reason_code || '/' ||
 		       (SELECT count(*) FROM outbound_canonical_reorg_cases WHERE withdrawal_id = ?)
-		  FROM project_asset_accounts AS account WHERE account.id = ?`,
+		  FROM ledger_accounts AS account WHERE account.id = ?`,
 		fixture.withdrawalID, fixture.accountID).Row().Scan(&state); err != nil {
 		t.Fatal(err)
 	}

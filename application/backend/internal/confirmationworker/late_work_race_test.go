@@ -2,10 +2,7 @@ package confirmationworker
 
 import (
 	"context"
-	"database/sql"
 	"errors"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -15,7 +12,6 @@ import (
 	"fiatless/internal/testutil"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
@@ -31,11 +27,11 @@ func TestAChangeCommittedWhileTheIdleTailLocksItsChunkIsNeverDropped(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Each one change from late work: the fixture's, not yet visible to the project; a visible one whose customer
+	// Each one change from late work: the fixture's, not yet visible to the ledger; a visible one whose customer
 	// effect is not named yet, as an unrequested arrival is; a visible one already posted, before a token's late event.
 	unnamed, unnamedEffect := f.confirmedCopy(t, "5a")
 	posted, _ := f.confirmedCopy(t, "5b")
-	mustExec(t, f.db, `INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
+	mustExec(t, f.db, `INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
 		SELECT id, blockchain_id, 'deposit' FROM chain_transactions WHERE id IN (?, ?)`, unnamed, posted)
 	mustExec(t, f.db, `UPDATE chain_effects SET wallet_id = NULL WHERE id = ?`, unnamedEffect)
 	lateEffect := uuid.New()
@@ -45,7 +41,7 @@ func TestAChangeCommittedWhileTheIdleTailLocksItsChunkIsNeverDropped(t *testing.
 		change              func(tx *gorm.DB) error
 	}{
 		{"visibility row", f.transactionID, f.ownedEffectID, func(tx *gorm.DB) error {
-			return tx.Exec(`INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
+			return tx.Exec(`INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
 				VALUES (?, ?, 'deposit')`, f.transactionID, f.blockchainID).Error
 		}},
 		{"naming", unnamed, unnamedEffect, func(tx *gorm.DB) error {
@@ -233,158 +229,6 @@ func TestABurstQueuedOnStatisticsFromAOneTransactionNetworkReadsEachTransactionO
 	t.Logf("queueing %d transactions on statistics from one read %d transaction rows", burst, read)
 }
 
-// Migration 123's key swap also locks chain_transactions exclusively. A write locks its transaction and then queues
-// it; the idle tail reads its queue and then the transactions: a job that holds one table while it waits for the
-// other deadlocks against one of them (as first written it lost to a write, 40P01, leaving 123 dirty).
-func TestTheQueueKeyMigrationNeverDeadlocksAgainstRunningLanes(t *testing.T) {
-	t.Parallel()
-	f := seedConfirmedTransactionWithoutVisibility(t)
-	restoreCompositeQueueKey(t, f.db)
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
-	defer cancel()
-	write, tail, job := dedicatedConnection(t, f.db), dedicatedConnection(t, f.db), dedicatedConnection(t, f.db)
-	exec := func(conn *sql.Conn, query string, args ...any) error {
-		_, err := conn.ExecContext(ctx, query, args...)
-		return err
-	}
-	for _, step := range []error{
-		exec(write, `BEGIN`),
-		exec(write, `UPDATE chain_transactions SET updated_at = now() WHERE id = $1`, f.transactionID),
-		exec(tail, `BEGIN`),
-		exec(tail, `SELECT count(*) FROM late_work_transactions`),
-	} {
-		if step != nil {
-			t.Fatal(step)
-		}
-	}
-	migration, applied := queueKeyMigration(t), make(chan error, 1)
-	go func() { applied <- exec(job, migration) }()
-	// Its guard's text: pg_stat_activity keeps only the first kilobyte of the file.
-	awaitActive(t, f.db, "this migration must run as fiatless_schema_owner")
-	time.Sleep(100 * time.Millisecond)
-	// Each lane takes the table it lacks while the job waits, then commits.
-	lanes := make(chan error, 2)
-	go func() {
-		lanes <- errors.Join(exec(write, `UPDATE chain_events SET updated_at = now() WHERE chain_transaction_id = $1`,
-			f.transactionID), exec(write, `COMMIT`))
-	}()
-	go func() {
-		lanes <- errors.Join(exec(tail, `SELECT count(*) FROM chain_transactions WHERE id = $1`, f.transactionID),
-			exec(tail, `COMMIT`))
-	}()
-	for range 2 {
-		if err := <-lanes; err != nil {
-			t.Errorf("a lane lost to the migration: %v", err)
-		}
-	}
-	if err := <-applied; err != nil {
-		_ = exec(job, `ROLLBACK`)
-		t.Fatalf("the migration lost to a lane: %v", err)
-	}
-	if got := queueKey(t, f.db); got != "FOREIGN KEY (chain_transaction_id) REFERENCES chain_transactions(id) ON DELETE CASCADE" {
-		t.Fatalf("the queue's key = %s, want the transaction's own", got)
-	}
-}
-
-// A lane that keeps a table in use for the job's whole wait: it refuses, naming the next step, and nothing applies.
-func TestTheQueueKeyMigrationRefusesWhileATableStaysInUse(t *testing.T) {
-	t.Parallel()
-	f := seedConfirmedTransactionWithoutVisibility(t)
-	restoreCompositeQueueKey(t, f.db)
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
-	defer cancel()
-	hold, job := dedicatedConnection(t, f.db), dedicatedConnection(t, f.db)
-	if _, err := hold.ExecContext(ctx, `BEGIN; SELECT count(*) FROM chain_transactions`); err != nil {
-		t.Fatal(err)
-	}
-	// The file with its 30 s wait cut to 1 s; a changed wait no longer matches and fails here.
-	const wait = "interval '30 seconds'"
-	migration := queueKeyMigration(t)
-	if n := strings.Count(migration, wait); n != 1 {
-		t.Fatalf("migration 123 names %q %d times, want its one wait", wait, n)
-	}
-	started := time.Now()
-	_, err := job.ExecContext(ctx, strings.Replace(migration, wait, "interval '1 second'", 1))
-	took := time.Since(started)
-	_, _ = job.ExecContext(ctx, `ROLLBACK`)
-	_, _ = hold.ExecContext(ctx, `ROLLBACK`)
-	var refusal *pgconn.PgError
-	if !errors.As(err, &refusal) || refusal.Code != "55P03" || !strings.Contains(refusal.Message, "stayed in use") ||
-		!strings.Contains(refusal.Hint, "force 122") {
-		t.Fatalf("the migration answered %v after %s, want 55P03 naming the tables in use and the next step", err, took)
-	}
-	if took < time.Second {
-		t.Fatalf("the migration refused after %s, before its wait", took)
-	}
-	if got := queueKey(t, f.db); got != compositeQueueKey {
-		t.Fatalf("the refused migration left the queue's key %s, want migration 120's", got)
-	}
-}
-
-// Migration 120's key, as a database at version 122 holds it.
-const compositeQueueKey = "FOREIGN KEY (chain_transaction_id, blockchain_id) REFERENCES chain_transactions(id, " +
-	"blockchain_id) ON DELETE CASCADE"
-
-func restoreCompositeQueueKey(t *testing.T, db *gorm.DB) {
-	t.Helper()
-	mustExec(t, db, `ALTER TABLE late_work_transactions DROP CONSTRAINT fk_late_work_transactions_transaction,
-		ADD CONSTRAINT fk_late_work_transactions_transaction `+compositeQueueKey)
-}
-
-func queueKey(t *testing.T, db *gorm.DB) string {
-	t.Helper()
-	var definition string
-	if err := db.Raw(`SELECT pg_get_constraintdef(oid) FROM pg_constraint
-		WHERE conname = 'fk_late_work_transactions_transaction'`).Row().Scan(&definition); err != nil {
-		t.Fatal(err)
-	}
-	return definition
-}
-
-// Migration 123 as the migrate job runs it: the whole file, in its own transaction.
-func queueKeyMigration(t *testing.T) string {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(testutil.MigrationsDir(t),
-		"123_the_late_work_queue_checks_its_transaction_by_key.up.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(raw)
-}
-
-func dedicatedConnection(t *testing.T, db *gorm.DB) *sql.Conn {
-	t.Helper()
-	pool, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	conn, err := pool.Conn(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-	return conn
-}
-
-// Returns once another session of this database runs a statement containing text.
-func awaitActive(t *testing.T, db *gorm.DB, text string) {
-	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		var active bool
-		if err := db.Raw(`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
-			AND state = 'active' AND pid <> pg_backend_pid() AND strpos(query, ?) > 0)`, text).
-			Row().Scan(&active); err != nil {
-			t.Fatal(err)
-		}
-		if active {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no session ran %q", text)
-		}
-	}
-}
-
 // Pending transfers queued two hours ago, then confirmed ones with nothing late an hour ago, alone in the queue, on
 // statistics from a one-transaction network.
 func queueBehindPending(t *testing.T, f lateLinkFixture, prefix string, pending, confirmed int) {
@@ -481,7 +325,7 @@ func TestADrainPostsEveryTransactionOfAChunkItClaimedFrom(t *testing.T) {
 	f.confirmedCopy(t, "6c")
 	// Visible now, each in its own statement: late work in the order queued.
 	for _, transaction := range []uuid.UUID{first, second} {
-		mustExec(t, f.db, `INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
+		mustExec(t, f.db, `INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
 			SELECT id, blockchain_id, 'deposit' FROM chain_transactions WHERE id = ?`, transaction)
 	}
 	processor.lateChunk.Store(2)

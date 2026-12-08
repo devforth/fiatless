@@ -163,7 +163,7 @@ func TestARetrySpellingTheDestinationAsFirstSentReplaysThePayout(t *testing.T) {
 	}
 }
 
-// round 22b REF-2: 255 characters of any width, as the spec's maxLength and varchar(255) count them.
+// round 22b REF-2: 255 characters of any width, as the spec's maxLength and the length CHECKs count them.
 func TestAReferenceOf255CharactersIsKept(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
@@ -363,7 +363,7 @@ func TestAPayoutReferenceIsUniqueAndFixed(t *testing.T) {
 				    requested_by, external_id)
 				SELECT gen_random_uuid(), blockchain_id, chain_asset_id, amount,
 				       destination_type, destination_address, fee_policy, status, next_attempt_at, requested_by, ' '
-				  FROM withdrawals WHERE id = '` + created.ResourceID.String() + `'`, "withdrawals_external_id_check"},
+				  FROM withdrawals WHERE id = '` + created.ResourceID.String() + `'`, "ck_withdrawals_external_id_not_blank"},
 		} {
 			err := runtime.Exec(write.statement).Error
 			if err == nil || !strings.Contains(err.Error(), write.refusal) {

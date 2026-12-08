@@ -5,7 +5,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 // Written before each mutation (the hooks are outside its transaction): an over-recorded attempt beats an unrecorded change.
 
-/** Enforced by the DB trigger enforce_console_audit_namespace. */
+/** Enforced by the DB trigger validate_console_audit_namespace. */
 export const CONSOLE_AUDIT_ACTION_PREFIX = "admin_console.";
 
 export interface ConsoleAuditSink {
@@ -43,7 +43,7 @@ export function redactSecrets(
   return state ? redactedEntries(state) : null;
 }
 
-// audit_events.target_id is varchar(255), which PostgreSQL counts in characters.
+// ck_audit_events_target_id_length allows 255 characters, which PostgreSQL counts as characters.
 const TARGET_ID_LIMIT = 255;
 
 // A door answers this when its evidence cannot be written: the store's own words can name tables, columns and roles.

@@ -157,7 +157,7 @@ func (f *fixture) seedAccount(t *testing.T) {
 	t.Helper()
 	accountID := uuid.New()
 	mustExec(t, f.db, `
-		INSERT INTO project_asset_accounts (
+		INSERT INTO ledger_accounts (
 			id, blockchain_id, chain_asset_id, status, created_at, updated_at
 		) VALUES (?, ?, ?, 'active', now(), now())`,
 		accountID, f.blockchainID, f.assetID)
@@ -167,12 +167,12 @@ func (f *fixture) seedAccount(t *testing.T) {
 			id, actor_type, actor_id, action, target_type, target_id,
 			metadata, occurred_at
 		) VALUES (?, 'admin_user', 'operator@example.test',
-			'outbound.balance.adjustment', 'project_asset_account', ?,
+			'outbound.balance.adjustment', 'ledger_account', ?,
 			'{"safe":true}'::jsonb, now())`,
 		auditID, uuid.NewString())
 	mustExec(t, f.db, `
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id,
 			direction, amount, role, source_type, audit_event_id,
 			created_by, effective_at
 		) VALUES (?, ?, ?, ?, 'credit', 1000::numeric, 'adjustment',
@@ -334,7 +334,7 @@ func TestXRPLSettlesWithoutAFeeEffect(t *testing.T) {
 		t.Fatalf("active holds = %s after settlement, want none", got)
 	}
 	if got := f.scalar(t, `
-		SELECT count(*)::text FROM project_asset_postings
+		SELECT count(*)::text FROM ledger_postings
 		 WHERE withdrawal_id = ? AND source_type = 'withdrawal_settlement'
 	`, f.withdrawalID); got != "2" {
 		t.Fatalf("settlement postings = %s, want principal and network fee", got)

@@ -28,7 +28,7 @@ func flippedPayout(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) string {
 		SELECT withdrawal.status || '/' || COALESCE(withdrawal.failure_code, '-')
 		    || ' cases=' || (SELECT count(*) FILTER (WHERE reorg.status = 'resolved') || '/' || count(*)
 		                       FROM outbound_canonical_reorg_cases AS reorg WHERE reorg.withdrawal_id = withdrawal.id)
-		    || ' frozen=' || (SELECT count(*) FROM project_asset_accounts AS account
+		    || ' frozen=' || (SELECT count(*) FROM ledger_accounts AS account
 		                       WHERE account.blockchain_id = withdrawal.blockchain_id AND account.status <> 'active')
 		    || ' confirmed=' || (SELECT count(*) FROM outbox_events AS event
 		                          WHERE event.aggregate_id = withdrawal.id::text
@@ -48,11 +48,11 @@ func settledByRole(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) string {
 	if err := db.Raw(`
 		WITH RECURSIVE chain AS (
 		    SELECT root.id, root.role AS root_role, root.direction, root.amount
-		      FROM project_asset_postings AS root
+		      FROM ledger_postings AS root
 		     WHERE root.withdrawal_id = ? AND root.source_type = 'withdrawal_settlement'
 		    UNION ALL
 		    SELECT child.id, chain.root_role, child.direction, child.amount
-		      FROM project_asset_postings AS child JOIN chain ON child.reverses_posting_id = chain.id
+		      FROM ledger_postings AS child JOIN chain ON child.reverses_posting_id = chain.id
 		)
 		SELECT COALESCE(string_agg(root_role || '=' || net, ' ' ORDER BY root_role), '')
 		  FROM (SELECT root_role,
@@ -517,10 +517,10 @@ func TestAReleasedHoldIsConsumedOnlyByAReinclusionThatSucceeded(t *testing.T) {
 		postingID := uuid.New()
 		return []func(tx *gorm.DB) error{
 			exec(`
-				INSERT INTO project_asset_postings (
-					id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
+				INSERT INTO ledger_postings (
+					id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount,
 					role, source_type, withdrawal_id, created_by, effective_at, created_at)
-				SELECT ?, hold.project_asset_account_id, hold.blockchain_id, hold.chain_asset_id, 'debit',
+				SELECT ?, hold.ledger_account_id, hold.blockchain_id, hold.chain_asset_id, 'debit',
 				       hold.amount, 'principal', 'withdrawal_settlement', hold.withdrawal_id,
 				       'reorg-flip-test', clock_timestamp(), clock_timestamp()
 				  FROM withdrawal_reservations AS hold WHERE hold.withdrawal_id = ? AND hold.purpose = 'principal'`,
@@ -564,10 +564,10 @@ func TestAHoldAnAbandonedAttemptReleasedIsNeverConsumed(t *testing.T) {
 	postingID := uuid.New()
 	err := tryAsRuntime(t, orphan.db,
 		exec(`
-			INSERT INTO project_asset_postings (
-				id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
+			INSERT INTO ledger_postings (
+				id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount,
 				role, source_type, withdrawal_id, created_by, effective_at, created_at)
-			SELECT ?, hold.project_asset_account_id, hold.blockchain_id, hold.chain_asset_id, 'debit',
+			SELECT ?, hold.ledger_account_id, hold.blockchain_id, hold.chain_asset_id, 'debit',
 			       hold.amount, 'rent', 'withdrawal_settlement', hold.withdrawal_id,
 			       'reorg-flip-test', clock_timestamp(), clock_timestamp()
 			  FROM withdrawal_reservations AS hold
@@ -585,15 +585,15 @@ func TestAHoldAnAbandonedAttemptReleasedIsNeverConsumed(t *testing.T) {
 // Every orphan reversal of the case re-debited, as a same-outcome reappearance leaves it.
 const redebitTheCase = `
 	WITH redebit AS (
-	    INSERT INTO project_asset_postings (
-	        id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
+	    INSERT INTO ledger_postings (
+	        id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount,
 	        role, source_type, audit_event_id, reverses_posting_id, created_by, effective_at, created_at)
-	    SELECT gen_random_uuid(), posting.project_asset_account_id, posting.blockchain_id, posting.chain_asset_id,
+	    SELECT gen_random_uuid(), posting.ledger_account_id, posting.blockchain_id, posting.chain_asset_id,
 	           'debit', posting.amount, 'reversal', 'reversal', reorg.audit_event_id, posting.id,
 	           'reorg-flip-test', clock_timestamp(), clock_timestamp()
 	      FROM outbound_canonical_reorg_cases AS reorg
 	      JOIN outbound_canonical_reorg_posting_links AS link ON link.case_id = reorg.id AND link.role = 'orphan_reversal'
-	      JOIN project_asset_postings AS posting ON posting.id = link.posting_id
+	      JOIN ledger_postings AS posting ON posting.id = link.posting_id
 	     WHERE reorg.withdrawal_id = ? AND reorg.status <> 'resolved'
 	    RETURNING id
 	)
@@ -670,15 +670,15 @@ func TestAChangedOutcomesCaseEndsByHandOnlyWithItsSettlementRestored(t *testing.
 		"supersede a changed outcome's case with its reversals standing")
 
 	restore := exec(`
-		INSERT INTO project_asset_postings (
-		    id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
+		INSERT INTO ledger_postings (
+		    id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount,
 		    role, source_type, audit_event_id, reverses_posting_id, created_by, effective_at, created_at)
-		SELECT gen_random_uuid(), posting.project_asset_account_id, posting.blockchain_id, posting.chain_asset_id,
+		SELECT gen_random_uuid(), posting.ledger_account_id, posting.blockchain_id, posting.chain_asset_id,
 		       'debit', posting.amount, 'reversal', 'reversal', ?, posting.id,
 		       'reorg-flip-test', clock_timestamp(), clock_timestamp()
 		  FROM outbound_canonical_reorg_cases AS reorg
 		  JOIN outbound_canonical_reorg_posting_links AS link ON link.case_id = reorg.id AND link.role = 'orphan_reversal'
-		  JOIN project_asset_postings AS posting ON posting.id = link.posting_id
+		  JOIN ledger_postings AS posting ON posting.id = link.posting_id
 		 WHERE reorg.withdrawal_id = ? AND reorg.status = 'open'`, audit, f.withdrawalID)
 	if err := tryAsRuntime(t, f.db, supersede[0], restore, supersede[1]); err != nil {
 		t.Fatalf("a changed outcome's case with its settlement restored could not end by hand: %v", err)

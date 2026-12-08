@@ -171,16 +171,16 @@ func createOutboundAccount(
 	db *gorm.DB,
 	fixture outboundAssetFixture,
 	assetID uuid.UUID,
-) models.ProjectAssetAccount {
+) models.LedgerAccount {
 	t.Helper()
-	account := models.ProjectAssetAccount{
+	account := models.LedgerAccount{
 		ID:           uuid.New(),
 		BlockchainID: fixture.BlockchainID, ChainAssetID: assetID,
-		Status:   models.ProjectAssetAccountStatusActive,
+		Status:   models.LedgerAccountStatusActive,
 		Metadata: datatypes.JSON([]byte(`{"test":true}`)),
 	}
 	if err := db.Omit(clause.Associations).Create(&account).Error; err != nil {
-		t.Fatalf("create project asset account: %v", err)
+		t.Fatalf("create ledger account: %v", err)
 	}
 	return account
 }
@@ -191,7 +191,7 @@ func createOutboundAudit(t *testing.T, db *gorm.DB, action string) uuid.UUID {
 	audit := models.AuditEvent{
 		ID:        uuid.New(),
 		ActorType: models.AuditActorTypeAdminUser, ActorID: "operator@example.test",
-		Action: action, TargetType: "project_asset_account", TargetID: uuid.NewString(),
+		Action: action, TargetType: "ledger_account", TargetID: uuid.NewString(),
 		Metadata: datatypes.JSON([]byte(`{"safe":true}`)), OccurredAt: now,
 	}
 	if err := db.Omit(clause.Associations).Create(&audit).Error; err != nil {
@@ -203,20 +203,20 @@ func createOutboundAudit(t *testing.T, db *gorm.DB, action string) uuid.UUID {
 func creditOutboundAccount(
 	t *testing.T,
 	db *gorm.DB,
-	account models.ProjectAssetAccount,
+	account models.LedgerAccount,
 	amount ledger.ExactAmount,
-) models.ProjectAssetPosting {
+) models.LedgerPosting {
 	t.Helper()
 	now := time.Now().UTC()
 	auditID := createOutboundAudit(t, db, "outbound.balance.adjustment")
-	posting := models.ProjectAssetPosting{
-		ID: uuid.New(), ProjectAssetAccountID: account.ID,
+	posting := models.LedgerPosting{
+		ID: uuid.New(), LedgerAccountID: account.ID,
 		BlockchainID: account.BlockchainID,
 		ChainAssetID: account.ChainAssetID,
-		Direction:    models.ProjectAssetPostingDirectionCredit,
+		Direction:    models.LedgerPostingDirectionCredit,
 		Amount:       amount,
-		Role:         models.ProjectAssetPostingRoleAdjustment,
-		SourceType:   models.ProjectAssetPostingSourceOperatorAdjustment,
+		Role:         models.LedgerPostingRoleAdjustment,
+		SourceType:   models.LedgerPostingSourceOperatorAdjustment,
 		AuditEventID: &auditID, CreatedBy: "operator@example.test", EffectiveAt: now,
 	}
 	if err := db.Omit(clause.Associations).Create(&posting).Error; err != nil {
@@ -281,7 +281,7 @@ func claimOutboundWithdrawal(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID, 
 }
 
 func newOutboundReservation(
-	account models.ProjectAssetAccount,
+	account models.LedgerAccount,
 	withdrawal models.Withdrawal,
 	purpose models.WithdrawalReservationPurpose,
 	amount string,
@@ -291,8 +291,8 @@ func newOutboundReservation(
 	exact := testutil.MustParseExactAmount(amount)
 	return WithdrawalReservation{
 		ID: uuid.New(), WithdrawalID: withdrawal.ID,
-		ProjectAssetAccountID: account.ID,
-		BlockchainID:          account.BlockchainID, ChainAssetID: account.ChainAssetID,
+		LedgerAccountID: account.ID,
+		BlockchainID:    account.BlockchainID, ChainAssetID: account.ChainAssetID,
 		Purpose: purpose, Generation: 1, Amount: exact,
 		Status:                 models.WithdrawalReservationStatusActive,
 		WithdrawalFencingToken: fence, ReservationToken: uuid.New(), ReservedBy: owner,
@@ -313,32 +313,32 @@ func TestOutboundExactPostingsAndCrossAssetFeeReservation(t *testing.T) {
 	var balance ledger.ExactAmount
 	if err := db.Raw(`
 		SELECT COALESCE(SUM(CASE WHEN direction = 'credit' THEN amount ELSE -amount END), 0)
-		FROM project_asset_postings WHERE project_asset_account_id = ?
+		FROM ledger_postings WHERE ledger_account_id = ?
 	`, tokenAccount.ID).Row().Scan(&balance); err != nil {
-		t.Fatalf("read exact project account balance: %v", err)
+		t.Fatalf("read exact ledger account balance: %v", err)
 	}
 	if balance.Cmp(wantToken) != 0 {
-		t.Fatalf("project account balance = %s, want %s", balance.String(), wantToken.String())
+		t.Fatalf("ledger account balance = %s, want %s", balance.String(), wantToken.String())
 	}
 
-	if err := db.Model(&models.ProjectAssetPosting{}).Where("id = ?", posting.ID).
+	if err := db.Model(&models.LedgerPosting{}).Where("id = ?", posting.ID).
 		Update("amount", "1").Error; err == nil || !strings.Contains(err.Error(), "append-only") {
 		t.Fatalf("posting mutation error = %v, want append-only rejection", err)
 	}
-	if err := db.Where("id = ?", posting.ID).Delete(&models.ProjectAssetPosting{}).Error; err == nil || !strings.Contains(err.Error(), "append-only") {
+	if err := db.Where("id = ?", posting.ID).Delete(&models.LedgerPosting{}).Error; err == nil || !strings.Contains(err.Error(), "append-only") {
 		t.Fatalf("posting delete error = %v, want append-only rejection", err)
 	}
 
 	overPrecision := testutil.MustParseExactAmount("0.0000001")
 	overPrecisionAuditID := createOutboundAudit(t, db, "outbound.balance.invalid_precision")
-	err := db.Omit(clause.Associations).Create(&models.ProjectAssetPosting{
-		ID: uuid.New(), ProjectAssetAccountID: tokenAccount.ID,
+	err := db.Omit(clause.Associations).Create(&models.LedgerPosting{
+		ID: uuid.New(), LedgerAccountID: tokenAccount.ID,
 		BlockchainID: tokenAccount.BlockchainID,
 		ChainAssetID: tokenAccount.ChainAssetID,
-		Direction:    models.ProjectAssetPostingDirectionCredit,
+		Direction:    models.LedgerPostingDirectionCredit,
 		Amount:       overPrecision,
-		Role:         models.ProjectAssetPostingRoleAdjustment,
-		SourceType:   models.ProjectAssetPostingSourceOperatorAdjustment,
+		Role:         models.LedgerPostingRoleAdjustment,
+		SourceType:   models.LedgerPostingSourceOperatorAdjustment,
 		AuditEventID: &overPrecisionAuditID, CreatedBy: "operator@example.test",
 		EffectiveAt: time.Now().UTC(),
 	}).Error
@@ -384,7 +384,7 @@ func TestOutboundExactPostingsAndCrossAssetFeeReservation(t *testing.T) {
 	}
 
 	for _, column := range [][2]string{
-		{"project_asset_postings", "amount"},
+		{"ledger_postings", "amount"},
 		{"withdrawal_reservations", "amount"},
 		{"evm_account_nonce_states", "next_nonce"},
 		{"evm_nonce_allocations", "nonce"},
@@ -453,7 +453,7 @@ func TestOutboundReservationsSerializeConcurrentSpend(t *testing.T) {
 	}
 	var activeCount int64
 	if err := db.Model(&WithdrawalReservation{}).
-		Where("project_asset_account_id = ? AND status = 'active'", account.ID).
+		Where("ledger_account_id = ? AND status = 'active'", account.ID).
 		Count(&activeCount).Error; err != nil {
 		t.Fatalf("count active reservations: %v", err)
 	}

@@ -132,8 +132,8 @@ func TestAReadingWaitsForEachLandedPayoutUntilItSettles(t *testing.T) {
 			t.Fatalf("a payout landed again: reason %q, want %q", got, ReasonPayoutUnsettled)
 		}
 		testutil.MustExec(t, runtime, `
-			INSERT INTO project_asset_postings (
-				id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
+			INSERT INTO ledger_postings (
+				id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 				source_type, withdrawal_id, created_by, effective_at)
 			VALUES (gen_random_uuid(), ?, ?, ?, 'debit', 1, 'network_fee', 'withdrawal_settlement', ?,
 			        'landings-test', now())`, n.account, n.network, n.native, payout)

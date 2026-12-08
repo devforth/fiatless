@@ -130,7 +130,7 @@ tests:
         exp_alerts:
           - exp_labels: {kind: failed_payout_landed, job: fiatless, instance: api-1, severity: page}
             exp_annotations:
-              summary: "The treasury paid a payout the gateway had failed; the project's ledger still holds that money."
+              summary: "The treasury paid a payout the gateway had failed; the ledger still holds that money."
               runbook: docs/runbooks/lane-backlog-alerts.md#failedpayoutlanded
 
   # One replica Prometheus cannot scrape is named, whatever its job is called; a target that never served

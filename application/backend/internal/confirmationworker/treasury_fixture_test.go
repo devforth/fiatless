@@ -132,7 +132,7 @@ func seedTreasuryNetwork(t *testing.T, network treasuryNetwork) *treasuryFixture
 		f.blockHash(treasuryProcessedPosition), treasuryProcessedPosition, f.blockHash(treasuryProcessedPosition))
 	testutil.SeedCustodyRoot(t, db, f.metaID, f.blockchainID, network.treasury)
 	mustExec(t, db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 0, 'm/44h/0h/0h/0/0', now(), now()), (?, ?, ?, 1, 'm/44h/0h/0h/0/1', now(), now())`,
 		f.walletID, network.treasury, f.metaID, f.oursWalletID, network.ours, f.metaID)
 	processor, err := NewProcessor(db, "treasury-funding-test")
@@ -427,7 +427,7 @@ func (f *treasuryFixture) requireIncidentsMatchPostings(t *testing.T) {
 		  FROM treasury_incidents incident
 		  LEFT JOIN LATERAL (
 		      SELECT sum(CASE posting.direction WHEN 'credit' THEN posting.amount ELSE -posting.amount END) AS amount
-		        FROM project_asset_postings posting
+		        FROM ledger_postings posting
 		        JOIN chain_effects effect ON effect.id = posting.chain_effect_id
 		        JOIN chain_events event ON event.id = effect.event_id
 		       WHERE event.chain_transaction_id = incident.chain_transaction_id
@@ -515,7 +515,7 @@ func (f *treasuryFixture) posted(t *testing.T, transactionID uuid.UUID) []string
 	var rows []string
 	if err := f.db.Raw(`
 		SELECT effect.address || ' ' || posting.direction || ' ' || trim_scale(posting.amount)::text
-		  FROM project_asset_postings posting
+		  FROM ledger_postings posting
 		  JOIN chain_effects effect ON effect.id = posting.chain_effect_id
 		  JOIN chain_events event ON event.id = effect.event_id
 		 WHERE event.chain_transaction_id = ? AND posting.source_type = 'chain_effect'
@@ -531,7 +531,7 @@ func (f *treasuryFixture) balance(t *testing.T, asset uuid.UUID) decimal.Decimal
 	var balance decimal.Decimal
 	if err := f.db.Raw(`
 		SELECT COALESCE(sum(CASE posting.direction WHEN 'credit' THEN posting.amount ELSE -posting.amount END), 0)
-		  FROM project_asset_postings posting WHERE posting.chain_asset_id = ?`, asset).
+		  FROM ledger_postings posting WHERE posting.chain_asset_id = ?`, asset).
 		Row().Scan(&balance); err != nil {
 		t.Fatalf("read the balance: %v", err)
 	}
@@ -615,11 +615,11 @@ func (f *treasuryFixture) reserve(t *testing.T, amount string) error {
 		 WHERE id = ?`, withdrawalID)
 	return f.db.Exec(`
 		INSERT INTO withdrawal_reservations (
-			id, withdrawal_id, project_asset_account_id, blockchain_id, chain_asset_id, purpose,
+			id, withdrawal_id, ledger_account_id, blockchain_id, chain_asset_id, purpose,
 			amount, withdrawal_fencing_token, reservation_token, reserved_by
 		) SELECT ?, ?, account.id, account.blockchain_id, account.chain_asset_id, 'principal',
 		         ?::numeric, 1, ?, 'treasury-funding-test'
-		    FROM project_asset_accounts account WHERE account.chain_asset_id = ?`,
+		    FROM ledger_accounts account WHERE account.chain_asset_id = ?`,
 		uuid.New(), withdrawalID, amount, uuid.New(), f.assetID).Error
 }
 

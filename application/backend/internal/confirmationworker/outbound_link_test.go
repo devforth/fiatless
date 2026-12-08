@@ -65,7 +65,7 @@ func TestTheConfirmingStepLeavesANonEVMPayoutToItsLane(t *testing.T) {
 		if err := fixture.db.Raw(`
 			SELECT (SELECT state FROM chain_transactions WHERE id = ?) AS transaction,
 			       (SELECT status FROM withdrawals WHERE id = ?) AS payout,
-			       (SELECT count(*) FROM project_chain_transaction_roles WHERE chain_transaction_id = ?) AS roles,
+			       (SELECT count(*) FROM ledger_chain_transaction_roles WHERE chain_transaction_id = ?) AS roles,
 			       (SELECT count(*) FROM outbox_events
 			         WHERE aggregate_type = 'chain_transaction' AND aggregate_id = ?) AS events`,
 			transactionID, fixture.withdrawalID, transactionID, transactionID.String()).Scan(&state).Error; err != nil {
@@ -119,7 +119,7 @@ func TestATronPayoutToACustomerAddressIsNoPayment(t *testing.T) {
 	announced()
 	var credits int64
 	if err := fixture.db.Raw(`
-		SELECT count(*) FROM project_asset_postings AS posting
+		SELECT count(*) FROM ledger_postings AS posting
 		  JOIN chain_effects AS effect ON effect.id = posting.chain_effect_id
 		 WHERE effect.wallet_id = ?`, walletID).Scan(&credits).Error; err != nil {
 		t.Fatal(err)
@@ -180,7 +180,7 @@ func TestATronPayoutThatMissedItsCustomerAddressIsNeverAnnounced(t *testing.T) {
 			}
 			drain()
 			var roles []string
-			if err := f.db.Raw(`SELECT role FROM project_chain_transaction_roles WHERE chain_transaction_id = ?`,
+			if err := f.db.Raw(`SELECT role FROM ledger_chain_transaction_roles WHERE chain_transaction_id = ?`,
 				f.transactionID).Scan(&roles).Error; err != nil {
 				t.Fatal(err)
 			}
@@ -338,7 +338,7 @@ func landTronPayout(t *testing.T, fixture *tronReorgFixture, customer bool) uuid
 			   AND event_id IN (SELECT id FROM chain_events WHERE chain_transaction_id = ?)`,
 			walletID, destination, fixture.transactionID)
 		mustExec(t, fixture.db, `
-			INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
+			INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
 			VALUES (?, ?, 'deposit', now())`, fixture.transactionID, fixture.blockchainID)
 	}
 	return walletID
@@ -360,7 +360,7 @@ func addTronCustomer(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, treasury
 	metaID, walletID := uuid.New(), uuid.New()
 	testutil.SeedCustodyRoot(t, db, metaID, blockchainID, treasury)
 	mustExec(t, db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 0, 'm/44''/195''/0''/0/0', now(), now()), (?, ?, ?, 1, 'm/44''/195''/0''/0/1', now(), now())`,
 		uuid.New(), treasury, metaID, walletID, address, metaID)
 	mustExec(t, db, `

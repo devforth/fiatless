@@ -63,9 +63,9 @@ test("the id is the backend's: the console never fills one in", () => {
   assert.equal(id.name, "id");
   assert.equal(id.fillOnCreate, undefined);
   assert.equal(id.showIn.create, false);
-  const meta = (resource.columns as any[]).find((column) => column.name === "meta");
-  assert.equal(meta.showIn.create, true, "a column hidden on create is refused by the create endpoint");
-  assert.equal(meta.components.create.file, "@@/RateSources.vue");
+  const sources = (resource.columns as any[]).find((column) => column.name === "rate_sources");
+  assert.equal(sources.showIn.create, true, "a column hidden on create is refused by the create endpoint");
+  assert.equal(sources.components.create.file, "@@/RateSources.vue");
 });
 
 function withMode(t: { after(fn: () => void): void }, mode: string) {
@@ -89,7 +89,7 @@ for (const mode of ["testnet", "mainnet"]) test(`on ${mode}, creating a coin: au
     name: "USD X",
     symbol: "USDX",
     logo_url: "/static/usdx.svg",
-    meta: { rate_sources: { kraken: "USDXUSD", gemini: "usdxusd" } },
+    rate_sources: { kraken: "USDXUSD", gemini: "usdxusd" },
   };
   // The code goes as typed; the backend normalises it.
   const body = {
@@ -138,13 +138,13 @@ for (const mode of ["testnet", "mainnet"]) test(`on ${mode}, creating a coin: au
   assert.equal(rows[0].target_id, "usdx");
   assert.deepEqual(rows[0].after_state, body);
 
-  const { meta: _meta, ...withoutMeta } = record;
-  void _meta;
+  const { rate_sources: _sources, ...withoutSources } = record;
+  void _sources;
   fetchMock.mock.mockImplementationOnce(async (...[, options]: Parameters<typeof fetch>) => {
     assert.deepEqual(JSON.parse(String(options?.body)), { ...body, rate_sources: {} });
     return new Response(JSON.stringify(created), { status: 201 });
   });
-  assert.equal((await invoke(creator, withoutMeta)).redirectToRecordId, created.id);
+  assert.equal((await invoke(creator, withoutSources)).redirectToRecordId, created.id);
   upstream = { status: 201, body: { code: "usdx" } };
   assert.deepEqual(await invoke(creator), { ok: false, error: "The backend sent an unexpected answer" });
   upstream = { status: 200, body: created };
@@ -171,7 +171,7 @@ for (const mode of ["testnet", "mainnet"]) test(`on ${mode}, creating a coin: au
 
   // Round 30 F11's class: a value the backend refuses never reaches the append-only trail first.
   const kept = rows.length;
-  const nested = await invoke(creator, { ...record, meta: { rate_sources: { kraken: { pair: "USDXUSD", key: "SENTINEL" } } } });
+  const nested = await invoke(creator, { ...record, rate_sources: { kraken: { pair: "USDXUSD", key: "SENTINEL" } } });
   assert.deepEqual(nested, { ok: false, error: "Each price source names its provider's instrument as text." });
   assert.equal(rows.length, kept, "a mapping the backend refuses was audited");
 

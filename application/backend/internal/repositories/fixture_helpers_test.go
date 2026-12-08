@@ -150,7 +150,7 @@ func newSweepDepositWallet(t *testing.T, db *gorm.DB, fixture outboundAssetFixtu
 	completedAt := createdAt.Add(time.Second)
 	metadata := sweepWalletMeta(t, db, fixture.BlockchainID)
 	var index uint32
-	if err := db.Raw(`SELECT COALESCE(MAX("index"), 0) + 1 FROM wallets WHERE meta_id = ?`, metadata.ID).
+	if err := db.Raw(`SELECT COALESCE(MAX(derivation_index), 0) + 1 FROM wallets WHERE meta_id = ?`, metadata.ID).
 		Scan(&index).Error; err != nil {
 		t.Fatalf("allocate sweep wallet index: %v", err)
 	}
@@ -158,7 +158,7 @@ func newSweepDepositWallet(t *testing.T, db *gorm.DB, fixture outboundAssetFixtu
 	path := fmt.Sprintf("m/44'/60'/0'/0/%d", index)
 	walletID := uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.Wallet{
-		ID: walletID, Address: address, MetaID: metadata.ID, Index: index,
+		ID: walletID, Address: address, MetaID: metadata.ID, DerivationIndex: index,
 		DerivationPath: path, CreatedAt: createdAt, UpdatedAt: createdAt,
 	}).Error; err != nil {
 		t.Fatalf("create allocated sweep wallet: %v", err)
@@ -204,10 +204,10 @@ func sweepWalletMeta(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) models.W
 	// Not decoration: custody identity refuses a treasury signer without this index-0 wallet row.
 	treasuryCreatedAt := time.Now().UTC().Add(-2 * time.Minute).Truncate(time.Microsecond)
 	if err := db.Omit(clause.Associations).Create(&models.Wallet{
-		ID:      uuid.New(),
-		Address: sweepTreasuryAddress,
-		MetaID:  metadata.ID,
-		Index:   0,
+		ID:              uuid.New(),
+		Address:         sweepTreasuryAddress,
+		MetaID:          metadata.ID,
+		DerivationIndex: 0,
 		// Must equal ChainSignerBinding.MainDerivationPath, or the reconstructed identity will not match.
 		DerivationPath: "m/44'/60'/0'/0/0",
 		CreatedAt:      treasuryCreatedAt, UpdatedAt: treasuryCreatedAt,
@@ -241,7 +241,7 @@ func ensureSweepFixtureEnabled(t *testing.T, db *gorm.DB, fixture outboundAssetF
 	}
 	// Each asset's policy row, enabled: what admits its sweeps.
 	result := db.Exec(`
-		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, created_by, change_reason)
+		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, changed_by, change_reason)
 		SELECT id, blockchain_id, 1, 'sweep-foundation-test', 'test fixture' FROM chain_assets
 		 WHERE blockchain_id = ? AND id IN ?
 		ON CONFLICT (chain_asset_id) DO UPDATE SET enabled = true`, fixture.BlockchainID,

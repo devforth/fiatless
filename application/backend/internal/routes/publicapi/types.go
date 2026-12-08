@@ -64,8 +64,8 @@ type walletResponse struct {
 	CreatedAt  time.Time `json:"created_at"`
 }
 
-// Project scoped: there is no per-wallet balance; reconcile a wallet via /transactions?wallet_id=.
-type projectBalanceResponse struct {
+// Ledger-wide: there is no per-wallet balance; reconcile a wallet via /transactions?wallet_id=.
+type ledgerBalanceResponse struct {
 	NetworkID uuid.UUID          `json:"network_id"`
 	Network   string             `json:"network"`
 	AssetID   uuid.UUID          `json:"asset_id"`
@@ -77,7 +77,7 @@ type projectBalanceResponse struct {
 }
 
 type balancesResponse struct {
-	Data []projectBalanceResponse `json:"data"`
+	Data []ledgerBalanceResponse `json:"data"`
 }
 
 type transactionConfirmationResponse struct {
@@ -85,7 +85,7 @@ type transactionConfirmationResponse struct {
 	Required *int64 `json:"required"`
 }
 
-// One row per asset; the amount is signed, positive credits the project.
+// One row per asset; the amount is signed, positive credits the ledger.
 type transactionAmountResponse struct {
 	AssetID uuid.UUID           `json:"asset_id"`
 	Asset   string              `json:"asset"`
@@ -232,8 +232,8 @@ func toWalletResponse(record repositories.DepositWalletRecord) walletResponse {
 	}
 }
 
-func toProjectBalanceResponse(record repositories.ExternalProjectBalanceRecord) projectBalanceResponse {
-	return projectBalanceResponse{
+func toLedgerBalanceResponse(record repositories.ExternalLedgerBalanceRecord) ledgerBalanceResponse {
+	return ledgerBalanceResponse{
 		NetworkID: record.NetworkID,
 		Network:   record.Network,
 		AssetID:   record.ChainAssetID,

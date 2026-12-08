@@ -37,14 +37,14 @@ const (
 
 // Coin is the cross-chain asset (e.g. USDT); external systems key on Coin.ID.
 type Coin struct {
-	ID        uuid.UUID `gorm:"type:uuid;primary_key"`
-	Code      string    `gorm:"uniqueIndex"`
-	Name      string
-	Symbol    string
-	LogoURL   string
-	Meta      *datatypes.JSON `gorm:"type:jsonb"`
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID          uuid.UUID `gorm:"type:uuid;primary_key"`
+	Code        string    `gorm:"uniqueIndex"`
+	Name        string
+	Symbol      string
+	LogoURL     string
+	RateSources *datatypes.JSON `gorm:"type:jsonb"`
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 // Chain is a family (e.g. Tron); its networks are Blockchain rows.
@@ -74,13 +74,13 @@ type Blockchain struct {
 }
 
 type Wallet struct {
-	ID             uuid.UUID `gorm:"type:uuid;primary_key"`
-	Address        string
-	MetaID         uuid.UUID `gorm:"type:uuid"`
-	Index          uint32
-	DerivationPath string
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	ID              uuid.UUID `gorm:"type:uuid;primary_key"`
+	Address         string
+	MetaID          uuid.UUID `gorm:"type:uuid"`
+	DerivationIndex uint32
+	DerivationPath  string
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }
 
 type WalletMeta struct {

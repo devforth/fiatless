@@ -326,16 +326,16 @@ func TestALedgerPostingHoldsTheXRPLCanonicalRange(t *testing.T) {
 	t.Parallel()
 	fixture := seedXRPLIssuedGuardFixture(t)
 	account, audit := uuid.New(), uuid.New()
-	testutil.MustExec(t, fixture.db, `INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id)
+	testutil.MustExec(t, fixture.db, `INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id)
 		VALUES (?, ?, ?)`, account, fixture.blockchainID, fixture.assetID)
 	testutil.MustExec(t, fixture.db, `
 		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
-		VALUES (?, 'system', 'xrpl-posting-guard-test', 'ledger.adjustment', 'project_asset_account', ?,
+		VALUES (?, 'system', 'xrpl-posting-guard-test', 'ledger.adjustment', 'ledger_account', ?,
 		        clock_timestamp())`, audit, account.String())
 	post := func(amount string) error {
 		return fixture.db.Exec(`
-			INSERT INTO project_asset_postings (
-				id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role, source_type,
+			INSERT INTO ledger_postings (
+				id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role, source_type,
 				audit_event_id, created_by, effective_at
 			) VALUES (gen_random_uuid(), ?, ?, ?, 'credit', ?::numeric, 'adjustment', 'operator_adjustment', ?,
 			          'xrpl-posting-guard-test', clock_timestamp())`,
@@ -375,7 +375,7 @@ func TestWithdrawalAssetGuardRefusesAnAmountModelItCannotEvaluate(t *testing.T) 
 
 	testutil.MustExec(t, db, `
 		ALTER TABLE chain_assets
-		    DROP CONSTRAINT chain_assets_amount_model_check,
+		    DROP CONSTRAINT ck_chain_assets_amount_model_known,
 		    DROP CONSTRAINT ck_chain_assets_amount_model`)
 	if err := admitUnknownModelAsset(); err != nil {
 		t.Fatalf("admit the unknown-model asset with its fences dropped: %v", err)

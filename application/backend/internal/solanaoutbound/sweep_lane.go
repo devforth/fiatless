@@ -287,7 +287,7 @@ func (w *SweepWorker) setAside(ctx context.Context, execution SweepExecution) er
 func (w *SweepWorker) unsigned(ctx context.Context, lease Lease, err error) error {
 	switch {
 	case outbound.IsInsufficientBalance(err):
-		// A precondition, not a delivery: the project's native funds cannot hold the fee.
+		// A precondition, not a delivery: the ledger's native funds cannot hold the fee.
 		return w.store.FailUnsignedClaim(ctx, lease, "insufficient_balance",
 			"insufficient confirmed balance for the sweep's fee")
 	case outbound.IsCheckpointUnavailable(err):
@@ -434,7 +434,7 @@ func (s *Store) PrepareSignedSweep(
 		account, ok := accounts[execution.NativeChainAssetID]
 		if !ok {
 			return outbound.Signed{}, fmt.Errorf(
-				"%w: active project native fee account is unavailable", outbound.ErrInsufficientBalance)
+				"%w: active ledger native fee account is unavailable", outbound.ErrInsufficientBalance)
 		}
 		signed, err := BuildSignedSweep(treasury, source, SweepPlan{
 			Treasury: execution.DestinationAddress, Source: execution.SourceAddress, Amount: execution.AmountAtomic,

@@ -141,7 +141,7 @@ metric named on this page is one this build actually exports.
 | Not on chain | `max by (network_id, kind) (fiatless_withdrawal_unlanded_seconds)` | Absent while every broadcast payout, sweep and gas top-up is in a block. |
 | Consolidation (Bitcoin) | `sum by (status) (fiatless_bitcoin_sweep_runs)` | Treasury funding on Bitcoin, where a stalled run blocks payouts first. |
 | Deposits not swept | `max by (network_id, asset_id) (fiatless_deposit_unswept_seconds)` | Age of the oldest deposit no sweep has handled; it should fall back with every sweep cycle. |
-| Sweeps waiting for funds | `max by (network_id) (fiatless_sweeps_waiting_for_native_funds)` | Queued sweeps whose fee ceiling the project's native balance cannot hold; 0 while it can. |
+| Sweeps waiting for funds | `max by (network_id) (fiatless_sweeps_waiting_for_native_funds)` | Queued sweeps whose fee ceiling the ledger's native balance cannot hold; 0 while it can. |
 | Reorg cases | `sum by (status) (fiatless_outbound_reorg_cases)` | Orphaned payouts, sweeps and gas top-ups. |
 | Reconciliation | `sum by (status) (fiatless_outbound_reconciliation_cases)` | Parked payout, sweep and gas top-up cases; on EVM only the exact signed transaction landing closes one without a human. |
 | Deposit gaps | `sum by (kind) (fiatless_deposit_gap_incidents_open)` and `sum by (network_id) (fiatless_deposit_balance_read_failures)` | Customer addresses read on chain against the ledger; `ledger_above_chain` is an alarm. |
@@ -767,7 +767,7 @@ were disabled, or a restore of only some tables):
 
 ```sql
 -- Addresses whose kept custody is not the sum of their counted effects
-SELECT blockchain_id, chain_asset_id, address, kept.confirmed AS kept, summed.confirmed AS effects
+SELECT blockchain_id, chain_asset_id, address, kept.confirmed_amount AS kept, summed.confirmed AS effects
   FROM (SELECT effect.blockchain_id, effect.chain_asset_id, effect.address, sum(effect.amount) AS confirmed
           FROM public.chain_effects AS effect
           JOIN public.chain_events AS event
@@ -776,14 +776,14 @@ SELECT blockchain_id, chain_asset_id, address, kept.confirmed AS kept, summed.co
            AND event.finality IN ('confirmed', 'finalized') AND event.block_position IS NOT NULL
          GROUP BY 1, 2, 3) AS summed
   FULL JOIN public.chain_address_balances AS kept USING (blockchain_id, chain_asset_id, address)
- WHERE COALESCE(kept.confirmed, 0) <> COALESCE(summed.confirmed, 0);
+ WHERE COALESCE(kept.confirmed_amount, 0) <> COALESCE(summed.confirmed, 0);
 ```
 
 ```sql
 -- Treasuries whose kept count is not the sum of their postings
 WITH RECURSIVE roots AS (
     SELECT root.id, root.blockchain_id, root.chain_asset_id
-      FROM public.project_asset_postings AS root
+      FROM public.ledger_postings AS root
       LEFT JOIN public.chain_effects AS effect ON effect.id = root.chain_effect_id
       LEFT JOIN public.chain_signer_bindings AS bound ON bound.blockchain_id = root.blockchain_id
       LEFT JOIN public.chain_runtime_identities AS runtime ON runtime.blockchain_id = root.blockchain_id
@@ -795,10 +795,10 @@ WITH RECURSIVE roots AS (
                                           ELSE bound.main_address END))
 ), chain AS (
     SELECT roots.blockchain_id, roots.chain_asset_id, posting.id, posting.direction, posting.amount
-      FROM roots JOIN public.project_asset_postings AS posting ON posting.id = roots.id
+      FROM roots JOIN public.ledger_postings AS posting ON posting.id = roots.id
     UNION ALL
     SELECT chain.blockchain_id, chain.chain_asset_id, reversal.id, reversal.direction, reversal.amount
-      FROM chain JOIN public.project_asset_postings AS reversal ON reversal.reverses_posting_id = chain.id
+      FROM chain JOIN public.ledger_postings AS reversal ON reversal.reverses_posting_id = chain.id
 ), summed AS (
     SELECT blockchain_id, chain_asset_id,
            sum(CASE direction WHEN 'credit' THEN amount ELSE -amount END) AS posted
@@ -818,7 +818,7 @@ WITH history AS (
       JOIN public.chain_transactions AS landed
         ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
      WHERE NOT EXISTS (
-           SELECT 1 FROM public.project_asset_postings AS settled
+           SELECT 1 FROM public.ledger_postings AS settled
             WHERE settled.withdrawal_id = intent.withdrawal_id AND settled.source_type = 'withdrawal_settlement')
 )
 SELECT history.id AS history_intent, kept.signed_transaction_intent_id AS kept_intent,
@@ -844,7 +844,7 @@ WITH history AS (
       JOIN public.withdrawals AS moved ON moved.id = intent.withdrawal_id AND moved.kind <> 'payout'
       JOIN public.chain_transactions AS landed
         ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
-     WHERE NOT EXISTS (SELECT 1 FROM public.project_chain_transaction_roles AS visible
+     WHERE NOT EXISTS (SELECT 1 FROM public.ledger_chain_transaction_roles AS visible
                         WHERE visible.chain_transaction_id = landed.id AND visible.role = 'sweep')
 )
 SELECT history.id AS history_transaction, kept.chain_transaction_id AS kept_transaction
@@ -903,20 +903,20 @@ migration 138 took (nothing else writes a total):
 
 ```sql
 BEGIN;
-LOCK TABLE public.chain_events, public.chain_effects, public.project_asset_postings,
+LOCK TABLE public.chain_events, public.chain_effects, public.ledger_postings,
            public.deposit_gap_incidents, public.chain_signer_bindings, public.chain_runtime_identities
     IN SHARE ROW EXCLUSIVE MODE;
 ALTER TABLE public.chain_address_balances DISABLE TRIGGER chain_address_balances_follow_effects;
 ALTER TABLE public.treasury_posted_balances DISABLE TRIGGER treasury_posted_balances_follow_postings;
-UPDATE public.chain_address_balances SET confirmed = 0 WHERE confirmed <> 0;
-INSERT INTO public.chain_address_balances AS balance (blockchain_id, chain_asset_id, address, confirmed)
+UPDATE public.chain_address_balances SET confirmed_amount = 0 WHERE confirmed_amount <> 0;
+INSERT INTO public.chain_address_balances AS balance (blockchain_id, chain_asset_id, address, confirmed_amount)
 SELECT effect.blockchain_id, effect.chain_asset_id, effect.address, sum(effect.amount)
   FROM public.chain_effects AS effect
   JOIN public.chain_events AS event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
  WHERE effect.kind IN ('balance_delta', 'fee') AND event.status = 'canonical'
    AND event.finality IN ('confirmed', 'finalized') AND event.block_position IS NOT NULL
  GROUP BY 1, 2, 3
-    ON CONFLICT (blockchain_id, chain_asset_id, address) DO UPDATE SET confirmed = EXCLUDED.confirmed;
+    ON CONFLICT (blockchain_id, chain_asset_id, address) DO UPDATE SET confirmed_amount = EXCLUDED.confirmed_amount;
 SELECT public.recount_treasury_posted_balances(id) FROM public.blockchains;
 ALTER TABLE public.treasury_posted_balances ENABLE TRIGGER treasury_posted_balances_follow_postings;
 ALTER TABLE public.chain_address_balances ENABLE TRIGGER chain_address_balances_follow_effects;
@@ -931,8 +931,8 @@ and wallet write until it commits, about as long as migration 143 took:
 BEGIN;
 LOCK TABLE public.bitcoin_sweep_intents, public.bitcoin_sweep_transaction_links, public.chain_transactions,
            public.chain_events,
-           public.chain_effects, public.project_asset_postings, public.signed_transaction_intents,
-           public.project_chain_transaction_roles, public.wallet_meta, public.chain_runtime_identities,
+           public.chain_effects, public.ledger_postings, public.signed_transaction_intents,
+           public.ledger_chain_transaction_roles, public.wallet_meta, public.chain_runtime_identities,
            public.wallets
     IN SHARE ROW EXCLUSIVE MODE;
 ALTER TABLE public.unsettled_payout_landings DISABLE TRIGGER unsettled_payout_landings_follow_landings;
@@ -1237,7 +1237,7 @@ treasury's nonce, and the payouts queue behind it (**SweepNotOnChain**).
    the lane's next cycle (`signing_lease_expired`), its last attempt too: then
    the exhaustion lane closes it, or, if it signed a version before, the lane
    parks it as an operator case.
-4. On EVM, is the treasury's address lane held (`active_evm_address_lanes`)?
+4. On EVM, is the treasury's address lane held (`active_address_lanes`)?
    Payouts are serial per network. A consolidation holds the treasury only
    while it spends from it: a two-leg ERC-20 plan gives it back once its gas
    top-up settles.
@@ -1300,7 +1300,7 @@ treasury's nonce, and the payouts queue behind it (**SweepNotOnChain**).
    blocks behind as the confirmation count or opening its reorg fence
    (`canonical_checkpoint_unavailable`, see **ScannerBehindHead**), and on EVM,
    Tron and Bitcoin a reorg case freezing an account the payout draws on
-   (`project_account_frozen`, see **OutboundReorgCasesOpen**). The payout goes
+   (`ledger_account_frozen`, see **OutboundReorgCasesOpen**). The payout goes
    out at the next claim once the scanner is back inside the count. On XRPL a
    payout also waits as `canonical_checkpoint_unavailable` while its node's
    validated ledger is more than 20 ledgers past the last ledger the scanner
@@ -1409,7 +1409,7 @@ treasury's nonce, and the payouts queue behind it (**SweepNotOnChain**).
    went unanswered or was refused goes back to the queue with its coins held,
    and each later claim sends the dearest version it signed again, byte for
    byte. It signs the same coins again only when the node's estimate is above
-   every rate the payout was signed at and both its coins and the project's
+   every rate the payout was signed at and both its coins and the ledger's
    balance can pay that fee. A send the node refuses while it starts
    (`node_not_ready`) or on its fee floor (`fee_below_node_floor`: its mempool
    or relay minimum, or a replacement that pays too little) spends no attempt,
@@ -1478,7 +1478,7 @@ treasury's nonce, and the payouts queue behind it (**SweepNotOnChain**).
    attention on Home, or on the payout's own page an hour after it was
    requested (the door needs `withdrawals.fail`, which no seeded role holds).
 
-   It fails as `failed_by_operator`: any holds go back to the project, its
+   It fails as `failed_by_operator`: any holds go back to the ledger, its
    set-aside case ends and the merchant gets `payout.failed`, all audited
    under your name. Nothing is sent. The door refuses a payout that is not
    queued (`payout_not_queued`), one its lane has not set aside that was
@@ -1497,7 +1497,7 @@ treasury's nonce, and the payouts queue behind it (**SweepNotOnChain**).
 12. Does a payout the ledger covers fail `insufficient_balance`? The payout
     gates, a payout's check before it is signed, the reservations and the
     sends' solvency checks, the sweeps' fee gate and the treasury page read
-    each ledger account's posted total from `project_asset_account_balances`,
+    each ledger account's posted total from `ledger_account_balances`,
     which the statement that posts keeps. This check lists every account
     whose total differs from its postings, and lists none unless something
     wrote past the schema's triggers:
@@ -1506,12 +1506,12 @@ treasury's nonce, and the payouts queue behind it (**SweepNotOnChain**).
     -- Ledger accounts whose posted total is not the sum of their postings
     SELECT account.id, account.blockchain_id, account.chain_asset_id,
            COALESCE(balance.posted, 0) AS posted_total, COALESCE(posted.total, 0) AS postings
-      FROM project_asset_accounts AS account
-      LEFT JOIN project_asset_account_balances AS balance ON balance.project_asset_account_id = account.id
+      FROM ledger_accounts AS account
+      LEFT JOIN ledger_account_balances AS balance ON balance.ledger_account_id = account.id
      CROSS JOIN LATERAL (
            SELECT sum(CASE posting.direction WHEN 'credit' THEN posting.amount ELSE -posting.amount END) AS total
-             FROM project_asset_postings AS posting
-            WHERE posting.project_asset_account_id = account.id) AS posted
+             FROM ledger_postings AS posting
+            WHERE posting.ledger_account_id = account.id) AS posted
      WHERE COALESCE(balance.posted, 0) <> COALESCE(posted.total, 0);
     ```
 
@@ -1522,16 +1522,16 @@ treasury's nonce, and the payouts queue behind it (**SweepNotOnChain**).
 
     ```sql
     BEGIN;
-    LOCK TABLE public.project_asset_postings IN SHARE ROW EXCLUSIVE MODE;
-    ALTER TABLE public.project_asset_account_balances DISABLE TRIGGER project_asset_account_balances_follow_postings;
-    INSERT INTO public.project_asset_account_balances AS balance (project_asset_account_id, posted)
+    LOCK TABLE public.ledger_postings IN SHARE ROW EXCLUSIVE MODE;
+    ALTER TABLE public.ledger_account_balances DISABLE TRIGGER ledger_account_balances_follow_postings;
+    INSERT INTO public.ledger_account_balances AS balance (ledger_account_id, posted)
     SELECT account.id, COALESCE((
                SELECT sum(CASE posting.direction WHEN 'credit' THEN posting.amount ELSE -posting.amount END)
-                 FROM public.project_asset_postings AS posting
-                WHERE posting.project_asset_account_id = account.id), 0)
-      FROM public.project_asset_accounts AS account
-        ON CONFLICT (project_asset_account_id) DO UPDATE SET posted = EXCLUDED.posted;
-    ALTER TABLE public.project_asset_account_balances ENABLE TRIGGER project_asset_account_balances_follow_postings;
+                 FROM public.ledger_postings AS posting
+                WHERE posting.ledger_account_id = account.id), 0)
+      FROM public.ledger_accounts AS account
+        ON CONFLICT (ledger_account_id) DO UPDATE SET posted = EXCLUDED.posted;
+    ALTER TABLE public.ledger_account_balances ENABLE TRIGGER ledger_account_balances_follow_postings;
     COMMIT;
     ```
 
@@ -1592,7 +1592,7 @@ that.
    the `api`
    (`docker compose --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api`;
    a `restart` keeps the old environment file). Every payout then holds the
-   larger fee against the project's TRX balance and needs the treasury to hold
+   larger fee against the ledger's TRX balance and needs the treasury to hold
    it beside the payout: see **WithdrawalsNotLeavingTheQueue**, item 2.
 3. To give one up instead, fail it with **Fail payout…** on its page once it
    was requested an hour ago (**WithdrawalsNotLeavingTheQueue**, item 10). It
@@ -1755,16 +1755,16 @@ On EVM, `attention_reason_code` says why it was parked:
 * `nonce_consumed_elsewhere` — a flag: another transaction from the treasury
   took the payout's nonce. Our key signed something the gateway did not send;
   treat it as an incident.
-* `project_insolvent` or `project_account_frozen` — no node was ever given the
+* `ledger_insolvent` or `ledger_account_frozen` — no node was ever given the
   payout's bytes, and for 30 minutes the send authorization refused them
-  because the project's posted balance no longer covered its holds, or an
+  because the ledger's posted balance no longer covered its holds, or an
   account it draws on stayed frozen (see
   **OutboundReconciliationNotResolving**). The payout held its network's nonce
   lane all that time, so the case parks and the task sends the exact bytes, as
   for any parked case: the payout is paid over the shortfall, and settles
   as usual. Find what took the balance (a credit a reorg reversed, a failed
   payout re-included as succeeded, a fee charged past its hold), credit the
-  project if it is owed, and resolve the case.
+  ledger if it is owed, and resolve the case.
 
 A flag moves nothing by itself, and the payout keeps its holds; it closes
 itself if the exact bytes land.
@@ -1806,7 +1806,7 @@ it later. Any of its coins no transaction spent go back to the treasury, its
 cases close, a reorg case too, all audited under your name. Acknowledge the
 `reserved_input_spent` incident the branch raised for it
 (**TreasuryIncidentsUnacknowledged**). Until you act, the payout's holds and
-that debit both count against what the project can pay out. The door refuses
+that debit both count against what the ledger can pay out. The door refuses
 a payout no such transaction paid (`spender_not_proven_paid`), one a live
 claim holds or that never signed (`payout_not_awaiting_its_coins`), and a
 payout of another family (`payout_not_bitcoin`, naming its network): both
@@ -1818,7 +1818,7 @@ If the transaction did not pay the destination, fail the payout:
 fiatless fail-spent-payout -withdrawal <id> -spender-is-not-this-payout -operator <name> -reason "<what you checked>"
 ```
 
-It fails as `coins_spent_elsewhere`: both holds go back to the project, any of
+It fails as `coins_spent_elsewhere`: both holds go back to the ledger, any of
 its coins no transaction spent go back to the treasury, its cases close, a
 reorg case too, and the merchant gets `payout.failed`, all audited under
 your name. The door refuses a payout with no signed version, or one that is
@@ -1872,7 +1872,7 @@ this rule names no depth and is taken again. That proof moves nothing. With it,
 fail the payout from the console's Reconciliation page, beside its case, once
 you have checked on chain that the transaction which took the nonce is not this
 payout: the door records your attestation of exactly that. The payout fails
-with `nonce_consumed_elsewhere`, both of its holds go back to the project and
+with `nonce_consumed_elsewhere`, both of its holds go back to the ledger and
 every open case closes, its reorg case too, which lifts that case's account
 freeze, and its set-aside cases end; all of it audited under your name. The door refuses without the proof,
 while a reconciliation of the payout is running, and for a payout no longer
@@ -1918,8 +1918,8 @@ attempt. `canonical_send_not_admitted`: the payout's network, asset or signer
 no longer admits a send (withdrawals disabled, an asset or chain switched off,
 an allowlist revision not yet adopted); it waits until that is undone and
 never parks, holding its network's other payouts behind its nonce meanwhile:
-switch the asset back on. `project_insolvent`: the project's posted balance no longer covers
-its holds. `project_account_frozen`: a reorg case froze an account the payout
+switch the asset back on. `ledger_insolvent`: the ledger's posted balance no longer covers
+its holds. `ledger_account_frozen`: a reorg case froze an account the payout
 draws on (**OutboundReorgCasesOpen**). The last two refuse only bytes no node
 was ever given: a payout whose bytes a node had, even once, is sent again
 whatever the ledger says, since refusing public bytes stops no one else from
@@ -1948,7 +1948,7 @@ confirmed payout re-included as failed becomes failed
 the ledger charges the fee the failed inclusion burned, and the merchant
 receives `payout.failed`; a failed payout re-included as succeeded becomes
 confirmed, its principal and any rent are charged again, even where the
-project's balance no longer covers them, and the merchant receives
+ledger's balance no longer covers them, and the merchant receives
 `payout.confirmed`. On every chain the outcome is what the transaction
 moved: a success that moved none of the payout's asset is a failure here too,
 and one its token skimmed confirms beside its `transfer_shortfall` incident. A
@@ -1974,7 +1974,7 @@ the chain but may still land" and changes nothing. The door fails a confirmed
 payout as `failed_by_operator` and the merchant receives `payout.failed`
 (the merchant pays the customer with a new payout); a payout that had failed on
 chain stays failed. Nothing is sent. The reversal of its settlement stands, so
-what the payout charged the project is the project's again, as it is still the
+what the payout charged the ledger is the ledger's again, as it is still the
 treasury's on chain, and the network's payouts go on. At Tron's default of
 25 confirmations, above its solidification depth of 19, only a consensus
 failure reorganises a settled payout: record it in the incident. A network
@@ -2057,7 +2057,7 @@ network. No event tells the merchant: the payout's newest event stays
 chain now disagrees with that payout, so reconcile it by hand
 before you close the incident: a payout that stays confirmed never reached the
 customer, and one that stays failed did, although the ledger still counts its
-amount as the project's.
+amount as the ledger's.
 
 Establish whether the transaction was re-included at a different height before
 anything is re-broadcast. Signing one withdrawal twice is a double payout.
@@ -2226,7 +2226,7 @@ It failed on a proof that none of its transactions could land: on EVM networks
 that another transaction took its nonce (`nonce_consumed_elsewhere`); on Tron,
 XRPL and Solana that each one expired without landing; on Bitcoin that another
 transaction spent its coins (`fail-spent-payout`). The treasury paid it while
-the ledger had given its holds back to the project, so the project's balance
+the ledger had taken its holds back, so the ledger's balance
 still counts that money, and paying the same payout again pays it twice. A
 proof is taken and accepted only below the deepest reorg the scanner follows,
 so this needs a deeper one (a halted chain recovered onto a branch that drops
@@ -2309,7 +2309,7 @@ or `sweep_item` name work nothing takes back: press **Retry** to clear them.
 
 Back-pressure never counts: a node that does not answer, a rate limit, a lost
 lease, a claim another worker took first, a busy address lane, the scanner
-behind the head, a policy change, a deadlock, a timeout, or a project short of
+behind the head, a policy change, a deadlock, a timeout, or a ledger short of
 native for a sweep's fee (**SweepsWaitingForNativeFunds**). Scanner blocks
 are never set aside; a block that cannot be ingested halts its network instead
 (**ScannerHalted**). A payout's recovery (adopting a landed send, proving a
@@ -2606,7 +2606,7 @@ verdict in `sweep_verdicts` when it queues nothing. Causes, cheapest first:
    `fee_above_cap` (on Tron, a token sweep's fee limit past
    `TRON_OUTBOUND_FEE_LIMIT_SUN`), `fee_payer_short` (item 7), or `waiting`: the
    node, the scanner (logged as `sweep planning waits for the scanner; the next
-   pass plans`), the project's native funds (it queues nothing it cannot hold
+   pass plans`), the ledger's native funds (it queues nothing it cannot hold
    the fees of, see **SweepsWaitingForNativeFunds**) or a failed sweep's quiet
    period. A wallet found empty or below its minimum is read again once its
    balance can have moved, or after as long as it had been still (an hour at
@@ -2622,7 +2622,7 @@ verdict in `sweep_verdicts` when it queues nothing. Causes, cheapest first:
    `treasury_rent_exempt_minimum_insufficient` (item 7),
    `treasury_token_account_unusable` (the treasury's token account for the mint
    is frozen or not the treasury's) or `node_not_ready`. On XRPL
-   `insufficient_balance` (the project's XRP cannot hold the fee),
+   `insufficient_balance` (the ledger's XRP cannot hold the fee),
    `fee_below_node_floor`, `treasury_requires_destination_tag` (clear
    RequireDest on the treasury: an AccountSet with `ClearFlag` 1),
    `treasury_requires_deposit_authorization` (DepositAuth: `ClearFlag` 9) or
@@ -2733,9 +2733,9 @@ confirms, or the planner finds the wallet empty or below its minimum.
 ### SweepsWaitingForNativeFunds
 
 Every sweep's fee, and its gas top-up's amount and fee, come out of the
-project's native balance on its network (TRX, ETH, BNB, SOL, XRP): what that
+ledger's native balance on its network (TRX, ETH, BNB, SOL, XRP): what that
 account's ledger posted, less every active hold. Fees spend it and only native
-deposits and the treasury's Count refill it, so a project paid in tokens runs
+deposits and the treasury's Count refill it, so a ledger paid in tokens runs
 short in ordinary operation. The planner queues a sweep only while that balance
 holds its fees (Sweep now answers `waiting` otherwise), so most of a shortage
 shows as **DepositsNotSwept**. A sweep queued before the balance fell waits
@@ -2746,17 +2746,17 @@ counts those. The network's payouts hold their fees from the same balance.
 ```sql
 SELECT account.blockchain_id, asset.asset_key,
        (SELECT coalesce(sum(CASE posting.direction WHEN 'credit' THEN posting.amount ELSE -posting.amount END), 0)
-          FROM project_asset_postings AS posting WHERE posting.project_asset_account_id = account.id) AS posted,
+          FROM ledger_postings AS posting WHERE posting.ledger_account_id = account.id) AS posted,
        (SELECT coalesce(sum(hold.amount), 0)
-          FROM active_project_asset_holds AS hold WHERE hold.project_asset_account_id = account.id) AS held
-  FROM project_asset_accounts AS account
+          FROM active_ledger_holds AS hold WHERE hold.ledger_account_id = account.id) AS held
+  FROM ledger_accounts AS account
   JOIN chain_assets AS asset ON asset.id = account.chain_asset_id
  WHERE asset.standard = 'native' AND account.status = 'active';
 ```
 
 The exit: send the network's native coin to its treasury address, then press
 **Count** for it under Treasury on the console's Home page (door
-`treasury.count`), which credits what arrived to the project's ledger. The
+`treasury.count`), which credits what arrived to the ledger. The
 sweep lanes claim the waiting sweeps at their next tick, the planner queues the
 rest at its next pass, and the gauge reads 0. Nothing needs Retry.
 
@@ -2980,7 +2980,7 @@ and the next comparison raises **LedgerAboveChain** for the credited amount.
 ### LedgerAboveChain
 
 The ledger counts more at a customer address than the chain holds at the same
-block, after two agreeing readings. Payouts could spend money the project does
+block, after two agreeing readings. Payouts could spend money the ledger does
 not hold, so this pages, and there is no button: nothing is debited or
 credited by itself. Causes, most likely first: a credited gap a decoder later
 recorded too (the delta equals that credit; its `credit_tx_hash` names the
@@ -3281,7 +3281,7 @@ asset for new addresses; the switch records your name and reason in
 
 A total the triggers keep differs from the history it sums, on the network the
 alert names. `fiatless_kept_totals_drifted{kept,network_id}` counts the rows that
-differ, per kept table: `project_asset_account_balances` (what the payout gates,
+differ, per kept table: `ledger_account_balances` (what the payout gates,
 the reservations and the sweeps' fee gate may spend), `chain_address_balances`,
 `treasury_posted_balances`, `unsettled_payout_landings`,
 `unlinked_sweep_landings`, `wallet_movements` and `unswept_deposit_credits` (a

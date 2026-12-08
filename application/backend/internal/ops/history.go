@@ -70,7 +70,7 @@ func ReadHistoryStatus(ctx context.Context, db *gorm.DB) (HistoryStatus, error) 
 		    FROM wallet_meta AS meta
 		    JOIN wallets AS wallet
 		      ON wallet.meta_id = meta.id
-		     AND wallet."index" = 0
+		     AND wallet.derivation_index = 0
 		)`
 	if err := db.WithContext(ctx).Raw(`
 		WITH ` + historySubjects + `
@@ -180,7 +180,7 @@ func ResumeWalletHistory(
 				SELECT meta.id, meta.blockchain_id, main.address, 'active' AS status,
 				       meta.history_sync_status, meta.history_sync_failure_code, meta.history_sync_failure_message
 				FROM wallet_meta AS meta
-				JOIN wallets AS main ON main.meta_id = meta.id AND main."index" = 0
+				JOIN wallets AS main ON main.meta_id = meta.id AND main.derivation_index = 0
 				WHERE meta.id = ?
 				FOR UPDATE OF meta
 			`, request.DepositWalletID).Scan(&current)

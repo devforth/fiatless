@@ -206,7 +206,7 @@ func seedTronWallet(
 	walletID, metaID := uuid.New(), uuid.New()
 	testutil.SeedCustodyRoot(t, db, metaID, networkID, otherAddress)
 	mustSeed(t, db, &models.Wallet{
-		ID: walletID, Address: walletAddress, MetaID: metaID, Index: 1,
+		ID: walletID, Address: walletAddress, MetaID: metaID, DerivationIndex: 1,
 		DerivationPath: "m/44'/195'/0'/0/1",
 	})
 	addressType, address := "tron_base58", walletAddress

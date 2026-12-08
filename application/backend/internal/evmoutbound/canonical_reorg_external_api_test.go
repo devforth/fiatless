@@ -41,7 +41,7 @@ func TestCanonicalReorgExternalAPIOverlayFailsClosedUntilResolution(t *testing.T
 	)
 
 	seedCanonicalReorgExternalAPIWallet(t, fixture, withdrawal.AssetID)
-	balances, err := store.GetProjectBalances(t.Context(), networkID)
+	balances, err := store.GetLedgerBalances(t.Context(), networkID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,11 +60,11 @@ func TestCanonicalReorgExternalAPIOverlayFailsClosedUntilResolution(t *testing.T
 		t.Fatal("an open canonical reorg case was resolved without reappearance proof")
 	}
 	if err := fixture.broadcast.db.Exec(`
-		UPDATE project_asset_accounts account
+		UPDATE ledger_accounts account
 		   SET status = 'active', status_reason_code = NULL,
 		       lock_version = lock_version + 1, updated_at = ?
 		 WHERE account.id IN (
-		       SELECT fence.project_asset_account_id
+		       SELECT fence.ledger_account_id
 		         FROM outbound_canonical_reorg_account_fences fence
 		         JOIN outbound_canonical_reorg_cases reorg_case
 		           ON reorg_case.id = fence.case_id
@@ -82,7 +82,7 @@ func TestCanonicalReorgExternalAPIOverlayFailsClosedUntilResolution(t *testing.T
 	assertExternalReorgWithdrawalStatus(
 		t, withdrawal, "reorged", models.WithdrawalStatusConfirmed,
 	)
-	balances, err = store.GetProjectBalances(t.Context(), networkID)
+	balances, err = store.GetLedgerBalances(t.Context(), networkID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,9 +104,9 @@ func seedCanonicalReorgExternalAPIWallet(
 
 func externalReorgBalanceForAsset(
 	t *testing.T,
-	balances []repositories.ExternalProjectBalanceRecord,
+	balances []repositories.ExternalLedgerBalanceRecord,
 	assetID uuid.UUID,
-) repositories.ExternalProjectBalanceRecord {
+) repositories.ExternalLedgerBalanceRecord {
 	t.Helper()
 	for _, balance := range balances {
 		if balance.ChainAssetID == assetID {
@@ -114,7 +114,7 @@ func externalReorgBalanceForAsset(
 		}
 	}
 	t.Fatalf("asset %s absent from balances: %#v", assetID, balances)
-	return repositories.ExternalProjectBalanceRecord{}
+	return repositories.ExternalLedgerBalanceRecord{}
 }
 
 func assertExternalReorgWithdrawalStatus(

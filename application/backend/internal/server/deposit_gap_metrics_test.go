@@ -24,7 +24,7 @@ func TestMetricsExportOpenDepositGapsAndUnreadWallets(t *testing.T) {
 		wallets[i] = uuid.New()
 		address := fmt.Sprintf("TDeposit%d", i)
 		mustSeed(t, ownerDB, `
-			INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+			INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, now(), now())`, wallets[i], address, meta, i+1, fmt.Sprintf("m/44h/195h/0h/0/%d", i+1))
 		mustSeed(t, ownerDB, `
 			INSERT INTO deposit_wallets (

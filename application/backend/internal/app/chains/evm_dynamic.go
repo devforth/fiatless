@@ -304,7 +304,7 @@ func validateWalletNamespace(tx *gorm.DB, item preparedDynamicEVM) error {
 	}
 	if err := tx.Raw(`
 		SELECT main.address, main.derivation_path
-		  FROM wallet_meta AS root JOIN wallets AS main ON main.meta_id = root.id AND main."index" = 0
+		  FROM wallet_meta AS root JOIN wallets AS main ON main.meta_id = root.id AND main.derivation_index = 0
 		 WHERE root.blockchain_id = ?`, blockchainID).Scan(&main).Error; err != nil {
 		return fmt.Errorf("inspect EVM wallet namespace for %s: %w", blockchainID, err)
 	}

@@ -360,11 +360,11 @@ func (f *fixture) holdSweepFee(t *testing.T, lamports int64) {
 	testutil.WithTriggersDisabled(t, f.db, "withdrawal_reservations", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO withdrawal_reservations (
-				id, withdrawal_id, project_asset_account_id, blockchain_id, chain_asset_id, purpose, generation,
+				id, withdrawal_id, ledger_account_id, blockchain_id, chain_asset_id, purpose, generation,
 				amount, status, withdrawal_fencing_token, reservation_token, reserved_by)
 			SELECT gen_random_uuid(), ?, account.id, account.blockchain_id, account.chain_asset_id, 'network_fee', 1,
 			       ?::numeric, 'active', 1, gen_random_uuid(), 'solana-sweep-test'
-			  FROM project_asset_accounts AS account WHERE account.blockchain_id = ? AND account.chain_asset_id = ?`,
+			  FROM ledger_accounts AS account WHERE account.blockchain_id = ? AND account.chain_asset_id = ?`,
 			sweep, amount, f.blockchainID, f.nativeAssetID)
 	})
 }

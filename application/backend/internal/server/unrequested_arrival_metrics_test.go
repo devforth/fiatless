@@ -70,7 +70,7 @@ func TestAnUnrequestedArrivalReachesTheMetricsAndAnAcceptedOneTheSweepAlert(t *t
 		requested uuid.UUID
 	}{{uuid.New(), treasury, uuid.Nil}, {depositC, customerC, native}, {depositD, customerD, token}} {
 		mustSeed(t, db, `
-			INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+			INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, now(), now())`,
 			wallet.id, wallet.address, metaID, index, fmt.Sprintf("m/44'/60'/0'/0/%d", index))
 		if wallet.requested == uuid.Nil {
@@ -89,7 +89,7 @@ func TestAnUnrequestedArrivalReachesTheMetricsAndAnAcceptedOneTheSweepAlert(t *t
 	// Both assets are swept, so DepositsNotSwept would see a credited deposit of either.
 	for _, asset := range []uuid.UUID{native, token} {
 		mustSeed(t, db, `
-			INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, created_by, change_reason)
+			INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, changed_by, change_reason)
 			VALUES (?, ?, 1, 'metrics-test', 'pilot assets are swept')`, asset, blockchainID)
 	}
 

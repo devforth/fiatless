@@ -21,7 +21,7 @@ func TestAFailedPayoutReincludedShortConfirmsBesideItsIncident(t *testing.T) {
 	first := settleTronPayout(t, &f, 42, 420_000, false)
 	metaID, walletID := uuid.New(), uuid.New()
 	testutil.SeedCustodyRoot(t, f.db, metaID, f.blockchainID, f.signer.Address())
-	testutil.MustExec(t, f.db, `INSERT INTO wallets (id, address, meta_id, index, derivation_path)
+	testutil.MustExec(t, f.db, `INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 		VALUES (?, ?, ?, 0, 'm/44''/195''/0''/0/0')`, walletID, f.signer.Address(), metaID)
 
 	f.rewind(t, first.Block)

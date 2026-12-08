@@ -36,8 +36,8 @@ export const RATE_SOURCES_SQL = `
          state.deviation_bps, state.recovering_since, state.changed_at, state.changed_by,
          observation.price::text AS price, observation.source_updated_at, observation.received_at
     FROM public.coins AS coin
-    JOIN LATERAL jsonb_each(CASE WHEN jsonb_typeof(coin.meta->'rate_sources') = 'object'
-                                 THEN coin.meta->'rate_sources' ELSE '{}'::jsonb END) AS mapping ON true
+    JOIN LATERAL jsonb_each(CASE WHEN jsonb_typeof(coin.rate_sources) = 'object'
+                                 THEN coin.rate_sources ELSE '{}'::jsonb END) AS mapping ON true
     LEFT JOIN public.market_rate_source_states AS state ON state.coin_id = coin.id AND state.provider = mapping.key
     LEFT JOIN public.market_rate_observations AS observation
       ON observation.coin_id = coin.id AND observation.provider = mapping.key
@@ -45,8 +45,8 @@ export const RATE_SOURCES_SQL = `
      AND NOT EXISTS (
          SELECT 1 FROM public.coins AS duplicate
           WHERE duplicate.id <> coin.id
-            AND jsonb_typeof(duplicate.meta->'rate_sources'->mapping.key) = 'string'
-            AND duplicate.meta->'rate_sources'->>mapping.key = mapping.value #>> '{}')
+            AND jsonb_typeof(duplicate.rate_sources->mapping.key) = 'string'
+            AND duplicate.rate_sources->>mapping.key = mapping.value #>> '{}')
    WHERE jsonb_typeof(mapping.value) = 'string' AND btrim(mapping.value #>> '{}') <> ''
      AND mapping.key = ANY($1::text[])
    ORDER BY coin.code, mapping.key

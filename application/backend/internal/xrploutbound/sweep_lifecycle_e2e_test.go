@@ -188,11 +188,11 @@ func TestALandedXRPLSweepPostsFromItsEffectsThroughTheComposedRuntime(t *testing
 		t.Fatalf("the sweep is %s, want confirmed", got)
 	}
 	if got := s.scalar(t, `
-		SELECT (SELECT count(*) FROM project_asset_postings WHERE withdrawal_id = ?) || '/' ||
+		SELECT (SELECT count(*) FROM ledger_postings WHERE withdrawal_id = ?) || '/' ||
 		       (SELECT string_agg(purpose || ':' || status || ':' || COALESCE(release_reason_code, '-'), ',')
 		          FROM withdrawal_reservations WHERE withdrawal_id = ?) || '/' ||
 		       COALESCE((SELECT string_agg(role.role, ',' ORDER BY role.role)
-		                   FROM project_chain_transaction_roles AS role
+		                   FROM ledger_chain_transaction_roles AS role
 		                   JOIN chain_transactions AS landed ON landed.id = role.chain_transaction_id
 		                  WHERE landed.blockchain_id = ? AND landed.tx_hash = ?), '-')`,
 		id, id, s.blockchainID, hash); got != "0/network_fee:released:posted_from_chain_effects/sweep" {
@@ -204,14 +204,14 @@ func TestALandedXRPLSweepPostsFromItsEffectsThroughTheComposedRuntime(t *testing
 			SELECT string_agg(line, ',' ORDER BY line COLLATE "C") FROM (
 			    SELECT effect.address || '=' || trim_scale(sum(CASE posting.direction WHEN 'debit' THEN -posting.amount
 			                                                   ELSE posting.amount END))::text AS line
-			      FROM project_asset_postings AS posting
+			      FROM ledger_postings AS posting
 			      JOIN chain_effects AS effect ON effect.id = posting.chain_effect_id
 			      JOIN chain_events AS event ON event.id = effect.event_id
 			      JOIN chain_transactions AS landed ON landed.id = event.chain_transaction_id
 			     WHERE landed.blockchain_id = ? AND landed.tx_hash = ?
 			     GROUP BY effect.id, effect.address) AS moved`, s.blockchainID, hash)
 	}
-	// The deposit's amount and fee, and the treasury's amount: one each, so the project moved -fee in all.
+	// The deposit's amount and fee, and the treasury's amount: one each, so the ledger moved -fee in all.
 	lines := []string{s.deposit.Address + "=-0.00002", s.deposit.Address + "=-23.99998", treasuryAddress + "=23.99998"}
 	slices.Sort(lines)
 	want := strings.Join(lines, ",")

@@ -34,7 +34,7 @@ const (
 		      FROM chain_effects AS effect
 		      CROSS JOIN LATERAL (
 		            SELECT root.id, root.blockchain_id, root.chain_asset_id, root.source_type, root.reverses_posting_id
-		              FROM project_asset_postings AS root WHERE root.chain_effect_id = effect.id
+		              FROM ledger_postings AS root WHERE root.chain_effect_id = effect.id
 		            OFFSET 0) AS root
 		      LEFT JOIN chain_events AS event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
 		     WHERE effect.chain_asset_id = @asset AND effect.address = @treasury
@@ -47,7 +47,7 @@ const (
 		               WHEN 'withdrawal_settlement' THEN landed.inclusion_position
 		               WHEN 'operator_adjustment' THEN count.position
 		           END
-		      FROM project_asset_postings AS root
+		      FROM ledger_postings AS root
 		      LEFT JOIN withdrawals AS withdrawal ON withdrawal.id = root.withdrawal_id
 		      LEFT JOIN chain_transactions AS landed
 		        ON landed.id = withdrawal.chain_transaction_id AND landed.blockchain_id = withdrawal.blockchain_id
@@ -57,11 +57,11 @@ const (
 		       AND NOT EXISTS (SELECT 1 FROM deposit_gap_incidents AS gap WHERE gap.posting_id = root.id)
 		), chain AS (
 		    SELECT roots.position, posting.id, posting.direction, posting.amount
-		      FROM roots JOIN project_asset_postings AS posting ON posting.id = roots.id
+		      FROM roots JOIN ledger_postings AS posting ON posting.id = roots.id
 		    UNION ALL
 		    SELECT chain.position, reversal.id, reversal.direction, reversal.amount
 		      FROM chain
-		      JOIN project_asset_postings AS reversal ON reversal.reverses_posting_id = chain.id
+		      JOIN ledger_postings AS reversal ON reversal.reverses_posting_id = chain.id
 		)
 		SELECT trim_scale(COALESCE(sum(CASE direction WHEN 'credit' THEN amount ELSE -amount END)
 		                               FILTER (WHERE COALESCE(position, -1) <= @position), 0))::text AS counted,
@@ -86,7 +86,7 @@ const (
 		                                        ELSE ours.address END
 		             JOIN chain_events AS event
 		               ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
-		            WHERE ours.meta_id = meta.id AND ours."index" <> 0
+		            WHERE ours.meta_id = meta.id AND ours.derivation_index <> 0
 		              AND effect.kind IN ('balance_delta', 'fee')
 		              AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
 		              AND event.block_position <= @position), 0)
@@ -161,7 +161,7 @@ func seedTotalsNetwork(t *testing.T, namespace, mainWallet string, ours []string
 	testutil.SeedCustodyRoot(t, db, metaID, n.network, mainWallet)
 	for index, address := range append([]string{mainWallet}, ours...) {
 		testutil.MustExec(t, db, `
-			INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+			INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, now(), now())`, uuid.New(), address, metaID, index, fmt.Sprintf("m/0/%d", index))
 	}
 	n.depositID = uuid.New()
@@ -169,8 +169,8 @@ func seedTotalsNetwork(t *testing.T, namespace, mainWallet string, ours []string
 		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id,
 		    actual_address_type, address, status, requested_by)
 		SELECT ?, ?, id, 'totals-customer', 'default', address, 'active', 'custody-totals-test'
-		  FROM wallets WHERE meta_id = ? AND "index" = 1`, n.depositID, n.network, metaID)
-	testutil.MustExec(t, db, `INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id) VALUES (?, ?, ?)`,
+		  FROM wallets WHERE meta_id = ? AND derivation_index = 1`, n.depositID, n.network, metaID)
+	testutil.MustExec(t, db, `INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id) VALUES (?, ?, ?)`,
 		n.account, n.network, n.native)
 	for position := int64(1); position <= 40; position++ {
 		n.blocks[position] = uuid.New()
@@ -180,7 +180,7 @@ func seedTotalsNetwork(t *testing.T, namespace, mainWallet string, ours []string
 			n.blocks[position], n.network, position, n.hash(position), n.hash(position-1))
 	}
 	// Postings here are the ledger's shapes without the lanes that make them: the reference check is the lanes'.
-	testutil.MustExec(t, db, `ALTER TABLE project_asset_postings DISABLE TRIGGER project_asset_postings_reference_guard`)
+	testutil.MustExec(t, db, `ALTER TABLE ledger_postings DISABLE TRIGGER ledger_postings_reference_guard`)
 	return n
 }
 
@@ -193,7 +193,7 @@ func (n *totalsNetwork) audit(t *testing.T, db *gorm.DB) uuid.UUID {
 	id := uuid.New()
 	testutil.MustExec(t, db, `
 		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
-		VALUES (?, 'system', 'custody-totals-test', 'ledger.adjustment', 'project_asset_account', ?, clock_timestamp())`,
+		VALUES (?, 'system', 'custody-totals-test', 'ledger.adjustment', 'ledger_account', ?, clock_timestamp())`,
 		id, n.account.String())
 	return id
 }
@@ -288,14 +288,14 @@ func (n *totalsNetwork) churnWallet(t *testing.T, db *gorm.DB) {
 	switch n.churns % 4 {
 	case 1:
 		testutil.MustExec(t, db, `
-			INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+			INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 			VALUES (?, ?, ?, 1000, 'm/0/1000', now(), now())`, uuid.New(), n.stranger, n.meta)
 	case 2, 3:
 		testutil.MustExec(t, db, `
-			UPDATE wallets SET address = CASE WHEN address = ? THEN ? ELSE ? END WHERE meta_id = ? AND "index" = 1000`,
+			UPDATE wallets SET address = CASE WHEN address = ? THEN ? ELSE ? END WHERE meta_id = ? AND derivation_index = 1000`,
 			n.stranger, n.stranger[:len(n.stranger)-1]+"9", n.stranger, n.meta)
 	default:
-		testutil.MustExec(t, db, `DELETE FROM wallets WHERE meta_id = ? AND "index" = 1000`, n.meta)
+		testutil.MustExec(t, db, `DELETE FROM wallets WHERE meta_id = ? AND derivation_index = 1000`, n.meta)
 	}
 }
 
@@ -304,8 +304,8 @@ func (n *totalsNetwork) postEffect(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	id := uuid.New()
 	result := db.Exec(`
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 			source_type, chain_effect_id, created_by, effective_at)
 		SELECT ?, ?, effect.blockchain_id, effect.chain_asset_id, CASE WHEN effect.amount > 0 THEN 'credit' ELSE 'debit' END,
 		       abs(effect.amount), 'chain_effect', 'chain_effect', effect.id, 'custody-totals-test',
@@ -313,7 +313,7 @@ func (n *totalsNetwork) postEffect(t *testing.T, db *gorm.DB) {
 		  FROM chain_effects AS effect
 		 WHERE effect.id = (SELECT effect.id FROM chain_effects AS effect
 		                     WHERE effect.blockchain_id = ?
-		                       AND NOT EXISTS (SELECT 1 FROM project_asset_postings AS p WHERE p.chain_effect_id = effect.id)
+		                       AND NOT EXISTS (SELECT 1 FROM ledger_postings AS p WHERE p.chain_effect_id = effect.id)
 		                     ORDER BY random() LIMIT 1)`,
 		id, n.account, n.network)
 	if result.Error != nil {
@@ -359,8 +359,8 @@ func (n *totalsNetwork) settle(t *testing.T, db *gorm.DB) {
 	})
 	id := uuid.New()
 	testutil.MustExec(t, db, `
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 			source_type, withdrawal_id, created_by, effective_at)
 		VALUES (?, ?, ?, ?, 'debit', ?::numeric, 'principal', 'withdrawal_settlement', ?, 'custody-totals-test', now())`,
 		id, n.account, n.network, n.native, amount, withdrawal)
@@ -377,8 +377,8 @@ func (n *totalsNetwork) adjust(t *testing.T, db *gorm.DB) {
 		direction = "debit"
 	}
 	testutil.MustExec(t, db, `
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 			source_type, audit_event_id, created_by, effective_at)
 		VALUES (?, ?, ?, ?, ?, ?::numeric, 'adjustment', 'operator_adjustment', ?, 'custody-totals-test', now())`,
 		id, n.account, n.network, n.native, direction, amount, audit)
@@ -387,7 +387,7 @@ func (n *totalsNetwork) adjust(t *testing.T, db *gorm.DB) {
 		n.countAt = min(n.countAt, 40)
 		testutil.MustExec(t, db, `
 			INSERT INTO treasury_counts (
-				blockchain_id, chain_asset_id, position, treasury_custody, counted, gap, posting_id, audit_event_id,
+				blockchain_id, chain_asset_id, position, custody_balance, counted, gap, posting_id, audit_event_id,
 				console_audit_event_id, reason, created_by)
 			VALUES (?, ?, ?, ?::numeric + 1, 1, ?::numeric, ?, ?, ?, 'totals test', 'custody-totals-test')`,
 			n.network, n.native, n.countAt, amount, amount, id, audit, n.audit(t, db))
@@ -409,17 +409,17 @@ func (n *totalsNetwork) reverse(t *testing.T, db *gorm.DB) {
 	root := n.posted[n.rng.IntN(len(n.posted))]
 	if err := db.Raw(`
 		WITH RECURSIVE chain AS (
-		    SELECT id, direction, amount::text AS amount, 0 AS depth FROM project_asset_postings WHERE id = ?
+		    SELECT id, direction, amount::text AS amount, 0 AS depth FROM ledger_postings WHERE id = ?
 		    UNION ALL
 		    SELECT reversal.id, reversal.direction, reversal.amount::text, chain.depth + 1
-		      FROM chain JOIN project_asset_postings AS reversal ON reversal.reverses_posting_id = chain.id)
+		      FROM chain JOIN ledger_postings AS reversal ON reversal.reverses_posting_id = chain.id)
 		SELECT id, direction, amount FROM chain ORDER BY depth DESC LIMIT 1`, root).Scan(&leaf).Error; err != nil {
 		t.Fatal(err)
 	}
 	direction := map[string]string{"credit": "debit", "debit": "credit"}[leaf.Direction]
 	testutil.MustExec(t, db, `
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 			source_type, reverses_posting_id, audit_event_id, created_by, effective_at)
 		VALUES (?, ?, ?, ?, ?, ?::numeric, 'reversal', 'reversal', ?, ?, 'custody-totals-test', now())`,
 		uuid.New(), n.account, n.network, n.native, direction, leaf.Amount, leaf.ID, n.audit(t, db))
@@ -440,8 +440,8 @@ func (n *totalsNetwork) creditGap(t *testing.T, db *gorm.DB) {
 		gap, n.network, n.depositID, n.native, 1+n.rng.IntN(40), delta, delta)
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		testutil.MustExec(t, tx, `
-			INSERT INTO project_asset_postings (
-				id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
+			INSERT INTO ledger_postings (
+				id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 				source_type, audit_event_id, created_by, effective_at)
 			VALUES (?, ?, ?, ?, 'credit', ?::numeric, 'adjustment', 'operator_adjustment', ?, 'custody-totals-test',
 			        now())`, posting, n.account, n.network, n.native, delta, audit)
@@ -470,7 +470,7 @@ func (n *totalsNetwork) rewriteEffect(t *testing.T, db *gorm.DB) {
 		DELETE FROM chain_effects
 		 WHERE id = (SELECT effect.id FROM chain_effects AS effect
 		              WHERE effect.blockchain_id = ?
-		                AND NOT EXISTS (SELECT 1 FROM project_asset_postings AS p WHERE p.chain_effect_id = effect.id)
+		                AND NOT EXISTS (SELECT 1 FROM ledger_postings AS p WHERE p.chain_effect_id = effect.id)
 		              ORDER BY random() LIMIT 1)`, n.network)
 }
 
@@ -543,7 +543,7 @@ func (n *totalsNetwork) requireAgreement(t *testing.T, step string, positions in
 			want := n.scalar(t, n.db, historyConfirmed, map[string]any{
 				"network": n.network, "asset": n.native, "address": address, "position": position})
 			got := n.scalar(t, n.db, `
-				SELECT trim_scale(COALESCE((SELECT confirmed FROM chain_address_balances
+				SELECT trim_scale(COALESCE((SELECT confirmed_amount FROM chain_address_balances
 				                             WHERE blockchain_id = @network AND chain_asset_id = @asset AND address = @address), 0)
 				       - COALESCE((`+confirmedAbove("@network", "@asset", "@address", "@position")+`), 0))::text`,
 				map[string]any{"network": n.network, "asset": n.native, "address": address, "position": position})

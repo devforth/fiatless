@@ -480,7 +480,7 @@ var recoveryNetworksSQL = `
 	sqlfrag.HealthyCheckpoint + `
 	           AND tip.block_time >= hold.opened_at + interval '` + recoveryReadMargin + `'
 	           AND ` + recoveryExpiryRead() + `), FALSE)), '') AS behind,
-	       EXISTS (SELECT 1 FROM recovery_nonce_readings AS reading
+	       EXISTS (SELECT 1 FROM recovery_send_readings AS reading
 	                WHERE reading.hold_id = hold.id AND reading.blockchain_id = blockchain.id) AS read,
 	       COALESCE((SELECT string_agg('pending ' || drift.pending_nonce || ', next ' || drift.next_nonce, '; '
 	                                   ORDER BY drift.address)
@@ -792,7 +792,7 @@ func MatchRecoveredPayout(
 			                 JOIN chain_signer_bindings AS signer ON signer.blockchain_id = event.blockchain_id
 			                 LEFT JOIN chain_runtime_identities AS runtime
 			                   ON runtime.blockchain_id = event.blockchain_id
-			                 JOIN project_asset_postings AS posting ON posting.chain_effect_id = effect.id
+			                 JOIN ledger_postings AS posting ON posting.chain_effect_id = effect.id
 			                WHERE event.chain_transaction_id = ? AND `+effectAtTreasury+`)`,
 			request.WithdrawalID, transfer.TransactionID, transfer.TransactionID).
 			Row().Scan(&movement, &posted); err != nil {
@@ -1021,7 +1021,7 @@ func RecordRecoveredOutflow(
 			  LEFT JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = transaction.blockchain_id
 			  JOIN wallet_meta AS meta ON meta.blockchain_id = transaction.blockchain_id
 			  JOIN wallets AS treasury
-			    ON treasury.meta_id = meta.id AND treasury.index = 0
+			    ON treasury.meta_id = meta.id AND treasury.derivation_index = 0
 			   AND lower(treasury.address) = lower(signer.main_address)
 			  JOIN chain_events AS event
 			    ON event.chain_transaction_id = transaction.id AND event.blockchain_id = transaction.blockchain_id
@@ -1152,7 +1152,7 @@ const recoveryReadMargin = sqlfrag.RecoveryReadMargin
 const evmNamespace = "eip155"
 
 // The families whose payout sends never expire, by namespace, and why a recovery there waits: the payout lane records
-// in recovery_nonce_readings that none of the old database's sends is still pending.
+// in recovery_send_readings that none of the old database's sends is still pending.
 var pendingSendReadings = map[string]string{
 	evmNamespace: "the EVM payout lane has not yet checked the treasury nonce on %s since the recovery opened, and a " +
 		"payout there is not yet sent: it checks it at every cycle while the recovery is open, with " +

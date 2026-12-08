@@ -145,7 +145,7 @@ func TestClaimWithNothingToDoDoesNotScanEveryConfirmedTransaction(t *testing.T) 
 func TestADecisionThatKeepsFailingDoesNotHoldTheQueue(t *testing.T) {
 	t.Parallel()
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
-	linkTransactionToProject(t, fixture)
+	linkTransactionToLedger(t, fixture)
 
 	var policyID uuid.UUID
 	var required, version int
@@ -252,8 +252,8 @@ func requireParkedAtCommit(t *testing.T, result DrainResult, err error, transact
 func TestALateMaterialisationRefusedAtCommitDoesNotHoldTheQueue(t *testing.T) {
 	t.Parallel()
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
-	linkTransactionToProject(t, fixture)
-	refuseAtCommit(t, fixture.db, "project_asset_postings", "INSERT",
+	linkTransactionToLedger(t, fixture)
+	refuseAtCommit(t, fixture.db, "ledger_postings", "INSERT",
 		"NEW.chain_effect_id = '"+fixture.ownedEffectID.String()+"'")
 
 	result, err := drainAsRuntime(t, fixture.db, fixture.blockchainID, lateLinkStream)
@@ -262,7 +262,7 @@ func TestALateMaterialisationRefusedAtCommitDoesNotHoldTheQueue(t *testing.T) {
 		t.Fatalf("chain-effect postings after the refused commit = %d, want 0", count)
 	}
 
-	mustExec(t, fixture.db, `DROP TRIGGER test_refuse_at_commit ON project_asset_postings`)
+	mustExec(t, fixture.db, `DROP TRIGGER test_refuse_at_commit ON ledger_postings`)
 	if _, err := drainAsRuntime(t, fixture.db, fixture.blockchainID, lateLinkStream); err != nil {
 		t.Fatalf("drain once the check admits it: %v", err)
 	}
@@ -385,7 +385,7 @@ func seedConfirmedHistory(t *testing.T, fixture lateLinkFixture, rows int) {
 		fixture.blockchainID, fixture.assetID, fixture.blockchainID)
 	// ANALYZE: a fresh clone has no statistics, and a blind plan is not the one being measured.
 	mustExec(t, fixture.db, `ANALYZE chain_transactions, chain_events, chain_effects,
-		project_chain_transaction_roles, project_asset_postings, deposit_wallets`)
+		ledger_chain_transaction_roles, ledger_postings, deposit_wallets`)
 }
 
 type noWorkSource struct{ head scan.Head }

@@ -106,9 +106,9 @@ func TestFailPayoutDuringARecoveryNamesTheMatchOfAPayoutTheOldDatabasePaid(t *te
 	}
 	restored.matchAndAccept(t, prepared.TxHash, settled)
 	posted := `SELECT trim_scale(sum(CASE direction WHEN 'credit' THEN amount ELSE -amount END))::text
-		FROM project_asset_postings WHERE chain_asset_id = ?`
+		FROM ledger_postings WHERE chain_asset_id = ?`
 	if old, now := f.scalar(t, posted, f.assetID), restored.scalar(t, posted, f.assetID); old != now {
-		t.Fatalf("the project's posted XRP is %s here, %s in the old database, over the same chain", now, old)
+		t.Fatalf("the ledger's posted XRP is %s here, %s in the old database, over the same chain", now, old)
 	}
 }
 

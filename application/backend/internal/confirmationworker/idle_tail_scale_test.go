@@ -33,7 +33,7 @@ func TestTheIdleTailStaysCheapAtThreeHundredThousandEffects(t *testing.T) {
 	f := seedTreasuryNetwork(t, evmTreasury)
 	mustExec(t, f.db, `
 		WITH made AS (
-		    INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		    INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		    SELECT gen_random_uuid(), '0xc' || lpad(to_hex(n), 39, '0'), ?, 1000 + n, 'm/44''/60''/0''/0/' || (1000 + n),
 		           now(), now()
 		      FROM generate_series(1, ?) AS n
@@ -83,8 +83,8 @@ func TestTheIdleTailStaysCheapAtThreeHundredThousandEffects(t *testing.T) {
 	started := time.Now()
 	// Analyzed with the customers, never after a multi-send.
 	mustExec(t, f.db, `ANALYZE`)
-	for _, table := range []string{"chain_transactions", "chain_events", "chain_effects", "project_asset_postings",
-		"project_chain_transaction_roles", "late_work_transactions",
+	for _, table := range []string{"chain_transactions", "chain_events", "chain_effects", "ledger_postings",
+		"ledger_chain_transaction_roles", "late_work_transactions",
 		"late_work_addresses"} {
 		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
 	}
@@ -97,7 +97,7 @@ func TestTheIdleTailStaysCheapAtThreeHundredThousandEffects(t *testing.T) {
 	}
 	confirm()
 	var posted int64
-	if err := f.db.Raw(`SELECT count(*) FROM project_asset_postings WHERE blockchain_id = ?`, f.blockchainID).
+	if err := f.db.Raw(`SELECT count(*) FROM ledger_postings WHERE blockchain_id = ?`, f.blockchainID).
 		Row().Scan(&posted); err != nil || posted != int64((treasurySends+customerSends)*transfers) {
 		t.Fatalf("postings = %d (%v), want every transfer to the treasury and the customers posted", posted, err)
 	}
@@ -326,7 +326,7 @@ func (f *treasuryFixture) scaleMultiSend(t *testing.T, position int64, transfers
 		transactionID, f.blockchainID, f.blockchainID, f.assetID, customers, f.network.foreign, f.network.treasury)
 	if customers {
 		mustExec(t, f.db, `
-			INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
+			INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
 			VALUES (?, ?, 'deposit')`, transactionID, f.blockchainID)
 	}
 	return transactionID

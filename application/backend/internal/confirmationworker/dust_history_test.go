@@ -81,7 +81,7 @@ func keepStatistics(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	mustExec(t, db, `ANALYZE`)
 	for _, table := range []string{"chain_transactions", "chain_events", "chain_effects", "chain_blocks",
-		"project_asset_postings", "project_chain_transaction_roles", "deposit_wallets",
+		"ledger_postings", "ledger_chain_transaction_roles", "deposit_wallets",
 		"wallets", "unrequested_arrival_incidents", "unrequested_arrival_payments", "unrequested_arrival_dismissals",
 		"late_work_transactions", "outbox_events"} {
 		mustExec(t, db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)

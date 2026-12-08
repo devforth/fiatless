@@ -119,7 +119,7 @@ func seedAirdrops(t *testing.T, customers, airdrops, history int) (*paymentFixtu
 	}
 	mustExec(t, f.db, `
 		WITH made AS (
-		    INSERT INTO wallets (id, address, meta_id, index, derivation_path)
+		    INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 		    SELECT gen_random_uuid(), 'TConsoleScaleCustomer' || lpad(n::text, 13, '0'), ?, 1000 + n,
 		           'm/44h/195h/0h/0/' || (1000 + n)
 		      FROM generate_series(1, ?) AS n
@@ -137,7 +137,7 @@ func seedAirdrops(t *testing.T, customers, airdrops, history int) (*paymentFixtu
 	// Statistics from before the airdrops: the customers analyzed, nothing written since.
 	mustExec(t, f.db, `ANALYZE`)
 	for _, table := range []string{"wallets", "deposit_wallets", "deposit_wallet_requested_assets", "chain_effects",
-		"chain_events", "chain_transactions", "own_spend_verdicts", "project_chain_transaction_roles", "wallet_movements"} {
+		"chain_events", "chain_transactions", "own_spend_verdicts", "ledger_chain_transaction_roles", "wallet_movements"} {
 		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
 	}
 	var payment, pending uuid.UUID
@@ -154,7 +154,7 @@ func seedAirdrops(t *testing.T, customers, airdrops, history int) (*paymentFixtu
 		}
 		mustExec(t, f.db, `UPDATE chain_transactions SET sender_address = ? WHERE id = ?`, stranger,
 			seeded.transactionID)
-		mustExec(t, f.db, `INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
+		mustExec(t, f.db, `INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
 		                    VALUES (?, ?, 'deposit')`, seeded.transactionID, f.blockchainID)
 		// An event per transfer, the stranger's debit and the customer's credit named on its wallet.
 		mustExec(t, f.db, `

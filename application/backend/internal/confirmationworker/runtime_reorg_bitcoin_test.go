@@ -140,10 +140,10 @@ func bitcoinLedgerSnapshot(
 	if err := db.Raw(`
 		SELECT withdrawal.status AS withdrawal_status,
 		       transaction.state AS transaction_state,
-		       (SELECT count(*) FROM project_asset_postings posting
+		       (SELECT count(*) FROM ledger_postings posting
 		         WHERE posting.withdrawal_id = withdrawal.id
 		           AND posting.source_type = 'withdrawal_settlement') AS settlement_rows,
-		       (SELECT count(*) FROM project_asset_postings posting
+		       (SELECT count(*) FROM ledger_postings posting
 		         WHERE posting.withdrawal_id = withdrawal.id
 		           AND posting.source_type = 'reversal') AS reversal_rows,
 		       (SELECT count(*) FROM bitcoin_utxos coin
@@ -154,7 +154,7 @@ func bitcoinLedgerSnapshot(
 		           AND coin.status = 'spent') AS spent_coins,
 		       (SELECT count(*) FROM outbound_canonical_reorg_cases reorg
 		         WHERE reorg.withdrawal_id = withdrawal.id) AS reorg_cases,
-		       (SELECT count(*) FROM project_asset_accounts account
+		       (SELECT count(*) FROM ledger_accounts account
 		         WHERE account.blockchain_id = withdrawal.blockchain_id
 		           AND account.status <> 'active') AS frozen_accounts
 		  FROM withdrawals withdrawal
@@ -285,7 +285,7 @@ func seedBitcoinPayout(t *testing.T) bitcoinPayout {
 	`, blockchainID).Row().Scan(&assetID); err != nil {
 		t.Fatalf("load the native Bitcoin asset: %v", err)
 	}
-	confirmationworker.SeedProjectAssetAccount(t, db, blockchainID, assetID, "bitcoin-reorg-test")
+	confirmationworker.SeedLedgerAccount(t, db, blockchainID, assetID, "bitcoin-reorg-test")
 
 	node := newBitcoinForkNode()
 	seedBitcoinCheckpoint(t, db, node, blockchainID)

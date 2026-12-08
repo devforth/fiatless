@@ -5,7 +5,7 @@ import type { IAdminForth } from "adminforth";
 import { WILDCARD, can, grantsOf, permissionsOf, resourceKey } from "./permissions.js";
 
 // Edit needs show too: AdminForth loads the record through the show gate before the edit form renders.
-// Must match the DB trigger enforce_console_role_administration, which is the real fence.
+// Must match the DB trigger assert_console_role_administration, which is the real fence.
 export const ROLE_ADMINISTRATION_KEYS = [
   resourceKey("admin_roles", "edit"),
   resourceKey("admin_roles", "show"),

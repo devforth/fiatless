@@ -128,7 +128,7 @@ func TestAConfirmedConflictingSpendIsFencedRatherThanFailed(t *testing.T) {
 		t.Fatalf("%s active holds after a foreign spend, want 2", got)
 	}
 	if got := f.scalar(t, `
-		SELECT count(*)::text FROM project_asset_postings WHERE withdrawal_id = ?
+		SELECT count(*)::text FROM ledger_postings WHERE withdrawal_id = ?
 	`, f.withdrawalID); got != "0" {
 		t.Fatalf("%s postings for a payment nothing can attribute", got)
 	}

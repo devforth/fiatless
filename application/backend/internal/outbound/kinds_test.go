@@ -460,7 +460,7 @@ func TestAnInternalMoveWaitsForItsFeePostingAndPostsNothing(t *testing.T) {
 		AND chain_transaction_id = ? AND last_error IS DISTINCT FROM ?`, sweep, sweepTx, SettlementRefusedCode); got != 1 {
 		t.Fatal("the waiting sweep is not linked, or its wait was recorded as a refusal")
 	}
-	if got := f.count(t, `SELECT count(*) FROM project_chain_transaction_roles WHERE chain_transaction_id = ?
+	if got := f.count(t, `SELECT count(*) FROM ledger_chain_transaction_roles WHERE chain_transaction_id = ?
 		AND role = 'sweep'`, sweepTx); got != 1 {
 		t.Fatal("the sweep's transaction has no sweep role while it waits")
 	}
@@ -489,8 +489,8 @@ func TestAnInternalMoveWaitsForItsFeePostingAndPostsNothing(t *testing.T) {
 		AND release_reason_code = ?`, sweep, PostedFromChainEffects); got != 1 {
 		t.Fatal("the sweep's fee hold was not released as posted from chain effects")
 	}
-	if got := f.count(t, `SELECT (SELECT count(*) FROM project_asset_postings WHERE withdrawal_id = ?)
-		+ (SELECT count(*) FROM project_chain_transaction_roles WHERE chain_transaction_id = ? AND role = 'withdrawal')
+	if got := f.count(t, `SELECT (SELECT count(*) FROM ledger_postings WHERE withdrawal_id = ?)
+		+ (SELECT count(*) FROM ledger_chain_transaction_roles WHERE chain_transaction_id = ? AND role = 'withdrawal')
 		+ (SELECT count(*) FROM outbox_events WHERE aggregate_id = ?::text)`, sweep, sweepTx, sweep); got != 0 {
 		t.Fatalf("the sweep left %d settlement postings, withdrawal roles or payout events", got)
 	}
@@ -516,8 +516,8 @@ func TestAFreeGasTopUpReleasesItsHolds(t *testing.T) {
 			t.Fatalf("the top-up's %s hold was not released as %s", purpose, code)
 		}
 	}
-	if got := f.count(t, `SELECT (SELECT count(*) FROM project_asset_postings WHERE withdrawal_id = ?)
-		+ (SELECT count(*) FROM project_chain_transaction_roles WHERE chain_transaction_id = ? AND role = 'withdrawal')`,
+	if got := f.count(t, `SELECT (SELECT count(*) FROM ledger_postings WHERE withdrawal_id = ?)
+		+ (SELECT count(*) FROM ledger_chain_transaction_roles WHERE chain_transaction_id = ? AND role = 'withdrawal')`,
 		topUp, landed); got != 0 {
 		t.Fatalf("the top-up left %d settlement postings or withdrawal roles", got)
 	}
@@ -546,7 +546,7 @@ func TestATopUpConfirmedWhileSigningTakesItsRoleBeforeItWaits(t *testing.T) {
 			t.Fatalf("settlement pass %d: %v", pass, err)
 		}
 	}
-	if got := f.count(t, `SELECT count(*) FROM project_chain_transaction_roles AS role
+	if got := f.count(t, `SELECT count(*) FROM ledger_chain_transaction_roles AS role
 		  JOIN withdrawals AS top_up ON top_up.chain_transaction_id = role.chain_transaction_id
 		 WHERE top_up.id = ? AND top_up.status = 'confirming' AND role.role = 'sweep'
 		   AND top_up.last_error IS DISTINCT FROM ?`, topUp, SettlementRefusedCode); got != 1 {
@@ -596,7 +596,7 @@ func TestAnInternalMovesFeePastItsHoldIsNamedAndAFailedOneEndsFailed(t *testing.
 		overrun, failed); got != 0 {
 		t.Fatalf("%d holds outlived their settlement", got)
 	}
-	if got := f.count(t, `SELECT count(*) FROM project_asset_postings WHERE withdrawal_id IN (?, ?)`,
+	if got := f.count(t, `SELECT count(*) FROM ledger_postings WHERE withdrawal_id IN (?, ?)`,
 		overrun, failed); got != 0 {
 		t.Fatalf("internal moves posted %d settlements", got)
 	}
@@ -622,7 +622,7 @@ func TestAnInternalMoveIsSeenOnlyThroughTheSweepRole(t *testing.T) {
 	} {
 		landed := f.land(t, test.txHash, test.payer, "0.5", true)
 		err := f.db.Transaction(func(tx *gorm.DB) error {
-			testutil.MustExec(t, tx, `INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id,
+			testutil.MustExec(t, tx, `INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id,
 				role, created_at) VALUES (?, ?, ?, now())`, landed, f.network, test.wrong)
 			testutil.MustExec(t, tx, `UPDATE withdrawals SET status = 'confirming', chain_transaction_id = ?, tx_hash = ?
 				WHERE id = ?`, landed, test.txHash, test.withdrawal)

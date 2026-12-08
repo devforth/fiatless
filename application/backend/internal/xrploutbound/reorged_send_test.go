@@ -260,7 +260,7 @@ func TestAPayoutRewoundAtItsWindowsLastLedgerSettles(t *testing.T) {
 		t.Fatalf("withdrawal is %s, want confirmed", got)
 	}
 	if got := f.scalar(t, `
-		SELECT count(*)::text FROM project_asset_postings
+		SELECT count(*)::text FROM ledger_postings
 		 WHERE withdrawal_id = ? AND role = 'principal' AND amount = 12.5`, f.withdrawalID); got != "1" {
 		t.Fatalf("principal postings = %s, want the one payment that left the treasury", got)
 	}
@@ -295,7 +295,7 @@ func TestAPayoutRewoundAtItsWindowsLastLedgerIsNeverSignedTwice(t *testing.T) {
 		t.Fatalf("signings = %s, want only the one that landed", got)
 	}
 	if got := f.scalar(t, `
-		SELECT count(*)::text FROM project_asset_postings
+		SELECT count(*)::text FROM ledger_postings
 		 WHERE withdrawal_id = ? AND role = 'principal' AND amount = 12.5`, f.withdrawalID); got != "1" {
 		t.Fatalf("principal postings = %s, want the one payment", got)
 	}

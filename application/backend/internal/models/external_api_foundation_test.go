@@ -39,17 +39,17 @@ func TestExternalAPIFoundationEnums(t *testing.T) {
 			t.Fatalf("fee policy %q reported invalid", policy)
 		}
 	}
-	for _, source := range []ProjectTransactionSource{
-		ProjectTransactionSourceDeposit,
-		ProjectTransactionSourceWithdrawal,
-		ProjectTransactionSourceSweep,
+	for _, source := range []LedgerTransactionSource{
+		LedgerTransactionSourceDeposit,
+		LedgerTransactionSourceWithdrawal,
+		LedgerTransactionSourceSweep,
 	} {
 		if !source.Valid() {
 			t.Fatalf("transaction source %q reported invalid", source)
 		}
 	}
 	// No writer ever wrote it, and the schema refuses it.
-	if ProjectTransactionSource("manual").Valid() {
+	if LedgerTransactionSource("manual").Valid() {
 		t.Fatal("transaction source manual reported valid")
 	}
 }

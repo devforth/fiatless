@@ -233,7 +233,7 @@ func newRecordedNetwork(t *testing.T, node *recordedNode, cheap *tron.CheapReads
 	metaID := uuid.New()
 	testutil.MustExec(t, db, `INSERT INTO wallet_meta (id, blockchain_id) VALUES (?, ?)`, metaID, recordedBlockchain)
 	for index, address := range recordedWatched {
-		testutil.MustExec(t, db, `INSERT INTO wallets (id, address, "index", derivation_path, meta_id, created_at,
+		testutil.MustExec(t, db, `INSERT INTO wallets (id, address, derivation_index, derivation_path, meta_id, created_at,
 			updated_at) VALUES (?, ?, ?, ?, ?, now(), now())`, uuid.New(), address, index+1,
 			fmt.Sprintf("m/test/%d", index+1), metaID)
 	}

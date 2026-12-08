@@ -269,7 +269,7 @@ func TestXRPLProvisionComposesTheConsolidationLane(t *testing.T) {
 		       (SELECT count(*) FROM chain_sweep_policies AS policy
 		          JOIN chain_assets AS asset ON asset.id = policy.chain_asset_id
 		         WHERE policy.blockchain_id = ? AND asset.standard = 'native'
-		           AND policy.created_by = 'system:auto-sweep' AND policy.minimum_sweep_amount = 20)
+		           AND policy.changed_by = 'system:auto-sweep' AND policy.minimum_sweep_amount = 20)
 	`, networkID, networkID).Row().Scan(&sweepable, &defaults); err != nil {
 		t.Fatalf("read the provisioned asset state: %v", err)
 	}
@@ -327,7 +327,7 @@ func enterXRPLNativeSweepPolicy(t *testing.T, db *gorm.DB, networkID uuid.UUID) 
 	if err := db.Exec(`
 		INSERT INTO chain_sweep_policies (
 			chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount,
-			created_by, change_reason)
+			changed_by, change_reason)
 		SELECT asset.id, asset.blockchain_id, 0.000001, 0.5,
 		       'xrpl-sweep-test', 'fixture'
 		  FROM chain_assets AS asset

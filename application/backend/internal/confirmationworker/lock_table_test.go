@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -24,8 +23,6 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
-
-const namingKeyMigration = "112_a_write_to_many_addresses_holds_one_naming_lock_per_asset.up.sql"
 
 // The advisory locks the transaction holds.
 func advisoryLocks(t *testing.T, tx *gorm.DB) int64 {
@@ -101,27 +98,6 @@ func untilBlockedOrDone(t *testing.T, db *gorm.DB, n int64, done <-chan error) (
 	}
 	t.Fatalf("neither %d sessions waited nor the work returned", n)
 	return false, nil
-}
-
-func migrationFile(t *testing.T, name string) string {
-	t.Helper()
-	body, err := os.ReadFile(filepath.Join(testutil.MigrationsDir(t), name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(body)
-}
-
-// The naming key as version 105 left it, one per address and asset, for a database not yet upgraded.
-func restoreAddressNamingKey(t *testing.T, db *gorm.DB) {
-	t.Helper()
-	text := migrationFile(t, "105_a_payment_written_during_a_decision_names_its_wallet.up.sql")
-	start := strings.Index(text, "CREATE FUNCTION public.unrequested_arrival_naming_key(")
-	end := strings.Index(text[max(start, 0):], "\n$$;")
-	if start < 0 || end < 0 {
-		t.Fatal("version 105 defines no naming key")
-	}
-	mustExec(t, db, strings.Replace(text[start:start+end+len("\n$$;")], "CREATE FUNCTION", "CREATE OR REPLACE FUNCTION", 1))
 }
 
 // A write paying 2000 customers a token none asked for holds one naming lock, the token's, not one per address.
@@ -392,7 +368,7 @@ func TestAnAcceptOfFivePaymentsToTenThousandAddressesPostsInsideTheRuns(t *testi
 	// Analyzed with the customers (seedTronCustomers), never after the payments.
 	for _, table := range []string{"wallets", "wallet_meta", "deposit_wallets", "deposit_wallet_requested_assets",
 		"chain_effects", "chain_events", "chain_transactions", "unrequested_arrival_incidents",
-		"unrequested_arrival_dismissals", "project_asset_postings", "project_chain_transaction_roles",
+		"unrequested_arrival_dismissals", "ledger_postings", "ledger_chain_transaction_roles",
 		"chain_runtime_identities"} {
 		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
 	}
@@ -429,7 +405,7 @@ func TestAnAcceptOfFivePaymentsToTenThousandAddressesPostsInsideTheRuns(t *testi
 	}
 	posted := func() string {
 		return f.scalarText(t, `SELECT count(*) || ' credits of ' || count(DISTINCT posting.chain_effect_id)
-		                          FROM project_asset_postings AS posting WHERE posting.chain_asset_id = ?`, f.token)
+		                          FROM ledger_postings AS posting WHERE posting.chain_asset_id = ?`, f.token)
 	}
 	// As Tron's runtime runs them: 60 s, 200 transactions; a run cut at its lease is an error.
 	confirmWithin(t, func() (DrainResult, error) {
@@ -539,7 +515,7 @@ func TestTwentyPaymentsToTheSameTenThousandAddressesAreDecidedInsideTheConsole(t
 	// Analyzed with the customers (seedTronCustomers), never after the payments.
 	for _, table := range []string{"wallets", "wallet_meta", "deposit_wallets", "deposit_wallet_requested_assets",
 		"chain_effects", "chain_events", "chain_transactions", "unrequested_arrival_incidents",
-		"unrequested_arrival_dismissals", "project_asset_postings", "project_chain_transaction_roles",
+		"unrequested_arrival_dismissals", "ledger_postings", "ledger_chain_transaction_roles",
 		"chain_runtime_identities"} {
 		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
 	}
@@ -790,86 +766,6 @@ func TestThePassWaitsForAConfirmationPastTheChunkAndCountsIt(t *testing.T) {
 	if got, want := f.arrivals(t), []string{"customer-c3 second 8 open"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("incidents = %q, want %q", got, want)
 	}
-}
-
-// The upgrade to one naming key per asset waits for a decision holding an address's old key, so a payment written
-// meanwhile still waits for that decision and names the wallet, as before the upgrade.
-func TestTheNamingKeyUpgradeWaitsForADecisionInFlight(t *testing.T) {
-	t.Parallel()
-	f := seedTronUnrequested(t)
-	f.confirm(t, 100, f.stranger, trxTransfer(f.addresses["t1"], "2000000"))
-	restoreAddressNamingKey(t, f.db)
-	t1 := f.addresses["t1"]
-	transaction := f.observe(t, 101, t1, trxTransfer(f.stranger, "4000000"))
-
-	// What an accept does first: read its incident, take the coin's naming key at T1, request the coin.
-	held := runtimeConnection(t, f.db).Begin()
-	t.Cleanup(func() { held.Rollback() })
-	mustExec(t, held, `SELECT id FROM unrequested_arrival_incidents WHERE deposit_wallet_id = ?`, f.customers["t1"])
-	mustExec(t, held, `SELECT pg_advisory_xact_lock(unrequested_arrival_naming_key(?, ?))`, f.customers["t1"], f.native)
-	mustExec(t, held, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
-		VALUES (?, ?, ?)`, f.customers["t1"], f.blockchainID, f.native)
-
-	upgraded := make(chan error, 1)
-	go func() { upgraded <- f.db.Exec(migrationFile(t, namingKeyMigration)).Error }()
-	upgradeDone, upgradeErr := untilBlockedOrDone(t, f.db, 1, upgraded)
-	waiting := int64(2)
-	if upgradeDone {
-		waiting = 1
-	}
-	writer, written := runtimeConnection(t, f.db), make(chan error, 1)
-	go func() {
-		written <- writer.Transaction(func(tx *gorm.DB) error { return f.writeIn(tx, transaction) })
-	}()
-	// The write must have read the request, waiting or not, before it commits.
-	if done, err := untilBlockedOrDone(t, f.db, waiting, written); done {
-		written <- err
-	}
-	if err := held.Commit().Error; err != nil {
-		t.Fatalf("commit the request: %v", err)
-	}
-	waitFor(t, "the write", written)
-	if !upgradeDone {
-		upgradeErr = <-upgraded
-	}
-	if upgradeErr != nil {
-		t.Fatalf("the upgrade: %v", upgradeErr)
-	}
-	if named := f.scalarText(t, `
-		SELECT count(*)::text FROM chain_effects WHERE address = ? AND chain_asset_id = ? AND amount < 0
-		   AND wallet_id = ?`, t1, f.native, f.wallets["t1"]); named != "1" {
-		t.Fatalf("%s of the spend's effects at T1 name T1's wallet, want its one: the write did not wait", named)
-	}
-	if key := f.scalarText(t, `SELECT (unrequested_arrival_naming_key(?, ?)
-	                                     = hashtextextended('fiatless:unrequested_arrival_naming:' || ?::text, 0))::text`,
-		f.customers["t1"], f.native, f.native); key != "true" {
-		t.Fatal("after the upgrade the naming key is not the asset's")
-	}
-}
-
-// The upgrade waits for a payment write still holding an address's old key, so no decision takes the new one beside it.
-func TestTheNamingKeyUpgradeWaitsForAWriteInFlight(t *testing.T) {
-	t.Parallel()
-	f := seedTronUnrequested(t)
-	restoreAddressNamingKey(t, f.db)
-	writing := runtimeConnection(t, f.db).Begin()
-	t.Cleanup(func() { writing.Rollback() })
-	if err := f.writeIn(writing, f.observe(t, 101, f.stranger, trxTransfer(f.addresses["t1"], "2000000"))); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	if keys := advisoryLocks(t, writing); keys != 1 {
-		t.Fatalf("premise: the write holds %d advisory locks, want T1's naming key", keys)
-	}
-	upgraded := make(chan error, 1)
-	go func() { upgraded <- f.db.Exec(migrationFile(t, namingKeyMigration)).Error }()
-	if done, err := untilBlockedOrDone(t, f.db, 1, upgraded); done {
-		t.Fatalf("the upgrade returned (%v) while a write held the old key", err)
-	}
-	if err := writing.Commit().Error; err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the upgrade", upgraded)
 }
 
 // One TRC-20 multi-send of the token paying each topic's address 1 unit, from a contract call.

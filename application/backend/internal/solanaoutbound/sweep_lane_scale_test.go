@@ -17,7 +17,7 @@ func (s *sweepFixture) manyQueuedSweeps(t *testing.T, count int) {
 		mustExec(t, s.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
 	}
 	mustExec(t, s.db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		SELECT md5(? || ':wallet:' || n)::uuid, 'Scale' || lpad(n::text, 39, 'z'), meta.id, n + 1000, 'm/' || n, now(),
 		       now()
 		  FROM generate_series(1, ?) AS n, wallet_meta AS meta WHERE meta.blockchain_id = ?`,
@@ -25,10 +25,10 @@ func (s *sweepFixture) manyQueuedSweeps(t *testing.T, count int) {
 	mustExec(t, s.db, `
 		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id,
 		       actual_address_type, address, status, history_sync_status, requested_by)
-		SELECT wallet.id, ?, wallet.id, 'scale-' || wallet."index", 'seeded', wallet.address, 'active',
+		SELECT wallet.id, ?, wallet.id, 'scale-' || wallet.derivation_index, 'seeded', wallet.address, 'active',
 		       'pending', 'solana-test'
 		  FROM wallets AS wallet JOIN wallet_meta AS meta ON meta.id = wallet.meta_id
-		 WHERE meta.blockchain_id = ? AND wallet."index" >= 1000`, s.blockchainID, s.blockchainID)
+		 WHERE meta.blockchain_id = ? AND wallet.derivation_index >= 1000`, s.blockchainID, s.blockchainID)
 	mustExec(t, s.db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,

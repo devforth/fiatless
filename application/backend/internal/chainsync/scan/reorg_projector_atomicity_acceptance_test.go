@@ -67,7 +67,7 @@ func TestReorgProjectorFailureRollsBackCanonicalRewindAtomically(t *testing.T) {
 		t.Fatalf("confirm transaction fixture: rows=%d err=%v", result.RowsAffected, result.Error)
 	}
 	balanceStore := seedProjectionFailureBalance(t, fixture)
-	balances, err := balanceStore.GetProjectBalances(t.Context(), fixture.blockchainID)
+	balances, err := balanceStore.GetLedgerBalances(t.Context(), fixture.blockchainID)
 	if err != nil || len(balances) != 1 || balances[0].Confirmed.String() != "1" ||
 		balances[0].Available.String() != "1" || !balances[0].Spendable {
 		t.Fatalf("healthy pre-reorg balance = %#v err=%v", balances, err)
@@ -114,7 +114,7 @@ func TestReorgProjectorFailureRollsBackCanonicalRewindAtomically(t *testing.T) {
 		*checkpoint.HaltReason != "reorg_projection_failed" {
 		t.Fatalf("failed projection changed canonical checkpoint anchor: %#v", checkpoint)
 	}
-	balances, err = balanceStore.GetProjectBalances(t.Context(), fixture.blockchainID)
+	balances, err = balanceStore.GetLedgerBalances(t.Context(), fixture.blockchainID)
 	if err != nil || len(balances) != 1 || balances[0].Confirmed.String() != "1" ||
 		balances[0].Available.String() != "0" || balances[0].Spendable {
 		t.Fatalf("halted post-rollback balance = %#v err=%v", balances, err)
@@ -128,7 +128,7 @@ func seedProjectionFailureBalance(t *testing.T, fixture scannerFixture) *reposit
 	addressType, address := "evm_hex", "0x"+strings.Repeat("7a", 20)
 	testutil.SeedCustodyRoot(t, fixture.db, metaID, fixture.blockchainID, "0x"+strings.Repeat("7b", 20))
 	rows := []any{
-		&models.Wallet{ID: walletID, Address: address, MetaID: metaID, Index: 1, DerivationPath: "m/44'/60'/0'/0/1"},
+		&models.Wallet{ID: walletID, Address: address, MetaID: metaID, DerivationIndex: 1, DerivationPath: "m/44'/60'/0'/0/1"},
 		&models.DepositWallet{
 			ID: walletID, BlockchainID: fixture.blockchainID, WalletID: &walletID,
 			ExternalID:        "projection-failure-balance",
@@ -147,9 +147,9 @@ func seedProjectionFailureBalance(t *testing.T, fixture scannerFixture) *reposit
 			t.Fatalf("seed projection failure balance row %T: %v", row, err)
 		}
 	}
-	account := models.ProjectAssetAccount{
+	account := models.LedgerAccount{
 		ID: uuid.New(), BlockchainID: fixture.blockchainID,
-		ChainAssetID: fixture.assetID, Status: models.ProjectAssetAccountStatusActive,
+		ChainAssetID: fixture.assetID, Status: models.LedgerAccountStatusActive,
 		Metadata: datatypes.JSON([]byte(`{"projection_failure_test":true}`)),
 	}
 	if err := fixture.db.Omit(clause.Associations).Create(&account).Error; err != nil {
@@ -158,19 +158,19 @@ func seedProjectionFailureBalance(t *testing.T, fixture scannerFixture) *reposit
 	audit := models.AuditEvent{
 		ID: uuid.New(), ActorType: models.AuditActorTypeSystem,
 		ActorID: "projection-failure-test", Action: "projection_failure.balance.seed",
-		TargetType: "project_asset_account", TargetID: account.ID.String(),
+		TargetType: "ledger_account", TargetID: account.ID.String(),
 		Metadata: datatypes.JSON([]byte(`{"test":true}`)), OccurredAt: now,
 	}
 	if err := fixture.db.Omit(clause.Associations).Create(&audit).Error; err != nil {
 		t.Fatalf("seed projection failure audit: %v", err)
 	}
 	amount := testutil.MustParseExactAmount("1")
-	posting := models.ProjectAssetPosting{
-		ID: uuid.New(), ProjectAssetAccountID: account.ID,
+	posting := models.LedgerPosting{
+		ID: uuid.New(), LedgerAccountID: account.ID,
 		BlockchainID: fixture.blockchainID, ChainAssetID: fixture.assetID,
-		Direction: models.ProjectAssetPostingDirectionCredit, Amount: amount,
-		Role:         models.ProjectAssetPostingRoleAdjustment,
-		SourceType:   models.ProjectAssetPostingSourceOperatorAdjustment,
+		Direction: models.LedgerPostingDirectionCredit, Amount: amount,
+		Role:         models.LedgerPostingRoleAdjustment,
+		SourceType:   models.LedgerPostingSourceOperatorAdjustment,
 		AuditEventID: &audit.ID, CreatedBy: "projection-failure-test", EffectiveAt: now,
 	}
 	if err := fixture.db.Omit(clause.Associations).Create(&posting).Error; err != nil {

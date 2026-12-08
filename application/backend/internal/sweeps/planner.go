@@ -46,7 +46,7 @@ const (
 	ReasonTreasuryRefuses = "treasury_refuses"
 	ReasonFeeAboveCap     = "fee_above_cap"
 	ReasonFeePayerShort   = "fee_payer_short"
-	// The node, the scanner, the project's native funds or a failed sweep's quiet period: a later pass asks again.
+	// The node, the scanner, the ledger's native funds or a failed sweep's quiet period: a later pass asks again.
 	ReasonWaiting = "waiting"
 )
 
@@ -370,20 +370,20 @@ func (p *Planner) budget(ctx context.Context, networkID uuid.UUID) (*passBudget,
 	return &passBudget{native: native, topUps: maxLiveTopUps - live}, nil
 }
 
-// What the project's native account can still hold, atomic: every plan's fees and top-up come out of it.
+// What the ledger's native account can still hold, atomic: every plan's fees and top-up come out of it.
 func (p *Planner) holdable(ctx context.Context, networkID uuid.UUID) (*big.Int, error) {
 	var raw *string
 	if err := p.db.WithContext(ctx).Raw(`
 		SELECT trunc(holdable.atomic)::text FROM (`+sqlfrag.NativeHoldable("account.blockchain_id = ?")+`) AS holdable`,
 		networkID).Scan(&raw).Error; err != nil {
-		return nil, fmt.Errorf("read what the project's native account can hold: %w", err)
+		return nil, fmt.Errorf("read what the ledger's native account can hold: %w", err)
 	}
 	budget, ok := new(big.Int), true
 	if raw != nil {
 		budget, ok = new(big.Int).SetString(*raw, 10)
 	}
 	if !ok {
-		return nil, fmt.Errorf("the project's native account holds %q, not an amount", *raw)
+		return nil, fmt.Errorf("the ledger's native account holds %q, not an amount", *raw)
 	}
 	return budget, nil
 }
@@ -628,7 +628,7 @@ func (p *Planner) write(
 				topUp = true
 			}
 		}
-		// Every leg's fee and the top-up together, or nothing: a row the project cannot hold would only wait.
+		// Every leg's fee and the top-up together, or nothing: a row the ledger cannot hold would only wait.
 		if need.Cmp(budget.native) > 0 || topUp && budget.topUps <= 0 {
 			return nil, ReasonWaiting, nil
 		}

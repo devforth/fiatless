@@ -217,13 +217,13 @@ func assertCanonicalOrphan(
 		                WHERE hold.withdrawal_id = ?
 		                  AND hold.generation = ?
 		                  AND hold.status = 'consumed'
-		                  AND hold.project_asset_account_id = fence.project_asset_account_id
+		                  AND hold.ledger_account_id = fence.ledger_account_id
 		                  AND hold.purpose = fence.purpose
 		           )) AS unmatched,
 		       (SELECT count(*)
 		          FROM outbound_canonical_reorg_account_fences fence
-		          JOIN project_asset_accounts account
-		            ON account.id = fence.project_asset_account_id
+		          JOIN ledger_accounts account
+		            ON account.id = fence.ledger_account_id
 		         WHERE fence.case_id = ?
 		           AND (account.status <> 'frozen' OR
 		                account.status_reason_code IS DISTINCT FROM ?)) AS unfrozen,
@@ -234,7 +234,7 @@ func assertCanonicalOrphan(
 		           AND NOT EXISTS (
 		               SELECT 1 FROM outbound_canonical_reorg_account_fences fence
 		                WHERE fence.case_id = ?
-		                  AND fence.project_asset_account_id = hold.project_asset_account_id
+		                  AND fence.ledger_account_id = hold.ledger_account_id
 		                  AND fence.purpose = hold.purpose
 		           )) AS uncovered,
 		       (SELECT count(*)
@@ -277,20 +277,20 @@ func assertCanonicalOrphan(
 		       credit.amount AS credit_amount,
 		       credit.direction AS credit_direction,
 		       credit.source_type AS credit_source,
-		       credit.project_asset_account_id = debit.project_asset_account_id
+		       credit.ledger_account_id = debit.ledger_account_id
 		           AS same_account,
 		       EXISTS (
 		           SELECT 1 FROM outbound_canonical_reorg_posting_links link
 		            WHERE link.case_id = ? AND link.posting_id = credit.id
 		              AND link.role = 'orphan_reversal'
 		       ) AS linked_to_this_case,
-		       (SELECT count(*) FROM project_asset_postings child
+		       (SELECT count(*) FROM ledger_postings child
 		         WHERE child.reverses_posting_id = debit.id) AS reversals_of_debit,
 		       credit.role = 'reversal' AS credit_is_reversal,
 		       (SELECT count(*) FROM audit_events audit
 		         WHERE audit.id = credit.audit_event_id) AS credit_audit_events
-		  FROM project_asset_postings debit
-		  JOIN project_asset_postings credit
+		  FROM ledger_postings debit
+		  JOIN ledger_postings credit
 		    ON credit.reverses_posting_id = debit.id
 		 WHERE debit.withdrawal_id = ?
 		   AND debit.source_type = 'withdrawal_settlement'
@@ -625,11 +625,11 @@ func seedSolanaNetwork(t *testing.T, spl bool) *solanaReorgFixture {
 		signer:        &solanaReorgSigner{address: solanaSourcePubkey},
 	}
 	seedSolanaCheckpoint(t, fixture)
-	seedProjectAssetAccount(t, db, blockchainID, nativeAssetID, "solana-reorg-test")
+	seedLedgerAccount(t, db, blockchainID, nativeAssetID, "solana-reorg-test")
 
 	if spl {
 		fixture.assetID = seedSPLAsset(t, fixture)
-		seedProjectAssetAccount(t, db, blockchainID, fixture.assetID, "solana-reorg-test")
+		seedLedgerAccount(t, db, blockchainID, fixture.assetID, "solana-reorg-test")
 	}
 	fixture.withdrawalID = uuid.New()
 	mustExec(t, db, `
@@ -929,7 +929,7 @@ func seedXRPLNetwork(t *testing.T) *xrplReorgFixture {
 			now(), now(), false, 0, now(), now())`,
 		uuid.New(), blockchainID, blockID, hash, hash)
 
-	seedProjectAssetAccount(t, db, blockchainID, assetID, "xrpl-reorg-test")
+	seedLedgerAccount(t, db, blockchainID, assetID, "xrpl-reorg-test")
 
 	withdrawalID := uuid.New()
 	mustExec(t, db, `
@@ -996,13 +996,13 @@ func observeXRPLInclusion(
 	return txID
 }
 
-func seedProjectAssetAccount(
+func seedLedgerAccount(
 	t *testing.T, db *gorm.DB, blockchainID, assetID uuid.UUID, actor string,
 ) {
 	t.Helper()
 	accountID, auditID := uuid.New(), uuid.New()
 	mustExec(t, db, `
-		INSERT INTO project_asset_accounts (
+		INSERT INTO ledger_accounts (
 			id, blockchain_id, chain_asset_id, status, created_at, updated_at
 		) VALUES (?, ?, ?, 'active', now(), now())`,
 		accountID, blockchainID, assetID)
@@ -1011,11 +1011,11 @@ func seedProjectAssetAccount(
 			id, actor_type, actor_id, action, target_type, target_id,
 			metadata, occurred_at, created_at
 		) VALUES (?, 'system', ?, 'outbound.balance.adjustment',
-			'project_asset_account', ?, '{}'::jsonb, now(), now())`,
+			'ledger_account', ?, '{}'::jsonb, now(), now())`,
 		auditID, actor, accountID.String())
 	mustExec(t, db, `
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id,
 			direction, amount, role, source_type, audit_event_id,
 			created_by, effective_at, created_at
 		) VALUES (?, ?, ?, ?, 'credit', 1000::numeric, 'adjustment',
@@ -1108,10 +1108,10 @@ func seedTronNetwork(t *testing.T) tronReorgFixture {
 			'tron-reorg-test', 'test binding', now())`,
 		blockchainID, signer.Address(), "m/44'/195'/0'/0/0")
 
-	seedProjectAssetAccount(t, db, blockchainID, assetID, "tron-reorg-test")
+	seedLedgerAccount(t, db, blockchainID, assetID, "tron-reorg-test")
 	var accountID uuid.UUID
 	if err := db.Raw(`
-		SELECT id FROM project_asset_accounts
+		SELECT id FROM ledger_accounts
 		 WHERE blockchain_id = ? AND chain_asset_id = ?
 	`, blockchainID, assetID).Row().Scan(&accountID); err != nil {
 		t.Fatalf("load the funded Tron account: %v", err)
@@ -1238,7 +1238,7 @@ func assertCanonicalReappearance(
 		           AND NOT EXISTS (
 		               SELECT 1
 		                 FROM outbound_canonical_reorg_posting_links redebit_link
-		                 JOIN project_asset_postings redebit
+		                 JOIN ledger_postings redebit
 		                   ON redebit.id = redebit_link.posting_id
 		                WHERE redebit_link.case_id = reorg.id
 		                  AND redebit_link.role = 'reappearance_redebit'
@@ -1246,8 +1246,8 @@ func assertCanonicalReappearance(
 		           )) AS unpaired,
 		       (SELECT count(*)
 		          FROM outbound_canonical_reorg_account_fences fence
-		          JOIN project_asset_accounts account
-		            ON account.id = fence.project_asset_account_id
+		          JOIN ledger_accounts account
+		            ON account.id = fence.ledger_account_id
 		         WHERE fence.case_id = reorg.id
 		           AND account.status <> 'active') AS still_frozen,
 		       (SELECT count(*) FROM outbox_events event
@@ -1299,11 +1299,11 @@ func TestOutboundReorgFencesOnlyTheAttemptThatPaid(t *testing.T) {
 		CaseID    uuid.UUID `gorm:"column:case_id"`
 		ChainID   uuid.UUID `gorm:"column:blockchain_id"`
 		AssetID   uuid.UUID `gorm:"column:chain_asset_id"`
-		AccountID uuid.UUID `gorm:"column:project_asset_account_id"`
+		AccountID uuid.UUID `gorm:"column:ledger_account_id"`
 	}
 	if err := orphan.db.Raw(`
 		SELECT reorg.id AS case_id, hold.blockchain_id,
-		       hold.chain_asset_id, hold.project_asset_account_id
+		       hold.chain_asset_id, hold.ledger_account_id
 		  FROM outbound_canonical_reorg_cases reorg
 		  JOIN withdrawal_reservations hold
 		    ON hold.withdrawal_id = reorg.withdrawal_id
@@ -1316,7 +1316,7 @@ func TestOutboundReorgFencesOnlyTheAttemptThatPaid(t *testing.T) {
 	}
 	err := orphan.db.Exec(`
 		INSERT INTO outbound_canonical_reorg_account_fences (
-			case_id, project_asset_account_id, blockchain_id,
+			case_id, ledger_account_id, blockchain_id,
 			chain_asset_id, purpose, created_at
 		) VALUES (?, ?, ?, ?, 'account_rent', clock_timestamp())`,
 		fence.CaseID, fence.AccountID, fence.ChainID,

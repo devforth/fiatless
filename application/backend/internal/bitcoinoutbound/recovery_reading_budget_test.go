@@ -48,7 +48,7 @@ func TestARecoveryMempoolReadingItsShareCutsReadsOnNextCycle(t *testing.T) {
 
 	node := &pagingMempoolNode{pages: 2}
 	worker := f.worker(t, node, &stubFees{rate: 10})
-	readings := func() string { return f.scalar(t, `SELECT count(*)::text FROM recovery_nonce_readings`) }
+	readings := func() string { return f.scalar(t, `SELECT count(*)::text FROM recovery_send_readings`) }
 	cycle := func() time.Duration {
 		t.Helper()
 		node.answered = 0
@@ -72,7 +72,7 @@ func TestARecoveryMempoolReadingItsShareCutsReadsOnNextCycle(t *testing.T) {
 	}
 
 	// A stranger spends a coin of the fourth page: found once the reading reads on to it, and the next starts over.
-	mustExec(t, f.db, `DELETE FROM recovery_nonce_readings`)
+	mustExec(t, f.db, `DELETE FROM recovery_send_readings`)
 	fourth := f.scalar(t, `SELECT txid || ':' || vout FROM bitcoin_utxos WHERE address = ?
 		ORDER BY amount_sat DESC, id OFFSET ? LIMIT 1`, f.treasury, 3*mempoolReadingPage+7)
 	stranger := strings.Repeat("e2", 32)

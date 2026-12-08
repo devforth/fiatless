@@ -66,7 +66,7 @@ func requireOwnersResolvedByIndex(t *testing.T, wallets int, forceIndex bool) {
 	metaID := uuid.New()
 	testutil.SeedCustodyRoot(t, db, metaID, blockchainID, "0xAbC0000000000000000000000000000000000123")
 	testutil.MustExec(t, db, `
-		INSERT INTO wallets (id, address, meta_id, index, derivation_path)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 		SELECT gen_random_uuid(), '0x' || upper(left(md5(i::text), 8)) || md5(i::text), ?, i, 'm/44h/60h/0h/0/' || i
 		  FROM generate_series(1, ?) AS i`, metaID, wallets)
 	// Every wallet is a customer's, as on a live install; the guards would only slow the bulk load.
@@ -75,7 +75,7 @@ func requireOwnersResolvedByIndex(t *testing.T, wallets int, forceIndex bool) {
 			INSERT INTO deposit_wallets (
 				id, blockchain_id, wallet_id, external_id, actual_address_type,
 				address, status, requested_by
-			) SELECT gen_random_uuid(), ?, id, 'customer-' || index, 'default',
+			) SELECT gen_random_uuid(), ?, id, 'customer-' || derivation_index, 'default',
 			         address, 'active', 'owner-plan-test'
 			    FROM wallets WHERE meta_id = ?`, blockchainID, metaID)
 	})
@@ -91,7 +91,7 @@ func requireOwnersResolvedByIndex(t *testing.T, wallets int, forceIndex bool) {
 		WalletID uuid.UUID `gorm:"column:id"`
 		Address  string    `gorm:"column:address"`
 	}
-	if err := db.Raw(`SELECT id, lower(address) AS address FROM wallets WHERE meta_id = ? AND index = ?`,
+	if err := db.Raw(`SELECT id, lower(address) AS address FROM wallets WHERE meta_id = ? AND derivation_index = ?`,
 		metaID, wallets/2).Scan(&customer).Error; err != nil || customer.WalletID == uuid.Nil {
 		t.Fatalf("load a customer: %+v (err %v)", customer, err)
 	}
@@ -120,7 +120,7 @@ func requireOwnersResolvedByIndex(t *testing.T, wallets int, forceIndex bool) {
 	// A block paying every hundredth customer finds their owners in one statement, whose terms the index can serve:
 	// the planner may still prefer a scan of this small table.
 	var addresses []string
-	if err := db.Raw(`SELECT lower(address) FROM wallets WHERE meta_id = ? AND index % 100 = 0`, metaID).
+	if err := db.Raw(`SELECT lower(address) FROM wallets WHERE meta_id = ? AND derivation_index % 100 = 0`, metaID).
 		Scan(&addresses).Error; err != nil {
 		t.Fatal(err)
 	}

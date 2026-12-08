@@ -30,7 +30,7 @@ func TestTheDatabaseRefusesATokenAccountDestination(t *testing.T) {
 			'token_account', ?, 'normal', 'queued', 10, now(), 'solana-test',
 			now(), now(), gen_random_uuid()::text)`,
 		f.blockchainID, f.assetID, destinationPubkey).Error
-	assertPostgresRefusal(t, err, "23514", "withdrawals_destination_type_check")
+	assertPostgresRefusal(t, err, "23514", "ck_withdrawals_destination_type")
 
 	// Both owner spellings stay admissible: `address` generally, `wallet_owner` for a Solana token.
 	for _, destinationType := range []string{"address", "wallet_owner"} {

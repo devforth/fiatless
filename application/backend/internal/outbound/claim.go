@@ -195,7 +195,7 @@ func (s *Store) Claim(
 			  FROM `+claimDue+`
 			   -- DO NOT SPEND AN ATTEMPT ON A PRECONDITION. A claim
 			   -- increments attempt_count, and
-			   -- enforce_healthy_canonical_checkpoint_for_reservation
+			   -- validate_healthy_canonical_checkpoint_for_reservation
 			   -- then refuses the reservation outright when the scanner
 			   -- is behind the head -- correct back-pressure, we do not
 			   -- spend while blind. But the attempt was already spent, so

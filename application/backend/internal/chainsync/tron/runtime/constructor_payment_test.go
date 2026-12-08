@@ -83,8 +83,8 @@ func TestTRXAConstructorPaysToACustomerIsCredited(t *testing.T) {
 	metaID, treasuryID, depositID := uuid.New(), uuid.New(), uuid.New()
 	testutil.SeedCustodyRoot(t, db, metaID, blockchainID, treasury)
 	for _, row := range []any{
-		&models.Wallet{ID: treasuryID, Address: treasury, MetaID: metaID, Index: 0, DerivationPath: "m/44'/195'/0'/0/0"},
-		&models.Wallet{ID: depositID, Address: customer, MetaID: metaID, Index: 1, DerivationPath: "m/44'/195'/0'/0/1"},
+		&models.Wallet{ID: treasuryID, Address: treasury, MetaID: metaID, DerivationIndex: 0, DerivationPath: "m/44'/195'/0'/0/0"},
+		&models.Wallet{ID: depositID, Address: customer, MetaID: metaID, DerivationIndex: 1, DerivationPath: "m/44'/195'/0'/0/1"},
 	} {
 		if err := db.Omit(clause.Associations).Create(row).Error; err != nil {
 			t.Fatalf("seed %T: %v", row, err)
@@ -148,7 +148,7 @@ func TestTRXAConstructorPaysToACustomerIsCredited(t *testing.T) {
 	deploy := scalar(confirmedRows, blockchainID, tronTestHash(0x62))
 	ledger := scalar(`
 		SELECT COALESCE(trim_scale(sum(CASE direction WHEN 'credit' THEN amount ELSE -amount END)), 0)::text
-		  FROM project_asset_postings WHERE chain_asset_id = ?`, native)
+		  FROM ledger_postings WHERE chain_asset_id = ?`, native)
 	balance := scalar(`
 		SELECT COALESCE((SELECT trim_scale(confirmed_amount) FROM wallet_asset_balances
 		                  WHERE address = ? AND chain_asset_id = ?), 0)::text`, customer, native)

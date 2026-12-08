@@ -85,7 +85,7 @@ func (f *outboundFixture) registerDepositWallet(t *testing.T, address string) {
 	index := len(f.depositKeys)
 	walletID := uuid.New()
 	mustExec(t, f.db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path,
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path,
 			created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, now(), now())`,
 		walletID, address, f.walletMetaID, index,
@@ -226,7 +226,7 @@ func TestASweepLinksItsTreasuryBeforeConfirmation(t *testing.T) {
 	}
 
 	if got := fixture.scalar(t, `
-		SELECT count(*)::text FROM project_chain_transaction_roles
+		SELECT count(*)::text FROM ledger_chain_transaction_roles
 		 WHERE blockchain_id = ? AND role = 'sweep'`, fixture.blockchainID); got != "1" {
 		t.Fatalf("%s sweep visibility roles, want 1", got)
 	}

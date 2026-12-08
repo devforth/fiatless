@@ -16,9 +16,9 @@ var chainhashPins = []struct {
 	protocol   chainhash.Protocol
 	constraint string
 }{
-	{chainhash.Bitcoin, "bitcoin_transaction_intents_txid_check"},
-	{chainhash.Bitcoin, "bitcoin_sweep_intents_txid_check"},
-	{chainhash.Bitcoin, "bitcoin_sweep_transaction_links_tx_hash_check"},
+	{chainhash.Bitcoin, "ck_bitcoin_transaction_intents_txid_format"},
+	{chainhash.Bitcoin, "ck_bitcoin_sweep_intents_txid_format"},
+	{chainhash.Bitcoin, "ck_bitcoin_sweep_transaction_links_tx_hash_format"},
 	{chainhash.Bitcoin, "ck_bitcoin_utxos_txid"},
 	{chainhash.Bitcoin, "ck_bitcoin_utxos_spent_txid"},
 }
@@ -37,7 +37,7 @@ func TestChainhashAdoptionIsExactlyWhatTheSchemaEnforces(t *testing.T) {
 		}
 	}
 
-	const signed = "signed_transaction_intents_tx_hash_check"
+	const signed = "ck_signed_transaction_intents_tx_hash_format"
 	arms := map[chainhash.Protocol]string{}
 	for _, arm := range regexp.MustCompile(`WHEN '(\w+)'::text THEN \(?tx_hash ~ '(\^[^']*\$)'`).
 		FindAllStringSubmatch(constraintDefinition(t, db, signed), -1) {

@@ -103,31 +103,6 @@ func TestVersionTenLetsRuntimeReadTheSchemaVersionAndNothingElse(t *testing.T) {
 	})
 }
 
-// The down revokes rather than drops: migrate holds schema_migrations open to record the rollback.
-func TestVersionTenRollbackTakesTheVersionReadAwayAgain(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-
-	readableBefore, _ := runtimeTableAccess(t, db)
-	if !containsName(readableBefore, "schema_migrations") {
-		t.Fatal("fiatless_runtime could not read schema_migrations BEFORE the " +
-			"rollback, so the revoke below would prove nothing")
-	}
-
-	if err := db.Exec(testutil.ConcatenatedDownMigrationsFrom(t, 10)).Error; err != nil {
-		t.Fatalf("version 10 rollback on a fresh install: %v", err)
-	}
-
-	if _, unreadable := runtimeTableAccess(t, db); !containsName(unreadable, "schema_migrations") {
-		t.Error("fiatless_runtime still holds SELECT on public.schema_migrations " +
-			"after version 10's rollback")
-	}
-
-	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtimeDB *gorm.DB) {
-		err := runtimeDB.Exec(runtimeVersionQuery).Error
-		requireSQLState(t, err, "42501", "readiness's version query after the rollback")
-	})
-}
-
 // has_table_privilege, not relacl: access can come by grant, role membership or PUBLIC.
 func runtimeTableAccess(t *testing.T, db *gorm.DB) (readable, unreadable []string) {
 	t.Helper()

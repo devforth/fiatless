@@ -20,7 +20,7 @@ func (f tronUnrequested) setHistory(t *testing.T, customer string, floor int64, 
 		 WHERE id = ?`, floor, status, status, f.customers[customer])
 }
 
-// TRX the project's ledger nets at customer's address, and what the address holds as the console reads it.
+// TRX the ledger nets at customer's address, and what the address holds as the console reads it.
 func (f tronUnrequested) trxAt(t *testing.T, customer string) (ledgerNet, held string) {
 	t.Helper()
 	if err := f.db.Raw(`
@@ -28,7 +28,7 @@ func (f tronUnrequested) trxAt(t *testing.T, customer string) (ledgerNet, held s
 		                           0))::text,
 		       (SELECT trim_scale(confirmed_amount)::text FROM wallet_asset_balances
 		         WHERE wallet_id = ? AND chain_asset_id = ?)
-		  FROM project_asset_postings AS posting JOIN chain_effects AS effect ON effect.id = posting.chain_effect_id
+		  FROM ledger_postings AS posting JOIN chain_effects AS effect ON effect.id = posting.chain_effect_id
 		 WHERE effect.address = ? AND effect.chain_asset_id = ?`, f.wallets[customer], f.native, f.addresses[customer],
 		f.native).Row().Scan(&ledgerNet, &held); err != nil {
 		t.Fatal(err)

@@ -95,7 +95,7 @@ func ReverseGapCredit(
 			return err
 		}
 		var account string
-		if err := tx.Raw(`SELECT status FROM project_asset_accounts WHERE blockchain_id = ? AND chain_asset_id = ?
+		if err := tx.Raw(`SELECT status FROM ledger_accounts WHERE blockchain_id = ? AND chain_asset_id = ?
 			FOR UPDATE`, network, asset).Row().Scan(&account); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("lock the asset's ledger account: %w", err)
 		}
@@ -205,13 +205,13 @@ func ReverseGapCredit(
 		}
 		posting := uuid.New()
 		if err := tx.Exec(`
-			INSERT INTO project_asset_postings (
-				id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
+			INSERT INTO ledger_postings (
+				id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 				source_type, audit_event_id, reverses_posting_id, description, created_by, effective_at, created_at
-			) SELECT ?, credit.project_asset_account_id, credit.blockchain_id, credit.chain_asset_id, 'debit',
+			) SELECT ?, credit.ledger_account_id, credit.blockchain_id, credit.chain_asset_id, 'debit',
 			         credit.amount, 'reversal', 'reversal', ?, credit.id, ?, ?, clock_timestamp(),
 			         clock_timestamp()
-			    FROM project_asset_postings AS credit WHERE credit.id = ?`,
+			    FROM ledger_postings AS credit WHERE credit.id = ?`,
 			posting, auditID, reason, operator, *credit.PostingID).Error; err != nil {
 			return fmt.Errorf("reverse the gap credit: %w", err)
 		}
@@ -243,7 +243,7 @@ func reversalOf(tx *gorm.DB, credit gapRow, alarm uuid.UUID) (ReversedGapCredit,
 		IncidentID: alarm, CreditID: credit.ID, NetworkID: credit.NetworkID, DepositWalletID: credit.DepositWalletID,
 		ChainAssetID: credit.ChainAssetID, Amount: credit.Delta, PostingID: *credit.ReversalID,
 	}
-	if err := tx.Raw(`SELECT audit_event_id FROM project_asset_postings WHERE id = ?`, *credit.ReversalID).
+	if err := tx.Raw(`SELECT audit_event_id FROM ledger_postings WHERE id = ?`, *credit.ReversalID).
 		Row().Scan(&result.AuditEventID); err != nil {
 		return ReversedGapCredit{}, fmt.Errorf("read the credit's reversal: %w", err)
 	}

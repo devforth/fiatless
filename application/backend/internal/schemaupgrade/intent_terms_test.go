@@ -2,7 +2,6 @@ package schemaupgrade
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -13,9 +12,6 @@ import (
 
 	"fiatless/internal/testutil"
 )
-
-// By slug: the version is renumbered at merge.
-const intentTermsSlug = "_a_signed_intent_carries_its_protocols_terms."
 
 // What a signed intent of each protocol carries beside the columns every one has, and its hash as its scanner stores one.
 var signedAs = map[string]struct {
@@ -73,7 +69,7 @@ func TestASignedIntentCarriesItsOwnProtocolsTermsAndHashAlone(t *testing.T) {
 	for protocol := range signedAs {
 		t.Run(protocol, func(t *testing.T) {
 			refused := map[string]map[string]any{
-				"signed_transaction_intents_tx_hash_check": {"tx_hash": misspelled[protocol]},
+				"ck_signed_transaction_intents_tx_hash_format": {"tx_hash": misspelled[protocol]},
 			}
 			switch protocol {
 			case "tron":
@@ -127,59 +123,5 @@ func TestAnAbsenceProofReadsItsOwnFamilysIntentsAlone(t *testing.T) {
 			}
 			mustExec(t, tx, `ROLLBACK TO SAVEPOINT stored`)
 		})
-	}
-}
-
-// The terms sat in a row beside the intent, one table a protocol: a rollback puts each back there and the upgrade folds
-// it into its intent as it was. An intent whose row is gone is refused, never stored without its terms.
-func TestEachProtocolsIntentRowFoldsIntoItsIntent(t *testing.T) {
-	t.Parallel()
-	f := seedLiveFixture(t)
-	withdrawal := f.signingWithdrawal(t, "terms-test")
-	protocols := []string{"solana", "tron", "xrpl"}
-	testutil.WithTriggersDisabled(t, f.db, "signed_transaction_intents", func(tx *gorm.DB) {
-		for _, protocol := range protocols {
-			if err := storeIntent(t, f, tx, withdrawal, protocol,
-				map[string]any{"tx_hash": strings.Replace(signedAs[protocol].hash, "a", "c", 1)}); err != nil {
-				t.Fatalf("store the %s intent: %v", protocol, err)
-			}
-		}
-	})
-	stored := func(tx *gorm.DB) (rows string) {
-		if err := tx.Raw(`SELECT string_agg(to_jsonb(intent)::text, E'\n' ORDER BY protocol) FROM signed_transaction_intents AS intent
-			WHERE withdrawal_id = ?`, withdrawal).Scan(&rows).Error; err != nil {
-			t.Fatal(err)
-		}
-		return rows
-	}
-	want := stored(f.db)
-	up, version := migrationFileBySlug(t, intentTermsSlug, "up")
-	for _, lost := range append([]string{""}, protocols...) {
-		if err := f.db.Transaction(func(tx *gorm.DB) error {
-			mustExec(t, tx, evidenceGuard.ReplaceAllString(testutil.ConcatenatedDownMigrationsFrom(t, uint64(version)), ""))
-			for _, protocol := range protocols {
-				table := protocol + "_transaction_intents"
-				var rows int64
-				if err := tx.Raw(`SELECT count(*) FROM `+table+` WHERE withdrawal_id = ?`, withdrawal).Scan(&rows).Error; err != nil || rows != 1 {
-					t.Fatalf("the rollback left %d rows in %s (%v), want the intent's one", rows, table, err)
-				}
-				if protocol == lost {
-					mustExec(t, tx, `ALTER TABLE `+table+` DISABLE TRIGGER USER`)
-					mustExec(t, tx, `DELETE FROM `+table)
-				}
-			}
-			upgrade := tx.Exec(migrationBody(t, up)).Error
-			if lost != "" {
-				testutil.RequireRefusal(t, upgrade, "23514", "ck_signed_transaction_intents_"+lost,
-					"the upgrade over a "+lost+" intent without its row")
-			} else if upgrade != nil {
-				t.Fatalf("the upgrade: %v", upgrade)
-			} else if got := stored(tx); got != want {
-				t.Fatalf("after the rollback and the upgrade the intents are\n%s\nwant\n%s", got, want)
-			}
-			return errRolledBack
-		}); !errors.Is(err, errRolledBack) {
-			t.Fatalf("the upgrade's transaction: %v", err)
-		}
 	}
 }

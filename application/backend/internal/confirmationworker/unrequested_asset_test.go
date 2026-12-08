@@ -52,7 +52,7 @@ func seedEtherOnlyCustomer(t *testing.T, f evmCustomers) (string, uuid.UUID) {
 	address := common.HexToAddress("0x" + strings.Repeat("c3", 20)).Hex()
 	walletID, depositID := uuid.New(), uuid.MustParse("00000000-0000-4000-8000-00000000000c")
 	mustExec(t, f.db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		SELECT ?, ?, id, 3, 'm/44''/60''/0''/0/3', now(), now() FROM wallet_meta WHERE blockchain_id = ?`,
 		walletID, address, f.blockchainID)
 	mustExec(t, f.db, `

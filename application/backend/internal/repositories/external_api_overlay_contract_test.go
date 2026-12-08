@@ -14,7 +14,7 @@ func TestExternalAPIRequestedAssetWithoutAccountIsNotSpendable(t *testing.T) {
 	store := newExternalStore(t, db, fixture.NetworkID)
 	seedBalanceWallet(t, db, fixture.NetworkID, fixture.AssetID)
 
-	balances, err := store.GetProjectBalances(t.Context(), fixture.NetworkID)
+	balances, err := store.GetLedgerBalances(t.Context(), fixture.NetworkID)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -29,19 +29,19 @@ func payoutCharged(t *testing.T, db *gorm.DB, withdrawalID, transactionID uuid.U
 	var charged string
 	if err := db.Raw(`
 		WITH RECURSIVE roots AS (
-		    SELECT posting.id FROM project_asset_postings posting
+		    SELECT posting.id FROM ledger_postings posting
 		     WHERE posting.withdrawal_id = ? AND posting.source_type = 'withdrawal_settlement'
 		    UNION ALL
-		    SELECT posting.id FROM project_asset_postings posting
+		    SELECT posting.id FROM ledger_postings posting
 		      JOIN chain_effects effect ON effect.id = posting.chain_effect_id
 		      JOIN chain_events event ON event.id = effect.event_id
 		     WHERE event.chain_transaction_id = ?
 		), chain AS (
 		    SELECT posting.id, posting.direction, posting.amount
-		      FROM project_asset_postings posting JOIN roots ON roots.id = posting.id
+		      FROM ledger_postings posting JOIN roots ON roots.id = posting.id
 		    UNION ALL
 		    SELECT child.id, child.direction, child.amount
-		      FROM project_asset_postings child JOIN chain ON child.reverses_posting_id = chain.id
+		      FROM ledger_postings child JOIN chain ON child.reverses_posting_id = chain.id
 		)
 		SELECT COALESCE(trim_scale(sum(CASE direction WHEN 'debit' THEN amount ELSE -amount END)), 0)::text
 		  FROM chain`, withdrawalID, transactionID).Scan(&charged).Error; err != nil {
@@ -60,7 +60,7 @@ func assertPayoutReorgsResolved(t *testing.T, db *gorm.DB, withdrawalID uuid.UUI
 	}
 	if err := db.Raw(`
 		SELECT count(*) FILTER (WHERE reorg.status = 'resolved') AS resolved, count(*) AS total,
-		       (SELECT count(*) FROM project_asset_accounts WHERE status <> 'active') AS frozen
+		       (SELECT count(*) FROM ledger_accounts WHERE status <> 'active') AS frozen
 		  FROM outbound_canonical_reorg_cases reorg WHERE reorg.withdrawal_id = ?`, withdrawalID).
 		Scan(&row).Error; err != nil {
 		t.Fatal(err)
@@ -98,13 +98,13 @@ func (f evmCustomers) observedAt(
 	return transaction
 }
 
-// The project's ledger in asset: credits less debits.
+// The ledger in asset: credits less debits.
 func (f evmCustomers) ledger(t *testing.T, asset uuid.UUID) string {
 	t.Helper()
 	var net string
 	if err := f.db.Raw(`
 		SELECT COALESCE(trim_scale(sum(CASE direction WHEN 'credit' THEN amount ELSE -amount END)), 0)::text
-		  FROM project_asset_postings WHERE chain_asset_id = ?`, asset).Scan(&net).Error; err != nil {
+		  FROM ledger_postings WHERE chain_asset_id = ?`, asset).Scan(&net).Error; err != nil {
 		t.Fatal(err)
 	}
 	return net
@@ -222,8 +222,8 @@ func TestAnOwnSpendReincludedAtAnotherFeePostsTheNewFee(t *testing.T) {
 	}
 	if err := f.db.Raw(`
 		SELECT trim_scale(root.amount)::text AS amount,
-		       EXISTS (SELECT 1 FROM project_asset_postings reversal WHERE reversal.reverses_posting_id = root.id) AS reversed
-		  FROM project_asset_postings root
+		       EXISTS (SELECT 1 FROM ledger_postings reversal WHERE reversal.reverses_posting_id = root.id) AS reversed
+		  FROM ledger_postings root
 		  JOIN chain_effects effect ON effect.id = root.chain_effect_id
 		  JOIN chain_events event ON event.id = effect.event_id
 		 WHERE event.chain_transaction_id = ? AND root.role = 'network_fee'
@@ -685,7 +685,7 @@ func TestATronPayoutReincludedAtAnotherFeeChargesThatFee(t *testing.T) {
 				SELECT reorg.status,
 				       (SELECT count(*) FROM outbound_canonical_reorg_posting_links link
 				         WHERE link.case_id = reorg.id AND link.role = 'orphan_reversal') AS reversals,
-				       (SELECT count(*) FROM project_asset_postings root
+				       (SELECT count(*) FROM ledger_postings root
 				         WHERE root.withdrawal_id = reorg.withdrawal_id
 				           AND root.source_type = 'withdrawal_settlement') AS roots
 				  FROM outbound_canonical_reorg_cases reorg WHERE reorg.withdrawal_id = ?`, f.withdrawalID).

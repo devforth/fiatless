@@ -77,7 +77,7 @@ const OWN_ADDRESS_SQL = `
          chain.name AS chain_name, chain.network
     FROM public.blockchains AS chain
     LEFT JOIN public.wallet_meta AS meta ON meta.blockchain_id = chain.id
-    LEFT JOIN public.wallets AS treasury ON treasury.meta_id = meta.id AND treasury."index" = 0
+    LEFT JOIN public.wallets AS treasury ON treasury.meta_id = meta.id AND treasury.derivation_index = 0
    WHERE chain.id = $1
 `;
 

@@ -45,7 +45,7 @@ func TestExternalAPITransactionAmountsSignCreditsAndDebits(t *testing.T) {
 	// The treasury, an index-0 wallet beside the customer's, sends both payouts.
 	const treasury = "0x2222222222222222222222222222222222222222"
 	testutil.MustExec(t, db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		SELECT ?, ?, meta_id, 0, ?, now(), now() FROM wallets WHERE id = ?`,
 		uuid.New(), treasury, "m/44'/60'/0'/0/0", walletID)
 	testutil.MustExec(t, db, `UPDATE chain_transactions SET sender_address = ? WHERE id IN (?, ?)`,
@@ -210,7 +210,7 @@ func TestExternalAPIReadsATransactionToTenThousandCustomersOnce(t *testing.T) {
 	const customers = 10000
 	testutil.MustExec(t, db, `
 		WITH made AS (
-		    INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		    INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		    SELECT gen_random_uuid(), '0x' || lpad(to_hex(i), 40, '0'), meta_id, 1000 + i, 'm/44''/60''/0''/0/' || i,
 		           now(), now()
 		      FROM wallets, generate_series(1, ?) AS i WHERE id = ?
@@ -402,7 +402,7 @@ func seedAmountsEffectOfKind(
 func seedTransactionRole(t *testing.T, db *gorm.DB, blockchainID, transactionID uuid.UUID, role string) {
 	t.Helper()
 	if err := db.Exec(`
-		INSERT INTO project_chain_transaction_roles (
+		INSERT INTO ledger_chain_transaction_roles (
 			chain_transaction_id, blockchain_id, role, created_at
 		) VALUES (?, ?, ?, now())
 	`, transactionID, blockchainID, role).Error; err != nil {
@@ -455,7 +455,7 @@ func seedActiveDepositWallet(
 	testutil.SeedCustodyRoot(t, db, metaID, blockchainID, address)
 	walletID := uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.Wallet{
-		ID: walletID, Address: address, MetaID: metaID, Index: 1,
+		ID: walletID, Address: address, MetaID: metaID, DerivationIndex: 1,
 		DerivationPath: "m/44'/60'/0'/0/1", CreatedAt: now, UpdatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed wallet: %v", err)

@@ -219,11 +219,11 @@ func CountTreasury(
 		}
 		if err := tx.Raw(`
 			INSERT INTO treasury_counts (
-				blockchain_id, chain_asset_id, position, block_hash, treasury_custody, counted, gap,
+				blockchain_id, chain_asset_id, position, block_hash, custody_balance, counted, gap,
 				posting_id, audit_event_id, console_audit_event_id, reason, created_by
 			) VALUES (?, ?, ?, ?, ?::numeric, ?::numeric, ?::numeric, ?, ?, ?, ?, ?)
 			RETURNING id, blockchain_id, chain_asset_id, position, block_hash,
-			          treasury_custody::text AS treasury_custody, counted::text AS counted, gap::text AS gap,
+			          custody_balance::text AS treasury_custody, counted::text AS counted, gap::text AS gap,
 			          posting_id, audit_event_id, console_audit_event_id, reason, created_by, created_at`,
 			network, request.ChainAssetID, reading.Position, reading.BlockHash, custody.String(),
 			evaluation.TreasuryCounted.String(), gap.String(), postingID, auditID,
@@ -295,19 +295,19 @@ func creditAdjustment(
 	tx *gorm.DB, networkID, assetID uuid.UUID, gap ledger.ExactAmount, auditID uuid.UUID, person, reason string,
 ) (uuid.UUID, error) {
 	if err := tx.Exec(`
-		INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id)
+		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id)
 		VALUES (?, ?, ?) ON CONFLICT DO NOTHING`, uuid.New(), networkID, assetID).Error; err != nil {
-		return uuid.Nil, fmt.Errorf("ensure the project asset account: %w", err)
+		return uuid.Nil, fmt.Errorf("ensure the ledger account: %w", err)
 	}
 	var account struct {
 		ID     uuid.UUID `gorm:"column:id"`
 		Status string    `gorm:"column:status"`
 	}
 	found := tx.Raw(`
-		SELECT id, status FROM project_asset_accounts
+		SELECT id, status FROM ledger_accounts
 		 WHERE blockchain_id = ? AND chain_asset_id = ? FOR UPDATE`, networkID, assetID).Scan(&account)
 	if found.Error != nil {
-		return uuid.Nil, fmt.Errorf("lock the project asset account: %w", found.Error)
+		return uuid.Nil, fmt.Errorf("lock the ledger account: %w", found.Error)
 	}
 	if found.RowsAffected != 1 {
 		return uuid.Nil, ErrCountAssetNotFound
@@ -318,8 +318,8 @@ func creditAdjustment(
 	}
 	postingID := uuid.New()
 	if err := tx.Exec(`
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount,
 			role, source_type, audit_event_id, description, created_by, effective_at, created_at
 		) VALUES (?, ?, ?, ?, 'credit', ?::numeric, 'adjustment', 'operator_adjustment', ?, ?, ?,
 		          clock_timestamp(), clock_timestamp())`,

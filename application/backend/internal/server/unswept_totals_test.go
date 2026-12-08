@@ -195,7 +195,7 @@ func TestTheUnsweptGaugeReadsWhatTheHistoryOwesAfterEveryWriter(t *testing.T) {
 			} else {
 				mustSeed(t, db, `
 					INSERT INTO chain_sweep_policies (
-						chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount, created_by, change_reason
+						chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount, changed_by, change_reason
 					) VALUES (?, ?, 10, 1, 'money-test', 'money not moving test')`, asset, n.blockchainID)
 			}
 			policies[asset] = !policies[asset]

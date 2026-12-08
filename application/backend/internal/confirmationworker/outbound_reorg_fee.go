@@ -27,13 +27,13 @@ func (p *Processor) rederiveOutboundNetworkFee(
 		reorgCase.FormerWithdrawalStatus != models.WithdrawalStatusFailed) || transaction.Fee == nil {
 		return nil
 	}
-	var roots []models.ProjectAssetPosting
+	var roots []models.LedgerPosting
 	if err := tx.Where("withdrawal_id = ? AND source_type = ? AND role = ?", reorgCase.WithdrawalID,
-		models.ProjectAssetPostingSourceWithdrawalSettlement, models.ProjectAssetPostingRoleNetworkFee).
+		models.LedgerPostingSourceWithdrawalSettlement, models.LedgerPostingRoleNetworkFee).
 		Find(&roots).Error; err != nil {
 		return fmt.Errorf("load the settled network fee: %w", err)
 	}
-	// At most one (uq_project_asset_postings_withdrawal); a free first inclusion settled none.
+	// At most one (uq_ledger_postings_withdrawal); a free first inclusion settled none.
 	settled := ledger.ExactAmount{}
 	if len(roots) == 1 {
 		settled = roots[0].Amount
@@ -46,7 +46,7 @@ func (p *Processor) rederiveOutboundNetworkFee(
 		if err != nil {
 			return err
 		}
-		if leaf.Direction != models.ProjectAssetPostingDirectionDebit {
+		if leaf.Direction != models.LedgerPostingDirectionDebit {
 			return errors.New("the settled network fee is not currently debited")
 		}
 		if err := appendExactPostingReversal(tx, p.workerID, leaf, auditID, now); err != nil {
@@ -146,9 +146,9 @@ func (p *Processor) rederiveOutboundRent(
 	if err != nil || charged.Coefficient().Sign() < 0 {
 		return fmt.Errorf("the re-inclusion charged its signer rent of %q", rent[0].Charged)
 	}
-	var roots []models.ProjectAssetPosting
+	var roots []models.LedgerPosting
 	if err := tx.Where("withdrawal_id = ? AND source_type = ? AND role = ?", reorgCase.WithdrawalID,
-		models.ProjectAssetPostingSourceWithdrawalSettlement, models.ProjectAssetPostingRoleRent).
+		models.LedgerPostingSourceWithdrawalSettlement, models.LedgerPostingRoleRent).
 		Find(&roots).Error; err != nil {
 		return fmt.Errorf("load the settled rent: %w", err)
 	}
@@ -164,7 +164,7 @@ func (p *Processor) rederiveOutboundRent(
 		if err != nil {
 			return err
 		}
-		if leaf.Direction != models.ProjectAssetPostingDirectionDebit {
+		if leaf.Direction != models.LedgerPostingDirectionDebit {
 			return errors.New("the settled rent is not currently debited")
 		}
 		if err := appendExactPostingReversal(tx, p.workerID, leaf, auditID, now); err != nil {

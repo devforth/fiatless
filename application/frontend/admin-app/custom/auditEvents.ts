@@ -251,7 +251,7 @@ const KINDS: Record<string, string> = {
   withdrawal: "Payout", blockchain: "Network", admin_user: "User", user: "User", admin_role: "Role", role: "Role",
   chain_asset: "Asset", coin: "Coin", chain_transaction: "Transaction", deposit_gap_incident: "Deposit gap",
   unrequested_arrival_incident: "Arrival", treasury_incident: "Incident", outbound_reconciliation_case: "Payout case",
-  chain_sync_checkpoint: "Scanner", rate_source: "Price source", project_asset_account: "Ledger account", payout_sends: "Payouts",
+  chain_sync_checkpoint: "Scanner", rate_source: "Price source", ledger_account: "Ledger account", payout_sends: "Payouts",
   lane_item_quarantine: "Set-aside item", webhook_endpoint: "Webhook",
   webhook_delivery: "Webhook delivery", webhook_private_addresses: "Private addresses",
   assistant_session: "Assistant session", recovery_hold: "Recovery",

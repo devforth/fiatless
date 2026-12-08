@@ -23,7 +23,7 @@ func TestTheReservationRefusalsAreReadByTheirNames(t *testing.T) {
 		{"the checkpoint message without the name", &pgconn.PgError{
 			Code: "55000", Message: "canonical checkpoint is unavailable for withdrawal reservation"}, false, false},
 		{"the balance message without the name", &pgconn.PgError{
-			Code: "23514", Message: "insufficient confirmed project asset balance for reservation"}, false, false},
+			Code: "23514", Message: "insufficient confirmed ledger balance for reservation"}, false, false},
 		{"a name under another code", &pgconn.PgError{
 			Code: "23514", ConstraintName: healthyCheckpointConstraint}, false, false},
 	} {

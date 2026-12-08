@@ -2,9 +2,10 @@
 // row in schema_migrations, its dirty flag set while a migration runs, its advisory lock. Then the repeatable
 // definitions: definitions/functions/<name>.sql holds every function of that name, views/<name>.sql the view and
 // triggers/<name>.sql the trigger, whatever table it is on. A definition is applied when its text changed or its
-// object is gone, functions first, each in its own transaction recorded in schema_definitions; a trigger is dropped
-// before its file creates it, and one no longer shipped is dropped. A changed definition must still serve the previous
-// release's binary, which runs beside it until the deploy ends.
+// object is gone, functions first, each in its own transaction recorded in schema_definitions; a view that reads a view
+// not made yet waits for it. A trigger is dropped before its file creates it, a function or view loses the comments and
+// grants an earlier file gave it, and one no longer shipped is dropped. A
+// changed definition must still serve the previous release's binary, which runs beside it until the deploy ends.
 package migrate
 
 import (
@@ -321,6 +322,35 @@ var dropStatements = map[string]string{
 	              WHERE c.relnamespace = 'public'::regnamespace AND NOT t.tgisinternal AND t.tgname = $1`,
 }
 
+// CREATE OR REPLACE keeps a function's or a view's comments and grants: the statements that clear them, so a changed
+// file's own are all the object keeps, as on a fresh install. The schema owner's default privileges give PUBLIC nothing.
+var resetStatements = map[string]string{
+	"functions": `
+		SELECT format('COMMENT ON FUNCTION %s IS NULL', p.oid::regprocedure)
+		  FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname = $1
+		   AND obj_description(p.oid, 'pg_proc') IS NOT NULL
+		UNION
+		SELECT format('REVOKE ALL ON FUNCTION %s FROM %s', p.oid::regprocedure,
+		              CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE quote_ident(a.grantee::regrole::text) END)
+		  FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) a
+		 WHERE p.pronamespace = 'public'::regnamespace AND p.proname = $1 AND a.grantee <> p.proowner`,
+	"views": `
+		SELECT format('COMMENT ON VIEW public.%I IS NULL', c.relname)
+		  FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'v' AND c.relname = $1
+		   AND obj_description(c.oid, 'pg_class') IS NOT NULL
+		UNION
+		SELECT format('COMMENT ON COLUMN public.%I.%I IS NULL', c.relname, a.attname)
+		  FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0
+		 WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'v' AND c.relname = $1
+		   AND col_description(c.oid, a.attnum) IS NOT NULL
+		UNION
+		SELECT format('REVOKE ALL ON TABLE public.%I FROM %s', c.relname,
+		              CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE quote_ident(a.grantee::regrole::text) END)
+		  FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
+		 WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'v' AND c.relname = $1
+		   AND a.grantee <> c.relowner`,
+}
+
 const presentObjects = `
 SELECT 'functions', proname FROM pg_proc WHERE pronamespace = 'public'::regnamespace
 UNION ALL
@@ -352,20 +382,17 @@ func (r *runner) applyDefinitions(ctx context.Context, definitions []Definition)
 	}); err != nil {
 		return false, fmt.Errorf("read the functions, views and triggers: %w", err)
 	}
-	changed := false
+	var pending []Definition
 	for _, definition := range definitions {
 		// A migration may drop what a definition made: a view it rebuilds, a trigger on a table it recreates.
-		if recorded[definition.Path] == definition.Checksum && present[definition.Path] {
-			continue
+		if recorded[definition.Path] != definition.Checksum || !present[definition.Path] {
+			pending = append(pending, definition)
 		}
-		if err := ctx.Err(); err != nil {
-			return changed, fmt.Errorf("stopped before definition %s: %w", definition.Path, context.Cause(ctx))
-		}
-		if err := r.applyDefinition(context.WithoutCancel(ctx), definition); err != nil {
-			return changed, err
-		}
-		fmt.Fprintf(r.out, "applied definition %s\n", definition.Path)
-		changed = true
+	}
+	// undefined_table: a view reading a view that comes later in path order.
+	changed, err := r.settle(ctx, pending, "42P01", "applied", r.applyDefinition)
+	if err != nil {
+		return changed, err
 	}
 	shipped := map[string]bool{}
 	for _, definition := range definitions {
@@ -379,12 +406,42 @@ func (r *runner) applyDefinitions(ctx context.Context, definitions []Definition)
 		}
 	}
 	slices.SortFunc(gone, func(a, b Definition) int { return applyOrder(b, a) })
-	for _, definition := range gone {
-		if err := r.dropDefinition(context.WithoutCancel(ctx), definition); err != nil {
-			return changed, err
+	// dependent_objects_still_exist: a view another view reads.
+	dropped, err := r.settle(ctx, gone, "2BP01", "dropped", r.dropDefinition)
+	return changed || dropped, err
+}
+
+// Runs step on each definition in its own transaction. One refused with code waits for the next pass, which runs
+// after the others; a pass that settles none returns the first refusal.
+func (r *runner) settle(ctx context.Context, definitions []Definition, code, done string,
+	step func(context.Context, Definition) error) (bool, error) {
+	changed := false
+	for len(definitions) > 0 {
+		var waiting []Definition
+		var first error
+		for _, definition := range definitions {
+			if err := ctx.Err(); err != nil {
+				return changed, fmt.Errorf("stopped before definition %s: %w", definition.Path, context.Cause(ctx))
+			}
+			err := step(context.WithoutCancel(ctx), definition)
+			var refused *pgconn.PgError
+			if errors.As(err, &refused) && refused.Code == code {
+				waiting = append(waiting, definition)
+				if first == nil {
+					first = err
+				}
+				continue
+			}
+			if err != nil {
+				return changed, err
+			}
+			fmt.Fprintf(r.out, "%s definition %s\n", done, definition.Path)
+			changed = true
 		}
-		fmt.Fprintf(r.out, "dropped definition %s\n", definition.Path)
-		changed = true
+		if len(waiting) == len(definitions) {
+			return changed, first
+		}
+		definitions = waiting
 	}
 	return changed, nil
 }
@@ -420,6 +477,8 @@ func (r *runner) applyDefinition(ctx context.Context, definition Definition) err
 			if err := drop(ctx, tx, definition); err != nil {
 				return err
 			}
+		} else if err := each(ctx, tx, resetStatements[definition.Kind], definition.Object); err != nil {
+			return fmt.Errorf("clear definition %s's comments and grants: %w", definition.Path, err)
 		}
 		if _, err := tx.Exec(ctx, definition.Body); err != nil {
 			return sqlError("definitions/"+definition.Path, definition.Body, err)
@@ -456,14 +515,22 @@ func drop(ctx context.Context, tx pgx.Tx, definition Definition) error {
 	if !known {
 		return fmt.Errorf("schema_definitions records %s, which is no function, view or trigger", definition.Path)
 	}
-	rows, _ := tx.Query(ctx, query, definition.Object)
+	if err := each(ctx, tx, query, definition.Object); err != nil {
+		return fmt.Errorf("drop definition %s: %w", definition.Path, err)
+	}
+	return nil
+}
+
+// Runs each statement query answers for object.
+func each(ctx context.Context, tx pgx.Tx, query, object string) error {
+	rows, _ := tx.Query(ctx, query, object)
 	statements, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		return err
 	}
 	for _, statement := range statements {
 		if _, err := tx.Exec(ctx, statement); err != nil {
-			return fmt.Errorf("drop definition %s: %w", definition.Path, err)
+			return err
 		}
 	}
 	return nil
@@ -506,12 +573,6 @@ func (r *runner) down(ctx context.Context, set Set, count int) error {
 			return fmt.Errorf("migration %s has no down file", step.Name)
 		}
 	}
-	// Back to nothing: the definitions go first, as a view would keep the table it reads.
-	if count == at+1 {
-		if _, err := r.applyDefinitions(context.WithoutCancel(ctx), nil); err != nil {
-			return err
-		}
-	}
 	for i := at; i > at-count; i-- {
 		step, target := set.Steps[i], nilVersion
 		if i > 0 {
@@ -531,6 +592,12 @@ func (r *runner) down(ctx context.Context, set Set, count int) error {
 			return fmt.Errorf("record version %d as clean: %w", target, err)
 		}
 		fmt.Fprintf(r.out, "rolled back %s (%s)\n", step.Name, time.Since(started).Round(time.Millisecond))
+	}
+	// Back to nothing: the definitions the downs left go after them, so a down that refuses leaves every rule in place.
+	if count == at+1 {
+		if _, err := r.applyDefinitions(context.WithoutCancel(ctx), nil); err != nil {
+			return err
+		}
 	}
 	return nil
 }

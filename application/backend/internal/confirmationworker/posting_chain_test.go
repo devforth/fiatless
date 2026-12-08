@@ -15,11 +15,11 @@ import (
 )
 
 // The deposit's one posting root and the transaction it posts.
-func depositRoot(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, hash string) (models.ProjectAssetPosting, uuid.UUID) {
+func depositRoot(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, hash string) (models.LedgerPosting, uuid.UUID) {
 	t.Helper()
-	var root models.ProjectAssetPosting
+	var root models.LedgerPosting
 	if err := db.Raw(`
-		SELECT posting.* FROM project_asset_postings AS posting
+		SELECT posting.* FROM ledger_postings AS posting
 		  JOIN chain_effects AS effect ON effect.id = posting.chain_effect_id
 		  JOIN chain_events AS event ON event.id = effect.event_id
 		  JOIN chain_transactions AS payment ON payment.id = event.chain_transaction_id
@@ -40,10 +40,10 @@ func reversalChain(t *testing.T, db *gorm.DB, root uuid.UUID) []string {
 	var directions []string
 	if err := db.Raw(`
 		WITH RECURSIVE chain AS (
-		    SELECT id, direction::text, 0 AS depth FROM project_asset_postings WHERE id = ?
+		    SELECT id, direction::text, 0 AS depth FROM ledger_postings WHERE id = ?
 		    UNION ALL
 		    SELECT posting.id, posting.direction::text, chain.depth + 1
-		      FROM project_asset_postings AS posting JOIN chain ON posting.reverses_posting_id = chain.id)
+		      FROM ledger_postings AS posting JOIN chain ON posting.reverses_posting_id = chain.id)
 		SELECT direction FROM chain ORDER BY depth`, root).Scan(&directions).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestAnEffectReorgedAndConfirmedAgainAnyNumberOfTimesKeepsTheScannerRunning(
 					if err := appendExactPostingReversal(tx, "posting-chain", leaf, audit, now); err != nil {
 						return err
 					}
-					var next models.ProjectAssetPosting
+					var next models.LedgerPosting
 					if err := tx.Where("reverses_posting_id = ?", leaf.ID).First(&next).Error; err != nil {
 						return err
 					}
@@ -157,19 +157,19 @@ func TestAReversalChainThatCyclesIsRefused(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if err := tx.Exec(`ALTER TABLE project_asset_postings DISABLE TRIGGER USER`).Error; err != nil {
+		if err := tx.Exec(`ALTER TABLE ledger_postings DISABLE TRIGGER USER`).Error; err != nil {
 			return err
 		}
 		if err := tx.Exec(`
-			INSERT INTO project_asset_postings (
-				id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
+			INSERT INTO ledger_postings (
+				id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 				source_type, audit_event_id, reverses_posting_id, created_by, effective_at, created_at)
 			VALUES (?, ?, ?, ?, 'debit', ?, 'reversal', 'reversal', ?, ?, 'posting-cycle', now(), now())`,
-			looped, root.ProjectAssetAccountID, root.BlockchainID, root.ChainAssetID, root.Amount.String(), audit,
+			looped, root.LedgerAccountID, root.BlockchainID, root.ChainAssetID, root.Amount.String(), audit,
 			looped).Error; err != nil {
 			return err
 		}
-		_, err = lockPostingChainLeaves(tx, []models.ProjectAssetPosting{{ID: looped}})
+		_, err = lockPostingChainLeaves(tx, []models.LedgerPosting{{ID: looped}})
 		return err
 	})
 	if err == nil || !strings.Contains(err.Error(), "is reached twice in its own reversal chain") {

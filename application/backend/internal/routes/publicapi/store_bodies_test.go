@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -233,26 +232,17 @@ func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 		requireWaiting(code, "treasury_underfunded")
 	}
 	// Every code the live schema refunds the attempt for: a hand-back no delivery caused, so a new one is named too.
-	var fence string
-	if err := owner.Raw(`
-		SELECT pg_get_functiondef(trg.tgfoid) FROM pg_catalog.pg_trigger AS trg
-		 WHERE trg.tgrelid = 'public.withdrawals'::regclass AND trg.tgname = 'withdrawals_lease_fence_guard'`).
-		Scan(&fence).Error; err != nil || fence == "" {
-		t.Fatalf("read the lease fence guard: %q, %v", fence, err)
-	}
-	refunded := map[string]bool{}
-	for _, list := range regexp.MustCompile(`NEW\.last_error\s*(?:IN\s*\(([^)]*)\)|=\s*('\w+'))`).FindAllStringSubmatch(fence, -1) {
-		for _, code := range regexp.MustCompile(`'(\w+)'`).FindAllStringSubmatch(list[1]+list[2], -1) {
-			refunded[code[1]] = true
-		}
+	var refunded []string
+	if err := owner.Raw(`SELECT code FROM withdrawal_refund_codes ORDER BY code`).Scan(&refunded).Error; err != nil {
+		t.Fatalf("read the refunded codes: %v", err)
 	}
 	if len(refunded) < 10 {
-		t.Fatalf("read %d refunded codes from the lease fence guard, want its whole list", len(refunded))
+		t.Fatalf("read %d refunded codes from withdrawal_refund_codes, want its whole list", len(refunded))
 	}
-	for code := range refunded {
+	for _, code := range refunded {
 		want := "network_unavailable"
 		switch code {
-		case "project_account_frozen":
+		case "ledger_account_frozen":
 			want = "reorg_in_progress"
 		case models.WithdrawalHeldBackFunds: // a Tron claim that lost a treasury race
 			want = "treasury_underfunded"
@@ -287,7 +277,7 @@ func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 	testutil.OpenRecoveryHold(t, owner)
 	requireWaiting("an open recovery", "network_unavailable")
 	testutil.MustExec(t, owner, `
-		INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id, status, status_reason_code)
+		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status, status_reason_code)
 		VALUES (gen_random_uuid(), ?, ?, 'frozen', 'canonical_chain_reorg')
 		ON CONFLICT (chain_asset_id) DO UPDATE
 		   SET status = 'frozen', status_reason_code = 'canonical_chain_reorg', updated_at = clock_timestamp()`,

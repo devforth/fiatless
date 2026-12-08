@@ -27,7 +27,7 @@ func seedKindFixture(t *testing.T) kindFixture {
 	db := testutil.NewPostgresDB(t)
 	network := seedOutboundAssetFixture(t, db)
 	testutil.MustExec(t, db, `
-		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, created_by, change_reason)
+		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, changed_by, change_reason)
 		SELECT id, blockchain_id, 1, 'kind-test', 'test' FROM chain_assets WHERE blockchain_id = ?`,
 		network.BlockchainID)
 	treasury := "0x" + strings.Repeat("7a", 20)
@@ -431,7 +431,7 @@ func TestASigningSweepHoldsItsOwnAddressLane(t *testing.T) {
 	claimOutboundWithdrawal(t, f.db, payout.ID, "lane-test")
 	lane := func(id uuid.UUID) string {
 		var addresses string
-		if err := f.db.Raw(`SELECT COALESCE(string_agg(address, ','), '') FROM active_evm_address_lanes
+		if err := f.db.Raw(`SELECT COALESCE(string_agg(address, ','), '') FROM active_address_lanes
 			WHERE owner_kind = 'withdrawal' AND owner_id = ?`, id).Scan(&addresses).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -465,7 +465,7 @@ func TestTheRuntimeKeepsASweepVerdict(t *testing.T) {
 			t.Fatalf("the verdict reads %q (%v), want the replaced zero_balance", verdict, err)
 		}
 		testutil.RequireRefusal(t, runtime.Exec(`UPDATE sweep_verdicts SET verdict = 'swept' WHERE deposit_wallet_id = ?`,
-			f.wallet).Error, "23514", "sweep_verdicts_verdict_check", "an unknown verdict")
+			f.wallet).Error, "23514", "ck_sweep_verdicts_verdict", "an unknown verdict")
 		if erased := runtime.Exec(`DELETE FROM sweep_verdicts WHERE deposit_wallet_id = ?`, f.wallet); erased.Error != nil ||
 			erased.RowsAffected != 1 {
 			t.Fatalf("erase the verdict as the runtime: %d rows, %v", erased.RowsAffected, erased.Error)

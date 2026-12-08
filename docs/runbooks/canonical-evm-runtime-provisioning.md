@@ -327,11 +327,11 @@ Before funding the treasury, inspect any wallet namespace already attached to
 the UUID:
 
 ```sql
-SELECT meta.id AS wallet_meta_id, wallet.address, wallet.index, wallet.derivation_path
+SELECT meta.id AS wallet_meta_id, wallet.address, wallet.derivation_index, wallet.derivation_path
 FROM wallet_meta AS meta
 LEFT JOIN wallets AS wallet
   ON wallet.meta_id = meta.id
- AND wallet.index = 0
+ AND wallet.derivation_index = 0
 WHERE meta.blockchain_id = :'blockchain_id'::uuid
 ORDER BY meta.id, wallet.id;
 ```
@@ -1460,9 +1460,9 @@ already names that transaction's overrun. It shows on Home with the
 other incidents; acknowledge it once reviewed. Overruns that recur mean the
 headroom is too thin: raise the network's `base_fee_headroom_bps` with
 `POST /api/v1/networks/{network_id}/fee-policy`; it applies at the next start. The excess
-comes off the project's native balance, so a payout in reconciliation whose
+comes off the ledger's native balance, so a payout in reconciliation whose
 bytes no node was ever given can find it short of its holds: it waits on
-`project_insolvent` and parks after 30 minutes (see
+`ledger_insolvent` and parks after 30 minutes (see
 [`lane-backlog-alerts.md`](lane-backlog-alerts.md),
 **OutboundReconciliationNotResolving**). A settlement
 refused as `a fee past its hold was paid by no wallet of ours` means the paying
@@ -1470,7 +1470,7 @@ address has no `wallets` row; the treasury's is its index-0 row.
 
 **Reconcile an OP-stack network that sent before this version.** Fees recorded
 earlier left out every `l1Fee`, so the treasury's ledger, and the native ledger
-of every project that paid out there, sit above the chain by those L1 fees.
+that paid out there, sit above the chain by those L1 fees.
 Recorded fees are canonical evidence and are not rewritten. After the deploy:
 
 1. List the sends of ours the old version recorded:
@@ -1489,7 +1489,7 @@ Recorded fees are canonical evidence and are not rewritten. After the deploy:
 
 2. Read each receipt from an OP-stack node (`eth_getTransactionReceipt`) and sum
    its `l1Fee`, plus `operatorFeeConstant` where the receipt carries one. A
-   payout's share falls on the project account its `network_fee` posting
+   payout's share falls on the ledger account its `network_fee` posting
    debited.
 3. On Home the treasury's gap reads negative by the sum over sends from the
    treasury address; the rest sits on deposit addresses, whose gaps are

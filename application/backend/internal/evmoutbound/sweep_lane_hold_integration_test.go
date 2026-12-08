@@ -45,7 +45,7 @@ func TestPrepareSignedAttemptOwnLaneKeepsCheckpointLockAheadOfAccounts(t *testin
 	nativeAccountID := fundPreparationAccount(t, fixture, fixture.nativeAssetID, "1")
 	execution := claimPreparationWithdrawal(t, fixture, withdrawalID, 2*time.Minute)
 	var ownLaneCount int64
-	if err := fixture.db.Table("active_evm_address_lanes").
+	if err := fixture.db.Table("active_address_lanes").
 		Where("blockchain_id = ? AND address = ? AND owner_kind = 'withdrawal' AND owner_id = ?",
 			fixture.blockchainID, fixture.signerAddress, withdrawalID).
 		Count(&ownLaneCount).Error; err != nil {
@@ -64,7 +64,7 @@ func TestPrepareSignedAttemptOwnLaneKeepsCheckpointLockAheadOfAccounts(t *testin
 		ID uuid.UUID `gorm:"column:id"`
 	}
 	if err := accountHolder.Raw(
-		"SELECT id FROM project_asset_accounts WHERE id = ? FOR UPDATE", nativeAccountID,
+		"SELECT id FROM ledger_accounts WHERE id = ? FOR UPDATE", nativeAccountID,
 	).Scan(&lockedAccount).Error; err != nil || lockedAccount.ID != nativeAccountID {
 		t.Fatalf("hold native account lock: id=%s err=%v", lockedAccount.ID, err)
 	}
@@ -87,7 +87,7 @@ func TestPrepareSignedAttemptOwnLaneKeepsCheckpointLockAheadOfAccounts(t *testin
 		)
 		prepareDone <- preparationResult{attempt: attempt, err: err}
 	}()
-	waitForDatabaseLockWait(t, fixture.db, "project_asset_accounts")
+	waitForDatabaseLockWait(t, fixture.db, "ledger_accounts")
 
 	// The lock the scanner's reorg fence and rewind take before it reverses postings on these accounts.
 	checkpointUpdateDone := make(chan error, 1)

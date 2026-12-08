@@ -178,7 +178,7 @@ func TestAReSignThatRacedRecoverySettlesWhenItLands(t *testing.T) {
 	}
 	if got := f.scalar(t, `
 		SELECT w.status || ' SOL=' || (SELECT trim_scale(sum(CASE direction WHEN 'credit' THEN amount ELSE -amount END))
-		                                  FROM project_asset_postings WHERE chain_asset_id = ?)
+		                                  FROM ledger_postings WHERE chain_asset_id = ?)
 		  FROM withdrawals AS w WHERE w.id = ?`, f.nativeAssetID, f.withdrawalID); got != "confirmed SOL=97.499995" {
 		t.Fatalf("payout = %s (recording B's send answered %v), want confirmed with 2.5 SOL and its fee debited "+
 			"from 100", got, sendErr)

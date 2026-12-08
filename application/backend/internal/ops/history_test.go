@@ -301,7 +301,7 @@ func seedHistoryOpsWallet(
 		testutil.SeedCustodyRoot(t, db, metaID, networkID, address)
 	}
 	if err := db.Omit(clause.Associations).Create(&models.Wallet{
-		ID: walletID, Address: address, MetaID: metaID, Index: uint32(siblings) + 1,
+		ID: walletID, Address: address, MetaID: metaID, DerivationIndex: uint32(siblings) + 1,
 		DerivationPath: fmt.Sprintf("m/44'/0'/0'/0/%d", siblings+1),
 	}).Error; err != nil {
 		t.Fatalf("seed wallet: %v", err)

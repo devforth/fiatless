@@ -155,14 +155,14 @@ var overviewSQL = `
 	       trim_scale(COALESCE((
 	           WITH ours AS MATERIALIZED (
 	               SELECT DISTINCT CASE WHEN fold.lowered THEN lower(ours.address) ELSE ours.address END AS address
-	                 FROM wallets AS ours WHERE ours.meta_id = meta.id AND ours."index" <> 0)
+	                 FROM wallets AS ours WHERE ours.meta_id = meta.id AND ours.derivation_index <> 0)
 	           -- Each address's kept custody by key alone (OFFSET 0): joined, stale statistics hash every address of the
 	           -- network. Less what they gained above the reading: each event's effects by its key alone, summed per
 	           -- address, each address found in ours by its index (joined, stale statistics scan ours once per effect).
-	           SELECT COALESCE(sum(balance.confirmed), 0) - ` + movedAbove(`mine."index" <> 0`) + `
+	           SELECT COALESCE(sum(balance.confirmed_amount), 0) - ` + movedAbove(`mine.derivation_index <> 0`) + `
 	             FROM ours
 	            CROSS JOIN LATERAL (
-	                  SELECT balance.confirmed FROM chain_address_balances AS balance
+	                  SELECT balance.confirmed_amount FROM chain_address_balances AS balance
 	                   WHERE balance.blockchain_id = meta.blockchain_id AND balance.chain_asset_id = asset.id
 	                     AND balance.address = ours.address
 	                  OFFSET 0) AS balance), 0)
@@ -182,13 +182,13 @@ var overviewSQL = `
 	       latest.gap::text AS last_amount,
 	       (COALESCE((
 	           SELECT sum(balance.posted)
-	             FROM project_asset_accounts AS account
-	             JOIN project_asset_account_balances AS balance ON balance.project_asset_account_id = account.id
+	             FROM ledger_accounts AS account
+	             JOIN ledger_account_balances AS balance ON balance.ledger_account_id = account.id
 	            WHERE account.chain_asset_id = asset.id AND account.status = 'active'), 0)
 	        - COALESCE((
 	           SELECT sum(hold.amount)
-	             FROM project_asset_accounts AS account
-	             JOIN active_project_asset_holds AS hold ON hold.project_asset_account_id = account.id
+	             FROM ledger_accounts AS account
+	             JOIN active_ledger_holds AS hold ON hold.ledger_account_id = account.id
 	            WHERE account.chain_asset_id = asset.id), 0))::text AS ledger_available,
 	       COALESCE((
 	           SELECT sum(hold.amount) FROM withdrawal_reservations AS hold
@@ -242,7 +242,7 @@ var overviewSQL = `
 	       ORDER BY count.position DESC
 	       LIMIT 1) AS latest ON TRUE
 	 WHERE asset.state = 'active' OR custody.chain_asset_id IS NOT NULL
-	    OR EXISTS (SELECT 1 FROM project_asset_accounts AS account WHERE account.chain_asset_id = asset.id)
+	    OR EXISTS (SELECT 1 FROM ledger_accounts AS account WHERE account.chain_asset_id = asset.id)
 	 ORDER BY chain.name, meta.blockchain_id, asset.standard <> 'native', coin.symbol, asset.asset_key`
 
 // The family dispatch point (R6) for whose money a hold is, as each payout lane's gate counts it: a sweep's holds are
@@ -271,13 +271,13 @@ func movedAbove(mine string) string {
 	                               GROUP BY effect.address) AS moved
 	                       WHERE EXISTS (
 	                                 SELECT 1
-	                                   FROM (SELECT mine."index" FROM wallets AS mine
+	                                   FROM (SELECT mine.derivation_index FROM wallets AS mine
 	                                          WHERE mine.meta_id = meta.id AND mine.address = moved.address
 	                                         OFFSET 0) AS mine
 	                                  WHERE ` + mine + ` AND NOT fold.lowered)
 	                          OR EXISTS (
 	                                 SELECT 1
-	                                   FROM (SELECT mine."index", mine.meta_id FROM wallets AS mine
+	                                   FROM (SELECT mine.derivation_index, mine.meta_id FROM wallets AS mine
 	                                          WHERE lower(mine.address) = moved.address
 	                                         OFFSET 0) AS mine
 	                                  WHERE mine.meta_id = meta.id AND ` + mine + ` AND fold.lowered)), 0)`
@@ -327,7 +327,7 @@ func Overview(
 		return nil, fmt.Errorf("read the treasuries: %w", err)
 	}
 	networks := make([]NetworkOverview, 0)
-	ledgers := map[uuid.UUID]map[uuid.UUID]repositories.ExternalProjectBalanceRecord{}
+	ledgers := map[uuid.UUID]map[uuid.UUID]repositories.ExternalLedgerBalanceRecord{}
 	coins := map[uuid.UUID][]int64{}
 	natives := map[uuid.UUID]overviewRow{}
 	for _, row := range rows {
@@ -341,11 +341,11 @@ func Overview(
 			if row.Namespace != "" {
 				networks[len(networks)-1].Namespace = &row.Namespace
 			}
-			records, err := repositories.ProjectBalances(ctx, db, row.NetworkID)
+			records, err := repositories.LedgerBalances(ctx, db, row.NetworkID)
 			if err != nil {
 				return nil, err
 			}
-			ledgers[row.NetworkID] = map[uuid.UUID]repositories.ExternalProjectBalanceRecord{}
+			ledgers[row.NetworkID] = map[uuid.UUID]repositories.ExternalLedgerBalanceRecord{}
 			for _, record := range records {
 				ledgers[row.NetworkID][record.ChainAssetID] = record
 			}

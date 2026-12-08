@@ -21,14 +21,14 @@ func (f *outboundFixture) adjust(t *testing.T, direction, amount string) {
 		WITH audit AS (
 		    INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
 		    VALUES (gen_random_uuid(), 'admin_user', 'operator@example.test', 'outbound.balance.adjustment',
-		            'project_asset_account', gen_random_uuid()::text, '{"safe":true}'::jsonb, now())
+		            'ledger_account', gen_random_uuid()::text, '{"safe":true}'::jsonb, now())
 		    RETURNING id)
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount,
 			role, source_type, audit_event_id, created_by, effective_at)
 		SELECT gen_random_uuid(), account.id, account.blockchain_id, account.chain_asset_id, ?, ?::numeric,
 		       'adjustment', 'operator_adjustment', audit.id, 'operator@example.test', now()
-		  FROM project_asset_accounts AS account, audit
+		  FROM ledger_accounts AS account, audit
 		 WHERE account.blockchain_id = ? AND account.chain_asset_id = ?`,
 		direction, amount, f.blockchainID, f.assetID)
 }
@@ -189,7 +189,7 @@ func (f *outboundFixture) setFrozen(t *testing.T, frozen bool) {
 		status, reason = "frozen", "operator_frozen"
 	}
 	mustExec(t, f.db, `
-		UPDATE project_asset_accounts SET status = ?, status_reason_code = ?,
+		UPDATE ledger_accounts SET status = ?, status_reason_code = ?,
 		       lock_version = lock_version + 1, updated_at = clock_timestamp()
 		 WHERE blockchain_id = ? AND chain_asset_id = ?`, status, reason, f.blockchainID, f.assetID)
 }
@@ -206,7 +206,7 @@ func freezeOnClaim(t *testing.T, db *gorm.DB) (stop func()) {
 		CREATE FUNCTION test_freeze_on_claim() RETURNS trigger
 		LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 		BEGIN
-			UPDATE project_asset_accounts
+			UPDATE ledger_accounts
 			   SET status = 'frozen', status_reason_code = 'operator_frozen',
 			       lock_version = lock_version + 1, updated_at = clock_timestamp()
 			 WHERE chain_asset_id = NEW.chain_asset_id AND status = 'active';
@@ -250,8 +250,8 @@ func TestABitcoinPayoutFrozenAfterItsClaimIsDeferredAndWaits(t *testing.T) {
 		_ = worker.ProcessNext(context.Background())
 		stop()
 		for _, when := range []string{"deferred", "while frozen"} {
-			if got := f.outcome(t); got != "queued/0/-/project_account_frozen/0/0/0" {
-				t.Fatalf("%s = %s, want queued/0/-/project_account_frozen/0/0/0", when, got)
+			if got := f.outcome(t); got != "queued/0/-/ledger_account_frozen/0/0/0" {
+				t.Fatalf("%s = %s, want queued/0/-/ledger_account_frozen/0/0/0", when, got)
 			}
 			f.due(t)
 			f.cycles(t, worker, 1)

@@ -24,7 +24,7 @@ func TestBackPressureBetweenAClaimAndItsSigningSpendsNoAttempt(t *testing.T) {
 			updated_at = clock_timestamp() WHERE blockchain_id = ?`, checkpointUnavailableCode},
 		{"the scanner opens its reorg fence", `UPDATE chain_sync_checkpoints SET scanner_stale = TRUE,
 			scanner_lag = NULL, updated_at = clock_timestamp() WHERE blockchain_id = ?`, checkpointUnavailableCode},
-		{"a reorg case freezes the account", `UPDATE project_asset_accounts SET status = 'frozen',
+		{"a reorg case freezes the account", `UPDATE ledger_accounts SET status = 'frozen',
 			status_reason_code = 'operator_frozen', lock_version = lock_version + 1,
 			updated_at = clock_timestamp() WHERE blockchain_id = ?`, outbound.AccountFrozenCode},
 	} {
@@ -37,7 +37,7 @@ func TestBackPressureBetweenAClaimAndItsSigningSpendsNoAttempt(t *testing.T) {
 				testutil.MustExec(t, fixture.db, `UPDATE chain_sync_checkpoints
 					SET scanner_lag = 0, scanner_stale = FALSE, updated_at = clock_timestamp()
 					WHERE blockchain_id = ?`, fixture.blockchainID)
-				testutil.MustExec(t, fixture.db, `UPDATE project_asset_accounts SET status = 'active',
+				testutil.MustExec(t, fixture.db, `UPDATE ledger_accounts SET status = 'active',
 					status_reason_code = NULL, lock_version = lock_version + 1, updated_at = clock_timestamp()
 					WHERE blockchain_id = ? AND status = 'frozen'`, fixture.blockchainID)
 			}

@@ -45,7 +45,7 @@ func TestTwoWritersAtOnceKeepEachCustodyTotal(t *testing.T) {
 				t.Fatal(err)
 			}
 			testutil.SeedCustodyRoot(t, db, uuid.New(), network, treasury)
-			testutil.MustExec(t, db, `INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id) VALUES (?, ?, ?)`,
+			testutil.MustExec(t, db, `INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id) VALUES (?, ?, ?)`,
 				account, network, native)
 			// Two of the treasury's movements, still observed.
 			events := make([]uuid.UUID, 2)
@@ -76,7 +76,7 @@ func TestTwoWritersAtOnceKeepEachCustodyTotal(t *testing.T) {
 				id := uuid.New()
 				testutil.MustExec(t, db, `
 					INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
-					VALUES (?, 'system', 'custody-totals-race', 'ledger.adjustment', 'project_asset_account', ?,
+					VALUES (?, 'system', 'custody-totals-race', 'ledger.adjustment', 'ledger_account', ?,
 					        clock_timestamp())`, id, account.String())
 				return id
 			}
@@ -87,8 +87,8 @@ func TestTwoWritersAtOnceKeepEachCustodyTotal(t *testing.T) {
 					return err
 				}
 				return tx.Exec(`
-					INSERT INTO project_asset_postings (
-						id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
+					INSERT INTO ledger_postings (
+						id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 						source_type, audit_event_id, created_by, effective_at)
 					VALUES (gen_random_uuid(), ?, ?, ?, 'credit', ?::numeric, 'adjustment', 'operator_adjustment', ?,
 					        'custody-totals-race', now())`, account, network, native, amount, audit).Error
@@ -165,7 +165,7 @@ func TestTwoWritersAtOnceKeepEachCustodyTotal(t *testing.T) {
 			}
 			var totals string
 			if err := db.Raw(`
-				SELECT trim_scale((SELECT confirmed FROM chain_address_balances
+				SELECT trim_scale((SELECT confirmed_amount FROM chain_address_balances
 				                    WHERE blockchain_id = ? AND chain_asset_id = ? AND address = ?))::text || ' ' ||
 				       trim_scale((SELECT posted FROM treasury_posted_balances
 				                    WHERE blockchain_id = ? AND chain_asset_id = ?))::text`,

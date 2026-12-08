@@ -550,7 +550,7 @@ func TestThePassRefusesWhatChangedWhileTheProofRan(t *testing.T) {
 		"a deposit address was issued": {
 			change: func(t *testing.T, f *reanchorFixture) {
 				testutil.MustExec(t, f.db, `
-					INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+					INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 					SELECT ?, '0x981c49419303C13fAEc9bcaB36146071eDAaD891', id, 2, 'm/44h/60h/0h/0/2', now(), now()
 					  FROM wallet_meta WHERE blockchain_id = ?`, uuid.New(), f.network)
 			},

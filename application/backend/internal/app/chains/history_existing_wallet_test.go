@@ -576,7 +576,7 @@ func seedActiveDepositWallet(
 		t.Fatalf("read wallet meta: %v", err)
 	}
 	if err := db.Omit(clause.Associations).Create(&models.Wallet{
-		ID: walletID, Address: address, MetaID: metaID, Index: 1,
+		ID: walletID, Address: address, MetaID: metaID, DerivationIndex: 1,
 		DerivationPath: "m/44'/0'/0'/0/1",
 	}).Error; err != nil {
 		t.Fatalf("seed wallet: %v", err)

@@ -346,7 +346,7 @@ func (h *Handler) ListAssets(w http.ResponseWriter, r *http.Request) error {
 		       asset.updated_at,
 		       policy.minimum_sweep_amount::text AS minimum_sweep_amount,
 		       policy.retain_amount::text AS retain_amount,
-		       CASE WHEN policy.created_by = ? THEN 'default' WHEN policy.created_by IS NOT NULL THEN 'set' END
+		       CASE WHEN policy.changed_by = ? THEN 'default' WHEN policy.changed_by IS NOT NULL THEN 'set' END
 		           AS source,
 		       COALESCE(NOT policy.enabled, false) AS declined
 		  FROM chain_assets AS asset

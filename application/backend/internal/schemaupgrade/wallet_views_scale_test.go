@@ -17,7 +17,7 @@ func TestTheWalletViewsMeetEachEffectOnceNotOncePerWallet(t *testing.T) {
 		t.Run(family.namespace, func(t *testing.T) {
 			f := seedBalanceFixture(t, family.namespace, family.reference, family.treasury)
 			mustExec(t, f.db, `
-				INSERT INTO wallets (id, address, meta_id, index, derivation_path)
+				INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 				SELECT gen_random_uuid(), `+family.address+`, meta.id, n, 'm/44h/0h/0h/0/' || n
 				  FROM wallet_meta AS meta CROSS JOIN generate_series(1, ?) AS n
 				 WHERE meta.blockchain_id = ?`, wallets, f.blockchainID)
@@ -50,7 +50,7 @@ func TestTheWalletViewsMeetEachEffectOnceNotOncePerWallet(t *testing.T) {
 				         'balance_delta'
 				    FROM (SELECT id, event_key, row_number() OVER (ORDER BY id) % ? + 1 AS slot
 				            FROM chain_events WHERE blockchain_id = ? AND event_key LIKE 'scale%') AS event
-				    JOIN wallets AS wallet ON wallet.index = event.slot
+				    JOIN wallets AS wallet ON wallet.derivation_index = event.slot
 				    JOIN wallet_meta AS meta ON meta.id = wallet.meta_id AND meta.blockchain_id = ?`,
 				f.blockchainID, f.assetID, family.namespace, wallets, f.blockchainID, f.blockchainID)
 			mustExec(t, f.db, `ANALYZE`)

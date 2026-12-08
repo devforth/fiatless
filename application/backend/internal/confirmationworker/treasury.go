@@ -92,7 +92,7 @@ func treasuryBranch(moved, extra string) string {
 		           effect.effect_index, moved.id AS chain_transaction_id,
 		           moved.inclusion_position, moved.treasury_wallet_id,
 		           effect.address = moved.treasury_address AS at_treasury,
-		           EXISTS (SELECT 1 FROM project_asset_postings posted WHERE posted.chain_effect_id = effect.id) AS posted
+		           EXISTS (SELECT 1 FROM ledger_postings posted WHERE posted.chain_effect_id = effect.id) AS posted
 		      FROM (%[1]s
 		      ) moved
 		      -- Each moved transaction's events, then their effects, by key and fenced: no filter below (the gate's asset,
@@ -117,7 +117,7 @@ func treasuryBranch(moved, extra string) string {
 		                 WHERE moved.namespace = 'eip155'
 		                   AND lower(ours.address) = effect.address AND ours.meta_id = moved.meta_id))
 		       -- The pin: a Count credited the treasury's side at or below its position, never our other address's.
-		       AND (EXISTS (SELECT 1 FROM project_asset_postings posted WHERE posted.chain_effect_id = effect.id)
+		       AND (EXISTS (SELECT 1 FROM ledger_postings posted WHERE posted.chain_effect_id = effect.id)
 		            OR effect.address <> moved.treasury_address
 		            OR moved.inclusion_position > COALESCE((
 		                SELECT max(pin.position) FROM treasury_counts pin
@@ -128,7 +128,7 @@ func treasuryBranch(moved, extra string) string {
 		    SELECT pair.chain_asset_id, pair.address,
 		           (SELECT min(tracked_event.block_position)
 		              FROM chain_effects tracked
-		              JOIN project_asset_postings root ON root.chain_effect_id = tracked.id
+		              JOIN ledger_postings root ON root.chain_effect_id = tracked.id
 		              JOIN chain_events tracked_event
 		                ON tracked_event.id = tracked.event_id AND tracked_event.blockchain_id = tracked.blockchain_id
 		             WHERE tracked.chain_asset_id = pair.chain_asset_id AND tracked.address = pair.address
@@ -137,7 +137,7 @@ func treasuryBranch(moved, extra string) string {
 		                        UNION ALL
 		                        SELECT reversal.id, chain.depth + 1
 		                          FROM chain
-		                          JOIN project_asset_postings reversal ON reversal.reverses_posting_id = chain.id)
+		                          JOIN ledger_postings reversal ON reversal.reverses_posting_id = chain.id)
 		                    SELECT max(depth) %% 2 = 0 FROM chain)) AS since
 		      FROM (SELECT DISTINCT chain_asset_id, address FROM candidate WHERE NOT at_treasury AND NOT posted) pair
 		)
@@ -201,7 +201,7 @@ func raiseTreasuryIncidents(tx *gorm.DB, transactionID uuid.UUID) error {
 		       outside.chain_asset_id, sum(outside.amount::numeric),
 		       CASE WHEN reserved.spent THEN 'reserved_input_spent' ELSE 'outside_outflow' END
 		  FROM (%s) outside
-		  JOIN project_asset_postings posting ON posting.chain_effect_id = outside.effect_id
+		  JOIN ledger_postings posting ON posting.chain_effect_id = outside.effect_id
 		  JOIN treasury_funding_gates gate
 		    ON gate.blockchain_id = outside.blockchain_id AND gate.chain_asset_id = outside.chain_asset_id
 		 CROSS JOIN (
@@ -231,8 +231,8 @@ func raiseTreasuryIncidents(tx *gorm.DB, transactionID uuid.UUID) error {
 	return nil
 }
 
-// A failed payout's own bytes confirmed after all, on any network: the treasury paid what the ledger gave back to the
-// project. The branch above skips our signed hashes, so without this nothing would name it. An internal move's landing
+// A failed payout's own bytes confirmed after all, on any network: the treasury paid what the ledger had given back.
+// The branch above skips our signed hashes, so without this nothing would name it. An internal move's landing
 // posts from its effects instead, so it names nothing.
 func raiseFailedPayoutLanded(tx *gorm.DB, transactionID uuid.UUID) error {
 	var landed []struct {
@@ -258,7 +258,7 @@ func raiseFailedPayoutLanded(tx *gorm.DB, transactionID uuid.UUID) error {
 		      JOIN wallet_meta AS meta ON meta.blockchain_id = failed.blockchain_id
 		      JOIN wallets AS treasury
 		        ON treasury.meta_id = meta.id AND lower(treasury.address) = lower(signer.main_address)
-		     ORDER BY treasury.index, treasury.id
+		     ORDER BY treasury.derivation_index, treasury.id
 		     LIMIT 1
 		    ON CONFLICT (chain_transaction_id, chain_asset_id, kind) DO NOTHING
 		    RETURNING 1
@@ -302,7 +302,7 @@ func openTreasuryGateSQL() string {
 		    SELECT pending_effect.inclusion_position
 		      FROM (%[1]s) AS pending_effect
 		     WHERE NOT EXISTS (
-		         SELECT 1 FROM project_asset_postings posting
+		         SELECT 1 FROM ledger_postings posting
 		          WHERE posting.chain_effect_id = pending_effect.effect_id)
 		     LIMIT %[2]d
 		), decision AS (
@@ -355,7 +355,7 @@ func treasuryBacklogSQL() string {
 		  JOIN chain_transactions transaction ON transaction.id = pending_effect.chain_transaction_id
 		 WHERE transaction.inclusion_position <= ?
 		   AND NOT EXISTS (
-		       SELECT 1 FROM project_asset_postings posting WHERE posting.chain_effect_id = pending_effect.effect_id)
+		       SELECT 1 FROM ledger_postings posting WHERE posting.chain_effect_id = pending_effect.effect_id)
 		 ORDER BY transaction.inclusion_position, transaction.tx_hash,
 		          pending_effect.effect_index, pending_effect.effect_id`,
 		treasuryEffectsQuery("transaction.blockchain_id = ?", "AND effect.chain_asset_id = ?"))

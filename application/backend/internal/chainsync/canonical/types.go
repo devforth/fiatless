@@ -74,5 +74,5 @@ type Result struct {
 	EffectsCreated      int
 	ObservationsCreated int
 	WalletEffects       int
-	ProjectLinksCreated int
+	LedgerLinksCreated  int
 }

@@ -172,7 +172,7 @@ func TestASweepsPreparationLocksTheAccountsAsTheSendGateDoes(t *testing.T) {
 	source := f.source(t, 26)
 	f.sweep(t, f.db, source, f.tokenAssetID, "100", roomyFee, nil)
 	var native uuid.UUID
-	if err := f.db.Raw(`SELECT id FROM project_asset_accounts WHERE chain_asset_id = ?`, f.nativeAssetID).
+	if err := f.db.Raw(`SELECT id FROM ledger_accounts WHERE chain_asset_id = ?`, f.nativeAssetID).
 		Row().Scan(&native); err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func TestASweepsPreparationLocksTheAccountsAsTheSendGateDoes(t *testing.T) {
 		token = uuid.MustParse("ffffffff-ffff-ffff-ffff-ffffffffffff")
 	}
 	testutil.MustExec(t, f.db, `
-		INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id, status, metadata)
+		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status, metadata)
 		VALUES (?, ?, ?, 'active', '{}'::jsonb)`, token, f.blockchainID, f.tokenAssetID)
 	first, second := native, token
 	if strings.Compare(token.String(), native.String()) < 0 {
@@ -210,7 +210,7 @@ func TestASweepsPreparationLocksTheAccountsAsTheSendGateDoes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer send.Rollback()
-	if _, err := send.ExecContext(ctx, `SELECT 1 FROM project_asset_accounts WHERE id = $1 FOR UPDATE`, first); err != nil {
+	if _, err := send.ExecContext(ctx, `SELECT 1 FROM ledger_accounts WHERE id = $1 FOR UPDATE`, first); err != nil {
 		t.Fatal(err)
 	}
 	prepared := make(chan error, 1)
@@ -234,7 +234,7 @@ func TestASweepsPreparationLocksTheAccountsAsTheSendGateDoes(t *testing.T) {
 			t.Fatal("the sweep's preparation never waited on the send's account")
 		}
 	}
-	if _, err := send.ExecContext(ctx, `SELECT 1 FROM project_asset_accounts WHERE id = $1 FOR UPDATE`, second); err != nil {
+	if _, err := send.ExecContext(ctx, `SELECT 1 FROM ledger_accounts WHERE id = $1 FOR UPDATE`, second); err != nil {
 		t.Fatalf("the send, holding one account, met the sweep holding the other: %v", err)
 	}
 	if err := send.Commit(); err != nil {

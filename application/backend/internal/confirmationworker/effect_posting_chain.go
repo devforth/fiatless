@@ -18,18 +18,18 @@ import (
 )
 
 func validateChainEffectPostingRoot(
-	root models.ProjectAssetPosting,
-	account models.ProjectAssetAccount,
+	root models.LedgerPosting,
+	account models.LedgerAccount,
 	effect confirmedEffectRow,
-	direction models.ProjectAssetPostingDirection,
-	role models.ProjectAssetPostingRole,
+	direction models.LedgerPostingDirection,
+	role models.LedgerPostingRole,
 	amount ledger.ExactAmount,
 ) error {
 	if root.ChainEffectID == nil || *root.ChainEffectID != effect.EffectID ||
-		root.ProjectAssetAccountID != account.ID ||
+		root.LedgerAccountID != account.ID ||
 		root.BlockchainID != effect.BlockchainID || root.ChainAssetID != effect.ChainAssetID ||
 		root.Direction != direction || root.Role != role ||
-		root.SourceType != models.ProjectAssetPostingSourceChainEffect ||
+		root.SourceType != models.LedgerPostingSourceChainEffect ||
 		root.Amount.Cmp(amount) != 0 {
 		return errors.New("confirmed chain effect conflicts with its immutable posting root")
 	}
@@ -68,11 +68,11 @@ func appendChainEffectCycleAudit(
 func appendExactPostingReversal(
 	tx *gorm.DB,
 	workerID string,
-	leaf models.ProjectAssetPosting,
+	leaf models.LedgerPosting,
 	auditID uuid.UUID,
 	now time.Time,
 ) error {
-	return appendExactPostingReversals(tx, workerID, []models.ProjectAssetPosting{leaf}, auditID, now)
+	return appendExactPostingReversals(tx, workerID, []models.LedgerPosting{leaf}, auditID, now)
 }
 
 // Rows per multi-row statement: a dust payment's postings go in a few statements, not one per effect.
@@ -81,21 +81,21 @@ const postingChunk = 1000
 func appendExactPostingReversals(
 	tx *gorm.DB,
 	workerID string,
-	leaves []models.ProjectAssetPosting,
+	leaves []models.LedgerPosting,
 	auditID uuid.UUID,
 	now time.Time,
 ) error {
-	reversals := make([]models.ProjectAssetPosting, len(leaves))
+	reversals := make([]models.LedgerPosting, len(leaves))
 	for index, leaf := range leaves {
-		direction := models.ProjectAssetPostingDirectionCredit
-		if leaf.Direction == models.ProjectAssetPostingDirectionCredit {
-			direction = models.ProjectAssetPostingDirectionDebit
+		direction := models.LedgerPostingDirectionCredit
+		if leaf.Direction == models.LedgerPostingDirectionCredit {
+			direction = models.LedgerPostingDirectionDebit
 		}
-		reversals[index] = models.ProjectAssetPosting{
-			ID: uuid.New(), ProjectAssetAccountID: leaf.ProjectAssetAccountID,
+		reversals[index] = models.LedgerPosting{
+			ID: uuid.New(), LedgerAccountID: leaf.LedgerAccountID,
 			BlockchainID: leaf.BlockchainID, ChainAssetID: leaf.ChainAssetID,
 			Direction: direction, Amount: leaf.Amount,
-			Role: models.ProjectAssetPostingRoleReversal, SourceType: models.ProjectAssetPostingSourceReversal,
+			Role: models.LedgerPostingRoleReversal, SourceType: models.LedgerPostingSourceReversal,
 			AuditEventID: &auditID, ReversesPostingID: &leaves[index].ID,
 			CreatedBy: workerID, EffectiveAt: now, CreatedAt: now,
 		}
@@ -106,9 +106,9 @@ func appendExactPostingReversals(
 // Each posting's reversal chain locked to its leaf, one statement per depth; keyed by the posting's id. A chain grows
 // two links each time a reorg takes its effect back and it confirms again, so only a cycle is refused, never a length.
 func lockPostingChainLeaves(
-	tx *gorm.DB, roots []models.ProjectAssetPosting,
-) (map[uuid.UUID]models.ProjectAssetPosting, error) {
-	leaves := make(map[uuid.UUID]models.ProjectAssetPosting, len(roots))
+	tx *gorm.DB, roots []models.LedgerPosting,
+) (map[uuid.UUID]models.LedgerPosting, error) {
+	leaves := make(map[uuid.UUID]models.LedgerPosting, len(roots))
 	rootOf := make(map[uuid.UUID]uuid.UUID, len(roots))
 	walked := make(map[uuid.UUID]bool, len(roots))
 	for _, root := range roots {
@@ -117,7 +117,7 @@ func lockPostingChainLeaves(
 	for len(rootOf) > 0 {
 		next := make(map[uuid.UUID]uuid.UUID)
 		for chunk := range slices.Chunk(slices.Collect(maps.Keys(rootOf)), postingChunk) {
-			var children []models.ProjectAssetPosting
+			var children []models.LedgerPosting
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 				Where("reverses_posting_id IN ?", chunk).Order("id").Find(&children).Error; err != nil {
 				return nil, fmt.Errorf("load outbound settlement reversal chain: %w", err)

@@ -50,9 +50,7 @@ func priceAsset(t *testing.T, db *gorm.DB, assetID uuid.UUID, price string) {
 			INSERT INTO market_rate_provider_polls (provider, fence, next_poll_at, last_attempt_at)
 			VALUES (?, 1, now() + interval '1 minute', now()) ON CONFLICT (provider) DO NOTHING`, provider)
 		testutil.MustExec(t, db, `
-			UPDATE coins SET meta = jsonb_set(COALESCE(meta, '{}'), '{rate_sources}',
-			                                 COALESCE(meta -> 'rate_sources', '{}') ||
-			                                 jsonb_build_object(?::text, ? || id::text))
+			UPDATE coins SET rate_sources = COALESCE(rate_sources, '{}') || jsonb_build_object(?::text, ? || id::text)
 			 WHERE id = (SELECT coin_id FROM chain_assets WHERE id = ?)`, provider, provider, assetID)
 		testutil.MustExec(t, db, `
 			INSERT INTO market_rate_observations (coin_id, provider, instrument, price, source_updated_at, received_at)
@@ -418,9 +416,9 @@ func TestTheMigrationShipsAutoWithinTheLimits(t *testing.T) {
 		settings.InstallHourPayouts != 60 || settings.InstallDayPayouts != 500 {
 		t.Fatalf("the shipped limits: %+v", settings)
 	}
-	shipped := migrationUpText(t, "_a_payout_over_its_limits_waits_for_approval")
+	shipped := migrationUpText(t, "_baseline")
 	if !strings.Contains(shipped, "VALUES ('auto', 5000, 10000, 25000, 60, 500)") {
-		t.Fatal("the migration no longer ships Auto with 5,000, 10,000, 25,000, 60 and 500")
+		t.Fatal("the baseline no longer ships Auto with 5,000, 10,000, 25,000, 60 and 500")
 	}
 	if err := db.Exec(`INSERT INTO payout_approval_settings (id, mode, destination_24h_usd, install_hour_usd,
 	                   install_day_usd, install_hour_payouts, install_day_payouts) VALUES (false, 'auto', 1, 1, 1, 1, 1)`).

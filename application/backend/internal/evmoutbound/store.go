@@ -269,7 +269,7 @@ func (s *Store) claim(
 				   )
 				   AND NOT EXISTS (
 					SELECT 1
-					  FROM active_evm_address_lanes AS lane
+					  FROM active_address_lanes AS lane
 					 WHERE lane.blockchain_id = withdrawal.blockchain_id
 					   AND lane.address = `+laneAddress("withdrawal")+`
 				   )
@@ -360,7 +360,7 @@ func (s *Store) claim(
 			   )
 			   AND NOT EXISTS (
 				SELECT 1
-				  FROM active_evm_address_lanes AS lane
+				  FROM active_address_lanes AS lane
 				 WHERE lane.blockchain_id = withdrawal.blockchain_id
 				   AND lane.address = ?
 			   )

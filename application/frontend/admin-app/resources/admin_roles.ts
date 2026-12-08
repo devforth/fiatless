@@ -98,6 +98,7 @@ const resource = {
       primaryKey: true,
       required: { create: true },
       type: AdminForthDataTypes.STRING,
+      maxLength: 64,
       // Not editable: the name is the key every account and audit row refers to.
       showIn: { edit: false },
       editingNote: {
@@ -115,6 +116,7 @@ const resource = {
       label: "Description",
       required: true,
       type: AdminForthDataTypes.STRING,
+      maxLength: 255, // ck_admin_roles_label_length
       editingNote: { create: "One line, shown on the Users page." },
     },
     {

@@ -92,7 +92,7 @@ func settleCanonicalWithdrawal(
 	if err != nil {
 		return result, err
 	}
-	if err := outbound.LinkWithdrawalProjectRole(tx, "canonical EVM", candidate.WithdrawalID,
+	if err := outbound.LinkWithdrawalLedgerRole(tx, "canonical EVM", candidate.WithdrawalID,
 		candidate.TransactionID, candidate.BlockchainID, now); err != nil {
 		return result, err
 	}
@@ -138,7 +138,7 @@ func settleCanonicalWithdrawal(
 			return result, err
 		}
 		if err := consumeCanonicalReservation(
-			tx, candidate, reservations.principal, models.ProjectAssetPostingRolePrincipal,
+			tx, candidate, reservations.principal, models.LedgerPostingRolePrincipal,
 			candidate.WithdrawalAmount, workerID, now,
 		); err != nil {
 			return result, err
@@ -153,7 +153,7 @@ func settleCanonicalWithdrawal(
 		return result, err
 	}
 	if err := consumeCanonicalReservation(
-		tx, candidate, reservations.fee, models.ProjectAssetPostingRoleNetworkFee,
+		tx, candidate, reservations.fee, models.LedgerPostingRoleNetworkFee,
 		candidate.TransactionFee, workerID, now,
 	); err != nil {
 		return result, err
@@ -337,17 +337,17 @@ type canonicalReservations struct {
 }
 
 type canonicalReservation struct {
-	ID                    uuid.UUID `gorm:"column:id"`
-	ProjectAssetAccountID uuid.UUID `gorm:"column:project_asset_account_id"`
-	ChainAssetID          uuid.UUID `gorm:"column:chain_asset_id"`
-	Purpose               string    `gorm:"column:purpose"`
-	Amount                string    `gorm:"column:amount"`
+	ID              uuid.UUID `gorm:"column:id"`
+	LedgerAccountID uuid.UUID `gorm:"column:ledger_account_id"`
+	ChainAssetID    uuid.UUID `gorm:"column:chain_asset_id"`
+	Purpose         string    `gorm:"column:purpose"`
+	Amount          string    `gorm:"column:amount"`
 }
 
 func lockCanonicalReservations(tx *gorm.DB, candidate canonicalSettlementCandidate) (canonicalReservations, error) {
 	var rows []canonicalReservation
 	result := tx.Raw(`
-		SELECT id, project_asset_account_id, chain_asset_id, purpose, amount::text AS amount
+		SELECT id, ledger_account_id, chain_asset_id, purpose, amount::text AS amount
 		  FROM withdrawal_reservations
 		 WHERE withdrawal_id = ?
 		   AND blockchain_id = ?
@@ -415,7 +415,7 @@ func consumeCanonicalReservation(
 	tx *gorm.DB,
 	candidate canonicalSettlementCandidate,
 	reservation canonicalReservation,
-	role models.ProjectAssetPostingRole,
+	role models.LedgerPostingRole,
 	amountText string,
 	workerID string,
 	now time.Time,
@@ -425,11 +425,11 @@ func consumeCanonicalReservation(
 		return ErrCanonicalSettlementConflict
 	}
 	postingID := canonicalSettlementUUID(string(role), candidate.WithdrawalID)
-	posting := models.ProjectAssetPosting{
-		ID: postingID, ProjectAssetAccountID: reservation.ProjectAssetAccountID,
+	posting := models.LedgerPosting{
+		ID: postingID, LedgerAccountID: reservation.LedgerAccountID,
 		BlockchainID: candidate.BlockchainID, ChainAssetID: reservation.ChainAssetID,
-		Direction: models.ProjectAssetPostingDirectionDebit, Amount: amount,
-		Role: role, SourceType: models.ProjectAssetPostingSourceWithdrawalSettlement,
+		Direction: models.LedgerPostingDirectionDebit, Amount: amount,
+		Role: role, SourceType: models.LedgerPostingSourceWithdrawalSettlement,
 		WithdrawalID: &candidate.WithdrawalID, CreatedBy: workerID,
 		EffectiveAt: now, CreatedAt: now,
 	}

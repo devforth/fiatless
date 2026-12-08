@@ -37,7 +37,7 @@ func newCanonicalIngestFixture(t *testing.T) canonicalIngestFixture {
 	testutil.SeedCustodyRoot(t, db, metaID, asset.NetworkID, "0x"+strings.Repeat("11", 20))
 	if err := db.Omit(clause.Associations).Create(&models.Wallet{
 		ID: walletID, Address: "0x" + strings.Repeat("22", 20), MetaID: metaID,
-		Index: 1, DerivationPath: "m/44'/60'/0'/0/1",
+		DerivationIndex: 1, DerivationPath: "m/44'/60'/0'/0/1",
 	}).Error; err != nil {
 		t.Fatalf("seed canonical history wallet: %v", err)
 	}
@@ -229,8 +229,8 @@ func TestCanonicalObservationAndConflictEvidenceAreFenced(t *testing.T) {
 	}
 	if err := fixture.db.Omit(clause.Associations).Create(&invalidConflict).Error; err == nil {
 		t.Fatal("conflict with identical digests unexpectedly succeeded")
-	} else if got := postgresConstraint(err); got != "chain_ingest_conflicts_check1" {
-		t.Fatalf("identical-digest conflict was refused by %q, want chain_ingest_conflicts_check1: %v", got, err)
+	} else if got := postgresConstraint(err); got != "ck_chain_ingest_conflicts_contents_differ" {
+		t.Fatalf("identical-digest conflict was refused by %q, want ck_chain_ingest_conflicts_contents_differ: %v", got, err)
 	}
 	conflict := invalidConflict
 	conflict.ID = uuid.New()

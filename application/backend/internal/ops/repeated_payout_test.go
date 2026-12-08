@@ -316,7 +316,7 @@ func TestAPayoutToAnIssuerWaitsOnAnOutflowOfItsCurrency(t *testing.T) {
 		network, treasury)
 	meta, wallet := uuid.New(), uuid.New()
 	testutil.SeedCustodyRoot(t, db, meta, network, "main")
-	testutil.MustExec(t, db, `INSERT INTO wallets (id, address, meta_id, index, derivation_path)
+	testutil.MustExec(t, db, `INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 		VALUES (?, ?, ?, 0, 'm/44''/144''/0''/0/0')`, wallet, treasury, meta)
 	var policy uuid.UUID
 	var version int64

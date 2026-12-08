@@ -27,7 +27,7 @@ const (
 // The node shows no deposit account: an answer (XRPL-07), so each claim spends its attempt and the sweep ends.
 const depositNotFoundCode = "deposit_account_not_found"
 
-// The project's XRP cannot hold the sweep's fee: the payouts' failure code, here a wait.
+// The ledger's XRP cannot hold the sweep's fee: the payouts' failure code, here a wait.
 const insufficientBalanceCode = "insufficient_balance"
 
 // Only a due sweep is named waiting on the treasury: a deferred or spent one keeps why its last attempt ended.
@@ -116,7 +116,7 @@ func (w *SweepWorker) ProcessNext(ctx context.Context) error {
 	if err != nil || treasury == "" {
 		return err
 	}
-	// Before the claim, so no wait spends an attempt (DES-01): the project's XRP for the fee signing holds, the
+	// Before the claim, so no wait spends an attempt (DES-01): the ledger's XRP for the fee signing holds, the
 	// node's fee floor, then what the treasury refuses.
 	covers, err := w.store.nativeCovers(ctx, w.config.NetworkIDs[0], w.config.FeeDrops)
 	if err != nil {
@@ -276,13 +276,13 @@ func (w *SweepWorker) deferClaim(ctx context.Context, lease Lease, code string) 
 	return nil
 }
 
-// Whether the project's XRP, posted less every active hold, can hold a fee of feeDrops: once per cycle, not per row.
+// Whether the ledger's XRP, posted less every active hold, can hold a fee of feeDrops: once per cycle, not per row.
 func (s *Store) nativeCovers(ctx context.Context, networkID uuid.UUID, feeDrops int64) (bool, error) {
 	var covers bool
 	if err := s.db.WithContext(ctx).Raw(`SELECT COALESCE((SELECT sum(holdable.atomic) FROM (`+
 		sqlfrag.NativeHoldable("account.blockchain_id = ?")+`) AS holdable), 0) >= ?`, networkID, feeDrops).
 		Row().Scan(&covers); err != nil {
-		return false, fmt.Errorf("read what the project's XRP can hold: %w", err)
+		return false, fmt.Errorf("read what the ledger's XRP can hold: %w", err)
 	}
 	return covers, nil
 }

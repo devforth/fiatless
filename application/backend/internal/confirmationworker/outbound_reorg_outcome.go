@@ -51,22 +51,22 @@ func (p *Processor) settleChangedOutcome(
 		}
 	}
 
-	var roots []models.ProjectAssetPosting
+	var roots []models.LedgerPosting
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 		Where("withdrawal_id = ? AND source_type = ? AND role IN ?", reorgCase.WithdrawalID,
-			models.ProjectAssetPostingSourceWithdrawalSettlement, []models.ProjectAssetPostingRole{
-				models.ProjectAssetPostingRolePrincipal, models.ProjectAssetPostingRoleRent,
+			models.LedgerPostingSourceWithdrawalSettlement, []models.LedgerPostingRole{
+				models.LedgerPostingRolePrincipal, models.LedgerPostingRoleRent,
 			}).Order("role, id").Find(&roots).Error; err != nil {
 		return fmt.Errorf("load the payout's principal and rent: %w", err)
 	}
-	charged := map[models.ProjectAssetPostingRole]bool{}
+	charged := map[models.LedgerPostingRole]bool{}
 	for _, root := range roots {
 		leaf, err := lockPostingChainLeaf(tx, root)
 		if err != nil {
 			return err
 		}
 		// Re-debited, a confirmed payout's roots stand charged; an earlier failure left its own taken back.
-		if (leaf.Direction == models.ProjectAssetPostingDirectionDebit) == succeeded {
+		if (leaf.Direction == models.LedgerPostingDirectionDebit) == succeeded {
 			return fmt.Errorf("the payout's %s is already as its re-inclusion left it", root.Role)
 		}
 		if err := appendExactPostingReversal(tx, p.workerID, leaf, auditID, now); err != nil {
@@ -85,17 +85,17 @@ func (p *Processor) settleChangedOutcome(
 // What a failure released and no root charges yet: the principal always, the rent as far as the re-inclusion paid it.
 func chargeReleasedHolds(
 	tx *gorm.DB, workerID string, reorgCase models.OutboundCanonicalReorgCase,
-	charged map[models.ProjectAssetPostingRole]bool, now time.Time,
+	charged map[models.LedgerPostingRole]bool, now time.Time,
 ) error {
 	var holds []struct {
 		ID           uuid.UUID `gorm:"column:id"`
-		AccountID    uuid.UUID `gorm:"column:project_asset_account_id"`
+		AccountID    uuid.UUID `gorm:"column:ledger_account_id"`
 		ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
 		Purpose      string    `gorm:"column:purpose"`
 		Amount       string    `gorm:"column:amount"`
 	}
 	if err := tx.Raw(`
-		SELECT hold.id, hold.project_asset_account_id, hold.chain_asset_id, hold.purpose, hold.amount::text AS amount
+		SELECT hold.id, hold.ledger_account_id, hold.chain_asset_id, hold.purpose, hold.amount::text AS amount
 		  FROM withdrawal_reservations AS hold
 		  JOIN signed_transaction_intents AS intent ON intent.id = ?
 		 WHERE hold.withdrawal_id = ? AND hold.generation = intent.signing_generation
@@ -108,11 +108,11 @@ func chargeReleasedHolds(
 		return fmt.Errorf("lock the holds the failure released: %w", err)
 	}
 	for _, hold := range holds {
-		role := models.ProjectAssetPostingRolePrincipal
+		role := models.LedgerPostingRolePrincipal
 		amount, err := ledger.ParseExactAmount(hold.Amount)
 		var code *string
 		if hold.Purpose == string(models.WithdrawalReservationPurposeAccountRent) {
-			role = models.ProjectAssetPostingRoleRent
+			role = models.LedgerPostingRoleRent
 			amount, code, err = outbound.ChargedRent(
 				tx, reorgCase.WithdrawalID, reorgCase.ChainTransactionID, hold.ChainAssetID, hold.Amount)
 		}
@@ -125,11 +125,11 @@ func chargeReleasedHolds(
 		if amount.IsZero() {
 			return fmt.Errorf("invalid released %s hold amount %q", hold.Purpose, hold.Amount)
 		}
-		posting := models.ProjectAssetPosting{
-			ID: uuid.New(), ProjectAssetAccountID: hold.AccountID,
+		posting := models.LedgerPosting{
+			ID: uuid.New(), LedgerAccountID: hold.AccountID,
 			BlockchainID: reorgCase.BlockchainID, ChainAssetID: hold.ChainAssetID,
-			Direction: models.ProjectAssetPostingDirectionDebit, Amount: amount,
-			Role: role, SourceType: models.ProjectAssetPostingSourceWithdrawalSettlement,
+			Direction: models.LedgerPostingDirectionDebit, Amount: amount,
+			Role: role, SourceType: models.LedgerPostingSourceWithdrawalSettlement,
 			WithdrawalID: &reorgCase.WithdrawalID, CreatedBy: workerID, EffectiveAt: now, CreatedAt: now,
 		}
 		if err := tx.Omit(clause.Associations).Create(&posting).Error; err != nil {
@@ -148,7 +148,7 @@ func chargeReleasedHolds(
 		}
 		charged[role] = true
 	}
-	if !charged[models.ProjectAssetPostingRolePrincipal] {
+	if !charged[models.LedgerPostingRolePrincipal] {
 		return errors.New("a payout that succeeded on re-inclusion has no principal to charge")
 	}
 	return nil

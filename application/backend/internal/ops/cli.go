@@ -460,7 +460,7 @@ func runSupersedeReorgCase(ctx context.Context, db *gorm.DB, output io.Writer, a
 The payout's transaction can land no more, so the payout is failed
 (failed_by_operator) and the merchant gets payout.failed; a payout that had
 already failed stays failed. The reversal of its settlement stands: what it
-charged the project is the project's again. The accounts only this case froze
+charged the ledger is the ledger's again. The accounts only this case froze
 are active again. Nothing was sent: the merchant pays the customer by a new
 payout.
 `, result.CaseID, result.BlockchainID, result.WithdrawalID, result.TxHash, result.AuditEventID)

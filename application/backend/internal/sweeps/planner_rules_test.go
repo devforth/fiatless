@@ -450,9 +450,9 @@ func TestAShortFeePayerAnswersEveryWalletAndThePassAfterItsFundingPlans(t *testi
 	}
 }
 
-// Every leg's fee and the top-up come out of the project's native account: a pass writes no row it cannot hold. The
+// Every leg's fee and the top-up come out of the ledger's native account: a pass writes no row it cannot hold. The
 // fund covers both legs' fees but not the top-up's value too.
-func TestNoRowIsQueuedThatTheProjectCannotHold(t *testing.T) {
+func TestNoRowIsQueuedThatTheLedgerCannotHold(t *testing.T) {
 	t.Parallel()
 	seed := evmPlannerSeed()
 	seed.fund = "0.0001"
@@ -472,7 +472,7 @@ func TestNoRowIsQueuedThatTheProjectCannotHold(t *testing.T) {
 	}
 	outcome, err := planner.RunNow(context.Background(), f.network)
 	if err != nil || len(f.rows(t)) != 0 || outcome.Reasons[ReasonWaiting] != 1 {
-		t.Fatalf("a pair the project cannot hold: %+v (%v), rows %+v", outcome, err, f.rows(t))
+		t.Fatalf("a pair the ledger cannot hold: %+v (%v), rows %+v", outcome, err, f.rows(t))
 	}
 	f.fund(t, "1")
 	if outcome, err = planner.RunNow(context.Background(), f.network); err != nil || len(outcome.Queued) != 2 {

@@ -8,38 +8,6 @@ import (
 	"fiatless/internal/testutil"
 )
 
-const scannerRuleSlug = "_a_balance_reads_the_scanner_as_the_payout_guard_does"
-
-// prove-reversible cannot see this: its up-one re-applies the guard before the dump.
-func TestTheScannerRuleRollbackRestoresTheReservationGuard(t *testing.T) {
-	requireTheRollbackRestores(t, scannerRuleSlug, "enforce_healthy_canonical_checkpoint_for_reservation")
-	down := migrationText(t, migrationBySlug(t, scannerRuleSlug, "down"))
-	if !strings.Contains(down, "\nDROP FUNCTION public.canonical_checkpoint_admits_spend(uuid, bigint);\n") {
-		t.Error("the rollback leaves the shared scanner rule behind")
-	}
-}
-
-// The rule moved, not changed: every clause of the guard's healthy-checkpoint test is in the shared function.
-func TestTheSharedScannerRuleKeepsEveryClauseOfTheGuard(t *testing.T) {
-	up := migrationBySlug(t, scannerRuleSlug, "up")
-	guard, _ := definitionBefore(t, up, functionDefinition, "enforce_healthy_canonical_checkpoint_for_reservation")
-	rule := functionDefinition(t, migrationText(t, up), "canonical_checkpoint_admits_spend")
-	clauses := 0
-	for _, line := range strings.Split(guard, "\n") {
-		clause := strings.TrimSuffix(strings.TrimSpace(line), ";")
-		if !strings.HasPrefix(clause, "AND ") || !strings.Contains(clause, "checkpoint") {
-			continue
-		}
-		clauses++
-		if !strings.Contains(rule, clause) {
-			t.Errorf("the shared scanner rule drops the guard's clause %q", clause)
-		}
-	}
-	if clauses != 16 {
-		t.Fatalf("read %d checkpoint clauses of the guard, want its 16", clauses)
-	}
-}
-
 // The lanes' pre-gates spell the live rule's health test as sqlfrag.HealthyCheckpoint: the two hold the same clauses.
 func TestTheLanesHealthyCheckpointIsTheLiveRulesHealthTest(t *testing.T) {
 	db := testutil.NewPostgresDB(t)

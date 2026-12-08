@@ -360,7 +360,7 @@ func TestATronSecretMistakeHaltsTronAndWritesNoSecondCustodyRoot(t *testing.T) {
 				var roots []string
 				if err := db.Raw(`
 					SELECT main.address FROM wallet_meta AS root
-					  JOIN wallets AS main ON main.meta_id = root.id AND main."index" = 0
+					  JOIN wallets AS main ON main.meta_id = root.id AND main.derivation_index = 0
 					 WHERE root.blockchain_id = ?`, network).Scan(&roots).Error; err != nil {
 					t.Fatal(err)
 				}

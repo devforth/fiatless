@@ -80,8 +80,8 @@ func TestAWalletsNetworkAndReferenceReplayItsCreate(t *testing.T) {
 		t.Fatalf("a listed address = %+v, %v; want the later token not listed", again, err)
 	}
 	// GET /balances lists every asset an address accepts, the all-assets one's included.
-	balances, err := store.GetProjectBalances(ctx, fixture.NetworkID)
-	if err != nil || !slices.ContainsFunc(balances, func(row repositories.ExternalProjectBalanceRecord) bool {
+	balances, err := store.GetLedgerBalances(ctx, fixture.NetworkID)
+	if err != nil || !slices.ContainsFunc(balances, func(row repositories.ExternalLedgerBalanceRecord) bool {
 		return row.ChainAssetID == token && row.Asset == "later-token" && row.Network == "ethereum"
 	}) {
 		t.Fatalf("balances = %+v, %v; want the later token, which the all-assets address accepts", balances, err)

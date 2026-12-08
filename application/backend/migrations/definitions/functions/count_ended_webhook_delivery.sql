@@ -1,0 +1,21 @@
+-- Rule: webhook_delivery_totals counts each delivery that reaches an end.
+-- Mechanism: kept total, in one of sixteen slots per status, so concurrent ends do not queue on one row.
+-- Without it: the delivery counts the metrics read would drift.
+CREATE OR REPLACE FUNCTION public.count_ended_webhook_delivery() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+BEGIN
+    INSERT INTO public.webhook_delivery_totals AS counted (status, slot, total)
+    VALUES (NEW.status, pg_backend_pid() % 16, 1)
+    ON CONFLICT (status, slot) DO UPDATE SET total = counted.total + 1;
+    RETURN NULL;
+END;
+$$;
+
+COMMENT ON FUNCTION public.count_ended_webhook_delivery() IS
+    'Rule: webhook_delivery_totals counts each delivery that reaches an end. Mechanism: kept total, in one of '
+    'sixteen slots per status, so concurrent ends do not queue on one row. Without it: the delivery counts the '
+    'metrics read would drift.';
+
+REVOKE ALL ON FUNCTION public.count_ended_webhook_delivery() FROM PUBLIC;

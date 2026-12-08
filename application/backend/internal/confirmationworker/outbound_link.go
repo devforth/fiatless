@@ -35,7 +35,7 @@ func linkOwnOutbound(tx *gorm.DB, transaction *models.ChainTransaction, linkedBy
 			     WHERE EXISTS (SELECT 1 FROM swept)
 			       AND NOT EXISTS (SELECT 1 FROM swept WHERE swept.address = run.treasury_address)
 			), visible AS (
-			    INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
+			    INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
 			    SELECT ?, ?, 'sweep', ? FROM linkable
 			    ON CONFLICT DO NOTHING
 			)
@@ -63,7 +63,7 @@ func linkOwnOutbound(tx *gorm.DB, transaction *models.ChainTransaction, linkedBy
 			       AND withdrawal.status = 'broadcast' AND withdrawal.tx_hash = intent.tx_hash
 			    RETURNING withdrawal.id
 			)
-			INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
+			INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
 			SELECT ?, ?, 'withdrawal', ? FROM linked
 			ON CONFLICT DO NOTHING`,
 			[]any{id, now, network, hash, id, network, now}},
@@ -82,7 +82,7 @@ func linkOwnOutbound(tx *gorm.DB, transaction *models.ChainTransaction, linkedBy
 			      FROM moved
 			     WHERE withdrawal.id = moved.id AND withdrawal.status = 'broadcast' AND withdrawal.tx_hash = moved.tx_hash
 			)
-			INSERT INTO project_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
+			INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
 			SELECT ?, ?, 'sweep', ? FROM moved
 			ON CONFLICT DO NOTHING`,
 			[]any{network, hash, id, now, id, network, now}},

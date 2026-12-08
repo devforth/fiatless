@@ -102,8 +102,8 @@ func TestCanonicalWriterStampsEveryRowFromTheDatabaseClock(t *testing.T) {
 				UNION ALL SELECT 'chain_effects.created_at', created_at FROM chain_effects WHERE blockchain_id = @b
 				UNION ALL SELECT 'chain_event_observations.first_observed_at', first_observed_at
 				            FROM chain_event_observations WHERE blockchain_id = @b
-				UNION ALL SELECT 'project_chain_transaction_roles.created_at', created_at
-				            FROM project_chain_transaction_roles WHERE blockchain_id = @b`,
+				UNION ALL SELECT 'ledger_chain_transaction_roles.created_at', created_at
+				            FROM ledger_chain_transaction_roles WHERE blockchain_id = @b`,
 				map[string]any{"b": network.blockchainID})
 			if len(inserted) != 9 {
 				t.Fatalf("read %d insert stamps, want 9 (two effects and an owned deposit's role)", len(inserted))

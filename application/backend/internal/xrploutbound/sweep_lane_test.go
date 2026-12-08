@@ -108,7 +108,7 @@ func sweepFixtureOn(t *testing.T, base *fixture) *sweepFixture {
 	}
 	mustExec(t, s.db, `
 		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount,
-		       created_by, change_reason)
+		       changed_by, change_reason)
 		VALUES (?, ?, 0.000001, 0, 'xrpl-test', 'test')`, s.assetID, s.blockchainID)
 	testutil.SeedCustodyRoot(t, s.db, s.meta, s.blockchainID, treasuryAddress)
 	s.deposit = s.depositAt(t, 7)
@@ -127,7 +127,7 @@ func (s *sweepFixture) depositAt(t *testing.T, index uint32) outbound.DepositKey
 		Address: fiatlessxrplwallet.NewXRPLWallet(bip32Key).GetAddress().String(),
 	}
 	mustExec(t, s.db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, now(), now())`, key.WalletID, key.Address, s.meta, index, key.DerivationPath)
 	mustExec(t, s.db, `
 		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id,
@@ -425,7 +425,7 @@ func TestASweepWaitsUnchargedOnAReadItCannotTrust(t *testing.T) {
 	}
 }
 
-// DES-01: a sweep waits unclaimed and named while the project's XRP cannot hold the fee signing holds.
+// DES-01: a sweep waits unclaimed and named while the ledger's XRP cannot hold the fee signing holds.
 func TestASweepWaitsUnclaimedWhileTheLedgerCannotHoldItsFee(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -435,7 +435,7 @@ func TestASweepWaitsUnclaimedWhileTheLedgerCannotHoldItsFee(t *testing.T) {
 		t.Run(fmt.Sprint(c.left), func(t *testing.T) {
 			t.Parallel()
 			s := newSweepFixture(t)
-			// A payout holds all of the project's 1000 XRP, with its 12-drop fee, but the drops left.
+			// A payout holds all of the ledger's 1000 XRP, with its 12-drop fee, but the drops left.
 			mustExec(t, s.db, `UPDATE withdrawals SET next_attempt_at = now() + interval '1 hour' WHERE id = ?`,
 				s.withdrawalID)
 			amount := decimal.NewFromInt(1_000_000_000 - 12 - c.left).Shift(-xrpDecimals).String()
@@ -477,7 +477,7 @@ func TestASweepTheLaneCannotSignAsPlannedIsNeverSigned(t *testing.T) {
 			issued, _ := s.admitIssued(t, "USD", issuerAddress)
 			mustExec(t, s.db, `
 				INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount,
-				       created_by, change_reason)
+				       changed_by, change_reason)
 				VALUES (?, ?, 0.000001, 0, 'xrpl-test', 'test')`, issued, s.blockchainID)
 			return s.sweepOf(t, s.deposit, issued, "5", "20")
 		}},

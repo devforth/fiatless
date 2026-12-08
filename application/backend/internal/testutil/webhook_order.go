@@ -127,7 +127,7 @@ func checkInternalMovesQuiet(tb testing.TB, db *gorm.DB) {
 		  JOIN signed_transaction_intents AS intent ON intent.withdrawal_id = moved.id
 		  JOIN chain_transactions AS landed
 		    ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
-		  JOIN project_chain_transaction_roles AS role ON role.chain_transaction_id = landed.id AND role.role = 'withdrawal'
+		  JOIN ledger_chain_transaction_roles AS role ON role.chain_transaction_id = landed.id AND role.role = 'withdrawal'
 		 WHERE moved.kind <> 'payout'`).Scan(&leaks).Error; err != nil {
 		tb.Errorf("internal move check: %v", err)
 		return

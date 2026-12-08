@@ -69,7 +69,7 @@ func seedTronPassNetwork(t *testing.T, db *gorm.DB, reference string, addresses 
 	metaID := uuid.New()
 	testutil.SeedCustodyRoot(t, db, metaID, blockchainID, addresses[0])
 	for index, address := range addresses[1:] {
-		testutil.MustExec(t, db, `INSERT INTO wallets (id, address, meta_id, "index", derivation_path)
+		testutil.MustExec(t, db, `INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 			VALUES (?, ?, ?, ?, ?)`, uuid.New(), address, metaID, index+1, fmt.Sprintf("m/44'/195'/0'/0/%d", index+1))
 	}
 	return blockchainID
@@ -518,7 +518,7 @@ func TestTheUnreadableCheckReadsAnAttackerSizedTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	for start := 0; start < tracked; start += 10_000 {
-		testutil.MustExec(t, db, `INSERT INTO wallets (id, address, meta_id, "index", derivation_path)
+		testutil.MustExec(t, db, `INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 			SELECT gen_random_uuid(), address, ?, ordinality::int + ?, 'm/44h/195h/0h/0/' || ordinality
 			  FROM unnest(?::text[]) WITH ORDINALITY AS address`, meta, start, "{"+strings.Join(addresses[start:start+10_000], ",")+"}")
 	}

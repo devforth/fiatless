@@ -181,7 +181,7 @@ func holds(
 	account, ok := accounts[execution.NativeChainAssetID]
 	if !ok {
 		return outbound.Hold{}, outbound.Hold{}, fmt.Errorf(
-			"%w: active project native fee account is unavailable", outbound.ErrInsufficientBalance)
+			"%w: active ledger native fee account is unavailable", outbound.ErrInsufficientBalance)
 	}
 	return outbound.Hold{}, outbound.Hold{
 		Purpose: "network_fee", AccountID: account, AssetID: execution.NativeChainAssetID, Amount: fee,

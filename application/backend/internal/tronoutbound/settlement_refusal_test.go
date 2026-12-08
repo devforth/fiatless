@@ -35,7 +35,7 @@ func refuseSettlementPostings(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID,
 			RETURN NULL;
 		END $$`)
 	mustExec(t, db, `
-		CREATE CONSTRAINT TRIGGER test_refuse_settlement AFTER INSERT ON project_asset_postings
+		CREATE CONSTRAINT TRIGGER test_refuse_settlement AFTER INSERT ON ledger_postings
 		`+timing+` FOR EACH ROW EXECUTE FUNCTION test_refuse_settlement()`)
 }
 
@@ -98,7 +98,7 @@ func (f adoptionFixture) settlementState(t *testing.T, withdrawalID uuid.UUID) s
 		SELECT w.status || '/' || COALESCE(w.last_error, '-')
 		    || '/holds=' || (SELECT count(*) FROM withdrawal_reservations r
 		                      WHERE r.withdrawal_id = w.id AND r.status = 'active')
-		    || '/postings=' || (SELECT count(*) FROM project_asset_postings p WHERE p.withdrawal_id = w.id)
+		    || '/postings=' || (SELECT count(*) FROM ledger_postings p WHERE p.withdrawal_id = w.id)
 		  FROM withdrawals AS w WHERE w.id = ?`, withdrawalID)
 }
 

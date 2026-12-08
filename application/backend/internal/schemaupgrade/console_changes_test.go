@@ -170,7 +170,7 @@ func seedLiveFixture(t *testing.T) *liveFixture {
 		t.Fatalf("read the native coin: %v", err)
 	}
 	mustExec(t, f.db, `
-		INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id) VALUES (?, ?, ?)`,
+		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id) VALUES (?, ?, ?)`,
 		f.accountID, f.blockchainID, f.assetID)
 	f.adjust(t, f.db, "5", f.adjustmentAudit(t))
 
@@ -212,7 +212,7 @@ func (f *liveFixture) adjustmentAudit(t *testing.T) uuid.UUID {
 	id := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
-		VALUES (?, 'system', 'console-live-test', 'ledger.adjustment', 'project_asset_account', ?, clock_timestamp())`,
+		VALUES (?, 'system', 'console-live-test', 'ledger.adjustment', 'ledger_account', ?, clock_timestamp())`,
 		id, f.accountID.String())
 	return id
 }
@@ -220,8 +220,8 @@ func (f *liveFixture) adjustmentAudit(t *testing.T) uuid.UUID {
 func (f *liveFixture) adjust(t *testing.T, tx *gorm.DB, amount string, auditID uuid.UUID) {
 	t.Helper()
 	write(t, tx, 1, `
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount,
 			role, source_type, audit_event_id, created_by, effective_at
 		) VALUES (?, ?, ?, ?, 'credit', ?::numeric, 'adjustment', 'operator_adjustment', ?,
 		          'console-live-test', clock_timestamp())`,
@@ -282,7 +282,7 @@ func (f *liveFixture) reserve(t *testing.T, tx *gorm.DB, withdrawalID uuid.UUID,
 	id := uuid.New()
 	write(t, tx, 1, `
 		INSERT INTO withdrawal_reservations (
-			id, withdrawal_id, project_asset_account_id, blockchain_id, chain_asset_id, purpose,
+			id, withdrawal_id, ledger_account_id, blockchain_id, chain_asset_id, purpose,
 			amount, withdrawal_fencing_token, reservation_token, reserved_by
 		) VALUES (?, ?, ?, ?, ?, 'principal', 1, 1, ?, ?)`,
 		id, withdrawalID, f.accountID, f.blockchainID, f.assetID, uuid.New(), owner)
@@ -331,7 +331,7 @@ func (f *liveFixture) secondDeposit(t *testing.T) uuid.UUID {
 	walletID, depositID := uuid.New(), uuid.New()
 	const address = "TConsoLiveTestSecondDepositAddr123"
 	mustExec(t, f.db, `
-		INSERT INTO wallets (id, address, meta_id, index, derivation_path)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 		SELECT ?, ?, meta_id, 2, 'm/44h/0h/0h/0/2' FROM wallets WHERE id = ?`, walletID, address, f.walletID)
 	mustExec(t, f.db, `
 		INSERT INTO deposit_wallets (
@@ -397,12 +397,12 @@ func liveTables(f *liveFixture) []liveTable {
 		return liveWrite{"an operator sets a sweep policy of " + minimum, runtime, func(t *testing.T, tx *gorm.DB) {
 			write(t, tx, 1, `
 				INSERT INTO chain_sweep_policies (
-					chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount, created_by, change_reason
+					chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount, changed_by, change_reason
 				) VALUES (?, ?, ?, 0, 'operator:live-test', 'console live test')
 				ON CONFLICT (chain_asset_id) DO UPDATE
 				   SET minimum_sweep_amount = EXCLUDED.minimum_sweep_amount,
 				       retain_amount = EXCLUDED.retain_amount,
-				       created_by = EXCLUDED.created_by, change_reason = EXCLUDED.change_reason`,
+				       changed_by = EXCLUDED.changed_by, change_reason = EXCLUDED.change_reason`,
 				f.assetID, f.blockchainID, minimum)
 		}}
 	}
@@ -560,7 +560,7 @@ func liveTables(f *liveFixture) []liveTable {
 			table: "internal_moves",
 			setup: func(t *testing.T) {
 				mustExec(t, f.db, `
-					INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, created_by,
+					INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, changed_by,
 					       change_reason)
 					VALUES (?, ?, 1, 'console-live-test', 'a sweep needs its asset swept')`, f.assetID, f.blockchainID)
 			},
@@ -602,7 +602,7 @@ func liveTables(f *liveFixture) []liveTable {
 			},
 		},
 		{
-			table: "project_asset_postings",
+			table: "ledger_postings",
 			setup: func(t *testing.T) { adjustmentAuditID = f.adjustmentAudit(t) },
 			changes: []liveWrite{
 				{"an operator adjustment posts", runtime, func(t *testing.T, tx *gorm.DB) {
@@ -649,7 +649,7 @@ func liveTables(f *liveFixture) []liveTable {
 			setup: func(t *testing.T) {
 				askedWallet = uuid.New()
 				mustExec(t, f.db, `
-					INSERT INTO wallets (id, address, meta_id, index, derivation_path)
+					INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 					SELECT ?, 'TConsoLiveTestAskedAddress12345678', meta_id, 3, 'm/44h/0h/0h/0/3' FROM wallets WHERE id = ?`,
 					askedWallet, f.walletID)
 			},
@@ -892,8 +892,8 @@ func liveTables(f *liveFixture) []liveTable {
 					        clock_timestamp())`,
 					countAuditID, f.assetID.String(), countConsoleAuditID, f.assetID.String())
 				mustExec(t, f.db, `
-					INSERT INTO project_asset_postings (
-						id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
+					INSERT INTO ledger_postings (
+						id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount,
 						role, source_type, audit_event_id, created_by, effective_at
 					) VALUES (?, ?, ?, ?, 'credit', 2, 'adjustment', 'operator_adjustment', ?, 'operator-live-test',
 					          clock_timestamp())`,
@@ -903,7 +903,7 @@ func liveTables(f *liveFixture) []liveTable {
 				{"the Count records a count", runtime, func(t *testing.T, tx *gorm.DB) {
 					write(t, tx, 1, `
 						INSERT INTO treasury_counts (
-							blockchain_id, chain_asset_id, position, treasury_custody, counted, gap, posting_id,
+							blockchain_id, chain_asset_id, position, custody_balance, counted, gap, posting_id,
 							audit_event_id, console_audit_event_id, reason, created_by
 						) VALUES (?, ?, 101, 7, 5, 2, ?, ?, ?, 'topped up by hand', 'operator-live-test')`,
 						f.blockchainID, f.assetID, countPostingID, countAuditID, countConsoleAuditID)
@@ -1044,13 +1044,13 @@ func liveTables(f *liveFixture) []liveTable {
 						reorgCaseID, reorg.withdrawalID, f.blockchainID, f.assetID, reorg.transactionID,
 						reorg.intentID, reorg.txHash, reorg.blockID, reorg.blockHash)
 					write(t, tx, 1, `
-						UPDATE project_asset_accounts
+						UPDATE ledger_accounts
 						   SET status = 'frozen', status_reason_code = 'outbound_canonical_reorg',
 						       lock_version = lock_version + 1, updated_at = clock_timestamp()
 						 WHERE id = ? AND status = 'active'`, f.accountID)
 					write(t, tx, 1, `
 						INSERT INTO outbound_canonical_reorg_account_fences (
-							case_id, project_asset_account_id, blockchain_id, chain_asset_id, purpose
+							case_id, ledger_account_id, blockchain_id, chain_asset_id, purpose
 						) VALUES (?, ?, ?, ?, 'principal')`, reorgCaseID, f.accountID, f.blockchainID, f.assetID)
 				}},
 			},

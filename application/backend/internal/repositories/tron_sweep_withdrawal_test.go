@@ -41,7 +41,7 @@ func TestASweepIsPaidByTheTransferFromItsDepositAddress(t *testing.T) {
 	deposit := tronTestAddress(t, 0x44)
 	wallet := seedTronDepositWallet(t, f.db, f.blockchainID, deposit)
 	testutil.MustExec(t, f.db, `
-		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, created_by, change_reason)
+		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, changed_by, change_reason)
 		VALUES (?, ?, 1, 'sweep-test', 'test')`, f.assetID, f.blockchainID)
 	sweep := uuid.New()
 	testutil.MustExec(t, f.db, `
@@ -77,7 +77,7 @@ func seedTronDepositWallet(t *testing.T, db *gorm.DB, networkID uuid.UUID, addre
 	wallet := uuid.New()
 	testutil.SeedCustodyRoot(t, db, uuid.New(), networkID, address)
 	testutil.MustExec(t, db, `
-		INSERT INTO wallets (id, address, "index", derivation_path, meta_id, created_at, updated_at)
+		INSERT INTO wallets (id, address, derivation_index, derivation_path, meta_id, created_at, updated_at)
 		SELECT ?, ?, 1, 'm/test/1', meta.id, now(), now() FROM wallet_meta AS meta WHERE meta.blockchain_id = ?`,
 		wallet, address, networkID)
 	testutil.MustExec(t, db, `

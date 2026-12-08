@@ -28,7 +28,7 @@ func TestAnIdlePassReadsNoPayoutItWasNotGiven(t *testing.T) {
 	// Statistics of the one-payout network, before the others.
 	mustExec(t, db, `ANALYZE`)
 	tables := []string{"chain_transactions", "withdrawals", "signed_transaction_intents",
-		"project_chain_transaction_roles", "outbox_events", "late_work_transactions"}
+		"ledger_chain_transaction_roles", "outbox_events", "late_work_transactions"}
 	for _, table := range tables {
 		mustExec(t, db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
 	}
@@ -114,7 +114,7 @@ func TestAChunkOfQueuedPayoutsReadsOnlyItsOwnRows(t *testing.T) {
 	db := fixture.db
 	mustExec(t, db, `ANALYZE`)
 	tables := []string{"chain_transactions", "withdrawals", "signed_transaction_intents",
-		"project_chain_transaction_roles", "outbox_events", "late_work_transactions"}
+		"ledger_chain_transaction_roles", "outbox_events", "late_work_transactions"}
 	for _, table := range tables {
 		mustExec(t, db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
 	}
@@ -185,17 +185,17 @@ func TestTheRolesAloneQueueATransactionsLateWork(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	var triggers []string
 	if err := db.Raw(`SELECT tgname FROM pg_trigger
-		WHERE tgrelid = 'public.project_chain_transaction_roles'::regclass AND NOT tgisinternal ORDER BY tgname`).
+		WHERE tgrelid = 'public.ledger_chain_transaction_roles'::regclass AND NOT tgisinternal ORDER BY tgname`).
 		Scan(&triggers).Error; err != nil {
 		t.Fatal(err)
 	}
 	var mirror bool
-	if err := db.Raw(`SELECT to_regclass('public.project_chain_transactions') IS NOT NULL`).
+	if err := db.Raw(`SELECT to_regclass('public.ledger_chain_transactions') IS NOT NULL`).
 		Scan(&mirror).Error; err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"project_chain_transaction_roles_immutable", "project_chain_transaction_roles_queue_late_work",
-		"project_chain_transaction_roles_settle_landings"}
+	want := []string{"ledger_chain_transaction_roles_immutable", "ledger_chain_transaction_roles_queue_late_work",
+		"ledger_chain_transaction_roles_settle_landings"}
 	if !slices.Equal(triggers, want) || mirror {
 		t.Fatalf("the roles' triggers are %v and the mirror table exists: %t; want %v and no mirror", triggers, mirror, want)
 	}
@@ -223,7 +223,7 @@ func settledOutsideTronPayout(t *testing.T) tronReorgFixture {
 // Copies of the settled payout's transaction, payout, intent and role, read long ago: none queued.
 func cloneSettledPayouts(t *testing.T, db *gorm.DB, fixture tronReorgFixture, payouts int) {
 	t.Helper()
-	tables := []string{"chain_transactions", "withdrawals", "signed_transaction_intents", "project_chain_transaction_roles"}
+	tables := []string{"chain_transactions", "withdrawals", "signed_transaction_intents", "ledger_chain_transaction_roles"}
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		for _, table := range tables {
 			if err := tx.Exec(`ALTER TABLE ` + table + ` DISABLE TRIGGER USER`).Error; err != nil {
@@ -258,9 +258,9 @@ func cloneSettledPayouts(t *testing.T, db *gorm.DB, fixture tronReorgFixture, pa
 			  JOIN chain_transactions AS landed ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash,
 			       generate_series(1, ?::int) AS i
 			 WHERE landed.id = ?`, fixture.transactionID}, {`
-			INSERT INTO project_chain_transaction_roles
+			INSERT INTO ledger_chain_transaction_roles
 			SELECT (jsonb_populate_record(given, jsonb_build_object('chain_transaction_id', md5('late-payout-' || i)::uuid))).*
-			  FROM project_chain_transaction_roles AS given, generate_series(1, ?::int) AS i
+			  FROM ledger_chain_transaction_roles AS given, generate_series(1, ?::int) AS i
 			 WHERE given.chain_transaction_id = ?`, fixture.transactionID},
 		} {
 			if err := tx.Exec(clone.sql, payouts, clone.template).Error; err != nil {

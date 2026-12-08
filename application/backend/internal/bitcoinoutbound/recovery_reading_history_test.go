@@ -118,7 +118,7 @@ func (f *outboundFixture) recoveryStatus(t *testing.T) string {
 
 func (f *outboundFixture) readings(t *testing.T) string {
 	t.Helper()
-	return f.scalar(t, `SELECT count(*)::text FROM recovery_nonce_readings`)
+	return f.scalar(t, `SELECT count(*)::text FROM recovery_send_readings`)
 }
 
 const historyOwed = "on Bitcoin outbound test the treasury's history walk still owes coins"

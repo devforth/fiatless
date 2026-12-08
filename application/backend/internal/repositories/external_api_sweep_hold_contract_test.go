@@ -21,22 +21,22 @@ func TestExternalAPIWalletBalancesIncludeOnlyActiveSweepFeeHolds(t *testing.T) {
 	creditOutboundAccount(t, db, account, testutil.MustParseExactAmount("10"))
 
 	// Replaces the real view so this test pins only the Go query contract.
-	if err := db.Exec("DROP VIEW active_project_asset_holds").Error; err != nil {
+	if err := db.Exec("DROP VIEW active_ledger_holds").Error; err != nil {
 		t.Fatalf("replace active hold projection: %v", err)
 	}
 	if err := db.Exec(`
 		CREATE TABLE test_sweep_fee_hold_contract (
 			id UUID PRIMARY KEY,
 			evm_sweep_item_id UUID NOT NULL,
-			project_asset_account_id UUID NOT NULL,
+			ledger_account_id UUID NOT NULL,
 			blockchain_id UUID NOT NULL,
 			chain_asset_id UUID NOT NULL,
 			amount NUMERIC NOT NULL,
 			status TEXT NOT NULL,
 			created_at TIMESTAMPTZ NOT NULL
 		);
-		CREATE VIEW active_project_asset_holds AS
-		SELECT project_asset_account_id,
+		CREATE VIEW active_ledger_holds AS
+		SELECT ledger_account_id,
 		       blockchain_id,
 		       chain_asset_id,
 		       amount,
@@ -59,7 +59,7 @@ func TestExternalAPIWalletBalancesIncludeOnlyActiveSweepFeeHolds(t *testing.T) {
 	} {
 		if err := db.Exec(`
 			INSERT INTO test_sweep_fee_hold_contract (
-				id, evm_sweep_item_id, project_asset_account_id,
+				id, evm_sweep_item_id, ledger_account_id,
 				blockchain_id, chain_asset_id,
 				amount, status, created_at
 			) VALUES (?, ?, ?, ?, ?, ?::numeric, ?, ?)
@@ -75,7 +75,7 @@ func TestExternalAPIWalletBalancesIncludeOnlyActiveSweepFeeHolds(t *testing.T) {
 	}
 	if err := db.Raw(`
 		SELECT hold_kind, amount::text AS amount
-		  FROM active_project_asset_holds
+		  FROM active_ledger_holds
 		 ORDER BY hold_id
 	`).Scan(&activeHolds).Error; err != nil {
 		t.Fatalf("inspect active sweep hold contract: %v", err)
@@ -86,7 +86,7 @@ func TestExternalAPIWalletBalancesIncludeOnlyActiveSweepFeeHolds(t *testing.T) {
 		t.Fatalf("active sweep hold projection = %#v, want evm_sweep_fee/3", activeHolds)
 	}
 
-	records, err := store.GetProjectBalances(
+	records, err := store.GetLedgerBalances(
 		t.Context(), fixture.BlockchainID,
 	)
 	if err != nil {

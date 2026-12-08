@@ -42,7 +42,7 @@ var (
 		profile: "ethereum-env", coinType: 60, decimals: 18}
 )
 
-// A network as the restored database holds it: a funded project, a healthy scanner, a treasury and a queued payout
+// A network as the restored database holds it: a funded ledger, a healthy scanner, a treasury and a queued payout
 // of 2.5 of the native coin.
 type recoveryFixture struct {
 	db       *gorm.DB
@@ -77,19 +77,19 @@ func newRecoveryFixtureOn(t *testing.T, family recoveryFamily) *recoveryFixture 
 		network, family.profile, family.coinType, family.treasury, path)
 	metaID := uuid.New()
 	testutil.MustExec(t, db, `INSERT INTO wallet_meta (id, blockchain_id, last_index) VALUES (?, ?, 3)`, metaID, network)
-	testutil.MustExec(t, db, `INSERT INTO wallets (id, address, meta_id, index, derivation_path) VALUES (?, ?, ?, 0, ?)`,
+	testutil.MustExec(t, db, `INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path) VALUES (?, ?, ?, 0, ?)`,
 		uuid.New(), family.treasury, metaID, path)
 	account, audit := uuid.New(), uuid.New()
 	testutil.MustExec(t, db, `
-		INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id, status, metadata)
+		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status, metadata)
 		VALUES (?, ?, ?, 'active', '{"recovery_test":true}'::jsonb)`, account, network, native)
 	testutil.MustExec(t, db, `
 		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at, created_at)
-		VALUES (?, 'system', 'recovery-test', 'balance.seed', 'project_asset_account', ?, '{}'::jsonb, now(), now())`,
+		VALUES (?, 'system', 'recovery-test', 'balance.seed', 'ledger_account', ?, '{}'::jsonb, now(), now())`,
 		audit, account.String())
 	testutil.MustExec(t, db, `
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 			source_type, audit_event_id, created_by, effective_at, created_at
 		) VALUES (?, ?, ?, ?, 'credit', 100, 'adjustment', 'operator_adjustment', ?, 'recovery-test', now(), now())`,
 		uuid.New(), account, network, native, audit)
@@ -374,7 +374,7 @@ func TestARestoredPayoutTheChainShowsPaidIsSettledOnItsTransferAndNeverSentAgain
 	if got := f.scalar(t, `
 		SELECT w.status || ' ' || w.tx_hash || ' ' || (w.chain_transaction_id = ?)::text || ' ' ||
 		       (SELECT string_agg(p.role || '=' || trim_scale(p.amount)::text, ',' ORDER BY p.role)
-		          FROM project_asset_postings AS p WHERE p.withdrawal_id = w.id) || ' ' ||
+		          FROM ledger_postings AS p WHERE p.withdrawal_id = w.id) || ' ' ||
 		       (SELECT string_agg(r.purpose || '=' || r.status, ',' ORDER BY r.purpose)
 		          FROM withdrawal_reservations AS r WHERE r.withdrawal_id = w.id) || ' ' ||
 		       (SELECT string_agg(e.event_type, ',' ORDER BY e.occurred_at)
@@ -689,7 +689,7 @@ func TestRecordingAnOutflowNoTreasuryWalletRowNamesIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	sent := f.landed(t, otherHash, "TLsV52sRDL79HXGGm9yzwKibb6BeruhUzy", "2.5", 1100000, 0)
-	testutil.MustExec(t, f.db, `DELETE FROM wallets WHERE index = 0
+	testutil.MustExec(t, f.db, `DELETE FROM wallets WHERE derivation_index = 0
 		AND meta_id IN (SELECT id FROM wallet_meta WHERE blockchain_id = ?)`, f.network)
 	_, err := asRuntime(t, f.db, func(runtime *gorm.DB) (RecordedOutflow, error) {
 		return RecordRecoveredOutflow(ctx, runtime, RecordRecoveredOutflowRequest{
@@ -722,7 +722,7 @@ func TestAFreeTransferSettlesThePrincipalAlone(t *testing.T) {
 	}
 	if got := f.scalar(t, `
 		SELECT w.status || ' ' || (SELECT string_agg(p.role || '=' || trim_scale(p.amount)::text, ',')
-		                             FROM project_asset_postings AS p WHERE p.withdrawal_id = w.id) || ' ' ||
+		                             FROM ledger_postings AS p WHERE p.withdrawal_id = w.id) || ' ' ||
 		       (SELECT string_agg(r.purpose || '=' || r.status, ',') FROM withdrawal_reservations AS r
 		         WHERE r.withdrawal_id = w.id)
 		  FROM withdrawals AS w WHERE w.id = ?`, f.payout); got != "confirmed principal=2.5 principal=consumed" {
@@ -737,14 +737,14 @@ func TestAPayoutIsNotSettledOnATransferTheLedgerPosted(t *testing.T) {
 	ctx := context.Background()
 	transfer := f.landed(t, paidHash, recoveryDestination, "2.5", 1100000, 0)
 	testutil.MustExec(t, f.db, `
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 			source_type, chain_effect_id, created_by, effective_at, created_at)
 		SELECT gen_random_uuid(), account.id, effect.blockchain_id, effect.chain_asset_id, 'debit', 2.5,
 		       'chain_effect', 'chain_effect', effect.id, 'recovery-test', now(), now()
 		  FROM chain_effects AS effect
 		  JOIN chain_events AS event ON event.id = effect.event_id
-		  JOIN project_asset_accounts AS account
+		  JOIN ledger_accounts AS account
 		    ON account.blockchain_id = effect.blockchain_id AND account.chain_asset_id = effect.chain_asset_id
 		 WHERE event.chain_transaction_id = ? AND effect.address = ? AND effect.kind = 'balance_delta'`,
 		transfer, recoveryTreasury)
@@ -768,14 +768,14 @@ func TestAPayoutToOurOwnCustomerAddressIsMatchedThoughItsCreditPosted(t *testing
 	ctx := context.Background()
 	transfer := f.landed(t, paidHash, recoveryDestination, "2.5", 1100000, 0)
 	testutil.MustExec(t, f.db, `
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 			source_type, chain_effect_id, created_by, effective_at, created_at)
 		SELECT gen_random_uuid(), account.id, effect.blockchain_id, effect.chain_asset_id, 'credit', 2.5,
 		       'chain_effect', 'chain_effect', effect.id, 'recovery-test', now(), now()
 		  FROM chain_effects AS effect
 		  JOIN chain_events AS event ON event.id = effect.event_id
-		  JOIN project_asset_accounts AS account
+		  JOIN ledger_accounts AS account
 		    ON account.blockchain_id = effect.blockchain_id AND account.chain_asset_id = effect.chain_asset_id
 		 WHERE event.chain_transaction_id = ? AND effect.address = ? AND effect.kind = 'balance_delta'`,
 		transfer, recoveryDestination)
@@ -791,7 +791,7 @@ func TestAPayoutToOurOwnCustomerAddressIsMatchedThoughItsCreditPosted(t *testing
 	}
 	if got := f.scalar(t, `
 		SELECT w.status || ' ' || (SELECT string_agg(p.role || '=' || trim_scale(p.amount)::text, ',' ORDER BY p.role)
-		                             FROM project_asset_postings AS p WHERE p.withdrawal_id = w.id)
+		                             FROM ledger_postings AS p WHERE p.withdrawal_id = w.id)
 		  FROM withdrawals AS w WHERE w.id = ?`, f.payout); got != "confirmed network_fee=1.1,principal=2.5" {
 		t.Fatalf("the payout settled as %s", got)
 	}
@@ -823,7 +823,7 @@ func TestAnEVMPayoutToAForwarderIsMatchedThoughTheDestinationSentItOn(t *testing
 	}
 	if got := f.scalar(t, `
 		SELECT w.status || ' ' || (SELECT string_agg(p.role || '=' || trim_scale(p.amount)::text, ',' ORDER BY p.role)
-		                             FROM project_asset_postings AS p WHERE p.withdrawal_id = w.id)
+		                             FROM ledger_postings AS p WHERE p.withdrawal_id = w.id)
 		  FROM withdrawals AS w WHERE w.id = ?`, f.payout); got != "confirmed network_fee=0.000021,principal=2.5" {
 		t.Fatalf("the forwarded EVM payout settled as %s", got)
 	}
@@ -900,7 +900,7 @@ func TestAnEVMRecoveryWaitsForTheTreasuryNonceCheck(t *testing.T) {
 	}
 	if got := f.scalar(t, `
 		SELECT w.status || ' ' || (SELECT string_agg(p.role || '=' || trim_scale(p.amount)::text, ',' ORDER BY p.role)
-		                             FROM project_asset_postings AS p WHERE p.withdrawal_id = w.id)
+		                             FROM ledger_postings AS p WHERE p.withdrawal_id = w.id)
 		  FROM withdrawals AS w WHERE w.id = ?`, f.payout); got != "confirmed network_fee=0.000021,principal=2.5" {
 		t.Fatalf("the matched EVM payout is %s", got)
 	}
@@ -923,7 +923,7 @@ func TestAnEVMRecoveryWaitsForTheTreasuryNonceCheck(t *testing.T) {
 		t.Fatalf("the accept passes with no checked EVM treasury nonce: %s", refusal.Message)
 	}
 	// As the payout lane records it once the nonce it would sign at is checked.
-	testutil.MustExec(t, f.db, `INSERT INTO recovery_nonce_readings (hold_id, blockchain_id) VALUES (?, ?)`,
+	testutil.MustExec(t, f.db, `INSERT INTO recovery_send_readings (hold_id, blockchain_id) VALUES (?, ?)`,
 		begun.Hold.ID, f.network)
 	unstated := "no -old-evm-nonce " + f.network.String() + "=<n> states the highest nonce the recovery test treasury"
 	if refusal := requireRecoveryRefusal(t, accept(nil), RecoveryOldSendsUnstated); !strings.Contains(
@@ -976,7 +976,7 @@ func TestTheRestoredCursorCountsTheNoncesBelowItTaken(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.scanned(t)
-	testutil.MustExec(t, f.db, `INSERT INTO recovery_nonce_readings (hold_id, blockchain_id) VALUES (?, ?)`,
+	testutil.MustExec(t, f.db, `INSERT INTO recovery_send_readings (hold_id, blockchain_id) VALUES (?, ?)`,
 		begun.Hold.ID, f.network)
 	// The restored database signed through nonce 5 (the guard of the fixture's chain code steps aside).
 	testutil.WithTriggersDisabled(t, f.db, "evm_account_nonce_states", func(tx *gorm.DB) {
@@ -1188,7 +1188,7 @@ func TestTheRecoveryDoorsFitAMillionTransfersOnAnyStatistics(t *testing.T) {
 	// Ten thousand deposit addresses, the dust's among them: recovery-status reads them for each spend it lists.
 	testutil.MustExec(t, f.db, `
 		WITH made AS (
-		    INSERT INTO wallets (id, address, meta_id, index, derivation_path)
+		    INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 		    SELECT gen_random_uuid(), CASE WHEN n = 1 THEN ? ELSE 'TRecoveryScaleDeposit' || lpad(n::text, 13, '0') END,
 		           (SELECT id FROM wallet_meta WHERE blockchain_id = ?), 100 + n, 'm/44h/195h/0h/0/' || (100 + n)
 		      FROM generate_series(1, 10000) AS n
@@ -1492,7 +1492,7 @@ func TestFailPayoutWaitsForThePayoutLanesReadingWhereSendsNeverExpire(t *testing
 	_, err = failPayoutAsRuntime(t, f.db, cliFailPayout(payout))
 	refusedFailPayout(t, err, FailPayoutRecoveryUnsettled, "may still wait in a mempool",
 		"the EVM payout lane has not yet checked the treasury nonce on recovery test")
-	testutil.MustExec(t, f.db, `INSERT INTO recovery_nonce_readings (hold_id, blockchain_id) VALUES (?, ?)`,
+	testutil.MustExec(t, f.db, `INSERT INTO recovery_send_readings (hold_id, blockchain_id) VALUES (?, ?)`,
 		begun.Hold.ID, f.network)
 	if _, err := failPayoutAsRuntime(t, f.db, cliFailPayout(payout)); err != nil {
 		t.Fatalf("Fail payout once the payout lane read no send pending: %v", err)
@@ -1523,7 +1523,7 @@ func TestFailPayoutWaitsForATreasuryTransactionSeenPendingAfterTheLanesReading(t
 		t.Fatal(err)
 	}
 	f.scanned(t)
-	testutil.MustExec(t, f.db, `INSERT INTO recovery_nonce_readings (hold_id, blockchain_id) VALUES (?, ?)`,
+	testutil.MustExec(t, f.db, `INSERT INTO recovery_send_readings (hold_id, blockchain_id) VALUES (?, ?)`,
 		begun.Hold.ID, f.network)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO evm_treasury_nonce_drifts (blockchain_id, address, pending_nonce, next_nonce)
@@ -1687,7 +1687,7 @@ func TestADriftNoLandedSendExplainsHoldsTheAcceptThoughThePayoutIsMatched(t *tes
 				f.drifted(t, 8, 7)
 			}
 			// The lane's clean reading, once the nonce it adopts has sunk.
-			testutil.MustExec(t, f.db, `INSERT INTO recovery_nonce_readings (hold_id, blockchain_id) VALUES (?, ?)`,
+			testutil.MustExec(t, f.db, `INSERT INTO recovery_send_readings (hold_id, blockchain_id) VALUES (?, ?)`,
 				begun.Hold.ID, f.network)
 			if outcome != "it lands" {
 				// C-05: dropped by the nodes this one reads, X's bytes may still wait in another's mempool.
@@ -2137,7 +2137,7 @@ func TestRecoveryStatusNamesOnlyTheDepositSpendsNoSweepOfOursSigned(t *testing.T
 	const deposit, oursHash, theirsHash = "TLsV52sRDL79HXGGm9yzwKibb6BeruhUzy", sweptHash, othersHash
 	wallet := uuid.New()
 	testutil.MustExec(t, f.db, `
-		INSERT INTO wallets (id, address, meta_id, index, derivation_path)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 		VALUES (?, ?, (SELECT id FROM wallet_meta WHERE blockchain_id = ?), 7, 'm/44h/195h/0h/0/7')`,
 		wallet, deposit, f.network)
 	testutil.MustExec(t, f.db, `

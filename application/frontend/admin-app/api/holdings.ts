@@ -25,7 +25,7 @@ export const HOLDINGS_SQL = `
                   false) AS covered
     FROM public.treasury_custody AS custody
     JOIN public.wallet_meta AS meta ON meta.blockchain_id = custody.blockchain_id
-    JOIN public.wallets AS treasury ON treasury.meta_id = meta.id AND treasury."index" = 0
+    JOIN public.wallets AS treasury ON treasury.meta_id = meta.id AND treasury.derivation_index = 0
     LEFT JOIN public.chain_sync_checkpoints AS point
       ON point.blockchain_id = custody.blockchain_id AND point.stream ~ '^live:[a-z0-9-]+:canonical:v1$'
    ORDER BY custody.blockchain_id, custody.chain_asset_id
@@ -40,7 +40,7 @@ export const HOLDING_MOVES_SQL = `
          sum(movement.wallet_amount)::text AS amount
     FROM public.treasury_custody AS custody
     JOIN public.wallet_meta AS meta ON meta.blockchain_id = custody.blockchain_id
-    JOIN public.wallets AS treasury ON treasury.meta_id = meta.id AND treasury."index" = 0
+    JOIN public.wallets AS treasury ON treasury.meta_id = meta.id AND treasury.derivation_index = 0
     JOIN public.wallet_transactions AS movement
       ON movement.wallet_id = treasury.id AND movement.chain_asset_id = custody.chain_asset_id
    WHERE (movement.block_position IS NULL OR movement.block_position <= custody.position)

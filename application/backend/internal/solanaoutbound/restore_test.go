@@ -16,7 +16,7 @@ import (
 
 const payoutPostings = `
 	SELECT w.status || ' ' || COALESCE((SELECT string_agg(p.role || '=' || trim_scale(p.amount)::text, ',' ORDER BY p.role)
-	                                      FROM project_asset_postings AS p WHERE p.withdrawal_id = w.id), '-')
+	                                      FROM ledger_postings AS p WHERE p.withdrawal_id = w.id), '-')
 	  FROM withdrawals AS w WHERE w.id = ?`
 
 func (f *fixture) runtime(t *testing.T, door func(*gorm.DB) error) error {

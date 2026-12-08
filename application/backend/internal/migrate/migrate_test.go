@@ -1,4 +1,4 @@
-package migrate
+package migrate_test
 
 import (
 	"bytes"
@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	schemahead "fiatless"
+	"fiatless/internal/migrate"
 	"fiatless/internal/testutil"
 )
 
@@ -39,7 +40,7 @@ func with(base fstest.MapFS, pairs ...string) fstest.MapFS {
 func migrateOn(t *testing.T, dsn string, fsys fs.FS, words ...string) (string, error) {
 	t.Helper()
 	var out bytes.Buffer
-	err := Main(context.Background(), fsys, &out, append([]string{"-database", dsn}, words...))
+	err := migrate.Main(context.Background(), fsys, &out, append([]string{"-database", dsn}, words...))
 	return out.String(), err
 }
 
@@ -81,7 +82,7 @@ func exec(t *testing.T, dsn, statement string) {
 const versionRows = `SELECT coalesce(string_agg(version || ' ' || dirty, ','), '') FROM public.schema_migrations`
 
 func TestLoadReadsTheMigrationsAndTheDefinitionsInTheirOrder(t *testing.T) {
-	set, err := Load(files(
+	set, err := migrate.Load(files(
 		"2_b.up.sql", "CREATE TABLE b ();",
 		"1_a.up.sql", "CREATE TABLE a ();", "1_a.down.sql", "DROP TABLE a;",
 		"CHECKSUMS.txt", "not a migration",
@@ -129,7 +130,7 @@ func TestLoadRefusesWhatItCouldNotApplyOrDrop(t *testing.T) {
 		"two names, one version": {files("5_a.up.sql", "--", "5_b.up.sql", "--"), "share version 5"},
 		"a down with no up":      {files("7_a.down.sql", "--"), "has a down file and no up file"},
 	} {
-		if _, err := Load(c.set); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, err := migrate.Load(c.set); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want a refusal saying %q", name, err, c.want)
 		}
 	}
@@ -137,7 +138,7 @@ func TestLoadRefusesWhatItCouldNotApplyOrDrop(t *testing.T) {
 
 // Read from pg_locks while golang-migrate v4.19.1 applied a migration to a database named bwmig_probe, 2026-11-26.
 func TestTheLockIsTheOneGolangMigrateTakes(t *testing.T) {
-	if got := lockKey("bwmig_probe"); got != 1251553933 {
+	if got := migrate.LockKey("bwmig_probe"); got != 1251553933 {
 		t.Fatalf("lockKey(bwmig_probe) = %d, want golang-migrate's 1251553933", got)
 	}
 }
@@ -145,14 +146,14 @@ func TestTheLockIsTheOneGolangMigrateTakes(t *testing.T) {
 func TestTheCommandWordsParse(t *testing.T) {
 	for _, words := range [][]string{nil, {"up"}, {"version"}, {"down", "2"}, {"down", "-all"}, {"force", "-1"},
 		{"force", "171"}} {
-		if _, err := parseCommand(words); err != nil {
+		if _, err := migrate.ParseCommand(words); err != nil {
 			t.Errorf("%q: %v", words, err)
 		}
 	}
 	for words, want := range map[string]string{"down": "unknown migrate command", "down 0": "down takes a count",
 		"down all": "down takes a count", "force -2": "force takes a version", "force": "unknown migrate command",
 		"goto 3": "unknown migrate command", "up 2": "unknown migrate command"} {
-		if _, err := parseCommand(strings.Fields(words)); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := migrate.ParseCommand(strings.Fields(words)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v, want a refusal saying %q", words, err, want)
 		}
 	}
@@ -167,7 +168,7 @@ func TestAMalformedDatabaseValueIsRefusedWithoutBeingEchoed(t *testing.T) {
 }
 
 func TestTheBinaryShipsEveryMigrationOnDisk(t *testing.T) {
-	set, err := Load(schemahead.Migrations)
+	set, err := migrate.Load(schemahead.Migrations)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,9 +176,9 @@ func TestTheBinaryShipsEveryMigrationOnDisk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(set.Steps) != len(ups) || len(ups) == 0 || uint64(set.head()) != schemahead.Version {
+	if len(set.Steps) != len(ups) || len(ups) == 0 || uint64(set.Head()) != schemahead.Version {
 		t.Fatalf("the binary ships %d migrations up to %d; disk holds %d, schemahead.Version is %d",
-			len(set.Steps), set.head(), len(ups), schemahead.Version)
+			len(set.Steps), set.Head(), len(ups), schemahead.Version)
 	}
 }
 
@@ -399,20 +400,62 @@ func TestADefinitionMustMakeWhatItsPathNames(t *testing.T) {
 	}
 }
 
-// A view keeps the table it reads: back to nothing, the definitions go before the migrations.
-func TestDownToNothingDropsTheDefinitionsFirst(t *testing.T) {
+// Back to nothing, the definitions a down leaves go after the downs: one that refuses, as the baseline's evidence
+// guard does, leaves every rule in place.
+func TestDownToNothingDropsTheDefinitionsAfterTheDowns(t *testing.T) {
 	t.Parallel()
 	dsn := testutil.NewEmptyPostgresDatabase(t)
-	mustMigrate(t, dsn, withDefinitions)
-	mustMigrate(t, dsn, withDefinitions, "down", "-all")
+	refusing := with(withDefinitions, "1_a.down.sql",
+		"DO $$ BEGIN RAISE EXCEPTION 'public.a still holds rows' USING ERRCODE = '55000'; END $$;")
+	delete(refusing, "2_b.up.sql")
+	delete(refusing, "2_b.down.sql")
+	mustMigrate(t, dsn, refusing)
+	if _, err := migrateOn(t, dsn, refusing, "down", "-all"); err == nil || !strings.Contains(err.Error(), "still holds rows") {
+		t.Fatalf("down -all past a refusing down = %v", err)
+	}
+	if got := value[int](t, dsn, `SELECT count(*) FROM public.schema_definitions`); got != 3 ||
+		!value[bool](t, dsn, `SELECT to_regclass('public.a_ids') IS NOT NULL`) ||
+		value[int](t, dsn, `SELECT count(*) FROM pg_trigger WHERE tgname = 'a_stamp'`) != 1 {
+		t.Fatalf("a refused down left %d of the 3 definitions recorded, or dropped one of them", got)
+	}
+	mustMigrate(t, dsn, refusing, "force", "1")
+	// A down drops what reads its tables, as the baseline's DROP TABLE ... CASCADE does; the functions go after it.
+	cascading := with(refusing, "1_a.down.sql", "DROP TABLE public.a CASCADE;")
+	mustMigrate(t, dsn, cascading, "down", "-all")
 	if got := value[int](t, dsn, `SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace
 		AND relname NOT IN ('schema_migrations', 'schema_migrations_pkey', 'schema_definitions', 'schema_definitions_pkey')`) +
-		value[int](t, dsn, `SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace`); got != 0 {
-		t.Fatalf("down -all left %d relations and functions", got)
+		value[int](t, dsn, `SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace`) +
+		value[int](t, dsn, `SELECT count(*) FROM public.schema_definitions`); got != 0 {
+		t.Fatalf("down -all left %d relations, functions and recorded definitions", got)
 	}
-	mustMigrate(t, dsn, withDefinitions)
+	mustMigrate(t, dsn, cascading)
 	if !value[bool](t, dsn, `SELECT to_regclass('public.a_ids') IS NOT NULL`) {
 		t.Fatal("up after down -all did not apply the definitions again")
+	}
+}
+
+// customer_payments reads deposit_wallet_accepted_assets, which comes after it in path order.
+func TestAViewThatReadsALaterViewWaitsForIt(t *testing.T) {
+	t.Parallel()
+	dsn := testutil.NewEmptyPostgresDatabase(t)
+	reading := with(twoTables,
+		"definitions/views/a_first.sql", `CREATE OR REPLACE VIEW public.a_first AS SELECT id FROM public.b_second;`,
+		"definitions/views/b_second.sql", `CREATE OR REPLACE VIEW public.b_second AS SELECT id FROM public.b;`)
+	out := mustMigrate(t, dsn, reading)
+	first, second := strings.Index(out, "applied definition views/a_first.sql"), strings.Index(out, "applied definition views/b_second.sql")
+	if first < 0 || second < 0 || second > first {
+		t.Fatalf("up said %q, want b_second applied, then a_first", out)
+	}
+	// Dropped in reverse path order b_second would go first, while a_first still reads it.
+	out = mustMigrate(t, dsn, twoTables)
+	if !strings.Contains(out, "dropped definition views/a_first.sql") || !strings.Contains(out, "dropped definition views/b_second.sql") ||
+		value[int](t, dsn, `SELECT count(*) FROM pg_class WHERE relkind = 'v' AND relnamespace = 'public'::regnamespace`) != 0 {
+		t.Fatalf("up without both views said %q", out)
+	}
+	lost := with(twoTables, "definitions/views/a_lost.sql", `CREATE OR REPLACE VIEW public.a_lost AS SELECT id FROM public.nowhere;`)
+	if _, err := migrateOn(t, dsn, lost); err == nil || !strings.Contains(err.Error(), "definitions/views/a_lost.sql") ||
+		!strings.Contains(err.Error(), "nowhere") {
+		t.Fatalf("a view that reads nothing shipped = %v, want its file and the missing relation named", err)
 	}
 }
 
@@ -450,9 +493,23 @@ func TestTheRunnerAppliesTheShippedMigrationsToAnEmptyDatabase(t *testing.T) {
 	if got := value[int64](t, dsn, `SELECT version FROM public.schema_migrations WHERE NOT dirty`); uint64(got) != schemahead.Version {
 		t.Fatalf("the shipped migrations left version %d, want %d", got, schemahead.Version)
 	}
-	// A database with no definitions gets no table for them, so its catalog is golang-migrate's.
-	if value[bool](t, dsn, `SELECT to_regclass('public.schema_definitions') IS NOT NULL`) {
-		t.Fatal("schema_definitions was created with no definition shipped")
+	set, err := migrate.Load(schemahead.Migrations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := value[int](t, dsn, `SELECT count(*) FROM public.schema_definitions`); got != len(set.Definitions) || got == 0 {
+		t.Fatalf("schema_definitions records %d definitions, want the %d shipped", got, len(set.Definitions))
+	}
+	// The baseline's evidence guard passes the seeded role, the shipped settings and the runner's own records.
+	mustMigrate(t, dsn, schemahead.Migrations, "down", "-all")
+	if got := value[int](t, dsn, `SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind IN
+		('r', 'v') AND relname NOT IN ('schema_migrations', 'schema_definitions')`) +
+		value[int](t, dsn, `SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace`); got != 0 {
+		t.Fatalf("down -all left %d tables, views and functions", got)
+	}
+	mustMigrate(t, dsn, schemahead.Migrations)
+	if got := value[int](t, dsn, `SELECT count(*) FROM public.schema_definitions`); got != len(set.Definitions) {
+		t.Fatalf("up after down -all recorded %d definitions, want the %d shipped", got, len(set.Definitions))
 	}
 }
 
@@ -469,5 +526,37 @@ func TestPathReadsAMigrationsDirectory(t *testing.T) {
 	mustMigrate(t, dsn, schemahead.Migrations, "-path", dir)
 	if got := value[string](t, dsn, versionRows); got != "2 false" {
 		t.Fatalf("-path applied %q, want the directory's two migrations", got)
+	}
+}
+
+// CREATE OR REPLACE keeps the comment and the grants a file no longer gives: the runner clears them first, so an
+// upgraded database ends as a fresh install of the same files does.
+func TestADefinitionKeepsOnlyTheCommentsAndGrantsItsFileGives(t *testing.T) {
+	t.Parallel()
+	first := with(twoTables,
+		"definitions/functions/answer.sql", `CREATE OR REPLACE FUNCTION public.answer() RETURNS int LANGUAGE sql AS 'SELECT 1';
+COMMENT ON FUNCTION public.answer() IS 'one';
+REVOKE ALL ON FUNCTION public.answer() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.answer() TO fiatless_admin;`,
+		"definitions/views/a_ids.sql", `CREATE OR REPLACE VIEW public.a_ids AS SELECT id FROM public.a;
+COMMENT ON VIEW public.a_ids IS 'ids';
+COMMENT ON COLUMN public.a_ids.id IS 'an id';
+GRANT SELECT ON public.a_ids TO fiatless_admin;`)
+	second := with(twoTables,
+		"definitions/functions/answer.sql", `CREATE OR REPLACE FUNCTION public.answer() RETURNS int LANGUAGE sql AS 'SELECT 2';
+REVOKE ALL ON FUNCTION public.answer() FROM PUBLIC;`,
+		"definitions/views/a_ids.sql", `CREATE OR REPLACE VIEW public.a_ids AS SELECT id FROM public.a WHERE id > 0;
+GRANT SELECT ON public.a_ids TO fiatless_runtime;`)
+	const state = `
+		SELECT COALESCE(p.proacl::text, '') || '|' || COALESCE(obj_description(p.oid, 'pg_proc'), '') || '|' ||
+		       COALESCE(c.relacl::text, '') || '|' || COALESCE(obj_description(c.oid, 'pg_class'), '') || '|' ||
+		       COALESCE(col_description(c.oid, 1), '')
+		  FROM pg_proc p, pg_class c WHERE p.oid = 'public.answer()'::regprocedure AND c.oid = 'public.a_ids'::regclass`
+	fresh, upgraded := testutil.NewEmptyPostgresDatabase(t), testutil.NewEmptyPostgresDatabase(t)
+	mustMigrate(t, fresh, second)
+	mustMigrate(t, upgraded, first)
+	mustMigrate(t, upgraded, second)
+	if want, got := value[string](t, fresh, state), value[string](t, upgraded, state); got != want {
+		t.Fatalf("an upgraded database keeps %q, a fresh one %q", got, want)
 	}
 }

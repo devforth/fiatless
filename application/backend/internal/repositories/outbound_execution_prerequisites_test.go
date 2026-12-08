@@ -20,8 +20,8 @@ const outboundSettlementSigner = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 type outboundSettlementScenario struct {
 	fixture              outboundAssetFixture
-	principalAccount     models.ProjectAssetAccount
-	nativeAccount        models.ProjectAssetAccount
+	principalAccount     models.LedgerAccount
+	nativeAccount        models.LedgerAccount
 	withdrawal           models.Withdrawal
 	principalReservation WithdrawalReservation
 	feeReservation       WithdrawalReservation
@@ -32,7 +32,7 @@ type outboundSettlementScenario struct {
 	feeRawAtomic         string
 }
 
-func TestOneChainTransactionCarriesBothProjectRoles(t *testing.T) {
+func TestOneChainTransactionCarriesBothLedgerRoles(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 
@@ -48,23 +48,23 @@ func TestOneChainTransactionCarriesBothProjectRoles(t *testing.T) {
 	).Create(&transaction).Error; err != nil {
 		t.Fatalf("create chain transaction: %v", err)
 	}
-	depositRole := models.ProjectChainTransactionRole{
+	depositRole := models.LedgerChainTransactionRole{
 		ChainTransactionID: transaction.ID,
-		BlockchainID:       fixture.BlockchainID, Role: models.ProjectTransactionSourceDeposit,
+		BlockchainID:       fixture.BlockchainID, Role: models.LedgerTransactionSourceDeposit,
 	}
 	if err := db.Omit(clause.Associations).Create(&depositRole).Error; err != nil {
 		t.Fatalf("create the deposit role: %v", err)
 	}
 
-	withdrawalRole := models.ProjectChainTransactionRole{
+	withdrawalRole := models.LedgerChainTransactionRole{
 		ChainTransactionID: transaction.ID,
-		BlockchainID:       fixture.BlockchainID, Role: models.ProjectTransactionSourceWithdrawal,
+		BlockchainID:       fixture.BlockchainID, Role: models.LedgerTransactionSourceWithdrawal,
 	}
 	if err := db.Omit(clause.Associations).Create(&withdrawalRole).Error; err != nil {
 		t.Fatalf("append second role: %v", err)
 	}
 	var roleCount int64
-	if err := db.Model(&models.ProjectChainTransactionRole{}).
+	if err := db.Model(&models.LedgerChainTransactionRole{}).
 		Where("chain_transaction_id = ?", transaction.ID).
 		Count(&roleCount).Error; err != nil {
 		t.Fatalf("count coexisting transaction roles: %v", err)
@@ -72,10 +72,10 @@ func TestOneChainTransactionCarriesBothProjectRoles(t *testing.T) {
 	if roleCount != 2 {
 		t.Fatalf("transaction role count = %d, want 2", roleCount)
 	}
-	if err := db.Model(&models.ProjectChainTransactionRole{}).
+	if err := db.Model(&models.LedgerChainTransactionRole{}).
 		Where("chain_transaction_id = ? AND role = ?",
-			transaction.ID, models.ProjectTransactionSourceWithdrawal).
-		Update("role", models.ProjectTransactionSourceSweep).Error; err == nil || !strings.Contains(err.Error(), "immutable") {
+			transaction.ID, models.LedgerTransactionSourceWithdrawal).
+		Update("role", models.LedgerTransactionSourceSweep).Error; err == nil || !strings.Contains(err.Error(), "immutable") {
 		t.Fatalf("role mutation error = %v, want append-only rejection", err)
 	}
 
@@ -142,7 +142,7 @@ func TestEVMWithdrawalSettlementRequiresCanonicalPrincipalAndFeeEvidence(t *test
 			var feeBalance ledger.ExactAmount
 			if err := db.Raw(`
 				SELECT COALESCE(SUM(CASE WHEN direction = 'credit' THEN amount ELSE -amount END), 0)
-				FROM project_asset_postings WHERE project_asset_account_id = ?
+				FROM ledger_postings WHERE ledger_account_id = ?
 			`, scenario.nativeAccount.ID).Row().Scan(&feeBalance); err != nil {
 				t.Fatalf("read native balance after fee settlement: %v", err)
 			}
@@ -221,12 +221,12 @@ func TestEVMFailedReceiptSettlesFeeOnly(t *testing.T) {
 	}
 
 	var feeCount, principalCount int64
-	if err := db.Model(&models.ProjectAssetPosting{}).
+	if err := db.Model(&models.LedgerPosting{}).
 		Where("withdrawal_id = ? AND role = 'network_fee'", scenario.withdrawal.ID).
 		Count(&feeCount).Error; err != nil {
 		t.Fatalf("count failed receipt fee postings: %v", err)
 	}
-	if err := db.Model(&models.ProjectAssetPosting{}).
+	if err := db.Model(&models.LedgerPosting{}).
 		Where("withdrawal_id = ? AND role = 'principal'", scenario.withdrawal.ID).
 		Count(&principalCount).Error; err != nil {
 		t.Fatalf("count failed receipt principal postings: %v", err)
@@ -247,7 +247,7 @@ func TestEVMFailedReceiptSettlesFeeOnly(t *testing.T) {
 			principalReservation.Status, feeReservation.Status)
 	}
 	principalPosting := newOutboundSettlementPosting(
-		scenario.withdrawal, scenario.principalAccount, models.ProjectAssetPostingRolePrincipal,
+		scenario.withdrawal, scenario.principalAccount, models.LedgerPostingRolePrincipal,
 		scenario.withdrawal.Amount,
 	)
 	if err := db.Transaction(func(tx *gorm.DB) error {
@@ -267,7 +267,7 @@ func TestEVMFeeSettlementRejectsWrongAssetAccountAndNetwork(t *testing.T) {
 	)
 
 	nonNative := newOutboundSettlementPosting(
-		scenario.withdrawal, scenario.principalAccount, models.ProjectAssetPostingRoleNetworkFee,
+		scenario.withdrawal, scenario.principalAccount, models.LedgerPostingRoleNetworkFee,
 		scenario.fee,
 	)
 	if err := db.Transaction(func(tx *gorm.DB) error {
@@ -278,14 +278,14 @@ func TestEVMFeeSettlementRejectsWrongAssetAccountAndNetwork(t *testing.T) {
 
 	for _, mutate := range []struct {
 		name string
-		fn   func(*models.ProjectAssetPosting)
+		fn   func(*models.LedgerPosting)
 	}{
-		{name: "account", fn: func(p *models.ProjectAssetPosting) { p.ProjectAssetAccountID = scenario.principalAccount.ID }},
-		{name: "network", fn: func(p *models.ProjectAssetPosting) { p.BlockchainID = uuid.New() }},
+		{name: "account", fn: func(p *models.LedgerPosting) { p.LedgerAccountID = scenario.principalAccount.ID }},
+		{name: "network", fn: func(p *models.LedgerPosting) { p.BlockchainID = uuid.New() }},
 	} {
 		t.Run(mutate.name, func(t *testing.T) {
 			posting := newOutboundSettlementPosting(
-				scenario.withdrawal, scenario.nativeAccount, models.ProjectAssetPostingRoleNetworkFee,
+				scenario.withdrawal, scenario.nativeAccount, models.LedgerPostingRoleNetworkFee,
 				scenario.fee,
 			)
 			mutate.fn(&posting)
@@ -486,9 +486,9 @@ func seedOutboundSettlementScenario(
 	transaction, block := createConfirmedOutboundTransaction(
 		t, db, fixture.BlockchainID, feeAmount, feeRawAtomic, succeeded,
 	)
-	if err := db.Omit(clause.Associations).Create(&models.ProjectChainTransactionRole{
+	if err := db.Omit(clause.Associations).Create(&models.LedgerChainTransactionRole{
 		ChainTransactionID: transaction.ID,
-		BlockchainID:       fixture.BlockchainID, Role: models.ProjectTransactionSourceWithdrawal,
+		BlockchainID:       fixture.BlockchainID, Role: models.LedgerTransactionSourceWithdrawal,
 	}).Error; err != nil {
 		t.Fatalf("create withdrawal transaction role: %v", err)
 	}
@@ -662,7 +662,7 @@ func settleOutboundScenario(
 	db *gorm.DB,
 	scenario outboundSettlementScenario,
 	settlePrincipal, settleFee bool,
-	feeAccount models.ProjectAssetAccount,
+	feeAccount models.LedgerAccount,
 	feeAssetID uuid.UUID,
 	feeAmount ledger.ExactAmount,
 ) error {
@@ -671,7 +671,7 @@ func settleOutboundScenario(
 		if settlePrincipal {
 			posting := newOutboundSettlementPosting(
 				scenario.withdrawal, scenario.principalAccount,
-				models.ProjectAssetPostingRolePrincipal, scenario.withdrawal.Amount,
+				models.LedgerPostingRolePrincipal, scenario.withdrawal.Amount,
 			)
 			if err := tx.Omit(clause.Associations).Create(&posting).Error; err != nil {
 				return err
@@ -687,7 +687,7 @@ func settleOutboundScenario(
 		if settleFee {
 			posting := newOutboundSettlementPosting(
 				scenario.withdrawal, feeAccount,
-				models.ProjectAssetPostingRoleNetworkFee, feeAmount,
+				models.LedgerPostingRoleNetworkFee, feeAmount,
 			)
 			posting.ChainAssetID = feeAssetID
 			if err := tx.Omit(clause.Associations).Create(&posting).Error; err != nil {
@@ -707,17 +707,17 @@ func settleOutboundScenario(
 
 func newOutboundSettlementPosting(
 	withdrawal models.Withdrawal,
-	account models.ProjectAssetAccount,
-	role models.ProjectAssetPostingRole,
+	account models.LedgerAccount,
+	role models.LedgerPostingRole,
 	amount ledger.ExactAmount,
-) models.ProjectAssetPosting {
-	return models.ProjectAssetPosting{
-		ID: uuid.New(), ProjectAssetAccountID: account.ID,
+) models.LedgerPosting {
+	return models.LedgerPosting{
+		ID: uuid.New(), LedgerAccountID: account.ID,
 		BlockchainID: account.BlockchainID,
 		ChainAssetID: account.ChainAssetID,
-		Direction:    models.ProjectAssetPostingDirectionDebit,
+		Direction:    models.LedgerPostingDirectionDebit,
 		Amount:       amount, Role: role,
-		SourceType:   models.ProjectAssetPostingSourceWithdrawalSettlement,
+		SourceType:   models.LedgerPostingSourceWithdrawalSettlement,
 		WithdrawalID: &withdrawal.ID, CreatedBy: "evm-settlement-worker",
 		EffectiveAt: time.Now().UTC(),
 	}

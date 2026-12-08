@@ -84,7 +84,7 @@ func seedSolanaCustomers(t *testing.T) solanaCustomers {
 	for index, address := range []string{f.treasury, f.customer} {
 		walletID := uuid.New()
 		mustExec(t, db, `
-			INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+			INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, now(), now())`,
 			walletID, address, metaID, index, fmt.Sprintf("m/44'/501'/%d'/0'", index))
 		if address == f.treasury {
@@ -149,13 +149,13 @@ func (f solanaCustomers) transaction(
 	return transaction
 }
 
-// The project's token ledger and the customer's confirmed token balance (what the sweep reads).
+// The token ledger and the customer's confirmed token balance (what the sweep reads).
 func (f solanaCustomers) tokenBalances(t *testing.T) (string, string) {
 	t.Helper()
 	var ledger, wallet string
 	if err := f.db.Raw(`
 		SELECT COALESCE(trim_scale(sum(CASE direction WHEN 'credit' THEN amount ELSE -amount END)), 0)::text
-		  FROM project_asset_postings WHERE chain_asset_id = ?`, f.token).Scan(&ledger).Error; err != nil {
+		  FROM ledger_postings WHERE chain_asset_id = ?`, f.token).Scan(&ledger).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := f.db.Raw(`

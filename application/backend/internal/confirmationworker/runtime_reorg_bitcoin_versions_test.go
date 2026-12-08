@@ -214,7 +214,7 @@ func seedTwoBitcoinVersions(t *testing.T) versionsLane {
 		blockchainID).Row().Scan(&assetID); err != nil {
 		t.Fatal(err)
 	}
-	confirmationworker.SeedProjectAssetAccount(t, db, blockchainID, assetID, "bitcoin-versions-reorg-test")
+	confirmationworker.SeedLedgerAccount(t, db, blockchainID, assetID, "bitcoin-versions-reorg-test")
 
 	node := &versionsNode{bitcoinForkNode: newBitcoinForkNode(), extra: map[string][]string{}}
 	seedBitcoinCheckpoint(t, db, node.bitcoinForkNode, blockchainID)
@@ -353,7 +353,7 @@ func (l versionsLane) payout(t *testing.T) string {
 		                           WHEN c.status = 'resolved' THEN 'reappeared'
 		                           ELSE c.status END || ':' || c.tx_hash, ',' ORDER BY c.generation)
 		                     FROM outbound_canonical_reorg_cases AS c WHERE c.withdrawal_id = w.id), '') ||
-		       ' account=' || (SELECT string_agg(status, ',') FROM project_asset_accounts
+		       ' account=' || (SELECT string_agg(status, ',') FROM ledger_accounts
 		                        WHERE blockchain_id = w.blockchain_id) AS s
 		  FROM withdrawals AS w WHERE w.id = ?`, l.withdrawalID).Scan(&row).Error; err != nil {
 		t.Fatal(err)

@@ -54,7 +54,7 @@ const (
 type WithdrawalReservation struct {
 	ID                     uuid.UUID `gorm:"type:uuid;primaryKey"`
 	WithdrawalID           uuid.UUID `gorm:"type:uuid"`
-	ProjectAssetAccountID  uuid.UUID `gorm:"type:uuid"`
+	LedgerAccountID        uuid.UUID `gorm:"type:uuid"`
 	BlockchainID           uuid.UUID `gorm:"type:uuid"`
 	ChainAssetID           uuid.UUID `gorm:"type:uuid"`
 	Purpose                models.WithdrawalReservationPurpose
@@ -201,7 +201,7 @@ type WebhookEndpoint struct {
 	URL           string                       `gorm:"column:url;not null"`
 	Description   *string                      ``
 	SecretVersion int                          `gorm:"not null;default:1"`
-	Status        models.WebhookEndpointStatus `gorm:"type:varchar(16);not null;default:active"`
+	Status        models.WebhookEndpointStatus `gorm:"type:text;not null;default:active"`
 	CreatedAt     time.Time                    ``
 	UpdatedAt     time.Time                    ``
 }

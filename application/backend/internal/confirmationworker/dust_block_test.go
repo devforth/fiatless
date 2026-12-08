@@ -270,7 +270,7 @@ func TestAnHonestFullBlockCommitsWellInsideTheBSCRun(t *testing.T) {
 	var stored struct{ Payments, Visible, Named int64 }
 	if err := f.db.Raw(`
 		SELECT count(*) AS payments,
-		       count(*) FILTER (WHERE EXISTS (SELECT 1 FROM project_chain_transaction_roles AS role
+		       count(*) FILTER (WHERE EXISTS (SELECT 1 FROM ledger_chain_transaction_roles AS role
 		                                       WHERE role.chain_transaction_id = payment.id AND role.role = 'deposit'))
 		           AS visible,
 		       (SELECT count(*) FROM chain_effects WHERE blockchain_id = ? AND wallet_id IS NOT NULL) AS named
@@ -297,11 +297,11 @@ func seedCustomers(t *testing.T, f evmCustomers, prefix string, n int, assets ..
 	addresses := "{" + strings.Join(customers, ",") + "}"
 	mustExec(t, f.db, `
 		WITH made AS (
-		    INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		    INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		    SELECT gen_random_uuid(), address, ?, base + ordinality::int, 'm/44''/60''/0''/0/' || (base + ordinality),
 		           now(), now()
 		      FROM unnest(?::text[]) WITH ORDINALITY AS address,
-		           (SELECT GREATEST(max("index"), 1000) AS base FROM wallets WHERE meta_id = ?) AS seeded
+		           (SELECT GREATEST(max(derivation_index), 1000) AS base FROM wallets WHERE meta_id = ?) AS seeded
 		    RETURNING id, address)
 		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id,
 		    actual_address_type, address, status, requested_by)

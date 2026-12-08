@@ -127,7 +127,7 @@ func (network canonicalWriterNetwork) seedWallet(
 	}
 	if err := network.db.Raw(`
 		SELECT meta.id,
-		       COALESCE((SELECT MAX(w."index") + 1 FROM wallets w WHERE w.meta_id = meta.id), 1)
+		       COALESCE((SELECT MAX(w.derivation_index) + 1 FROM wallets w WHERE w.meta_id = meta.id), 1)
 		           AS next_index
 		  FROM wallet_meta meta
 		 WHERE meta.blockchain_id = ?
@@ -140,7 +140,7 @@ func (network canonicalWriterNetwork) seedWallet(
 	}
 	walletID := uuid.New()
 	if err := network.db.Omit(clause.Associations).Create(&models.Wallet{
-		ID: walletID, Address: address, MetaID: root.MetaID, Index: uint32(root.Next),
+		ID: walletID, Address: address, MetaID: root.MetaID, DerivationIndex: uint32(root.Next),
 		DerivationPath: fmt.Sprintf("m/44'/60'/0'/0/%d", root.Next),
 		CreatedAt:      now, UpdatedAt: now,
 	}).Error; err != nil {
@@ -249,7 +249,7 @@ func TestCanonicalWriterExactReplayPolicyAndNetworkOwnershipIsolation(t *testing
 		t.Fatalf("write canonical batch: %v", err)
 	}
 	if result.TransactionsCreated != 1 || result.EventsCreated != 1 || result.EffectsCreated != 2 ||
-		result.ObservationsCreated != 1 || result.WalletEffects != 2 || result.ProjectLinksCreated != 1 {
+		result.ObservationsCreated != 1 || result.WalletEffects != 2 || result.LedgerLinksCreated != 1 {
 		t.Fatalf("first canonical write result = %#v", result)
 	}
 
@@ -263,7 +263,7 @@ func TestCanonicalWriterExactReplayPolicyAndNetworkOwnershipIsolation(t *testing
 	}
 	if replayResult.TransactionsCreated != 0 || replayResult.EventsCreated != 0 ||
 		replayResult.EffectsCreated != 0 || replayResult.ObservationsCreated != 0 ||
-		replayResult.ProjectLinksCreated != 0 {
+		replayResult.LedgerLinksCreated != 0 {
 		t.Fatalf("replay created canonical rows: %#v", replayResult)
 	}
 	revisionTwoTime := time.Now().UTC().Truncate(time.Microsecond)
@@ -315,11 +315,11 @@ func TestCanonicalWriterExactReplayPolicyAndNetworkOwnershipIsolation(t *testing
 		effects[1].Amount.String() != "123456789012345678901.234567890123456789" {
 		t.Fatalf("exact canonical amounts = %s, %s", effects[0].Amount.String(), effects[1].Amount.String())
 	}
-	var visibility []models.ProjectChainTransactionRole
+	var visibility []models.LedgerChainTransactionRole
 	if err := db.Where("chain_transaction_id = ?", transaction.ID).Find(&visibility).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(visibility) != 1 || visibility[0].Role != models.ProjectTransactionSourceDeposit {
+	if len(visibility) != 1 || visibility[0].Role != models.LedgerTransactionSourceDeposit {
 		t.Fatalf("transaction visibility = %#v", visibility)
 	}
 
@@ -353,7 +353,7 @@ func TestCanonicalWriterPreservesWithdrawalRoleWhenOwnershipAddsDepositRole(t *t
 	if err != nil {
 		t.Fatalf("write before wallet activation: %v", err)
 	}
-	if first.ProjectLinksCreated != 0 || first.WalletEffects != 0 {
+	if first.LedgerLinksCreated != 0 || first.WalletEffects != 0 {
 		t.Fatalf("inactive wallet unexpectedly visible: %#v", first)
 	}
 
@@ -362,9 +362,9 @@ func TestCanonicalWriterPreservesWithdrawalRoleWhenOwnershipAddsDepositRole(t *t
 		t.Fatal(err)
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	if err := db.Omit(clause.Associations).Create(&models.ProjectChainTransactionRole{
+	if err := db.Omit(clause.Associations).Create(&models.LedgerChainTransactionRole{
 		ChainTransactionID: transaction.ID,
-		BlockchainID:       network.blockchainID, Role: models.ProjectTransactionSourceWithdrawal,
+		BlockchainID:       network.blockchainID, Role: models.LedgerTransactionSourceWithdrawal,
 		CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("create pre-existing withdrawal role: %v", err)
@@ -393,17 +393,17 @@ func TestCanonicalWriterPreservesWithdrawalRoleWhenOwnershipAddsDepositRole(t *t
 	if err != nil {
 		t.Fatalf("reconcile ownership after wallet activation: %v", err)
 	}
-	if replay.ProjectLinksCreated != 1 || replay.WalletEffects != 1 {
+	if replay.LedgerLinksCreated != 1 || replay.WalletEffects != 1 {
 		t.Fatalf("ownership replay result = %#v", replay)
 	}
 
-	var roles []models.ProjectChainTransactionRole
+	var roles []models.LedgerChainTransactionRole
 	if err := db.Where("chain_transaction_id = ?", transaction.ID).
 		Order("role").Find(&roles).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(roles) != 2 || roles[0].Role != models.ProjectTransactionSourceDeposit ||
-		roles[1].Role != models.ProjectTransactionSourceWithdrawal {
+	if len(roles) != 2 || roles[0].Role != models.LedgerTransactionSourceDeposit ||
+		roles[1].Role != models.LedgerTransactionSourceWithdrawal {
 		t.Fatalf("transaction roles = %#v", roles)
 	}
 }

@@ -92,7 +92,7 @@ func seedConfirming(t *testing.T, confirmations int64) *fixture {
 		f.token, f.network, "evm_erc20:"+strings.ToLower(tokenContract), strings.ToLower(tokenContract), tokenCoinID)
 	testutil.SeedCustodyRoot(t, db, f.metaID, f.network, treasuryAddress)
 	testutil.MustExec(t, db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 0, 'm/44h/60h/0h/0/0', now(), now())`, uuid.New(), treasuryAddress, f.metaID)
 	f.deposit = f.addDepositWallet(t, depositAddress, "completed")
 	return f
@@ -108,7 +108,7 @@ func (f *fixture) addDepositWalletWithID(t *testing.T, id uuid.UUID, address, hi
 	t.Helper()
 	f.wallet++
 	testutil.MustExec(t, f.db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, now(), now())`, id, address, f.metaID, f.wallet, fmt.Sprintf("m/44h/60h/0h/0/%d", f.wallet))
 	testutil.MustExec(t, f.db, `
 		INSERT INTO deposit_wallets (
@@ -128,7 +128,7 @@ func (f *fixture) addQuietWallets(t *testing.T, count int) {
 	t.Helper()
 	testutil.MustExec(t, f.db, `
 		WITH made AS (
-		    INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		    INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		    SELECT gen_random_uuid(), '0x' || lpad(to_hex(n), 40, '0'), ?, n + 1000, 'm/44h/60h/0h/0/' || (n + 1000),
 		           now(), now()
 		      FROM generate_series(1, ?) AS n

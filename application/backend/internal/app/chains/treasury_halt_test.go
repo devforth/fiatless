@@ -67,7 +67,7 @@ func TestAHaltedNetworkKeepsCreditingTheAddressesItKnows(t *testing.T) {
 	depositID, addressType := uuid.New(), "tron_base58"
 	native := provisioning.DeriveCanonicalAssetID(network, "native")
 	for _, row := range []any{
-		&models.Wallet{ID: depositID, Address: customer, MetaID: metaID, Index: 1, DerivationPath: "m/44'/195'/0'/0/1"},
+		&models.Wallet{ID: depositID, Address: customer, MetaID: metaID, DerivationIndex: 1, DerivationPath: "m/44'/195'/0'/0/1"},
 		&models.DepositWallet{
 			ID: depositID, BlockchainID: network, ExternalID: "customer-before-the-restart",
 			ActualAddressType: &addressType, Address: &customer,

@@ -107,7 +107,7 @@ func (f *enrollmentFixture) seedWallet(t *testing.T, label string, createdAt tim
 	walletID := uuid.New()
 	address := fmt.Sprintf("0x%040x", f.index)
 	mustCreate(t, f.db, &models.Wallet{
-		ID: walletID, Address: address, MetaID: f.metaID, Index: f.index,
+		ID: walletID, Address: address, MetaID: f.metaID, DerivationIndex: f.index,
 		DerivationPath: fmt.Sprintf("m/44'/60'/0'/0/%d", f.index),
 	})
 	addressCopy, typeCopy := address, "evm_hex"
@@ -476,7 +476,7 @@ func TestAMainWalletOnAnUncertifiableProviderIsRecordedNotWalked(t *testing.T) {
 	mainWalletID := uuid.New()
 	mustCreate(t, fixture.db, &models.Wallet{
 		ID: mainWalletID, Address: "0x" + strings.Repeat("33", 20), MetaID: fixture.metaID,
-		Index: 0, DerivationPath: "m/44'/60'/0'/0/0",
+		DerivationIndex: 0, DerivationPath: "m/44'/60'/0'/0/0",
 	})
 
 	result, err := fixture.enqueuer(t).EnqueueExistingWallets(

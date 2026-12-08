@@ -61,7 +61,7 @@ func seedBulkFixture(t *testing.T) *bulkFixture {
 	metaID := uuid.New()
 	testutil.SeedCustodyRoot(t, db, metaID, f.blockchainID, "0x"+strings.Repeat("70", 20))
 	testutil.MustExec(t, db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 1, 'm/44''/60''/0''/0/1', now(), now())`, f.walletID, f.deposit, metaID)
 	testutil.MustExec(t, db, `
 		INSERT INTO deposit_wallets (
@@ -149,7 +149,7 @@ func (f *bulkFixture) state(t *testing.T, hash string, observedAt time.Time) bul
 		       (SELECT count(*) FROM chain_event_observations AS observation
 		          JOIN chain_events AS event ON event.id = observation.chain_event_id
 		         WHERE event.chain_transaction_id = payment.id AND observation.last_observed_at = ?) AS refreshed,
-		       (SELECT count(*) FROM project_chain_transaction_roles
+		       (SELECT count(*) FROM ledger_chain_transaction_roles
 		         WHERE chain_transaction_id = payment.id AND role = 'deposit') AS roles
 		  FROM chain_transactions AS payment WHERE payment.blockchain_id = ? AND payment.tx_hash = ?`,
 		f.walletID, observedAt, f.blockchainID, hash).Scan(&state).Error; err != nil {
@@ -192,7 +192,7 @@ func TestAPaymentsEventsAreWrittenInStatementsThatDoNotGrowWithThem(t *testing.T
 		result, _ := f.write(t, transaction, first)
 		n := len(transaction.Events)
 		if result.EventsCreated != n || result.EffectsCreated != 2*n || result.ObservationsCreated != n ||
-			result.WalletEffects != 0 || result.ProjectLinksCreated != 0 {
+			result.WalletEffects != 0 || result.LedgerLinksCreated != 0 {
 			t.Fatalf("first write of %d events: %+v", n, result)
 		}
 		if got := f.state(t, transaction.TxHash, first); got != (bulkState{Events: n, Unnamed: 2 * n, Observations: n,
@@ -212,7 +212,7 @@ func TestAPaymentsEventsAreWrittenInStatementsThatDoNotGrowWithThem(t *testing.T
 		rewrites = append(rewrites, statements)
 		n := len(transaction.Events)
 		if result.EventsCreated != 0 || result.EffectsCreated != 0 || result.ObservationsCreated != 0 ||
-			result.WalletEffects != n || result.ProjectLinksCreated != 1 {
+			result.WalletEffects != n || result.LedgerLinksCreated != 1 {
 			t.Fatalf("second write of %d stored events: %+v", n, result)
 		}
 		if got := f.state(t, transaction.TxHash, second); got != (bulkState{Events: n, Named: n, Unnamed: n,
@@ -233,7 +233,7 @@ func TestAPaymentsEventsAreWrittenInStatementsThatDoNotGrowWithThem(t *testing.T
 		fresh = append(fresh, statements)
 		n := len(transaction.Events)
 		if result.EventsCreated != n || result.EffectsCreated != 2*n || result.ObservationsCreated != n ||
-			result.WalletEffects != n || result.ProjectLinksCreated != 1 {
+			result.WalletEffects != n || result.LedgerLinksCreated != 1 {
 			t.Fatalf("write of %d new events at a requested address: %+v", n, result)
 		}
 		if got := f.state(t, transaction.TxHash, second); got != (bulkState{Events: n, Named: n, Unnamed: n,
@@ -255,7 +255,7 @@ func TestAPaymentToAnAddressTwoCustomersHoldIsRefused(t *testing.T) {
 	}
 	twin, twinDeposit := uuid.New(), uuid.New()
 	testutil.MustExec(t, f.db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 2, 'm/44''/60''/0''/0/2', now(), now())`, twin, strings.ToLower(f.deposit), metaID)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO deposit_wallets (

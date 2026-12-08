@@ -80,7 +80,7 @@ var (
 	coinLogoPattern = regexp.MustCompile(`^/static/[a-z0-9_-]+\.(svg|png)$`)
 )
 
-// Writes exactly what the seed would: id derived from the code, rate_sources in meta.
+// Writes exactly what the seed would: id derived from the code, and its rate_sources.
 func (h *Handler) CreateCoin(w http.ResponseWriter, r *http.Request) error {
 	principal, ok := apiauth.PrincipalFromContext(r.Context())
 	if !ok {
@@ -103,7 +103,7 @@ func (h *Handler) CreateCoin(w http.ResponseWriter, r *http.Request) error {
 		}
 		return repositories.RecordOperatorAudit(tx, "operator:"+principal.KeyID(), "coin.create", "coin", coin.Code,
 			nil, map[string]any{"id": coin.ID, "code": coin.Code, "name": coin.Name, "symbol": coin.Symbol,
-				"logo_url": coin.LogoURL, "meta": coin.Meta})
+				"logo_url": coin.LogoURL, "rate_sources": coin.RateSources})
 	}); err != nil {
 		var appErr *apperr.Error
 		if errors.As(err, &appErr) && appErr.Kind == apperr.Conflict {
@@ -141,14 +141,14 @@ func prepareCoin(req CreateCoinRequestBody) (models.Coin, error) {
 		}
 		sources[provider] = instrument
 	}
-	metadata, err := json.Marshal(map[string]any{"rate_sources": sources})
+	encoded, err := json.Marshal(sources)
 	if err != nil {
 		return models.Coin{}, err
 	}
-	meta := datatypes.JSON(metadata)
+	rateSources := datatypes.JSON(encoded)
 	return models.Coin{
 		ID: constants.DeriveCoinID(code), Code: code, Name: name, Symbol: symbol,
-		LogoURL: req.LogoURL, Meta: &meta,
+		LogoURL: req.LogoURL, RateSources: &rateSources,
 	}, nil
 }
 

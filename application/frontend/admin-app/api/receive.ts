@@ -26,7 +26,7 @@ export const RECEIVE_STATUS_SQL = `
 export const RECEIVE_ADDRESS_SQL = `
   SELECT treasury.address
     FROM public.wallet_meta AS meta
-    JOIN public.wallets AS treasury ON treasury.meta_id = meta.id AND treasury."index" = 0
+    JOIN public.wallets AS treasury ON treasury.meta_id = meta.id AND treasury.derivation_index = 0
    WHERE meta.blockchain_id = $1
 `;
 
@@ -38,7 +38,7 @@ export const RECEIVE_ARRIVALS_SQL = `
          movement.chain_asset_id, movement.symbol, movement.wallet_amount::text AS amount, pending.state, status.counted
     FROM public.wallet_meta AS meta
     JOIN public.blockchains AS chain ON chain.id = meta.blockchain_id
-    JOIN public.wallets AS treasury ON treasury.meta_id = meta.id AND treasury."index" = 0
+    JOIN public.wallets AS treasury ON treasury.meta_id = meta.id AND treasury.derivation_index = 0
     JOIN public.chain_transactions AS pending
       ON pending.blockchain_id = meta.blockchain_id
      AND (pending.state IN ('detected', 'confirming')

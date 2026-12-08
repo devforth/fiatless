@@ -20,7 +20,7 @@ func seedTreasuryWallet(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) uuid.
 	metaID := uuid.New()
 	testutil.SeedCustodyRoot(t, db, metaID, blockchainID, address)
 	wallet := models.Wallet{
-		ID: uuid.New(), Address: address, MetaID: metaID, Index: 0,
+		ID: uuid.New(), Address: address, MetaID: metaID, DerivationIndex: 0,
 		DerivationPath: "m/44'/60'/0'/0/0",
 	}
 	createModel(t, db, &wallet)
@@ -71,7 +71,7 @@ func TestAPayoutChargedPastItsFeeHoldSettlesAndNamesTheOverrun(t *testing.T) {
 			assertCanonicalSettlementState(t, fixture, models.WithdrawalStatusConfirmed, 2, 0, 2, 1)
 			var posted string
 			if err := fixture.broadcast.db.Raw(`
-				SELECT amount::text FROM project_asset_postings WHERE withdrawal_id = ? AND role = 'network_fee'`,
+				SELECT amount::text FROM ledger_postings WHERE withdrawal_id = ? AND role = 'network_fee'`,
 				fixture.broadcast.prepared.WithdrawalID).Scan(&posted).Error; err != nil {
 				t.Fatal(err)
 			}

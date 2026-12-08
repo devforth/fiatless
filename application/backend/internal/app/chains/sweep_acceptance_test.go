@@ -130,7 +130,7 @@ func (a *sweepAcceptance) posted(t *testing.T, names map[string]string) []string
 		  JOIN chain_transactions AS landed ON landed.blockchain_id = move.blockchain_id AND landed.tx_hash = move.tx_hash
 		  JOIN chain_events AS event ON event.chain_transaction_id = landed.id
 		  JOIN chain_effects AS effect ON effect.event_id = event.id
-		  JOIN project_asset_postings AS posting ON posting.chain_effect_id = effect.id
+		  JOIN ledger_postings AS posting ON posting.chain_effect_id = effect.id
 		  JOIN chain_assets AS asset ON asset.id = posting.chain_asset_id
 		 WHERE move.blockchain_id = ?`, a.network).Scan(&lines).Error; err != nil {
 		t.Fatal(err)
@@ -152,7 +152,7 @@ func (a *sweepAcceptance) requireLedgerIsTheChain(t *testing.T) {
 		SELECT asset.asset_key, COALESCE(asset.identity ->> 'contract_address', asset.identity ->> 'mint', '') AS token,
 		       trim_scale(power(10::numeric, asset.decimals) *
 		           sum(CASE posting.direction WHEN 'debit' THEN -posting.amount ELSE posting.amount END))::text AS posted
-		  FROM project_asset_postings AS posting
+		  FROM ledger_postings AS posting
 		  JOIN chain_assets AS asset ON asset.id = posting.chain_asset_id
 		 WHERE posting.blockchain_id = ? GROUP BY asset.id`, a.network).Scan(&assets).Error; err != nil {
 		t.Fatal(err)

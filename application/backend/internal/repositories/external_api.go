@@ -309,8 +309,8 @@ type DepositWalletRecord struct {
 	CreatedAt time.Time
 }
 
-// Project-scoped on purpose: no hold names a deposit wallet, so a per-wallet split would be wrong.
-type ExternalProjectBalanceRecord struct {
+// Ledger-wide on purpose: no hold names a deposit wallet, so a per-wallet split would be wrong.
+type ExternalLedgerBalanceRecord struct {
 	NetworkID    uuid.UUID
 	ChainAssetID uuid.UUID
 	// The codes of NetworkID and ChainAssetID.
@@ -328,7 +328,7 @@ type ExternalFailure struct {
 	Message string `json:"message"`
 }
 
-// Net across the project's custody: positive credits, negative debits; an internal sweep nets to zero. Asset is the
+// Net across the ledger's custody: positive credits, negative debits; an internal sweep nets to zero. Asset is the
 // asset's code; USDRate the asset's USD reference rate kept at the transaction's confirmation, nil without one.
 type ExternalTransactionAmountRecord struct {
 	ChainTransactionID uuid.UUID           `gorm:"column:chain_transaction_id"`
@@ -701,20 +701,20 @@ func (s *SQLExternalAPIStore) GetDepositWallet(ctx context.Context, id uuid.UUID
 }
 
 // Lists every asset a customer address accepts, so a merchant sees a zero rather than a missing row.
-func (s *SQLExternalAPIStore) GetProjectBalances(
+func (s *SQLExternalAPIStore) GetLedgerBalances(
 	ctx context.Context,
 	networkID uuid.UUID,
-) ([]ExternalProjectBalanceRecord, error) {
-	return ProjectBalances(ctx, s.db, networkID)
+) ([]ExternalLedgerBalanceRecord, error) {
+	return LedgerBalances(ctx, s.db, networkID)
 }
 
-// Every network this install runs, each as GetProjectBalances lists it, networks in id order.
-func (s *SQLExternalAPIStore) GetAllProjectBalances(ctx context.Context) ([]ExternalProjectBalanceRecord, error) {
+// Every network this install runs, each as GetLedgerBalances lists it, networks in id order.
+func (s *SQLExternalAPIStore) GetAllLedgerBalances(ctx context.Context) ([]ExternalLedgerBalanceRecord, error) {
 	networks := slices.Clone(s.enabledNetworkIDs)
 	slices.SortFunc(networks, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
-	records := make([]ExternalProjectBalanceRecord, 0)
+	records := make([]ExternalLedgerBalanceRecord, 0)
 	for _, networkID := range networks {
-		balances, err := ProjectBalances(ctx, s.db, networkID)
+		balances, err := LedgerBalances(ctx, s.db, networkID)
 		if err != nil {
 			return nil, err
 		}
@@ -724,7 +724,7 @@ func (s *SQLExternalAPIStore) GetAllProjectBalances(ctx context.Context) ([]Exte
 }
 
 // The merchant's balances; the treasury page reads the same figures.
-func ProjectBalances(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]ExternalProjectBalanceRecord, error) {
+func LedgerBalances(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]ExternalLedgerBalanceRecord, error) {
 	if networkID == uuid.Nil {
 		return nil, fmt.Errorf("%w: network is required", ErrExternalAPIInvalid)
 	}
@@ -738,7 +738,7 @@ func ProjectBalances(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]E
 		return nil, &FieldError{Field: "network", Message: "network names no network on this install", Err: ErrExternalAPIInvalid}
 	}
 
-	var records []ExternalProjectBalanceRecord
+	var records []ExternalLedgerBalanceRecord
 	if err := db.WithContext(ctx).Raw(`
 		WITH canonical_network_health AS (
 			-- The payout reservation guard's own scanner rule, for every family.
@@ -758,24 +758,24 @@ func ProjectBalances(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]E
 			                WHERE deposit.blockchain_id = asset.blockchain_id AND deposit.accepts_all_assets)
 			UNION
 			SELECT account.chain_asset_id
-			  FROM project_asset_accounts account
+			  FROM ledger_accounts account
 			 WHERE account.blockchain_id = ?
 		),
 		posting_totals AS (
-			SELECT balance.project_asset_account_id, balance.posted AS confirmed
-			  FROM project_asset_account_balances balance
-			  JOIN project_asset_accounts posted_account ON posted_account.id = balance.project_asset_account_id
+			SELECT balance.ledger_account_id, balance.posted AS confirmed
+			  FROM ledger_account_balances balance
+			  JOIN ledger_accounts posted_account ON posted_account.id = balance.ledger_account_id
 			 WHERE posted_account.blockchain_id = ?
 		),
 		active_hold_totals AS (
-			SELECT hold.project_asset_account_id,
+			SELECT hold.ledger_account_id,
 			       SUM(hold.amount) AS held
-			  FROM active_project_asset_holds hold
+			  FROM active_ledger_holds hold
 			 WHERE hold.blockchain_id = ?
-			 GROUP BY hold.project_asset_account_id
+			 GROUP BY hold.ledger_account_id
 		),
 		unresolved_reorg_fences AS (
-			SELECT DISTINCT fence.project_asset_account_id
+			SELECT DISTINCT fence.ledger_account_id
 			  FROM outbound_canonical_reorg_account_fences fence
 			  JOIN outbound_canonical_reorg_cases reorg_case
 			    ON reorg_case.id = fence.case_id
@@ -833,7 +833,7 @@ func ProjectBalances(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]E
 			           WHEN canonical_network_health.healthy IS NOT TRUE OR
 			                account.status IS DISTINCT FROM 'active' OR
 			                (payable.headroom < 0) IS NOT FALSE OR
-		                unresolved_reorg_fences.project_asset_account_id IS NOT NULL OR
+		                unresolved_reorg_fences.ledger_account_id IS NOT NULL OR
 		                claim.refused
 		           THEN 0
 		           ELSE payable.headroom
@@ -842,20 +842,20 @@ func ProjectBalances(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]E
 			           canonical_network_health.healthy IS NOT TRUE OR
 			           account.status IS DISTINCT FROM 'active' OR
 			           (payable.headroom < 0) IS NOT FALSE OR
-		           unresolved_reorg_fences.project_asset_account_id IS NOT NULL OR
+		           unresolved_reorg_fences.ledger_account_id IS NOT NULL OR
 		           claim.refused
 		       ) AS spendable
 		  FROM balance_assets
 		 CROSS JOIN canonical_network_health
-		  LEFT JOIN project_asset_accounts account
+		  LEFT JOIN ledger_accounts account
 		    ON account.blockchain_id = ?
 		   AND account.chain_asset_id = balance_assets.chain_asset_id
 		  LEFT JOIN posting_totals
-		    ON posting_totals.project_asset_account_id = account.id
+		    ON posting_totals.ledger_account_id = account.id
 		  LEFT JOIN active_hold_totals
-		    ON active_hold_totals.project_asset_account_id = account.id
+		    ON active_hold_totals.ledger_account_id = account.id
 		  LEFT JOIN unresolved_reorg_fences
-		    ON unresolved_reorg_fences.project_asset_account_id = account.id
+		    ON unresolved_reorg_fences.ledger_account_id = account.id
 		  LEFT JOIN chain_assets AS asset
 		    ON asset.id = balance_assets.chain_asset_id
 		  LEFT JOIN coins AS coin
@@ -879,10 +879,10 @@ func ProjectBalances(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]E
 		networkID, networkID, networkID, networkID, networkID,
 		networkID, networkID, networkID, networkID, networkID,
 	).Scan(&records).Error; err != nil {
-		return nil, fmt.Errorf("get project balances: %w", err)
+		return nil, fmt.Errorf("get ledger balances: %w", err)
 	}
 	if records == nil {
-		records = make([]ExternalProjectBalanceRecord, 0)
+		records = make([]ExternalLedgerBalanceRecord, 0)
 	}
 	return records, nil
 }
@@ -912,9 +912,9 @@ func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, query Transa
 	dbQuery := externalTransactionQuery(s.db.WithContext(ctx)).
 		Where(`EXISTS (
 			SELECT 1
-			FROM project_chain_transaction_roles AS project_visibility
-			WHERE project_visibility.chain_transaction_id = chain_tx.id
-			  AND project_visibility.blockchain_id = chain_tx.blockchain_id
+			FROM ledger_chain_transaction_roles AS ledger_visibility
+			WHERE ledger_visibility.chain_transaction_id = chain_tx.id
+			  AND ledger_visibility.blockchain_id = chain_tx.blockchain_id
 		)`)
 	if query.NetworkID != nil {
 		dbQuery = dbQuery.Where("chain_tx.blockchain_id = ?", *query.NetworkID)
@@ -992,12 +992,12 @@ func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, query Transa
 			 GROUP BY wallet.id, effect.chain_asset_id
 			HAVING SUM(effect.amount) > 0 AND NOT ` + sqlfrag.OwnSpend("chain_tx", "effect.chain_asset_id") + `))`)
 	case "payout", "sweep":
-		role := map[string]models.ProjectTransactionSource{
-			"payout": models.ProjectTransactionSourceWithdrawal, "sweep": models.ProjectTransactionSourceSweep,
+		role := map[string]models.LedgerTransactionSource{
+			"payout": models.LedgerTransactionSourceWithdrawal, "sweep": models.LedgerTransactionSourceSweep,
 		}[query.Type]
 		dbQuery = dbQuery.Where(`EXISTS (
 			SELECT 1
-			FROM project_chain_transaction_roles AS type_visibility
+			FROM ledger_chain_transaction_roles AS type_visibility
 			WHERE type_visibility.chain_transaction_id = chain_tx.id
 			  AND type_visibility.blockchain_id = chain_tx.blockchain_id
 			  AND type_visibility.role = ?
@@ -1048,7 +1048,7 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 	// event of the network, and joined effects read every event of an airdrop once per deposit wallet.
 	movement := `
 		WITH listed AS MATERIALIZED (SELECT unnest(?::uuid[]) AS id),
-		project_movement AS (
+		ledger_movement AS (
 			SELECT event.chain_transaction_id AS chain_transaction_id,
 			       effect.chain_asset_id AS chain_asset_id,
 			       effect.amount AS amount,
@@ -1178,7 +1178,7 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 	}
 	if err := s.db.WithContext(ctx).Raw(movement+`, credited AS MATERIALIZED (
 		     SELECT chain_transaction_id, deposit_wallet_id, external_id, chain_asset_id, SUM(amount) AS amount
-		       FROM project_movement
+		       FROM ledger_movement
 		      WHERE deposit_wallet_id IS NOT NULL
 		      GROUP BY chain_transaction_id, deposit_wallet_id, external_id, chain_asset_id
 		     HAVING SUM(amount) > 0
@@ -1192,7 +1192,7 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 		  FROM (
 		       SELECT 'moved' AS part, chain_transaction_id, chain_asset_id, SUM(amount) AS amount,
 		              NULL::uuid AS wallet_id, NULL AS external_id
-		         FROM project_movement
+		         FROM ledger_movement
 		        GROUP BY chain_transaction_id, chain_asset_id
 		       UNION ALL
 		       SELECT 'credited', chain_transaction_id, chain_asset_id, amount, deposit_wallet_id, external_id FROM credited
@@ -1255,9 +1255,9 @@ func (s *SQLExternalAPIStore) GetTransaction(ctx context.Context, id uuid.UUID) 
 	result := externalTransactionQuery(s.db.WithContext(ctx)).
 		Where(`chain_tx.id = ? AND EXISTS (
 			SELECT 1
-			FROM project_chain_transaction_roles AS project_visibility
-			WHERE project_visibility.chain_transaction_id = chain_tx.id
-			  AND project_visibility.blockchain_id = chain_tx.blockchain_id
+			FROM ledger_chain_transaction_roles AS ledger_visibility
+			WHERE ledger_visibility.chain_transaction_id = chain_tx.id
+			  AND ledger_visibility.blockchain_id = chain_tx.blockchain_id
 		)`, id).
 		Limit(1).Scan(&record)
 	if result.Error != nil {
@@ -1273,7 +1273,7 @@ func (s *SQLExternalAPIStore) GetTransaction(ctx context.Context, id uuid.UUID) 
 }
 
 // withdrawals.last_error of a claim handed back, its attempt refunded, because the network's node or scanner could not
-// serve it, or a stop or the cycle's deadline cut its signing; protect_withdrawal_lease_fence's refund list names each.
+// serve it, or a stop or the cycle's deadline cut its signing; the table withdrawal_refund_codes names each.
 var networkBackPressureCodes = []string{
 	"rpc_estimate_failed", "reference_block_unavailable", "blockhash_unavailable", "destination_token_account_unknown",
 	"trust_line_unavailable", outbound.CheckpointUnavailableCode, "send_outcome_unknown", "node_not_ready",
@@ -1316,7 +1316,7 @@ var withdrawalWaitingReason = `CASE WHEN withdrawal.status = 'queued' THEN CASE
 	THEN 'treasury_underfunded'
 	-- An EVM treasury sends one transaction at a time: another payout's, or a sweep's top-up.
 	WHEN EXISTS (
-	    SELECT 1 FROM active_evm_address_lanes AS lane
+	    SELECT 1 FROM active_address_lanes AS lane
 	      JOIN chain_signer_bindings AS treasury
 	        ON treasury.blockchain_id = lane.blockchain_id AND lane.address = lower(treasury.main_address)
 	      JOIN chain_runtime_identities AS runtime
@@ -1531,7 +1531,7 @@ func (s *SQLExternalAPIStore) CreateDepositWallet(ctx context.Context, claim Ide
 	if params.NetworkID == uuid.Nil || params.ExternalID == "" || params.RequestedBy == "" {
 		return StoredCommandResponse{}, fmt.Errorf("%w: wallet fields are required", ErrExternalAPIInvalid)
 	}
-	// Characters, as varchar(255) and the spec's maxLength count them.
+	// Characters, as ck_deposit_wallets_external_id_length and the spec's maxLength count them.
 	if utf8.RuneCountInString(params.ExternalID) > 255 || len(params.RequestedBy) > 255 {
 		return StoredCommandResponse{}, fmt.Errorf("%w: wallet field exceeds maximum length", ErrExternalAPIInvalid)
 	}
@@ -2339,7 +2339,7 @@ func externalTransactionQuery(db *gorm.DB) *gorm.DB {
 		chain_tx.tx_hash,
 		COALESCE((
 			SELECT string_agg(role_visibility.role::text, ',')
-			FROM project_chain_transaction_roles AS role_visibility
+			FROM ledger_chain_transaction_roles AS role_visibility
 			WHERE role_visibility.chain_transaction_id = chain_tx.id
 			  AND role_visibility.blockchain_id = chain_tx.blockchain_id
 		), '') AS roles_csv,
@@ -2361,9 +2361,9 @@ func externalTransactionQuery(db *gorm.DB) *gorm.DB {
 // The TransactionTypes a record is, from its roles: a payment once an event named its credits, or while they name a
 // customer.
 func (record *ExternalTransactionRecord) hydrateTypes() error {
-	roles := map[models.ProjectTransactionSource]bool{}
+	roles := map[models.LedgerTransactionSource]bool{}
 	for part := range strings.SplitSeq(record.RolesCSV, ",") {
-		if role := models.ProjectTransactionSource(part); role.Valid() {
+		if role := models.LedgerTransactionSource(part); role.Valid() {
 			roles[role] = true
 		} else if part != "" {
 			return fmt.Errorf("transaction visibility has invalid role %q", part)
@@ -2372,8 +2372,8 @@ func (record *ExternalTransactionRecord) hydrateTypes() error {
 	record.Types = make([]string, 0, len(TransactionTypes))
 	for index, is := range []bool{
 		record.Announced || len(record.Credits) > 0,
-		roles[models.ProjectTransactionSourceWithdrawal],
-		roles[models.ProjectTransactionSourceSweep],
+		roles[models.LedgerTransactionSourceWithdrawal],
+		roles[models.LedgerTransactionSourceSweep],
 	} {
 		if is {
 			record.Types = append(record.Types, TransactionTypes[index])

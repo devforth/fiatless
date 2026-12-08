@@ -42,7 +42,7 @@ type fakePublicAPIStore struct {
 	networks          []repositories.ExternalNetworkRecord
 	assets            []repositories.ExternalAssetRecord
 	wallets           []repositories.DepositWalletRecord
-	balances          []repositories.ExternalProjectBalanceRecord
+	balances          []repositories.ExternalLedgerBalanceRecord
 	balanceNetworkIDs []uuid.UUID
 	transactions      []repositories.ExternalTransactionRecord
 	wallet            *repositories.DepositWalletRecord
@@ -136,14 +136,14 @@ func (s *fakePublicAPIStore) GetDepositWallet(_ context.Context, id uuid.UUID) (
 	return s.wallet, s.err
 }
 
-func (s *fakePublicAPIStore) GetProjectBalances(_ context.Context, networkID uuid.UUID) ([]repositories.ExternalProjectBalanceRecord, error) {
-	s.record("GetProjectBalances")
+func (s *fakePublicAPIStore) GetLedgerBalances(_ context.Context, networkID uuid.UUID) ([]repositories.ExternalLedgerBalanceRecord, error) {
+	s.record("GetLedgerBalances")
 	s.balanceNetworkIDs = append(s.balanceNetworkIDs, networkID)
 	return s.balances, s.err
 }
 
-func (s *fakePublicAPIStore) GetAllProjectBalances(context.Context) ([]repositories.ExternalProjectBalanceRecord, error) {
-	s.record("GetAllProjectBalances")
+func (s *fakePublicAPIStore) GetAllLedgerBalances(context.Context) ([]repositories.ExternalLedgerBalanceRecord, error) {
+	s.record("GetAllLedgerBalances")
 	return s.balances, s.err
 }
 
@@ -312,7 +312,7 @@ func TestPublicAPIReachesExactlyTheExpectedStoreCalls(t *testing.T) {
 		{name: "get wallet", operationID: "getWallet", methodName: "GetDepositWallet", handler: func(h *Handler) apiHandler { return h.GetWallet }, request: func() *http.Request {
 			return pathRequest(http.MethodGet, "/api/v1/wallets/"+resourceID.String(), resourceID)
 		}, wantStatus: http.StatusOK},
-		{name: "list balances", operationID: "listBalances", methodName: "GetProjectBalances", handler: func(h *Handler) apiHandler { return h.ListBalances }, request: func() *http.Request {
+		{name: "list balances", operationID: "listBalances", methodName: "GetLedgerBalances", handler: func(h *Handler) apiHandler { return h.ListBalances }, request: func() *http.Request {
 			return httptest.NewRequest(http.MethodGet, "/api/v1/balances?network="+networkID.String(), nil)
 		}, wantStatus: http.StatusOK},
 		{name: "list transactions", operationID: "listTransactions", methodName: "ListTransactions", handler: func(h *Handler) apiHandler { return h.ListTransactions }, request: func() *http.Request { return httptest.NewRequest(http.MethodGet, "/api/v1/transactions", nil) }, wantStatus: http.StatusOK},
@@ -399,7 +399,7 @@ func TestPublicAPIReachesExactlyTheExpectedStoreCalls(t *testing.T) {
 				wallet:       &wallet,
 				transactions: []repositories.ExternalTransactionRecord{transaction},
 				transaction:  &transaction,
-				balances: []repositories.ExternalProjectBalanceRecord{{
+				balances: []repositories.ExternalLedgerBalanceRecord{{
 					NetworkID: networkID, Network: "bitcoin", ChainAssetID: assetID, Asset: "btc",
 					Confirmed: testutil.MustParseExactAmount("2"), Held: testutil.MustParseExactAmount("0.5"),
 					Available: testutil.MustParseExactAmount("1.5"), Spendable: true,
@@ -465,11 +465,11 @@ func TestPublicAPIReachesExactlyTheExpectedStoreCalls(t *testing.T) {
 }
 
 // Also: selected by network, answered with that network, and never per wallet.
-func TestPublicAPIProjectBalancesStayExactAndOrdered(t *testing.T) {
+func TestPublicAPILedgerBalancesStayExactAndOrdered(t *testing.T) {
 	networkID := uuid.MustParse("30000000-0000-0000-0000-000000000003")
 	assetA := uuid.MustParse("40000000-0000-0000-0000-000000000004")
 	assetB := uuid.MustParse("50000000-0000-0000-0000-000000000005")
-	store := &fakePublicAPIStore{balances: []repositories.ExternalProjectBalanceRecord{
+	store := &fakePublicAPIStore{balances: []repositories.ExternalLedgerBalanceRecord{
 		{
 			NetworkID: networkID, ChainAssetID: assetA,
 			Confirmed: testutil.MustParseExactAmount("90071992547409931234567890.123456789"),
@@ -500,7 +500,7 @@ func TestPublicAPIProjectBalancesStayExactAndOrdered(t *testing.T) {
 		t.Fatalf("balances = %#v", document["data"])
 	}
 	if _, present := balances[0].(map[string]any)["wallet_id"]; present {
-		t.Fatal("project balances must not carry a wallet_id; the v1 wallet-scoped contract was removed")
+		t.Fatal("ledger balances must not carry a wallet_id; the v1 wallet-scoped contract was removed")
 	}
 	first := balances[0].(map[string]any)
 	if first["network_id"] != networkID.String() || first["asset_id"] != assetA.String() ||
@@ -527,7 +527,7 @@ func TestPublicAPIProjectBalancesStayExactAndOrdered(t *testing.T) {
 	allRequest := httptest.NewRequest(http.MethodGet, "/api/v1/balances", nil)
 	all := &fakePublicAPIStore{balances: store.balances}
 	allResponse := execute(t, newTestHandler(all).ListBalances, withPublicAPIPrincipal(t, allRequest))
-	if allResponse.Code != http.StatusOK || !reflect.DeepEqual(all.calls, []string{"GetAllProjectBalances"}) {
+	if allResponse.Code != http.StatusOK || !reflect.DeepEqual(all.calls, []string{"GetAllLedgerBalances"}) {
 		t.Fatalf("GET /balances status=%d calls=%v body=%s", allResponse.Code, all.calls, allResponse.Body.String())
 	}
 	if rows, ok := decodeJSONDocument(t, allResponse)["data"].([]any); !ok || len(rows) != 2 {

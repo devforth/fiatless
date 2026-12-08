@@ -91,7 +91,7 @@ func TestConfirmationWorkerCountProgressSettlementAndReorgReversal(t *testing.T)
 		t.Fatalf("partial confirmation snapshot = %#v", transaction)
 	}
 	var earlyPostings int64
-	if err := db.Model(&models.ProjectAssetPosting{}).Count(&earlyPostings).Error; err != nil {
+	if err := db.Model(&models.LedgerPosting{}).Count(&earlyPostings).Error; err != nil {
 		t.Fatal(err)
 	}
 	if earlyPostings != 0 {
@@ -118,11 +118,11 @@ func TestConfirmationWorkerCountProgressSettlementAndReorgReversal(t *testing.T)
 	if event.Status != models.ChainEventStatusCanonical || event.Finality != models.ChainFinalityConfirmed {
 		t.Fatalf("confirmed event finality = %s/%s", event.Status, event.Finality)
 	}
-	var postings []models.ProjectAssetPosting
+	var postings []models.LedgerPosting
 	if err := db.Order("created_at, id").Find(&postings).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(postings) != 1 || postings[0].Direction != models.ProjectAssetPostingDirectionCredit ||
+	if len(postings) != 1 || postings[0].Direction != models.LedgerPostingDirectionCredit ||
 		postings[0].Amount.String() != "2" || !postings[0].EffectiveAt.Equal(oldEventTime) {
 		t.Fatalf("confirmed exact postings = %#v", postings)
 	}
@@ -153,15 +153,15 @@ func TestConfirmationWorkerCountProgressSettlementAndReorgReversal(t *testing.T)
 	if err := db.Order("created_at, id").Find(&postings).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(postings) != 2 || postings[1].SourceType != models.ProjectAssetPostingSourceReversal ||
-		postings[1].Direction != models.ProjectAssetPostingDirectionDebit || postings[1].Amount.String() != "2" ||
+	if len(postings) != 2 || postings[1].SourceType != models.LedgerPostingSourceReversal ||
+		postings[1].Direction != models.LedgerPostingDirectionDebit || postings[1].Amount.String() != "2" ||
 		postings[1].ReversesPostingID == nil || *postings[1].ReversesPostingID != postings[0].ID {
 		t.Fatalf("reorg reversal postings = %#v", postings)
 	}
 	var balance string
 	if err := db.Raw(`
 		SELECT COALESCE(SUM(CASE WHEN direction = 'credit' THEN amount ELSE -amount END), 0)::text
-		FROM project_asset_postings WHERE chain_asset_id = ?
+		FROM ledger_postings WHERE chain_asset_id = ?
 	`, network.assetID).Scan(&balance).Error; err != nil {
 		t.Fatal(err)
 	}

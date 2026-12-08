@@ -27,7 +27,7 @@ measured against:
 
 | Class | RPO | RTO |
 | --- | --- | --- |
-| Money state (`project_asset_postings`, `withdrawals`, `chain_effects`, reservations) | **0 committed transactions** | 1 hour |
+| Money state (`ledger_postings`, `withdrawals`, `chain_effects`, reservations) | **0 committed transactions** | 1 hour |
 | Full database | ≤ 5 minutes | 4 hours |
 | Operator and admin state | ≤ 5 minutes | 4 hours |
 
@@ -437,7 +437,7 @@ statistics as the schema owner
      JOIN blockchains AS network ON network.id = runtime.blockchain_id
      JOIN chains AS family ON family.id = network.chain_id AND family.is_active
     WHERE hold.accepted_at IS NULL
-      AND NOT EXISTS (SELECT 1 FROM recovery_nonce_readings AS reading
+      AND NOT EXISTS (SELECT 1 FROM recovery_send_readings AS reading
                        WHERE reading.hold_id = hold.id AND reading.blockchain_id = network.id)
       AND NOT EXISTS (SELECT 1 FROM evm_treasury_nonce_drifts AS drift
                        WHERE drift.blockchain_id = network.id AND drift.observed_at > hold.opened_at)

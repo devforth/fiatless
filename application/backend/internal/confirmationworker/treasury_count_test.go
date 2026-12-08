@@ -98,7 +98,7 @@ func (f *treasuryFixture) adjustments(t *testing.T, asset uuid.UUID) []string {
 	var rows []string
 	if err := f.db.Raw(`
 		SELECT posting.direction || ' ' || trim_scale(posting.amount)::text || ' at ' || count.position
-		  FROM project_asset_postings AS posting
+		  FROM ledger_postings AS posting
 		  JOIN treasury_counts AS count ON count.posting_id = posting.id
 		 WHERE posting.chain_asset_id = ? AND posting.source_type = 'operator_adjustment'
 		 ORDER BY count.position`, asset).Scan(&rows).Error; err != nil {
@@ -762,13 +762,13 @@ func TestTheBranchWaitsForACountAndReadsItsPin(t *testing.T) {
 	for _, statement := range []string{
 		`INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
 		 VALUES (@audit, 'admin_user', 'operator:test', 'treasury.count', 'chain_asset', 'x', clock_timestamp())`,
-		`INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id) VALUES (gen_random_uuid(), @network, @asset)`,
-		`INSERT INTO project_asset_postings (id, project_asset_account_id, blockchain_id, chain_asset_id, direction,
+		`INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id) VALUES (gen_random_uuid(), @network, @asset)`,
+		`INSERT INTO ledger_postings (id, ledger_account_id, blockchain_id, chain_asset_id, direction,
 		     amount, role, source_type, audit_event_id, created_by, effective_at)
 		 SELECT @posting, account.id, @network, @asset, 'credit', 5, 'adjustment', 'operator_adjustment', @audit,
 		        'operator:test', clock_timestamp()
-		   FROM project_asset_accounts account WHERE account.chain_asset_id = @asset`,
-		`INSERT INTO treasury_counts (blockchain_id, chain_asset_id, position, treasury_custody, counted, gap, posting_id,
+		   FROM ledger_accounts account WHERE account.chain_asset_id = @asset`,
+		`INSERT INTO treasury_counts (blockchain_id, chain_asset_id, position, custody_balance, counted, gap, posting_id,
 		     audit_event_id, console_audit_event_id, reason, created_by)
 		 VALUES (@network, @asset, 70, 5, 0, 5, @posting, @audit, @console, 'counted by hand', 'owner@example.test')`,
 	} {

@@ -44,7 +44,7 @@ type plannerSeed struct {
 	tokenStandard                                          models.AssetStandard
 	tokenDecimals                                          int
 	address                                                func(int) string
-	// What the project's native account holds; "1000" when empty.
+	// What the ledger's native account holds; "1000" when empty.
 	fund string
 }
 
@@ -91,7 +91,7 @@ type plannerFixture struct {
 }
 
 // A network ready for its sweeps: provisioned, its treasury bound, a healthy scanner one block past the confirmed one,
-// a native policy (and a token one), and native funds the project can hold fees from.
+// a native policy (and a token one), and native funds the ledger can hold fees from.
 func newPlannerFixture(t *testing.T, seed plannerSeed) *plannerFixture {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
@@ -210,7 +210,7 @@ func (f *plannerFixture) hash(t *testing.T, spell func(chainhash.Protocol, strin
 func (f *plannerFixture) policy(t *testing.T, asset uuid.UUID, minimum, retain string) {
 	t.Helper()
 	testutil.MustExec(t, f.db, `
-		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount, created_by,
+		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount, changed_by,
 		       change_reason)
 		VALUES (?, ?, ?::numeric, ?::numeric, 'planner-test', 'test')
 		ON CONFLICT (chain_asset_id) DO UPDATE
@@ -218,25 +218,25 @@ func (f *plannerFixture) policy(t *testing.T, asset uuid.UUID, minimum, retain s
 		asset, f.network, minimum, retain)
 }
 
-// The project's native account, posted by an operator: what every plan's fees and top-up come out of.
+// The ledger's native account, posted by an operator: what every plan's fees and top-up come out of.
 func (f *plannerFixture) fund(t *testing.T, amount string) {
 	t.Helper()
 	account, audit := uuid.New(), uuid.New()
 	testutil.MustExec(t, f.db, `
-		INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id, status, metadata)
+		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status, metadata)
 		VALUES (?, ?, ?, 'active', '{"planner_test":true}'::jsonb)
 		ON CONFLICT DO NOTHING`, account, f.network, f.native)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at,
 		       created_at)
-		VALUES (?, 'system', 'planner-test', 'planner.balance.seed', 'project_asset_account', ?, '{}'::jsonb, now(), now())`,
+		VALUES (?, 'system', 'planner-test', 'planner.balance.seed', 'ledger_account', ?, '{}'::jsonb, now(), now())`,
 		audit, account.String())
 	testutil.MustExec(t, f.db, `
-		INSERT INTO project_asset_postings (id, project_asset_account_id, blockchain_id, chain_asset_id, direction,
+		INSERT INTO ledger_postings (id, ledger_account_id, blockchain_id, chain_asset_id, direction,
 		       amount, role, source_type, audit_event_id, created_by, effective_at, created_at)
 		SELECT ?, account.id, ?, ?, 'credit', ?::numeric, 'adjustment', 'operator_adjustment', ?, 'planner-test',
 		       now(), now()
-		  FROM project_asset_accounts AS account WHERE account.blockchain_id = ? AND account.chain_asset_id = ?`,
+		  FROM ledger_accounts AS account WHERE account.blockchain_id = ? AND account.chain_asset_id = ?`,
 		uuid.New(), f.network, f.native, amount, audit, f.network, f.native)
 }
 
@@ -246,7 +246,7 @@ func (f *plannerFixture) wallet(t *testing.T, assets ...uuid.UUID) (uuid.UUID, s
 	f.wallets++
 	address, row, deposit := f.seed.address(f.wallets), uuid.New(), uuid.New()
 	testutil.MustExec(t, f.db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, now(), now())`, row, address, f.meta, f.wallets, fmt.Sprintf("m/%d", f.wallets))
 	testutil.MustExec(t, f.db, `
 		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id,

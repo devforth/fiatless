@@ -141,7 +141,7 @@ func nativeCharged(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) string {
 	if err := db.Raw(`
 		SELECT trim_scale(COALESCE(sum(CASE posting.direction WHEN 'debit' THEN posting.amount
 		                                                        ELSE -posting.amount END), 0))::text
-		  FROM project_asset_postings AS posting
+		  FROM ledger_postings AS posting
 		  JOIN chain_assets AS native ON native.id = posting.chain_asset_id AND native.standard = 'native'
 		  JOIN withdrawals AS withdrawal ON withdrawal.id = ? AND withdrawal.blockchain_id = native.blockchain_id
 		 WHERE posting.source_type <> 'operator_adjustment'`, withdrawalID).Row().Scan(&charged); err != nil {
@@ -194,7 +194,7 @@ func seedTreasuryWalletOf(t *testing.T, db *gorm.DB, transactionID uuid.UUID, de
 		INSERT INTO wallet_meta (id, blockchain_id)
 		SELECT ?, blockchain_id FROM chain_transactions WHERE id = ?`, metaID, transactionID)
 	mustExec(t, db, `
-		INSERT INTO wallets (id, address, meta_id, "index", derivation_path, created_at, updated_at)
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		SELECT ?, sender_address, ?, 0, ?, now(), now() FROM chain_transactions WHERE id = ?`,
 		uuid.New(), metaID, derivationPath, transactionID)
 }

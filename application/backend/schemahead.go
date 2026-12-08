@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// The whole directory, its definitions/ too once there are any; all: keeps a name that starts with _ or a dot.
+// The whole directory, definitions/ included; all: keeps a name that starts with _ or a dot.
 //
 //go:embed all:migrations
 var migrationFiles embed.FS

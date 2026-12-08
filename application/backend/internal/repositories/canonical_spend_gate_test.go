@@ -57,7 +57,7 @@ func (f spendGateFixture) reserve() error {
 	return f.db.Exec(`
 		INSERT INTO withdrawal_reservations (
 			id, withdrawal_id, blockchain_id, chain_asset_id,
-			project_asset_account_id, purpose, amount, status,
+			ledger_account_id, purpose, amount, status,
 			reservation_token, withdrawal_fencing_token, reserved_by,
 			created_at, updated_at
 		) VALUES (
@@ -279,9 +279,9 @@ func TestSpendGateRefusesANetworkNothingScans(t *testing.T) {
 			VerifiedPosition: &verifiedPosition,
 			Verification:     datatypes.JSON([]byte(`{"source":"spend-gate-test"}`)),
 		},
-		&models.ProjectAssetAccount{
+		&models.LedgerAccount{
 			ID: accountID, BlockchainID: blockchainID,
-			ChainAssetID: assetID, Status: models.ProjectAssetAccountStatusActive,
+			ChainAssetID: assetID, Status: models.LedgerAccountStatusActive,
 			Metadata: datatypes.JSON([]byte(`{"spend_gate_test":true}`)),
 		},
 	}

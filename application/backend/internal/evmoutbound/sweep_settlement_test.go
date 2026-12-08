@@ -84,12 +84,12 @@ func (f *sweepFixture) land(
 		"fee", 0)
 	if posted {
 		testutil.MustExec(t, f.db, `
-			INSERT INTO project_asset_postings (
-				id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
+			INSERT INTO ledger_postings (
+				id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 				source_type, chain_effect_id, created_by, effective_at, created_at)
 			SELECT ?, account.id, account.blockchain_id, account.chain_asset_id, 'debit', ?::numeric,
 			       'network_fee', 'chain_effect', ?, 'evm-sweep-test', now(), now()
-			  FROM project_asset_accounts AS account WHERE account.blockchain_id = ? AND account.chain_asset_id = ?`,
+			  FROM ledger_accounts AS account WHERE account.blockchain_id = ? AND account.chain_asset_id = ?`,
 			uuid.New(), feeText, feeEffect, f.blockchainID, f.nativeAssetID)
 	}
 	return transactionID
@@ -128,11 +128,11 @@ func (f *sweepFixture) ledgerTrail(t *testing.T, withdrawalID, transactionID uui
 	t.Helper()
 	var trail string
 	if err := f.db.Raw(`
-		SELECT (SELECT count(*) FROM project_asset_postings WHERE withdrawal_id = ?) || '/' ||
+		SELECT (SELECT count(*) FROM ledger_postings WHERE withdrawal_id = ?) || '/' ||
 		       COALESCE((SELECT string_agg(purpose || ':' || status || ':' || COALESCE(release_reason_code, '-'), ','
 		                                   ORDER BY purpose)
 		                   FROM withdrawal_reservations WHERE withdrawal_id = ?), '-') || '/' ||
-		       COALESCE((SELECT string_agg(role, ',' ORDER BY role) FROM project_chain_transaction_roles
+		       COALESCE((SELECT string_agg(role, ',' ORDER BY role) FROM ledger_chain_transaction_roles
 		                  WHERE chain_transaction_id = ?), '-')`,
 		withdrawalID, withdrawalID, transactionID).Scan(&trail).Error; err != nil {
 		t.Fatal(err)
@@ -164,15 +164,15 @@ func TestASweepSettlesWithoutAPostingOnceItsFeeIsPosted(t *testing.T) {
 				t.Fatalf("a sweep waiting for its fee's posting headed the queue again: %+v %v", result, err)
 			}
 			testutil.MustExec(t, f.db, `
-				INSERT INTO project_asset_postings (
-					id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
+				INSERT INTO ledger_postings (
+					id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 					source_type, chain_effect_id, created_by, effective_at, created_at)
 				SELECT gen_random_uuid(), account.id, account.blockchain_id, account.chain_asset_id, 'debit',
 				       abs(effect.amount), 'network_fee', 'chain_effect', effect.id,
 				       'evm-sweep-test', now(), now()
 				  FROM chain_effects AS effect
 				  JOIN chain_events AS event ON event.id = effect.event_id
-				  JOIN project_asset_accounts AS account
+				  JOIN ledger_accounts AS account
 				    ON account.blockchain_id = effect.blockchain_id AND account.chain_asset_id = effect.chain_asset_id
 				 WHERE event.chain_transaction_id = ? AND effect.kind = 'fee'`, transactionID)
 

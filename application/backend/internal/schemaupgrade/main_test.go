@@ -1,3 +1,5 @@
+// Package schemaupgrade tests the schema's live rules as the console and the lanes meet them: views, triggers, kept
+// totals and grants.
 package schemaupgrade
 
 import (

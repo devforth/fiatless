@@ -103,7 +103,7 @@ func TestABitcoinPayoutThatLosesCoinRacesToAnotherReplicaKeepsItsAttempts(t *tes
 		mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = clock_timestamp() WHERE id = ?`, payout)
 		wg.Add(1)
 		go func() { defer wg.Done(); errB = replicaB.ProcessNext(ctx) }()
-		// B claimed the payout and waits on the project account row A's signing holds.
+		// B claimed the payout and waits on the ledger account row A's signing holds.
 		f.waitFor(t, "replica B's claim", `SELECT status FROM withdrawals WHERE id = ?`, "signing", payout)
 		// This database's waits only: a suite sharing the server has its own.
 		f.waitFor(t, "replica B's lock wait", `

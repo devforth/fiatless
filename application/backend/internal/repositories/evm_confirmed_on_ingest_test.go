@@ -137,7 +137,7 @@ func TestATokenPayoutThatMovedNothingIsNotReadAsPaid(t *testing.T) {
 			f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
 			payouts := f.payoutWorker(t)
 			f.world.credit(1, sweepTreasuryAddress, true, big.NewInt(5_000_000))
-			var account models.ProjectAssetAccount
+			var account models.LedgerAccount
 			if err := f.db.Where("chain_asset_id = ?", f.asset.TokenAssetID).First(&account).Error; err != nil {
 				t.Fatal(err)
 			}
@@ -258,7 +258,7 @@ func TestAPayoutLinkedWhereTheInstallCannotSeeItIsNotClaimedLate(t *testing.T) {
 		t.Fatalf("premise: the lane left the payout %s", got)
 	}
 	id := f.transactionID(t, f.sentHashes()[0])
-	for _, table := range []string{"project_chain_transaction_roles"} {
+	for _, table := range []string{"ledger_chain_transaction_roles"} {
 		testutil.WithTriggersDisabled(t, f.db, table, func(tx *gorm.DB) {
 			testutil.MustExec(t, tx, `DELETE FROM `+table+` WHERE chain_transaction_id = ?`, id)
 		})
@@ -300,7 +300,7 @@ func TestAPayoutToACustomerAddressIsNoPayment(t *testing.T) {
 			f.confirmOnIngest(t, scanner, drainRequired)
 			id := f.transactionID(t, f.sentHashes()[0])
 			if credits := f.scalar(t, `
-				SELECT count(*) FROM project_asset_postings AS posting
+				SELECT count(*) FROM ledger_postings AS posting
 				  JOIN chain_effects AS effect ON effect.id = posting.chain_effect_id
 				  JOIN chain_events AS event ON event.id = effect.event_id
 				 WHERE event.chain_transaction_id = ? AND effect.wallet_id = ?`, id, *f.tokenWallet.WalletID); credits != 1 {
@@ -481,7 +481,7 @@ func (f *drainFixture) queuePayoutTo(t *testing.T, asset uuid.UUID, amount, dest
 	t.Helper()
 	if asset == f.asset.TokenAssetID {
 		f.world.credit(1, sweepTreasuryAddress, true, big.NewInt(5_000_000))
-		var account models.ProjectAssetAccount
+		var account models.LedgerAccount
 		if err := f.db.Where("chain_asset_id = ?", asset).First(&account).Error; err != nil {
 			t.Fatal(err)
 		}

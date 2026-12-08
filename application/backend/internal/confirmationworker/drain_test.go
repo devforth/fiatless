@@ -111,7 +111,7 @@ func TestDrainPropagatesOperationalError(t *testing.T) {
 func TestDrainParksAFailedTransactionAndKeepsGoing(t *testing.T) {
 	t.Parallel()
 	stuck := uuid.New()
-	failure := &TransactionError{TransactionID: stuck, Err: errors.New("project asset account is closed")}
+	failure := &TransactionError{TransactionID: stuck, Err: errors.New("ledger account is closed")}
 	runner := &scriptedRunner{errors: []error{failure, nil, ErrNoTransaction}}
 
 	result, err := Drain(context.Background(), runner, uuid.New(), "live", 10)
@@ -136,7 +136,7 @@ func TestDrainParksAFailedTransactionAndKeepsGoing(t *testing.T) {
 
 // A write may outlast its run: a run that confirmed something did its work however its time ran out.
 func TestDrainCountsARunThatConfirmedAndRanOutOfTimeAsDone(t *testing.T) {
-	stuck := &TransactionError{TransactionID: uuid.New(), Err: errors.New("project asset account is closed")}
+	stuck := &TransactionError{TransactionID: uuid.New(), Err: errors.New("ledger account is closed")}
 	for _, test := range []struct {
 		name   string
 		errors []error

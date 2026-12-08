@@ -54,7 +54,7 @@ func TestATecClassXRPLResultDoesNotPay(t *testing.T) {
 		   AND release_reason_code = 'protocol_execution_failed'
 		   AND settlement_posting_id IS NULL
 	`, f.withdrawalID); got != "1" {
-		t.Fatal("the principal hold was not released back to the project")
+		t.Fatal("the principal hold was not released back to the ledger")
 	}
 	if got := f.scalar(t, `
 		SELECT count(*)::text FROM withdrawal_reservations
@@ -70,13 +70,13 @@ func TestATecClassXRPLResultDoesNotPay(t *testing.T) {
 	}
 
 	if got := f.scalar(t, `
-		SELECT count(*)::text FROM project_asset_postings
+		SELECT count(*)::text FROM ledger_postings
 		 WHERE withdrawal_id = ? AND role = 'principal'
 	`, f.withdrawalID); got != "0" {
 		t.Fatal("the customer was debited for a payment that delivered nothing")
 	}
 	postedFee, err := decimal.NewFromString(f.scalar(t, `
-		SELECT amount::text FROM project_asset_postings
+		SELECT amount::text FROM ledger_postings
 		 WHERE withdrawal_id = ? AND role = 'network_fee'
 	`, f.withdrawalID))
 	if err != nil {
@@ -91,12 +91,12 @@ func TestATecClassXRPLResultDoesNotPay(t *testing.T) {
 		SELECT (COALESCE(SUM(CASE WHEN direction = 'credit' THEN amount ELSE -amount END), 0)
 		      - COALESCE((
 		          SELECT SUM(hold.amount) FROM withdrawal_reservations AS hold
-		           WHERE hold.project_asset_account_id = posting.project_asset_account_id
+		           WHERE hold.ledger_account_id = posting.ledger_account_id
 		             AND hold.status = 'active'
 		        ), 0))::text
-		  FROM project_asset_postings AS posting
+		  FROM ledger_postings AS posting
 		 WHERE posting.chain_asset_id = ?
-		 GROUP BY posting.project_asset_account_id
+		 GROUP BY posting.ledger_account_id
 	`, f.assetID))
 	if err != nil {
 		t.Fatalf("read the spendable balance: %v", err)
@@ -139,7 +139,7 @@ func TestASuccessfulXRPLPaymentStillSettlesUnchanged(t *testing.T) {
 		t.Fatal("a successful settlement must consume both holds, releasing neither")
 	}
 	if got := f.scalar(t, `
-		SELECT count(*)::text FROM project_asset_postings
+		SELECT count(*)::text FROM ledger_postings
 		 WHERE withdrawal_id = ? AND role = 'principal' AND amount = 12.5
 	`, f.withdrawalID); got != "1" {
 		t.Fatal("a successful payment did not debit its principal")

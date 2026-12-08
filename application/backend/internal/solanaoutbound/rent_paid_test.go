@@ -107,10 +107,10 @@ func TestTwoTokenPayoutsToOneNewOwnerPostItsRentOnce(t *testing.T) {
 
 	// The schema holds the same line: no rent posts on the transaction that found the account open.
 	err := f.db.Exec(`
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount,
 			role, source_type, withdrawal_id, created_by, effective_at)
-		SELECT gen_random_uuid(), hold.project_asset_account_id, hold.blockchain_id, hold.chain_asset_id, 'debit',
+		SELECT gen_random_uuid(), hold.ledger_account_id, hold.blockchain_id, hold.chain_asset_id, 'debit',
 		       hold.amount, 'rent', 'withdrawal_settlement', hold.withdrawal_id, 'settler-1',
 		       clock_timestamp()
 		  FROM withdrawal_reservations AS hold

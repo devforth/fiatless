@@ -75,7 +75,7 @@ func newKindsFixture(t *testing.T) *kindsFixture {
 	for _, asset := range []uuid.UUID{f.native, f.token} {
 		testutil.MustExec(t, db, `
 			INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount,
-			       created_by, change_reason)
+			       changed_by, change_reason)
 			VALUES (?, ?, 0.000001, 0, 'kinds-test', 'test')`, asset, f.network)
 	}
 	block := uuid.New()
@@ -102,20 +102,20 @@ func kindsHash(number int64) string {
 	return strings.Repeat("0", 48) + hex.EncodeToString(big.NewInt(number).FillBytes(make([]byte, 8)))
 }
 
-// The project's account of the asset, 100 posted by an operator's adjustment.
+// The ledger's account of the asset, 100 posted by an operator's adjustment.
 func (f *kindsFixture) fund(t *testing.T, asset uuid.UUID) uuid.UUID {
 	t.Helper()
 	account, audit := uuid.New(), uuid.New()
 	testutil.MustExec(t, f.db, `
-		INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id, status, metadata)
+		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status, metadata)
 		VALUES (?, ?, ?, 'active', '{"kinds_test":true}'::jsonb)`, account, f.network, asset)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at, created_at)
-		VALUES (?, 'system', 'kinds-test', 'balance.seed', 'project_asset_account', ?, '{}'::jsonb, now(), now())`,
+		VALUES (?, 'system', 'kinds-test', 'balance.seed', 'ledger_account', ?, '{}'::jsonb, now(), now())`,
 		audit, account.String())
 	testutil.MustExec(t, f.db, `
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 			source_type, audit_event_id, created_by, effective_at, created_at
 		) VALUES (?, ?, ?, ?, 'credit', 100, 'adjustment', 'operator_adjustment', ?, 'kinds-test', now(), now())`,
 		uuid.New(), account, f.network, asset, audit)
@@ -365,8 +365,8 @@ func (f *kindsFixture) confirm(t *testing.T, txHash, payer, fee string, succeede
 func (f *kindsFixture) postFee(t *testing.T, transaction uuid.UUID) {
 	t.Helper()
 	testutil.MustExec(t, f.db, `
-		INSERT INTO project_asset_postings (
-			id, project_asset_account_id, blockchain_id, chain_asset_id, direction, amount, role,
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role,
 			source_type, chain_effect_id, created_by, effective_at, created_at
 		) SELECT gen_random_uuid(), ?, effect.blockchain_id, effect.chain_asset_id, 'debit', -effect.amount,
 		         'network_fee', 'chain_effect', effect.id, 'kinds-test', now(), now()

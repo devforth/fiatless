@@ -128,17 +128,17 @@ func (s *Store) selectAssets(ctx context.Context, claim pollClaim) ([]Asset, err
 		}
 		if err := tx.Raw(`
 			SELECT coin.code AS coin_code, coin.symbol,
-			       coin.meta->'rate_sources'->>?::text AS instrument
+			       coin.rate_sources->>?::text AS instrument
 			  FROM coins coin
-			 WHERE jsonb_typeof(coin.meta->'rate_sources'->?::text) = 'string'
-			   AND btrim(coin.meta->'rate_sources'->>?::text) <> ''
+			 WHERE jsonb_typeof(coin.rate_sources->?::text) = 'string'
+			   AND btrim(coin.rate_sources->>?::text) <> ''
 			   AND coin.code <> '' AND octet_length(coin.code) <= 128
 			   AND coin.code !~ '[[:space:][:cntrl:],]'
 			   AND NOT EXISTS (
 			       SELECT 1 FROM coins duplicate
 			        WHERE duplicate.id <> coin.id
-			          AND jsonb_typeof(duplicate.meta->'rate_sources'->?::text) = 'string'
-			          AND duplicate.meta->'rate_sources'->>?::text = coin.meta->'rate_sources'->>?::text
+			          AND jsonb_typeof(duplicate.rate_sources->?::text) = 'string'
+			          AND duplicate.rate_sources->>?::text = coin.rate_sources->>?::text
 			   )
 			 ORDER BY (?::text IS NULL OR coin.code COLLATE "C" > ?::text COLLATE "C") DESC,
 			          coin.code COLLATE "C"
@@ -237,14 +237,14 @@ func (s *Store) finish(ctx context.Context, claim pollClaim, observations []Obse
 		}
 		// FOR SHARE: a mapping edit must not race the final publication.
 		if err := tx.Raw(`
-			SELECT coin.id, coin.code, coin.meta->'rate_sources'->>?::text AS instrument
+			SELECT coin.id, coin.code, coin.rate_sources->>?::text AS instrument
 			  FROM coins coin WHERE coin.code IN ?
-			   AND jsonb_typeof(coin.meta->'rate_sources'->?::text) = 'string'
+			   AND jsonb_typeof(coin.rate_sources->?::text) = 'string'
 			   AND NOT EXISTS (
 			       SELECT 1 FROM coins duplicate
 			        WHERE duplicate.id <> coin.id
-			          AND jsonb_typeof(duplicate.meta->'rate_sources'->?::text) = 'string'
-			          AND duplicate.meta->'rate_sources'->>?::text = coin.meta->'rate_sources'->>?::text
+			          AND jsonb_typeof(duplicate.rate_sources->?::text) = 'string'
+			          AND duplicate.rate_sources->>?::text = coin.rate_sources->>?::text
 			   )
 			 ORDER BY coin.id FOR SHARE OF coin
 		`, claim.Provider, codes, claim.Provider, claim.Provider, claim.Provider, claim.Provider).Scan(&coins).Error; err != nil {

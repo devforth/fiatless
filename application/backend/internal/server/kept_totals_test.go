@@ -22,7 +22,7 @@ func keptTotalsNetwork(t *testing.T) (*gorm.DB, *moneyNetwork, uuid.UUID) {
 	t.Helper()
 	db, n := evmMoneyNetwork(t)
 	// The ledger account a posting would open; it holds no posting, so its kept total is none.
-	mustSeed(t, db, `INSERT INTO project_asset_accounts (id, blockchain_id, chain_asset_id) VALUES (gen_random_uuid(), ?, ?)`,
+	mustSeed(t, db, `INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id) VALUES (gen_random_uuid(), ?, ?)`,
 		n.blockchainID, n.assetID)
 	n.sweepPolicy(t)
 	n.deposit(t, n.depositWallet(t), time.Hour)
@@ -57,13 +57,13 @@ const networkAssets = `SELECT id FROM chain_assets WHERE blockchain_id = @networ
 
 func TestTheDriftGaugeCountsEveryKeptTotalThatPartsFromItsHistory(t *testing.T) {
 	for _, drift := range []struct{ kept, write, repair string }{
-		{"project_asset_account_balances",
-			`INSERT INTO project_asset_account_balances (project_asset_account_id, posted)
-			 SELECT id, 1 FROM project_asset_accounts WHERE blockchain_id = @network`,
-			`DELETE FROM project_asset_account_balances WHERE project_asset_account_id IN (
-			     SELECT id FROM project_asset_accounts WHERE blockchain_id = @network)`},
+		{"ledger_account_balances",
+			`INSERT INTO ledger_account_balances (ledger_account_id, posted)
+			 SELECT id, 1 FROM ledger_accounts WHERE blockchain_id = @network`,
+			`DELETE FROM ledger_account_balances WHERE ledger_account_id IN (
+			     SELECT id FROM ledger_accounts WHERE blockchain_id = @network)`},
 		{"chain_address_balances",
-			`INSERT INTO chain_address_balances (blockchain_id, chain_asset_id, address, confirmed)
+			`INSERT INTO chain_address_balances (blockchain_id, chain_asset_id, address, confirmed_amount)
 			 VALUES (@network, @asset, 'drifted', 1)`,
 			`DELETE FROM chain_address_balances WHERE blockchain_id = @network AND address = 'drifted'`},
 		{"treasury_posted_balances",
@@ -108,8 +108,8 @@ func TestTheDriftGaugeCountsEveryKeptTotalThatPartsFromItsHistory(t *testing.T) 
 			}
 			var rows int64
 			ofNetwork := map[string]string{
-				"project_asset_account_balances": `project_asset_account_id IN (
-				    SELECT id FROM project_asset_accounts WHERE blockchain_id = @network)`,
+				"ledger_account_balances": `ledger_account_id IN (
+				    SELECT id FROM ledger_accounts WHERE blockchain_id = @network)`,
 				"unswept_deposit_credits": `chain_asset_id IN (` + networkAssets + `)`}[drift.kept]
 			if ofNetwork == "" {
 				ofNetwork = `blockchain_id = @network`
