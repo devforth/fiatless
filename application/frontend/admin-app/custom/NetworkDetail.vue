@@ -50,9 +50,15 @@
             :empty="flowError || undefined" />
         </section>
 
-        <section v-if="lines.length || incidents.length || leftBehind.length" aria-labelledby="network-attention">
+        <section v-if="lines.length || incidents.length || leftBehind.length || planLines.length" aria-labelledby="network-attention">
           <h2 id="network-attention" class="sr-only">Needs attention</h2>
           <ul role="list" class="s-lines">
+            <AttentionLine v-for="plan in planLines" :key="plan.key" :what="plan.what" :short="plan.short" :detail="plan.detail" :href="plan.href">
+              <button v-if="mayCheckPlan" type="button" class="s-btn" :disabled="plan.asked || checking" @click="askPlan">
+                {{ plan.asked ? 'Check asked' : 'Check again' }}<span class="sr-only"> the node plan</span>
+              </button>
+              <p v-if="planError" role="alert" class="s-bad m-0">{{ planError }}</p>
+            </AttentionLine>
             <AttentionLine v-for="left in leftBehind" :key="left.key" :what="left.what" :detail="LEFT_BEHIND_STEP" />
             <AttentionLine v-for="line in lines" :key="line.key" :what="line.what" :short="line.short" :detail="line.detail" :href="line.href" :tone="line.tone">
               <a v-if="line.topUp" :href="`${CONSOLE_BASE_URL}${line.topUp}`" class="s-btn s-btn-primary">Top up</a>
@@ -181,7 +187,8 @@ import { blockchainExplorer } from "./blockchainExplorer";
 import { consoleCatalog } from "./catalogData";
 import { chainPosition, explorerAddressUrl, fundingNote, historyText, networkStatus, treasuryHistoryFailure, type ChainRow, type ConfirmationRule } from "./chainStatus";
 import { loadSweepAssets, type SweepState } from "./sweeps";
-import { consoleGet } from "./shared/api";
+import { consoleGet, consolePost } from "./shared/api";
+import { CHECK_PLAN_DOOR, checkPlanPath, readModeLine, readModesOf } from "./readModes";
 import { agoText, homeBalanceRows, treasurySeries, type AssetInfo, type Holding } from "./homeBalances";
 import { KEY_MISMATCH, assetFigures, attentionLines, confirmationsText, holding, lastBlock, lastSweepText, networkHero, networkMark, scannerText, sweepingText, sweepWaiting } from "./networkPage";
 import { flowChart, flowDays, flowPoints, type FlowRow } from "./flowBars";
@@ -193,7 +200,7 @@ import type { Incident } from "./treasuryIncidents";
 
 type Row = Record<string, any>;
 type Treasury = { wallet_id: string | null; address: string | null; explorer_url: string | null; chain_code: string | null };
-type Status = { checkpoints: ChainRow[]; history: ChainRow[]; lanes: ChainRow[] | null };
+type Status = { checkpoints: ChainRow[]; history: ChainRow[]; lanes: ChainRow[] | null; read_modes?: unknown };
 
 const route = useRoute();
 const core = useCoreStore();
@@ -321,6 +328,25 @@ const leftBehind = computed(() => (binding.value?.state === "bound" ? binding.va
   const symbol = custody.value?.assets.find((asset) => asset.asset_id === left.chain_asset_id)?.symbol ?? "";
   return { key: left.chain_asset_id, what: `${holding(left.amount, symbol)} left at the old treasury` };
 }));
+
+// A small node plan: what it leaves out, the docs section, and a door that asks the api to check the plan again.
+const planLines = computed(() => readModesOf(status.value?.read_modes)
+  .filter((mode) => mode.blockchain_id === id.value).map((mode) => readModeLine(mode, title.value)));
+const mayCheckPlan = computed(() => can(user.value, CHECK_PLAN_DOOR));
+const checking = ref(false);
+const planError = ref("");
+async function askPlan() {
+  checking.value = true;
+  planError.value = "";
+  try {
+    await consolePost(checkPlanPath(id.value));
+    await refresh("status");
+  } catch (cause) {
+    planError.value = cause instanceof Error ? cause.message : "Could not ask for a check.";
+  } finally {
+    checking.value = false;
+  }
+}
 
 const sweepNow = computed(() => maySweep.value && sweep.value?.opens_now === true);
 const waiting = computed(() => sweepWaiting(sweep.value, custody.value, rows.value));

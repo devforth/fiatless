@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { FLOW_SQL, flowWindow, initNetworksApi } from "./networks.js";
+import { FLOW_SQL, READ_MODES_SQL, flowWindow, initNetworksApi } from "./networks.js";
 import { CONSOLE_API_BASE } from "./fiatless.js";
 
 type Handler = (req: unknown, res: unknown) => Promise<void>;
@@ -12,31 +12,51 @@ function harness(query: (sql: string) => Promise<{ rows: Row[] }> = async () => 
   const routes = new Map<string, Handler>();
   const queried: Array<{ sql: string; params?: unknown[] }> = [];
   const authorized = new Set<Handler>();
+  const order: string[] = [];
+  const audited: Row[] = [];
   const app = {
     get: (path: string, handler: Handler) => {
       assert.ok(authorized.has(handler), `${path} bypassed AdminForth authorization`);
       routes.set(path, handler);
     },
+    post: (path: string, handler: Handler) => {
+      assert.ok(authorized.has(handler), `${path} bypassed AdminForth authorization`);
+      routes.set(`POST ${path}`, handler);
+    },
   };
   const admin = {
     express: { authorize: (handler: Handler) => { authorized.add(handler); return handler; } },
-    resource: () => ({ dataConnector: { client: { query: async (sql: string, params?: unknown[]) => {
-      queried.push({ sql, params });
-      return query(sql);
-    } } } }),
+    resource: (id: string) => id === "audit_events"
+      ? { create: async (row: Row) => { order.push("audit"); audited.push(row); return { ok: true }; } }
+      : { dataConnector: { client: { query: async (sql: string, params?: unknown[]) => {
+        order.push("query");
+        queried.push({ sql, params });
+        return query(sql);
+      } } } },
   };
   initNetworksApi(app as never, admin as never);
-  async function get(route: string, permissions: string[], params: Record<string, string> = {}, query: Row = {}) {
+  const respond = () => {
     const captured = { status: 200, body: {} as any, headers: {} as Record<string, string> };
     const res = {
       status(code: number) { captured.status = code; return res; },
       json(body: unknown) { captured.body = body; return res; },
       setHeader(key: string, value: string) { captured.headers[key] = value; return res; },
     };
+    return { captured, res };
+  };
+  async function get(route: string, permissions: string[], params: Record<string, string> = {}, query: Row = {}) {
+    const { captured, res } = respond();
     await routes.get(`${CONSOLE_API_BASE}/networks/${route}`)!({ adminUser: { permissions }, params, query }, res);
     return captured;
   }
-  return { get, queried };
+  async function post(route: string, permissions: string[], params: Record<string, string> = {}) {
+    const { captured, res } = respond();
+    const adminUser = { permissions, pk: "9f6c1d20-0000-4000-8000-000000000001",
+      dbUser: { id: "9f6c1d20-0000-4000-8000-000000000001", email: "ops@example.com", role: "operator" } };
+    await routes.get(`POST ${CONSOLE_API_BASE}/networks/${route}`)!({ adminUser, params, query: {}, body: {} }, res);
+    return captured;
+  }
+  return { get, post, queried, order, audited };
 }
 
 const READ = "custom:balances.read";
@@ -185,4 +205,46 @@ test("a network with no treasury answers empty, not an error", async () => {
   const reply = await harness().get(":networkId/treasury", ["*"], { networkId: NETWORK });
   assert.equal(reply.status, 200);
   assert.deepEqual(reply.body, { wallet_id: null, address: null, explorer_url: null, chain_code: null });
+});
+
+// A network its node's plan reads cheaply: the status read carries it, named, for the network page's warning.
+test("network status carries each network read on a small node plan", async () => {
+  const mode = { blockchain_id: NETWORK, network_name: "Tron", credits_per_second: 500, reason: "per_second_limit",
+    check_requested_at: null };
+  const h = harness(async (sql) => ({ rows: sql === READ_MODES_SQL ? [mode] : [] }));
+  const reply = await h.get("status", ["blockchains:list"]);
+  assert.equal(reply.status, 200);
+  assert.deepEqual(reply.body.read_modes, [mode]);
+  assert.match(READ_MODES_SQL, /FROM public\.node_read_modes AS mode\s+JOIN public\.blockchains AS chain/);
+  assert.doesNotMatch(READ_MODES_SQL, /check_requested_by/);
+});
+
+const CHECK = ":networkId/check-plan";
+
+test("Check again takes the network door's key, writes its audit row first, then asks the api on the network's row", async () => {
+  const h = harness(async () => ({ rows: [{ blockchain_id: NETWORK }] }));
+  for (const permissions of [["blockchains:list", "blockchains:show", "custom:scanners.clear_halt"], []]) {
+    const refused = await h.post(CHECK, permissions, { networkId: NETWORK });
+    assert.equal(refused.status, 403);
+    assert.deepEqual(refused.body, { error: "Your role does not hold custom:blockchains.configure" });
+  }
+  assert.deepEqual(h.order, []);
+  assert.equal((await h.post(CHECK, ["custom:blockchains.configure"], { networkId: "not-a-uuid" })).status, 400);
+  assert.deepEqual(h.order, []);
+
+  const asked = await h.post(CHECK, ["custom:blockchains.configure"], { networkId: NETWORK });
+  assert.equal(asked.status, 200);
+  assert.deepEqual(asked.body, { requested: true });
+  assert.deepEqual(h.order, ["audit", "query"]);
+  const [row] = h.audited;
+  assert.deepEqual([row.action, row.actor_id, row.target_type, row.target_id], [
+    "admin_console.blockchains.check_plan", "ops@example.com", "blockchain", NETWORK]);
+  assert.match(h.queried[0].sql, /UPDATE public\.node_read_modes SET check_requested_at = clock_timestamp\(\), check_requested_by = \$2\s+WHERE blockchain_id = \$1/);
+  assert.deepEqual(h.queried[0].params, [NETWORK, "ops@example.com"]);
+});
+
+test("Check again on a network that reads in full has nothing to ask", async () => {
+  const reply = await harness().post(CHECK, ["*"], { networkId: NETWORK });
+  assert.equal(reply.status, 409);
+  assert.match(reply.body.error, /reads in full/);
 });

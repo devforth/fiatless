@@ -14,6 +14,7 @@ import (
 	"fiatless/internal/chainsync/tron/runtimeassets"
 	"fiatless/internal/historybackfill"
 	historytron "fiatless/internal/historybackfill/tron"
+	"fiatless/internal/models"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -69,6 +70,9 @@ type Network struct {
 	HistoryDiscovery historytron.Discovery
 	// Judges each deposit wallet at its creation floor; nil leaves every one pending, never swept.
 	Freshness historybackfill.FreshnessProbe
+
+	// Nil reads every block in full. Its Watched is the network's tracked addresses and TRC-20 contracts, read here.
+	Cheap *tron.CheapReads
 }
 
 type Bundle = chainruntime.Bundle[tron.Observation]
@@ -91,7 +95,13 @@ func New(db *gorm.DB, rpc tron.RPC, network Network, config Config) (*Bundle, er
 	if err != nil {
 		return nil, fmt.Errorf("TRON_CANONICAL_PASS_UNREADABLE: %w", err)
 	}
-	source, err := tron.NewRPCSource(rpc, tron.RPCSourceConfig{PassUnreadable: passUnreadable})
+	var cheap *tron.CheapReads
+	if network.Cheap != nil {
+		reads := *network.Cheap
+		reads.Watched = Watched(db, network.BlockchainID)
+		cheap = &reads
+	}
+	source, err := tron.NewRPCSource(rpc, tron.RPCSourceConfig{PassUnreadable: passUnreadable, Cheap: cheap})
 	if err != nil {
 		return nil, fmt.Errorf("compose Tron source: %w", err)
 	}
@@ -167,6 +177,31 @@ func composeHistory(
 		Plan:    plan,
 		Config:  config.History,
 	})
+}
+
+// The scanner's tracked addresses, and every TRC-20 contract the network ever listed: a superset of any revision's, so
+// a decoder that has not adopted the newest one yet still finds its logs read.
+func Watched(db *gorm.DB, networkID uuid.UUID) func(context.Context) (tron.Watched, error) {
+	return func(ctx context.Context) (tron.Watched, error) { return watched(ctx, db, networkID) }
+}
+
+func watched(ctx context.Context, db *gorm.DB, networkID uuid.UUID) (tron.Watched, error) {
+	addresses, err := scan.TrackedAddresses(db.WithContext(ctx), networkID)
+	if err != nil {
+		return tron.Watched{}, err
+	}
+	var contracts []string
+	if err := db.WithContext(ctx).Raw(`
+		SELECT DISTINCT identity->>'contract_address' FROM chain_assets
+		 WHERE blockchain_id = ? AND standard = ? AND identity->>'contract_address' IS NOT NULL
+		 ORDER BY 1`, networkID, models.AssetStandardTronTRC20).Scan(&contracts).Error; err != nil {
+		return tron.Watched{}, fmt.Errorf("list the network's TRC-20 contracts: %w", err)
+	}
+	set := make(map[string]struct{}, len(addresses))
+	for _, address := range addresses {
+		set[address] = struct{}{}
+	}
+	return tron.Watched{Addresses: set, Contracts: contracts}, nil
 }
 
 func VerifyGenesis(ctx context.Context, rpc tron.RPC, reference string) error {

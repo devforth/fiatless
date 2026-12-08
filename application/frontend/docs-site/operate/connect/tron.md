@@ -18,7 +18,7 @@ reads the head (`GetNowBlock2`) at each 3-second poll.
 | Runs with `vm.supportConstant = true` | Payout and sweep fee estimates and token reads are constant calls | Tron is left out at start, the flag named. A node that does not answer `GetNodeInfo` composes, and `/readyz` names the flag unconfirmed. |
 | Runs with `vm.saveInternalTx = true`, set before it processes the blocks you will scan | TRX a contract sends a customer (a DEX router, a batch payer, a forwarder) shows only in internal transactions | That TRX is never credited; deposit reconciliation raises each one as [DepositGapsOpen](../alerts/deposits.md#depositgapsopen). No API shows the flag: confirm it in the node's `config.conf`. A node or snapshot that processed the blocks without it does not have them. |
 | Runs with `storage.balance.history.lookup = true` | The treasury's TRX is read at a solidified block, as an EVM balance is | Custody runs on a fallback, two agreeing reads with no treasury movement between, and the custody task names `tron_trx_custody_fallback` once per start. TronGrid's mainnet keeps no balance history. |
-| Serves enough credits or calls a day and a second | Every block costs one `GetTransactionInfoByBlockNum` | See [TronGrid credits](#trongrid-credits) and [Plans below what Fiatless needs](#small-plans). |
+| Serves enough credits or calls a day and a second | Every block costs one `GetTransactionInfoByBlockNum` | Tron reads cheaply, with a warning: see [TronGrid credits](#trongrid-credits) and [Small plans](#small-plans). |
 
 | Setting | Default | Notes |
 |---|---|---|
@@ -28,6 +28,7 @@ reads the head (`GetNowBlock2`) at each 3-second poll.
 | `TRON_API_KEY_HEADER` | `TRON-PRO-API-KEY`, TronGrid's | The gRPC header your provider reads the key from, such as `x-token`. A name gRPC cannot carry leaves Tron out, naming the setting. |
 | `TRON_SOLIDITY_NODE_ADDRESS` | Derived | Under TLS the node's own address, as on TronGrid's 443; in plaintext port 50052 on `grpc.trongrid.io` and 50061, java-tron's own, elsewhere. Set it if your node serves WalletSolidity anywhere else. |
 | `TRON_RPS` | 10 | Calls a second to the node, and as many again to WalletSolidity, per replica. |
+| `TRON_NODE_HTTP_URL` | `https://api.trongrid.io/jsonrpc` for TronGrid's mainnet host, `https://nile.trongrid.io/jsonrpc` for Nile's, none for any other node | The node's JSON-RPC URL, which [cheap reads](#small-plans) take token transfers from. `https://` whenever `TRON_API_KEY` is set. |
 
 ## TronGrid credits {#trongrid-credits}
 
@@ -41,16 +42,16 @@ Judge an account by its two limits, not its price: both are in the TronGrid dash
 
 | Account | A day | A second | Follows mainnet |
 |---|---|---|---|
-| A new free account | 3,000,000 | 500 | No: a second's limit is below one block's 1,000-credit call |
+| A new free account | 3,000,000 | 500 | Cheaply: a second's limit is below one block's 1,000-credit call |
 | An older Basic (VIP) account | 90,000,000 | 13,500 | Yes |
-| No key | — | — | No: mainnet refuses `GetTransactionInfoByBlockNum` without a key every time, over HTTP and gRPC (HTTP 429) |
+| No key | — | 300 | Cheaply, deposits only: mainnet refuses `GetTransactionInfoByBlockNum` without a key every time, over HTTP and gRPC (HTTP 429) |
 
 The limits are the account's, shared by all its keys. A call past the second's limit is refused with HTTP 429, `The
 user exceeds the frequency limit(500), and the query server is suspended for 30 s`, and for those 30 seconds every call
 of the account is refused, cheaper reads and payout broadcasts included. A spent day's credits are refused until the
 daily reset. So read both numbers in the dashboard before you point a mainnet install at TronGrid: Fiatless needs
 about 33,000,000 credits a day and at least 1,000 a second, and catching up at the default `TRON_RPS` of 10 spends
-about 5,500 a second. Never use keyless TronGrid or a new free account for mainnet. Nile is not metered this way, and
+about 5,500 a second. A plan below that is read cheaply, see [Small plans](#small-plans). Nile is not metered this way, and
 keyless Nile TronGrid serves a test install.
 
 ### What Fiatless asks a day {#calls-a-day}
@@ -99,12 +100,52 @@ TRON_API_KEY_FILE=/run/secrets/fiatless_api/tron-api-key
 Check a node before you point Fiatless at it, over its HTTP API:
 `curl -s -X POST <node-http>/wallet/getnodeinfo | jq .configNodeInfo.supportConstant` prints `true`.
 
-## Plans below what Fiatless needs {#small-plans}
+## Small plans {#small-plans}
 
-Fiatless reads every Tron block in full. On a node or plan that refuses a block's transaction infos, as TronGrid
-answers a key whose limits are too small, the Tron scanner fails on that block every run and skips nothing: Tron's
-deposits, payouts and sweeps wait, and `/readyz` names the scanner under `money_lanes` and `tasks`. Move Tron to a
-node or plan that serves the calls above, and recreate the api.
+Fiatless reads Tron in one of two ways and picks the one the plan allows; there is no setting. It asks one recent
+block's transaction infos at start, and when you press **Check again** on the Tron network page. A plan that serves
+them is read in full, as above. A refusal that names a limit below the call's 1,000 credits a second, such as TronGrid's
+`The user exceeds the frequency limit(500), and the query server is suspended for 30 s` or, without a key,
+`request credit rate exceeded the allowed_credit(300 credits/s), and the query server is suspended for 5 s`, turns
+cheap reads on at once, for every replica. A refusal that names no such limit (a burst, a timeout, a node that is down)
+changes nothing. Fiatless never asks twice and never on a timer: each refusal stops every call of the account,
+payout broadcasts included, for the time it names. Nor does it ask while a Tron payout or sweep is being sent; a
+**Check again** pressed meanwhile waits for the send to end. A plan that runs out of its day's credits while read in
+full turns cheap reads on as well.
+
+| | Full reads | Cheap reads |
+|---|---|---|
+| Reads | Every block and every transaction's outcome | Every block in ranges of 10, the transfers of your listed tokens over each range (`eth_getLogs`), and the outcome of each transaction your addresses are party to (`GetTransactionInfoById`) |
+| TRX a contract sends a customer address | Credited | Not seen. The balance check reports it as a [deposit gap](../alerts/deposits.md#depositgapsopen), which you credit from the console |
+| A deposit shows | At the next block, within 3 seconds | Up to a minute later: the head is read once a range |
+| Payouts and sweeps | As always | The same proofs, a few seconds later; they keep a reserve of credits deposits never spend |
+| Credits a day at the head | About 33,000,000 | About 1,200,000 plus 80 a transaction of yours, under 2,500,000 for everything but payouts and sweeps |
+| Plans that fit | Your own node; a TronGrid account with at least 1,000 credits a second and 33,000,000 a day | A TronGrid free account. Keyless TronGrid reads deposits only: its 300 credits a second hold no payout call and no balance check, so contract-sent TRX is not reported either |
+| `/readyz` and the console | Nothing to say | `chains` names `Tron reads in cheap mode`; Home's Needs attention and the Tron network page show one warning |
+
+What cheap reads spend at the head on mainnet, a block every 3 seconds, 2,880 ranges a day:
+
+| Call | Credits | A day |
+|---|---|---|
+| `GetBlockByLimitNext2`, one a range | 80 | 230,400 |
+| `eth_getLogs`, one a range | 255 | 734,400 |
+| `GetNowBlock2`, one a range | 80 | 230,400 |
+| `GetTransactionInfoById`, one for each transaction of yours: a deposit, a payout, a sweep leg | 80 | by your volume |
+| The balance check of each customer address and asset (`GetAccount`, a TRC-20 `balanceOf`), and two head reads a cycle it reads in | counted at 300 and 80 | a new address, a minute later, 15 minutes after it moved, and once a day: 1,000 addresses with 2 assets about 600,000 |
+
+Cheap reads keep within nine tenths of the plan's second over any 1.2 seconds, and pace everything but payouts and
+sweeps to 2,500,000 credits a day, so 500,000 of a free plan's 3,000,000 stay for payouts and sweeps. A call that one
+second's limit cannot hold, a block's transaction infos or a balance at a block (`getaccountbalance`, 500), is never
+sent: the treasury's TRX is read the fallback way. A suspension the node names holds every call until it ends.
+
+Token transfers come over the node's JSON-RPC, `TRON_NODE_HTTP_URL`, which Fiatless derives for TronGrid. With another
+provider on a plan that needs cheap reads and no `TRON_NODE_HTTP_URL`, Tron starts in neither mode: start leaves it out,
+naming the setting. A logs answer that names a block the gRPC node does not hold, or that stops short of a transfer the
+blocks show, is read again, never skipped.
+
+To read in full again, move to a plan or node that serves at least 1,000 credits a second and about 33,000,000 a day,
+set its key, and press **Check again** on the Tron network page, or recreate the api. Use one TronGrid account: TronGrid
+suspends accounts registered in bulk.
 
 ## Tronscan {#tronscan}
 

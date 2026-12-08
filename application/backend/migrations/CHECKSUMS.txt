@@ -27,11 +27,11 @@
 # audited stream is preserved at tag `legacy-migration-baseline-v0` and is the
 # only honest source for what v1 was audited against.
 #
-# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 205 are
+# The baseline is FROZEN as of v1, at versions 1-8. Versions 9 through 206 are
 # repairs on top of it and are already taken (67, 69, 70, 73, 75 to 78, 83, 85 and 88 were
 # reserved for parallel lanes and never used; they stay unused, because `migrate up`
 # on a database already past a version never runs it), so the
-# NEXT repair starts at version 206.
+# NEXT repair starts at version 207.
 # State the next free number rather than a rule that ages: this line said "starts
 # at version 9" while version 9 was already on disk, which would have collided for
 # whoever obeyed it. Move it every time a version lands, in the same commit.
@@ -315,6 +315,8 @@ d84e20f54fc4624d8438db018bdd43c56da87f4b1b1cb9a5285fc6e413391f59  202_an_asset_c
 db975ef70998fbf180ea9d5d39d9d1426fa4c4f9876ce4138f3ea82382bf441e  204_a_signed_intent_carries_its_protocols_terms.up.sql
 c86f359a4622054f4b36ad50193b31167c622f1ea3e3e104b63550b3ca2f27a4  205_an_outflow_that_paid_no_payout_holds_none_and_an_address_keeps_what_it_received.down.sql
 e93ea1c2c9fea7a2165b25720215018db74b5aae8462fd3ba785d309600e488b  205_an_outflow_that_paid_no_payout_holds_none_and_an_address_keeps_what_it_received.up.sql
+5c917eb22a01d518745ca655ea4a353a7e909825ddb8415e78a3205edbd43045  206_a_node_plan_that_refuses_full_reads_is_read_cheap.down.sql
+2a82d39859bd2e43a74d386daefa82d8a37024840c175997beac0c92f305df41  206_a_node_plan_that_refuses_full_reads_is_read_cheap.up.sql
 85a8031eb5320a26aa386014400188c71a6be6dab1fca6f444475a4ef982d842  20_sweep_hash_checks_follow_the_family.down.sql
 0d017bde0e34c9b641658775b714ef10952c7efed90156fb02c08c528262fc09  20_sweep_hash_checks_follow_the_family.up.sql
 884f125bce33ff1c85d0433048e4f01c07a605cba50872ef286808309fc9c9c1  21_a_terminal_state_carries_its_reason.down.sql

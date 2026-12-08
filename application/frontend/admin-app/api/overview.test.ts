@@ -12,6 +12,7 @@ import {
   TREASURY_FUNDS_CODES,
   initOverviewApi,
 } from "./overview.js";
+import { READ_MODES_SQL } from "./networks.js";
 import { CONSOLE_API_BASE, useBackend } from "./fiatless.js";
 import { ASK_TO_TOP_UP, TOP_UP } from "../custom/treasuryReceive.js";
 import { PAYOUT_WAITING_CODES, withdrawalView } from "../custom/withdrawalState.js";
@@ -160,10 +161,13 @@ test("an unreadable reserve leaves balances readable, and says unknown", async (
 });
 
 test("attention lists payouts stuck 30 minutes or failed this week, and those waiting for approval", async () => {
-  const h = harness(async (sql) => (sql === APPROVAL_SQL ? { rows: [{ waiting: 2, oldest: "2026-12-03T08:00:00Z" }] } : { rows: [
-    { id: "w", status: "failed", amount: "0.1", last_error: "Post \"https://node.example/v3/projectkey\": dial tcp: refused" },
-    { id: "q", status: "queued", amount: "2", last_error: "rpc_estimate_failed" },
-  ] }));
+  const mode = { blockchain_id: "n", network_name: "Tron", credits_per_second: 500, reason: "per_second_limit",
+    check_requested_at: null };
+  const h = harness(async (sql) => (sql === APPROVAL_SQL ? { rows: [{ waiting: 2, oldest: "2026-12-03T08:00:00Z" }] }
+    : sql === READ_MODES_SQL ? { rows: [mode] } : { rows: [
+      { id: "w", status: "failed", amount: "0.1", last_error: "Post \"https://node.example/v3/projectkey\": dial tcp: refused" },
+      { id: "q", status: "queued", amount: "2", last_error: "rpc_estimate_failed" },
+    ] }));
   const reply = await h.get("attention", ["withdrawals:list"]);
   assert.equal(reply.status, 200);
   // Why each one waits, by its code; an error's own text can quote a node's URL, so it stays on the payout's page.
@@ -172,7 +176,9 @@ test("attention lists payouts stuck 30 minutes or failed this week, and those wa
     { id: "q", status: "queued", amount: "2", last_error: "rpc_estimate_failed" },
   ]);
   assert.deepEqual(reply.body.approval, { waiting: 2, oldest: "2026-12-03T08:00:00Z" });
-  assert.deepEqual(h.queried, [ATTENTION_SQL, APPROVAL_SQL]);
+  assert.deepEqual(h.queried, [ATTENTION_SQL, APPROVAL_SQL, READ_MODES_SQL]);
+  // A network on a small node plan: Home's warning of it.
+  assert.deepEqual(reply.body.read_modes, [mode]);
   assert.match(APPROVAL_SQL, /kind = 'payout' AND status = 'needs_approval'/);
   assert.match(h.queried[0], /FROM public\.withdrawals/);
   assert.match(h.queried[0], /amount::text/);
@@ -245,7 +251,8 @@ test("the shortfall is unknown, never none, without the balances key or when the
   const reply = await blind.get("attention", ["withdrawals:list", "custom:treasury.receive"]);
   assert.equal(reply.body.shortfalls, null);
   assert.equal(reply.body.can_top_up, true);
-  assert.deepEqual([blind.queried, blind.fetched], [[ATTENTION_SQL, APPROVAL_SQL], []], "a session without the balances key read a balance");
+  assert.deepEqual([blind.queried, blind.fetched], [[ATTENTION_SQL, APPROVAL_SQL, READ_MODES_SQL], []],
+    "a session without the balances key read a balance");
 
   const realError = console.error;
   console.error = () => {};

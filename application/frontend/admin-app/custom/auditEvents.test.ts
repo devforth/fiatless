@@ -75,6 +75,7 @@ test("every action a writer records falls in exactly one filter group", () => {
     "admin_console.coins.create", "admin_console.coins.price_sources", "admin_console.assets.admit", "admin_console.assets.enable",
     "admin_console.sweeps.run",
     "admin_console.sweeps.policy", "admin_console.sweeps.switch", "admin_console.sweeps.interval", "admin_console.blockchains.configure",
+    "admin_console.blockchains.check_plan",
     "admin_console.confirmation_policy.configure", "admin_console.lane_items.return", "admin_console.rate_sources.configure",
     "admin_console.admin_users.create", "admin_console.admin_users.edit", "admin_console.admin_users.delete",
     "admin_console.admin_users.twofa_reset", "admin_console.admin_users.twofa_locked", "admin_console.admin_users.twofa_enrolled",

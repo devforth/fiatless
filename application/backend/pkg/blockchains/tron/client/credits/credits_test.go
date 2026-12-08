@@ -1,0 +1,192 @@
+package credits
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+// grpc-go v1.85.0's error for TronGrid mainnet's keyless 429, recorded 2026-12-08 (GetTransactionInfoByBlockNum).
+var keylessRefusal = status.Error(codes.Unavailable, "unexpected HTTP status code received from server: 429 (Too Many "+
+	"Requests); transport: received unexpected content-type \"application/octet-stream\"\ndata: \"request credit rate "+
+	"exceeded the allowed_credit(300 credits/s), and the query server is suspended for 5 s\\n\"")
+
+// The owner's run of a key limited to 500 credits a second, 2026-12-03.
+var keyedRefusal = errors.New("HTTP 429: The user exceeds the frequency limit(500), and the query server is suspended " +
+	"for 30 s")
+
+func TestARefusalNamesItsLimitAndSuspension(t *testing.T) {
+	for _, test := range []struct {
+		err       error
+		limit     int
+		suspended time.Duration
+	}{
+		{keylessRefusal, 300, 5 * time.Second},
+		{keyedRefusal, 500, 30 * time.Second},
+	} {
+		refusal, ok := ParseRefusal(test.err)
+		if !ok || refusal.Limit != test.limit || refusal.Suspended != test.suspended || refusal.Daily {
+			t.Errorf("%v read as %+v, %t", test.err, refusal, ok)
+		}
+	}
+	for _, err := range []error{
+		status.Error(codes.Unavailable, "connection error: desc = \"transport: Error while dialing: dial tcp: i/o timeout\""),
+		status.Error(codes.DeadlineExceeded, "context deadline exceeded"),
+		status.Error(codes.Unavailable, "unexpected HTTP status code received from server: 429 (Too Many Requests)"),
+		nil,
+	} {
+		if refusal, ok := ParseRefusal(err); ok {
+			t.Errorf("%v names no limit, read as %+v", err, refusal)
+		}
+	}
+}
+
+// One refusal naming a limit below the call's cost settles the plan; one at or above it was a burst.
+func TestOnlyALimitBelowTheCallsCostSettlesThePlan(t *testing.T) {
+	for _, test := range []struct {
+		limit, cost int
+		settles     bool
+	}{
+		{300, BlockInfosCredits, true},
+		{500, BlockInfosCredits, true},
+		{999, BlockInfosCredits, true},
+		{1000, BlockInfosCredits, false},
+		{13500, BlockInfosCredits, false},
+		{500, Cost(LogsMethod), false},
+		{300, Cost(HeadMethod), false},
+	} {
+		if got := (Refusal{Limit: test.limit}).SettlesCheap(test.cost); got != test.settles {
+			t.Errorf("limit %d against a %d-credit call settles = %t, want %t", test.limit, test.cost, got, test.settles)
+		}
+	}
+	if !(Refusal{Daily: true}).SettlesCheap(Cost(HeadMethod)) {
+		t.Error("a spent day did not settle the plan")
+	}
+}
+
+type fakeClock struct{ now time.Time }
+
+func pacerAt(t *testing.T) (*Pacer, *fakeClock, *[]time.Duration) {
+	t.Helper()
+	clock := &fakeClock{now: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)}
+	var waits []time.Duration
+	pacer := NewPacer()
+	pacer.now = func() time.Time { return clock.now }
+	pacer.wait = func(_ context.Context, d time.Duration) error {
+		waits = append(waits, d)
+		clock.now = clock.now.Add(d)
+		return nil
+	}
+	return pacer, clock, &waits
+}
+
+func TestFullModeSendsAtOnce(t *testing.T) {
+	pacer, _, waits := pacerAt(t)
+	for range 20 {
+		if err := pacer.Wait(context.Background(), BlockInfosMethod); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(*waits) != 0 {
+		t.Fatalf("full mode waited %v", *waits)
+	}
+}
+
+func TestCheapModeNeverSendsACallItsSecondCannotHold(t *testing.T) {
+	pacer, _, _ := pacerAt(t)
+	pacer.SetPlan(true, 500)
+	for _, method := range []string{BlockInfosMethod, "/protocol.Wallet/GetAccountBalance"} {
+		if err := pacer.Wait(context.Background(), method); !errors.Is(err, ErrOverPlan) {
+			t.Errorf("%s in cheap mode = %v, want ErrOverPlan", method, err)
+		}
+	}
+	// The plan check is the one exception, and it goes alone.
+	if err := pacer.Wait(Probe(context.Background()), BlockInfosMethod); err != nil {
+		t.Fatalf("the probe was refused: %v", err)
+	}
+}
+
+// Within any 1.2 seconds cheap mode spends at most nine tenths of the second's limit.
+func TestCheapModeKeepsEveryWindowUnderTheLimit(t *testing.T) {
+	pacer, clock, waits := pacerAt(t)
+	pacer.SetPlan(true, 500)
+	start := clock.now
+	var sent []spend
+	for _, method := range []string{LogsMethod, BlockRangeMethod, InfoByIDMethod, LogsMethod, HeadMethod, LogsMethod} {
+		if err := pacer.Wait(Reserve(context.Background()), method); err != nil {
+			t.Fatal(err)
+		}
+		sent = append(sent, spend{at: clock.now, cost: Cost(method)})
+	}
+	for index, first := range sent {
+		total := 0
+		for _, later := range sent[index:] {
+			if later.at.Sub(first.at) < window {
+				total += later.cost
+			}
+		}
+		if total > 450 {
+			t.Fatalf("%d credits sent within %s of %s", total, window, first.at.Sub(start))
+		}
+	}
+	if len(*waits) == 0 {
+		t.Fatal("three 255-credit reads went out without a wait")
+	}
+}
+
+func TestANamedSuspensionHoldsEveryCallInEitherMode(t *testing.T) {
+	for _, cheap := range []bool{false, true} {
+		pacer, clock, _ := pacerAt(t)
+		pacer.SetPlan(cheap, 500)
+		start := clock.now
+		pacer.Observe(HeadMethod, keyedRefusal)
+		if err := pacer.Wait(Reserve(context.Background()), "/protocol.Wallet/BroadcastTransaction"); err != nil {
+			t.Fatal(err)
+		}
+		if held := clock.now.Sub(start); held < 30*time.Second {
+			t.Fatalf("cheap %t: a broadcast went out %s into a 30 s suspension", cheap, held)
+		}
+	}
+}
+
+func TestPayoutsReadOnAfterDepositsSpentTheirDay(t *testing.T) {
+	pacer, clock, _ := pacerAt(t)
+	pacer.SetPlan(true, 500)
+	// The deposit side's day, spent to the last credit.
+	pacer.dayTokens, pacer.dayAt = 0, clock.now
+	before := clock.now
+	if err := pacer.Wait(Reserve(context.Background()), InfoByIDMethod); err != nil {
+		t.Fatal(err)
+	}
+	if waited := clock.now.Sub(before); waited > window {
+		t.Fatalf("a payout's read waited %s behind the deposits' day", waited)
+	}
+	before = clock.now
+	if err := pacer.Wait(context.Background(), LogsMethod); err != nil {
+		t.Fatal(err)
+	}
+	// At the deposit side's rate, 255 credits take about 8.8 s of the day to come back.
+	if waited := clock.now.Sub(before); waited < 5*time.Second {
+		t.Fatalf("a deposit read went out %s after the deposit side spent its burst", waited)
+	}
+}
+
+func TestOnlyARefusalThatSettlesThePlanIsPassedOn(t *testing.T) {
+	pacer, _, _ := pacerAt(t)
+	var told []Refusal
+	pacer.OnRefusal(func(_ string, refusal Refusal) { told = append(told, refusal) })
+	pacer.Observe(HeadMethod, keyedRefusal)
+	pacer.Observe(LogsMethod, keylessRefusal)
+	pacer.Observe(BlockInfosMethod, status.Error(codes.DeadlineExceeded, "context deadline exceeded"))
+	if len(told) != 0 {
+		t.Fatalf("bursts and a timeout were passed on: %+v", told)
+	}
+	pacer.Observe(BlockInfosMethod, keylessRefusal)
+	if len(told) != 1 || told[0].Limit != 300 {
+		t.Fatalf("a block's infos refused at 300 a second were passed on as %+v", told)
+	}
+}

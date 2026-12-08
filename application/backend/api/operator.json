@@ -695,6 +695,10 @@
       "default": ""
     },
     {
+      "name": "TRON_NODE_HTTP_URL",
+      "default": ""
+    },
+    {
       "name": "TRON_NODE_TLS",
       "default": ""
     },

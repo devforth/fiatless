@@ -30,8 +30,11 @@ type TronClient struct {
 	conn   *grpcclient.Conn
 }
 
-// Plaintext unless useTLS (TronGrid's TLS is :443; its :50051 is plaintext); the API key is never logged.
-func NewTronClient(address string, rps float64, useTLS bool, keyHeader, apiKey string) (*TronClient, error) {
+// Plaintext unless useTLS (TronGrid's TLS is :443; its :50051 is plaintext); the API key is never logged. inner run
+// last, next to the call: a credit pacer sees each call's own answer.
+func NewTronClient(
+	address string, rps float64, useTLS bool, keyHeader, apiKey string, inner ...grpc.UnaryClientInterceptor,
+) (*TronClient, error) {
 	rateLimiter := grpcclient.NewRateLimitedInterceptor(rps)
 
 	creds := insecure.NewCredentials()
@@ -39,12 +42,12 @@ func NewTronClient(address string, rps float64, useTLS bool, keyHeader, apiKey s
 		creds = credentials.NewTLS(&tls.Config{})
 	}
 
-	// grpc.WithUnaryInterceptor allows only one, so the two are chained.
-	interceptors := make([]grpc.UnaryClientInterceptor, 0, 2)
+	// grpc.WithUnaryInterceptor allows only one, so they are chained.
+	interceptors := make([]grpc.UnaryClientInterceptor, 0, 2+len(inner))
 	if apiKey != "" {
 		interceptors = append(interceptors, APIKeyInterceptor(keyHeader, apiKey))
 	}
-	interceptors = append(interceptors, rateLimiter.UnaryClientInterceptor())
+	interceptors = append(append(interceptors, rateLimiter.UnaryClientInterceptor()), inner...)
 
 	conn, err := grpcclient.NewClient(address, grpc.WithTransportCredentials(creds),
 		grpc.WithChainUnaryInterceptor(interceptors...))

@@ -106,8 +106,10 @@ var (
 
 		// Every kind: the send hold and a restore's recovery hold every send (owner 11-26).
 		"internal/ops/payout_send_hold.go": 1,
-		"internal/ops/recovery.go":         6,
-		"internal/ops/recovery_cli.go":     1,
+		// A Tron plan check waits out any send of the network, a sweep leg's too (owner 12-03).
+		"internal/app/chains/tron_read_mode.go": 1,
+		"internal/ops/recovery.go":              6,
+		"internal/ops/recovery_cli.go":          1,
 
 		// A merchant's (payoutReaders; an external_id names a payout alone, ck_withdrawals_kind_shape) and totals
 		// (kindTotals); the custody check reads the kept payout landings and settlement postings, a payout's alone.

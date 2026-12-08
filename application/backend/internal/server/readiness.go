@@ -126,6 +126,7 @@ var scannerBehindHeadWaits = []string{
 	chainsolana.NodeResponseTooLarge, chainsolana.NodeAnswerMalformed, chainsolana.NodeSlowerThanLease,
 	chainsolana.NodeHeightDiscontinuous,
 	chaintron.NodeResponseTooLarge, chaintron.NodeInfoUnlisted, chaintron.NodeListUnrooted, chaintron.NodeInfosUnkept,
+	chaintron.NodePlanLimited, chaintron.NodeLogsUnconfigured, chaintron.NodeLogsUnmatched, chaintron.NodeLogsBehind,
 	chainxrpl.NodeResponseTooLarge,
 }
 

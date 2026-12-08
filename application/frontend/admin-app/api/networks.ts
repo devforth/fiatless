@@ -3,6 +3,8 @@ import AdminForth from "adminforth";
 import { isUuid } from "./fiatless.js";
 import { refused, route, type Parsed } from "./route.js";
 import { sessionCan } from "../permissions.js";
+import { actorOf } from "../consoleAudit.js";
+import { CHECK_PLAN_DOOR } from "../custom/readModes.js";
 
 // Live stream only: a history backfill's checkpoint would make a stalled chain look freshly scanned.
 // Positions are ::text: the connector would hand a bigint back as a lossy Number.
@@ -49,6 +51,23 @@ const LANES_SQL = `
      AND chain.id::text = right(health.task_name, 36)
    WHERE health.consecutive_failures > 0 OR health.running_overdue OR health.heartbeat_overdue
    ORDER BY health.task_name
+`;
+
+// The networks whose node's plan refused full reads (node_read_modes); a row goes once full reads return. Who asked a
+// check stays on the audit row.
+export const READ_MODES_SQL = `
+  SELECT mode.blockchain_id, chain.name AS network_name, chain.network, mode.credits_per_second, mode.reason,
+         mode.check_requested_at
+    FROM public.node_read_modes AS mode
+    JOIN public.blockchains AS chain ON chain.id = mode.blockchain_id
+   ORDER BY chain.name, mode.blockchain_id
+`;
+
+// The api checks the plan once no payout of the network is being sent, and clears the request.
+const CHECK_PLAN_SQL = `
+  UPDATE public.node_read_modes SET check_requested_at = clock_timestamp(), check_requested_by = $2
+   WHERE blockchain_id = $1
+  RETURNING blockchain_id
 `;
 
 // The treasury's identity only; its money comes from GET /admin/api/treasury.
@@ -116,14 +135,38 @@ export function initNetworksApi(app: express.Application, admin: AdminForth) {
       // Worker errors can quote node URLs, so they keep the checkpoint list's own gate.
       const mayReadLanes = sessionCan(req.adminUser, "chain_sync_checkpoints:list");
       try {
-        const [checkpoints, history, lanes] = await Promise.all([
+        const [checkpoints, history, lanes, readModes] = await Promise.all([
           client().query(CHECKPOINT_SQL),
           client().query(HISTORY_SQL),
           mayReadLanes ? client().query(LANES_SQL) : null,
+          client().query(READ_MODES_SQL),
         ]);
-        res.json({ checkpoints: checkpoints.rows, history: history.rows, lanes: lanes ? lanes.rows : null });
+        res.json({
+          checkpoints: checkpoints.rows, history: history.rows, lanes: lanes ? lanes.rows : null,
+          read_modes: readModes.rows,
+        });
       } catch (error: unknown) {
         unavailable(res, "Network status", error);
+      }
+    },
+  });
+
+  // Audit first, as at every console door: a check sends the one call cheap reads avoid, so who asked is recorded.
+  route(app, admin, {
+    method: "post", path: "/networks/:networkId/check-plan", key: CHECK_PLAN_DOOR,
+    parse: (req) => networkOf(req.params.networkId),
+    audit: (networkId) => ({ action: "blockchains.check_plan", targetType: "blockchain", targetId: networkId,
+      after: { check_plan: true } }),
+    handle: async ({ req, res, value }) => {
+      try {
+        const { rows } = await client().query(CHECK_PLAN_SQL, [value, actorOf(req.adminUser)]);
+        if (rows.length === 0) {
+          res.status(409).json({ error: "This network reads in full: there is no plan to check" });
+          return;
+        }
+        res.json({ requested: true });
+      } catch (error: unknown) {
+        unavailable(res, "The plan check", error);
       }
     },
   });

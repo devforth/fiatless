@@ -8,6 +8,7 @@ import { PAYOUT_WAITING_CODES } from "../custom/withdrawalState.js";
 import { SYMBOL_SQL } from "../resources/withdrawals.js";
 import { isUuid } from "./fiatless.js";
 import { ledgerBalances, send, treasuryNetworks } from "./publicApi.js";
+import { READ_MODES_SQL } from "./networks.js";
 import { refused, route } from "./route.js";
 
 // Home's reads. Every route is no-store: cached money has the wrong as-of time.
@@ -219,17 +220,22 @@ export function initOverviewApi(app: express.Application, admin: AdminForth, mod
     handle: async ({ req, res }) => {
       try {
         // The shortfall names what a payout can take, a balance: unknown (null) without that key or when unreadable.
-        const [withdrawals, shortfalls, [approval]] = await Promise.all([
+        const [withdrawals, shortfalls, [approval], readModes] = await Promise.all([
           query(ATTENTION_SQL),
           sessionCan(req.adminUser, "custom:balances.read")
             ? readShortfalls(query).catch((error: unknown) => { failed("shortfall", error); return null; })
             : null,
           query(APPROVAL_SQL),
+          // Home's warning of a network on a small node plan; an unreadable one shows none.
+          optional("read modes", READ_MODES_SQL),
         ]);
         // A waiting code says why a payout waits; other text can quote a node's URL and stays on the payout's page.
         const named = withdrawals.map((row: Record<string, unknown>) =>
           ({ ...row, last_error: PAYOUT_WAITING_CODES.includes(String(row.last_error)) ? row.last_error : null }));
-        res.json({ withdrawals: named, shortfalls, approval: approval ?? null, can_top_up: sessionCan(req.adminUser, RECEIVE_KEY) });
+        res.json({
+          withdrawals: named, shortfalls, approval: approval ?? null, can_top_up: sessionCan(req.adminUser, RECEIVE_KEY),
+          read_modes: readModes ?? [],
+        });
       } catch (error: unknown) {
         failed("attention", error);
         res.status(503).json({ error: "Payouts are unavailable" });

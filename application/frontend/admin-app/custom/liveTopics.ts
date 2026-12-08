@@ -32,6 +32,7 @@ export const TABLE_TOPICS: Readonly<Record<string, readonly LiveTopic[]>> = {
   xrpl_account_reserves: ["balances"],
   deposit_wallets: ["customers"],
   chain_sync_checkpoints: ["sync"],
+  node_read_modes: ["sync"],
   wallet_meta: ["sync", "balances"],
   outbound_reconciliation_cases: ["cases", "payouts"],
   outbound_canonical_reorg_cases: ["cases", "payouts"],

@@ -99,6 +99,8 @@ var databaseRoleAdminReads = append(
 	"evm_fee_policies",
 	// What a customer address accepts, the all-assets mode included; a view, read by the customer pages.
 	"deposit_wallet_accepted_assets",
+	// Migration 206: a network its node's plan reads cheaply, which Home and its page warn of.
+	"node_read_modes",
 )
 
 func TestDatabaseRoleBoundaryOwnsSchemaAndHasSafeRoleDefaults(t *testing.T) {
@@ -411,8 +413,9 @@ func TestDatabaseRoleBoundaryMatchesAdminForthResources(t *testing.T) {
 	// admin_console_sessions: console sign-in sessions, migration 46.
 	// agent_sessions, agent_turns: the assistant's conversations, migration 48.
 	// lane_item_quarantine: DELETE only, the Retry door that returns a set-aside item to its lane.
-	if got := databaseRoleMutableRelations(t, db, testutil.PostgresAdminRole); !databaseRoleEqualStrings(got, []string{"admin_console_sessions", "admin_roles", "admin_users", "agent_sessions", "agent_turns", "audit_events", "lane_item_quarantine", "treasury_incidents"}) {
-		t.Fatalf("AdminForth mutable relations = %v, want [admin_console_sessions admin_roles admin_users agent_sessions agent_turns audit_events lane_item_quarantine treasury_incidents]", got)
+	// node_read_modes: the two check_requested columns only, migration 206: Check again asks the api to check a plan.
+	if got := databaseRoleMutableRelations(t, db, testutil.PostgresAdminRole); !databaseRoleEqualStrings(got, []string{"admin_console_sessions", "admin_roles", "admin_users", "agent_sessions", "agent_turns", "audit_events", "lane_item_quarantine", "node_read_modes", "treasury_incidents"}) {
+		t.Fatalf("AdminForth mutable relations = %v, want [admin_console_sessions admin_roles admin_users agent_sessions agent_turns audit_events lane_item_quarantine node_read_modes treasury_incidents]", got)
 	}
 
 	testutil.WithPostgresRole(t, db, testutil.PostgresAdminRole, func(admin *gorm.DB) {

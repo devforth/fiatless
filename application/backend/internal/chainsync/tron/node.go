@@ -31,4 +31,15 @@ func (n *NodeRPC) GetTransactionInfoByBlockNum(
 	return n.client.CanonicalTransactionInfoByBlockNum(ctx, number)
 }
 
-var _ RPC = (*NodeRPC)(nil)
+func (n *NodeRPC) GetBlockRange(ctx context.Context, from, to int64) ([]*api.BlockExtention, error) {
+	return n.client.CanonicalBlockRange(ctx, from, to)
+}
+
+func (n *NodeRPC) GetTransactionInfoByID(ctx context.Context, id []byte) (*core.TransactionInfo, error) {
+	return n.client.CanonicalTransactionInfoByID(ctx, id)
+}
+
+var (
+	_ RPC      = (*NodeRPC)(nil)
+	_ RangeRPC = (*NodeRPC)(nil)
+)

@@ -7,6 +7,7 @@ import {
   addExactDecimals, formatAssetAmount, isNonZeroExactDecimal, isPositiveExactDecimal, multiplyExactDecimals, USD_DECIMALS,
 } from "./exactDecimal.js";
 import { currentPrice, referenceState, type Rate } from "./rates.js";
+import { readModeLine, type ReadMode } from "./readModes.js";
 import { sweepMark } from "./sweeps.js";
 import { gapLine, refusalLine, shownOnChain, stakedText, type GapLine, type TreasuryNetwork } from "./treasuryCount.js";
 import type { Shortfall } from "./treasuryReceive.js";
@@ -344,8 +345,14 @@ export function attentionLines(input: {
   symbolOf: (assetId: string) => string;
   payoutHref: (id: string) => string;
   payoutsHref: string;
+  /** Networks read cheaply on a small node plan: one warning each, linking the docs. */
+  readModes?: ReadMode[];
 }): HomeAttention[] {
-  const lines: HomeAttention[] = [];
+  const lines: HomeAttention[] = (input.readModes ?? []).map((mode) => {
+    const line = readModeLine(mode);
+    return { key: line.key, what: line.what, short: line.short, detail: line.detail, href: line.href, tone: "warn",
+      topUp: null, ask: false };
+  });
   const approval = input.approval;
   if (approval && approval.waiting > 0) {
     const since = agoText(approval.oldest, input.now ?? Date.now());

@@ -44,6 +44,36 @@ func (c *TronClient) CanonicalBlockByNum(
 	return block, nil
 }
 
+// Blocks [from, to) in one call; a node behind returns fewer, java-tron at most 100.
+func (c *TronClient) CanonicalBlockRange(ctx context.Context, from, to int64) ([]*api_tronpb.BlockExtention, error) {
+	if c == nil || c.client == nil {
+		return nil, errors.New("Tron client is not connected")
+	}
+	if from < 0 || to <= from {
+		return nil, fmt.Errorf("Tron block range [%d, %d) is empty", from, to)
+	}
+	list, err := c.client.GetBlockByLimitNext2(ctx, &api_tronpb.BlockLimit{StartNum: from, EndNum: to})
+	if err != nil {
+		return nil, fmt.Errorf("Tron GetBlockByLimitNext2(%d, %d): %w", from, to, err)
+	}
+	return list.GetBlock(), nil
+}
+
+// An id the node never executed answers an empty info, which the caller refuses by its missing id.
+func (c *TronClient) CanonicalTransactionInfoByID(ctx context.Context, id []byte) (*core_tronpb.TransactionInfo, error) {
+	if c == nil || c.client == nil {
+		return nil, errors.New("Tron client is not connected")
+	}
+	info, err := c.client.GetTransactionInfoById(ctx, &api_tronpb.BytesMessage{Value: id})
+	if err != nil {
+		return nil, fmt.Errorf("Tron GetTransactionInfoById: %w", err)
+	}
+	if info == nil {
+		return &core_tronpb.TransactionInfo{}, nil
+	}
+	return info, nil
+}
+
 // A block with no transactions legitimately returns an empty list.
 func (c *TronClient) CanonicalTransactionInfoByBlockNum(
 	ctx context.Context, number int64,

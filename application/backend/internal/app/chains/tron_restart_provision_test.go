@@ -13,7 +13,8 @@ import (
 	"google.golang.org/grpc"
 )
 
-// A restart reads the genesis block, the block the scanner stopped at, then the node's flags: a node silent after genesis composes.
+// A restart reads the genesis block, the block the scanner stopped at, the node's flags, then the head its plan check
+// reads: a node silent after genesis composes, in the mode it had.
 func TestATronRestartComposesOnANodeSilentAtItsLastRead(t *testing.T) {
 	bound := scan.ProvisionReadTimeout
 	t.Cleanup(func() { scan.ProvisionReadTimeout = bound })
@@ -43,9 +44,9 @@ func TestATronRestartComposesOnANodeSilentAtItsLastRead(t *testing.T) {
 		t.Fatalf("a restart on a node silent after its genesis read: %v, want Tron composed", err)
 	}
 	t.Cleanup(func() { _ = restarted.Close() })
-	if took := time.Since(started); asked.Load() != 3 || took < 2*scan.ProvisionReadTimeout {
-		t.Fatalf("asked %d times in %s, want the genesis read and bounded reads of the stored block and the flags",
-			asked.Load(), took)
+	if took := time.Since(started); asked.Load() != 4 || took < 3*scan.ProvisionReadTimeout {
+		t.Fatalf("asked %d times in %s, want the genesis read and bounded reads of the stored block, the flags and "+
+			"the plan check's head", asked.Load(), took)
 	}
 	requireTask(t, taskNames(restarted), "canonical-tron-live-")
 	requireGaps(t, restarted, "vm.supportConstant is unconfirmed")

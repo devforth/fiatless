@@ -842,6 +842,25 @@ func liveTables(f *liveFixture) []liveTable {
 			bookkeeping: &liveWrite{"the hourly recount renews the refusal", runtime, refuse("").apply},
 		},
 		{
+			table: "node_read_modes",
+			changes: []liveWrite{
+				{"a plan's refusal turns cheap reads on", runtime, func(t *testing.T, tx *gorm.DB) {
+					write(t, tx, 1, `
+						INSERT INTO node_read_modes (blockchain_id, credits_per_second, reason)
+						VALUES (?, 500, 'per_second_limit')`, f.blockchainID)
+				}},
+				{"an operator asks for a check", admin, func(t *testing.T, tx *gorm.DB) {
+					write(t, tx, 1, `
+						UPDATE node_read_modes SET check_requested_at = clock_timestamp(),
+						       check_requested_by = 'operator-live-test'
+						 WHERE blockchain_id = ?`, f.blockchainID)
+				}},
+				{"full reads return", runtime, func(t *testing.T, tx *gorm.DB) {
+					write(t, tx, 1, `DELETE FROM node_read_modes WHERE blockchain_id = ?`, f.blockchainID)
+				}},
+			},
+		},
+		{
 			table: "xrpl_account_reserves",
 			changes: []liveWrite{
 				reading("the payout lane records the treasury's reading", 25_000_000, 0, 10_000_000, 100),

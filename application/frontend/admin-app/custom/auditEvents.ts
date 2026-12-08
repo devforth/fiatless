@@ -122,6 +122,7 @@ const LABELS: Record<string, string> = {
   "admin_console.coins.price_sources": "Changed price sources",
   "coin.rate_sources": "Changed price sources",
   "admin_console.blockchains.configure": "Changed a network",
+  "admin_console.blockchains.check_plan": "Asked to check a node plan",
   "blockchain.stage": "Staged a network",
   "admin_console.confirmation_policy.configure": "Changed confirmations",
   "confirmation_policy.configure": "Changed confirmations",

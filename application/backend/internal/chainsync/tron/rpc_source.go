@@ -10,9 +10,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"fiatless/internal/chainsync/scan"
+	"fiatless/pkg/blockchains/tron/client/credits"
 	"fiatless/pkg/blockchains/tron/javaproto"
 	"fiatless/pkg/chainhash"
 	"fiatless/pkg/grpcclient"
@@ -44,6 +46,8 @@ const (
 	NodeListUnrooted = "tron_node_list_unrooted"
 	// A listed transaction with no info at the head: java-tron keeps infos only under storage.transHistory.switch.
 	NodeInfosUnkept = "tron_node_infos_unkept"
+	// The node's plan refused a block's infos for their cost: the next read is cheap.
+	NodePlanLimited = "tron_node_plan_limited"
 )
 
 var errInfoMissing = errors.New("has no transaction info")
@@ -65,12 +69,25 @@ type RPCSource struct {
 	rpc            RPC
 	clock          func() time.Time
 	passUnreadable map[string]string
+	cheap          *CheapReads
+
+	// The last heads read, which a cheap read reuses and bounds its ranges by.
+	headsMu sync.Mutex
+	heads   scan.Heads
+	headsAt time.Time
+
+	// One range read at a time; its blocks are served once each.
+	rangeMu sync.Mutex
+	cacheMu sync.Mutex
+	cached  map[uint64]cachedBlock
 }
 
 type RPCSourceConfig struct {
 	Clock func() time.Time
 	// Transaction id to block hash: unreadable contracts or notes an operator proved touch no tracked address.
 	PassUnreadable map[string]string
+	// Nil reads every block in full.
+	Cheap *CheapReads
 }
 
 func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
@@ -81,7 +98,11 @@ func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
 	if clock == nil {
 		clock = time.Now
 	}
-	return &RPCSource{rpc: rpc, clock: clock, passUnreadable: config.PassUnreadable}, nil
+	if config.Cheap != nil && (config.Cheap.Cheap == nil || config.Cheap.Ranges == nil || config.Cheap.Watched == nil) {
+		return nil, errors.New("Tron cheap reads need the mode, a range reader and the watched set")
+	}
+	return &RPCSource{rpc: rpc, clock: clock, passUnreadable: config.PassUnreadable, cheap: config.Cheap,
+		cached: map[uint64]cachedBlock{}}, nil
 }
 
 // ParsePassUnreadable reads "<transaction id>@<block hash>" entries, comma-separated.
@@ -106,7 +127,16 @@ func ParsePassUnreadable(value string) (map[string]string, error) {
 	return passed, nil
 }
 
+// Cheap mode reads the head once a range: at every 3-second poll it alone would spend a free plan's day.
 func (s *RPCSource) Heads(ctx context.Context) (scan.Heads, error) {
+	if s.cheapMode() {
+		s.headsMu.Lock()
+		heads, at := s.heads, s.headsAt
+		s.headsMu.Unlock()
+		if !at.IsZero() && s.clock().Sub(at) < CheapHeadsEvery {
+			return heads, nil
+		}
+	}
 	block, err := s.rpc.GetNowBlock(ctx)
 	if err != nil {
 		return scan.Heads{}, fmt.Errorf("read Tron head: %w", err)
@@ -115,7 +145,12 @@ func (s *RPCSource) Heads(ctx context.Context) (scan.Heads, error) {
 	if err != nil {
 		return scan.Heads{}, err
 	}
-	return scan.Heads{Observed: head, ObservedAt: s.clock().UTC()}, nil
+	now := s.clock()
+	heads := scan.Heads{Observed: head, ObservedAt: now.UTC()}
+	s.headsMu.Lock()
+	s.heads, s.headsAt = heads, now
+	s.headsMu.Unlock()
+	return heads, nil
 }
 
 func (s *RPCSource) Header(ctx context.Context, position uint64) (scan.BlockHeader, error) {
@@ -149,25 +184,25 @@ func (s *RPCSource) block(
 	position uint64,
 	head bool,
 ) (scan.BlockEnvelope[Observation], error) {
+	if s.cheapMode() {
+		return s.cheapBlock(ctx, position, head)
+	}
 	block, err := s.blockAt(ctx, position)
 	if err != nil {
 		return scan.BlockEnvelope[Observation]{}, err
 	}
-	header, err := blockHeaderOf(block)
+	header, err := rootedHeaderOf(block)
 	if err != nil {
 		return scan.BlockEnvelope[Observation]{}, err
-	}
-	// java-tron roots an empty block at zero (BlockCapsule.calcMerkleRoot): any other pairing is not its block.
-	rooted := slices.ContainsFunc(block.BlockHeader.RawData.TxTrieRoot, func(b byte) bool { return b != 0 })
-	if rooted != (len(block.Transactions) > 0) {
-		return scan.BlockEnvelope[Observation]{}, &scan.ReadFailure{Reason: NodeListUnrooted, Err: fmt.Errorf(
-			"Tron block %d %s lists %d transactions under txTrieRoot %x: the node or a proxy in front of it answered a "+
-				"body its header does not carry; point TRON_NODE_ADDRESS at another node",
-			header.Position, header.Hash, len(block.Transactions), block.BlockHeader.RawData.TxTrieRoot)}
 	}
 
 	infos, err := s.rpc.GetTransactionInfoByBlockNum(ctx, int64(position))
 	if err != nil {
+		if refusal, ok := credits.ParseRefusal(err); ok && refusal.SettlesCheap(credits.BlockInfosCredits) {
+			return scan.BlockEnvelope[Observation]{}, &scan.ReadFailure{Reason: NodePlanLimited, Err: fmt.Errorf(
+				"the Tron node's plan refused block %d's transaction infos, so Tron reads in cheap mode from the next "+
+					"run: %w", position, err)}
+		}
 		return scan.BlockEnvelope[Observation]{}, namedIfTooLarge(fmt.Errorf(
 			"read Tron transaction info for block %d: %w", position, err))
 	}
@@ -191,7 +226,32 @@ func (s *RPCSource) block(
 		}
 		byTxID[id] = info
 	}
+	return s.observe(header, block, byTxID, nil, head)
+}
 
+// A header whose transaction list its txTrieRoot can carry: java-tron roots an empty block at zero
+// (BlockCapsule.calcMerkleRoot), so any other pairing is not its block.
+func rootedHeaderOf(block *api.BlockExtention) (scan.BlockHeader, error) {
+	header, err := blockHeaderOf(block)
+	if err != nil {
+		return scan.BlockHeader{}, err
+	}
+	rooted := slices.ContainsFunc(block.BlockHeader.RawData.TxTrieRoot, func(b byte) bool { return b != 0 })
+	if rooted != (len(block.Transactions) > 0) {
+		return scan.BlockHeader{}, &scan.ReadFailure{Reason: NodeListUnrooted, Err: fmt.Errorf(
+			"Tron block %d %s lists %d transactions under txTrieRoot %x: the node or a proxy in front of it answered a "+
+				"body its header does not carry; point TRON_NODE_ADDRESS at another node",
+			header.Position, header.Hash, len(block.Transactions), block.BlockHeader.RawData.TxTrieRoot)}
+	}
+	return header, nil
+}
+
+// One block's observations from its infos; a cheap read names the transactions it read (wanted), nil being all.
+func (s *RPCSource) observe(
+	header scan.BlockHeader, block *api.BlockExtention, byTxID map[string]*core.TransactionInfo,
+	wanted map[string]bool, head bool,
+) (scan.BlockEnvelope[Observation], error) {
+	position := header.Position
 	envelope := scan.BlockEnvelope[Observation]{
 		Position: header.Position, Hash: header.Hash,
 		ParentHash: header.ParentHash, BlockTime: header.BlockTime,
@@ -201,6 +261,9 @@ func (s *RPCSource) block(
 		if index > math.MaxInt32 {
 			return scan.BlockEnvelope[Observation]{}, fmt.Errorf(
 				"Tron block %d has an unreasonable transaction count", position)
+		}
+		if wanted != nil && !wanted[hex.EncodeToString(transaction.GetTxid())] {
+			continue
 		}
 		observation, include, err := observationOf(header, uint64(index), transaction, byTxID)
 		if head && errors.Is(err, errInfoMissing) {

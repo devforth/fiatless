@@ -29,9 +29,11 @@ type TronSolidity struct {
 	conn   *grpcclient.Conn
 }
 
-// As the wallet client: plaintext unless useTLS, the API key on every call, TRON_RPS as the ceiling.
+// As the wallet client: plaintext unless useTLS, the API key on every call, TRON_RPS as the ceiling; inner, such as the
+// account's credit pacer, next to the call.
 func DialTronSolidity(
 	address string, rps float64, useTLS bool, keyHeader, apiKey string, wallet api.WalletClient,
+	inner ...grpc.UnaryClientInterceptor,
 ) (*TronSolidity, error) {
 	if wallet == nil {
 		return nil, errors.New("the Tron custody reader needs the full node's wallet")
@@ -44,6 +46,7 @@ func DialTronSolidity(
 	if apiKey != "" {
 		interceptors = append(interceptors, trongrpc.APIKeyInterceptor(keyHeader, apiKey))
 	}
+	interceptors = append(interceptors, inner...)
 	conn, err := grpcclient.NewClient(address, grpc.WithTransportCredentials(creds),
 		grpc.WithChainUnaryInterceptor(interceptors...))
 	if err != nil {

@@ -1,10 +1,12 @@
 <template>
   <!-- One attention row: an amber triangle, the item (linking to it), its amber short amount, a chevron, one action. -->
   <li class="s-line">
-    <component :is="href ? 'a' : 'div'" :href="href || undefined" class="s-line-item">
+    <!-- A docs page opens beside the console, never in its place. -->
+    <component :is="href ? 'a' : 'div'" :href="href || undefined" :target="external ? '_blank' : undefined"
+      :rel="external ? 'noopener noreferrer' : undefined" class="s-line-item">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" :stroke="tone === 'bad' ? '#FF8A80' : '#F2B45C'" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="flex-none"><path d="M12 3.8 2.8 19.5h18.4zM12 9.8v4.6M12 17v.2" /></svg>
       <span class="s-line-text">
-        <span class="s-what"><span class="sr-only">{{ tone === 'bad' ? 'Alert: ' : 'Warning: ' }}</span>{{ what }}</span>
+        <span class="s-what"><span class="sr-only">{{ tone === 'bad' ? 'Alert: ' : 'Warning: ' }}</span>{{ what }}<span v-if="external" class="sr-only"> (opens in a new tab)</span></span>
         <!-- The chevron shares a group with the last item, so on a phone it never wraps alone. -->
         <span v-if="short || detail || href" class="s-line-tail">
           <span v-if="short && detail" class="s-short">{{ short }}</span>
@@ -21,7 +23,10 @@
 </template>
 
 <script setup lang="ts">
-withDefaults(defineProps<{ what: string; short?: string; detail?: string; href?: string; tone?: "warn" | "bad" }>(), {
+import { computed } from "vue";
+
+const props = withDefaults(defineProps<{ what: string; short?: string; detail?: string; href?: string; tone?: "warn" | "bad" }>(), {
   short: "", detail: "", href: "", tone: "warn",
 });
+const external = computed(() => /^https?:\/\//.test(props.href));
 </script>

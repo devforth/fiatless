@@ -1,0 +1,367 @@
+package tron
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"fiatless/internal/chainsync/scan"
+	tronaddress "fiatless/pkg/blockchains/tron/address"
+	"fiatless/pkg/blockchains/tron/client/credits"
+	"fiatless/pkg/blockchains/tron/client/jsonrpc"
+	"fiatless/pkg/blockchains/tron/javaproto"
+	"fiatless/pkg/chainhash"
+	api "fiatless/pkg/proto/tron/api"
+	core "fiatless/pkg/proto/tron/core"
+)
+
+// Cheap mode reads a range of blocks in one call, the Transfer logs of the listed tokens over it in another, and the
+// infos of only the transactions that touch a watched address: 80 + 255 credits a range and 80 a transaction, where
+// a full read costs 1,080 a block.
+const (
+	RangeBlocks = 10
+	// One head read a range: the scanner never runs more than a range behind the head it was told.
+	CheapHeadsEvery = RangeBlocks * 3 * time.Second
+	// A range's blocks are served once and within this, so a wallet created later never misses its first payment.
+	cachedFor = time.Minute
+)
+
+// The scanner's named waits on a cheap read.
+const (
+	// No JSON-RPC address is known for eth_getLogs.
+	NodeLogsUnconfigured = "tron_node_logs_unconfigured"
+	// A log names a block or transaction the read range does not hold: another fork, or another node's answer.
+	NodeLogsUnmatched = "tron_node_logs_unmatched"
+	// A listed token's transfer is in a block the logs answer stopped short of: its node is behind the blocks' node.
+	NodeLogsBehind = "tron_node_logs_behind"
+)
+
+type RangeRPC interface {
+	GetBlockRange(ctx context.Context, from, to int64) ([]*api.BlockExtention, error)
+	GetTransactionInfoByID(ctx context.Context, id []byte) (*core.TransactionInfo, error)
+}
+
+type LogReader interface {
+	Logs(ctx context.Context, from, to uint64, contracts []string, topic string) ([]jsonrpc.Log, error)
+}
+
+// What a cheap read must not miss: the addresses the scanner keeps, and every TRC-20 contract the network lists.
+type Watched struct {
+	Addresses map[string]struct{}
+	// Base58check.
+	Contracts []string
+}
+
+type CheapReads struct {
+	// True while the node's plan serves only cheap reads; asked at every read.
+	Cheap  func() bool
+	Ranges RangeRPC
+	// Nil when no JSON-RPC address is known: a cheap read then waits, naming LogsSetting.
+	Logs        LogReader
+	LogsSetting string
+	Watched     func(ctx context.Context) (Watched, error)
+}
+
+type cachedBlock struct {
+	envelope scan.BlockEnvelope[Observation]
+	at       time.Time
+}
+
+func (s *RPCSource) cheapMode() bool { return s.cheap != nil && s.cheap.Cheap() }
+
+// A scanner's block comes from a range read of up to RangeBlocks, ending at the last head read; a history read is its
+// block alone.
+func (s *RPCSource) cheapBlock(ctx context.Context, position uint64, head bool) (scan.BlockEnvelope[Observation], error) {
+	if !head {
+		envelopes, err := s.cheapRange(ctx, position, 1, false)
+		if err != nil {
+			return scan.BlockEnvelope[Observation]{}, err
+		}
+		return envelopes[0], nil
+	}
+	if envelope, ok := s.served(position); ok {
+		return envelope, nil
+	}
+	s.rangeMu.Lock()
+	defer s.rangeMu.Unlock()
+	// A read that waited here may find its block in the range the one before it read.
+	if envelope, ok := s.served(position); ok {
+		return envelope, nil
+	}
+	span := uint64(1)
+	s.headsMu.Lock()
+	if observed := s.heads.Observed.Position; observed >= position {
+		span = min(RangeBlocks, observed-position+1)
+	}
+	s.headsMu.Unlock()
+	envelopes, err := s.cheapRange(ctx, position, span, true)
+	if err != nil {
+		return scan.BlockEnvelope[Observation]{}, err
+	}
+	now := s.clock()
+	s.cacheMu.Lock()
+	for cached := range s.cached {
+		if cached >= position {
+			delete(s.cached, cached)
+		}
+	}
+	for _, envelope := range envelopes[1:] {
+		s.cached[envelope.Position] = cachedBlock{envelope: envelope, at: now}
+	}
+	s.cacheMu.Unlock()
+	return envelopes[0], nil
+}
+
+// Prefetches ask out of order, so only the block served and those past their time leave the cache.
+func (s *RPCSource) served(position uint64) (scan.BlockEnvelope[Observation], bool) {
+	s.cacheMu.Lock()
+	defer s.cacheMu.Unlock()
+	now := s.clock()
+	for stale, cached := range s.cached {
+		if now.Sub(cached.at) >= cachedFor {
+			delete(s.cached, stale)
+		}
+	}
+	cached, ok := s.cached[position]
+	delete(s.cached, position)
+	return cached.envelope, ok
+}
+
+// The blocks [from, from+span) that the node holds, each with the observations of the transactions a watched address
+// is party to, built from their own infos exactly as a full read builds them.
+func (s *RPCSource) cheapRange(
+	ctx context.Context, from, span uint64, head bool,
+) ([]scan.BlockEnvelope[Observation], error) {
+	blocks, err := s.cheap.Ranges.GetBlockRange(ctx, int64(from), int64(from+span))
+	if err != nil {
+		return nil, namedIfTooLarge(fmt.Errorf("read Tron blocks [%d, %d): %w", from, from+span, err))
+	}
+	if len(blocks) == 0 || uint64(len(blocks)) > span {
+		return nil, fmt.Errorf("Tron node answered %d blocks for the %d asked from %d", len(blocks), span, from)
+	}
+	headers := make([]scan.BlockHeader, len(blocks))
+	for index, block := range blocks {
+		header, err := rootedHeaderOf(block)
+		if err != nil {
+			return nil, err
+		}
+		if header.Position != from+uint64(index) {
+			return nil, fmt.Errorf("Tron node returned block %d for position %d", header.Position, from+uint64(index))
+		}
+		if index > 0 && header.ParentHash != headers[index-1].Hash {
+			return nil, fmt.Errorf("Tron blocks %d and %d of one range are on different chains", header.Position-1,
+				header.Position)
+		}
+		headers[index] = header
+	}
+	// After the blocks: a wallet that any payment in them reached was created before they existed.
+	watched, err := s.cheap.Watched(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the Tron addresses and tokens a cheap read watches: %w", err)
+	}
+	logged, logsReach, err := s.cheapLogs(ctx, from, headers, blocks, watched)
+	if err != nil {
+		return nil, err
+	}
+	envelopes := make([]scan.BlockEnvelope[Observation], 0, len(blocks))
+	for index, block := range blocks {
+		envelope, err := s.cheapObserve(ctx, headers[index], block, watched, logged, logsReach, head)
+		if err != nil {
+			return nil, err
+		}
+		envelopes = append(envelopes, envelope)
+	}
+	return envelopes, nil
+}
+
+// The Transfer logs of the listed tokens, by transaction, each checked against the block read at its number; and the
+// last block the answer reaches.
+func (s *RPCSource) cheapLogs(
+	ctx context.Context, from uint64, headers []scan.BlockHeader, blocks []*api.BlockExtention, watched Watched,
+) (map[string][]jsonrpc.Log, int64, error) {
+	last := headers[len(headers)-1].Position
+	if len(watched.Contracts) == 0 {
+		return nil, int64(last), nil
+	}
+	if s.cheap.Logs == nil {
+		return nil, 0, &scan.ReadFailure{Reason: NodeLogsUnconfigured, Err: fmt.Errorf("the Tron node's plan serves "+
+			"only cheap reads, which read token transfers over JSON-RPC, and no JSON-RPC address is known for "+
+			"TRON_NODE_ADDRESS: set %s to the provider's JSON-RPC URL and recreate the api", s.cheap.LogsSetting)}
+	}
+	filter := make([]string, 0, len(watched.Contracts))
+	asked := map[string]bool{}
+	for _, contract := range watched.Contracts {
+		word, err := logWord(contract)
+		if err != nil {
+			return nil, 0, fmt.Errorf("listed Tron token %s: %w", contract, err)
+		}
+		filter = append(filter, word)
+		asked[word] = true
+	}
+	logs, err := s.cheap.Logs.Logs(ctx, from, last, filter, TRC20TransferTopic)
+	if err != nil {
+		return nil, 0, fmt.Errorf("read Tron token transfers over blocks [%d, %d]: %w", from, last, err)
+	}
+	listed := make([]map[string]bool, len(blocks))
+	for index, block := range blocks {
+		listed[index] = make(map[string]bool, len(block.Transactions))
+		for _, transaction := range block.Transactions {
+			listed[index][hex.EncodeToString(transaction.GetTxid())] = true
+		}
+	}
+	byTransaction := map[string][]jsonrpc.Log{}
+	reach := int64(from) - 1
+	for _, log := range logs {
+		number, numberErr := log.Number()
+		blockHash, hashErr := chainhash.Block(chainhash.Tron, log.BlockHash)
+		txID, txErr := chainhash.Transaction(chainhash.Tron, log.TransactionHash)
+		matched := numberErr == nil && hashErr == nil && txErr == nil && !log.Removed &&
+			number >= from && number <= last && asked[strings.ToLower(log.Address)]
+		// A log counts only with the hash of the block read at its number, and in a transaction that block lists.
+		if matched {
+			offset := number - from
+			matched = blockHash == headers[offset].Hash && listed[offset][txID]
+		}
+		if !matched {
+			return nil, 0, &scan.ReadFailure{Reason: NodeLogsUnmatched, Err: fmt.Errorf("the Tron JSON-RPC answer "+
+				"for blocks [%d, %d] holds a log of transaction %q in block %q %q that the blocks read do not hold: "+
+				"the logs and the blocks came from different forks or nodes; the scanner reads them again",
+				from, last, log.TransactionHash, log.BlockNumber, log.BlockHash)}
+		}
+		byTransaction[txID] = append(byTransaction[txID], log)
+		reach = max(reach, int64(number))
+	}
+	return byTransaction, reach, nil
+}
+
+// One block of a cheap range: the transactions a watched address is party to, each with the info the node gives by its
+// id, through the full read's own loop.
+func (s *RPCSource) cheapObserve(
+	ctx context.Context, header scan.BlockHeader, block *api.BlockExtention, watched Watched,
+	logged map[string][]jsonrpc.Log, logsReach int64, head bool,
+) (scan.BlockEnvelope[Observation], error) {
+	wanted := map[string]bool{}
+	own := map[string]bool{}
+	// In block order: the wanted transactions, and direct calls to a listed token past the logs answer's reach, which
+	// show whether that answer stopped short.
+	var read []string
+	for index, transaction := range block.Transactions {
+		txID := hex.EncodeToString(transaction.GetTxid())
+		// An info that moves nothing: the body alone decides the parties, as the full read decides them.
+		bare := map[string]*core.TransactionInfo{txID: {Id: transaction.GetTxid(), Result: core.TransactionInfo_SUCESS}}
+		candidate, include, err := observationOf(header, uint64(index), transaction, bare)
+		switch {
+		case errors.Is(err, javaproto.ErrRefused) && s.passUnreadable[txID] == header.Hash:
+			continue
+		case errors.Is(err, javaproto.ErrRefused):
+			return scan.BlockEnvelope[Observation]{}, &scan.ReadFailure{Reason: ContractUnreadable,
+				Err: fmt.Errorf("Tron block %d %s: %w", header.Position, header.Hash, err)}
+		case err != nil:
+			return scan.BlockEnvelope[Observation]{}, namedIfTooLarge(err)
+		}
+		_, sender := watched.Addresses[candidate.From]
+		_, recipient := watched.Addresses[derefAddress(candidate.To)]
+		// Not included: no readable payer, and only its own info says whether it charged one.
+		wanted[txID] = !include || sender || recipient || logNamesWatched(logged[txID], watched)
+		own[txID] = sender
+		if wanted[txID] || int64(header.Position) > logsReach && slices.Contains(watched.Contracts, derefAddress(candidate.To)) {
+			read = append(read, txID)
+		}
+	}
+	byTxID := make(map[string]*core.TransactionInfo, len(read))
+	for _, txID := range read {
+		info, err := s.infoByID(ctx, header, txID, own[txID])
+		if err != nil {
+			if errors.Is(err, errInfoMissing) && head {
+				return scan.BlockEnvelope[Observation]{}, &scan.ReadFailure{Reason: NodeInfosUnkept, Err: fmt.Errorf(
+					"%w: java-tron keeps transaction infos only with storage.transHistory.switch on; turn it on, or "+
+						"point TRON_NODE_ADDRESS at a node that keeps them", err)}
+			}
+			return scan.BlockEnvelope[Observation]{}, err
+		}
+		// java-tron cuts eth_getLogs at its own head with no error: a transfer past the answer's last block shows it.
+		if int64(header.Position) > logsReach && logsAListedTransfer(info, watched.Contracts) {
+			return scan.BlockEnvelope[Observation]{}, &scan.ReadFailure{Reason: NodeLogsBehind, Err: fmt.Errorf(
+				"Tron block %d holds a transfer of a listed token in transaction %s that the JSON-RPC logs answer, "+
+					"which stopped at block %d, does not: the JSON-RPC node is behind the gRPC one; the scanner reads "+
+					"the range again", header.Position, txID, logsReach)}
+		}
+		if wanted[txID] {
+			byTxID[txID] = info
+		}
+	}
+	return s.observe(header, block, byTxID, wanted, head)
+}
+
+// A transaction's info by its id, from the block the range read holds it in. Our own sends draw on the payouts'
+// reserve: their settlement must not wait behind deposits.
+func (s *RPCSource) infoByID(
+	ctx context.Context, header scan.BlockHeader, txID string, own bool,
+) (*core.TransactionInfo, error) {
+	id, err := hex.DecodeString(txID)
+	if err != nil {
+		return nil, err
+	}
+	if own {
+		ctx = credits.Reserve(ctx)
+	}
+	info, err := s.cheap.Ranges.GetTransactionInfoByID(ctx, id)
+	if err != nil {
+		return nil, namedIfTooLarge(fmt.Errorf("read Tron transaction info %s: %w", txID, err))
+	}
+	if hex.EncodeToString(info.GetId()) != txID {
+		return nil, fmt.Errorf("Tron block %d transaction %s %w", header.Position, txID, errInfoMissing)
+	}
+	if info.GetBlockNumber() != int64(header.Position) {
+		return nil, fmt.Errorf("Tron node placed transaction %s in block %d, and the range read lists it in block %d: "+
+			"the node answers from another fork; the scanner reads the block again", txID, info.GetBlockNumber(),
+			header.Position)
+	}
+	return info, nil
+}
+
+func logNamesWatched(logs []jsonrpc.Log, watched Watched) bool {
+	for _, log := range logs {
+		for _, topic := range log.Topics[min(1, len(log.Topics)):] {
+			if address, err := AddressFromTopic(topic); err == nil {
+				if _, ok := watched.Addresses[address]; ok {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func logsAListedTransfer(info *core.TransactionInfo, contracts []string) bool {
+	for _, log := range info.GetLog() {
+		if len(log.GetTopics()) == 0 || "0x"+hex.EncodeToString(log.GetTopics()[0]) != TRC20TransferTopic {
+			continue
+		}
+		if address, err := NormalizeAddress(hex.EncodeToString(log.GetAddress())); err == nil &&
+			slices.Contains(contracts, address) {
+			return true
+		}
+	}
+	return false
+}
+
+// A base58check contract as java-tron's JSON-RPC names a log's emitter: 20 bytes, 0x-prefixed.
+func logWord(contract string) (string, error) {
+	parsed, err := tronaddress.NewTronAddressFromBase58(strings.TrimSpace(contract))
+	if err != nil {
+		return "", err
+	}
+	return "0x" + hex.EncodeToString(parsed.Bytes()[1:]), nil
+}
+
+func derefAddress(address *string) string {
+	if address == nil {
+		return ""
+	}
+	return *address
+}

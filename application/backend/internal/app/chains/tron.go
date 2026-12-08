@@ -11,9 +11,11 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/status"
 
 	"fiatless/internal/applog"
@@ -36,7 +38,9 @@ import (
 	"fiatless/internal/treasuryreaders"
 	"fiatless/internal/tronoutbound"
 	"fiatless/internal/wallets/tron"
+	"fiatless/pkg/blockchains/tron/client/credits"
 	tron_grpc "fiatless/pkg/blockchains/tron/client/grpc"
+	"fiatless/pkg/blockchains/tron/client/jsonrpc"
 	tronapi "fiatless/pkg/proto/tron/api"
 	"fiatless/pkg/services/tronscan"
 	"fiatless/pkg/utils"
@@ -59,6 +63,8 @@ type tronConfig struct {
 	RPS              float64 `env:"TRON_RPS, default=10"`
 	// The same node's WalletSolidity port; empty derives it (solidityNodeAddress).
 	SolidityNodeAddress string `env:"TRON_SOLIDITY_NODE_ADDRESS"`
+	// The node's JSON-RPC URL, which cheap reads take token transfers from; empty derives TronGrid's (nodeHTTPURL).
+	NodeHTTPURL string `env:"TRON_NODE_HTTP_URL"`
 
 	// No static default for TronscanBaseURL either: the host depends on MODE (tronscanBaseURL).
 	TronscanBaseURL string  `env:"TRONSCAN_BASE_URL"`
@@ -82,6 +88,13 @@ type tronChain struct {
 
 	node   *tronsync.NodeRPC
 	bundle *tronruntime.Bundle
+
+	// Every client of the node's account shares it: the plan's limits are the account's.
+	pacer *credits.Pacer
+	// The storedReadMode last written or read, so a refusal repeated on every call writes the mode once.
+	recorded atomic.Value
+	// Nil when no JSON-RPC address is known (nodeHTTPURL).
+	logs *jsonrpc.Client
 
 	// Raw client: the outbound lane needs the broadcast call the ingestion view hides.
 	grpcClient       *tron_grpc.TronClient
@@ -157,13 +170,19 @@ func (c *tronChain) Init(d Deps) (bool, error) {
 		return false, err
 	}
 
-	grpcClient, err := tron_grpc.NewTronClient(
-		c.nodeAddress(), c.cfg.RPS, c.nodeTLS(), c.cfg.NodeAPIKeyHeader, c.cfg.NodeAPIKey)
+	c.pacer = credits.NewPacer()
+	c.pacer.OnRefusal(c.refused)
+	logs, err := c.composeLogs()
+	if err != nil {
+		return false, err
+	}
+	grpcClient, err := tron_grpc.NewTronClient(c.nodeAddress(), c.cfg.RPS, c.nodeTLS(), c.cfg.NodeAPIKeyHeader,
+		c.cfg.NodeAPIKey, c.pacer.UnaryClientInterceptor())
 	if err != nil {
 		return false, fmt.Errorf("create tron grpc client: %w", err)
 	}
 	c.node = tronsync.NewNodeRPC(grpcClient)
-	c.grpcClient = grpcClient
+	c.grpcClient, c.logs = grpcClient, logs
 
 	// Initialized in Provision, once the stored binding has been compared.
 	c.manager = tron.NewWalletManager(wallet.NewBIP44KeyGenerator(c.cfg.Mnemonic, c.cfg.Passphrase), d.Repos, c.network())
@@ -207,12 +226,18 @@ func (c *tronChain) Provision(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	cheap := &tronsync.CheapReads{Ranges: c.node, LogsSetting: tronHTTPSetting,
+		Cheap: func() bool { cheap, _ := c.pacer.Plan(); return cheap }}
+	if c.logs != nil {
+		cheap.Logs = c.logs
+	}
 	bundle, err := tronruntime.New(c.deps.DB, c.node, tronruntime.Network{
 		BlockchainID:     constants.GetTronBlockchainID(c.network()),
 		Reference:        c.canonicalReference(),
 		Signer:           signer,
 		HistoryDiscovery: discovery,
 		Freshness:        freshness,
+		Cheap:            cheap,
 	}, config)
 	if err != nil {
 		return fmt.Errorf("compose canonical Tron runtime: %w", err)
@@ -245,6 +270,9 @@ func (c *tronChain) Provision(ctx context.Context) error {
 	if err := c.checkNodeFlags(ctx); err != nil {
 		return err
 	}
+	if err := c.settlePlan(ctx); err != nil {
+		return err
+	}
 
 	worker, err := c.buildWithdrawalWorker(bundle.NetworkID())
 	if err != nil {
@@ -255,7 +283,7 @@ func (c *tronChain) Provision(ctx context.Context) error {
 		return fmt.Errorf("compose canonical Tron sweep lane: %w", err)
 	}
 	solidity, err := treasuryreaders.DialTronSolidity(c.solidityNodeAddress(), c.cfg.RPS, c.nodeTLS(),
-		c.cfg.NodeAPIKeyHeader, c.cfg.NodeAPIKey, c.grpcClient.GetRawClient())
+		c.cfg.NodeAPIKeyHeader, c.cfg.NodeAPIKey, c.grpcClient.GetRawClient(), c.pacer.UnaryClientInterceptor())
 	if err != nil {
 		return fmt.Errorf("compose the Tron treasury custody reader: %w", err)
 	}
@@ -378,7 +406,8 @@ func (c *tronChain) ValidateTasks(provided []tasks.Task) error {
 		return errors.New("canonical Tron runtime is not provisioned")
 	}
 	expected := append(canonicalScannerTasks("tron", c.bundle.NetworkID().String()),
-		treasuryreaders.TronTaskName(c.bundle.NetworkID()), depositrecon.TaskName(c.bundle.NetworkID()))
+		treasuryreaders.TronTaskName(c.bundle.NetworkID()), depositrecon.TaskName(c.bundle.NetworkID()),
+		c.planTask(c.bundle.NetworkID().String()).Name)
 	if history := c.bundle.HistoryTask(); history != nil {
 		expected = append(expected, history.Name)
 	}
@@ -473,12 +502,16 @@ func (c *tronChain) Tasks() []tasks.Task {
 		return nil
 	}
 	out := c.bundle.Tasks()
+	if len(out) == 0 {
+		return nil
+	}
+	out = append(out, c.planTask(c.bundle.NetworkID().String()))
 	if c.custody != nil {
 		out = append(out, c.custody.Task(),
 			depositrecon.Task(c.deps.DB, c.bundle.NetworkID(), depositreaders.Tron(c.solidity)))
 	}
 	if c.withdrawalWorker != nil {
-		out = append(out, c.withdrawalWorker.Tasks(c.cfg.Outbound)...)
+		out = append(out, reserveCredits(c.withdrawalWorker.Tasks(c.cfg.Outbound))...)
 	}
 	if history := c.bundle.HistoryTask(); history != nil {
 		out = append(out, *history)
@@ -490,7 +523,8 @@ func (c *tronChain) sweepTasks() []tasks.Task {
 	if c.sweepWorker == nil {
 		return nil
 	}
-	return append(c.sweepWorker.Tasks(c.cfg.Outbound), sweepPlannerTask("tron", c.sweepPlanner, c.cfg.Sweep.PollInterval))
+	return reserveCredits(append(c.sweepWorker.Tasks(c.cfg.Outbound),
+		sweepPlannerTask("tron", c.sweepPlanner, c.cfg.Sweep.PollInterval)))
 }
 
 // From the manager the outbound lane signs with: chain_signer_bindings is immutable, so a mismatch is permanent.
@@ -638,10 +672,16 @@ func (c *tronChain) SkippedSweeps() []string {
 }
 
 func (c *tronChain) CoverageGaps() []string {
-	if c.historyGap == "" {
-		return c.nodeGaps
+	gaps := slices.Clone(c.nodeGaps)
+	if c.historyGap != "" {
+		gaps = append(gaps, c.historyGap)
 	}
-	return append(slices.Clone(c.nodeGaps), c.historyGap)
+	if c.pacer != nil {
+		if plan := c.planGap(); plan != "" {
+			gaps = append(gaps, plan)
+		}
+	}
+	return gaps
 }
 
 func (c *tronChain) openTokenReader(ctx context.Context, _ uuid.UUID) (tokenmeta.Describer, func(), error) {
@@ -651,8 +691,12 @@ func (c *tronChain) openTokenReader(ctx context.Context, _ uuid.UUID) (tokenmeta
 	if err := tronTransportGate(c.cfg.Mode, "TRON_NODE_ADDRESS", c.nodeAddress(), c.nodeTLS(), c.cfg.NodeAPIKey); err != nil {
 		return nil, nil, err
 	}
+	var inner []grpc.UnaryClientInterceptor
+	if c.pacer != nil {
+		inner = append(inner, c.pacer.UnaryClientInterceptor())
+	}
 	client, err := tron_grpc.NewTronClient(
-		c.nodeAddress(), c.cfg.RPS, c.nodeTLS(), c.cfg.NodeAPIKeyHeader, c.cfg.NodeAPIKey)
+		c.nodeAddress(), c.cfg.RPS, c.nodeTLS(), c.cfg.NodeAPIKeyHeader, c.cfg.NodeAPIKey, inner...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("create tron grpc client: %w", err)
 	}
