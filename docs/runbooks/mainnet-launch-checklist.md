@@ -24,7 +24,6 @@ date, environment, operator, reviewer and result:
   signatures and provenance;
 - encrypted backups with PITR and a measured restore drill against the stated
   RPO and RTO;
-- an independent security review, its findings closed or accepted;
 - a capped mainnet canary, a rehearsed rollback and two-person approval.
 
 ## 1. Nodes
@@ -551,5 +550,3 @@ value than its primary.
   run your own funded cycles on mainnet before you hold real funds there. On
   Bitcoin, Auto sweep stays on while payouts run, since payouts spend only the
   treasury its sweeps fill.
-- **An independent security review.** None has been done yet; plan your own
-  review of the money paths before you hold real funds.

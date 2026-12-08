@@ -30,8 +30,8 @@ Include what you can of:
 
 ## Supported versions
 
-Fiatless is in public beta and has no releases yet. Security fixes go to the
-`main` branch only; once releases exist, to the latest release only.
+Security fixes go to the `main` branch only; once releases exist, to the latest
+release only.
 
 ## What counts
 
