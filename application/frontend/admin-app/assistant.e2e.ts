@@ -1,6 +1,6 @@
 // Design tests 2 and 3: the admin image against a scripted model (assistant.e2e.model.mjs), per role and under
 // prompt injection. No provider is called and no key is used. Needs Docker; outside the npm test glob on purpose:
-//   ASSISTANT_E2E_IMAGE=<admin-runtime image> npx tsx --test assistant.e2e.ts
+//   ASSISTANT_E2E_IMAGE=<the fiatless image, the Dockerfile's omnibus target> npx tsx --test assistant.e2e.ts
 
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
@@ -92,7 +92,7 @@ function startConsole(name: string, assistant: boolean): string {
     "run", "-d", "--name", name, "--network", `${RUN}-net`, "-p", "127.0.0.1::3500",
     "-v", `${join(TLS, "database-ca.pem")}:${DATABASE_CA}:ro`,
     ...Object.entries(env).flatMap(([key, value]) => ["-e", `${key}=${value}`]),
-    IMAGE,
+    IMAGE, "console",
   );
   return published(name, 3500);
 }
@@ -128,7 +128,7 @@ function cleanup() {
 }
 
 before(async () => {
-  assert.ok(IMAGE, "set ASSISTANT_E2E_IMAGE to an admin-runtime image built from this tree");
+  assert.ok(IMAGE, "set ASSISTANT_E2E_IMAGE to the fiatless image (the Dockerfile's omnibus target) built from this tree");
   process.on("exit", cleanup);
   docker("network", "create", `${RUN}-net`);
   docker(
