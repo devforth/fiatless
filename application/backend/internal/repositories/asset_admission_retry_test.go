@@ -140,13 +140,14 @@ func TestAnAdmissionThatLosesEveryAttemptBacksOffAndSaysSo(t *testing.T) {
 	testutil.MustExec(t, payout, `SELECT id FROM chain_sync_checkpoints WHERE id = ? FOR KEY SHARE`, checkpoint)
 
 	admitted, runtime := f.admitConcurrently(t, "0x00000000000000000000000000000000000a77c1")
-	// Each attempt's wait on the checkpoint, by the statement start the database recorded.
+	// Each attempt's wait on the checkpoint, by its transaction's start: query_start moves from Bind to Execute of one
+	// statement, and wait_event is read live beside a snapshot, so one wait could read as two.
 	var waits []time.Time
 	deadline := time.Now().Add(10 * time.Second)
 	for len(waits) < 3 && time.Now().Before(deadline) {
 		var started []time.Time
 		if err := runtime.Raw(`
-			SELECT query_start FROM pg_stat_activity
+			SELECT xact_start FROM pg_stat_activity
 			 WHERE datname = current_database() AND pid <> pg_backend_pid() AND state = 'active'
 			   AND wait_event_type = 'Lock' AND query LIKE '%lease_expires_at, halted_at%'`).
 			Scan(&started).Error; err != nil {
