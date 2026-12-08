@@ -20,4 +20,4 @@
 #
 # The format is plain sha256sum output, so `sha256sum -c CHECKSUMS.txt` also works.
 664929b9b676be4721da61d25527ad95540c0c2d5d1c4aaf03f1e33b9c40c447  208_baseline.down.sql
-c0ff78eb9a3c9aadfa3f88801857a3bbf32034d9de9b53f917baa5ee3464121a  208_baseline.up.sql
+58e75c98f517112dacf65f2ad3e2390ff20d0bfd55f5e0465b728302c97205f5  208_baseline.up.sql

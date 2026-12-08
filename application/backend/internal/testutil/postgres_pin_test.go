@@ -18,7 +18,7 @@ var postgresImageRef = regexp.MustCompile(`postgres:((?:[0-9]|latest|alpine|book
 // A tag that names its PostgreSQL minor and its Alpine release; 19-alpine, 19.0-alpine or latest move.
 var exactPostgresRelease = regexp.MustCompile(`^([0-9]+)\.[0-9]+-alpine[0-9]+\.[0-9]+$`)
 
-// Migration 149 refuses an older server, so only a test of that refusal starts one.
+// The baseline refuses an older server, so only a test of that refusal starts one.
 const oldestAdmittedPostgresMajor = 18
 
 // The image references in one file's text, and what is wrong with each; file is relative to the repository root.

@@ -7,6 +7,14 @@ BEGIN
         RAISE EXCEPTION 'migration 208 must run as fiatless_schema_owner, got %', current_user
             USING ERRCODE = '42501';
     END IF;
+    -- A payout's and a sweep's landings find their transaction by hash alone through a (network, hash) index, which
+    -- only PostgreSQL 18's skip scan reads by the hash: an older server reads the whole index once a transaction.
+    IF current_setting('server_version_num')::integer < 180000 THEN
+        RAISE EXCEPTION 'this migration needs PostgreSQL 18 or newer, got %', current_setting('server_version')
+            USING ERRCODE = '0A000',
+                  HINT = 'It changed nothing. Upgrade the database server to PostgreSQL 18 or newer, record no version '
+                      || 'with fiatless migrate force -1 and run the migration job again.';
+    END IF;
 END;
 $guard$;
 
