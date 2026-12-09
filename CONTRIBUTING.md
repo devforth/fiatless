@@ -34,8 +34,8 @@ and a pull request; a release also needs the Budget and Security workflows green
 - `make test-short` (`go test -short ./...`) needs neither Docker nor PostgreSQL: every test that needs a database
   skips, the rest run. It took about 2 minutes on a busy 16-core host on 2026-12-09.
 - `make test`, the ordinary suite: `go test -p 8 -count=1 $(../../.github/ci/test-shard.sh 0 1)` starts the longest
-  packages first, as go test starts them in the order given. On a 16-core host on 2026-11-25 it took 7 minutes, as
-  long as its longest package, `internal/repositories`. CI runs it in four shards balanced by
+  packages first, as go test starts them in the order given. On a 16-core host on 2026-12-10 the whole suite took
+  about 4 minutes at `-p 8`; its longest package is `internal/app`. CI runs it in four shards balanced by
   `.github/ci/test-weights.txt`; refresh the weights as `test-shard.sh` says once package times move.
 - `make test-budget`: the budget tests below, alone and one at a time, as the Budget workflow
   (`.github/workflows/budget.yml`) runs them nightly and on demand.
