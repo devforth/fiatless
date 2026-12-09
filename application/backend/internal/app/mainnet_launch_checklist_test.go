@@ -188,9 +188,10 @@ type launchChecklist string
 
 func readLaunchChecklist(t *testing.T) launchChecklist {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "docs", "runbooks", "mainnet-launch-checklist.md"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "docs-site", "operate", "install",
+		"launch-checklist.md"))
 	if err != nil {
-		t.Fatalf("read the mainnet launch checklist: %v", err)
+		t.Fatalf("read the launch checklist: %v", err)
 	}
 	return launchChecklist(raw)
 }

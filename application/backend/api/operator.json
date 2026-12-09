@@ -783,6 +783,7 @@
   ],
   "facts": {
     "dynamic_evm_max_networks": 32,
-    "fail_payout_overdue_h": 1
+    "fail_payout_overdue_h": 1,
+    "postgres_floor": 19
   }
 }

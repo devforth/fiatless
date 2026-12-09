@@ -25,42 +25,43 @@ neither.
 
 ## Quick start
 
-There is no published image yet: the local stack builds from this repository.
-It runs on testnet only and ships fixed demo credentials, so keep it on your
-machine.
+Fiatless runs as one image: PostgreSQL, the API and the console in one
+container. No image is published yet, so build it from this repository:
+
+```sh
+docker build --target omnibus --file application/deploy/Dockerfile --tag fiatless .
+```
+
+Write a fresh testnet-only seed and a Sepolia node into `fiatless.env`, one
+`NAME=value` a line, values bare: `ETHEREUM_WALLET_MNEMONIC` and
+`ETHEREUM_NODE_URL`. Then run it:
+
+```sh
+docker run -d --name fiatless --user 0 --restart unless-stopped --stop-timeout 60 \
+  -p 127.0.0.1:3500:3500 -p 127.0.0.1:8080:8080 \
+  -v fiatless-data:/var/lib/fiatless --env-file fiatless.env fiatless
+docker logs fiatless
+```
+
+The log prints the first console password once. The console answers on
+http://127.0.0.1:3500/admin/ and the API on http://127.0.0.1:8080, both on
+loopback only. That password signs in once, to set your own; the sign-in with
+your own one then sets up an authenticator app. The image generates the
+database passwords, the webhook signing key and the console's keys on its
+volume and never prints them.
+
+[Deploy](application/frontend/docs-site/operate/install/deploy.md#one-image)
+says what each option is for, and how to run real money: the production
+composition with your own PostgreSQL, or the one image on a host nobody else
+uses.
+
+To work on Fiatless itself, the demo stack builds every part from this
+checkout, on testnet only and with fixed demo credentials, so keep it on your
+machine:
 
 ```sh
 docker compose -f application/deploy/local/compose.yml up --build
 ```
-
-The stack binds every port to 127.0.0.1 only: the API listens on
-http://127.0.0.1:8080 and the console on http://127.0.0.1:3500/admin/. The
-console prints its first administrator's password once, to its log:
-
-```sh
-docker compose -f application/deploy/local/compose.yml logs admin
-```
-
-That password signs in once, to set your own. The sign-in with your own one
-then sets up an authenticator app.
-
-No network runs until it has a seed and a node. To run the public testnets
-(Tron Nile, Ethereum Sepolia, BSC testnet, XRPL testnet, and Bitcoin signet on
-its own `bitcoind`), put fresh testnet-only seeds in
-`application/deploy/local/.env` as `TRON_WALLET_MNEMONIC` and
-`ETHEREUM_WALLET_MNEMONIC`, then start the stack with the testnet override:
-
-```sh
-cd application/deploy/local
-docker compose -f compose.yml -f nile.override.yml up -d --build
-```
-
-The override hands those seeds to the container's environment, where
-`docker inspect` shows them, so never put a mainnet seed there. On mainnet,
-name each seed's file in its `_FILE` setting (`TRON_WALLET_MNEMONIC_FILE` and
-the like), which keeps it out of `docker inspect`, as the
-[production deploy runbook](docs/runbooks/production-deploy-and-rollback.md)
-describes.
 
 Then follow the [API quickstart](application/frontend/docs-site/quickstart.md):
 create an address, take a payment, send a payout.
@@ -70,8 +71,9 @@ create an address, take a payment, send a payout.
 - [API and webhooks](https://devforth.github.io/fiatless/): the docs site, with the API reference and the
   webhook events. Its source is [application/frontend/docs-site](application/frontend/docs-site/index.md);
   `npm ci && npm run dev` there serves it locally.
-- [Runbooks](docs/runbooks): deploy, backups, nodes, recovery, and the
-  [mainnet launch checklist](docs/runbooks/mainnet-launch-checklist.md).
+- [Operator docs](application/frontend/docs-site/operate/index.md): install,
+  run, respond, and the [launch checklist](application/frontend/docs-site/operate/install/launch-checklist.md).
+- [Runbooks](docs/runbooks): the alert runbook, backups and recovery.
 - [`.env.example`](.env.example): every setting.
 
 ## Repository

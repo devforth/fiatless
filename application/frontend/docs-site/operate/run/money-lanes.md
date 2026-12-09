@@ -4,7 +4,27 @@ title: "Payouts and sweeps"
 
 # Payouts and sweeps
 
-Payouts and sweeps: their switches, their fee policies and the treasury they draw on.
+Payouts and sweeps: their switches, their fee policies, the treasury they draw on, and how a payout that may have
+reached the network is followed. Everything here works the same on mainnet and testnet.
+
+## The switches {#switches}
+
+Payouts are off until you turn them on, one switch per chain family, read at start:
+
+| Setting | Pays out on |
+|---|---|
+| `EVM_OUTBOUND_ENABLED` | Ethereum, BSC and every network added from the console |
+| `TRON_OUTBOUND_ENABLED` | Tron: TRX and TRC-20 tokens |
+| `BITCOIN_OUTBOUND_ENABLED` | Bitcoin |
+| `SOLANA_OUTBOUND_ENABLED` | Solana |
+| `XRPL_OUTBOUND_ENABLED` | XRPL |
+
+Sweeping, the move of deposits from customer addresses into the treasury, takes no setting: it runs on every network,
+and the network's **Auto sweep** on its page is its only off ([Sweeps](#sweep-policies)). A switch changed in the
+settings applies once the api is recreated with them.
+
+Payouts draw on the network's treasury alone. Until sweeps have moved deposits there, fund it yourself, the native
+coin that pays the fees included ([The treasury](#treasury)).
 
 ## Payout approval {#payout-approval}
 
@@ -48,3 +68,125 @@ The operator API: `GET` and `POST /api/v1/admin/payout-approval`, `POST /api/v1/
 `/reject`, each under `admin:chains`.
 
 ## Payout fee policies {#payout-policies}
+
+Each payout and each sweep pays its network's fee within limits you set. Nothing is signed past them: a send priced
+above a limit waits, unsigned and uncharged, until the fee falls or the limit is raised
+([PayoutsOverTheFeeLimit](../alerts/payouts.md#payoutsoverthefeelimit)).
+
+**EVM networks** pay within each network's fee limits: the most gas one transfer may sign, the most a gas unit may
+cost and the most one payout may spend. Ethereum and Sepolia start at 200,000 gas, 50 gwei and 0.005 ETH; BSC and its
+testnet at 200,000 gas, 5 gwei and 0.001 BNB. A USDT or USDC payout signed about 86,000 gas at most (measured
+2026-11-12). A network added from the console starts at the limits it was added with: there is no default, because a
+ceiling in one chain's units blocks or overspends on another. Review and change them on the network's page (**Fee
+limits**, Change); a change applies at the next start of the api. The operator API's
+`POST /api/v1/networks/{network_id}/fee-policy` (`admin:chains`) also takes the estimation's five basis-point
+settings. Each change is a new revision; none is edited. A network without valid limits keeps crediting deposits and
+pays and sweeps nothing: its page says Not set, and `/readyz` names it under `money_lanes`.
+
+A payout whose gas passes the gas limit fails. One priced past either fee limit waits until the fee falls. Every
+payout waits until the treasury holds the most one payout may spend besides it.
+
+On an OP-stack network (Base, Optimism and the like) a transfer also pays an L1 data fee, which follows L1 after
+signing, so no hold can bound it. Each payout and sweep holds it inside its most-it-may-spend; one the chain charged
+past its hold still settles, at the fee charged, and opens a treasury incident of kind `fee_hold_overrun` on Home with
+the excess. Acknowledge it once reviewed. Overruns that recur mean the headroom is too thin: raise the network's
+`base_fee_headroom_bps` through the fee-policy route.
+
+**Tron** signs each TRC-20 payout with a fee limit of what its transfer can burn at today's energy price: the dearer
+of its own simulation and a transfer into a new holder, at the energy factor the token can reach before the payout
+expires. `TRON_OUTBOUND_FEE_LIMIT_SUN` caps it (15,000,000 sun, 15 TRX, unless set). USDT stands at the highest
+factor: a payout signs 132,499 energy, about 13.25 TRX at 100 sun an energy, so the default covers it up to 113 sun
+an energy. Each payout holds the cap plus 400,000 sun of bandwidth, and at least 1,100,000 sun.
+
+**XRPL** pays `XRPL_OUTBOUND_FEE_DROPS` on each payout and sweep (20 drops unless set; the base fee is 10). Raise it
+when the node's fee floor rises under load.
+
+**Bitcoin** asks its node for a rate that confirms within `BITCOIN_OUTBOUND_CONFIRMATION_TARGET` blocks (6). Below
+`BITCOIN_OUTBOUND_MIN_FEE_RATE` (2 sat/vB) the rate is raised to it; above `BITCOIN_OUTBOUND_MAX_FEE_RATE` (500 sat/vB)
+the payout is refused rather than paid, since an estimate that far out means a misconfigured or lying node.
+
+**Solana** pays the base fee, 5,000 lamports a signature, with no setting.
+
+## Sweeps {#sweep-policies}
+
+A deposit at a customer address is swept into the network's treasury once its asset has a sweep policy and the
+network's **Auto sweep** is on (the network's page). Off keeps every policy, so on restores them; turning it on also
+writes the network's default policies at once, the native coin's first. While Auto sweep is off,
+[DepositsNotSwept](../alerts/sweeps.md#depositsnotswept) leaves the network out, since it sweeps nothing on purpose.
+
+A policy is two amounts per asset, set on the network's page: the minimum a customer address must hold before it is
+swept, and the amount left behind. Both are in whole units of the asset, not its smallest unit: 0.05 on ETH is 0.05
+ETH, and 10 on USDT is 10 USDT. A value with more decimal places than the asset has is refused. The native coin's
+policy comes first, because it pays the token transfers' fees, and it cannot be removed while a token policy of its
+network remains. On Solana the native amount left behind is 0 or at least 0.00089088 SOL, the rent-exempt minimum;
+on XRPL a sweep never moves XRP below the account's reserve, read from the ledger. Each change takes a reason of 1 to
+200 printable characters and is audited.
+
+A policy set, changed or switched off applies at the planner's next pass, with no restart. A sweep already queued
+keeps the amounts it was planned with; the next pass plans the asset's other addresses under the new policy, reading
+each from the node, so a change over many addresses takes as many passes as the node's rate needs.
+
+An asset nobody set a policy for sweeps by its default, sized against the worst fee its sweep pays; a test network
+takes its mainnet's figures. Any other asset waits until you set its minimum.
+
+| Network | Native coin | Tokens | Left behind |
+|---|---|---|---|
+| Ethereum, Sepolia | 0.01 ETH | USDT and USDC: 50 | 0 |
+| BSC, BSC testnet | 0.05 BNB | USDT and USDC: 20 | 0 |
+| Tron, Nile | 50 TRX | USDT and USDC: 20 | 0 |
+| Solana | 0.05 SOL | USDC: 10 | 0 |
+| XRPL | 20 XRP | none | 0 |
+| A network added from the console | none | none | |
+
+**Pace.** Auto sweep opens a pass for an asset on the lane's own tick, or, once you set an interval on the network's
+page (1 to 10,080 minutes), only when its newest pass started that long ago. **Sweep now** opens a pass at once,
+whatever the interval.
+
+**Which addresses.** An address is swept automatically only when it had no activity on its network when Fiatless
+made it. One that had, a seed's address used before Fiatless, is credited as usual, marked **Used before Fiatless**,
+and never swept automatically: move its coins by hand. An address is also swept only once its history is read and
+certified ([History](../alerts/history.md)).
+
+**Token sweeps and gas.** On EVM and Tron a token sweep needs the native coin at the address to pay its fee: the lane
+first sends a gas top-up from the treasury, a send of its own, then the token
+([SweepsWaitingForNativeFunds](../alerts/sweeps.md#sweepswaitingfornativefunds)). A Solana sweep needs none: the
+treasury pays the fee in the same transaction.
+
+**Bitcoin** consolidates its customer coins into the treasury by its own minimum, `BITCOIN_SWEEP_MINIMUM_SAT`
+(100,000 sat unless set), with no policy rows. Bitcoin payouts spend only the treasury, which consolidation alone
+fills, so while `BITCOIN_OUTBOUND_ENABLED` is on the console refuses to turn its Auto sweep off. Turned off, it opens
+no new consolidation from the lane's next scheduled open, within 30 seconds; one already open finishes.
+
+## The treasury {#treasury}
+
+Payouts draw on each network's treasury, its seed's first address, and on nothing else. Fund it from **Receive**,
+which shows its address and a QR code; the network's page shows it under Treasury. Sweeps then refill it.
+
+An EVM treasury's history cannot be proven, so the ledger counts its balance only from a first **Count**: its funding
+reads `needs_count`, and the network's page offers **Count…** beside an asset whose funding shows as not counted, or
+**Start counting…** where nothing is uncounted. A Count asks you to type the amount back and give a reason, on every
+deployment, and is audited; after it, top-ups count by themselves. Count each treasury asset once you have funded it,
+and wherever a network's page offers either button.
+
+## Payouts that may have reached the network {#signed-payouts}
+
+A signed payout or sweep is recovered only from the exact bytes kept when it was signed; nothing rebuilds or re-signs
+it.
+
+- **It lands.** When the scanner records its exact transaction, it settles as usual, even if its case already waits
+  for an operator.
+- **The node lost it.** A payout the scanner has not seen after the retry delay is looked up on the node. If the node
+  lost it, its nonce is still free and its fee still covers the network's base fee, the same bytes are sent again,
+  unchanged. No attempt is spent and nothing changes state.
+- **The fee spiked.** Bytes whose fee is below the base fee are not sent again until the base fee falls back within
+  their cap; the wait spends no attempt.
+- **Its nonce was taken.** Another transaction took the payout's nonce, so its own bytes can never land. That is our
+  key signing something Fiatless did not send: treat it as an incident. Once the chain has confirmed the taking, a
+  person fails the payout from Cases, attesting that the other transaction is not this payout; the merchant gets
+  `payout.failed` with `nonce_consumed_elsewhere` and its holds go back.
+- **The treasury's nonce runs ahead.** A treasury transaction Fiatless did not sign holds the network's payouts as
+  `treasury_nonce_drift`, unsigned and spending no attempt, until it is mined or dropped
+  ([TreasuryNonceDrift](../alerts/payouts.md#treasurynoncedrift)).
+
+A case moves no money: the holds stay, settlement never waits on it, and it closes itself when the exact bytes land.
+What each alert means and what to do is under [Payouts](../alerts/payouts.md) and [Sweeps](../alerts/sweeps.md).

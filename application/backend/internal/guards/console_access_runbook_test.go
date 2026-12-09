@@ -13,17 +13,17 @@ import (
 	"fiatless/internal/testutil"
 )
 
-// The runbook's SQL block that starts at marker, through COMMIT, with psql's :'name' variables filled in.
+// The access page's SQL block that starts at marker, through COMMIT, with psql's :'name' variables filled in.
 func consoleAccessSQL(t *testing.T, marker string, vars map[string]string) string {
 	t.Helper()
-	runbook, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "docs", "runbooks", "console-access.md"))
+	runbook, err := os.ReadFile(filepath.Join(operatorPages, "run", "access.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	start := strings.Index(string(runbook), marker)
 	block, _, found := strings.Cut(string(runbook)[max(start, 0):], "COMMIT;")
 	if start < 0 || !found {
-		t.Fatalf("the console access runbook has no SQL block starting %q", marker)
+		t.Fatalf("the access page has no SQL block starting %q", marker)
 	}
 	sql := block + "COMMIT;"
 	for name, value := range vars {
@@ -35,7 +35,7 @@ func consoleAccessSQL(t *testing.T, marker string, vars map[string]string) strin
 	return sql
 }
 
-// Each door, run as the runbook says (the console's own role), restores what it names and leaves its audit row.
+// Each door, run as the access page says (the console's own role), restores what it names and leaves its audit row.
 func TestTheConsoleAccessRunbookDoorsWorkAsTheConsoleRole(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	owner := uuid.New()
@@ -50,6 +50,11 @@ func TestTheConsoleAccessRunbookDoorsWorkAsTheConsoleRole(t *testing.T) {
 	vars := map[string]string{"operator": "o'brien", "email": "owner@example.com", "hash": "0454c393:23e9f411"}
 	testutil.WithPostgresRole(t, db, testutil.PostgresAdminRole, func(console *gorm.DB) {
 		for _, marker := range []string{"-- restore full access", "-- reset a second factor", "-- set a password"} {
+			if marker == "-- set a password" {
+				// A sign-in after the reset: the new password must end it too.
+				testutil.MustExec(t, db, `INSERT INTO admin_console_sessions (key, value, expires_at)
+					VALUES (?, '{}', now() + interval '1 hour')`, "session:"+owner.String()+":c")
+			}
 			testutil.MustExec(t, console, consoleAccessSQL(t, marker, vars))
 		}
 	})

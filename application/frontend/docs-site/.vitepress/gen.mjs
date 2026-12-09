@@ -39,6 +39,7 @@ const DOWNLOADS = {
   'production.env.reference': INPUTS.envReference,
   'compose.yml': 'application/deploy/production/compose.yml',
   'bootstrap-db-roles.sh': 'application/deploy/bootstrap-db-roles.sh',
+  'fiatless-cli': 'application/deploy/fiatless-cli',
 }
 export const downloadLinks = Object.keys(DOWNLOADS).map((name) => `/operate/downloads/${name}`)
 

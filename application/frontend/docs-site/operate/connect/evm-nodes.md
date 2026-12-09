@@ -200,3 +200,150 @@ network out. A private or `localhost` node URL is refused unless `EVM_DYNAMIC_AL
 must answer everything in [What the node must answer](#node-requirements), and its `rps` is sized as above for the
 chain's block time: measure that on the node before you add the network, and again after each of the chain's
 upgrades.
+
+In the one image's settings file, write each catalog without the single quotes: Docker passes a quote there as part of
+the value ([Configuration](../install/configuration.md#where-settings-live)).
+
+### Add one {#add-a-network}
+
+Before you start: the catalogs above are set on the api, with the profile's `chain_id` equal to the chain you add; the
+node is up and answers with that chain id; the console reaches `https://chainid.network`, where its list of chains
+comes from; the chain is not one built in (1, 56, 97 or 11155111), and its native coin has 18 decimals; and fewer than
+{{ facts.dynamic_evm_max_networks }} networks are staged, since a start admits none past that.
+
+1. On **Networks**, press **Add**, then **Add EVM chain**, and pick the chain by name or chain id.
+2. Type the two profile ids exactly as the catalogs hold them.
+3. Leave **Coin type** at 60 unless your custody decision says otherwise: every EVM address derives with 60, and the
+   treasury derived at this coin type is bound at the network's first start.
+4. Give its fee limits: the most gas one payout may sign, the most a gas unit may cost and the most one payout may
+   spend, in the chain's own coin. There is no default; take them from the chain's own fees
+   ([Payout fee policies](../run/money-lanes.md#payout-policies)).
+5. **Save.** It asks the node for the chain id first, and writes nothing unless it answers with it within 15 seconds.
+   `<chain> is staged as blockchain <uuid> (pending_restart)` means done, audited as
+   `admin_console.blockchains.configure`. The other answers name what to fix: a profile id the catalog lacks for this
+   mode (`dynamic EVM signer profile "<id>" is unavailable for <mode>`), a variable the profile names that is unset
+   (`reference is unresolved`), a node that did not answer (`did not report chain ID <id> within 15s`), a chain staged
+   before with other profiles (`conflicts with the existing chain`), or too many networks
+   (`Dynamic EVM network limit reached`). Saving the same profiles again is harmless.
+
+Then restart the api; recreate it if you changed a setting such as a catalog
+([Applying a change](../install/configuration.md#apply-a-change)). The start binds the network's treasury from the
+signer profile's seed, writes its identity, its first policy at its confirmation count and its native coin, and starts
+its scanner. A staged network that fails any of these is left out alone, named in `/readyz`, and tried again at the
+next start. Check it before it takes deposits: `/readyz` answers `ready`, the network's page shows its last block
+moving, and its treasury matches what your own tools derive ([Treasuries](../install/launch-checklist.md#bind-treasuries)).
+Payouts on it follow `EVM_OUTBOUND_ENABLED`, within its fee limits; sweeping follows its policies and its Auto sweep.
+
+There is no undo in the console and no delete. To keep a staged network out of the next start, set
+`chains.is_active = false` for code `evm-<chain id>`, as the schema owner; a start admits only active chains. What a
+start already wrote, the treasury binding, the identity and its list of assets, stays.
+
+## A block its node cannot trace {#untraceable-block}
+
+`chain_sync_checkpoints.last_error` is `evm_node_trace_failed`: the node served the scanner's next block and its
+receipts, then not its trace. Nothing is skipped: the network's deposits, payouts and sweeps wait. After a second
+failed try in a row the scanner leaves the trace alone for a pause, 1 minute doubling up to 15, and
+`task_health.last_error` says when it asks again; from the third, `/readyz` answers `degraded` until the block is read.
+
+A call tracer copies each call's input, which costs no gas, so a transaction can make a trace no node finishes. To
+tell a slow node from such a block:
+
+1. Time the trace of the waiting block on the configured node and on another, allowing it minutes:
+
+   ```sh
+   curl -s -o /dev/null --max-time 300 -w '%{time_total} s, %{size_download} bytes\n' \
+     -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"debug_traceBlockByNumber","params":["<block in hex>",{"tracer":"callTracer"}]}' \
+     https://<node>
+   ```
+
+   A node that answers well under a second is one to point the network at. When every node fails, or answers hundreds
+   of MB, a transaction of the block cannot be traced.
+2. Find it: the block's transactions by gas used (`eth_getBlockReceipts`), then `debug_traceTransaction` with
+   `callTracer` for the likeliest. The one that fails is it.
+3. Pass it:
+
+   ```sh
+   fiatless-cli evm-untraceable-pass -network <uuid> -tx <hash> -archive https://<archive node> \
+     -operator <you> -reason "<what you found>"
+   ```
+
+   It traces each other transaction of the block alone and refuses, naming it, unless each answers; then it proves
+   that each named one fails. An archive node on another host replays the untraced ones, and the command names every
+   address of yours whose balance they moved beyond their own value and fee: no scanner can credit such a payment.
+   Give their sum back with `-uncredited <wei>`; the deposit reconciliation then raises a customer address's share as
+   [DepositGapsOpen](../alerts/deposits.md#depositgapsopen), credited from the console, and the treasury's is counted.
+   `-blocks <n>` passes a run of up to 16 such blocks at once. Keep a provider key out of the command line: leave
+   `-archive` out and set `FIATLESS_ARCHIVE_URL_FILE` to a file holding the URL instead.
+
+On success the scanner reads the block from the pass at its next cycle, credits what every other transaction moved,
+and goes on. The command is audited as `chain_sync_checkpoint.pass_untraceable`.
+
+## A gap no node serves {#reanchor}
+
+When no node you can reach serves the blocks a scanner waits on (`evm_node_state_unavailable`,
+`evm_node_history_unavailable` or `evm_node_response_too_large`), `fiatless-cli reanchor` moves it to a finalized
+block and skips the gap, only once an archive node on another host proves that nothing of this install moved in it:
+the same hashes at both ends, the same balances and nonces of every address you track, and no transfer of a listed
+token from or to one of them.
+
+```sh
+fiatless-cli reanchor -network <uuid> -anchor <finalized block> -log-span <the provider's eth_getLogs range> \
+  -operator <you> -reason "<what wedged it, and why the gap may be skipped>"
+```
+
+with the archive's URL in `FIATLESS_ARCHIVE_URL_FILE`. A refusal names what moved, and writes nothing. Do not use it
+while a node that serves the gap is within reach, on a halted network, or for a scanner that is only behind: if
+anything moved in the gap, the scanner must read it.
+
+## OP-stack networks {#op-stack}
+
+At every start each network asks its node for the code at the GasPriceOracle predeploy,
+`0x420000000000000000000000000000000000000F`. Code there makes it an OP-stack network (Base, Optimism and the rest);
+a node that does not answer leaves the network out. On an OP-stack network the sender also pays the receipt's
+`l1Fee`, and since Isthmus an operator fee, so receipts are read whole and the recorded fee is their sum; what a
+payout holds for them is under [Payout fee policies](../run/money-lanes.md#payout-policies). A receipt that cannot be
+read right stops the scanner at its block, named in the log:
+
+- `OP-stack receipt reports no l1Fee`: the provider strips the field. Point the network at an op-geth node or a
+  provider that passes it through.
+- `receipt reports only half of the operator fee parameters`: the provider mangles receipts. Use another node.
+- `receipt charges an operator fee scalar, which is not modelled`: the chain turned on a fee this release cannot
+  record. Keep the network out.
+
+## When the database is the slow part {#database-waits}
+
+A scanner or a confirmation whose write outlasts its run waits for the database, not the node:
+
+- **`block <N> was read, but its write did not finish inside the scanner's 15s lease`.** The block was read; its write,
+  one transaction, gets a lease sized by the block's transactions, events and effects, and one cut rolls back whole
+  and is written again under twice the lease, up to 30 minutes. Nothing is skipped or half-written.
+- **`confirmation write outlasted its lease`.** One transaction's confirmation is one database transaction. A cut one
+  rolls back whole, the transactions behind it confirm first, and it is written again under a doubled lease, up to 3
+  minutes; one cut on every run pages [LaneFailingEveryCycle](../alerts/lanes.md#lanefailingeverycycle).
+- **`out of shared memory` (SQLSTATE 53200).** PostgreSQL's lock table is full, and every session that needs a lock
+  fails, on every network; each lane retries at its next run. Fiatless keeps its share small, so find who holds the
+  locks with the first query below. If it is the install's own lanes, raise `max_locks_per_transaction` (256 holds four
+  times the default 64) and restart the database server; a standby needs the same or a higher value.
+
+Find what holds the database:
+
+```sql
+SELECT lock.pid, count(*) AS locks, session.usename, session.state,
+       now() - session.xact_start AS open_for, left(session.query, 80) AS query
+  FROM pg_locks AS lock
+  JOIN pg_stat_activity AS session ON session.pid = lock.pid
+ GROUP BY lock.pid, session.usename, session.state, session.xact_start, session.query
+ ORDER BY locks DESC
+ LIMIT 10;
+
+SELECT pid, state, wait_event_type, wait_event, now() - xact_start AS open_for, left(query, 120) AS query
+  FROM pg_stat_activity
+ WHERE datname = current_database() AND xact_start < now() - interval '10 seconds'
+ ORDER BY xact_start;
+```
+
+End a session that should not be there with `SELECT pg_cancel_backend(<pid>)`, then `pg_terminate_backend(<pid>)` if
+it stays. Otherwise the database is short of CPU or I/O, or too far away: relieve it, and the lanes resume by
+themselves. Statistics older than a large payment can plan its confirmation badly: autovacuum takes new ones within
+minutes, and `ANALYZE;` as the schema owner lets the next run fit. Never move a scanner forward by hand or start the
+network over to get past a slow write: that skips the block and every deposit in it.

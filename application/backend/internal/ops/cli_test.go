@@ -19,15 +19,32 @@ func TestTheUsageSaysACredentialChangeRecreatesTheAPI(t *testing.T) {
 	}
 }
 
+// The pages an operator reads: the runbooks, and the docs site's operator pages they move to.
+func operatorDocs(t *testing.T) []string {
+	t.Helper()
+	pages, err := filepath.Glob(filepath.Join("..", "..", "..", "..", "docs", "runbooks", "*.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := filepath.WalkDir(filepath.Join("..", "..", "..", "frontend", "docs-site", "operate"),
+		func(path string, entry fs.DirEntry, err error) error {
+			if err == nil && strings.HasSuffix(path, ".md") {
+				pages = append(pages, path)
+			}
+			return err
+		}); err != nil {
+		t.Fatal(err)
+	}
+	return pages
+}
+
 // A plain up -d keeps a changed NAME_FILE secret and a restart keeps the old environment file, so every recreate step
 // an operator reads says --force-recreate; only the deploy and its rollback, which change the images, say api admin.
 func TestEveryRecreateStepForcesTheRecreate(t *testing.T) {
-	var files []string
-	runbooks, err := filepath.Glob(filepath.Join("..", "..", "..", "..", "docs", "runbooks", "*.md"))
-	if err != nil || len(runbooks) == 0 {
-		t.Fatalf("no runbook found (%v)", err)
+	files := operatorDocs(t)
+	if len(files) == 0 {
+		t.Fatal("no operator page found")
 	}
-	files = append(files, runbooks...)
 	for _, root := range []string{"..", filepath.Join("..", "..", "cmd")} {
 		if err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 			if err == nil && strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go") {
@@ -61,9 +78,9 @@ func TestEveryRecreateStepForcesTheRecreate(t *testing.T) {
 // One path per action: a command whose action has a console door is gone, and neither the usage nor an operator's
 // page names it.
 func TestACommandWithAConsoleDoorIsGone(t *testing.T) {
-	pages, err := filepath.Glob(filepath.Join("..", "..", "..", "..", "docs", "runbooks", "*"))
-	if err != nil || len(pages) < 10 {
-		t.Fatalf("found %d runbooks (%v)", len(pages), err)
+	pages := operatorDocs(t)
+	if len(pages) < 10 {
+		t.Fatalf("found %d operator pages", len(pages))
 	}
 	pages = append(pages, filepath.Join("..", "..", "..", "deploy", "production", "production.env.reference"))
 	texts := map[string]string{"the usage": Usage}

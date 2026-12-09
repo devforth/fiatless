@@ -30,7 +30,7 @@ docker build --target omnibus --file application/deploy/Dockerfile --tag fiatles
 
 `docker run fiatless console` runs the console alone. The image carries its SPA
 built, with and without the assistant, so a start installs and builds nothing. The production composition and its settings are in
-[the production deploy runbook](../../../docs/runbooks/production-deploy-and-rollback.md).
+[Deploy](../docs-site/operate/install/deploy.md).
 
 ## Two-factor sign-in
 
@@ -48,7 +48,7 @@ printed if nobody used it, and a start after that prints a new one.
 Wrong passwords slow sign-in down. A browser that completed a sign-in to the
 account in the last 30 days is never held by guesses made elsewhere. Any other
 browser can be held for as long as someone keeps guessing at the account. See
-[Too many failed sign-ins](../../../docs/runbooks/console-access.md#too-many-failed-sign-ins).
+[Too many failed sign-ins](../docs-site/operate/run/access.md#too-many-failed-sign-ins).
 
 Lost authenticator: a security admin opens the account under Users and clicks
 **Reset two-factor**. The reset is audited and signs the account out, and it
@@ -56,7 +56,7 @@ sets up a new authenticator at its next sign-in. Nobody can reset their own.
 
 When the console cannot open it (the last security admin lost theirs, a lost
 password with nobody to set one, full access saved away), use the database
-doors in [the console access runbook](../../../docs/runbooks/console-access.md).
+doors in [Access](../docs-site/operate/run/access.md#database-doors).
 
 ## Glossary
 

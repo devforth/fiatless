@@ -21,6 +21,7 @@ import (
 	"fiatless/internal/app/chains"
 	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
 	"fiatless/internal/config"
+	"fiatless/internal/migrate"
 	"fiatless/internal/ops"
 )
 
@@ -81,6 +82,7 @@ func TestOperatorReferenceMatchesTheCode(t *testing.T) {
 		Facts: map[string]int{
 			"dynamic_evm_max_networks": config.DynamicEVMMaxNetworks,
 			"fail_payout_overdue_h":    int(ops.PayoutOverdueAfter.Hours()),
+			"postgres_floor":           postgresFloor(t),
 		},
 	}); err != nil {
 		t.Fatal(err)
@@ -98,6 +100,20 @@ func TestOperatorReferenceMatchesTheCode(t *testing.T) {
 	if !bytes.Equal(committed, computed.Bytes()) {
 		t.Fatal("api/operator.json differs from the code: run go test ./internal/ops -run '^TestOperatorReferenceMatchesTheCode$' -update")
 	}
+}
+
+// The oldest PostgreSQL major migrate.ServerFloor admits, so the docs name the floor the code holds.
+func postgresFloor(t *testing.T) int {
+	t.Helper()
+	match := regexp.MustCompile(`< (\d+)0000 THEN[\s\S]*PostgreSQL (\d+) or newer`).FindStringSubmatch(migrate.ServerFloor)
+	if match == nil || match[1] != match[2] {
+		t.Fatalf("migrate.ServerFloor names no one PostgreSQL major:\n%s", migrate.ServerFloor)
+	}
+	major, err := strconv.Atoi(match[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return major
 }
 
 func TestTheUsageParserRefusesALineItCannotPlace(t *testing.T) {

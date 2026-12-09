@@ -1,17 +1,461 @@
 ---
 title: "Deploy"
+external: [NAME_FILE, FIATLESS_CONTAINER, FIATLESS_ENV_FILE, psql, pg_dump, pg_restore, pg_upgrade, pg_signal_backend, pg_stat_activity, pg_terminate_backend, pg_cancel_backend]
 ---
 
 # Deploy
 
-Deploy a release, read its first start, upgrade it and roll it back.
+Deploy a release, read its first start, run a command, upgrade it and roll it back.
+
+Fiatless ships as one image. It runs in either of two layouts:
+
+- **The one image**: PostgreSQL {{ facts.postgres_floor }}, the api and the console in one container, on one volume.
+  The quickest start, for testnet, for a trial, and for real money on a host nobody else uses.
+- **The production composition**: the same image as three containers, a migrate job, the api and the console, beside
+  your own PostgreSQL. Each part has a container of its own, so the console never shares a process space with the
+  api's seeds. Run real money here.
+
+## The one image {#one-image}
+
+```sh
+docker run -d --name fiatless --user 0 --restart unless-stopped --stop-timeout 60 \
+  -p 127.0.0.1:3500:3500 -p 127.0.0.1:8080:8080 \
+  -v fiatless-data:/var/lib/fiatless --env-file fiatless.env <image>
+```
+
+`<image>` is the release's image, pinned by digest, or the one you built ([Build the images](build-images.md)).
+`fiatless.env` holds your settings, one `NAME=value` a line, written bare ([Configuration](configuration.md)). On
+testnet it needs only your seeds and node URLs. Each option is there for a reason:
+
+| Option | Why |
+|---|---|
+| `--user 0` | The image starts PostgreSQL, the api and the console each as a user of its own, which only root can arrange; none of them runs as root, and the image refuses to start without it. |
+| `--restart unless-stopped` | Any exit but the api's own restart ends the container: Docker starts it again. |
+| `--stop-timeout 60` | `docker stop` waits 10 seconds by default; the api drains for up to 27 and PostgreSQL then stops cleanly. Cut short, the data stays safe and the next start replays its log. |
+| `-p 127.0.0.1:...` | Loopback only: the console on 3500, the API on 8080, both plain HTTP. Reach them through a TLS terminator ([TLS proxy](../connect/tls-proxy.md)). |
+| `-v fiatless-data:/var/lib/fiatless` | The database and the secrets the image generated. Without a volume it refuses to start; two containers on one volume are refused too. |
+| `--env-file` | Your settings. Never pass a secret with `-e`: the host's process list and your shell history keep it. |
+
+The first start creates the database cluster on the volume, its roles and schema, generates every secret you left
+unset, and prints the first console password once ([First sign-in](../run/access.md#first-sign-in)):
+
+```sh
+docker logs fiatless
+```
+
+The console answers at `http://127.0.0.1:3500/admin/` and the API at `http://127.0.0.1:8080`. The image's health
+check asks the api's `/livez` and the console: a container that serves is healthy. Ask `/readyz` after every start: it
+is the acceptance signal ([Reading a start](#reading-a-start)).
+
+**Why the parts run as different users.** The api holds your seeds in its environment, and the console is a web
+application. A process can read the environment and the memory of any other process of its own user, so a console
+that shared the api's user would hand every seed to whoever broke into it. Here the console runs as a user of its own,
+the api shuts out even its own user (it is not dumpable: it leaves no core dump, and a debugger needs root's ptrace
+capability to attach to it), and each secret generated on the volume belongs to the one user that reads it. The
+container's start script keeps root and every setting you pass, and whoever runs Docker on the host reaches all of
+it: real money runs the production composition, each part in a container of its own with your own PostgreSQL, or the
+one image on a host nobody else uses.
+
+### Your own database {#external-database}
+
+`DATABASE_URL` set means the one image starts no PostgreSQL. Give it each role's connection
+([Database](../connect/database.md)): `DATABASE_URL`, the console's (`fiatless_admin`);
+`FIATLESS_MIGRATION_DATABASE_URL`, the schema owner's (`fiatless_schema_owner`), which each start migrates with; and
+`DATABASE_DSN`, or `DATABASE_HOST` and the rest, the api's (`fiatless_runtime`). Each is `sslmode=verify-full`. The
+roles must exist first: [bootstrap-db-roles.sh](/operate/downloads/bootstrap-db-roles.sh) shows the exact role and
+grant set. The volume is still required, for the secrets the image generates.
+
+### Backups of the embedded database {#backups}
+
+Fiatless ships no backup tooling. Two copies are worth keeping, and the secrets on the volume belong with the data:
+without `postgres-password` nobody signs in to the database as its superuser, and a new `webhook-signing-key` gives
+every webhook endpoint a new secret.
+
+**The whole volume, stopped.** Complete, the secrets included, and the way back from a failed upgrade:
+
+```sh
+docker stop fiatless
+docker run --rm --user 0 --volumes-from fiatless -v "$PWD":/backup --entrypoint tar <image> \
+  -czf /backup/fiatless-data.tar.gz -C /var/lib/fiatless .
+docker start fiatless
+```
+
+The archive holds every secret: keep it as you keep your seeds. To restore it, stop the container, unpack the archive
+into a new volume and run the same image on it:
+
+```sh
+docker stop fiatless
+docker volume create fiatless-data-restored
+docker run --rm --user 0 -v fiatless-data-restored:/var/lib/fiatless -v "$PWD":/backup:ro --entrypoint tar <image> \
+  -xzf /backup/fiatless-data.tar.gz -C /var/lib/fiatless
+docker rm fiatless
+docker run -d --name fiatless ... -v fiatless-data-restored:/var/lib/fiatless --env-file fiatless.env <image>
+```
+
+where `...` is the rest of the run line above. Keep the old volume until the restored one is accepted.
+
+**A dump, running.** A consistent copy of the database alone, taken while it runs; also the way to another PostgreSQL
+major or to your own database:
+
+```sh
+docker exec fiatless /bin/sh -c 'PGPASSWORD=$(cat /var/lib/fiatless/secrets/postgres-password) exec pg_dump -h /run/fiatless -U postgres -Fc fiatless' > fiatless.dump
+```
+
+To restore a dump into a new volume, carry the old volume's secrets over, so the webhook key and the role passwords
+stay, start the image there with no settings at all (no seed, so no network runs), restore over the database it made,
+then start it with your settings:
+
+```sh
+docker volume create fiatless-data-new
+docker run --rm --user 0 -v fiatless-data:/old:ro -v fiatless-data-new:/new --entrypoint /bin/sh <image> \
+  -c 'mkdir -p /new/secrets && cp -a /old/secrets/. /new/secrets/'
+docker run -d --name fiatless-restore --user 0 --network none -v fiatless-data-new:/var/lib/fiatless <image>
+docker exec -i fiatless-restore /bin/sh -c 'PGPASSWORD=$(cat /var/lib/fiatless/secrets/postgres-password) exec pg_restore -h /run/fiatless -U postgres -d fiatless --clean --if-exists --single-transaction --exit-on-error' < fiatless.dump
+docker rm -f fiatless-restore
+docker run -d --name fiatless ... -v fiatless-data-new:/var/lib/fiatless --env-file fiatless.env <image>
+```
+
+Wait for the first container to answer healthy before the restore. A restored dump is a new database cluster, so the
+api opens a recovery at its next start and holds payouts, sweeps and new addresses until you accept it; and any dump
+older than the last moment the install ran loses what happened after it. Follow
+[Backups and recovery](../run/backups-and-recovery.md) after every restore.
+
+### PostgreSQL versions {#postgresql-versions}
+
+Fiatless needs PostgreSQL {{ facts.postgres_floor }} or later: `fiatless migrate` refuses an older server before it
+changes anything, and the api refuses to start on one, both naming the version they found.
+
+{{ facts.postgres_floor }}.0 is a first release of its major: follow its minor releases. In the one image a minor
+comes with a new image: stop the container and run the new image on the same volume. A minor release keeps the data
+files as they are.
+
+A new major is a new data format. The one image refuses to start on a volume of another major, naming both: dump the
+database with the image you run now, then restore the dump into a new volume with the new image, as above, and keep
+the old volume until the new one is accepted. Your own database upgrades by its own tools, `pg_upgrade` or a dump and
+restore, or by your provider's upgrade; read the new major's release notes for what it removes, and take a dump first.
+
+## The production composition {#composition}
+
+The same image as three services, beside your own PostgreSQL. [compose.yml](/operate/downloads/compose.yml) is a
+reference: Compose, Kubernetes, Nomad or a set of systemd units are all fine, as long as the guarantees below survive
+the translation.
+
+### What it guarantees {#guarantees}
+
+1. **Migration is a job, not a start step.** Two api replicas starting at once would otherwise race the migration, and
+   a failed migration would show as a crash-looping api instead of a failed job with output. `api` and `admin` wait
+   for the `migrate` job to complete.
+2. **No image is built at deploy time.** The image arrives as a digest-pinned input.
+3. **No value has a default.** Every input is `${VAR:?...}`: a missing one fails `docker compose config --quiet`
+   before anything starts. A default is how a test credential reaches production.
+4. **Nothing is published off loopback.** Both services bind `127.0.0.1`, so nothing reaches them without your TLS
+   terminator. No service shares the host's network, process or IPC namespace: `network_mode: host` would listen on
+   every interface and drop the binding without a word.
+5. **Each part runs read-only, as a user of its own,** with every capability dropped and no new privileges, and the
+   image carries its own health check.
+6. **`api` is restarted when it exits.** A network left out at start is composed again once its node answers, and
+   only a start composes, so the api then exits with code 75 for the restart policy. A stop drains requests for up to
+   15 seconds, then waits up to 12 for running tasks, so `api` gets 30 seconds before it is killed; a translation must
+   allow as long, or a payout a killed task held waits out its lease before anything retries it.
+7. **No value is written into the composition.** Every environment value and `env_file` path is one
+   `${VAR:?message}` input, and no URL in it carries a password. No file the release contract reads holds a seed
+   phrase, comments included.
+
+### What you supply {#what-you-supply}
+
+Read [production.env.reference](/operate/downloads/production.env.reference) top to bottom; it is the whole list.
+
+- **The image**: `FIATLESS_IMAGE`, `<registry>/<repository>:<version>@sha256:<digest>`, the image you built or the
+  release's, verified ([Build the images](build-images.md)). The migrate job, the api and the console each run it.
+- **Two settings files**, sections B and C of the reference, written by your secret store at deploy time, mode `0400`,
+  owned by the deploy identity.
+- **Three secrets directories**, `FIATLESS_API_SECRETS_DIR`, `FIATLESS_ADMIN_SECRETS_DIR` and
+  `FIATLESS_MIGRATE_SECRETS_DIR`, mounted read-only at `/run/secrets/fiatless_api`, `fiatless_admin` and
+  `fiatless_migrate`. Each may be empty.
+- **A PostgreSQL {{ facts.postgres_floor }} database or later** with point-in-time recovery
+  ([Database](../connect/database.md), [Backups and recovery](../run/backups-and-recovery.md)), and its three roles
+  made before the first migration: `fiatless_schema_owner` migrates, `fiatless_runtime` runs the api, `fiatless_admin`
+  runs the console; [bootstrap-db-roles.sh](/operate/downloads/bootstrap-db-roles.sh) shows the exact role and grant
+  set. Give `fiatless_admin` JIT off on the role: `ALTER ROLE fiatless_admin SET jit = off;`. If a private CA signed
+  the database's certificate, put the CA bundle in each secrets directory and name it: `DATABASE_SSLROOTCERT` for the
+  api, `sslrootcert=` in the console's and the migrate job's URLs.
+- **The schema owner's URL** for the migrate job, `sslmode=verify-full`, with no password in it: `docker inspect` shows
+  the job's command, so keep the password in a `pgpass` file in the migrate secrets directory.
+- **A TLS terminator** in front of the two loopback ports, which sets `X-Forwarded-Proto` to `https` on every request
+  ([TLS proxy](../connect/tls-proxy.md)).
+- **A seed per network**, in the api's settings or a file its `NAME_FILE` setting names
+  ([Seeds and keys](launch-checklist.md#seeds-and-keys)).
+
+### Deploy steps {#deploy-steps}
+
+```sh
+cd application/deploy/production
+
+# Run every step from a clean shell: compose takes a variable your shell
+# exports before --env-file, so a leftover image or secrets-directory
+# variable silently replaces the operator file's value. One way, which reads
+# no profile and no ~/.bashrc (an interactive bash reads it and brings back
+# what it exports):
+#   env -i PATH="$PATH" HOME="$HOME" bash --noprofile --norc
+# Add NAME="$NAME" before bash for each of DOCKER_HOST, DOCKER_CONTEXT,
+# DOCKER_CONFIG, DOCKER_TLS_VERIFY, DOCKER_CERT_PATH and SSH_AUTH_SOCK you use.
+# In that shell, env | grep -E '^(FIATLESS_|COMPOSE_)' must print nothing.
+
+# 0. The contract must be intact before anything is deployed.
+../../../scripts/release/verify-production-contract.sh
+
+# 1. Check the render with the real inputs, never printing it whole: a full
+#    render inlines every env_file value, the seed phrases included. The first
+#    command fails loudly on any missing value and prints nothing else; the
+#    other prints only the images: check they are the ones you mean to deploy.
+docker compose --env-file /path/to/operator.env -f compose.yml config --quiet
+docker compose --env-file /path/to/operator.env -f compose.yml config --images
+
+# 2. Note the recovery point BEFORE the schema changes: the time now, inside
+#    your point-in-time recovery window, or an on-demand snapshot or dump. It
+#    is the state to go back to if step 3 goes wrong.
+
+# 3. Apply the schema change as a job and read its output.
+docker compose --env-file /path/to/operator.env -f compose.yml up migrate
+
+# 4. Start the applications. They do not start if step 3 did not succeed.
+docker compose --env-file /path/to/operator.env -f compose.yml up -d api admin
+```
+
+The migrate job runs `fiatless migrate up`: the image's binary holds the migrations and definitions it was built with,
+so the image's digest pins them. A database already past them, after a rollback to an older image, is left as it is.
+
+### Reading a start {#reading-a-start}
+
+`/readyz` is the acceptance signal, not `/livez`: it answers for the schema, each network and each lane, not merely
+for a listening socket. The image's health check asks `/livez`, so a container that serves is healthy, and
+`docker compose up --wait` returns while `/readyz` may still answer `degraded`: ask `/readyz` after every start. Read
+its body with an API key that holds `admin:metrics` (`curl -H "Authorization: Bearer <key>" .../readyz`): it names the
+check that failed and the next step. Without such a key the body gives each check's name and status alone, since its
+detail can name a halted network's treasuries and a recovery hold.
+
+Page on `/readyz`, but route merchant traffic on `/livez`, never on `/readyz` or the container's health. One network
+waiting on its node takes `/readyz` to 503 while the API still serves every merchant call: a proxy that routes on
+readiness drops the whole API for it.
+
+Read the console's start log too. Each start creates a missing seeded role (`merchant`, `observer`, `operator`) with
+its seed permissions; nothing else. `Could not seed the <role> role: it was created in the Roles editor` means somebody
+re-created that role in the console carrying the seeded description. It grants nothing and is reported on every start
+until you act: find its `admin_console.admin_roles.create` row in the Audit log and every account that holds the
+role, deal with them, then open the role under Roles and save it. The save retires the description and is audited.
+
+## Run a command {#commands}
+
+Operator commands, `fiatless <command>` ([CLI](../reference/cli.md)), run inside the api's container, with its
+settings and its database role. [fiatless-cli](/operate/downloads/fiatless-cli) runs one there for you:
+
+```sh
+fiatless-cli history
+```
+
+It runs the command in the container named by `FIATLESS_CONTAINER`, `fiatless` unless set: under the production
+composition, set it to the api's container (`docker compose ps api` names it). Without the script, the same command is
+
+```sh
+docker exec -it <container> fiatless history
+docker compose --env-file /path/to/operator.env -f compose.yml exec api fiatless history
+```
+
+A command that needs the api stopped, such as `fiatless recovery-begin`, runs once you stop it: `fiatless-cli` then
+runs the command in a new container of the same image, on the same volumes, with the settings file
+`FIATLESS_ENV_FILE` names; in the one image, the database starts for the command alone. Under the production
+composition the same is `docker compose --env-file /path/to/operator.env -f compose.yml run --rm --no-deps api recovery-begin ...`
+with the api stopped. Each command that changes something takes `-operator` and `-reason` and records an
+`audit_events` row.
+
+## A network left out {#a-network-left-out}
+
+A network whose node could not answer at start (DNS not ready after a reboot, a node still starting) is left out, and
+`/readyz` answers `degraded`: its `chains` check names it, why, and the next attempt. The api composes it again on a
+fresh copy that runs nothing, 15 seconds after it starts and then backing off to every 5 minutes, while the networks
+it did compose keep running. Each node read a network makes while it composes waits at most 30 seconds (Bitcoin's read
+of its node's capabilities up to 2 minutes), so a node that accepts and stops answering delays the start by about that
+long for each read it holds, then its network is left out and retried. Once an attempt composes it, the log says
+`Exiting for a restart: a chain left out at startup composes now; restarting so startup composes it: <chain>`, the api
+exits with code 75, and the restart composes it with the others; the one image starts its api again itself. A node
+that answers only now and then can cause one such restart per answer, each named in the log.
+
+A cause that never clears by itself (a wrong URL, a node on another network, a missing key) keeps `/readyz`
+`degraded`, pages through `ReplicaNotReady` and never restarts the api: fix it and recreate the api with the new
+settings ([Applying a change](configuration.md#apply-a-change)).
 
 ## A network nothing runs {#a-network-nothing-runs}
 
+`/readyz` answers `degraded` when the database holds a scanner checkpoint (`chain_sync_checkpoints`) for a network of
+an active chain family that this api neither runs nor reports as left out. The `chains` check names each such network
+with its `blockchains.id`:
+
+```
+scanned before but not run here, so their deposits are not being watched -- Bitcoin SIGNET (3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3); configure each and recreate the api with the new environment, or retire it -- see docs/runbooks/production-deploy-and-rollback.md#a-network-nothing-runs
+```
+
+A network that ran here once leaves a checkpoint. If its settings are later lost, the api starts without that network
+and reports no error: a restore without its secrets, or a settings file without the network's seed or node URL. Its
+deposit addresses are then not watched, but customers can still send to them. Once the network runs again, the scanner
+resumes from the checkpoint. Nothing is lost while the node still serves those blocks.
+
+Do one of the following for each named network.
+
+1. **Configure it.** Restore the network's settings and recreate the api
+   ([Applying a change](configuration.md#apply-a-change)). The check clears once the api runs the network. If the
+   network still cannot start, the check names it as left out instead, with the reason.
+2. **Retire it** if the install no longer runs this network on purpose, and never while a point-in-time recovery is
+   open (`fiatless-cli recovery-status`): a payout there not yet final keeps it open until the network's scanner
+   catches up. First confirm that nothing still scans it: its checkpoint's `last_successful_scan_at` must have stopped
+   advancing. Then, as the schema owner, take the network's chain family out of service:
+
+   ```psql
+   \set ON_ERROR_STOP on
+   \set blockchain_id '<the id /readyz names>'
+   BEGIN;
+   UPDATE chains SET is_active = false, updated_at = CURRENT_TIMESTAMP
+    WHERE is_active AND id = (SELECT chain_id FROM blockchains WHERE id = :'blockchain_id');
+   ```
+
+   Type `COMMIT;` only if psql printed `UPDATE 1`; otherwise type `ROLLBACK;`. `/readyz` stops naming the network on
+   its next answer; no restart is needed. Record the change in your change ticket, because this step writes no
+   `audit_events` row.
+
+   Retiring switches off the whole family: a built-in family holds both its mainnet and its testnet network. Payouts,
+   sweeping, `/networks` and new addresses skip an inactive family. The checkpoint stays, and `ScannerStreamStalled`
+   still reads every checkpoint, so silence that alert for the network's `network_id`. A start that runs the family
+   again sets it active again. A network added from the console stays retired until you set `is_active` back to
+   `true`.
+
+## A new database {#new-database}
+
+An install moved to a new, empty database (another host, a new major, a fresh start of a test install) builds part of
+its state again by itself and needs you for the rest.
+
+**What it derives by itself** at its first start: the networks it runs, the coins and their price sources, each
+network's treasury binding from its seed, the confirmation and fee policies at their defaults, the payout approval
+defaults, and each network's native coin.
+
+**What you set again:**
+
+- **Tokens**: add and enable each one with its switches, as [Tokens](../run/tokens.md) says.
+- **Sweep policies** you changed from the defaults ([Sweeps](../run/money-lanes.md#sweep-policies)), each network's
+  Auto sweep and its pace, and the fee limits and confirmation counts you changed.
+- **Webhooks**: the private-address setting first, on Webhooks, if any endpoint sits on a private host, then each
+  endpoint. An endpoint's secret derives from the install's `WEBHOOK_SIGNING_KEY` and the endpoint's own id, so an
+  endpoint registered again has a new id and a new secret: give each receiver its new secret
+  ([Rotate the secret](../../webhooks/signatures.md#rotate-the-secret)).
+- **The first Count** of each treasury asset whose funding reads `needs_count`
+  ([The treasury](../run/money-lanes.md#treasury)).
+- **Console accounts.** The first one comes back from `ADMINFORTH_BOOTSTRAP_EMAIL` and `ADMINFORTH_BOOTSTRAP_PASSWORD`
+  if they are still set, with a password change required, or is printed as on a first start; the old two-factor
+  enrollment does not carry over ([First sign-in](../run/access.md#first-sign-in)). Make the others again under Users.
+
+**Raise the next deposit index** past every index the seed handed out before, or the new database hands those
+addresses out again, to new customers. Find the highest index used (the old database's `wallet_meta.last_index`, the
+api's `deposit address issued` log lines, or your merchants' records) and raise each network before the first new
+address:
+
+```sh
+fiatless-cli raise-deposit-index -network <uuid> -index <n> -operator <you> -reason "<where n comes from>"
+```
+
+It only raises. Networks that derive from the same seed and path, such as EVM networks on one seed, hand out one
+address at an index and keep one counter, so raising one raises each of them
+([One seed on several networks](../connect/evm-nodes.md#one-seed)).
+
 ## Upgrades {#upgrades}
 
-## Application rollback {#application-rollback}
+A v1 install starts at the v1 baseline. Each later release may add versioned migrations, which change tables, and
+definitions, the functions, views and triggers the schema runs; `fiatless migrate` applies both, the migrations in
+order, then each definition whose text changed. Read the release's notes first ([Releases](../run/releases.md)): they
+name its migrations and anything to do before or after.
 
-## Schema rollback {#schema-rollback}
+- **The one image:** stop the container, keep a copy of the volume ([Backups](#backups)), then run the new image on
+  the same volume with the same line. Its start migrates before the api starts.
+- **The production composition:** the deploy above, steps 0 to 4, with the new image digest.
 
-## A refused rollback {#a-refused-rollback}
+An image newer than the schema runs only after its migrate job. The previous release's binary keeps serving beside a
+changed definition until the deploy ends, so replicas of two releases may overlap unless a release's notes say
+otherwise.
+
+## Rollback {#rollback}
+
+A release rolls back by its image. The schema only moves forward: a defect in it is repaired by a new migration,
+never reversed in production.
+
+### Application rollback {#application-rollback}
+
+Run the previous image. Nothing else changes. Its migrate job finds the schema newer than its migrations and applies
+nothing (`the schema is at version <N>, newer than this binary's <M>: nothing applied`).
+
+```sh
+FIATLESS_IMAGE=<previous digest> \
+  docker compose --env-file /path/to/operator.env -f compose.yml up -d api admin
+```
+
+In the one image, remove the container and run the previous image on the same volume. Keep the previous digest
+written down before you deploy: a rollback that starts with "which image were we running?" has already lost its
+window.
+
+That works while the releases between share the schema. An image older than the schema keeps running but answers
+`/readyz` 503 for as long as it runs (`database schema is at version <N>, ahead of the version <M> this binary
+expects`), while its container stays healthy. Rolling back past a release that added migrations needs the
+pre-upgrade dump, or the pre-upgrade volume copy in the one image: restore it, then run the older image on it. The
+same holds past a release that changed what the database keeps: an image from before block retention, for one, halts
+a network whose node falls behind into heights a newer release pruned.
+
+### Schema rollback {#schema-rollback}
+
+None in production. `fiatless migrate down` exists for proofs and development, and the v1 baseline's down refuses a
+database that holds any row but its seeded configuration. Never treat a downgrade as a way to undo a change: restore the pre-upgrade dump
+instead, and follow [Backups and recovery](../run/backups-and-recovery.md).
+
+### A refused rollback {#a-refused-rollback}
+
+A migration job that stopped part way leaves the schema's version marked dirty: every later job refuses, naming the
+version, and `/readyz` fails its `schema` check. Do not clear the flag to unblock a deploy: it exists because the
+database is in a state no version describes. Read the job's output, decide whether the partial change is safe, and
+keep the applications on their previous image until it is resolved. Where the job applied nothing, as its output or
+the release notes say, set the version back as below. In the one image a migration that fails stops the container,
+its log naming the migration: stop it from restarting with `docker stop fiatless`, and restore the volume copy you
+kept before the upgrade.
+
+#### Forcing the recorded version {#forcing-the-recorded-version}
+
+A migrate job that applied nothing yet left the version one on and dirty is set back with `force`, as
+`fiatless_schema_owner`; `<N>` is the version the schema was at before the job:
+
+```sh
+DSN=$(sed -n 's/^FIATLESS_MIGRATION_DATABASE_URL=//p' /path/to/operator.env)
+docker compose --env-file /path/to/operator.env -f compose.yml run --rm migrate \
+  migrate "-database=$DSN" force <N>
+```
+
+`/readyz`'s `schema` check is ok again, and the next migrate job runs the migration again.
+
+#### A stopped index build {#a-stopped-index-build}
+
+A migration whose notes say it builds an index without blocking writes (`CREATE INDEX CONCURRENTLY`, alone in its
+file) does not stop when its job is stopped: the database goes on with the build, waiting for every transaction older
+than it, and may finish it and leave the index valid. A `DROP INDEX CONCURRENTLY` waits for the same transactions, and
+for the build. So end them first, with a role that may signal other sessions (`pg_signal_backend`, such as your
+database's administrator):
+
+1. List the transactions older than the job, the build among them. A dump in progress holds one for as long as it
+   runs. The build's query can show its file's first comment rather than its statement, so the last column says which
+   one it is:
+
+   ```sql
+   SELECT pid, usename, state, now() - xact_start AS open_for, left(query, 60) AS query,
+          query ILIKE '%CREATE INDEX CONCURRENTLY%' AS the_build
+     FROM pg_stat_activity
+    WHERE datname = current_database() AND xact_start < now() - interval '10 seconds'
+    ORDER BY xact_start;
+   ```
+
+2. End each one that should not be there with `SELECT pg_terminate_backend(<pid>)`, and the build, if it is still
+   listed, with `SELECT pg_cancel_backend(<pid>)`.
+3. As the schema owner, drop the index whether or not it ended valid: `DROP INDEX CONCURRENTLY IF EXISTS <index>;`.
+4. Set the version back to the one before, as above, and run the migrate job again. Forcing it back is safe here: the
+   file holds that one statement, so with its index dropped it applied nothing.

@@ -4,4 +4,43 @@ title: "Releases"
 
 # Releases
 
-What each release changes for an operator.
+What each release changes for an operator. Read a release's entry before you deploy it
+([Upgrades](../install/deploy.md#upgrades)).
+
+## What an entry says {#entries}
+
+Each release's entry names:
+
+- **its schema**: the versioned migrations it adds, in order, each by its file name, and whether replicas of the
+  release before it may run beside it while it deploys. `fiatless migrate` applies them, then each function, view and
+  trigger definition whose text changed;
+- **its settings**: new ones, changed defaults, and removed ones, which the api then ignores;
+- **what you will see change**: in the console, the API, the webhooks, the alerts and the logs;
+- **what to do**: before the deploy, after it, and to roll it back. Rolling back past a release that adds migrations
+  needs its pre-upgrade dump ([Rollback](../install/deploy.md#rollback)).
+
+Until releases carry version numbers, a release is named by its commit and the schema version it brings.
+
+## The first release {#first-release}
+
+**Schema.** The v1 baseline, `208_baseline`, then `209_an_address_history_covers_what_it_accepts_and_a_seed_issues_each_index_once`:
+schema version 209. A new install applies both at its first start, then every definition. A database from a build
+before the baseline is not upgraded: `fiatless migrate` refuses a version this binary does not ship. Such an install
+starts on a new database ([A new database](../install/deploy.md#new-database)).
+
+**Database.** PostgreSQL {{ facts.postgres_floor }} or later ([PostgreSQL versions](../install/deploy.md#postgresql-versions)).
+
+**Image.** One image, `FIATLESS_IMAGE`, runs every part: the one-container start, or the production composition's
+migrate job, api and console.
+
+**Behaviour.** Mainnet and testnet behave the same: every console door and every refusal at start works in both
+modes, the node transport rule apart ([MODE](../install/configuration.md#mode)).
+
+**Known limits.**
+
+- The api holds the seeds: no external signer (MPC, an HSM or a signing service) yet.
+- One person approves a held payout; there is no second approver.
+- Fiatless notifies nobody by itself: route its alert rules to a person ([Monitoring](../connect/monitoring.md)).
+- The API limits no request rate: limit it at your TLS terminator.
+- One merchant per install.
+- Bitcoin, Solana and XRPL payouts and sweeps have passed acceptance on their test networks only.
