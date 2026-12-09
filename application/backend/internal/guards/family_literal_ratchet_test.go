@@ -41,7 +41,7 @@ var (
 		"internal/depositrecon/recon.go":                6,
 		"internal/historybackfill/enrollment.go":        1,
 		"internal/ledger/wire.go":                       4, // the signers' wire widths by chain code: ledger.MaxTransferAtomic
-		"internal/models/chain_event_foundation.go":     6,
+		"internal/models/chain_events.go":               6,
 		"internal/ops/cli.go":                           3, // each family door's command name
 		"internal/ops/consumed_payout.go":               1,
 		"internal/ops/fail_payout.go":                   3,
