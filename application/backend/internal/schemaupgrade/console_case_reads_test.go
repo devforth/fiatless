@@ -297,35 +297,46 @@ func TestTheConsoleSumsANetworksMoneyInAndOutPerUTCDayAsItsOwnRole(t *testing.T)
 	}
 }
 
-// Every "What to do" link names a heading of the money-lane runbook, and every incident and gap kind has a line, so a
-// heading RUNBOOKS moves or a kind a migration adds fails here until the map follows.
+// Every "What to do" link names a section of the docs site's alert pages, on the page the console links, and every
+// incident and gap kind has a line, so a section a page change moves or a kind a migration adds fails here until the
+// map follows.
 func TestEveryCaseRunbookLinkNamesARunbookHeading(t *testing.T) {
 	source, err := os.ReadFile("../../../frontend/admin-app/custom/runbooks.ts")
 	if err != nil {
 		t.Fatal(err)
 	}
-	block := regexp.MustCompile(`(?s)export const RUNBOOK_SECTIONS = \{(.*?)\} as const;`).FindSubmatch(source)
-	if block == nil {
-		t.Fatal("custom/runbooks.ts holds no RUNBOOK_SECTIONS")
+	read := func(constant, entry string) map[string]string {
+		block := regexp.MustCompile(`(?s)export const ` + constant + `[^=]*= \{(.*?)\}( as const)?;`).FindSubmatch(source)
+		if block == nil {
+			t.Fatalf("custom/runbooks.ts holds no %s", constant)
+		}
+		pairs := map[string]string{}
+		for _, pair := range regexp.MustCompile(`(?m)^\s*(`+entry+`): "([A-Za-z]+)",`).FindAllSubmatch(block[1], -1) {
+			pairs[string(pair[1])] = string(pair[2])
+		}
+		return pairs
 	}
-	sections := map[string]string{}
-	for _, entry := range regexp.MustCompile(`(?m)^\s*([a-z_]+): "([A-Za-z]+)",`).FindAllSubmatch(block[1], -1) {
-		sections[string(entry[1])] = string(entry[2])
-	}
-	runbook, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "docs", "runbooks", "lane-backlog-alerts.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	sections, pages := read("RUNBOOK_SECTIONS", `[a-z_]+`), read("RUNBOOK_PAGES", `[A-Za-z]+`)
+	// The site anchors a section at its heading's {#id}: the heading in lower case.
 	headings := map[string]bool{}
-	for _, heading := range regexp.MustCompile(`(?m)^#{2,4} (\S+)$`).FindAllSubmatch(runbook, -1) {
-		headings[string(heading[1])] = true
+	for _, page := range []string{"payouts", "deposits", "history"} {
+		text, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "docs-site", "operate", "alerts", page+".md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, heading := range regexp.MustCompile(`(?m)^#{2,4} (\S+) \{#([a-z]+)\}$`).FindAllSubmatch(text, -1) {
+			if strings.ToLower(string(heading[1])) == string(heading[2]) {
+				headings[page+"#"+string(heading[1])] = true
+			}
+		}
 	}
-	if len(sections) < 10 || len(headings) < 20 {
-		t.Fatalf("premise: read %d links and %d headings", len(sections), len(headings))
+	if len(sections) < 10 || len(pages) < 5 || len(headings) < 20 {
+		t.Fatalf("premise: read %d links, %d pages and %d headings", len(sections), len(pages), len(headings))
 	}
 	for kind, heading := range sections {
-		if !headings[heading] {
-			t.Errorf("the %s link names %q, which docs/runbooks/lane-backlog-alerts.md has no heading for", kind, heading)
+		if !headings[pages[heading]+"#"+heading] {
+			t.Errorf("the %s link names %q on the %q alert page, which has no section anchored #%s", kind, heading,
+				pages[heading], strings.ToLower(heading))
 		}
 	}
 	db := testutil.NewPostgresDB(t)

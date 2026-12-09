@@ -29,7 +29,7 @@ export const INPUTS = {
   facts: 'application/backend/api/facts.json',
   operatorSpec: 'application/backend/api/fiatless-operator.yaml',
   operator: 'application/backend/api/operator.json',
-  alertRules: 'docs/runbooks/lane-backlog-alerts.yml',
+  alertRules: 'application/deploy/alert-rules.yml',
   envReference: 'application/deploy/production/production.env.reference',
 }
 

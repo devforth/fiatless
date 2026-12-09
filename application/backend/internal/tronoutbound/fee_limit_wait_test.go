@@ -119,14 +119,14 @@ func TestATronTokenPayoutPastItsFeeLimitWaitsUnsignedUntilThePriceFalls(t *testi
 	if !strings.Contains(logs.String(), "fits its fee limit again") {
 		t.Fatalf("the end of the wait was not logged:\n%s", logs)
 	}
-	runbook, err := os.ReadFile("../../../../docs/runbooks/lane-backlog-alerts.md")
+	runbook, err := os.ReadFile("../../../frontend/docs-site/operate/alerts/payouts.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, door := range []string{"### PayoutsOverTheFeeLimit", "`" + outbound.FeeAboveLimitCode + "`",
+	for _, door := range []string{"## PayoutsOverTheFeeLimit {#payoutsoverthefeelimit}", "`" + outbound.FeeAboveLimitCode + "`",
 		"TRON_OUTBOUND_FEE_LIMIT_SUN"} {
 		if !bytes.Contains(runbook, []byte(door)) {
-			t.Errorf("docs/runbooks/lane-backlog-alerts.md does not name %q", door)
+			t.Errorf("the Payouts alert page does not name %q", door)
 		}
 	}
 }

@@ -1,11 +1,11 @@
-// "What to do" for each case, keyed by the kind its row carries: a heading of the money-lane runbook. A Go test checks
-// every heading exists there and every treasury incident kind has a line.
-// shortcut: the repository's docs on main until the release names its own (CONSOLE_DOCS_URL sets another base).
-export const DEFAULT_DOCS_URL = "https://github.com/devforth/fiatless/blob/main/docs";
+// "What to do" for each case, keyed by the kind its row carries: a section of the docs site's alert pages. A Go test
+// checks every section is on its page and every treasury incident kind has a line.
+// The docs site where docs.yml publishes it, as readModes.ts names it; CONSOLE_DOCS_URL sets another base.
+export const DEFAULT_DOCS_URL = "https://devforth.github.io/fiatless";
 
-const RUNBOOK_PATH = "/runbooks/lane-backlog-alerts.md";
+const ALERT_PAGES_PATH = "/operate/alerts";
 
-export const RUNBOOK_BASE = `${DEFAULT_DOCS_URL}${RUNBOOK_PATH}`;
+export const RUNBOOK_BASE = `${DEFAULT_DOCS_URL}${ALERT_PAGES_PATH}`;
 
 type DocsCarrier = { meta?: { docs?: unknown } | null } | null | undefined;
 
@@ -40,6 +40,18 @@ export const RUNBOOK_SECTIONS = {
 
 export type RunbookCase = keyof typeof RUNBOOK_SECTIONS;
 
-// The heading's anchor as GitHub writes a one-word heading: lower case.
+// The alert page that holds each section (docs-site/operate/alerts/<page>.md).
+export const RUNBOOK_PAGES: Record<(typeof RUNBOOK_SECTIONS)[RunbookCase], string> = {
+  OutboundReconciliationNeedsAnOperator: "payouts",
+  OutboundReorgCasesOpen: "payouts",
+  TreasuryIncidentsUnacknowledged: "payouts",
+  FailedPayoutLanded: "payouts",
+  DepositGapsOpen: "deposits",
+  LedgerAboveChain: "deposits",
+  UnrequestedArrivalsOpen: "deposits",
+  UsedBeforeFiatless: "history",
+};
+
+// The section's anchor on the site: its heading's {#id}, the heading in lower case.
 export const runbookLink = (kind: RunbookCase, docs: string = DEFAULT_DOCS_URL) =>
-  `${docs}${RUNBOOK_PATH}#${RUNBOOK_SECTIONS[kind].toLowerCase()}`;
+  `${docs}${ALERT_PAGES_PATH}/${RUNBOOK_PAGES[RUNBOOK_SECTIONS[kind]]}#${RUNBOOK_SECTIONS[kind].toLowerCase()}`;

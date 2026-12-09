@@ -123,12 +123,17 @@ func drifted(t *testing.T, db *gorm.DB) []uuid.UUID {
 	return accounts
 }
 
-// The runbook's SQL block that starts at marker, through the end of its fence.
+// The runbook's SQL block that starts at marker, through the end of its fence: the Lanes and Payouts alert pages hold
+// them.
 func runbookLedgerSQL(t *testing.T, marker string) string {
 	t.Helper()
-	runbook, err := os.ReadFile("../../../../docs/runbooks/lane-backlog-alerts.md")
-	if err != nil {
-		t.Fatal(err)
+	var runbook []byte
+	for _, page := range []string{"lanes.md", "payouts.md"} {
+		text, err := os.ReadFile("../../../frontend/docs-site/operate/alerts/" + page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runbook = append(runbook, text...)
 	}
 	start := strings.Index(string(runbook), marker)
 	block, _, found := strings.Cut(string(runbook)[max(start, 0):], "```")

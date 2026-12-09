@@ -1,7 +1,7 @@
-# Unit tests for lane-backlog-alerts.yml: promtool test rules lane-backlog-alerts.test.yml, run beside it.
+# Unit tests for alert-rules.yml: promtool test rules alert-rules.test.yml, run beside it.
 # They cover the rules whose firing depends on time, not only on a value.
 rule_files:
-  - lane-backlog-alerts.yml
+  - alert-rules.yml
 
 evaluation_interval: 1m
 
@@ -26,7 +26,7 @@ tests:
           - exp_labels: {severity: ticket}
             exp_annotations:
               summary: "Active deposit wallets have been stuck outside history status 'completed' for 6 hours."
-              runbook: docs/runbooks/lane-backlog-alerts.md#wallethistorynevercompletes
+              runbook: https://devforth.github.io/fiatless/operate/alerts/history#wallethistorynevercompletes
 
   # A history that spent its attempts tickets after 15 minutes and clears once history-resume enrolls it again.
   - interval: 1m
@@ -42,7 +42,7 @@ tests:
           - exp_labels: {network_id: n1, job: fiatless, instance: api-1, severity: ticket}
             exp_annotations:
               summary: "Wallet history backfill jobs have exhausted their attempts."
-              runbook: docs/runbooks/lane-backlog-alerts.md#historybackfilljobsdead
+              runbook: https://devforth.github.io/fiatless/operate/alerts/history#historybackfilljobsdead
       - eval_time: 45m
         alertname: HistoryBackfillJobsDead
 
@@ -60,7 +60,7 @@ tests:
           - exp_labels: {status: failed, job: fiatless, instance: api-1, severity: ticket}
             exp_annotations:
               summary: "Webhook deliveries exhausted their attempts in the last hour."
-              runbook: docs/runbooks/lane-backlog-alerts.md#webhookdeliveriesfailing
+              runbook: https://devforth.github.io/fiatless/operate/alerts/webhooks#webhookdeliveriesfailing
       - eval_time: 100m
         alertname: WebhookDeliveriesFailing
       - eval_time: 160m
@@ -83,7 +83,7 @@ tests:
           - exp_labels: {job: fiatless, instance: api-1, severity: page}
             exp_annotations:
               summary: "A webhook delivery has been due for over 15 minutes; integrators hear of payments and payouts late."
-              runbook: docs/runbooks/lane-backlog-alerts.md#webhookdeliveriesnotdraining
+              runbook: https://devforth.github.io/fiatless/operate/alerts/webhooks#webhookdeliveriesnotdraining
       - eval_time: 45m
         alertname: WebhookDeliveriesNotDraining
 
@@ -107,11 +107,11 @@ tests:
           - exp_labels: {kind: outside_outflow, severity: page}
             exp_annotations:
               summary: "Money left a treasury in a transaction the gateway did not make (outside_outflow)."
-              runbook: docs/runbooks/lane-backlog-alerts.md#treasuryincidentsunacknowledged
+              runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#treasuryoutflownotbythegateway
           - exp_labels: {kind: reserved_input_spent, severity: page}
             exp_annotations:
               summary: "Money left a treasury in a transaction the gateway did not make (reserved_input_spent)."
-              runbook: docs/runbooks/lane-backlog-alerts.md#treasuryincidentsunacknowledged
+              runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#treasuryoutflownotbythegateway
       - eval_time: 25m
         alertname: TreasuryIncidentsUnacknowledged
       - eval_time: 45m
@@ -120,18 +120,18 @@ tests:
           - exp_labels: {kind: fee_hold_overrun, severity: ticket}
             exp_annotations:
               summary: "A treasury incident (fee_hold_overrun) waits for an operator to acknowledge it."
-              runbook: docs/runbooks/lane-backlog-alerts.md#treasuryincidentsunacknowledged
+              runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#treasuryincidentsunacknowledged
           - exp_labels: {kind: transfer_shortfall, severity: ticket}
             exp_annotations:
               summary: "A treasury incident (transfer_shortfall) waits for an operator to acknowledge it."
-              runbook: docs/runbooks/lane-backlog-alerts.md#treasuryincidentsunacknowledged
+              runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#treasuryincidentsunacknowledged
       - eval_time: 5m
         alertname: FailedPayoutLanded
         exp_alerts:
           - exp_labels: {kind: failed_payout_landed, job: fiatless, instance: api-1, severity: page}
             exp_annotations:
               summary: "The treasury paid a payout the gateway had failed; the ledger still holds that money."
-              runbook: docs/runbooks/lane-backlog-alerts.md#failedpayoutlanded
+              runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#failedpayoutlanded
 
   # One replica Prometheus cannot scrape is named, whatever its job is called; a target that never served
   # fiatless_up is not Fiatless, and the scrape as a whole still answers.
@@ -156,7 +156,7 @@ tests:
           - exp_labels: {job: gateway-api, instance: api-2, severity: page}
             exp_annotations:
               summary: "Prometheus cannot scrape the Fiatless replica api-2."
-              runbook: docs/runbooks/lane-backlog-alerts.md#fiatlesstargetdown
+              runbook: https://devforth.github.io/fiatless/operate/alerts/readiness#fiatlesstargetdown
       - eval_time: 40m
         alertname: FiatlessScrapeFailing
 
@@ -178,7 +178,7 @@ tests:
           - exp_labels: {kept: chain_address_balances, network: tron, network_id: n1, severity: page}
             exp_annotations:
               summary: "The kept chain_address_balances of network tron differs from the history it sums."
-              runbook: docs/runbooks/lane-backlog-alerts.md#kepttotaldrifted
+              runbook: https://devforth.github.io/fiatless/operate/alerts/ledger#kepttotaldrifted
       - eval_time: 38m
         alertname: KeptTotalDrifted
 
@@ -198,14 +198,14 @@ tests:
           - exp_labels: {kind: payout, network: tron, network_id: n1, job: fiatless, instance: api-1, severity: page}
             exp_annotations:
               summary: "Payouts on network tron wait unsigned: their network fee today is above what this deployment may sign."
-              runbook: docs/runbooks/lane-backlog-alerts.md#payoutsoverthefeelimit
+              runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#payoutsoverthefeelimit
       - eval_time: 35m
         alertname: UnrequestedArrivalsOpen
         exp_alerts:
           - exp_labels: {network: bsc, network_id: n2, severity: ticket}
             exp_annotations:
               summary: "A customer address on network bsc received an asset it did not request."
-              runbook: docs/runbooks/lane-backlog-alerts.md#unrequestedarrivalsopen
+              runbook: https://devforth.github.io/fiatless/operate/alerts/deposits#unrequestedarrivalsopen
 
   # A replica that never finishes a pass, or whose last pass is over an hour old, is named after 30 minutes.
   - interval: 1m
@@ -221,7 +221,7 @@ tests:
           - exp_labels: {job: fiatless, instance: api-1, severity: ticket}
             exp_annotations:
               summary: "No pass has compared every kept total with its history for over an hour."
-              runbook: docs/runbooks/lane-backlog-alerts.md#kepttotalsunchecked
+              runbook: https://devforth.github.io/fiatless/operate/alerts/ledger#kepttotalsunchecked
       - eval_time: 60m
         alertname: KeptTotalsUnchecked
       - eval_time: 131m
@@ -232,7 +232,7 @@ tests:
           - exp_labels: {job: fiatless, instance: api-1, severity: ticket}
             exp_annotations:
               summary: "No pass has compared every kept total with its history for over an hour."
-              runbook: docs/runbooks/lane-backlog-alerts.md#kepttotalsunchecked
+              runbook: https://devforth.github.io/fiatless/operate/alerts/ledger#kepttotalsunchecked
 
   # Always firing, so the receiver outside this stack notices when it stops.
   - interval: 1m
@@ -243,7 +243,7 @@ tests:
           - exp_labels: {severity: watchdog}
             exp_annotations:
               summary: "The alerting pipeline is alive; this alert always fires."
-              runbook: docs/runbooks/lane-backlog-alerts.md#watchdog
+              runbook: https://devforth.github.io/fiatless/operate/alerts/readiness#watchdog
 
   # A halted treasury pages after five minutes and names its network; a restart on the right seed clears it.
   - interval: 1m
@@ -259,7 +259,7 @@ tests:
           - exp_labels: {network_id: b5b50000-0000-4000-8000-000000000004, network: tron, job: fiatless, instance: api-1, severity: page}
             exp_annotations:
               summary: "The tron treasury is halted: this seed derives another treasury than the bound one."
-              runbook: docs/runbooks/signer-binding-provisioning.md#a-start-on-another-seed-halts-the-network
+              runbook: https://devforth.github.io/fiatless/operate/alerts/recovery#treasurybindinghalted
       - eval_time: 16m
         alertname: TreasuryBindingHalted
 
@@ -292,7 +292,7 @@ tests:
           - exp_labels: {status: queued, kind: payout, job: fiatless, instance: api-1, severity: page}
             exp_annotations:
               summary: "Payouts have sat queued for 30 minutes; the payout lane is not claiming them."
-              runbook: docs/runbooks/lane-backlog-alerts.md#withdrawalsnotleavingthequeue
+              runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#withdrawalsnotleavingthequeue
       - eval_time: 14m
         alertname: SweepNotOnChain
       - eval_time: 17m
@@ -301,11 +301,11 @@ tests:
           - exp_labels: {kind: sweep, network: tron, network_id: n1, job: fiatless, instance: api-1, severity: ticket}
             exp_annotations:
               summary: "A sweep broadcast more than an hour ago is in no block on network tron."
-              runbook: docs/runbooks/lane-backlog-alerts.md#sweepnotonchain
+              runbook: https://devforth.github.io/fiatless/operate/alerts/sweeps#sweepnotonchain
           - exp_labels: {kind: gas_top_up, network: bsc, network_id: n2, job: fiatless, instance: api-1, severity: ticket}
             exp_annotations:
               summary: "A gas_top_up broadcast more than an hour ago is in no block on network bsc."
-              runbook: docs/runbooks/lane-backlog-alerts.md#sweepnotonchain
+              runbook: https://devforth.github.io/fiatless/operate/alerts/sweeps#sweepnotonchain
 
   # S11: a deposit unswept 6 hours tickets after 15 more minutes, unless a person turned its network's Auto sweep off.
   - interval: 1m
@@ -323,7 +323,7 @@ tests:
           - exp_labels: {auto_sweep: "on", network: tron, network_id: n1, asset_id: a1, job: fiatless, instance: api-1, severity: ticket}
             exp_annotations:
               summary: "A deposit on network tron has waited 6 hours for a sweep."
-              runbook: docs/runbooks/lane-backlog-alerts.md#depositsnotswept
+              runbook: https://devforth.github.io/fiatless/operate/alerts/sweeps#depositsnotswept
 
   # A customer address whose key derives another address pages at once, naming its network.
   - interval: 1m
@@ -339,7 +339,7 @@ tests:
           - exp_labels: {network: tron, network_id: n1, job: fiatless, instance: api-1, severity: page}
             exp_annotations:
               summary: "A customer address on network tron has a key that derives another address; nothing sweeps it."
-              runbook: docs/runbooks/lane-backlog-alerts.md#depositkeyderivesanotheraddress
+              runbook: https://devforth.github.io/fiatless/operate/alerts/sweeps#depositkeyderivesanotheraddress
 
   # The payout approval's alerts fire below its limits, once for the install however many replicas answer.
   - interval: 1m
@@ -361,7 +361,7 @@ tests:
           - exp_labels: {severity: ticket}
             exp_annotations:
               summary: "Today's payouts without approval passed 85% of the install's daily USD limit."
-              runbook: docs/runbooks/lane-backlog-alerts.md#payoutsnearthedailylimit
+              runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#payoutsnearthedailylimit
 
   - interval: 1m
     input_series:
@@ -376,7 +376,7 @@ tests:
           - exp_labels: {severity: ticket}
             exp_annotations:
               summary: "More than 40 payouts left without approval in the last hour."
-              runbook: docs/runbooks/lane-backlog-alerts.md#manypayoutswithoutapproval
+              runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#manypayoutswithoutapproval
 
   - interval: 1m
     input_series:
@@ -391,7 +391,7 @@ tests:
           - exp_labels: {severity: ticket}
             exp_annotations:
               summary: "Payouts went to more than 200 destination addresses today (UTC)."
-              runbook: docs/runbooks/lane-backlog-alerts.md#manypayoutdestinationstoday
+              runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#manypayoutdestinationstoday
 
   - interval: 1m
     input_series:
@@ -408,7 +408,7 @@ tests:
           - exp_labels: {severity: page}
             exp_annotations:
               summary: "Operators approved more than ten times the install's daily USD payout limit today (UTC)."
-              runbook: docs/runbooks/lane-backlog-alerts.md#approvedpayoutsfaroverthedailylimit
+              runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#approvedpayoutsfaroverthedailylimit
 
   - interval: 1m
     input_series:
@@ -423,7 +423,7 @@ tests:
           - exp_labels: {severity: page}
             exp_annotations:
               summary: "One console user approved 5 or more payouts in 10 minutes."
-              runbook: docs/runbooks/lane-backlog-alerts.md#onepersonapprovesmanypayouts
+              runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#onepersonapprovesmanypayouts
 
   # An hour is the line: a payout an hour old waits quietly, one older fires once for the install.
   - interval: 1m
@@ -441,7 +441,7 @@ tests:
           - exp_labels: {severity: ticket}
             exp_annotations:
               summary: "A payout has waited more than an hour for an operator's approval."
-              runbook: docs/runbooks/lane-backlog-alerts.md#payoutwaitsforapproval
+              runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#payoutwaitsforapproval
 
   # A network holding ten windows past the blocks rows name tickets after an hour, and clears once its prune catches up;
   # the blocks rows name never count. While a recovery hold is open the prune waits on purpose, and nothing fires.
@@ -464,7 +464,7 @@ tests:
           - exp_labels: {network_id: b5b50000-0000-4000-8000-000000000005, network: bsc, job: fiatless, instance: api-1, severity: ticket}
             exp_annotations:
               summary: "The bsc network holds more than ten times the blocks its window keeps."
-              runbook: docs/runbooks/lane-backlog-alerts.md#chainblockspasttheirwindow
+              runbook: https://devforth.github.io/fiatless/operate/alerts/scanners#chainblockspasttheirwindow
       - eval_time: 100m
         alertname: ChainBlocksPastTheirWindow
 

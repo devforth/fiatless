@@ -99,7 +99,7 @@ func TestOnePaymentToManyCustomersIsAcceptedInOneCall(t *testing.T) {
 	}
 
 	// The runbook's query finds the payment behind them.
-	runbook, err := os.ReadFile("../../../../docs/runbooks/lane-backlog-alerts.md")
+	runbook, err := os.ReadFile("../../../frontend/docs-site/operate/alerts/deposits.md")
 	if err != nil {
 		t.Fatal(err)
 	}

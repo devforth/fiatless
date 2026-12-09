@@ -1,5 +1,7 @@
 # Backup, PITR and restore runbook
 
+> **Moved.** This runbook is now [Backups and recovery](../../application/frontend/docs-site/operate/run/backups-and-recovery.md) on the docs site. This copy is no longer updated.
+
 Fiatless ships no backup tooling. Backing up PostgreSQL, archiving its WAL and
 restoring it are the job of the database service or of a tool built for it.
 This runbook says what that choice must provide, which options fit, and what a
@@ -7,7 +9,7 @@ restore of Fiatless needs beyond the database coming back.
 
 Choosing and running the backup service, holding its keys and measuring a
 restore are human-owned mainnet release gates
-([mainnet-launch-checklist.md](mainnet-launch-checklist.md)). Nothing in this repository asserts that any of
+([mainnet-launch-checklist.md](../../application/frontend/docs-site/operate/install/launch-checklist.md)). Nothing in this repository asserts that any of
 them exist. `application/deploy/production/compose.yml` runs no database on
 purpose.
 
@@ -169,7 +171,7 @@ The service or tool restores a database. What Fiatless needs around it:
    migration version with the one the image expects. A recovery point from
    before a deploy's migration answers 503 `database schema is at version <N>,
    behind the version <M> this binary expects`: run the `migrate` job
-   ([production-deploy-and-rollback.md](production-deploy-and-rollback.md#deploy)
+   ([production-deploy-and-rollback.md](../../application/frontend/docs-site/operate/install/deploy.md)
    step 4), or start the image that ran at the recovery point. `migration
    stream is dirty` means the point fell inside a migrate job: restore to a
    point before the job started or after it finished. It also compares the
@@ -214,7 +216,7 @@ The service or tool restores a database. What Fiatless needs around it:
    serve its next block. A restore whose environment lost
    a network's settings runs no scanner for it; `/readyz` then answers
    `degraded` and names it
-   ([A network nothing runs](production-deploy-and-rollback.md#a-network-nothing-runs)).
+   ([A network nothing runs](../../application/frontend/docs-site/operate/install/deploy.md#a-network-nothing-runs)).
    While the recovery is open `/readyz` stays `ready` and `money_lanes` names
    it. Lane health is restored with the rest: opening the recovery, at the
    api's start or by `recovery-begin`, clears the failure streaks the old
@@ -367,7 +369,7 @@ statistics as the schema owner
    recovery open, finish a rolling update, or roll forward, before you fail a
    restored payout: the console's Fail payout reaches whichever `api`
    replica answers
-   ([production-deploy-and-rollback.md](production-deploy-and-rollback.md)).
+   ([production-deploy-and-rollback.md](../../application/frontend/docs-site/operate/install/deploy.md)).
    Until no older replica runs, fail none, or check each by hand in this
    step's order first.
    No lane fails one as unsent while the recovery is
@@ -519,7 +521,7 @@ statistics as the schema owner
    console-added EVM network has a family of its own (code `evm-<chain id>`)
    that a start does not turn on: set `chains.is_active` back to `true` for
    that code first, as
-   [A network nothing runs](production-deploy-and-rollback.md#a-network-nothing-runs)
+   [A network nothing runs](../../application/frontend/docs-site/operate/install/deploy.md#a-network-nothing-runs)
    says, then recreate the api. A
    network nothing runs is not read at all: a transfer its old instance sent
    after the point is listed only once it runs again, after the accept, as an

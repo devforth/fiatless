@@ -2,16 +2,20 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { outflowOf } from "../api/depositGaps.js";
-import { RUNBOOK_BASE, RUNBOOK_SECTIONS, runbookLink, type RunbookCase } from "./runbooks.js";
+import { DOCS_SITE } from "./readModes.js";
+import { DEFAULT_DOCS_URL, RUNBOOK_BASE, RUNBOOK_PAGES, RUNBOOK_SECTIONS, runbookLink, type RunbookCase } from "./runbooks.js";
 
-test("every case links a one-word heading of the one runbook, by GitHub's anchor", () => {
-  assert.match(RUNBOOK_BASE, /^https:\/\/[^#?]+\/docs\/runbooks\/lane-backlog-alerts\.md$/);
+test("every case links a one-word section of an alert page on the docs site, by its anchor", () => {
+  assert.equal(DEFAULT_DOCS_URL, DOCS_SITE, "the console links one docs site");
+  assert.equal(RUNBOOK_BASE, `${DOCS_SITE}/operate/alerts`);
   for (const [kind, heading] of Object.entries(RUNBOOK_SECTIONS)) {
-    // A heading of one word keeps GitHub's anchor its lower case; a space or a dot would change it.
+    // A heading of one word is its own anchor in lower case; a space or a dot would change it.
     assert.match(heading, /^[A-Z][A-Za-z]+$/, kind);
-    assert.equal(runbookLink(kind as RunbookCase), `${RUNBOOK_BASE}#${heading.toLowerCase()}`);
+    assert.match(RUNBOOK_PAGES[heading], /^[a-z]+$/, heading);
+    assert.equal(runbookLink(kind as RunbookCase), `${RUNBOOK_BASE}/${RUNBOOK_PAGES[heading]}#${heading.toLowerCase()}`);
   }
-  assert.equal(runbookLink("ledger_above_chain"), `${RUNBOOK_BASE}#ledgerabovechain`);
+  assert.equal(runbookLink("ledger_above_chain"), `${RUNBOOK_BASE}/deposits#ledgerabovechain`);
+  assert.equal(runbookLink("outbound_reorg", "https://docs.example"), "https://docs.example/operate/alerts/payouts#outboundreorgcasesopen");
 });
 
 test("each cause the outflow read names has a section, the double count with the alarm's own", () => {

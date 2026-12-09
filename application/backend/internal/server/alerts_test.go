@@ -20,8 +20,11 @@ import (
 )
 
 const (
-	alertRulesPath = "../../../../docs/runbooks/lane-backlog-alerts.yml"
+	alertRulesPath = "../../../deploy/alert-rules.yml"
 	runbookDir     = "../../../../docs/runbooks"
+	// The docs site, as an annotation or a runtime text cites it, and its pages in this repository.
+	docsSiteURL   = "https://devforth.github.io/fiatless/"
+	docsSitePages = "../../../frontend/docs-site"
 )
 
 // Each metric must appear in at least one alert rule.
@@ -111,6 +114,12 @@ func TestAlertRulesFireOnMetricsThisBuildActuallyExports(t *testing.T) {
 				t.Errorf("%s: the summary prints a network's id, which must be looked up; print $labels.network, its code",
 					rule.Alert)
 			}
+			// Each rule's own section, which the generated alerts reference links too.
+			if runbook := rule.Annotations["runbook"]; !strings.HasPrefix(runbook, docsSiteURL+"operate/alerts/") ||
+				!strings.HasSuffix(runbook, "#"+strings.ToLower(rule.Alert)) {
+				t.Errorf("%s: runbook %q, want its own section on an alert page, %soperate/alerts/<page>#%s",
+					rule.Alert, runbook, docsSiteURL, strings.ToLower(rule.Alert))
+			}
 			assertRunbookResolves(t, rule.Alert, rule.Annotations["runbook"])
 
 			metrics := metricReference.FindAllString(rule.Expr, -1)
@@ -141,13 +150,20 @@ func TestAlertRulesFireOnMetricsThisBuildActuallyExports(t *testing.T) {
 		t.Error("no page on up == 0: a replica Prometheus cannot scrape goes unseen while another one answers")
 	}
 	assertEveryTreasuryIncidentKindIsAlerted(t, db, rules)
-	runbook, err := os.ReadFile(filepath.Join(runbookDir, "lane-backlog-alerts.md"))
-	if err != nil {
-		t.Fatalf("read runbook: %v", err)
+	pages, err := filepath.Glob(filepath.Join(docsSitePages, "operate", "alerts", "*.md"))
+	// One page per rule group and the index.
+	if err != nil || len(pages) < 10 {
+		t.Fatalf("read %d alert pages (%v); the docs site moved", len(pages), err)
 	}
-	for _, metric := range metricReference.FindAllString(string(runbook), -1) {
-		if _, ok := exported[metric]; !ok {
-			t.Errorf("the runbook names %s, which this build never exports", metric)
+	for _, page := range pages {
+		body, err := os.ReadFile(page)
+		if err != nil {
+			t.Fatalf("read alert page: %v", err)
+		}
+		for _, metric := range metricReference.FindAllString(string(body), -1) {
+			if _, ok := exported[metric]; !ok {
+				t.Errorf("%s names %s, which this build never exports", filepath.Base(page), metric)
+			}
 		}
 	}
 	for domain, metric := range requiredAlertDomains {
@@ -217,8 +233,14 @@ func assertRunbookResolves(t *testing.T, alert, link string) {
 		return
 	}
 	path, fragment, _ := strings.Cut(link, "#")
-	path = strings.TrimPrefix(path, "docs/runbooks/")
-	body, err := os.ReadFile(filepath.Join(runbookDir, path))
+	file := filepath.Join(runbookDir, strings.TrimPrefix(path, "docs/runbooks/"))
+	if page, onSite := strings.CutPrefix(path, docsSiteURL); onSite {
+		if page == "" || strings.HasSuffix(page, "/") {
+			page += "index"
+		}
+		file = filepath.Join(docsSitePages, page+".md")
+	}
+	body, err := os.ReadFile(file)
 	if err != nil {
 		t.Errorf("%s: runbook %q does not resolve: %v", alert, link, err)
 		return
@@ -237,7 +259,11 @@ func assertRunbookResolves(t *testing.T, alert, link string) {
 	t.Errorf("%s: runbook %s has no section anchored #%s", alert, path, fragment)
 }
 
+// The {#id} a docs site heading names, or its text slugged as GitHub and the site do.
 func headingAnchor(line string) string {
+	if _, id, explicit := strings.Cut(strings.TrimSpace(line), " {#"); explicit {
+		return strings.TrimSuffix(id, "}")
+	}
 	text := strings.ToLower(strings.TrimSpace(strings.TrimLeft(line, "#")))
 	var anchor strings.Builder
 	for _, character := range text {

@@ -29,7 +29,7 @@ test("a wallet Fiatless will not sweep says why in plain words and links what to
     "history_evm_node_state_code_present", "history_evm_node_state_balance_mismatch"]) {
     const row = { history_sync_status: "failed", history_sync_failure_code: code, history_sync_failure_message: "raw" };
     assert.match(failureReason(row), /not swept automatically\.$/, code);
-    assert.equal(failureLink(row), `${RUNBOOK_BASE}#usedbeforefiatless`, code);
+    assert.equal(failureLink(row), `${RUNBOOK_BASE}/history#usedbeforefiatless`, code);
     assert.equal(Object.fromEntries(customerDetails({ ...row, id: "d-1" }))["History failure"], failureReason(row), code);
   }
   assert.match(failureReason({ history_sync_status: "failed", history_sync_failure_code: "history_address_used_before" }),

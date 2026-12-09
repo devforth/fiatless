@@ -231,7 +231,7 @@ func TestACutRunNamesItsWindowAndTheNextRunCommitsIt(t *testing.T) {
 		!strings.Contains(err.Error(), fmt.Sprintf("%q in docs/runbooks/lane-backlog-alerts.md", runCutSection)) {
 		t.Fatalf("a cut run answered %v; want %v naming %s and the runbook", err, ErrRunCut, window)
 	}
-	runbook, readErr := os.ReadFile("../../../../docs/runbooks/lane-backlog-alerts.md")
+	runbook, readErr := os.ReadFile("../../../frontend/docs-site/operate/alerts/lanes.md")
 	if readErr != nil || !strings.Contains(string(runbook), "\n### "+runCutSection+"\n") {
 		t.Fatalf("the runbook has no section %q (%v)", runCutSection, readErr)
 	}

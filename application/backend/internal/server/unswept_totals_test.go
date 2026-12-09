@@ -17,7 +17,7 @@ import (
 // The runbook's SQL block that starts at marker.
 func unsweptRunbookSQL(t *testing.T, marker string) string {
 	t.Helper()
-	runbook, err := os.ReadFile("../../../../docs/runbooks/lane-backlog-alerts.md")
+	runbook, err := os.ReadFile("../../../frontend/docs-site/operate/alerts/sweeps.md")
 	if err != nil {
 		t.Fatal(err)
 	}

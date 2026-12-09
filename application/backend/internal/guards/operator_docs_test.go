@@ -28,7 +28,6 @@ var shippedSource = []struct{ dir, pattern string }{
 	{"application/backend", `\.(go|sql|ya?ml|json)$`},
 	{"application/frontend/admin-app", `\.(ts|vue)$`},
 	{"application/deploy", ``},
-	{"docs/runbooks", `\.yml$`},
 	{"scripts", `\.sh$`},
 }
 

@@ -103,7 +103,7 @@ func (f *outboundFixture) requireBacklog(t *testing.T, want time.Duration) {
 // The runbook's listing of the coins the backlog counts, oldest first.
 func (f *outboundFixture) runbookBacklog(t *testing.T) []string {
 	t.Helper()
-	runbook, err := os.ReadFile("../../../../docs/runbooks/lane-backlog-alerts.md")
+	runbook, err := os.ReadFile("../../../frontend/docs-site/operate/alerts/sweeps.md")
 	if err != nil {
 		t.Fatal(err)
 	}

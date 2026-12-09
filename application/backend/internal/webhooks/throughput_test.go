@@ -258,7 +258,7 @@ func TestARunItsWindowCutAsksToRunAgain(t *testing.T) {
 
 // The runbook's counts follow the code.
 func TestTheRunbookStatesTheLanesConcurrency(t *testing.T) {
-	raw, err := os.ReadFile("../../../../docs/runbooks/lane-backlog-alerts.md")
+	raw, err := os.ReadFile("../../../frontend/docs-site/operate/alerts/webhooks.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +269,7 @@ func TestTheRunbookStatesTheLanesConcurrency(t *testing.T) {
 		fmt.Sprintf("Another replica adds %d deliveries at a time per endpoint", n),
 	} {
 		if !strings.Contains(runbook, claim) {
-			t.Errorf("docs/runbooks/lane-backlog-alerts.md no longer says %q", claim)
+			t.Errorf("the Webhooks alert page no longer says %q", claim)
 		}
 	}
 }

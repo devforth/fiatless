@@ -8,13 +8,13 @@
 # VictoriaMetrics, Grafana Alerting — can load it unchanged. Adapt the
 # thresholds to the deployment's own cycle times before using it.
 #
-# Every rule points at a section of lane-backlog-alerts.md next to this file.
-# internal/server/alerts_test.go refuses a rule whose metric this build does
-# not export, whose label value no CHECK constraint admits, or whose runbook
-# section does not exist — because an alert that can never fire is worse than
-# no alert: it reports that someone is watching. lane-backlog-alerts.test.yml
-# holds promtool unit tests for the rules that depend on time
-# (promtool test rules lane-backlog-alerts.test.yml).
+# Every rule's runbook annotation is its section of the operator docs
+# (https://devforth.github.io/fiatless/operate/alerts/). The api's test suite
+# refuses a rule whose metric this build does not export, whose label value no
+# CHECK constraint admits, or whose section does not exist — because an alert
+# that can never fire is worse than no alert: it reports that someone is
+# watching. alert-rules.test.yml holds promtool unit tests for the rules that
+# depend on time (promtool test rules alert-rules.test.yml).
 #
 # The scrape is authenticated (scope admin:metrics) and cached for 5s server
 # side, so a 15-30s scrape interval costs the database nothing.
@@ -32,7 +32,7 @@ groups:
           severity: page
         annotations:
           summary: "The Fiatless scrape has stopped answering; every other alert here is now blind."
-          runbook: docs/runbooks/lane-backlog-alerts.md#fiatlessscrapefailing
+          runbook: https://devforth.github.io/fiatless/operate/alerts/readiness#fiatlessscrapefailing
 
       - alert: FiatlessTargetDown
         # FiatlessScrapeFailing fires only once no replica answers; this names each one that stopped. Any job that
@@ -43,7 +43,7 @@ groups:
           severity: page
         annotations:
           summary: "Prometheus cannot scrape the Fiatless replica {{ $labels.instance }}."
-          runbook: docs/runbooks/lane-backlog-alerts.md#fiatlesstargetdown
+          runbook: https://devforth.github.io/fiatless/operate/alerts/readiness#fiatlesstargetdown
 
       - alert: Watchdog
         # Always firing. Route it to a dead man's switch outside this stack: when it stops arriving, no alert can.
@@ -52,7 +52,7 @@ groups:
           severity: watchdog
         annotations:
           summary: "The alerting pipeline is alive; this alert always fires."
-          runbook: docs/runbooks/lane-backlog-alerts.md#watchdog
+          runbook: https://devforth.github.io/fiatless/operate/alerts/readiness#watchdog
 
       - alert: ReplicaNotReady
         # /readyz answers starting or degraded; starting lasts one first cycle, so five minutes is not a rollout.
@@ -63,7 +63,7 @@ groups:
           severity: page
         annotations:
           summary: "A replica has answered /readyz not ready for 5 minutes."
-          runbook: docs/runbooks/lane-backlog-alerts.md#replicanotready
+          runbook: https://devforth.github.io/fiatless/operate/alerts/readiness#replicanotready
 
   - name: fiatless-scanner
     rules:
@@ -78,7 +78,7 @@ groups:
           severity: page
         annotations:
           summary: "The {{ $labels.network }} scanner (stream {{ $labels.stream }}) has not completed a step against its node in 15 minutes."
-          runbook: docs/runbooks/lane-backlog-alerts.md#scannerstreamstalled
+          runbook: https://devforth.github.io/fiatless/operate/alerts/scanners#scannerstreamstalled
 
       - alert: ScannerBehindHead
         # Freshness is not lag: a stream can advance every cycle and still fall behind the node. Payouts and sweeps
@@ -90,7 +90,7 @@ groups:
           severity: page
         annotations:
           summary: "The {{ $labels.network }} scanner (stream {{ $labels.stream }}) is more than 15 minutes behind the node's head."
-          runbook: docs/runbooks/lane-backlog-alerts.md#scannerbehindhead
+          runbook: https://devforth.github.io/fiatless/operate/alerts/scanners#scannerbehindhead
 
       - alert: ScannerHalted
         # A halt is deliberate and needs a human; it is NOT the same condition
@@ -101,7 +101,7 @@ groups:
           severity: page
         annotations:
           summary: "A scanner stream is halted and will not resume on its own."
-          runbook: docs/runbooks/halted-chain-recovery.md
+          runbook: https://devforth.github.io/fiatless/operate/alerts/scanners#scannerhalted
 
       - alert: ChainBlocksPastTheirWindow
         # A network's retention task deletes its blocks below its window that no stored row names, every ten
@@ -113,7 +113,7 @@ groups:
           severity: ticket
         annotations:
           summary: "The {{ $labels.network }} network holds more than ten times the blocks its window keeps."
-          runbook: docs/runbooks/lane-backlog-alerts.md#chainblockspasttheirwindow
+          runbook: https://devforth.github.io/fiatless/operate/alerts/scanners#chainblockspasttheirwindow
 
   - name: fiatless-lanes
     rules:
@@ -127,7 +127,7 @@ groups:
           severity: page
         annotations:
           summary: "Lane {{ $labels.task }} has not recorded an outcome in 15 minutes."
-          runbook: docs/runbooks/lane-backlog-alerts.md#laneheartbeatmissing
+          runbook: https://devforth.github.io/fiatless/operate/alerts/lanes#laneheartbeatmissing
 
       - alert: LaneFailingEveryCycle
         # A lane that fails every cycle heart-beats perfectly and does no work
@@ -140,7 +140,7 @@ groups:
           severity: page
         annotations:
           summary: "Lane {{ $labels.task }} has failed every cycle since its last success."
-          runbook: docs/runbooks/lane-backlog-alerts.md#lanefailingeverycycle
+          runbook: https://devforth.github.io/fiatless/operate/alerts/lanes#lanefailingeverycycle
 
       - alert: LaneRunWedged
         # A cycle still open long past its own timeout is what a process that
@@ -151,7 +151,7 @@ groups:
           severity: page
         annotations:
           summary: "Lane {{ $labels.task }} has been inside one run for over 30 minutes."
-          runbook: docs/runbooks/lane-backlog-alerts.md#lanerunwedged
+          runbook: https://devforth.github.io/fiatless/operate/alerts/lanes#lanerunwedged
 
       - alert: LaneNeverSucceeded
         # -1 is the never-succeeded sentinel. A lane that has run since the
@@ -163,7 +163,7 @@ groups:
           severity: page
         annotations:
           summary: "Lane {{ $labels.task }} has never completed a successful cycle."
-          runbook: docs/runbooks/lane-backlog-alerts.md#laneneversucceeded
+          runbook: https://devforth.github.io/fiatless/operate/alerts/lanes#laneneversucceeded
 
       - alert: LaneMakingNoProgress
         # A lane can heart-beat and succeed every cycle while it finishes nothing it owes. Two hours fits a
@@ -174,7 +174,7 @@ groups:
           severity: ticket
         annotations:
           summary: "The {{ $labels.lane }} lane on network {{ $labels.network }} has owed work for 2 hours and finished none."
-          runbook: docs/runbooks/lane-backlog-alerts.md#lanemakingnoprogress
+          runbook: https://devforth.github.io/fiatless/operate/alerts/lanes#lanemakingnoprogress
 
   - name: fiatless-history
     rules:
@@ -190,7 +190,7 @@ groups:
           severity: ticket
         annotations:
           summary: "Active deposit wallets have been stuck outside history status 'completed' for 6 hours."
-          runbook: docs/runbooks/lane-backlog-alerts.md#wallethistorynevercompletes
+          runbook: https://devforth.github.io/fiatless/operate/alerts/history#wallethistorynevercompletes
 
       - alert: HistoryBackfillJobsDead
         # A job that spent its attempts failed its wallet with
@@ -202,7 +202,7 @@ groups:
           severity: ticket
         annotations:
           summary: "Wallet history backfill jobs have exhausted their attempts."
-          runbook: docs/runbooks/lane-backlog-alerts.md#historybackfilljobsdead
+          runbook: https://devforth.github.io/fiatless/operate/alerts/history#historybackfilljobsdead
 
   - name: fiatless-recovery
     rules:
@@ -215,7 +215,7 @@ groups:
           severity: page
         annotations:
           summary: "A point-in-time recovery holds every payout, sweep and new deposit address until an operator accepts it."
-          runbook: docs/runbooks/backup-restore-and-pitr.md#recovering-after-a-restore
+          runbook: https://devforth.github.io/fiatless/operate/alerts/recovery#recoveryholdopen
 
       - alert: TreasuryBindingHalted
         # The seed derives another treasury than the bound one: the network issues no address and pays and sweeps
@@ -226,7 +226,7 @@ groups:
           severity: page
         annotations:
           summary: "The {{ $labels.network }} treasury is halted: this seed derives another treasury than the bound one."
-          runbook: docs/runbooks/signer-binding-provisioning.md#a-start-on-another-seed-halts-the-network
+          runbook: https://devforth.github.io/fiatless/operate/alerts/recovery#treasurybindinghalted
 
   - name: fiatless-outbound
     rules:
@@ -239,7 +239,7 @@ groups:
           severity: page
         annotations:
           summary: "Payouts have sat queued for 30 minutes; the payout lane is not claiming them."
-          runbook: docs/runbooks/lane-backlog-alerts.md#withdrawalsnotleavingthequeue
+          runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#withdrawalsnotleavingthequeue
 
       - alert: PayoutsOverTheFeeLimit
         # A Tron token payout signed short would burn its limit, and a Bitcoin node's estimate above the ceiling is not paid.
@@ -249,7 +249,7 @@ groups:
           severity: page
         annotations:
           summary: "Payouts on network {{ $labels.network }} wait unsigned: their network fee today is above what this deployment may sign."
-          runbook: docs/runbooks/lane-backlog-alerts.md#payoutsoverthefeelimit
+          runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#payoutsoverthefeelimit
 
       - alert: PayoutNotOnChain
         # A payout the node keeps refusing stays broadcast with no case and no failing lane; this is its page.
@@ -260,7 +260,7 @@ groups:
           severity: page
         annotations:
           summary: "A payout broadcast more than an hour ago is in no block on network {{ $labels.network }}."
-          runbook: docs/runbooks/lane-backlog-alerts.md#payoutnotonchain
+          runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#payoutnotonchain
 
       - alert: OutboundReconciliationNeedsAnOperator
         # The lane could not decide what happened on chain and parked the case.
@@ -271,7 +271,7 @@ groups:
           severity: page
         annotations:
           summary: "Outbound reconciliation cases are parked for human resolution."
-          runbook: docs/runbooks/lane-backlog-alerts.md#outboundreconciliationneedsanoperator
+          runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#outboundreconciliationneedsanoperator
 
       - alert: OutboundReconciliationNotResolving
         # Back-pressure spends no attempt, so a node that never answers keeps a case open instead of parking it.
@@ -281,7 +281,7 @@ groups:
           severity: ticket
         annotations:
           summary: "Outbound reconciliation cases have stayed open for an hour; the node may not be answering."
-          runbook: docs/runbooks/lane-backlog-alerts.md#outboundreconciliationnotresolving
+          runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#outboundreconciliationnotresolving
 
       - alert: OutboundReorgCasesOpen
         expr: fiatless_outbound_reorg_cases{status="open"} > 0
@@ -290,7 +290,7 @@ groups:
           severity: page
         annotations:
           summary: "A confirmed outbound transaction was orphaned by a chain reorganisation."
-          runbook: docs/runbooks/lane-backlog-alerts.md#outboundreorgcasesopen
+          runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#outboundreorgcasesopen
 
       - alert: TreasuryNonceDrift
         # The node reports a treasury nonce pending that the gateway never allocated: a transaction its key signed
@@ -307,7 +307,7 @@ groups:
           severity: page
         annotations:
           summary: "Treasury nonce {{ $value }} on network {{ $labels.network }} (the node's pending count, or on the cursor path the confirmed block's account nonce) is not the gateway's; its payouts and gas top-ups wait."
-          runbook: docs/runbooks/lane-backlog-alerts.md#treasurynoncedrift
+          runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#treasurynoncedrift
 
       - alert: FailedPayoutLanded
         # A payout failed on a proof that none of its transactions could land, and one confirmed after all.
@@ -317,7 +317,7 @@ groups:
           severity: page
         annotations:
           summary: "The treasury paid a payout the gateway had failed; the ledger still holds that money."
-          runbook: docs/runbooks/lane-backlog-alerts.md#failedpayoutlanded
+          runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#failedpayoutlanded
 
       - alert: TreasuryOutflowNotByTheGateway
         # Money left the treasury in a transaction the gateway did not make, or a coin a payout reserved was spent
@@ -328,7 +328,7 @@ groups:
           severity: page
         annotations:
           summary: "Money left a treasury in a transaction the gateway did not make ({{ $labels.kind }})."
-          runbook: docs/runbooks/lane-backlog-alerts.md#treasuryincidentsunacknowledged
+          runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#treasuryoutflownotbythegateway
 
       - alert: TreasuryIncidentsUnacknowledged
         # Every other kind but the failed payout that landed, which pages above: settled as the chain charged, and
@@ -341,7 +341,7 @@ groups:
           severity: ticket
         annotations:
           summary: "A treasury incident ({{ $labels.kind }}) waits for an operator to acknowledge it."
-          runbook: docs/runbooks/lane-backlog-alerts.md#treasuryincidentsunacknowledged
+          runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#treasuryincidentsunacknowledged
 
       - alert: LaneItemSetAside
         # One payout, sweep, gas top-up, reconciliation case or history job failed the same way five times in a row.
@@ -353,7 +353,7 @@ groups:
           severity: page
         annotations:
           summary: "A {{ $labels.lane }} item failed the same way five times in a row and waits for an operator."
-          runbook: docs/runbooks/lane-backlog-alerts.md#laneitemsetaside
+          runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#laneitemsetaside
 
       # Below the payout approval's own limits: the payouts that left without a person, and what people approved.
       # Every replica reads the same database, so each rule takes the largest answer. A sweep or a top-up never counts.
@@ -363,7 +363,7 @@ groups:
           severity: ticket
         annotations:
           summary: "Today's payouts without approval passed 85% of the install's daily USD limit."
-          runbook: docs/runbooks/lane-backlog-alerts.md#payoutsnearthedailylimit
+          runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#payoutsnearthedailylimit
 
       - alert: ManyPayoutsWithoutApproval
         expr: max(fiatless_payouts_without_approval_last_hour) > 40
@@ -371,7 +371,7 @@ groups:
           severity: ticket
         annotations:
           summary: "More than 40 payouts left without approval in the last hour."
-          runbook: docs/runbooks/lane-backlog-alerts.md#manypayoutswithoutapproval
+          runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#manypayoutswithoutapproval
 
       - alert: ManyPayoutDestinationsToday
         expr: max(fiatless_payout_destinations_today) > 200
@@ -379,7 +379,7 @@ groups:
           severity: ticket
         annotations:
           summary: "Payouts went to more than 200 destination addresses today (UTC)."
-          runbook: docs/runbooks/lane-backlog-alerts.md#manypayoutdestinationstoday
+          runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#manypayoutdestinationstoday
 
       - alert: ApprovedPayoutsFarOverTheDailyLimit
         expr: max(fiatless_payouts_approved_usd_today) > 10 * max(fiatless_payout_daily_limit_usd)
@@ -387,7 +387,7 @@ groups:
           severity: page
         annotations:
           summary: "Operators approved more than ten times the install's daily USD payout limit today (UTC)."
-          runbook: docs/runbooks/lane-backlog-alerts.md#approvedpayoutsfaroverthedailylimit
+          runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#approvedpayoutsfaroverthedailylimit
 
       - alert: OnePersonApprovesManyPayouts
         expr: max(fiatless_payout_approvals_by_one_person_10m) >= 5
@@ -395,7 +395,7 @@ groups:
           severity: page
         annotations:
           summary: "One console user approved 5 or more payouts in 10 minutes."
-          runbook: docs/runbooks/lane-backlog-alerts.md#onepersonapprovesmanypayouts
+          runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#onepersonapprovesmanypayouts
 
       - alert: PayoutWaitsForApproval
         expr: max(fiatless_payout_approval_oldest_wait_seconds) > 3600
@@ -403,7 +403,7 @@ groups:
           severity: ticket
         annotations:
           summary: "A payout has waited more than an hour for an operator's approval."
-          runbook: docs/runbooks/lane-backlog-alerts.md#payoutwaitsforapproval
+          runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#payoutwaitsforapproval
 
   - name: fiatless-consolidation
     rules:
@@ -418,7 +418,7 @@ groups:
           severity: ticket
         annotations:
           summary: "A deposit on network {{ $labels.network }} has waited 6 hours for a sweep."
-          runbook: docs/runbooks/lane-backlog-alerts.md#depositsnotswept
+          runbook: https://devforth.github.io/fiatless/operate/alerts/sweeps#depositsnotswept
 
       - alert: SweepsWaitingForNativeFunds
         # The ledger's native balance on the network cannot hold a queued sweep's fee ceiling. Sweeps wait unclaimed,
@@ -429,7 +429,7 @@ groups:
           severity: page
         annotations:
           summary: "The ledger is short of native on network {{ $labels.network }}: {{ $value }} sweeps wait for their fee holds."
-          runbook: docs/runbooks/lane-backlog-alerts.md#sweepswaitingfornativefunds
+          runbook: https://devforth.github.io/fiatless/operate/alerts/sweeps#sweepswaitingfornativefunds
 
       - alert: SweepNotOnChain
         # A sweep or gas top-up the node keeps refusing stays broadcast; on EVM a gas top-up holds the treasury's
@@ -440,7 +440,7 @@ groups:
           severity: ticket
         annotations:
           summary: "A {{ $labels.kind }} broadcast more than an hour ago is in no block on network {{ $labels.network }}."
-          runbook: docs/runbooks/lane-backlog-alerts.md#sweepnotonchain
+          runbook: https://devforth.github.io/fiatless/operate/alerts/sweeps#sweepnotonchain
 
       - alert: DepositKeyDerivesAnotherAddress
         # Set aside at once, not after five failures: the seed or the recorded path is not the one that issued the
@@ -451,7 +451,7 @@ groups:
           severity: page
         annotations:
           summary: "A customer address on network {{ $labels.network }} has a key that derives another address; nothing sweeps it."
-          runbook: docs/runbooks/lane-backlog-alerts.md#depositkeyderivesanotheraddress
+          runbook: https://devforth.github.io/fiatless/operate/alerts/sweeps#depositkeyderivesanotheraddress
 
       - alert: BitcoinConsolidationStalled
         expr: sum(fiatless_bitcoin_sweep_runs{status=~"queued|signing"}) > 0
@@ -460,7 +460,7 @@ groups:
           severity: ticket
         annotations:
           summary: "Bitcoin consolidation runs have not been broadcast in 2 hours."
-          runbook: docs/runbooks/lane-backlog-alerts.md#bitcoinconsolidationstalled
+          runbook: https://devforth.github.io/fiatless/operate/alerts/sweeps#bitcoinconsolidationstalled
 
       - alert: BitcoinConsolidationNotConfirming
         # The stalled rule above, extended to broadcast runs: those are resent and re-priced, so one still
@@ -471,7 +471,7 @@ groups:
           severity: ticket
         annotations:
           summary: "A Bitcoin consolidation has been in flight for 12 hours without confirming."
-          runbook: docs/runbooks/lane-backlog-alerts.md#bitcoinconsolidationstalled
+          runbook: https://devforth.github.io/fiatless/operate/alerts/sweeps#bitcoinconsolidationnotconfirming
 
   - name: fiatless-deposit-reconciliation
     rules:
@@ -484,7 +484,7 @@ groups:
           severity: page
         annotations:
           summary: "The ledger counts more at a customer address than the chain holds."
-          runbook: docs/runbooks/lane-backlog-alerts.md#ledgerabovechain
+          runbook: https://devforth.github.io/fiatless/operate/alerts/deposits#ledgerabovechain
 
       - alert: DepositGapsOpen
         # Money on chain no decoded deposit accounts for. It is safe where it
@@ -495,7 +495,7 @@ groups:
           severity: ticket
         annotations:
           summary: "A customer address holds money no decoded deposit accounts for."
-          runbook: docs/runbooks/lane-backlog-alerts.md#depositgapsopen
+          runbook: https://devforth.github.io/fiatless/operate/alerts/deposits#depositgapsopen
 
       - alert: DepositReconciliationReadsFailing
         # A wallet the node keeps refusing is retried behind the others, so
@@ -506,7 +506,7 @@ groups:
           severity: ticket
         annotations:
           summary: "Customer addresses have not been read on chain for two hours; a gap there goes unseen."
-          runbook: docs/runbooks/lane-backlog-alerts.md#depositreconciliationreadsfailing
+          runbook: https://devforth.github.io/fiatless/operate/alerts/deposits#depositreconciliationreadsfailing
 
       - alert: UnrequestedArrivalsOpen
         # Money of an active asset arrived at a customer address that did not request it. Nothing credits it by
@@ -518,7 +518,7 @@ groups:
           severity: ticket
         annotations:
           summary: "A customer address on network {{ $labels.network }} received an asset it did not request."
-          runbook: docs/runbooks/lane-backlog-alerts.md#unrequestedarrivalsopen
+          runbook: https://devforth.github.io/fiatless/operate/alerts/deposits#unrequestedarrivalsopen
 
   - name: fiatless-kept-totals
     rules:
@@ -531,7 +531,7 @@ groups:
           severity: page
         annotations:
           summary: "The kept {{ $labels.kept }} of network {{ $labels.network }} differs from the history it sums."
-          runbook: docs/runbooks/lane-backlog-alerts.md#kepttotaldrifted
+          runbook: https://devforth.github.io/fiatless/operate/alerts/ledger#kepttotaldrifted
 
       - alert: KeptTotalsUnchecked
         # A pass runs every 15 minutes; one that cannot finish leaves a drift unseen. -1 is a replica that never
@@ -542,7 +542,7 @@ groups:
           severity: ticket
         annotations:
           summary: "No pass has compared every kept total with its history for over an hour."
-          runbook: docs/runbooks/lane-backlog-alerts.md#kepttotalsunchecked
+          runbook: https://devforth.github.io/fiatless/operate/alerts/ledger#kepttotalsunchecked
 
   - name: fiatless-webhooks
     rules:
@@ -554,7 +554,7 @@ groups:
           severity: page
         annotations:
           summary: "The oldest unpublished event is over 15 minutes old; integrators are not being called."
-          runbook: docs/runbooks/lane-backlog-alerts.md#outboxnotdraining
+          runbook: https://devforth.github.io/fiatless/operate/alerts/webhooks#outboxnotdraining
 
       - alert: WebhookDeliveriesNotDraining
         # Fanned-out events wait here as deliveries, one per endpoint, and outsider dust adds one per payment. Age
@@ -565,7 +565,7 @@ groups:
           severity: page
         annotations:
           summary: "A webhook delivery has been due for over 15 minutes; integrators hear of payments and payouts late."
-          runbook: docs/runbooks/lane-backlog-alerts.md#webhookdeliveriesnotdraining
+          runbook: https://devforth.github.io/fiatless/operate/alerts/webhooks#webhookdeliveriesnotdraining
 
       - alert: WebhookDeliveriesFailing
         # New failures only: a failed delivery stays failed after its replay, so the count never falls. It clears an
@@ -578,4 +578,4 @@ groups:
           severity: ticket
         annotations:
           summary: "Webhook deliveries exhausted their attempts in the last hour."
-          runbook: docs/runbooks/lane-backlog-alerts.md#webhookdeliveriesfailing
+          runbook: https://devforth.github.io/fiatless/operate/alerts/webhooks#webhookdeliveriesfailing

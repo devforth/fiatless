@@ -191,12 +191,13 @@ func checkAsRuntime(t *testing.T, db *gorm.DB, request TronUnreadableCheckReques
 	return result, err
 }
 
-// The command halted-chain-recovery.md runs, its continuation lines joined, with its placeholders filled.
+// The command the Halted scanner page runs, its continuation lines joined, with its placeholders filled.
 func runbookUnreadableCheck(t *testing.T, txID, blockHash, node string) []string {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "docs", "runbooks", "halted-chain-recovery.md"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "docs-site", "operate", "incidents",
+		"halted-scanner.md"))
 	if err != nil {
-		t.Fatalf("read the halted chain runbook: %v", err)
+		t.Fatalf("read the Halted scanner page: %v", err)
 	}
 	_, section, _ := strings.Cut(string(raw), "\n## A Tron contract the scanner cannot read\n")
 	section, _, _ = strings.Cut(section, "\n## ")

@@ -158,12 +158,13 @@ func checkSolana(
 	return result, err
 }
 
-// The command halted-chain-recovery.md runs, with its placeholders filled.
+// The command the Halted scanner page runs, with its placeholders filled.
 func runbookSolanaCheck(t *testing.T, network uuid.UUID, signature, blockHash string) []string {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "docs", "runbooks", "halted-chain-recovery.md"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "docs-site", "operate", "incidents",
+		"halted-scanner.md"))
 	if err != nil {
-		t.Fatalf("read the halted chain runbook: %v", err)
+		t.Fatalf("read the Halted scanner page: %v", err)
 	}
 	_, section, _ := strings.Cut(string(raw), "\n## A Solana transaction the scanner cannot read\n")
 	section, _, _ = strings.Cut(section, "\n## ")

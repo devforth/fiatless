@@ -46,7 +46,7 @@ test("a payout whose nonce another transaction took: Fail payout for its key hol
     viewer("outbound_reconciliation_cases:list", "custom:cases.resolve")]) {
     const [row] = payoutCaseRows({ reconciliation: [nonceCase], reorg: [], payouts, networks: NETWORKS, viewer: who, now: NOW });
     assert.equal(row.action, null, "Resolve would close the nonce exit's case and strand its payout");
-    assert.deepEqual(row.link, { text: "What to do", href: `${RUNBOOK_BASE}#outboundreconciliationneedsanoperator` });
+    assert.deepEqual(row.link, { text: "What to do", href: `${RUNBOOK_BASE}/payouts#outboundreconciliationneedsanoperator` });
   }
   // Needs a person, but not the nonce exit: Resolve for its key holder once the chain is checked, the runbook for all.
   const exhausted = { ...nonceCase, reason_code: "reconciliation_attempts_exhausted", attention_reason_code: "reconciliation_attempts_exhausted" };
@@ -94,7 +94,7 @@ test("a reorged payout is checked while the chain decides, and links its own run
   });
   assert.deepEqual([row.word, row.network, row.chain, row.at], ["Checking", "Bitcoin Signet", "Bitcoin", "2026-11-21T10:04:00Z"]);
   assert.equal(row.action, null);
-  assert.equal(row.link?.href, `${RUNBOOK_BASE}#outboundreorgcasesopen`);
+  assert.equal(row.link?.href, `${RUNBOOK_BASE}/payouts#outboundreorgcasesopen`);
 });
 
 const shortfall = { network_id: BTC, asset_id: "a-btc", symbol: "BTC", queued: "0.0085", queued_count: 1, payable: "0.0081", shortfall: "0.0004" };
@@ -128,7 +128,7 @@ test("a treasury spend from outside is Spent outside Fiatless: its transaction, 
   assert.deepEqual(row.action, { door: "ack" });
   assert.deepEqual(facts(row), { Transaction: "0x9c41…f00d", Block: "9,412,143" });
   assert.equal(row.facts[0].copy, incident.tx_hash);
-  assert.equal(row.link?.href, `${RUNBOOK_BASE}#treasuryincidentsunacknowledged`);
+  assert.equal(row.link?.href, `${RUNBOOK_BASE}/payouts#treasuryincidentsunacknowledged`);
 
   const [observed] = incidentRows({ incidents: [incident], networks: new Map(), viewer: OBSERVER, now: NOW });
   assert.equal(observed.action, null);
@@ -160,7 +160,7 @@ test("the chain holds more: Credit for its key holder, the address only for the 
 
   const [observed] = gapRows({ ...read, gaps: [gap], viewer: OBSERVER });
   assert.equal(observed.action, null);
-  assert.equal(observed.link?.href, `${RUNBOOK_BASE}#depositgapsopen`);
+  assert.equal(observed.link?.href, `${RUNBOOK_BASE}/deposits#depositgapsopen`);
   assert.equal(facts(observed).Address, "Withheld");
   assert.equal(observed.facts.find((fact) => fact.k === "Address")?.copy, undefined);
 });
@@ -171,7 +171,7 @@ test("the ledger counts more: named by what moved the money, with its transactio
   const spent = named({ kind: "spent_outside", tx_hash: "5spentSignature000000000000000000000000000000000000000000000000000000000000000000000", block: "420827883" });
   assert.deepEqual([spent.word, spent.amount, spent.action], ["Spent outside Fiatless", "−0.2 SOL", null]);
   assert.equal(facts(spent).Transaction, "5spent…0000");
-  assert.equal(spent.link?.href, `${RUNBOOK_BASE}#ledgerabovechain`);
+  assert.equal(spent.link?.href, `${RUNBOOK_BASE}/deposits#ledgerabovechain`);
   assert.equal(named({ kind: "counted_twice", tx_hash: null }).word, "Counted twice");
   const unknown = named({ kind: "ledger_counts_more", tx_hash: null });
   assert.equal(unknown.word, "Ledger counts more");
@@ -208,7 +208,7 @@ test("an undecided arrival: Decide for its key holder, What to do for anyone els
   assert.deepEqual(facts(open), { Transaction: "5hSamp…ture", Asset: "USDC", "Asked for": "SOL" });
   assert.equal(open.link, null);
   const [observed] = arrivalRows({ arrivals: [{ ...arrival, addresses: 1, asked_for: [] }], viewer: viewer("chain_transactions:list"), now: NOW });
-  assert.deepEqual([observed.title, observed.action, observed.link?.href], ["1 address", null, `${RUNBOOK_BASE}#unrequestedarrivalsopen`]);
+  assert.deepEqual([observed.title, observed.action, observed.link?.href], ["1 address", null, `${RUNBOOK_BASE}/deposits#unrequestedarrivalsopen`]);
   assert.equal(facts(observed)["Asked for"], "—");
   const [dismissed] = arrivalRows({ arrivals: [{ ...arrival, status: "dismissed", reason: "Test transfer from the merchant", closed_at: "2026-11-14T12:04:00Z" }],
     viewer: ADMIN, now: NOW });
@@ -229,7 +229,7 @@ test("a sweep's case waits among the payouts' with its kind as a tag and the run
     reconciliation: [{ ...sweepCase, reason_code: "reconciliation_attempts_exhausted",
       attention_reason_code: "reconciliation_attempts_exhausted" }] });
   assert.deepEqual(resolvable.action, { door: "resolve" }, "another sweep case that waits for a person is resolved");
-  assert.deepEqual(held.link, { text: "What to do", href: `${RUNBOOK_BASE}#outboundreconciliationneedsanoperator` });
+  assert.deepEqual(held.link, { text: "What to do", href: `${RUNBOOK_BASE}/payouts#outboundreconciliationneedsanoperator` });
   assert.deepEqual(facts(held), { Reason: "Another transaction took its nonce", "Last check": "2 min ago", "Sweep ID": "5e0c7a…4c5d" });
   const [topUp] = payoutCaseRows({ reconciliation: [], networks: NETWORKS, viewer: ADMIN, now: NOW, payouts,
     reorg: [{ id: "r9", status: "open", blockchain_id: BSC, withdrawal_id: SWEEP, _move_kind: "gas_top_up",

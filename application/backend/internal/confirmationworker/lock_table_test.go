@@ -258,7 +258,7 @@ const paymentReviewBudget, paymentDecisionBudget = 3 * time.Second, 10 * time.Se
 // The runbook's query that starts at marker, through its semicolon.
 func runbookQuery(t *testing.T, marker string) string {
 	t.Helper()
-	runbook, err := os.ReadFile("../../../../docs/runbooks/lane-backlog-alerts.md")
+	runbook, err := os.ReadFile("../../../frontend/docs-site/operate/alerts/deposits.md")
 	if err != nil {
 		t.Fatal(err)
 	}

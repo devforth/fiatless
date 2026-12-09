@@ -87,13 +87,13 @@ func EnableTotalsTriggers(tx *gorm.DB, table string) error {
 	return nil
 }
 
-// The runbook's check of migration 138's totals that starts at marker, as lane-backlog-alerts.md prints it.
+// The runbook's check of the kept totals that starts at marker, as the docs site's Lanes alert page prints it.
 func custodyTotalsCheck(marker string) (string, error) {
 	backend, err := backendDir()
 	if err != nil {
 		return "", err
 	}
-	runbook, err := os.ReadFile(filepath.Join(backend, "..", "..", "docs", "runbooks", "lane-backlog-alerts.md"))
+	runbook, err := os.ReadFile(filepath.Join(backend, "..", "frontend", "docs-site", "operate", "alerts", "lanes.md"))
 	if err != nil {
 		return "", err
 	}

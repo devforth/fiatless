@@ -720,7 +720,7 @@ func TestAnExhaustedRunWithoutCoinsGivesTheSlotBack(t *testing.T) {
 // Queued, signing and broadcast can each hold the network's only slot, so each one is alerted.
 func TestEveryStateAConsolidationCanStallInIsAlerted(t *testing.T) {
 	t.Parallel()
-	body, err := os.ReadFile("../../../../docs/runbooks/lane-backlog-alerts.yml")
+	body, err := os.ReadFile("../../../deploy/alert-rules.yml")
 	if err != nil {
 		t.Fatalf("read the alert rules: %v", err)
 	}

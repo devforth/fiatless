@@ -1,5 +1,8 @@
 # Runbook — money-lane backlogs and stalls
 
+> **Moved.** This runbook is now the docs site's [Alerts](../../application/frontend/docs-site/operate/alerts/index.md) pages, and its rules file is
+`application/deploy/alert-rules.yml`. This copy is no longer updated.
+
 Each alert in `lane-backlog-alerts.yml` carries a `runbook` annotation. Most
 point at a section here; `ScannerHalted` is the exception and points at
 `halted-chain-recovery.md` instead. Follow the annotation on the alert you got
@@ -33,7 +36,7 @@ A failed `chains` check names each chain or network left out and why: its own
 configuration, node or provisioning failed, so nothing watches it and it hands
 out no address; a network whose treasury binding its seed does not derive is
 not left out but halted, and `money_lanes` names it
-([signer-binding-provisioning.md](signer-binding-provisioning.md)). An EVM
+([signer-binding-provisioning.md](../../application/frontend/docs-site/operate/security/custody.md#treasury-binding)). An EVM
 network without valid fee limits is not left out either: it takes deposits,
 pays and sweeps nothing, and `money_lanes` names its sweep skip until its
 console page sets them. The rest of the process keeps running, and the check also names
@@ -213,7 +216,7 @@ is not a rollout.
    not run here`). It stays until you act: fix the cause and recreate the `api`
    as **Before anything else** says, or retire a network the deployment no
    longer runs
-   ([production-deploy-and-rollback.md](production-deploy-and-rollback.md#a-network-nothing-runs)).
+   ([production-deploy-and-rollback.md](../../application/frontend/docs-site/operate/install/deploy.md#a-network-nothing-runs)).
 3. A `tasks` failure clears by itself once the lane is healthy again; its
    reason is in `task_health.last_error`.
 
@@ -334,7 +337,7 @@ SELECT blockchain_id, stream, observed_position - (next_position - 1) AS lag_blo
    its receipts with more than 256 MiB, which no block below some 280M gas
    holds. The scanner waits on that block and never skips it; see "A
    scanner waiting on its node" in
-   [canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md),
+   [canonical-evm-runtime-provisioning.md](../../application/frontend/docs-site/operate/connect/evm-nodes.md),
    its `fiatless reanchor` section when no reachable node serves the gap, and
    "A block its node cannot trace" when no node traces the block.
    On Solana, `'solana_node_history_unavailable'`: the node, or one backend
@@ -537,7 +540,7 @@ live lane whose `task_health.last_error` begins `the trace of the next block`
 asks for that trace again only after a pause once it failed twice in a row,
 and the runs between record a heartbeat, so its count grows once per try:
 follow "A block its node cannot trace" in
-[canonical-evm-runtime-provisioning.md](canonical-evm-runtime-provisioning.md).
+[canonical-evm-runtime-provisioning.md](../../application/frontend/docs-site/operate/connect/evm-nodes.md).
 An EVM withdrawal-recovery lane failing with `invalid durable EVM
 prepared-attempt evidence: withdrawal <id>` holds a payout whose signed attempt,
 nonce and holds contradict each other: it changes none of them and passes over
@@ -575,7 +578,7 @@ At startup each read a network makes of its node while it composes waits at
 most 30 s (Bitcoin's read of its node's capabilities up to 2 minutes): a node
 that stops answering delays startup by about that much for each read it holds,
 then its network is left out and composed again in the background (see
-[production-deploy-and-rollback.md](production-deploy-and-rollback.md)). A
+[production-deploy-and-rollback.md](../../application/frontend/docs-site/operate/install/deploy.md)). A
 network provisioned before reads last, on every chain but Bitcoin, the block
 its scanner stopped at: a node that stops answering only there is composed
 after its 30 s, not left out, and its lanes then fail every cycle until it
@@ -591,7 +594,7 @@ docker compose exec api wget -q -T 10 -O /dev/null <node URL>
 No output, or an HTTP error such as `server returned error: HTTP/1.1 405`,
 shows the path works; `download timed out` after 10 s shows it does not. Only
 the container failing: recreate it (`up -d --force-recreate api`, as
-[production-deploy-and-rollback.md](production-deploy-and-rollback.md) starts
+[production-deploy-and-rollback.md](../../application/frontend/docs-site/operate/install/deploy.md) starts
 it). Both failing: fix the host's network; no restart helps. A BSC stream the
 stall left past its node's state window (about 56 s on the testnet data seed)
 waits on `evm_node_state_unavailable`: see **ScannerBehindHead**.
@@ -2810,7 +2813,7 @@ attention on the console's Home page (door `lane_items.return`): the next pass
 plans the wallet again, and a key that still derives another address sets it
 aside again. A seed that also derives another treasury halts the whole network
 (**TreasuryBindingHalted**, in
-[signer-binding-provisioning.md](signer-binding-provisioning.md)).
+[signer-binding-provisioning.md](../../application/frontend/docs-site/operate/security/custody.md#treasury-binding)).
 
 ### BitcoinConsolidationStalled
 
@@ -3190,7 +3193,7 @@ session; a call that finds it full is refused with
 `arrivals_exceed_lock_table` and changes nothing. Find who holds the locks and
 raise `max_locks_per_transaction` (it takes a PostgreSQL restart) as runbook
 5A's
-[A lane failing with out of shared memory](canonical-evm-runtime-provisioning.md#a-lane-failing-with-out-of-shared-memory)
+[A lane failing with out of shared memory](../../application/frontend/docs-site/operate/troubleshooting.md#out-of-shared-memory)
 shows, then decide again.
 Both decisions read each address a payment paid, and every payment at those
 addresses, by index (migration 118 and this release), whatever the statistics
@@ -3275,7 +3278,7 @@ incident as `resolved` and the alert clears. It refuses
 `asset_not_depositable` for an asset whose deposits are off at an address that
 did not request it, as a token enabled for payouts alone is: turn its
 **Deposits** switch on in the Assets panel of the network's page
-([Turning a token off](listing-a-token.md#turning-a-token-off)), then accept
+([Turning a token off](../../application/frontend/docs-site/operate/run/tokens.md)), then accept
 again; or dismiss the arrivals. Deposits on also let merchants request the
 asset for new addresses; the switch records your name and reason in
 `audit_events` (`chain_asset.capability`).

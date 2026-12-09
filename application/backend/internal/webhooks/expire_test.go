@@ -325,7 +325,7 @@ func TestTheDocsStateTheReplayWindow(t *testing.T) {
 			fmt.Sprintf("A delivery is removed %d days after it ends", days),
 			fmt.Sprintf("A delivery that ended more than %d days ago is removed", days),
 		},
-		"../../../../docs/runbooks/lane-backlog-alerts.md": {
+		"../../../frontend/docs-site/operate/alerts/webhooks.md": {
 			fmt.Sprintf("removes up to %d deliveries that ended more than %d days ago", webhooks.ExpireBatch, days),
 		},
 	} {

@@ -386,8 +386,8 @@ func TestASlowRaisePassLeavesTheReadingsHalfTheCycle(t *testing.T) {
 		t.Fatalf("a cycle whose pass was held: %v, %d reads, %d readings recorded; want the pass's cut named with its "+
 			"runbook and both assets read and recorded", err, view.readCalls, readings)
 	}
-	runbook, readErr := os.ReadFile("../../../../docs/runbooks/lane-backlog-alerts.md")
-	if readErr != nil || !strings.Contains(string(runbook), "\n### "+raiseCutSection+"\n") ||
+	runbook, readErr := os.ReadFile("../../../frontend/docs-site/operate/alerts/deposits.md")
+	if readErr != nil || !strings.Contains(string(runbook), "\n## "+raiseCutSection+" {#"+strings.ToLower(raiseCutSection)+"}\n") ||
 		!strings.Contains(strings.Join(strings.Fields(string(runbook)), " "), "did not finish inside half the cycle") {
 		t.Fatalf("the runbook's %s section does not explain a cut pass (%v)", raiseCutSection, readErr)
 	}

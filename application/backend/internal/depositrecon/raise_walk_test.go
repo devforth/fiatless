@@ -217,7 +217,7 @@ func TestAnIncidentItsFullCountCannotFinishHoldsBackNoOther(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), cut) {
 		t.Fatalf("a pass whose full count was held: %v, want the count's cut named", err)
 	}
-	runbook, readErr := os.ReadFile("../../../../docs/runbooks/lane-backlog-alerts.md")
+	runbook, readErr := os.ReadFile("../../../frontend/docs-site/operate/alerts/deposits.md")
 	if readErr != nil || !strings.Contains(strings.Join(strings.Fields(string(runbook)), " "), cut) {
 		t.Fatalf("the runbook's %s section does not explain a cut count (%v)", raiseCutSection, readErr)
 	}

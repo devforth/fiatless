@@ -16,7 +16,7 @@ import (
 // L26-19: the periodic restore test's api needs a webhook key on mainnet, and the copy holds the merchants' endpoints
 // and undelivered events. The runbook's statement disables them first, so the test api calls no merchant.
 func TestTheRestoreTestCopyCallsNoMerchant(t *testing.T) {
-	runbook, err := os.ReadFile("../../../../docs/runbooks/backup-restore-and-pitr.md")
+	runbook, err := os.ReadFile("../../../frontend/docs-site/operate/run/backups-and-recovery.md")
 	if err != nil {
 		t.Fatal(err)
 	}

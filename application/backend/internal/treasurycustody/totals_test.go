@@ -573,7 +573,7 @@ func (n *totalsNetwork) requireAgreement(t *testing.T, step string, positions in
 // The runbook's SQL block that starts at marker, through the end of its fence.
 func runbookSQL(t *testing.T, marker string) string {
 	t.Helper()
-	runbook, err := os.ReadFile("../../../../docs/runbooks/lane-backlog-alerts.md")
+	runbook, err := os.ReadFile("../../../frontend/docs-site/operate/alerts/lanes.md")
 	if err != nil {
 		t.Fatal(err)
 	}
