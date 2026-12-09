@@ -43,7 +43,7 @@ type docsFacts struct {
 	IdempotencyTTLH       int         `json:"idempotency_ttl_h"`
 	WithdrawalTransitions [][2]string `json:"withdrawal_transitions"`
 	WithdrawalFinal       []string    `json:"withdrawal_final"`
-	// A queued payout's last_error while it waits, not fails: custom/withdrawalState.ts WAITING says why for each.
+	// A queued payout's last_error while it waits, not fails: custom/shared/withdrawalState.ts WAITING says why for each.
 	PayoutWaitingCodes []string `json:"payout_waiting_codes"`
 }
 

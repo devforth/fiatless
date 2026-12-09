@@ -11,7 +11,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
-// The Payouts list (custom/payoutList.ts) asks AdminForth's list for one page and its count under each filter, search
+// The Payouts list (custom/lib/payoutList.ts) asks AdminForth's list for one page and its count under each filter, search
 // and sort it sends; these are the statements its Postgres connector writes for them, each with the kind the
 // resource's payoutsOnly hook ANDs last. Over 200,000 payouts, 1% still queued, under internal moves newer than all of
 // them, as the console's role on statistics from before the payouts and on fresh ones: each answers inside the

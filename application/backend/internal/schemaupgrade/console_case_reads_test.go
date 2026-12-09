@@ -308,7 +308,7 @@ func TestEveryCaseRunbookLinkNamesARunbookHeading(t *testing.T) {
 	read := func(constant, entry string) map[string]string {
 		block := regexp.MustCompile(`(?s)export const ` + constant + `[^=]*= \{(.*?)\}( as const)?;`).FindSubmatch(source)
 		if block == nil {
-			t.Fatalf("custom/runbooks.ts holds no %s", constant)
+			t.Fatalf("custom/shared/runbooks.ts holds no %s", constant)
 		}
 		pairs := map[string]string{}
 		for _, pair := range regexp.MustCompile(`(?m)^\s*(`+entry+`): "([A-Za-z]+)",`).FindAllSubmatch(block[1], -1) {
@@ -352,7 +352,7 @@ func TestEveryCaseRunbookLinkNamesARunbookHeading(t *testing.T) {
 		}
 		for _, kind := range kinds {
 			if sections[kind[1]] == "" {
-				t.Errorf("%s allows %q, which custom/runbooks.ts links to no runbook section", check, kind[1])
+				t.Errorf("%s allows %q, which custom/shared/runbooks.ts links to no runbook section", check, kind[1])
 			}
 		}
 	}

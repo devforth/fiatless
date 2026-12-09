@@ -48,7 +48,7 @@ func TestEverySweepCodeHasTheConsolesWords(t *testing.T) {
 	}
 	for code, source := range codes {
 		if !worded[code] {
-			t.Errorf("%s declares the sweep code %s, which custom/sweeps.ts SWEEP_CODES does not word", source, code)
+			t.Errorf("%s declares the sweep code %s, which custom/shared/sweeps.ts SWEEP_CODES does not word", source, code)
 		}
 	}
 }

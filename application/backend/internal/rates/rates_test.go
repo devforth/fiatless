@@ -322,7 +322,7 @@ func TestEveryProviderListIsTheFiveKeylessVenues(t *testing.T) {
 	console := read("../../../frontend/admin-app/custom/shared/rateSources.ts")
 	block := console[:strings.Index(console, "] as const;")]
 	for _, match := range regexp.MustCompile(`name: "([a-z]+)"`).FindAllStringSubmatch(block, -1) {
-		lists["custom/rateSources.ts"] = append(lists["custom/rateSources.ts"], match[1])
+		lists["custom/shared/rateSources.ts"] = append(lists["custom/shared/rateSources.ts"], match[1])
 	}
 	providers := read("providers.go")
 	shapes := providers[strings.Index(providers, "func InstrumentShape(provider string) string {"):]
