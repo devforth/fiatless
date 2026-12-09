@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -18,7 +19,7 @@ func TestWebhookEndpointQuotaIsSerialized(t *testing.T) {
 	t.Parallel()
 	const quota = 50
 	db := testutil.NewPostgresDB(t)
-	store := newExternalStore(t, db)
+	store := repositoriestest.NewExternalStore(t, db)
 
 	for index := 0; index < quota-1; index++ {
 		if _, _, err := store.RegisterWebhookEndpoint(
@@ -104,14 +105,14 @@ const insertWebhookEndpointSQL = `
 func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 	t.Parallel()
 	status := http.StatusInternalServerError
-	fixture := newWebhookFixture(t, func() int { return status })
-	store := newExternalStore(t, fixture.db)
-	fixture.emitEvent(t, "payout.confirmed", `{"amount":"1"}`)
+	fixture := testutil.NewWebhookFixture(t, func() int { return status })
+	store := repositoriestest.NewExternalStore(t, fixture.DB)
+	fixture.EmitEvent(t, "payout.confirmed", `{"amount":"1"}`)
 
-	if err := fixture.worker.ProcessNext(t.Context()); err != nil {
+	if err := fixture.Worker.ProcessNext(t.Context()); err != nil {
 		t.Fatalf("first attempt: %v", err)
 	}
-	if err := fixture.db.Exec(`
+	if err := fixture.DB.Exec(`
 		UPDATE webhook_deliveries
 		   SET attempt_count = max_attempts - 1,
 		       next_attempt_at = clock_timestamp(),
@@ -120,7 +121,7 @@ func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 	`).Error; err != nil {
 		t.Fatalf("advance attempts: %v", err)
 	}
-	if err := fixture.worker.ProcessNext(t.Context()); err != nil {
+	if err := fixture.Worker.ProcessNext(t.Context()); err != nil {
 		t.Fatalf("final attempt: %v", err)
 	}
 
@@ -152,7 +153,7 @@ func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 		replay.EventID != dead.EventID || replay.AttemptCount != 0 {
 		t.Fatalf("replay delivery = %#v created=%v", replay, created)
 	}
-	if got := webhookScalar(t, fixture.db, `SELECT count(*) FROM webhook_deliveries WHERE id = ? AND replay_generation = 1`,
+	if got := testutil.WebhookScalar(t, fixture.DB, `SELECT count(*) FROM webhook_deliveries WHERE id = ? AND replay_generation = 1`,
 		replay.ID); got != 1 {
 		t.Fatal("the replay is not the next generation of its event and endpoint")
 	}
@@ -166,26 +167,26 @@ func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 		t.Fatalf("repeat replay created=%v id=%s, want the first replay %s",
 			repeatCreated, repeat.ID, replay.ID)
 	}
-	if got := webhookScalar(t, fixture.db,
+	if got := testutil.WebhookScalar(t, fixture.DB,
 		`SELECT count(*) FROM webhook_deliveries`); got != 2 {
 		t.Fatalf("delivery rows = %d, want the dead letter plus exactly one replay", got)
 	}
 
-	if got := webhookScalar(t, fixture.db, `
+	if got := testutil.WebhookScalar(t, fixture.DB, `
 		SELECT count(*) FROM webhook_deliveries
 		 WHERE id = ? AND status = 'failed' AND replay_generation = 0
 	`, dead.ID); got != 1 {
 		t.Fatal("the replay rewrote the failure it came from")
 	}
 
-	before := len(fixture.deliveries())
-	if err := fixture.worker.ProcessNext(t.Context()); err != nil {
+	before := len(fixture.Deliveries())
+	if err := fixture.Worker.ProcessNext(t.Context()); err != nil {
 		t.Fatalf("deliver replay: %v", err)
 	}
-	if len(fixture.deliveries()) != before+1 {
+	if len(fixture.Deliveries()) != before+1 {
 		t.Fatal("the replay was never dispatched to the endpoint")
 	}
-	if got := webhookScalar(t, fixture.db, `
+	if got := testutil.WebhookScalar(t, fixture.DB, `
 		SELECT count(*) FROM webhook_deliveries
 		 WHERE id = ? AND status = 'delivered' AND last_status_code = 200
 	`, replay.ID); got != 1 {
@@ -198,21 +199,21 @@ func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 		again.ReplayedFromDeliveryID == nil || *again.ReplayedFromDeliveryID != replay.ID {
 		t.Fatalf("replaying a delivered delivery = %#v created=%v, %v", again, againCreated, err)
 	}
-	if got := webhookScalar(t, fixture.db, `
+	if got := testutil.WebhookScalar(t, fixture.DB, `
 		SELECT count(*) FROM webhook_deliveries
 		 WHERE (id = ? AND replay_generation = 2) OR (id = ? AND status = 'delivered')
 	`, again.ID, replay.ID); got != 2 {
 		t.Fatal("the delivered replay is not the next generation, or its source changed")
 	}
-	before = len(fixture.deliveries())
-	if err := fixture.worker.ProcessNext(t.Context()); err != nil {
+	before = len(fixture.Deliveries())
+	if err := fixture.Worker.ProcessNext(t.Context()); err != nil {
 		t.Fatalf("deliver the delivered one again: %v", err)
 	}
-	sent := fixture.deliveries()
+	sent := fixture.Deliveries()
 	if len(sent) != before+1 {
 		t.Fatal("the delivered delivery was never sent again")
 	}
-	first, second := sent[before-1].headers, sent[before].headers
+	first, second := sent[before-1].Headers, sent[before].Headers
 	if second.Get("X-Fiatless-Delivery-Id") != again.ID.String() ||
 		second.Get("X-Fiatless-Delivery-Id") == first.Get("X-Fiatless-Delivery-Id") ||
 		second.Get("webhook-id") != dead.EventID.String() || first.Get("webhook-id") != dead.EventID.String() {
@@ -229,13 +230,13 @@ func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 	if resolvedCreated || resolved.ID != replay.ID || resolved.Status != "delivered" {
 		t.Fatalf("replay after success = %#v created=%v", resolved, resolvedCreated)
 	}
-	if got := webhookScalar(t, fixture.db,
+	if got := testutil.WebhookScalar(t, fixture.DB,
 		`SELECT count(*) FROM webhook_deliveries`); got != 3 {
 		t.Fatalf("delivery rows = %d after replaying a succeeded chain, want 3", got)
 	}
 	// Every replay made, failed or delivered, names its key; a repeat answered with an earlier one records nothing.
 	var audit []string
-	if err := fixture.db.Raw(`
+	if err := fixture.DB.Raw(`
 		SELECT actor_id || ' ' || target_id || ' ' || (after_state ->> 'replayed_from_delivery_id')
 		       || ' ' || (after_state ->> 'event_id')
 		  FROM audit_events WHERE action = 'webhook_delivery.replay' AND target_type = 'webhook_delivery'

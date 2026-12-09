@@ -1442,7 +1442,7 @@ test("the role-administration floor counts every account and every role, past an
   assert.equal(await roleAdministratorsAfter(accountsViewOf(manyRoles as never)), 1);
 });
 
-// The SQL copy of ROLE_ADMINISTRATION_KEYS is checked in Go (internal/repositories): the admin
+// The SQL copy of ROLE_ADMINISTRATION_KEYS is checked in Go (internal/schemarules): the admin
 // image has no backend/migrations, so a test here reading it would fail the image build.
 
 test("a gated column cannot be filtered or sorted on either", async () => {

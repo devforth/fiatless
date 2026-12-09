@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
@@ -16,8 +17,8 @@ import (
 func TestTheTransactionHashFilterFindsAnXRPLHashInAnySpelling(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedOutboundAssetFixture(t, db)
-	store := newExternalStore(t, db, fixture.BlockchainID)
+	fixture := testutil.SeedOutboundAssetFixture(t, db)
+	store := repositoriestest.NewExternalStore(t, db, fixture.BlockchainID)
 	policyID, version := seedAmountsConfirmationPolicy(t, db, fixture.BlockchainID)
 	seed := func(hash string) uuid.UUID {
 		id := seedAmountsTransaction(t, db, fixture.BlockchainID, policyID, version, hash)

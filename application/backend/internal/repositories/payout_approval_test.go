@@ -16,6 +16,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/rates"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
@@ -27,18 +28,18 @@ const (
 // The kind fixture's network sweeps (a bound treasury, a deposit wallet); payouts go out on a Sepolia asset of six
 // decimals, priced at 1 USD by two fresh sources. The limits are the install's, whatever the network.
 type approvalFixture struct {
-	kindFixture
+	testutil.KindFixture
 	asset, payoutNetwork uuid.UUID
 	store                *repositories.SQLExternalAPIStore
 }
 
 func seedApprovalFixture(t *testing.T) approvalFixture {
 	t.Helper()
-	f := approvalFixture{kindFixture: seedKindFixture(t)}
-	paid := seedExternalAssetFixture(t, f.db, "ethereum", durablePtr(6), ledger.AmountModelAtomicInteger)
+	f := approvalFixture{KindFixture: testutil.SeedKindFixture(t)}
+	paid := testutil.SeedExternalAssetFixture(t, f.DB, "ethereum", durablePtr(6), ledger.AmountModelAtomicInteger)
 	f.asset, f.payoutNetwork = paid.AssetID, paid.NetworkID
-	f.store = newExternalStore(t, f.db, paid.NetworkID).PriceWith(rates.FreshUSDPrices(rates.DefaultPolicy()))
-	priceAsset(t, f.db, f.asset, "1")
+	f.store = repositoriestest.NewExternalStore(t, f.DB, paid.NetworkID).PriceWith(rates.FreshUSDPrices(rates.DefaultPolicy()))
+	priceAsset(t, f.DB, f.asset, "1")
 	return f
 }
 
@@ -80,7 +81,7 @@ type approvalOutcome struct {
 
 func (f approvalFixture) pay(t *testing.T, amount, destination string) approvalOutcome {
 	t.Helper()
-	stored, err := f.store.CreateQueuedWithdrawal(context.Background(), externalClaim("approval-"+uuid.NewString()),
+	stored, err := f.store.CreateQueuedWithdrawal(context.Background(), repositoriestest.ExternalClaim("approval-"+uuid.NewString()),
 		repositories.CreateWithdrawalParams{
 			ExternalID: testutil.NewExternalID(), AssetID: f.asset,
 			Amount: testutil.MustParseExactAmount(amount), DestinationAddress: destination,
@@ -90,7 +91,7 @@ func (f approvalFixture) pay(t *testing.T, amount, destination string) approvalO
 		t.Fatalf("create a payout of %s: %v", amount, err)
 	}
 	var outcome approvalOutcome
-	if err := f.db.Raw(`SELECT status, approval_reason, usd_value::text AS usd_value, next_attempt_at
+	if err := f.DB.Raw(`SELECT status, approval_reason, usd_value::text AS usd_value, next_attempt_at
 	                      FROM withdrawals WHERE id = ?`, stored.ResourceID).Scan(&outcome).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +123,7 @@ func TestAutoHoldsThePayoutThatWouldPassALimitAndNamesIt(t *testing.T) {
 	t.Run("one destination over 24 hours", func(t *testing.T) {
 		t.Parallel()
 		f := seedApprovalFixture(t)
-		setPayoutApproval(t, f.db, "auto", "5000", wide, wide, 1000, 1000)
+		setPayoutApproval(t, f.DB, "auto", "5000", wide, wide, 1000, 1000)
 		f.pay(t, "4000", approvalDestination).want(t, "the first", "queued", "")
 		f.pay(t, "1000", approvalDestination).want(t, "the one at the limit", "queued", "")
 		f.pay(t, "0.01", approvalDestination).want(t, "a cent over", "needs_approval",
@@ -132,7 +133,7 @@ func TestAutoHoldsThePayoutThatWouldPassALimitAndNamesIt(t *testing.T) {
 	t.Run("the install's hour", func(t *testing.T) {
 		t.Parallel()
 		f := seedApprovalFixture(t)
-		setPayoutApproval(t, f.db, "auto", wide, "10000", wide, 1000, 1000)
+		setPayoutApproval(t, f.DB, "auto", wide, "10000", wide, 1000, 1000)
 		f.pay(t, "10000.01", approvalDestination).want(t, "one payout over", "needs_approval",
 			"over the 10,000 USD hourly limit (10,000.01 USD in the last hour)")
 		// A held payout counts nothing: only the payouts that went out without approval do.
@@ -143,7 +144,7 @@ func TestAutoHoldsThePayoutThatWouldPassALimitAndNamesIt(t *testing.T) {
 	t.Run("the install's UTC day", func(t *testing.T) {
 		t.Parallel()
 		f := seedApprovalFixture(t)
-		setPayoutApproval(t, f.db, "auto", wide, wide, "25000", 1000, 1000)
+		setPayoutApproval(t, f.DB, "auto", wide, wide, "25000", 1000, 1000)
 		// Yesterday's, a second before today's 00:00 UTC: inside the last 24 hours, outside the day.
 		f.insertPast(t, "20000", `date_trunc('day', clock_timestamp(), 'UTC') - interval '1 second'`)
 		f.pay(t, "25000", approvalDestination).want(t, "today's limit", "queued", "")
@@ -153,7 +154,7 @@ func TestAutoHoldsThePayoutThatWouldPassALimitAndNamesIt(t *testing.T) {
 	t.Run("payouts in the install's hour", func(t *testing.T) {
 		t.Parallel()
 		f := seedApprovalFixture(t)
-		setPayoutApproval(t, f.db, "auto", wide, wide, wide, 2, 1000)
+		setPayoutApproval(t, f.DB, "auto", wide, wide, wide, 2, 1000)
 		f.pay(t, "1", approvalDestination).want(t, "the first", "queued", "")
 		f.pay(t, "1", approvalDestination).want(t, "the second", "queued", "")
 		f.pay(t, "1", approvalDestination).want(t, "the third", "needs_approval",
@@ -162,7 +163,7 @@ func TestAutoHoldsThePayoutThatWouldPassALimitAndNamesIt(t *testing.T) {
 	t.Run("payouts in the install's UTC day", func(t *testing.T) {
 		t.Parallel()
 		f := seedApprovalFixture(t)
-		setPayoutApproval(t, f.db, "auto", wide, wide, wide, 1000, 2)
+		setPayoutApproval(t, f.DB, "auto", wide, wide, wide, 1000, 2)
 		f.insertPast(t, "1", `date_trunc('day', clock_timestamp(), 'UTC') - interval '1 second'`)
 		f.pay(t, "1", approvalDestination).want(t, "the first today", "queued", "")
 		f.pay(t, "1", approvalDestination).want(t, "the second today", "queued", "")
@@ -174,7 +175,7 @@ func TestAutoHoldsThePayoutThatWouldPassALimitAndNamesIt(t *testing.T) {
 // A payout that went out without approval, created at the SQL time given, worth amount USD.
 func (f approvalFixture) insertPast(t *testing.T, amount, at string) {
 	t.Helper()
-	testutil.MustExec(t, f.db, `
+	testutil.MustExec(t, f.DB, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, kind, external_id, amount, destination_type,
 			destination_address, fee_policy, status, next_attempt_at, requested_by, usd_value, created_at, updated_at)
@@ -187,10 +188,10 @@ func (f approvalFixture) insertPast(t *testing.T, amount, at string) {
 func TestTheLimitsCountMerchantPayoutsAlone(t *testing.T) {
 	t.Parallel()
 	f := seedApprovalFixture(t)
-	setPayoutApproval(t, f.db, "auto", "1000000", "1000000", "1000000", 1, 1)
-	f.mustInsert(t, f.sweep())
-	other, address := f.newWallet(t, "approval-second-customer")
-	f.mustInsert(t, f.sweepFrom(other, address))
+	setPayoutApproval(t, f.DB, "auto", "1000000", "1000000", "1000000", 1, 1)
+	f.MustInsert(t, f.Sweep())
+	other, address := f.NewWallet(t, "approval-second-customer")
+	f.MustInsert(t, f.SweepFrom(other, address))
 	f.pay(t, "1", approvalDestination).want(t, "the only payout this hour", "queued", "")
 	f.pay(t, "1", approvalDestination).want(t, "the second payout", "needs_approval",
 		"over the 1 payouts hourly limit (2 in the last hour)")
@@ -201,11 +202,11 @@ func TestTheModesAndAPayoutWithNoFreshRate(t *testing.T) {
 	t.Parallel()
 	f := seedApprovalFixture(t)
 	var code string
-	if err := f.db.Raw(`SELECT coin.code FROM chain_assets AS asset JOIN coins AS coin ON coin.id = asset.coin_id
+	if err := f.DB.Raw(`SELECT coin.code FROM chain_assets AS asset JOIN coins AS coin ON coin.id = asset.coin_id
 	                     WHERE asset.id = ?`, f.asset).Scan(&code).Error; err != nil {
 		t.Fatal(err)
 	}
-	setPayoutApproval(t, f.db, "auto", "5000", "10000", "25000", 60, 500)
+	setPayoutApproval(t, f.DB, "auto", "5000", "10000", "25000", 60, 500)
 	priced := f.pay(t, "12.5", approvalDestination)
 	priced.want(t, "a priced payout under Auto", "queued", "")
 	if priced.USDValue == nil || *priced.USDValue != "12.5" {
@@ -213,7 +214,7 @@ func TestTheModesAndAPayoutWithNoFreshRate(t *testing.T) {
 	}
 
 	// One fresh source is degraded, not fresh.
-	testutil.MustExec(t, f.db, `
+	testutil.MustExec(t, f.DB, `
 		UPDATE market_rate_observations SET received_at = now() - interval '10 minutes',
 		       source_updated_at = now() - interval '10 minutes'
 		 WHERE provider = 'kraken' AND coin_id = (SELECT coin_id FROM chain_assets WHERE id = ?)`, f.asset)
@@ -223,10 +224,10 @@ func TestTheModesAndAPayoutWithNoFreshRate(t *testing.T) {
 		t.Fatalf("a payout with no fresh rate is worth %s USD", *unpriced.USDValue)
 	}
 
-	setPayoutApproval(t, f.db, "off", "5000", "10000", "25000", 60, 500)
+	setPayoutApproval(t, f.DB, "off", "5000", "10000", "25000", 60, 500)
 	f.pay(t, "1000000", approvalDestination).want(t, "anything under Off", "queued", "")
-	setPayoutApproval(t, f.db, "manual", "5000", "10000", "25000", 60, 500)
-	priceAsset(t, f.db, f.asset, "1")
+	setPayoutApproval(t, f.DB, "manual", "5000", "10000", "25000", 60, 500)
+	priceAsset(t, f.DB, f.asset, "1")
 	f.pay(t, "1", approvalDestination).want(t, "anything under Manual", "needs_approval",
 		"every payout needs an operator's approval")
 }
@@ -236,12 +237,12 @@ func TestTheModesAndAPayoutWithNoFreshRate(t *testing.T) {
 func TestFiveConcurrentPayoutsPassTheHourlyLimitOneAtATime(t *testing.T) {
 	t.Parallel()
 	f := seedApprovalFixture(t)
-	setPayoutApproval(t, f.db, "auto", "5000", "10000", "1000000", 1000, 1000)
+	setPayoutApproval(t, f.DB, "auto", "5000", "10000", "1000000", 1000, 1000)
 	destinations := []string{
 		approvalDestination, approvalOther, "0x3333333333333333333333333333333333333333",
 		"0x4444444444444444444444444444444444444444", "0x5555555555555555555555555555555555555555",
 	}
-	gate := f.db.Begin()
+	gate := f.DB.Begin()
 	defer gate.Rollback()
 	if err := gate.Exec(repositories.PayoutApprovalLock).Error; err != nil {
 		t.Fatal(err)
@@ -252,7 +253,7 @@ func TestFiveConcurrentPayoutsPassTheHourlyLimitOneAtATime(t *testing.T) {
 		wg.Add(1)
 		go func(destination string) {
 			defer wg.Done()
-			_, err := f.store.CreateQueuedWithdrawal(context.Background(), externalClaim("race-"+uuid.NewString()),
+			_, err := f.store.CreateQueuedWithdrawal(context.Background(), repositoriestest.ExternalClaim("race-"+uuid.NewString()),
 				repositories.CreateWithdrawalParams{
 					ExternalID: testutil.NewExternalID(), AssetID: f.asset,
 					Amount: testutil.MustParseExactAmount("4000"), DestinationAddress: destination,
@@ -262,7 +263,7 @@ func TestFiveConcurrentPayoutsPassTheHourlyLimitOneAtATime(t *testing.T) {
 		}(destination)
 	}
 	// Without the lock the five would run at once, each reading nothing before it, and all five would go.
-	waitForAdvisoryWaiters(t, f.db, len(destinations))
+	waitForAdvisoryWaiters(t, f.DB, len(destinations))
 	gate.Rollback()
 	wg.Wait()
 	close(errs)
@@ -275,7 +276,7 @@ func TestFiveConcurrentPayoutsPassTheHourlyLimitOneAtATime(t *testing.T) {
 		Status string
 		N      int
 	}
-	if err := f.db.Raw(`SELECT status, count(*) AS n FROM withdrawals WHERE requested_by = 'approval-race'
+	if err := f.DB.Raw(`SELECT status, count(*) AS n FROM withdrawals WHERE requested_by = 'approval-race'
 	                     GROUP BY status ORDER BY status`).Scan(&counts).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -289,8 +290,8 @@ func TestFiveConcurrentPayoutsPassTheHourlyLimitOneAtATime(t *testing.T) {
 func TestACreateUnderAutoWaitsForAnUncommittedPayout(t *testing.T) {
 	t.Parallel()
 	f := seedApprovalFixture(t)
-	setPayoutApproval(t, f.db, "auto", "1000000", "10000", "1000000", 1000, 1000)
-	winner := f.db.Begin()
+	setPayoutApproval(t, f.DB, "auto", "1000000", "10000", "1000000", 1000, 1000)
+	winner := f.DB.Begin()
 	defer winner.Rollback()
 	if err := winner.Exec(repositories.PayoutApprovalLock).Error; err != nil {
 		t.Fatal(err)
@@ -310,7 +311,7 @@ func TestACreateUnderAutoWaitsForAnUncommittedPayout(t *testing.T) {
 	}
 	done := make(chan created, 1)
 	go func() {
-		stored, err := f.store.CreateQueuedWithdrawal(context.Background(), externalClaim("behind-"+uuid.NewString()),
+		stored, err := f.store.CreateQueuedWithdrawal(context.Background(), repositoriestest.ExternalClaim("behind-"+uuid.NewString()),
 			repositories.CreateWithdrawalParams{
 				ExternalID: testutil.NewExternalID(), AssetID: f.asset,
 				Amount: testutil.MustParseExactAmount("4000"), DestinationAddress: approvalDestination,
@@ -318,7 +319,7 @@ func TestACreateUnderAutoWaitsForAnUncommittedPayout(t *testing.T) {
 			})
 		done <- created{stored.ResourceID, err}
 	}()
-	waitForAdvisoryWaiters(t, f.db, 1)
+	waitForAdvisoryWaiters(t, f.DB, 1)
 	if err := winner.Commit().Error; err != nil {
 		t.Fatal(err)
 	}
@@ -327,7 +328,7 @@ func TestACreateUnderAutoWaitsForAnUncommittedPayout(t *testing.T) {
 		t.Fatal(behind.err)
 	}
 	var outcome approvalOutcome
-	if err := f.db.Raw(`SELECT status, approval_reason, next_attempt_at FROM withdrawals WHERE id = ?`, behind.id).
+	if err := f.DB.Raw(`SELECT status, approval_reason, next_attempt_at FROM withdrawals WHERE id = ?`, behind.id).
 		Scan(&outcome).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -361,16 +362,16 @@ func waitForAdvisoryWaiters(t *testing.T, db *gorm.DB, want int) {
 func TestTheSchemaKeepsAHeldPayoutHeld(t *testing.T) {
 	t.Parallel()
 	f := seedApprovalFixture(t)
-	setPayoutApproval(t, f.db, "manual", "5000", "10000", "25000", 60, 500)
+	setPayoutApproval(t, f.DB, "manual", "5000", "10000", "25000", 60, 500)
 	held := f.pay(t, "1", approvalDestination)
 	held.want(t, "a payout under Manual", "needs_approval", "every payout needs an operator's approval")
 	var id string
-	if err := f.db.Raw(`SELECT id::text FROM withdrawals WHERE status = 'needs_approval'`).Scan(&id).Error; err != nil {
+	if err := f.DB.Raw(`SELECT id::text FROM withdrawals WHERE status = 'needs_approval'`).Scan(&id).Error; err != nil {
 		t.Fatal(err)
 	}
 	refused := func(what, statement, want string, args ...any) {
 		t.Helper()
-		err := f.db.Transaction(func(tx *gorm.DB) error { return tx.Exec(statement, args...).Error })
+		err := f.DB.Transaction(func(tx *gorm.DB) error { return tx.Exec(statement, args...).Error })
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("%s: %v, want a refusal naming %q", what, err, want)
 		}
@@ -395,7 +396,7 @@ func TestTheSchemaKeepsAHeldPayoutHeld(t *testing.T) {
 		VALUES (gen_random_uuid(), ?, ?, 'payout', gen_random_uuid()::text, 1, 'address', ?, 'normal',
 		        'needs_approval', 'approval-test')`, "ck_withdrawals_approval",
 		f.payoutNetwork, f.asset, approvalDestination)
-	testutil.MustExec(t, f.db, `
+	testutil.MustExec(t, f.DB, `
 		UPDATE withdrawals SET status = 'queued', approved_by = 'operator@example.com', approved_at = clock_timestamp(),
 		       next_attempt_at = clock_timestamp(), updated_at = clock_timestamp()
 		 WHERE id = ?`, id)
@@ -436,11 +437,11 @@ func TestTheMigrationShipsAutoWithinTheLimits(t *testing.T) {
 func TestTheApprovalRunsAsTheRoleItActuallyHas(t *testing.T) {
 	t.Parallel()
 	f := seedApprovalFixture(t)
-	setPayoutApproval(t, f.db, "auto", "5000", "10000", "25000", 60, 500)
-	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+	setPayoutApproval(t, f.DB, "auto", "5000", "10000", "25000", 60, 500)
+	testutil.WithPostgresRole(t, f.DB, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		asRuntime := f
-		asRuntime.db = runtime
-		asRuntime.store = newExternalStore(t, runtime, f.payoutNetwork).PriceWith(rates.FreshUSDPrices(rates.DefaultPolicy()))
+		asRuntime.DB = runtime
+		asRuntime.store = repositoriestest.NewExternalStore(t, runtime, f.payoutNetwork).PriceWith(rates.FreshUSDPrices(rates.DefaultPolicy()))
 		asRuntime.pay(t, "4000", approvalDestination).want(t, "a payout as the runtime", "queued", "")
 		asRuntime.pay(t, "4000", approvalDestination).want(t, "the next as the runtime", "needs_approval",
 			"over the 5,000 USD limit for one destination (8,000 USD to it in 24 hours)")

@@ -1,4 +1,4 @@
-// Run by TestAnEmptiedSeededRoleStaysEmptyAcrossAConsoleRestart (backend internal/schemaupgrade) against a real
+// Run by TestAnEmptiedSeededRoleStaysEmptyAcrossAConsoleRestart (backend internal/schemarules) against a real
 // schema, connected as fiatless_admin. Outside the npm test glob on purpose: it needs that database.
 import { AdminForthFilterOperators } from "adminforth";
 import { consoleRoleStore, seedConsoleRoles, seedRoleGrants } from "./seedRoles.js";

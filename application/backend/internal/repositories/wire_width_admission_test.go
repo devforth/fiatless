@@ -13,6 +13,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
@@ -44,7 +45,7 @@ func TestAPayoutPastItsChainsWireWidthIsRefusedAtRequestTime(t *testing.T) {
 	} {
 		t.Run(family.chain+"/"+family.standard, func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
-			fixture := seedExternalAssetFixture(t, db, family.chain, durablePtr(family.decimals),
+			fixture := testutil.SeedExternalAssetFixture(t, db, family.chain, durablePtr(family.decimals),
 				ledger.AmountModelAtomicInteger)
 			asset := fixture.AssetID
 			if family.standard != "native" {
@@ -64,7 +65,7 @@ func TestAPayoutPastItsChainsWireWidthIsRefusedAtRequestTime(t *testing.T) {
 			if got := ledger.MaxTransferAtomic(family.chain, family.standard); got.Cmp(family.max) != 0 {
 				t.Fatalf("the helper's maximum is %s, want %s", got, family.max)
 			}
-			store := newExternalStore(t, db, fixture.NetworkID)
+			store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 			pay := func(atomic *big.Int) (repositories.StoredCommandResponse, error) {
 				amount := atomicAsAmount(atomic, family.decimals)
 				return store.CreateQueuedWithdrawal(context.Background(), bodyClaim("k-"+amount, amount),

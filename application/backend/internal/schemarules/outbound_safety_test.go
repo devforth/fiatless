@@ -1,0 +1,442 @@
+package schemarules
+
+import (
+	"crypto/sha256"
+	"database/sql"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+
+	"github.com/google/uuid"
+	"gorm.io/datatypes"
+	"gorm.io/gorm/clause"
+)
+
+func TestOutboundExactPostingsAndCrossAssetFeeReservation(t *testing.T) {
+	t.Parallel()
+	db := testutil.NewPostgresDB(t)
+	fixture := testutil.SeedOutboundAssetFixture(t, db)
+	tokenAccount := testutil.CreateOutboundAccount(t, db, fixture, fixture.TokenAssetID)
+	nativeAccount := testutil.CreateOutboundAccount(t, db, fixture, fixture.NativeAssetID)
+
+	wantToken := testutil.MustParseExactAmount("90071992547409931234567890.123456")
+	posting := testutil.CreditOutboundAccount(t, db, tokenAccount, wantToken)
+	testutil.CreditOutboundAccount(t, db, nativeAccount, testutil.MustParseExactAmount("1.000000000000000001"))
+
+	var balance ledger.ExactAmount
+	if err := db.Raw(`
+		SELECT COALESCE(SUM(CASE WHEN direction = 'credit' THEN amount ELSE -amount END), 0)
+		FROM ledger_postings WHERE ledger_account_id = ?
+	`, tokenAccount.ID).Row().Scan(&balance); err != nil {
+		t.Fatalf("read exact ledger account balance: %v", err)
+	}
+	if balance.Cmp(wantToken) != 0 {
+		t.Fatalf("ledger account balance = %s, want %s", balance.String(), wantToken.String())
+	}
+
+	if err := db.Model(&models.LedgerPosting{}).Where("id = ?", posting.ID).
+		Update("amount", "1").Error; err == nil || !strings.Contains(err.Error(), "append-only") {
+		t.Fatalf("posting mutation error = %v, want append-only rejection", err)
+	}
+	if err := db.Where("id = ?", posting.ID).Delete(&models.LedgerPosting{}).Error; err == nil || !strings.Contains(err.Error(), "append-only") {
+		t.Fatalf("posting delete error = %v, want append-only rejection", err)
+	}
+
+	overPrecision := testutil.MustParseExactAmount("0.0000001")
+	overPrecisionAuditID := testutil.CreateOutboundAudit(t, db, "outbound.balance.invalid_precision")
+	err := db.Omit(clause.Associations).Create(&models.LedgerPosting{
+		ID: uuid.New(), LedgerAccountID: tokenAccount.ID,
+		BlockchainID: tokenAccount.BlockchainID,
+		ChainAssetID: tokenAccount.ChainAssetID,
+		Direction:    models.LedgerPostingDirectionCredit,
+		Amount:       overPrecision,
+		Role:         models.LedgerPostingRoleAdjustment,
+		SourceType:   models.LedgerPostingSourceOperatorAdjustment,
+		AuditEventID: &overPrecisionAuditID, CreatedBy: "operator@example.test",
+		EffectiveAt: time.Now().UTC(),
+	}).Error
+	if err == nil || !strings.Contains(err.Error(), "decimal precision") {
+		t.Fatalf("over-precision posting error = %v, want exact asset precision rejection", err)
+	}
+
+	withdrawal := testutil.CreateOutboundWithdrawal(t, db, fixture, fixture.TokenAssetID, "25.123456")
+	const owner = "withdrawal-worker-a"
+	fence := testutil.ClaimOutboundWithdrawal(t, db, withdrawal.ID, owner)
+	if err := db.Model(&testutil.OutboundWithdrawalLease{}).Where("id = ?", withdrawal.ID).
+		Update("lease_owner", "withdrawal-worker-b").Error; err == nil || !strings.Contains(err.Error(), "ownership") {
+		t.Fatalf("withdrawal lease theft error = %v, want fenced ownership rejection", err)
+	}
+	principal := testutil.NewOutboundReservation(
+		tokenAccount, withdrawal, models.WithdrawalReservationPurposePrincipal,
+		"25.123456", fence, owner,
+	)
+	if err := db.Omit(clause.Associations).Create(&principal).Error; err != nil {
+		t.Fatalf("create exact principal reservation: %v", err)
+	}
+	fee := testutil.NewOutboundReservation(
+		nativeAccount, withdrawal, models.WithdrawalReservationPurposeNetworkFee,
+		"0.000000000000000021", fence, owner,
+	)
+	if err := db.Omit(clause.Associations).Create(&fee).Error; err != nil {
+		t.Fatalf("create native fee reservation for token withdrawal: %v", err)
+	}
+
+	now := time.Now().UTC()
+	if err := db.Model(&testutil.WithdrawalReservation{}).Where("id = ?", fee.ID).Updates(map[string]any{
+		"status":              models.WithdrawalReservationStatusReleased,
+		"release_reason_code": "fee_estimate_replaced",
+		"released_by":         owner,
+		"terminal_at":         now,
+		"updated_at":          now,
+	}).Error; err != nil {
+		t.Fatalf("release native fee reservation: %v", err)
+	}
+	if err := db.Model(&testutil.WithdrawalReservation{}).Where("id = ?", fee.ID).
+		Update("release_reason_code", "changed").Error; err == nil || !strings.Contains(err.Error(), "terminal") {
+		t.Fatalf("terminal reservation mutation error = %v, want immutable rejection", err)
+	}
+
+	for _, column := range [][2]string{
+		{"ledger_postings", "amount"},
+		{"withdrawal_reservations", "amount"},
+		{"evm_account_nonce_states", "next_nonce"},
+		{"evm_nonce_allocations", "nonce"},
+	} {
+		var precision, scale sql.NullInt64
+		if err := db.Raw(`
+			SELECT numeric_precision, numeric_scale
+			FROM information_schema.columns
+			WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?
+		`, column[0], column[1]).Row().Scan(&precision, &scale); err != nil {
+			t.Fatalf("inspect %s.%s NUMERIC: %v", column[0], column[1], err)
+		}
+		if precision.Valid || scale.Valid {
+			t.Fatalf("%s.%s has typmod precision=%v scale=%v; want unbounded NUMERIC", column[0], column[1], precision, scale)
+		}
+	}
+}
+
+func TestOutboundReservationsSerializeConcurrentSpend(t *testing.T) {
+	t.Parallel()
+	db := testutil.NewPostgresDB(t)
+	fixture := testutil.SeedOutboundAssetFixture(t, db)
+	account := testutil.CreateOutboundAccount(t, db, fixture, fixture.TokenAssetID)
+	testutil.CreditOutboundAccount(t, db, account, testutil.MustParseExactAmount("100"))
+
+	const owner = "withdrawal-worker-concurrent"
+	withdrawals := []models.Withdrawal{
+		testutil.CreateOutboundWithdrawal(t, db, fixture, fixture.TokenAssetID, "60"),
+		testutil.CreateOutboundWithdrawal(t, db, fixture, fixture.TokenAssetID, "60"),
+	}
+	fences := []int64{
+		testutil.ClaimOutboundWithdrawal(t, db, withdrawals[0].ID, owner),
+		testutil.ClaimOutboundWithdrawal(t, db, withdrawals[1].ID, owner),
+	}
+
+	errs := make(chan error, len(withdrawals))
+	var wg sync.WaitGroup
+	for i := range withdrawals {
+		i := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			reservation := testutil.NewOutboundReservation(
+				account, withdrawals[i], models.WithdrawalReservationPurposePrincipal,
+				"60", fences[i], owner,
+			)
+			errs <- db.Omit(clause.Associations).Create(&reservation).Error
+		}()
+	}
+	wg.Wait()
+	close(errs)
+
+	succeeded := 0
+	failedInsufficient := 0
+	for err := range errs {
+		if err == nil {
+			succeeded++
+		} else if strings.Contains(err.Error(), "insufficient confirmed") {
+			failedInsufficient++
+		} else {
+			t.Fatalf("concurrent reservation unexpected error: %v", err)
+		}
+	}
+	if succeeded != 1 || failedInsufficient != 1 {
+		t.Fatalf("concurrent reservations succeeded=%d insufficient=%d, want 1/1", succeeded, failedInsufficient)
+	}
+	var activeCount int64
+	if err := db.Model(&testutil.WithdrawalReservation{}).
+		Where("ledger_account_id = ? AND status = 'active'", account.ID).
+		Count(&activeCount).Error; err != nil {
+		t.Fatalf("count active reservations: %v", err)
+	}
+	if activeCount != 1 {
+		t.Fatalf("active reservation count = %d, want 1", activeCount)
+	}
+}
+
+func TestOutboundNonceSigningAndAmbiguousBroadcastReconciliation(t *testing.T) {
+	t.Parallel()
+	db := testutil.NewPostgresDB(t)
+	fixture := testutil.SeedOutboundAssetFixture(t, db)
+	const owner = "evm-withdrawal-worker"
+	withdrawals := []models.Withdrawal{
+		testutil.CreateOutboundWithdrawal(t, db, fixture, fixture.TokenAssetID, "1"),
+		testutil.CreateOutboundWithdrawal(t, db, fixture, fixture.TokenAssetID, "2"),
+	}
+	fences := []int64{
+		testutil.ClaimOutboundWithdrawal(t, db, withdrawals[0].ID, owner),
+		testutil.ClaimOutboundWithdrawal(t, db, withdrawals[1].ID, owner),
+	}
+
+	nonceState := EVMAccountNonceState{
+		ID: uuid.New(), BlockchainID: fixture.BlockchainID,
+		Address:   "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		NextNonce: testutil.MustParseExactAmount("7"),
+	}
+	if err := db.Omit(clause.Associations).Create(&nonceState).Error; err != nil {
+		t.Fatalf("create EVM nonce state: %v", err)
+	}
+
+	allocations := make([]EVMNonceAllocation, 2)
+	errs := make(chan error, len(allocations))
+	var wg sync.WaitGroup
+	for i := range allocations {
+		i := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			allocation := EVMNonceAllocation{
+				ID: uuid.New(), NonceStateID: nonceState.ID,
+				BlockchainID: fixture.BlockchainID, Address: nonceState.Address,
+				WithdrawalID: withdrawals[i].ID, Generation: 1,
+				Nonce: testutil.MustParseExactAmount("0"), AllocationFencingToken: 1,
+				WithdrawalFencingToken: fences[i], AllocatedBy: owner,
+				Status: EVMNonceAllocationStatusAllocated,
+			}
+			err := db.Omit(clause.Associations).Create(&allocation).Error
+			if err == nil {
+				allocations[i] = allocation
+			}
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	succeededAllocations := 0
+	rejectedInflight := 0
+	for err := range errs {
+		if err == nil {
+			succeededAllocations++
+		} else if strings.Contains(err.Error(), "uq_evm_nonce_allocations_one_nonterminal_per_state") {
+			rejectedInflight++
+		} else {
+			t.Fatalf("concurrent EVM nonce allocation unexpected error: %v", err)
+		}
+	}
+	if succeededAllocations != 1 || rejectedInflight != 1 {
+		t.Fatalf("concurrent allocations succeeded=%d rejected=%d, want 1/1", succeededAllocations, rejectedInflight)
+	}
+
+	seen := map[string]bool{}
+	seenFence := map[int64]bool{}
+	successfulAllocation := -1
+	for i := range allocations {
+		if allocations[i].ID == uuid.Nil {
+			continue
+		}
+		if err := db.First(&allocations[i], "id = ?", allocations[i].ID).Error; err != nil {
+			t.Fatalf("reload nonce allocation %d: %v", i, err)
+		}
+		successfulAllocation = i
+		seen[allocations[i].Nonce.String()] = true
+		seenFence[allocations[i].AllocationFencingToken] = true
+	}
+	if successfulAllocation < 0 || !seen["7"] || !seenFence[1] || len(seen) != 1 || len(seenFence) != 1 {
+		t.Fatalf("allocated nonces=%v fences=%v, want only nonce 7/fence 1", seen, seenFence)
+	}
+	var reloadedState EVMAccountNonceState
+	if err := db.First(&reloadedState, "id = ?", nonceState.ID).Error; err != nil {
+		t.Fatalf("reload nonce state: %v", err)
+	}
+	if reloadedState.NextNonce.String() != "8" || reloadedState.Version != 1 {
+		t.Fatalf("nonce state next/version = %s/%d, want 8/1", reloadedState.NextNonce.String(), reloadedState.Version)
+	}
+
+	allocation := allocations[successfulAllocation]
+	withdrawal := withdrawals[successfulAllocation]
+	withdrawalFence := fences[successfulAllocation]
+	signedBytes := []byte{0x02, 0xf8, 0x6b, 0x01, 0x07}
+	digest := sha256.Sum256(signedBytes)
+	txHash := "0x" + strings.Repeat("a", 64)
+	staleIntent := SignedTransactionIntent{
+		ID: uuid.New(), WithdrawalID: withdrawal.ID,
+		BlockchainID: fixture.BlockchainID,
+		ChainAssetID: fixture.TokenAssetID, SigningGeneration: 2,
+		WithdrawalFencingToken: withdrawalFence + 1, Protocol: OutboundProtocolEVM,
+		ProtocolIdentity: datatypes.JSON([]byte(fmt.Sprintf(
+			`{"nonce":%q,"from_address":%q}`,
+			allocation.Nonce.String(), allocation.Address,
+		))),
+		EVMNonceAllocationID: &allocation.ID, TxHash: "0x" + strings.Repeat("b", 64),
+		SignedTransactionBytes: signedBytes, SignedTransactionSHA256: digest[:],
+		SignerKeyReference: "kms://test/treasury",
+		SignedBy:           owner, SignedAt: time.Now().UTC(),
+	}
+	if err := db.Omit(clause.Associations).Create(&staleIntent).Error; err == nil || !strings.Contains(err.Error(), "stale") {
+		t.Fatalf("stale signed intent error = %v, want fenced rejection", err)
+	}
+
+	intent := staleIntent
+	intent.ID = uuid.New()
+	intent.SigningGeneration = 1
+	intent.WithdrawalFencingToken = withdrawalFence
+	intent.TxHash = txHash
+	if err := db.Omit(clause.Associations).Create(&intent).Error; err != nil {
+		t.Fatalf("persist immutable signed transaction before broadcast: %v", err)
+	}
+	if err := db.Model(&SignedTransactionIntent{}).Where("id = ?", intent.ID).
+		Update("signed_transaction_bytes", []byte{0x01}).Error; err == nil || !strings.Contains(err.Error(), "immutable") {
+		t.Fatalf("signed bytes mutation error = %v, want immutable rejection", err)
+	}
+
+	signedAt := time.Now().UTC()
+	if err := db.Model(&EVMNonceAllocation{}).Where("id = ?", allocation.ID).Updates(map[string]any{
+		"status":     EVMNonceAllocationStatusSigned,
+		"signed_at":  signedAt,
+		"updated_at": signedAt,
+	}).Error; err != nil {
+		t.Fatalf("mark nonce allocation signed: %v", err)
+	}
+
+	attempt := OutboundBroadcastAttempt{
+		ID: uuid.New(), SignedTransactionIntentID: intent.ID,
+		WithdrawalID: withdrawal.ID, BlockchainID: fixture.BlockchainID,
+		AttemptNumber: 1, AttemptToken: uuid.New(),
+		WithdrawalFencingToken: withdrawalFence, Provider: "evm-json-rpc-primary",
+		WorkerID: owner, Status: OutboundBroadcastAttemptStatusStarted,
+		SafeContext: datatypes.JSON([]byte(`{"endpoint":"primary"}`)), StartedAt: time.Now().UTC(),
+	}
+	if err := db.Omit(clause.Associations).Create(&attempt).Error; err != nil {
+		t.Fatalf("persist broadcast attempt before provider call: %v", err)
+	}
+	completedAt := time.Now().UTC()
+	safeCode := "provider_timeout_outcome_unknown"
+	if err := db.Model(&OutboundBroadcastAttempt{}).Where("id = ?", attempt.ID).Updates(map[string]any{
+		"status":          OutboundBroadcastAttemptStatusAmbiguous,
+		"safe_error_code": safeCode,
+		"completed_at":    completedAt,
+		"updated_at":      completedAt,
+	}).Error; err != nil {
+		t.Fatalf("persist ambiguous broadcast result: %v", err)
+	}
+	if err := db.Model(&OutboundBroadcastAttempt{}).Where("id = ?", attempt.ID).
+		Update("safe_error_code", "changed").Error; err == nil || !strings.Contains(err.Error(), "terminal") {
+		t.Fatalf("terminal broadcast mutation error = %v, want immutable rejection", err)
+	}
+
+	reconciliation := OutboundReconciliationCase{
+		ID:           uuid.New(),
+		BlockchainID: fixture.BlockchainID, WithdrawalID: withdrawal.ID,
+		SignedTransactionIntentID: intent.ID, BroadcastAttemptID: &attempt.ID,
+		Generation: 1, ReasonCode: "ambiguous_broadcast",
+		Status:      OutboundReconciliationStatusPending,
+		MaxAttempts: 20, NextAttemptAt: outboundTimePtr(time.Now().UTC()),
+		SafeContext: datatypes.JSON([]byte(`{"tx_hash_known":true}`)), CreatedBy: owner,
+	}
+	if err := db.Omit(clause.Associations).Create(&reconciliation).Error; err != nil {
+		t.Fatalf("create durable ambiguous-broadcast reconciliation: %v", err)
+	}
+
+	claimAt := time.Now().UTC()
+	result := db.Exec(`
+		UPDATE outbound_reconciliation_cases
+		   SET status = 'running', attempt_count = attempt_count + 1,
+		       next_attempt_at = NULL, last_attempt_at = ?, lease_owner = ?,
+		       lease_acquired_at = ?, lease_expires_at = ?,
+		       lease_fencing_token = lease_fencing_token + 1, updated_at = ?
+		 WHERE id = ?
+	`, claimAt, "reconciler-a", claimAt, claimAt.Add(5*time.Minute), claimAt, reconciliation.ID)
+	if result.Error != nil || result.RowsAffected != 1 {
+		t.Fatalf("claim reconciliation case result rows=%d err=%v", result.RowsAffected, result.Error)
+	}
+	var claimedReconciliation OutboundReconciliationCase
+	if err := db.First(&claimedReconciliation, "id = ?", reconciliation.ID).Error; err != nil {
+		t.Fatalf("reload claimed reconciliation case: %v", err)
+	}
+	reconciliationAttempt := OutboundBroadcastAttempt{
+		ID: uuid.New(), SignedTransactionIntentID: intent.ID,
+		WithdrawalID: withdrawal.ID, BlockchainID: fixture.BlockchainID,
+		AttemptNumber: 2, AttemptToken: uuid.New(),
+		WithdrawalFencingToken:     withdrawalFence,
+		ReconciliationCaseID:       &reconciliation.ID,
+		ReconciliationFencingToken: &claimedReconciliation.LeaseFencingToken,
+		Provider:                   "evm-json-rpc-primary", WorkerID: "reconciler-a",
+		Status:      OutboundBroadcastAttemptStatusStarted,
+		SafeContext: datatypes.JSON([]byte(`{"exact_persisted_bytes":true}`)),
+		StartedAt:   time.Now().UTC(),
+	}
+	if err := db.Omit(clause.Associations).Create(&reconciliationAttempt).Error; err != nil {
+		t.Fatalf("persist reconciliation-owned exact-intent rebroadcast: %v", err)
+	}
+	staleReconciliationAttempt := reconciliationAttempt
+	staleReconciliationAttempt.ID = uuid.New()
+	staleReconciliationAttempt.AttemptNumber = 3
+	staleReconciliationAttempt.AttemptToken = uuid.New()
+	staleFence := claimedReconciliation.LeaseFencingToken + 1
+	staleReconciliationAttempt.ReconciliationFencingToken = &staleFence
+	if err := db.Omit(clause.Associations).Create(&staleReconciliationAttempt).Error; err == nil ||
+		!strings.Contains(err.Error(), "stale") {
+		t.Fatalf("stale reconciliation attempt error = %v, want fenced rejection", err)
+	}
+	wrongOwnerAttempt := reconciliationAttempt
+	wrongOwnerAttempt.ID = uuid.New()
+	wrongOwnerAttempt.AttemptNumber = 3
+	wrongOwnerAttempt.AttemptToken = uuid.New()
+	wrongOwnerAttempt.WorkerID = "reconciler-b"
+	if err := db.Omit(clause.Associations).Create(&wrongOwnerAttempt).Error; err == nil ||
+		!strings.Contains(err.Error(), "stale") {
+		t.Fatalf("wrong-owner reconciliation attempt error = %v, want fenced rejection", err)
+	}
+	if err := db.Model(&OutboundReconciliationCase{}).Where("id = ?", reconciliation.ID).
+		Update("lease_owner", "reconciler-b").Error; err == nil || !strings.Contains(err.Error(), "ownership") {
+		t.Fatalf("reconciliation lease theft error = %v, want fenced ownership rejection", err)
+	}
+
+	attentionAt := time.Now().UTC()
+	if err := db.Model(&OutboundReconciliationCase{}).Where("id = ?", reconciliation.ID).Updates(map[string]any{
+		"status":                 OutboundReconciliationStatusOperatorAttention,
+		"lease_owner":            nil,
+		"lease_acquired_at":      nil,
+		"lease_expires_at":       nil,
+		"attention_reason_code":  "provider_and_node_disagree",
+		"attention_requested_at": attentionAt,
+		"updated_at":             attentionAt,
+	}).Error; err != nil {
+		t.Fatalf("escalate reconciliation to operator attention: %v", err)
+	}
+	resolutionAuditID := testutil.CreateOutboundAudit(t, db, "outbound.reconciliation.resolve")
+	resolvedAt := time.Now().UTC()
+	if err := db.Model(&OutboundReconciliationCase{}).Where("id = ?", reconciliation.ID).Updates(map[string]any{
+		"status":                    OutboundReconciliationStatusResolved,
+		"resolution_code":           "transaction_observed_pending",
+		"resolution_actor_id":       "operator@example.test",
+		"resolution_audit_event_id": resolutionAuditID,
+		"resolved_at":               resolvedAt,
+		"updated_at":                resolvedAt,
+	}).Error; err != nil {
+		t.Fatalf("resolve operator attention with audit: %v", err)
+	}
+	if err := db.Model(&OutboundReconciliationCase{}).Where("id = ?", reconciliation.ID).
+		Update("safe_context", datatypes.JSON([]byte(`{"changed":true}`))).Error; err == nil || !strings.Contains(err.Error(), "terminal") {
+		t.Fatalf("terminal reconciliation mutation error = %v, want immutable rejection", err)
+	}
+}
+
+func outboundTimePtr(value time.Time) *time.Time { return &value }

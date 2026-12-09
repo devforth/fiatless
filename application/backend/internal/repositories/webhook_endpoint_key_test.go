@@ -50,7 +50,7 @@ func webhookCallAs(t *testing.T, router *routes.Router, keyID, method, target, b
 func TestARegistrationAgainReturnsNoSecretAndEachChangeNamesItsKey(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	router := newWebhookAPIRouter(t, runtimeRoleDB(t, db), webhookAPISigningKey)
+	router := newWebhookAPIRouter(t, testutil.RuntimeRoleDB(t, db), webhookAPISigningKey)
 	const url = "https://merchant.example.com/hooks/fiatless"
 
 	status, created := webhookCallAs(t, router, "integrator", http.MethodPost, "/api/v1/webhook-endpoints",

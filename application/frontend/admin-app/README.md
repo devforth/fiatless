@@ -60,8 +60,8 @@ Four scripts outside `npm test`, each against something real:
 | Script | What it proves | Run by |
 |---|---|---|
 | `src/databaseCa.e2e.ts` | The console trusts a database CA only when `DATABASE_URL` names it | `TestTheConsoleTrustsADatabaseCAOnlyWhenItIsNamed` (Go, `internal/config`) |
-| `src/seedRoles.e2e.ts` | An emptied seeded role stays empty across a restart | `TestAnEmptiedSeededRoleStaysEmptyAcrossAConsoleRestart` (Go, `internal/schemaupgrade`) |
-| `src/receive.e2e.ts` | Receive answers each seeded role over HTTP | `TestTheReceiveDoorAnswersEachSeededRoleOverHTTP` (Go, `internal/schemaupgrade`) |
+| `src/seedRoles.e2e.ts` | An emptied seeded role stays empty across a restart | `TestAnEmptiedSeededRoleStaysEmptyAcrossAConsoleRestart` (Go, `internal/schemarules`) |
+| `src/receive.e2e.ts` | Receive answers each seeded role over HTTP | `TestTheReceiveDoorAnswersEachSeededRoleOverHTTP` (Go, `internal/schemarules`) |
 | `src/assistant.e2e.ts` | The assistant per role and under prompt injection, against the image | `npm run e2e:assistant` |
 
 `npm run e2e:database` runs the three Go tests ([console-e2e.sh](../../../.github/ci/console-e2e.sh)) and fails when

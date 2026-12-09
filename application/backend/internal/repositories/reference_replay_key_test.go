@@ -12,6 +12,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
@@ -27,8 +28,8 @@ func bodyClaim(key, body string) repositories.IdempotencyClaim {
 func TestAKeyAReferenceReplayAnsweredRefusesAnotherBody(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
-	store := newExternalStore(t, runtimeRoleDB(t, db), fixture.NetworkID)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	store := repositoriestest.NewExternalStore(t, testutil.RuntimeRoleDB(t, db), fixture.NetworkID)
 	ctx := context.Background()
 
 	first, err := store.CreateQueuedWithdrawal(ctx, bodyClaim("k-original", "body-1"),
@@ -68,8 +69,8 @@ func TestAKeyAReferenceReplayAnsweredRefusesAnotherBody(t *testing.T) {
 func TestTheIdempotencyMatrixOnThePerCallKey(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
-	store := newExternalStore(t, runtimeRoleDB(t, db), fixture.NetworkID)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	store := repositoriestest.NewExternalStore(t, testutil.RuntimeRoleDB(t, db), fixture.NetworkID)
 	ctx := context.Background()
 	payout := func(key, externalID, by string) (repositories.StoredCommandResponse, error) {
 		// external_id is part of the canonical body, the caller is not.
@@ -104,17 +105,17 @@ func TestTheIdempotencyMatrixOnThePerCallKey(t *testing.T) {
 func TestTheKeyThatLostAReferenceRaceKeepsTheWinnersAnswer(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	ctx := context.Background()
 
 	holder := db.Begin()
 	t.Cleanup(func() { holder.Rollback() })
-	first, err := newExternalStore(t, holder, fixture.NetworkID).CreateQueuedWithdrawal(ctx,
+	first, err := repositoriestest.NewExternalStore(t, holder, fixture.NetworkID).CreateQueuedWithdrawal(ctx,
 		bodyClaim("k-winner", "body-1"), referencedPayout(fixture.AssetID, "order-race"))
 	if err != nil {
 		t.Fatalf("the held create: %v", err)
 	}
-	store := newExternalStore(t, db, fixture.NetworkID)
+	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	lost := make(chan error, 1)
 	var loser repositories.StoredCommandResponse
 	go func() {
@@ -151,8 +152,8 @@ func TestTheKeyThatLostAReferenceRaceKeepsTheWinnersAnswer(t *testing.T) {
 func TestAConsoleRetryAfterItsKeyExpiredReplaysThePayout(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
-	store := newExternalStore(t, db, fixture.NetworkID)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	ctx := context.Background()
 	submission := uuid.NewString()
 	console := referencedPayout(fixture.AssetID, "console:"+submission)

@@ -27,7 +27,7 @@ func TestGetTransactionLeavesOutAPayoutWhoseTransactionFailedOnChain(t *testing.
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
-			fixture := seedOutboundAssetFixture(t, db)
+			fixture := testutil.SeedOutboundAssetFixture(t, db)
 			policyID, policyVersion := seedAmountsConfirmationPolicy(t, db, fixture.BlockchainID)
 			transactionID := seedAmountsTransaction(t, db, fixture.BlockchainID, policyID, policyVersion, "0xpayout")
 			seedTransactionRole(t, db, fixture.BlockchainID, transactionID, "withdrawal")
@@ -60,11 +60,11 @@ func TestGetTransactionLeavesOutAPayoutWhoseTransactionFailedOnChain(t *testing.
 
 // Linked the way EVM settlement links it: confirming, not yet settled.
 func seedConfirmingWithdrawal(
-	t *testing.T, db *gorm.DB, fixture outboundAssetFixture, amount string, transactionID uuid.UUID, txHash string,
+	t *testing.T, db *gorm.DB, fixture testutil.OutboundAssetFixture, amount string, transactionID uuid.UUID, txHash string,
 ) {
 	t.Helper()
-	withdrawal := createOutboundWithdrawal(t, db, fixture, fixture.TokenAssetID, amount)
-	claimOutboundWithdrawal(t, db, withdrawal.ID, "amounts-fixture")
+	withdrawal := testutil.CreateOutboundWithdrawal(t, db, fixture, fixture.TokenAssetID, amount)
+	testutil.ClaimOutboundWithdrawal(t, db, withdrawal.ID, "amounts-fixture")
 	now := time.Now().UTC()
 	testutil.MustExec(t, db, `
 		UPDATE withdrawals

@@ -121,9 +121,11 @@ var (
 		"internal/treasurycustody/evaluate.go":     2,
 
 		// Test support.
-		"internal/testutil/custody_totals.go":  2,
-		"internal/testutil/payout_transfer.go": 1,
-		"internal/testutil/webhook_order.go":   2,
+		"internal/testutil/custody_totals.go":   2,
+		"internal/testutil/outbound.go":         5,
+		"internal/testutil/payout_transfer.go":  1,
+		"internal/testutil/webhook_order.go":    2,
+		"internal/testutil/withdrawal_kinds.go": 2, // every kind, as the schema's tests write them
 	}
 
 	// A merchant's readers: each names kind = 'payout'.
@@ -156,6 +158,7 @@ var (
 		"internal/depositrecon/recon.go":                        1, // wallet.deposit_credited and wallet.deposit_credit_reversed
 		"internal/ops/reorg_case.go":                            1, // payout.failed again only once announced
 		"internal/repositories/webhook_deliveries.go":           1, // an endpoint's test event
+		"internal/testutil/webhook_fixture.go":                  1, // test support: an event over a random aggregate
 	}
 
 	// The console's statements per source file, an AdminForth resource over the table counted as one.

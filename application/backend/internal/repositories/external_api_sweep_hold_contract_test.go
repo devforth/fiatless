@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -12,13 +13,13 @@ import (
 func TestExternalAPIWalletBalancesIncludeOnlyActiveSweepFeeHolds(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedOutboundAssetFixture(t, db)
-	store := newExternalStore(t, db, fixture.BlockchainID)
+	fixture := testutil.SeedOutboundAssetFixture(t, db)
+	store := repositoriestest.NewExternalStore(t, db, fixture.BlockchainID)
 	seedBalanceWallet(
 		t, db, fixture.BlockchainID, fixture.NativeAssetID,
 	)
-	account := createOutboundAccount(t, db, fixture, fixture.NativeAssetID)
-	creditOutboundAccount(t, db, account, testutil.MustParseExactAmount("10"))
+	account := testutil.CreateOutboundAccount(t, db, fixture, fixture.NativeAssetID)
+	testutil.CreditOutboundAccount(t, db, account, testutil.MustParseExactAmount("10"))
 
 	// Replaces the real view so this test pins only the Go query contract.
 	if err := db.Exec("DROP VIEW active_ledger_holds").Error; err != nil {

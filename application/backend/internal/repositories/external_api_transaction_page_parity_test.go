@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
@@ -11,8 +12,8 @@ import (
 func TestExternalAPIFeeEffectOnADepositWalletIsNotMovement(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedOutboundAssetFixture(t, db)
-	store := newExternalStore(t, db, fixture.BlockchainID)
+	fixture := testutil.SeedOutboundAssetFixture(t, db)
+	store := repositoriestest.NewExternalStore(t, db, fixture.BlockchainID)
 	policyID, policyVersion := seedAmountsConfirmationPolicy(t, db, fixture.BlockchainID)
 	walletID := seedActiveDepositWallet(
 		t, db, fixture.BlockchainID, "0x2222222222222222222222222222222222222222")

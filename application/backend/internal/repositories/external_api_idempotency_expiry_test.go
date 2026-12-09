@@ -12,6 +12,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -22,10 +23,10 @@ import (
 func TestExternalAPIIdempotencyReuseStartsAtDatabaseExpiry(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
-	store := newExternalStore(t, db, fixture.NetworkID)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	key := "wallet-expiry-" + uuid.NewString()
-	firstClaim := externalClaim(key)
+	firstClaim := repositoriestest.ExternalClaim(key)
 	firstParams := repositories.CreateDepositWalletParams{
 		NetworkID: fixture.NetworkID, ExternalID: "before-expiry",
 		AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "bootstrap-key",
@@ -128,10 +129,10 @@ func TestExternalAPIIdempotencyReuseStartsAtDatabaseExpiry(t *testing.T) {
 func TestExternalAPIIdempotencyExpiryReplacementRollsBackAtomically(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
-	store := newExternalStore(t, db, fixture.NetworkID)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	key := "wallet-expiry-rollback-" + uuid.NewString()
-	firstClaim := externalClaim(key)
+	firstClaim := repositoriestest.ExternalClaim(key)
 	firstParams := repositories.CreateDepositWalletParams{
 		NetworkID: fixture.NetworkID, ExternalID: "rollback-old",
 		AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "bootstrap-key",
@@ -199,10 +200,10 @@ func TestExternalAPIIdempotencyExpiryReplacementRollsBackAtomically(t *testing.T
 func TestExternalAPIIdempotencyExpiryConcurrentRuntimeReuse(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
-	ownerStore := newExternalStore(t, db, fixture.NetworkID)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	ownerStore := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	key := "wallet-expiry-runtime-" + uuid.NewString()
-	firstClaim := externalClaim(key)
+	firstClaim := repositoriestest.ExternalClaim(key)
 	firstParams := repositories.CreateDepositWalletParams{
 		NetworkID: fixture.NetworkID, ExternalID: "runtime-old",
 		AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "bootstrap-key",
@@ -240,7 +241,7 @@ func TestExternalAPIIdempotencyExpiryConcurrentRuntimeReuse(t *testing.T) {
 	if currentUser != testutil.PostgresRuntimeRole {
 		t.Fatalf("database identity = %q, want %q", currentUser, testutil.PostgresRuntimeRole)
 	}
-	runtimeStore := newExternalStore(t, runtimeDB, fixture.NetworkID)
+	runtimeStore := repositoriestest.NewExternalStore(t, runtimeDB, fixture.NetworkID)
 
 	secondClaim := firstClaim
 	secondClaim.RequestHash = sha256.Sum256([]byte("concurrent runtime generation"))

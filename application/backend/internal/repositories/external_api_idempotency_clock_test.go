@@ -8,6 +8,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -17,8 +18,8 @@ import (
 func TestANewAddressAndPayoutAreStampedByTheDatabaseClock(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
-	outer := runtimeRoleDB(t, db).Begin()
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	outer := testutil.RuntimeRoleDB(t, db).Begin()
 	defer outer.Rollback()
 	var started time.Time
 	if err := outer.Raw("SELECT CURRENT_TIMESTAMP").Scan(&started).Error; err != nil {
@@ -27,9 +28,9 @@ func TestANewAddressAndPayoutAreStampedByTheDatabaseClock(t *testing.T) {
 	// The process clock moves on; the transaction's database time does not.
 	testutil.MustExec(t, outer, "SELECT pg_sleep(0.05)")
 
-	store := newExternalStore(t, outer, fixture.NetworkID)
+	store := repositoriestest.NewExternalStore(t, outer, fixture.NetworkID)
 	key := uuid.NewString()
-	wallet, err := store.CreateDepositWallet(context.Background(), externalClaim("clock-wallet-"+key),
+	wallet, err := store.CreateDepositWallet(context.Background(), repositoriestest.ExternalClaim("clock-wallet-"+key),
 		repositories.CreateDepositWalletParams{
 			NetworkID: fixture.NetworkID, ExternalID: "clock-" + key,
 			AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "bootstrap-key",
@@ -37,7 +38,7 @@ func TestANewAddressAndPayoutAreStampedByTheDatabaseClock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create wallet: %v", err)
 	}
-	payout, err := store.CreateQueuedWithdrawal(context.Background(), externalClaim("clock-payout-"+key),
+	payout, err := store.CreateQueuedWithdrawal(context.Background(), repositoriestest.ExternalClaim("clock-payout-"+key),
 		repositories.CreateWithdrawalParams{
 			ExternalID: testutil.NewExternalID(),
 			AssetID:    fixture.AssetID, Amount: testutil.MustParseExactAmount("0.1"),
@@ -98,8 +99,8 @@ func TestANewAddressAndPayoutAreStampedByTheDatabaseClock(t *testing.T) {
 func TestExternalAPIIdempotencyExpiryIsStampedByTheDatabaseClock(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
-	store := newExternalStore(t, db, fixture.NetworkID)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 
 	for name, skew := range map[string]time.Duration{
 		"process clock three days slow": -72 * time.Hour,
@@ -107,7 +108,7 @@ func TestExternalAPIIdempotencyExpiryIsStampedByTheDatabaseClock(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			key := "clock-" + uuid.NewString()
-			claim := externalClaim(key)
+			claim := repositoriestest.ExternalClaim(key)
 			claim.ExpiresAt = time.Now().UTC().Add(24*time.Hour + skew)
 			params := repositories.CreateDepositWalletParams{
 				NetworkID: fixture.NetworkID, ExternalID: "skew-" + key,

@@ -519,3 +519,11 @@ func (c *FakeEVMChain) filterLogs(raw json.RawMessage) (any, *fakeRPCError) {
 	}
 	return matched, nil
 }
+
+func EVMAddressTopic(address string) string {
+	return "0x" + strings.Repeat("0", 24) + strings.ToLower(address[2:])
+}
+
+func EVMUint256Word(value string) string {
+	return "0x" + strings.Repeat("0", 64-len(value)) + strings.ToLower(value)
+}

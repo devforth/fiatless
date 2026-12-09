@@ -8,6 +8,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -19,13 +20,13 @@ import (
 func TestExternalAPIRuntimeAssetCapabilitiesFailClosedForEveryStandard(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
 	assets := seedRuntimeCapabilityStandards(t, db, fixture)
 
 	store, err := repositories.NewExternalAPIStore(
 		repositories.NewSQLBlockchainRepository(db),
 		[]uuid.UUID{fixture.NetworkID},
-		testAddressSources(map[uuid.UUID]string{fixture.NetworkID: "evm_hex"}),
+		repositoriestest.AddressSources(map[uuid.UUID]string{fixture.NetworkID: "evm_hex"}),
 		[]repositories.RuntimeAssetCapability{
 			{
 				NetworkID: fixture.NetworkID, Standard: models.AssetStandardNative,
@@ -73,7 +74,7 @@ func TestExternalAPIRuntimeAssetCapabilitiesFailClosedForEveryStandard(t *testin
 		before := commandArtifactCounts(t, db)
 		_, err := store.CreateDepositWallet(
 			context.Background(),
-			externalClaim("runtime-rejected-wallet-"+string(standard)+"-"+uuid.NewString()),
+			repositoriestest.ExternalClaim("runtime-rejected-wallet-"+string(standard)+"-"+uuid.NewString()),
 			repositories.CreateDepositWalletParams{
 				NetworkID: fixture.NetworkID, ExternalID: "runtime-rejected-" + string(standard),
 				AssetIDs: []uuid.UUID{assetID}, RequestedBy: "runtime-capability-test",
@@ -87,7 +88,7 @@ func TestExternalAPIRuntimeAssetCapabilitiesFailClosedForEveryStandard(t *testin
 		before = commandArtifactCounts(t, db)
 		_, err = store.CreateQueuedWithdrawal(
 			context.Background(),
-			externalClaim("runtime-rejected-withdrawal-"+string(standard)+"-"+uuid.NewString()),
+			repositoriestest.ExternalClaim("runtime-rejected-withdrawal-"+string(standard)+"-"+uuid.NewString()),
 			repositories.CreateWithdrawalParams{
 				ExternalID: testutil.NewExternalID(),
 				AssetID:    assetID, Amount: testutil.MustParseExactAmount("1"),
@@ -105,7 +106,7 @@ func TestExternalAPIRuntimeAssetCapabilitiesFailClosedForEveryStandard(t *testin
 	before := commandArtifactCounts(t, db)
 	_, err = store.CreateDepositWallet(
 		context.Background(),
-		externalClaim("runtime-empty-assets-"+uuid.NewString()),
+		repositoriestest.ExternalClaim("runtime-empty-assets-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
 			NetworkID: fixture.NetworkID, ExternalID: "empty-assets",
 			RequestedBy: "runtime-capability-test",
@@ -120,7 +121,7 @@ func TestExternalAPIRuntimeAssetCapabilitiesFailClosedForEveryStandard(t *testin
 func TestExternalAPIRuntimeDisablePreservesCompletedIdempotencyReplay(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
 	runtime := []repositories.RuntimeAssetCapability{{
 		NetworkID: fixture.NetworkID, Standard: models.AssetStandardNative,
 		DepositEnabled: true, WithdrawalEnabled: true,
@@ -128,14 +129,14 @@ func TestExternalAPIRuntimeDisablePreservesCompletedIdempotencyReplay(t *testing
 	enabled, err := repositories.NewExternalAPIStore(
 		repositories.NewSQLBlockchainRepository(db),
 		[]uuid.UUID{fixture.NetworkID},
-		testAddressSources(map[uuid.UUID]string{fixture.NetworkID: "evm_hex"}),
+		repositoriestest.AddressSources(map[uuid.UUID]string{fixture.NetworkID: "evm_hex"}),
 		runtime,
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	walletClaim := externalClaim("runtime-disable-wallet-" + uuid.NewString())
+	walletClaim := repositoriestest.ExternalClaim("runtime-disable-wallet-" + uuid.NewString())
 	walletParams := repositories.CreateDepositWalletParams{
 		NetworkID: fixture.NetworkID, ExternalID: "runtime-disable-replay",
 		AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "runtime-capability-test",
@@ -147,7 +148,7 @@ func TestExternalAPIRuntimeDisablePreservesCompletedIdempotencyReplay(t *testing
 		t.Fatalf("create wallet before runtime disable: %v", err)
 	}
 
-	withdrawalClaim := externalClaim("runtime-disable-withdrawal-" + uuid.NewString())
+	withdrawalClaim := repositoriestest.ExternalClaim("runtime-disable-withdrawal-" + uuid.NewString())
 	withdrawalParams := repositories.CreateWithdrawalParams{
 		ExternalID: testutil.NewExternalID(),
 		AssetID:    fixture.AssetID, Amount: testutil.MustParseExactAmount("1"),
@@ -166,7 +167,7 @@ func TestExternalAPIRuntimeDisablePreservesCompletedIdempotencyReplay(t *testing
 	disabled, err := repositories.NewExternalAPIStore(
 		repositories.NewSQLBlockchainRepository(db),
 		[]uuid.UUID{fixture.NetworkID},
-		testAddressSources(map[uuid.UUID]string{fixture.NetworkID: "evm_hex"}),
+		repositoriestest.AddressSources(map[uuid.UUID]string{fixture.NetworkID: "evm_hex"}),
 		nil,
 	)
 	if err != nil {
@@ -191,7 +192,7 @@ func TestExternalAPIRuntimeDisablePreservesCompletedIdempotencyReplay(t *testing
 func TestExternalAPITakesAnAssetALaterListingMoved(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
 
 	if err := db.Exec(`
 		INSERT INTO asset_allowlist_revisions (
@@ -205,7 +206,7 @@ func TestExternalAPITakesAnAssetALaterListingMoved(t *testing.T) {
 	store, err := repositories.NewExternalAPIStore(
 		repositories.NewSQLBlockchainRepository(db),
 		[]uuid.UUID{fixture.NetworkID},
-		testAddressSources(map[uuid.UUID]string{fixture.NetworkID: "evm_hex"}),
+		repositoriestest.AddressSources(map[uuid.UUID]string{fixture.NetworkID: "evm_hex"}),
 		[]repositories.RuntimeAssetCapability{{
 			NetworkID: fixture.NetworkID, Standard: models.AssetStandardNative,
 			DepositEnabled: true, WithdrawalEnabled: true,
@@ -217,7 +218,7 @@ func TestExternalAPITakesAnAssetALaterListingMoved(t *testing.T) {
 
 	_, err = store.CreateDepositWallet(
 		context.Background(),
-		externalClaim("listed-revision-wallet-"+uuid.NewString()),
+		repositoriestest.ExternalClaim("listed-revision-wallet-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
 			NetworkID: fixture.NetworkID, ExternalID: "listed-revision",
 			AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "revision-gate-test",
@@ -227,7 +228,7 @@ func TestExternalAPITakesAnAssetALaterListingMoved(t *testing.T) {
 	}
 	_, err = store.CreateQueuedWithdrawal(
 		context.Background(),
-		externalClaim("listed-revision-withdrawal-"+uuid.NewString()),
+		repositoriestest.ExternalClaim("listed-revision-withdrawal-"+uuid.NewString()),
 		repositories.CreateWithdrawalParams{
 			ExternalID: testutil.NewExternalID(),
 			AssetID:    fixture.AssetID, Amount: testutil.MustParseExactAmount("1"),
@@ -243,7 +244,7 @@ func TestExternalAPITakesAnAssetALaterListingMoved(t *testing.T) {
 func seedRuntimeCapabilityStandards(
 	t *testing.T,
 	db *gorm.DB,
-	fixture externalAssetFixture,
+	fixture testutil.ExternalAssetFixture,
 ) map[models.AssetStandard]uuid.UUID {
 	t.Helper()
 	assets := map[models.AssetStandard]uuid.UUID{
@@ -348,7 +349,7 @@ func approveXRPLIssuerForFixture(
 func TestThePublishedSweepCapabilityIsAssetExactNotStandardExact(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
 
 	const policedKey = "runtime-test:policed-erc20"
 	const unpolicedKey = "runtime-test:unpoliced-erc20"
@@ -359,7 +360,7 @@ func TestThePublishedSweepCapabilityIsAssetExactNotStandardExact(t *testing.T) {
 	store, err := repositories.NewExternalAPIStore(
 		repositories.NewSQLBlockchainRepository(db),
 		[]uuid.UUID{fixture.NetworkID},
-		testAddressSources(map[uuid.UUID]string{fixture.NetworkID: "evm_hex"}),
+		repositoriestest.AddressSources(map[uuid.UUID]string{fixture.NetworkID: "evm_hex"}),
 		[]repositories.RuntimeAssetCapability{{
 			NetworkID: fixture.NetworkID, Standard: models.AssetStandardEVMERC20,
 			DepositEnabled: true, WithdrawalEnabled: true,
@@ -408,7 +409,7 @@ func TestThePublishedSweepCapabilityIsAssetExactNotStandardExact(t *testing.T) {
 }
 
 func seedSweepEnabledERC20(
-	t *testing.T, db *gorm.DB, fixture externalAssetFixture, assetKey string,
+	t *testing.T, db *gorm.DB, fixture testutil.ExternalAssetFixture, assetKey string,
 ) {
 	t.Helper()
 	assetID := uuid.New()

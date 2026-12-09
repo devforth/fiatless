@@ -8,6 +8,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -17,10 +18,10 @@ import (
 func TestABitcoinPayoutBelowItsDestinationsDustLimitIsRefusedAtCreation(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
-	store := newExternalStore(t, db, fixture.NetworkID)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	create := func(destination string, sats int) error {
-		_, err := store.CreateQueuedWithdrawal(context.Background(), externalClaim("dust-"+uuid.NewString()),
+		_, err := store.CreateQueuedWithdrawal(context.Background(), repositoriestest.ExternalClaim("dust-"+uuid.NewString()),
 			repositories.CreateWithdrawalParams{
 				ExternalID: testutil.NewExternalID(),
 				AssetID:    fixture.AssetID, Amount: testutil.MustParseExactAmount(fmt.Sprintf("0.%08d", sats)),

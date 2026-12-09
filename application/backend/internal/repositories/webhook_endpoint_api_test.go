@@ -12,6 +12,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/apiauth"
 	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
 	"github.com/devforth/fiatless/application/backend/internal/reqctx"
 	"github.com/devforth/fiatless/application/backend/internal/routes"
 	"github.com/devforth/fiatless/application/backend/internal/routes/publicapi"
@@ -28,7 +29,7 @@ func newWebhookAPIRouter(t *testing.T, db *gorm.DB, signingKey string) *routes.R
 	t.Helper()
 	router := routes.NewRouter()
 	publicapi.NewHandler(
-		newExternalStore(t, db),
+		repositoriestest.NewExternalStore(t, db),
 		config.WebhookConfig{SigningKey: signingKey},
 	).Register(router)
 	return router

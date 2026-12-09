@@ -9,6 +9,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -21,8 +22,8 @@ import (
 func TestExternalAPITransactionAmountsSignCreditsAndDebits(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedOutboundAssetFixture(t, db)
-	store := newExternalStore(t, db, fixture.BlockchainID)
+	fixture := testutil.SeedOutboundAssetFixture(t, db)
+	store := repositoriestest.NewExternalStore(t, db, fixture.BlockchainID)
 	policyID, policyVersion := seedAmountsConfirmationPolicy(t, db, fixture.BlockchainID)
 
 	walletID := seedActiveDepositWallet(
@@ -79,9 +80,9 @@ func TestExternalAPITransactionAmountsSignCreditsAndDebits(t *testing.T) {
 		})
 	}
 	// A payout into a customer address pays that address but no customer: the treasury sent it.
-	assertTransactionWallets(t, db, depositTx, customerWallet(t, db, walletID, fixture.TokenAssetID, "100.5"))
-	assertTransactionWallets(t, db, withdrawalTx)
-	assertTransactionWallets(t, db, selfTx)
+	repositoriestest.AssertTransactionWallets(t, db, depositTx, repositoriestest.CustomerWallet(t, db, walletID, fixture.TokenAssetID, "100.5"))
+	repositoriestest.AssertTransactionWallets(t, db, withdrawalTx)
+	repositoriestest.AssertTransactionWallets(t, db, selfTx)
 
 	records, err := store.ListTransactions(t.Context(),
 		repositories.TransactionListQuery{Limit: 10})
@@ -199,8 +200,8 @@ func TestExternalAPIReadsATransactionToTenThousandCustomersOnce(t *testing.T) {
 		t.Skip("seeds 10,000 customers")
 	}
 	db := testutil.NewPostgresDB(t)
-	fixture := seedOutboundAssetFixture(t, db)
-	store := newExternalStore(t, db, fixture.BlockchainID)
+	fixture := testutil.SeedOutboundAssetFixture(t, db)
+	store := repositoriestest.NewExternalStore(t, db, fixture.BlockchainID)
 	policyID, policyVersion := seedAmountsConfirmationPolicy(t, db, fixture.BlockchainID)
 	first := seedActiveDepositWallet(t, db, fixture.BlockchainID, "0x1111111111111111111111111111111111111111")
 	testutil.MustExec(t, db, `ANALYZE`)
@@ -257,8 +258,8 @@ func TestExternalAPIReadsATransactionToTenThousandCustomersOnce(t *testing.T) {
 func TestExternalAPIRevertedWithdrawalMovesNothing(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedOutboundAssetFixture(t, db)
-	store := newExternalStore(t, db, fixture.BlockchainID)
+	fixture := testutil.SeedOutboundAssetFixture(t, db)
+	store := repositoriestest.NewExternalStore(t, db, fixture.BlockchainID)
 	policyID, policyVersion := seedAmountsConfirmationPolicy(t, db, fixture.BlockchainID)
 
 	transactionID := seedAmountsTransaction(t, db, fixture.BlockchainID, policyID, policyVersion, "0xreverted")
@@ -413,15 +414,15 @@ func seedTransactionRole(t *testing.T, db *gorm.DB, blockchainID, transactionID 
 func seedConfirmedWithdrawal(
 	t *testing.T,
 	db *gorm.DB,
-	fixture outboundAssetFixture,
+	fixture testutil.OutboundAssetFixture,
 	assetID uuid.UUID,
 	amount string,
 	transactionID uuid.UUID,
 	txHash string,
 ) uuid.UUID {
 	t.Helper()
-	withdrawal := createOutboundWithdrawal(t, db, fixture, assetID, amount)
-	claimOutboundWithdrawal(t, db, withdrawal.ID, "amounts-fixture")
+	withdrawal := testutil.CreateOutboundWithdrawal(t, db, fixture, assetID, amount)
+	testutil.ClaimOutboundWithdrawal(t, db, withdrawal.ID, "amounts-fixture")
 	now := time.Now().UTC()
 	if err := db.Exec(`
 		UPDATE withdrawals

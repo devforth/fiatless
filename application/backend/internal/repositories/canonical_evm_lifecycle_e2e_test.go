@@ -17,6 +17,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/apiauth"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical/canonicaltest"
 	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/config"
@@ -24,6 +25,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
 	historyevm "github.com/devforth/fiatless/application/backend/internal/historybackfill/evm"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
 	"github.com/devforth/fiatless/application/backend/internal/reqctx"
 	"github.com/devforth/fiatless/application/backend/internal/routes"
 	"github.com/devforth/fiatless/application/backend/internal/routes/publicapi"
@@ -188,7 +190,7 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 	t.Parallel()
 	ctx := context.Background()
 	db := testutil.NewPostgresDB(t)
-	network := newCanonicalWriterNetwork(t, db, "evm-lifecycle")
+	network := canonicaltest.NewNetwork(t, db, "evm-lifecycle")
 	const frozenH int64 = 100
 
 	controlledAddress := "0x" + strings.Repeat("a1", 20)
@@ -197,13 +199,13 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 	if err := db.Exec(
 		`UPDATE chain_blocks SET block_hash = ?, parent_hash = ?, block_time = ? WHERE id = ?`,
 		node.header.Hash().Hex(), node.header.ParentHash.Hex(),
-		time.Unix(int64(node.header.Time), 0).UTC(), network.blockID,
+		time.Unix(int64(node.header.Time), 0).UTC(), network.BlockID,
 	).Error; err != nil {
 		t.Fatalf("adopt the node header as the lifecycle anchor: %v", err)
 	}
 
 	var anchor models.ChainBlock
-	if err := db.First(&anchor, "id = ?", network.blockID).Error; err != nil {
+	if err := db.First(&anchor, "id = ?", network.BlockID).Error; err != nil {
 		t.Fatalf("load lifecycle anchor: %v", err)
 	}
 	if anchor.BlockHash == nil || anchor.ParentHash == nil || anchor.BlockTime == nil ||
@@ -213,18 +215,18 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 
 	controlled := controlledAddress
 	external := "0x" + strings.Repeat("b2", 20)
-	wallet := network.seedWallet(t, controlled, false)
-	seedLifecycleDeposit(t, db, network, wallet.walletID, controlled)
+	wallet := network.SeedWallet(t, controlled, false)
+	seedLifecycleDeposit(t, db, network, wallet.WalletID, controlled)
 
 	writer, err := canonical.NewWriter(
 		db,
-		canonical.WithAddressMode(network.blockchainID, canonical.AddressCaseInsensitive),
+		canonical.WithAddressMode(network.BlockchainID, canonical.AddressCaseInsensitive),
 	)
 	if err != nil {
 		t.Fatalf("construct lifecycle canonical writer: %v", err)
 	}
 	decoder, err := chainevm.NewDecoder(chainevm.Asset{
-		ChainAssetID: network.assetID,
+		ChainAssetID: network.AssetID,
 		Decimals:     18,
 	}, nil)
 	if err != nil {
@@ -249,7 +251,7 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 	}
 	scanner, err := scan.NewScanner[chainevm.Observation](db, scan.Envelopes[chainevm.Observation](source), decoder, writer, scan.Config{
 		Stream:            chainevm.Stream,
-		BlockchainID:      network.blockchainID,
+		BlockchainID:      network.BlockchainID,
 		AllowlistRevision: 1,
 		Owner:             "evm-lifecycle-scanner",
 		Provider:          "test:geth",
@@ -272,17 +274,17 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 	}
 
 	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(
-		historybackfill.EVMEnrollmentPlan(network.blockchainID, time.Minute, 4),
+		historybackfill.EVMEnrollmentPlan(network.BlockchainID, time.Minute, 4),
 	)
 	if err != nil {
 		t.Fatalf("construct lifecycle activation enqueuer: %v", err)
 	}
-	testutil.SetCreationFloor(t, db, wallet.walletID)
-	if enrolled, err := enqueuer.EnqueueExistingWallets(ctx, db, []uuid.UUID{network.blockchainID}, 1); err != nil ||
+	testutil.SetCreationFloor(t, db, wallet.WalletID)
+	if enrolled, err := enqueuer.EnqueueExistingWallets(ctx, db, []uuid.UUID{network.BlockchainID}, 1); err != nil ||
 		enrolled.Processed != 1 {
 		t.Fatalf("enroll the lifecycle wallet and freeze H: %+v, %v", enrolled, err)
 	}
-	assertLifecycleHistoryBoundary(t, db, wallet.walletID, frozenH, *anchor.BlockHash)
+	assertLifecycleHistoryBoundary(t, db, wallet.WalletID, frozenH, *anchor.BlockHash)
 
 	assetLoader, err := historyevm.NewSQLAssetLoader(db)
 	if err != nil {
@@ -294,7 +296,7 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 	if err != nil {
 		t.Fatalf("construct lifecycle canonical node source: %v", err)
 	}
-	adapter, err := historyevm.NewAdapter(network.blockchainID, db, node, canonicalNode, assetLoader)
+	adapter, err := historyevm.NewAdapter(network.BlockchainID, db, node, canonicalNode, assetLoader)
 	if err != nil {
 		t.Fatalf("construct lifecycle history adapter: %v", err)
 	}
@@ -334,7 +336,7 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 	if handled, err := historyWorker.RunOnce(ctx); err != nil || handled {
 		t.Fatalf("completed history replay = handled=%v err=%v", handled, err)
 	}
-	assertLifecycleHistoryCompleted(t, db, wallet.walletID)
+	assertLifecycleHistoryCompleted(t, db, wallet.WalletID)
 
 	// The customer pays the wallet in H+1, after its history: the live scanner records it.
 	txHash := strings.ToLower(node.transaction.Hash().Hex())
@@ -376,7 +378,7 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 	scanTo(frozenH + 1)
 
 	var transaction models.ChainTransaction
-	if err := db.First(&transaction, "blockchain_id = ? AND tx_hash = ?", network.blockchainID, txHash).Error; err != nil {
+	if err := db.First(&transaction, "blockchain_id = ? AND tx_hash = ?", network.BlockchainID, txHash).Error; err != nil {
 		t.Fatalf("load the scanned lifecycle transaction: %v", err)
 	}
 	if transaction.InclusionPosition == nil || *transaction.InclusionPosition != frozenH+1 ||
@@ -389,7 +391,7 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 	if err != nil {
 		t.Fatalf("construct lifecycle confirmation processor: %v", err)
 	}
-	if err := processor.ProcessNext(ctx, network.blockchainID, chainevm.Stream); err != nil {
+	if err := processor.ProcessNext(ctx, network.BlockchainID, chainevm.Stream); err != nil {
 		t.Fatalf("calculate lifecycle confirmation gap at H+1: %v", err)
 	}
 	if err := db.First(&transaction, "id = ?", transaction.ID).Error; err != nil {
@@ -412,7 +414,7 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 		}
 	}
 
-	if err := processor.ProcessNext(ctx, network.blockchainID, chainevm.Stream); err != nil {
+	if err := processor.ProcessNext(ctx, network.BlockchainID, chainevm.Stream); err != nil {
 		t.Fatalf("confirm lifecycle transaction after contiguous live scan: %v", err)
 	}
 	if err := db.First(&transaction, "id = ?", transaction.ID).Error; err != nil {
@@ -425,17 +427,17 @@ func TestCanonicalEVMLifecycleFromAllocationThroughPublicReadModel(t *testing.T)
 		transaction.ProcessedPosition == nil || *transaction.ProcessedPosition != frozenH+14 {
 		t.Fatalf("confirmed lifecycle transaction = %#v", transaction)
 	}
-	if err := processor.ProcessNext(ctx, network.blockchainID, chainevm.Stream); !errors.Is(err, confirmationworker.ErrNoTransaction) {
+	if err := processor.ProcessNext(ctx, network.BlockchainID, chainevm.Stream); !errors.Is(err, confirmationworker.ErrNoTransaction) {
 		t.Fatalf("idle lifecycle confirmation worker = %v", err)
 	}
 	assertLifecyclePostingAndBalance(t, db, network, transaction.ID)
-	assertLifecyclePublicReadModel(t, db, network, wallet.walletID, transaction.ID, txHash)
+	assertLifecyclePublicReadModel(t, db, network, wallet.WalletID, transaction.ID, txHash)
 }
 
 func seedLifecycleDeposit(
 	t *testing.T,
 	db *gorm.DB,
-	network canonicalWriterNetwork,
+	network canonicaltest.Network,
 	walletID uuid.UUID,
 	address string,
 ) {
@@ -444,7 +446,7 @@ func seedLifecycleDeposit(
 	addressType := "evm_hex"
 	if err := db.Omit(clause.Associations).Create(&models.DepositWallet{
 		ID:                walletID,
-		BlockchainID:      network.blockchainID,
+		BlockchainID:      network.BlockchainID,
 		WalletID:          &walletID,
 		ExternalID:        "evm-lifecycle-" + walletID.String(),
 		ActualAddressType: &addressType,
@@ -459,8 +461,8 @@ func seedLifecycleDeposit(
 	}
 	if err := db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
 		DepositWalletID: walletID,
-		BlockchainID:    network.blockchainID,
-		ChainAssetID:    network.assetID,
+		BlockchainID:    network.BlockchainID,
+		ChainAssetID:    network.AssetID,
 		CreatedAt:       now,
 	}).Error; err != nil {
 		t.Fatalf("seed lifecycle requested asset: %v", err)
@@ -542,7 +544,7 @@ func assertLifecyclePostingCount(t *testing.T, db *gorm.DB, want int64) {
 func assertLifecyclePostingAndBalance(
 	t *testing.T,
 	db *gorm.DB,
-	network canonicalWriterNetwork,
+	network canonicaltest.Network,
 	transactionID uuid.UUID,
 ) {
 	t.Helper()
@@ -551,7 +553,7 @@ func assertLifecyclePostingAndBalance(
 		t.Fatal(err)
 	}
 	if len(postings) != 1 ||
-		postings[0].BlockchainID != network.blockchainID || postings[0].ChainAssetID != network.assetID ||
+		postings[0].BlockchainID != network.BlockchainID || postings[0].ChainAssetID != network.AssetID ||
 		postings[0].Direction != models.LedgerPostingDirectionCredit ||
 		postings[0].Amount.String() != "2" ||
 		postings[0].ChainEffectID == nil {
@@ -575,7 +577,7 @@ func assertLifecyclePostingAndBalance(
 		SELECT COALESCE(SUM(CASE WHEN direction = 'credit' THEN amount ELSE -amount END), 0)::text
 		FROM ledger_postings
 		WHERE blockchain_id = ? AND chain_asset_id = ?
-	`, network.blockchainID, network.assetID).Scan(&balance).Error; err != nil {
+	`, network.BlockchainID, network.AssetID).Scan(&balance).Error; err != nil {
 		t.Fatal(err)
 	}
 	if balance != "2" {
@@ -595,13 +597,13 @@ func assertLifecyclePostingAndBalance(
 func assertLifecyclePublicReadModel(
 	t *testing.T,
 	db *gorm.DB,
-	network canonicalWriterNetwork,
+	network canonicaltest.Network,
 	walletID uuid.UUID,
 	transactionID uuid.UUID,
 	txHash string,
 ) {
 	t.Helper()
-	store := newExternalStore(t, db, network.blockchainID)
+	store := repositoriestest.NewExternalStore(t, db, network.BlockchainID)
 	router := routes.NewRouter()
 	publicapi.NewHandler(store, config.WebhookConfig{SigningKey: webhookAPISigningKey}).Register(router)
 
@@ -629,7 +631,7 @@ func assertLifecyclePublicReadModel(
 	balanceRequest := lifecyclePublicAPIRequest(
 		t,
 		http.MethodGet,
-		"/api/v1/balances?network="+network.blockchainID.String(),
+		"/api/v1/balances?network="+network.BlockchainID.String(),
 	)
 	router.ServeHTTP(balanceResponse, balanceRequest)
 	if balanceResponse.Code != http.StatusOK {
@@ -641,16 +643,16 @@ func assertLifecyclePublicReadModel(
 		t.Fatalf("lifecycle balance API document = %#v", balanceDocument)
 	}
 	balance, ok := balances[0].(map[string]any)
-	if !ok || balance["network_id"] != network.blockchainID.String() ||
-		balance["asset_id"] != network.assetID.String() || balance["confirmed"] != "2" ||
+	if !ok || balance["network_id"] != network.BlockchainID.String() ||
+		balance["asset_id"] != network.AssetID.String() || balance["confirmed"] != "2" ||
 		balance["held"] != "0" || balance["available"] != "2" {
 		t.Fatalf("lifecycle exact balance API record = %#v", balances[0])
 	}
 
 	values := url.Values{
 		"wallet_id": {walletID.String()},
-		"network":   {network.blockchainID.String()},
-		"asset":     {network.assetID.String()},
+		"network":   {network.BlockchainID.String()},
+		"asset":     {network.AssetID.String()},
 		"status":    {string(models.ChainTransactionStateConfirmed)},
 		"type":      {"payment"},
 		"tx_hash":   {txHash},
@@ -672,7 +674,7 @@ func assertLifecyclePublicReadModel(
 		t.Fatalf("lifecycle transaction API page = %#v", document)
 	}
 	record, ok := data[0].(map[string]any)
-	if !ok || record["id"] != transactionID.String() || record["network_id"] != network.blockchainID.String() ||
+	if !ok || record["id"] != transactionID.String() || record["network_id"] != network.BlockchainID.String() ||
 		record["tx_hash"] != txHash || record["status"] != "confirmed" {
 		t.Fatalf("lifecycle transaction API record = %#v", data[0])
 	}
@@ -682,7 +684,7 @@ func assertLifecyclePublicReadModel(
 	}
 	credits, _ := record["credits"].([]any)
 	if len(credits) != 1 || credits[0].(map[string]any)["wallet_id"] != walletID.String() ||
-		credits[0].(map[string]any)["asset_id"] != network.assetID.String() || credits[0].(map[string]any)["amount"] != "2" {
+		credits[0].(map[string]any)["asset_id"] != network.AssetID.String() || credits[0].(map[string]any)["amount"] != "2" {
 		t.Fatalf("lifecycle transaction API credits = %#v", record["credits"])
 	}
 	confirmations, ok := record["confirmations"].(map[string]any)

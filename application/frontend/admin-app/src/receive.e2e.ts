@@ -1,4 +1,4 @@
-// Run by TestTheReceiveDoorAnswersEachSeededRoleOverHTTP (backend internal/schemaupgrade) against a real schema as
+// Run by TestTheReceiveDoorAnswersEachSeededRoleOverHTTP (backend internal/schemarules) against a real schema as
 // fiatless_admin, over real HTTP with real sign-ins: the seeded roles as the console's start writes them, each asking for
 // the treasury's address. Outside the npm test glob: it needs that database.
 import http from "node:http";

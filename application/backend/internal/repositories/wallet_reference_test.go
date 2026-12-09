@@ -10,6 +10,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -21,8 +22,8 @@ import (
 func TestAWalletsNetworkAndReferenceReplayItsCreate(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
-	store := newExternalStore(t, db, fixture.NetworkID)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
+	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	ctx := context.Background()
 	create := func(external string, all bool, assets ...uuid.UUID) (repositories.StoredCommandResponse, error) {
 		return store.CreateDepositWallet(ctx, repositories.IdempotencyClaim{}, repositories.CreateDepositWalletParams{
@@ -103,18 +104,18 @@ func TestAWalletsNetworkAndReferenceReplayItsCreate(t *testing.T) {
 func TestACreateThatLostAReferenceRaceAnswersTheWinnersAddress(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	ctx := context.Background()
 	params := repositories.CreateDepositWalletParams{NetworkID: fixture.NetworkID, ExternalID: "order-race",
 		AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "key"}
 
 	holder := db.Begin()
 	t.Cleanup(func() { holder.Rollback() })
-	first, err := newExternalStore(t, holder, fixture.NetworkID).CreateDepositWallet(ctx, repositories.IdempotencyClaim{}, params)
+	first, err := repositoriestest.NewExternalStore(t, holder, fixture.NetworkID).CreateDepositWallet(ctx, repositories.IdempotencyClaim{}, params)
 	if err != nil {
 		t.Fatalf("the held create: %v", err)
 	}
-	store := newExternalStore(t, db, fixture.NetworkID)
+	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	lost := make(chan error, 1)
 	var loser repositories.StoredCommandResponse
 	go func() {

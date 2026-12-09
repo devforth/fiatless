@@ -11,6 +11,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -18,22 +19,16 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-func creationParams(network, asset uuid.UUID, externalID string) repositories.CreateDepositWalletParams {
-	return repositories.CreateDepositWalletParams{
-		NetworkID: network, ExternalID: externalID, AssetIDs: []uuid.UUID{asset}, RequestedBy: "creation-test",
-	}
-}
-
 // A restored database could issue again an index it handed out after its restore point: while a recovery is open no
 // address is issued and nothing is kept, and the same call works once the operator accepts the recovery.
 func TestAWalletIsRefusedWhileARecoveryIsOpenAndCreatedOnceItIsAccepted(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	asset := seedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
+	asset := testutil.SeedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
 	seedCountHead(t, db, asset.NetworkID, 12)
-	store := newExternalStore(t, db, asset.NetworkID)
+	store := repositoriestest.NewExternalStore(t, db, asset.NetworkID)
 	accept := testutil.OpenRecoveryHold(t, db)
-	claim, params := externalClaim("held-"+uuid.NewString()), creationParams(asset.NetworkID, asset.AssetID, "held-customer")
+	claim, params := repositoriestest.ExternalClaim("held-"+uuid.NewString()), repositoriestest.CreationParams(asset.NetworkID, asset.AssetID, "held-customer")
 
 	if created, err := store.CreateDepositWallet(context.Background(), claim, params); !errors.Is(err, repositories.ErrServiceUnavailable) {
 		t.Fatalf("a wallet during an open recovery = %+v, %v; want ErrServiceUnavailable (503)", created, err)
@@ -65,12 +60,12 @@ func TestAWalletIsRefusedWhileARecoveryIsOpenAndCreatedOnceItIsAccepted(t *testi
 func TestAHaltedNetworkIssuesNoAddressUntilItStartsOver(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	asset := seedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
+	asset := testutil.SeedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
 	seedCountHead(t, db, asset.NetworkID, 12)
-	store := newExternalStore(t, db, asset.NetworkID)
+	store := repositoriestest.NewExternalStore(t, db, asset.NetworkID)
 	create := func(customer string) (repositories.StoredCommandResponse, error) {
 		return store.CreateDepositWallet(context.Background(), repositories.IdempotencyClaim{},
-			creationParams(asset.NetworkID, asset.AssetID, customer))
+			repositoriestest.CreationParams(asset.NetworkID, asset.AssetID, customer))
 	}
 	before, err := create("before the halt")
 	if err != nil || before.StatusCode != 201 {
@@ -116,7 +111,7 @@ func TestAHaltedNetworkIssuesNoAddressUntilItStartsOver(t *testing.T) {
 func TestAnAddressIsAnsweredOnlyOnceItsWalletCommitted(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	asset := seedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
+	asset := testutil.SeedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
 	seedCountHead(t, db, asset.NetworkID, 12)
 	issue := testutil.DepositAddresses(asset.NetworkID, "committed-")
 	var address string
@@ -132,13 +127,13 @@ func TestAnAddressIsAnsweredOnlyOnceItsWalletCommitted(t *testing.T) {
 			return created, db.Raw(`SELECT count(*) FROM wallets WHERE address = ?`, created).Row().Scan(&seenInside)
 		}}}
 	store, err := repositories.NewExternalAPIStore(repositories.NewSQLBlockchainRepository(db),
-		[]uuid.UUID{asset.NetworkID}, sources, testRuntimeAssetCapabilities(t, db, []uuid.UUID{asset.NetworkID}))
+		[]uuid.UUID{asset.NetworkID}, sources, repositoriestest.RuntimeAssetCapabilities(t, db, []uuid.UUID{asset.NetworkID}))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	created, err := store.CreateDepositWallet(context.Background(), externalClaim("committed-"+uuid.NewString()),
-		creationParams(asset.NetworkID, asset.AssetID, "committed-customer"))
+	created, err := store.CreateDepositWallet(context.Background(), repositoriestest.ExternalClaim("committed-"+uuid.NewString()),
+		repositoriestest.CreationParams(asset.NetworkID, asset.AssetID, "committed-customer"))
 	if err != nil || created.StatusCode != 201 {
 		t.Fatalf("create the wallet = %+v, %v; want 201", created, err)
 	}
@@ -170,18 +165,18 @@ func TestAnAddressIsAnsweredOnlyOnceItsWalletCommitted(t *testing.T) {
 func TestCreatingAWalletNeverWaitsForTheScannerCheckpoint(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	asset := seedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
+	asset := testutil.SeedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
 	seedCountHead(t, db, asset.NetworkID, 12)
 	now, hash, position := time.Now().UTC(), "0xblock100", int64(100)
 	checkpointID := uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.ChainSyncCheckpoint{
 		ID: checkpointID, BlockchainID: asset.NetworkID, Stream: "live:evm:canonical:v1", NextPosition: 101,
 		LastBlockHash: &hash, AllowlistRevision: 1, ObservedPosition: &position, ObservedHash: &hash,
-		NodeHeadsObservedAt: &now, LastSuccessfulScanAt: &now, ScannerLag: int64Ptr(0),
+		NodeHeadsObservedAt: &now, LastSuccessfulScanAt: &now, ScannerLag: new(int64(0)),
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	store := newExternalStore(t, db, asset.NetworkID)
+	store := repositoriestest.NewExternalStore(t, db, asset.NetworkID)
 	holder := db.Begin()
 	if holder.Error != nil {
 		t.Fatal(holder.Error)
@@ -191,8 +186,8 @@ func TestCreatingAWalletNeverWaitsForTheScannerCheckpoint(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	created, err := store.CreateDepositWallet(ctx, externalClaim("unlocked-"+uuid.NewString()),
-		creationParams(asset.NetworkID, asset.AssetID, "unlocked-customer"))
+	created, err := store.CreateDepositWallet(ctx, repositoriestest.ExternalClaim("unlocked-"+uuid.NewString()),
+		repositoriestest.CreationParams(asset.NetworkID, asset.AssetID, "unlocked-customer"))
 	if err != nil || created.StatusCode != 201 {
 		t.Fatalf("a wallet while the checkpoint is held = %+v, %v; it must not wait for the scanner", created, err)
 	}

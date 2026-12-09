@@ -27,7 +27,7 @@ var familyStreams = map[string]string{
 }
 
 // A provisioned network whose scanner is healthy: a payout of its balance would be admitted.
-func seedTreasuryFloorNetwork(t *testing.T, db *gorm.DB, namespace, reference string, decimals int) outboundAssetFixture {
+func seedTreasuryFloorNetwork(t *testing.T, db *gorm.DB, namespace, reference string, decimals int) testutil.OutboundAssetFixture {
 	t.Helper()
 	coinID, chainID, networkID := uuid.New(), uuid.New(), uuid.New()
 	suffix := networkID.String()[:8]
@@ -53,19 +53,13 @@ func seedTreasuryFloorNetwork(t *testing.T, db *gorm.DB, namespace, reference st
 	}}, "treasury-floor-test"); err != nil {
 		t.Fatalf("provision the %s network: %v", namespace, err)
 	}
-	seedHealthyCheckpoint(t, db, networkID, familyStreams[namespace])
-	fixture := outboundAssetFixture{BlockchainID: networkID}
+	testutil.SeedHealthyCheckpoint(t, db, networkID, familyStreams[namespace])
+	fixture := testutil.OutboundAssetFixture{BlockchainID: networkID}
 	if err := db.Raw(`SELECT id FROM chain_assets WHERE blockchain_id = ? AND standard = 'native'`,
 		networkID).Row().Scan(&fixture.NativeAssetID); err != nil {
 		t.Fatalf("load the native asset: %v", err)
 	}
 	return fixture
-}
-
-func (fixture outboundAssetFixture) credit(t *testing.T, db *gorm.DB, assetID uuid.UUID, amount string) {
-	t.Helper()
-	creditOutboundAccount(t, db, createOutboundAccount(t, db, fixture, assetID),
-		testutil.MustParseExactAmount(amount))
 }
 
 // Read as the API reads it in production.
@@ -115,7 +109,7 @@ func observeReserve(t *testing.T, db *gorm.DB, networkID uuid.UUID, address stri
 	}
 }
 
-func seedXRPLFloorNetwork(t *testing.T, db *gorm.DB) outboundAssetFixture {
+func seedXRPLFloorNetwork(t *testing.T, db *gorm.DB) testutil.OutboundAssetFixture {
 	t.Helper()
 	fixture := seedTreasuryFloorNetwork(t, db, "xrpl", "1", 6)
 	if err := db.Exec(`
@@ -131,7 +125,7 @@ func seedXRPLFloorNetwork(t *testing.T, db *gorm.DB) outboundAssetFixture {
 
 // A deposit account at address and, unless state is "", one payment of 100 XRP into it at its own ledger, its
 // transaction "confirmed" or still "detected" (not yet confirmed); "debited" pays 100 XRP out of it instead.
-func seedXRPLDepositAccount(t *testing.T, db *gorm.DB, fixture outboundAssetFixture, address, state string) {
+func seedXRPLDepositAccount(t *testing.T, db *gorm.DB, fixture testutil.OutboundAssetFixture, address, state string) {
 	t.Helper()
 	walletID, depositID := uuid.New(), uuid.New()
 	testutil.SeedCustodyRoot(t, db, uuid.New(), fixture.BlockchainID, floorTreasuryAddress)
@@ -200,7 +194,7 @@ func TestAvailableXRPLeavesOutEachCreditedDepositAccountsReserve(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedXRPLFloorNetwork(t, db)
-	fixture.credit(t, db, fixture.NativeAssetID, "100")
+	fixture.Credit(t, db, fixture.NativeAssetID, "100")
 	observeTreasuryReserve(t, db, fixture.BlockchainID, 1)
 	requireBalance(t, runtimeBalances(t, db, fixture.BlockchainID)[fixture.NativeAssetID], "100", "88", true)
 
@@ -220,7 +214,7 @@ func TestAvailableXRPLeavesOutTheTreasurysAccountReserve(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedXRPLFloorNetwork(t, db)
-	fixture.credit(t, db, fixture.NativeAssetID, "100")
+	fixture.Credit(t, db, fixture.NativeAssetID, "100")
 
 	requireBalance(t, runtimeBalances(t, db, fixture.BlockchainID)[fixture.NativeAssetID], "100", "0", false)
 
@@ -245,7 +239,7 @@ func TestAvailableSOLLeavesOutTheTreasurysRentExemptMinimum(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedTreasuryFloorNetwork(t, db, "solana", "EtWTRABZaYq6iMfeYKouRu166VU2xqa1", 9)
-	fixture.credit(t, db, fixture.NativeAssetID, "1")
+	fixture.Credit(t, db, fixture.NativeAssetID, "1")
 
 	tokenDecimals := 6
 	tokenID := uuid.New()
@@ -259,7 +253,7 @@ func TestAvailableSOLLeavesOutTheTreasurysRentExemptMinimum(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatalf("seed a token: %v", err)
 	}
-	fixture.credit(t, db, tokenID, "5")
+	fixture.Credit(t, db, tokenID, "5")
 
 	balances := runtimeBalances(t, db, fixture.BlockchainID)
 	requireBalance(t, balances[fixture.NativeAssetID], "1", "0.99910912", true)
@@ -271,7 +265,7 @@ func TestAvailableSOLBelowTheRentExemptMinimumIsNothing(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := seedTreasuryFloorNetwork(t, db, "solana", "EtWTRABZaYq6iMfeYKouRu166VU2xqa1", 9)
-	fixture.credit(t, db, fixture.NativeAssetID, "0.00089087")
+	fixture.Credit(t, db, fixture.NativeAssetID, "0.00089087")
 	requireBalance(t, runtimeBalances(t, db, fixture.BlockchainID)[fixture.NativeAssetID], "0.00089087", "0", false)
 }
 

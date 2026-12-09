@@ -11,6 +11,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
@@ -18,9 +19,9 @@ import (
 func TestAWithdrawalOfAnAssetWhosePayoutsAreOffSaysSo(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	withdraw := func(store *repositories.SQLExternalAPIStore, asset uuid.UUID) error {
-		_, err := store.CreateQueuedWithdrawal(context.Background(), externalClaim("payouts-off-"+uuid.NewString()),
+		_, err := store.CreateQueuedWithdrawal(context.Background(), repositoriestest.ExternalClaim("payouts-off-"+uuid.NewString()),
 			repositories.CreateWithdrawalParams{
 				ExternalID: testutil.NewExternalID(),
 				AssetID:    asset, Amount: testutil.MustParseExactAmount("1"),
@@ -29,7 +30,7 @@ func TestAWithdrawalOfAnAssetWhosePayoutsAreOffSaysSo(t *testing.T) {
 			})
 		return err
 	}
-	store := newExternalStore(t, db, fixture.NetworkID)
+	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	if err := withdraw(store, fixture.AssetID); err != nil {
 		t.Fatalf("a payout with payouts on: %v", err)
 	}

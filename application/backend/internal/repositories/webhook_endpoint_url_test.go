@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -18,7 +19,7 @@ import (
 func TestSpellingsOfOneURLRegisterOneEndpoint(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	router := newWebhookAPIRouter(t, runtimeRoleDB(t, db), webhookAPISigningKey)
+	router := newWebhookAPIRouter(t, testutil.RuntimeRoleDB(t, db), webhookAPISigningKey)
 	status, created := webhookCallAs(t, router, "integrator", http.MethodPost, "/api/v1/webhook-endpoints",
 		`{"url":"https://hooks.example.com/fiatless"}`)
 	if status != http.StatusCreated || created["url"] != "https://hooks.example.com/fiatless" {
@@ -132,7 +133,7 @@ func TestAReRegistrationWaitsForAConcurrentOneAndReadsItsChange(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	ctx := context.Background()
-	store := newExternalStore(t, db)
+	store := repositoriestest.NewExternalStore(t, db)
 	confirmed := repositories.WebhookEndpointSettings{Events: &[]string{"transaction.confirmed"}}
 	first, _, err := store.RegisterWebhookEndpoint(ctx, repositories.RegisterWebhookEndpointParams{
 		URL: "https://hooks.example.com/race", RegisteredBy: "integrator"})
@@ -141,7 +142,7 @@ func TestAReRegistrationWaitsForAConcurrentOneAndReadsItsChange(t *testing.T) {
 	}
 	holder := db.Begin()
 	t.Cleanup(func() { holder.Rollback() })
-	if _, _, err := newExternalStore(t, holder).RegisterWebhookEndpoint(ctx, repositories.RegisterWebhookEndpointParams{
+	if _, _, err := repositoriestest.NewExternalStore(t, holder).RegisterWebhookEndpoint(ctx, repositories.RegisterWebhookEndpointParams{
 		URL: "https://hooks.example.com/race", RegisteredBy: "first-key", WebhookEndpointSettings: confirmed}); err != nil {
 		t.Fatalf("the held re-registration: %v", err)
 	}
@@ -177,12 +178,12 @@ func TestTwoFirstRegistrationsInTwoSpellingsShareOneEndpoint(t *testing.T) {
 	ctx := context.Background()
 	holder := db.Begin()
 	t.Cleanup(func() { holder.Rollback() })
-	winner, created, err := newExternalStore(t, holder).RegisterWebhookEndpoint(ctx,
+	winner, created, err := repositoriestest.NewExternalStore(t, holder).RegisterWebhookEndpoint(ctx,
 		repositories.RegisterWebhookEndpointParams{URL: "https://hooks.example.com/first", RegisteredBy: "first-key"})
 	if err != nil || !created {
 		t.Fatalf("the held registration = %+v, %v, %v", winner, created, err)
 	}
-	store := newExternalStore(t, db)
+	store := repositoriestest.NewExternalStore(t, db)
 	done := make(chan error, 1)
 	var loser repositories.WebhookEndpointRecord
 	var loserCreated bool
@@ -210,7 +211,7 @@ func TestTwoFirstRegistrationsInTwoSpellingsShareOneEndpoint(t *testing.T) {
 func TestADisabledEndpointsURLRegistersANewEndpoint(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	runtime := runtimeRoleDB(t, db)
+	runtime := testutil.RuntimeRoleDB(t, db)
 	router := newWebhookAPIRouter(t, runtime, webhookAPISigningKey)
 	status, created := webhookCallAs(t, router, "integrator", http.MethodPost, "/api/v1/webhook-endpoints",
 		`{"url":"https://merchant.example.com/f18"}`)

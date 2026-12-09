@@ -44,6 +44,11 @@ A database test calls `t.Parallel()` first unless it changes process-wide state 
 `tasks.UseHeartbeats`, a package variable, `testutil.StartOwnPostgres`) or must beat a lease, quote or run window that
 a loaded host can overrun.
 
+A test lives in the package it exercises. Tests of the schema's own rules (constraints, triggers, views, kept totals
+and grants) live in `internal/schemarules`. A fixture that tests of several packages share lives in `internal/testutil`,
+or, when it needs a package whose own tests import `testutil`, in that package's `<package>test` directory, as
+`internal/repositories/repositoriestest` does.
+
 Locally, suites can share one PostgreSQL instead of starting a container per test package (each container start or
 stop changes the host's network interfaces, and a browser cancels the page loads in flight):
 `scripts/test-postgres.sh start`, then `eval "$(scripts/test-postgres.sh env)"` before `go test`. Several worktrees may
@@ -193,11 +198,12 @@ These tests and scripts hold rules no single package can. Each fails with what t
 | `internal/guards/refusal_pin_test.go`, `refusal_budget.txt` | A test of a refusal names what refused, not just that something did | Assert the constraint name or SQLSTATE; the budget file only shrinks |
 | `internal/guards/refusal_arm_coverage_test.go` | The refusal branches the suite reaches never fall (`application/backend/scripts/ci/refusal-arms.sh` measures them) | Keep a test that provokes each branch you touch |
 | `internal/guards/definition_headers_test.go`, `schema_spelling_test.go`, `null_hole_checks_test.go` | Each definition's header and catalog comment, one search path, qualified names; text and timestamptz; named constraints; no CHECK that passes on NULL | Write the definition and the migration as [The schema](#the-schema) says |
+| `internal/guards/schema_column_audit_test.go`, `redundant_index_test.go`, `gorm_tablename_test.go` | Every INSERT a test or a shared fixture writes names real columns; no index repeats another's keys; each model's `TableName` names a real table | Fix the column, drop the index, or point the model at its table |
 | `internal/guards/runtime_write_access_test.go`, `invoker_rights_test.go`, `session_identity_test.go`, `role_bootstrap_test.go` | What each database role may read and write | Grant in the migration and name the reason in the test |
 | `internal/guards/chainhash_adoption_test.go` | Each family's hash spelling, in Go and in the schema | Spell a new hash column as its family does |
 | `internal/guards/sql_value_splice_test.go`, `bounded_response_bodies_test.go` | No value is joined into SQL text; every response a node or provider sends is read with a bound | Bind values; read bodies through the bounded helpers |
 | `internal/guards/package_layout_test.go` | Each package's comment opens with its name; a route parses, calls one step and answers, with no new SQL and no key derivation; every tool names the module path `go.mod` declares | Write the package comment; move the query or the key into the `ops` or provisioning step; change the module path everywhere at once |
-| `internal/guards/race_manifest_test.go`, `ci_workflows_test.go` | Every concurrent package runs in a CI race step; the advisory scans stay in `security.yml` | Add the package to a race step in `ci.yml` |
+| `internal/guards/race_manifest_test.go`, `ci_workflows_test.go` | Every concurrent package runs in a CI race step, and each test a race step's `-run` names is in a package the step runs; the advisory scans stay in `security.yml` | Add the package to a race step in `ci.yml`; rename or move a raced test there too |
 | `internal/guards/console_*_test.go`, `sweep_code_words_test.go` | The console's SQL plans as its role and names real columns; every sweep code has the console's words | Change the console's query or words with the schema |
 | `internal/guards/operator_docs_test.go`, `operator_docs_audience_test.go`, `release_notes_test.go` | The operator pages name real settings, commands and schema names, speak to operators, and the releases page names every migration | Fix the page, or add another program's name to its `external:` list |
 | The generated files above | The committed contracts and pages match the code | Regenerate and commit |

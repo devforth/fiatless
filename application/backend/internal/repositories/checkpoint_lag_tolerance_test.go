@@ -24,8 +24,8 @@ func TestTheHealthyRuleAcceptsALagOnlyInsideTheConfirmationCount(t *testing.T) {
 		policy  func(t *testing.T, fixture spendGateFixture)
 		healthy bool
 	}{
-		{name: "a block short of the count", lag: lagOf(drainRequired - 1), healthy: true},
-		{name: "as many blocks as the count", lag: lagOf(drainRequired)},
+		{name: "a block short of the count", lag: lagOf(testutil.DrainRequired - 1), healthy: true},
+		{name: "as many blocks as the count", lag: lagOf(testutil.DrainRequired)},
 		{name: "a NULL lag", lag: nil},
 		{name: "fenced for a reorg", lag: lagOf(0),
 			set: `scanner_stale = true, last_error = 'reorg_projection_pending'`},
@@ -37,7 +37,7 @@ func TestTheHealthyRuleAcceptsALagOnlyInsideTheConfirmationCount(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			fixture := seedSpendGateFixture(t)
 			if c.policy == nil {
-				seedDrainPolicy(t, fixture.db, fixture.blockchainID)
+				testutil.SeedDrainPolicy(t, fixture.db, fixture.blockchainID)
 			} else {
 				c.policy(t, fixture)
 			}
@@ -75,8 +75,8 @@ func TestTheHealthyRuleAcceptsALagOnlyInsideTheConfirmationCount(t *testing.T) {
 func TestTheAcceptedLagNeverLeavesAConfirmedBlockUnseen(t *testing.T) {
 	t.Parallel()
 	fixture := seedSpendGateFixture(t)
-	seedDrainPolicy(t, fixture.db, fixture.blockchainID)
-	for lag := int64(0); lag <= drainRequired+2; lag++ {
+	testutil.SeedDrainPolicy(t, fixture.db, fixture.blockchainID)
+	for lag := int64(0); lag <= testutil.DrainRequired+2; lag++ {
 		fixture.exec(t, `UPDATE chain_sync_checkpoints SET scanner_lag = ?, observed_position = ? WHERE blockchain_id = ?`,
 			lag, lag, fixture.blockchainID)
 		var row struct {
@@ -91,15 +91,15 @@ func TestTheAcceptedLagNeverLeavesAConfirmedBlockUnseen(t *testing.T) {
 			                  AND block.position = checkpoint.observed_position - ? + 1
 			                  AND block.position < checkpoint.next_position) AS seen
 			  FROM chain_sync_checkpoints AS checkpoint WHERE checkpoint.blockchain_id = ?`,
-			drainRequired, fixture.blockchainID).Scan(&row).Error; err != nil {
+			testutil.DrainRequired, fixture.blockchainID).Scan(&row).Error; err != nil {
 			t.Fatal(err)
 		}
-		confirmedAtNode := lag - drainRequired + 1
+		confirmedAtNode := lag - testutil.DrainRequired + 1
 		if row.Healthy && confirmedAtNode >= 0 && !row.Seen {
 			t.Fatalf("lag %d is accepted while the node's confirmed block %d is unseen", lag, confirmedAtNode)
 		}
-		if !row.Healthy && lag < drainRequired {
-			t.Fatalf("lag %d, inside the count of %d, is refused", lag, drainRequired)
+		if !row.Healthy && lag < testutil.DrainRequired {
+			t.Fatalf("lag %d, inside the count of %d, is refused", lag, testutil.DrainRequired)
 		}
 	}
 }
@@ -108,7 +108,7 @@ func TestTheAcceptedLagNeverLeavesAConfirmedBlockUnseen(t *testing.T) {
 func TestTheRuntimeRoleCanAskTheLagRule(t *testing.T) {
 	t.Parallel()
 	fixture := seedSpendGateFixture(t)
-	seedDrainPolicy(t, fixture.db, fixture.blockchainID)
+	testutil.SeedDrainPolicy(t, fixture.db, fixture.blockchainID)
 	fixture.exec(t, `UPDATE chain_sync_checkpoints SET scanner_lag = 1, observed_position = 1 WHERE blockchain_id = ?`,
 		fixture.blockchainID)
 	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
@@ -133,7 +133,7 @@ func lagOf(lag int64) *int64 { return &lag }
 func TestTheConfirmedEVMPositionIsTheCountBelowTheScanner(t *testing.T) {
 	t.Parallel()
 	fixture := seedSpendGateFixture(t)
-	seedDrainPolicy(t, fixture.db, fixture.blockchainID)
+	testutil.SeedDrainPolicy(t, fixture.db, fixture.blockchainID)
 	confirmed := func() *int64 {
 		t.Helper()
 		var position *int64
@@ -149,9 +149,9 @@ func TestTheConfirmedEVMPositionIsTheCountBelowTheScanner(t *testing.T) {
 		fixture.blockchainID).Scan(&next).Error; err != nil {
 		t.Fatal(err)
 	}
-	if got := confirmed(); got == nil || *got != next-drainRequired {
-		t.Fatalf("confirmed position = %v, want %d: next position %d less the count %d", got, next-drainRequired, next,
-			drainRequired)
+	if got := confirmed(); got == nil || *got != next-testutil.DrainRequired {
+		t.Fatalf("confirmed position = %v, want %d: next position %d less the count %d", got, next-testutil.DrainRequired, next,
+			testutil.DrainRequired)
 	}
 	fixture.exec(t, `UPDATE chain_sync_checkpoints SET scanner_stale = true WHERE blockchain_id = ?`, fixture.blockchainID)
 	if got := confirmed(); got != nil {

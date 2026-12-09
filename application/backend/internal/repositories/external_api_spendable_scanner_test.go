@@ -18,7 +18,7 @@ var errReservationProbeRolledBack = errors.New("the reservation was admitted and
 
 type scannerGateNetwork struct {
 	name, stream string
-	fixture      outboundAssetFixture
+	fixture      testutil.OutboundAssetFixture
 	withdrawalID uuid.UUID
 	accountID    uuid.UUID
 }
@@ -31,7 +31,7 @@ func TestABalanceIsSpendableExactlyWhenItsScannerAdmitsAPayout(t *testing.T) {
 	xrpl := seedXRPLFloorNetwork(t, db)
 	observeTreasuryReserve(t, db, xrpl.BlockchainID, 0)
 	networks := []*scannerGateNetwork{
-		{name: "evm", stream: "live:evm:canonical:v1", fixture: seedOutboundAssetFixture(t, db)},
+		{name: "evm", stream: "live:evm:canonical:v1", fixture: testutil.SeedOutboundAssetFixture(t, db)},
 		{name: "tron", stream: familyStreams["tron"], fixture: seedTreasuryFloorNetwork(t, db, "tron", "0x2b6653dc", 6)},
 		{name: "solana", stream: familyStreams["solana"],
 			fixture: seedTreasuryFloorNetwork(t, db, "solana", "EtWTRABZaYq6iMfeYKouRu166VU2xqa1", 9)},
@@ -42,7 +42,7 @@ func TestABalanceIsSpendableExactlyWhenItsScannerAdmitsAPayout(t *testing.T) {
 	ids := make([]uuid.UUID, 0, len(networks))
 	ceilings := map[uuid.UUID]treasurycustody.PayoutCeiling{}
 	for _, network := range networks {
-		network.fixture.credit(t, db, network.fixture.NativeAssetID, "70")
+		network.fixture.Credit(t, db, network.fixture.NativeAssetID, "70")
 		if err := db.Raw(`SELECT id FROM ledger_accounts WHERE blockchain_id = ? AND chain_asset_id = ?`,
 			network.fixture.BlockchainID, network.fixture.NativeAssetID).Row().Scan(&network.accountID); err != nil {
 			t.Fatalf("%s: read the account: %v", network.name, err)
@@ -163,7 +163,7 @@ func TestABalanceIsSpendableExactlyWhenItsScannerAdmitsAPayout(t *testing.T) {
 func seedPayableTreasury(t *testing.T, db *gorm.DB) spendGateFixture {
 	t.Helper()
 	fixture := seedTreasuryFloorNetwork(t, db, "tron", "0x2b6653dc", 6)
-	fixture.credit(t, db, fixture.NativeAssetID, "70")
+	fixture.Credit(t, db, fixture.NativeAssetID, "70")
 	testutil.SeedCustodyRoot(t, db, uuid.New(), fixture.BlockchainID, floorTreasuryAddress)
 	if err := treasurycustody.Record(context.Background(), db, treasurycustody.Reading{
 		BlockchainID: fixture.BlockchainID, ChainAssetID: fixture.NativeAssetID,
@@ -260,9 +260,9 @@ func TestABalanceIsNotSpendableWhileARestoresRecoveryIsOpen(t *testing.T) {
 func TestATokenIsNotSpendableWhileItsNetworksFeeAccountIsFrozen(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedOutboundAssetFixture(t, db)
-	fixture.credit(t, db, fixture.NativeAssetID, "10")
-	fixture.credit(t, db, fixture.TokenAssetID, "10")
+	fixture := testutil.SeedOutboundAssetFixture(t, db)
+	fixture.Credit(t, db, fixture.NativeAssetID, "10")
+	fixture.Credit(t, db, fixture.TokenAssetID, "10")
 	payout := spendGateFixture{db: db, withdrawalID: uuid.New()}
 	testutil.MustExec(t, db, `
 		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount,

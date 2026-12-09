@@ -95,3 +95,19 @@ func recordRefusalError(err error) {
 		Where:          postgresError.Where,
 	})
 }
+
+func PostgresCode(err error) string {
+	var postgresError *pgconn.PgError
+	if errors.As(err, &postgresError) {
+		return postgresError.Code
+	}
+	return ""
+}
+
+func PostgresConstraint(err error) string {
+	var postgresError *pgconn.PgError
+	if errors.As(err, &postgresError) {
+		return postgresError.ConstraintName
+	}
+	return ""
+}

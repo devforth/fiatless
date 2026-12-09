@@ -19,7 +19,7 @@ const privateAddressesDoor = "/api/v1/admin/webhooks/private-addresses"
 // On the runtime role: each change is audited with what it replaced, and registration follows it at once.
 func TestThePrivateAddressDoorRecordsEachChangeAndRegistrationFollowsIt(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	runtime := runtimeRoleDB(t, db)
+	runtime := testutil.RuntimeRoleDB(t, db)
 	door := routes.NewRouter()
 	publicapi.NewWebhookPrivateAddressesHandler(runtime).Register(door)
 	hooks := newWebhookAPIRouter(t, runtime, webhookAPISigningKey)

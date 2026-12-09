@@ -13,6 +13,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
@@ -44,19 +45,19 @@ func countRows(t *testing.T, db *gorm.DB, query string, args ...any) int64 {
 func TestAPayoutReferenceAnswersARetryAfterItsKeyExpired(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
-	store := newExternalStore(t, db, fixture.NetworkID)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	ctx := context.Background()
 
 	key := "payout-" + uuid.NewString()
-	first, err := store.CreateQueuedWithdrawal(ctx, externalClaim(key), referencedPayout(fixture.AssetID, "order-77"))
+	first, err := store.CreateQueuedWithdrawal(ctx, repositoriestest.ExternalClaim(key), referencedPayout(fixture.AssetID, "order-77"))
 	if err != nil || first.Replayed {
 		t.Fatalf("create the payout: %+v, %v", first, err)
 	}
 	expireKey(t, db, key)
 
 	for name, claim := range map[string]repositories.IdempotencyClaim{
-		"its expired key": externalClaim(key), "a new key": externalClaim("payout-" + uuid.NewString()),
+		"its expired key": repositoriestest.ExternalClaim(key), "a new key": repositoriestest.ExternalClaim("payout-" + uuid.NewString()),
 	} {
 		retry, err := store.CreateQueuedWithdrawal(ctx, claim, referencedPayout(fixture.AssetID, "order-77"))
 		if err != nil {
@@ -75,7 +76,7 @@ func TestAPayoutReferenceAnswersARetryAfterItsKeyExpired(t *testing.T) {
 	// The asset's checks come after: a payout stays answerable once its asset's payouts are off.
 	testutil.MustExec(t, db, `UPDATE chain_assets SET withdraw_enabled = false WHERE id = ?`,
 		fixture.AssetID)
-	if retry, err := store.CreateQueuedWithdrawal(ctx, externalClaim("payout-"+uuid.NewString()),
+	if retry, err := store.CreateQueuedWithdrawal(ctx, repositoriestest.ExternalClaim("payout-"+uuid.NewString()),
 		referencedPayout(fixture.AssetID, "order-77")); err != nil || retry.ResourceID != first.ResourceID {
 		t.Fatalf("a retry once payouts are off = %+v, %v; want the first payout", retry, err)
 	}
@@ -92,7 +93,7 @@ func TestAPayoutReferenceAnswersARetryAfterItsKeyExpired(t *testing.T) {
 	} {
 		params := referencedPayout(fixture.AssetID, "order-77")
 		change(&params)
-		_, err := store.CreateQueuedWithdrawal(ctx, externalClaim("payout-"+uuid.NewString()), params)
+		_, err := store.CreateQueuedWithdrawal(ctx, repositoriestest.ExternalClaim("payout-"+uuid.NewString()), params)
 		if !errors.Is(err, repositories.ErrWithdrawalExternalIDConflict) {
 			t.Errorf("the reference with another %s = %v, want ErrWithdrawalExternalIDConflict", name, err)
 		}
@@ -104,7 +105,7 @@ func TestAPayoutReferenceAnswersARetryAfterItsKeyExpired(t *testing.T) {
 	// A payout without a reference is refused before anything is written: the schema requires one.
 	bare := referencedPayout(fixture.AssetID, "")
 	bare.ExternalID = nil
-	if got, err := store.CreateQueuedWithdrawal(ctx, externalClaim("payout-"+uuid.NewString()), bare); !errors.Is(err,
+	if got, err := store.CreateQueuedWithdrawal(ctx, repositoriestest.ExternalClaim("payout-"+uuid.NewString()), bare); !errors.Is(err,
 		repositories.ErrExternalAPIInvalid) {
 		t.Fatalf("a payout without a reference = %+v, %v; want ErrExternalAPIInvalid", got, err)
 	}
@@ -132,12 +133,12 @@ func TestAPayoutReferenceAnswersARetryAfterItsKeyExpired(t *testing.T) {
 func TestARetrySpellingTheDestinationAsFirstSentReplaysThePayout(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
-	store := newExternalStore(t, db, fixture.NetworkID)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	ctx := context.Background()
 	upper := referencedPayout(fixture.AssetID, "order-upper")
 	upper.DestinationAddress = strings.ToUpper(externalBitcoinSignetP2WPKH)
-	first, err := store.CreateQueuedWithdrawal(ctx, externalClaim("payout-"+uuid.NewString()), upper)
+	first, err := store.CreateQueuedWithdrawal(ctx, repositoriestest.ExternalClaim("payout-"+uuid.NewString()), upper)
 	if err != nil || !strings.Contains(string(first.Body), externalBitcoinSignetP2WPKH) {
 		t.Fatalf("an upper-case bech32 payout = %s, %v; want it queued to the lower-case address", first.Body, err)
 	}
@@ -146,7 +147,7 @@ func TestARetrySpellingTheDestinationAsFirstSentReplaysThePayout(t *testing.T) {
 	} {
 		retry := referencedPayout(fixture.AssetID, "order-upper")
 		retry.DestinationAddress = destination
-		replay, err := store.CreateQueuedWithdrawal(ctx, externalClaim("payout-"+uuid.NewString()), retry)
+		replay, err := store.CreateQueuedWithdrawal(ctx, repositoriestest.ExternalClaim("payout-"+uuid.NewString()), retry)
 		if err != nil || !replay.Replayed || replay.ResourceID != first.ResourceID || !bytes.Equal(replay.Body, first.Body) {
 			t.Fatalf("a retry spelling the destination %s = %+v, %v; want the first response", name, replay, err)
 		}
@@ -154,7 +155,7 @@ func TestARetrySpellingTheDestinationAsFirstSentReplaysThePayout(t *testing.T) {
 	// Another payable address, spelled as validly: a P2TR one.
 	other := referencedPayout(fixture.AssetID, "order-upper")
 	other.DestinationAddress = strings.ToUpper("tb1pqqqqp399et2xygdj5xreqhjjvcmzhxw4aywxecjdzew6hylgvsesf3hn0c")
-	if _, err := store.CreateQueuedWithdrawal(ctx, externalClaim("payout-"+uuid.NewString()), other); !errors.Is(err,
+	if _, err := store.CreateQueuedWithdrawal(ctx, repositoriestest.ExternalClaim("payout-"+uuid.NewString()), other); !errors.Is(err,
 		repositories.ErrWithdrawalExternalIDConflict) {
 		t.Fatalf("the reference with another destination in upper case = %v, want ErrWithdrawalExternalIDConflict", err)
 	}
@@ -167,11 +168,11 @@ func TestARetrySpellingTheDestinationAsFirstSentReplaysThePayout(t *testing.T) {
 func TestAReferenceOf255CharactersIsKept(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
-	store := newExternalStore(t, db, fixture.NetworkID)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	ctx := context.Background()
 	for _, reference := range []string{strings.Repeat("é", 255), strings.Repeat("\U0001F4B8", 255)} {
-		created, err := store.CreateQueuedWithdrawal(ctx, externalClaim("payout-"+uuid.NewString()),
+		created, err := store.CreateQueuedWithdrawal(ctx, repositoriestest.ExternalClaim("payout-"+uuid.NewString()),
 			referencedPayout(fixture.AssetID, reference))
 		if err != nil {
 			t.Fatalf("a payout reference of 255 characters (%d bytes): %v", len(reference), err)
@@ -180,14 +181,14 @@ func TestAReferenceOf255CharactersIsKept(t *testing.T) {
 			*record.ExternalID != reference {
 			t.Fatalf("the reference read back as %v, %v", record.ExternalID, err)
 		}
-		wallet, err := store.CreateDepositWallet(ctx, externalClaim("wallet-"+uuid.NewString()),
+		wallet, err := store.CreateDepositWallet(ctx, repositoriestest.ExternalClaim("wallet-"+uuid.NewString()),
 			repositories.CreateDepositWalletParams{NetworkID: fixture.NetworkID, ExternalID: reference,
 				AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "reference-test"})
 		if err != nil || wallet.StatusCode != 201 {
 			t.Fatalf("a customer reference of 255 characters (%d bytes) = %+v, %v", len(reference), wallet, err)
 		}
 	}
-	_, err := store.CreateDepositWallet(ctx, externalClaim("wallet-"+uuid.NewString()),
+	_, err := store.CreateDepositWallet(ctx, repositoriestest.ExternalClaim("wallet-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{NetworkID: fixture.NetworkID, ExternalID: strings.Repeat("é", 256),
 			AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "reference-test"})
 	if !errors.Is(err, repositories.ErrExternalAPIInvalid) {
@@ -199,10 +200,10 @@ func TestAReferenceOf255CharactersIsKept(t *testing.T) {
 func TestTheStoreRefusesAMalformedPayoutReference(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
-	store := newExternalStore(t, db, fixture.NetworkID)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	for _, reference := range []string{"", " order-1", "order-1\t", strings.Repeat("r", 256), strings.Repeat("é", 256)} {
-		_, err := store.CreateQueuedWithdrawal(context.Background(), externalClaim("payout-"+uuid.NewString()),
+		_, err := store.CreateQueuedWithdrawal(context.Background(), repositoriestest.ExternalClaim("payout-"+uuid.NewString()),
 			referencedPayout(fixture.AssetID, reference))
 		if !errors.Is(err, repositories.ErrExternalAPIInvalid) {
 			t.Errorf("reference %q = %v, want ErrExternalAPIInvalid", reference, err)
@@ -217,32 +218,32 @@ func TestTheStoreRefusesAMalformedPayoutReference(t *testing.T) {
 func TestTwoCreatesOfOneReferenceQueueOnePayout(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	ctx := context.Background()
 
 	holder := db.Begin()
 	t.Cleanup(func() { holder.Rollback() })
-	first, err := newExternalStore(t, holder, fixture.NetworkID).CreateQueuedWithdrawal(ctx,
-		externalClaim("payout-"+uuid.NewString()), referencedPayout(fixture.AssetID, "order-88"))
+	first, err := repositoriestest.NewExternalStore(t, holder, fixture.NetworkID).CreateQueuedWithdrawal(ctx,
+		repositoriestest.ExternalClaim("payout-"+uuid.NewString()), referencedPayout(fixture.AssetID, "order-88"))
 	if err != nil {
 		t.Fatalf("the held create: %v", err)
 	}
 
-	store := newExternalStore(t, db, fixture.NetworkID)
+	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	type answer struct {
 		response repositories.StoredCommandResponse
 		err      error
 	}
 	same, other := make(chan answer, 1), make(chan answer, 1)
 	go func() {
-		response, err := store.CreateQueuedWithdrawal(ctx, externalClaim("payout-"+uuid.NewString()),
+		response, err := store.CreateQueuedWithdrawal(ctx, repositoriestest.ExternalClaim("payout-"+uuid.NewString()),
 			referencedPayout(fixture.AssetID, "order-88"))
 		same <- answer{response, err}
 	}()
 	go func() {
 		params := referencedPayout(fixture.AssetID, "order-88")
 		params.FeePolicy = "fast"
-		response, err := store.CreateQueuedWithdrawal(ctx, externalClaim("payout-"+uuid.NewString()), params)
+		response, err := store.CreateQueuedWithdrawal(ctx, repositoriestest.ExternalClaim("payout-"+uuid.NewString()), params)
 		other <- answer{response, err}
 	}()
 	waitForTwoBlockedSessions(t, db)
@@ -267,18 +268,18 @@ func TestTwoCreatesOfOneReferenceQueueOnePayout(t *testing.T) {
 func TestTwoCreatesOfOneReferenceWithoutAKeyQueueOnePayout(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	ctx := context.Background()
 
 	holder := db.Begin()
 	t.Cleanup(func() { holder.Rollback() })
-	first, err := newExternalStore(t, holder, fixture.NetworkID).CreateQueuedWithdrawal(ctx,
+	first, err := repositoriestest.NewExternalStore(t, holder, fixture.NetworkID).CreateQueuedWithdrawal(ctx,
 		repositories.IdempotencyClaim{}, referencedPayout(fixture.AssetID, "order-89"))
 	if err != nil {
 		t.Fatalf("the held create: %v", err)
 	}
 
-	store := newExternalStore(t, db, fixture.NetworkID)
+	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	type answer struct {
 		response repositories.StoredCommandResponse
 		err      error
@@ -334,9 +335,9 @@ func waitForTwoBlockedSessions(t *testing.T, db *gorm.DB) {
 func TestAPayoutReferenceIsUniqueAndFixed(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
-	store := newExternalStore(t, db, fixture.NetworkID)
-	created, err := store.CreateQueuedWithdrawal(context.Background(), externalClaim("payout-"+uuid.NewString()),
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
+	created, err := store.CreateQueuedWithdrawal(context.Background(), repositoriestest.ExternalClaim("payout-"+uuid.NewString()),
 		referencedPayout(fixture.AssetID, "order-99"))
 	if err != nil {
 		t.Fatal(err)

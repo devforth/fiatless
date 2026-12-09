@@ -200,14 +200,14 @@ jobs:
       - name: Race-test canonical EVM runtime
         run: go test -race -count=1 -p=1 ./internal/chainsync/evm/runtime
 
-      # This regex is the authoritative list of repository serialization cases.
-      # New concurrency cases belong here, not in a second list somewhere else
-      # that nobody updates.
+      # This regex is the authoritative list of the serialization cases of the store, the schema's rules, asset
+      # admission and the canonical writer. New concurrency cases belong here, not in a second list somewhere else
+      # that nobody updates. TestEveryRaceStepRunNamesATest in internal/guards fails on a name none of them holds.
       - name: Race-test repository serialization boundaries
         run: >-
           go test -race -count=1 -p=1
-          -run '^(TestCanonicalWriterConvergesEVMTokenHistoryAndNodeInEitherOrder|TestConfirmationWorkerCountProgressSettlementAndReorgReversal|TestConfirmationWorkerRepeatedSameHashReorgMaintainsExactDepositPostingChain|TestOutboundReservationsSerializeConcurrentSpend|TestAnAdmissionNeverMakesTheScannerWait|TestAnAdmissionQueuesBehindAWalletActivation|TestAdmissionsLandBesideBackToBackWalletActivations|TestAPayoutHoldingTheCheckpointNeverLosesADeadlockToAnAdmission|TestAnAdmissionThatBeganBeforeAnotherPublishedAdmitsOnTopOfIt|TestAnAdmissionThatLosesEveryAttemptBacksOffAndSaysSo|TestTwoWritersAtOnceKeepEachCustodyTotal|TestTwoWritersAtOnceKeepEachWalletMovement|TestTwoCreatesOfOneReferenceQueueOnePayout|TestTwoCreatesOfOneReferenceWithoutAKeyQueueOnePayout|TestTwoNetworksOnOneSeedNeverIssueOneIndexAtOnce)$'
-          ./internal/repositories
+          -run '^(TestCanonicalWriterConvergesEVMTokenHistoryAndNodeInEitherOrder|TestOutboundReservationsSerializeConcurrentSpend|TestAnAdmissionNeverMakesTheScannerWait|TestAdmissionsLandBesideBackToBackWalletActivations|TestAPayoutHoldingTheCheckpointNeverWaitsOnAnAdmission|TestAnAdmissionThatBeganBeforeAnotherPublishedAdmitsOnTopOfIt|TestAnAdmissionThatLosesEveryAttemptBacksOffAndSaysSo|TestTwoWritersAtOnceKeepEachCustodyTotal|TestTwoWritersAtOnceKeepEachWalletMovement|TestTwoCreatesOfOneReferenceQueueOnePayout|TestTwoCreatesOfOneReferenceWithoutAKeyQueueOnePayout|TestTwoNetworksOnOneSeedNeverIssueOneIndexAtOnce)$'
+          ./internal/repositories ./internal/schemarules ./internal/chainsync/provisioning ./internal/chainsync/canonical
 
       # The one custody test that races a reading against a re-bind; the package's scale tests stay in the suite.
       - name: Race-test a custody reading against a re-bind
@@ -243,10 +243,7 @@ jobs:
           ./internal/solanaoutbound
           ./internal/xrploutbound
           ./internal/webhooks
-          # internal/withdrawalreaper is deliberately absent: it has no test
-          # files of its own, so listing it here would claim coverage that does
-          # not exist. Its tests live in internal/repositories, which the
-          # serialization job already covers.
+          ./internal/withdrawalreaper
 
       - name: Race-test non-EVM canonical runtimes
         run: >-
@@ -591,4 +588,4 @@ jobs:
       # repository guards (checksums too), on testcontainers.
       - name: The schema's rules, the migrate runner and repository guards
         working-directory: application/backend
-        run: go test -count=1 -p=1 ./internal/schemaupgrade ./internal/migrate ./internal/guards
+        run: go test -count=1 -p=1 ./internal/schemarules ./internal/migrate ./internal/guards

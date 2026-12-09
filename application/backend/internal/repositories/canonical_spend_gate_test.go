@@ -7,6 +7,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -29,8 +30,8 @@ type spendGateFixture struct {
 func seedSpendGateFixture(t *testing.T) spendGateFixture {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
-	fixture := seedOutboundAssetFixture(t, db)
-	account := createOutboundAccount(t, db, fixture, fixture.NativeAssetID)
+	fixture := testutil.SeedOutboundAssetFixture(t, db)
+	account := testutil.CreateOutboundAccount(t, db, fixture, fixture.NativeAssetID)
 
 	withdrawalID := uuid.New()
 	if err := db.Exec(`
@@ -71,7 +72,7 @@ func (f spendGateFixture) reserve() error {
 // Why the API says the queued payout waits: the guard's refusal reads network_unavailable.
 func (f spendGateFixture) waitingReason(t *testing.T) string {
 	t.Helper()
-	record, err := newExternalStore(t, f.db).GetWithdrawal(t.Context(), f.withdrawalID)
+	record, err := repositoriestest.NewExternalStore(t, f.db).GetWithdrawal(t.Context(), f.withdrawalID)
 	if err != nil {
 		t.Fatalf("read the payout: %v", err)
 	}
@@ -201,7 +202,7 @@ func TestSpendGateHoldsTheCanonicalLaneWhileTheReservationIsWritten(t *testing.T
 	}
 	reserved := make(chan error, 1)
 	go func() { reserved <- fixture.reserve() }()
-	waitForSweepReservationLockWait(t, fixture.db, "INSERT INTO withdrawal_reservations")
+	testutil.WaitForLockWait(t, fixture.db, "INSERT INTO withdrawal_reservations")
 
 	err := fixture.db.Exec(`SELECT id FROM chain_sync_checkpoints WHERE blockchain_id = ? FOR UPDATE NOWAIT`,
 		fixture.blockchainID).Error

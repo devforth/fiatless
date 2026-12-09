@@ -501,3 +501,45 @@ func closeGorm(db *gorm.DB) {
 		_ = sqlDB.Close()
 	}
 }
+
+func WaitForLockWait(t *testing.T, db *gorm.DB, queryFragment string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		var waiting bool
+		if err := db.Raw(`
+			SELECT EXISTS (
+				SELECT 1
+				  FROM pg_stat_activity
+				 WHERE datname = current_database()
+				   AND pid <> pg_backend_pid()
+				   AND state = 'active'
+				   AND wait_event_type = 'Lock'
+				   AND query LIKE ?
+			)
+		`, "%"+queryFragment+"%").Scan(&waiting).Error; err != nil {
+			t.Fatalf("inspect sweep reservation lock waiter: %v", err)
+		}
+		if waiting {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("sweep reservation query containing %q did not wait on a lock", queryFragment)
+}
+
+// A pool logged in as the runtime role, the only role the binary connects as.
+func RuntimeRoleDB(t *testing.T, db *gorm.DB) *gorm.DB {
+	t.Helper()
+	runtime, err := gorm.Open(postgres.Open(
+		PostgresRoleDSN(t, db, PostgresRuntimeRole)), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := runtime.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pool.Close() })
+	return runtime
+}

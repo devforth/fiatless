@@ -86,8 +86,62 @@ func TestEveryConcurrentPackageIsRaceTested(t *testing.T) {
 	}
 }
 
+// A race step's -run pattern names its tests by hand, so a test renamed, deleted or moved to a package the step does not
+// list drops out of it silently: two names had matched nothing since the admission tests were reworked.
+func TestEveryRaceStepRunNamesATest(t *testing.T) {
+	_, thisFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("cannot locate this test's own file")
+	}
+	backend := filepath.Join(filepath.Dir(thisFile), "..", "..")
+	body, err := os.ReadFile(filepath.Join(backend, "..", "..", ".github", "workflows", "ci.yml"))
+	if err != nil {
+		t.Fatalf("read the CI workflow: %v", err)
+	}
+	checked := 0
+	for _, block := range strings.Split(string(body), "- name:") {
+		run := raceRunPattern.FindStringSubmatch(block)
+		if run == nil || !strings.Contains(block, "-race") {
+			continue
+		}
+		declared := map[string]bool{}
+		for _, pkg := range runPackage.FindAllString(block, -1) {
+			files, err := filepath.Glob(filepath.Join(backend, pkg, "*_test.go"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, path := range files {
+				file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+				if err != nil {
+					t.Fatalf("parse %s: %v", path, err)
+				}
+				for _, decl := range file.Decls {
+					if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil {
+						declared[fn.Name.Name] = true
+					}
+				}
+			}
+		}
+		for _, name := range strings.Split(run[1], "|") {
+			checked++
+			if !declared[name] {
+				t.Errorf("a -race step's -run names %s, which no package the step lists declares, so it races "+
+					"nothing: name the test as it is now, and the package it lives in", name)
+			}
+		}
+	}
+	if checked < 10 {
+		t.Fatalf("checked %d names in the race steps' -run patterns; the workflow parse stopped working", checked)
+	}
+}
+
+var (
+	raceRunPattern = regexp.MustCompile(`-run '\^\(?([A-Za-z0-9_|]+)\)?\$'`)
+	runPackage     = regexp.MustCompile(`\./(?:internal|pkg|cmd)/[A-Za-z0-9._/-]+`)
+)
+
 // Race steps use YAML folded scalars, so packages appear as ordinary words. The ./ is load-bearing:
-// a race step's comment names internal/withdrawalreaper, which is deliberately not raced.
+// a race step's comment may name a package without racing it.
 var goPackage = regexp.MustCompile(`\./internal/[A-Za-z0-9._/-]+`)
 
 // Splitting on "- name:" approximates steps; over-collecting is safe, as a path must appear in a -race step.

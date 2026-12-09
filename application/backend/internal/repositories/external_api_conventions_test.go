@@ -7,6 +7,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -23,8 +24,8 @@ func requireFieldError(t *testing.T, what string, err error, field string, class
 // A filter naming nothing is the caller's mistake: refused with the field named, never read as an empty page.
 func TestAnUnknownFilterIsRefusedNamingItsField(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
-	store := newExternalStore(t, db, fixture.NetworkID)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	ctx := context.Background()
 	unknown := uuid.New()
 
@@ -71,16 +72,16 @@ func TestAnUnknownFilterIsRefusedNamingItsField(t *testing.T) {
 // The create calls name what they could not use: the network a wallet asks for, the asset a payout pays.
 func TestACreateNamesTheReferenceItCannotUse(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
-	store := newExternalStore(t, db, fixture.NetworkID)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	ctx := context.Background()
 
-	_, err := store.CreateDepositWallet(ctx, externalClaim("unknown-network-"+uuid.NewString()),
+	_, err := store.CreateDepositWallet(ctx, repositoriestest.ExternalClaim("unknown-network-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{NetworkID: uuid.New(), ExternalID: "order-1",
 			AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "conventions-test"})
 	requireFieldError(t, "a wallet on an unknown network", err, "network", repositories.ErrExternalAPINotFound)
 
-	_, err = store.CreateDepositWallet(ctx, externalClaim("unknown-asset-"+uuid.NewString()),
+	_, err = store.CreateDepositWallet(ctx, repositoriestest.ExternalClaim("unknown-asset-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{NetworkID: fixture.NetworkID, ExternalID: "order-2",
 			AssetIDs: []uuid.UUID{uuid.New()}, RequestedBy: "conventions-test"})
 	requireFieldError(t, "a wallet for an unknown asset", err, "assets", repositories.ErrAssetUnavailable)
@@ -95,9 +96,9 @@ func TestACreateNamesTheReferenceItCannotUse(t *testing.T) {
 // No value is null, never an empty string.
 func TestAnEmptyExplorerOrLogoIsNull(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	fixture := seedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
 	seedCountHead(t, db, fixture.NetworkID, 6)
-	store := newExternalStore(t, db, fixture.NetworkID)
+	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	ctx := context.Background()
 	read := func() (*string, *string) {
 		t.Helper()

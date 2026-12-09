@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -17,7 +18,7 @@ import (
 func TestAnEndpointChoosesItsEventsAndItsURLAgainSetsWhatItSends(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	store := newExternalStore(t, db)
+	store := repositoriestest.NewExternalStore(t, db)
 	register := func(url string, settings repositories.WebhookEndpointSettings) repositories.WebhookEndpointRecord {
 		t.Helper()
 		record, _, err := store.RegisterWebhookEndpoint(t.Context(), repositories.RegisterWebhookEndpointParams{
@@ -79,7 +80,7 @@ func TestAnEndpointChoosesItsEventsAndItsURLAgainSetsWhatItSends(t *testing.T) {
 func TestTheUpdateCallChangesOnlyWhatItSends(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	store := newExternalStore(t, db)
+	store := repositoriestest.NewExternalStore(t, db)
 	created, _, err := store.RegisterWebhookEndpoint(t.Context(), repositories.RegisterWebhookEndpointParams{
 		URL: "https://merchant.example.com/update", RegisteredBy: "events-test",
 		WebhookEndpointSettings: repositories.WebhookEndpointSettings{Description: new("before")}})
