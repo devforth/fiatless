@@ -5,6 +5,7 @@
 #   1. no setting at all turns healthy and /readyz ready, the api takes the console's generated key, and the first
 #      console password shows once;
 #   2. a stop is ordered, PostgreSQL last, and the start after it keeps every generated secret and shows no password;
+#      a start refuses to replace a lost database password, and reset-database-password sets a new one;
 #   3. a second container on that volume, and a container with no volume, refuse to start;
 #   4. on mainnet, which takes the same defaults and reaches its embedded database over the socket without TLS too, a
 #      network left out leaves /readyz degraded and the container healthy: the health check asks /livez; the console
@@ -203,6 +204,25 @@ echo "ok   a stop is ordered, PostgreSQL last; a restart keeps the generated sec
 [[ $(FIATLESS_CONTAINER=$run-fresh "$cli" history 2>&1) == *'no active deposit wallets exist yet'* ]] ||
     fail "fiatless-cli did not run a command in the running container"
 echo "ok   fiatless-cli runs a command in the running container and beside a stopped one's volume"
+
+# The cluster keeps its superuser's first password: a start writes none in place of a lost one, and only
+# reset-database-password, on the stopped volume, sets a new one; the other secrets stay.
+docker stop -t 60 "$run-fresh" >/dev/null
+others=$(volume fresh 'cd secrets && ls | grep -vx postgres-password | xargs cat | sha256sum')
+volume fresh 'rm secrets/postgres-password'
+docker start "$run-fresh" >/dev/null
+[[ $(settle fresh) == exited:1 && $(logs fresh) == *'reset-database-password'* ]] ||
+    fail "a start on a volume that lost its database password did not refuse: $(logs fresh | tail -n 5)"
+[[ -z $(volume fresh 'ls secrets/postgres-password 2>/dev/null') ]] || fail "the refused start wrote a new database password"
+docker run --rm --network none --user 0 -v "$run-fresh:/var/lib/fiatless" "$image" reset-database-password >/dev/null 2>&1 ||
+    fail "reset-database-password failed on a stopped volume"
+docker start "$run-fresh" >/dev/null
+[[ $(settle fresh) == healthy ]] || fail "after reset-database-password the start is $(state fresh):
+$(logs fresh | tail -n 40)"
+[[ $(volume fresh 'cd secrets && ls | grep -vx postgres-password | xargs cat | sha256sum') == "$others" ]] ||
+    fail "reset-database-password changed another secret"
+separated fresh
+echo "ok   a start refuses to replace a lost database password; reset-database-password sets one and keeps the rest"
 
 # PostgreSQL's directory is its own: what it links there is read as postgres, never as root.
 owner=$(docker exec "$run-fresh" cat /var/lib/fiatless/secrets/schema-owner-password)

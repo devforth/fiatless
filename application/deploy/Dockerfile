@@ -12,9 +12,13 @@ COPY application/backend/go.mod application/backend/go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 
 COPY application/backend/ ./
+# A release names its tag and commit (release.yml); without them the build says dev and unknown, as fiatless version.
+ARG FIATLESS_VERSION= FIATLESS_COMMIT=
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /out/fiatless ./cmd/fiatless
+    CGO_ENABLED=1 go build -trimpath -o /out/fiatless -ldflags="-s -w \
+        -X fiatless/internal/buildinfo.version=${FIATLESS_VERSION} -X fiatless/internal/buildinfo.commit=${FIATLESS_COMMIT}" \
+        ./cmd/fiatless
 
 FROM node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS admin-builder
 
@@ -102,6 +106,9 @@ COPY --chmod=0555 application/deploy/bootstrap-db-roles.sh /usr/local/lib/fiatle
 RUN chown fiatless:fiatless /code/.adminforth && chmod 0700 /code/.adminforth
 
 ENV NODE_ENV=production
+# The release the console names in its sidebar; the api's own is in its binary.
+ARG FIATLESS_VERSION=
+ENV FIATLESS_VERSION=${FIATLESS_VERSION}
 USER fiatless
 EXPOSE 8080 3500
 # The image owns its health check, so a deployment that forgets a probe still gets one (application/deploy/omnibus).

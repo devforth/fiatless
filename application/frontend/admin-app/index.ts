@@ -335,6 +335,7 @@ export const admin = new AdminForth({
     customPages: CONSOLE_PAGES,
     globalInjections: {
       everyPageBottom: { file: "@@/SessionEvidence.vue" },
+      sidebar: { file: "@@/ConsoleVersion.vue", meta: { version: process.env.FIATLESS_VERSION?.trim() } },
       header: [
         { file: "@@/ConsoleHeader.vue" },
         {

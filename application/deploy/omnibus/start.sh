@@ -11,6 +11,9 @@
 #                  Start it with --user 0: PostgreSQL runs as postgres, the api as fiatless and the console as
 #                  fiatless-console, and only this script keeps root, to start and stop them.
 #   api | console  that one service, as the production composition runs each in its own container, as fiatless
+#   reset-database-password
+#                  a new password for the embedded database's superuser, on a stopped install's volume that lost
+#                  secrets/postgres-password: the cluster keeps the password it was made with, so no start makes a new one
 #   <command>      a fiatless command (fiatless help), as fiatless; on a stopped install's volume its database runs for
 #                  the command
 #
@@ -23,9 +26,11 @@
 # the production composition, each part in a container of its own with an external PostgreSQL, or this image on a host
 # nobody else uses.
 #
-# Neither the api nor the console reads the Host header, and neither needs to: every api route but /livez, /readyz and
-# the icons under /static takes a key this install generated or its operator made, and the console's session cookie
-# goes only to the name the browser signed in at, so a page that rebinds its own name to this host can call nothing.
+# Neither part checks the Host header, and neither needs to. The api reads none; the console reads it only to name its
+# own websocket in its CSP (securityHeaders.ts), so a page opens a websocket only to the name it was loaded from. Every
+# api route but /livez, /readyz and the icons under /static takes a key this install generated or its operator made, and
+# the console's session cookie goes only to the name the browser signed in at, so a page that rebinds its own name to
+# this host can call nothing.
 set -euo pipefail
 umask 077
 
@@ -111,6 +116,11 @@ embedded() { unset_setting DATABASE_URL; }
 pg_pid=
 start_database() {
     local password version
+    # The cluster keeps the password it was made with: a new one would lock every start out of it.
+    [[ -s $secrets/postgres-password || ! -s $pgdata/PG_VERSION ]] || refuse "the volume's database was made with" \
+        "the password in $secrets/postgres-password, which is gone, and a new one would not open it. Put the file back" \
+        "from a backup of the volume, or set a new password with this container stopped:" \
+        "docker run --rm --user 0 -v <volume>:$data <image> reset-database-password"
     password=$(secret postgres-password hex postgres)
     chown postgres:postgres "$run"
     chmod 0711 "$run"
@@ -184,7 +194,8 @@ start_api() {
 # Only what the console reads: no seed or node setting reaches it.
 console_pid=
 start_console() {
-    local -a settings=(PATH="$PATH" NODE_ENV=production MODE="$mode" FIATLESS_BASE_URL="http://127.0.0.1:${PORT:-8080}")
+    local -a settings=(PATH="$PATH" NODE_ENV=production MODE="$mode" FIATLESS_BASE_URL="http://127.0.0.1:${PORT:-8080}"
+        FIATLESS_VERSION="${FIATLESS_VERSION:-}")
     local name password
     for name in $(compgen -e); do
         case $name in
@@ -319,6 +330,22 @@ run_command() {
     exec /usr/local/bin/fiatless "$@"
 }
 
+# A new password for the database's superuser, set with no server running, and its file replaced only once it is set; an
+# error names no statement, so no password.
+reset_database_password() {
+    need_root
+    claim_volume
+    [[ -s $pgdata/PG_VERSION ]] || refuse "this volume holds no database, so there is no password to reset"
+    rm -f "$pgdata/postmaster.pid"
+    hex >"$secrets/postgres-password.new"
+    printf "ALTER ROLE postgres PASSWORD '%s';\n" "$(<"$secrets/postgres-password.new")" |
+        env -i PATH="$PATH" LANG="$LANG" su-exec postgres postgres --single -D "$pgdata" \
+            -c log_min_error_statement=panic postgres >/dev/null
+    mv "$secrets/postgres-password.new" "$secrets/postgres-password"
+    own "$secrets/postgres-password" postgres
+    say "set a new password for the database's superuser: start the container again"
+}
+
 # A part on its own runs as fiatless, started as root too.
 as_fiatless() {
     ((EUID != 0)) || exec su-exec fiatless "$@"
@@ -330,5 +357,6 @@ case ${1:-} in
 '') all ;;
 api) as_fiatless /app/fiatless ;;
 console) as_fiatless /usr/local/bin/admin-start ;;
+reset-database-password) reset_database_password ;;
 *) run_command "$@" ;;
 esac

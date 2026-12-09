@@ -4,7 +4,7 @@
 # application/backend. Every package `go list ./...` prints lands in exactly one shard: longest first, each to the
 # shard with the least time so far, by the seconds test-weights.txt records; a package not recorded there counts 30 s.
 #
-#   test-shard.sh --check COUNT     # fails unless the COUNT shards hold every package exactly once
+#   test-shard.sh --check COUNT     # fails unless the COUNT shards hold every package exactly once; names them 1..COUNT
 #
 # Refresh the weights from a full run of the ordinary suite (budget tests skip themselves):
 #   go test -json -count=1 ./... | jq -r 'select(.Test == null and (.Action == "pass" or .Action == "fail"))
@@ -45,7 +45,7 @@ if [[ ${1:-} == --check ]]; then
         exit 1
     fi
     for ((i = 0; i < count; i++)); do
-        echo "shard $i: $(shard "$i" "$count" | wc -l) packages"
+        echo "shard $((i + 1)) of $count: $(shard "$i" "$count" | wc -l) packages"
     done
     exit 0
 fi
@@ -58,7 +58,7 @@ if ! [[ $index =~ ^[0-9]+$ && $count =~ ^[1-9][0-9]*$ && $index -lt $count ]]; t
 fi
 packages=$(shard "$index" "$count")
 if [[ -z $packages ]]; then
-    echo "shard $index of $count holds no package" >&2
+    echo "shard $((index + 1)) of $count holds no package" >&2
     exit 1
 fi
 printf '%s\n' "$packages"

@@ -1,0 +1,224 @@
+name: Release
+
+# A version tag vMAJOR.MINOR.PATCH publishes the one image on Docker Hub, for linux/amd64 and linux/arm64, each built and
+# started on a runner of its own platform, under the version and, unless the tag names a pre-release, latest; each
+# platform carries its SBOM and provenance, and the published index is attested by this workflow (gh attestation verify).
+# Nothing is published unless every check of the tag's commit passes: CI, Security and Budget. Run by hand, it builds
+# and checks the same and publishes nothing. Publishing needs the repository variable DOCKERHUB_NAMESPACE and the
+# secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN; a tag pushed without them fails at once.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: What this run publishes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      - name: Name the release, or refuse a tag that cannot publish
+        id: plan
+        env:
+          NAMESPACE: ${{ vars.DOCKERHUB_NAMESPACE }}
+          USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ $GITHUB_EVENT_NAME != push ]]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "A dry run: the image is built and checked on both platforms, and nothing is published." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if ! [[ $GITHUB_REF_NAME =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::$GITHUB_REF_NAME is no version tag: a release is vMAJOR.MINOR.PATCH, or with -pre-release after it"
+            exit 1
+          fi
+          missing=
+          [[ -n $NAMESPACE ]] || missing+=" DOCKERHUB_NAMESPACE (a repository variable)"
+          [[ -n $USERNAME ]] || missing+=" DOCKERHUB_USERNAME (a secret)"
+          [[ -n $TOKEN ]] || missing+=" DOCKERHUB_TOKEN (a secret)"
+          if [[ -n $missing ]]; then
+            echo "::error::A release publishes on Docker Hub, and these are not set:$missing. Set them, then re-run this workflow."
+            exit 1
+          fi
+          echo "version=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+  ci:
+    name: CI
+    needs: plan
+    uses: ./.github/workflows/ci.yml
+
+  security:
+    name: Security
+    needs: plan
+    uses: ./.github/workflows/security.yml
+
+  budget:
+    name: Budget
+    needs: plan
+    uses: ./.github/workflows/budget.yml
+
+  build:
+    name: The image on ${{ matrix.platform }}
+    needs: [plan, ci, security, budget]
+    runs-on: ${{ matrix.runner }}
+    # A cold build of both console SPAs and the api, the image started as its quick start runs it, and the scan.
+    timeout-minutes: 75
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      REPOSITORY: docker.io/${{ vars.DOCKERHUB_NAMESPACE }}/fiatless
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Attestations need a BuildKit of its own; by digest, as it runs the build.
+      - name: Start the builder
+        env:
+          BUILDKIT_IMAGE: ${{ vars.BUILDKIT_IMAGE || 'moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c' }}
+        run: docker buildx create --use --name release --driver docker-container --driver-opt "image=$BUILDKIT_IMAGE"
+
+      - name: Build the image
+        run: |
+          docker buildx build --progress=plain --platform "$PLATFORM" --target omnibus \
+            --file application/deploy/Dockerfile --build-arg FIATLESS_VERSION="$VERSION" \
+            --build-arg FIATLESS_COMMIT="$GITHUB_SHA" --load --tag fiatless:release .
+
+      # A dry run names no version: its binary says dev, as any build without one does.
+      - name: The image names its release and commit
+        run: |
+          set -euo pipefail
+          named=$(docker run --rm --network none fiatless:release version)
+          [[ $named == "fiatless ${VERSION:-dev} $GITHUB_SHA" ]] || { echo "::error::fiatless version printed: $named"; exit 1; }
+          console=$(docker run --rm --network none --entrypoint printenv fiatless:release FIATLESS_VERSION)
+          [[ $console == "$VERSION" ]] || { echo "::error::the console's FIATLESS_VERSION is $console"; exit 1; }
+
+      - name: Start the image offline on fresh volumes, as its quick start runs it
+        run: .github/ci/omnibus-start.sh fiatless:release
+
+      # security.yml gates the image CI builds; this is the image this platform publishes.
+      - name: Scan the image for vulnerabilities
+        env:
+          # By digest: this container gets the Docker socket.
+          TRIVY_IMAGE: ${{ vars.TRIVY_IMAGE || 'ghcr.io/aquasecurity/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb' }}
+        run: |
+          set -euo pipefail
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
+            image --scanners vuln --severity HIGH,CRITICAL --exit-code 0 fiatless:release
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
+            image --scanners vuln --severity CRITICAL --exit-code 1 --quiet fiatless:release
+
+      - name: Sign in to Docker Hub
+        if: needs.plan.outputs.publish == 'true'
+        env:
+          USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: docker login docker.io --username "$USERNAME" --password-stdin <<<"$TOKEN"
+
+      # The same build from the builder's cache, pushed by digest with its SBOM and its build's provenance; the next
+      # job names both platforms' digests as one image under the release's tags.
+      - name: Publish this platform's image by digest
+        if: needs.plan.outputs.publish == 'true'
+        env:
+          SBOM_SCANNER_IMAGE: ${{ vars.SBOM_SCANNER_IMAGE || 'docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430' }}
+        run: |
+          set -euo pipefail
+          docker buildx build --progress=plain --platform "$PLATFORM" --target omnibus \
+            --file application/deploy/Dockerfile --build-arg FIATLESS_VERSION="$VERSION" \
+            --build-arg FIATLESS_COMMIT="$GITHUB_SHA" \
+            --attest type=provenance,mode=max --attest "type=sbom,generator=$SBOM_SCANNER_IMAGE" \
+            --output "type=image,name=$REPOSITORY,push-by-digest=true,name-canonical=true,push=true" \
+            --metadata-file "$RUNNER_TEMP/build.json" .
+          mkdir -p "$RUNNER_TEMP/digests"
+          digest=$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/build.json")
+          [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::the build named no digest: $digest"; exit 1; }
+          touch "$RUNNER_TEMP/digests/${digest#sha256:}"
+
+      - name: Keep this platform's digest
+        if: needs.plan.outputs.publish == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          # A re-run of this job replaces its digest.
+          overwrite: true
+          retention-days: 1
+
+  publish:
+    name: Publish the release
+    needs: [plan, build]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # The attestation's signing certificate, the attestation itself and the image's storage record.
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      REPOSITORY: docker.io/${{ vars.DOCKERHUB_NAMESPACE }}/fiatless
+    steps:
+      - name: Gather both platforms' digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digest-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+
+      - name: Sign in to Docker Hub
+        env:
+          USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: docker login docker.io --username "$USERNAME" --password-stdin <<<"$TOKEN"
+
+      # One image for both platforms under the version without its v; latest too, unless the tag names a pre-release.
+      - name: Tag both platforms as one image
+        id: index
+        run: |
+          set -euo pipefail
+          sources=()
+          for digest in "$RUNNER_TEMP"/digests/*; do sources+=("$REPOSITORY@sha256:${digest##*/}"); done
+          [[ ${#sources[@]} == 2 ]] || { echo "::error::want both platforms' digests, have ${#sources[@]}"; exit 1; }
+          tags=(--tag "$REPOSITORY:${VERSION#v}")
+          [[ $VERSION == *-* ]] || tags+=(--tag "$REPOSITORY:latest")
+          docker buildx imagetools create "${tags[@]}" "${sources[@]}"
+          digest=$(docker buildx imagetools inspect "$REPOSITORY:${VERSION#v}" --format '{{json .Manifest}}' | jq -r .digest)
+          [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::the published image has no digest: $digest"; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Published $REPOSITORY:${VERSION#v}"
+            echo
+            echo "Deploy it by digest: \`$REPOSITORY:${VERSION#v}@$digest\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Attest the published image's provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.REPOSITORY }}
+          subject-digest: ${{ steps.index.outputs.digest }}
+          push-to-registry: true

@@ -8,6 +8,8 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # A release runs every check of its commit (release.yml).
+  workflow_call:
 
 permissions:
   contents: read
@@ -284,7 +286,9 @@ jobs:
           ./internal/routes/assets
           ./internal/routes/blockchains
           ./internal/wallets/core
+          ./pkg/blockchains/tron/client/credits
           ./pkg/blockchains/tron/client/grpc
+          ./pkg/blockchains/tron/client/jsonrpc
 
   # The server's handlers and metrics scrape run beside the lanes' goroutines. Its tests start none themselves, so
   # TestEveryConcurrentPackageIsRaceTested cannot see it. Measured 2026-11-22: 208 s under -race on a 16-core host.
@@ -430,9 +434,8 @@ jobs:
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
             image --scanners vuln --severity HIGH,CRITICAL --exit-code 0 fiatless:ci
 
-      # SBOM generation. Retaining, publishing and verifying these against the
-      # released digests is release evidence, and release evidence is a
-      # human-owned mainnet release gate: nothing here signs or publishes anything.
+      # The SBOM of the image this commit builds, a reading: nothing here signs or publishes anything. A release
+      # publishes each platform's own SBOM and signed provenance with its image (release.yml).
       - name: Generate the SBOM
         env:
           SYFT_IMAGE: ${{ vars.SYFT_IMAGE || 'anchore/syft:v1.56.0@sha256:697ae864af1299cfa43c54b161cea3dd65c6d54de82e3dba66ea3dccb3acc313' }}
@@ -448,8 +451,7 @@ jobs:
             sha256sum sbom/*.spdx.json
             echo '```'
             echo
-            echo "Not signed, not published, not verified against a released digest."
-            echo "Those are human-owned mainnet release gates."
+            echo "Not signed and not published: a release publishes its image's own (release.yml)."
           } >> "$GITHUB_STEP_SUMMARY"
 
   supply-chain:
@@ -492,6 +494,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # PC3 reads every commit for a seed phrase: all of the history goes public.
+          fetch-depth: 0
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -534,43 +538,3 @@ jobs:
       - name: The schema's rules, the migrate runner and repository guards
         working-directory: application/backend
         run: go test -count=1 -p=1 ./internal/schemaupgrade ./internal/migrate ./internal/guards
-
-  provenance:
-    name: Artifact provenance and signing (operator hook)
-    needs: [admin, docs, images, release-contract, supply-chain]
-    # Disabled until an operator selects a registry and an identity provider
-    # and sets RELEASE_SIGNING_ENABLED. While this job is skipped, CI signs
-    # nothing and attests nothing, and no run of this workflow may be cited as
-    # release evidence. Actual artifact signing is a human-owned mainnet release gate.
-    if: ${{ vars.RELEASE_SIGNING_ENABLED == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-      id-token: write
-      packages: write
-    steps:
-      - name: Refuse to run half-configured
-        env:
-          REGISTRY: ${{ vars.RELEASE_REGISTRY }}
-          IMAGE_DIGEST: ${{ vars.RELEASE_IMAGE_DIGEST }}
-        run: |
-          set -euo pipefail
-          missing=""
-          [ -n "${REGISTRY}" ] || missing="$missing RELEASE_REGISTRY"
-          [ -n "${IMAGE_DIGEST}" ] || missing="$missing RELEASE_IMAGE_DIGEST"
-          if [ -n "$missing" ]; then
-            echo "Signing is enabled but these inputs are unset:$missing" >&2
-            echo "A signing job that silently signs nothing is worse than no signing job." >&2
-            exit 1
-          fi
-
-      - name: Sign and attest the released digest
-        env:
-          COSIGN_IMAGE: ${{ vars.COSIGN_IMAGE || 'ghcr.io/sigstore/cosign/cosign:v3.1.4@sha256:0f06154836d2de34f887a5c273506d52ca43edaa1d9e53e6510fa78a48f69c2d' }}
-          REGISTRY: ${{ vars.RELEASE_REGISTRY }}
-          IMAGE_DIGEST: ${{ vars.RELEASE_IMAGE_DIGEST }}
-        run: |
-          set -euo pipefail
-          docker run --rm -e COSIGN_EXPERIMENTAL=1 "$COSIGN_IMAGE" \
-            sign --yes "${REGISTRY}@${IMAGE_DIGEST}"

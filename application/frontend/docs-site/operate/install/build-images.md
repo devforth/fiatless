@@ -18,7 +18,8 @@ docker build --target omnibus --file application/deploy/Dockerfile --tag fiatles
 
 The one target, `omnibus`, is every part of Fiatless: PostgreSQL {{ facts.postgres_floor }}, the api with its
 migrations, and the console with its pages already built, so a start downloads and builds nothing. Its base images are
-pinned by digest. It is built and checked on `linux/amd64`; no other platform has been checked yet.
+pinned by digest. It builds for `linux/amd64` and `linux/arm64`: CI starts the `linux/amd64` image on every change, and a
+release starts each platform's image on a runner of that platform before it publishes it.
 
 What the image runs is chosen by its command:
 
@@ -27,6 +28,7 @@ What the image runs is chosen by its command:
 | none | Everything: PostgreSQL on the volume, `fiatless migrate`, the api and the console ([The one image](deploy.md#one-image)) |
 | `api` | The api alone, as the production composition runs it |
 | `console` | The console alone |
+| `reset-database-password` | A new password for the image's own database's superuser, on a stopped install's volume that lost it ([Change a secret](../connect/secrets.md#rotate)) |
 | `migrate ...` or any other `fiatless` command | That command ([Run a command](deploy.md#commands)) |
 
 ## Pin it {#pin}

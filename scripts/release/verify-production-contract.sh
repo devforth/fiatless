@@ -8,7 +8,8 @@
 #   PC1  the migration set is checksum-frozen and the manifest matches disk
 #   PC2  the production images run non-root and declare their own health check, and the composition runs them
 #        read-only with every capability dropped and no new privileges
-#   PC3  no test or default credential, and no seed phrase, can reach a production-mode artifact
+#   PC3  no test or default credential, and no seed phrase, can reach a production-mode artifact, and no seed but a
+#        public test phrase is in a file or a commit that goes public
 #   PC4  every externally supplied secret is an interface, never a value, and none mainnet needs is missing
 #   PC5  transport admission is declared for ingress and every provider
 #   PC6  migration is a job, and images arrive as digest inputs
@@ -227,9 +228,60 @@ require_tools() {
     fi
 }
 
-# seed_files reads NUL-separated paths and prints each file holding 12, 15, 18, 21 or 24 BIP39 words in a row whose
-# checksum is valid, in any case and with anything but a letter between them. It prints names, never words.
-seed_files() {
+# Each window of 12, 15, 18, 21 or 24 BIP39 words in a row, in any case and with anything but a letter between them:
+# its file, its entropy as printf escapes, its checksum width and its checksum. With public set (the public phrases, each
+# between spaces) it is the rule for the whole tree: a run ends at its line's end, as code sets words of the list side
+# by side across lines, and a window inside a public phrase is left out. git_log=1 reads git log -p: the added lines.
+SEED_WINDOWS='
+    function bits(value, width,    out) {
+        for (out = ""; width-- > 0; value = int(value / 2)) out = (value % 2) out
+        return out
+    }
+    function flush(    n, start, k, all, entropy, p, sum, said) {
+        for (n = 12; n <= 24 && n <= count; n += 3)
+            for (start = 1; start + n - 1 <= count; start++) {
+                if (public != "") {
+                    said = " "
+                    for (k = start; k < start + n; k++) said = said spelled[k] " "
+                    if (index(public, said)) continue
+                }
+                all = ""
+                for (k = start; k < start + n; k++) all = all bits(run[k], 11)
+                entropy = ""
+                for (p = 1; p <= n * 32 / 3; p += 8)
+                    entropy = entropy "\\x" hex[substr(all, p, 4)] hex[substr(all, p + 4, 4)]
+                sum = 0
+                for (p = n * 32 / 3 + 1; p <= n * 11; p++) sum = 2 * sum + substr(all, p, 1)
+                print file "\t" entropy "\t" n / 3 "\t" sum
+            }
+        count = 0
+    }
+    BEGIN {
+        while ((getline word < words) > 0) number[word] = size++
+        for (k = 0; k < 16; k++) hex[bits(k, 4)] = substr("0123456789abcdef", k + 1, 1)
+    }
+    # A line a commit added is read under the commit and its path; every other line of the log ends a run.
+    git_log && /^commit / { flush(); commit = substr($2, 1, 12); next }
+    git_log && /^diff / { flush(); hunk = 0; next }
+    git_log && /^@@/ { flush(); hunk = 1; next }
+    git_log && !hunk { if (/^\+\+\+ b\//) file = commit " " substr($0, 7); next }
+    git_log && !/^\+/ { flush(); next }
+    git_log { $0 = substr($0, 2) }
+    !git_log && FNR == 1 { flush(); file = FILENAME }
+    {
+        text = tolower($0)
+        gsub(/[^a-z]+/, " ", text)
+        n = split(text, token, " ")
+        for (k = 1; k <= n; k++)
+            if (token[k] in number) { run[++count] = number[token[k]]; spelled[count] = token[k] }
+            else flush()
+    }
+    public != "" { flush() }
+    END { flush() }
+'
+
+# seed_checksums prints, once, each file of SEED_WINDOWS' output with a window whose checksum is valid.
+seed_checksums() {
     local file entropy width sum digest
     local -A seen=()
     while IFS=$'\t' read -r file entropy width sum; do
@@ -239,41 +291,19 @@ seed_files() {
             seen[$file]=1
             printf '%s\n' "$file"
         fi
-    done < <(LC_ALL=C xargs -0 -r awk -v words="$BIP39_WORDS" '
-        function bits(value, width,    out) {
-            for (out = ""; width-- > 0; value = int(value / 2)) out = (value % 2) out
-            return out
-        }
-        # Each window of the run: its entropy as printf escapes, its checksum width and its checksum.
-        function flush(    n, start, k, all, entropy, p, sum) {
-            for (n = 12; n <= 24 && n <= count; n += 3)
-                for (start = 1; start + n - 1 <= count; start++) {
-                    all = ""
-                    for (k = start; k < start + n; k++) all = all bits(run[k], 11)
-                    entropy = ""
-                    for (p = 1; p <= n * 32 / 3; p += 8)
-                        entropy = entropy "\\x" hex[substr(all, p, 4)] hex[substr(all, p + 4, 4)]
-                    sum = 0
-                    for (p = n * 32 / 3 + 1; p <= n * 11; p++) sum = 2 * sum + substr(all, p, 1)
-                    print file "\t" entropy "\t" n / 3 "\t" sum
-                }
-            count = 0
-        }
-        BEGIN {
-            while ((getline word < words) > 0) number[word] = size++
-            for (k = 0; k < 16; k++) hex[bits(k, 4)] = substr("0123456789abcdef", k + 1, 1)
-        }
-        FNR == 1 { flush(); file = FILENAME }
-        {
-            text = tolower($0)
-            gsub(/[^a-z]+/, " ", text)
-            n = split(text, token, " ")
-            for (k = 1; k <= n; k++)
-                if (token[k] in number) run[++count] = number[token[k]]
-                else flush()
-        }
-        END { flush() }
-    ')
+    done
+}
+
+# seed_files [PUBLIC] reads NUL-separated paths and prints each file holding a seed phrase: names, never words. PUBLIC,
+# the public phrases each between spaces, makes it the rule for the whole tree.
+seed_files() { LC_ALL=C xargs -0 -r awk -v words="$BIP39_WORDS" -v public="${1:-}" "$SEED_WINDOWS" | seed_checksums; }
+
+# seed_history PUBLIC prints the commit and the path of each seed phrase a commit reachable from HEAD added, by the rule
+# for the whole tree: a later commit that removes it does not take it out of what goes public.
+seed_history() {
+    git -C "$ROOT" log -p -U0 --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ \
+        --format='commit %H' HEAD 2>/dev/null |
+        LC_ALL=C awk -v words="$BIP39_WORDS" -v public="$1" -v git_log=1 "$SEED_WINDOWS" | seed_checksums
 }
 
 # env_value strips a trailing comment and surrounding whitespace from an
@@ -431,13 +461,27 @@ $(printf '%s\n' "$hits" | sed "s|$ROOT/||" | sed 's/^/     /')"
 $(printf '%s\n' "$spelled" | sed "s|^$ROOT/||" | sed 's/^/     /')"
     fi
 
-    # A private seed too, under any name, in a comment or in a message: its checksum gives it away.
-    local seeds=
+    # A private seed too, under any name, in a comment or in a message: its checksum gives it away. Every tracked file
+    # and every line the history added go public too, so they take the rule for the whole tree, which lets tests keep
+    # the public phrases. Outside a checkout of its own the root is read whole, but for what no checkout tracks.
+    local seeds='' tree='' history='' public
+    public=$(printf ' %s \n' "${PUBLIC_PHRASES[@]}")
     if [[ ! -f $BIP39_WORDS || $(sha256sum <"$BIP39_WORDS") != "$BIP39_WORDS_SHA256  -" ]]; then
         fail PC3 "${BIP39_WORDS#"$ROOT"/} is missing or is not bitcoin/bips' BIP39 English wordlist, so no seed phrase
      can be recognised. Restore it: git checkout -- ${BIP39_WORDS#"$ROOT"/}"
     else
         seeds=$(grep -zvxF -- "$BIP39_WORDS" <"$listed" | seed_files)
+        if [[ $(git -C "$ROOT" rev-parse --show-toplevel 2>/dev/null) -ef $ROOT ]]; then
+            tree=$(git -C "$ROOT" ls-files -z | while IFS= read -r -d '' path; do
+                [[ -f $ROOT/$path && ! -L $ROOT/$path ]] && printf '%s\0' "$ROOT/$path"
+            done | seed_files "$public")
+            if git -C "$ROOT" rev-parse -q --verify HEAD >/dev/null && ! history=$(seed_history "$public"); then
+                fail PC3 "git log could not read the history from HEAD, so no commit was read for a seed phrase"
+            fi
+        else
+            tree=$(find "$ROOT" \( "${DOCS_SITE_UNTRACKED[@]}" -o -name .git -o -name node_modules \) -prune -o \
+                -type f -print0 | seed_files "$public")
+        fi
     fi
     rm -f "$listed"
     if [[ -n $seeds ]]; then
@@ -445,6 +489,18 @@ $(printf '%s\n' "$spelled" | sed "s|^$ROOT/||" | sed 's/^/     /')"
      on the production surface. Remove it, and if it is a real seed, treat it as exposed and move its funds to a fresh
      one: a production seed reaches the api only through its operator-rendered env_file:
 $(printf '%s\n' "$seeds" | sed "s|^$ROOT/||" | sed 's/^/     /')"
+    fi
+    if [[ -n $tree ]]; then
+        fail PC3 "a BIP39 seed phrase (12 to 24 English words with a valid checksum on one line, in some case and
+     spacing) is in a file of this repository, which goes public with it. Remove it, and if it is a real seed, treat it
+     as exposed and move its funds to a fresh one; a test takes one of the public test phrases instead:
+$(printf '%s\n' "$tree" | sed "s|^$ROOT/||" | sed 's/^/     /')"
+    fi
+    if [[ -n $history ]]; then
+        fail PC3 "a BIP39 seed phrase is in a commit of this repository's history, which goes public with it although a
+     later commit removed it. Rewrite the history before it is pushed, and if it is a real seed, treat it as exposed and
+     move its funds to a fresh one (commit, path):
+$(printf '%s\n' "$history" | sed 's/^/     /')"
     fi
 
     if require_file PC3 "$LOCAL_COMPOSE"; then
@@ -492,7 +548,7 @@ $(printf '%s\n' "$seeds" | sed "s|^$ROOT/||" | sed 's/^/     /')"
     fi
 
 
-    note PC3 "demo credentials are confined to the testnet-fenced stack, and no seed phrase is on the production surface" "$entered"
+    note PC3 "demo credentials are confined to the testnet-fenced stack, no seed phrase is on the production surface, and no seed but a public test phrase is in a file or a commit" "$entered"
 }
 
 # ---------------------------------------------------------------------------
@@ -1140,6 +1196,12 @@ populate_sandbox() {
     done
 }
 
+# commit_all MESSAGE commits everything in the current directory, made a repository of its own first: no hook, no signing.
+commit_all() {
+    git init -q && git add -A && git -c user.name=contract -c user.email=contract@invalid -c commit.gpgsign=false \
+        -c core.hooksPath=/dev/null commit -q --no-verify --allow-empty -m "$1"
+}
+
 # fresh_seed N prints a new N-word BIP39 phrase from random entropy, as a wallet makes one: never written anywhere.
 fresh_seed() {
     local entropy digest
@@ -1276,6 +1338,13 @@ self_test() {
         "PASS|a demo secret in the docs site's build output is no file of this repository|mkdir -p application/frontend/docs-site/.vitepress/dist && printf 'ADMINFORTH_SECRET=local-development-secret-change-me hunter2\n' > application/frontend/docs-site/.vitepress/dist/index.html"
         "PC3|a demo secret in a node_modules folder outside the docs site is still read|test -d scripts && mkdir -p scripts/node_modules && printf 'ADMINFORTH_SECRET=local-development-secret-change-me hunter2\n' > scripts/node_modules/zz.sh"
         "PC3|a fresh seed in a node_modules folder outside the docs site is still read|test -d docs/runbooks && mkdir -p docs/runbooks/node_modules && printf '%s hunter2\n' \"\$(fresh_seed 12)\" > docs/runbooks/node_modules/zz.md"
+        "PC3|a fresh seed is in a file off the production surface|test -f README.md && printf 'mnemonic := \"%s\" // hunter2\n' \"\$(fresh_seed 12)\" >> README.md"
+        "PASS|a public test phrase is in a file off the production surface|test -f README.md && printf 'mnemonic := \"zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong\"\n' >> README.md"
+        "PASS|the sandbox is a checkout of its own|commit_all tree"
+        "PC3|a fresh seed is in a file the checkout tracks|commit_all tree && printf 'seed: %s hunter2\n' \"\$(fresh_seed 12)\" >> README.md"
+        "PC3|a fresh seed was committed and removed again|commit_all tree && printf 'seed: %s hunter2\n' \"\$(fresh_seed 12)\" > zz-seed.txt && commit_all seed && rm zz-seed.txt && commit_all removed"
+        "PASS|a fresh seed in a file no checkout tracks is no file of this repository|commit_all tree && printf 'seed: %s hunter2\n' \"\$(fresh_seed 12)\" > zz-untracked.txt"
+        "PC3|git log cannot read the history|commit_all tree && printf 'old\n' > zz-old.txt && commit_all old && blob=\$(git rev-parse HEAD:zz-old.txt) && printf 'new\n' > zz-old.txt && commit_all new && test -f .git/objects/\${blob:0:2}/\${blob:2} && rm -f .git/objects/\${blob:0:2}/\${blob:2}"
         "PC4|a secret gains a value in the operator interface|sed -i 's/^ADMINFORTH_SECRET=$/ADMINFORTH_SECRET=hunter2/' application/deploy/production/production.env.reference"
         "PC4|the composition grows an inline default|sed -i 's|\${FIATLESS_API_PORT:?[^}]*}|\${FIATLESS_API_PORT:-hunter2}|' application/deploy/production/compose.yml"
         "PC4|a credential is hardcoded into the production composition|sed -i 's|^    restart: unless-stopped\$|    environment:\n      ADMINFORTH_SECRET: hunter2\n      DATABASE_URL: postgres://u:p@prod-db/fiatless\n    restart: unless-stopped|' application/deploy/production/compose.yml"

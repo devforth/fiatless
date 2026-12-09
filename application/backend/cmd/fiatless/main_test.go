@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -129,6 +130,31 @@ func TestTheVersionCommandNamesTheBuildBeforeAnyConfiguration(t *testing.T) {
 	output, err := child.CombinedOutput()
 	if err != nil || !regexp.MustCompile(`^fiatless \S+ \S+\n$`).Match(output) {
 		t.Fatalf("fiatless version = %q, %v; want its release and commit on one line", output, err)
+	}
+}
+
+// The image stamps its release with -X, and a name that misses its variable links without a word: build with the
+// Dockerfile's own flags and ask the binary.
+func TestTheImageBuildStampsTheVersionCommand(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go is not on PATH")
+	}
+	dockerfile, err := os.ReadFile(filepath.Join("..", "..", "..", "deploy", "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	flags := regexp.MustCompile(`-ldflags="([^"]*)"`).FindStringSubmatch(strings.ReplaceAll(string(dockerfile), "\\\n", ""))
+	if flags == nil {
+		t.Fatal("the Dockerfile's go build passes no -ldflags")
+	}
+	ldflags := strings.NewReplacer("${FIATLESS_VERSION}", "v9.9.9-test", "${FIATLESS_COMMIT}", "0123abc").Replace(flags[1])
+	binary := filepath.Join(t.TempDir(), "fiatless")
+	if output, err := exec.Command("go", "build", "-ldflags", ldflags, "-o", binary, ".").CombinedOutput(); err != nil {
+		t.Fatalf("go build -ldflags %q: %v\n%s", ldflags, err, output)
+	}
+	output, err := exec.Command(binary, "version").CombinedOutput()
+	if err != nil || string(output) != "fiatless v9.9.9-test 0123abc\n" {
+		t.Fatalf("the stamped build's fiatless version = %q, %v; want fiatless v9.9.9-test 0123abc", output, err)
 	}
 }
 
