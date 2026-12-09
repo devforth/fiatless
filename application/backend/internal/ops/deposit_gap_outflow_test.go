@@ -25,7 +25,7 @@ type consoleOutflow struct {
 // The console's outflow read (api/depositGaps.ts OUTFLOW_SQL), run as the console's own role.
 func (f *gapFixture) consoleOutflow(t *testing.T, gap uuid.UUID) []consoleOutflow {
 	t.Helper()
-	source, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "admin-app", "api", "depositGaps.ts"))
+	source, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "admin-app", "src", "api", "depositGaps.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -141,7 +141,7 @@ func TestTheCaseReadsAnswerAtAirdropScaleInsideTheirWaits(t *testing.T) {
 				if err := tx.Exec(`SET LOCAL statement_timeout = '60s'`).Error; err != nil {
 					return err
 				}
-				// As the console's sessions run (admin-app runtimeAdmission.ts withoutJit).
+				// As the console's sessions run (admin-app src/runtimeAdmission.ts withoutJit).
 				if err := tx.Exec(`SET LOCAL jit = off`).Error; err != nil {
 					return err
 				}

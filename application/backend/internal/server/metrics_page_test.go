@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 var updateMetricsPage = flag.Bool("update", false, "rewrite the docs site's metrics page from the code")

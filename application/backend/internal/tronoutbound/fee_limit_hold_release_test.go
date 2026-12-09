@@ -98,11 +98,11 @@ func TestAPayoutDearerThanANewHoldersEndsItsTokensHold(t *testing.T) {
 	})
 }
 
-// The console's held payout read (resources/withdrawals.ts HELD_SQL) runs as the console's role and names every queued
+// The console's held payout read (src/resources/withdrawals.ts HELD_SQL) runs as the console's role and names every queued
 // payout of a held token, the ones the lane never wrote included.
 func TestTheConsoleReadsAHeldTokensHoldForItsUnwrittenPayouts(t *testing.T) {
 	t.Parallel()
-	source, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "admin-app", "resources", "withdrawals.ts"))
+	source, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "admin-app", "src", "resources", "withdrawals.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}

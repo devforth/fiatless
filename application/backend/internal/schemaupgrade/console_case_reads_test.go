@@ -301,7 +301,7 @@ func TestTheConsoleSumsANetworksMoneyInAndOutPerUTCDayAsItsOwnRole(t *testing.T)
 // incident and gap kind has a line, so a section a page change moves or a kind a migration adds fails here until the
 // map follows.
 func TestEveryCaseRunbookLinkNamesARunbookHeading(t *testing.T) {
-	source, err := os.ReadFile("../../../frontend/admin-app/custom/runbooks.ts")
+	source, err := os.ReadFile("../../../frontend/admin-app/custom/shared/runbooks.ts")
 	if err != nil {
 		t.Fatal(err)
 	}

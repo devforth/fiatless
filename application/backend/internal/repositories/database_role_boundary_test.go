@@ -506,7 +506,7 @@ func TestDatabaseRoleBoundaryKeepsTheConsoleNamespaceAndTheTrailToTheirWriters(t
 // fills only an empty slot, under the password the sign-in started with, spending its code, beside its own audit row.
 func TestDatabaseRoleBoundaryLetsTheConsoleEnrolOnlyIntoAnEmptySlot(t *testing.T) {
 	t.Parallel()
-	source, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "admin-app", "twoFactor.ts"))
+	source, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "admin-app", "src", "twoFactor.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -582,7 +582,7 @@ func TestDatabaseRoleBoundaryLetsTheConsoleEnrolOnlyIntoAnEmptySlot(t *testing.T
 // only a first password, under the hash the sign-in checked, once, beside its own audit row naming the request.
 func TestDatabaseRoleBoundaryLetsTheConsoleReplaceOnlyAFirstPassword(t *testing.T) {
 	t.Parallel()
-	source, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "admin-app", "firstPassword.ts"))
+	source, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "admin-app", "src", "firstPassword.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -678,7 +678,7 @@ func TestDatabaseRoleBoundaryLetsTheConsoleReplaceOnlyAFirstPassword(t *testing.
 // only account while that account's printed password expired unused, and nothing else, so the start makes it again.
 func TestDatabaseRoleBoundaryDropsOnlyAnExpiredPrintedFirstAccount(t *testing.T) {
 	t.Parallel()
-	source, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "admin-app", "bootstrapAdmin.ts"))
+	source, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "admin-app", "src", "bootstrapAdmin.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,7 +4,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// The S Payments and Transactions lists (admin-app custom/ledgerQuery.ts) ask AdminForth's list for a page of ten, its id
+// The S Payments and Transactions lists (admin-app custom/lib/ledgerQuery.ts) ask AdminForth's list for a page of ten, its id
 // after the sort so an airdrop's equal times keep one order across pages, and the count beside it, under each filter,
 // search and sort they send; these are the statements its Postgres connector writes for them, the network fence last.
 // The customer page asks for a customer's newest five.

@@ -21,7 +21,7 @@ import (
 // console's TypeScript; the lists api/wallets.ts builds at run time come from api/wallets.sql.json, which the console's
 // own test keeps equal to every shape those lists can run.
 
-const consolePlanRoot = "../../../frontend/admin-app/"
+const consolePlanRoot = "../../../frontend/admin-app/src/"
 
 // The one source allowed to build a statement at run time, and where its every shape is listed.
 const (

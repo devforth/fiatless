@@ -50,7 +50,7 @@ func runConsoleScript(t *testing.T, db *gorm.DB, script, marker string, env ...s
 	if err != nil {
 		t.Fatal(err)
 	}
-	command := exec.Command(filepath.Join(console, "node_modules", ".bin", "tsx"), script)
+	command := exec.Command(filepath.Join(console, "node_modules", ".bin", "tsx"), filepath.Join("src", script))
 	command.Dir = console
 	command.Env = append(append(os.Environ(),
 		"PATH="+consoleNodeBin(t)+string(os.PathListSeparator)+os.Getenv("PATH"),

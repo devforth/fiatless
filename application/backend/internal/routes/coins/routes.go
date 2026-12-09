@@ -74,7 +74,7 @@ func (h *Handler) SetRateSources(w http.ResponseWriter, r *http.Request) error {
 	return utils.RespondWithJSON(w, http.StatusOK, set)
 }
 
-// Code seeds the coin id, so it has the seeds' shape; a logo must be what custom/chainLogo.ts renders.
+// Code seeds the coin id, so it has the seeds' shape; a logo must be what custom/shared/chainLogo.ts renders.
 var (
 	coinCodePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 	coinLogoPattern = regexp.MustCompile(`^/static/[a-z0-9_-]+\.(svg|png)$`)

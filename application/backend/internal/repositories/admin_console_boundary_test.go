@@ -425,7 +425,7 @@ func TestConsoleRoleAdministrationMatchesTheConsolesOwnKeys(t *testing.T) {
 	}
 
 	lockout, err := os.ReadFile(filepath.Join("..", "..", "..",
-		"frontend", "admin-app", "lockout.ts"))
+		"frontend", "admin-app", "src", "lockout.ts"))
 	if err != nil {
 		t.Fatalf("read lockout.ts: %v", err)
 	}

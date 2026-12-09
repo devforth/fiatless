@@ -19,7 +19,7 @@ func ConsoleSetAsideSQL(t *testing.T, name string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := os.ReadFile(filepath.Join(backend, "..", "frontend", "admin-app", "api", "quarantine.ts"))
+	source, err := os.ReadFile(filepath.Join(backend, "..", "frontend", "admin-app", "src", "api", "quarantine.ts"))
 	if err != nil {
 		t.Fatalf("read the console's set-aside door: %v", err)
 	}

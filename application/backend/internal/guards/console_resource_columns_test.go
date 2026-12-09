@@ -64,7 +64,7 @@ func TestConsoleResourceColumnsExistInTheSchema(t *testing.T) {
 		t.Fatal("cannot locate this test's own file")
 	}
 	resources := filepath.Join(thisFile, "..", "..", "..", "..",
-		"frontend", "admin-app", "resources")
+		"frontend", "admin-app", "src", "resources")
 	entries, err := os.ReadDir(resources)
 	if err != nil {
 		t.Fatalf("read the console resource directory: %v", err)

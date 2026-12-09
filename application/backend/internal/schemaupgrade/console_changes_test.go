@@ -1119,7 +1119,7 @@ func TestEveryConsoleTableNotifiesOnceAfterCommitAndNeverForBookkeeping(t *testi
 }
 
 // Read from the file the console ships, so the two lists cannot drift.
-const liveTopicsSource = "../../../frontend/admin-app/custom/liveTopics.ts"
+const liveTopicsSource = "../../../frontend/admin-app/custom/shared/liveTopics.ts"
 
 var (
 	tableTopicsBlock = regexp.MustCompile(`(?s)export const TABLE_TOPICS\b[^=]*=\s*\{(.*?)\n\};`)

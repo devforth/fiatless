@@ -217,7 +217,7 @@ func TestTheConsoleTrustsADatabaseCAOnlyWhenItIsNamed(t *testing.T) {
 		t.Helper()
 		databaseURL := (&url.URL{Scheme: "postgresql", User: url.UserPassword("fiatless_admin", pg.password),
 			Host: net.JoinHostPort(pg.host, pg.port), Path: "/fiatless", RawQuery: query}).String()
-		command := exec.Command(filepath.Join(console, "node_modules", ".bin", "tsx"), "databaseCa.e2e.ts")
+		command := exec.Command(filepath.Join(console, "node_modules", ".bin", "tsx"), "src/databaseCa.e2e.ts")
 		command.Dir = console
 		command.Env = append(os.Environ(), "PATH="+nodeBin+string(os.PathListSeparator)+os.Getenv("PATH"),
 			"CONSOLE_DATABASE_URL="+databaseURL, "ADMINFORTH_SECRET="+hex.EncodeToString(secret))

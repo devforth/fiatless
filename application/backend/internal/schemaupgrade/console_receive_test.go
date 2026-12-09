@@ -23,7 +23,7 @@ import (
 // Every string an `export const name = [...]` array literal holds in the console's source file.
 func consoleStrings(t *testing.T, file, name string) []string {
 	t.Helper()
-	source, err := os.ReadFile("../../../frontend/admin-app/" + file)
+	source, err := os.ReadFile("../../../frontend/admin-app/src/" + file)
 	if err != nil {
 		t.Fatal(err)
 	}

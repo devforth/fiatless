@@ -319,7 +319,7 @@ func TestEveryProviderListIsTheFiveKeylessVenues(t *testing.T) {
 		t.Fatalf("%s documents no RateProvider enum", spec)
 	}
 	lists[spec] = strings.Split(strings.ReplaceAll(found[1], " ", ""), ",")
-	console := read("../../../frontend/admin-app/custom/rateSources.ts")
+	console := read("../../../frontend/admin-app/custom/shared/rateSources.ts")
 	block := console[:strings.Index(console, "] as const;")]
 	for _, match := range regexp.MustCompile(`name: "([a-z]+)"`).FindAllStringSubmatch(block, -1) {
 		lists["custom/rateSources.ts"] = append(lists["custom/rateSources.ts"], match[1])

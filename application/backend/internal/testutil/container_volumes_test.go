@@ -13,7 +13,7 @@ import (
 func TestEveryScriptedContainerRemovalTakesItsVolume(t *testing.T) {
 	root := filepath.Join("..", "..", "..", "..")
 	var files []string
-	for _, pattern := range []string{"scripts/*.sh", "scripts/*/*.sh", "application/frontend/admin-app/*.e2e.ts"} {
+	for _, pattern := range []string{"scripts/*.sh", "scripts/*/*.sh", "application/frontend/admin-app/src/*.e2e.ts"} {
 		matches, err := filepath.Glob(filepath.Join(root, pattern))
 		if err != nil {
 			t.Fatal(err)

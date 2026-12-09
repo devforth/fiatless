@@ -38,7 +38,7 @@ func TestEverySecretShapeTheContractKnowsCanComeFromAFile(t *testing.T) {
 		}
 	}
 	block := regexp.MustCompile(`(?s)const SECRET_SUFFIXES = \[(.*?)\];`).
-		FindStringSubmatch(read("application/frontend/admin-app/secretFiles.ts"))
+		FindStringSubmatch(read("application/frontend/admin-app/src/secretFiles.ts"))
 	if block == nil {
 		t.Fatal("secretFiles.ts no longer declares SECRET_SUFFIXES as this test reads it")
 	}

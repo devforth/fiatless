@@ -17,7 +17,7 @@ import (
 // The console's TOTP replay guard, read from its source: the admin image has no migrations to test against.
 func consoleSpendStepSQL(t *testing.T) string {
 	t.Helper()
-	source, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "admin-app", "twoFactor.ts"))
+	source, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "admin-app", "src", "twoFactor.ts"))
 	if err != nil {
 		t.Fatalf("read twoFactor.ts: %v", err)
 	}

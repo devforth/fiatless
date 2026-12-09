@@ -144,7 +144,7 @@ func TestTheConsoleRefusesTheSessionSecretItsExampleFileShips(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	admission, err := os.ReadFile(filepath.Join(console, "runtimeAdmission.ts"))
+	admission, err := os.ReadFile(filepath.Join(console, "src", "runtimeAdmission.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}

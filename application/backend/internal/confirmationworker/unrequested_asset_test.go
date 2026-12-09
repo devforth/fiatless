@@ -21,7 +21,7 @@ import (
 // Home's arriving query as the console ships it, so a rewrite of it is held to the same rule.
 func consoleArrivingSQL(t *testing.T) string {
 	t.Helper()
-	source, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "admin-app", "api", "overview.ts"))
+	source, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "admin-app", "src", "api", "overview.ts"))
 	if err != nil {
 		t.Fatalf("read the console's overview.ts: %v", err)
 	}

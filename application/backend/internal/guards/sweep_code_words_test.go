@@ -33,7 +33,7 @@ func TestEverySweepCodeHasTheConsolesWords(t *testing.T) {
 			}
 		}
 	}
-	console, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "admin-app", "custom", "sweeps.ts"))
+	console, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "admin-app", "custom", "shared", "sweeps.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}

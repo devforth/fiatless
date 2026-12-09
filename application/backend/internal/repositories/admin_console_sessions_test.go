@@ -17,7 +17,7 @@ import (
 // The statements the console's session store runs, read from its source; the admin image has no migrations to test against.
 func consoleSessionSQL(t *testing.T) map[string]string {
 	t.Helper()
-	source, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "admin-app", "sessionStore.ts"))
+	source, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "admin-app", "src", "sessionStore.ts"))
 	if err != nil {
 		t.Fatalf("read sessionStore.ts: %v", err)
 	}

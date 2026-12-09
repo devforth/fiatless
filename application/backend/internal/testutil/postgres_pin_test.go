@@ -50,7 +50,7 @@ func TestEveryPostgresPinIsTheTestServers(t *testing.T) {
 	root := repositoryFile(t)
 	var files []string
 	for _, pattern := range []string{"scripts/*.sh", "scripts/*/*.sh", ".github/ci/*.sh",
-		"application/frontend/admin-app/*.e2e.ts", "application/deploy/Dockerfile", "application/deploy/local/*.yml",
+		"application/frontend/admin-app/src/*.e2e.ts", "application/deploy/Dockerfile", "application/deploy/local/*.yml",
 		".github/workflows/*.yml"} {
 		matches, err := filepath.Glob(filepath.Join(root, pattern))
 		if err != nil {
@@ -101,7 +101,7 @@ func TestThePinCheckRefusesATagThatMovesAndAnotherRelease(t *testing.T) {
 		{"scripts/test-postgres.sh", "docker run " + ref("alpine3.24") + digest, "names a tag that moves"},
 		{"scripts/test-postgres.sh", "docker run " + ref("18.7-alpine3.24") + digest, ", want " + PostgresImage},
 		{".github/workflows/ci.yml", "image: " + ref("19.0-alpine3.24") + digest, ", want " + PostgresImage},
-		{"application/frontend/admin-app/x.e2e.ts", `"` + ref("18.7-alpine3.24") + digest + `"`, ", want " + PostgresImage},
+		{"application/frontend/admin-app/src/x.e2e.ts", `"` + ref("18.7-alpine3.24") + digest + `"`, ", want " + PostgresImage},
 		{"application/deploy/local/compose.yml", "image: " + ref("18.7-alpine3.24") + digest, ", want " + PostgresImage},
 		{"application/deploy/Dockerfile", "FROM " + ref("18.7-alpine3.24") + digest + " AS postgres", ", want " + PostgresImage},
 		{"application/deploy/local/compose.yml", "image: " + ref("18-alpine") + digest, "names a tag that moves"},
