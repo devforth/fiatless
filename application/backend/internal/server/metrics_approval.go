@@ -5,7 +5,7 @@ import (
 	"fmt"
 )
 
-// The payout approval alerts' inputs (docs/runbooks/lane-backlog-alerts.yml): a merchant's payouts alone, never a
+// The payout approval alerts' inputs (application/deploy/alert-rules.yml): a merchant's payouts alone, never a
 // sweep or a gas top-up. "Without approval" is a payout the approval never held (approval_reason IS NULL). now() bounds
 // the read by idx_withdrawals_listing: the day's payouts, never every payout.
 const payoutApprovalMetricsSQL = `

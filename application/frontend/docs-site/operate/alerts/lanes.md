@@ -48,8 +48,7 @@ live lane whose `task_health.last_error` begins `the trace of the next block`
 asks for that trace again only after a pause once it failed twice in a row,
 and the runs between record a heartbeat, so its count grows once per try:
 follow
-[Waiting on the node](../connect/evm-nodes.md#waiting-on-the-node) and
-[`evm-untraceable-pass`](../reference/cli.md#evm-untraceable-pass).
+[A block its node cannot trace](../connect/evm-nodes.md#untraceable-block).
 An EVM withdrawal-recovery lane failing with `invalid durable EVM
 prepared-attempt evidence: withdrawal <id>` holds a payout whose signed attempt,
 nonce and holds contradict each other: it changes none of them and passes over
@@ -87,7 +86,7 @@ At startup each read a network makes of its node while it composes waits at
 most 30 s (Bitcoin's read of its node's capabilities up to 2 minutes): a node
 that stops answering delays startup by about that much for each read it holds,
 then its network is left out and composed again in the background (see
-[Deploy](../install/deploy.md)). A
+[A network left out](../install/deploy.md#a-network-left-out)). A
 network provisioned before reads last, on every chain but Bitcoin, the block
 its scanner stopped at: a node that stops answering only there is composed
 after its 30 s, not left out, and its lanes then fail every cycle until it
@@ -103,8 +102,7 @@ docker compose exec api wget -q -T 10 -O /dev/null <node URL>
 No output, or an HTTP error such as `server returned error: HTTP/1.1 405`,
 shows the path works; `download timed out` after 10 s shows it does not. Only
 the container failing: recreate it (`up -d --force-recreate api`, as
-[Deploy](../install/deploy.md) starts
-it). Both failing: fix the host's network; no restart helps. A BSC stream the
+[Applying a change](../install/configuration.md#apply-a-change) shows). Both failing: fix the host's network; no restart helps. A BSC stream the
 stall left past its node's state window (about 56 s on the testnet data seed)
 waits on `evm_node_state_unavailable`: see [ScannerBehindHead](scanners.md#scannerbehindhead).
 

@@ -82,7 +82,8 @@ three secrets directories it mounts at `/run/secrets/fiatless_api`, `/run/secret
 
 - `docker run --env-file` reads each line as written. Write values bare: a quote becomes part of the value, and so do
   `$` and ` #`. A seed in quotes is refused as no seed phrase, which leaves its network out, but a passphrase in quotes
-  is taken with its quotes, and derives other addresses than your wallet does.
+  is taken with its quotes, and derives other addresses than your wallet does
+  ([Where settings live](../install/configuration.md#where-settings-live)).
 - Compose's `env_file` expands `$` and cuts a bare value at ` #`: write each secret in single quotes, `KEY='value'`.
   Compose refuses a single-quoted value that holds a single quote, and its refusal prints the value from that quote on:
   treat that output as the secret, and change the secret if it reached a shared log.

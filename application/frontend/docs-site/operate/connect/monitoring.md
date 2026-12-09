@@ -7,7 +7,7 @@ external: [credentials_file, metrics_path]
 
 Fiatless reports its health and its backlogs, and ships Prometheus alert rules that read them. It notifies nobody by
 itself: no email, chat message or page leaves an install unless the Prometheus and Alertmanager, or Grafana, that you
-run send it.
+run send it ([Who is told](../security/index.md#notifications)).
 
 ## What Fiatless exposes {#endpoints}
 
@@ -46,8 +46,9 @@ scope 403.
 
 ## Prometheus {#prometheus}
 
-Download the rules, [alert-rules.yml](/operate/downloads/alert-rules.yml), save them beside your Prometheus
-configuration as `fiatless-alert-rules.yml`, and load them with the scrape:
+The rules are `application/deploy/alert-rules.yml` in the repository; the docs site serves that file as
+[alert-rules.yml](/operate/downloads/alert-rules.yml), which the [alert reference](../reference/alerts.md) links too.
+Download it, save it beside your Prometheus configuration as `fiatless-alert-rules.yml`, and load it with the scrape:
 
 ```yaml
 rule_files:
@@ -71,7 +72,8 @@ configuration and the rules together. This configuration was run against the ima
 accepted it and the rules, and the scrape answered with `up` and `fiatless_up` at 1.
 
 What each alert means, and what to do about it, is under [Alerts](../alerts/index.md); every rule, with its severity
-and how long it waits, is in the [alert reference](../reference/alerts.md).
+and how long it waits, is in the [alert reference](../reference/alerts.md). The queries for a dashboard's panels are
+in [Dashboard](../alerts/index.md#dashboard).
 
 ## Sending alerts {#delivery}
 

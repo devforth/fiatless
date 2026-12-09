@@ -119,10 +119,11 @@ SELECT blockchain_id, stream, observed_position - (next_position - 1) AS lag_blo
    its trace; `'evm_node_response_too_large'`: it answered the next block or
    its receipts with more than 256 MiB, which no block below some 280M gas
    holds. The scanner waits on that block and never skips it; see [Waiting on
-   the node](../connect/evm-nodes.md#waiting-on-the-node), with
-   [`reanchor`](../reference/cli.md#reanchor) when no reachable node serves
-   the gap and [`evm-untraceable-pass`](../reference/cli.md#evm-untraceable-pass)
-   when no node traces the block.
+   the node](../connect/evm-nodes.md#waiting-on-the-node), [A gap no node
+   serves](../connect/evm-nodes.md#reanchor) when no reachable node serves
+   the gap, and [A block its node cannot
+   trace](../connect/evm-nodes.md#untraceable-block) when no node traces the
+   block.
    On Solana, `'solana_node_history_unavailable'`: the node, or one backend
    behind a pooled URL, does not hold the next slot. A slot counts as empty only
    when the next block the node lists names a parent below it; a node pruned past

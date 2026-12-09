@@ -8,18 +8,19 @@ external: [pg_stat_archiver, FIATLESS_ALLOW_LOCAL_ROLE_BOOTSTRAP]
 Fiatless keeps every payment, payout, balance and audit row in one PostgreSQL database. The image runs one for you on
 its volume; for real money, connect your own, with point-in-time recovery.
 
-It must be PostgreSQL 19 or later. `fiatless migrate` refuses an older server before it changes anything, and the api
-refuses to start on one; both name the release they found: `needs PostgreSQL 19 or newer, got <version>` (SQLSTATE
-`0A000`).
+It must be PostgreSQL {{ facts.postgres_floor }} or later. `fiatless migrate` refuses an older server before it changes
+anything, and the api refuses to start on one; both name the release they found:
+`needs PostgreSQL {{ facts.postgres_floor }} or newer, got <version>` (SQLSTATE `0A000`). Minor releases and a move
+to a new major are in [PostgreSQL versions](../install/deploy.md#postgresql-versions).
 
 ## What it must provide {#requirements}
 
 | Requirement | Why | Without it |
 |---|---|---|
-| PostgreSQL 19 or later | Fiatless is built and tested on 19: the image runs it, and so does CI | The refusal above. |
+| PostgreSQL {{ facts.postgres_floor }} or later | Fiatless is built and tested on {{ facts.postgres_floor }}: the image runs it, and so does CI | The refusal above. |
 | The [three roles](#roles), by these names | Each part reaches only what it needs: the api cannot change the schema, and the console changes no money record itself, but asks the api | The api refuses any other user (`DATABASE_USER/DSN user must be "fiatless_runtime"`), the console any but `fiatless_admin`, and the schema is built by `fiatless_schema_owner` alone. |
 | TLS with `sslmode=verify-full`, except over a unix socket | The database holds every money record, and the console's password hashes and authenticator secrets | The api and the console refuse to start: `the database connection must use sslmode=verify-full, or a unix socket` ([TLS](#tls)). |
-| Point-in-time recovery, its WAL archived off the database's host | A payout sent or an address handed out after the last backup is gone from the database, though not from the chain | Fiatless runs; a restore loses what came after your last backup ([Backups and recovery](../run/backups-and-recovery.md)). |
+| Point-in-time recovery, its WAL archived off the database's host | A payout sent or an address handed out after the last backup is gone from the database, though not from the chain | Fiatless runs; a restore loses what came after your last backup ([Backups and recovery](../run/backups-and-recovery.md#requirements) sets the targets). |
 | Room for its [connections](#connections) | Each part keeps a pool of its own | The server refuses new connections (SQLSTATE `53300`) and the parts fail where they connect. |
 | Encryption at rest, for the database and every backup of it | A backup holds everything the database does | |
 
@@ -28,12 +29,14 @@ refuses to start on one; both name the release they found: `needs PostgreSQL 19 
 | Option | Fits when | Trade-offs |
 |---|---|---|
 | [The image's own database](#embedded) | Trying Fiatless, test networks, an install on a host nobody else uses | Nothing to set up. It archives no WAL, so it is backed up by dumps, and a restore loses what came after the last one. It lives on one volume on one host. |
-| Managed PostgreSQL with point-in-time recovery: Amazon RDS or Aurora, Google Cloud SQL, Azure Database for PostgreSQL, DigitalOcean, Supabase with its PITR add-on, Neon | Real money, without running a database yourself | Check that it offers PostgreSQL 19 where you deploy, that point-in-time recovery is on with the retention you need (some plans keep a few days, some have it off), and whether a private CA signs its certificate ([TLS](#tls)). A restore comes back as a new instance at a new address. |
+| Managed PostgreSQL with point-in-time recovery: Amazon RDS or Aurora, Google Cloud SQL, Azure Database for PostgreSQL, DigitalOcean, Supabase with its PITR add-on, Neon | Real money, without running a database yourself | Check that it offers PostgreSQL {{ facts.postgres_floor }} where you deploy, that point-in-time recovery is on with the retention you need (some plans keep a few days, some have it off), and whether a private CA signs its certificate ([TLS](#tls)). A restore comes back as a new instance at a new address. |
 | Your own PostgreSQL with pgBackRest, WAL-G or Barman | Real money, where you run databases already | Base backups and a continuous WAL archive to storage off the host. Encrypt the archive, and alert on its lag (`pg_stat_archiver`). |
+
+What each option must give for real money, and how to check it, is in [Recommended options](../run/backups-and-recovery.md#options).
 
 ## The image's own database {#embedded}
 
-Without `DATABASE_URL`, the image runs PostgreSQL 19 in its own container, as the user `postgres`, with its data in
+Without `DATABASE_URL`, the image runs PostgreSQL {{ facts.postgres_floor }} in its own container, as the user `postgres`, with its data in
 `/var/lib/fiatless/postgres` on the volume you mount at `/var/lib/fiatless`.
 
 - **No network.** It listens on a unix socket in `/run/fiatless` alone, with no TCP port inside the container or out.
@@ -46,9 +49,10 @@ Without `DATABASE_URL`, the image runs PostgreSQL 19 in its own container, as th
   directory would corrupt it.
 - **One major version.** A volume made by another major version is refused: `the volume holds a PostgreSQL 18 database
   and this image runs 19: upgrade it (pg_dump from the old image, pg_restore into this one) before starting`
-  ([Upgrades](../install/deploy.md#upgrades)).
-- **Dumps, not point-in-time recovery.** It archives no WAL: back it up with scheduled dumps, and know that a restore
-  loses what came after the last one ([Backups and recovery](../run/backups-and-recovery.md)).
+  ([PostgreSQL versions](../install/deploy.md#postgresql-versions)).
+- **Copies, not point-in-time recovery.** It archives no WAL, so a restore loses what came after the last copy. Back it
+  up and restore it as [Backups of the embedded database](../install/deploy.md#backups) and
+  [The one image's database](../run/backups-and-recovery.md#the-one-images-database) show.
 
 Moving it to your own database is a restore, and is handled as one
 ([Backups and recovery](../run/backups-and-recovery.md)): stop the container, so the dump holds every write, then dump

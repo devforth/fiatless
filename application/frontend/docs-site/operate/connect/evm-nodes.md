@@ -323,7 +323,8 @@ A scanner or a confirmation whose write outlasts its run waits for the database,
 - **`out of shared memory` (SQLSTATE 53200).** PostgreSQL's lock table is full, and every session that needs a lock
   fails, on every network; each lane retries at its next run. Fiatless keeps its share small, so find who holds the
   locks with the first query below. If it is the install's own lanes, raise `max_locks_per_transaction` (256 holds four
-  times the default 64) and restart the database server; a standby needs the same or a higher value.
+  times the default 64) and restart the database server; a standby needs the same or a higher value
+  ([A lane failing with out of shared memory](../troubleshooting.md#out-of-shared-memory)).
 
 Find what holds the database:
 

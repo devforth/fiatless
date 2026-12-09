@@ -162,14 +162,16 @@ follows a redirect, so set the URL the server answers at itself.
    the network (on **Receive**, or under Treasury on the network's page): on Ethereum and BSC in its EIP-55 mixed case,
    on Tron in Base58. When they match, that treasury may be funded. When they differ, the api holds another seed or
    passphrase than the one you reviewed, and the first start bound a treasury that is not your backup's. Send nothing
-   to it: correct the secret, start again on a new database, and check again.
+   to it: correct the secret, start again on a new database, and check again
+   ([Check a treasury before you fund it](../security/custody.md#check-a-treasury)).
 3. **A later start on another seed halts that network.** A seed or passphrase that derives another treasury than the
    bound one halts that network alone: it keeps crediting the addresses it handed out, and issues no new one, pays
    nothing and sweeps nothing, while every other network runs. `/readyz` stays `ready`; its `money_lanes` check names
    the network, the bound treasury and the one the seed derives, and the network's page shows a red banner. Restore
-   the seed and passphrase that derive the bound treasury and recreate the api. A seed that is not a valid phrase is
-   refused before anything is derived, naming its setting, and leaves its network out. Neither shows a word of the
-   seed.
+   the seed and passphrase that derive the bound treasury and recreate the api, or start the network over with the
+   current seed ([A start on another seed halts the network](../security/custody.md#a-start-on-another-seed-halts-the-network)).
+   A seed that is not a valid phrase is refused before anything is derived, naming its setting, and leaves its network
+   out. Neither shows a word of the seed.
 
 `/readyz`'s `chains` check names any network left out, with why: a confirmation depth misspelled or out of range; a
 seed that is no valid phrase; a node on another network or out of reach, each named by its setting (`the node at

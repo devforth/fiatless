@@ -23,7 +23,7 @@ with no point-in-time recovery ([The one image's database](#the-one-images-datab
 | # | Requirement | Why |
 | --- | --- | --- |
 | B1 | **Point-in-time recovery for money state.** Continuous WAL archiving to storage outside the database's failure domain, restorable to any second of the retention window, into a new instance | A dump loses everything since it was taken, and for payouts and deposit addresses that is money ([what a recovery point loses](#what-a-recovery-point-loses)) |
-| B2 | **Client tools of the server's major version** (`pg_dump`, `pg_restore`, `psql`), PostgreSQL 19 or later, wherever a dump is taken or restored | Fiatless needs PostgreSQL 19 or later. `pg_dump` refuses a server newer than itself, and its output is not guaranteed to load into an older major version |
+| B2 | **Client tools of the server's major version** (`pg_dump`, `pg_restore`, `psql`), PostgreSQL {{ facts.postgres_floor }} or later, wherever a dump is taken or restored | Fiatless needs PostgreSQL {{ facts.postgres_floor }} or later ([PostgreSQL versions](../install/deploy.md#postgresql-versions)). `pg_dump` refuses a server newer than itself, and its output is not guaranteed to load into an older major version |
 | B3 | **Encryption at rest** for the database and every backup, WAL and dump copy, with the keys outside the database's blast radius | A backup holds every customer's data and the console users' password hashes and TOTP secrets |
 | B4 | **Roles recreated with `bootstrap-db-roles.sh`** before a dump is restored into a new instance | A dump of one database carries no roles: without `fiatless_schema_owner`, `fiatless_runtime` and `fiatless_admin` the restore stops at its first statement that names one (`role "fiatless_schema_owner" does not exist`). A point-in-time restore of the whole instance brings them back |
 | B5 | **A periodic restore test**: on a schedule, restore into a new instance (production keeps running), follow [Restoring Fiatless](#restoring-fiatless) steps 2 and 3, start an api against it with no seed or node URL (it sends nothing, serves reads, and answers `degraded` naming each network it does not run), and measure it against the targets below. The api refuses to start without `WEBHOOK_SIGNING_KEY`, and the copy holds the merchants' endpoints and undelivered events: before it starts, disable every endpoint in the copy as the schema owner (`UPDATE webhook_endpoints SET status = 'disabled', updated_at = clock_timestamp() WHERE status = 'active';`), then give it a throwaway key (`openssl rand -base64 32 \| tr '+/' '-_' \| tr -d '=\n'`), never production's | A backup nobody has restored is not known to restore |
@@ -60,7 +60,7 @@ Supabase with its point-in-time recovery add-on, or Neon. Each archives the WAL
 itself and restores the whole instance, roles included, to a chosen second as
 a new instance. Check before choosing:
 
-- it offers PostgreSQL 19 or later where you deploy;
+- it offers PostgreSQL {{ facts.postgres_floor }} or later where you deploy;
 - point-in-time recovery is on, with the retention B6 needs: some plans keep a
   few days, and some have it off until you enable it;
 - storage encryption is on (B3);
@@ -175,7 +175,7 @@ The service or tool restores a database. What Fiatless needs around it:
    migration version with the one the image expects. A recovery point from
    before a deploy's migration answers 503 `database schema is at version <N>,
    behind the version <M> this binary expects`: run `fiatless migrate` as the
-   deploy does ([Deploy](../install/deploy.md)), or start the image that ran at
+   deploy does ([Deploy steps](../install/deploy.md#deploy-steps)), or start the image that ran at
    the recovery point. `migration
    stream is dirty` means the point fell inside a migrate job: restore to a
    point before the job started or after it finished. It also compares the
@@ -371,9 +371,7 @@ statistics as the schema owner
    These checks are the image's. With a recovery open, finish a rolling
    update, or roll forward, before you fail a restored payout: the console's
    Fail payout reaches whichever `api` replica answers
-   ([Deploy](../install/deploy.md)).
-   Until no older replica runs, fail none, or check each by hand in this
-   step's order first.
+   ([Rollback](../install/deploy.md#rollback)).
    No lane fails one as unsent while the recovery is
    open, so one whose last attempt was paid after the point is still matched;
    the database refuses such a failure too (`withdrawal <id> keeps its last

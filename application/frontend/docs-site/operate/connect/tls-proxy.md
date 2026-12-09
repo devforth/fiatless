@@ -39,7 +39,8 @@ and makes its own otherwise; the id goes on each log line and audit row of the r
 **The console** reads:
 
 - `X-Forwarded-Proto`: when its first value is `https`, every cookie is marked `Secure` and each answer carries
-  `Strict-Transport-Security: max-age=31536000`.
+  `Strict-Transport-Security: max-age=31536000`. Set it on every request the proxy forwards to `/admin`: the console
+  shows no warning when someone signs in over plain HTTP ([Signing in, and TLS](../security/index.md#sign-in-and-tls)).
 - The header `ADMINFORTH_CLIENT_IP_HEADER` names: the sign-in limits read its whole value, and audit rows its last
   comma-separated entry. An address in a private range counts as none, so people who reach the console from a
   private network, such as a VPN, share one sign-in count per account.

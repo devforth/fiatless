@@ -389,7 +389,7 @@ incident as `resolved` and the alert clears. It refuses
 `asset_not_depositable` for an asset whose deposits are off at an address that
 did not request it, as a token enabled for payouts alone is: turn its
 **Deposits** switch on in the Assets panel of the network's page
-([Turning a token off](../run/tokens.md)), then accept
+([Turning a token off](../run/tokens.md#turning-a-token-off)), then accept
 again; or dismiss the arrivals. Deposits on also let merchants request the
 asset for new addresses; the switch records your name and reason in
 `audit_events` (`chain_asset.capability`).
