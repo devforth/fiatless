@@ -981,9 +981,9 @@ $(printf '%s\n' "$found" | sed 's/^/     /')"
 # read: blocks fenced with ``` or ~~~, blocks indented four spaces or a tab after a blank line (their lines joined over
 # a trailing \ or |, comments included), and inline code spans, also across a line break; prose outside code is not.
 # Each is split at ;, &, && and || and every command judged alone. The render stays off the terminal only through
-# compose's own summary flags or its stdout sent to /dev/null; 2>/dev/null hides stderr alone. A jq read passes only
-# for one field of one service, from a list that holds no value: a service's environment holds every secret, and the
-# migrate job's command its DSN with the password. A variable as the command word may hold compose.
+# compose's own summary flags, none set false, or its stdout sent to /dev/null; 2>/dev/null hides stderr alone. A jq
+# read passes only for one field of one service, from a list that holds no value: a service's environment holds every
+# secret, and the migrate job's command its DSN with the password. A variable as the command word may hold compose.
 check_runbook_commands() {
     local entered=$FAILURES found
     if [[ ! -d $DOCS_DIR ]]; then
@@ -1010,7 +1010,8 @@ check_runbook_commands() {
                 if (head !~ /(^|[^A-Za-z0-9_.-])docker(-|([[:space:]]+[^[:space:]]+)*[[:space:]]+)compose([[:space:]]|$)/ &&
                     head !~ /^[[:space:](]*[\042\047]?\$\{?[A-Za-z_][A-Za-z0-9_]*\}?[\042\047]?[[:space:]]/) continue
                 if (head !~ /(^|[^A-Za-z0-9_.-])(config|convert)([^A-Za-z0-9_.-]|$)/) continue
-                if (head ~ /[[:space:]](--quiet|-q|--images|--services|--profiles|--volumes|--networks|--hash)([[:space:]=]|$)/ ||
+                if ((head ~ /[[:space:]](--quiet|-q|--images|--services|--profiles|--volumes|--networks|--hash)([[:space:]=]|$)/ &&
+                    head !~ /[[:space:]](--quiet|-q|--images|--services|--profiles|--volumes|--networks)=[\042\047]?(0|f|F|false|FALSE|False)[\042\047]?([[:space:]]|$)/) ||
                     head ~ /(^|[[:space:]])(1?>>?|&>>?|>&)[[:space:]]*\/dev\/null([^A-Za-z0-9_.\/-]|$)/) continue
                 if (part[i] ~ /--format[[:space:]=]+json[^|]*\|[[:space:]]*jq[[:space:]]+(-[A-Za-z]+[[:space:]]+)*[\042\047]?\.services\.[A-Za-z0-9_-]+\.(image|volumes|ports|profiles|networks|depends_on)([^A-Za-z0-9_]|$)/ &&
                     part[i] !~ /\.services\..*\.services\./ && part[i] !~ /\|[[:space:]]*jq[^|]*,/) continue
@@ -1478,6 +1479,10 @@ self_test() {
         "PC10|CONTRIBUTING renders whole|test -f CONTRIBUTING.md && printf '\n\x60\x60\x60sh\ndocker compose -f application/deploy/local/compose.yml config\n\x60\x60\x60\n' >> CONTRIBUTING.md"
         "PASS|a runbook sends the render's stdout and stderr to /dev/null|mkdir -p application/frontend/docs-site/operate && printf '\x60\x60\x60sh\ndocker compose -f compose.yml config >/dev/null 2>&1\n\x60\x60\x60\n' > application/frontend/docs-site/operate/zz-shape.md"
         "PASS|a runbook validates in inline code|mkdir -p application/frontend/docs-site/operate && printf 'Validate with \x60docker compose -f compose.yml config --quiet\x60 first.\n' > application/frontend/docs-site/operate/zz-shape.md"
+        "PC10|a runbook turns the quiet flag off|mkdir -p application/frontend/docs-site/operate && printf '\x60\x60\x60sh\ndocker compose -f compose.yml config --quiet=false\n\x60\x60\x60\n' > application/frontend/docs-site/operate/zz-shape.md"
+        "PC10|a runbook turns a summary flag off after setting it|mkdir -p application/frontend/docs-site/operate && printf '\x60\x60\x60sh\ndocker compose -f compose.yml config --images --images=0\n\x60\x60\x60\n' > application/frontend/docs-site/operate/zz-shape.md"
+        "PC10|a runbook turns the short quiet flag off in quotes|mkdir -p application/frontend/docs-site/operate && printf '\x60\x60\x60sh\ndocker compose -f compose.yml config -q=\"F\"\n\x60\x60\x60\n' > application/frontend/docs-site/operate/zz-shape.md"
+        "PASS|a runbook sets the quiet flag true|mkdir -p application/frontend/docs-site/operate && printf '\x60\x60\x60sh\ndocker compose -f compose.yml config -q=true\n\x60\x60\x60\n' > application/frontend/docs-site/operate/zz-shape.md"
         "PC10|an operator page renders whole|mkdir -p application/frontend/docs-site/operate/connect && printf '\x60\x60\x60sh\ndocker compose -f compose.yml config\n\x60\x60\x60\n' > application/frontend/docs-site/operate/connect/zz-shape.md"
         "PC10|an operator page starts a clean shell that reads the profile|mkdir -p application/frontend/docs-site/operate && printf '\x60\x60\x60sh\nenv -i bash -c true\n\x60\x60\x60\n' > application/frontend/docs-site/operate/zz-shell.md"
         "PASS|a page in the docs site's installed dependencies is no page of this repository|mkdir -p application/frontend/docs-site/node_modules/vitepress && printf '\x60\x60\x60sh\ndocker compose -f compose.yml config\n\x60\x60\x60\n' > application/frontend/docs-site/node_modules/vitepress/README.md"

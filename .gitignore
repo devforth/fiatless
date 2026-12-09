@@ -1,5 +1,2 @@
-.env
-.gemini
-.superpowers
-.serena
-.ua
+# Env files hold seeds and keys (.env, the quick start's fiatless.env); each app's .gitignore holds its build outputs.
+*.env
