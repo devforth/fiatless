@@ -1,147 +1,87 @@
 # Contributing
 
-Backend tests run in three tiers, each from `application/backend`. Every job in
-`.github/workflows/ci.yml` gates a push and a pull request; a release also
-needs the Budget and Security workflows green
+How to build, run and test Fiatless on your machine, the rules its money code follows, the checks that hold those
+rules, and how to send a change. [ARCHITECTURE.md](ARCHITECTURE.md) maps the code; [AGENTS.md](AGENTS.md) is the short
+form for coding agents. Report a vulnerability privately, as [SECURITY.md](.github/SECURITY.md) says, never in an
+issue.
+
+## What you need
+
+| Tool | Version | For |
+|---|---|---|
+| Go | the one `application/backend/go.mod` names; the `go` command fetches it | the backend |
+| Docker, with Compose v2 | current | the database tests, the image and the demo stack |
+| Node.js and npm | the ones `.nvmrc` and `packageManager` name in `application/frontend/admin-app` and `application/frontend/docs-site` | the console and the docs site |
+| Python 3 | any supported release | the docs site's Python signature example |
+| bash and jq | | the release contract |
+| protoc and its Go plugins | the ones `application/backend/gen-proto.sh` names | only to regenerate the Tron protos |
+
+`make help` lists a target for each check below; each runs what CI runs.
+
+## Run it
+
+`make image` builds the one image from this checkout, and the [README](README.md#quick-start)'s quick start runs it.
+For work on Fiatless itself, `make up` runs the demo stack: every part built from this checkout, on testnet only and
+with fixed demo credentials, so keep it on your machine. The [API quickstart](application/frontend/docs-site/quickstart.md)
+then creates an address, takes a payment and sends a payout.
+
+## Tests
+
+Backend tests run in three tiers, each from `application/backend`. Every job in `.github/workflows/ci.yml` gates a push
+and a pull request; a release also needs the Budget and Security workflows green
 ([Where each check runs](#where-each-check-runs)).
 
-- `go test -short ./...` needs neither Docker nor PostgreSQL: every test that
-  needs a database skips, the rest run.
-- The ordinary suite: `go test -p 8 -count=1 $(../../.github/ci/test-shard.sh 0 1)`
-  starts the longest packages first, as go test starts them in the order
-  given. On a 16-core host on 2026-11-25 it took 7 minutes, as long as its
-  longest package, `internal/repositories` (`./...` took 21 before the tests ran
-  in parallel, 9 after).
-  CI runs it in four shards balanced by `.github/ci/test-weights.txt`; refresh
-  the weights as `test-shard.sh` says once package times move.
-- The budget tests below, alone and one at a time, as the Budget workflow
+- `make test-short` (`go test -short ./...`) needs neither Docker nor PostgreSQL: every test that needs a database
+  skips, the rest run. It took about 2 minutes on a busy 16-core host on 2026-12-09.
+- `make test`, the ordinary suite: `go test -p 8 -count=1 $(../../.github/ci/test-shard.sh 0 1)` starts the longest
+  packages first, as go test starts them in the order given. On a 16-core host on 2026-11-25 it took 7 minutes, as
+  long as its longest package, `internal/repositories`. CI runs it in four shards balanced by
+  `.github/ci/test-weights.txt`; refresh the weights as `test-shard.sh` says once package times move.
+- `make test-budget`: the budget tests below, alone and one at a time, as the Budget workflow
   (`.github/workflows/budget.yml`) runs them nightly and on demand.
 
-A database test calls `t.Parallel()` first unless it changes process-wide state
-(`t.Setenv`, `slog.SetDefault`, `tasks.UseHeartbeats`, a package variable,
-`testutil.StartOwnPostgres`) or must beat a lease, quote or run window that a
-loaded host can overrun. The repository-wide checks (family literal pins,
-refusal pins, the race manifest, grants) live in
-`application/backend/internal/guards`.
+A database test calls `t.Parallel()` first unless it changes process-wide state (`t.Setenv`, `slog.SetDefault`,
+`tasks.UseHeartbeats`, a package variable, `testutil.StartOwnPostgres`) or must beat a lease, quote or run window that
+a loaded host can overrun.
 
-Locally, suites can share one PostgreSQL instead of starting a container per
-test package (each container start or stop changes the host's network
-interfaces, and a browser cancels the page loads in flight):
-`scripts/test-postgres.sh start`, then `eval "$(scripts/test-postgres.sh env)"`
-before `go test`. Several worktrees may use it at once;
-`scripts/test-postgres.sh stop` removes it with every database on it. Tests
-that need a server to themselves call `testutil.StartOwnPostgres`. CI sets
-nothing and keeps a container per package. Each of these servers runs
-`testutil.PostgresImage`, a PostgreSQL release pinned by digest, and so does
-every script and CI job that starts one; the demo stack is pinned by digest
-too (`TestEveryPostgresPinIsTheTestServers`). A running shared server keeps the
-release it started with, so once the pin moves, `start` and every suite refuse
-it until it is stopped and started again with no suite using it.
+Locally, suites can share one PostgreSQL instead of starting a container per test package (each container start or
+stop changes the host's network interfaces, and a browser cancels the page loads in flight):
+`scripts/test-postgres.sh start`, then `eval "$(scripts/test-postgres.sh env)"` before `go test`. Several worktrees may
+use it at once; `scripts/test-postgres.sh stop` removes it with every database on it. Tests that need a server to
+themselves call `testutil.StartOwnPostgres`. CI sets nothing and keeps a container per package. Each of these servers
+runs `testutil.PostgresImage`, a PostgreSQL release pinned by digest, and so does every script and CI job that starts
+one; the demo stack is pinned by digest too (`TestEveryPostgresPinIsTheTestServers`). A running shared server keeps the
+release it started with, so once the pin moves, `start` and every suite refuse it until it is stopped and started
+again with no suite using it.
 
-A test whose verdict is a wall-clock budget (a lease, a run, a scrape), or that
-seeds attacker-scale data, calls `testutil.Budget(t)` as its first statement:
-its result depends on the host's load, so the ordinary suite skips it.
-`.github/ci/budget-tests.sh` runs every such test alone, one at a time with
-`FIATLESS_BUDGET_TESTS=1`, as the Budget workflow does; run it on a quiet host
-before you call a change to code they measure done, and give a new test of
-either kind the same first line. A logic test that only needs time to pass,
-or a time-boxed loop to last, takes a clock it controls instead (as the lane
-bursts' `tasks.BurstNow` does) and stays in the ordinary suite.
+A test whose verdict is a wall-clock budget (a lease, a run, a scrape), or that seeds attacker-scale data, calls
+`testutil.Budget(t)` as its first statement: its result depends on the host's load, so the ordinary suite skips it.
+`.github/ci/budget-tests.sh` runs every such test alone, one at a time with `FIATLESS_BUDGET_TESTS=1`, as the Budget
+workflow does; run it on a quiet host before you call a change to code they measure done, and give a new test of
+either kind the same first line. A logic test that only needs time to pass, or a time-boxed loop to last, takes a clock
+it controls instead (as the lane bursts' `tasks.BurstNow` does) and stays in the ordinary suite.
 
-The docs site's `api/`, `webhooks/events/` and
-`operate/reference/{alerts,cli,http,settings}.md` are written by
-`.vitepress/gen.mjs` from the contracts and committed, so a page read on GitHub
-is the page the site serves. After changing `application/backend/api/*`,
-`application/deploy/alert-rules.yml` or
-`application/deploy/production/production.env.reference`, run `npm run gen` in
-`application/frontend/docs-site` and commit what it writes; `npm test` there
-fails until you do.
+`make console` installs, type-checks, tests and bundles the console; its [README](application/frontend/admin-app/README.md)
+says how its end-to-end tests run. `make docs` does the same for the docs site, and fails when a generated page is
+stale. `make contract` runs the release contract and proves each of its checks can fail.
 
-Every 2xx answer of every operation in `fiatless-v1.yaml` and
-`fiatless-operator.yaml`, and every event in `fiatless-v1-webhooks.yaml`,
-carries an example its schema takes, taken from a real answer with its random
-ids replaced by the examples' story: an id names the same network, asset,
-customer address, payout or transaction, with the same code, network and
-`external_id`, wherever it appears. `TestDocsExamples` checks both.
+## Generated files
 
-## Where each check runs
+Some files are written from the code and committed, so a reader on GitHub sees what the code says. A test fails when
+one is stale; regenerate it and commit the result.
 
-- `.github/workflows/ci.yml` runs on every push to `main` and every pull
-  request, and holds only what the commit decides: builds, tests, lints,
-  contracts and the secret scan. Trivy prints the images' known
-  vulnerabilities there and fails nothing.
-- `.github/workflows/security.yml` holds what an advisory database decides:
-  npm audit of the console, of the docs site and of the SPA trees the admin
-  image ships, Trivy's CRITICAL gate on both images, and govulncheck. It runs
-  daily, by hand, on a push to `main` that changes a `package-lock.json`,
-  `go.mod`, `go.sum`, a Dockerfile or the SPA's pins (`spaBundle.ts`), and
-  from a release. A new advisory turns it red with no commit at all, so a red
-  run on `main` is fixed by a dependency bump to the patched release, not by a
-  code change. `internal/guards` fails when one of these checks leaves it or
-  gates `ci.yml` again.
-- `.github/workflows/dependency-review.yml` runs on every pull request and
-  fails only when the pull request itself adds a runtime dependency with a
-  high or critical advisory.
-- `.github/workflows/budget.yml` runs the budget tests nightly, by hand and
-  from a release.
-- `.github/workflows/release.yml` runs on a version tag `vMAJOR.MINOR.PATCH`
-  and by hand: every job of `ci.yml`, `security.yml` and `budget.yml`, then
-  the image built for linux/amd64 and linux/arm64, each started and scanned on
-  a runner of its own platform; a tag publishes it on Docker Hub with each
-  platform's SBOM and provenance and an attestation of the index, a run by
-  hand publishes nothing.
-- Dependabot security updates, CodeQL's default setup, secret scanning with
-  push protection and private vulnerability reporting are repository
-  settings, not files here. A CodeQL workflow file would conflict with the
-  default setup.
+| File | Written by |
+|---|---|
+| `application/backend/api/facts.json` | `go test ./internal/repositories -run '^TestDocsFactsMatchTheCode$' -update` |
+| `application/backend/api/operator.json` | `go test ./internal/ops -run '^TestOperatorReferenceMatchesTheCode$' -update` |
+| The docs site's `api/`, `webhooks/events/`, `operate/reference/{alerts,cli,http,settings}.md` and `openapi.yaml` | `npm run gen` in `application/frontend/docs-site`, after a change to `application/backend/api/*`, `application/deploy/alert-rules.yml` or `application/deploy/production/production.env.reference` |
+| `application/frontend/docs-site/operate/reference/metrics.md` | `go test ./internal/server -run '^TestTheMetricsPageListsEveryMetric$' -update` |
+| `application/backend/pkg/proto/tron` | `make proto`, from the submodule `application/backend/proto/tron` |
 
-GitHub mails a failed scheduled run of `security.yml` only to the person who
-last changed its `cron` line (at first, whoever added the workflow), and a
-failed push run to whoever pushed. Whoever answers for security makes that
-edit, so the mail reaches them. On a public repository GitHub stops the
-schedule after 60 days without activity; whoever turns it back on gets the
-mails from then on.
-
-## Family rules in shared money code
-
-A rule for one family (EVM, Tron, Bitcoin, Solana or XRPL) enters shared money
-code only through a named dispatch point: an `outbound.Lane` field or hook, a
-per-family SQL function called by name, or a capability value such as the hold
-purpose `account_rent`. Shared code is any production Go file, or SQL function,
-not named after one family. A read-side mirror of a money fence, such as a
-balance's `spendable` or a payout's `waiting_reason`, calls the fence's own SQL,
-never a copy of it.
-
-The tests in
-`application/backend/internal/guards/family_literal_ratchet_test.go` pin
-how many family, namespace, protocol, chain-code, asset-standard and stream
-literals each shared Go file and each shared SQL function holds, and the two
-keys only one family writes: a UTXO decoder's `'in:'` effect key and an XRPL
-`'issuer'`. A new literal fails them until it is pinned there; name every one
-you add, and the dispatch point it goes through, in your lane report. When a
-count falls, lower its pin. A file named after one family inside a shared
-package, such as a door in `internal/ops`, is listed there by name with its
-count too.
-
-## A withdrawal's kind
-
-A payout, a sweep and a gas top-up share `withdrawals`, and only a payout is a
-merchant's. A statement that reads or writes the table decides its kind: a
-merchant's reader (the public API, the console's payout lists and badges, a
-payout webhook) names `kind = 'payout'`, a total labels the kind, and a lane
-reads its own row by its lease. The tests in
-`application/backend/internal/guards/withdrawal_kinds_test.go` pin each such
-statement, the console's too, and each outbox writer, per file: a new one fails
-until it decides and its pin says how.
-
-## Refusals Go acts on
-
-A database refusal that Go branches on carries a name:
-`RAISE EXCEPTION '...' USING ERRCODE = '...', CONSTRAINT = '<name>'`, and Go
-matches `pgconn.PgError.ConstraintName` with the SQLSTATE, never the message.
-Messages are for people and may be reworded; names are the contract, so a
-rename or a squash keeps them. The reservation guards raise
-`reservation_needs_healthy_checkpoint` and `reservation_within_posted_balance`.
+Every 2xx answer of every operation in `fiatless-v1.yaml` and `fiatless-operator.yaml`, and every event in
+`fiatless-v1-webhooks.yaml`, carries an example its schema takes, taken from a real answer with its random ids
+replaced by the examples' story: an id names the same network, asset, customer address, payout or transaction, with
+the same code, network and `external_id`, wherever it appears. `TestDocsExamples` checks both.
 
 ## The schema
 
@@ -197,3 +137,105 @@ release's directory (`git archive <tag> application/backend/migrations`) as a se
 binary as a third, it also rolls back to that release, applies its definitions with its binary, as a rollback runs
 its image's, and compares with a fresh install of it. Answer a question about the schema from `pg_catalog` on a
 database `fiatless migrate` built, never from the files.
+
+## Family rules in shared money code
+
+A rule for one family (EVM, Tron, Bitcoin, Solana or XRPL) enters shared money code only through a named dispatch
+point: an `outbound.Lane` field or hook, a per-family SQL function called by name, or a capability value such as the
+hold purpose `account_rent`. Shared code is any production Go file, or SQL function, not named after one family. A
+read-side mirror of a money fence, such as a balance's `spendable` or a payout's `waiting_reason`, calls the fence's
+own SQL, never a copy of it.
+
+The tests in `application/backend/internal/guards/family_literal_ratchet_test.go` pin how many family, namespace,
+protocol, chain-code, asset-standard and stream literals each shared Go file and each shared SQL function holds, and
+the two keys only one family writes: a UTXO decoder's `'in:'` effect key and an XRPL `'issuer'`. A new literal fails
+them until it is pinned there; name every one you add, and the dispatch point it goes through, in your pull request.
+When a count falls, lower its pin. A file named after one family inside a shared package, such as a door in
+`internal/ops`, is listed there by name with its count too.
+
+## A withdrawal's kind
+
+A payout, a sweep and a gas top-up share `withdrawals`, and only a payout is a merchant's. A statement that reads or
+writes the table decides its kind: a merchant's reader (the public API, the console's payout lists and badges, a
+payout webhook) names `kind = 'payout'`, a total labels the kind, and a lane reads its own row by its lease. The tests
+in `application/backend/internal/guards/withdrawal_kinds_test.go` pin each such statement, the console's too, and each
+outbox writer, per file: a new one fails until it decides and its pin says how.
+
+## Refusals Go acts on
+
+A database refusal that Go branches on carries a name:
+`RAISE EXCEPTION '...' USING ERRCODE = '...', CONSTRAINT = '<name>'`, and Go matches `pgconn.PgError.ConstraintName`
+with the SQLSTATE, never the message. Messages are for people and may be reworded; names are the contract, so a
+rename or a squash keeps them. The reservation guards raise `reservation_needs_healthy_checkpoint` and
+`reservation_within_posted_balance`.
+
+## Go
+
+- A constructor validates what it is given, once; a method does not check its receiver, context or dependencies for
+  nil again on every call.
+- A comment says what the code cannot: one short line, where a reader would otherwise fall into a trap.
+- A test names the behaviour it proves as a sentence (`TestMigrationChecksumsAreFrozen`), asserts a refusal by
+  its constraint name or sentinel error rather than its wording, and takes a clock it controls unless the database's
+  clock is what it tests.
+- `gofmt` and `go vet` are clean.
+
+## Guards
+
+These tests and scripts hold rules no single package can. Each fails with what to change.
+
+| Check | What it holds | When you change it |
+|---|---|---|
+| `internal/guards/checksums_test.go` | An applied migration never changes, and `CHECKSUMS.txt` names the next version | Add a migration's two lines and move NEXT, in the same commit |
+| `internal/guards/family_literal_ratchet_test.go` | A family rule enters shared code only through a dispatch point | Pin a new literal with its dispatch point; lower a pin that fell |
+| `internal/guards/withdrawal_kinds_test.go` | Every statement on `withdrawals` decides its kind | Pin the statement and how it decides |
+| `internal/guards/refusal_pin_test.go`, `refusal_budget.txt` | A test of a refusal names what refused, not just that something did | Assert the constraint name or SQLSTATE; the budget file only shrinks |
+| `internal/guards/refusal_arm_coverage_test.go` | The refusal branches the suite reaches never fall (`application/backend/scripts/ci/refusal-arms.sh` measures them) | Keep a test that provokes each branch you touch |
+| `internal/guards/definition_headers_test.go`, `schema_spelling_test.go`, `null_hole_checks_test.go` | Each definition's header and catalog comment, one search path, qualified names; text and timestamptz; named constraints; no CHECK that passes on NULL | Write the definition and the migration as [The schema](#the-schema) says |
+| `internal/guards/runtime_write_access_test.go`, `invoker_rights_test.go`, `session_identity_test.go`, `role_bootstrap_test.go` | What each database role may read and write | Grant in the migration and name the reason in the test |
+| `internal/guards/chainhash_adoption_test.go` | Each family's hash spelling, in Go and in the schema | Spell a new hash column as its family does |
+| `internal/guards/sql_value_splice_test.go`, `bounded_response_bodies_test.go` | No value is joined into SQL text; every response a node or provider sends is read with a bound | Bind values; read bodies through the bounded helpers |
+| `internal/guards/race_manifest_test.go`, `ci_workflows_test.go` | Every concurrent package runs in a CI race step; the advisory scans stay in `security.yml` | Add the package to a race step in `ci.yml` |
+| `internal/guards/console_*_test.go`, `sweep_code_words_test.go` | The console's SQL plans as its role and names real columns; every sweep code has the console's words | Change the console's query or words with the schema |
+| `internal/guards/operator_docs_test.go`, `operator_docs_audience_test.go`, `release_notes_test.go` | The operator pages name real settings, commands and schema names, speak to operators, and the releases page names every migration | Fix the page, or add another program's name to its `external:` list |
+| The generated files above | The committed contracts and pages match the code | Regenerate and commit |
+| `TestDocsExamples`, and `TestEveryDocumentedWebhookWasEmitted` under `-tags docscoverage` after a full run with `FIATLESS_WEBHOOK_OBSERVED` | Every example is a real answer its schema takes; every documented event is emitted by some test | Capture the example; test the event |
+| `TestAlertRulesFireOnMetricsThisBuildActuallyExports`, and `promtool test rules application/deploy/alert-rules.test.yml`, which no CI job runs yet | Every alert reads a metric the api exports, and fires as its rule test says | Change the rule, its test and its page together |
+| The docs site's `npm test` | Facts and identifiers in prose are real; every relative link resolves and none is root-absolute; every restore is declared before the api serves | Fix the page |
+| `scripts/release/verify-production-contract.sh` and its `--self-test` | The production composition's guarantees, and no seed or demo secret in any tracked file or commit | Keep the composition's inputs required; never commit a seed |
+
+## Where each check runs
+
+- `.github/workflows/ci.yml` runs on every push to `main` and every pull request, and holds only what the commit
+  decides: builds, tests, lints, contracts and the secret scan. Trivy prints the images' known vulnerabilities there
+  and fails nothing.
+- `.github/workflows/security.yml` holds what an advisory database decides: npm audit of the console, of the docs site
+  and of the SPA trees the admin image ships, Trivy's CRITICAL gate on both images, and govulncheck. It runs daily, by
+  hand, on a push to `main` that changes a `package-lock.json`, `go.mod`, `go.sum`, a Dockerfile or the SPA's pins
+  (`spaBundle.ts`), and from a release. A new advisory turns it red with no commit at all, so a red run on `main` is
+  fixed by a dependency bump to the patched release, not by a code change. `internal/guards` fails when one of these
+  checks leaves it or gates `ci.yml` again.
+- `.github/workflows/dependency-review.yml` runs on every pull request and fails only when the pull request itself
+  adds a runtime dependency with a high or critical advisory.
+- `.github/workflows/budget.yml` runs the budget tests nightly, by hand and from a release.
+- `.github/workflows/release.yml` is the release gate. It runs on a version tag `vMAJOR.MINOR.PATCH` and by hand:
+  every job of `ci.yml`, `security.yml` and `budget.yml`, then the image built for linux/amd64 and linux/arm64, each
+  started and scanned on a runner of its own platform; a tag publishes it on Docker Hub with each platform's SBOM and
+  provenance and an attestation of the index, a run by hand publishes nothing. What an operator checks before real
+  money is the docs' [launch checklist](application/frontend/docs-site/operate/install/launch-checklist.md).
+- Dependabot security updates, CodeQL's default setup, secret scanning with push protection and private vulnerability
+  reporting are repository settings, not files here. A CodeQL workflow file would conflict with the default setup.
+
+GitHub mails a failed scheduled run of `security.yml` only to the person who last changed its `cron` line (at first,
+whoever added the workflow), and a failed push run to whoever pushed. Whoever answers for security makes that edit, so
+the mail reaches them. On a public repository GitHub stops the schedule after 60 days without activity; whoever turns
+it back on gets the mails from then on.
+
+## Send a change
+
+1. Branch from `main`, and keep a change to one subject.
+2. Run the checks your change touches: `make test-short` always, `make test` for backend code, `make console` or
+   `make docs` for those parts, and `make test-budget` on a quiet host for code a budget test measures.
+3. Write each commit message as one line in the Conventional Commits form, `type(scope): what changes`, in lower case
+   with no period: `fix(payouts): a payout held for approval reserves nothing`. Types: feat, fix, perf, refactor, test,
+   docs, build, ci, chore.
+4. Open a pull request. Every job of `ci.yml` must pass before it merges.

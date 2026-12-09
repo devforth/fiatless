@@ -321,22 +321,12 @@ A scanner or a confirmation whose write outlasts its run waits for the database,
   rolls back whole, the transactions behind it confirm first, and it is written again under a doubled lease, up to 3
   minutes; one cut on every run pages [LaneFailingEveryCycle](../alerts/lanes.md#lanefailingeverycycle).
 - **`out of shared memory` (SQLSTATE 53200).** PostgreSQL's lock table is full, and every session that needs a lock
-  fails, on every network; each lane retries at its next run. Fiatless keeps its share small, so find who holds the
-  locks with the first query below. If it is the install's own lanes, raise `max_locks_per_transaction` (256 holds four
-  times the default 64) and restart the database server; a standby needs the same or a higher value
-  ([A lane failing with out of shared memory](../troubleshooting.md#out-of-shared-memory)).
+  fails, on every network: [A lane failing with out of shared memory](../troubleshooting.md#out-of-shared-memory) says
+  who holds the locks and what to raise.
 
 Find what holds the database:
 
 ```sql
-SELECT lock.pid, count(*) AS locks, session.usename, session.state,
-       now() - session.xact_start AS open_for, left(session.query, 80) AS query
-  FROM pg_locks AS lock
-  JOIN pg_stat_activity AS session ON session.pid = lock.pid
- GROUP BY lock.pid, session.usename, session.state, session.xact_start, session.query
- ORDER BY locks DESC
- LIMIT 10;
-
 SELECT pid, state, wait_event_type, wait_event, now() - xact_start AS open_for, left(query, 120) AS query
   FROM pg_stat_activity
  WHERE datname = current_database() AND xact_start < now() - interval '10 seconds'

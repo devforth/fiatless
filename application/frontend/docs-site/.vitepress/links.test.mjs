@@ -72,6 +72,7 @@ function anchors(text, slug) {
 
 // Every relative link of every page that does not resolve: to a tracked file, or a folder holding one, and a #fragment
 // to a heading or an id in it. A page of the docs site resolves fragments as the site does; any other, as GitHub does.
+// A root-absolute link fails too: GitHub resolves it against its own root. A console skill's links are console paths.
 export function brokenLinks(pages, tracked) {
   const problems = []
   let checked = 0
@@ -83,9 +84,13 @@ export function brokenLinks(pages, tracked) {
         ...line.matchAll(/\s(?:href|src)="([^"]+)"/g),
       ].map((match) => match[1])
       for (const target of targets) {
-        if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith('/')) continue
+        if (/^[a-z][a-z0-9+.-]*:/i.test(target) || (target.startsWith('/') && page.endsWith('/SKILL.md'))) continue
         checked++
         const at = `${page}:${index + 1}: ${target}`
+        if (target.startsWith('/')) {
+          problems.push(`${at}: a root-absolute link misses on GitHub; link the file relatively`)
+          continue
+        }
         const [path, fragment] = decodeURI(target).split('#', 2)
         const file = path ? posix.normalize(posix.join(posix.dirname(page), path)) : page
         if (!tracked.has(file) && ![...tracked].some((name) => name.startsWith(`${file}/`))) {
@@ -121,15 +126,18 @@ test('a link to a missing file, a missing heading or an id another renderer give
     ].join('\n')],
     ['docs/guide.md', '# Readme\n## First steps\n## 5A. Node requirements\n## Kept {#kept}\n```\n## Not a heading\n```\n'],
     [`${SITE}page.md`, '[site](./other.md#payout.failed) [github](./other.md#payoutfailed) [id](./other.md#ok)'],
-    [`${SITE}other.md`, '## payout.failed\n<span id="ok"></span>\n'],
+    [`${SITE}other.md`, '## payout.failed\n<span id="ok"></span>\n[rules](/operate/downloads/alert-rules.yml)\n'],
+    ['console/skills/SKILL.md', '[Receive](/admin/receive)'],
   ])
   const tracked = new Set([...pages.keys(), 'logo.svg'])
   pages.set('README.md', `# Readme\n${pages.get('README.md')}`)
   const { checked, problems } = brokenLinks(pages, tracked)
-  assert.equal(checked, 11)
+  assert.equal(checked, 13)
   assert.deepEqual(problems.map((problem) => problem.replace(/:\d+: /, ' ')), [
     'README.md docs/missing.md: docs/missing.md is no tracked file',
     'README.md docs/guide.md#first-step: docs/guide.md has no heading or id #first-step',
+    'README.md /api/wallets: a root-absolute link misses on GitHub; link the file relatively',
     `${SITE}page.md ./other.md#payoutfailed: ${SITE}other.md has no heading or id #payoutfailed`,
+    `${SITE}other.md /operate/downloads/alert-rules.yml: a root-absolute link misses on GitHub; link the file relatively`,
   ])
 })

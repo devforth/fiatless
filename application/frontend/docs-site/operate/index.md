@@ -11,16 +11,11 @@ pages.
 
 Fiatless ships as one image. With a seed and a node it runs a test network; everything else has a default.
 
-1. Write `fiatless.env`, one `NAME=value` a line, values bare, no quotes. A fresh testnet-only seed and a Sepolia node
-   are enough:
-
-   ```sh
-   ETHEREUM_WALLET_MNEMONIC=<a fresh testnet-only seed: its words, separated by single spaces>
-   ETHEREUM_NODE_URL=https://<your Sepolia node>
-   ```
-
-   Every network you run takes its seed and its node the same way ([Nodes](connect/nodes.md#what-each-network-needs)).
-   `MODE` is `testnet` unless you set it.
+1. Write `fiatless.env`, one `NAME=value` a line, values bare, no quotes: a fresh testnet-only seed in
+   `ETHEREUM_WALLET_MNEMONIC`, its words separated by single spaces, and a Sepolia node in `ETHEREUM_NODE_URL`. Every
+   network you run takes its seed and its node the same way ([Nodes](connect/nodes.md#what-each-network-needs)).
+   `MODE` is `testnet` unless you set it; with `MODE=mainnet` and mainnet nodes the same steps start a mainnet install,
+   and [Real money](#real-money) says what to settle first.
 
 2. Run it:
 
@@ -35,15 +30,14 @@ Fiatless ships as one image. With a seed and a node it runs a test network; ever
    the console's keys are generated on the volume and never printed ([Deploy](install/deploy.md#one-image) says why each
    option is there).
 
-3. Read the first console password, printed once:
+3. Read the first console password, printed once, and sign in at `http://127.0.0.1:3500/admin/`:
 
    ```sh
    docker logs fiatless
    ```
 
-4. Open the console at `http://127.0.0.1:3500/admin/`. The password signs in once, to set your own; the next sign-in
-   sets up an authenticator app. The API answers at `http://127.0.0.1:8080`, and its `/readyz` says whether every
-   network you configured runs.
+   The password signs in once, to set your own; the next sign-in sets up an authenticator app. The API answers at
+   `http://127.0.0.1:8080`, and its `/readyz` says whether every network you configured runs.
 
 Then follow the [API quickstart](../quickstart.md): create an address, take a payment, send a payout.
 
@@ -92,6 +86,8 @@ first real deposit.
 | An external signer (MPC, an HSM, a signing service) | Not in this release: the api holds the seeds, so keep its host to the people who may move the funds |
 | A second approver for a payout | One person approves a held payout ([Payout approval](run/money-lanes.md#payout-approval)) |
 | Several merchants on one install | One install per merchant |
+
+[Known debts and roadmap](architecture/known-debts.md) says what later releases may add.
 
 ## Reading order {#reading-order}
 

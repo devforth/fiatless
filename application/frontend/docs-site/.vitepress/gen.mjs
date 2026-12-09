@@ -1,6 +1,6 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { STATUS_CODES } from 'node:http'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, posix } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parse, stringify } from 'yaml'
 import { FAMILIES, eventBody } from './rails.mjs'
@@ -16,7 +16,7 @@ const METHODS = ['get', 'put', 'post', 'patch', 'delete']
 
 // Written by generate(), never by hand; the prose identifier rule skips them.
 const OPERATOR_REFERENCE = ['http', 'cli', 'alerts', 'settings'].map((name) => `operate/reference/${name}.md`)
-const GENERATED = ['api/', 'webhooks/events/', '.generated/', ...OPERATOR_REFERENCE]
+const GENERATED = ['api/', 'webhooks/events/', '.generated/', 'openapi.yaml', ...OPERATOR_REFERENCE]
 export const isGenerated = (path) => GENERATED.some((dir) => path.startsWith(dir))
 
 // Operator pages answer to the Go docs checks, which read them against the code, not to the merchant contract.
@@ -33,15 +33,20 @@ export const INPUTS = {
   envReference: 'application/deploy/production/production.env.reference',
 }
 
-// Served as they are under /operate/downloads/; buildEnd copies them, after the dead-link check has run.
-const DOWNLOADS = {
+// Served as they are under /operate/downloads/; buildEnd copies them. A page links the repository file itself, which
+// GitHub opens, and the site serves that link as the download (markdown.mjs).
+export const SITE_DIR = 'application/frontend/docs-site'
+export const DOWNLOADS = {
   'alert-rules.yml': INPUTS.alertRules,
   'production.env.reference': INPUTS.envReference,
   'compose.yml': 'application/deploy/production/compose.yml',
   'bootstrap-db-roles.sh': 'application/deploy/bootstrap-db-roles.sh',
   'fiatless-cli': 'application/deploy/fiatless-cli',
 }
-export const downloadLinks = Object.keys(DOWNLOADS).map((name) => `/operate/downloads/${name}`)
+export const downloadOf = Object.fromEntries(Object.entries(DOWNLOADS).map(([name, path]) => [path, `operate/downloads/${name}`]))
+
+// A link from a site page to a repository file, relative, so it resolves on GitHub too.
+export const repoLink = (page, path) => posix.relative(posix.dirname(posix.join(SITE_DIR, page)), path)
 
 // A missing file fails the build: the site is made from the code's contracts or not at all.
 export function loadInputs(dir) {
@@ -308,7 +313,7 @@ function indexPage(pages, ctx) {
     frontmatter('API reference'),
     '# Overview',
     '',
-    'Every operation, with the scope its key needs. The whole contract, events included, is in [openapi.yaml](/openapi.yaml).',
+    'Every operation, with the scope its key needs. The whole contract, events included, is in [openapi.yaml](../openapi.yaml).',
     '',
     table(rows, ['Operation', 'Request', 'Scope']),
     '',
@@ -387,7 +392,7 @@ function alertsPage(rules) {
     frontmatter('Alerts'),
     '# Alerts',
     '',
-    'Every rule in [alert-rules.yml](/operate/downloads/alert-rules.yml), linked to the section that says what to do.',
+    `Every rule in [alert-rules.yml](${repoLink('operate/reference/alerts.md', INPUTS.alertRules)}), linked to the section that says what to do.`,
     '',
   ]
   for (const group of rules.groups ?? []) {
@@ -437,7 +442,7 @@ function settingsPage({ operator, envReference }) {
     frontmatter('Settings'),
     '# Settings',
     '',
-    'Every setting in [production.env.reference](/operate/downloads/production.env.reference), by section, with the value the api takes when a setting is unset. The template says what each one does.',
+    `Every setting in [production.env.reference](${repoLink('operate/reference/settings.md', INPUTS.envReference)}), by section, with the value the api takes when a setting is unset. The template says what each one does.`,
     '',
   ]
   for (const section of envSections(envReference)) {
@@ -557,7 +562,8 @@ export function render(inputs) {
   const { spec, catalog } = inputs
   const pages = apiPages(spec)
   const ctx = { base: spec.servers?.[0]?.url ?? '', resources: resources(spec, pages) }
-  const files = { 'api/index.md': indexPage(pages, ctx) }
+  // Committed like the pages, so the index's link to it resolves on GitHub as on the site.
+  const files = { 'api/index.md': indexPage(pages, ctx), 'openapi.yaml': mergedSpec(spec, catalog) }
   for (const page of pages) {
     files[`api/${page.slug}.md`] = [frontmatter(page.tag), `# ${page.tag}`, '', ...page.ops.map((op) => operation(spec, op, ctx))].join('\n')
   }

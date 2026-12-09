@@ -47,7 +47,7 @@ scope 403.
 ## Prometheus {#prometheus}
 
 The rules are `application/deploy/alert-rules.yml` in the repository; the docs site serves that file as
-[alert-rules.yml](/operate/downloads/alert-rules.yml), which the [alert reference](../reference/alerts.md) links too.
+[alert-rules.yml](../../../../deploy/alert-rules.yml), which the [alert reference](../reference/alerts.md) links too.
 Download it, save it beside your Prometheus configuration as `fiatless-alert-rules.yml`, and load it with the scrape:
 
 ```yaml

@@ -20,3 +20,5 @@ Creating an address or a payout answers `202` at once. The result arrives later 
 The [quickstart](./quickstart.md) runs these steps with curl.
 
 Fiatless covers Bitcoin, EVM chains, TRON, Solana and XRPL. Your install decides which networks are on: see [Networks and assets](./networks-and-assets.md).
+
+To run an install yourself, the [operator docs](./operate/index.md) start one in one command.

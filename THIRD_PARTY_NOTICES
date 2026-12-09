@@ -1,0 +1,63 @@
+Third-party notices
+
+Fiatless is licensed under the MIT licence in LICENSE. Parts of this repository, of the fiatless binary and of the
+image come from other projects, under their own licences. This file names every file copied here from elsewhere, and
+every dependency whose licence asks something of whoever redistributes it. Each Go module and npm package carries its
+own licence text: go.mod and each package-lock.json name them, and a released image's SBOM lists every package in it.
+
+This file is information about where things come from, not legal advice.
+
+
+1. Files copied into this repository
+
+application/backend/pkg/proto/tron/
+    Go code that protoc generated from TRON's protocol buffer definitions, github.com/tronprotocol/protocol, which
+    the submodule application/backend/proto/tron pins at commit 8432beca98c52ba04c82aea0b48ae9f9f882c82a.
+    Those definitions are licensed under the GNU Lesser General Public License, version 3 (LGPL-3.0), and the
+    generated code, a work based on them, stays under it. application/backend/gen-proto.sh regenerates it from the
+    submodule. The licence: https://www.gnu.org/licenses/lgpl-3.0.html
+
+scripts/release/bip39-english.txt
+    The English word list of BIP-39, bip-0039/english.txt in github.com/bitcoin/bips, unchanged (SHA-256
+    2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda). BIP-39 is by Marek Palatinus, Pavol Rusnak,
+    Aaron Voisine and Sean Bowe, under the MIT licence.
+
+application/backend/static/{btc,eth,bnb,sol,trx,xrp,usdt,usdc}.svg
+    The logos of Bitcoin, Ethereum, BNB, Solana, TRON, XRP, Tether USD and USD Coin, shown to name each asset. They
+    are the marks of their projects and issuers and are not covered by Fiatless's licence. Their source was not
+    recorded when they were added.
+
+application/frontend/docs-site/webhooks/standard-webhooks.svg
+    The mark of the Standard Webhooks specification (https://www.standardwebhooks.com), shown where the docs say
+    that Fiatless's webhooks follow it. It is not covered by Fiatless's licence.
+
+
+2. Linked into the fiatless binary
+
+The Go modules the binary links are under the MIT, BSD, Apache 2.0 or ISC licences, except these:
+
+github.com/ethereum/go-ethereum
+    LGPL-3.0 for its library packages, which Fiatless imports; its commands, under the GPL-3.0, are not linked.
+
+github.com/go-sql-driver/mysql
+    Mozilla Public License 2.0. Linked through gorm.io/datatypes and never used: Fiatless runs on PostgreSQL.
+
+github.com/logrusorgru/aurora
+    The Unlicense. Linked through github.com/gagliardetto/solana-go.
+
+github.com/gagliardetto/treeout
+    The module ships no licence file. Linked through github.com/gagliardetto/solana-go.
+
+The binary links its LGPL-3.0 parts, go-ethereum's library code and the generated TRON code above, statically. The
+LGPL-3.0 asks, among other things, that whoever conveys such a binary lets its recipients have the source of those
+parts and relink the binary with modified versions of them: the complete source of each release, Fiatless's own
+included, is this repository at the release's tag, with every module's version pinned in go.mod and go.sum. The
+MPL-2.0 asks that the source of its covered files stay available to the binary's recipients: it is that module's own
+repository at the version go.mod names. Read each licence for its full terms.
+
+
+3. In the image
+
+The image adds packages of Alpine Linux, PostgreSQL under the PostgreSQL License, and Node.js with the console's npm
+packages, each under its own licence. The console's production npm packages are under the MIT, ISC, BSD or Apache 2.0
+licences. A released image carries an SBOM that lists every package in it.

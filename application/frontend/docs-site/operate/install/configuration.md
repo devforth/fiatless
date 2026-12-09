@@ -32,7 +32,7 @@ keeps its quotes and derives another treasury, which the first start binds. Chec
 
 **The production composition** reads three files: the deployment inputs you pass with `--env-file` (the image, the
 ports, the paths of the other two and of the secrets directories), the api's settings (`FIATLESS_API_ENV_FILE`) and
-the console's (`FIATLESS_ADMIN_ENV_FILE`). [production.env.reference](/operate/downloads/production.env.reference)
+the console's (`FIATLESS_ADMIN_ENV_FILE`). [production.env.reference](../../../../deploy/production/production.env.reference)
 is the template for all three, in sections A, B and C, and says what each setting does. Compose reads the api's and
 the console's files as env files, which it does interpret: it expands `$` in a value written bare or in double quotes
 (a `$name` it cannot resolve becomes empty, with only a warning) and cuts a bare value at ` #`. A secret holding either

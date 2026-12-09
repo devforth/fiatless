@@ -12,7 +12,7 @@ An install runs Bitcoin, EVM, TRON, Solana and XRPL networks, as its operator en
 | Solana | SOL | None | `solana_spl` |
 | XRPL | XRP | None | `xrpl_issued` |
 
-A network's `family` names its row in this table. `listAssets` lists only the assets the operator has enabled, and each one's `capabilities` has the final word: `deposit` for payments and `payout` for payouts.
+A network's `family` names its row in this table. `listAssets` lists only the assets the operator has enabled ([Tokens](./operate/run/tokens.md) says how), and each one's `capabilities` has the final word: `deposit` for payments and `payout` for payouts.
 
 ## Codes and IDs
 

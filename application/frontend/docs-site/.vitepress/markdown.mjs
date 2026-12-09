@@ -1,3 +1,4 @@
+import { posix } from 'node:path'
 import { deref } from './gen.mjs'
 
 const MUSTACHE = /\{\{([^}]*)\}\}/g
@@ -18,6 +19,23 @@ export function factsPlugin(md, facts) {
       }
       return String(value)
     })
+  })
+}
+
+// A relative link to a repository file outside the site opens that file on GitHub; on the site it is the file's
+// download, a full page load. Any other link that leaves the site would 404 here.
+export function downloadsPlugin(md, { downloads, siteDir }) {
+  md.core.ruler.push('fiatless_downloads', (state) => {
+    const from = posix.dirname(posix.join(siteDir, state.env?.relativePath ?? ''))
+    for (const child of state.tokens.flatMap((token) => token.children ?? [])) {
+      const href = child.type === 'link_open' ? child.attrGet('href') : null
+      if (!href || /^([a-z][a-z0-9+.-]*:|[#/])/i.test(href)) continue
+      const target = posix.normalize(posix.join(from, decodeURI(href).split('#')[0]))
+      if (target === siteDir || target.startsWith(`${siteDir}/`)) continue
+      if (!downloads[target]) throw new Error(`${page(state.env)}: ${href} leaves the docs site, which serves no copy of ${target}`)
+      child.attrSet('href', `/${downloads[target]}`)
+      child.attrSet('download', '')
+    }
   })
 }
 

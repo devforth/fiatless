@@ -1,0 +1,4368 @@
+openapi: 3.1.0
+info:
+  title: Fiatless External API
+  version: 1.0.0
+  summary: Take crypto payments and send payouts from your own install.
+  license:
+    name: MIT
+    identifier: MIT
+  description: |
+    Give each customer an address, learn when they pay, and send payouts from
+    your treasury. One API covers Bitcoin, EVM chains, TRON, Solana and XRPL.
+
+    Amounts are decimal strings in asset units, such as `"12.5"`. A JSON number
+    or exponent notation is refused. Times are RFC 3339 in UTC, ending in `Z`. `createWallet` answers `201` with the
+    address; `createPayout` answers `202`: the payout is stored, and sent later.
+
+    The install loads its API keys when it starts. A new or removed key takes
+    effect only after the operator restarts it.
+servers:
+  - url: /api/v1
+    description: Relative to your install's API origin.
+security:
+  - BearerAuth: []
+tags:
+  - name: Catalog
+    description: Networks, assets and USD rates.
+  - name: Wallets
+    description: Customer addresses, one per customer and network.
+  - name: Balances
+    description: One balance per asset for the whole install.
+  - name: Transactions
+    description: Payments, payouts and sweeps on chain.
+  - name: Payouts
+    description: Payouts from your treasury.
+  - name: Webhooks
+    description: Events signed as Standard Webhooks defines, sent to your endpoints.
+paths:
+  /networks:
+    get:
+      operationId: listNetworks
+      tags:
+        - Catalog
+      summary: List networks
+      description: |
+        Returns every network your install has turned on, EVM networks the
+        operator added included. Each one carries the confirmations a payment
+        needs. Every request that takes a network takes its `code` or its `id`.
+      x-required-scopes:
+        - ledger:read
+      parameters:
+        - $ref: "#/components/parameters/XRequestID"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: One page of networks.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NetworkPage"
+              example:
+                data:
+                  - id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                    code: bitcoin
+                    family: bitcoin
+                    name: Bitcoin Signet
+                    native_symbol: BTC
+                    testnet: true
+                    explorer_tx_url: https://mempool.space/signet/tx/{tx_hash}
+                    confirmations:
+                      required: 6
+                    address_type: p2tr
+                  - id: 6e0b6d56-aada-4742-9834-e30fa25e13ce
+                    code: ethereum
+                    family: evm
+                    name: Ethereum Sepolia
+                    native_symbol: ETH
+                    testnet: true
+                    explorer_tx_url: https://sepolia.etherscan.io/tx/{tx_hash}
+                    confirmations:
+                      required: 12
+                    address_type: evm_hex
+                next_cursor: null
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /assets:
+    get:
+      operationId: listAssets
+      tags:
+        - Catalog
+      summary: List assets
+      description: |
+        Lists the assets you can use: every asset belongs to one network, and
+        one the operator has not enabled yet is not listed. `code=usdt&network=tron`
+        finds USDT on TRON.
+
+        A capability is `true` only while the install runs that workflow for
+        the asset.
+      x-required-scopes:
+        - ledger:read
+      parameters:
+        - $ref: "#/components/parameters/XRequestID"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Network"
+        - name: code
+          in: query
+          required: false
+          description: |
+            A coin's `code`, in any case. One network can list two assets of
+            one code, such as a token and its bridged copy. A code no coin of
+            this install has answers `400` with `error.field`.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+          example: usdt
+      responses:
+        "200":
+          description: One page of assets.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssetPage"
+              example:
+                data:
+                  - id: 5ebf5b52-2bfc-5709-b8ea-2eca209448d5
+                    code: usdt
+                    network: ethereum
+                    network_id: 6e0b6d56-aada-4742-9834-e30fa25e13ce
+                    standard: evm_erc20
+                    decimals: 6
+                    onchain_identity:
+                      contract_address: "0xaa8e23fb1079ea71e0a56f48a2aa51851d8433d0"
+                    name: Tether USD
+                    symbol: USDT
+                    logo_url: /static/usdt.svg
+                    capabilities:
+                      deposit: true
+                      payout: true
+                  - id: e6af77d7-aabc-5c3f-93c2-6fd13ea974c8
+                    code: eth
+                    network: ethereum
+                    network_id: 6e0b6d56-aada-4742-9834-e30fa25e13ce
+                    standard: native
+                    decimals: 18
+                    onchain_identity: null
+                    name: Ethereum
+                    symbol: ETH
+                    logo_url: /static/eth.svg
+                    capabilities:
+                      deposit: true
+                      payout: true
+                  - id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                    code: btc
+                    network: bitcoin
+                    network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                    standard: native
+                    decimals: 8
+                    onchain_identity: null
+                    name: Bitcoin
+                    symbol: BTC
+                    logo_url: /static/btc.svg
+                    capabilities:
+                      deposit: true
+                      payout: true
+                next_cursor: null
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /rates:
+    get:
+      operationId: listRates
+      tags:
+        - Catalog
+      summary: List USD rates
+      description: |
+        Returns the stored USD rate of each coin that has an asset on a network
+        this install runs. This call never asks a provider. An asset's `code`
+        from `listAssets` is its coin's code here; a symbol alone does not say
+        which coin it is.
+
+        Without `codes`, every such coin is listed, including coins with no
+        rate. `codes` takes up to 100 codes, comma-separated, compared without
+        regard to case. An empty or unknown code, a code repeated in any case, a
+        repeated parameter or an unknown parameter is refused.
+
+        A missing, stale or disputed rate has a `null` price. A `degraded` price
+        comes from one source. A rate is a reference, never a quote: it changes
+        no balance and no payout.
+      x-required-scopes:
+        - ledger:read
+      parameters:
+        - $ref: "#/components/parameters/XRequestID"
+        - name: codes
+          in: query
+          required: false
+          description: Coin codes, comma-separated, in any case; omit it for every coin this install quotes.
+          schema:
+            type: array
+            minItems: 1
+            maxItems: 100
+            uniqueItems: true
+            items:
+              $ref: "#/components/schemas/RateCoinCode"
+          style: form
+          explode: false
+          example:
+            - btc
+            - trx
+      responses:
+        "200":
+          description: USD rates.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RatesEnvelope"
+              example:
+                data:
+                  - code: btc
+                    price_usd: "97015.2"
+                    status: fresh
+                    as_of: "2026-12-09T07:41:31.432012Z"
+                    expires_at: "2026-12-09T07:46:31.432012Z"
+                  - code: eth
+                    price_usd: "3601.055"
+                    status: fresh
+                    as_of: "2026-12-09T07:41:31.432012Z"
+                    expires_at: "2026-12-09T07:46:31.432012Z"
+                  - code: usdt
+                    price_usd: "1.00005"
+                    status: fresh
+                    as_of: "2026-12-09T07:41:31.432012Z"
+                    expires_at: "2026-12-09T07:46:31.432012Z"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/RatesUnavailable"
+  /coins:
+    get:
+      operationId: listCoins
+      tags:
+        - Catalog
+      summary: List coins
+      description: |
+        Every coin the install knows. An asset's `code` from `listAssets` is
+        its coin's code. A coin is quoted when it has rate sources; there is
+        no other switch. The call takes no query parameters.
+      x-required-scopes:
+        - ledger:read
+      parameters:
+        - $ref: "#/components/parameters/XRequestID"
+      responses:
+        "200":
+          description: The coins.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CoinList"
+              example:
+                data:
+                  - id: 2c7370f6-0db2-5930-9fb5-9f5490a8bf82
+                    code: trx
+                    name: TRON
+                    symbol: TRX
+                    logo_url: /static/trx.svg
+                  - id: 88364724-5ad8-55af-8b20-b32f2a09c820
+                    code: eth
+                    name: Ethereum
+                    symbol: ETH
+                    logo_url: /static/eth.svg
+                  - id: 142a4958-ac77-58d2-b4f3-268f13fa3abf
+                    code: bnb
+                    name: BNB
+                    symbol: BNB
+                    logo_url: /static/bnb.svg
+                  - id: d98a87b3-39c5-5d08-9340-032cc013bd6f
+                    code: btc
+                    name: Bitcoin
+                    symbol: BTC
+                    logo_url: /static/btc.svg
+                  - id: 1444f4b3-9256-5cce-ae34-d48715169e0c
+                    code: sol
+                    name: Solana
+                    symbol: SOL
+                    logo_url: /static/sol.svg
+                  - id: 22466cad-c4f8-5b8a-a84d-78ee9bce7800
+                    code: xrp
+                    name: XRP
+                    symbol: XRP
+                    logo_url: /static/xrp.svg
+                  - id: c8bedab4-d38a-5b49-b74d-650853bc9597
+                    code: usdt
+                    name: Tether USD
+                    symbol: USDT
+                    logo_url: /static/usdt.svg
+                  - id: caebcb6b-a85a-54e7-a533-95a09b874e04
+                    code: usdc
+                    name: USD Coin
+                    symbol: USDC
+                    logo_url: /static/usdc.svg
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /wallets:
+    get:
+      operationId: listWallets
+      tags:
+        - Wallets
+      summary: List customer addresses
+      description: |
+        Filter by `external_id` and `network` to find one customer's address,
+        or by `address` to find whose address it is.
+      x-required-scopes:
+        - ledger:read
+      parameters:
+        - $ref: "#/components/parameters/XRequestID"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+        - name: external_id
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+        - name: address
+          in: query
+          required: false
+          description: |
+            A customer address as `createWallet` answered it. On an EVM network
+            any case matches.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 512
+        - $ref: "#/components/parameters/Network"
+      responses:
+        "200":
+          description: One page of customer addresses.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WalletPage"
+              example:
+                data:
+                  - id: fc47a48f-088e-58e7-aaac-ba6b388082a8
+                    external_id: "8842"
+                    network_id: 6e0b6d56-aada-4742-9834-e30fa25e13ce
+                    network: ethereum
+                    address: "0x6Fac4D18c912343BF86fa7049364Dd4E424Ab9C0"
+                    assets:
+                      - eth
+                    created_at: "2026-12-09T07:41:51.691947Z"
+                  - id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+                    external_id: "8842"
+                    network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                    network: bitcoin
+                    address: tb1p4qhjn9zdvkux4e44uhx8tc55attvtyu358kutcqkudyccelu0wasjpkd5c
+                    assets:
+                      - btc
+                    created_at: "2026-12-09T07:41:51.588304Z"
+                next_cursor: null
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      operationId: createWallet
+      tags:
+        - Wallets
+      summary: Create customer address
+      description: |
+        Creates the address for one customer on one network and answers it in
+        the same call.
+
+        Only the assets in `assets` are credited to the address. Leave `assets`
+        out and the address accepts every asset the network takes deposits in,
+        one the operator turns on later too.
+
+        The network and `external_id` make a retry safe at any age: a repeat
+        with the same `assets`, or again without them, creates nothing and
+        answers `200` with the address as it is now and `Idempotent-Replayed`.
+        A repeat with other `assets` answers `409` with `resource_conflict`,
+        naming the address. A halted network issues no new address and answers
+        `409` with `network_halted`. A network this install does not run now
+        answers `503`, as does the call while the operator recovers the
+        install's database after a restore. Keys and seeds are never returned.
+      x-required-scopes:
+        - wallets:write
+      parameters:
+        - $ref: "#/components/parameters/XRequestID"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateWalletRequest"
+      responses:
+        "200":
+          description: The address the network's `external_id` already names, for the same `assets`.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+            Location:
+              $ref: "#/components/headers/WalletLocation"
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Wallet"
+              example:
+                id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+                external_id: "8842"
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                network: bitcoin
+                address: tb1p4qhjn9zdvkux4e44uhx8tc55attvtyu358kutcqkudyccelu0wasjpkd5c
+                assets:
+                  - btc
+                created_at: "2026-12-09T07:41:51.588304Z"
+        "201":
+          description: The address, or a replay of the same key and body.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+            Location:
+              $ref: "#/components/headers/WalletLocation"
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Wallet"
+              example:
+                id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+                external_id: "8842"
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                network: bitcoin
+                address: tb1p4qhjn9zdvkux4e44uhx8tc55attvtyu358kutcqkudyccelu0wasjpkd5c
+                assets:
+                  - btc
+                created_at: "2026-12-09T07:41:51.588304Z"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "422":
+          $ref: "#/components/responses/ChainRuleRejected"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /wallets/{id}:
+    get:
+      operationId: getWallet
+      tags:
+        - Wallets
+      summary: Get customer address
+      description: |
+        Reads an address `createWallet` answered.
+      x-required-scopes:
+        - ledger:read
+      parameters:
+        - $ref: "#/components/parameters/XRequestID"
+        - $ref: "#/components/parameters/ResourceID"
+      responses:
+        "200":
+          description: The customer address as it is now.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Wallet"
+              example:
+                id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+                external_id: "8842"
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                network: bitcoin
+                address: tb1p4qhjn9zdvkux4e44uhx8tc55attvtyu358kutcqkudyccelu0wasjpkd5c
+                assets:
+                  - btc
+                created_at: "2026-12-09T07:41:51.588304Z"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /balances:
+    get:
+      operationId: listBalances
+      tags:
+        - Balances
+      summary: List balances
+      description: |
+        Returns one balance per asset, for the whole install: on one network,
+        or on every network this install runs without `network`. Payouts draw
+        on these balances and leave from your treasury.
+
+        There is no balance per customer address: payouts and their fees are
+        held against the whole install, never one address. To follow one
+        address, call `listTransactions` with its `wallet_id`.
+
+        Every asset a customer address accepts, or the ledger holds, is listed,
+        with zeroes where nothing moved. Rows sort by `network_id`, then by
+        `asset_id`; the list is complete, not paged. This call reads only the
+        ledger, never a node.
+      x-required-scopes:
+        - ledger:read
+      parameters:
+        - $ref: "#/components/parameters/XRequestID"
+        - name: network
+          in: query
+          required: false
+          description: |
+            A network's `code`, in any case, or its `id`, from `listNetworks`. One
+            that names no network of this install answers `400` with
+            `error.field`.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+          example: tron
+      responses:
+        "200":
+          description: Every balance on the network, or on every network.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BalanceList"
+              example:
+                data:
+                  - network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                    network: bitcoin
+                    asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                    asset: btc
+                    confirmed: "0.55"
+                    held: "0"
+                    available: "0.55"
+                    spendable: true
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /transactions:
+    get:
+      operationId: listTransactions
+      tags:
+        - Transactions
+      summary: List transactions
+      description: |
+        Returns your install's transactions on chain, the most recently
+        recorded first (`created_at`): payments, payouts and sweeps.
+        Transactions found by history sync and by the live scanner form one
+        list, so a history read records older transactions after newer ones;
+        `block_number` gives their order on chain. Confirmation progress
+        matches `getTransaction`.
+      x-required-scopes:
+        - ledger:read
+      parameters:
+        - $ref: "#/components/parameters/XRequestID"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+        - name: wallet_id
+          in: query
+          required: false
+          description: An unknown one answers `400` with `error.field`.
+          schema:
+            type: string
+            format: uuid
+        - name: external_id
+          in: query
+          required: false
+          description: |
+            Your reference for a customer, as you sent it to `createWallet`:
+            the transactions of its addresses, on every network unless
+            `network` names one. One that names no address lists none.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+        - $ref: "#/components/parameters/Network"
+        - name: asset
+          in: query
+          required: false
+          description: |
+            An asset's `id`, or its `code` in any case, read within `network`
+            when the request names one. A code that names no asset, or more than
+            one (USDT on two networks, a token and its bridged copy), answers
+            `400` with `error.field`, the candidates' ids in its message.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+          example: usdt
+        - name: type
+          in: query
+          required: false
+          description: |
+            A type the transaction has, as `types` lists it. `payment` lists
+            the payments `transaction.*` events announce.
+          schema:
+            $ref: "#/components/schemas/TransactionType"
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/TransactionStatus"
+        - name: tx_hash
+          in: query
+          required: false
+          description: The hash as `tx_hash` spells it, which is how its network's nodes and explorers name it.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 512
+        - name: created_from
+          in: query
+          required: false
+          description: Inclusive RFC 3339 lower time boundary.
+          schema:
+            type: string
+            format: date-time
+        - name: created_to
+          in: query
+          required: false
+          description: Exclusive RFC 3339 upper time boundary.
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: One page of transactions, the most recently recorded first.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransactionPage"
+              example:
+                data:
+                  - id: 8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f
+                    network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                    network: bitcoin
+                    tx_hash: d932b0bcbe737d901dc9d7404d49ab14ac8c7162f58a3ab8726736438153dc09
+                    amounts:
+                      - asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                        asset: btc
+                        amount: "0.25"
+                        usd_rate: "97015.2"
+                    credits:
+                      - wallet_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+                        external_id: "8842"
+                        asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                        asset: btc
+                        amount: "0.25"
+                        usd_rate: "97015.2"
+                    types:
+                      - payment
+                    status: confirmed
+                    block_number: 95
+                    block_hash: 00000000f490b2bf600ed222d5f4b88258da932dccd7c815afbcdef302ea2310
+                    confirmations:
+                      current: 6
+                      required: 6
+                    fee: null
+                    sender_address: null
+                    confirmed_at: "2026-12-09T07:06:51.951402Z"
+                    reverted_at: null
+                    created_at: "2026-12-09T06:06:51.951402Z"
+                    updated_at: "2026-12-09T07:06:51.951402Z"
+                next_cursor: null
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /transactions/{id}:
+    get:
+      operationId: getTransaction
+      tags:
+        - Transactions
+      summary: Get transaction
+      description: |
+        Returns one transaction, in the same shape as `listTransactions`.
+      x-required-scopes:
+        - ledger:read
+      parameters:
+        - $ref: "#/components/parameters/XRequestID"
+        - $ref: "#/components/parameters/ResourceID"
+      responses:
+        "200":
+          description: The transaction as it is now.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Transaction"
+              example:
+                id: 8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                network: bitcoin
+                tx_hash: d932b0bcbe737d901dc9d7404d49ab14ac8c7162f58a3ab8726736438153dc09
+                amounts:
+                  - asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                    asset: btc
+                    amount: "0.25"
+                    usd_rate: "97015.2"
+                credits:
+                  - wallet_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+                    external_id: "8842"
+                    asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                    asset: btc
+                    amount: "0.25"
+                    usd_rate: "97015.2"
+                types:
+                  - payment
+                status: confirmed
+                block_number: 95
+                block_hash: 00000000f490b2bf600ed222d5f4b88258da932dccd7c815afbcdef302ea2310
+                confirmations:
+                  current: 6
+                  required: 6
+                fee: null
+                sender_address: null
+                confirmed_at: "2026-12-09T07:06:51.951402Z"
+                reverted_at: null
+                created_at: "2026-12-09T06:06:51.951402Z"
+                updated_at: "2026-12-09T07:06:51.951402Z"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /payouts:
+    get:
+      operationId: listPayouts
+      tags:
+        - Payouts
+      summary: List payouts
+      description: |
+        Returns your payouts, the newest first, each as `getPayout` returns it.
+        Filter by `external_id` to find the payout you sent with it, or by
+        `status` to reconcile after missed webhooks; a payout that has no
+        transaction yet is listed too.
+      x-required-scopes:
+        - ledger:read
+      parameters:
+        - $ref: "#/components/parameters/XRequestID"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+        - name: external_id
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/PayoutStatus"
+        - $ref: "#/components/parameters/Network"
+        - name: asset
+          in: query
+          required: false
+          description: |
+            An asset's `id`, or its `code` in any case, read within `network`
+            when the request names one. A code that names no asset, or more than
+            one, answers `400` with `error.field`, the candidates' ids in its
+            message.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+          example: usdt
+        - name: created_from
+          in: query
+          required: false
+          description: Inclusive RFC 3339 lower time boundary.
+          schema:
+            type: string
+            format: date-time
+        - name: created_to
+          in: query
+          required: false
+          description: Exclusive RFC 3339 upper time boundary.
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: One page of payouts, the newest first.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PayoutPage"
+              example:
+                data:
+                  - id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                    network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                    network: bitcoin
+                    asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                    asset: btc
+                    amount: "0.1"
+                    destination:
+                      address: tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx
+                      tag: null
+                    fee_policy: null
+                    external_id: payout-8842
+                    status: queued
+                    waiting_reason: null
+                    tx_hash: null
+                    transaction: null
+                    failure: null
+                    created_at: "2026-12-09T07:41:52.195156Z"
+                    updated_at: "2026-12-09T07:41:52.195156Z"
+                    completed_at: null
+                    approval_reason: null
+                next_cursor: null
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      operationId: createPayout
+      tags:
+        - Payouts
+      summary: Create payout
+      description: |
+        Queues a payout from your treasury. `202` means the payout is stored,
+        not sent: follow it with `getPayout` or its `payout.*` events.
+
+        `available` in `listBalances` must cover the amount, and the native
+        asset's `available` the network fee. While `spendable` is `true`, a
+        payout it does not cover fails with `insufficient_balance`, and nothing
+        is sent. One it covers but the treasury cannot fund yet stays `queued`,
+        spending no attempt, with `waiting_reason` `treasury_underfunded`,
+        until the treasury can fund it. While `spendable` is `false` because a
+        reorg is being resolved, the payout waits with `reorg_in_progress`;
+        while the network's scanner has stopped (stale, halted or failing) or
+        is at least its confirmation count behind, or a restored database's
+        recovery waits for the operator, with `network_unavailable`.
+        `getPayout` names every other wait.
+
+        On native XRP and SOL, a payout that reaches into the treasury's
+        reserve is not refused: it waits like one the treasury cannot fund. On
+        EVM and Bitcoin the fee is priced after the claim: a payout whose fee
+        `available` cannot cover may first wait with `treasury_underfunded`,
+        then fails with `insufficient_balance` once the treasury can fund it.
+        An XRPL issued-currency payout whose treasury trust line refuses to
+        send for more than its balance, such as one its issuer froze, does not
+        wait: it fails at once with the refusal as `failure.code`, for example
+        `trust_line_is_frozen_by_the_issuer`. So does one of a currency whose
+        issuer set Global Freeze (`issuer_global_freeze`) or charges a
+        transfer fee (`issuer_transfer_fee_unsupported`), or whose issuer's
+        NoRipple on both trust lines stops the payment (`issuer_blocks_rippling`).
+
+        On Solana, XRPL and Bitcoin the network's node runs each payout before
+        it is signed. One the node would refuse fails at once with
+        `node_refuses_the_transfer`, unsigned and paying no fee. On XRPL a
+        refusal about the destination fails with a code that names it instead:
+        `destination_account_below_reserve` when the destination has no
+        account and the payout is less than the network's base reserve, which
+        a payment that creates an account must carry (1 XRP on mainnet when
+        this was written), `destination_account_not_found`,
+        `destination_tag_required`, or `destination_refuses_the_sender` when
+        the destination takes payments only from senders it authorized. A Bitcoin
+        payout below its destination's dust limit is refused here with `422`
+        and `amount_below_dust_limit`, since no node relays such an output.
+        An amount above what one transfer of the asset can carry (64 bits of
+        base units for BTC, XRP, TRX and Solana assets, 256 bits for EVM and
+        TRC-20 tokens) is refused with `400` and `invalid_request`.
+
+        On Tron and EVM each token payout is simulated before it is signed.
+        One the token refuses, as under its issuer's blacklist or pause, fails
+        at once, unsigned and paying no fee: `token_refuses_the_transfer` when
+        the token refuses this destination or amount, and
+        `token_refuses_the_treasury` when it refuses every transfer from the
+        treasury.
+
+        The install's operator may hold payouts for approval: in `auto`, the
+        default, a payout over one of the install's USD limits, or of an asset
+        with no fresh USD rate, answers `202` with `status` `needs_approval`
+        and the limit in `approval_reason`; in `manual` every payout does.
+        Nothing is refused for it and nothing is sent until the operator
+        approves it, which queues it (`payout.queued`), or rejects it, which
+        fails it with `rejected_by_operator` (`payout.failed`).
+        `payout.needs_approval` tells you it waits.
+
+        A queued payout that can never be paid, one its lane set aside or one
+        requested more than an hour ago, may be failed by an operator with
+        `failed_by_operator`. Nothing was sent, and the amount and fee are
+        available again. So may a Bitcoin payout one of whose coins another
+        transaction spent, which none of its signed versions can then pay,
+        with `coins_spent_elsewhere`.
+
+        `external_id`, your own reference for the payout, makes a retry safe
+        at any age: every payout keeps it for good, so a repeat with the same
+        `external_id` and body queues nothing and answers with the payout as it
+        is now, with `Idempotent-Replayed`, however late it comes and whatever
+        its key. With another asset, amount, destination or `fee_policy` it
+        answers `409` with `resource_conflict`, and nothing is queued. A
+        payout's `external_id` names that one payout for good, unlike a
+        customer address's, which names a customer: give each payout its own.
+      x-required-scopes:
+        - payouts:write
+      parameters:
+        - $ref: "#/components/parameters/XRequestID"
+        - $ref: "#/components/parameters/PayoutIdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePayoutRequest"
+      responses:
+        "202":
+          description: The payout is queued or waits for approval, or this is a replay of the same request.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+            Location:
+              $ref: "#/components/headers/PayoutLocation"
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Payout"
+              examples:
+                queued:
+                  summary: Queued
+                  value:
+                    id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                    network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                    network: bitcoin
+                    asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                    asset: btc
+                    amount: "0.1"
+                    destination:
+                      address: tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx
+                      tag: null
+                    fee_policy: null
+                    external_id: payout-8842
+                    status: queued
+                    waiting_reason: null
+                    tx_hash: null
+                    failure: null
+                    transaction: null
+                    completed_at: null
+                    created_at: "2026-12-09T07:41:52.195156Z"
+                    updated_at: "2026-12-09T07:41:52.195156Z"
+                    approval_reason: null
+                needs_approval:
+                  summary: Held for the operator's approval
+                  value:
+                    id: ecac1b9d-5ba0-533b-a7b4-4ec70a0228c8
+                    network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                    network: bitcoin
+                    asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                    asset: btc
+                    amount: "0.01"
+                    destination:
+                      address: tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx
+                      tag: null
+                    fee_policy: null
+                    external_id: payout-8843
+                    status: needs_approval
+                    waiting_reason: null
+                    tx_hash: null
+                    failure: null
+                    transaction: null
+                    completed_at: null
+                    created_at: "2026-12-09T07:41:52.840157Z"
+                    updated_at: "2026-12-09T07:41:52.840157Z"
+                    approval_reason: every payout needs an operator's approval
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "422":
+          $ref: "#/components/responses/ChainRuleRejected"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /payouts/{id}:
+    get:
+      operationId: getPayout
+      tags:
+        - Payouts
+      summary: Get payout
+      description: |
+        Returns a payout with its status, its transaction once one is linked,
+        and why it failed or why it waits.
+      x-required-scopes:
+        - ledger:read
+      parameters:
+        - $ref: "#/components/parameters/XRequestID"
+        - $ref: "#/components/parameters/ResourceID"
+      responses:
+        "200":
+          description: The payout as it is now.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Payout"
+              example:
+                id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                network: bitcoin
+                asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                asset: btc
+                amount: "0.1"
+                destination:
+                  address: tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx
+                  tag: null
+                fee_policy: null
+                external_id: payout-8842
+                status: queued
+                waiting_reason: null
+                tx_hash: null
+                transaction: null
+                failure: null
+                created_at: "2026-12-09T07:41:52.195156Z"
+                updated_at: "2026-12-09T07:41:52.195156Z"
+                completed_at: null
+                approval_reason: null
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /webhook-endpoints:
+    post:
+      operationId: registerWebhookEndpoint
+      tags:
+        - Webhooks
+      summary: Register webhook endpoint
+      description: |
+        Returns the new endpoint and its signing `secret`. Only this call and
+        `rotateWebhookEndpointSecret` return a secret: the install derives it
+        and never stores it. Store it before you handle the response.
+
+        `events` lists the event types the endpoint receives; left out or
+        `null`, it receives every type, one a later release adds included. A
+        list never grows by itself: a type added later reaches only endpoints
+        that receive every type.
+
+        The URL of an active endpoint again answers `200` with that endpoint
+        and no secret, whichever key sends it, and sets the `description` and
+        `events` the body sends; what it leaves out keeps its value. Another
+        spelling of it is the same URL too: another case of the host, a
+        trailing dot on it, `:443` (`:80` over `http`), an escaped letter or
+        an empty `?`; `url` returns the one spelling the install stores. The
+        URL of a disabled endpoint registers a new endpoint, with its own `id`
+        and `secret`. To replace a lost secret, call
+        `rotateWebhookEndpointSecret`. The call takes no `Idempotency-Key`,
+        because a stored response would keep the secret. The install records
+        which key registered an endpoint and which changed it.
+
+        The URL must be `http` or `https`, with no credentials and no fragment.
+        Over `http` the event bodies cross the network in clear text; the
+        signature still proves them. At most 50 endpoints can be active; one
+        more answers `409` with `webhook_endpoint_limit_reached`, even when two
+        calls race.
+      x-required-scopes:
+        - webhooks:manage
+      parameters:
+        - $ref: "#/components/parameters/XRequestID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterWebhookEndpointRequest"
+      responses:
+        "200":
+          description: The URL's active endpoint, with what the body set; no secret.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookEndpoint"
+              example:
+                id: 0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f
+                url: https://example.com/fiatless/events
+                description: Order service
+                status: active
+                events: null
+                created_at: "2026-12-09T07:41:51.577235Z"
+                updated_at: "2026-12-09T07:41:51.577235Z"
+        "201":
+          description: The endpoint is registered; the body carries its signing secret.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookEndpointWithSecret"
+              example:
+                id: 0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f
+                url: https://example.com/fiatless/events
+                description: Order service
+                status: active
+                events: null
+                created_at: "2026-12-09T07:41:51.577235Z"
+                updated_at: "2026-12-09T07:41:51.577235Z"
+                secret: whsec_XbkMtJaWEl1g/YhfqibUITvLmMPVnBdzPwxDXgUxTN8=
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    get:
+      operationId: listWebhookEndpoints
+      tags:
+        - Webhooks
+      summary: List webhook endpoints
+      description: |
+        Never returns a secret. A disabled endpoint stays listed: endpoints
+        are never deleted.
+      x-required-scopes:
+        - webhooks:manage
+      parameters:
+        - $ref: "#/components/parameters/XRequestID"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+        - name: status
+          in: query
+          required: false
+          description: Only active or only disabled endpoints.
+          schema:
+            $ref: "#/components/schemas/WebhookEndpointStatus"
+      responses:
+        "200":
+          description: One page of endpoints, newest first.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookEndpointPage"
+              example:
+                data:
+                  - id: 0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f
+                    url: https://example.com/fiatless/events
+                    description: Order service
+                    status: active
+                    events: null
+                    created_at: "2026-12-09T07:41:51.577235Z"
+                    updated_at: "2026-12-09T07:41:51.577235Z"
+                next_cursor: null
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /webhook-endpoints/{id}:
+    post:
+      operationId: updateWebhookEndpoint
+      tags:
+        - Webhooks
+      summary: Update webhook endpoint
+      description: |
+        Sets the `description` and `events` the body sends; what it leaves out
+        keeps its value, and `description` `""` clears it. A body that sends
+        neither answers `400`. The endpoint's URL and secret stay as they are.
+        A disabled endpoint answers `409` with `webhook_endpoint_disabled`.
+        The install records which key made each change.
+      x-required-scopes:
+        - webhooks:manage
+      parameters:
+        - $ref: "#/components/parameters/XRequestID"
+        - $ref: "#/components/parameters/ResourceID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateWebhookEndpointRequest"
+      responses:
+        "200":
+          description: The endpoint as it is now.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookEndpoint"
+              example:
+                id: 0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f
+                url: https://example.com/fiatless/events
+                description: Order service
+                status: active
+                events:
+                  - transaction.detected
+                  - transaction.confirmed
+                  - transaction.reverted
+                  - payout.needs_approval
+                  - payout.queued
+                  - payout.broadcast
+                  - payout.confirmed
+                  - payout.failed
+                created_at: "2026-12-09T07:41:51.577235Z"
+                updated_at: "2026-12-09T07:41:54.937222Z"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /webhook-endpoints/{id}/disable:
+    post:
+      operationId: disableWebhookEndpoint
+      tags:
+        - Webhooks
+      summary: Disable webhook endpoint
+      description: |
+        Stops delivery to one endpoint. It takes no body. Endpoints are never
+        deleted, so the record of what was sent to them survives, and
+        disabling again succeeds. A disabled endpoint stays disabled: to
+        receive events at its URL again, register the URL, which makes a new
+        endpoint.
+      x-required-scopes:
+        - webhooks:manage
+      parameters:
+        - $ref: "#/components/parameters/XRequestID"
+        - $ref: "#/components/parameters/ResourceID"
+      responses:
+        "200":
+          description: The endpoint is disabled.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookEndpoint"
+              example:
+                id: 0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f
+                url: https://example.com/fiatless/events
+                description: Order service
+                status: disabled
+                events:
+                  - transaction.detected
+                  - transaction.confirmed
+                  - transaction.reverted
+                  - payout.needs_approval
+                  - payout.queued
+                  - payout.broadcast
+                  - payout.confirmed
+                  - payout.failed
+                created_at: "2026-12-09T07:41:51.577235Z"
+                updated_at: "2026-12-09T07:41:54.975227Z"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /webhook-endpoints/{id}/rotate-secret:
+    post:
+      operationId: rotateWebhookEndpointSecret
+      tags:
+        - Webhooks
+      summary: Rotate endpoint secret
+      description: |
+        Events are signed with the new secret at once, so deploy it before the
+        next event arrives; only a delivery already on its way still carries
+        the old signature. Only this endpoint changes. This is also how to
+        replace a lost secret: no call returns an endpoint's current one. A
+        disabled endpoint answers `409` with `webhook_endpoint_disabled`.
+      x-required-scopes:
+        - webhooks:manage
+      parameters:
+        - $ref: "#/components/parameters/XRequestID"
+        - $ref: "#/components/parameters/ResourceID"
+      responses:
+        "200":
+          description: The endpoint with its new secret.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookEndpointWithSecret"
+              example:
+                id: 0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f
+                url: https://example.com/fiatless/events
+                description: Order service
+                status: active
+                events:
+                  - transaction.detected
+                  - transaction.confirmed
+                  - transaction.reverted
+                  - payout.needs_approval
+                  - payout.queued
+                  - payout.broadcast
+                  - payout.confirmed
+                  - payout.failed
+                created_at: "2026-12-09T07:41:51.577235Z"
+                updated_at: "2026-12-09T07:41:54.957627Z"
+                secret: whsec_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /webhook-endpoints/{id}/test:
+    post:
+      operationId: sendWebhookTestEvent
+      tags:
+        - Webhooks
+      summary: Send test event
+      description: |
+        Sends one `endpoint.test` event to this endpoint, whatever its
+        `events`, signed and retried like every event, so you can check your
+        signature code and your answer before a payment arrives. It answers
+        with the new delivery, which `listWebhookDeliveries` and
+        `getWebhookDelivery` show too. A disabled endpoint answers `409` with
+        `webhook_endpoint_disabled`.
+      x-required-scopes:
+        - webhooks:manage
+      parameters:
+        - $ref: "#/components/parameters/XRequestID"
+        - $ref: "#/components/parameters/ResourceID"
+      responses:
+        "201":
+          description: The test event's delivery, pending.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookDelivery"
+              example:
+                id: 7380d7e1-6292-5503-a55b-d2c27400f7f6
+                endpoint_id: 0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f
+                status: pending
+                attempt_count: 0
+                last_status_code: null
+                last_error_code: null
+                last_attempt_at: null
+                next_attempt_at: "2026-12-09T07:41:52.381482Z"
+                completed_at: null
+                replayed_from_delivery_id: null
+                created_at: "2026-12-09T07:41:52.381482Z"
+                updated_at: "2026-12-09T07:41:52.381482Z"
+                event:
+                  id: b3d31a6a-35d9-5401-951d-942a7cbf54f2
+                  type: endpoint.test
+                  occurred_at: "2026-12-09T07:41:52.380422Z"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /webhook-deliveries:
+    get:
+      operationId: listWebhookDeliveries
+      tags:
+        - Webhooks
+      summary: List webhook deliveries
+      description: |
+        One row per event and endpoint, newest first. It tells an event never
+        sent apart from one your endpoint refused until the attempts ran out.
+
+        `status=failed` is the dead-letter list: those deliveries used every
+        attempt, 12, and are never retried on their own. Replay one with
+        `replayWebhookDelivery`.
+
+        A delivery is removed 30 days after it ends, so the list holds what is
+        pending, being sent, or ended in the last 30 days. A dead letter whose
+        replay is still listed stays as long as that replay.
+
+        Your endpoint's response body is never stored: `last_status_code` and
+        `last_error_code` are all that is kept. No signing material appears.
+      x-required-scopes:
+        - webhooks:manage
+      parameters:
+        - $ref: "#/components/parameters/XRequestID"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+        - name: endpoint_id
+          in: query
+          required: false
+          description: Restrict to one destination; an unknown one answers `400` with `error.field`.
+          schema:
+            type: string
+            format: uuid
+        - name: event_id
+          in: query
+          required: false
+          description: |
+            One event's deliveries, by the `id` in its body and its
+            `webhook-id` header; an unknown one answers `400` with
+            `error.field`.
+          schema:
+            type: string
+            format: uuid
+        - name: event_type
+          in: query
+          required: false
+          description: One event type's deliveries; a type no endpoint receives answers `400` with `error.field`.
+          schema:
+            $ref: "#/components/schemas/WebhookDeliveryEventType"
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/WebhookDeliveryStatus"
+      responses:
+        "200":
+          description: One page of deliveries, newest first.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookDeliveryPage"
+              example:
+                data:
+                  - id: 7380d7e1-6292-5503-a55b-d2c27400f7f6
+                    endpoint_id: 0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f
+                    status: delivered
+                    attempt_count: 1
+                    last_status_code: 204
+                    last_error_code: null
+                    last_attempt_at: "2026-12-09T07:41:52.401066Z"
+                    next_attempt_at: null
+                    completed_at: "2026-12-09T07:41:52.404448Z"
+                    replayed_from_delivery_id: null
+                    created_at: "2026-12-09T07:41:52.381482Z"
+                    updated_at: "2026-12-09T07:41:52.404448Z"
+                    event:
+                      id: b3d31a6a-35d9-5401-951d-942a7cbf54f2
+                      type: endpoint.test
+                      occurred_at: "2026-12-09T07:41:52.380422Z"
+                  - id: 1e0429a6-0a8b-52d5-a02b-59f3e3bce770
+                    endpoint_id: 0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f
+                    status: delivered
+                    attempt_count: 1
+                    last_status_code: 204
+                    last_error_code: null
+                    last_attempt_at: "2026-12-09T07:41:52.236405Z"
+                    next_attempt_at: null
+                    completed_at: "2026-12-09T07:41:52.239774Z"
+                    replayed_from_delivery_id: null
+                    created_at: "2026-12-09T07:41:52.228098Z"
+                    updated_at: "2026-12-09T07:41:52.239775Z"
+                    event:
+                      id: d966c553-8339-54fd-9b2d-10c80715fdc7
+                      type: payout.queued
+                      occurred_at: "2026-12-09T07:41:52.195156Z"
+                next_cursor: null
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /webhook-deliveries/{id}:
+    get:
+      operationId: getWebhookDelivery
+      tags:
+        - Webhooks
+      summary: Get webhook delivery
+      description: |
+        One delivery with its event's body exactly as each attempt sends it.
+        Each attempt signs that body anew, so no signature is shown. A
+        delivery that ended more than 30 days ago is removed and answers
+        `404`.
+      x-required-scopes:
+        - webhooks:manage
+      parameters:
+        - $ref: "#/components/parameters/XRequestID"
+        - $ref: "#/components/parameters/ResourceID"
+      responses:
+        "200":
+          description: The delivery and the event it sends.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookDeliveryWithEvent"
+              example:
+                id: 7380d7e1-6292-5503-a55b-d2c27400f7f6
+                endpoint_id: 0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f
+                status: delivered
+                attempt_count: 1
+                last_status_code: 204
+                last_error_code: null
+                last_attempt_at: "2026-12-09T07:41:52.401066Z"
+                next_attempt_at: null
+                completed_at: "2026-12-09T07:41:52.404448Z"
+                replayed_from_delivery_id: null
+                created_at: "2026-12-09T07:41:52.381482Z"
+                updated_at: "2026-12-09T07:41:52.404448Z"
+                event:
+                  id: b3d31a6a-35d9-5401-951d-942a7cbf54f2
+                  type: endpoint.test
+                  occurred_at: "2026-12-09T07:41:52.380422Z"
+                  data:
+                    endpoint_id: 0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /webhook-deliveries/{id}/replay:
+    post:
+      operationId: replayWebhookDelivery
+      tags:
+        - Webhooks
+      summary: Replay webhook delivery
+      description: |
+        Sends the same event to the same endpoint again, as a new delivery
+        with its own `X-Fiatless-Delivery-Id` and the same event `id`, whose
+        `replayed_from_delivery_id` names this one. The delivery it came from
+        is left as it was. The install records which key asked for each
+        replay.
+
+        Calling it twice is safe: the first call answers `201` with the
+        replay, the second `200` with the same delivery, and sends nothing
+        more.
+
+        A `failed` or a `delivered` delivery can be replayed: a pending,
+        delivering or superseded one answers `409` with
+        `webhook_delivery_not_failed`. A disabled endpoint answers `409` with
+        `webhook_endpoint_disabled`: register its URL again instead. A
+        delivery that ended more than 30 days ago is removed, and replaying it
+        answers `404`.
+      x-required-scopes:
+        - webhooks:manage
+      parameters:
+        - $ref: "#/components/parameters/XRequestID"
+        - $ref: "#/components/parameters/ResourceID"
+      responses:
+        "200":
+          description: The replay an earlier call made, as it is now.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookDelivery"
+              example:
+                id: 231c2a54-2f63-5935-9a7f-ce50c11a589b
+                endpoint_id: 0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f
+                status: delivered
+                attempt_count: 1
+                last_status_code: 204
+                last_error_code: null
+                last_attempt_at: "2026-12-09T07:41:52.468976Z"
+                next_attempt_at: null
+                completed_at: "2026-12-09T07:41:52.472408Z"
+                replayed_from_delivery_id: 7380d7e1-6292-5503-a55b-d2c27400f7f6
+                created_at: "2026-12-09T07:41:52.451077Z"
+                updated_at: "2026-12-09T07:41:52.472408Z"
+                event:
+                  id: b3d31a6a-35d9-5401-951d-942a7cbf54f2
+                  type: endpoint.test
+                  occurred_at: "2026-12-09T07:41:52.380422Z"
+        "201":
+          description: The replay this call made.
+          headers:
+            X-Request-ID:
+              $ref: "#/components/headers/XRequestID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookDelivery"
+              example:
+                id: 231c2a54-2f63-5935-9a7f-ce50c11a589b
+                endpoint_id: 0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f
+                status: pending
+                attempt_count: 0
+                last_status_code: null
+                last_error_code: null
+                last_attempt_at: null
+                next_attempt_at: "2026-12-09T07:41:52.451077Z"
+                completed_at: null
+                replayed_from_delivery_id: 7380d7e1-6292-5503-a55b-d2c27400f7f6
+                created_at: "2026-12-09T07:41:52.451077Z"
+                updated_at: "2026-12-09T07:41:52.451077Z"
+                event:
+                  id: b3d31a6a-35d9-5401-951d-942a7cbf54f2
+                  type: endpoint.test
+                  occurred_at: "2026-12-09T07:41:52.380422Z"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: Fiatless API key
+      description: |
+        Your secret API key. Its scopes decide which calls it can make.
+  parameters:
+    XRequestID:
+      name: X-Request-ID
+      in: header
+      required: false
+      description: |
+        Your ID for this call, echoed in the response. One longer than 128
+        characters, or with characters other than letters, digits, `.`, `_` and
+        `-`, is replaced with a generated one.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+        pattern: ^[A-Za-z0-9._-]+$
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: |
+        Optional: the network and `external_id` already make a retry safe at
+        any age. A key is unique among this call's keys: `createWallet` and
+        `createPayout` keep separate keys, so the same text sent to each is two
+        keys. The same key with the same body returns the first response. With
+        another body it answers `409` with `idempotency_key_conflict`. The
+        install keeps a key for 24 hours; after that it is free again.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
+        pattern: ^[!-~]+$
+    PayoutIdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: |
+        Optional: the payout's `external_id` already makes a retry safe at any
+        age. A key sent works as on `createWallet`, except that a repeat answers
+        with the payout as it is now: another body answers `409` with
+        `idempotency_key_conflict`, and the install keeps the key for 24 hours.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
+        pattern: ^[!-~]+$
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: |
+        The previous page's `next_cursor`, passed back as received. Send
+        the same filters with it; `limit` may change between pages. A cursor
+        never expires. A malformed one answers `400` with `invalid_request`.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: The most rows to return.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 50
+    ResourceID:
+      name: id
+      in: path
+      required: true
+      description: The resource's `id`.
+      schema:
+        type: string
+        format: uuid
+    Network:
+      name: network
+      in: query
+      required: false
+      description: |
+        A network's `code`, in any case, or its `id`, from `listNetworks`. A
+        code names the network this install runs for it, so the same code works
+        on a testnet install and a mainnet one. One that names no network of
+        this install answers `400` with `error.field`.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 100
+      example: tron
+  headers:
+    XRequestID:
+      description: This call's ID, yours when valid, for logs and support.
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+        pattern: ^[A-Za-z0-9._-]+$
+    IdempotentReplayed:
+      description: "`true` when the call repeats one already answered: by its key, or by an `external_id`. A repeat by key returns the first response; one by a wallet's network and `external_id`, or a payout's `external_id`, what it names as it is now."
+      required: false
+      schema:
+        type: boolean
+    WalletLocation:
+      description: Where to read the queued customer address.
+      required: true
+      schema:
+        type: string
+        example: /api/v1/wallets/1080986a-b3b8-458c-a9cb-855f77f0189a
+    PayoutLocation:
+      description: Where to read the queued payout.
+      required: true
+      schema:
+        type: string
+        example: /api/v1/payouts/c17401b0-2256-438c-b9fd-4b860c9216a7
+  responses:
+    BadRequest:
+      description: |
+        A malformed value or query string, an unknown field or query
+        parameter, a body member sent twice or matching a field only in
+        another case, a bad cursor, or an `Idempotency-Key` header sent
+        empty or twice. The codes are `invalid_request` and
+        `idempotency_key_required`.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/XRequestID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    Unauthorized:
+      description: No API key, or one the install does not know. The code is `authentication_required`.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/XRequestID"
+        WWW-Authenticate:
+          description: Bearer authentication challenge.
+          required: true
+          schema:
+            type: string
+            const: Bearer realm="fiatless"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    Forbidden:
+      description: The key lacks the scope this call needs. The code is `permission_denied`.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/XRequestID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    NotFound:
+      description: The resource does not exist. The code is `resource_not_found`.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/XRequestID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    Conflict:
+      description: |
+        The key was used for another request, or the resource's state refuses
+        the call, as for a payout `external_id` already used with another
+        body. The codes are `idempotency_key_conflict` and
+        `resource_conflict`, on `createWallet` `network_halted`, and on the
+        webhook calls `webhook_endpoint_limit_reached`,
+        `webhook_endpoint_disabled` and `webhook_delivery_not_failed`.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/XRequestID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    ChainRuleRejected:
+      description: |
+        The asset cannot be used for this call, the amount has more
+        precision than the asset, or a Bitcoin payout is below its
+        destination's dust limit. The codes are `asset_unavailable`,
+        `invalid_amount_precision` and `amount_below_dust_limit`.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/XRequestID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    UnsupportedMediaType:
+      description: The body was not sent as `application/json`. The code is `unsupported_media_type`.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/XRequestID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    RatesUnavailable:
+      description: |
+        Stored rates could not be read. The code is `rates_unavailable`. A coin
+        with no fresh rate is not this error: it comes back in a `200`.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/XRequestID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    ServiceUnavailable:
+      description: |
+        The network's node did not answer, or what the call reads is
+        unavailable; try again later. The code is `service_unavailable`.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/XRequestID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    InternalError:
+      description: The install failed; the details stay in its logs. The code is `internal_error`.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/XRequestID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    Delivered:
+      description: Any 2xx answer marks the delivery delivered.
+  schemas:
+    RateCoinCode:
+      type: string
+      minLength: 1
+      maxLength: 128
+      description: |
+        A coin code as stored. A request may send it in any case. At most 128
+        UTF-8 bytes, with no whitespace, control characters or commas.
+      examples:
+        - btc
+        - trx
+        - ltc
+    ReferenceRate:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+        - price_usd
+        - status
+        - as_of
+        - expires_at
+      properties:
+        code:
+          $ref: "#/components/schemas/RateCoinCode"
+        price_usd:
+          oneOf:
+            - $ref: "#/components/schemas/ExactAmountString"
+            - type: "null"
+          description: |
+            Positive exact decimal string for fresh or degraded rates. Null for
+            disputed, stale or unavailable rates; never synthesized as zero.
+        status:
+          type: string
+          enum:
+            - fresh
+            - degraded
+            - disputed
+            - stale
+            - unavailable
+          description: |
+            fresh: at least two recent timestamped providers agree within policy.
+            degraded: a single recent source. disputed: recent timestamped
+            sources disagree beyond policy. stale: observations exist but have
+            expired. unavailable: no valid observation. Quality and expiry are
+            evaluated on every read.
+        as_of:
+          type:
+            - string
+            - "null"
+          format: date-time
+          description: Oldest contributing source timestamp; null for an untimed display price or no price.
+        expires_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+          description: |
+            When the oldest contributing observation expires under the install's
+            rate policy. Null when there is no usable price. Averaging
+            observations never renews their age.
+    RatesEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReferenceRate"
+    Network:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - code
+        - family
+        - name
+        - native_symbol
+        - testnet
+        - explorer_tx_url
+        - confirmations
+        - address_type
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+          minLength: 1
+          description: |
+            What every request that takes a network takes in place of its `id`:
+            `tron`, `ethereum`, `bsc`, `bitcoin`, `solana`, `xrpl`, or
+            `evm-<chain id>` for an EVM network the operator added. An install
+            runs one network of each code, so the code is the same on a testnet
+            install and a mainnet one.
+          examples:
+            - tron
+            - ethereum
+            - bsc
+            - bitcoin
+            - solana
+            - xrpl
+            - evm-137
+        family:
+          type: string
+          enum:
+            - evm
+            - tron
+            - bitcoin
+            - solana
+            - xrpl
+          description: |
+            The family whose rules the network follows: its address format, its
+            tokens, and what a payout's `destination` may carry, such as a `tag`
+            on `xrpl` and a `wallet_owner` for a token on `solana`.
+        name:
+          type: string
+          minLength: 1
+          description: The network's name for people, a test network's own name included.
+          examples:
+            - TRON Nile
+            - Ethereum
+            - Bitcoin Signet
+        native_symbol:
+          type: string
+          minLength: 1
+          description: The symbol of the coin the network's fees are paid in.
+          example: TRX
+        testnet:
+          type: boolean
+          description: True on a test network, whose coins have no value.
+        explorer_tx_url:
+          type:
+            - string
+            - "null"
+          description: |
+            A transaction's page on a block explorer, `{tx_hash}` standing for
+            the transaction's `tx_hash`; null when the operator set none.
+          example: https://nile.tronscan.org/#/transaction/{tx_hash}
+        confirmations:
+          $ref: "#/components/schemas/NetworkConfirmations"
+        address_type:
+          allOf:
+            - $ref: "#/components/schemas/AddressType"
+          description: |
+            The type of every customer address this install issues on the
+            network: on Bitcoin the install's one type, `p2tr` by default.
+    NetworkConfirmations:
+      type: object
+      additionalProperties: false
+      required:
+        - required
+      properties:
+        required:
+          type: integer
+          minimum: 1
+          description: |
+            The blocks that must include or follow a payment before it is
+            confirmed and credited; a transaction's `confirmations.required`.
+          example: 19
+    NetworkPage:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - next_cursor
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Network"
+        next_cursor:
+          type:
+            - string
+            - "null"
+          description: Pass it back as `cursor` for the next page; null on the last page.
+    AssetStandard:
+      type: string
+      enum:
+        - native
+        - evm_erc20
+        - tron_trc20
+        - solana_spl
+        - xrpl_issued
+    Asset:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - code
+        - network
+        - network_id
+        - standard
+        - decimals
+        - onchain_identity
+        - name
+        - symbol
+        - logo_url
+        - capabilities
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The asset's identity; two assets of one network can share a `code`.
+        code:
+          type: string
+          minLength: 1
+          description: |
+            The coin's code, the same on every network that carries it, and the
+            code `listRates` keys its rate by. Requests compare it without
+            regard to case.
+          example: usdt
+        network:
+          type: string
+          minLength: 1
+          description: The `code` of the asset's network.
+          example: tron
+        network_id:
+          type: string
+          format: uuid
+        standard:
+          $ref: "#/components/schemas/AssetStandard"
+        symbol:
+          type: string
+          minLength: 1
+        name:
+          type: string
+          minLength: 1
+          example: Tether USD
+        logo_url:
+          type:
+            - string
+            - "null"
+          description: A path on the install's own origin, such as `/static/btc.svg`; null when the coin has no logo.
+        decimals:
+          type:
+            - integer
+            - "null"
+          minimum: 0
+          maximum: 255
+          description: |
+            The decimal places an amount of the asset may have. Null only for
+            an XRPL issued currency, whose amounts are decimals of their own.
+        onchain_identity:
+          oneOf:
+            - $ref: "#/components/schemas/AssetIdentity"
+            - type: "null"
+          description: Null for a network's native coin.
+        capabilities:
+          $ref: "#/components/schemas/AssetCapabilities"
+    AssetIdentity:
+      description: The token on chain, by its `standard`.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required:
+            - contract_address
+          description: An `evm_erc20` or `tron_trc20` token's contract.
+          properties:
+            contract_address:
+              type: string
+              minLength: 1
+        - type: object
+          additionalProperties: false
+          required:
+            - token_program_id
+            - mint
+          description: A `solana_spl` token's mint and the program that owns it.
+          properties:
+            token_program_id:
+              type: string
+              minLength: 1
+            mint:
+              type: string
+              minLength: 1
+        - type: object
+          additionalProperties: false
+          required:
+            - currency
+            - issuer
+          description: An `xrpl_issued` currency and its issuer.
+          properties:
+            currency:
+              type: string
+              minLength: 1
+            issuer:
+              type: string
+              minLength: 1
+    AssetCapabilities:
+      type: object
+      additionalProperties: false
+      description: What the asset can be used for now, on this install.
+      required:
+        - deposit
+        - payout
+      properties:
+        deposit:
+          type: boolean
+          description: A payment of it to a customer address is credited.
+        payout:
+          type: boolean
+          description: A payout can send it.
+    AssetPage:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - next_cursor
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Asset"
+        next_cursor:
+          type:
+            - string
+            - "null"
+          description: Pass it back as `cursor` for the next page; null on the last page.
+    CoinList:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Coin"
+    Coin:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - code
+        - name
+        - symbol
+        - logo_url
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+        name:
+          type: string
+        symbol:
+          type: string
+        logo_url:
+          type:
+            - string
+            - "null"
+          description: A path on the install's own origin, such as `/static/btc.svg`; null when the coin has no logo.
+    CreateWalletRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - network
+        - external_id
+      properties:
+        network:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: |
+            The network's `code`, in any case, or its `id`, from `listNetworks`.
+            A code is the network this install runs for it; one that names none
+            answers `400` with `error.field`, an unknown `id` `404`. The address's
+            `network_id` is the network's `id` either way, and a replay may name
+            the network either way.
+          examples:
+            - bitcoin
+            - 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+        external_id:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: Your reference for the customer, unique per network. Control, format (such as bidirectional or zero-width) and line separator characters are refused.
+        assets:
+          type: array
+          minItems: 1
+          maxItems: 100
+          description: |
+            The assets this address accepts; only these are credited. Each is an
+            asset's `code` on this network, in any case, or its `id`, from
+            `listAssets`, and must have `capabilities.deposit` set. A code that
+            names none of the network's assets answers `400` naming the codes
+            the network takes deposits in, one two assets share `400` naming
+            their ids. Leave it out for every asset the network takes deposits
+            in, one turned on later too.
+          items:
+            type: string
+            minLength: 1
+            maxLength: 100
+          examples:
+            - - usdt
+            - - usdt
+              - trx
+    AddressType:
+      type: string
+      enum:
+        - bech32
+        - p2tr
+        - evm_hex
+        - tron_base58check
+        - solana_base58
+        - xrpl_classic
+    Wallet:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - external_id
+        - network_id
+        - network
+        - address
+        - assets
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        external_id:
+          type: string
+          minLength: 1
+          maxLength: 255
+        network_id:
+          type: string
+          format: uuid
+        network:
+          type: string
+          minLength: 1
+          description: The network's `code`, such as `tron`.
+        address:
+          type: string
+          minLength: 1
+          description: The customer's address; its type is the network's `address_type`.
+        assets:
+          type: array
+          description: "The `code` of each asset the address accepts now, sorted: those it was created for and any an operator accepted there since, or, when created without `assets`, every asset the network takes deposits in. Two assets of one network can share a code."
+          items:
+            type: string
+            minLength: 1
+        created_at:
+          type: string
+          format: date-time
+    WalletPage:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - next_cursor
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Wallet"
+        next_cursor:
+          type:
+            - string
+            - "null"
+          description: Pass it back as `cursor` for the next page; null on the last page.
+    LedgerBalance:
+      type: object
+      additionalProperties: false
+      required:
+        - network_id
+        - network
+        - asset_id
+        - asset
+        - confirmed
+        - held
+        - available
+        - spendable
+      properties:
+        network_id:
+          type: string
+          format: uuid
+          description: The network this balance is on.
+        network:
+          type: string
+          minLength: 1
+          description: The network's `code`, such as `tron`.
+        asset_id:
+          type: string
+          format: uuid
+          description: The asset, within `network_id`.
+        asset:
+          type: string
+          minLength: 1
+          description: The asset's `code`, such as `usdt`; two assets of one network can share it.
+        confirmed:
+          allOf:
+            - $ref: "#/components/schemas/SignedExactAmountString"
+          description: "Confirmed money in minus money out, for the whole install: every customer address and the treasury together."
+        held:
+          allOf:
+            - $ref: "#/components/schemas/ExactAmountString"
+          description: Held by payouts and sweep fees in progress.
+        available:
+          allOf:
+            - $ref: "#/components/schemas/ExactAmountString"
+          description: "What payouts can use: `confirmed` minus `held`. For native XRP and SOL it also leaves out what the treasury must keep: the XRPL treasury's observed account reserve, or Solana's 890,880-lamport rent-exempt minimum. On XRP it also leaves out the base reserve that each deposit address paid in XRP keeps, since no sweep can move it. `0` while `spendable` is `false`."
+        spendable:
+          type: boolean
+          description: "`false` while payouts cannot draw on this balance: before its first confirmed movement; while a reorganisation undoes a payout, or a sweep on any network but Bitcoin; while the network's scanner has stopped (stale, halted or failing) or is at least its confirmation count behind; while a database restore's recovery waits for the operator to accept it; or while `confirmed` minus `held` is below the treasury's floor. On XRPL it is also `false` until the treasury's reserve has been observed."
+    BalanceList:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          description: Every balance, sorted by `network_id`, then by `asset_id`; not a page.
+          items:
+            $ref: "#/components/schemas/LedgerBalance"
+    TransactionAmount:
+      type: object
+      additionalProperties: false
+      required:
+        - asset_id
+        - asset
+        - amount
+        - usd_rate
+      properties:
+        asset_id:
+          type: string
+          format: uuid
+          description: The asset, within the transaction's `network_id`.
+        asset:
+          type: string
+          minLength: 1
+          description: The asset's `code`, such as `usdt`; two assets of one network can share it.
+        amount:
+          allOf:
+            - $ref: "#/components/schemas/SignedExactAmountString"
+          description: |-
+            The signed change to your install's funds in this asset: positive credits the install, negative debits it. A payment reads positive, a payout negative.
+            A move between your own addresses, such as a sweep into the treasury, nets out. On an account-model chain it reads `0`; on a UTXO chain it reads minus the miner fee.
+            A network fee recorded on its own is not in `amount`; it is `fee`. Summed over a page, `amount` moves `confirmed` by the same total, less the fees your install paid. `fee` does not say who paid it.
+        usd_rate:
+          $ref: "#/components/schemas/TransactionUSDRate"
+    TransactionUSDRate:
+      oneOf:
+        - $ref: "#/components/schemas/ExactAmountString"
+        - type: "null"
+      description: "The asset's USD reference rate, as `listRates` reported it, read once the transaction confirmed: a reference only, never a quote, and never what was credited. Null until it confirms, or when no fresh rate existed then, as while rates are off. The same in every row of the asset."
+    TransactionCredit:
+      type: object
+      additionalProperties: false
+      required:
+        - wallet_id
+        - external_id
+        - asset_id
+        - asset
+        - amount
+        - usd_rate
+      properties:
+        wallet_id:
+          type: string
+          format: uuid
+          description: The customer address, as `getWallet` reads it.
+        external_id:
+          type: string
+          description: Your reference for the customer, as you sent it to `createWallet`.
+        asset_id:
+          type: string
+          format: uuid
+          description: The asset, within the transaction's `network_id`.
+        asset:
+          type: string
+          minLength: 1
+          description: The asset's `code`, such as `usdt`; two assets of one network can share it.
+        amount:
+          allOf:
+            - $ref: "#/components/schemas/ExactAmountString"
+          description: What this address received in this asset, always above zero; the network fee is not included.
+        usd_rate:
+          $ref: "#/components/schemas/TransactionUSDRate"
+    TransactionType:
+      type: string
+      enum:
+        - payment
+        - payout
+        - sweep
+      description: "`payment`: the transaction pays one of your customers, as `credits` says and `transaction.*` events announce; it stays one once reverted. `payout`: a payout's transaction. `sweep`: a sweep's or a gas top-up's."
+    TransactionStatus:
+      type: string
+      enum:
+        - pending
+        - confirmed
+        - reverted
+      description: "`pending` until the transaction meets its network's confirmation policy, as `confirmations` counts; `confirmed` once it does; `reverted` once a reorganisation removed it, until it is on chain again, when it is `pending` again."
+    Transaction:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - network_id
+        - network
+        - tx_hash
+        - amounts
+        - credits
+        - types
+        - status
+        - block_number
+        - block_hash
+        - confirmations
+        - fee
+        - sender_address
+        - confirmed_at
+        - reverted_at
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        network_id:
+          type: string
+          format: uuid
+        network:
+          type: string
+          minLength: 1
+          description: The network's `code`, such as `tron`.
+        tx_hash:
+          type: string
+          minLength: 1
+          maxLength: 512
+          description: "The transaction's hash as its network's nodes and explorers name it: `0x` and 64 lowercase hex characters on an EVM network, 64 lowercase hex characters on Tron and Bitcoin, 64 uppercase hex characters on XRPL, and the first signature in base58 on Solana."
+        amounts:
+          type: array
+          description: |-
+            What this transaction moved for your install, one signed row per asset, sorted by `asset_id`. It covers your customer addresses, plus the treasury's side of a sweep or payout, or of a move from a customer address into the treasury that your install did not make, by the same rule as the ledger behind `listBalances`.
+            A payment shows its amount from detection on. The network fee is not included (see `fee`), except on Bitcoin, where a sweep's amounts include the fee its inputs paid. A reverted transaction, or a failed payout whose amount was released, adds nothing, and a payout whose transaction failed or moved none of its asset adds nothing, at the latest from the moment its transaction confirms. Empty when nothing your install owns moved.
+          items:
+            $ref: "#/components/schemas/TransactionAmount"
+        credits:
+          type: array
+          description: "The customers this transaction paid: one row per customer address that received money from outside your install and asset, sorted by `wallet_id`, then `asset_id`. A transaction sent by one of your own addresses pays no customer, even where it credits a customer address: a sweep, a gas top-up, or a payout from your treasury. A Bitcoin transaction names no sender, so one that spends from any of your own addresses pays no customer. A transaction anyone else sends pays no customer in an asset it takes, on balance, from one of your own addresses, such as a token issuer's transfer out of your treasury. Empty when the transaction paid no customer, and once it is reverted."
+          items:
+            $ref: "#/components/schemas/TransactionCredit"
+        types:
+          type: array
+          uniqueItems: true
+          description: What the transaction is to your install, in the order payment, payout, sweep. Empty for any other transaction at your addresses, such as a token issuer's transfer out of one.
+          items:
+            $ref: "#/components/schemas/TransactionType"
+        status:
+          $ref: "#/components/schemas/TransactionStatus"
+        block_number:
+          type:
+            - integer
+            - "null"
+          minimum: 0
+          description: "The block that holds the transaction: the block height, the slot on Solana, the ledger index on XRPL. Null while none is known."
+        block_hash:
+          type:
+            - string
+            - "null"
+          description: The hash of that block or ledger, spelled as its network's nodes name it (base58 on Solana); null while none is known.
+        confirmations:
+          $ref: "#/components/schemas/Confirmation"
+        fee:
+          oneOf:
+            - $ref: "#/components/schemas/ExactAmountString"
+            - type: "null"
+          description: The transaction's network fee, in the network's native asset; null when the install could read none.
+        sender_address:
+          type:
+            - string
+            - "null"
+          description: The address that sent the transaction, where the chain names one; null on Bitcoin.
+        confirmed_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+        reverted_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    TransactionPage:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - next_cursor
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Transaction"
+        next_cursor:
+          type:
+            - string
+            - "null"
+          description: Pass it back as `cursor` for the next page; null on the last page.
+    CreatePayoutRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - asset
+        - amount
+        - destination
+        - external_id
+      properties:
+        network:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: |
+            The network to pay on: its `code`, in any case, or its `id`, from
+            `listNetworks`. Optional: an asset's `id` already names its network.
+            One that names no network of this install answers `400` with
+            `error.field`.
+          example: tron
+        asset:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: |
+            The asset to pay: its `id`, or its `code` in any case, read within
+            `network` when the request names one. A code that names no asset,
+            or more than one (USDT on two networks, a token and its bridged
+            copy), answers `400` with `error.field` and the candidates' ids; it
+            is never guessed. An asset not on `network`, or not active, is
+            refused too.
+          example: usdt
+        destination:
+          $ref: "#/components/schemas/PayoutDestinationRequest"
+        amount:
+          $ref: "#/components/schemas/PositiveExactAmountString"
+        fee_policy:
+          $ref: "#/components/schemas/FeePolicy"
+        external_id:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: |
+            Your reference for the payout, unique across the install for good.
+            A repeat with the same `external_id` and body returns the first
+            response at any age; with another body it answers `409`. Control,
+            format (such as bidirectional or zero-width) and line separator
+            characters are refused.
+    FeePolicy:
+      type: string
+      enum:
+        - slow
+        - normal
+        - fast
+      default: normal
+      description: |
+        How fast an EVM payout pays to land: `fast` pays a higher priority fee
+        and lands sooner, `slow` a lower one. Only EVM networks take a choice:
+        on Bitcoin, TRON, Solana and XRPL every payout pays its network's one
+        fee, so `slow` or `fast` answers `400` with `error.field`, and a payout
+        shows `null`. Leaving it out is the same request as `normal`.
+    PayoutDestinationRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - address
+      properties:
+        address:
+          type: string
+          minLength: 1
+          maxLength: 512
+          description: |
+            The receiver's address, in the network's own format: Bitcoin P2PKH,
+            P2SH, Bech32 or P2TR; EIP-55 checksummed on EVM chains; TRON
+            Base58Check; a Solana public key; an XRPL classic address. Known
+            burn addresses are refused. Two spellings of one address are the
+            same request.
+
+            For a Solana token payout, send the owner's address, never a token
+            account: its token account is derived from the owner and checked
+            on chain before signing.
+        tag:
+          type:
+            - integer
+            - "null"
+          minimum: 0
+          maximum: 4294967295
+          description: The XRPL destination tag, when the receiver needs one. Only XRPL takes one.
+    PayoutDestination:
+      type: object
+      additionalProperties: false
+      required:
+        - address
+        - tag
+      properties:
+        address:
+          type: string
+          minLength: 1
+          maxLength: 512
+        tag:
+          type:
+            - integer
+            - "null"
+          minimum: 0
+          maximum: 4294967295
+    PayoutStatus:
+      type: string
+      description: The payout's status. While a reorganisation undoes its transaction it reads `reorged`. A payout the install's approval holds waits as `needs_approval`, before `queued`, until the operator approves or rejects it.
+      enum:
+        - needs_approval
+        - queued
+        - signing
+        - broadcast
+        - confirming
+        - confirmed
+        - failed
+        - reorged
+    PayoutWaitingReason:
+      type: string
+      enum:
+        - treasury_underfunded
+        - treasury_busy
+        - treasury_nonce_drift
+        - network_unavailable
+        - reorg_in_progress
+        - needs_operator
+        - retry_scheduled
+      description: "Why a `queued` payout waits. Each ends without you, and only `needs_operator` waits for a person, the install's operator; only `retry_scheduled` follows an attempt that counted. `treasury_underfunded`: your balance covers the payout, but the treasury cannot fund it yet. It stays `queued` until the treasury can. `treasury_busy`: on EVM the treasury sends one transaction at a time, and this payout waits for an earlier payout to confirm or for a sweep's gas top-up. `treasury_nonce_drift`: on EVM the treasury sent a transaction this gateway did not sign, or the network's node reports the treasury's transactions out of date, and payouts wait until that transaction is final, up to about 26 minutes on Ethereum, or until the node reports them correctly again. `network_unavailable`: the gateway cannot use the network now. Its scanner is behind its node or stopped, its node did not answer or will not take the payout yet, or the network fee is above the gateway's ceiling on EVM or Tron, or above the fee it pays on XRPL. On XRPL it also waits so while its node's validated ledger has not moved since the payout was signed. A stop, or a slow database, that cuts the payout's signing short also leaves it here until its next attempt. `reorg_in_progress`: a reorg is being resolved on the network, and `spendable` is `false` meanwhile. `needs_operator`: the payout failed the same way several times, or its last send waits for the operator's ruling, and an operator returns it to the line or fails it with `failed_by_operator`. It also waits so when a treasury transaction the gateway did not send already moved the payout's amount of its asset to its destination: the operator fails it, so it is not paid twice, or releases it once that transaction proves to pay something else. It waits so too while the operator has this asset's payouts turned off, until they are on again or the operator fails it. `retry_scheduled`: an attempt ended without paying, and the payout is tried again shortly. Each such attempt counts, and when none is left it fails with `failure.code` `attempts_exhausted`. While the operator recovers the gateway's database after a restore, or holds every payout's send for a planned backup, a queued payout waits as `network_unavailable` until it ends."
+    Payout:
+      type: object
+      additionalProperties: false
+      description: A payout from your treasury. While it waits in `queued`, `waiting_reason` says why. The network fee it paid is its `transaction.fee`, in the network's native asset and charged on top of `amount`; a payout whose transaction failed on chain, such as an EVM revert, paid it too.
+      required:
+        - id
+        - network_id
+        - network
+        - asset_id
+        - asset
+        - amount
+        - destination
+        - fee_policy
+        - external_id
+        - status
+        - approval_reason
+        - waiting_reason
+        - tx_hash
+        - transaction
+        - failure
+        - created_at
+        - updated_at
+        - completed_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        network_id:
+          type: string
+          format: uuid
+          description: The network of `asset_id`.
+        network:
+          type: string
+          minLength: 1
+          description: The network's `code`, as `listNetworks` reports it, such as `tron`.
+        asset_id:
+          type: string
+          format: uuid
+        asset:
+          type: string
+          minLength: 1
+          description: The asset's `code`, as `listAssets` reports it, such as `usdt`. Two assets of one network can share a code; `asset_id` names the one.
+        destination:
+          $ref: "#/components/schemas/PayoutDestination"
+        amount:
+          $ref: "#/components/schemas/ExactAmountString"
+        fee_policy:
+          oneOf:
+            - $ref: "#/components/schemas/FeePolicy"
+            - type: "null"
+          description: The payout's `fee_policy` on an EVM network; null on every other, where it decides nothing.
+        external_id:
+          type:
+            - string
+            - "null"
+          description: Your reference for the payout, as you sent it.
+        status:
+          $ref: "#/components/schemas/PayoutStatus"
+        approval_reason:
+          type:
+            - string
+            - "null"
+          description: Why the install held the payout for an operator's approval, such as `over the 25,000 USD daily limit (25,400 USD today, UTC)`; kept once it is approved or rejected, and null for a payout that never waited.
+          examples:
+            - over the 10,000 USD hourly limit (10,350 USD in the last hour)
+        waiting_reason:
+          oneOf:
+            - $ref: "#/components/schemas/PayoutWaitingReason"
+            - type: "null"
+          description: Why a `queued` payout waits; null while nothing holds it, in any other status, and in the `202` of a new payout.
+        tx_hash:
+          type:
+            - string
+            - "null"
+          description: The transaction hash, once sent.
+        transaction:
+          oneOf:
+            - $ref: "#/components/schemas/Transaction"
+            - type: "null"
+          description: The linked transaction, as `getTransaction` returns it; its `id` is the transaction's id.
+        failure:
+          oneOf:
+            - $ref: "#/components/schemas/PayoutFailure"
+            - type: "null"
+          examples:
+            - code: failed_by_operator
+              message: An operator failed this payout because it could not be paid; nothing was sent, and its amount and fee are available again.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        completed_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+    PayoutPage:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - next_cursor
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Payout"
+        next_cursor:
+          type:
+            - string
+            - "null"
+          description: Pass it back as `cursor` for the next page; null on the last page.
+    ExactAmountString:
+      type: string
+      pattern: ^(?:0|[1-9][0-9]*)(?:\.[0-9]*[1-9])?$
+      description: |
+        Canonical non-negative plain decimal output with no exponent, sign,
+        leading zeroes, or insignificant trailing fractional zeroes. Thus an
+        accepted input `125.500000` is returned and idempotently stored as
+        `125.5`.
+      examples:
+        - "0"
+        - "19"
+        - "0.000001"
+        - "125.5"
+    SignedExactAmountString:
+      type: string
+      pattern: ^(?:0|-?(?:(?:[1-9][0-9]*)(?:\.[0-9]*[1-9])?|0\.[0-9]*[1-9]))$
+      description: |
+        Canonical signed plain decimal output. Zero has no sign; non-zero
+        values have no exponent, leading zeroes, or insignificant trailing
+        fractional zeroes. Balance deficits are represented exactly instead
+        of being clamped to zero.
+      examples:
+        - "0"
+        - "19"
+        - "-2.5"
+        - "0.000001"
+        - "-0.000001"
+    PositiveExactAmountString:
+      type: string
+      pattern: ^(?:[1-9][0-9]*(?:\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)$
+      description: |
+        A decimal string greater than zero. Trailing zeroes are accepted, as in
+        `125.500000`, and dropped: the payout stores and returns `125.5`. JSON
+        numbers and exponent notation are refused.
+      examples:
+        - "1"
+        - "0.000001"
+        - "125.500000"
+    Confirmation:
+      type: object
+      additionalProperties: false
+      required:
+        - current
+        - required
+      properties:
+        current:
+          type:
+            - integer
+            - "null"
+          minimum: 0
+          description: The blocks that hold the transaction or follow its block, as last counted; null before the first count.
+        required:
+          type:
+            - integer
+            - "null"
+          minimum: 1
+          description: The count the transaction's confirmation policy asks for.
+      examples:
+        - current: 5
+          required: 19
+    PayoutFailure:
+      type: object
+      additionalProperties: false
+      description: Why a payout failed. A failed payout is final; create a new one to try again.
+      required:
+        - code
+        - message
+      properties:
+        code:
+          $ref: "#/components/schemas/PayoutFailureCode"
+        message:
+          type: string
+          minLength: 1
+          description: A message for people; never a provider's response, a secret or a stack trace.
+    PayoutFailureCode:
+      type: string
+      description: Why the payout failed; branch on it, not on `message`.
+      enum:
+        - insufficient_balance
+        - attempts_exhausted
+        - failed_by_operator
+        - rejected_by_operator
+        - protocol_execution_failed
+        - signing_failed
+        - network_not_wired
+        - nonce_consumed_elsewhere
+        - coins_spent_elsewhere
+        - amount_below_dust_limit
+        - token_refuses_the_transfer
+        - token_refuses_the_treasury
+        - node_refuses_the_transfer
+        - destination_account_below_reserve
+        - destination_account_not_found
+        - destination_tag_required
+        - destination_refuses_the_sender
+        - trust_line_is_frozen_by_the_issuer
+        - trust_line_is_frozen_by_this_deployment
+        - holder_is_not_authorized_by_the_issuer
+        - trust_line_limit_leaves_no_room
+        - issuer_is_not_approved
+        - asset_is_not_an_xrpl_issued_currency
+        - issuer_global_freeze
+        - issuer_transfer_fee_unsupported
+        - issuer_blocks_rippling
+        - payout_failed
+      x-enum-descriptions:
+        insufficient_balance: The asset's `available` balance did not cover the payout; nothing was sent.
+        attempts_exhausted: Every attempt was spent and no transaction of the payout reached the chain.
+        failed_by_operator: The operator failed a payout that could never be paid; nothing it signed can land, and its amount and fee are available again.
+        rejected_by_operator: The operator rejected a payout that waited for approval; nothing was sent.
+        protocol_execution_failed: The transaction is on chain but moved nothing to the destination, such as an EVM revert; its fee was spent.
+        signing_failed: The install could not sign the transaction; nothing was sent.
+        network_not_wired: No payout sender runs for the network; nothing was signed or sent.
+        nonce_consumed_elsewhere: On EVM, another treasury transaction took the payout's nonce, so it can never land; the operator failed it on the chain's proof.
+        coins_spent_elsewhere: On Bitcoin, another transaction spent a coin the payout's transaction spends, so it can never land; the operator failed it.
+        amount_below_dust_limit: On Bitcoin, the amount is below the destination's dust limit, which no node relays.
+        token_refuses_the_transfer: On TRON or EVM, the token refuses this destination or amount, as under its issuer's blacklist; never signed, no fee paid.
+        token_refuses_the_treasury: On TRON or EVM, the token refuses every transfer from the treasury, as under its issuer's freeze or a pause; never signed, no fee paid.
+        node_refuses_the_transfer: On Solana or XRPL, the network's node would refuse the payout; never signed, no fee paid.
+        destination_account_below_reserve: On XRPL, the destination has no account and the payout is below the base reserve a payment that creates one must carry.
+        destination_account_not_found: On XRPL, the destination has no account, and only an XRP payment of at least the base reserve creates one.
+        destination_tag_required: On XRPL, the destination takes only payments that carry a destination tag.
+        destination_refuses_the_sender: On XRPL, the destination takes payments only from senders it authorized, and the treasury is not one.
+        trust_line_is_frozen_by_the_issuer: On XRPL, the issuer froze the treasury's trust line.
+        trust_line_is_frozen_by_this_deployment: On XRPL, the treasury froze its own trust line.
+        holder_is_not_authorized_by_the_issuer: On XRPL, the issuer has not authorized the treasury to hold the currency.
+        trust_line_limit_leaves_no_room: On XRPL, a trust line's limit leaves no room for the amount.
+        issuer_is_not_approved: On XRPL, the currency's issuer is not one this install pays.
+        asset_is_not_an_xrpl_issued_currency: On XRPL, the asset is not an issued currency the trust line can carry.
+        issuer_global_freeze: On XRPL, the issuer set Global Freeze on its currency.
+        issuer_transfer_fee_unsupported: On XRPL, the issuer charges a transfer fee, which this install does not pay.
+        issuer_blocks_rippling: On XRPL, the issuer set NoRipple on both trust lines, so the payment cannot pass through it.
+        payout_failed: The payout failed without a recorded reason.
+    ErrorCode:
+      type: string
+      enum:
+        - internal_error
+        - authentication_required
+        - invalid_request
+        - unsupported_media_type
+        - resource_not_found
+        - resource_conflict
+        - idempotency_key_required
+        - idempotency_key_conflict
+        - asset_unavailable
+        - invalid_amount_precision
+        - amount_below_dust_limit
+        - permission_denied
+        - rates_unavailable
+        - service_unavailable
+        - network_halted
+        - webhook_endpoint_limit_reached
+        - webhook_endpoint_disabled
+        - webhook_delivery_not_failed
+      x-enum-descriptions:
+        internal_error: The install failed; retry later, and give the operator the `request_id`.
+        authentication_required: The key is missing or unknown; send a key the operator issued.
+        invalid_request: A field, query parameter or cursor is malformed or unknown; fix the request.
+        unsupported_media_type: The body was not sent as JSON; send it with `Content-Type` set to `application/json`.
+        resource_not_found: Nothing has this id; check it.
+        resource_conflict: The resource's state refuses the call, such as a second address for one `external_id`, or a payout `external_id` used with another body.
+        idempotency_key_required: The `Idempotency-Key` header is empty or sent twice; send one value, or leave it out.
+        idempotency_key_conflict: The key was used with another body of this call; use a new key.
+        asset_unavailable: The asset cannot be used for this call; check its `capabilities`.
+        invalid_amount_precision: The amount has more decimal places than the asset allows; round it.
+        amount_below_dust_limit: A Bitcoin payout is below its destination's dust limit, which no node relays; send at least 546 sat to a P2PKH address, 540 to P2SH, 294 to P2WPKH or 330 to P2TR.
+        permission_denied: The key lacks the scope this call needs; ask the operator for one.
+        rates_unavailable: Stored rates could not be read; retry later.
+        service_unavailable: Something the call needs, such as a network's node, did not answer; retry later.
+        network_halted: The network is halted, so a payment to a new address would not be credited; ask the operator.
+        webhook_endpoint_limit_reached: The install has as many active webhook endpoints as it allows; disable one first.
+        webhook_endpoint_disabled: The webhook endpoint is disabled, and a disabled one stays so; register its URL again for a new endpoint.
+        webhook_delivery_not_failed: Only a `failed` or a `delivered` delivery can be replayed; wait for this one to end.
+    ErrorBody:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+        - message
+      properties:
+        code:
+          $ref: "#/components/schemas/ErrorCode"
+        message:
+          type: string
+          minLength: 1
+          description: For people. Branch on `code`, never on `message`.
+        field:
+          type: string
+          minLength: 1
+          description: |
+            The request field the error is about, when one is: a body member's
+            path, such as `destination.address`, or a parameter's name.
+    WebhookEndpointStatus:
+      type: string
+      enum:
+        - active
+        - disabled
+    WebhookEventType:
+      type: string
+      description: An event type an endpoint can choose. The event catalog documents each.
+      enum:
+        - wallet.deposit_credited
+        - wallet.deposit_credit_reversed
+        - transaction.detected
+        - transaction.confirmed
+        - transaction.reverted
+        - payout.needs_approval
+        - payout.queued
+        - payout.broadcast
+        - payout.confirming
+        - payout.confirmed
+        - payout.failed
+        - payout.reorg_detected
+        - payout.reorg_resolved
+    WebhookDeliveryEventType:
+      description: An event type an endpoint can choose, or `endpoint.test`, which `sendWebhookTestEvent` sends.
+      anyOf:
+        - $ref: "#/components/schemas/WebhookEventType"
+        - type: string
+          const: endpoint.test
+    WebhookEvents:
+      description: "The event types the endpoint receives, each once; `null` for every type, one a later release adds included. An empty list answers `400`: disable the endpoint instead."
+      oneOf:
+        - type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/WebhookEventType"
+        - type: "null"
+    WebhookEndpoint:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - url
+        - description
+        - status
+        - events
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        url:
+          type: string
+          format: uri
+          description: The scheme it was registered with, `http` or `https`.
+        description:
+          oneOf:
+            - type: string
+              maxLength: 255
+            - type: "null"
+        status:
+          $ref: "#/components/schemas/WebhookEndpointStatus"
+        events:
+          $ref: "#/components/schemas/WebhookEvents"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+          description: Moves on each change, a rotation and a disable included.
+    WebhookEndpointWithSecret:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - url
+        - description
+        - status
+        - events
+        - created_at
+        - updated_at
+        - secret
+      properties:
+        id:
+          type: string
+          format: uuid
+        url:
+          type: string
+          format: uri
+          description: The scheme it was registered with, `http` or `https`.
+        description:
+          oneOf:
+            - type: string
+              maxLength: 255
+            - type: "null"
+        status:
+          $ref: "#/components/schemas/WebhookEndpointStatus"
+        events:
+          $ref: "#/components/schemas/WebhookEvents"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+          description: Moves on each change, a rotation and a disable included.
+        secret:
+          type: string
+          pattern: ^whsec_[A-Za-z0-9+/]{43}=$
+          description: |
+            Signs every event sent to this endpoint, as Standard Webhooks
+            defines: `whsec_` and the base64 of the 32 key bytes, so the
+            official libraries take it as it is. Only the registration that
+            creates the endpoint and a rotation return it: the install derives
+            it and never stores it.
+    WebhookEndpointPage:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - next_cursor
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/WebhookEndpoint"
+        next_cursor:
+          type:
+            - string
+            - "null"
+          description: Pass it back as `cursor` for the next page; null on the last page.
+    WebhookDeliveryStatus:
+      type: string
+      enum:
+        - pending
+        - delivering
+        - delivered
+        - failed
+        - superseded
+      description: "`delivered`, `failed` and `superseded` are final. `failed` is the dead-letter list: those deliveries are never retried on their own. `superseded` is a `transaction.detected` that was never sent, because a later `transaction.confirmed` or `transaction.reverted` of its payment came first to the same endpoint and carries its state; it is not replayed."
+    WebhookDeliveryErrorCode:
+      type: string
+      enum:
+        - endpoint_unreachable
+        - endpoint_rejected
+        - endpoint_gone
+        - delivery_lease_expired
+        - envelope_encode_failed
+        - signature_unavailable
+      x-enum-descriptions:
+        endpoint_unreachable: No answer came back, such as a refused connection, a timeout or a certificate your server must renew; check the endpoint can be reached.
+        endpoint_rejected: Your endpoint answered with a status other than `2xx` or `410`; fix your handler.
+        endpoint_gone: Your endpoint answered `410`, which ends the delivery at once; replay it once the handler is back.
+        delivery_lease_expired: The install's own sender stopped before the attempt was recorded; it is retried, and the operator can look at the install.
+        envelope_encode_failed: The install could not build the event's body; tell the operator.
+        signature_unavailable: The install could not sign the event; tell the operator.
+    WebhookDeliveryEvent:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - type
+        - occurred_at
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The event's `id`, also sent as the `webhook-id` header. An event has one delivery per endpoint, and one per replay.
+        type:
+          $ref: "#/components/schemas/WebhookDeliveryEventType"
+        occurred_at:
+          type: string
+          format: date-time
+          description: When the event happened, not when it was delivered.
+    WebhookDelivery:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - endpoint_id
+        - event
+        - status
+        - attempt_count
+        - last_status_code
+        - last_error_code
+        - last_attempt_at
+        - next_attempt_at
+        - completed_at
+        - replayed_from_delivery_id
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        endpoint_id:
+          type: string
+          format: uuid
+        event:
+          $ref: "#/components/schemas/WebhookDeliveryEvent"
+        status:
+          $ref: "#/components/schemas/WebhookDeliveryStatus"
+        attempt_count:
+          type: integer
+          minimum: 0
+          description: Attempts made; the 12th that fails moves the delivery to `failed`.
+        last_status_code:
+          oneOf:
+            - type: integer
+              minimum: 100
+              maximum: 599
+            - type: "null"
+          description: Your endpoint's last HTTP status. Its body is never stored.
+        last_error_code:
+          oneOf:
+            - $ref: "#/components/schemas/WebhookDeliveryErrorCode"
+            - type: "null"
+          description: Why the last attempt failed, never text from a response body; null once delivered.
+        last_attempt_at:
+          oneOf:
+            - type: string
+              format: date-time
+            - type: "null"
+        next_attempt_at:
+          oneOf:
+            - type: string
+              format: date-time
+            - type: "null"
+          description: Set only while `pending`; each retry waits twice as long as the last.
+        completed_at:
+          oneOf:
+            - type: string
+              format: date-time
+            - type: "null"
+          description: When the delivery ended, as `status` says; null until then.
+        replayed_from_delivery_id:
+          oneOf:
+            - type: string
+              format: uuid
+            - type: "null"
+          description: The delivery this replay came from, which is never changed; null on a first delivery.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    WebhookDeliveryWithEvent:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - endpoint_id
+        - event
+        - status
+        - attempt_count
+        - last_status_code
+        - last_error_code
+        - last_attempt_at
+        - next_attempt_at
+        - completed_at
+        - replayed_from_delivery_id
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        endpoint_id:
+          type: string
+          format: uuid
+        event:
+          type: object
+          additionalProperties: false
+          required:
+            - id
+            - type
+            - occurred_at
+            - data
+          description: The body each attempt sends, as the event catalog documents it.
+          properties:
+            id:
+              type: string
+              format: uuid
+            type:
+              $ref: "#/components/schemas/WebhookDeliveryEventType"
+            occurred_at:
+              type: string
+              format: date-time
+            data:
+              type: object
+        status:
+          $ref: "#/components/schemas/WebhookDeliveryStatus"
+        attempt_count:
+          type: integer
+          minimum: 0
+          description: Attempts made; the 12th that fails moves the delivery to `failed`.
+        last_status_code:
+          oneOf:
+            - type: integer
+              minimum: 100
+              maximum: 599
+            - type: "null"
+          description: Your endpoint's last HTTP status. Its body is never stored.
+        last_error_code:
+          oneOf:
+            - $ref: "#/components/schemas/WebhookDeliveryErrorCode"
+            - type: "null"
+          description: Why the last attempt failed, never text from a response body; null once delivered.
+        last_attempt_at:
+          oneOf:
+            - type: string
+              format: date-time
+            - type: "null"
+        next_attempt_at:
+          oneOf:
+            - type: string
+              format: date-time
+            - type: "null"
+          description: Set only while `pending`; each retry waits twice as long as the last.
+        completed_at:
+          oneOf:
+            - type: string
+              format: date-time
+            - type: "null"
+          description: When the delivery ended, as `status` says; null until then.
+        replayed_from_delivery_id:
+          oneOf:
+            - type: string
+              format: uuid
+            - type: "null"
+          description: The delivery this replay came from, which is never changed; null on a first delivery.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    WebhookDeliveryPage:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - next_cursor
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/WebhookDelivery"
+        next_cursor:
+          type:
+            - string
+            - "null"
+          description: Pass it back as `cursor` for the next page; null on the last page.
+    RegisterWebhookEndpointRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - url
+      properties:
+        url:
+          type: string
+          format: uri
+          maxLength: 2048
+          pattern: ^https?://
+          description: |
+            Must be `http` or `https`, with no credentials and no fragment;
+            over `http` the event bodies cross the network in clear text. It
+            must reach a public address, or a private one the install's
+            operator allows: each delivery checks the address it connects to.
+            A private address literal the operator does not allow, a port
+            outside 1 to 65535, a `.` or `..` path segment or a malformed
+            escape answers `400` naming `url` and why.
+        description:
+          type: string
+          maxLength: 255
+          description: Sent again with an active endpoint's URL, it sets the description; `""` clears it.
+        events:
+          $ref: "#/components/schemas/WebhookEvents"
+    UpdateWebhookEndpointRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        description:
+          type: string
+          maxLength: 255
+          description: The new description; `""` clears it.
+        events:
+          $ref: "#/components/schemas/WebhookEvents"
+    ErrorEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - error
+        - request_id
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorBody"
+        request_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: ^[A-Za-z0-9._-]+$
+          description: The same ID as the `X-Request-ID` response header.
+      examples:
+        - error:
+            code: invalid_request
+            message: "invalid request field: amount"
+            field: amount
+          request_id: 9481da45-9ae5-4fce-a252-0190235a8f45
+    EventEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - type
+        - occurred_at
+        - data
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The event's id. Deduplicate on it.
+        type:
+          type: string
+          description: The event type, such as payout.confirmed.
+        occurred_at:
+          type: string
+          format: date-time
+          description: "When the change happened, not when it was sent: UTC to the microsecond, trailing zeros dropped, so compare parsed times, never the text. The install writes each event at least a millisecond after every event of the same customer address, payment or payout it had already saved, moving the event's time forward when it has to, so changes made together read in the order they were made even to a reader that keeps milliseconds. Changes saved at the same moment by separate processes can be closer than a millisecond or share a time; read the address, payment or payout as it is now when two tie."
+        data:
+          type: object
+          description: "What changed. Its id names the customer address, payment, payout or endpoint: wallet_id, transaction_id, payout_id or endpoint_id."
+    WalletEvent:
+      allOf:
+        - $ref: "#/components/schemas/EventEnvelope"
+        - properties:
+            type:
+              pattern: ^wallet\.
+            data:
+              $ref: "#/components/schemas/WalletEventData"
+    WalletEventData:
+      type: object
+      additionalProperties: false
+      required:
+        - wallet_id
+        - network_id
+        - network
+        - external_id
+        - credit_id
+        - asset_id
+        - asset
+        - amount
+        - tx_hash
+      properties:
+        wallet_id:
+          type: string
+          format: uuid
+          description: The customer address, as getWallet reads it.
+        network_id:
+          type: string
+          format: uuid
+          description: The network's id, as listNetworks reports it.
+        network:
+          type: string
+          minLength: 1
+          description: The network's code, such as tron.
+        external_id:
+          type: string
+          description: Your reference for the customer, as you sent it to createWallet.
+        credit_id:
+          type: string
+          format: uuid
+          description: "The operator's credit, the same in both events: add each credit_id once on wallet.deposit_credited, and take it back once on wallet.deposit_credit_reversed."
+        asset_id:
+          type: string
+          format: uuid
+          description: The asset's id, as listAssets reports it.
+        asset:
+          type: string
+          minLength: 1
+          description: The asset's code, such as usdt. Two assets of one network can share a code; asset_id names the one.
+        amount:
+          type: string
+          pattern: ^(?:[1-9][0-9]*(?:\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)$
+          description: What the operator credited to the customer, a decimal string in the asset's own units, above zero.
+        tx_hash:
+          type:
+            - string
+            - "null"
+          minLength: 1
+          description: The transaction the money came in, when the operator found it; otherwise null.
+        reason:
+          type: string
+          enum:
+            - superseded_by_chain_effect
+            - operator_reversal
+          description: "Only in wallet.deposit_credit_reversed: superseded_by_chain_effect when the payment transaction_id names was recorded after the credit, operator_reversal when the operator reversed it."
+        transaction_id:
+          type:
+            - string
+            - "null"
+          format: uuid
+          description: "Only in wallet.deposit_credit_reversed: the payment that repeated the credit, as getTransaction reads it, or null for operator_reversal."
+    EndpointEvent:
+      allOf:
+        - $ref: "#/components/schemas/EventEnvelope"
+        - properties:
+            type:
+              pattern: ^endpoint\.
+            data:
+              $ref: "#/components/schemas/EndpointEventData"
+    EndpointEventData:
+      type: object
+      additionalProperties: false
+      required:
+        - endpoint_id
+      properties:
+        endpoint_id:
+          type: string
+          format: uuid
+          description: The endpoint the test was sent to.
+    TransactionEvent:
+      allOf:
+        - $ref: "#/components/schemas/EventEnvelope"
+        - properties:
+            type:
+              pattern: ^transaction\.
+            data:
+              $ref: "#/components/schemas/TransactionEventData"
+    TransactionEventData:
+      type: object
+      additionalProperties: false
+      description: "Every key in every transaction.* event, with the names getTransaction gives the same facts: credits are its credits without usd_rate, which it reads once the payment confirmed."
+      required:
+        - transaction_id
+        - network_id
+        - network
+        - tx_hash
+        - status
+        - credits
+        - block_hash
+        - confirmations
+        - generation
+      properties:
+        transaction_id:
+          type: string
+          format: uuid
+          description: The payment, as getTransaction reads it.
+        network_id:
+          type: string
+          format: uuid
+          description: The network's id, as listNetworks reports it.
+        network:
+          type: string
+          minLength: 1
+          description: The network's code, such as tron.
+        tx_hash:
+          type: string
+          minLength: 1
+          description: The transaction's hash, spelled as getTransaction spells it, the way its network's explorers name it.
+        status:
+          type: string
+          enum:
+            - pending
+            - confirmed
+            - reverted
+          description: The payment's status as the event leaves it, as getTransaction reports it then.
+        credits:
+          type: array
+          items:
+            $ref: "#/components/schemas/EventCredit"
+          description: "The customers the payment paid: one row per customer address that received money from outside the install and asset, sorted by wallet_id, then asset_id. A transaction sent by one of the install's own addresses pays no customer: a sweep, a gas top-up, or a payout from the treasury. A Bitcoin transaction names no sender, so one that spends from any of the install's own addresses pays none. One anyone else sends pays no customer in an asset it takes, on balance, from one of the install's own addresses, such as a token issuer's transfer out of the treasury. A repeated transaction.confirmed lists every credit again, so set each credit and never add to it; it lists none once the install no longer counts any. transaction.reverted restates every credit the confirmations it takes back named, and transaction.detected the credits its confirmation would set, none of them credited before that. Each row adds about 200 bytes to the event with a 36-character external_id, and up to about 1.7 KB with one of 255 characters; only the chain limits how many one payment pays, so accept bodies as large as your largest payment's event."
+        block_hash:
+          type: string
+          minLength: 1
+          description: The block that holds the payment; in transaction.reverted, the block the reorganisation removed it from.
+        confirmations:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required:
+                - current
+                - required
+              properties:
+                current:
+                  type:
+                    - integer
+                    - "null"
+                  minimum: 0
+                  description: The blocks that hold the payment or follow its block.
+                required:
+                  type:
+                    - integer
+                    - "null"
+                  minimum: 1
+                  description: The count the payment's policy asks for.
+            - type: "null"
+          description: "How far the payment was from its network's confirmation policy when it was detected, as getTransaction reports it. Only transaction.detected carries it, null in the others, and it is not repeated as the count grows: read getTransaction for the current figure."
+        generation:
+          type: integer
+          minimum: 1
+          description: Counts the payment's moves into confirmed or reverted. A repeated confirmation keeps its generation, so order events by generation and then occurred_at. transaction.detected carries the generation its payment's next transaction.confirmed or transaction.reverted will, and comes before it.
+    EventCredit:
+      type: object
+      additionalProperties: false
+      required:
+        - wallet_id
+        - external_id
+        - asset_id
+        - asset
+        - amount
+      properties:
+        wallet_id:
+          type: string
+          format: uuid
+          description: The customer address, as getWallet reads it.
+        external_id:
+          type: string
+          description: Your reference for the customer, as you sent it to createWallet.
+        asset_id:
+          type: string
+          format: uuid
+          description: The asset's id, as listAssets reports it.
+        asset:
+          type: string
+          minLength: 1
+          description: The asset's code, such as usdt. Two assets of one network can share a code; asset_id names the one.
+        amount:
+          type: string
+          pattern: ^(?:[1-9][0-9]*(?:\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)$
+          description: What the customer was paid at this address in this asset, a decimal string above zero, network fee excluded.
+    PayoutEvent:
+      allOf:
+        - $ref: "#/components/schemas/EventEnvelope"
+        - properties:
+            type:
+              pattern: ^payout\.
+            data:
+              $ref: "#/components/schemas/PayoutEventData"
+    PayoutEventData:
+      type: object
+      additionalProperties: false
+      description: "Part of what getPayout returns, with the same meanings: payout_id is its id, and transaction_id the id of its transaction. network and asset are the codes of network_id and asset_id."
+      required:
+        - payout_id
+        - network_id
+        - network
+        - asset_id
+        - asset
+        - amount
+        - status
+      properties:
+        payout_id:
+          type: string
+          format: uuid
+          description: The payout's id, as getPayout takes it.
+        external_id:
+          type: string
+          minLength: 1
+          description: Your reference for the payout, as you sent it to createPayout; in every event of that payout.
+        network_id:
+          type: string
+          format: uuid
+          description: The network's id, as listNetworks reports it.
+        network:
+          type: string
+          minLength: 1
+          description: The network's code, such as tron.
+        asset_id:
+          type: string
+          format: uuid
+          description: The asset's id, as listAssets reports it.
+        asset:
+          type: string
+          minLength: 1
+          description: The asset's code, such as usdt. Two assets of one network can share a code; asset_id names the one.
+        amount:
+          type: string
+          pattern: ^(?:[1-9][0-9]*(?:\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)$
+          description: The payout's amount, a decimal string in the asset's own units.
+        status:
+          type: string
+          enum:
+            - needs_approval
+            - queued
+            - broadcast
+            - confirming
+            - confirmed
+            - failed
+            - reorged
+          description: The payout's status after this event. No event announces signing.
+        approval_reason:
+          type: string
+          minLength: 1
+          description: Why the install held the payout for approval, as getPayout says; in every event of a payout that waited.
+        transaction_id:
+          type: string
+          format: uuid
+          description: The id of the payout's transaction, once linked.
+        tx_hash:
+          type: string
+          minLength: 1
+          description: The payout's transaction hash, once broadcast.
+        failure:
+          type: object
+          additionalProperties: false
+          required:
+            - code
+            - message
+          description: Why the payout failed, while it is failed, and under reorged for a payout that had failed.
+          properties:
+            code:
+              type: string
+              pattern: ^[a-z][a-z0-9_]*$
+              description: Such as insufficient_balance, or attempts_exhausted when every attempt was spent.
+            message:
+              type: string
+              minLength: 1
+              description: For people; branch on code.
+webhooks:
+  wallet.deposit_credited:
+    post:
+      summary: Deposit credited by an operator
+      description: An operator credited money the address holds on chain that no payment event reported; add it to the customer once per credit_id. A later wallet.deposit_credit_reversed with the same credit_id takes it back.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WalletEvent"
+            example:
+              id: b14642c6-1c13-5318-bcb6-aba0e3c751b2
+              type: wallet.deposit_credited
+              occurred_at: "2026-12-09T07:41:52.554209Z"
+              data:
+                wallet_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                network: bitcoin
+                external_id: "8842"
+                credit_id: 4f0b8d2e-6a71-4c95-8e3d-1b2a9c7f5e60
+                asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                asset: btc
+                amount: "0.0005"
+                tx_hash: 5326e34a58df1073c0c74f7abdce2f8ff21201559b2688b0fae0b390bf856a3e
+      responses:
+        2XX:
+          $ref: "#/components/responses/Delivered"
+  wallet.deposit_credit_reversed:
+    post:
+      summary: Deposit credit reversed
+      description: An operator credit was taken back; subtract it from the customer once per credit_id, which is the credit's. With reason superseded_by_chain_effect the payment transaction_id names was recorded after the credit, and its transaction.confirmed stays the deposit; with operator_reversal the operator reversed a credit the ledger counted twice.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WalletEvent"
+            example:
+              id: a50fcddc-28e9-5308-bbb5-7565cf92ab22
+              type: wallet.deposit_credit_reversed
+              occurred_at: "2026-12-09T09:41:06.218437Z"
+              data:
+                wallet_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                network: bitcoin
+                external_id: "8842"
+                credit_id: 4f0b8d2e-6a71-4c95-8e3d-1b2a9c7f5e60
+                asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                asset: btc
+                amount: "0.0005"
+                tx_hash: 5326e34a58df1073c0c74f7abdce2f8ff21201559b2688b0fae0b390bf856a3e
+                reason: superseded_by_chain_effect
+                transaction_id: 46bb426e-d48f-5716-acaf-b080f21490f3
+      responses:
+        2XX:
+          $ref: "#/components/responses/Delivered"
+  transaction.detected:
+    post:
+      summary: Payment detected, not credited
+      description: A transaction paying one of your customer addresses is on chain and waits for its network's confirmation policy. Nothing is credited, so never credit, ship or release anything on this event; only transaction.confirmed is money in. When it is the newest event of the payment you have, set each of the payment's credits to 0 and show its credits as pending, since a newer generation means every earlier credit was taken back. It is sent for a payment of any amount, dust included; an endpoint whose events leave it out receives none. It is sent once a generation, at the install's first check of the payment, with the generation its transaction.confirmed or transaction.reverted will carry. A payment that already meets its policy at that check sends none, such as one found long after its block, and every payment on XRPL under its default policy of one confirmation, since its scanner reads only validated ledgers. Solana's scanner reads only finalized slots too, and its default policy of 8 confirmations still sends one for a payment found as it happens. Where the operator raises such a policy, each payment, already final on chain, sends one until it reaches that policy. One not yet sent to an endpoint when a later transaction.confirmed or transaction.reverted of its payment exists for that endpoint is never sent there, and its delivery ends superseded; an endpoint that does not receive the outcome gets the detection. A transaction.reverted of the same generation means the payment left the chain before it confirmed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TransactionEvent"
+            example:
+              id: 11ca8260-d474-52d5-b351-3560a9971349
+              type: transaction.detected
+              occurred_at: "2026-12-09T06:06:51.951402Z"
+              data:
+                transaction_id: 8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                network: bitcoin
+                tx_hash: d932b0bcbe737d901dc9d7404d49ab14ac8c7162f58a3ab8726736438153dc09
+                status: pending
+                credits:
+                  - wallet_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+                    external_id: "8842"
+                    asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                    asset: btc
+                    amount: "0.25"
+                block_hash: 00000000f490b2bf600ed222d5f4b88258da932dccd7c815afbcdef302ea2310
+                confirmations:
+                  current: 1
+                  required: 6
+                generation: 1
+      responses:
+        2XX:
+          $ref: "#/components/responses/Delivered"
+  transaction.confirmed:
+    post:
+      summary: Payment confirmed
+      description: A payment to one of your customer addresses met its network's confirmation policy; a reorganisation can still revert it. Only a payment is announced, never a payout, a sweep or a gas top-up, whose own events or listTransactions say what it did. A later change to its credits repeats it with the same generation, even to none, such as a credit that posts late or one the install no longer counts once it recognises the transaction as its own.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TransactionEvent"
+            example:
+              id: e502e00e-5a31-562d-9dba-d6ac61c1cbeb
+              type: transaction.confirmed
+              occurred_at: "2026-12-09T07:06:51.951402Z"
+              data:
+                transaction_id: 8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                network: bitcoin
+                tx_hash: d932b0bcbe737d901dc9d7404d49ab14ac8c7162f58a3ab8726736438153dc09
+                status: confirmed
+                credits:
+                  - wallet_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+                    external_id: "8842"
+                    asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                    asset: btc
+                    amount: "0.25"
+                block_hash: 00000000f490b2bf600ed222d5f4b88258da932dccd7c815afbcdef302ea2310
+                confirmations: null
+                generation: 1
+      responses:
+        2XX:
+          $ref: "#/components/responses/Delivered"
+  transaction.reverted:
+    post:
+      summary: Payment reverted
+      description: A reorganisation removed a payment from the chain; it can confirm again later. It is sent only for a payment whose transaction.detected or transaction.confirmed was sent. It takes back the transaction.confirmed events one generation below its own, restating every credit they named with its newest amount, and lists none when none was sent. It also ends the transaction.detected of its own generation, if one was sent; that payment left the chain before it confirmed, so clear what you showed as pending for it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TransactionEvent"
+            example:
+              id: ad9d26db-28ee-5ad2-a439-6f97f2799b3e
+              type: transaction.reverted
+              occurred_at: "2026-12-09T08:02:44.731052Z"
+              data:
+                transaction_id: 8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                network: bitcoin
+                tx_hash: d932b0bcbe737d901dc9d7404d49ab14ac8c7162f58a3ab8726736438153dc09
+                status: reverted
+                credits:
+                  - wallet_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+                    external_id: "8842"
+                    asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                    asset: btc
+                    amount: "0.25"
+                block_hash: 00000000f490b2bf600ed222d5f4b88258da932dccd7c815afbcdef302ea2310
+                confirmations: null
+                generation: 2
+      responses:
+        2XX:
+          $ref: "#/components/responses/Delivered"
+  payout.needs_approval:
+    post:
+      summary: Payout waits for approval
+      description: The install's payout approval held the payout, and approval_reason says why. Nothing is sent until the operator approves it, and payout.queued follows, or rejects it, and payout.failed follows with rejected_by_operator.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PayoutEvent"
+            example:
+              id: 617737b5-9111-51eb-a87c-1072dc7ed7be
+              type: payout.needs_approval
+              occurred_at: "2026-12-09T07:41:52.840157Z"
+              data:
+                payout_id: ecac1b9d-5ba0-533b-a7b4-4ec70a0228c8
+                external_id: payout-8843
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                network: bitcoin
+                asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                asset: btc
+                amount: "0.01"
+                status: needs_approval
+                approval_reason: every payout needs an operator's approval
+      responses:
+        2XX:
+          $ref: "#/components/responses/Delivered"
+  payout.queued:
+    post:
+      summary: Payout queued
+      description: createPayout accepted the payout, or the operator approved one that waited for approval.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PayoutEvent"
+            example:
+              id: d966c553-8339-54fd-9b2d-10c80715fdc7
+              type: payout.queued
+              occurred_at: "2026-12-09T07:41:52.195156Z"
+              data:
+                payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                external_id: payout-8842
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                network: bitcoin
+                asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                asset: btc
+                amount: "0.1"
+                status: queued
+      responses:
+        2XX:
+          $ref: "#/components/responses/Delivered"
+  payout.broadcast:
+    post:
+      summary: Payout broadcast
+      description: A node accepted the signed transaction, which tx_hash names.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PayoutEvent"
+            example:
+              id: c6063e3b-c798-5a7a-9b26-4165343c628c
+              type: payout.broadcast
+              occurred_at: "2026-12-09T07:12:03.905512Z"
+              data:
+                payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                external_id: payout-8842
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                network: bitcoin
+                asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                asset: btc
+                amount: "0.1"
+                status: broadcast
+                tx_hash: 36404c6d342f95f4149852454ba24ffdd1045292e571f59eb7896cf94939de77
+      responses:
+        2XX:
+          $ref: "#/components/responses/Delivered"
+  payout.confirming:
+    post:
+      summary: Payout confirming
+      description: The transaction is on chain and matched to the payout; payout.confirmed, or payout.failed if it moved nothing, reverted or an operator rules it undelivered, follows once it meets the network's confirmation policy and settles. A transfer the chain leaves unclear settles only once an operator rules on it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PayoutEvent"
+            example:
+              id: 68f06ab9-4788-5e15-86fc-f413c47444bd
+              type: payout.confirming
+              occurred_at: "2026-12-09T07:21:12.660048Z"
+              data:
+                payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                external_id: payout-8842
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                network: bitcoin
+                asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                asset: btc
+                amount: "0.1"
+                status: confirming
+                transaction_id: 3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d
+                tx_hash: 36404c6d342f95f4149852454ba24ffdd1045292e571f59eb7896cf94939de77
+      responses:
+        2XX:
+          $ref: "#/components/responses/Delivered"
+  payout.confirmed:
+    post:
+      summary: Payout confirmed
+      description: The payout arrived. This status is final unless a reorganisation includes the payout's transaction again and it fails there; payout.failed then follows.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PayoutEvent"
+            example:
+              id: bcc6a992-7e80-5db0-a800-e7f0ed78e218
+              type: payout.confirmed
+              occurred_at: "2026-12-09T08:12:30.477191Z"
+              data:
+                payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                external_id: payout-8842
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                network: bitcoin
+                asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                asset: btc
+                amount: "0.1"
+                status: confirmed
+                transaction_id: 3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d
+                tx_hash: 36404c6d342f95f4149852454ba24ffdd1045292e571f59eb7896cf94939de77
+      responses:
+        2XX:
+          $ref: "#/components/responses/Delivered"
+  payout.failed:
+    post:
+      summary: Payout failed
+      description: The amount did not leave, and failure.code says why, attempts_exhausted when every attempt was spent, failed_by_operator when an operator failed a payout that could never be paid and rejected_by_operator when an operator rejected one that waited for approval. Create a new payout to try again. If a reorganisation includes a failed payout's transaction again and it succeeds there, payout.confirmed follows.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PayoutEvent"
+            examples:
+              refused:
+                summary: Refused before anything was sent
+                value:
+                  id: 6b25b378-88d6-5b9b-9faa-3f3b52bbfd9d
+                  type: payout.failed
+                  occurred_at: "2026-12-09T07:30:01.33847Z"
+                  data:
+                    payout_id: 262b6a34-68c3-5714-823f-572401cf9770
+                    external_id: payout-8849
+                    network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                    network: bitcoin
+                    asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                    asset: btc
+                    amount: "0.6"
+                    status: failed
+                    failure:
+                      code: insufficient_balance
+                      message: insufficient confirmed balance for the payout
+              rejected:
+                summary: Rejected by the operator
+                value:
+                  id: 5cdb21d0-3910-5509-89f6-224857b6b1fa
+                  type: payout.failed
+                  occurred_at: "2026-12-09T07:41:52.951615Z"
+                  data:
+                    payout_id: 3ecf19c9-c944-5439-b2e8-1c812c4aa265
+                    external_id: payout-8844
+                    network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                    network: bitcoin
+                    asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                    asset: btc
+                    amount: "0.01"
+                    status: failed
+                    approval_reason: every payout needs an operator's approval
+                    failure:
+                      code: rejected_by_operator
+                      message: An operator rejected this payout while it waited for approval; nothing was sent.
+              failed_by_operator:
+                summary: Failed by the operator
+                value:
+                  id: b1c98bdd-f4e4-5778-aef3-3744a6ad6276
+                  type: payout.failed
+                  occurred_at: "2026-12-09T07:41:53.060263Z"
+                  data:
+                    payout_id: 76995b39-c913-5b8e-846f-f41f298ff767
+                    external_id: payout-8845
+                    network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                    network: bitcoin
+                    asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                    asset: btc
+                    amount: "0.02"
+                    status: failed
+                    failure:
+                      code: failed_by_operator
+                      message: An operator failed this payout because it could not be paid; nothing was sent, and its amount and fee are available again.
+              exhausted:
+                summary: Every attempt was spent
+                value:
+                  id: 9ad83217-233a-5910-8945-6c6f869ed88c
+                  type: payout.failed
+                  occurred_at: "2026-12-09T11:03:55.019834Z"
+                  data:
+                    payout_id: 6d167e4d-e717-573f-ae95-3535d5ca9592
+                    external_id: payout-8850
+                    network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                    network: bitcoin
+                    asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                    asset: btc
+                    amount: "0.02"
+                    status: failed
+                    failure:
+                      code: attempts_exhausted
+                      message: every delivery attempt was spent before a transaction was signed
+      responses:
+        2XX:
+          $ref: "#/components/responses/Delivered"
+  payout.reorg_detected:
+    post:
+      summary: Payout reorganised out
+      description: A reorganisation removed the payout's transaction; the payout shows reorged until that transaction confirms again, or until the case ends without it (the send proven absent and the payout sent again or failed, another version of a Bitcoin payout settling it, or an operator closing the case), when the payout shows its own status. No event says the case ended, but a step that also settles or fails the payout sends payout.confirmed or payout.failed as usual. A settled payout whose transaction confirms again with the other outcome takes it, and payout.failed or payout.confirmed says so.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PayoutEvent"
+            example:
+              id: e6f8c87b-e0a7-5c42-8eb0-99a973af6671
+              type: payout.reorg_detected
+              occurred_at: "2026-12-09T08:20:44.391026Z"
+              data:
+                payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                external_id: payout-8842
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                network: bitcoin
+                asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                asset: btc
+                amount: "0.1"
+                status: reorged
+                transaction_id: 3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d
+                tx_hash: 36404c6d342f95f4149852454ba24ffdd1045292e571f59eb7896cf94939de77
+      responses:
+        2XX:
+          $ref: "#/components/responses/Delivered"
+  payout.reorg_resolved:
+    post:
+      summary: Payout back on chain
+      description: After a reorganisation, the payout's transaction is on chain again with the outcome it had, and status says where the payout stands, as before the reorganisation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PayoutEvent"
+            examples:
+              broadcast:
+                summary: The payout was broadcast
+                value:
+                  id: aa091708-ae2f-5fe6-80a2-d0c8dbba4148
+                  type: payout.reorg_resolved
+                  occurred_at: "2026-12-09T08:31:09.556271Z"
+                  data:
+                    payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                    external_id: payout-8842
+                    network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                    network: bitcoin
+                    asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                    asset: btc
+                    amount: "0.1"
+                    status: broadcast
+                    transaction_id: 3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d
+                    tx_hash: 36404c6d342f95f4149852454ba24ffdd1045292e571f59eb7896cf94939de77
+              confirming:
+                summary: The payout was confirming
+                value:
+                  id: a882d4d7-ecb3-58a6-9974-ad630b605cd2
+                  type: payout.reorg_resolved
+                  occurred_at: "2026-12-09T08:31:09.556271Z"
+                  data:
+                    payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                    external_id: payout-8842
+                    network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                    network: bitcoin
+                    asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                    asset: btc
+                    amount: "0.1"
+                    status: confirming
+                    transaction_id: 3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d
+                    tx_hash: 36404c6d342f95f4149852454ba24ffdd1045292e571f59eb7896cf94939de77
+              confirmed:
+                summary: The payout had confirmed
+                value:
+                  id: ff63dc6c-7674-5e25-abb4-2ff51d2f11fd
+                  type: payout.reorg_resolved
+                  occurred_at: "2026-12-09T08:31:09.556271Z"
+                  data:
+                    payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
+                    external_id: payout-8842
+                    network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                    network: bitcoin
+                    asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                    asset: btc
+                    amount: "0.1"
+                    status: confirmed
+                    transaction_id: 3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d
+                    tx_hash: 36404c6d342f95f4149852454ba24ffdd1045292e571f59eb7896cf94939de77
+              failed:
+                summary: The payout had failed on chain
+                value:
+                  id: ca4b506a-47fd-5127-ada0-7d832148142e
+                  type: payout.reorg_resolved
+                  occurred_at: "2026-12-09T08:31:09.556271Z"
+                  data:
+                    payout_id: a386b2a5-eaa1-563b-9988-ba8c4ea9350a
+                    external_id: payout-8848
+                    network_id: 6e0b6d56-aada-4742-9834-e30fa25e13ce
+                    network: ethereum
+                    asset_id: e6af77d7-aabc-5c3f-93c2-6fd13ea974c8
+                    asset: eth
+                    amount: "0.02"
+                    status: failed
+                    transaction_id: 9c5aa02b-7683-5d9c-89c7-67617b10c502
+                    tx_hash: "0x0afc48053ba19065b3bd9ba179caa490620b1c98080ea77d0c65d837b5136c3e"
+                    failure:
+                      code: protocol_execution_failed
+                      message: transaction execution reverted
+      responses:
+        2XX:
+          $ref: "#/components/responses/Delivered"
+  endpoint.test:
+    post:
+      summary: Test event
+      description: Sent by sendWebhookTestEvent to the one endpoint it names, whatever the endpoint's events, signed and retried like every event. It says nothing about money; answer 2xx once your signature check passes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EndpointEvent"
+            example:
+              id: b3d31a6a-35d9-5401-951d-942a7cbf54f2
+              type: endpoint.test
+              occurred_at: "2026-12-09T07:41:52.380422Z"
+              data:
+                endpoint_id: 0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f
+      responses:
+        2XX:
+          $ref: "#/components/responses/Delivered"

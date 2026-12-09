@@ -4,7 +4,7 @@ title: "API reference"
 
 # Overview
 
-Every operation, with the scope its key needs. The whole contract, events included, is in [openapi.yaml](/openapi.yaml).
+Every operation, with the scope its key needs. The whole contract, events included, is in [openapi.yaml](../openapi.yaml).
 
 | Operation | Request | Scope |
 |---|---|---|

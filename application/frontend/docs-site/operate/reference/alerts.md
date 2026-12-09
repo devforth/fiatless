@@ -4,7 +4,7 @@ title: "Alerts"
 
 # Alerts
 
-Every rule in [alert-rules.yml](/operate/downloads/alert-rules.yml), linked to the section that says what to do.
+Every rule in [alert-rules.yml](../../../../deploy/alert-rules.yml), linked to the section that says what to do.
 
 ## Readiness
 

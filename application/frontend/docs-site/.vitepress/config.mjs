@@ -3,18 +3,19 @@ import { join } from 'node:path'
 import { defineConfig } from 'vitepress'
 import {
   ALERT_PAGES,
+  SITE_DIR,
   allFacts,
   apiPages,
   assertSearchIndex,
   copyDownloads,
-  downloadLinks,
+  downloadOf,
   isGenerated,
   isOperatorPage,
   loadInputs,
   mergedSpec,
   siteRoot,
 } from './gen.mjs'
-import { factsPlugin, identifierPlugin, knownIdentifiers } from './markdown.mjs'
+import { downloadsPlugin, factsPlugin, identifierPlugin, knownIdentifiers } from './markdown.mjs'
 import { FAMILIES, buildRails } from './rails.mjs'
 import { markSvg, shikiThemes } from './tokens.mjs'
 
@@ -24,9 +25,6 @@ const assets = join(siteRoot, '../admin-app/custom/assets')
 // GitHub Pages serves the site under /fiatless/ (.github/workflows/docs.yml).
 const base = process.env.DOCS_BASE || '/'
 
-// The landing: DOCS_SITE_URL; without it a build links the docs root, never the local preview's landing.
-export const siteUrl = (env) => env.DOCS_SITE_URL || (env.NODE_ENV === 'production' ? '/' : 'http://127.0.0.1:28808/')
-export const SITE_URL = siteUrl(process.env)
 export const REPO_URL = 'https://github.com/devforth/fiatless'
 
 const guides = [
@@ -75,6 +73,8 @@ const operate = [
       { text: 'Overview', link: '/operate/' },
       { text: 'Requirements and costs', link: '/operate/requirements' },
       { text: 'Architecture', link: '/operate/architecture/' },
+      { text: 'Money rules in PostgreSQL', link: '/operate/architecture/money-rules' },
+      { text: 'Known debts and roadmap', link: '/operate/architecture/known-debts' },
     ],
   },
   {
@@ -153,8 +153,6 @@ export default defineConfig({
   title: 'Fiatless Docs',
   description: 'Take crypto payments and send payouts from your own Fiatless install.',
   cleanUrls: true,
-  // Exactly the downloads, which are no pages; any other dead link still fails the build.
-  ignoreDeadLinks: downloadLinks,
   appearance: 'force-auto',
   head: [['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}favicon.svg` }]],
   markdown: {
@@ -163,6 +161,7 @@ export default defineConfig({
     config(md) {
       md.use(factsPlugin, allFacts(inputs))
       md.use(identifierPlugin, { ...knownIdentifiers(inputs), skip: (path) => isGenerated(path) || isOperatorPage(path) })
+      md.use(downloadsPlugin, { downloads: downloadOf, siteDir: SITE_DIR })
       // Inline code shows its text as written: Vue would read a {{tx_id}} there as an expression and print nothing.
       const inline = md.renderer.rules.code_inline
       md.renderer.rules.code_inline = (tokens, idx, ...rest) => {
@@ -178,8 +177,6 @@ export default defineConfig({
       { text: 'Guides', link: '/', activeMatch: '^/(?!api/|operate/)' },
       { text: 'Operators', link: '/operate/', activeMatch: '^/operate/' },
       { text: 'API reference', link: '/api/', activeMatch: '^/api/' },
-      // A full page load: the landing is no page of this site.
-      { text: 'Home', link: SITE_URL, target: '_self', noIcon: true },
       { text: 'GitHub', link: REPO_URL },
     ],
     sidebar: { '/api/': reference, '/operate/': operate, '/': guides },

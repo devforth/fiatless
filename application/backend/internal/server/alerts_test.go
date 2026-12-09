@@ -342,7 +342,23 @@ func exportedMetricNames(t *testing.T, ownerDB *gorm.DB) map[string]struct{} {
 	for _, query := range metricsStateQueries {
 		names[query.metric] = struct{}{}
 	}
+	for _, line := range strings.Split(seededMetricsText(t, ownerDB), "\n") {
+		if !strings.HasPrefix(line, "# TYPE ") {
+			continue
+		}
+		if fields := strings.Fields(line); len(fields) >= 3 {
+			names[fields[2]] = struct{}{}
+		}
+	}
+	if len(names) < len(metricsStateQueries) {
+		t.Fatal("no metric names collected")
+	}
+	return names
+}
 
+// The scrape of a database seeded so that every series appears.
+func seededMetricsText(t *testing.T, ownerDB *gorm.DB) string {
+	t.Helper()
 	seedHaltedCheckpoint(t, ownerDB)
 	// Series that exist only while money is not moving.
 	n := seedMoneyNetwork(t, ownerDB, "11155111")
@@ -372,18 +388,7 @@ func exportedMetricNames(t *testing.T, ownerDB *gorm.DB) map[string]struct{} {
 	if err != nil {
 		t.Fatalf("render metrics: %v", err)
 	}
-	for _, line := range strings.Split(rendered, "\n") {
-		if !strings.HasPrefix(line, "# TYPE ") {
-			continue
-		}
-		if fields := strings.Fields(line); len(fields) >= 3 {
-			names[fields[2]] = struct{}{}
-		}
-	}
-	if len(names) < len(metricsStateQueries) {
-		t.Fatal("no metric names collected")
-	}
-	return names
+	return rendered
 }
 
 func sortedKeys(set map[string]struct{}) []string {

@@ -4,7 +4,7 @@ title: "Settings"
 
 # Settings
 
-Every setting in [production.env.reference](/operate/downloads/production.env.reference), by section, with the value the api takes when a setting is unset. The template says what each one does.
+Every setting in [production.env.reference](../../../../deploy/production/production.env.reference), by section, with the value the api takes when a setting is unset. The template says what each one does.
 
 ## Deployment inputs
 

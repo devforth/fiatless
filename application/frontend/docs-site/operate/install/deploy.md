@@ -62,70 +62,14 @@ one image on a host nobody else uses.
 ([Database](../connect/database.md)): `DATABASE_URL`, the console's (`fiatless_admin`);
 `FIATLESS_MIGRATION_DATABASE_URL`, the schema owner's (`fiatless_schema_owner`), which each start migrates with; and
 `DATABASE_DSN`, or `DATABASE_HOST` and the rest, the api's (`fiatless_runtime`). Each is `sslmode=verify-full`. The
-roles must exist first: [bootstrap-db-roles.sh](/operate/downloads/bootstrap-db-roles.sh) shows the exact role and
+roles must exist first: [bootstrap-db-roles.sh](../../../../deploy/bootstrap-db-roles.sh) shows the exact role and
 grant set. The volume is still required, for the secrets the image generates.
 
 ### Backups of the embedded database {#backups}
 
-Fiatless ships no backup tooling. Two copies are worth keeping, and the secrets on the volume belong with the data:
-without `postgres-password` nobody signs in to the database as its superuser, and a new `webhook-signing-key` gives
-every webhook endpoint a new secret.
-
-**The whole volume, stopped.** Complete, the secrets included, and the way back from a failed upgrade:
-
-```sh
-docker stop fiatless
-docker run --rm --user 0 --volumes-from fiatless -v "$PWD":/backup --entrypoint tar <image> \
-  -czf /backup/fiatless-data.tar.gz -C /var/lib/fiatless .
-docker start fiatless
-```
-
-The archive holds every secret: keep it as you keep your seeds. To restore it, stop the container, unpack the archive
-into a new volume, create the container on it without starting it, declare the restore, then start it. A copy of a
-stopped volume keeps its database's identity, so the api opens no recovery by itself: `recovery-begin` makes payouts,
-sweeps and new addresses wait until you have checked what the copy does not hold:
-
-```sh
-docker stop fiatless
-docker volume create fiatless-data-restored
-docker run --rm --user 0 -v fiatless-data-restored:/var/lib/fiatless -v "$PWD":/backup:ro --entrypoint tar <image> \
-  -xzf /backup/fiatless-data.tar.gz -C /var/lib/fiatless
-docker rm fiatless
-docker create --name fiatless ... -v fiatless-data-restored:/var/lib/fiatless --env-file fiatless.env <image>
-FIATLESS_ENV_FILE=fiatless.env fiatless-cli recovery-begin -recovery-point <the copy's time> \
-  -operator <you> -reason "volume copy of <time>"
-docker start fiatless
-```
-
-where `...` is the rest of the run line above, without `-d`. Then follow
-[Recovering after a restore](../run/backups-and-recovery.md#recovering-after-a-restore), and keep the old volume until
-the restored one is accepted.
-
-**A dump, running.** A consistent copy of the database alone, taken while it runs; also the way to another PostgreSQL
-major or to your own database:
-
-```sh
-docker exec fiatless /bin/sh -c 'PGPASSWORD=$(cat /var/lib/fiatless/secrets/postgres-password) exec pg_dump -h /run/fiatless -U postgres -Fc fiatless' > fiatless.dump
-```
-
-To restore a dump into a new volume, carry the old volume's secrets over, so the webhook key and the role passwords
-stay, start the image there with no settings at all (no seed, so no network runs), restore over the database it made,
-then start it with your settings:
-
-```sh
-docker volume create fiatless-data-new
-docker run --rm --user 0 -v fiatless-data:/old:ro -v fiatless-data-new:/new --entrypoint /bin/sh <image> \
-  -c 'mkdir -p /new/secrets && cp -a /old/secrets/. /new/secrets/'
-docker run -d --name fiatless-restore --user 0 --network none -v fiatless-data-new:/var/lib/fiatless <image>
-docker exec -i fiatless-restore /bin/sh -c 'PGPASSWORD=$(cat /var/lib/fiatless/secrets/postgres-password) exec pg_restore -h /run/fiatless -U postgres -d fiatless --clean --if-exists --single-transaction --exit-on-error' < fiatless.dump
-docker rm -f fiatless-restore
-docker run -d --name fiatless ... -v fiatless-data-new:/var/lib/fiatless --env-file fiatless.env <image>
-```
-
-Wait for the first container to answer healthy before the restore. A restored dump is a new database cluster, so the
-api opens a recovery at its next start and holds payouts, sweeps and new addresses until you accept it; and any dump
-older than the last moment the install ran loses what happened after it. Follow
-[Backups and recovery](../run/backups-and-recovery.md) after every restore.
+Fiatless ships no backup tooling. [The one image's database](../run/backups-and-recovery.md#the-one-images-database)
+says how to copy the volume or dump the database while it runs, and how to restore either, declaring the restore
+before the api serves.
 
 ### PostgreSQL versions {#postgresql-versions}
 
@@ -137,13 +81,14 @@ comes with a new image: stop the container and run the new image on the same vol
 files as they are.
 
 A new major is a new data format. The one image refuses to start on a volume of another major, naming both: dump the
-database with the image you run now, then restore the dump into a new volume with the new image, as above, and keep
-the old volume until the new one is accepted. Your own database upgrades by its own tools, `pg_upgrade` or a dump and
+database with the image you run now, then restore the dump into a new volume with the new image, as
+[The one image's database](../run/backups-and-recovery.md#the-one-images-database) says, and keep the old volume until
+the new one is accepted. Your own database upgrades by its own tools, `pg_upgrade` or a dump and
 restore, or by your provider's upgrade; read the new major's release notes for what it removes, and take a dump first.
 
 ## The production composition {#composition}
 
-The same image as three services, beside your own PostgreSQL. [compose.yml](/operate/downloads/compose.yml) is a
+The same image as three services, beside your own PostgreSQL. [compose.yml](../../../../deploy/production/compose.yml) is a
 reference: Compose, Kubernetes, Nomad or a set of systemd units are all fine, as long as the guarantees below survive
 the translation.
 
@@ -170,7 +115,7 @@ the translation.
 
 ### What you supply {#what-you-supply}
 
-Read [production.env.reference](/operate/downloads/production.env.reference) top to bottom; it is the whole list.
+Read [production.env.reference](../../../../deploy/production/production.env.reference) top to bottom; it is the whole list.
 
 - **The image**: `FIATLESS_IMAGE`, `<registry>/<repository>:<version>@sha256:<digest>`, the image you built or the
   release's, verified ([Build the images](build-images.md)). The migrate job, the api and the console each run it.
@@ -182,7 +127,7 @@ Read [production.env.reference](/operate/downloads/production.env.reference) top
 - **A PostgreSQL {{ facts.postgres_floor }} database or later** with point-in-time recovery
   ([Database](../connect/database.md), [Backups and recovery](../run/backups-and-recovery.md)), and its three roles
   made before the first migration: `fiatless_schema_owner` migrates, `fiatless_runtime` runs the api, `fiatless_admin`
-  runs the console; [bootstrap-db-roles.sh](/operate/downloads/bootstrap-db-roles.sh) shows the exact role and grant
+  runs the console; [bootstrap-db-roles.sh](../../../../deploy/bootstrap-db-roles.sh) shows the exact role and grant
   set. Give `fiatless_admin` JIT off on the role: `ALTER ROLE fiatless_admin SET jit = off;`. If a private CA signed
   the database's certificate, put the CA bundle in each secrets directory and name it: `DATABASE_SSLROOTCERT` for the
   api, `sslrootcert=` in the console's and the migrate job's URLs.
@@ -254,7 +199,7 @@ role, deal with them, then open the role under Roles and save it. The save retir
 ## Run a command {#commands}
 
 Operator commands, `fiatless <command>` ([CLI](../reference/cli.md)), run inside the api's container, with its
-settings and its database role. [fiatless-cli](/operate/downloads/fiatless-cli) runs one there for you:
+settings and its database role. [fiatless-cli](../../../../deploy/fiatless-cli) runs one there for you:
 
 ```sh
 fiatless-cli history
@@ -378,8 +323,9 @@ definitions, the functions, views and triggers the schema runs; `fiatless migrat
 order, then each definition whose text changed. Read the release's notes first ([Releases](../run/releases.md)): they
 name its migrations and anything to do before or after.
 
-- **The one image:** stop the container, keep a copy of the volume ([Backups](#backups)), then run the new image on
-  the same volume with the same line. Its start migrates before the api starts.
+- **The one image:** stop the container, keep a copy of the volume
+  ([The one image's database](../run/backups-and-recovery.md#the-one-images-database)), then run the new image on the
+  same volume with the same line. Its start migrates before the api starts.
 - **The production composition:** the deploy above, steps 0 to 4, with the new image digest.
 
 An image newer than the schema runs only after its migrate job. The previous release's binary keeps serving beside a
@@ -410,8 +356,9 @@ window.
 That works while the releases between share the schema. An image older than the schema keeps running but answers
 `/readyz` 503 for as long as it runs (`database schema is at version <N>, ahead of the version <M> this binary
 expects`), while its container stays healthy. Rolling back past a release that added migrations needs the
-pre-upgrade dump, or the pre-upgrade volume copy in the one image: restore it as [Backups](#backups) says, declaring
-the restore, then run the older image on it. The
+pre-upgrade dump, or the pre-upgrade volume copy in the one image: restore it as
+[The one image's database](../run/backups-and-recovery.md#the-one-images-database) says, declaring the restore, then
+run the older image on it. The
 same holds past a release that changed what the database keeps: an image from before block retention, for one, halts
 a network whose node falls behind into heights a newer release pruned.
 

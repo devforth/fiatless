@@ -589,42 +589,73 @@ the copy, and what came after is lost as [What a recovery point loses](#what-a-r
 runs the production composition with a PostgreSQL that meets [B1](#requirements), or this image on a host nobody else
 uses ([Security model](../security/index.md#the-one-image)).
 
-**Back up the whole volume, with the container stopped.** It holds the database and the secrets made for it; without
-`secrets/postgres-password` the restored database has no superuser you can sign in as, and without the role passwords
-the api and the console cannot connect. Keep the copy as you keep the seeds: it holds console users' password hashes and
-TOTP secrets.
+The secrets belong with the data: without `secrets/postgres-password` the restored database has no superuser you can
+sign in as, without the role passwords the api and the console cannot connect, and a new `webhook-signing-key` gives
+every webhook endpoint a new secret. Below, `<image>` is the image the install runs, and `...` the rest of its run
+line ([The one image](../install/deploy.md#one-image)) without `-d`.
+
+**Back up the whole volume, with the container stopped.** Complete, the secrets included, and the way back from a
+failed upgrade. Keep the archive as you keep the seeds: it also holds console users' password hashes and TOTP secrets.
 
 ```sh
-docker stop --time 60 fiatless
-docker run --rm -v fiatless-data:/from:ro -v "$PWD":/to alpine:3.24 tar -C /from -czf /to/fiatless-data.tgz .
+docker stop fiatless
+docker run --rm --user 0 --volumes-from fiatless -v "$PWD":/backup --entrypoint tar <image> \
+  -czf /backup/fiatless-data.tar.gz -C /var/lib/fiatless .
 docker start fiatless
 ```
 
-**A dump while it runs** is an archive copy, or the way to an external PostgreSQL: dump as the database's
-superuser, through the socket inside the container. Its recovery point is when the dump started.
+**Dump the database while it runs.** An archive copy of the database alone, and the way to another PostgreSQL major or
+to your own PostgreSQL: dump as the database's superuser, through the socket inside the container. Its recovery point
+is when the dump started, which its file name keeps.
 
 ```sh
-docker exec fiatless /bin/sh -c 'PGPASSWORD="$(cat /var/lib/fiatless/secrets/postgres-password)" \
-  pg_dump -h /run/fiatless -U postgres -Fc fiatless' > fiatless-$(date -u +%Y%m%dT%H%M%SZ).dump
+docker exec fiatless /bin/sh -c 'PGPASSWORD=$(cat /var/lib/fiatless/secrets/postgres-password) exec pg_dump -h /run/fiatless -U postgres -Fc fiatless' \
+  > fiatless-$(date -u +%Y%m%dT%H%M%SZ).dump
 ```
 
-Restore such a dump into an external PostgreSQL as [Restoring Fiatless](#restoring-fiatless) says.
+Restore such a dump into your own PostgreSQL as [Restoring Fiatless](#restoring-fiatless) says.
 
-**Restore a volume copy** into a new volume, never over the one in use, then declare the restore before the api
-serves: a copy of a stopped data directory keeps its cluster's identity, so the api does not open a recovery by
-itself. With the container stopped, `fiatless-cli` runs the command in a new container of the image on the same
-volume, with the database alone started for it:
+**Restore a volume copy** into a new volume, never over the one in use. A copy of a stopped volume keeps its database
+cluster's identity, so the api opens no recovery by itself: create the container on the copy without starting it,
+declare the restore, then start it. While the container is stopped, `fiatless-cli` runs the command in a new container
+of the image on its volume, with the database alone started for it.
 
 ```sh
-docker volume create fiatless-restored
-docker run --rm -v fiatless-restored:/to -v "$PWD":/from:ro alpine:3.24 tar -C /to -xzf /from/fiatless-data.tgz
-# Start the container on fiatless-restored with the same image and settings, stopped: docker create, not docker run.
+docker stop fiatless
+docker volume create fiatless-data-restored
+docker run --rm --user 0 -v fiatless-data-restored:/var/lib/fiatless -v "$PWD":/backup:ro --entrypoint tar <image> \
+  -xzf /backup/fiatless-data.tar.gz -C /var/lib/fiatless
+docker rm fiatless
+docker create --name fiatless ... -v fiatless-data-restored:/var/lib/fiatless --env-file fiatless.env <image>
 FIATLESS_ENV_FILE=fiatless.env fiatless-cli recovery-begin -recovery-point <the copy's time> \
   -operator <you> -reason "volume copy of <time>"
+docker start fiatless
 ```
 
-Then start it and follow [Recovering after a restore](#recovering-after-a-restore). A volume made by another
-PostgreSQL major is refused at start: dump it with the image that made it, and restore the dump into the new one.
+**Restore a dump into the one image**, which is also how an install moves to a new PostgreSQL major: a volume made by
+another major is refused at start, so dump it with the image that made it and restore the dump with the new one. Carry
+the old volume's secrets over, so the webhook key and the role passwords stay; start the image there with no settings
+at all (no seed, so no network runs) and wait until it answers healthy; restore over the database it made; then
+declare the restore, with the dump's start as its point, and start the install with your settings:
+
+```sh
+docker volume create fiatless-data-new
+docker run --rm --user 0 -v fiatless-data:/old:ro -v fiatless-data-new:/new --entrypoint /bin/sh <image> \
+  -c 'mkdir -p /new/secrets && cp -a /old/secrets/. /new/secrets/'
+docker run -d --name fiatless-restore --user 0 --network none -v fiatless-data-new:/var/lib/fiatless <image>
+docker exec -i fiatless-restore /bin/sh -c 'PGPASSWORD=$(cat /var/lib/fiatless/secrets/postgres-password) exec pg_restore -h /run/fiatless -U postgres -d fiatless --clean --if-exists --single-transaction --exit-on-error' \
+  < fiatless-<time>.dump
+docker rm -f fiatless-restore
+docker stop fiatless
+docker rm fiatless
+docker create --name fiatless ... -v fiatless-data-new:/var/lib/fiatless --env-file fiatless.env <image>
+FIATLESS_ENV_FILE=fiatless.env fiatless-cli recovery-begin -recovery-point <the dump's start> \
+  -operator <you> -reason "restore of fiatless-<time>.dump"
+docker start fiatless
+```
+
+After either restore, follow [Recovering after a restore](#recovering-after-a-restore), and keep the old volume until
+the restored one is accepted.
 
 ## The local compose stack {#the-local-compose-stack}
 

@@ -8,11 +8,11 @@ import { createMarkdownRenderer, disposeMdItInstance } from 'vitepress'
 import { parse } from 'yaml'
 import { CANVAS, CANVAS_LIGHT } from '../../admin-app/src/theme.ts'
 import {
+  DOWNLOADS,
   INPUTS,
   allFacts,
   assertSearchIndex,
   copyDownloads,
-  downloadLinks,
   isGenerated,
   isOperatorPage,
   loadInputs,
@@ -124,6 +124,16 @@ test('operator facts join the merchant facts, and a name in both files fails', a
   assert.throws(() => allFacts(both), /^Error: facts\.json and operator\.json both define webhook_timeout_s$/)
 })
 
+test('the generated pages link the contract files relatively, so GitHub resolves them as the site does', () => {
+  const files = render(inputs())
+  assert.match(files['operate/reference/alerts.md'], /\[alert-rules\.yml\]\(\.\.\/\.\.\/\.\.\/\.\.\/deploy\/alert-rules\.yml\)/)
+  assert.match(files['operate/reference/settings.md'],
+    /\[production\.env\.reference\]\(\.\.\/\.\.\/\.\.\/\.\.\/deploy\/production\/production\.env\.reference\)/)
+  assert.match(files['api/index.md'], /\[openapi\.yaml\]\(\.\.\/openapi\.yaml\)/)
+  const { spec, catalog } = inputs()
+  assert.equal(files['openapi.yaml'], mergedSpec(spec, catalog))
+})
+
 test('every alert group needs its page, and a summary shows its labels by name', () => {
   const page = render(inputs())['operate/reference/alerts.md']
   // Relative, to the page's .md: the site and GitHub both resolve it.
@@ -143,7 +153,7 @@ test('the downloads are the repository files, each at its link', () => {
   const outDir = tempDir()
   copyDownloads(outDir)
   const served = readdirSync(join(outDir, 'operate/downloads')).sort()
-  assert.deepEqual(served, downloadLinks.map((link) => basename(link)).sort())
+  assert.deepEqual(served, Object.keys(DOWNLOADS).sort())
   assert.equal(
     readFileSync(join(outDir, 'operate/downloads/production.env.reference'), 'utf8'),
     readFileSync(join(siteRoot, '../../..', INPUTS.envReference), 'utf8'),

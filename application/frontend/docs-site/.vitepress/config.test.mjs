@@ -3,7 +3,7 @@ import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { createMarkdownRenderer, disposeMdItInstance } from 'vitepress'
-import config, { REPO_URL, SITE_URL, siteUrl } from './config.mjs'
+import config, { REPO_URL } from './config.mjs'
 import { isGenerated, loadInputs, siteRoot } from './gen.mjs'
 
 // The real config, on the real inputs: the checks the build runs are the ones the other tests prove.
@@ -32,20 +32,21 @@ test('the config carries the rails and the mark, and drops the footer links', ()
   assert.equal(config.appearance, 'force-auto')
 })
 
-test('the nav leads to the operator section, back to the landing in the same tab, and to the repository', () => {
+test('the nav leads to the guides, the operator section, the API reference and the repository, and to no landing', () => {
   const nav = Object.fromEntries(config.themeConfig.nav.map((item) => [item.text, item]))
-  assert.deepEqual(Object.keys(nav), ['Guides', 'Operators', 'API reference', 'Home', 'GitHub'])
+  assert.deepEqual(Object.keys(nav), ['Guides', 'Operators', 'API reference', 'GitHub'])
   assert.equal(nav.Operators.link, '/operate/')
   assert.ok(!new RegExp(nav.Guides.activeMatch).test('/operate/run/tokens'))
-  assert.deepEqual([nav.Home.link, nav.Home.target, nav.Home.noIcon], [SITE_URL, '_self', true])
   assert.deepEqual([nav.GitHub.link, nav.GitHub.target], [REPO_URL, undefined])
 })
 
-test('a build links Home to DOCS_SITE_URL or the docs root, and only dev to the local landing', () => {
-  assert.equal(SITE_URL, siteUrl(process.env))
-  assert.equal(siteUrl({ NODE_ENV: 'production' }), '/')
-  assert.equal(siteUrl({ NODE_ENV: 'production', DOCS_SITE_URL: 'https://example.org/' }), 'https://example.org/')
-  assert.equal(siteUrl({}), 'http://127.0.0.1:28808/')
+test('a link to a repository file the site serves is its download, and one it does not serve fails the page', async () => {
+  const html = await page('operate/reference/alerts.md', '[rules](../../../../deploy/alert-rules.yml) [cli](../../../../deploy/fiatless-cli#top)')
+  assert.match(html, /<a href="\/operate\/downloads\/alert-rules\.yml" download="">rules<\/a>/)
+  assert.match(html, /<a href="\/operate\/downloads\/fiatless-cli" download="">cli<\/a>/)
+  assert.match(await page('api/index.md', '[spec](../openapi.yaml) [page](./wallets.md)'), /href="\.\.\/openapi\.yaml"/)
+  await assert.rejects(page('operate/run/x.md', '[spec](../../../../backend/api/fiatless-v1.yaml)'),
+    /operate\/run\/x\.md: \.\.\/\.\.\/\.\.\/\.\.\/backend\/api\/fiatless-v1\.yaml leaves the docs site, which serves no copy of application\/backend\/api\/fiatless-v1\.yaml/)
 })
 
 test('every operator page is in the sidebar, and every sidebar link has its page', () => {

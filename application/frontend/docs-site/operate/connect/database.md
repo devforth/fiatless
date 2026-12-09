@@ -51,8 +51,7 @@ Without `DATABASE_URL`, the image runs PostgreSQL {{ facts.postgres_floor }} in 
   and this image runs 19: upgrade it (pg_dump from the old image, pg_restore into this one) before starting`
   ([PostgreSQL versions](../install/deploy.md#postgresql-versions)).
 - **Copies, not point-in-time recovery.** It archives no WAL, so a restore loses what came after the last copy. Back it
-  up and restore it as [Backups of the embedded database](../install/deploy.md#backups) and
-  [The one image's database](../run/backups-and-recovery.md#the-one-images-database) show.
+  up and restore it as [The one image's database](../run/backups-and-recovery.md#the-one-images-database) shows.
 
 Moving it to your own database is a restore, and is handled as one
 ([Backups and recovery](../run/backups-and-recovery.md)): stop the container, so the dump holds every write, then dump
@@ -71,7 +70,7 @@ it, restore the dump into your database once the roles exist, and start with the
 
 The three are `NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS`. Only they may connect to the
 database, and only the schema owner creates in it. Create them before the first start, as a superuser with
-[bootstrap-db-roles.sh](/operate/downloads/bootstrap-db-roles.sh) (set `FIATLESS_ALLOW_LOCAL_ROLE_BOOTSTRAP=true`, the
+[bootstrap-db-roles.sh](../../../../deploy/bootstrap-db-roles.sh) (set `FIATLESS_ALLOW_LOCAL_ROLE_BOOTSTRAP=true`, the
 three passwords in `FIATLESS_SCHEMA_OWNER_PASSWORD`, `FIATLESS_RUNTIME_PASSWORD` and `FIATLESS_ADMIN_PASSWORD`, and
 the connection in the usual `PG` variables), or by hand. A managed service's admin is usually no superuser, and the
 script stops at its first `ALTER ROLE` there (`permission denied to alter role`); run this instead, as that admin,
@@ -126,7 +125,7 @@ In the image, `DATABASE_URL` turns its own database off, and the start then refu
 naming what is missing: `DATABASE_URL names your own database: set FIATLESS_MIGRATION_DATABASE_URL too` or `set the
 api's connection too, DATABASE_DSN or DATABASE_HOST and the rest`. It still needs its volume, for the secrets it
 generates. On the production composition each part has its own settings file, and the migrate job takes its URL from
-the deploy inputs ([production.env.reference](/operate/downloads/production.env.reference) lists every line). Each
+the deploy inputs ([production.env.reference](../../../../deploy/production/production.env.reference) lists every line). Each
 password, and each whole URL, can come from a file instead ([Secrets](secrets.md#where-they-go)).
 
 ### TLS {#tls}

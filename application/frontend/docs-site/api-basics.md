@@ -13,7 +13,7 @@ Send `Authorization: Bearer <key>` with every call. A missing or unknown key get
 | `payouts:write` | `createPayout` |
 | `webhooks:manage` | Webhook endpoints and deliveries. Rotating a secret returns the new one, so give this scope only to the service that holds your secrets |
 
-The install loads its keys when it starts. A new or removed key takes effect only after the operator restarts it.
+The install loads its keys when it starts. A new or removed key takes effect only after the operator restarts it ([API keys](./operate/run/access.md#api-keys) says how an operator makes one).
 
 ## Idempotency
 

@@ -26,70 +26,77 @@ neither.
 ## Quick start
 
 Fiatless runs as one image: PostgreSQL, the API and the console in one
-container. No image is published yet, so build it from this repository:
+container, on one volume. No release image is published yet, so build it from
+this checkout first, as [Build the image](#build-the-image) says.
+
+1. Write `fiatless.env`, one `NAME=value` a line with bare values: a fresh
+   testnet-only seed in `ETHEREUM_WALLET_MNEMONIC` and a Sepolia node in
+   `ETHEREUM_NODE_URL`.
+2. Run the image:
+
+   ```sh
+   docker run -d --name fiatless --user 0 --restart unless-stopped --stop-timeout 60 \
+     -p 127.0.0.1:3500:3500 -p 127.0.0.1:8080:8080 \
+     -v fiatless-data:/var/lib/fiatless --env-file fiatless.env fiatless
+   ```
+
+3. Read the first console password, printed once, and sign in at
+   http://127.0.0.1:3500/admin/:
+
+   ```sh
+   docker logs fiatless
+   ```
+
+That password signs in once, to set your own; the sign-in with your own one
+then sets up an authenticator app. The API answers on http://127.0.0.1:8080.
+Both listen on loopback only. The image generates the database passwords, the
+webhook signing key and the console's keys on its volume and never prints them.
+
+Mainnet runs the same steps with `MODE=mainnet` and mainnet nodes.
+[Deploy](application/frontend/docs-site/operate/install/deploy.md#one-image)
+says what each option is for, and how to run real money: the production
+composition with your own PostgreSQL, or the one image on a host nobody else
+uses, after the [launch checklist](application/frontend/docs-site/operate/install/launch-checklist.md).
+
+Then follow the [API quickstart](application/frontend/docs-site/quickstart.md):
+create an address, take a payment, send a payout.
+
+### Build the image
+
+`fiatless` in the steps above is the image this builds from the checkout:
 
 ```sh
 docker build --target omnibus --file application/deploy/Dockerfile --tag fiatless .
 ```
 
-Write a fresh testnet-only seed and a Sepolia node into `fiatless.env`, one
-`NAME=value` a line, values bare: `ETHEREUM_WALLET_MNEMONIC` and
-`ETHEREUM_NODE_URL`. Then run it:
-
-```sh
-docker run -d --name fiatless --user 0 --restart unless-stopped --stop-timeout 60 \
-  -p 127.0.0.1:3500:3500 -p 127.0.0.1:8080:8080 \
-  -v fiatless-data:/var/lib/fiatless --env-file fiatless.env fiatless
-docker logs fiatless
-```
-
-The log prints the first console password once. The console answers on
-http://127.0.0.1:3500/admin/ and the API on http://127.0.0.1:8080, both on
-loopback only. That password signs in once, to set your own; the sign-in with
-your own one then sets up an authenticator app. The image generates the
-database passwords, the webhook signing key and the console's keys on its
-volume and never prints them.
-
-[Deploy](application/frontend/docs-site/operate/install/deploy.md#one-image)
-says what each option is for, and how to run real money: the production
-composition with your own PostgreSQL, or the one image on a host nobody else
-uses.
-
-To work on Fiatless itself, the demo stack builds every part from this
-checkout, on testnet only and with fixed demo credentials, so keep it on your
-machine:
-
-```sh
-docker compose -f application/deploy/local/compose.yml up --build
-```
-
-Then follow the [API quickstart](application/frontend/docs-site/quickstart.md):
-create an address, take a payment, send a payout.
-
 ## Documentation
 
-- [API and webhooks](https://devforth.github.io/fiatless/): the docs site, with the API reference and the
-  webhook events. Its source is [application/frontend/docs-site](application/frontend/docs-site/index.md);
-  `npm ci && npm run dev` there serves it locally.
+- [The docs site](https://devforth.github.io/fiatless/): the API guides and
+  reference, the webhook events, and the operator docs. Its source is
+  [application/frontend/docs-site](application/frontend/docs-site/index.md).
 - [Operator docs](application/frontend/docs-site/operate/index.md): install,
-  run, respond, and the [launch checklist](application/frontend/docs-site/operate/install/launch-checklist.md).
-- [Alerts](application/frontend/docs-site/operate/alerts/index.md) and
-  [Backups and recovery](application/frontend/docs-site/operate/run/backups-and-recovery.md): what each alert means
-  and what to do, and how to back up and restore.
+  connect, run and respond, with the
+  [alerts](application/frontend/docs-site/operate/alerts/index.md) and
+  [backups and recovery](application/frontend/docs-site/operate/run/backups-and-recovery.md).
+- [Architecture](application/frontend/docs-site/operate/architecture/index.md):
+  how money moves through an install, why the money rules live in PostgreSQL,
+  the glossary, and the [known debts and roadmap](application/frontend/docs-site/operate/architecture/known-debts.md).
 - [`.env.example`](.env.example): every setting.
 
 ## Repository
 
 | Path | What |
 |---|---|
-| `application/backend` | Go API, chain scanners, payout lanes, CLI and migrations |
+| `application/backend` | Go API, chain scanners, payout and sweep lanes, CLI and migrations |
 | `application/frontend/admin-app` | The operator console (AdminForth) |
 | `application/frontend/docs-site` | The docs site (VitePress) |
-| `application/deploy` | Dockerfile and Compose files |
-| `docs/runbooks` | Operator runbooks |
+| `application/deploy` | The Dockerfile of the one image, the compose files and the alert rules |
 
-## Security, contributing, license
+[ARCHITECTURE.md](ARCHITECTURE.md) maps the code, and
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to build, test and change it.
+
+## Security and license
 
 - Report a vulnerability privately, as [SECURITY.md](.github/SECURITY.md) says.
-- [CONTRIBUTING.md](CONTRIBUTING.md): tests, family rules and the CI gate.
-- [MIT](LICENSE), Copyright (c) Devforth.io.
+- [MIT](LICENSE), Copyright (c) Devforth.io. [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)
+  names the parts that come from other projects under their own licences.

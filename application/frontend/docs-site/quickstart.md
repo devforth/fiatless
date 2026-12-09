@@ -6,7 +6,7 @@ Give a customer an address, take a payment on it, and send a payout. Each step e
 
 | Variable | Value |
 |---|---|
-| `$FIATLESS_URL` | The install's API origin, from its operator |
+| `$FIATLESS_URL` | The install's API origin, from its operator, or from [your own install](./operate/index.md#quick-start) |
 | `$FIATLESS_KEY` | An API key with `ledger:read`, `wallets:write`, `payouts:write` and `webhooks:manage` |
 | `$WEBHOOK_URL` | An https URL on your server that answers `2xx`; plain http works too, with events sent in clear text |
 

@@ -3,6 +3,7 @@ node_modules/
 /.vitepress/cache/
 /.vitepress/.temp/
 # Written by .vitepress/gen.mjs and only included by pages. The pages it writes (api/, webhooks/events/,
-# operate/reference/) are committed, so GitHub serves what the site does; generated.test.mjs keeps them current.
+# operate/reference/) and openapi.yaml are committed, so GitHub serves what the site does; generated.test.mjs keeps
+# them current.
 /.generated/
 __pycache__/
