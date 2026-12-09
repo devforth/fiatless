@@ -73,7 +73,9 @@ create an address, take a payment, send a payout.
   `npm ci && npm run dev` there serves it locally.
 - [Operator docs](application/frontend/docs-site/operate/index.md): install,
   run, respond, and the [launch checklist](application/frontend/docs-site/operate/install/launch-checklist.md).
-- [Runbooks](docs/runbooks): the alert runbook, backups and recovery.
+- [Alerts](application/frontend/docs-site/operate/alerts/index.md) and
+  [Backups and recovery](application/frontend/docs-site/operate/run/backups-and-recovery.md): what each alert means
+  and what to do, and how to back up and restore.
 - [`.env.example`](.env.example): every setting.
 
 ## Repository

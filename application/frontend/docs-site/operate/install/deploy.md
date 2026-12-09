@@ -81,7 +81,9 @@ docker start fiatless
 ```
 
 The archive holds every secret: keep it as you keep your seeds. To restore it, stop the container, unpack the archive
-into a new volume and run the same image on it:
+into a new volume, create the container on it without starting it, declare the restore, then start it. A copy of a
+stopped volume keeps its database's identity, so the api opens no recovery by itself: `recovery-begin` makes payouts,
+sweeps and new addresses wait until you have checked what the copy does not hold:
 
 ```sh
 docker stop fiatless
@@ -89,10 +91,15 @@ docker volume create fiatless-data-restored
 docker run --rm --user 0 -v fiatless-data-restored:/var/lib/fiatless -v "$PWD":/backup:ro --entrypoint tar <image> \
   -xzf /backup/fiatless-data.tar.gz -C /var/lib/fiatless
 docker rm fiatless
-docker run -d --name fiatless ... -v fiatless-data-restored:/var/lib/fiatless --env-file fiatless.env <image>
+docker create --name fiatless ... -v fiatless-data-restored:/var/lib/fiatless --env-file fiatless.env <image>
+FIATLESS_ENV_FILE=fiatless.env fiatless-cli recovery-begin -recovery-point <the copy's time> \
+  -operator <you> -reason "volume copy of <time>"
+docker start fiatless
 ```
 
-where `...` is the rest of the run line above. Keep the old volume until the restored one is accepted.
+where `...` is the rest of the run line above, without `-d`. Then follow
+[Recovering after a restore](../run/backups-and-recovery.md#recovering-after-a-restore), and keep the old volume until
+the restored one is accepted.
 
 **A dump, running.** A consistent copy of the database alone, taken while it runs; also the way to another PostgreSQL
 major or to your own database:
@@ -401,7 +408,8 @@ window.
 That works while the releases between share the schema. An image older than the schema keeps running but answers
 `/readyz` 503 for as long as it runs (`database schema is at version <N>, ahead of the version <M> this binary
 expects`), while its container stays healthy. Rolling back past a release that added migrations needs the
-pre-upgrade dump, or the pre-upgrade volume copy in the one image: restore it, then run the older image on it. The
+pre-upgrade dump, or the pre-upgrade volume copy in the one image: restore it as [Backups](#backups) says, declaring
+the restore, then run the older image on it. The
 same holds past a release that changed what the database keeps: an image from before block retention, for one, halts
 a network whose node falls behind into heights a newer release pruned.
 

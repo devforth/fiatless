@@ -48,7 +48,8 @@ with `sed`, which would keep the quotes.
 Seeds, node URLs that carry a provider key, API key digests, database passwords and the console's secret come from
 your secret store, rendered into the settings at deploy time, never into a tracked file and never with `-e` on a
 command line, where the host's process list and your shell history keep it. A setting whose name ends in `_URL`,
-`_MNEMONIC`, `_PASSPHRASE`, `_PASSWORD`, `_API_KEY`, `_SECRET`, `_SIGNING_KEY`, `_KEYS_JSON`, `_DSN` or `_TOKEN` can
+`_MNEMONIC`, `_PASSPHRASE`, `_PASSWORD`, `_API_KEY`, `_SECRET`, `_SIGNING_KEY`, `_HMAC_KEY`, `_KEYS_JSON`, `_DSN` or
+`_TOKEN` can
 instead name a file: `NAME_FILE=/run/secrets/<dir>/<file>`. `docker inspect` then shows the path, not the value, no
 quoting rule applies to the file, and a line break at its end is dropped. A setting and its `_FILE` form both set are
 refused. What each secret is, where it goes and how to rotate it is under
