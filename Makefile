@@ -24,9 +24,8 @@ test: ## The whole backend suite, longest packages first; needs Docker
 test-budget: ## The wall-clock budget tests, alone and one at a time, on a quiet host
 	.github/ci/budget-tests.sh
 
-console: ## The console: install, type-check, test and bundle
-	cd application/frontend/admin-app && npm ci && npm run typecheck && npm test && \
-	    node --input-type=module --eval "await (await import('./node_modules/adminforth/commands/bundle.js')).default();"
+console: ## The console: install, lint, type-check, test and bundle
+	cd application/frontend/admin-app && npm ci && npm run lint && npm run typecheck && npm test && npm run bundle
 
 docs: ## The docs site: install, test, check that the generated pages are current, build
 	cd application/frontend/docs-site && npm ci && npm test && python3 -m unittest && npm run gen && \

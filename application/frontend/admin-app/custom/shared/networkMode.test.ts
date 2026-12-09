@@ -15,7 +15,7 @@ import {
   requestedNetworkMode,
 } from "./networkMode.js";
 
-// The catalog internal/constants/db_init.go seeds: a mainnet and a testnet per family.
+// The catalog internal/builtins/seed.go seeds: a mainnet and a testnet per family.
 const CATALOG = [
   { id: "tron-main", network: "MAINNET" },
   { id: "tron-nile", network: "NILE" },

@@ -117,6 +117,9 @@ built, with and without the assistant, so a start installs and builds nothing.
 The production composition and its settings are in
 [Deploy](../docs-site/operate/install/deploy.md).
 
+Running an install, connecting its nodes and answering its alerts: [Operator docs](../docs-site/operate/index.md);
+what the console is and why it reads the database itself: [Architecture](../docs-site/operate/architecture/index.md).
+
 ## Two-factor sign-in
 
 Every account signs in with its password and a code from an authenticator app.

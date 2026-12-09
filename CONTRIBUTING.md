@@ -61,9 +61,11 @@ workflow does; run it on a quiet host before you call a change to code they meas
 either kind the same first line. A logic test that only needs time to pass, or a time-boxed loop to last, takes a clock
 it controls instead (as the lane bursts' `tasks.BurstNow` does) and stays in the ordinary suite.
 
-`make console` installs, type-checks, tests and bundles the console; its [README](application/frontend/admin-app/README.md)
-says how its end-to-end tests run. `make docs` does the same for the docs site, and fails when a generated page is
-stale. `make contract` runs the release contract and proves each of its checks can fail.
+`make console` runs CI's `admin` job in `application/frontend/admin-app`: `npm ci`, `npm run lint` (Prettier, then
+ESLint), `npm run typecheck`, `npm test` and `npm run bundle`. CI's `console-e2e` job runs its four end-to-end scripts
+(`npm run e2e:database`, `npm run e2e:assistant`) and fails on a skip; the console's
+[README](application/frontend/admin-app/README.md#end-to-end-scripts) says what each needs. `make docs` does the same
+for the docs site, and fails when a generated page is stale. `make contract` runs the release contract and proves each of its checks can fail.
 
 ## Generated files
 
