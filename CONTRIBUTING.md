@@ -57,6 +57,13 @@ is the page the site serves. After changing `application/backend/api/*`,
 `application/frontend/docs-site` and commit what it writes; `npm test` there
 fails until you do.
 
+Every 2xx answer of every operation in `fiatless-v1.yaml` and
+`fiatless-operator.yaml`, and every event in `fiatless-v1-webhooks.yaml`,
+carries an example its schema takes, taken from a real answer with its random
+ids replaced by the examples' story: an id names the same network, asset,
+customer address, payout or transaction, with the same code, network and
+`external_id`, wherever it appears. `TestDocsExamples` checks both.
+
 ## Where each check runs
 
 - `.github/workflows/ci.yml` runs on every push to `main` and every pull
@@ -77,6 +84,12 @@ fails until you do.
   high or critical advisory.
 - `.github/workflows/budget.yml` runs the budget tests nightly, by hand and
   from a release.
+- `.github/workflows/release.yml` runs on a version tag `vMAJOR.MINOR.PATCH`
+  and by hand: every job of `ci.yml`, `security.yml` and `budget.yml`, then
+  the image built for linux/amd64 and linux/arm64, each started and scanned on
+  a runner of its own platform; a tag publishes it on Docker Hub with each
+  platform's SBOM and provenance and an attestation of the index, a run by
+  hand publishes nothing.
 - Dependabot security updates, CodeQL's default setup, secret scanning with
   push protection and private vulnerability reporting are repository
   settings, not files here. A CodeQL workflow file would conflict with the
