@@ -61,6 +61,7 @@ var openAPIOperationBodies = map[string]openAPIBodies{
 	"listAssets":       {responses: map[string]any{"200": pageEnvelope[assetResponse]{}}},
 	"listRates":        {responses: map[string]any{"200": ratesResponse{}}},
 	"listCoins":        {responses: map[string]any{"200": coins.CoinsResponse{}}},
+	"getKey":           {responses: map[string]any{"200": keyResponse{}}},
 	"createWallet":     {request: createWalletRequest{}, responses: map[string]any{"200": walletResponse{}, "201": walletResponse{}}},
 	"listWallets":      {responses: map[string]any{"200": pageEnvelope[walletResponse]{}}},
 	"getWallet":        {responses: map[string]any{"200": walletResponse{}}},

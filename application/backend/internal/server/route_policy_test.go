@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -37,8 +38,8 @@ func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
 		seen[key]++
 	}
 
-	if len(apiRoutePolicies) != 62 {
-		t.Fatalf("policy count = %d, want 62", len(apiRoutePolicies))
+	if len(apiRoutePolicies) != 63 {
+		t.Fatalf("policy count = %d, want 63", len(apiRoutePolicies))
 	}
 	for key := range apiRoutePolicies {
 		if seen[key] != 1 {
@@ -53,8 +54,57 @@ func TestRoutePolicyDefinitionsHaveNoDuplicateOrEmptyEntries(t *testing.T) {
 		t.Fatalf("built %d policies from %d definitions", len(policies), len(apiRoutePolicyDefinitions))
 	}
 	for key, scopes := range policies {
-		if !strings.HasPrefix(key.path, "/api/v1/") || key.method == "" || len(scopes) == 0 {
+		// Only the calling key's own read needs no scope.
+		open := key == routePolicyKey{method: http.MethodGet, path: "/api/v1/key"}
+		if !strings.HasPrefix(key.path, "/api/v1/") || key.method == "" || (len(scopes) == 0) != open {
 			t.Errorf("invalid policy: %#v => %v", key, scopes)
+		}
+	}
+}
+
+// Any valid key reads its own id and scopes, one holding only admin:sweep too; no key and a wrong one read nothing.
+func TestEveryValidKeyReadsItsOwnScopes(t *testing.T) {
+	digest := func(secret string) string {
+		sum := sha256.Sum256([]byte(secret))
+		return hex.EncodeToString(sum[:])
+	}
+	keysJSON := fmt.Sprintf(`[{"id":"sweeper","sha256":"%s","scopes":["admin:sweep"]},`+
+		`{"id":"console","sha256":"%s","scopes":["wallets:write","ledger:read","admin:chains"]}]`,
+		digest("sweep-secret"), digest("console-secret"))
+	router := newRouter(&app.App{Config: &config.Config{APIAuth: config.APIAuthConfig{KeysJSON: keysJSON}}},
+		publicapi.NewHandler(nil, testWebhookConfig))
+	for _, tc := range []struct {
+		secret string
+		status int
+		id     string
+		scopes []string
+	}{
+		{"sweep-secret", http.StatusOK, "sweeper", []string{"admin:sweep"}},
+		{"console-secret", http.StatusOK, "console", []string{"admin:chains", "ledger:read", "wallets:write"}},
+		{"", http.StatusUnauthorized, "", nil},
+		{"wrong-secret", http.StatusUnauthorized, "", nil},
+	} {
+		request := httptest.NewRequest(http.MethodGet, "/api/v1/key", nil)
+		if tc.secret != "" {
+			request.Header.Set("Authorization", "Bearer "+tc.secret)
+		}
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		if response.Code != tc.status {
+			t.Fatalf("%q: status %d, want %d; body=%s", tc.secret, response.Code, tc.status, response.Body.String())
+		}
+		if tc.status != http.StatusOK {
+			continue
+		}
+		var body struct {
+			ID     string   `json:"id"`
+			Scopes []string `json:"scopes"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if body.ID != tc.id || !slices.Equal(body.Scopes, tc.scopes) {
+			t.Errorf("%q read %+v, want id %s and scopes %v", tc.secret, body, tc.id, tc.scopes)
 		}
 	}
 }

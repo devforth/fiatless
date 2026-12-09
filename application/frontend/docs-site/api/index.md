@@ -30,3 +30,4 @@ Every operation, with the scope its key needs. The whole contract, events includ
 | [`listWebhookDeliveries`](webhooks.md#listwebhookdeliveries) | `GET /api/v1/webhook-deliveries` | `webhooks:manage` |
 | [`getWebhookDelivery`](webhooks.md#getwebhookdelivery) | `GET /api/v1/webhook-deliveries/{id}` | `webhooks:manage` |
 | [`replayWebhookDelivery`](webhooks.md#replaywebhookdelivery) | `POST /api/v1/webhook-deliveries/{id}/replay` | `webhooks:manage` |
+| [`getKey`](keys.md#getkey) | `GET /api/v1/key` | any key |

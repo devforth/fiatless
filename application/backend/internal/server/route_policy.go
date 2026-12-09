@@ -18,8 +18,12 @@ type routePolicyDefinition struct {
 	scopes []apiauth.Scope
 }
 
+// anyKey admits every valid key and needs no scope: GET /api/v1/key alone, which says what the calling key holds.
+var anyKey = []apiauth.Scope{}
+
 // Exhaustive: a registered /api/v1 route without an entry fails closed.
 var apiRoutePolicyDefinitions = []routePolicyDefinition{
+	{http.MethodGet, "/api/v1/key", anyKey},
 	{http.MethodGet, "/api/v1/networks", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/assets", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/rates", []apiauth.Scope{apiauth.ScopeLedgerRead}},
@@ -103,7 +107,7 @@ func mustBuildRoutePolicies(definitions []routePolicyDefinition) map[routePolicy
 		if _, duplicate := policies[key]; duplicate {
 			panic(fmt.Sprintf("duplicate API route policy for %s %s", key.method, key.path))
 		}
-		if len(definition.scopes) == 0 {
+		if definition.scopes == nil {
 			panic(fmt.Sprintf("API route policy has no scopes for %s %s", key.method, key.path))
 		}
 		policies[key] = append([]apiauth.Scope(nil), definition.scopes...)

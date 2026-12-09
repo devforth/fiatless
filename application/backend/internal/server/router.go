@@ -66,6 +66,7 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 		rateStore = a.Rates
 	}
 	publicapi.NewRatesHandler(rateStore, a.Config.Rates.Policy(), a.Config.Rates.Enabled).Register(router)
+	publicapi.KeyHandler{}.Register(router)
 	// Here, not with the health probes, so the route-policy walk covers it.
 	metrics := newMetricsCollector(appDatabase(a), a.Scheduler, newReadinessProbe(a))
 	metrics.kept.passes = true

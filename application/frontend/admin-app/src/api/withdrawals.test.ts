@@ -155,6 +155,7 @@ test("the withdrawal routes sit under the console prefix, and only the money rou
   const c = consoleWith();
   assert.deepEqual(c.routes.map((r) => `${r.method} ${r.path}`).sort(), [
     `GET ${CONSOLE_API_BASE}/withdrawals/:id/shortfall`,
+    `GET ${CONSOLE_API_BASE}/withdrawals/access`,
     `GET ${CONSOLE_API_BASE}/withdrawals/destination-check`,
     `GET ${CONSOLE_API_BASE}/withdrawals/fee-estimate`,
     `GET ${CONSOLE_API_BASE}/withdrawals/options`,
@@ -181,6 +182,33 @@ test("the withdrawal routes sit under the console prefix, and only the money rou
     `${REFERENCE_READ} alone lists what a payout can use`,
   );
   assert.deepEqual(c.queries, [], "a refused read reached the database");
+});
+
+test("the access read asks the api for the console's own key and answers only whether it creates payouts", async () => {
+  const withScopes = (scopes: string[]) =>
+    consoleWith({
+      backend: () =>
+        new Response(JSON.stringify({ id: "fiatless-console", scopes }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    });
+  const access = (c: ReturnType<typeof consoleWith>) => c.routes.find((r) => r.path.endsWith("/withdrawals/access"))!;
+
+  const without = withScopes(["admin:chains", "admin:sweep", "ledger:read", "wallets:write", "webhooks:manage"]);
+  assert.deepEqual((await call(without, access(without), { adminUser: humanSession })).body, {
+    creates_payouts: false,
+  });
+  assert.deepEqual(
+    without.requests.map((r) => `${r.method} ${r.url}`),
+    ["GET http://localhost:8080/api/v1/key"],
+  );
+  const holding = withScopes(["admin:chains", "ledger:read", "payouts:write"]);
+  assert.deepEqual((await call(holding, access(holding), { adminUser: humanSession })).body, { creates_payouts: true });
+
+  const refused = withScopes(["payouts:write"]);
+  assert.equal((await call(refused, access(refused), { adminUser: catalogReader })).status, 403);
+  assert.deepEqual(refused.requests, [], "a role without custom:withdrawals.create still asked the api");
 });
 
 test("evidence is written before the backend is called and carries every field", async () => {

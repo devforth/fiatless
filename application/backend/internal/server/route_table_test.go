@@ -52,6 +52,7 @@ func TestRouteTable(t *testing.T) {
 		echoesID     bool   // X-Request-ID comes back: the middleware ran
 	}
 	unauthenticated := []row{
+		{method: "GET", path: "/api/v1/key", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/networks", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/assets", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/rates", status: 401, want: public401},
@@ -137,6 +138,8 @@ func TestRouteTable(t *testing.T) {
 
 		{method: "GET", path: "/api/v1/coins", secret: "not-a-key", status: 401, want: public401, echoesID: true},
 		{method: "GET", path: "/api/v1/admin/metrics", secret: readOnly, status: 403, want: public403, echoesID: true},
+		// Any valid key reads its own scopes, one that may only manage webhooks too.
+		{method: "GET", path: "/api/v1/key", secret: hooksOnly, status: 200, want: `{"id":"hooks","scopes":["webhooks:manage"]}`, echoesID: true},
 		// Every operator door sits under /admin: the old paths answer nothing.
 		{method: "GET", path: "/api/v1/metrics", secret: allScopes, status: 404},
 		{method: "POST", path: "/api/v1/treasury/counts", secret: allScopes, status: 404},

@@ -48,6 +48,16 @@ to your keys itself, with `ledger:read`, `wallets:write`, `webhooks:manage`, `ad
 set nothing. Under the production composition, mint it as above, put the key in the console's `FIATLESS_API_KEY` and
 its digest, with those five scopes, in `API_AUTH_KEYS_JSON`.
 
+That key holds no `payouts:write`, so your backend requests payouts and the console approves them. The console asks
+the api what its key holds (`GET /api/v1/key`, which any valid key may call): without `payouts:write`, **Payouts**
+shows no **New payout** and says that this console cannot create payouts.
+
+To create payouts from the console too, give it a key of your own that holds `payouts:write` beside those five: mint
+it as above, put the key in the console's `FIATLESS_API_KEY` and its digest, with the six scopes, in
+`API_AUTH_KEYS_JSON`, then recreate the api and the console. With `FIATLESS_API_KEY` set, the one image adds no key of
+its own. Weigh what that costs first: `admin:chains` also changes payout approval, so one console key could then both
+switch approval off and request a payout to any address.
+
 ## Console accounts {#console-accounts}
 
 ### First sign-in {#first-sign-in}

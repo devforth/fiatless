@@ -20,6 +20,7 @@ import { CATALOG_ASSETS_SQL, CATALOG_NETWORKS_SQL } from "./catalog.js";
 import {
   createPayout,
   estimatePayoutFee,
+  ownKey,
   payoutWaitingReason,
   runningAssets,
   send,
@@ -146,6 +147,14 @@ export function initWithdrawalsApi(app: express.Application, admin: AdminForth, 
         res.status(503).json({ error: "The payout's shortfall is unavailable" });
       }
     },
+  });
+
+  // Whether this console's own API key may create payouts, before a page offers a form the backend would refuse.
+  route(app, admin, {
+    method: "get",
+    path: "/withdrawals/access",
+    key: "custom:withdrawals.create",
+    handle: async ({ res }) => send(res, await ownKey()),
   });
 
   route(app, admin, {

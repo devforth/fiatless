@@ -2,7 +2,8 @@
   <main class="console-page">
     <div class="console-stack">
       <p v-if="!mayCreate" class="s-card s-muted payout-ask">Ask an admin to send payouts</p>
-      <template v-else>
+      <PayoutKeyLine v-else-if="keyCannot" class="s-card payout-ask" />
+      <template v-else-if="keyChecked">
         <LiveUpdates v-if="step === 'form'" :topics="['balances']" @change="readAvailable(true)" />
 
         <section v-if="step === 'form'" aria-labelledby="payout-form" class="s-card overflow-hidden">
@@ -350,6 +351,7 @@ import { useCoreStore } from "@/stores/core";
 import ChainDot from "../components/ChainDot.vue";
 import LiveUpdates from "../components/LiveUpdates.vue";
 import ProgressDots from "../components/ProgressDots.vue";
+import PayoutKeyLine from "../components/PayoutKeyLine.vue";
 import Segmented from "../components/Segmented.vue";
 import { can } from "../shared/can";
 import { canonicalExactDecimal, formatAssetAmount, isPositiveExactDecimal } from "../shared/exactDecimal";
@@ -376,11 +378,15 @@ import {
 } from "../shared/withdrawalForm";
 import { payoutDots } from "../shared/withdrawalState";
 import { consoleGet, consoleReply } from "../shared/api";
+import { keyCreatesPayouts } from "../shared/payoutKey";
 
 const core = useCoreStore();
 // The route and the backend enforce the same keys; these only decide rendering.
 const mayCreate = computed(() => can(core.adminUser, "custom:withdrawals.create"));
 const mayReadBalance = computed(() => can(core.adminUser, "custom:balances.read"));
+// The backend's word on this console's own key: no form it would refuse (GET /withdrawals/access, or a create's 403).
+const keyChecked = ref(false);
+const keyCannot = ref(false);
 
 type Step = "form" | "review" | "done" | "unknown";
 const step = ref<Step>("form");
@@ -608,6 +614,8 @@ async function send() {
     void show("done");
   } else if (outcome.kind === "unknown") {
     void show("unknown");
+  } else if (outcome.kind === "key") {
+    keyCannot.value = true;
   } else {
     // Refused: nothing was queued; the operator reads the backend's words and may go back.
     failure.value = outcome.message;
@@ -625,6 +633,10 @@ const live = computed(() => {
 
 onMounted(async () => {
   if (!mayCreate.value) return;
+  const access = await consoleReply("GET", "/withdrawals/access").catch(() => null);
+  keyCannot.value = !keyCreatesPayouts(access?.ok ?? false, access?.body ?? null);
+  keyChecked.value = true;
+  if (keyCannot.value) return;
   try {
     const body = await consoleGet<{ assets?: unknown } | null>("/withdrawals/options");
     if (!Array.isArray(body?.assets)) throw new Error("The backend listed no assets.");

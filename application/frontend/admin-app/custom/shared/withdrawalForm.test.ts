@@ -243,6 +243,14 @@ test("a send with no answer, or a lost backend, is unknown; a refusal is the bac
   assert.equal((await sendPayout(sent)).kind, "unknown");
   answer(422, { error: { code: "asset_unavailable", message: "asset is not enabled" } });
   assert.deepEqual(await sendPayout(sent), { kind: "refused", message: "asset is not enabled (asset_unavailable)" });
+  // The backend refusing the console's own key is no refusal of this payout: New payout says what the key lacks.
+  answer(403, { error: { code: "permission_denied", message: "permission denied" } });
+  assert.deepEqual(await sendPayout(sent), { kind: "key" });
+  answer(403, { error: "Your role does not hold custom:withdrawals.create" });
+  assert.deepEqual(await sendPayout(sent), {
+    kind: "refused",
+    message: "Your role does not hold custom:withdrawals.create",
+  });
   answer(202, { id: "c17401b0-2256-438c-b9fd-4b860c9216a7", status: "queued" });
   assert.deepEqual(await sendPayout(sent), {
     kind: "done",

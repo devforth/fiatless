@@ -34,6 +34,7 @@ export const OPERATIONS = {
   listRates: { method: "GET", path: "/rates" },
   setRateSourceState: { method: "POST", path: "/admin/rates/sources" },
   listBalances: { method: "GET", path: "/balances" },
+  getKey: { method: "GET", path: "/key" },
   createPayout: { method: "POST", path: "/payouts" },
   getPayout: { method: "GET", path: "/payouts/{id}" },
   estimatePayoutFee: { method: "GET", path: "/admin/payouts/fee-estimate" },
@@ -208,6 +209,12 @@ export function treasuryOf(body: Json): { networks: TreasuryNetwork[] } {
 /** A landed Count: what it credited (0 for a start). */
 export function countOf(body: Json): { gap: string } {
   return { gap: String(body?.gap ?? "") };
+}
+
+/** What the console's own key may do that a page asks: create payouts (payouts:write). */
+export function keyOf(body: Json): { creates_payouts: boolean } {
+  if (!Array.isArray(body?.scopes)) throw new Error("the backend named no scopes");
+  return { creates_payouts: body.scopes.includes("payouts:write") };
 }
 
 /** A queued payout: its id and status. */
@@ -396,6 +403,7 @@ export const READERS = {
   listRates: ratesOf,
   setRateSourceState: doneOf,
   listBalances: balancesOf,
+  getKey: keyOf,
   createPayout: payoutOf,
   getPayout: payoutWaitOf,
   estimatePayoutFee: payoutFeeOf,
@@ -556,6 +564,8 @@ export const createCoin = (body: Body) => call("createCoin", { body });
 export const addEVMNetwork = (body: Body) => call("addEVMNetwork", { body });
 
 export const rates = () => call("listRates");
+
+export const ownKey = () => call("getKey");
 
 export const setRateSourceState = (command: Body) => call("setRateSourceState", { body: rateSourceRequest(command) });
 

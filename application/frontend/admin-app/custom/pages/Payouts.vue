@@ -22,7 +22,7 @@
           :done="sends.held ? 'Sends released' : 'Sends held'"
           @done="readSends"
         />
-        <RouterLink v-if="mayCreate" to="/resource/withdrawals/create" class="s-btn payouts-new">
+        <RouterLink v-if="mayCreate && createsPayouts" to="/resource/withdrawals/create" class="s-btn payouts-new">
           <svg
             width="16"
             height="16"
@@ -41,6 +41,7 @@
       </template>
     </PageHeader>
     <div class="console-stack">
+      <PayoutKeyLine v-if="mayCreate && createsPayouts === false" />
       <p v-if="sends?.held" role="status" class="m-0 flex flex-wrap items-center gap-2">
         <StatusMark tone="warn" word="Sends on hold" strong />
         <span>{{ heldLine }}</span>
@@ -323,6 +324,7 @@ import ChainDot from "../components/ChainDot.vue";
 import CopyValue from "../components/CopyValue.vue";
 import LiveUpdates from "../components/LiveUpdates.vue";
 import PageHeader from "../components/PageHeader.vue";
+import PayoutKeyLine from "../components/PayoutKeyLine.vue";
 import ReasonDoor from "../components/ReasonDoor.vue";
 import Segmented from "../components/Segmented.vue";
 import StatusMark from "../components/StatusMark.vue";
@@ -344,7 +346,8 @@ import {
 import { consoleCatalog } from "../lib/catalogData";
 import { HOLD_SENDS_DOOR, type PayoutSends } from "../shared/consoleDoors";
 import { formatConsoleDateTime } from "../shared/consoleDate";
-import { consoleGet } from "../shared/api";
+import { consoleGet, consoleReply } from "../shared/api";
+import { keyCreatesPayouts } from "../shared/payoutKey";
 
 const core = useCoreStore();
 const route = useRoute();
@@ -353,6 +356,8 @@ const mayCreate = computed(() => can(core.adminUser, "custom:withdrawals.create"
 const mayOpen = computed(() => can(core.adminUser, "withdrawals:show"));
 const mayHold = computed(() => can(core.adminUser, HOLD_SENDS_DOOR));
 const canReadDestination = computed(() => can(core.adminUser, "field:withdrawals.destination_address"));
+// Whether this console's key may create payouts: New payout shows once the backend says it may (or cannot say).
+const createsPayouts = ref<boolean | null>(null);
 
 const HOLD_NOTE =
   "No payout, sweep or gas top-up is sent until you release them; payouts still queue. One being signed finishes its send. For a backup or a drill.";
@@ -480,6 +485,12 @@ watch(query, () => void load());
 onMounted(async () => {
   void load();
   void readSends();
+  if (mayCreate.value) {
+    consoleReply("GET", "/withdrawals/access").then(
+      (reply) => (createsPayouts.value = keyCreatesPayouts(reply.ok, reply.body)),
+      () => (createsPayouts.value = true),
+    );
+  }
   if (!can(core.adminUser, "custom:reference.read")) return;
   try {
     networks.value = (await consoleCatalog(core.adminUser)).networks

@@ -34,6 +34,8 @@ tags:
     description: Payouts from your treasury.
   - name: Webhooks
     description: Events signed as Standard Webhooks defines, sent to your endpoints.
+  - name: Keys
+    description: The API key that signs a call.
 
 paths:
   /networks:
@@ -1730,6 +1732,36 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /key:
+    get:
+      operationId: getKey
+      tags: [Keys]
+      summary: Read the calling key
+      description: |
+        Returns the id and the scopes of the key that signs this request. Any
+        valid key reads its own, whatever its scopes, so a client learns what it
+        may call before it calls it.
+      x-required-scopes: []
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+      responses:
+        '200':
+          description: The calling key.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Key'
+              example:
+                id: merchant-backend
+                scopes: [ledger:read, payouts:write, wallets:write, webhooks:manage]
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
 components:
   securitySchemes:
     BearerAuth:
@@ -1975,6 +2007,21 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
   schemas:
+    Key:
+      type: object
+      additionalProperties: false
+      required: [id, scopes]
+      properties:
+        id:
+          type: string
+          description: The key's id in the install's key list, which the audit trail names.
+        scopes:
+          type: array
+          description: Every scope the key holds, in alphabetical order.
+          items:
+            type: string
+            enum: [admin:chains, admin:metrics, admin:sweep, ledger:read, payouts:write, wallets:write, webhooks:manage]
+
     RateCoinCode:
       type: string
       minLength: 1

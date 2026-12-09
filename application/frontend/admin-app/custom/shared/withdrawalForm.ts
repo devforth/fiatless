@@ -1,6 +1,7 @@
 // Shared by the route (the trust boundary) and the New payout page. Chain rules stay in the backend, whose refusal is shown verbatim.
 import { networkTitle } from "./chainHue.js";
 import { consoleReply, errorMessageOf, type Reply } from "./api.js";
+import { keyRefused } from "./payoutKey.js";
 
 export { errorMessageOf };
 import {
@@ -263,7 +264,9 @@ export function reviewWarnings(input: {
 export type SendOutcome =
   | { kind: "done"; id: string; status: string }
   | { kind: "unknown"; message: string }
-  | { kind: "refused"; message: string };
+  | { kind: "refused"; message: string }
+  // The backend refused the console's own API key, which holds no payouts:write: nothing was queued.
+  | { kind: "key" };
 
 // No answer, or a backend lost mid-call (502/504), may have queued it: only a retry of this same submission may follow.
 export async function sendPayout(submission: WithdrawalSubmission): Promise<SendOutcome> {
@@ -275,6 +278,7 @@ export async function sendPayout(submission: WithdrawalSubmission): Promise<Send
   }
   if (reply.status === 502 || reply.status === 504)
     return { kind: "unknown", message: errorMessageOf(reply.body, reply.status) };
+  if (keyRefused(reply.status, reply.body)) return { kind: "key" };
   if (!reply.ok) return { kind: "refused", message: errorMessageOf(reply.body, reply.status) };
   const payload = reply.body as { id?: unknown; status?: unknown } | null;
   return { kind: "done", id: String(payload?.id ?? ""), status: String(payload?.status ?? "") };

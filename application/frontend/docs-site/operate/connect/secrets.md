@@ -22,7 +22,7 @@ on the volume`. Later starts reuse the files. Where a setting names the secret, 
 | `admin-password` | `fiatless_admin`'s password | The image runs its own database | root, which hands it to the console in its `DATABASE_URL` |
 | `webhook-signing-key` | `WEBHOOK_SIGNING_KEY`, from which every webhook endpoint's secret derives | `WEBHOOK_SIGNING_KEY` is unset | `fiatless` |
 | `adminforth-secret` | `ADMINFORTH_SECRET`, which signs the console's sessions | `ADMINFORTH_SECRET` is unset | `fiatless-console`, the console's user |
-| `console-api-key` | The console's key to the api, which the api takes with `ledger:read`, `wallets:write`, `webhooks:manage`, `admin:sweep` and `admin:chains`. Not `payouts:write`: the console's **New payout** is refused until you give it a key of your own that holds it. | `FIATLESS_API_KEY` is unset | `fiatless-console`; its digest, `console-api-key.sha256`, by `fiatless` |
+| `console-api-key` | The console's key to the api, which the api takes with `ledger:read`, `wallets:write`, `webhooks:manage`, `admin:sweep` and `admin:chains`. Not `payouts:write`: the console offers no **New payout**, and says so, until you give it a key of your own that holds it ([The console's own key](../run/access.md#console-key)). | `FIATLESS_API_KEY` is unset | `fiatless-console`; its digest, `console-api-key.sha256`, by `fiatless` |
 
 Each file is mode 0400 and belongs to the one user that reads it, and the directory, root's, lists nothing to them.
 The api, which also holds your seeds, is not dumpable: not even its own user can read its memory or environment. Root

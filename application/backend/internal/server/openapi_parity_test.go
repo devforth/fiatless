@@ -47,7 +47,8 @@ type openAPIDocument struct {
 		URL string `yaml:"url"`
 	} `yaml:"servers"`
 	Paths map[string]map[string]struct {
-		Scopes []string `yaml:"x-required-scopes"`
+		// Absent is an error; [] is a call any valid key makes (GET /key).
+		Scopes *[]string `yaml:"x-required-scopes"`
 	} `yaml:"paths"`
 }
 
@@ -153,12 +154,12 @@ func fileOperations(t *testing.T, file string) map[string]documentedOperation {
 	operations := make(map[string]documentedOperation)
 	for path, methods := range document.Paths {
 		for method, operation := range methods {
-			if len(operation.Scopes) == 0 {
+			if operation.Scopes == nil {
 				t.Errorf("%s: %s %s declares no x-required-scopes", file, method, path)
 				continue
 			}
 			operations[strings.ToUpper(method)+" "+prefix+path] = documentedOperation{
-				file: file, scopes: joinScopes(toScopes(operation.Scopes)),
+				file: file, scopes: joinScopes(toScopes(*operation.Scopes)),
 			}
 		}
 	}
@@ -207,7 +208,15 @@ func TestDocumentedAuthErrorsMatchTheSpec(t *testing.T) {
 			if slices.Contains(operation.scopes, string(apiauth.ScopeAdminSweep)) {
 				forbidden = parityMerchantSecret
 			}
-			for _, tc := range []struct{ status, secret string }{{"401", ""}, {"403", forbidden}} {
+			cases := []struct{ status, secret string }{{"401", ""}, {"403", forbidden}}
+			// A call any valid key makes has no 403 to document.
+			if len(operation.scopes) == 0 {
+				if _, documented := operation.responses["403"]; documented {
+					t.Errorf("%s: %s documents a 403, but any valid key may call it", file, operation.name)
+				}
+				cases = cases[:1]
+			}
+			for _, tc := range cases {
 				for _, router := range routers {
 					request := httptest.NewRequest(operation.method, operation.target, nil)
 					if tc.secret != "" {

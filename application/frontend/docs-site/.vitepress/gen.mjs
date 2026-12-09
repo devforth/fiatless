@@ -268,7 +268,7 @@ function operation(doc, op, ctx, level = 2) {
     [
       code(op.operationId),
       code(`${op.method.toUpperCase()} ${ctx.base}${op.path}`),
-      ...(scopes.length ? [`scope ${scopes.map(code).join(', ')}`] : []),
+      scopes.length ? `scope ${scopes.map(code).join(', ')}` : 'any key',
       ...(op['x-testnet-only'] ? ['testnet only'] : []),
     ].join(' · '),
     '',
@@ -306,7 +306,7 @@ function indexPage(pages, ctx) {
     page.ops.map((op) => [
       `[${code(op.operationId)}](${apiLink(page, op)})`,
       code(`${op.method.toUpperCase()} ${ctx.base}${op.path}`),
-      (op['x-required-scopes'] ?? []).map(code).join(', '),
+      (op['x-required-scopes'] ?? []).map(code).join(', ') || 'any key',
     ]),
   )
   return [
@@ -354,7 +354,7 @@ function httpPage(spec) {
     page.ops.map((op) => [
       `[${code(op.operationId)}](#${anchorOf(op.operationId)})`,
       code(`${op.method.toUpperCase()} ${ctx.base}${op.path}`),
-      (op['x-required-scopes'] ?? []).map(code).join(', '),
+      (op['x-required-scopes'] ?? []).map(code).join(', ') || 'any key',
     ]),
   )
   const out = [frontmatter('HTTP API'), '# HTTP API', '', prose(sentence(spec.info?.summary ?? '')), '', table(rows, ['Operation', 'Request', 'Scope']), '']
