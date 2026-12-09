@@ -435,7 +435,7 @@
             "flags": [
               {
                 "flag": "-database <url>",
-                "meaning": "the schema owner's PostgreSQL URL; keep its password in a passfile"
+                "meaning": "the schema owner's PostgreSQL URL, with sslmode=verify-full or a unix socket; keep its password in a passfile"
               },
               {
                 "flag": "-path <dir>",

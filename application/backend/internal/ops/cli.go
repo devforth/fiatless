@@ -312,8 +312,9 @@ The schema, as the schema owner: the deploy's migrate job runs this.
                binary is left as it is. After the flags: up (the default),
                down <n> or down -all (proofs and development; production
                moves forward), force <version>, or version.
-               -database <url>      the schema owner's PostgreSQL URL; keep
-                                    its password in a passfile
+               -database <url>      the schema owner's PostgreSQL URL, with
+                                    sslmode=verify-full or a unix socket;
+                                    keep its password in a passfile
                -path <dir>          a migrations directory to apply in place
                                     of the one this binary was built with
 
