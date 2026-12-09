@@ -48,6 +48,25 @@ curl -sS "$FIATLESS_URL/api/v1/webhook-endpoints" \
 | `data[].updated_at` | date-time | Moves on each change, a rotation and a disable included. |
 | `next_cursor` | string or null | Pass it back as `cursor` for the next page; null on the last page. |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "data": [
+    {
+      "id": "0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f",
+      "url": "https://example.com/fiatless/events",
+      "description": "Order service",
+      "status": "active",
+      "events": null,
+      "created_at": "2026-12-09T07:41:51.577235Z",
+      "updated_at": "2026-12-09T07:41:51.577235Z"
+    }
+  ],
+  "next_cursor": null
+}
+```
+
 ## Register webhook endpoint {#registerwebhookendpoint}
 
 `registerWebhookEndpoint` · `POST /api/v1/webhook-endpoints` · scope `webhooks:manage`
@@ -122,6 +141,20 @@ JSON
 | `created_at` | date-time |  |
 | `updated_at` | date-time | Moves on each change, a rotation and a disable included. |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "id": "0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f",
+  "url": "https://example.com/fiatless/events",
+  "description": "Order service",
+  "status": "active",
+  "events": null,
+  "created_at": "2026-12-09T07:41:51.577235Z",
+  "updated_at": "2026-12-09T07:41:51.577235Z"
+}
+```
+
 ## Update webhook endpoint {#updatewebhookendpoint}
 
 `updateWebhookEndpoint` · `POST /api/v1/webhook-endpoints/{id}` · scope `webhooks:manage`
@@ -178,6 +211,29 @@ JSON
 | `created_at` | date-time |  |
 | `updated_at` | date-time | Moves on each change, a rotation and a disable included. |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "id": "0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f",
+  "url": "https://example.com/fiatless/events",
+  "description": "Order service",
+  "status": "active",
+  "events": [
+    "transaction.detected",
+    "transaction.confirmed",
+    "transaction.reverted",
+    "payout.needs_approval",
+    "payout.queued",
+    "payout.broadcast",
+    "payout.confirmed",
+    "payout.failed"
+  ],
+  "created_at": "2026-12-09T07:41:51.577235Z",
+  "updated_at": "2026-12-09T07:41:54.937222Z"
+}
+```
+
 ## Disable webhook endpoint {#disablewebhookendpoint}
 
 `disableWebhookEndpoint` · `POST /api/v1/webhook-endpoints/{id}/disable` · scope `webhooks:manage`
@@ -221,6 +277,29 @@ curl -sS -X POST "$FIATLESS_URL/api/v1/webhook-endpoints/$WEBHOOK_ENDPOINT_ID/di
 | `events` | enum[] or null | One of `wallet.deposit_credited`, `wallet.deposit_credit_reversed`, `transaction.detected`, `transaction.confirmed`, `transaction.reverted`, `payout.needs_approval`, `payout.queued`, `payout.broadcast`, `payout.confirming`, `payout.confirmed`, `payout.failed`, `payout.reorg_detected`, `payout.reorg_resolved`. |
 | `created_at` | date-time |  |
 | `updated_at` | date-time | Moves on each change, a rotation and a disable included. |
+
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "id": "0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f",
+  "url": "https://example.com/fiatless/events",
+  "description": "Order service",
+  "status": "disabled",
+  "events": [
+    "transaction.detected",
+    "transaction.confirmed",
+    "transaction.reverted",
+    "payout.needs_approval",
+    "payout.queued",
+    "payout.broadcast",
+    "payout.confirmed",
+    "payout.failed"
+  ],
+  "created_at": "2026-12-09T07:41:51.577235Z",
+  "updated_at": "2026-12-09T07:41:54.975227Z"
+}
+```
 
 ## Rotate endpoint secret {#rotatewebhookendpointsecret}
 
@@ -267,6 +346,30 @@ curl -sS -X POST "$FIATLESS_URL/api/v1/webhook-endpoints/$WEBHOOK_ENDPOINT_ID/ro
 | `created_at` | date-time |  |
 | `updated_at` | date-time | Moves on each change, a rotation and a disable included. |
 | `secret` | string | Signs every event sent to this endpoint, as Standard Webhooks defines: `whsec_` and the base64 of the 32 key bytes, so the official libraries take it as it is. Only the registration that creates the endpoint and a rotation return it: the install derives it and never stores it. |
+
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "id": "0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f",
+  "url": "https://example.com/fiatless/events",
+  "description": "Order service",
+  "status": "active",
+  "events": [
+    "transaction.detected",
+    "transaction.confirmed",
+    "transaction.reverted",
+    "payout.needs_approval",
+    "payout.queued",
+    "payout.broadcast",
+    "payout.confirmed",
+    "payout.failed"
+  ],
+  "created_at": "2026-12-09T07:41:51.577235Z",
+  "updated_at": "2026-12-09T07:41:54.957627Z",
+  "secret": "whsec_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+}
+```
 
 ## Send test event {#sendwebhooktestevent}
 
@@ -322,6 +425,30 @@ curl -sS -X POST "$FIATLESS_URL/api/v1/webhook-endpoints/$WEBHOOK_ENDPOINT_ID/te
 | `replayed_from_delivery_id` | uuid or null | The delivery this replay came from, which is never changed; null on a first delivery. |
 | `created_at` | date-time |  |
 | `updated_at` | date-time |  |
+
+<p class="fl-caption">Example · 201 Created</p>
+
+```json
+{
+  "id": "7380d7e1-6292-5503-a55b-d2c27400f7f6",
+  "endpoint_id": "0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f",
+  "status": "pending",
+  "attempt_count": 0,
+  "last_status_code": null,
+  "last_error_code": null,
+  "last_attempt_at": null,
+  "next_attempt_at": "2026-12-09T07:41:52.381482Z",
+  "completed_at": null,
+  "replayed_from_delivery_id": null,
+  "created_at": "2026-12-09T07:41:52.381482Z",
+  "updated_at": "2026-12-09T07:41:52.381482Z",
+  "event": {
+    "id": "b3d31a6a-35d9-5401-951d-942a7cbf54f2",
+    "type": "endpoint.test",
+    "occurred_at": "2026-12-09T07:41:52.380422Z"
+  }
+}
+```
 
 ## List webhook deliveries {#listwebhookdeliveries}
 
@@ -390,6 +517,54 @@ curl -sS "$FIATLESS_URL/api/v1/webhook-deliveries" \
 | `data[].updated_at` | date-time |  |
 | `next_cursor` | string or null | Pass it back as `cursor` for the next page; null on the last page. |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "data": [
+    {
+      "id": "7380d7e1-6292-5503-a55b-d2c27400f7f6",
+      "endpoint_id": "0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f",
+      "status": "delivered",
+      "attempt_count": 1,
+      "last_status_code": 204,
+      "last_error_code": null,
+      "last_attempt_at": "2026-12-09T07:41:52.401066Z",
+      "next_attempt_at": null,
+      "completed_at": "2026-12-09T07:41:52.404448Z",
+      "replayed_from_delivery_id": null,
+      "created_at": "2026-12-09T07:41:52.381482Z",
+      "updated_at": "2026-12-09T07:41:52.404448Z",
+      "event": {
+        "id": "b3d31a6a-35d9-5401-951d-942a7cbf54f2",
+        "type": "endpoint.test",
+        "occurred_at": "2026-12-09T07:41:52.380422Z"
+      }
+    },
+    {
+      "id": "1e0429a6-0a8b-52d5-a02b-59f3e3bce770",
+      "endpoint_id": "0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f",
+      "status": "delivered",
+      "attempt_count": 1,
+      "last_status_code": 204,
+      "last_error_code": null,
+      "last_attempt_at": "2026-12-09T07:41:52.236405Z",
+      "next_attempt_at": null,
+      "completed_at": "2026-12-09T07:41:52.239774Z",
+      "replayed_from_delivery_id": null,
+      "created_at": "2026-12-09T07:41:52.228098Z",
+      "updated_at": "2026-12-09T07:41:52.239775Z",
+      "event": {
+        "id": "d966c553-8339-54fd-9b2d-10c80715fdc7",
+        "type": "payout.queued",
+        "occurred_at": "2026-12-09T07:41:52.195156Z"
+      }
+    }
+  ],
+  "next_cursor": null
+}
+```
+
 ## Get webhook delivery {#getwebhookdelivery}
 
 `getWebhookDelivery` · `GET /api/v1/webhook-deliveries/{id}` · scope `webhooks:manage`
@@ -442,6 +617,33 @@ curl -sS "$FIATLESS_URL/api/v1/webhook-deliveries/$WEBHOOK_DELIVERY_ID" \
 | `replayed_from_delivery_id` | uuid or null | The delivery this replay came from, which is never changed; null on a first delivery. |
 | `created_at` | date-time |  |
 | `updated_at` | date-time |  |
+
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "id": "7380d7e1-6292-5503-a55b-d2c27400f7f6",
+  "endpoint_id": "0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f",
+  "status": "delivered",
+  "attempt_count": 1,
+  "last_status_code": 204,
+  "last_error_code": null,
+  "last_attempt_at": "2026-12-09T07:41:52.401066Z",
+  "next_attempt_at": null,
+  "completed_at": "2026-12-09T07:41:52.404448Z",
+  "replayed_from_delivery_id": null,
+  "created_at": "2026-12-09T07:41:52.381482Z",
+  "updated_at": "2026-12-09T07:41:52.404448Z",
+  "event": {
+    "id": "b3d31a6a-35d9-5401-951d-942a7cbf54f2",
+    "type": "endpoint.test",
+    "occurred_at": "2026-12-09T07:41:52.380422Z",
+    "data": {
+      "endpoint_id": "0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f"
+    }
+  }
+}
+```
 
 ## Replay webhook delivery {#replaywebhookdelivery}
 
@@ -508,3 +710,27 @@ curl -sS -X POST "$FIATLESS_URL/api/v1/webhook-deliveries/$WEBHOOK_DELIVERY_ID/r
 | `replayed_from_delivery_id` | uuid or null | The delivery this replay came from, which is never changed; null on a first delivery. |
 | `created_at` | date-time |  |
 | `updated_at` | date-time |  |
+
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "id": "231c2a54-2f63-5935-9a7f-ce50c11a589b",
+  "endpoint_id": "0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f",
+  "status": "delivered",
+  "attempt_count": 1,
+  "last_status_code": 204,
+  "last_error_code": null,
+  "last_attempt_at": "2026-12-09T07:41:52.468976Z",
+  "next_attempt_at": null,
+  "completed_at": "2026-12-09T07:41:52.472408Z",
+  "replayed_from_delivery_id": "7380d7e1-6292-5503-a55b-d2c27400f7f6",
+  "created_at": "2026-12-09T07:41:52.451077Z",
+  "updated_at": "2026-12-09T07:41:52.472408Z",
+  "event": {
+    "id": "b3d31a6a-35d9-5401-951d-942a7cbf54f2",
+    "type": "endpoint.test",
+    "occurred_at": "2026-12-09T07:41:52.380422Z"
+  }
+}
+```

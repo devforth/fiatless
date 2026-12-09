@@ -35,19 +35,19 @@ The install's payout approval held the payout, and approval_reason says why. Not
 
 ```json
 {
-  "id": "6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a16",
+  "id": "617737b5-9111-51eb-a87c-1072dc7ed7be",
   "type": "payout.needs_approval",
-  "occurred_at": "2026-09-24T10:00:00.102936Z",
+  "occurred_at": "2026-12-09T07:41:52.840157Z",
   "data": {
-    "payout_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
-    "external_id": "payout-48291",
-    "network_id": "7845483d-e3b5-4754-bcec-cc6c2019ad89",
-    "network": "tron",
-    "asset_id": "311d52dc-f56b-40b3-b77d-b68fab806e29",
-    "asset": "usdt",
-    "amount": "12000",
+    "payout_id": "ecac1b9d-5ba0-533b-a7b4-4ec70a0228c8",
+    "external_id": "payout-8843",
+    "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+    "network": "bitcoin",
+    "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
+    "asset": "btc",
+    "amount": "0.01",
     "status": "needs_approval",
-    "approval_reason": "over the 10,000 USD hourly limit (12,000 USD in the last hour)"
+    "approval_reason": "every payout needs an operator's approval"
   }
 }
 ```
@@ -60,17 +60,17 @@ createPayout accepted the payout, or the operator approved one that waited for a
 
 ```json
 {
-  "id": "6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a15",
+  "id": "d966c553-8339-54fd-9b2d-10c80715fdc7",
   "type": "payout.queued",
-  "occurred_at": "2026-09-24T10:00:00.102936Z",
+  "occurred_at": "2026-12-09T07:41:52.195156Z",
   "data": {
     "payout_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
-    "external_id": "payout-48291",
-    "network_id": "7845483d-e3b5-4754-bcec-cc6c2019ad89",
-    "network": "tron",
-    "asset_id": "311d52dc-f56b-40b3-b77d-b68fab806e29",
-    "asset": "usdt",
-    "amount": "0.01",
+    "external_id": "payout-8842",
+    "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+    "network": "bitcoin",
+    "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
+    "asset": "btc",
+    "amount": "0.1",
     "status": "queued"
   }
 }
@@ -84,19 +84,19 @@ A node accepted the signed transaction, which tx_hash names.
 
 ```json
 {
-  "id": "6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a17",
+  "id": "c6063e3b-c798-5a7a-9b26-4165343c628c",
   "type": "payout.broadcast",
-  "occurred_at": "2026-09-24T10:00:03.905512Z",
+  "occurred_at": "2026-12-09T07:12:03.905512Z",
   "data": {
     "payout_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
-    "external_id": "payout-48291",
-    "network_id": "7845483d-e3b5-4754-bcec-cc6c2019ad89",
-    "network": "tron",
-    "asset_id": "311d52dc-f56b-40b3-b77d-b68fab806e29",
-    "asset": "usdt",
-    "amount": "0.01",
+    "external_id": "payout-8842",
+    "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+    "network": "bitcoin",
+    "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
+    "asset": "btc",
+    "amount": "0.1",
     "status": "broadcast",
-    "tx_hash": "7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e"
+    "tx_hash": "36404c6d342f95f4149852454ba24ffdd1045292e571f59eb7896cf94939de77"
   }
 }
 ```
@@ -109,20 +109,20 @@ The transaction is on chain and matched to the payout; payout.confirmed, or payo
 
 ```json
 {
-  "id": "6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a18",
+  "id": "68f06ab9-4788-5e15-86fc-f413c47444bd",
   "type": "payout.confirming",
-  "occurred_at": "2026-09-24T10:01:12.660048Z",
+  "occurred_at": "2026-12-09T07:21:12.660048Z",
   "data": {
     "payout_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
-    "external_id": "payout-48291",
-    "network_id": "7845483d-e3b5-4754-bcec-cc6c2019ad89",
-    "network": "tron",
-    "asset_id": "311d52dc-f56b-40b3-b77d-b68fab806e29",
-    "asset": "usdt",
-    "amount": "0.01",
+    "external_id": "payout-8842",
+    "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+    "network": "bitcoin",
+    "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
+    "asset": "btc",
+    "amount": "0.1",
     "status": "confirming",
     "transaction_id": "3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d",
-    "tx_hash": "7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e"
+    "tx_hash": "36404c6d342f95f4149852454ba24ffdd1045292e571f59eb7896cf94939de77"
   }
 }
 ```
@@ -135,20 +135,20 @@ The payout arrived. This status is final unless a reorganisation includes the pa
 
 ```json
 {
-  "id": "6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a19",
+  "id": "bcc6a992-7e80-5db0-a800-e7f0ed78e218",
   "type": "payout.confirmed",
-  "occurred_at": "2026-09-24T10:12:30.477191Z",
+  "occurred_at": "2026-12-09T08:12:30.477191Z",
   "data": {
     "payout_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
-    "external_id": "payout-48291",
-    "network_id": "7845483d-e3b5-4754-bcec-cc6c2019ad89",
-    "network": "tron",
-    "asset_id": "311d52dc-f56b-40b3-b77d-b68fab806e29",
-    "asset": "usdt",
-    "amount": "0.01",
+    "external_id": "payout-8842",
+    "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+    "network": "bitcoin",
+    "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
+    "asset": "btc",
+    "amount": "0.1",
     "status": "confirmed",
     "transaction_id": "3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d",
-    "tx_hash": "7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e"
+    "tx_hash": "36404c6d342f95f4149852454ba24ffdd1045292e571f59eb7896cf94939de77"
   }
 }
 ```
@@ -161,17 +161,17 @@ The amount did not leave, and failure.code says why, attempts_exhausted when eve
 
 ```json
 {
-  "id": "6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a20",
+  "id": "6b25b378-88d6-5b9b-9faa-3f3b52bbfd9d",
   "type": "payout.failed",
-  "occurred_at": "2026-09-24T10:00:01.338470Z",
+  "occurred_at": "2026-12-09T07:30:01.33847Z",
   "data": {
-    "payout_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
-    "external_id": "payout-48291",
-    "network_id": "7845483d-e3b5-4754-bcec-cc6c2019ad89",
-    "network": "tron",
-    "asset_id": "311d52dc-f56b-40b3-b77d-b68fab806e29",
-    "asset": "usdt",
-    "amount": "0.01",
+    "payout_id": "262b6a34-68c3-5714-823f-572401cf9770",
+    "external_id": "payout-8849",
+    "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+    "network": "bitcoin",
+    "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
+    "asset": "btc",
+    "amount": "0.6",
     "status": "failed",
     "failure": {
       "code": "insufficient_balance",
@@ -189,20 +189,20 @@ A reorganisation removed the payout's transaction; the payout shows reorged unti
 
 ```json
 {
-  "id": "6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a23",
+  "id": "e6f8c87b-e0a7-5c42-8eb0-99a973af6671",
   "type": "payout.reorg_detected",
-  "occurred_at": "2026-09-24T10:20:44.391026Z",
+  "occurred_at": "2026-12-09T08:20:44.391026Z",
   "data": {
     "payout_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
-    "external_id": "payout-48291",
-    "network_id": "7845483d-e3b5-4754-bcec-cc6c2019ad89",
-    "network": "tron",
-    "asset_id": "311d52dc-f56b-40b3-b77d-b68fab806e29",
-    "asset": "usdt",
-    "amount": "0.01",
+    "external_id": "payout-8842",
+    "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+    "network": "bitcoin",
+    "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
+    "asset": "btc",
+    "amount": "0.1",
     "status": "reorged",
     "transaction_id": "3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d",
-    "tx_hash": "7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e"
+    "tx_hash": "36404c6d342f95f4149852454ba24ffdd1045292e571f59eb7896cf94939de77"
   }
 }
 ```
@@ -215,20 +215,20 @@ After a reorganisation, the payout's transaction is on chain again with the outc
 
 ```json
 {
-  "id": "6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a27",
+  "id": "aa091708-ae2f-5fe6-80a2-d0c8dbba4148",
   "type": "payout.reorg_resolved",
-  "occurred_at": "2026-09-24T10:31:09.556271Z",
+  "occurred_at": "2026-12-09T08:31:09.556271Z",
   "data": {
     "payout_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
-    "external_id": "payout-48291",
-    "network_id": "7845483d-e3b5-4754-bcec-cc6c2019ad89",
-    "network": "tron",
-    "asset_id": "311d52dc-f56b-40b3-b77d-b68fab806e29",
-    "asset": "usdt",
-    "amount": "0.01",
+    "external_id": "payout-8842",
+    "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+    "network": "bitcoin",
+    "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
+    "asset": "btc",
+    "amount": "0.1",
     "status": "broadcast",
     "transaction_id": "3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d",
-    "tx_hash": "7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e"
+    "tx_hash": "36404c6d342f95f4149852454ba24ffdd1045292e571f59eb7896cf94939de77"
   }
 }
 ```

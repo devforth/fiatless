@@ -51,6 +51,42 @@ curl -sS "$FIATLESS_URL/api/v1/networks" \
 | `data[].address_type` | enum | The type of every customer address this install issues on the network: on Bitcoin the install's one type, `p2tr` by default. One of `bech32`, `p2tr`, `evm_hex`, `tron_base58check`, `solana_base58`, `xrpl_classic`. |
 | `next_cursor` | string or null | Pass it back as `cursor` for the next page; null on the last page. |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "data": [
+    {
+      "id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+      "code": "bitcoin",
+      "family": "bitcoin",
+      "name": "Bitcoin Signet",
+      "native_symbol": "BTC",
+      "testnet": true,
+      "explorer_tx_url": "https://mempool.space/signet/tx/{tx_hash}",
+      "confirmations": {
+        "required": 6
+      },
+      "address_type": "p2tr"
+    },
+    {
+      "id": "6e0b6d56-aada-4742-9834-e30fa25e13ce",
+      "code": "ethereum",
+      "family": "evm",
+      "name": "Ethereum Sepolia",
+      "native_symbol": "ETH",
+      "testnet": true,
+      "explorer_tx_url": "https://sepolia.etherscan.io/tx/{tx_hash}",
+      "confirmations": {
+        "required": 12
+      },
+      "address_type": "evm_hex"
+    }
+  ],
+  "next_cursor": null
+}
+```
+
 ## List assets {#listassets}
 
 `listAssets` · `GET /api/v1/assets` · scope `ledger:read`
@@ -106,6 +142,66 @@ curl -sS "$FIATLESS_URL/api/v1/assets" \
 | `data[].capabilities.payout` | boolean | A payout can send it. |
 | `next_cursor` | string or null | Pass it back as `cursor` for the next page; null on the last page. |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "data": [
+    {
+      "id": "5ebf5b52-2bfc-5709-b8ea-2eca209448d5",
+      "code": "usdt",
+      "network": "ethereum",
+      "network_id": "6e0b6d56-aada-4742-9834-e30fa25e13ce",
+      "standard": "evm_erc20",
+      "decimals": 6,
+      "onchain_identity": {
+        "contract_address": "0xaa8e23fb1079ea71e0a56f48a2aa51851d8433d0"
+      },
+      "name": "Tether USD",
+      "symbol": "USDT",
+      "logo_url": "/static/usdt.svg",
+      "capabilities": {
+        "deposit": true,
+        "payout": true
+      }
+    },
+    {
+      "id": "e6af77d7-aabc-5c3f-93c2-6fd13ea974c8",
+      "code": "eth",
+      "network": "ethereum",
+      "network_id": "6e0b6d56-aada-4742-9834-e30fa25e13ce",
+      "standard": "native",
+      "decimals": 18,
+      "onchain_identity": null,
+      "name": "Ethereum",
+      "symbol": "ETH",
+      "logo_url": "/static/eth.svg",
+      "capabilities": {
+        "deposit": true,
+        "payout": true
+      }
+    },
+    {
+      "id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
+      "code": "btc",
+      "network": "bitcoin",
+      "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+      "standard": "native",
+      "decimals": 8,
+      "onchain_identity": null,
+      "name": "Bitcoin",
+      "symbol": "BTC",
+      "logo_url": "/static/btc.svg",
+      "capabilities": {
+        "deposit": true,
+        "payout": true
+      }
+    }
+  ],
+  "next_cursor": null
+}
+```
+
 ## List USD rates {#listrates}
 
 `listRates` · `GET /api/v1/rates` · scope `ledger:read`
@@ -157,6 +253,36 @@ curl -sS "$FIATLESS_URL/api/v1/rates" \
 | `data[].as_of` | date-time or null | Oldest contributing source timestamp; null for an untimed display price or no price. |
 | `data[].expires_at` | date-time or null | When the oldest contributing observation expires under the install's rate policy. Null when there is no usable price. Averaging observations never renews their age. |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "data": [
+    {
+      "code": "btc",
+      "price_usd": "97015.2",
+      "status": "fresh",
+      "as_of": "2026-12-09T07:41:31.432012Z",
+      "expires_at": "2026-12-09T07:46:31.432012Z"
+    },
+    {
+      "code": "eth",
+      "price_usd": "3601.055",
+      "status": "fresh",
+      "as_of": "2026-12-09T07:41:31.432012Z",
+      "expires_at": "2026-12-09T07:46:31.432012Z"
+    },
+    {
+      "code": "usdt",
+      "price_usd": "1.00005",
+      "status": "fresh",
+      "as_of": "2026-12-09T07:41:31.432012Z",
+      "expires_at": "2026-12-09T07:46:31.432012Z"
+    }
+  ]
+}
+```
+
 ## List coins {#listcoins}
 
 `listCoins` · `GET /api/v1/coins` · scope `ledger:read`
@@ -190,3 +316,68 @@ curl -sS "$FIATLESS_URL/api/v1/coins" \
 | `data[].name` | string |  |
 | `data[].symbol` | string |  |
 | `data[].logo_url` | string or null | A path on the install's own origin, such as `/static/btc.svg`; null when the coin has no logo. |
+
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "data": [
+    {
+      "id": "2c7370f6-0db2-5930-9fb5-9f5490a8bf82",
+      "code": "trx",
+      "name": "TRON",
+      "symbol": "TRX",
+      "logo_url": "/static/trx.svg"
+    },
+    {
+      "id": "88364724-5ad8-55af-8b20-b32f2a09c820",
+      "code": "eth",
+      "name": "Ethereum",
+      "symbol": "ETH",
+      "logo_url": "/static/eth.svg"
+    },
+    {
+      "id": "142a4958-ac77-58d2-b4f3-268f13fa3abf",
+      "code": "bnb",
+      "name": "BNB",
+      "symbol": "BNB",
+      "logo_url": "/static/bnb.svg"
+    },
+    {
+      "id": "d98a87b3-39c5-5d08-9340-032cc013bd6f",
+      "code": "btc",
+      "name": "Bitcoin",
+      "symbol": "BTC",
+      "logo_url": "/static/btc.svg"
+    },
+    {
+      "id": "1444f4b3-9256-5cce-ae34-d48715169e0c",
+      "code": "sol",
+      "name": "Solana",
+      "symbol": "SOL",
+      "logo_url": "/static/sol.svg"
+    },
+    {
+      "id": "22466cad-c4f8-5b8a-a84d-78ee9bce7800",
+      "code": "xrp",
+      "name": "XRP",
+      "symbol": "XRP",
+      "logo_url": "/static/xrp.svg"
+    },
+    {
+      "id": "c8bedab4-d38a-5b49-b74d-650853bc9597",
+      "code": "usdt",
+      "name": "Tether USD",
+      "symbol": "USDT",
+      "logo_url": "/static/usdt.svg"
+    },
+    {
+      "id": "caebcb6b-a85a-54e7-a533-95a09b874e04",
+      "code": "usdc",
+      "name": "USD Coin",
+      "symbol": "USDC",
+      "logo_url": "/static/usdc.svg"
+    }
+  ]
+}
+```

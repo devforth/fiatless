@@ -55,3 +55,22 @@ curl -sS "$FIATLESS_URL/api/v1/balances" \
 | `data[].held` | string | Held by payouts and sweep fees in progress. |
 | `data[].available` | string | What payouts can use: `confirmed` minus `held`. For native XRP and SOL it also leaves out what the treasury must keep: the XRPL treasury's observed account reserve, or Solana's 890,880-lamport rent-exempt minimum. On XRP it also leaves out the base reserve that each deposit address paid in XRP keeps, since no sweep can move it. `0` while `spendable` is `false`. |
 | `data[].spendable` | boolean | `false` while payouts cannot draw on this balance: before its first confirmed movement; while a reorganisation undoes a payout, or a sweep on any network but Bitcoin; while the network's scanner has stopped (stale, halted or failing) or is at least its confirmation count behind; while a database restore's recovery waits for the operator to accept it; or while `confirmed` minus `held` is below the treasury's floor. On XRPL it is also `false` until the treasury's reserve has been observed. |
+
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "data": [
+    {
+      "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+      "network": "bitcoin",
+      "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
+      "asset": "btc",
+      "confirmed": "0.55",
+      "held": "0",
+      "available": "0.55",
+      "spendable": true
+    }
+  ]
+}
+```

@@ -145,6 +145,131 @@ curl -sS "$FIATLESS_URL/api/v1/admin/treasury" \
 | `networks[].assets[].funding.last_count.by` | string |  |
 | `networks[].assets[].funding.last_count.amount` | string | Canonical non-negative plain decimal output with no exponent, sign, leading zeroes, or insignificant trailing fractional zeroes. Thus an accepted input `125.500000` is returned and idempotently stored as `125.5`. |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "networks": [
+    {
+      "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+      "name": "Bitcoin",
+      "namespace": "bip122",
+      "assets": [
+        {
+          "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
+          "symbol": "BTC",
+          "decimals": 8,
+          "custody": {
+            "amount": "0.55",
+            "treasury": "0.55",
+            "deposits": "0",
+            "staked": null,
+            "deposits_complete": true,
+            "position": 100,
+            "block_hash": "00000000d3545d075f2c4621d3e8df9ea7aeb2ef271094eee25a550d931e8c7e",
+            "read_at": "2026-12-09T07:41:51.540035Z",
+            "source": "node",
+            "verifying": null
+          },
+          "counted": "0.5",
+          "gap": "0.05",
+          "gap_state": "countable",
+          "not_settled_reason": null,
+          "ledger": {
+            "confirmed": "0.5",
+            "held": "0",
+            "available": "0.5"
+          },
+          "payable": "0.4992167",
+          "transfer_refusal": null,
+          "funding": {
+            "automatic": true,
+            "reason": null,
+            "counted_since": "2026-12-09T07:41:51.494385Z",
+            "last_count": null
+          }
+        }
+      ]
+    },
+    {
+      "network_id": "6e0b6d56-aada-4742-9834-e30fa25e13ce",
+      "name": "Ethereum",
+      "namespace": "eip155",
+      "assets": [
+        {
+          "asset_id": "e6af77d7-aabc-5c3f-93c2-6fd13ea974c8",
+          "symbol": "ETH",
+          "decimals": 18,
+          "custody": {
+            "amount": "1.5",
+            "treasury": "1.5",
+            "deposits": "0",
+            "staked": null,
+            "deposits_complete": true,
+            "position": 100,
+            "block_hash": "0x6e54eeb090063163004d0a845f61a522fe0892bdd1bc80bbcdf46f1bdef300e4",
+            "read_at": "2026-12-09T07:41:51.54053Z",
+            "source": "node",
+            "verifying": null
+          },
+          "counted": "1.5",
+          "gap": "0",
+          "gap_state": "none",
+          "not_settled_reason": null,
+          "ledger": {
+            "confirmed": "1.5",
+            "held": "0",
+            "available": "1.5"
+          },
+          "payable": "0",
+          "transfer_refusal": null,
+          "funding": {
+            "automatic": true,
+            "reason": null,
+            "counted_since": "2026-12-09T07:41:51.494636Z",
+            "last_count": null
+          }
+        },
+        {
+          "asset_id": "5ebf5b52-2bfc-5709-b8ea-2eca209448d5",
+          "symbol": "USDT",
+          "decimals": 6,
+          "custody": {
+            "amount": "1000",
+            "treasury": "1000",
+            "deposits": "0",
+            "staked": null,
+            "deposits_complete": true,
+            "position": 100,
+            "block_hash": "0x6e54eeb090063163004d0a845f61a522fe0892bdd1bc80bbcdf46f1bdef300e4",
+            "read_at": "2026-12-09T07:41:51.540464Z",
+            "source": "node",
+            "verifying": null
+          },
+          "counted": "1000",
+          "gap": "0",
+          "gap_state": "none",
+          "not_settled_reason": null,
+          "ledger": {
+            "confirmed": "1000",
+            "held": "0",
+            "available": "1000"
+          },
+          "payable": "0",
+          "transfer_refusal": null,
+          "funding": {
+            "automatic": true,
+            "reason": null,
+            "counted_since": "2026-12-09T07:41:51.494672Z",
+            "last_count": null
+          }
+        }
+      ]
+    }
+  ]
+}
+```
+
 ### Count treasury money {#counttreasury}
 
 `countTreasury` · `POST /api/v1/admin/treasury/counts` · scope `admin:chains`
@@ -224,6 +349,27 @@ JSON
 | `reason` | string |  |
 | `by` | string | The person the console's audit event names. |
 | `at` | date-time |  |
+
+<p class="fl-caption">Example · 201 Created</p>
+
+```json
+{
+  "id": "3fe22cdb-05f2-5024-ae49-d7e677799242",
+  "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+  "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
+  "position": 100,
+  "block_hash": "00000000d3545d075f2c4621d3e8df9ea7aeb2ef271094eee25a550d931e8c7e",
+  "treasury_custody": "0.55",
+  "counted": "0.5",
+  "gap": "0.05",
+  "posting_id": "fe87062c-c917-537d-87af-9b611b747a0b",
+  "audit_event_id": "5383a7a2-4ed9-5b7b-90f7-5fef0d6a90d8",
+  "console_audit_event_id": "22fa5be6-0c30-5c8e-8ace-29f7f4b82ca8",
+  "reason": "Top-up from the old exchange account",
+  "by": "owner@example.test",
+  "at": "2026-12-09T07:41:51.920797Z"
+}
+```
 
 ### Credit a deposit gap {#creditdepositgap}
 
@@ -315,6 +461,29 @@ JSON
 | `tx_hash` | string or null |  |
 | `at` | date-time |  |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "id": "4f0b8d2e-6a71-4c95-8e3d-1b2a9c7f5e60",
+  "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+  "wallet_id": "1080986a-b3b8-458c-a9cb-855f77f0189a",
+  "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
+  "position": 100,
+  "block_hash": "00000000d3545d075f2c4621d3e8df9ea7aeb2ef271094eee25a550d931e8c7e",
+  "chain_balance": "0.2505",
+  "ledger_balance": "0.25",
+  "gap": "0.0005",
+  "posting_id": "858c4cab-25c2-57b7-8f1e-5db2888e3043",
+  "audit_event_id": "e488ea6b-7273-5348-96b6-b818ba4de5c6",
+  "console_audit_event_id": "56b4eabb-9111-57ad-881d-9af4a6b9c10a",
+  "by": "owner@example.test",
+  "reason": "Received before the address's history was read; checked on mempool.space",
+  "tx_hash": "5326e34a58df1073c0c74f7abdce2f8ff21201559b2688b0fae0b390bf856a3e",
+  "at": "2026-12-09T07:41:52.554209Z"
+}
+```
+
 ### Review unrequested arrivals {#reviewunrequestedarrivals}
 
 `reviewUnrequestedArrivals` · `GET /api/v1/admin/transactions/{id}/unrequested-arrivals` · scope `admin:chains`
@@ -365,6 +534,27 @@ curl -sS "$FIATLESS_URL/api/v1/admin/transactions/$TRANSACTION_ID/unrequested-ar
 | `arrivals[].review` | string | A digest of exactly the arrivals undecided there; a decision must still find them. |
 | `arrivals[].shared_incidents` | integer | The incidents that also hold another payment's undecided arrivals. |
 | `arrivals[].shared_amount` | string | What those other payments left there, decided with this one. |
+
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "transaction_id": "3964161a-b33b-5f65-820d-1e524af04a31",
+  "network_id": "6e0b6d56-aada-4742-9834-e30fa25e13ce",
+  "tx_hash": "0xf5f866aab310c3cbb112d3a584a500269d21ab6717db798ce07eccffceca16c7",
+  "arrivals": [
+    {
+      "asset_id": "5ebf5b52-2bfc-5709-b8ea-2eca209448d5",
+      "symbol": "USDT",
+      "incidents": 1,
+      "amount": "30",
+      "review": "6a242c65aa9c6f5b",
+      "shared_incidents": 0,
+      "shared_amount": "0"
+    }
+  ]
+}
+```
 
 ### Decide unrequested arrivals {#resolveunrequestedarrivals}
 
@@ -459,6 +649,25 @@ JSON
 | `console_audit_event_id` | uuid or null | The decision's console audit event; null for one made before the console decided them. |
 | `transactions` | integer | The transactions whose effects now name a customer's wallet; 0 for a dismissal. |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "transaction_id": "3964161a-b33b-5f65-820d-1e524af04a31",
+  "network_id": "6e0b6d56-aada-4742-9834-e30fa25e13ce",
+  "asset_id": "5ebf5b52-2bfc-5709-b8ea-2eca209448d5",
+  "status": "accepted",
+  "incidents": 1,
+  "amount": "30",
+  "by": "owner@example.test",
+  "at": "2026-12-09T07:41:52.728657Z",
+  "reason": "The customer sent USDT by mistake; credit it",
+  "audit_event_id": "3a3885d3-aa28-5e2f-90b7-479fb7d2ac68",
+  "console_audit_event_id": "7ff18dda-b351-5a82-b802-96b9ff809b64",
+  "transactions": 1
+}
+```
+
 ### List treasury bindings {#listtreasurybindings}
 
 `listTreasuryBindings` · `GET /api/v1/admin/treasury-bindings` · scope `admin:chains`
@@ -524,6 +733,57 @@ curl -sS "$FIATLESS_URL/api/v1/admin/treasury-bindings" \
 | `networks[].start_over.assets[].at_treasury` | string | Canonical non-negative plain decimal output with no exponent, sign, leading zeroes, or insignificant trailing fractional zeroes. Thus an accepted input `125.500000` is returned and idempotently stored as `125.5`. |
 | `networks[].start_over.assets[].at_customer_addresses` | string | Canonical non-negative plain decimal output with no exponent, sign, leading zeroes, or insignificant trailing fractional zeroes. Thus an accepted input `125.500000` is returned and idempotently stored as `125.5`. |
 | `networks[].treasury_used_before` | boolean | The bound treasury had activity on chain before Fiatless bound it: if anyone else ever held its seed, a permit or permission they signed can still move its money. A warning; nothing is refused. |
+
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "networks": [
+    {
+      "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+      "state": "bound",
+      "bound_address": "tb1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqp3mvzv",
+      "derived_address": null,
+      "last_rebind": null,
+      "start_over": null,
+      "treasury_used_before": false
+    },
+    {
+      "network_id": "6e0b6d56-aada-4742-9834-e30fa25e13ce",
+      "state": "halted",
+      "bound_address": "0x9858EfFD232B4033E47d90003D41EC34EcaEda94",
+      "derived_address": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+      "last_rebind": null,
+      "start_over": {
+        "reason": "seed_changed",
+        "network_name": "Ethereum",
+        "customer_addresses": 1,
+        "payments": 1,
+        "payouts": 2,
+        "sweeps": 0,
+        "in_flight": 0,
+        "assets": [
+          {
+            "asset_id": "5ebf5b52-2bfc-5709-b8ea-2eca209448d5",
+            "symbol": "USDT",
+            "ledger": "1000",
+            "at_treasury": "1000",
+            "at_customer_addresses": "0"
+          },
+          {
+            "asset_id": "e6af77d7-aabc-5c3f-93c2-6fd13ea974c8",
+            "symbol": "ETH",
+            "ledger": "1.5",
+            "at_treasury": "1.5",
+            "at_customer_addresses": "0"
+          }
+        ]
+      },
+      "treasury_used_before": false
+    }
+  ]
+}
+```
 
 ### Start a network over {#startnetworkover}
 
@@ -617,6 +877,65 @@ JSON
 | `by` | string | The person the console's audit event names. |
 | `at` | date-time | When the network started over, its audit event's time. |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "network_id": "6e0b6d56-aada-4742-9834-e30fa25e13ce",
+  "revision": 1,
+  "previous_address": "0x9858EfFD232B4033E47d90003D41EC34EcaEda94",
+  "address": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+  "status": "pending_restart",
+  "left_behind": [
+    {
+      "asset_id": "5ebf5b52-2bfc-5709-b8ea-2eca209448d5",
+      "amount": "1000",
+      "position": 100,
+      "read_at": "2026-12-09T07:41:51.540464Z"
+    },
+    {
+      "asset_id": "e6af77d7-aabc-5c3f-93c2-6fd13ea974c8",
+      "amount": "1.5",
+      "position": 100,
+      "read_at": "2026-12-09T07:41:51.54053Z"
+    }
+  ],
+  "removed": {
+    "chain_address_balances": 3,
+    "chain_blocks": 2,
+    "chain_effects": 3,
+    "chain_events": 3,
+    "chain_sync_checkpoints": 1,
+    "chain_transactions": 3,
+    "deposit_wallet_requested_assets": 2,
+    "deposit_wallets": 1,
+    "evm_account_nonce_states": 1,
+    "evm_nonce_allocations": 2,
+    "evm_nonce_consumption_proofs": 2,
+    "late_work_transactions": 3,
+    "ledger_account_balances": 2,
+    "ledger_accounts": 2,
+    "ledger_chain_transaction_roles": 1,
+    "ledger_postings": 2,
+    "outbound_reconciliation_cases": 2,
+    "signed_transaction_intents": 2,
+    "treasury_funding_gates": 2,
+    "treasury_posted_balances": 2,
+    "unrequested_arrival_incidents": 1,
+    "unrequested_arrival_payments": 1,
+    "unswept_deposit_credits": 1,
+    "wallet_movements": 3,
+    "wallets": 1,
+    "withdrawal_reservations": 4,
+    "withdrawals": 2
+  },
+  "audit_event_id": "b1731145-6e04-5c54-99b3-e309b5128283",
+  "console_audit_event_id": "7cfe7005-e180-53c2-8bab-d3413d1a5b08",
+  "by": "owner@example.test",
+  "at": "2026-12-09T07:41:54.90021Z"
+}
+```
+
 ## Payouts
 
 Payouts only a person can end, and the payouts that wait for a person's approval.
@@ -705,6 +1024,21 @@ JSON
 | `by` | string | The person the console's audit event names. |
 | `at` | date-time |  |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "payout_id": "76995b39-c913-5b8e-846f-f41f298ff767",
+  "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+  "set_aside": true,
+  "released_holds": 0,
+  "audit_event_id": "aeb18262-47b9-5b11-a268-255e602e0d2b",
+  "console_audit_event_id": "eb475d85-4ee9-5c82-a012-40793389782a",
+  "by": "owner@example.test",
+  "at": "2026-12-09T07:41:53.060263Z"
+}
+```
+
 ### Release a held payout {#releaserepeatedpayout}
 
 `releaseRepeatedPayout` · `POST /api/v1/admin/payouts/{id}/release` · scope `admin:chains`
@@ -772,6 +1106,22 @@ JSON
 | `by` | string | The person the console's audit event names. |
 | `at` | date-time |  |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "payout_id": "10e5f402-68af-5519-aacb-4ac6ae1b4280",
+  "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+  "transactions": [
+    "06e669837f9ad9b1fd399927621a6ff28c0d7160d6b1aae094600312b7158909"
+  ],
+  "audit_event_id": "ef693a38-5aed-50fa-9cfc-b7b0f0a10ee7",
+  "console_audit_event_id": "f8d2e834-8838-5f8d-bb53-f83b2b8c53ba",
+  "by": "owner@example.test",
+  "at": "2026-12-09T07:41:53.197666Z"
+}
+```
+
 ### Read the send hold {#getpayoutsends}
 
 `getPayoutSends` · `GET /api/v1/admin/payout-sends` · scope `admin:chains`
@@ -806,6 +1156,19 @@ curl -sS "$FIATLESS_URL/api/v1/admin/payout-sends" \
 | `at` | date-time or null | When they were held; null while they are not. |
 | `queued` | integer | Payouts, sweeps and gas top-ups queued now, on every network. |
 | `signing` | integer | Those being signed now; each finishes its send under a hold. |
+
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "held": false,
+  "reason": null,
+  "by": null,
+  "at": null,
+  "queued": 3,
+  "signing": 0
+}
+```
 
 ### Hold or release sends {#setpayoutsends}
 
@@ -864,6 +1227,19 @@ JSON
 | `at` | date-time or null | When they were held; null while they are not. |
 | `queued` | integer | Payouts, sweeps and gas top-ups queued now, on every network. |
 | `signing` | integer | Those being signed now; each finishes its send under a hold. |
+
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "held": true,
+  "reason": "Treasury key rotation in progress",
+  "by": "owner@example.test",
+  "at": "2026-12-09T07:41:53.824712Z",
+  "queued": 3,
+  "signing": 0
+}
+```
 
 ### Close a payout's case {#resolvecase}
 
@@ -938,6 +1314,22 @@ JSON
 | `by` | string | The person the console's audit event names. |
 | `at` | date-time |  |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "case_id": "8372277e-29fb-5942-8f05-a3494a1b8d2d",
+  "network_id": "6e0b6d56-aada-4742-9834-e30fa25e13ce",
+  "payout_id": "a386b2a5-eaa1-563b-9988-ba8c4ea9350a",
+  "status": "resolved",
+  "code": "seen_on_explorer",
+  "audit_event_id": "86bd5949-358c-56e1-aa6f-1e78cf797bda",
+  "console_audit_event_id": "5f2c142d-b9aa-5a3d-a6a1-bc8633e3cf36",
+  "by": "owner@example.test",
+  "at": "2026-12-09T07:41:53.543659Z"
+}
+```
+
 ### Read the payout approval {#getpayoutapproval}
 
 `getPayoutApproval` · `GET /api/v1/admin/payout-approval` · scope `admin:chains`
@@ -985,6 +1377,23 @@ curl -sS "$FIATLESS_URL/api/v1/admin/payout-approval" \
 | `rates_enabled` | boolean | Whether the install collects USD rates (RATES_ENABLED); without them `auto` holds every payout. |
 | `by` | string or null | The person who last saved the settings; null while the shipped ones stand. |
 | `at` | date-time or null |  |
+
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "mode": "off",
+  "destination_24h_usd": "5000",
+  "install_hour_usd": "10000",
+  "install_day_usd": "25000",
+  "install_hour_payouts": 60,
+  "install_day_payouts": 500,
+  "defaults": true,
+  "rates_enabled": true,
+  "by": null,
+  "at": null
+}
+```
 
 ### Set the payout approval {#setpayoutapproval}
 
@@ -1055,6 +1464,23 @@ JSON
 | `by` | string or null | The person who last saved the settings; null while the shipped ones stand. |
 | `at` | date-time or null |  |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "mode": "manual",
+  "destination_24h_usd": "5000",
+  "install_hour_usd": "10000",
+  "install_day_usd": "25000",
+  "install_hour_payouts": 60,
+  "install_day_payouts": 500,
+  "defaults": false,
+  "rates_enabled": true,
+  "by": "owner@example.test",
+  "at": "2026-12-09T07:41:52.818269Z"
+}
+```
+
 ### Approve a payout {#approvepayout}
 
 `approvePayout` · `POST /api/v1/admin/payouts/{id}/approve` · scope `admin:chains`
@@ -1119,6 +1545,19 @@ JSON
 | `by` | string | The person the console's audit event names. |
 | `at` | date-time |  |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "payout_id": "ecac1b9d-5ba0-533b-a7b4-4ec70a0228c8",
+  "status": "queued",
+  "audit_event_id": "517eee7d-1f3e-5c1a-9416-f8a74c021c0e",
+  "console_audit_event_id": "79510657-703f-56d9-8274-8aa179e3dfd6",
+  "by": "owner@example.test",
+  "at": "2026-12-09T07:41:52.907225Z"
+}
+```
+
 ### Reject a payout {#rejectpayout}
 
 `rejectPayout` · `POST /api/v1/admin/payouts/{id}/reject` · scope `admin:chains`
@@ -1179,6 +1618,19 @@ JSON
 | `console_audit_event_id` | uuid |  |
 | `by` | string | The person the console's audit event names. |
 | `at` | date-time |  |
+
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "payout_id": "3ecf19c9-c944-5439-b2e8-1c812c4aa265",
+  "status": "failed",
+  "audit_event_id": "849eb55a-faf5-5a84-894f-e3facc8eb163",
+  "console_audit_event_id": "7b85986d-43a3-5e36-bdd8-dc7d7d79e19b",
+  "by": "owner@example.test",
+  "at": "2026-12-09T07:41:52.951615Z"
+}
+```
 
 ### Fail consumed-nonce payout {#failconsumednoncepayout}
 
@@ -1258,6 +1710,25 @@ JSON
 | `by` | string | The person the console's audit event names. |
 | `at` | date-time |  |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "payout_id": "93510f37-e17c-5176-93f2-6c616d3402a7",
+  "network_id": "6e0b6d56-aada-4742-9834-e30fa25e13ce",
+  "tx_hash": "0x41b89e5512122b0a9580e298fdbeb3fa5167dadf024c2d8b7b6a7216a79f5031",
+  "nonce": "7",
+  "proof_block_position": 50,
+  "proof_block_hash": "0x5939df2b911ce0d9d1be10e40901954ba8981e4f6b32af8e9f0959206c7223c3",
+  "account_nonce": "9",
+  "released_holds": 2,
+  "audit_event_id": "15086f0e-4499-5c2c-b053-c5a71cbea193",
+  "console_audit_event_id": "c2535e5c-7750-5a0b-9fcd-d3d668f7bdad",
+  "by": "owner@example.test",
+  "at": "2026-12-09T07:41:53.379867Z"
+}
+```
+
 ### Estimate payout fee {#estimatepayoutfee}
 
 `estimatePayoutFee` · `GET /api/v1/admin/payouts/fee-estimate` · scope `admin:chains`
@@ -1319,6 +1790,20 @@ curl -sS "$FIATLESS_URL/api/v1/admin/payouts/fee-estimate?asset=$ASSET&destinati
 | `needs` | string | Canonical non-negative plain decimal output with no exponent, sign, leading zeroes, or insignificant trailing fractional zeroes. Thus an accepted input `125.500000` is returned and idempotently stored as `125.5`. |
 | `has` | string or null | Canonical non-negative plain decimal output with no exponent, sign, leading zeroes, or insignificant trailing fractional zeroes. Thus an accepted input `125.500000` is returned and idempotently stored as `125.5`. |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+  "native_symbol": "BTC",
+  "fee": "0.00000288",
+  "reserve": "0.0007833",
+  "payable": "0.499435",
+  "needs": "0.1007833",
+  "has": "0.55"
+}
+```
+
 ## Sweeping
 
 Sweep policies, each network's Auto sweep, Sweep now and each network's sweeps.
@@ -1379,6 +1864,18 @@ JSON
 | `reasons[].reason` | string | A code; a reason the operation's description does not list yet is a later planner's. |
 | `reasons[].count` | integer | How many customer addresses' assets it names. |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+  "queued": [
+    "1fd71e56-3b94-5dc0-9162-2f44ebbe5498"
+  ],
+  "reasons": []
+}
+```
+
 ### List sweeps {#listsweeps}
 
 `listSweeps` · `GET /api/v1/sweeps` · scope `admin:sweep`
@@ -1430,6 +1927,35 @@ curl -sS "$FIATLESS_URL/api/v1/sweeps?network_id=$NETWORK_ID" \
 | `sweeps[].after_withdrawal_id` | uuid or null | The gas top-up a token sweep waits on. |
 | `sweeps[].created_at` | date-time |  |
 | `sweeps[].completed_at` | date-time or null |  |
+
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+  "sweeps": [
+    {
+      "id": "1fd71e56-3b94-5dc0-9162-2f44ebbe5498",
+      "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+      "kind": "consolidation",
+      "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
+      "asset_key": "native",
+      "symbol": "BTC",
+      "source_address": null,
+      "destination_address": "tb1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqp3mvzv",
+      "amount": null,
+      "fee": null,
+      "status": "queued",
+      "tx_hash": null,
+      "failure_code": null,
+      "waiting_code": null,
+      "after_withdrawal_id": null,
+      "created_at": "2026-12-09T07:41:54.103736Z",
+      "completed_at": null
+    }
+  ]
+}
+```
 
 ### List sweep policies {#listsweepassets}
 
@@ -1487,6 +2013,37 @@ curl -sS "$FIATLESS_URL/api/v1/sweeps/assets?network_id=$NETWORK_ID" \
 | `assets[].source` | enum or null | `set` by a person, `default` by the network; null with no minimum. One of `set`, `default`, `null`. |
 | `assets[].declined` | boolean | A person stopped its sweeping, so the network's default leaves it alone. |
 | `assets[].updated_at` | date-time |  |
+
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+  "lane_enabled": true,
+  "lane_reason": null,
+  "auto_sweep": true,
+  "payouts_need_auto_sweep": true,
+  "interval_minutes": null,
+  "opens_now": true,
+  "last_sweep_at": null,
+  "assets": [
+    {
+      "id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
+      "asset_key": "native",
+      "standard": "native",
+      "symbol": "BTC",
+      "name": "Bitcoin",
+      "state": "active",
+      "sweep_enabled": true,
+      "minimum_sweep_amount": "0.0001",
+      "retain_amount": "0",
+      "source": "default",
+      "declined": false,
+      "updated_at": "2026-12-09T07:41:51.294482Z"
+    }
+  ]
+}
+```
 
 ### Set a sweep policy {#setsweeppolicy}
 
@@ -1551,6 +2108,18 @@ JSON
 | `retain_amount` | string or null | Null once the policy is removed. |
 | `audit_event_id` | uuid |  |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "asset_id": "5ebf5b52-2bfc-5709-b8ea-2eca209448d5",
+  "sweep_enabled": true,
+  "minimum_sweep_amount": "50",
+  "retain_amount": "0",
+  "audit_event_id": "2ab75c25-07b2-575f-b243-c6e220bd3e88"
+}
+```
+
 ### Switch Auto sweep {#setautosweep}
 
 `setAutoSweep` · `POST /api/v1/sweeps/networks/{network_id}` · scope `admin:sweep`
@@ -1611,6 +2180,18 @@ JSON
 | `interval_minutes` | integer or null | Auto sweep's pace in minutes; null opens a pass on every tick of the lane. |
 | `needs_minimum` | uuid[] | The active assets that sweep nothing until a person sets their minimum. |
 | `audit_event_id` | uuid |  |
+
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+  "auto_sweep": true,
+  "interval_minutes": 360,
+  "needs_minimum": [],
+  "audit_event_id": "41f33634-1c00-5189-985c-3de8eb68ba8f"
+}
+```
 
 ## Networks
 
@@ -1680,6 +2261,20 @@ JSON
 | `console_audit_event_id` | uuid |  |
 | `by` | string | The person the console's audit event names. |
 | `at` | date-time |  |
+
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+  "halted_at": "2026-12-09T07:37:54.632781Z",
+  "halt_reason": "parent hash mismatch at block 101 deeper than the followed reorg depth",
+  "audit_event_id": "ab50dcb5-1fbf-5818-b510-d9c29c585eb3",
+  "console_audit_event_id": "124e6a61-1d15-53bb-ba01-40060b9f9fd9",
+  "by": "owner@example.test",
+  "at": "2026-12-09T07:41:54.644491Z"
+}
+```
 
 ### Switch a token capability {#setassetcapability}
 
@@ -1757,6 +2352,21 @@ JSON
 | `by` | string | The person the console's audit event names. |
 | `at` | date-time |  |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "asset_id": "2d75d82c-7765-51fa-8c11-98038bbf6187",
+  "network_id": "6e0b6d56-aada-4742-9834-e30fa25e13ce",
+  "deposit": true,
+  "payout": false,
+  "audit_event_id": "c15f53a3-f116-544b-b7ca-1e7a31fbe09e",
+  "console_audit_event_id": "d4933784-1e9e-5d38-a4a5-e9a9703647ef",
+  "by": "owner@example.test",
+  "at": "2026-12-09T07:41:54.590249Z"
+}
+```
+
 ### List known EVM chains {#listknownevmchains}
 
 `listKnownEVMChains` · `GET /api/v1/networks/evm/available` · scope `admin:chains`
@@ -1795,6 +2405,48 @@ curl -sS "$FIATLESS_URL/api/v1/networks/evm/available" \
 | `chains[].rpcs[].url` | string |  |
 | `chains[].rpcs[].variables` | string[] or null | The `${NAME}` placeholders in `url`. |
 | `chains[].explorers` | string[] or null |  |
+
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "chains": [
+    {
+      "name": "Base Sepolia Testnet",
+      "chain": "ETH",
+      "chain_id": 84532,
+      "native_currency": {
+        "name": "Sepolia Ether",
+        "symbol": "ETH",
+        "decimals": 18
+      },
+      "slip44": 1,
+      "rpcs": [
+        {
+          "url": "https://sepolia.base.org",
+          "variables": null
+        },
+        {
+          "url": "https://base-sepolia-rpc.publicnode.com",
+          "variables": null
+        },
+        {
+          "url": "wss://base-sepolia-rpc.publicnode.com",
+          "variables": null
+        },
+        {
+          "url": "https://base-sepolia-rpc.blockreq.com/v1/rpc/public",
+          "variables": null
+        }
+      ],
+      "explorers": [
+        "https://sepolia.basescan.org",
+        "https://base-sepolia.blockscout.com"
+      ]
+    }
+  ]
+}
+```
 
 ### Add an EVM network {#addevmnetwork}
 
@@ -1867,6 +2519,16 @@ JSON
 | `status` | string | Always `pending_restart`. |
 | `config_digest` | string | The SHA-256 of the network's staged settings, in hex. |
 
+<p class="fl-caption">Example · 202 Accepted</p>
+
+```json
+{
+  "id": "4d3e3d15-47df-5d29-bb16-eb60ef534a72",
+  "status": "pending_restart",
+  "config_digest": "911936614b72193d23f89d83f3e473c5388df5d8847a214ed76ba7f94d0d77f2"
+}
+```
+
 ### Set confirmation count {#setconfirmationpolicy}
 
 `setConfirmationPolicy` · `POST /api/v1/networks/{network_id}/confirmation-policy` · scope `admin:chains`
@@ -1925,6 +2587,20 @@ JSON
 | `required_confirmation_count` | integer |  |
 | `previous_required_confirmation_count` | integer |  |
 | `at` | date-time | Database time; transactions seen from then on need the new count. |
+
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+  "policy_id": "7a276a35-1876-5c11-a2d5-f2c778685928",
+  "version": 2,
+  "previous_version": 1,
+  "required_confirmation_count": 8,
+  "previous_required_confirmation_count": 6,
+  "at": "2026-12-09T07:41:54.612226Z"
+}
+```
 
 ### Set payout fee limits {#setfeepolicy}
 
@@ -2014,6 +2690,25 @@ JSON
 | `maximum_total_fee_atomic` | string | A whole number of the network's native wei, above 0 and at most 2^256 - 1, with no sign or leading zero. |
 | `status` | string | Always `pending_restart`. |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "network_id": "6e0b6d56-aada-4742-9834-e30fa25e13ce",
+  "revision": 2,
+  "previous_revision": 1,
+  "gas_headroom_bps": 12000,
+  "base_fee_headroom_bps": 20000,
+  "slow_fee_multiplier_bps": 10000,
+  "normal_fee_multiplier_bps": 12000,
+  "fast_fee_multiplier_bps": 15000,
+  "maximum_gas_limit": 300000,
+  "maximum_fee_per_gas_atomic": "200000000000",
+  "maximum_total_fee_atomic": "30000000000000000",
+  "status": "pending_restart"
+}
+```
+
 ### Describe a token {#describetoken}
 
 `describeToken` · `GET /api/v1/networks/{network_id}/assets/describe` · scope `admin:chains`
@@ -2070,6 +2765,22 @@ curl -sS "$FIATLESS_URL/api/v1/networks/$NETWORK_ID/assets/describe?contract=$CO
 | `asset_id` | uuid | The asset `id` the token is or would be listed under. |
 | `already_admitted` | boolean |  |
 | `state` | string or null | The listed asset's state; null when the token is not listed. |
+
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "network_id": "6e0b6d56-aada-4742-9834-e30fa25e13ce",
+  "standard": "evm_erc20",
+  "contract": "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238",
+  "name": "USDC",
+  "symbol": "USDC",
+  "decimals": 6,
+  "asset_id": "2d75d82c-7765-51fa-8c11-98038bbf6187",
+  "already_admitted": false,
+  "state": null
+}
+```
 
 ### Admit a token {#admittoken}
 
@@ -2142,6 +2853,19 @@ JSON
 | `status` | enum | One of `adopted`, `admitted`. |
 | `message` | string | What happened and what to do next, for people. |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "asset_id": "2d75d82c-7765-51fa-8c11-98038bbf6187",
+  "revision": 3,
+  "asset_count": 3,
+  "already_admitted": true,
+  "status": "admitted",
+  "message": "USDC was already admitted on Ethereum (SEPOLIA); nothing changed. If it is still pending, enable it on the network's page."
+}
+```
+
 ### Enable a token {#enabletoken}
 
 `enableToken` · `POST /api/v1/networks/{network_id}/assets/{asset_id}/enable` · scope `admin:chains`
@@ -2204,6 +2928,17 @@ JSON
 | `verified_block_hash` | string |  |
 | `audit_event_id` | uuid |  |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "asset_id": "2d75d82c-7765-51fa-8c11-98038bbf6187",
+  "verified_position": 100,
+  "verified_block_hash": "0x6e54eeb090063163004d0a845f61a522fe0892bdd1bc80bbcdf46f1bdef300e4",
+  "audit_event_id": "efe806f4-e884-5cb3-9449-7f6ba196cb35"
+}
+```
+
 ## Coins
 
 The coins each network's assets settle as.
@@ -2260,6 +2995,18 @@ JSON
 | `name` | string |  |
 | `symbol` | string |  |
 | `logo_url` | string or null | A path on the install's own origin, such as `/static/btc.svg`; null when the coin has no logo. |
+
+<p class="fl-caption">Example · 201 Created</p>
+
+```json
+{
+  "id": "a2195159-ef67-5d95-863e-acc9ce95f147",
+  "code": "eurc",
+  "name": "EURC",
+  "symbol": "EURC",
+  "logo_url": null
+}
+```
 
 ### Set price sources {#setcoinratesources}
 
@@ -2325,6 +3072,20 @@ JSON
 | `rate_sources` | object | The instrument each provider is asked for, by provider. |
 | `audit_event_id` | uuid |  |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "id": "a2195159-ef67-5d95-863e-acc9ce95f147",
+  "code": "eurc",
+  "rate_sources": {
+    "bitstamp": "eurcusd",
+    "kraken": "EURCUSD"
+  },
+  "audit_event_id": "f27b09dd-9884-5d83-8cb4-5aa3d54f223a"
+}
+```
+
 ## Transactions
 
 One Bitcoin transaction's inputs and outputs, read from the network's node.
@@ -2389,6 +3150,46 @@ curl -sS "$FIATLESS_URL/api/v1/transactions/$TRANSACTION_ID/bitcoin-flow" \
 | `outputs[].script_type` | string | Optional. |
 | `outputs[].script_hex` | string | Optional. |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "supported": true,
+  "status": "available",
+  "tx_hash": "d932b0bcbe737d901dc9d7404d49ab14ac8c7162f58a3ab8726736438153dc09",
+  "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+  "source": "bitcoin-core",
+  "observed_at": "2026-12-09T07:41:52.113099779Z",
+  "inputs": [
+    {
+      "index": 0,
+      "txid": "6f2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809",
+      "vout": 1,
+      "address": "tb1pqqqqp399et2xygdj5xreqhjjvcmzhxw4aywxecjdzew6hylgvsesf3hn0c",
+      "value_sats": "25162000",
+      "script_type": "witness_v1_taproot",
+      "script_hex": "5120000000c4a5cad46221b2a187905e5266362b99d5e91c6ce24d165dab93e86433"
+    }
+  ],
+  "outputs": [
+    {
+      "index": 0,
+      "address": "tb1p4qhjn9zdvkux4e44uhx8tc55attvtyu358kutcqkudyccelu0wasjpkd5c",
+      "value_sats": "25000000",
+      "script_type": "witness_v1_taproot",
+      "script_hex": "5120a82f29944d65b86ae6b5e5cc75e294ead6c59391a1edc5e016e3498c67fc7bbb"
+    },
+    {
+      "index": 1,
+      "address": "tb1pqqqqp399et2xygdj5xreqhjjvcmzhxw4aywxecjdzew6hylgvsesf3hn0c",
+      "value_sats": "160590",
+      "script_type": "witness_v1_taproot",
+      "script_hex": "5120000000c4a5cad46221b2a187905e5266362b99d5e91c6ce24d165dab93e86433"
+    }
+  ]
+}
+```
+
 ## Catalog
 
 The sources behind USD rates.
@@ -2449,6 +3250,114 @@ curl -sS "$FIATLESS_URL/api/v1/admin/rates/sources" \
 | `observations[].source_updated_at` | date-time or null | When the market traded, as the provider says; every provider here supplies its latest trade's time. Null only for a source that supplies none, which may back a degraded price but no fresh one; receipt time is never substituted. |
 | `observations[].received_at` | date-time | When Fiatless received this provider observation. |
 | `observations[].contributes` | boolean | It backs its coin's price now: recent, its pair enabled, and not rejected as an outlier. False for a stale, suspended or outlying observation, which the price leaves out. |
+
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "collection_enabled": true,
+  "providers": [
+    {
+      "provider": "bitstamp",
+      "last_attempt_at": "2026-12-09T07:41:51.432012Z",
+      "last_success_at": "2026-12-09T07:41:51.432012Z",
+      "next_poll_at": "2026-12-10T07:41:51.432012Z",
+      "last_error_code": null,
+      "consecutive_failures": 0
+    },
+    {
+      "provider": "kraken",
+      "last_attempt_at": "2026-12-09T07:41:51.432012Z",
+      "last_success_at": "2026-12-09T07:41:51.432012Z",
+      "next_poll_at": "2026-12-10T07:41:51.432012Z",
+      "last_error_code": null,
+      "consecutive_failures": 0
+    }
+  ],
+  "sources": [
+    {
+      "code": "btc",
+      "provider": "bitfinex",
+      "enabled": true,
+      "reason": null,
+      "observed_price": null,
+      "peer_median": null,
+      "peer_count": null,
+      "deviation_bps": null,
+      "at": null,
+      "by": null
+    },
+    {
+      "code": "btc",
+      "provider": "bitstamp",
+      "enabled": true,
+      "reason": null,
+      "observed_price": null,
+      "peer_median": null,
+      "peer_count": null,
+      "deviation_bps": null,
+      "at": null,
+      "by": null
+    },
+    {
+      "code": "btc",
+      "provider": "btse",
+      "enabled": true,
+      "reason": null,
+      "observed_price": null,
+      "peer_median": null,
+      "peer_count": null,
+      "deviation_bps": null,
+      "at": null,
+      "by": null
+    },
+    {
+      "code": "btc",
+      "provider": "gemini",
+      "enabled": true,
+      "reason": null,
+      "observed_price": null,
+      "peer_median": null,
+      "peer_count": null,
+      "deviation_bps": null,
+      "at": null,
+      "by": null
+    },
+    {
+      "code": "btc",
+      "provider": "kraken",
+      "enabled": true,
+      "reason": null,
+      "observed_price": null,
+      "peer_median": null,
+      "peer_count": null,
+      "deviation_bps": null,
+      "at": null,
+      "by": null
+    }
+  ],
+  "observations": [
+    {
+      "code": "btc",
+      "provider": "bitstamp",
+      "instrument": "btcusd",
+      "price_usd": "97018",
+      "source_updated_at": "2026-12-09T07:41:31.432012Z",
+      "received_at": "2026-12-09T07:41:39.432012Z",
+      "contributes": true
+    },
+    {
+      "code": "btc",
+      "provider": "kraken",
+      "instrument": "XXBTZUSD",
+      "price_usd": "97012.4",
+      "source_updated_at": "2026-12-09T07:41:31.432012Z",
+      "received_at": "2026-12-09T07:41:39.432012Z",
+      "contributes": true
+    }
+  ]
+}
+```
 
 ### Set rate source state {#setratesourcestate}
 
@@ -2525,6 +3434,23 @@ JSON
 | `at` | date-time or null | Database time of the last state change; null for a pair never changed. |
 | `by` | string or null | `collector` for an automatic suspension or return, `operator:<api-key-id>` for a person's decision. Null for a pair never changed. |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "code": "btc",
+  "provider": "bitstamp",
+  "enabled": false,
+  "reason": "Stale prices during maintenance",
+  "observed_price": null,
+  "peer_median": null,
+  "peer_count": null,
+  "deviation_bps": null,
+  "at": "2026-12-09T07:41:54.218528Z",
+  "by": "operator:console"
+}
+```
+
 ## Operations
 
 Monitoring for the operator.
@@ -2599,6 +3525,23 @@ curl -sS "$FIATLESS_URL/api/v1/admin/webhooks/private-addresses" \
 | `block_private_addresses` | boolean | On, an endpoint must reach a public address that is no cloud metadata service. |
 | `allowlist` | string[] | What an endpoint may also reach while the block is off, each as a CIDR range: one address reads `/32` or `/128`. |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "block_private_addresses": true,
+  "allowlist": [
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "127.0.0.0/8",
+    "::1/128",
+    "fc00::/7",
+    "100.64.0.0/10"
+  ]
+}
+```
+
 ### Set the private-address setting {#setwebhookprivateaddresses}
 
 `setWebhookPrivateAddresses` · `POST /api/v1/admin/webhooks/private-addresses` · scope `admin:chains`
@@ -2657,3 +3600,14 @@ JSON
 |---|---|---|
 | `block_private_addresses` | boolean | On, an endpoint must reach a public address that is no cloud metadata service. |
 | `allowlist` | string[] | What an endpoint may also reach while the block is off, each as a CIDR range: one address reads `/32` or `/128`. |
+
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "block_private_addresses": false,
+  "allowlist": [
+    "10.20.0.0/16"
+  ]
+}
+```

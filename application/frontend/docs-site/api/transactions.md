@@ -53,6 +53,56 @@ curl -sS "$FIATLESS_URL/api/v1/transactions" \
 | `data` | [Transaction](transactions.md#gettransaction)[] |  |
 | `next_cursor` | string or null | Pass it back as `cursor` for the next page; null on the last page. |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "data": [
+    {
+      "id": "8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f",
+      "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+      "network": "bitcoin",
+      "tx_hash": "d932b0bcbe737d901dc9d7404d49ab14ac8c7162f58a3ab8726736438153dc09",
+      "amounts": [
+        {
+          "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
+          "asset": "btc",
+          "amount": "0.25",
+          "usd_rate": "97015.2"
+        }
+      ],
+      "credits": [
+        {
+          "wallet_id": "1080986a-b3b8-458c-a9cb-855f77f0189a",
+          "external_id": "8842",
+          "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
+          "asset": "btc",
+          "amount": "0.25",
+          "usd_rate": "97015.2"
+        }
+      ],
+      "types": [
+        "payment"
+      ],
+      "status": "confirmed",
+      "block_number": 95,
+      "block_hash": "00000000f490b2bf600ed222d5f4b88258da932dccd7c815afbcdef302ea2310",
+      "confirmations": {
+        "current": 6,
+        "required": 6
+      },
+      "fee": null,
+      "sender_address": null,
+      "confirmed_at": "2026-12-09T07:06:51.951402Z",
+      "reverted_at": null,
+      "created_at": "2026-12-09T06:06:51.951402Z",
+      "updated_at": "2026-12-09T07:06:51.951402Z"
+    }
+  ],
+  "next_cursor": null
+}
+```
+
 ## Get transaction {#gettransaction}
 
 `getTransaction` · `GET /api/v1/transactions/{id}` · scope `ledger:read`
@@ -114,3 +164,48 @@ curl -sS "$FIATLESS_URL/api/v1/transactions/$TRANSACTION_ID" \
 | `reverted_at` | date-time or null |  |
 | `created_at` | date-time |  |
 | `updated_at` | date-time |  |
+
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "id": "8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f",
+  "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+  "network": "bitcoin",
+  "tx_hash": "d932b0bcbe737d901dc9d7404d49ab14ac8c7162f58a3ab8726736438153dc09",
+  "amounts": [
+    {
+      "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
+      "asset": "btc",
+      "amount": "0.25",
+      "usd_rate": "97015.2"
+    }
+  ],
+  "credits": [
+    {
+      "wallet_id": "1080986a-b3b8-458c-a9cb-855f77f0189a",
+      "external_id": "8842",
+      "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
+      "asset": "btc",
+      "amount": "0.25",
+      "usd_rate": "97015.2"
+    }
+  ],
+  "types": [
+    "payment"
+  ],
+  "status": "confirmed",
+  "block_number": 95,
+  "block_hash": "00000000f490b2bf600ed222d5f4b88258da932dccd7c815afbcdef302ea2310",
+  "confirmations": {
+    "current": 6,
+    "required": 6
+  },
+  "fee": null,
+  "sender_address": null,
+  "confirmed_at": "2026-12-09T07:06:51.951402Z",
+  "reverted_at": null,
+  "created_at": "2026-12-09T06:06:51.951402Z",
+  "updated_at": "2026-12-09T07:06:51.951402Z"
+}
+```

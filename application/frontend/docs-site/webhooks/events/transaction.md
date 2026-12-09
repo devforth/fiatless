@@ -37,28 +37,28 @@ A transaction paying one of your customer addresses is on chain and waits for it
 
 ```json
 {
-  "id": "6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a28",
+  "id": "11ca8260-d474-52d5-b351-3560a9971349",
   "type": "transaction.detected",
-  "occurred_at": "2026-09-24T09:28:01.511873Z",
+  "occurred_at": "2026-12-09T06:06:51.951402Z",
   "data": {
     "transaction_id": "8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f",
-    "network_id": "7845483d-e3b5-4754-bcec-cc6c2019ad89",
-    "network": "ethereum",
-    "tx_hash": "0x4a8f1c2d3e5b6a7980c1d2e3f4a5b6c7d8e9f00112233445566778899aabbcc",
+    "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+    "network": "bitcoin",
+    "tx_hash": "d932b0bcbe737d901dc9d7404d49ab14ac8c7162f58a3ab8726736438153dc09",
     "status": "pending",
     "credits": [
       {
         "wallet_id": "1080986a-b3b8-458c-a9cb-855f77f0189a",
-        "external_id": "customer-42",
-        "asset_id": "311d52dc-f56b-40b3-b77d-b68fab806e29",
-        "asset": "usdt",
-        "amount": "0.015"
+        "external_id": "8842",
+        "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
+        "asset": "btc",
+        "amount": "0.25"
       }
     ],
-    "block_hash": "0x000000000000000a3c2b1f0e9d8c7b6a5f4e3d2c1b0a99887766554433221100",
+    "block_hash": "00000000f490b2bf600ed222d5f4b88258da932dccd7c815afbcdef302ea2310",
     "confirmations": {
       "current": 1,
-      "required": 12
+      "required": 6
     },
     "generation": 1
   }
@@ -73,25 +73,25 @@ A payment to one of your customer addresses met its network's confirmation polic
 
 ```json
 {
-  "id": "6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a13",
+  "id": "e502e00e-5a31-562d-9dba-d6ac61c1cbeb",
   "type": "transaction.confirmed",
-  "occurred_at": "2026-09-24T09:31:48.204519Z",
+  "occurred_at": "2026-12-09T07:06:51.951402Z",
   "data": {
     "transaction_id": "8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f",
-    "network_id": "7845483d-e3b5-4754-bcec-cc6c2019ad89",
-    "network": "ethereum",
-    "tx_hash": "0x4a8f1c2d3e5b6a7980c1d2e3f4a5b6c7d8e9f00112233445566778899aabbcc",
+    "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+    "network": "bitcoin",
+    "tx_hash": "d932b0bcbe737d901dc9d7404d49ab14ac8c7162f58a3ab8726736438153dc09",
     "status": "confirmed",
     "credits": [
       {
         "wallet_id": "1080986a-b3b8-458c-a9cb-855f77f0189a",
-        "external_id": "customer-42",
-        "asset_id": "311d52dc-f56b-40b3-b77d-b68fab806e29",
-        "asset": "usdt",
-        "amount": "0.015"
+        "external_id": "8842",
+        "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
+        "asset": "btc",
+        "amount": "0.25"
       }
     ],
-    "block_hash": "0x000000000000000a3c2b1f0e9d8c7b6a5f4e3d2c1b0a99887766554433221100",
+    "block_hash": "00000000f490b2bf600ed222d5f4b88258da932dccd7c815afbcdef302ea2310",
     "confirmations": null,
     "generation": 1
   }
@@ -106,25 +106,25 @@ A reorganisation removed a payment from the chain; it can confirm again later. I
 
 ```json
 {
-  "id": "6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a14",
+  "id": "ad9d26db-28ee-5ad2-a439-6f97f2799b3e",
   "type": "transaction.reverted",
-  "occurred_at": "2026-09-24T09:40:02.718335Z",
+  "occurred_at": "2026-12-09T08:02:44.731052Z",
   "data": {
     "transaction_id": "8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f",
-    "network_id": "7845483d-e3b5-4754-bcec-cc6c2019ad89",
-    "network": "ethereum",
-    "tx_hash": "0x4a8f1c2d3e5b6a7980c1d2e3f4a5b6c7d8e9f00112233445566778899aabbcc",
+    "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+    "network": "bitcoin",
+    "tx_hash": "d932b0bcbe737d901dc9d7404d49ab14ac8c7162f58a3ab8726736438153dc09",
     "status": "reverted",
     "credits": [
       {
         "wallet_id": "1080986a-b3b8-458c-a9cb-855f77f0189a",
-        "external_id": "customer-42",
-        "asset_id": "311d52dc-f56b-40b3-b77d-b68fab806e29",
-        "asset": "usdt",
-        "amount": "0.015"
+        "external_id": "8842",
+        "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
+        "asset": "btc",
+        "amount": "0.25"
       }
     ],
-    "block_hash": "0x000000000000000a3c2b1f0e9d8c7b6a5f4e3d2c1b0a99887766554433221100",
+    "block_hash": "00000000f490b2bf600ed222d5f4b88258da932dccd7c815afbcdef302ea2310",
     "confirmations": null,
     "generation": 2
   }

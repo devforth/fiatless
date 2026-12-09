@@ -43,6 +43,38 @@ curl -sS "$FIATLESS_URL/api/v1/wallets" \
 | `data` | [Wallet](wallets.md#getwallet)[] |  |
 | `next_cursor` | string or null | Pass it back as `cursor` for the next page; null on the last page. |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "data": [
+    {
+      "id": "fc47a48f-088e-58e7-aaac-ba6b388082a8",
+      "external_id": "8842",
+      "network_id": "6e0b6d56-aada-4742-9834-e30fa25e13ce",
+      "network": "ethereum",
+      "address": "0x6Fac4D18c912343BF86fa7049364Dd4E424Ab9C0",
+      "assets": [
+        "eth"
+      ],
+      "created_at": "2026-12-09T07:41:51.691947Z"
+    },
+    {
+      "id": "1080986a-b3b8-458c-a9cb-855f77f0189a",
+      "external_id": "8842",
+      "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+      "network": "bitcoin",
+      "address": "tb1p4qhjn9zdvkux4e44uhx8tc55attvtyu358kutcqkudyccelu0wasjpkd5c",
+      "assets": [
+        "btc"
+      ],
+      "created_at": "2026-12-09T07:41:51.588304Z"
+    }
+  ],
+  "next_cursor": null
+}
+```
+
 ## Create customer address {#createwallet}
 
 `createWallet` · `POST /api/v1/wallets` · scope `wallets:write`
@@ -117,6 +149,22 @@ JSON
 | `assets` | string[] | The `code` of each asset the address accepts now, sorted: those it was created for and any an operator accepted there since, or, when created without `assets`, every asset the network takes deposits in. Two assets of one network can share a code. |
 | `created_at` | date-time |  |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "id": "1080986a-b3b8-458c-a9cb-855f77f0189a",
+  "external_id": "8842",
+  "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+  "network": "bitcoin",
+  "address": "tb1p4qhjn9zdvkux4e44uhx8tc55attvtyu358kutcqkudyccelu0wasjpkd5c",
+  "assets": [
+    "btc"
+  ],
+  "created_at": "2026-12-09T07:41:51.588304Z"
+}
+```
+
 ## Get customer address {#getwallet}
 
 `getWallet` · `GET /api/v1/wallets/{id}` · scope `ledger:read`
@@ -156,3 +204,19 @@ curl -sS "$FIATLESS_URL/api/v1/wallets/$WALLET_ID" \
 | `address` | string | The customer's address; its type is the network's `address_type`. |
 | `assets` | string[] | The `code` of each asset the address accepts now, sorted: those it was created for and any an operator accepted there since, or, when created without `assets`, every asset the network takes deposits in. Two assets of one network can share a code. |
 | `created_at` | date-time |  |
+
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "id": "1080986a-b3b8-458c-a9cb-855f77f0189a",
+  "external_id": "8842",
+  "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+  "network": "bitcoin",
+  "address": "tb1p4qhjn9zdvkux4e44uhx8tc55attvtyu358kutcqkudyccelu0wasjpkd5c",
+  "assets": [
+    "btc"
+  ],
+  "created_at": "2026-12-09T07:41:51.588304Z"
+}
+```

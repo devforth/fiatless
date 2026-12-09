@@ -30,19 +30,19 @@ An operator credited money the address holds on chain that no payment event repo
 
 ```json
 {
-  "id": "6b1e0c52-3f4a-4c8e-9a17-0d2b5e8f1a15",
+  "id": "b14642c6-1c13-5318-bcb6-aba0e3c751b2",
   "type": "wallet.deposit_credited",
-  "occurred_at": "2026-10-06T08:14:52.031447Z",
+  "occurred_at": "2026-12-09T07:41:52.554209Z",
   "data": {
     "wallet_id": "1080986a-b3b8-458c-a9cb-855f77f0189a",
-    "network_id": "7845483d-e3b5-4754-bcec-cc6c2019ad89",
-    "network": "ethereum",
-    "external_id": "customer-42",
+    "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+    "network": "bitcoin",
+    "external_id": "8842",
     "credit_id": "4f0b8d2e-6a71-4c95-8e3d-1b2a9c7f5e60",
-    "asset_id": "311d52dc-f56b-40b3-b77d-b68fab806e29",
-    "asset": "usdt",
-    "amount": "0.25",
-    "tx_hash": "0x9c1d2e3f4a5b6c7d8e9f00112233445566778899aabbccddeeff001122334455"
+    "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
+    "asset": "btc",
+    "amount": "0.0005",
+    "tx_hash": "5326e34a58df1073c0c74f7abdce2f8ff21201559b2688b0fae0b390bf856a3e"
   }
 }
 ```
@@ -55,21 +55,21 @@ An operator credit was taken back; subtract it from the customer once per credit
 
 ```json
 {
-  "id": "0d4c2b7a-8e1f-4a39-b6c5-2f7e9a1d3c48",
+  "id": "a50fcddc-28e9-5308-bbb5-7565cf92ab22",
   "type": "wallet.deposit_credit_reversed",
-  "occurred_at": "2026-10-06T09:02:17.553201Z",
+  "occurred_at": "2026-12-09T09:41:06.218437Z",
   "data": {
     "wallet_id": "1080986a-b3b8-458c-a9cb-855f77f0189a",
-    "network_id": "7845483d-e3b5-4754-bcec-cc6c2019ad89",
-    "network": "ethereum",
-    "external_id": "customer-42",
+    "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+    "network": "bitcoin",
+    "external_id": "8842",
     "credit_id": "4f0b8d2e-6a71-4c95-8e3d-1b2a9c7f5e60",
-    "asset_id": "311d52dc-f56b-40b3-b77d-b68fab806e29",
-    "asset": "usdt",
-    "amount": "0.25",
-    "tx_hash": "0x9c1d2e3f4a5b6c7d8e9f00112233445566778899aabbccddeeff001122334455",
+    "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
+    "asset": "btc",
+    "amount": "0.0005",
+    "tx_hash": "5326e34a58df1073c0c74f7abdce2f8ff21201559b2688b0fae0b390bf856a3e",
     "reason": "superseded_by_chain_effect",
-    "transaction_id": "8d4e1f22-0c9a-4b3e-9d17-5a6b7c8d9e0f"
+    "transaction_id": "46bb426e-d48f-5716-acaf-b080f21490f3"
   }
 }
 ```

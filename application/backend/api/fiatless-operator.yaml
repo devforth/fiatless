@@ -97,6 +97,103 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TreasuryOverview'
+              example:
+                networks:
+                  - network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                    name: Bitcoin
+                    namespace: bip122
+                    assets:
+                      - asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                        symbol: BTC
+                        decimals: 8
+                        custody:
+                          amount: '0.55'
+                          treasury: '0.55'
+                          deposits: '0'
+                          staked: null
+                          deposits_complete: true
+                          position: 100
+                          block_hash: '00000000d3545d075f2c4621d3e8df9ea7aeb2ef271094eee25a550d931e8c7e'
+                          read_at: '2026-12-09T07:41:51.540035Z'
+                          source: node
+                          verifying: null
+                        counted: '0.5'
+                        gap: '0.05'
+                        gap_state: countable
+                        not_settled_reason: null
+                        ledger:
+                          confirmed: '0.5'
+                          held: '0'
+                          available: '0.5'
+                        payable: '0.4992167'
+                        transfer_refusal: null
+                        funding:
+                          automatic: true
+                          reason: null
+                          counted_since: '2026-12-09T07:41:51.494385Z'
+                          last_count: null
+                  - network_id: 6e0b6d56-aada-4742-9834-e30fa25e13ce
+                    name: Ethereum
+                    namespace: eip155
+                    assets:
+                      - asset_id: e6af77d7-aabc-5c3f-93c2-6fd13ea974c8
+                        symbol: ETH
+                        decimals: 18
+                        custody:
+                          amount: '1.5'
+                          treasury: '1.5'
+                          deposits: '0'
+                          staked: null
+                          deposits_complete: true
+                          position: 100
+                          block_hash: '0x6e54eeb090063163004d0a845f61a522fe0892bdd1bc80bbcdf46f1bdef300e4'
+                          read_at: '2026-12-09T07:41:51.54053Z'
+                          source: node
+                          verifying: null
+                        counted: '1.5'
+                        gap: '0'
+                        gap_state: none
+                        not_settled_reason: null
+                        ledger:
+                          confirmed: '1.5'
+                          held: '0'
+                          available: '1.5'
+                        payable: '0'
+                        transfer_refusal: null
+                        funding:
+                          automatic: true
+                          reason: null
+                          counted_since: '2026-12-09T07:41:51.494636Z'
+                          last_count: null
+                      - asset_id: 5ebf5b52-2bfc-5709-b8ea-2eca209448d5
+                        symbol: USDT
+                        decimals: 6
+                        custody:
+                          amount: '1000'
+                          treasury: '1000'
+                          deposits: '0'
+                          staked: null
+                          deposits_complete: true
+                          position: 100
+                          block_hash: '0x6e54eeb090063163004d0a845f61a522fe0892bdd1bc80bbcdf46f1bdef300e4'
+                          read_at: '2026-12-09T07:41:51.540464Z'
+                          source: node
+                          verifying: null
+                        counted: '1000'
+                        gap: '0'
+                        gap_state: none
+                        not_settled_reason: null
+                        ledger:
+                          confirmed: '1000'
+                          held: '0'
+                          available: '1000'
+                        payable: '0'
+                        transfer_refusal: null
+                        funding:
+                          automatic: true
+                          reason: null
+                          counted_since: '2026-12-09T07:41:51.494672Z'
+                          last_count: null
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -152,6 +249,21 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TreasuryCount'
+              example:
+                id: 3fe22cdb-05f2-5024-ae49-d7e677799242
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                position: 100
+                block_hash: '00000000d3545d075f2c4621d3e8df9ea7aeb2ef271094eee25a550d931e8c7e'
+                treasury_custody: '0.55'
+                counted: '0.5'
+                gap: '0.05'
+                posting_id: fe87062c-c917-537d-87af-9b611b747a0b
+                audit_event_id: 5383a7a2-4ed9-5b7b-90f7-5fef0d6a90d8
+                console_audit_event_id: 22fa5be6-0c30-5c8e-8ace-29f7f4b82ca8
+                reason: Top-up from the old exchange account
+                by: owner@example.test
+                at: '2026-12-09T07:41:51.920797Z'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -227,6 +339,23 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DepositGapCredit'
+              example:
+                id: 4f0b8d2e-6a71-4c95-8e3d-1b2a9c7f5e60
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                wallet_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+                asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                position: 100
+                block_hash: '00000000d3545d075f2c4621d3e8df9ea7aeb2ef271094eee25a550d931e8c7e'
+                chain_balance: '0.2505'
+                ledger_balance: '0.25'
+                gap: '0.0005'
+                posting_id: 858c4cab-25c2-57b7-8f1e-5db2888e3043
+                audit_event_id: e488ea6b-7273-5348-96b6-b818ba4de5c6
+                console_audit_event_id: 56b4eabb-9111-57ad-881d-9af4a6b9c10a
+                by: owner@example.test
+                reason: Received before the address's history was read; checked on mempool.space
+                tx_hash: '5326e34a58df1073c0c74f7abdce2f8ff21201559b2688b0fae0b390bf856a3e'
+                at: '2026-12-09T07:41:52.554209Z'
         '201':
           description: The credit and the adjustment that made it.
           headers:
@@ -240,6 +369,23 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DepositGapCredit'
+              example:
+                id: 4f0b8d2e-6a71-4c95-8e3d-1b2a9c7f5e60
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                wallet_id: 1080986a-b3b8-458c-a9cb-855f77f0189a
+                asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                position: 100
+                block_hash: '00000000d3545d075f2c4621d3e8df9ea7aeb2ef271094eee25a550d931e8c7e'
+                chain_balance: '0.2505'
+                ledger_balance: '0.25'
+                gap: '0.0005'
+                posting_id: 858c4cab-25c2-57b7-8f1e-5db2888e3043
+                audit_event_id: e488ea6b-7273-5348-96b6-b818ba4de5c6
+                console_audit_event_id: 56b4eabb-9111-57ad-881d-9af4a6b9c10a
+                by: owner@example.test
+                reason: Received before the address's history was read; checked on mempool.space
+                tx_hash: '5326e34a58df1073c0c74f7abdce2f8ff21201559b2688b0fae0b390bf856a3e'
+                at: '2026-12-09T07:41:52.554209Z'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -294,6 +440,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UnrequestedArrivalsReview'
+              example:
+                transaction_id: 3964161a-b33b-5f65-820d-1e524af04a31
+                network_id: 6e0b6d56-aada-4742-9834-e30fa25e13ce
+                tx_hash: '0xf5f866aab310c3cbb112d3a584a500269d21ab6717db798ce07eccffceca16c7'
+                arrivals:
+                  - asset_id: 5ebf5b52-2bfc-5709-b8ea-2eca209448d5
+                    symbol: USDT
+                    incidents: 1
+                    amount: '30'
+                    review: '6a242c65aa9c6f5b'
+                    shared_incidents: 0
+                    shared_amount: '0'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -356,6 +514,19 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ResolvedUnrequestedArrivals'
+              example:
+                transaction_id: 3964161a-b33b-5f65-820d-1e524af04a31
+                network_id: 6e0b6d56-aada-4742-9834-e30fa25e13ce
+                asset_id: 5ebf5b52-2bfc-5709-b8ea-2eca209448d5
+                status: accepted
+                incidents: 1
+                amount: '30'
+                by: owner@example.test
+                at: '2026-12-09T07:41:52.728657Z'
+                reason: The customer sent USDT by mistake; credit it
+                audit_event_id: 3a3885d3-aa28-5e2f-90b7-479fb7d2ac68
+                console_audit_event_id: 7ff18dda-b351-5a82-b802-96b9ff809b64
+                transactions: 1
         '201':
           description: The decision.
           headers:
@@ -369,6 +540,19 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ResolvedUnrequestedArrivals'
+              example:
+                transaction_id: 3964161a-b33b-5f65-820d-1e524af04a31
+                network_id: 6e0b6d56-aada-4742-9834-e30fa25e13ce
+                asset_id: 5ebf5b52-2bfc-5709-b8ea-2eca209448d5
+                status: accepted
+                incidents: 1
+                amount: '30'
+                by: owner@example.test
+                at: '2026-12-09T07:41:52.728657Z'
+                reason: The customer sent USDT by mistake; credit it
+                audit_event_id: 3a3885d3-aa28-5e2f-90b7-479fb7d2ac68
+                console_audit_event_id: 7ff18dda-b351-5a82-b802-96b9ff809b64
+                transactions: 1
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -425,6 +609,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TreasuryBindings'
+              example:
+                networks:
+                  - network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                    state: bound
+                    bound_address: tb1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqp3mvzv
+                    derived_address: null
+                    last_rebind: null
+                    start_over: null
+                    treasury_used_before: false
+                  - network_id: 6e0b6d56-aada-4742-9834-e30fa25e13ce
+                    state: halted
+                    bound_address: '0x9858EfFD232B4033E47d90003D41EC34EcaEda94'
+                    derived_address: '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266'
+                    last_rebind: null
+                    start_over:
+                      reason: seed_changed
+                      network_name: Ethereum
+                      customer_addresses: 1
+                      payments: 1
+                      payouts: 2
+                      sweeps: 0
+                      in_flight: 0
+                      assets:
+                        - asset_id: 5ebf5b52-2bfc-5709-b8ea-2eca209448d5
+                          symbol: USDT
+                          ledger: '1000'
+                          at_treasury: '1000'
+                          at_customer_addresses: '0'
+                        - asset_id: e6af77d7-aabc-5c3f-93c2-6fd13ea974c8
+                          symbol: ETH
+                          ledger: '1.5'
+                          at_treasury: '1.5'
+                          at_customer_addresses: '0'
+                    treasury_used_before: false
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -490,6 +708,53 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ReboundTreasury'
+              example:
+                network_id: 6e0b6d56-aada-4742-9834-e30fa25e13ce
+                revision: 1
+                previous_address: '0x9858EfFD232B4033E47d90003D41EC34EcaEda94'
+                address: '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266'
+                status: pending_restart
+                left_behind:
+                  - asset_id: 5ebf5b52-2bfc-5709-b8ea-2eca209448d5
+                    amount: '1000'
+                    position: 100
+                    read_at: '2026-12-09T07:41:51.540464Z'
+                  - asset_id: e6af77d7-aabc-5c3f-93c2-6fd13ea974c8
+                    amount: '1.5'
+                    position: 100
+                    read_at: '2026-12-09T07:41:51.54053Z'
+                removed:
+                  chain_address_balances: 3
+                  chain_blocks: 2
+                  chain_effects: 3
+                  chain_events: 3
+                  chain_sync_checkpoints: 1
+                  chain_transactions: 3
+                  deposit_wallet_requested_assets: 2
+                  deposit_wallets: 1
+                  evm_account_nonce_states: 1
+                  evm_nonce_allocations: 2
+                  evm_nonce_consumption_proofs: 2
+                  late_work_transactions: 3
+                  ledger_account_balances: 2
+                  ledger_accounts: 2
+                  ledger_chain_transaction_roles: 1
+                  ledger_postings: 2
+                  outbound_reconciliation_cases: 2
+                  signed_transaction_intents: 2
+                  treasury_funding_gates: 2
+                  treasury_posted_balances: 2
+                  unrequested_arrival_incidents: 1
+                  unrequested_arrival_payments: 1
+                  unswept_deposit_credits: 1
+                  wallet_movements: 3
+                  wallets: 1
+                  withdrawal_reservations: 4
+                  withdrawals: 2
+                audit_event_id: b1731145-6e04-5c54-99b3-e309b5128283
+                console_audit_event_id: 7cfe7005-e180-53c2-8bab-d3413d1a5b08
+                by: owner@example.test
+                at: '2026-12-09T07:41:54.90021Z'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -571,6 +836,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/FailedPayout'
+              example:
+                payout_id: 76995b39-c913-5b8e-846f-f41f298ff767
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                set_aside: true
+                released_holds: 0
+                audit_event_id: aeb18262-47b9-5b11-a268-255e602e0d2b
+                console_audit_event_id: eb475d85-4ee9-5c82-a012-40793389782a
+                by: owner@example.test
+                at: '2026-12-09T07:41:53.060263Z'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -636,6 +910,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ReleasedPayout'
+              example:
+                payout_id: 10e5f402-68af-5519-aacb-4ac6ae1b4280
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                transactions:
+                  - '06e669837f9ad9b1fd399927621a6ff28c0d7160d6b1aae094600312b7158909'
+                audit_event_id: ef693a38-5aed-50fa-9cfc-b7b0f0a10ee7
+                console_audit_event_id: f8d2e834-8838-5f8d-bb53-f83b2b8c53ba
+                by: owner@example.test
+                at: '2026-12-09T07:41:53.197666Z'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -686,6 +969,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PayoutSends'
+              example:
+                held: false
+                reason: null
+                by: null
+                at: null
+                queued: 3
+                signing: 0
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -730,6 +1020,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PayoutSends'
+              example:
+                held: true
+                reason: Treasury key rotation in progress
+                by: owner@example.test
+                at: '2026-12-09T07:41:53.824712Z'
+                queued: 3
+                signing: 0
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -793,6 +1090,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ResolvedCase'
+              example:
+                case_id: 8372277e-29fb-5942-8f05-a3494a1b8d2d
+                network_id: 6e0b6d56-aada-4742-9834-e30fa25e13ce
+                payout_id: a386b2a5-eaa1-563b-9988-ba8c4ea9350a
+                status: resolved
+                code: seen_on_explorer
+                audit_event_id: 86bd5949-358c-56e1-aa6f-1e78cf797bda
+                console_audit_event_id: 5f2c142d-b9aa-5a3d-a6a1-bc8633e3cf36
+                by: owner@example.test
+                at: '2026-12-09T07:41:53.543659Z'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -856,6 +1163,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ClearedHalt'
+              example:
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                halted_at: '2026-12-09T07:37:54.632781Z'
+                halt_reason: parent hash mismatch at block 101 deeper than the followed reorg depth
+                audit_event_id: ab50dcb5-1fbf-5818-b510-d9c29c585eb3
+                console_audit_event_id: 124e6a61-1d15-53bb-ba01-40060b9f9fd9
+                by: owner@example.test
+                at: '2026-12-09T07:41:54.644491Z'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -925,6 +1240,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SwitchedAsset'
+              example:
+                asset_id: 2d75d82c-7765-51fa-8c11-98038bbf6187
+                network_id: 6e0b6d56-aada-4742-9834-e30fa25e13ce
+                deposit: true
+                payout: false
+                audit_event_id: c15f53a3-f116-544b-b7ca-1e7a31fbe09e
+                console_audit_event_id: d4933784-1e9e-5d38-a4a5-e9a9703647ef
+                by: owner@example.test
+                at: '2026-12-09T07:41:54.590249Z'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -984,6 +1308,17 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PayoutApproval'
+              example:
+                mode: 'off'
+                destination_24h_usd: '5000'
+                install_hour_usd: '10000'
+                install_day_usd: '25000'
+                install_hour_payouts: 60
+                install_day_payouts: 500
+                defaults: true
+                rates_enabled: true
+                by: null
+                at: null
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1026,6 +1361,17 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PayoutApproval'
+              example:
+                mode: manual
+                destination_24h_usd: '5000'
+                install_hour_usd: '10000'
+                install_day_usd: '25000'
+                install_hour_payouts: 60
+                install_day_payouts: 500
+                defaults: false
+                rates_enabled: true
+                by: owner@example.test
+                at: '2026-12-09T07:41:52.818269Z'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1078,6 +1424,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PayoutDecision'
+              example:
+                payout_id: ecac1b9d-5ba0-533b-a7b4-4ec70a0228c8
+                status: queued
+                audit_event_id: 517eee7d-1f3e-5c1a-9416-f8a74c021c0e
+                console_audit_event_id: 79510657-703f-56d9-8274-8aa179e3dfd6
+                by: owner@example.test
+                at: '2026-12-09T07:41:52.907225Z'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1138,6 +1491,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PayoutDecision'
+              example:
+                payout_id: 3ecf19c9-c944-5439-b2e8-1c812c4aa265
+                status: failed
+                audit_event_id: 849eb55a-faf5-5a84-894f-e3facc8eb163
+                console_audit_event_id: 7b85986d-43a3-5e36-bdd8-dc7d7d79e19b
+                by: owner@example.test
+                at: '2026-12-09T07:41:52.951615Z'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1207,6 +1567,19 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/FailedConsumedNoncePayout'
+              example:
+                payout_id: 93510f37-e17c-5176-93f2-6c616d3402a7
+                network_id: 6e0b6d56-aada-4742-9834-e30fa25e13ce
+                tx_hash: '0x41b89e5512122b0a9580e298fdbeb3fa5167dadf024c2d8b7b6a7216a79f5031'
+                nonce: '7'
+                proof_block_position: 50
+                proof_block_hash: '0x5939df2b911ce0d9d1be10e40901954ba8981e4f6b32af8e9f0959206c7223c3'
+                account_nonce: '9'
+                released_holds: 2
+                audit_event_id: 15086f0e-4499-5c2c-b053-c5a71cbea193
+                console_audit_event_id: c2535e5c-7750-5a0b-9fcd-d3d668f7bdad
+                by: owner@example.test
+                at: '2026-12-09T07:41:53.379867Z'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1298,6 +1671,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PayoutFeeEstimate'
+              example:
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                native_symbol: BTC
+                fee: '0.00000288'
+                reserve: '0.0007833'
+                payable: '0.499435'
+                needs: '0.1007833'
+                has: '0.55'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1340,6 +1721,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/WebhookPrivateAddresses'
+              example:
+                block_private_addresses: true
+                allowlist:
+                  - '10.0.0.0/8'
+                  - '172.16.0.0/12'
+                  - '192.168.0.0/16'
+                  - '127.0.0.0/8'
+                  - '::1/128'
+                  - fc00::/7
+                  - '100.64.0.0/10'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1386,6 +1777,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/WebhookPrivateAddresses'
+              example:
+                block_private_addresses: false
+                allowlist:
+                  - '10.20.0.0/16'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1435,6 +1830,11 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SweepNowAnswer'
+              example:
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                queued:
+                  - 1fd71e56-3b94-5dc0-9162-2f44ebbe5498
+                reasons: []
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1477,6 +1877,26 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Sweeps'
+              example:
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                sweeps:
+                  - id: 1fd71e56-3b94-5dc0-9162-2f44ebbe5498
+                    network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                    kind: consolidation
+                    asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                    asset_key: native
+                    symbol: BTC
+                    source_address: null
+                    destination_address: tb1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqp3mvzv
+                    amount: null
+                    fee: null
+                    status: queued
+                    tx_hash: null
+                    failure_code: null
+                    waiting_code: null
+                    after_withdrawal_id: null
+                    created_at: '2026-12-09T07:41:54.103736Z'
+                    completed_at: null
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1511,6 +1931,28 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SweepAssets'
+              example:
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                lane_enabled: true
+                lane_reason: null
+                auto_sweep: true
+                payouts_need_auto_sweep: true
+                interval_minutes: null
+                opens_now: true
+                last_sweep_at: null
+                assets:
+                  - id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
+                    asset_key: native
+                    standard: native
+                    symbol: BTC
+                    name: Bitcoin
+                    state: active
+                    sweep_enabled: true
+                    minimum_sweep_amount: '0.0001'
+                    retain_amount: '0'
+                    source: default
+                    declined: false
+                    updated_at: '2026-12-09T07:41:51.294482Z'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1556,6 +1998,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SweepPolicy'
+              example:
+                asset_id: 5ebf5b52-2bfc-5709-b8ea-2eca209448d5
+                sweep_enabled: true
+                minimum_sweep_amount: '50'
+                retain_amount: '0'
+                audit_event_id: 2ab75c25-07b2-575f-b243-c6e220bd3e88
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1612,6 +2060,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AutoSweep'
+              example:
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                auto_sweep: true
+                interval_minutes: 360
+                needs_minimum: []
+                audit_event_id: 41f33634-1c00-5189-985c-3de8eb68ba8f
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1653,6 +2107,28 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/KnownEVMChains'
+              example:
+                chains:
+                  - name: Base Sepolia Testnet
+                    chain: ETH
+                    chain_id: 84532
+                    native_currency:
+                      name: Sepolia Ether
+                      symbol: ETH
+                      decimals: 18
+                    slip44: 1
+                    rpcs:
+                      - url: https://sepolia.base.org
+                        variables: null
+                      - url: https://base-sepolia-rpc.publicnode.com
+                        variables: null
+                      - url: wss://base-sepolia-rpc.publicnode.com
+                        variables: null
+                      - url: https://base-sepolia-rpc.blockreq.com/v1/rpc/public
+                        variables: null
+                    explorers:
+                      - https://sepolia.basescan.org
+                      - https://base-sepolia.blockscout.com
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1693,6 +2169,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/StagedEVMNetwork'
+              example:
+                id: 4d3e3d15-47df-5d29-bb16-eb60ef534a72
+                status: pending_restart
+                config_digest: '911936614b72193d23f89d83f3e473c5388df5d8847a214ed76ba7f94d0d77f2'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1736,6 +2216,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ConfirmationPolicyChange'
+              example:
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                policy_id: 7a276a35-1876-5c11-a2d5-f2c778685928
+                version: 2
+                previous_version: 1
+                required_confirmation_count: 8
+                previous_required_confirmation_count: 6
+                at: '2026-12-09T07:41:54.612226Z'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1796,6 +2284,19 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/FeePolicyChange'
+              example:
+                network_id: 6e0b6d56-aada-4742-9834-e30fa25e13ce
+                revision: 2
+                previous_revision: 1
+                gas_headroom_bps: 12000
+                base_fee_headroom_bps: 20000
+                slow_fee_multiplier_bps: 10000
+                normal_fee_multiplier_bps: 12000
+                fast_fee_multiplier_bps: 15000
+                maximum_gas_limit: 300000
+                maximum_fee_per_gas_atomic: '200000000000'
+                maximum_total_fee_atomic: '30000000000000000'
+                status: pending_restart
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1844,6 +2345,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TokenDescription'
+              example:
+                network_id: 6e0b6d56-aada-4742-9834-e30fa25e13ce
+                standard: evm_erc20
+                contract: '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238'
+                name: USDC
+                symbol: USDC
+                decimals: 6
+                asset_id: 2d75d82c-7765-51fa-8c11-98038bbf6187
+                already_admitted: false
+                state: null
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1905,6 +2416,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TokenAdmission'
+              example:
+                asset_id: 2d75d82c-7765-51fa-8c11-98038bbf6187
+                revision: 3
+                asset_count: 3
+                already_admitted: true
+                status: admitted
+                message: USDC was already admitted on Ethereum (SEPOLIA); nothing changed. If it is still pending, enable it on the network's page.
         '202':
           description: Admitted, inert until it is enabled.
           headers:
@@ -1914,6 +2432,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TokenAdmission'
+              example:
+                asset_id: 2d75d82c-7765-51fa-8c11-98038bbf6187
+                revision: 3
+                asset_count: 3
+                already_admitted: false
+                status: adopted
+                message: USDC is admitted on Ethereum (SEPOLIA), and the scanner decodes it from its next block. It stays inert until you enable it on the network's page.
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1972,6 +2497,11 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TokenEnabled'
+              example:
+                asset_id: 2d75d82c-7765-51fa-8c11-98038bbf6187
+                verified_position: 100
+                verified_block_hash: '0x6e54eeb090063163004d0a845f61a522fe0892bdd1bc80bbcdf46f1bdef300e4'
+                audit_event_id: efe806f4-e884-5cb3-9449-7f6ba196cb35
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -2022,6 +2552,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Coin'
+              example:
+                id: a2195159-ef67-5d95-863e-acc9ce95f147
+                code: eurc
+                name: EURC
+                symbol: EURC
+                logo_url: null
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -2069,6 +2605,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CoinRateSources'
+              example:
+                id: a2195159-ef67-5d95-863e-acc9ce95f147
+                code: eurc
+                rate_sources:
+                  bitstamp: eurcusd
+                  kraken: EURCUSD
+                audit_event_id: f27b09dd-9884-5d83-8cb4-5aa3d54f223a
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -2111,6 +2654,32 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BitcoinFlow'
+              example:
+                supported: true
+                status: available
+                tx_hash: d932b0bcbe737d901dc9d7404d49ab14ac8c7162f58a3ab8726736438153dc09
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                source: bitcoin-core
+                observed_at: '2026-12-09T07:41:52.113099779Z'
+                inputs:
+                  - index: 0
+                    txid: '6f2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809'
+                    vout: 1
+                    address: tb1pqqqqp399et2xygdj5xreqhjjvcmzhxw4aywxecjdzew6hylgvsesf3hn0c
+                    value_sats: '25162000'
+                    script_type: witness_v1_taproot
+                    script_hex: '5120000000c4a5cad46221b2a187905e5266362b99d5e91c6ce24d165dab93e86433'
+                outputs:
+                  - index: 0
+                    address: tb1p4qhjn9zdvkux4e44uhx8tc55attvtyu358kutcqkudyccelu0wasjpkd5c
+                    value_sats: '25000000'
+                    script_type: witness_v1_taproot
+                    script_hex: '5120a82f29944d65b86ae6b5e5cc75e294ead6c59391a1edc5e016e3498c67fc7bbb'
+                  - index: 1
+                    address: tb1pqqqqp399et2xygdj5xreqhjjvcmzhxw4aywxecjdzew6hylgvsesf3hn0c
+                    value_sats: '160590'
+                    script_type: witness_v1_taproot
+                    script_hex: '5120000000c4a5cad46221b2a187905e5266362b99d5e91c6ce24d165dab93e86433'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -2152,6 +2721,87 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RateSources'
+              example:
+                collection_enabled: true
+                providers:
+                  - provider: bitstamp
+                    last_attempt_at: '2026-12-09T07:41:51.432012Z'
+                    last_success_at: '2026-12-09T07:41:51.432012Z'
+                    next_poll_at: '2026-12-10T07:41:51.432012Z'
+                    last_error_code: null
+                    consecutive_failures: 0
+                  - provider: kraken
+                    last_attempt_at: '2026-12-09T07:41:51.432012Z'
+                    last_success_at: '2026-12-09T07:41:51.432012Z'
+                    next_poll_at: '2026-12-10T07:41:51.432012Z'
+                    last_error_code: null
+                    consecutive_failures: 0
+                sources:
+                  - code: btc
+                    provider: bitfinex
+                    enabled: true
+                    reason: null
+                    observed_price: null
+                    peer_median: null
+                    peer_count: null
+                    deviation_bps: null
+                    at: null
+                    by: null
+                  - code: btc
+                    provider: bitstamp
+                    enabled: true
+                    reason: null
+                    observed_price: null
+                    peer_median: null
+                    peer_count: null
+                    deviation_bps: null
+                    at: null
+                    by: null
+                  - code: btc
+                    provider: btse
+                    enabled: true
+                    reason: null
+                    observed_price: null
+                    peer_median: null
+                    peer_count: null
+                    deviation_bps: null
+                    at: null
+                    by: null
+                  - code: btc
+                    provider: gemini
+                    enabled: true
+                    reason: null
+                    observed_price: null
+                    peer_median: null
+                    peer_count: null
+                    deviation_bps: null
+                    at: null
+                    by: null
+                  - code: btc
+                    provider: kraken
+                    enabled: true
+                    reason: null
+                    observed_price: null
+                    peer_median: null
+                    peer_count: null
+                    deviation_bps: null
+                    at: null
+                    by: null
+                observations:
+                  - code: btc
+                    provider: bitstamp
+                    instrument: btcusd
+                    price_usd: '97018'
+                    source_updated_at: '2026-12-09T07:41:31.432012Z'
+                    received_at: '2026-12-09T07:41:39.432012Z'
+                    contributes: true
+                  - code: btc
+                    provider: kraken
+                    instrument: XXBTZUSD
+                    price_usd: '97012.4'
+                    source_updated_at: '2026-12-09T07:41:31.432012Z'
+                    received_at: '2026-12-09T07:41:39.432012Z'
+                    contributes: true
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -2208,6 +2858,17 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RateSourceState'
+              example:
+                code: btc
+                provider: bitstamp
+                enabled: false
+                reason: Stale prices during maintenance
+                observed_price: null
+                peer_median: null
+                peer_count: null
+                deviation_bps: null
+                at: '2026-12-09T07:41:54.218528Z'
+                by: operator:console
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -2259,11 +2920,16 @@ paths:
               schema:
                 type: string
               example: |
+                # HELP fiatless_up Always 1 when the API can read its own operational state.
+                # TYPE fiatless_up gauge
+                fiatless_up 1
+                # HELP fiatless_build_info Always 1; its labels name the release and the commit this replica runs.
+                # TYPE fiatless_build_info gauge
+                fiatless_build_info{commit="unknown",version="dev"} 1
                 # HELP fiatless_withdrawals Withdrawals by durable status and kind (payout, sweep or gas_top_up).
                 # TYPE fiatless_withdrawals gauge
                 fiatless_withdrawals{kind="payout",status="queued"} 3
-                fiatless_withdrawals{kind="payout",status="confirmed"} 128
-                fiatless_withdrawals{kind="sweep",status="confirmed"} 412
+                fiatless_withdrawals{kind="payout",status="failed"} 4
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':

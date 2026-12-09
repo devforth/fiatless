@@ -8,12 +8,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -141,6 +143,280 @@ func TestDocsExamples(t *testing.T) {
 			t.Fatalf("error = %v, want the page named as having no run blocks", err)
 		}
 	})
+
+	var examples []docsSpecExample
+	for _, file := range docsSpecFiles {
+		doc, err := testutil.LoadOpenAPIDocument(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found, problems := collectDocsSpecExamples(file, doc)
+		for _, problem := range problems {
+			t.Error(problem)
+		}
+		if len(found) == 0 {
+			t.Errorf("%s: read no example; the walk misses them", file)
+		}
+		examples = append(examples, found...)
+	}
+	t.Run("every answer of every operation has an example its schema takes", func(t *testing.T) {
+		for _, problem := range docsSchemaProblems(examples) {
+			t.Error(problem)
+		}
+	})
+	t.Run("the examples tell one story", func(t *testing.T) {
+		for _, problem := range docsStoryProblems(examples) {
+			t.Error(problem)
+		}
+	})
+	listNetworksMedia := func(t *testing.T) (testutil.OpenAPIDocument, map[string]any) {
+		doc := loadDocsSpec(t).doc
+		media := doc.Root["paths"].(map[string]any)["/networks"].(map[string]any)["get"].(map[string]any)["responses"].(map[string]any)["200"].(map[string]any)["content"].(map[string]any)["application/json"].(map[string]any)
+		return doc, media
+	}
+	t.Run("refuses an answer without an example", func(t *testing.T) {
+		doc, media := listNetworksMedia(t)
+		delete(media, "example")
+		_, problems := collectDocsSpecExamples("fiatless-v1.yaml", doc)
+		if want := []string{"fiatless-v1.yaml listNetworks 200 application/json: no example"}; !reflect.DeepEqual(problems, want) {
+			t.Fatalf("problems = %q, want %q", problems, want)
+		}
+	})
+	t.Run("refuses an example its schema does not take", func(t *testing.T) {
+		doc, media := listNetworksMedia(t)
+		media["example"].(map[string]any)["data"].([]any)[0].(map[string]any)["address_type"] = "base64"
+		found, _ := collectDocsSpecExamples("fiatless-v1.yaml", doc)
+		problems := docsSchemaProblems(found)
+		want := `fiatless-v1.yaml listNetworks 200 application/json: $.data[0].address_type: enum: "base64" is not one of`
+		if len(problems) != 1 || !strings.HasPrefix(problems[0], want) {
+			t.Fatalf("problems = %q, want one starting %q", problems, want)
+		}
+	})
+	for _, tc := range []struct {
+		name  string
+		said  []any
+		wants string
+	}{
+		{"a network id two codes name", []any{
+			map[string]any{"network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3", "network": "bitcoin"},
+			map[string]any{"data": map[string]any{"network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3", "network": "tron"}},
+		}, `network 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3: its code is "bitcoin" in example 0, "tron" in example 1`},
+		{"a payout of two networks", []any{
+			map[string]any{"id": "c17401b0-2256-438c-b9fd-4b860c9216a7", "destination": map[string]any{}, "external_id": "p",
+				"network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3"},
+			map[string]any{"payout_id": "c17401b0-2256-438c-b9fd-4b860c9216a7", "network_id": "6e0b6d56-aada-4742-9834-e30fa25e13ce"},
+		}, `payout c17401b0-2256-438c-b9fd-4b860c9216a7: its network is "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3" in example 0, "6e0b6d56-aada-4742-9834-e30fa25e13ce" in example 1`},
+		{"a customer address two customers own", []any{
+			map[string]any{"credits": []any{map[string]any{"wallet_id": "1080986a-b3b8-458c-a9cb-855f77f0189a", "external_id": "8842"}}},
+			map[string]any{"id": "1080986a-b3b8-458c-a9cb-855f77f0189a", "address": "a", "assets": []any{}, "external_id": "8843"},
+		}, `wallet 1080986a-b3b8-458c-a9cb-855f77f0189a: its external_id is "8842" in example 0, "8843" in example 1`},
+		{"an id naming two kinds", []any{
+			map[string]any{"wallet_id": "1080986a-b3b8-458c-a9cb-855f77f0189a"},
+			map[string]any{"payout_id": "1080986a-b3b8-458c-a9cb-855f77f0189a"},
+		}, `1080986a-b3b8-458c-a9cb-855f77f0189a names a wallet in example 0 and a payout in example 1`},
+	} {
+		t.Run("refuses "+tc.name, func(t *testing.T) {
+			examples := make([]docsSpecExample, len(tc.said))
+			for i, value := range tc.said {
+				examples[i] = docsSpecExample{where: fmt.Sprintf("example %d", i), value: value}
+			}
+			if problems := docsStoryProblems(examples); !reflect.DeepEqual(problems, []string{tc.wants}) {
+				t.Fatalf("problems = %q, want %q", problems, tc.wants)
+			}
+		})
+	}
+}
+
+// Every 2xx answer of both REST specs' operations, and every event the webhook catalog sends, has an example.
+var docsSpecFiles = []string{"api/fiatless-v1.yaml", "api/fiatless-operator.yaml", "api/fiatless-v1-webhooks.yaml"}
+
+type docsSpecExample struct {
+	where  string
+	value  any
+	schema map[string]any
+	doc    testutil.OpenAPIDocument
+}
+
+// Each answer's example, or each of its named examples' values; an answer with neither is a problem.
+func collectDocsSpecExamples(file string, doc testutil.OpenAPIDocument) ([]docsSpecExample, []string) {
+	var (
+		examples []docsSpecExample
+		problems []string
+	)
+	name := file[strings.LastIndex(file, "/")+1:]
+	take := func(where string, media map[string]any) {
+		schema, _ := media["schema"].(map[string]any)
+		if value, ok := media["example"]; ok {
+			examples = append(examples, docsSpecExample{where: where, value: value, schema: schema, doc: doc})
+			return
+		}
+		named, _ := media["examples"].(map[string]any)
+		if len(named) == 0 {
+			problems = append(problems, where+": no example")
+		}
+		for _, key := range slices.Sorted(maps.Keys(named)) {
+			entry, _ := named[key].(map[string]any)
+			examples = append(examples, docsSpecExample{where: where + " " + key, value: entry["value"], schema: schema, doc: doc})
+		}
+	}
+	paths, _ := doc.Root["paths"].(map[string]any)
+	for _, path := range slices.Sorted(maps.Keys(paths)) {
+		item, _ := paths[path].(map[string]any)
+		for _, method := range slices.Sorted(maps.Keys(item)) {
+			operation, _ := item[method].(map[string]any)
+			id, _ := operation["operationId"].(string)
+			responses, _ := operation["responses"].(map[string]any)
+			for _, status := range slices.Sorted(maps.Keys(responses)) {
+				response, _ := responses[status].(map[string]any)
+				if response, _ = doc.Resolve(response); id == "" || !strings.HasPrefix(status, "2") || response == nil {
+					continue
+				}
+				content, _ := response["content"].(map[string]any)
+				for _, mediaType := range slices.Sorted(maps.Keys(content)) {
+					media, _ := content[mediaType].(map[string]any)
+					take(fmt.Sprintf("%s %s %s %s", name, id, status, mediaType), media)
+				}
+			}
+		}
+	}
+	webhooks, _ := doc.Root["webhooks"].(map[string]any)
+	for _, event := range slices.Sorted(maps.Keys(webhooks)) {
+		post, _ := webhooks[event].(map[string]any)["post"].(map[string]any)
+		body, _ := post["requestBody"].(map[string]any)
+		body, _ = doc.Resolve(body)
+		content, _ := body["content"].(map[string]any)
+		media, _ := content["application/json"].(map[string]any)
+		take(name+" "+event, media)
+	}
+	return examples, problems
+}
+
+// Each example against the schema of the answer or event it shows.
+func docsSchemaProblems(examples []docsSpecExample) []string {
+	var problems []string
+	for _, example := range examples {
+		for _, problem := range example.doc.Validate(example.value, example.schema, "$") {
+			problems = append(problems, example.where+": "+problem)
+		}
+	}
+	return problems
+}
+
+// One story: wherever an example names an id, it names one network, asset, customer address, payout, transaction or
+// endpoint, with the same code, network and external_id everywhere.
+func docsStoryProblems(examples []docsSpecExample) []string {
+	type said struct{ value, where string }
+	var (
+		problems []string
+		facts    = map[[3]string]said{}
+		kinds    = map[string]said{}
+	)
+	var walk func(node any, where string)
+	walk = func(node any, where string) {
+		switch typed := node.(type) {
+		case []any:
+			for _, item := range typed {
+				walk(item, where)
+			}
+		case map[string]any:
+			ids := docsObjectIDs(typed)
+			for _, kind := range slices.Sorted(maps.Keys(ids)) {
+				id := ids[kind]
+				if first, ok := kinds[id]; !ok {
+					kinds[id] = said{kind, where}
+				} else if first.value != kind {
+					problems = append(problems, fmt.Sprintf("%s names a %s in %s and a %s in %s", id, first.value,
+						first.where, kind, where))
+				}
+			}
+			for _, fact := range docsObjectFacts(typed) {
+				key := [3]string{fact[0], fact[1], fact[2]}
+				if first, ok := facts[key]; !ok {
+					facts[key] = said{fact[3], where}
+				} else if first.value != fact[3] {
+					problems = append(problems, fmt.Sprintf("%s %s: its %s is %q in %s, %q in %s", fact[0], fact[1],
+						fact[2], first.value, first.where, fact[3], where))
+				}
+			}
+			for _, key := range slices.Sorted(maps.Keys(typed)) {
+				walk(typed[key], where)
+			}
+		}
+	}
+	for _, example := range examples {
+		walk(example.value, example.where)
+	}
+	return problems
+}
+
+// The ids an object names, by kind: each <kind>_id, and its own id when its shape says what it is.
+func docsObjectIDs(object map[string]any) map[string]string {
+	has := func(keys ...string) bool {
+		for _, key := range keys {
+			if _, ok := object[key]; !ok {
+				return false
+			}
+		}
+		return true
+	}
+	ids := map[string]string{}
+	for _, kind := range []string{"network", "asset", "wallet", "payout", "transaction", "endpoint"} {
+		if id, _ := object[kind+"_id"].(string); id != "" {
+			ids[kind] = id
+		}
+	}
+	own := ""
+	switch {
+	case has("family", "code"):
+		own = "network"
+	case has("standard", "decimals"):
+		own = "asset"
+	case has("address", "assets", "external_id"):
+		own = "wallet"
+	case has("destination", "external_id"):
+		own = "payout"
+	case has("tx_hash", "amounts"):
+		own = "transaction"
+	case has("url", "events"):
+		own = "endpoint"
+	}
+	if id, _ := object["id"].(string); own != "" && id != "" {
+		ids[own] = id
+	}
+	return ids
+}
+
+// What an object says of the ids it names: {kind, id, attribute, value}.
+func docsObjectFacts(object map[string]any) [][4]string {
+	ids := docsObjectIDs(object)
+	text := func(key string) string {
+		value, _ := object[key].(string)
+		return value
+	}
+	var facts [][4]string
+	say := func(kind, attribute, value string) {
+		if id, ok := ids[kind]; ok && value != "" {
+			facts = append(facts, [4]string{kind, id, attribute, value})
+		}
+	}
+	if _, ok := object["family"]; ok {
+		say("network", "code", text("code"))
+	}
+	say("network", "code", text("network"))
+	if _, ok := object["standard"]; ok {
+		say("asset", "code", text("code"))
+	}
+	say("asset", "code", text("asset"))
+	for _, kind := range []string{"asset", "wallet", "payout", "transaction"} {
+		say(kind, "network", text("network_id"))
+	}
+	// A payout's external_id is its own; elsewhere it names the customer the address belongs to.
+	if _, ok := ids["payout"]; ok {
+		say("payout", "external_id", text("external_id"))
+	} else {
+		say("wallet", "external_id", text("external_id"))
+	}
+	return facts
 }
 
 func TestDocsExampleComparison(t *testing.T) {

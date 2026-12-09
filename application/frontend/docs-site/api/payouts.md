@@ -48,6 +48,39 @@ curl -sS "$FIATLESS_URL/api/v1/payouts" \
 | `data` | [Payout](payouts.md#getpayout)[] |  |
 | `next_cursor` | string or null | Pass it back as `cursor` for the next page; null on the last page. |
 
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "data": [
+    {
+      "id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
+      "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+      "network": "bitcoin",
+      "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
+      "asset": "btc",
+      "amount": "0.1",
+      "destination": {
+        "address": "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx",
+        "tag": null
+      },
+      "fee_policy": null,
+      "external_id": "payout-8842",
+      "status": "queued",
+      "waiting_reason": null,
+      "tx_hash": null,
+      "transaction": null,
+      "failure": null,
+      "created_at": "2026-12-09T07:41:52.195156Z",
+      "updated_at": "2026-12-09T07:41:52.195156Z",
+      "completed_at": null,
+      "approval_reason": null
+    }
+  ],
+  "next_cursor": null
+}
+```
+
 ## Create payout {#createpayout}
 
 `createPayout` · `POST /api/v1/payouts` · scope `payouts:write`
@@ -208,26 +241,26 @@ JSON
 ```json
 {
   "id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
-  "network_id": "7845483d-e3b5-4754-bcec-cc6c2019ad89",
-  "network": "tron",
-  "asset_id": "311d52dc-f56b-40b3-b77d-b68fab806e29",
-  "asset": "usdt",
+  "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+  "network": "bitcoin",
+  "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
+  "asset": "btc",
+  "amount": "0.1",
   "destination": {
-    "address": "TVjsyZ7fYF3qLF6BQgPmTEZy1xrNNyVAAA",
+    "address": "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx",
     "tag": null
   },
-  "amount": "125.5",
   "fee_policy": null,
-  "external_id": "payout-48291",
+  "external_id": "payout-8842",
   "status": "queued",
-  "approval_reason": null,
   "waiting_reason": null,
   "tx_hash": null,
-  "transaction": null,
   "failure": null,
-  "created_at": "2026-07-11T20:05:00Z",
-  "updated_at": "2026-07-11T20:05:00Z",
-  "completed_at": null
+  "transaction": null,
+  "completed_at": null,
+  "created_at": "2026-12-09T07:41:52.195156Z",
+  "updated_at": "2026-12-09T07:41:52.195156Z",
+  "approval_reason": null
 }
 ```
 
@@ -286,3 +319,31 @@ curl -sS "$FIATLESS_URL/api/v1/payouts/$PAYOUT_ID" \
 | `created_at` | date-time |  |
 | `updated_at` | date-time |  |
 | `completed_at` | date-time or null |  |
+
+<p class="fl-caption">Example · 200 OK</p>
+
+```json
+{
+  "id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
+  "network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3",
+  "network": "bitcoin",
+  "asset_id": "88ff7129-30fb-5f41-ae6b-f6d93eea1bc9",
+  "asset": "btc",
+  "amount": "0.1",
+  "destination": {
+    "address": "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx",
+    "tag": null
+  },
+  "fee_policy": null,
+  "external_id": "payout-8842",
+  "status": "queued",
+  "waiting_reason": null,
+  "tx_hash": null,
+  "transaction": null,
+  "failure": null,
+  "created_at": "2026-12-09T07:41:52.195156Z",
+  "updated_at": "2026-12-09T07:41:52.195156Z",
+  "completed_at": null,
+  "approval_reason": null
+}
+```

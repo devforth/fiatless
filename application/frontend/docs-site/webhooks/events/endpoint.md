@@ -20,9 +20,9 @@ Sent by sendWebhookTestEvent to the one endpoint it names, whatever the endpoint
 
 ```json
 {
-  "id": "2c7e9a41-5b3d-4f08-9e6a-1d4b8c2f7a30",
+  "id": "b3d31a6a-35d9-5401-951d-942a7cbf54f2",
   "type": "endpoint.test",
-  "occurred_at": "2026-09-24T09:00:05.183920Z",
+  "occurred_at": "2026-12-09T07:41:52.380422Z",
   "data": {
     "endpoint_id": "0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f"
   }
