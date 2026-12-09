@@ -58,7 +58,7 @@ const (
 	// A running server's superuser DSN (scripts/test-postgres.sh env): StartSharedPostgres then starts no container.
 	postgresDSNEnv = "FIATLESS_TEST_POSTGRES_DSN"
 	// What every test server, script and CI job starts (TestEveryPostgresPinIsTheTestServers).
-	PostgresImage = "postgres:19.0-alpine3.24@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f"
+	PostgresImage = "postgres:19.0-alpine3.25@sha256:ccbaa9d38cdd48ded82d58c008539b7548dc854a5691aa1807f07f64d4104f54"
 )
 
 type sharedState struct {
@@ -298,7 +298,7 @@ func (s *sharedState) prepare(adminDB string) error {
 	return nil
 }
 
-// The release PostgresImage's tag names: 19.0-alpine3.24 is 19 and 0.
+// The release PostgresImage's tag names: 19.0-alpine3.25 is 19 and 0.
 func postgresImageRelease() (major, minor int, err error) {
 	_, err = fmt.Sscanf(strings.TrimPrefix(PostgresImage, "postgres:"), "%d.%d-", &major, &minor)
 	return major, minor, err

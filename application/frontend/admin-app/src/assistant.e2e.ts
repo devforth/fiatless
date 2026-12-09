@@ -235,7 +235,7 @@ before(async () => {
     `POSTGRES_PASSWORD=${BOOTSTRAP_PASSWORD}`,
     "-e",
     "POSTGRES_DB=postgres",
-    "postgres:19.0-alpine3.24@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f",
+    "postgres:19.0-alpine3.25@sha256:ccbaa9d38cdd48ded82d58c008539b7548dc854a5691aa1807f07f64d4104f54",
   );
   for (let tries = 0; ; tries += 1) {
     // Over TCP: the image's init server listens on the socket only, then restarts.

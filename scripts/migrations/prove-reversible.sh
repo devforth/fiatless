@@ -20,7 +20,7 @@ REPO=$(cd "$(dirname "$0")/../.." && pwd)
 # Per run: a fixed name let a second run's cleanup remove the first run's database.
 NAME=fiatless-g0-reversible-$$
 PGPASS=g0refpassword
-POSTGRES_IMAGE=postgres:19.0-alpine3.24@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
+POSTGRES_IMAGE=postgres:19.0-alpine3.25@sha256:ccbaa9d38cdd48ded82d58c008539b7548dc854a5691aa1807f07f64d4104f54
 WORK=$(mktemp -d)
 
 # -v: the image's anonymous data volume would outlive the container.

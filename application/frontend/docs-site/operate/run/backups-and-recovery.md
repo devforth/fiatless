@@ -685,9 +685,9 @@ stack's own override files and `--env-file`, and `fiatless` for the stack's
    dc stop
    docker volume create <project>_db_before_restore
    docker run --rm -v <project>_fiatless_db_data:/from:ro -v <project>_db_before_restore:/to \
-     postgres:19.0-alpine3.24@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f cp -a /from/. /to/
+     postgres:19.0-alpine3.25@sha256:ccbaa9d38cdd48ded82d58c008539b7548dc854a5691aa1807f07f64d4104f54 cp -a /from/. /to/
    docker run -d --name <project>-old-db -v <project>_db_before_restore:/var/lib/postgresql \
-     postgres:19.0-alpine3.24@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
+     postgres:19.0-alpine3.25@sha256:ccbaa9d38cdd48ded82d58c008539b7548dc854a5691aa1807f07f64d4104f54
    docker exec <project>-old-db sh -c 'until pg_isready -q -h 127.0.0.1 -U fiatless; do sleep 1; done'
    docker exec <project>-old-db psql -U fiatless -d fiatless -c 'SELECT count(*) FROM withdrawals'
    docker rm -fv <project>-old-db

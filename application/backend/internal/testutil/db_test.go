@@ -46,7 +46,7 @@ func TestATestServerOfAnotherReleaseIsRefused(t *testing.T) {
 }
 
 // A release the suite does not run on: one older than migration 149 admits, which the pin rules allow a test.
-const otherReleaseImage = "postgres:17.12-alpine3.24@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73"
+const otherReleaseImage = "postgres:17.12-alpine3.25@sha256:6317944d81b1119052f9ebacec92ed738d545f44a543ab7898d083f9591db5e5"
 
 // Pointed at a server of another release, a suite stops at its start and makes nothing there.
 func TestASuiteStopsAtItsStartOnAServerOfAnotherRelease(t *testing.T) {

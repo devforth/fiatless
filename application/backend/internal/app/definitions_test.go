@@ -58,7 +58,7 @@ func TestAStartRefusesADatabaseWhoseDefinitionsAreNotThisBinarys(t *testing.T) {
 }
 
 // The release before the floor, by digest as testutil.PostgresImage.
-const postgres18Image = "postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71"
+const postgres18Image = "postgres:18.7-alpine3.25@sha256:28d7b78a525431923d3d0131e6c35b0daea76c6f05d764fecfadc72f6203e607"
 
 // The api does not start on a server older than PostgreSQL 19, and names the release it found.
 func TestAStartRefusesAServerOlderThanPostgreSQL19(t *testing.T) {

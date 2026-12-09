@@ -20,8 +20,8 @@ import (
 
 // By digest, as testutil.PostgresImage: a tag moves under the test.
 const (
-	postgres17Image = "postgres:17.12-alpine3.24@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73"
-	postgres18Image = "postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71"
+	postgres17Image = "postgres:17.12-alpine3.25@sha256:6317944d81b1119052f9ebacec92ed738d545f44a543ab7898d083f9591db5e5"
+	postgres18Image = "postgres:18.7-alpine3.25@sha256:28d7b78a525431923d3d0131e6c35b0daea76c6f05d764fecfadc72f6203e607"
 )
 
 // The first shipped migration's guard block, as the job sends it.

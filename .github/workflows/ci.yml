@@ -371,7 +371,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      # The console's Node, as the Dockerfile's admin stages pin it.
+      # The console's Node, as the Dockerfile's admin stages pin it (Alpine 3.24: no node 26.13.1 build on 3.25).
       CONSOLE_NODE_IMAGE: node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
     steps:
       - name: Check out repository
