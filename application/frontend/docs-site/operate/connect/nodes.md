@@ -30,6 +30,9 @@ Chainstack's pricing, which its Pro plan covers at $199 a month (read 2026-12-04
 page lists; your own nodes cost their servers instead. Nodes are most of what an install costs to run, which is why a
 hosted payment processor's fee of 0.5 to 1% is cheaper below roughly $10,000 to $20,000 of payments a month.
 
+Every price on these pages comes from the vendor's own pricing page, on the date beside it. We have not bought those
+plans to try them: check a plan with what each page says to check before you rely on it.
+
 ## What Fiatless believes {#trust-model}
 
 Fiatless reads no second node to compare a node with: reading several nodes and checking them against each other is
@@ -202,8 +205,19 @@ Each network, at every start, before it writes anything:
 | Bitcoin | `getnetworkinfo`, `getblockchaininfo` | A node older than Bitcoin Core 25.0, or pruned past where the scan resumes, leaves Bitcoin out. |
 | XRPL | `server_info` | A rippled that does not name its network leaves XRPL out, naming rippled.cfg's `[network_id]`. |
 
-Only an answer that says the method or span is not served decides: a timeout, a rate refusal or a dropped
-connection says nothing of the plan, and the network goes on.
+Only an answer that says the method or span is not served decides: a timeout, a rate refusal, a dropped connection or
+a refusal that names no method says nothing of the plan, and the network goes on. An EVM node that refuses the trace
+with a bare 403 decides nothing at start: the scanner asks again at the first block with transactions, and waits
+there as `evm_node_trace_refused` until the node answers a trace
+([Waiting on the node](evm-nodes.md#waiting-on-the-node)).
+
+Two things start does not check, so only these pages cover them. It reads the version Bitcoin Core reports, not
+whether a hosted Bitcoin RPC answers `getblock` at verbosity 3: a plan that does not holds Bitcoin's scanner on the
+first block it reads ([When a node fails](#when-it-fails)). Nor does it ask a hosted Esplora index for its limits: one
+past them answers 429, and what asks it waits and asks again, so a new customer address is not swept automatically
+until its first check passes, and
+[DepositReconciliationReadsFailing](../alerts/deposits.md#depositreconciliationreadsfailing) fires if the reads keep
+failing.
 
 A network left out at start is named by the api's `chain did not compose` error line and by `/readyz`'s `chains`
 check, which answers degraded while it lasts. The api tries to compose it again 15 seconds later, then less often, up
