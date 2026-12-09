@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	solanaaddress "fiatless/pkg/blockchains/solana/address"
-	"fiatless/pkg/chainhash"
+	solanaaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/solana/address"
+	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
 
 	btcbase58 "github.com/btcsuite/btcd/address/v2/base58"
 	solanago "github.com/gagliardetto/solana-go"

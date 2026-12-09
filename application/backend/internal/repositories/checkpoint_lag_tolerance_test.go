@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/sqlfrag"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"gorm.io/gorm"
 )

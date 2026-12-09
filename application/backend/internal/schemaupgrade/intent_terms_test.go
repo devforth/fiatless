@@ -10,7 +10,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // What a signed intent of each protocol carries beside the columns every one has, and its hash as its scanner stores one.

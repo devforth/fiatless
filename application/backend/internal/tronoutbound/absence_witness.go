@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"fiatless/pkg/services/tronscan"
+	"github.com/devforth/fiatless/application/backend/pkg/services/tronscan"
 )
 
 // The second source an expired payout's absence needs before it ends (owner, round 31): a node that leaves a landed

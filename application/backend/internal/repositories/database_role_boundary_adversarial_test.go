@@ -3,7 +3,7 @@ package repositories_test
 import (
 	"testing"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 func TestNoRoleInheritsPrivilegeOnFutureObjects(t *testing.T) {

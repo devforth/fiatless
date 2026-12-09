@@ -9,14 +9,15 @@ import (
 	"net/url"
 	"testing"
 
-	"fiatless/internal/chainsync/bitcoin/runtime"
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/constants"
-	"fiatless/internal/models"
-	"fiatless/internal/outbound"
-	"fiatless/internal/repositories"
-	"fiatless/internal/testutil"
-	"fiatless/internal/treasurycustody"
+	"github.com/devforth/fiatless/application/backend/internal/builtins"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
 	"github.com/google/uuid"
 	"gorm.io/driver/postgres"
@@ -40,7 +41,7 @@ func TestAPayoutFeeEstimateNamesTheFeeAndWhatTheTreasuryNeeds(t *testing.T) {
 	ctx := context.Background()
 	owner := testutil.NewPostgresDB(t)
 	network := constants.GetBitcoinBlockchainID(models.BitcoinSignet)
-	if err := constants.InitDatabaseData(ctx, repositories.NewRepositories(owner)); err != nil {
+	if err := builtins.Seed(ctx, repositories.NewRepositories(owner)); err != nil {
 		t.Fatalf("seed the network catalog: %v", err)
 	}
 	if err := provisioning.Seed(ctx, owner, []provisioning.Network{{

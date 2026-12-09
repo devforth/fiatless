@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/ledger"
-	"fiatless/internal/models"
-	"fiatless/internal/repositories"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"

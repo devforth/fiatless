@@ -3,8 +3,8 @@ package confirmationworker
 import (
 	"fmt"
 
-	"fiatless/internal/depositrecon"
-	"fiatless/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/depositrecon"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

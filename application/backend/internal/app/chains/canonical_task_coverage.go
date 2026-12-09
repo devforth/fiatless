@@ -3,7 +3,7 @@ package chains
 import (
 	"fmt"
 
-	"fiatless/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
 )
 
 // Exact match: an extra task credits every deposit twice, a missing one stalls silently.

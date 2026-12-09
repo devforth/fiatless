@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	addresscodec "github.com/Peersyst/xrpl-go/address-codec"
 )

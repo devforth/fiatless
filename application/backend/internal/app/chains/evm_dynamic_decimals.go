@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 
-	evmruntime "fiatless/internal/chainsync/evm/runtime"
-	"fiatless/internal/chainsync/evm/runtimeassets"
+	evmruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeassets"
 
 	"gorm.io/gorm"
 )

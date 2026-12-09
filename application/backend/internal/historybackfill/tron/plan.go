@@ -5,9 +5,9 @@ import (
 
 	"github.com/google/uuid"
 
-	chaintron "fiatless/internal/chainsync/tron"
-	"fiatless/internal/historybackfill"
-	"fiatless/internal/models"
+	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 // Provider and Stream must match the adapter's Key(), or the wallet stays 'pending' forever, silently.

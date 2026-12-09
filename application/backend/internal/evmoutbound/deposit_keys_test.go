@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/outbound"
-	ethwallet "fiatless/pkg/blockchains/ethereum/utils/wallet"
-	keywallet "fiatless/pkg/wallet"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	ethwallet "github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/wallet"
+	keywallet "github.com/devforth/fiatless/application/backend/pkg/wallet"
 
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/google/uuid"

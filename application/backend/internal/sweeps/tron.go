@@ -10,8 +10,8 @@ import (
 	"math/big"
 	"time"
 
-	"fiatless/internal/evmoutbound"
-	"fiatless/internal/tronoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/tronoutbound"
 
 	"github.com/google/uuid"
 )

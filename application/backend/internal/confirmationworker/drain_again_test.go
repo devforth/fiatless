@@ -10,7 +10,7 @@ import (
 	"github.com/go-co-op/gocron/v2"
 	"github.com/google/uuid"
 
-	"fiatless/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
 )
 
 // A backlog behind the oldest transaction, which fails every claim, as a row its write refuses would.

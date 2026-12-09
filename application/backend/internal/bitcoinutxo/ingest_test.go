@@ -2,8 +2,8 @@ package bitcoinutxo
 
 import (
 	"context"
-	"fiatless/internal/testutil"
 	"fmt"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"strings"
 	"testing"
 

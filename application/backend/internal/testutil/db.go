@@ -20,7 +20,7 @@ import (
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
 
-	"fiatless/internal/db"
+	"github.com/devforth/fiatless/application/backend/internal/db"
 )
 
 // Error-level runtime logger, wrapped so every refused statement in the suite is recorded.

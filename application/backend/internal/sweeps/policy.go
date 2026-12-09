@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"fiatless/internal/ledger"
-	"fiatless/internal/models"
-	"fiatless/internal/solanaoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/solanaoutbound"
 )
 
 const (

@@ -3,7 +3,7 @@ package solanaoutbound
 import (
 	"testing"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 )

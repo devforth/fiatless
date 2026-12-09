@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/app/chains"
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/app/chains"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 // Through app.New as the runtime role: a treasury another seed derives halts its own network instead of leaving it

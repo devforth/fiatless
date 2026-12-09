@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 func TestNetworkPolicyFeeClassesHeadroomAndCaps(t *testing.T) {

@@ -11,14 +11,14 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"fiatless/internal/bitcoinutxo"
-	chainbitcoin "fiatless/internal/chainsync/bitcoin"
-	"fiatless/internal/chainsync/canonical"
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/historybackfill"
-	"fiatless/internal/ledger"
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
+	chainbitcoin "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // One end-to-end test because every seam here fails silently, looking like no history. Esplora is

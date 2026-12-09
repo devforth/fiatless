@@ -9,8 +9,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/historybackfill"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // The first call waits for release; every call counts.

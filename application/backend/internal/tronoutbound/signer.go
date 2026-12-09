@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"fiatless/pkg/blockchains/tron/address"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
 
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/crypto/secp256k1"

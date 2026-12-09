@@ -11,13 +11,13 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"fiatless/internal/chainsync/canonical"
-	"fiatless/internal/chainsync/scan"
-	chainxrpl "fiatless/internal/chainsync/xrpl"
-	"fiatless/internal/historybackfill"
-	"fiatless/internal/ledger"
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	chainxrpl "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // Driven end to end because every seam here fails silently: the wallet just stays 'pending'.

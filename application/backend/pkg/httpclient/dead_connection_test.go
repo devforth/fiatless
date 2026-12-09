@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 func TestMain(m *testing.M) {
@@ -134,7 +134,7 @@ const (
 	solanaJSONRPC = "github.com/gagliardetto/solana-go/rpc/jsonrpc"
 	xrplRPC       = "github.com/Peersyst/xrpl-go/xrpl/rpc"
 	grpcGo        = "google.golang.org/grpc"
-	checkedHTTP   = "fiatless/pkg/httpclient"
+	checkedHTTP   = "github.com/devforth/fiatless/application/backend/pkg/httpclient"
 )
 
 // Each goes around the checked clients; any reference is refused, so a function value is too.
@@ -390,8 +390,8 @@ import (
 	"reflect"
 	"time"
 
-	"fiatless/pkg/grpcclient"
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/grpcclient"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 	xrplrpc "github.com/Peersyst/xrpl-go/xrpl/rpc"
 	xrplws "github.com/Peersyst/xrpl-go/xrpl/websocket"
 	"github.com/ethereum/go-ethereum/ethclient"

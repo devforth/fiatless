@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/models"
-	"fiatless/pkg/blockchains/ethereum/utils/withdrawal"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/withdrawal"
 
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/google/uuid"

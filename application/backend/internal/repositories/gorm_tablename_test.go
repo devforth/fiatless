@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 var tableNameMethodPattern = regexp.MustCompile(

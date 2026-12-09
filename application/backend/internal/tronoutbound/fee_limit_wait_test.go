@@ -11,10 +11,10 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/outbound"
-	"fiatless/internal/testutil"
-	tronaddress "fiatless/pkg/blockchains/tron/address"
-	core "fiatless/pkg/proto/tron/core"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
+	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"

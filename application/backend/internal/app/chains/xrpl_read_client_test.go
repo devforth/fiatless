@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 )
 
 // A protocol-maximum ledger answers in some 1.9 GB, 63 MB/s over a fixed 30 s: the scanner's and the history

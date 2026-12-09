@@ -13,9 +13,9 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/treasurycustody"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 )
 
 // Why the start-over door refused.

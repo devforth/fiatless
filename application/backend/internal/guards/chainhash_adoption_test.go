@@ -4,8 +4,8 @@ import (
 	"regexp"
 	"testing"
 
-	"fiatless/internal/testutil"
-	"fiatless/pkg/chainhash"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
 
 	"gorm.io/gorm"
 )

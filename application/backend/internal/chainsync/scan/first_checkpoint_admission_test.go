@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/assets"
-	"fiatless/internal/chainsync/canonical"
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/ledger"
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/assets"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

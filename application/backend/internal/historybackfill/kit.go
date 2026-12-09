@@ -14,10 +14,10 @@ import (
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 
-	"fiatless/internal/chainsync/canonical"
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/ledger"
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 // FrozenBoundary: history imports at or below Position, live owns Position+1 on.

@@ -10,9 +10,9 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/models"
-	"fiatless/internal/sweeps"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/sweeps"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 func listedUSDT(t *testing.T, db *gorm.DB) (uuid.UUID, uuid.UUID) {

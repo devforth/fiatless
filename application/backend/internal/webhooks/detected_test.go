@@ -18,9 +18,9 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 
-	"fiatless/internal/repositories"
-	"fiatless/internal/testutil"
-	"fiatless/internal/webhooks"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/webhooks"
 )
 
 // Answers in arrival order; refused types get a 500.

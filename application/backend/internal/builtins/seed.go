@@ -1,13 +1,15 @@
-package constants
+package builtins
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fiatless/internal/models"
-	"fiatless/internal/repositories"
 	"fmt"
 	"time"
+
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
@@ -17,7 +19,7 @@ import (
 const seedLock = "fiatless:seed"
 
 // Insert-only: an existing row is never updated from this seed.
-func InitDatabaseData(ctx context.Context, repos *repositories.Repositories) error {
+func Seed(ctx context.Context, repos *repositories.Repositories) error {
 	return repos.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Replicas booting at once on an empty database would each insert the rows the other checked for.
 		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, seedLock).Error; err != nil {
@@ -35,7 +37,7 @@ func InitDatabaseData(ctx context.Context, repos *repositories.Repositories) err
 }
 
 func initCoins(ctx context.Context, repos *repositories.Repositories) error {
-	for _, coin := range Coins {
+	for _, coin := range constants.Coins {
 		encoded, err := json.Marshal(coin.RateSources)
 		if err != nil {
 			return err
@@ -67,7 +69,7 @@ func initCoins(ctx context.Context, repos *repositories.Repositories) error {
 }
 
 func initChains(ctx context.Context, repos *repositories.Repositories) error {
-	for _, chain := range Chains {
+	for _, chain := range constants.Chains {
 		nativeCoinID := chain.NativeCoinID()
 		c := models.Chain{
 			ID:           chain.ChainID(),
@@ -98,7 +100,7 @@ func initChains(ctx context.Context, repos *repositories.Repositories) error {
 func initBlockchains(ctx context.Context, repos *repositories.Repositories) error {
 	blockchains := []models.Blockchain{
 		{
-			ID:          uuid.MustParse(TronMainnetBlockchainID),
+			ID:          uuid.MustParse(constants.TronMainnetBlockchainID),
 			Name:        "TRON",
 			Symbol:      "TRX",
 			Network:     "MAINNET",
@@ -106,7 +108,7 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			ExplorerURL: "https://tronscan.org/#/transaction/{{tx_id}}",
 		},
 		{
-			ID:          uuid.MustParse(TronNileBlockchainID),
+			ID:          uuid.MustParse(constants.TronNileBlockchainID),
 			Name:        "TRON",
 			Symbol:      "TRX",
 			Network:     "NILE",
@@ -114,7 +116,7 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			ExplorerURL: "https://nile.tronscan.org/#/transaction/{{tx_id}}",
 		},
 		{
-			ID:          uuid.MustParse(EthereumSepoliaBlockchainID),
+			ID:          uuid.MustParse(constants.EthereumSepoliaBlockchainID),
 			Name:        "Ethereum",
 			Symbol:      "ETH",
 			Network:     "SEPOLIA",
@@ -122,7 +124,7 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			ExplorerURL: "https://sepolia.etherscan.io/tx/{{tx_id}}",
 		},
 		{
-			ID:          uuid.MustParse(EthereumMainnetBlockchainID),
+			ID:          uuid.MustParse(constants.EthereumMainnetBlockchainID),
 			Name:        "Ethereum",
 			Symbol:      "ETH",
 			Network:     "MAINNET",
@@ -130,7 +132,7 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			ExplorerURL: "https://etherscan.io/tx/{{tx_id}}",
 		},
 		{
-			ID:          uuid.MustParse(BSCTestnetBlockchainID),
+			ID:          uuid.MustParse(constants.BSCTestnetBlockchainID),
 			Name:        "BNB Smart Chain",
 			Symbol:      "BSC",
 			Network:     "TESTNET",
@@ -138,7 +140,7 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			ExplorerURL: "https://testnet.bscscan.com/tx/{{tx_id}}",
 		},
 		{
-			ID:          uuid.MustParse(BSCMainnetBlockchainID),
+			ID:          uuid.MustParse(constants.BSCMainnetBlockchainID),
 			Name:        "BNB Smart Chain",
 			Symbol:      "BSC",
 			Network:     "MAINNET",
@@ -146,7 +148,7 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			ExplorerURL: "https://bscscan.com/tx/{{tx_id}}",
 		},
 		{
-			ID:          uuid.MustParse(BitcoinMainnetBlockchainID),
+			ID:          uuid.MustParse(constants.BitcoinMainnetBlockchainID),
 			Name:        "Bitcoin",
 			Symbol:      "BTC",
 			Network:     "MAINNET",
@@ -154,7 +156,7 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			ExplorerURL: "https://mempool.space/tx/{{tx_id}}",
 		},
 		{
-			ID:          uuid.MustParse(BitcoinSignetBlockchainID),
+			ID:          uuid.MustParse(constants.BitcoinSignetBlockchainID),
 			Name:        "Bitcoin",
 			Symbol:      "BTC",
 			Network:     "SIGNET",
@@ -162,7 +164,7 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			ExplorerURL: "https://mempool.space/signet/tx/{{tx_id}}",
 		},
 		{
-			ID:          uuid.MustParse(SolanaMainnetBlockchainID),
+			ID:          uuid.MustParse(constants.SolanaMainnetBlockchainID),
 			Name:        "Solana",
 			Symbol:      "SOL",
 			Network:     "MAINNET",
@@ -170,7 +172,7 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			ExplorerURL: "https://solscan.io/tx/{{tx_id}}",
 		},
 		{
-			ID:          uuid.MustParse(SolanaDevnetBlockchainID),
+			ID:          uuid.MustParse(constants.SolanaDevnetBlockchainID),
 			Name:        "Solana",
 			Symbol:      "SOL",
 			Network:     "DEVNET",
@@ -178,7 +180,7 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			ExplorerURL: "https://solscan.io/tx/{{tx_id}}?cluster=devnet",
 		},
 		{
-			ID:          uuid.MustParse(XRPLMainnetBlockchainID),
+			ID:          uuid.MustParse(constants.XRPLMainnetBlockchainID),
 			Name:        "XRPL",
 			Symbol:      "XRP",
 			Network:     "MAINNET",
@@ -186,7 +188,7 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 			ExplorerURL: "https://livenet.xrpl.org/transactions/{{tx_id}}",
 		},
 		{
-			ID:          uuid.MustParse(XRPLTestnetBlockchainID),
+			ID:          uuid.MustParse(constants.XRPLTestnetBlockchainID),
 			Name:        "XRPL",
 			Symbol:      "XRP",
 			Network:     "TESTNET",
@@ -196,7 +198,7 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 	}
 
 	for _, blockchain := range blockchains {
-		chainID, ok := ChainIDForBlockchain(blockchain.ID.String())
+		chainID, ok := constants.ChainIDForBlockchain(blockchain.ID.String())
 		if !ok {
 			return fmt.Errorf("no logical chain mapped for blockchain %s (%s %s)", blockchain.ID, blockchain.Name, blockchain.Network)
 		}

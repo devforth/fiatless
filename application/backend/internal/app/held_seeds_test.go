@@ -22,21 +22,22 @@ import (
 	"google.golang.org/grpc"
 	"gorm.io/gorm"
 
-	"fiatless/internal/app/chains"
-	"fiatless/internal/applog"
-	evmprovisioning "fiatless/internal/chainsync/evm/provisioning"
-	tronruntime "fiatless/internal/chainsync/tron/runtime"
-	"fiatless/internal/config"
-	"fiatless/internal/constants"
-	"fiatless/internal/models"
-	"fiatless/internal/repositories"
-	"fiatless/internal/testutil"
-	evm_wallet "fiatless/internal/wallets/evm"
-	"fiatless/internal/wallets/tron"
-	"fiatless/pkg/proto/tron/api"
-	"fiatless/pkg/proto/tron/core"
-	"fiatless/pkg/utils"
-	"fiatless/pkg/wallet"
+	"github.com/devforth/fiatless/application/backend/internal/app/chains"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/builtins"
+	evmprovisioning "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/provisioning"
+	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	evm_wallet "github.com/devforth/fiatless/application/backend/internal/wallets/evm"
+	"github.com/devforth/fiatless/application/backend/internal/wallets/tron"
+	"github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
+	"github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
+	"github.com/devforth/fiatless/application/backend/pkg/utils"
+	"github.com/devforth/fiatless/application/backend/pkg/wallet"
 )
 
 // Every process warns once per seed it holds, testnet included, naming the network and the setting only; the seed
@@ -140,7 +141,7 @@ func ComposeMainnetHoldingSeeds(t *testing.T, seed, passphrase string, bound boo
 	t.Helper()
 	ctx := context.Background()
 	admin := testutil.NewPostgresDB(t)
-	if err := constants.InitDatabaseData(ctx, repositories.NewRepositories(admin)); err != nil {
+	if err := builtins.Seed(ctx, repositories.NewRepositories(admin)); err != nil {
 		t.Fatalf("seed the built-in networks: %v", err)
 	}
 	if bound {

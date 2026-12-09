@@ -11,13 +11,13 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"fiatless/internal/app"
-	"fiatless/internal/app/chains"
-	chainsolana "fiatless/internal/chainsync/solana"
-	chaintron "fiatless/internal/chainsync/tron"
-	"fiatless/internal/repositories"
-	"fiatless/internal/routes"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/app"
+	"github.com/devforth/fiatless/application/backend/internal/app/chains"
+	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
+	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/routes"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // A refused pass entry is named by its position: quoted, the user-info rule read its transaction id as user info, and

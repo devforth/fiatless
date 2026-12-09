@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/testutil"
-	"fiatless/internal/tronoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/tronoutbound"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"

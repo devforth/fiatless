@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	chainbitcoin "fiatless/internal/chainsync/bitcoin"
-	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
-	"fiatless/internal/confirmationworker"
-	"fiatless/internal/testutil"
-	"fiatless/pkg/httpclient"
+	chainbitcoin "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
+	bitcoinruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

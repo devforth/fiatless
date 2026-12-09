@@ -7,9 +7,9 @@ import (
 	"net/http"
 	"strings"
 
-	"fiatless/internal/historybackfill"
-	"fiatless/pkg/httpclient"
-	"fiatless/pkg/services/tronscan"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/services/tronscan"
 )
 
 type TronscanClient interface {

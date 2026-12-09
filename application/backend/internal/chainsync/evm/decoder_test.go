@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 
 	"github.com/google/uuid"
 )

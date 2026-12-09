@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // A family, namespace, protocol, chain-code or asset-standard literal, or a family's stream: what a rule for one family

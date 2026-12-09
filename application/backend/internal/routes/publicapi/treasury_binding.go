@@ -6,10 +6,10 @@ import (
 	"sync"
 	"time"
 
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/ops"
-	"fiatless/internal/routes"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/routes"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

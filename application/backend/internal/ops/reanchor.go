@@ -24,9 +24,9 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	chainevm "fiatless/internal/chainsync/evm"
-	"fiatless/internal/chainsync/scan"
-	eth_client "fiatless/pkg/blockchains/ethereum/utils/client"
+	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	eth_client "github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/client"
 )
 
 // What the door reads from a node.

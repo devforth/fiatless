@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	tronruntime "fiatless/internal/chainsync/tron/runtime"
-	"fiatless/internal/config"
-	"fiatless/internal/testutil"
+	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // Each failed read of the history task names Tronscan by setting, host and HTTP status, never by its URL or key, in a

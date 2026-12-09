@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/models"
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 )
 
 // One transaction in rippled's two API layouts: v1 inline with metaData, v2 tx_json with meta.

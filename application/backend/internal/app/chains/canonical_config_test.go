@@ -5,10 +5,10 @@ import (
 	"os"
 	"testing"
 
-	"fiatless/internal/chainsync/evm/runtimeconfig"
-	"fiatless/internal/config"
-	"fiatless/internal/models"
-	"fiatless/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
 
 	"github.com/google/uuid"
 	"github.com/sethvargo/go-envconfig"

@@ -17,7 +17,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
 )
 
 const (

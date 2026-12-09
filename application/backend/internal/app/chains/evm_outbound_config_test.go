@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"fiatless/internal/evmoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
 
 	"github.com/google/uuid"
 	"github.com/sethvargo/go-envconfig"

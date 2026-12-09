@@ -7,9 +7,9 @@ import (
 
 	"google.golang.org/grpc"
 
-	"fiatless/internal/historybackfill"
-	api "fiatless/pkg/proto/tron/api"
-	core "fiatless/pkg/proto/tron/core"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
+	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 )
 
 type freshnessNode struct {

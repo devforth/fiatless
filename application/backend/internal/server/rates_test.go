@@ -8,8 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"fiatless/internal/app"
-	"fiatless/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/app"
+	"github.com/devforth/fiatless/application/backend/internal/config"
 )
 
 func TestRatesRouteIsProtectedInMainnetAndTestnet(t *testing.T) {

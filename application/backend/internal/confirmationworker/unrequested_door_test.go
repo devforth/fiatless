@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/canonical"
-	chainevm "fiatless/internal/chainsync/evm"
-	"fiatless/internal/models"
-	"fiatless/internal/ops"
-	"fiatless/internal/repositories"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
+	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/driver/postgres"

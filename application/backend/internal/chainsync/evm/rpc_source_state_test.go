@@ -11,7 +11,7 @@ import (
 	"reflect"
 	"testing"
 
-	"fiatless/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 
 	gethrpc "github.com/ethereum/go-ethereum/rpc"
 )

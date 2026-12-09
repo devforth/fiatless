@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/app"
+	"github.com/devforth/fiatless/application/backend/internal/app"
 )
 
 // A stop drains requests, then waits for running tasks; killed sooner, a task's cut claim waits out its lease. Both

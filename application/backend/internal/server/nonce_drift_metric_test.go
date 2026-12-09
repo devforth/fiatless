@@ -3,7 +3,7 @@ package server
 import (
 	"testing"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // The drift gauge names the out-of-band pending nonce while the payout lane keeps reading it, and goes once it is stale.

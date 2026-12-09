@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/pkg/blockchains/tron/javaproto"
-	core "fiatless/pkg/proto/tron/core"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/javaproto"
+	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"

@@ -8,12 +8,12 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/app"
-	"fiatless/internal/app/chains"
-	"fiatless/internal/config"
-	"fiatless/internal/repositories"
-	"fiatless/internal/routes"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/app"
+	"github.com/devforth/fiatless/application/backend/internal/app/chains"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/routes"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // A composed chain: the networks it runs, what it cannot credit and where it does not sweep.

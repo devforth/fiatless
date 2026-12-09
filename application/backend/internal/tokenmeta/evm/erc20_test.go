@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/models"
-	"fiatless/internal/tokenmeta"
-	evmtokenmeta "fiatless/internal/tokenmeta/evm"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/tokenmeta"
+	evmtokenmeta "github.com/devforth/fiatless/application/backend/internal/tokenmeta/evm"
 )
 
 const (

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"

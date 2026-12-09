@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/outbound"
-	solanawallet "fiatless/pkg/blockchains/solana/wallet"
-	keywallet "fiatless/pkg/wallet"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	solanawallet "github.com/devforth/fiatless/application/backend/pkg/blockchains/solana/wallet"
+	keywallet "github.com/devforth/fiatless/application/backend/pkg/wallet"
 
 	"github.com/google/uuid"
 )

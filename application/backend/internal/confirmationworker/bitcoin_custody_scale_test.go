@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"fiatless/internal/treasurycustody"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
 	"gorm.io/gorm"
 )

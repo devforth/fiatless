@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/provisioning"
-	appdb "fiatless/internal/db"
-	"fiatless/internal/tasks"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	appdb "github.com/devforth/fiatless/application/backend/internal/db"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"

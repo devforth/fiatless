@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"fiatless/internal/ops"
-	"fiatless/internal/rates"
-	"fiatless/internal/routes"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/rates"
+	"github.com/devforth/fiatless/application/backend/internal/routes"
 
 	"github.com/shopspring/decimal"
 )

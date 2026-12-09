@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/app"
-	"fiatless/internal/constants"
-	"fiatless/internal/models"
-	"fiatless/internal/server"
+	"github.com/devforth/fiatless/application/backend/internal/app"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/server"
 )
 
 // The restore drill's risk: a database scanned before, started by a process that lost the settings that ran it.

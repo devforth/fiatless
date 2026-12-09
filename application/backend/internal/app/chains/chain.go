@@ -14,13 +14,13 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/applog"
-	"fiatless/internal/chainsync/evm/runtimeconfig"
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/config"
-	"fiatless/internal/repositories"
-	"fiatless/internal/tasks"
-	"fiatless/internal/tokenmeta"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/tokenmeta"
 )
 
 type Deps struct {

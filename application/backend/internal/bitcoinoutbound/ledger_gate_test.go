@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/bitcoinutxo"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

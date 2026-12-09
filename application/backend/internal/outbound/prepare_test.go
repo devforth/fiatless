@@ -3,7 +3,7 @@ package outbound
 import (
 	"testing"
 
-	"fiatless/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"

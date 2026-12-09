@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
-	"fiatless/internal/config"
-	"fiatless/internal/constants"
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
+	bitcoinruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // The address is the independent witness: the containment fixture seeds bindings from signerBinding itself.

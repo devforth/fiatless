@@ -15,8 +15,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"gorm.io/gorm"
 
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 const consoleChannel = "console_changes"

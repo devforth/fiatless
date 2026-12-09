@@ -10,10 +10,10 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm/clause"
 
-	"fiatless/internal/ledger"
-	"fiatless/internal/models"
-	"fiatless/internal/repositories"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // Codex A-02: idempotency keys were unique across calls, so a key that may only create addresses could take a

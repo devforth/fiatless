@@ -7,7 +7,7 @@ import (
 	"github.com/btcsuite/btcd/chaincfg/v2"
 	"github.com/btcsuite/btcd/txscript/v2"
 
-	"fiatless/pkg/blockchains/kernel"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/kernel"
 )
 
 func validateBitcoin(input string, network kernel.BitcoinNetwork) (string, AddressType, []byte, error) {

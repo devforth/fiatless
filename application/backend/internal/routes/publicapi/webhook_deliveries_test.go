@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/config"
-	"fiatless/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
 
 	"github.com/google/uuid"
 )

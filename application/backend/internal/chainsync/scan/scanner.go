@@ -12,11 +12,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"fiatless/internal/chainsync/canonical"
-	"fiatless/internal/dbclock"
-	"fiatless/internal/models"
-	"fiatless/internal/sqlfrag"
-	"fiatless/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
+	"github.com/devforth/fiatless/application/backend/internal/dbclock"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"

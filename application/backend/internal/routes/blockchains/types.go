@@ -1,6 +1,6 @@
 package blockchains
 
-import "fiatless/pkg/blockchains/evm/chainsource"
+import "github.com/devforth/fiatless/application/backend/pkg/blockchains/evm/chainsource"
 
 type GetAvailableEVMChainsResponse struct {
 	Chains []chainsource.EVMChain `json:"chains"`

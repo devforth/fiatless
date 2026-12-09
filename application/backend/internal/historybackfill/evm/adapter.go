@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"fiatless/internal/chainsync/canonical"
-	chainevm "fiatless/internal/chainsync/evm"
-	"fiatless/internal/historybackfill"
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
+	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

@@ -3,7 +3,7 @@ package withdrawal
 import (
 	"math/big"
 
-	"fiatless/pkg/blockchains/ethereum/utils/address"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/address"
 
 	"github.com/ethereum/go-ethereum/core/types"
 )

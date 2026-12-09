@@ -9,7 +9,7 @@ import (
 
 	btcbase58 "github.com/btcsuite/btcd/address/v2/base58"
 
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 const (

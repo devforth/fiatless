@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // A block holds the payout's transaction short of its depth: it says confirming then, and its outcome only at the

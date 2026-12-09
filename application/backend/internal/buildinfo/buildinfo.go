@@ -3,7 +3,7 @@ package buildinfo
 
 import "runtime/debug"
 
-// A release build sets both: -ldflags "-X fiatless/internal/buildinfo.version=<tag> -X fiatless/internal/buildinfo.commit=<sha>".
+// A release build sets both with -ldflags: -X <module>/internal/buildinfo.version=<tag> and .commit=<sha>.
 var version, commit string
 
 // The release and the commit this binary was built from: "dev" and "unknown" when nothing recorded them.

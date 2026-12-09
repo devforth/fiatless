@@ -9,10 +9,10 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/app/chains"
-	"fiatless/internal/applog"
-	"fiatless/internal/historybackfill"
-	"fiatless/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/app/chains"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
 )
 
 // What a treasury used before Fiatless risks, as the log and the network page name it.

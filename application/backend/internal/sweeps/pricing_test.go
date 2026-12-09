@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/evmoutbound"
-	"fiatless/internal/models"
-	"fiatless/internal/tronoutbound"
-	"fiatless/internal/xrploutbound"
+	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/tronoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/xrploutbound"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"

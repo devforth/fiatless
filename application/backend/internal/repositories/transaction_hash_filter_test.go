@@ -7,8 +7,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/repositories"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // X3: XRPL rows keep rippled's spelling (bare, upper case), so the merchant's tx_hash filter matches the value as sent

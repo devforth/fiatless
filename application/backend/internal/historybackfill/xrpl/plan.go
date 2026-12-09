@@ -5,9 +5,9 @@ import (
 
 	"github.com/google/uuid"
 
-	chainxrpl "fiatless/internal/chainsync/xrpl"
-	"fiatless/internal/historybackfill"
-	"fiatless/internal/models"
+	chainxrpl "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 // Provider and Stream must match the adapter's Key(), or the wallet stays 'pending' forever, silently.

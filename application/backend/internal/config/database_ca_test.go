@@ -27,9 +27,9 @@ import (
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
 
-	"fiatless/internal/db"
-	"fiatless/internal/migrate"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/db"
+	"github.com/devforth/fiatless/application/backend/internal/migrate"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 type privateCAPostgres struct {

@@ -6,9 +6,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/config"
-	"fiatless/internal/solanaoutbound"
-	"fiatless/internal/xrploutbound"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/solanaoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/xrploutbound"
 )
 
 // MODE GO-4, GO-5: Solana and XRPL payouts and sweeps compose on mainnet as on testnet. Both modes stop at the same next

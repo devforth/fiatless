@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"fiatless/internal/apiauth"
+	"github.com/devforth/fiatless/application/backend/internal/apiauth"
 )
 
 type routePolicyKey struct {

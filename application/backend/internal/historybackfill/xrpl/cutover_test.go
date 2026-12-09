@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/scan"
-	chainxrpl "fiatless/internal/chainsync/xrpl"
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	chainxrpl "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // History owns H inclusive, live H+1 on; weakened to <, the cutover ledger is imported by nobody.

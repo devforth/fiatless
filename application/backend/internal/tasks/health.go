@@ -13,7 +13,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"fiatless/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
 )
 
 const maxTaskHealthError = 2000

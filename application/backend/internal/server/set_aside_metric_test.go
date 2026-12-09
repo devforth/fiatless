@@ -8,9 +8,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/outbound"
-	"fiatless/internal/quarantine"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/quarantine"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // Only an item waiting for an operator counts: one still failing may yet recover on its own.

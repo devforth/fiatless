@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/testutil"
-	"fiatless/internal/treasurycustody"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

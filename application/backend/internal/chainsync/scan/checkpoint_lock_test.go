@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/models"
-	"fiatless/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"

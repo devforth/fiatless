@@ -4,8 +4,8 @@ import (
 	"errors"
 	"net/http"
 
-	"fiatless/internal/ops"
-	"fiatless/internal/routes"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/routes"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

@@ -3,7 +3,7 @@ package guards
 import (
 	"testing"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // The role harness uses SET ROLE, which changes current_user but not session_user, so a branch on

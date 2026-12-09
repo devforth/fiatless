@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"fiatless/pkg/blockchains/ethereum/utils/wallet"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/wallet"
 
 	"github.com/google/uuid"
 )

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 
 	"github.com/google/uuid"
 )

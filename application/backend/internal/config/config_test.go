@@ -15,8 +15,8 @@ import (
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
 
-	"fiatless/internal/db"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/db"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // The process's own path: DATABASE_ settings, then gorm's driver, which reads TimeZone from the string itself.

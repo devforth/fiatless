@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/outbound"
-	"fiatless/internal/testutil"
-	"fiatless/internal/treasurycustody"
-	fiatlessxrplwallet "fiatless/pkg/blockchains/xrpl/wallet"
-	keywallet "fiatless/pkg/wallet"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
+	fiatlessxrplwallet "github.com/devforth/fiatless/application/backend/pkg/blockchains/xrpl/wallet"
+	keywallet "github.com/devforth/fiatless/application/backend/pkg/wallet"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 
 	"google.golang.org/grpc"
 )

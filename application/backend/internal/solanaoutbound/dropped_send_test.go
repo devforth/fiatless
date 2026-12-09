@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // Acceptance is the node's promise to forward, not the cluster's to include.

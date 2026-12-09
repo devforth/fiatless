@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 )
 
 // 50 rows whose memos fill 500 KB transactions pass 32 MiB, where the page used to be cut and read as malformed.

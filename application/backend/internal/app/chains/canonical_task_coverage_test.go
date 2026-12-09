@@ -5,14 +5,14 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/bitcoinoutbound"
-	"fiatless/internal/evmoutbound"
-	"fiatless/internal/outbound"
-	"fiatless/internal/solanaoutbound"
-	"fiatless/internal/sweeps"
-	"fiatless/internal/tasks"
-	"fiatless/internal/tronoutbound"
-	"fiatless/internal/xrploutbound"
+	"github.com/devforth/fiatless/application/backend/internal/bitcoinoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/solanaoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/sweeps"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/tronoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/xrploutbound"
 )
 
 func named(names ...string) []tasks.Task {

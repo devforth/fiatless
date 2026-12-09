@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/depositrecon"
-	"fiatless/internal/testutil"
-	"fiatless/internal/xrploutbound"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/depositrecon"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/xrploutbound"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/gagliardetto/solana-go"

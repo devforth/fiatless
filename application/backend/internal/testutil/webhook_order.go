@@ -10,7 +10,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/webhooks"
+	"github.com/devforth/fiatless/application/backend/internal/webhooks"
 )
 
 type storedEvent struct {

@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"math/big"
 
-	"fiatless/internal/models"
-	"fiatless/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 
 	"github.com/ethereum/go-ethereum"
 )

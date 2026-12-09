@@ -7,8 +7,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"fiatless/internal/app/chains"
-	"fiatless/internal/evmoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/app/chains"
+	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

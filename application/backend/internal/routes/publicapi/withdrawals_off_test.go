@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
 )
 
 // The merchant learns why a payout of a listed asset is refused, still under asset_unavailable.

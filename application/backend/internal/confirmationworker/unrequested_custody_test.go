@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
 )
 
 // The customer's history as its walk leaves it: floor is where this install allocated the address.

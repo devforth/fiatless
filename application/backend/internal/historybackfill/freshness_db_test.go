@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/historybackfill"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 )

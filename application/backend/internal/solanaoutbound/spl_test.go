@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	assetidentity "fiatless/internal/assets"
-	"fiatless/internal/chainsync/provisioning"
+	assetidentity "github.com/devforth/fiatless/application/backend/internal/assets"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 
 	solanago "github.com/gagliardetto/solana-go"
 	"github.com/google/uuid"

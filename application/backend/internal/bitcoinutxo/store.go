@@ -11,8 +11,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 
-	chainbitcoin "fiatless/internal/chainsync/bitcoin"
-	"fiatless/pkg/chainhash"
+	chainbitcoin "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
+	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
 )
 
 type Purpose string

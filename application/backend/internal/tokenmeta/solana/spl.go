@@ -12,9 +12,9 @@ import (
 	"github.com/gagliardetto/solana-go"
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
 
-	"fiatless/internal/assets"
-	"fiatless/internal/models"
-	"fiatless/internal/tokenmeta"
+	"github.com/devforth/fiatless/application/backend/internal/assets"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/tokenmeta"
 )
 
 type AccountReader interface {

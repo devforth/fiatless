@@ -19,11 +19,11 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/chainsync/provisioning"
-	tronruntime "fiatless/internal/chainsync/tron/runtime"
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
-	"fiatless/internal/tokenmeta"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/tokenmeta"
 )
 
 const (

@@ -15,11 +15,11 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"fiatless/internal/models"
-	"fiatless/internal/reqctx"
-	"fiatless/internal/sqlfrag"
-	"fiatless/internal/webhooks"
-	"fiatless/internal/webhooks/destination"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/reqctx"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/webhooks"
+	"github.com/devforth/fiatless/application/backend/internal/webhooks/destination"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"

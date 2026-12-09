@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/confirmationworker"
-	"fiatless/internal/testutil"
-	"fiatless/internal/treasurycustody"
+	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
 	"gorm.io/gorm"
 )

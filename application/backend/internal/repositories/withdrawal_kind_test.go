@@ -9,8 +9,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // An EVM network with a bound treasury, both assets sweepable, and an active deposit wallet.

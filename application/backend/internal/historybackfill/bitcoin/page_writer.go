@@ -9,9 +9,9 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/bitcoinutxo"
-	"fiatless/internal/chainsync/canonical"
-	"fiatless/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
 )
 
 // PageWriter pulls the UTXO lane's cursor back below the imported heights in the same transaction;

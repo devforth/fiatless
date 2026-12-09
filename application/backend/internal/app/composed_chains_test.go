@@ -14,13 +14,14 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/config"
-	"fiatless/internal/constants"
-	"fiatless/internal/db"
-	"fiatless/internal/models"
-	"fiatless/internal/repositories"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/builtins"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/db"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"gorm.io/gorm"
 )
@@ -78,7 +79,7 @@ func TestAReplicaThatFailsAChainDoesNotSilenceItForTheOthers(t *testing.T) {
 // B looked before A's first Bitcoin identity committed; without the lock it lowers what A just raised.
 func TestAReplicaCannotLowerAFamilyAnotherIsRaising(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	if err := constants.InitDatabaseData(context.Background(), repositories.NewRepositories(db)); err != nil {
+	if err := builtins.Seed(context.Background(), repositories.NewRepositories(db)); err != nil {
 		t.Fatalf("seed the chain families: %v", err)
 	}
 	// Replica A mid-boot: the identity its Provision writes and its raise, uncommitted.
@@ -144,7 +145,7 @@ func TestTwoReplicasBootingOnAnEmptyDatabaseBothStart(t *testing.T) {
 	// A replica that started first and has not committed its seed yet.
 	seeding := admin.Begin()
 	t.Cleanup(func() { seeding.Rollback() })
-	if err := constants.InitDatabaseData(context.Background(), repositories.NewRepositories(seeding)); err != nil {
+	if err := builtins.Seed(context.Background(), repositories.NewRepositories(seeding)); err != nil {
 		t.Fatalf("seed in an open transaction: %v", err)
 	}
 

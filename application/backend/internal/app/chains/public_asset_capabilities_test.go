@@ -3,9 +3,9 @@ package chains
 import (
 	"testing"
 
-	"fiatless/internal/config"
-	"fiatless/internal/models"
-	"fiatless/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
 
 	"github.com/google/uuid"
 )

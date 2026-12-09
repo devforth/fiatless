@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 type SetSweepPolicyRequest struct {

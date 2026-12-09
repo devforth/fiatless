@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/ledger"
-	"fiatless/internal/testutil"
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

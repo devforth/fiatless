@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 )
 
 // 25 reveals of 400 KB inscriptions paying one address: witness and script asm in hex pass 32 MiB, where the

@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/repositories"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // created_to is exclusive, as the contract says: a transaction at the boundary is in the window it opens, not the one

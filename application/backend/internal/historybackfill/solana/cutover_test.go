@@ -8,11 +8,11 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/chainsync/scan"
-	chainsolana "fiatless/internal/chainsync/solana"
-	"fiatless/internal/historybackfill"
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // History owns H inclusive, live H+1 on; weakened to <, the cutover slot is imported by nobody.

@@ -2,7 +2,7 @@ package models
 
 import "testing"
 
-func TestExternalAPIFoundationEnums(t *testing.T) {
+func TestAssetWalletAndWithdrawalEnums(t *testing.T) {
 	t.Parallel()
 
 	assetStates := []ChainAssetLifecycleState{

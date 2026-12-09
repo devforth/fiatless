@@ -18,8 +18,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"fiatless/internal/testutil"
-	"fiatless/internal/webhooks"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/webhooks"
 )
 
 // One TLS merchant; each endpoint is a path. A gated path answers once its gate closes.

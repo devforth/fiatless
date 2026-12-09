@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	tronaddress "fiatless/pkg/blockchains/tron/address"
-	"fiatless/pkg/proto/tron/core"
+	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
+	"github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 
 	"github.com/ethereum/go-ethereum/crypto"
 	"google.golang.org/protobuf/proto"

@@ -6,7 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
 )
 
 // GET /payouts knows a merchant's payouts only: a sweep or a gas top-up is an internal move. Its external_id cannot

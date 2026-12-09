@@ -9,8 +9,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"fiatless/internal/config"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // The api does not start on a database whose functions, views or triggers are not the ones it ships, and names them;

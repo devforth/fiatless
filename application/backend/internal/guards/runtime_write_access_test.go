@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // The only tables fiatless_runtime may not write; it is the application's sole identity. Tests run as

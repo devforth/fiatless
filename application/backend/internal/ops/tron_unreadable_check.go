@@ -19,9 +19,9 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/chainsync/scan"
-	"fiatless/pkg/chainhash"
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 )
 
 const (

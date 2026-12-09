@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"fiatless/internal/historybackfill"
-	"fiatless/pkg/httpclient"
-	"fiatless/pkg/services/esplora"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/services/esplora"
 )
 
 // A shorter page means the walk is done.

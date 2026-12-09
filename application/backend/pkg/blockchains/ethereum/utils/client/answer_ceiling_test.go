@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 )
 
 // A node's gzip answer counts against the ceiling as it inflates, so kilobytes on the wire cannot become an answer

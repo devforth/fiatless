@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"fiatless/internal/apiauth"
-	"fiatless/internal/routes"
+	"github.com/devforth/fiatless/application/backend/internal/apiauth"
+	"github.com/devforth/fiatless/application/backend/internal/routes"
 )
 
 func TestAuthorizeAPIRejectsInvalidCredentialsIdentically(t *testing.T) {

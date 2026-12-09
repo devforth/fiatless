@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
-	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
-	"fiatless/internal/config"
-	"fiatless/internal/testutil"
+	bitcoinruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // Through the real Provision: an injected worker proves the type compiles, not that startup builds one.

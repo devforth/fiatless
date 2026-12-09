@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 
 	"github.com/google/uuid"
 )

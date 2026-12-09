@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 )
 
 const injectedRefusal = "the ledger refuses this settlement"

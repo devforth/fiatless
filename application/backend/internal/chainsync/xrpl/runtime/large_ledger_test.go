@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // A stranger's AccountSet whose metadata touches forty directory pages: about 11 KB of JSON.

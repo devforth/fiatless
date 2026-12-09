@@ -6,7 +6,7 @@ import (
 	"errors"
 	"testing"
 
-	"fiatless/internal/bitcoinutxo"
+	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
 )
 
 type stubCaller struct {

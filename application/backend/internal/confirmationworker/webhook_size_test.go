@@ -8,7 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/webhooks"
+	"github.com/devforth/fiatless/application/backend/internal/webhooks"
 )
 
 // A marshalled time drops its fraction's trailing zeros, so two events' own times differ by a byte or more.

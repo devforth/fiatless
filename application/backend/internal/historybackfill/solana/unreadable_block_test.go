@@ -5,9 +5,9 @@ import (
 	"errors"
 	"testing"
 
-	"fiatless/internal/chainsync/scan"
-	chainsolana "fiatless/internal/chainsync/solana"
-	"fiatless/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
 )
 
 // A block holding a transaction the source cannot read waits by name and spends no attempt, as the live scanner waits.

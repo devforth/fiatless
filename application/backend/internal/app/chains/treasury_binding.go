@@ -1,7 +1,7 @@
 package chains
 
 import (
-	"fiatless/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 )
 
 func (s seedSetting) settings() string {

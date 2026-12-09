@@ -10,8 +10,8 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // Two writers at once on one address and one treasury, the first holding its write while the second waits for its

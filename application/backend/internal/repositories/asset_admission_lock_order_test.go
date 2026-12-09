@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

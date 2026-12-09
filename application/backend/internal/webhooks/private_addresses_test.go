@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/repositories"
-	"fiatless/internal/testutil"
-	"fiatless/internal/webhooks"
-	"fiatless/internal/webhooks/destination"
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/webhooks"
+	"github.com/devforth/fiatless/application/backend/internal/webhooks/destination"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 )
 
 // Answers loopback for every name, as a rebinding DNS server does once the endpoint is registered.

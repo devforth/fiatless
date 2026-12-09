@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/scan"
-	chaintron "fiatless/internal/chainsync/tron"
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // History owns H inclusive, live H+1 on; weakened to <, the cutover block is imported by nobody.

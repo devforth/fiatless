@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // Check 2. Run the whole suite with FIATLESS_WEBHOOK_OBSERVED set to a directory first; each gap is a

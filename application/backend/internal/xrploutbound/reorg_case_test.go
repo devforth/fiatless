@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/confirmationworker"
+	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

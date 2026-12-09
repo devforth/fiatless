@@ -12,12 +12,12 @@ import (
 
 	"github.com/google/uuid"
 
-	solanaruntime "fiatless/internal/chainsync/solana/runtime"
-	tronruntime "fiatless/internal/chainsync/tron/runtime"
-	"fiatless/internal/config"
-	"fiatless/internal/constants"
-	"fiatless/internal/models"
-	"fiatless/internal/tokenmeta"
+	solanaruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/solana/runtime"
+	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/tokenmeta"
 )
 
 const erc20Contract = "0x55d398326f99059ff775485246999027b3197955"

@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"time"
 
-	"fiatless/internal/bitcoinutxo"
-	"fiatless/internal/outbound"
-	"fiatless/internal/treasurycustody"
-	"fiatless/pkg/blockchains/bitcoin/txsize"
+	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/bitcoin/txsize"
 
 	"github.com/google/uuid"
 )

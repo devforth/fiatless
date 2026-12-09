@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 )
 
 // The most the live heap grew above where it stood while read ran.

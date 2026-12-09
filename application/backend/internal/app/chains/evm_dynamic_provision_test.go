@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/evm/runtimeconfig"
-	"fiatless/internal/config"
-	"fiatless/internal/models"
-	"fiatless/internal/repositories"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 	"github.com/sethvargo/go-envconfig"

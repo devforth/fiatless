@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/rates"
+	"github.com/devforth/fiatless/application/backend/internal/rates"
 )
 
 func TestRatesConfigurationIsBoundedByThePolling(t *testing.T) {

@@ -3,7 +3,7 @@ package grpcclient
 import (
 	"strings"
 
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
 
 	"github.com/shopspring/decimal"
 )

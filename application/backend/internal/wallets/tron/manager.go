@@ -1,13 +1,13 @@
 package tron
 
 import (
-	"fiatless/internal/constants"
-	"fiatless/internal/repositories"
-	"fiatless/internal/wallets/core"
-	"fiatless/pkg/blockchains/kernel"
-	tron_wallet "fiatless/pkg/blockchains/tron/wallet"
-	"fiatless/pkg/utils"
-	"fiatless/pkg/wallet"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/wallets/core"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/kernel"
+	tron_wallet "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/wallet"
+	"github.com/devforth/fiatless/application/backend/pkg/utils"
+	"github.com/devforth/fiatless/application/backend/pkg/wallet"
 )
 
 type WalletManager struct {

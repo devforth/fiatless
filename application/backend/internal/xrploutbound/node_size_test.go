@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 )
 
 // Valid JSON one byte past the ceiling was cut and reported as malformed JSON; it is refused by name.

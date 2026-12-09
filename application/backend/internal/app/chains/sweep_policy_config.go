@@ -1,6 +1,6 @@
 package chains
 
-import "fiatless/internal/sweeps"
+import "github.com/devforth/fiatless/application/backend/internal/sweeps"
 
 type sweepPolicyChain struct {
 	label string

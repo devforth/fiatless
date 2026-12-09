@@ -6,8 +6,8 @@ import (
 	"errors"
 	"time"
 
-	"fiatless/internal/outbound"
-	"fiatless/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
 
 	"github.com/google/uuid"
 )

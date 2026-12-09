@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/app/chains"
-	"fiatless/internal/config"
-	"fiatless/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/app/chains"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
 
 	"github.com/go-co-op/gocron/v2"
 	"github.com/google/uuid"

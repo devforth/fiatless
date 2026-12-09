@@ -20,9 +20,9 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	chainevm "fiatless/internal/chainsync/evm"
-	"fiatless/internal/testutil"
-	eth_client "fiatless/pkg/blockchains/ethereum/utils/client"
+	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	eth_client "github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/client"
 )
 
 const passPosition = reanchorTip + 1

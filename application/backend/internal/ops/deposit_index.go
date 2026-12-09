@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
 )
 
 // A network's deposit counter: the last index its custody root handed out.

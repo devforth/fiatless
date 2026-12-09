@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 type Description struct {

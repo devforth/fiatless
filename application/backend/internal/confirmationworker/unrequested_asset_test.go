@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	chainevm "fiatless/internal/chainsync/evm"
-	"fiatless/internal/repositories"
-	"fiatless/internal/testutil"
+	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"

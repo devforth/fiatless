@@ -10,7 +10,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // The mechanism a header names first: how the rule holds under concurrency, or that it reads and decides nothing.

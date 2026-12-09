@@ -6,10 +6,10 @@ import (
 	"errors"
 	"fmt"
 
-	assetidentity "fiatless/internal/assets"
-	shared "fiatless/internal/chainsync/runtimeassets"
-	chainsolana "fiatless/internal/chainsync/solana"
-	"fiatless/internal/models"
+	assetidentity "github.com/devforth/fiatless/application/backend/internal/assets"
+	shared "github.com/devforth/fiatless/application/backend/internal/chainsync/runtimeassets"
+	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

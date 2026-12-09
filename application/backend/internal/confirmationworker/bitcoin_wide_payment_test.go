@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	chainbitcoin "fiatless/internal/chainsync/bitcoin"
-	"fiatless/internal/chainsync/canonical"
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/testutil"
+	chainbitcoin "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/driver/postgres"

@@ -8,8 +8,8 @@ import (
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 
-	"fiatless/internal/ledger"
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 // A coin's fresh USD price on the create's transaction, nil without one; the composition root passes

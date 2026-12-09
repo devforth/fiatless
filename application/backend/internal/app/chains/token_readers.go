@@ -9,8 +9,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/config"
-	"fiatless/internal/tokenmeta"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/tokenmeta"
 )
 
 // Bounds the dial and the node's identity check; each Describe bounds its own reads.

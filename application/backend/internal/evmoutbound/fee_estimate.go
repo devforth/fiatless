@@ -9,7 +9,7 @@ import (
 	"math/big"
 	"strings"
 
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/core/types"

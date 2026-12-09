@@ -8,8 +8,8 @@ import (
 	"sort"
 	"strings"
 
-	"fiatless/internal/chainsync/canonical"
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

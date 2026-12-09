@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/routes/publicapi"
-	"fiatless/internal/xrploutbound"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/routes/publicapi"
+	"github.com/devforth/fiatless/application/backend/internal/xrploutbound"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"

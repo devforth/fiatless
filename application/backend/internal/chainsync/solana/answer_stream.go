@@ -8,7 +8,7 @@ import (
 	"io"
 	"math"
 
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 )
 
 // httpclient.JSONStream's reading on encoding/json/jsontext, which reads the protocol's largest block in 6.5 s where

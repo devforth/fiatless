@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/confirmationworker"
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // A payout that names another version than the one that landed is its lane's to resolve: the confirming step links

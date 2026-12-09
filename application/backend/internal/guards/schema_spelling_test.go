@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // Strings are text and times are timestamptz: a length that matters is a named CHECK, and a time is an instant.

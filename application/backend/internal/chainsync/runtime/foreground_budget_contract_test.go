@@ -3,8 +3,8 @@ package runtime
 import (
 	"testing"
 
-	chainsolana "fiatless/internal/chainsync/solana"
-	chainxrpl "fiatless/internal/chainsync/xrpl"
+	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
+	chainxrpl "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl"
 )
 
 // N-01's two halves meet only here: a family source whose method misses this interface is read under the default.

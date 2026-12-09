@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 // Folding base58check yields a string no address equals, so a mutex built on it silently stops excluding.

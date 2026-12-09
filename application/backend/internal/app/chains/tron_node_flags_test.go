@@ -9,11 +9,11 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	tronruntime "fiatless/internal/chainsync/tron/runtime"
-	"fiatless/internal/config"
-	"fiatless/internal/constants"
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
+	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // java-tron answers no constant call without vm.supportConstant: every fee estimate and token read fails, so such a node

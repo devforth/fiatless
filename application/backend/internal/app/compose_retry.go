@@ -13,10 +13,10 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/app/chains"
-	"fiatless/internal/applog"
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/app/chains"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 // The cause RetryLeftOutChains cancels with: only startup composes a chain, so the process must restart.

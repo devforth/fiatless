@@ -3,7 +3,7 @@ package guards
 import (
 	"testing"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // A SECURITY INVOKER trigger runs as the writer, so the writer needs EXECUTE on every callee; the suite

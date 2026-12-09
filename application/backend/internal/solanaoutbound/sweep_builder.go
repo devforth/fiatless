@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	chainsolana "fiatless/internal/chainsync/solana"
+	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
 
 	"github.com/gagliardetto/solana-go"
 	associatedtokenaccount "github.com/gagliardetto/solana-go/programs/associated-token-account"

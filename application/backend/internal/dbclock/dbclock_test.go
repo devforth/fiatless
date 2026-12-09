@@ -8,8 +8,8 @@ import (
 
 	"gorm.io/gorm"
 
-	"fiatless/internal/dbclock"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/dbclock"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 func TestMain(m *testing.M) {

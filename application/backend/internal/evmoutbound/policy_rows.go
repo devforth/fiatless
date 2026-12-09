@@ -78,6 +78,17 @@ func NewestPolicies(
 // Refused when another writer took the revision first.
 var ErrPolicyRevisionTaken = errors.New("that EVM fee policy revision was written meanwhile")
 
+// A revision as the operator audit records it.
+func PolicyAudit(revision int64, policy NetworkPolicy) map[string]any {
+	return map[string]any{
+		"revision": revision, "gas_headroom_bps": policy.GasHeadroomBPS,
+		"base_fee_headroom_bps": policy.BaseFeeHeadroomBPS, "slow_fee_multiplier_bps": policy.SlowFeeMultiplierBPS,
+		"normal_fee_multiplier_bps": policy.NormalFeeMultiplierBPS, "fast_fee_multiplier_bps": policy.FastFeeMultiplierBPS,
+		"maximum_gas_limit": policy.MaximumGasLimit, "maximum_fee_per_gas_atomic": policy.MaximumFeePerGasAtomic.String(),
+		"maximum_total_fee_atomic": policy.MaximumTotalFeeAtomic.String(),
+	}
+}
+
 // Writes the revision after current (0 when the network has none); the database stamps the time.
 func WritePolicyRevision(
 	tx *gorm.DB, networkID uuid.UUID, current int64, policy NetworkPolicy, createdBy, reason string,

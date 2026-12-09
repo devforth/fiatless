@@ -4,10 +4,10 @@ import (
 	"errors"
 	"net/http"
 
-	"fiatless/internal/ops"
-	"fiatless/internal/reqctx"
-	"fiatless/internal/routes"
-	"fiatless/internal/treasurycustody"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/reqctx"
+	"github.com/devforth/fiatless/application/backend/internal/routes"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

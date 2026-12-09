@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	ethclient "fiatless/pkg/blockchains/ethereum/utils/client"
-	"fiatless/pkg/httpclient"
+	ethclient "github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/client"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 )
 
 // Live heap above where it stood before read, sampled while it runs.

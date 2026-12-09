@@ -10,8 +10,8 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/sqlfrag"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // The balance fixture's wallet is the treasury (index 0); this adds one customer's deposit wallet.

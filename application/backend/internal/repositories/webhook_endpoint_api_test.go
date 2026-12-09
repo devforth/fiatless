@@ -10,12 +10,12 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/apiauth"
-	"fiatless/internal/config"
-	"fiatless/internal/reqctx"
-	"fiatless/internal/routes"
-	"fiatless/internal/routes/publicapi"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/apiauth"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/reqctx"
+	"github.com/devforth/fiatless/application/backend/internal/routes"
+	"github.com/devforth/fiatless/application/backend/internal/routes/publicapi"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

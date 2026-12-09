@@ -7,9 +7,9 @@ import (
 	"math/big"
 	"time"
 
-	"fiatless/internal/ledger"
-	"fiatless/internal/tasks"
-	"fiatless/internal/treasurycustody"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

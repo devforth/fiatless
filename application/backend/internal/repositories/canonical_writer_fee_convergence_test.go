@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/chainsync/canonical"
-	"fiatless/internal/ledger"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 func TestAKnownFeeConvergesWithAnObservationThatRecordedNone(t *testing.T) {

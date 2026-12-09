@@ -14,8 +14,8 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/testutil"
-	"fiatless/internal/webhooks"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/webhooks"
 )
 
 // Each family's events carry this aggregate; the docs site has one page per family.

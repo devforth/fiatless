@@ -3,7 +3,7 @@ package models
 import (
 	"time"
 
-	"fiatless/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"

@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"fiatless/internal/outbound"
-	"fiatless/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

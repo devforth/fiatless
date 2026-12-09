@@ -10,12 +10,12 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"fiatless/internal/chainsync/canonical"
-	"fiatless/internal/chainsync/scan"
-	chainsolana "fiatless/internal/chainsync/solana"
-	"fiatless/internal/historybackfill"
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // Overlap is routine: a resumed wallet freezes a new boundary over a range live already covered.

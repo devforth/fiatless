@@ -3,10 +3,10 @@ package xrploutbound
 import (
 	"context"
 	"errors"
-	"fiatless/internal/applog"
-	"fiatless/internal/outbound"
-	"fiatless/internal/treasurycustody"
 	"fmt"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 	"strings"
 	"sync/atomic"
 	"time"

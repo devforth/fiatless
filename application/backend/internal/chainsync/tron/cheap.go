@@ -9,14 +9,14 @@ import (
 	"strings"
 	"time"
 
-	"fiatless/internal/chainsync/scan"
-	tronaddress "fiatless/pkg/blockchains/tron/address"
-	"fiatless/pkg/blockchains/tron/client/credits"
-	"fiatless/pkg/blockchains/tron/client/jsonrpc"
-	"fiatless/pkg/blockchains/tron/javaproto"
-	"fiatless/pkg/chainhash"
-	api "fiatless/pkg/proto/tron/api"
-	core "fiatless/pkg/proto/tron/core"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/credits"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/jsonrpc"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/javaproto"
+	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
+	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
+	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 )
 
 // Cheap mode reads a range of blocks in one call, the Transfer logs of the listed tokens over it in another, and the

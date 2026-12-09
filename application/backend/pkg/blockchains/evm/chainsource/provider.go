@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 )
 
 const maxCatalogResponseBytes = 32 << 20

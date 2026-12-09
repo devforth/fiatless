@@ -6,9 +6,9 @@ import (
 	"log/slog"
 	"net/http"
 
-	"fiatless/internal/applog"
-	"fiatless/internal/reqctx"
-	"fiatless/pkg/utils"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/reqctx"
+	"github.com/devforth/fiatless/application/backend/pkg/utils"
 )
 
 type Kind int

@@ -12,12 +12,12 @@ import (
 
 	"github.com/google/uuid"
 
-	chainbitcoin "fiatless/internal/chainsync/bitcoin"
-	"fiatless/internal/chainsync/canonical"
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/historybackfill"
-	"fiatless/pkg/httpclient"
-	"fiatless/pkg/services/esplora"
+	chainbitcoin "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/services/esplora"
 )
 
 // Prevouts need Bitcoin Core >= 25.0, unpruned over the scan range. An index 404 is a claim about

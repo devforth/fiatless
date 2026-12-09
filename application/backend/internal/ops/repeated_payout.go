@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"fiatless/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

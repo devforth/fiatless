@@ -8,12 +8,12 @@ import (
 	"github.com/sethvargo/go-envconfig"
 	"gorm.io/gorm"
 
-	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
-	solanaruntime "fiatless/internal/chainsync/solana/runtime"
-	xrplruntime "fiatless/internal/chainsync/xrpl/runtime"
-	"fiatless/internal/config"
-	"fiatless/internal/repositories"
-	"fiatless/internal/testutil"
+	bitcoinruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/runtime"
+	solanaruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/solana/runtime"
+	xrplruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 func TestAnUnprovisionedSolanaBundleSchedulesNothing(t *testing.T) {

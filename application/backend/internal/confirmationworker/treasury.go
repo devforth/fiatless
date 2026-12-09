@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"time"
 
-	"fiatless/internal/applog"
-	"fiatless/internal/dbclock"
-	"fiatless/internal/sqlfrag"
-	"fiatless/internal/treasurycustody"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/dbclock"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

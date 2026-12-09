@@ -10,8 +10,8 @@ import (
 	"fmt"
 	"strings"
 
-	chainbitcoin "fiatless/internal/chainsync/bitcoin"
-	"fiatless/internal/outbound"
+	chainbitcoin "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 )
 
 // Core's RPC_VERIFY_ALREADY_IN_UTXO_SET: already mined, a success.

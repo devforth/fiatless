@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	chaintron "fiatless/internal/chainsync/tron"
-	"fiatless/internal/testutil"
-	tronaddress "fiatless/pkg/blockchains/tron/address"
+	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

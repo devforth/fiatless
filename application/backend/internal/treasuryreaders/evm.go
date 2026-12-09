@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"math/big"
 
-	"fiatless/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"

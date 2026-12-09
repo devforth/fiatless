@@ -8,13 +8,13 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"fiatless/internal/app"
-	"fiatless/internal/app/chains"
-	"fiatless/internal/config"
-	"fiatless/internal/repositories"
-	"fiatless/internal/routes/publicapi"
-	"fiatless/internal/testutil"
-	"fiatless/internal/treasurycustody"
+	"github.com/devforth/fiatless/application/backend/internal/app"
+	"github.com/devforth/fiatless/application/backend/internal/app/chains"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/routes/publicapi"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
 	"github.com/google/uuid"
 )

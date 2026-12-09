@@ -4,7 +4,7 @@ import (
 	"context"
 	"sync"
 
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 
 	"golang.org/x/time/rate"
 	"google.golang.org/grpc"

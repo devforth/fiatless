@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
-	"fiatless/internal/withdrawalreaper"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/withdrawalreaper"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

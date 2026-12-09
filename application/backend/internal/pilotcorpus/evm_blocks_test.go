@@ -10,12 +10,12 @@ import (
 	"strings"
 	"testing"
 
-	chainevm "fiatless/internal/chainsync/evm"
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/historybackfill"
-	"fiatless/internal/ledger"
-	"fiatless/pkg/blockchains/ethereum/utils/client"
-	"fiatless/pkg/httpclient"
+	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/client"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"

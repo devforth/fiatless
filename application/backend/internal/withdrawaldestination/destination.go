@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 // The ledger address encoding, not the API destination.type discriminator.

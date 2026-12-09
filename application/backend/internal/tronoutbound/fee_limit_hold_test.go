@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/outbound"
-	"fiatless/internal/withdrawalreaper"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/withdrawalreaper"
 
 	"github.com/google/uuid"
 )

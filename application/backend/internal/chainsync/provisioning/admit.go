@@ -12,12 +12,12 @@ import (
 	"strings"
 	"time"
 
-	"fiatless/internal/assets"
-	"fiatless/internal/chainsync/runtimeassets"
-	"fiatless/internal/dbclock"
-	"fiatless/internal/ledger"
-	"fiatless/internal/models"
-	"fiatless/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/assets"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/runtimeassets"
+	"github.com/devforth/fiatless/application/backend/internal/dbclock"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"

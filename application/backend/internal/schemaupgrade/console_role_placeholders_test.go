@@ -12,7 +12,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // Migration 19's placeholders could exist only on an upgraded database: no fence keeps their label any more, and the

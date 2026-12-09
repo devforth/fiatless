@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/scan"
-	chainxrpl "fiatless/internal/chainsync/xrpl"
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	chainxrpl "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // A marker names a resume point, not a consumed ledger, so one ledger may appear on two pages.

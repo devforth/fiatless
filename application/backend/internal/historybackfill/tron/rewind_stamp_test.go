@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/scan"
-	chaintron "fiatless/internal/chainsync/tron"
-	"fiatless/internal/confirmationworker"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
+	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
 )
 
 // R19B-M5: a rewind waiting behind a history page's KEY SHARE stamped reverted_at with its transaction's start, so a

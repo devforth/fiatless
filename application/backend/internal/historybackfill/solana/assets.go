@@ -8,10 +8,10 @@ import (
 
 	"gorm.io/gorm"
 
-	"fiatless/internal/assets"
-	chainsolana "fiatless/internal/chainsync/solana"
-	"fiatless/internal/historybackfill"
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/assets"
+	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 type SQLAssetLoader struct {

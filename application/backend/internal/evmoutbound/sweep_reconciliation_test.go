@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/ops"
-	"fiatless/internal/outbound"
-	"fiatless/pkg/blockchains/ethereum/utils/withdrawal"
-	keywallet "fiatless/pkg/wallet"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/withdrawal"
+	keywallet "github.com/devforth/fiatless/application/backend/pkg/wallet"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"

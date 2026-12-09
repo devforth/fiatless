@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"fiatless/internal/config"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // Before any lane: a start records the cluster, and a start on a restored one opens a recovery.

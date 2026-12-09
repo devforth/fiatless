@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	solanaruntime "fiatless/internal/chainsync/solana/runtime"
-	"fiatless/internal/testutil"
+	solanaruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/solana/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
 	"github.com/sethvargo/go-envconfig"

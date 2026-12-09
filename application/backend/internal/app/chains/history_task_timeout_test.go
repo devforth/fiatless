@@ -5,12 +5,12 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/config"
-	"fiatless/internal/historybackfill"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
-	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
-	tronruntime "fiatless/internal/chainsync/tron/runtime"
+	bitcoinruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/runtime"
+	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
 )
 
 func TestEveryFamilyDerivesATaskTimeoutThatOutlastsAnAttempt(t *testing.T) {

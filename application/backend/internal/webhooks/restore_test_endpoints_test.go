@@ -9,8 +9,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/testutil"
-	"fiatless/internal/webhooks"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/webhooks"
 )
 
 // L26-19: the periodic restore test's api needs a webhook key on mainnet, and the copy holds the merchants' endpoints

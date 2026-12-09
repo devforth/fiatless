@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/constants"
-	"fiatless/internal/repositories"
-	"fiatless/internal/routes"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/routes"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"gorm.io/gorm"
 )

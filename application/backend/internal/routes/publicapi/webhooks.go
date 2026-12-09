@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"time"
 
-	"fiatless/internal/repositories"
-	"fiatless/internal/routes"
-	"fiatless/internal/webhooks/destination"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/routes"
+	"github.com/devforth/fiatless/application/backend/internal/webhooks/destination"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

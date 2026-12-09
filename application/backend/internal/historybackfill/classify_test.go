@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )

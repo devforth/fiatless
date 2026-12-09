@@ -5,7 +5,7 @@ import (
 	"net"
 	"testing"
 
-	api_tronpb "fiatless/pkg/proto/tron/api"
+	api_tronpb "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"

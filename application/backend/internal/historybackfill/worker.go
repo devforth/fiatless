@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"fiatless/internal/applog"
-	"fiatless/internal/chainsync/canonical"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
 
 	"github.com/google/uuid"
 )

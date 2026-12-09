@@ -7,7 +7,7 @@
 package api
 
 import (
-	core "fiatless/pkg/proto/tron/core"
+	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"

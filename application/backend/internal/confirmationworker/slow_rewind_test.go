@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/canonical"
-	chainevm "fiatless/internal/chainsync/evm"
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
+	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"gorm.io/gorm"
 )

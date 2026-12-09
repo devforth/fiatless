@@ -16,8 +16,8 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	chainevm "fiatless/internal/chainsync/evm"
-	"fiatless/internal/chainsync/evm/runtimeconfig"
+	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
 )
 
 var (

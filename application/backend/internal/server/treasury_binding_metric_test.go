@@ -7,8 +7,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // A halted treasury is one series naming its network by code, for TreasuryBindingHalted to print; a running one none.

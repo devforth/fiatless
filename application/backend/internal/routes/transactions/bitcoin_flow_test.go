@@ -5,7 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"fiatless/internal/routes"
+	"github.com/devforth/fiatless/application/backend/internal/routes"
 )
 
 func TestBitcoinFlowRejectsInvalidRecordIDsBeforeDependencies(t *testing.T) {

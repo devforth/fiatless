@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/testutil"
-	solanaclient "fiatless/pkg/blockchains/solana/client"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	solanaclient "github.com/devforth/fiatless/application/backend/pkg/blockchains/solana/client"
 
 	solanago "github.com/gagliardetto/solana-go"
 	"github.com/google/uuid"

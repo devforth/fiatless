@@ -9,8 +9,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/applog"
-	"fiatless/internal/evmoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
 )
 
 // Constants, not knobs: both timeouts must fit inside the lease together.

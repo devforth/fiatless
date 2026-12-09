@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/testutil"
-	solanaclient "fiatless/pkg/blockchains/solana/client"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	solanaclient "github.com/devforth/fiatless/application/backend/pkg/blockchains/solana/client"
 
 	"github.com/gagliardetto/solana-go"
 	"github.com/gagliardetto/solana-go/programs/token"

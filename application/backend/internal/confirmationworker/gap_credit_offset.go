@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"fiatless/internal/depositrecon"
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/depositrecon"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"

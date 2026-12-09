@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/pkg/blockchains/tron/client/credits"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/credits"
 )
 
 const transferTopic = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"

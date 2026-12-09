@@ -2,7 +2,7 @@ package wallet
 
 import (
 	"crypto/ecdsa"
-	"fiatless/pkg/blockchains/tron/address"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
 )
 
 type TronWallet struct {

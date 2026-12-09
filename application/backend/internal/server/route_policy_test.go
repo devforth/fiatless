@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/app"
-	"fiatless/internal/config"
-	"fiatless/internal/routes"
-	"fiatless/internal/routes/publicapi"
+	"github.com/devforth/fiatless/application/backend/internal/app"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/routes"
+	"github.com/devforth/fiatless/application/backend/internal/routes/publicapi"
 )
 
 func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {

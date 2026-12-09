@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/testutil"
-	"fiatless/internal/tronoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/tronoutbound"
 
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/google/uuid"

@@ -10,8 +10,8 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/terminalsafe"
-	"fiatless/internal/tokenmeta"
+	"github.com/devforth/fiatless/application/backend/internal/terminalsafe"
+	"github.com/devforth/fiatless/application/backend/internal/tokenmeta"
 )
 
 const Usage = `fiatless <command> [flags]

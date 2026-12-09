@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"time"
 
-	"fiatless/internal/app"
-	"fiatless/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/app"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
 )
 
 const shutdownTimeout = 15 * time.Second

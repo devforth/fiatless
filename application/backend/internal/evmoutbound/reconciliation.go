@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"fiatless/internal/quarantine"
-	"fiatless/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/quarantine"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/google/uuid"

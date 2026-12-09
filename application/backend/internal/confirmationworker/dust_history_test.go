@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	chainevm "fiatless/internal/chainsync/evm"
-	"fiatless/internal/depositrecon"
-	"fiatless/internal/testutil"
+	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
+	"github.com/devforth/fiatless/application/backend/internal/depositrecon"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

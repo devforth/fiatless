@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/app"
-	"fiatless/internal/server"
+	"github.com/devforth/fiatless/application/backend/internal/app"
+	"github.com/devforth/fiatless/application/backend/internal/server"
 )
 
 // /readyz as a holder of secret reads it: its details go to an admin:metrics key alone.

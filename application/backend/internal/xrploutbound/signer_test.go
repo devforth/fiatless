@@ -8,7 +8,7 @@ import (
 	"github.com/btcsuite/btcd/btcutil/v2/hdkeychain"
 	"github.com/btcsuite/btcd/chaincfg/v2"
 
-	xrplwallet "fiatless/pkg/blockchains/xrpl/wallet"
+	xrplwallet "github.com/devforth/fiatless/application/backend/pkg/blockchains/xrpl/wallet"
 )
 
 func deterministicWallet(t *testing.T, seedByte byte) *xrpl_wallet.Wallet {

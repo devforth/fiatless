@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/treasurycustody"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

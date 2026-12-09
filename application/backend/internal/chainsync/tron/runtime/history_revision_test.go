@@ -8,15 +8,15 @@ import (
 
 	"github.com/google/uuid"
 
-	assetidentity "fiatless/internal/assets"
-	"fiatless/internal/chainsync/provisioning"
-	tronruntime "fiatless/internal/chainsync/tron/runtime"
-	tronassets "fiatless/internal/chainsync/tron/runtimeassets"
-	"fiatless/internal/historybackfill"
-	"fiatless/internal/ledger"
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
-	core "fiatless/pkg/proto/tron/core"
+	assetidentity "github.com/devforth/fiatless/application/backend/internal/assets"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
+	tronassets "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtimeassets"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 )
 
 // An in-process listing adopts revision 2 before the live scanner reloads its decoder. A history job frozen at 2

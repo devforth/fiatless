@@ -11,11 +11,11 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/assets"
-	evmruntimeassets "fiatless/internal/chainsync/evm/runtimeassets"
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/ledger"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/assets"
+	evmruntimeassets "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeassets"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // 2, not 1: a confirming transaction needs 0 < current < required.

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

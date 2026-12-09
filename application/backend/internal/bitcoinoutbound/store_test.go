@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/bitcoinutxo"
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/testutil"
-	"fiatless/internal/withdrawalreaper"
+	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/withdrawalreaper"
 
 	"github.com/btcsuite/btcd/btcec/v2"
 	"github.com/btcsuite/btcd/chaincfg/v2"

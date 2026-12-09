@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	chainevm "fiatless/internal/chainsync/evm"
-	"fiatless/internal/depositrecon"
-	"fiatless/internal/ops"
-	"fiatless/internal/testutil"
+	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
+	"github.com/devforth/fiatless/application/backend/internal/depositrecon"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // 6 confirmed while the token was pending, then EnableAsset; a second payment of 2 is written, not confirmed.

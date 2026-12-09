@@ -4,7 +4,7 @@ import (
 	"math/big"
 	"testing"
 
-	"fiatless/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
 )
 
 // Admission refuses a payout past ledger.MaxTransferAtomic: the builder carries exactly that much, native and ERC-20.

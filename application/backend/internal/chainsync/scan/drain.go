@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"fiatless/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
 )
 
 var ErrInvalidDrainConfiguration = errors.New("invalid canonical live drain configuration")

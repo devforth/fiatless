@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/outbound"
-	"fiatless/internal/testutil"
-	"fiatless/pkg/utils"
-	keywallet "fiatless/pkg/wallet"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/pkg/utils"
+	keywallet "github.com/devforth/fiatless/application/backend/pkg/wallet"
 
 	bin "github.com/gagliardetto/binary"
 	solanago "github.com/gagliardetto/solana-go"

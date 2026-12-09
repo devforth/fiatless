@@ -4,13 +4,13 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/config"
-	"fiatless/internal/constants"
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
-	btc_address "fiatless/pkg/blockchains/bitcoin/address"
-	btc_wallet "fiatless/pkg/blockchains/bitcoin/wallet"
-	"fiatless/pkg/utils"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	btc_address "github.com/devforth/fiatless/application/backend/pkg/blockchains/bitcoin/address"
+	btc_wallet "github.com/devforth/fiatless/application/backend/pkg/blockchains/bitcoin/wallet"
+	"github.com/devforth/fiatless/application/backend/pkg/utils"
 )
 
 const bitcoinAddressTypeTestMnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"

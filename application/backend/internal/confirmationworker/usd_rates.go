@@ -9,8 +9,8 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/applog"
-	"fiatless/internal/rates"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/rates"
 )
 
 // The install's USD reference rates under its rate policy; the composition root sets it once, and nil keeps none.

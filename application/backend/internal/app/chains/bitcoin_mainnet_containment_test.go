@@ -14,13 +14,13 @@ import (
 	"github.com/sethvargo/go-envconfig"
 	"gorm.io/gorm"
 
-	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
-	"fiatless/internal/config"
-	"fiatless/internal/constants"
-	"fiatless/internal/models"
-	"fiatless/internal/repositories"
-	"fiatless/internal/tasks"
-	"fiatless/internal/testutil"
+	bitcoinruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // An index on the node's own network is the only history source: empty, every wallet's history could never complete.

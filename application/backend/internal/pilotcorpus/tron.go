@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	trongrpc "fiatless/pkg/blockchains/tron/client/grpc"
+	trongrpc "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/grpc"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"

@@ -6,9 +6,9 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/applog"
-	"fiatless/internal/ops"
-	"fiatless/internal/sweeps"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/sweeps"
 )
 
 // The network as its policy rows bind: by chain id on EIP-155, by runtime reference elsewhere.

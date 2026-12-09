@@ -18,11 +18,11 @@ import (
 
 	"github.com/sethvargo/go-envconfig"
 
-	"fiatless/internal/app/chains"
-	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
-	"fiatless/internal/config"
-	"fiatless/internal/migrate"
-	"fiatless/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/app/chains"
+	bitcoinruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/migrate"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
 )
 
 var updateOperatorReference = flag.Bool("update", false, "rewrite api/operator.json from the code")

@@ -11,10 +11,10 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/dbclock"
-	"fiatless/internal/models"
-	tronaddress "fiatless/pkg/blockchains/tron/address"
-	"fiatless/pkg/utils"
+	"github.com/devforth/fiatless/application/backend/internal/dbclock"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
+	"github.com/devforth/fiatless/application/backend/pkg/utils"
 )
 
 // Immutable by trigger: the first start writes it from the seed, and a later seed that derives another treasury

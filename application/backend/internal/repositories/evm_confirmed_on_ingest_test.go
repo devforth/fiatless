@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	chainevm "fiatless/internal/chainsync/evm"
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/confirmationworker"
-	"fiatless/internal/models"
-	"fiatless/internal/ops"
-	"fiatless/internal/testutil"
+	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"

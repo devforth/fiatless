@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"time"
 
-	"fiatless/internal/apiauth"
-	"fiatless/internal/routes"
+	"github.com/devforth/fiatless/application/backend/internal/apiauth"
+	"github.com/devforth/fiatless/application/backend/internal/routes"
 )
 
 const readinessTimeout = 3 * time.Second

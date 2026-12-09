@@ -3,10 +3,10 @@ package app
 import (
 	"testing"
 
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/constants"
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // One start runs Bitcoin Signet; then its node lost the chain and the network halted as the scanner halts it, keeping

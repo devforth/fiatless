@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/tronoutbound"
-	tronaddress "fiatless/pkg/blockchains/tron/address"
+	"github.com/devforth/fiatless/application/backend/internal/tronoutbound"
+	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
 )
 
 const tronNodeTestAddress = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"

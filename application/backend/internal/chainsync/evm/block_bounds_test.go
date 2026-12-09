@@ -14,10 +14,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/testutil"
-	ethclient "fiatless/pkg/blockchains/ethereum/utils/client"
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	ethclient "github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/client"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"

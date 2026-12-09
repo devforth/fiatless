@@ -4,7 +4,7 @@ import (
 	"math/big"
 	"testing"
 
-	"fiatless/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
 )
 
 // Admission refuses a payout past ledger.MaxTransferAtomic: the signer carries exactly that much, lamports and SPL.

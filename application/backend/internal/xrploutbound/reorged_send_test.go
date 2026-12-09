@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	xrplruntime "fiatless/internal/chainsync/xrpl/runtime"
+	xrplruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl/runtime"
 
 	"github.com/google/uuid"
 )

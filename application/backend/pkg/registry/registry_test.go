@@ -3,7 +3,7 @@ package registry
 import (
 	"testing"
 
-	ethwallet "fiatless/pkg/blockchains/ethereum/utils/wallet"
+	ethwallet "github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/wallet"
 
 	"github.com/google/uuid"
 )

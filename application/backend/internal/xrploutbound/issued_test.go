@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/assets"
-	"fiatless/internal/chainsync/provisioning"
-	xrplassets "fiatless/internal/chainsync/xrpl/runtimeassets"
-	"fiatless/internal/ledger"
-	"fiatless/internal/ops"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/assets"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	xrplassets "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl/runtimeassets"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/historybackfill"
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
-	"fiatless/pkg/services/tronscan"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/pkg/services/tronscan"
 )
 
 const tronscanNamed = `the Tronscan request to TRONSCAN_BASE_URL (host "127.0.0.1") failed; check that setting and TRONSCAN_API_KEY`

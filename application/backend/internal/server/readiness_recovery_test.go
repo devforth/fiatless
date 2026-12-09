@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // Ready, as a halt is, and named: a recovery that holds every payout clears only when an operator accepts it.

@@ -9,7 +9,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	chainbitcoin "fiatless/internal/chainsync/bitcoin"
+	chainbitcoin "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
 )
 
 // Lets the confirmation worker attribute the treasury output. Idempotent per (transaction, address).

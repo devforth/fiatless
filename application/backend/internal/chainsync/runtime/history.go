@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"fiatless/internal/chainsync/canonical"
-	"fiatless/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

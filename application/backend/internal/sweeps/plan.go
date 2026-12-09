@@ -4,7 +4,7 @@ import (
 	"math/big"
 	"time"
 
-	"fiatless/internal/evmoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
 )
 
 // What one wallet's asset is worth sweeping: the planner writes its rows, or its verdict, from it.

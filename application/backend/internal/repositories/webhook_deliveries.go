@@ -11,8 +11,8 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/models"
-	"fiatless/internal/webhooks"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/webhooks"
 )
 
 // Never carries the response body or signing material: this record is shown to the merchant.

@@ -14,10 +14,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"fiatless/internal/chainsync/canonical"
-	"fiatless/internal/chainsync/scan"
-	chainxrpl "fiatless/internal/chainsync/xrpl"
-	"fiatless/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	chainxrpl "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
 )
 
 // Derived addresses carry a real checksum, so a mistyped literal can never pose as an adapter bug.

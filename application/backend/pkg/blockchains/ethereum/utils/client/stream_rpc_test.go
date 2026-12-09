@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 
 	gethrpc "github.com/ethereum/go-ethereum/rpc"
 )

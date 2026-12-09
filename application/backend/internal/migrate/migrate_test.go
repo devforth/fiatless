@@ -20,9 +20,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	schemahead "fiatless"
-	"fiatless/internal/migrate"
-	"fiatless/internal/testutil"
+	schemahead "github.com/devforth/fiatless/application/backend"
+	"github.com/devforth/fiatless/application/backend/internal/migrate"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 func files(pairs ...string) fstest.MapFS {

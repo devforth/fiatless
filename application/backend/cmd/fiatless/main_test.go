@@ -23,8 +23,8 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/config"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 const childEnv = "FIATLESS_TEST_RUN_MAIN"

@@ -5,9 +5,9 @@ import (
 	"errors"
 	"testing"
 
-	"fiatless/internal/chainsync/scan"
-	chaintron "fiatless/internal/chainsync/tron"
-	"fiatless/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
 )
 
 // A block whose contract the source cannot read waits by name and spends no attempt, as the live scanner waits.

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/app"
-	"fiatless/internal/config"
-	"fiatless/internal/routes/publicapi"
+	"github.com/devforth/fiatless/application/backend/internal/app"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/routes/publicapi"
 )
 
 // A key that signs: no network runs without one.

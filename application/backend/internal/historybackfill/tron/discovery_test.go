@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/scan"
-	chaintron "fiatless/internal/chainsync/tron"
-	"fiatless/internal/historybackfill"
-	"fiatless/pkg/services/tronscan"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/pkg/services/tronscan"
 )
 
 type stubTronscan struct {

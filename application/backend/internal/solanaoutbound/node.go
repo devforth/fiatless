@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"strings"
 
-	"fiatless/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 
 	bin "github.com/gagliardetto/binary"
 	"github.com/gagliardetto/solana-go"

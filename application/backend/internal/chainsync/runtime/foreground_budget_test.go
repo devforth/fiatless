@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	chainruntime "fiatless/internal/chainsync/runtime"
-	"fiatless/internal/chainsync/scan"
+	chainruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 )
 
 // Block 2 holds count observations; the decoder makes each one transaction.

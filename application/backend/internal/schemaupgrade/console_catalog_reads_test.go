@@ -11,9 +11,9 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/rates"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/rates"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // The Assets and Prices pages' reads (migration 162), as the console's role runs them on a real schema.

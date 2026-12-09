@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 func TestValidateEnteredPolicyRefusesWhatTheLaneWouldSkipInSilence(t *testing.T) {

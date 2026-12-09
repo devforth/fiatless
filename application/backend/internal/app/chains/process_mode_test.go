@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"fiatless/internal/config"
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 
 	"github.com/sethvargo/go-envconfig"
 )

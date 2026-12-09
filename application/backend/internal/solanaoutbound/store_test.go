@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/btcsuite/btcd/address/v2/base58"
 	"github.com/gagliardetto/solana-go"

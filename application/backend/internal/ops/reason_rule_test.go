@@ -9,9 +9,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
-	"fiatless/internal/treasurycustody"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 )
 
 // What a reader of the audit trail cannot see, or sees as a line the operator never wrote.

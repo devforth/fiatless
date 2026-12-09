@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/models"
-	"fiatless/internal/solanaoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/solanaoutbound"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"

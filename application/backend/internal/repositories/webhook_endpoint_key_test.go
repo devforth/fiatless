@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/apiauth"
-	"fiatless/internal/reqctx"
-	"fiatless/internal/routes"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/apiauth"
+	"github.com/devforth/fiatless/application/backend/internal/reqctx"
+	"github.com/devforth/fiatless/application/backend/internal/routes"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // One API call as the key keyID, holding webhooks:manage only.

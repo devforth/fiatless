@@ -8,8 +8,8 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
-	"fiatless/internal/migrate"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/migrate"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 const (

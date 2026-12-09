@@ -2,9 +2,9 @@
 package xrploutbound
 
 import (
-	"fiatless/internal/outbound"
-	"fiatless/pkg/chainhash"
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 
 	"bytes"
 	"context"

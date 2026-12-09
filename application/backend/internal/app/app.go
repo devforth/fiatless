@@ -14,19 +14,20 @@ import (
 
 	"gorm.io/gorm"
 
-	"fiatless/internal/app/chains"
-	"fiatless/internal/applog"
-	"fiatless/internal/chainsync/evm/runtimeconfig"
-	"fiatless/internal/config"
-	"fiatless/internal/confirmationworker"
-	"fiatless/internal/constants"
-	"fiatless/internal/db"
-	"fiatless/internal/migrate"
-	"fiatless/internal/ops"
-	"fiatless/internal/rates"
-	"fiatless/internal/repositories"
-	"fiatless/internal/tasks"
-	"fiatless/internal/withdrawalreaper"
+	"github.com/devforth/fiatless/application/backend/internal/app/chains"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/builtins"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/db"
+	"github.com/devforth/fiatless/application/backend/internal/migrate"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/rates"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/withdrawalreaper"
 )
 
 // How long a stop waits for running tasks; the reference compose's stop_grace_period covers it and the HTTP drain.
@@ -364,7 +365,7 @@ func markComposedChains(ctx context.Context, database *gorm.DB, enabled []chains
 }
 
 func initDatabaseVariables(ctx context.Context, repositories *repositories.Repositories) error {
-	if err := constants.InitDatabaseData(ctx, repositories); err != nil {
+	if err := builtins.Seed(ctx, repositories); err != nil {
 		return fmt.Errorf("failed to initialize database data: %w", err)
 	}
 

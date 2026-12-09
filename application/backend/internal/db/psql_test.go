@@ -14,8 +14,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 
-	"fiatless/internal/db"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/db"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 func TestMain(m *testing.M) {

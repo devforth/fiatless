@@ -16,10 +16,10 @@ import (
 
 	binarycodec "github.com/Peersyst/xrpl-go/binary-codec"
 
-	"fiatless/internal/constants"
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
-	"fiatless/internal/xrploutbound"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/xrploutbound"
 )
 
 // A rippled whose validated ledgers hold the payments sent to it, and whose accounts hold what those ledgers moved.

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/jackc/pgx/v5"
 )

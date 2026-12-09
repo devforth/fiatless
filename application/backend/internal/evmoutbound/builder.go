@@ -8,7 +8,7 @@ import (
 	"math/big"
 	"strings"
 
-	"fiatless/pkg/blockchains/ethereum/utils/withdrawal"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/withdrawal"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"

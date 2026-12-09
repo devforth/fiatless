@@ -3,7 +3,7 @@ package chains
 import (
 	"testing"
 
-	"fiatless/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/config"
 )
 
 func TestTronNodeAddressByMode(t *testing.T) {

@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"fiatless/internal/outbound"
-	"fiatless/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 
 	"github.com/gagliardetto/solana-go"
 	"github.com/google/uuid"

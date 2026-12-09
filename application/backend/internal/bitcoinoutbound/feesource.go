@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"fiatless/internal/bitcoinutxo"
+	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
 )
 
 // No estimate returns zero, which FeeRate turns into ErrFeeRateUnavailable.

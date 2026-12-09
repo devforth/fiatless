@@ -9,7 +9,7 @@ import (
 
 	gormlogger "gorm.io/gorm/logger"
 
-	"fiatless/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
 )
 
 // GORM's default logger interpolates bound parameters into the SQL; this one keeps them out of logs.

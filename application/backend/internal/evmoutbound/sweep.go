@@ -7,12 +7,12 @@ import (
 	"math/big"
 	"time"
 
-	"fiatless/internal/applog"
-	"fiatless/internal/ledger"
-	"fiatless/internal/models"
-	"fiatless/internal/outbound"
-	"fiatless/internal/quarantine"
-	"fiatless/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/quarantine"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"

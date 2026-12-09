@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/app"
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/server"
+	"github.com/devforth/fiatless/application/backend/internal/app"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/server"
 )
 
 // A network halted by its node's reset composes at the next start in its halted state: /readyz names the halt and its

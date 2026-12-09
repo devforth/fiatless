@@ -7,8 +7,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/constants"
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 // An admin:metrics key every composition app holds: /readyz shows each check's detail to such a key alone.

@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"time"
 
-	"fiatless/internal/dbclock"
-	"fiatless/internal/ledger"
-	"fiatless/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/dbclock"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/reqctx"
-	"fiatless/internal/routes"
+	"github.com/devforth/fiatless/application/backend/internal/reqctx"
+	"github.com/devforth/fiatless/application/backend/internal/routes"
 )
 
 // TABLE-AUDIT: every request carries what its audit rows record of it; the address is the peer's, never a header's.

@@ -15,13 +15,13 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"fiatless/internal/config"
-	"fiatless/internal/ledger"
-	"fiatless/internal/models"
-	"fiatless/internal/repositories"
-	"fiatless/internal/routes"
-	"fiatless/internal/webhooks"
-	"fiatless/internal/withdrawaldestination"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/routes"
+	"github.com/devforth/fiatless/application/backend/internal/webhooks"
+	"github.com/devforth/fiatless/application/backend/internal/withdrawaldestination"
 
 	"github.com/google/uuid"
 )

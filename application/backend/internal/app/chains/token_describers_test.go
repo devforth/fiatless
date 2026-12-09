@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"fiatless/internal/config"
-	"fiatless/internal/tokenmeta"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/tokenmeta"
 
 	"github.com/google/uuid"
 )

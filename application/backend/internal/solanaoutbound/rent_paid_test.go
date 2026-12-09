@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"testing"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/gagliardetto/solana-go"
 	"github.com/google/uuid"

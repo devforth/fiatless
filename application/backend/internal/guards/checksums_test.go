@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 const checksumManifest = "CHECKSUMS.txt"

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	chainevm "fiatless/internal/chainsync/evm"
+	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"

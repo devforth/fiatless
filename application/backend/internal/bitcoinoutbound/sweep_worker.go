@@ -9,10 +9,10 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/applog"
-	"fiatless/internal/bitcoinutxo"
-	"fiatless/internal/outbound"
-	"fiatless/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
 )
 
 // The lane composes wherever Bitcoin does; the network's Auto sweep row is its on and off.

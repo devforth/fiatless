@@ -3,7 +3,7 @@ package config
 import (
 	"time"
 
-	"fiatless/internal/rates"
+	"github.com/devforth/fiatless/application/backend/internal/rates"
 )
 
 // Polling cadences are fixed to stay within the providers' free quotas; no provider takes a key.

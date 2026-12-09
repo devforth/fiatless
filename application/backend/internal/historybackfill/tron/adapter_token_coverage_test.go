@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"fiatless/internal/chainsync/scan"
-	chaintron "fiatless/internal/chainsync/tron"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
 
 	"github.com/google/uuid"
 )

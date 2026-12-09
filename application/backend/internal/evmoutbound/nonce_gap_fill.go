@@ -8,10 +8,10 @@ import (
 	"strconv"
 	"strings"
 
-	"fiatless/internal/applog"
-	"fiatless/internal/models"
-	"fiatless/internal/outbound"
-	"fiatless/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"

@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	chainsyncevm "fiatless/internal/chainsync/evm"
-	"fiatless/internal/chainsync/scan"
+	chainsyncevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"

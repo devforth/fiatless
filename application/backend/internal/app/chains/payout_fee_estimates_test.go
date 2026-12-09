@@ -5,8 +5,8 @@ import (
 	"math/big"
 	"testing"
 
-	"fiatless/internal/outbound"
-	"fiatless/internal/treasurycustody"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
 	"github.com/google/uuid"
 )

@@ -1,6 +1,6 @@
 package sweeps
 
-import "fiatless/internal/models"
+import "github.com/devforth/fiatless/application/backend/internal/models"
 
 type defaultAmounts struct{ minimum, retain string }
 

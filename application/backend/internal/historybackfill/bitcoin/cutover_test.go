@@ -9,10 +9,10 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	chainbitcoin "fiatless/internal/chainsync/bitcoin"
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
+	chainbitcoin "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // History owns H inclusive, live H+1 on; weakened to <, the cutover block is imported by nobody.

@@ -10,16 +10,16 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/assets"
-	evmassets "fiatless/internal/chainsync/evm/runtimeassets"
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/chainsync/runtimeassets"
-	solanaassets "fiatless/internal/chainsync/solana/runtimeassets"
-	tronassets "fiatless/internal/chainsync/tron/runtimeassets"
-	xrplassets "fiatless/internal/chainsync/xrpl/runtimeassets"
-	"fiatless/internal/ledger"
-	"fiatless/internal/models"
-	"fiatless/internal/tokenmeta"
+	"github.com/devforth/fiatless/application/backend/internal/assets"
+	evmassets "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeassets"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/runtimeassets"
+	solanaassets "github.com/devforth/fiatless/application/backend/internal/chainsync/solana/runtimeassets"
+	tronassets "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtimeassets"
+	xrplassets "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl/runtimeassets"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/tokenmeta"
 )
 
 var ErrAssetNotAdmitted = errors.New("asset has not been admitted on this network")

@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	api_tronpb "fiatless/pkg/proto/tron/api"
-	core_tronpb "fiatless/pkg/proto/tron/core"
+	api_tronpb "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
+	core_tronpb "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 )
 
 // GetNowBlock and GetBlockByNum return nil on any RPC error; these report it, or deposits get skipped.

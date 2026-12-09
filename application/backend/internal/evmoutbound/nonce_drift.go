@@ -10,8 +10,8 @@ import (
 	"strings"
 	"sync"
 
-	"fiatless/internal/applog"
-	"fiatless/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"

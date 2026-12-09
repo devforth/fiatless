@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/canonical"
-	chainevm "fiatless/internal/chainsync/evm"
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
+	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"

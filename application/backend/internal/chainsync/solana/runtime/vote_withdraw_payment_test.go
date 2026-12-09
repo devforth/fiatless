@@ -4,11 +4,11 @@ import (
 	"context"
 	"testing"
 
-	"fiatless/internal/chainsync/provisioning"
-	chainsolana "fiatless/internal/chainsync/solana"
-	solanaruntime "fiatless/internal/chainsync/solana/runtime"
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
+	solanaruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/solana/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	solanago "github.com/gagliardetto/solana-go"
 	"github.com/gagliardetto/solana-go/programs/vote"

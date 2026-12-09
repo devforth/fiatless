@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"fiatless/internal/apperr"
+	"github.com/devforth/fiatless/application/backend/internal/apperr"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"

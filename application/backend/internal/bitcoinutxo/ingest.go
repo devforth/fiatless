@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"fiatless/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
 
 	btcaddress "github.com/btcsuite/btcd/address/v2"
 	"github.com/btcsuite/btcd/chaincfg/v2"

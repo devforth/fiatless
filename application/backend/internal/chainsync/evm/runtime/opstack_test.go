@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	evmruntime "fiatless/internal/chainsync/evm/runtime"
-	"fiatless/internal/testutil"
+	evmruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 )

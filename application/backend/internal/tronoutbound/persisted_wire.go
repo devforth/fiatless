@@ -6,14 +6,14 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
-	"fiatless/pkg/chainhash"
 	"fmt"
+	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
 	"math/big"
 	"time"
 
-	tronaddress "fiatless/pkg/blockchains/tron/address"
-	"fiatless/pkg/blockchains/tron/javaproto"
-	"fiatless/pkg/proto/tron/core"
+	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/javaproto"
+	"github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 
 	"google.golang.org/protobuf/proto"
 )

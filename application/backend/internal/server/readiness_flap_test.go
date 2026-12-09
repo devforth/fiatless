@@ -11,8 +11,8 @@ import (
 
 	"gorm.io/gorm"
 
-	"fiatless/internal/tasks"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 const (

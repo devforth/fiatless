@@ -7,9 +7,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/config"
-	"fiatless/internal/constants"
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 // Readiness names a scanned network no failure claims, so a network left out must claim its own id.

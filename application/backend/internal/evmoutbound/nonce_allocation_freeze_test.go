@@ -3,8 +3,8 @@ package evmoutbound
 import (
 	"testing"
 
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // A settled payout's nonce allocation is frozen whole by its guard alone, now that no terminal time marks it.

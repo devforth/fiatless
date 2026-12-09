@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"fiatless/internal/bitcoinutxo"
-	"fiatless/internal/ledger"
-	"fiatless/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

@@ -6,8 +6,8 @@ import (
 
 	"gorm.io/gorm"
 
-	"fiatless/internal/migrate"
-	"fiatless/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/migrate"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 )
 
 // InstallSchemaDefinitions records the shipped definitions as fiatless migrate does once it applied them, after edit

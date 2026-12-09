@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"fiatless/internal/applog"
-	"fiatless/internal/dbclock"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/dbclock"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

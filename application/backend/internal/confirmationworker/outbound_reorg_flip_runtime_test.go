@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/confirmationworker"
-	"fiatless/internal/evmoutbound"
-	"fiatless/internal/ops"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
+	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/google/uuid"

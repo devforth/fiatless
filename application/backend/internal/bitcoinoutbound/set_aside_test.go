@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/outbound"
-	"fiatless/internal/quarantine"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/quarantine"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 )

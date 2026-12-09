@@ -9,8 +9,8 @@ import (
 	"sync"
 	"testing"
 
-	chainsyncevm "fiatless/internal/chainsync/evm"
-	"fiatless/internal/chainsync/evm/runtimeconfig"
+	chainsyncevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"

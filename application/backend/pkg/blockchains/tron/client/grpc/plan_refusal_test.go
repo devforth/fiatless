@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"testing"
 
-	"fiatless/pkg/blockchains/tron/client/credits"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/credits"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"

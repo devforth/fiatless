@@ -5,7 +5,7 @@ import (
 	"math"
 	"testing"
 
-	"fiatless/pkg/utils"
+	"github.com/devforth/fiatless/application/backend/pkg/utils"
 
 	"github.com/tyler-smith/go-bip39"
 )

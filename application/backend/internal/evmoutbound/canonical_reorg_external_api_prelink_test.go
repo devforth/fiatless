@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/confirmationworker"
-	"fiatless/internal/models"
-	"fiatless/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
 
 	"github.com/google/uuid"
 )

@@ -9,11 +9,11 @@ import (
 	"io"
 	"strings"
 
-	assetidentity "fiatless/internal/assets"
-	chainevm "fiatless/internal/chainsync/evm"
-	"fiatless/internal/historybackfill"
-	"fiatless/internal/ledger"
-	"fiatless/internal/models"
+	assetidentity "github.com/devforth/fiatless/application/backend/internal/assets"
+	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

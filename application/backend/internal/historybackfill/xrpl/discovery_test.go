@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 )
 
 type captureNode struct {

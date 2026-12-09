@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/chainsync/scan"
-	chaintron "fiatless/internal/chainsync/tron"
-	"fiatless/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
 )
 
 type windowRow struct{ block, at int64 }

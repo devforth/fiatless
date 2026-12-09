@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/routes/publicapi"
-	"fiatless/internal/testutil"
-	"fiatless/internal/treasurycustody"
-	"fiatless/internal/treasuryreaders"
-	"fiatless/internal/xrploutbound"
+	"github.com/devforth/fiatless/application/backend/internal/routes/publicapi"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
+	"github.com/devforth/fiatless/application/backend/internal/treasuryreaders"
+	"github.com/devforth/fiatless/application/backend/internal/xrploutbound"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

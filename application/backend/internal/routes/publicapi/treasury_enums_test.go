@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/testutil"
-	"fiatless/internal/treasurycustody"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 )
 
 // Every reason a position is not settled for, the overview's and a refused Count's, is the spec's one enum.

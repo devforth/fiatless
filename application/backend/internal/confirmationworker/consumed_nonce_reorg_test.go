@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	evmruntime "fiatless/internal/chainsync/evm/runtime"
-	"fiatless/internal/evmoutbound"
-	"fiatless/internal/ops"
-	"fiatless/internal/testutil"
-	"fiatless/pkg/blockchains/ethereum/utils/wallet"
+	evmruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/wallet"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"

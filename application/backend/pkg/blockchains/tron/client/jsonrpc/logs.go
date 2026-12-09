@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"fiatless/pkg/blockchains/tron/client/credits"
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/credits"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 )
 
 // java-tron answers at most 10,000 logs (LogBlockQuery.MAX_RESULT), each well under a kilobyte.

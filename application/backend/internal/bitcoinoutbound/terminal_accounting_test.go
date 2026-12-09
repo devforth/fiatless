@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	chainbitcoin "fiatless/internal/chainsync/bitcoin"
-	"fiatless/internal/confirmationworker"
+	chainbitcoin "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
+	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
 
 	"github.com/google/uuid"
 )

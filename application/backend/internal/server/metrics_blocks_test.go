@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 )
 
 // The block gauges read the network's last prune in this process, as the runtime runs it: what it holds, what a row

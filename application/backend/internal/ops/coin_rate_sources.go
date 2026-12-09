@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/rates"
+	"github.com/devforth/fiatless/application/backend/internal/rates"
 )
 
 var (

@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 
-	"fiatless/internal/outbound"
-	"fiatless/pkg/utils"
-	keywallet "fiatless/pkg/wallet"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/pkg/utils"
+	keywallet "github.com/devforth/fiatless/application/backend/pkg/wallet"
 
 	"github.com/google/uuid"
 )

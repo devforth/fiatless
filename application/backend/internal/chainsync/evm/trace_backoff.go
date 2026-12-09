@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"fiatless/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 
 	"github.com/ethereum/go-ethereum/common"
 )

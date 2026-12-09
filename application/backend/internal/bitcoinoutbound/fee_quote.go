@@ -6,7 +6,7 @@ import (
 	"math/big"
 	"slices"
 
-	"fiatless/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 )
 
 var errNoPayoutLane = errors.New("no Bitcoin payout lane runs this network")

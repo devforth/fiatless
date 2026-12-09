@@ -5,11 +5,11 @@ import (
 	"errors"
 	"fmt"
 
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/ledger"
-	"fiatless/internal/models"
-	"fiatless/internal/outbound"
-	"fiatless/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

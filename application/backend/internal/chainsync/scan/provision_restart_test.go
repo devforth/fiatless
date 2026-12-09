@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 // Provisioning keeps a checkpoint the node disagrees with; the scanner's own step resolves it.

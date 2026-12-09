@@ -13,16 +13,17 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/config"
-	"fiatless/internal/constants"
-	"fiatless/internal/models"
-	"fiatless/internal/repositories"
-	"fiatless/internal/testutil"
-	evm_wallet "fiatless/internal/wallets/evm"
-	"fiatless/internal/wallets/walletmgr"
-	"fiatless/pkg/utils"
-	"fiatless/pkg/wallet"
+	"github.com/devforth/fiatless/application/backend/internal/builtins"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	evm_wallet "github.com/devforth/fiatless/application/backend/internal/wallets/evm"
+	"github.com/devforth/fiatless/application/backend/internal/wallets/walletmgr"
+	"github.com/devforth/fiatless/application/backend/pkg/utils"
+	"github.com/devforth/fiatless/application/backend/pkg/wallet"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -602,7 +603,7 @@ func builtinTestMnemonic(blockchainID uuid.UUID) string {
 
 func seedBuiltinBindingNetworks(t *testing.T, db *gorm.DB) {
 	t.Helper()
-	if err := constants.InitDatabaseData(context.Background(), repositories.NewRepositories(db)); err != nil {
+	if err := builtins.Seed(context.Background(), repositories.NewRepositories(db)); err != nil {
 		t.Fatalf("seed built-in networks: %v", err)
 	}
 }

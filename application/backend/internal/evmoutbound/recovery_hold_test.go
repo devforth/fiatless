@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/testutil"
-	"fiatless/internal/withdrawalreaper"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/withdrawalreaper"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"

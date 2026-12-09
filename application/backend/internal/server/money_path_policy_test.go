@@ -3,7 +3,7 @@ package server
 import (
 	"testing"
 
-	"fiatless/internal/apiauth"
+	"github.com/devforth/fiatless/application/backend/internal/apiauth"
 )
 
 // A route that signs from the request goroutine has no durable intent: a crash plus a client retry pays twice.

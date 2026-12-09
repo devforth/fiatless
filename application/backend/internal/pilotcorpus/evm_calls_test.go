@@ -7,12 +7,12 @@ import (
 	"math/big"
 	"testing"
 
-	chainevm "fiatless/internal/chainsync/evm"
-	"fiatless/internal/chainsync/evm/runtimeconfig"
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/evmoutbound"
-	"fiatless/internal/models"
-	evmtokenmeta "fiatless/internal/tokenmeta/evm"
+	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	evmtokenmeta "github.com/devforth/fiatless/application/backend/internal/tokenmeta/evm"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"

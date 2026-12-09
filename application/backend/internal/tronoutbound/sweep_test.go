@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/outbound"
-	"fiatless/internal/quarantine"
-	"fiatless/internal/testutil"
-	"fiatless/internal/treasurycustody"
-	keywallet "fiatless/pkg/wallet"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/quarantine"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
+	keywallet "github.com/devforth/fiatless/application/backend/pkg/wallet"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

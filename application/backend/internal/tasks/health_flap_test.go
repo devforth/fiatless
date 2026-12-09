@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 func TestTaskHealthCountsFailuresUntilTwoCleanCycles(t *testing.T) {

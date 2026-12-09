@@ -8,10 +8,10 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/ledger"
-	"fiatless/internal/models"
-	"fiatless/internal/repositories"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // Payouts of an active asset that are off, by its row or by its network's lane, are named as such.

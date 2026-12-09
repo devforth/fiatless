@@ -8,10 +8,10 @@ import (
 	"errors"
 	"fmt"
 
-	shared "fiatless/internal/chainsync/runtimeassets"
-	chainxrpl "fiatless/internal/chainsync/xrpl"
-	"fiatless/internal/ledger"
-	"fiatless/internal/models"
+	shared "github.com/devforth/fiatless/application/backend/internal/chainsync/runtimeassets"
+	chainxrpl "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

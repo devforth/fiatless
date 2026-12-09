@@ -10,8 +10,8 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/sqlfrag"
-	"fiatless/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
 )
 
 // Surfaced to API callers: keep it a stable code.

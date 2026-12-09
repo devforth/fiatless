@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"gorm.io/gorm"
 )

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	chainbitcoin "fiatless/internal/chainsync/bitcoin"
+	chainbitcoin "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
 )
 
 func TestSendErrorClassification(t *testing.T) {

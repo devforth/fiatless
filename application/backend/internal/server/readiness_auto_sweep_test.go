@@ -7,10 +7,10 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/app"
-	"fiatless/internal/app/chains"
-	"fiatless/internal/repositories"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/app"
+	"github.com/devforth/fiatless/application/backend/internal/app/chains"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // Each network's lane, and whether its payouts spend only what that lane sweeps in.

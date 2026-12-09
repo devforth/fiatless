@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"fiatless/internal/ledger"
-	"fiatless/internal/tasks"
-	"fiatless/internal/treasurycustody"
-	"fiatless/internal/treasuryreaders"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
+	"github.com/devforth/fiatless/application/backend/internal/treasuryreaders"
 
 	"github.com/google/uuid"
 )

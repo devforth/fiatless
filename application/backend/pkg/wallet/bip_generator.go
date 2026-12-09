@@ -4,7 +4,7 @@ import (
 	"crypto/ecdsa"
 	"fmt"
 
-	"fiatless/pkg/utils"
+	"github.com/devforth/fiatless/application/backend/pkg/utils"
 
 	"github.com/btcsuite/btcd/btcutil/v2/hdkeychain"
 )

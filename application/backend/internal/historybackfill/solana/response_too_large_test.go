@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"testing"
 
-	"fiatless/internal/chainsync/scan"
-	chainsolana "fiatless/internal/chainsync/solana"
-	"fiatless/internal/historybackfill"
-	solanaclient "fiatless/pkg/blockchains/solana/client"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	solanaclient "github.com/devforth/fiatless/application/backend/pkg/blockchains/solana/client"
 )
 
 // The same slot is read on every attempt: spending them all only delayed the same failure, without its name.

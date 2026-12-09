@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/testutil"
-	api_tronpb "fiatless/pkg/proto/tron/api"
-	core_tronpb "fiatless/pkg/proto/tron/core"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	api_tronpb "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
+	core_tronpb "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"

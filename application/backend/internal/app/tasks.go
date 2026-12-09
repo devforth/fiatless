@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"fiatless/internal/app/chains"
-	"fiatless/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/app/chains"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
 )
 
 func (a *App) StartTasks() error {

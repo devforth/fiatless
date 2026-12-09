@@ -8,8 +8,8 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
 
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // Linked and settled at once, confirming and its outcome share a transaction; a merchant must still end at the outcome.

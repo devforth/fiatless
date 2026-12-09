@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/apiauth"
-	"fiatless/internal/ops"
-	"fiatless/internal/routes"
-	"fiatless/internal/routes/publicapi"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/apiauth"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/routes"
+	"github.com/devforth/fiatless/application/backend/internal/routes/publicapi"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"

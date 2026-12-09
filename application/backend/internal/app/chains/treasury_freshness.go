@@ -7,11 +7,11 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/google/uuid"
 
-	"fiatless/internal/applog"
-	"fiatless/internal/constants"
-	"fiatless/internal/historybackfill"
-	historybitcoin "fiatless/internal/historybackfill/bitcoin"
-	historytron "fiatless/internal/historybackfill/tron"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	historybitcoin "github.com/devforth/fiatless/application/backend/internal/historybackfill/bitcoin"
+	historytron "github.com/devforth/fiatless/application/backend/internal/historybackfill/tron"
 )
 
 // How one network reads its bound treasury's past on chain, as of a floor: the family's own freshness probe, the

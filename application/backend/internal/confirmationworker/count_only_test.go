@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 // A count confirms at exactly its required depth, the inclusion block being the first.

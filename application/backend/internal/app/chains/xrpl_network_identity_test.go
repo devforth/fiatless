@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	chainxrpl "fiatless/internal/chainsync/xrpl"
-	xrplruntime "fiatless/internal/chainsync/xrpl/runtime"
-	"fiatless/internal/config"
-	"fiatless/internal/testutil"
+	chainxrpl "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl"
+	xrplruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"gorm.io/gorm"
 )

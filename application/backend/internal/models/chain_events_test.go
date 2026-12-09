@@ -2,7 +2,7 @@ package models
 
 import "testing"
 
-func TestChainEventFoundationEnums(t *testing.T) {
+func TestChainEventEnums(t *testing.T) {
 	t.Parallel()
 
 	standards := []AssetStandard{

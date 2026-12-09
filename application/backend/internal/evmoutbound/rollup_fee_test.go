@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	chainevm "fiatless/internal/chainsync/evm"
-	"fiatless/internal/ledger"
-	"fiatless/internal/models"
+	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"

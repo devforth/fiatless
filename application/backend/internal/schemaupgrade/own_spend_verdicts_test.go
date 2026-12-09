@@ -5,7 +5,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"fiatless/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 )
 
 // Storing a verdict locks nothing of its transaction: a key check's lock on the row waited for a claim holding it, which

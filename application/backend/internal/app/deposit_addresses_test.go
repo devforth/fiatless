@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/app/chains"
-	"fiatless/internal/config"
-	"fiatless/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/app/chains"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

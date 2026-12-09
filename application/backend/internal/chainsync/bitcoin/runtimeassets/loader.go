@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 
-	chainbitcoin "fiatless/internal/chainsync/bitcoin"
-	shared "fiatless/internal/chainsync/runtimeassets"
+	chainbitcoin "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
+	shared "github.com/devforth/fiatless/application/backend/internal/chainsync/runtimeassets"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

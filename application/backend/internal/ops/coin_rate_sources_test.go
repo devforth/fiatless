@@ -12,8 +12,8 @@ import (
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 
-	"fiatless/internal/rates"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/rates"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // Records what each poll asked, and answers each with a trade.

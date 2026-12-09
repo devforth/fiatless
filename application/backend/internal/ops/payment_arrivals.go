@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"fiatless/internal/depositrecon"
-	"fiatless/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/depositrecon"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"

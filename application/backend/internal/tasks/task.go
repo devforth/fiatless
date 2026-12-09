@@ -11,7 +11,7 @@ import (
 	"github.com/go-co-op/gocron/v2"
 	"gorm.io/gorm"
 
-	"fiatless/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
 )
 
 // /readyz gates only on tagged lanes; one-shot per-wallet work must not take a replica out of rotation.

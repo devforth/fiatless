@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/config"
-	"fiatless/internal/models"
-	"fiatless/internal/outbound"
-	"fiatless/internal/testutil"
-	"fiatless/internal/webhooks"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/webhooks"
 
 	"gorm.io/gorm"
 )

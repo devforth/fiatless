@@ -3,7 +3,7 @@ package withdrawaldestination
 import (
 	"fmt"
 
-	xrpladdress "fiatless/pkg/blockchains/xrpl/address"
+	xrpladdress "github.com/devforth/fiatless/application/backend/pkg/blockchains/xrpl/address"
 )
 
 func validateXRPL(input string) (string, error) {

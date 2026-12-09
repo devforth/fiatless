@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // A capability whose query timed out is not reported missing; one the schema lacks still is.

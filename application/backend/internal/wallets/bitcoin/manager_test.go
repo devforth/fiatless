@@ -3,9 +3,9 @@ package bitcoin
 import (
 	"testing"
 
-	"fiatless/pkg/blockchains/bitcoin/address"
-	"fiatless/pkg/blockchains/kernel"
-	"fiatless/pkg/wallet"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/bitcoin/address"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/kernel"
+	"github.com/devforth/fiatless/application/backend/pkg/wallet"
 )
 
 const testMnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"

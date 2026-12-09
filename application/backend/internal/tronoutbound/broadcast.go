@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"fiatless/internal/applog"
-	chaintron "fiatless/internal/chainsync/tron"
-	"fiatless/internal/outbound"
-	"fiatless/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

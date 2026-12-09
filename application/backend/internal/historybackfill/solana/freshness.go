@@ -8,7 +8,7 @@ import (
 	solanago "github.com/gagliardetto/solana-go"
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
 
-	"fiatless/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
 )
 
 type Balances interface {

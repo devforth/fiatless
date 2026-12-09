@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/testutil"
-	"fiatless/internal/withdrawalreaper"
-	tronaddress "fiatless/pkg/blockchains/tron/address"
-	api "fiatless/pkg/proto/tron/api"
-	core "fiatless/pkg/proto/tron/core"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/withdrawalreaper"
+	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
+	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
+	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"

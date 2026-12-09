@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/canonical"
-	"fiatless/internal/historybackfill"
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"

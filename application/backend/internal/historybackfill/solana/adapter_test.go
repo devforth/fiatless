@@ -11,11 +11,11 @@ import (
 	"github.com/btcsuite/btcd/address/v2/base58"
 	"github.com/google/uuid"
 
-	"fiatless/internal/chainsync/canonical"
-	"fiatless/internal/chainsync/scan"
-	chainsolana "fiatless/internal/chainsync/solana"
-	"fiatless/internal/historybackfill"
-	"fiatless/internal/solanaoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/solanaoutbound"
 )
 
 // Identifiers are encoded from raw bytes, so a mistyped literal can never pose as an adapter bug.

@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"fiatless/internal/applog"
-	"fiatless/internal/outbound"
-	"fiatless/internal/sqlfrag"
-	"fiatless/internal/treasurycustody"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"

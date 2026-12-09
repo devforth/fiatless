@@ -9,10 +9,10 @@ import (
 	"sort"
 	"strings"
 
-	"fiatless/internal/chainsync/canonical"
-	chainevm "fiatless/internal/chainsync/evm"
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
+	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
 )
 
 // One decoder for native and token assets, so a transaction's native and token records relink in one pass.

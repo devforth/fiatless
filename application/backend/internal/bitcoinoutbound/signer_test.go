@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/bitcoinutxo"
-	btcaddress "fiatless/pkg/blockchains/bitcoin/address"
-	"fiatless/pkg/blockchains/kernel"
-	spelling "fiatless/pkg/chainhash"
+	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
+	btcaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/bitcoin/address"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/kernel"
+	spelling "github.com/devforth/fiatless/application/backend/pkg/chainhash"
 
 	btcaddr "github.com/btcsuite/btcd/address/v2"
 	"github.com/btcsuite/btcd/btcec/v2"

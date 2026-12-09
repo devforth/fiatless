@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	chainxrpl "fiatless/internal/chainsync/xrpl"
-	xrplruntime "fiatless/internal/chainsync/xrpl/runtime"
-	"fiatless/internal/testutil"
+	chainxrpl "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl"
+	xrplruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	addresscodec "github.com/Peersyst/xrpl-go/address-codec"
 )

@@ -8,8 +8,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // Open incidents count by kind, a closed one does not, and only a wallet whose last read failed counts as unread.

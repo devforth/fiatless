@@ -8,7 +8,7 @@ package api
 
 import (
 	context "context"
-	core "fiatless/pkg/proto/tron/core"
+	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 	grpc "google.golang.org/grpc"
 	codes "google.golang.org/grpc/codes"
 	status "google.golang.org/grpc/status"

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
 
 	"github.com/google/uuid"
 )

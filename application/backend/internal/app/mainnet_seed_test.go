@@ -26,16 +26,16 @@ import (
 	bip39 "github.com/tyler-smith/go-bip39"
 	"gorm.io/gorm"
 
-	"fiatless/internal/app"
-	"fiatless/internal/app/chains"
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/constants"
-	"fiatless/internal/models"
-	"fiatless/internal/server"
-	evm_wallet "fiatless/internal/wallets/evm"
-	"fiatless/internal/wallets/tron"
-	"fiatless/pkg/utils"
-	"fiatless/pkg/wallet"
+	"github.com/devforth/fiatless/application/backend/internal/app"
+	"github.com/devforth/fiatless/application/backend/internal/app/chains"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/server"
+	evm_wallet "github.com/devforth/fiatless/application/backend/internal/wallets/evm"
+	"github.com/devforth/fiatless/application/backend/internal/wallets/tron"
+	"github.com/devforth/fiatless/application/backend/pkg/utils"
+	"github.com/devforth/fiatless/application/backend/pkg/wallet"
 )
 
 // Everything a mainnet process holding a known seed and passphrase can say: its log, errors, readiness,

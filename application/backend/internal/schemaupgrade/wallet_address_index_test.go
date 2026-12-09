@@ -7,8 +7,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/repositories"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // A page of 100 payments at 100k eip155 wallets, stored EIP-55, asks each sender and payer by index.

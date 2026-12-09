@@ -12,9 +12,9 @@ import (
 	"github.com/btcsuite/btcd/wire/v2"
 	"github.com/google/uuid"
 
-	"fiatless/internal/bitcoinutxo"
-	"fiatless/internal/testutil"
-	"fiatless/internal/treasurycustody"
+	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 )
 
 // Refuses, as Bitcoin Core does, any spend of a coinbase output younger than 100 blocks; takes everything else.

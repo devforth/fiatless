@@ -15,10 +15,10 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	chainevm "fiatless/internal/chainsync/evm"
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/testutil"
-	eth_client "fiatless/pkg/blockchains/ethereum/utils/client"
+	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	eth_client "github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/client"
 )
 
 // One quick retry and a short wait: refusal tests read a failing node twice, not over minutes.

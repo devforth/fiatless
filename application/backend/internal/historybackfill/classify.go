@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"

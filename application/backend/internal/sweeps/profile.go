@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"fiatless/internal/withdrawaldestination"
+	"github.com/devforth/fiatless/application/backend/internal/withdrawaldestination"
 )
 
 var (

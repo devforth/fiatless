@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"strings"
 
-	assetidentity "fiatless/internal/assets"
-	chainevm "fiatless/internal/chainsync/evm"
-	shared "fiatless/internal/chainsync/runtimeassets"
-	"fiatless/internal/models"
+	assetidentity "github.com/devforth/fiatless/application/backend/internal/assets"
+	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
+	shared "github.com/devforth/fiatless/application/backend/internal/chainsync/runtimeassets"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

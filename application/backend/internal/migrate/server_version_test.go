@@ -13,9 +13,9 @@ import (
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
 
-	schemahead "fiatless"
-	"fiatless/internal/migrate"
-	"fiatless/internal/testutil"
+	schemahead "github.com/devforth/fiatless/application/backend"
+	"github.com/devforth/fiatless/application/backend/internal/migrate"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // By digest, as testutil.PostgresImage: a tag moves under the test.

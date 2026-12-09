@@ -8,11 +8,11 @@ import (
 	"math/big"
 	"strings"
 
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/depositrecon"
-	"fiatless/internal/ledger"
-	"fiatless/internal/treasuryreaders"
-	"fiatless/internal/xrploutbound"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/depositrecon"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/treasuryreaders"
+	"github.com/devforth/fiatless/application/backend/internal/xrploutbound"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/gagliardetto/solana-go"

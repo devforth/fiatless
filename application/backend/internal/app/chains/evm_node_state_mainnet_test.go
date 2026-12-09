@@ -13,11 +13,11 @@ import (
 	"sync/atomic"
 	"testing"
 
-	evmprovisioning "fiatless/internal/chainsync/evm/provisioning"
-	"fiatless/internal/config"
-	"fiatless/internal/constants"
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
+	evmprovisioning "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"

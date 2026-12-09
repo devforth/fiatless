@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	chainevm "fiatless/internal/chainsync/evm"
+	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

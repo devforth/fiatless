@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	chainbitcoin "fiatless/internal/chainsync/bitcoin"
-	"fiatless/internal/testutil"
+	chainbitcoin "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/btcsuite/btcd/chaincfg/v2"
 	"github.com/google/uuid"

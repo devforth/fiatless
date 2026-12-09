@@ -16,10 +16,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"fiatless/internal/apiauth"
-	"fiatless/internal/repositories"
-	"fiatless/internal/routes"
-	"fiatless/pkg/utils"
+	"github.com/devforth/fiatless/application/backend/internal/apiauth"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/routes"
+	"github.com/devforth/fiatless/application/backend/pkg/utils"
 
 	"github.com/google/uuid"
 )

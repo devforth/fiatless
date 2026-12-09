@@ -7,8 +7,8 @@ import (
 	"math/big"
 	"regexp"
 
-	"fiatless/internal/treasuryreaders"
-	"fiatless/internal/withdrawaldestination"
+	"github.com/devforth/fiatless/application/backend/internal/treasuryreaders"
+	"github.com/devforth/fiatless/application/backend/internal/withdrawaldestination"
 
 	"github.com/gagliardetto/solana-go"
 	solanarpc "github.com/gagliardetto/solana-go/rpc"

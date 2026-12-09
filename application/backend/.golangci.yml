@@ -11,5 +11,5 @@ linters:
           files:
             - "pkg/**/*.go"
           deny:
-            - pkg: "fiatless/internal/"
+            - pkg: "github.com/devforth/fiatless/application/backend/internal/"
               desc: "pkg is the reusable layer; move app orchestration to internal or extract dependency-free types to pkg."

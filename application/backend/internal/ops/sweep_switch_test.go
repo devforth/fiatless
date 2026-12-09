@@ -10,9 +10,9 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/models"
-	"fiatless/internal/sweeps"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/sweeps"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // Values the sweep defaults table owns; here only whether the network writes them.

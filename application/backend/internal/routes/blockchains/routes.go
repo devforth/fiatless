@@ -9,35 +9,24 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"reflect"
 	"strings"
 	"time"
 
-	"fiatless/internal/apiauth"
-	"fiatless/internal/apperr"
-	"fiatless/internal/chainsync/evm/runtimeconfig"
-	"fiatless/internal/config"
-	"fiatless/internal/constants"
-	"fiatless/internal/evmoutbound"
-	"fiatless/internal/models"
-	"fiatless/internal/repositories"
-	"fiatless/internal/routes"
-	"fiatless/pkg/blockchains/ethereum/utils/client"
-	"fiatless/pkg/blockchains/evm/chainsource"
-	"fiatless/pkg/utils"
-	"fiatless/pkg/wallet"
+	"github.com/devforth/fiatless/application/backend/internal/apiauth"
+	"github.com/devforth/fiatless/application/backend/internal/apperr"
+	evmprovisioning "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/routes"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/client"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/evm/chainsource"
+	"github.com/devforth/fiatless/application/backend/pkg/utils"
 
-	"github.com/google/uuid"
 	"gorm.io/datatypes"
-	"gorm.io/gorm"
 )
-
-var (
-	dynamicEVMConfigConflict = errors.New("dynamic EVM configuration conflicts with the existing immutable resource")
-	dynamicEVMLimitReached   = errors.New("dynamic EVM network limit reached")
-)
-
-const dynamicEVMStagingLock = "fiatless:dynamic-evm-staging"
 
 type Handler struct {
 	repos            *repositories.Repositories
@@ -110,11 +99,12 @@ func (h *Handler) CreateEVMChain(w http.ResponseWriter, r *http.Request) error {
 			prepared.node.ID, payload.ChainID, h.admissionTimeout,
 		), err)
 	}
-	if err := provisionDynamicEVM(r.Context(), h.repos.DB, prepared, "operator:"+principal.KeyID()); err != nil {
-		if errors.Is(err, dynamicEVMConfigConflict) {
+	if err := evmprovisioning.StageDynamic(r.Context(), h.repos.DB, prepared.DynamicNetwork,
+		"operator:"+principal.KeyID()); err != nil {
+		if errors.Is(err, evmprovisioning.ErrDynamicConflict) {
 			return apperr.E(apperr.Conflict, "Dynamic EVM configuration conflicts with the existing chain", err)
 		}
-		if errors.Is(err, dynamicEVMLimitReached) {
+		if errors.Is(err, evmprovisioning.ErrDynamicLimitReached) {
 			return apperr.E(apperr.Conflict, fmt.Sprintf(
 				"Dynamic EVM network limit reached: a restart admits at most %d; deactivate one first",
 				config.DynamicEVMMaxNetworks), err)
@@ -122,17 +112,13 @@ func (h *Handler) CreateEVMChain(w http.ResponseWriter, r *http.Request) error {
 		return apperr.E(apperr.Internal, "Failed to stage dynamic EVM configuration", err)
 	}
 	return utils.RespondWithJSON(w, http.StatusAccepted, CreateEVMChainResponse{
-		ID: prepared.blockchain.ID.String(), Status: "pending_restart", ConfigDigest: prepared.digest,
+		ID: prepared.Blockchain.ID.String(), Status: "pending_restart", ConfigDigest: prepared.Digest,
 	})
 }
 
 type dynamicEVMCreate struct {
-	coin       models.Coin
-	chain      models.Chain
-	blockchain models.Blockchain
-	fees       evmoutbound.NetworkPolicy
-	digest     string
-	node       runtimeconfig.ResolvedDynamicNodeProfile
+	evmprovisioning.DynamicNetwork
+	node runtimeconfig.ResolvedDynamicNodeProfile
 }
 
 func prepareDynamicEVMCreate(
@@ -159,10 +145,8 @@ func prepareDynamicEVMCreate(
 	if err != nil {
 		return dynamicEVMCreate{}, err
 	}
-	// Validate custody before committing the immutable aggregate; the key never leaves this frame.
-	if _, err := wallet.NewBIP44KeyGenerator(
-		resolved.Signer.Mnemonic, resolved.Signer.Passphrase,
-	).CreatePrivateKey(*req.Slip44, 0, 0, 0); err != nil {
+	// Validate custody before committing the immutable aggregate.
+	if err := evmprovisioning.CheckDynamicSigner(resolved.Signer, *req.Slip44); err != nil {
 		return dynamicEVMCreate{}, fmt.Errorf("derive selected dynamic EVM signer profile: %w", err)
 	}
 	explorerURL, err := canonicalExplorerURL(req.ExplorerURL)
@@ -207,8 +191,10 @@ func prepareDynamicEVMCreate(
 		Network: "EVM", ExplorerURL: explorerURL, Meta: &metadata,
 	}
 	return dynamicEVMCreate{
-		coin: coin, chain: chain, blockchain: blockchain, fees: fees,
-		digest: digest, node: resolved.Node,
+		DynamicNetwork: evmprovisioning.DynamicNetwork{
+			Coin: coin, Chain: chain, Blockchain: blockchain, Fees: fees, Digest: digest,
+		},
+		node: resolved.Node,
 	}, nil
 }
 
@@ -253,122 +239,4 @@ func (e *dynamicNodePreflightError) Unwrap() error {
 		return nil
 	}
 	return e.cause
-}
-
-func provisionDynamicEVM(ctx context.Context, db *gorm.DB, prepared dynamicEVMCreate, operator string) error {
-	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// One staging at a time, or two could each see room under the cap.
-		if err := tx.Exec(
-			"SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", dynamicEVMStagingLock,
-		).Error; err != nil {
-			return fmt.Errorf("lock dynamic EVM staging: %w", err)
-		}
-		if err := tx.Exec(
-			"SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
-			prepared.chain.Code,
-		).Error; err != nil {
-			return fmt.Errorf("lock dynamic EVM chain identity: %w", err)
-		}
-		// A restart admits no dynamic network past the cap, so one more would leave them all out.
-		var staged int64
-		if err := tx.Raw(`
-			SELECT count(*) FROM blockchains
-			  JOIN chains ON chains.id = blockchains.chain_id
-			 WHERE blockchains.network = 'EVM' AND chains.is_active AND blockchains.id <> ?
-		`, prepared.blockchain.ID).Scan(&staged).Error; err != nil {
-			return fmt.Errorf("count staged dynamic EVM networks: %w", err)
-		}
-		if staged >= config.DynamicEVMMaxNetworks {
-			return fmt.Errorf("%w: %d are staged", dynamicEVMLimitReached, staged)
-		}
-		repos := repositories.NewRepositories(tx)
-		if err := ensureExactCoin(ctx, repos, prepared.coin); err != nil {
-			return err
-		}
-		if err := ensureExactChain(ctx, repos, prepared.chain); err != nil {
-			return err
-		}
-		if err := ensureExactBlockchain(ctx, repos, prepared.blockchain); err != nil {
-			return err
-		}
-		if err := ensureFirstFeePolicy(tx, prepared.blockchain.ID, prepared.fees, operator); err != nil {
-			return err
-		}
-		return repositories.RecordOperatorAudit(tx, operator, "blockchain.stage", "blockchain",
-			prepared.blockchain.ID.String(), nil, map[string]any{
-				"code": prepared.chain.Code, "name": prepared.blockchain.Name, "symbol": prepared.blockchain.Symbol,
-				"config_digest": prepared.digest, "fee_policy": feePolicyAudit(1, prepared.fees),
-			})
-	})
-}
-
-func ensureExactCoin(ctx context.Context, repos *repositories.Repositories, want models.Coin) error {
-	got, err := repos.Coin.GetCoin(ctx, &models.Coin{ID: want.ID})
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return repos.Coin.AddCoin(ctx, &want)
-	}
-	if err != nil {
-		return err
-	}
-	if got.Code != want.Code || got.Name != want.Name || got.Symbol != want.Symbol {
-		return fmt.Errorf("%w: native coin", dynamicEVMConfigConflict)
-	}
-	return nil
-}
-
-func ensureExactChain(ctx context.Context, repos *repositories.Repositories, want models.Chain) error {
-	got, err := repos.Chain.GetChain(ctx, &models.Chain{ID: want.ID})
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return repos.Chain.AddChain(ctx, &want)
-	}
-	if err != nil {
-		return err
-	}
-	if got.Code != want.Code || got.Name != want.Name || got.Symbol != want.Symbol ||
-		!got.IsActive || got.NativeCoinID == nil || *got.NativeCoinID != *want.NativeCoinID {
-		return fmt.Errorf("%w: logical chain", dynamicEVMConfigConflict)
-	}
-	return nil
-}
-
-func ensureExactBlockchain(ctx context.Context, repos *repositories.Repositories, want models.Blockchain) error {
-	got, err := repos.Blockchain.GetBlockchainByID(ctx, want.ID)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return repos.Blockchain.AddBlockchain(ctx, &want)
-	}
-	if err != nil {
-		return err
-	}
-	if got.ChainID != want.ChainID || got.Name != want.Name || got.Symbol != want.Symbol ||
-		got.Network != want.Network || got.ExplorerURL != want.ExplorerURL ||
-		got.Meta == nil || !equalJSON([]byte(*got.Meta), []byte(*want.Meta)) {
-		return fmt.Errorf("%w: concrete blockchain", dynamicEVMConfigConflict)
-	}
-	return nil
-}
-
-func equalJSON(left, right []byte) bool {
-	var leftValue, rightValue any
-	if json.Unmarshal(left, &leftValue) != nil || json.Unmarshal(right, &rightValue) != nil {
-		return false
-	}
-	return reflect.DeepEqual(leftValue, rightValue)
-}
-
-// Staging again keeps the network's newest limits only when they are these: its page changes them.
-func ensureFirstFeePolicy(tx *gorm.DB, networkID uuid.UUID, policy evmoutbound.NetworkPolicy, operator string) error {
-	newest, invalid, err := evmoutbound.NewestPolicies(tx.Statement.Context, tx, []uuid.UUID{networkID})
-	if err != nil {
-		return err
-	}
-	if current, ok := newest[networkID]; ok && samePolicy(current.Policy, policy) {
-		return nil
-	} else if ok || invalid[networkID] != nil {
-		return fmt.Errorf("%w: fee policy", dynamicEVMConfigConflict)
-	}
-	_, err = evmoutbound.WritePolicyRevision(tx, networkID, 0, policy, operator, "staged with the network")
-	if errors.Is(err, evmoutbound.ErrPolicyRevisionTaken) {
-		return fmt.Errorf("%w: fee policy", dynamicEVMConfigConflict)
-	}
-	return err
 }

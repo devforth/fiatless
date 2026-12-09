@@ -9,13 +9,13 @@ import (
 	"strings"
 	"time"
 
-	"fiatless/internal/applog"
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/constants"
-	"fiatless/internal/tasks"
-	"fiatless/pkg/blockchains/tron/client/credits"
-	"fiatless/pkg/blockchains/tron/client/jsonrpc"
-	tronapi "fiatless/pkg/proto/tron/api"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/credits"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/jsonrpc"
+	tronapi "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
 )
 
 // Owner, 12-03: Tron reads in full where the node's plan serves a block's transaction infos and cheaply where it

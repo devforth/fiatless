@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/chainsync/evm/runtimeconfig"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
 )
 
 type chainIDRPCFixture struct {

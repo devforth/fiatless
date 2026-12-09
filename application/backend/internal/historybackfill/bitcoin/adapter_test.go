@@ -12,11 +12,11 @@ import (
 
 	"github.com/google/uuid"
 
-	chainbitcoin "fiatless/internal/chainsync/bitcoin"
-	"fiatless/internal/chainsync/canonical"
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/historybackfill"
-	"fiatless/pkg/services/esplora"
+	chainbitcoin "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/pkg/services/esplora"
 )
 
 // Real signet addresses: the UTXO lane decodes them to derive locking scripts.

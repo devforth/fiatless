@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/evm/runtimeconfig"
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"testing"
 
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 func TestNetworkPolicyDigestIsDeterministic(t *testing.T) {

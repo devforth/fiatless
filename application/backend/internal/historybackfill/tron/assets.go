@@ -8,9 +8,9 @@ import (
 
 	"gorm.io/gorm"
 
-	"fiatless/internal/assets"
-	"fiatless/internal/historybackfill"
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/assets"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 type SQLAssetLoader struct {

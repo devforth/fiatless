@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/config"
-	"fiatless/internal/rates"
-	"fiatless/internal/testutil"
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/rates"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"

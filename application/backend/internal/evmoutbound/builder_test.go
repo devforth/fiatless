@@ -10,8 +10,8 @@ import (
 	"sync"
 	"testing"
 
-	ethaddress "fiatless/pkg/blockchains/ethereum/utils/address"
-	"fiatless/pkg/blockchains/ethereum/utils/wallet"
+	ethaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/address"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/wallet"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"

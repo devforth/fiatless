@@ -13,11 +13,11 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/chainsync/canonical"
-	"fiatless/internal/chainsync/scan"
-	chainxrpl "fiatless/internal/chainsync/xrpl"
-	"fiatless/internal/historybackfill"
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	chainxrpl "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 )
 
 var sentinels = []historybackfill.Sentinel{

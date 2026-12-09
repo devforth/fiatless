@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // The unswept read, whose cost grows with the window, runs beside the scrape: while the next one waits (here behind a

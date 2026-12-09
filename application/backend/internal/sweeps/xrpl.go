@@ -9,7 +9,7 @@ import (
 	"math/big"
 	"time"
 
-	"fiatless/internal/xrploutbound"
+	"github.com/devforth/fiatless/application/backend/internal/xrploutbound"
 )
 
 var (

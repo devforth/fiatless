@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/evmoutbound"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/google/uuid"

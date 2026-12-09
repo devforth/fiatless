@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 )
 
 // Tron mainnet through TronGrid: USDT on 2026-11-12 at energy factor 34000 (2026-11-15), USDD on 2026-11-15 at 0; a

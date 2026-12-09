@@ -8,9 +8,9 @@ import (
 
 	"google.golang.org/grpc"
 
-	"fiatless/pkg/blockchains/tron/address"
-	api_tronpb "fiatless/pkg/proto/tron/api"
-	core_tronpb "fiatless/pkg/proto/tron/core"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
+	api_tronpb "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
+	core_tronpb "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 )
 
 // Only the helper's RPC is implemented; the embedded nil interface panics on the rest.

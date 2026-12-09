@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 )
 
 type movedKey struct{}

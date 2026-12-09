@@ -2,7 +2,7 @@ package wallet
 
 import (
 	"crypto/ed25519"
-	"fiatless/pkg/blockchains/solana/address"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/solana/address"
 )
 
 type BaseSolanaWallet struct {

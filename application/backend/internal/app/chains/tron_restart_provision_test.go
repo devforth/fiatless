@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/scan"
-	tronruntime "fiatless/internal/chainsync/tron/runtime"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"google.golang.org/grpc"
 )

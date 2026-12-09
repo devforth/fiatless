@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // A CHECK admits a row when it evaluates to NULL, and comparing a NULL column yields NULL. Each entry

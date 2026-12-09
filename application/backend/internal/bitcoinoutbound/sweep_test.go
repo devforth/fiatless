@@ -13,8 +13,8 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/bitcoinutxo"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 func (f *outboundFixture) fundDeposit(

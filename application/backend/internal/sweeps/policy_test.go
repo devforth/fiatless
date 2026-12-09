@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 func TestPolicySetValidatesAndDigestsDeterministically(t *testing.T) {

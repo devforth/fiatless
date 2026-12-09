@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"fiatless/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/config"
 
 	"github.com/google/uuid"
 )

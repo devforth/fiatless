@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 // C-09: an honest load-balanced pool can answer a tag from another branch. A tag counts only where its hash is the

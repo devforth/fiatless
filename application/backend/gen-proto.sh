@@ -24,7 +24,7 @@
 # and record the new versions here.
 #
 # Every core proto maps onto the one Go package pkg/proto/tron/core, and
-# module=fiatless places each output at its import path, so nothing is moved
+# module=$MODULE places each output at its import path, so nothing is moved
 # or edited after generation.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -34,8 +34,9 @@ if [ ! -f proto/tron/api/api.proto ]; then
   exit 1
 fi
 
-CORE=fiatless/pkg/proto/tron/core
-API=fiatless/pkg/proto/tron/api
+MODULE=github.com/devforth/fiatless/application/backend
+CORE=$MODULE/pkg/proto/tron/core
+API=$MODULE/pkg/proto/tron/api
 
 # Enumerated rather than globbed. Upstream also ships api/zksnark.proto and
 # core/TronInventoryItems.proto, which no proto here imports and no Go here
@@ -75,7 +76,7 @@ for f in "${FILES[@]}"; do
 done
 
 protoc -I=./proto/tron \
-  --go_out=. --go_opt=module=fiatless \
-  --go-grpc_out=. --go-grpc_opt=module=fiatless \
+  --go_out=. --go_opt=module="$MODULE" \
+  --go-grpc_out=. --go-grpc_opt=module="$MODULE" \
   "${MAPPINGS[@]}" \
   "${SOURCES[@]}"

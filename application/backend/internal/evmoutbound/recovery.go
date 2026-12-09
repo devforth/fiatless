@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"fiatless/internal/dbclock"
-	"fiatless/internal/models"
-	"fiatless/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/dbclock"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"

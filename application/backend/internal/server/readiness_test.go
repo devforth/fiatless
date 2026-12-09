@@ -15,13 +15,13 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
-	schemahead "fiatless"
-	"fiatless/internal/app"
-	"fiatless/internal/app/chains"
-	"fiatless/internal/repositories"
-	"fiatless/internal/routes"
-	"fiatless/internal/tasks"
-	"fiatless/internal/testutil"
+	schemahead "github.com/devforth/fiatless/application/backend"
+	"github.com/devforth/fiatless/application/backend/internal/app"
+	"github.com/devforth/fiatless/application/backend/internal/app/chains"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/routes"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 const (

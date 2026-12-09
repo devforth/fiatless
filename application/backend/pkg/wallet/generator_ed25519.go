@@ -4,7 +4,7 @@ import (
 	"crypto/ed25519"
 	"fmt"
 
-	"fiatless/pkg/utils"
+	"github.com/devforth/fiatless/application/backend/pkg/utils"
 
 	bip39 "github.com/tyler-smith/go-bip39"
 )

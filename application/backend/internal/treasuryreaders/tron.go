@@ -7,8 +7,8 @@ import (
 	"math/big"
 	"sync"
 
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

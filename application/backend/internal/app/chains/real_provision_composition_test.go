@@ -9,11 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	solanaruntime "fiatless/internal/chainsync/solana/runtime"
-	"fiatless/internal/config"
-	"fiatless/internal/models"
-	"fiatless/internal/repositories"
-	"fiatless/internal/testutil"
+	solanaruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/solana/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/sethvargo/go-envconfig"
 	"gorm.io/gorm"

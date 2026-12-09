@@ -14,7 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"fiatless/internal/chainsync/canonical"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
 
 	"github.com/google/uuid"
 )

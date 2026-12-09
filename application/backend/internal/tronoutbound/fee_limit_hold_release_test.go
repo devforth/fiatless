@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/outbound"
-	"fiatless/internal/sqlfrag"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

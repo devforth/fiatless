@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/tasks"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/btcsuite/btcd/chaincfg/v2"
 	"gorm.io/gorm"

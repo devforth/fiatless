@@ -8,15 +8,17 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/evm/runtimeconfig"
-	"fiatless/internal/evmoutbound"
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
+	evmprovisioning "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
+	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 )
@@ -29,11 +31,11 @@ func TestPrepareDynamicEVMCreatePersistsOnlyProfileReferences(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepare dynamic EVM: %v", err)
 	}
-	if prepared.digest == "" {
+	if prepared.Digest == "" {
 		t.Fatal("config digest is empty")
 	}
 
-	raw := []byte(*prepared.blockchain.Meta)
+	raw := []byte(*prepared.Blockchain.Meta)
 	for _, forbidden := range []string{
 		"mnemonic_env", "passphrase_env", "rpc_url", "rpc_url_env", "provider", "ROUTE_TEST_SIGNER_MNEMONIC",
 		"ROUTE_TEST_RPC_URL", routeTestMnemonic, "deployment-owned-endpoint",
@@ -82,7 +84,7 @@ func TestADynamicEVMNetworkTakesTheProcessMode(t *testing.T) {
 		t.Fatalf("prepare a mainnet network: %v", err)
 	}
 	var meta runtimeconfig.DynamicEVMMetaV1
-	if err := json.Unmarshal(*prepared.blockchain.Meta, &meta); err != nil ||
+	if err := json.Unmarshal(*prepared.Blockchain.Meta, &meta); err != nil ||
 		meta.Environment != runtimeconfig.DynamicEnvironmentMainnet {
 		t.Fatalf("a mainnet process staged metadata %+v (%v), want environment mainnet", meta, err)
 	}
@@ -224,10 +226,10 @@ func TestProvisionDynamicEVMIsAtomicIdempotentAndConflictSafe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := provisionDynamicEVM(context.Background(), db, prepared, "operator:test"); err != nil {
+	if err := evmprovisioning.StageDynamic(context.Background(), db, prepared.DynamicNetwork, "operator:test"); err != nil {
 		t.Fatalf("first provision: %v", err)
 	}
-	if err := provisionDynamicEVM(context.Background(), db, prepared, "operator:test"); err != nil {
+	if err := evmprovisioning.StageDynamic(context.Background(), db, prepared.DynamicNetwork, "operator:test"); err != nil {
 		t.Fatalf("idempotent replay: %v", err)
 	}
 
@@ -237,7 +239,7 @@ func TestProvisionDynamicEVMIsAtomicIdempotentAndConflictSafe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := provisionDynamicEVM(context.Background(), db, conflicting, "operator:test"); !errors.Is(err, dynamicEVMConfigConflict) {
+	if err := evmprovisioning.StageDynamic(context.Background(), db, conflicting.DynamicNetwork, "operator:test"); !errors.Is(err, evmprovisioning.ErrDynamicConflict) {
 		t.Fatalf("conflicting immutable replay = %v, want conflict", err)
 	}
 	// Its fee limits are the first revision; a replay with others is refused, as the network page changes them.
@@ -247,15 +249,15 @@ func TestProvisionDynamicEVMIsAtomicIdempotentAndConflictSafe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := provisionDynamicEVM(context.Background(), db, otherFeePrepared, "operator:test"); !errors.Is(err, dynamicEVMConfigConflict) ||
+	if err := evmprovisioning.StageDynamic(context.Background(), db, otherFeePrepared.DynamicNetwork, "operator:test"); !errors.Is(err, evmprovisioning.ErrDynamicConflict) ||
 		!strings.Contains(err.Error(), "fee policy") {
 		t.Fatalf("a replay with other fee limits = %v, want the fee policy conflict", err)
 	}
-	newest, _, err := evmoutbound.NewestPolicies(context.Background(), db, []uuid.UUID{prepared.blockchain.ID})
+	newest, _, err := evmoutbound.NewestPolicies(context.Background(), db, []uuid.UUID{prepared.Blockchain.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	staged, ok := newest[prepared.blockchain.ID]
+	staged, ok := newest[prepared.Blockchain.ID]
 	if !ok || staged.Revision != 1 || staged.Policy.MaximumGasLimit != 200_000 ||
 		staged.Policy.MaximumFeePerGasAtomic.String() != "300000000000" ||
 		staged.Policy.MaximumTotalFeeAtomic.String() != "60000000000000000" ||
@@ -264,7 +266,7 @@ func TestProvisionDynamicEVMIsAtomicIdempotentAndConflictSafe(t *testing.T) {
 	}
 
 	for table, id := range map[string]uuid.UUID{
-		"coins": prepared.coin.ID, "chains": prepared.chain.ID, "blockchains": prepared.blockchain.ID,
+		"coins": prepared.Coin.ID, "chains": prepared.Chain.ID, "blockchains": prepared.Blockchain.ID,
 	} {
 		var count int64
 		if err := db.Table(table).Where("id = ?", id).Count(&count).Error; err != nil {
@@ -276,15 +278,15 @@ func TestProvisionDynamicEVMIsAtomicIdempotentAndConflictSafe(t *testing.T) {
 	}
 
 	var persisted models.Blockchain
-	if err := db.First(&persisted, "id = ?", prepared.blockchain.ID).Error; err != nil {
+	if err := db.First(&persisted, "id = ?", prepared.Blockchain.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if persisted.Meta == nil || !equalJSON([]byte(*persisted.Meta), []byte(*prepared.blockchain.Meta)) {
+	if persisted.Meta == nil || !equalJSON([]byte(*persisted.Meta), []byte(*prepared.Blockchain.Meta)) {
 		gotMeta := "<nil>"
 		if persisted.Meta != nil {
 			gotMeta = string(*persisted.Meta)
 		}
-		t.Fatalf("conflict changed immutable metadata: got %s want %s", gotMeta, *prepared.blockchain.Meta)
+		t.Fatalf("conflict changed immutable metadata: got %s want %s", gotMeta, *prepared.Blockchain.Meta)
 	}
 }
 
@@ -296,10 +298,10 @@ func TestProvisionDynamicEVMRollsBackAggregateOnLateFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The fee policy is written after the coin, chain and blockchain rows, and refuses a blank author.
-	err = provisionDynamicEVM(context.Background(), db, prepared, " ")
+	err = evmprovisioning.StageDynamic(context.Background(), db, prepared.DynamicNetwork, " ")
 	testutil.RequireRefusal(t, err, "23514", "ck_evm_fee_policies_created_by", "stage with a blank operator")
 	for table, id := range map[string]uuid.UUID{
-		"coins": prepared.coin.ID, "chains": prepared.chain.ID, "blockchains": prepared.blockchain.ID,
+		"coins": prepared.Coin.ID, "chains": prepared.Chain.ID, "blockchains": prepared.Blockchain.ID,
 	} {
 		var count int64
 		if err := db.Table(table).Where("id = ?", id).Count(&count).Error; err != nil {
@@ -325,7 +327,7 @@ func TestProvisionDynamicEVMConcurrentReplay(t *testing.T) {
 	for range workers {
 		go func() {
 			start.Wait()
-			errs <- provisionDynamicEVM(context.Background(), db, prepared, "operator:test")
+			errs <- evmprovisioning.StageDynamic(context.Background(), db, prepared.DynamicNetwork, "operator:test")
 		}()
 	}
 	start.Done()
@@ -335,11 +337,11 @@ func TestProvisionDynamicEVMConcurrentReplay(t *testing.T) {
 		}
 	}
 	var blockchains []models.Blockchain
-	if err := db.Where("id = ?", prepared.blockchain.ID).Find(&blockchains).Error; err != nil {
+	if err := db.Where("id = ?", prepared.Blockchain.ID).Find(&blockchains).Error; err != nil {
 		t.Fatal(err)
 	}
 	if len(blockchains) != 1 || blockchains[0].Meta == nil ||
-		!equalJSON([]byte(*blockchains[0].Meta), []byte(*prepared.blockchain.Meta)) {
+		!equalJSON([]byte(*blockchains[0].Meta), []byte(*prepared.Blockchain.Meta)) {
 		t.Fatalf("persisted blockchain rows = %#v", blockchains)
 	}
 }
@@ -421,4 +423,12 @@ func mustJSON(t *testing.T, value any) string {
 		t.Fatalf("marshal fixture: %v", err)
 	}
 	return string(raw)
+}
+
+func equalJSON(left, right []byte) bool {
+	var leftValue, rightValue any
+	if json.Unmarshal(left, &leftValue) != nil || json.Unmarshal(right, &rightValue) != nil {
+		return false
+	}
+	return reflect.DeepEqual(leftValue, rightValue)
 }

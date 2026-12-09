@@ -13,11 +13,11 @@ import (
 	"sort"
 	"strings"
 
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/ledger"
-	"fiatless/internal/models"
-	xrpladdress "fiatless/pkg/blockchains/xrpl/address"
-	"fiatless/pkg/chainhash"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	xrpladdress "github.com/devforth/fiatless/application/backend/pkg/blockchains/xrpl/address"
+	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
 
 	"github.com/google/uuid"
 )

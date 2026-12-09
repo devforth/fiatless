@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	chainevm "fiatless/internal/chainsync/evm"
-	"fiatless/internal/chainsync/evm/runtimeconfig"
-	"fiatless/internal/testutil"
+	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // Round 28's R28-SCALE-DENSE-CONFIRM: one transaction of more effects than the write lease covers was cut on every run

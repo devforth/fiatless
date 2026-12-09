@@ -6,10 +6,10 @@ import (
 	"os"
 	"strings"
 
-	"fiatless/internal/chainsync/evm/runtimeconfig"
-	"fiatless/internal/config"
-	"fiatless/internal/wallets/walletmgr"
-	"fiatless/pkg/utils"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/wallets/walletmgr"
+	"github.com/devforth/fiatless/application/backend/pkg/utils"
 )
 
 // Stored in chain_signer_bindings and compared at every startup: changing it is a custody change.

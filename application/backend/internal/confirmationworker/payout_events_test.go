@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/repositories"
-	"fiatless/internal/testutil"
-	"fiatless/internal/tronoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/tronoutbound"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

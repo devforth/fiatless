@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 const (

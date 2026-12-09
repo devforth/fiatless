@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"testing"
 
-	"fiatless/internal/dbclock"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/dbclock"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

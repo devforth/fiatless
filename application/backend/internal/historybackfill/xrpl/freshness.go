@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"fiatless/internal/historybackfill"
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 )
 
 // ledger is "validated" or a ledger index; false means the account did not exist in that ledger.

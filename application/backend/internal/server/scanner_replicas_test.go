@@ -16,13 +16,13 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"fiatless/internal/chainsync/tron"
-	tronruntime "fiatless/internal/chainsync/tron/runtime"
-	"fiatless/internal/models"
-	"fiatless/internal/tasks"
-	"fiatless/internal/testutil"
-	api "fiatless/pkg/proto/tron/api"
-	core "fiatless/pkg/proto/tron/core"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
+	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
+	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 )
 
 // A Nile node at head 4 that, once hung, answers each call only when its gateway gives up.

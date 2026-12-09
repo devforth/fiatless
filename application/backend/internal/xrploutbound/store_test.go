@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/testutil"
-	"fiatless/pkg/chainhash"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
 
 	xrpl_wallet "github.com/Peersyst/xrpl-go/xrpl/wallet"
 	"github.com/google/uuid"

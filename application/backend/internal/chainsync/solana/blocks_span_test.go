@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	solanaclient "fiatless/pkg/blockchains/solana/client"
+	solanaclient "github.com/devforth/fiatless/application/backend/pkg/blockchains/solana/client"
 
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
 	"github.com/gagliardetto/solana-go/rpc/jsonrpc"

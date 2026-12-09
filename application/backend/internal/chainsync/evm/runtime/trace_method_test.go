@@ -10,10 +10,10 @@ import (
 	"strconv"
 	"testing"
 
-	chainevm "fiatless/internal/chainsync/evm"
-	evmruntime "fiatless/internal/chainsync/evm/runtime"
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/testutil"
+	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
+	evmruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"

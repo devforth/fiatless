@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	chaintron "fiatless/internal/chainsync/tron"
-	"fiatless/internal/testutil"
+	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // As the lane's production role: the proof and its helper need their EXECUTE grants.

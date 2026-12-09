@@ -6,10 +6,10 @@ import (
 	"os"
 	"testing"
 
-	"fiatless/internal/models"
-	"fiatless/internal/repositories"
-	"fiatless/internal/testutil"
-	"fiatless/internal/wallets/core"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/wallets/core"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

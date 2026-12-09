@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/apperr"
-	"fiatless/internal/evmoutbound"
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/apperr"
+	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/driver/postgres"

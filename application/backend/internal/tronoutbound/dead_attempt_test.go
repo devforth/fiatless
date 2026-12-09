@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/testutil"
-	api "fiatless/pkg/proto/tron/api"
-	core "fiatless/pkg/proto/tron/core"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
+	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"

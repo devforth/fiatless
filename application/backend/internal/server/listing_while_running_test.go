@@ -24,23 +24,24 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/app"
-	chainevm "fiatless/internal/chainsync/evm"
-	evmruntime "fiatless/internal/chainsync/evm/runtime"
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/config"
-	"fiatless/internal/constants"
-	"fiatless/internal/evmoutbound"
-	"fiatless/internal/historybackfill"
-	historyevm "fiatless/internal/historybackfill/evm"
-	"fiatless/internal/models"
-	"fiatless/internal/ops"
-	"fiatless/internal/repositories"
-	"fiatless/internal/routes/publicapi"
-	"fiatless/internal/testutil"
-	evmwallet "fiatless/internal/wallets/evm"
-	"fiatless/pkg/utils"
-	"fiatless/pkg/wallet"
+	"github.com/devforth/fiatless/application/backend/internal/app"
+	"github.com/devforth/fiatless/application/backend/internal/builtins"
+	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
+	evmruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	historyevm "github.com/devforth/fiatless/application/backend/internal/historybackfill/evm"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/routes/publicapi"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	evmwallet "github.com/devforth/fiatless/application/backend/internal/wallets/evm"
+	"github.com/devforth/fiatless/application/backend/pkg/utils"
+	"github.com/devforth/fiatless/application/backend/pkg/wallet"
 )
 
 const (
@@ -406,7 +407,7 @@ func TestAListedTokenIsPaidAndCreditedWithoutARestart(t *testing.T) {
 	ctx := context.Background()
 	owner := testutil.NewPostgresDB(t)
 	db := openRuntimeDatabase(t, owner)
-	if err := constants.InitDatabaseData(ctx, repositories.NewRepositories(owner)); err != nil {
+	if err := builtins.Seed(ctx, repositories.NewRepositories(owner)); err != nil {
 		t.Fatalf("seed built-in networks: %v", err)
 	}
 	network := constants.GetBSCBlockchainID(models.BSCMainnet)

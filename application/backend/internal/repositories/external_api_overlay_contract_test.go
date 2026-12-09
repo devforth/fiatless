@@ -3,8 +3,8 @@ package repositories_test
 import (
 	"testing"
 
-	"fiatless/internal/ledger"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 func TestExternalAPIRequestedAssetWithoutAccountIsNotSpendable(t *testing.T) {

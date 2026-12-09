@@ -12,15 +12,15 @@ import (
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 
-	"fiatless/internal/assets"
-	"fiatless/internal/chainsync/canonical"
-	"fiatless/internal/chainsync/scan"
-	chaintron "fiatless/internal/chainsync/tron"
-	"fiatless/internal/historybackfill"
-	"fiatless/internal/ledger"
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
-	tronaddress "fiatless/pkg/blockchains/tron/address"
+	"github.com/devforth/fiatless/application/backend/internal/assets"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
 )
 
 // A USDT-only wallet (assets [usdt], which createWallet accepts) must complete its history, or no sweep selects it.

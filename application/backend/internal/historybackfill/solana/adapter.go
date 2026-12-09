@@ -12,12 +12,12 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/chainsync/canonical"
-	"fiatless/internal/chainsync/scan"
-	chainsolana "fiatless/internal/chainsync/solana"
-	"fiatless/internal/historybackfill"
-	"fiatless/internal/solanaoutbound"
-	solanaclient "fiatless/pkg/blockchains/solana/client"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/solanaoutbound"
+	solanaclient "github.com/devforth/fiatless/application/backend/pkg/blockchains/solana/client"
 )
 
 // A skipped slot is retryable: another backend behind the same URL may still hold it.

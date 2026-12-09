@@ -8,7 +8,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 )
 
 // Runs after every DB test: each verdict stored on a transaction still confirmed is sqlfrag.SentByOwnWallet's answer

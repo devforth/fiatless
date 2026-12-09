@@ -6,10 +6,10 @@ import (
 	"net/http"
 	"slices"
 
-	"fiatless/internal/apperr"
-	"fiatless/internal/applog"
-	"fiatless/internal/repositories"
-	"fiatless/internal/reqctx"
+	"github.com/devforth/fiatless/application/backend/internal/apperr"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/reqctx"
 )
 
 type errorCode string

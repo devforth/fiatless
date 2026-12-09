@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 )
 
 // The most one value of a streamed answer may span: a trace frame's input is at most its caller's memory.

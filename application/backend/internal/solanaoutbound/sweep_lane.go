@@ -12,12 +12,12 @@ import (
 	"strings"
 	"time"
 
-	"fiatless/internal/applog"
-	chainsolana "fiatless/internal/chainsync/solana"
-	"fiatless/internal/ledger"
-	"fiatless/internal/outbound"
-	"fiatless/internal/quarantine"
-	"fiatless/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/quarantine"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
 
 	"github.com/gagliardetto/solana-go"
 	"github.com/google/uuid"

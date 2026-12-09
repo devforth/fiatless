@@ -5,17 +5,17 @@ import (
 	"testing"
 	"time"
 
-	core "fiatless/pkg/proto/tron/core"
+	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	chaintron "fiatless/internal/chainsync/tron"
-	tronruntime "fiatless/internal/chainsync/tron/runtime"
-	"fiatless/internal/historybackfill"
-	historytron "fiatless/internal/historybackfill/tron"
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
+	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
+	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	historytron "github.com/devforth/fiatless/application/backend/internal/historybackfill/tron"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // Total zero with zero rows: the only empty answer the adapter's coverage check accepts.

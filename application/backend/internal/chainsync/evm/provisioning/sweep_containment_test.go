@@ -4,10 +4,10 @@ import (
 	"context"
 	"testing"
 
-	"fiatless/internal/chainsync/evm/provisioning"
-	chainprovisioning "fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/constants"
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/provisioning"
+	chainprovisioning "github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 // An asset sweeps only on its policy row, which provisioning never writes.

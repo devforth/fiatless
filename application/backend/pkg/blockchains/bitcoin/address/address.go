@@ -3,8 +3,8 @@ package address
 import (
 	"encoding/json"
 	"errors"
-	"fiatless/pkg/blockchains/kernel"
 	"fmt"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/kernel"
 
 	btcaddress "github.com/btcsuite/btcd/address/v2"
 	"github.com/btcsuite/btcd/btcec/v2"

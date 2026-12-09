@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/app"
-	"fiatless/internal/app/chains"
-	"fiatless/internal/config"
-	"fiatless/internal/server"
+	"github.com/devforth/fiatless/application/backend/internal/app"
+	"github.com/devforth/fiatless/application/backend/internal/app/chains"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/server"
 )
 
 // A key pasted into the wrong setting by mistake.

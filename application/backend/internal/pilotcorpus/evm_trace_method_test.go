@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	chainevm "fiatless/internal/chainsync/evm"
-	"fiatless/internal/chainsync/scan"
+	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 )
 
 // The methods key a payment differently (Ethereum tx 0xfbc28470: callTracer :trace:0_0_1, trace_block :trace:0_0_0),

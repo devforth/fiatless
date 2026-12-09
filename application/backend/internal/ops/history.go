@@ -11,8 +11,8 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/historybackfill"
-	historyevm "fiatless/internal/historybackfill/evm"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	historyevm "github.com/devforth/fiatless/application/backend/internal/historybackfill/evm"
 )
 
 var ErrHistoryNotFailed = errors.New("wallet history is not in the failed state")

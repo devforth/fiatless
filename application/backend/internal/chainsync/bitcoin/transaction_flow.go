@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 )
 
 type TransactionFlow struct {

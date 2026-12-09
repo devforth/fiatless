@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	chainruntime "fiatless/internal/chainsync/runtime"
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/historybackfill"
-	"fiatless/internal/models"
-	"fiatless/internal/tasks"
-	"fiatless/internal/testutil"
+	chainruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"

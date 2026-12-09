@@ -9,8 +9,8 @@ import (
 	"sync"
 	"testing"
 
-	"fiatless/internal/config"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"gorm.io/gorm"
 )

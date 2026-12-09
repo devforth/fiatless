@@ -6,8 +6,15 @@ import (
 	"errors"
 	"fmt"
 
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
+
+// Two policies that price every fee alike: a revision that repeats the newest is no change.
+func SamePolicy(left, right NetworkPolicy) bool {
+	a, leftErr := NetworkPolicyDigest(left, models.WithdrawalFeePolicyNormal)
+	b, rightErr := NetworkPolicyDigest(right, models.WithdrawalFeePolicyNormal)
+	return leftErr == nil && rightErr == nil && a == b
+}
 
 func NetworkPolicyDigest(policy NetworkPolicy, feePolicy models.WithdrawalFeePolicy) (string, error) {
 	if err := policy.Validate(); err != nil {

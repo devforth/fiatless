@@ -6,8 +6,8 @@ import (
 	"math/big"
 	"slices"
 
-	"fiatless/internal/models"
-	"fiatless/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 )
 
 var errNoPayoutLane = errors.New("no Tron payout lane runs this network")

@@ -6,8 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"fiatless/internal/treasuryreaders"
-	"fiatless/internal/xrploutbound"
+	"github.com/devforth/fiatless/application/backend/internal/treasuryreaders"
+	"github.com/devforth/fiatless/application/backend/internal/xrploutbound"
 
 	"github.com/google/uuid"
 )

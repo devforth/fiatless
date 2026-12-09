@@ -9,8 +9,8 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/applog"
-	"fiatless/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
 )
 
 // What the planner and the executor read a lane's policies through: a fixed set, or one lane's live one.

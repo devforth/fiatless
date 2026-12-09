@@ -6,11 +6,11 @@ import (
 	"net/http"
 	"time"
 
-	"fiatless/internal/config"
-	"fiatless/internal/tasks"
-	"fiatless/internal/webhooks"
-	"fiatless/internal/webhooks/destination"
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/webhooks"
+	"github.com/devforth/fiatless/application/backend/internal/webhooks/destination"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 
 	"gorm.io/gorm"
 )

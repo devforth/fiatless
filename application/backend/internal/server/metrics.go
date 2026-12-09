@@ -13,12 +13,12 @@ import (
 	"github.com/go-co-op/gocron/v2"
 	"gorm.io/gorm"
 
-	"fiatless/internal/applog"
-	"fiatless/internal/buildinfo"
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/outbound"
-	"fiatless/internal/routes"
-	"fiatless/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/buildinfo"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/routes"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 )
 
 // Backlog series only; scrapes are cached so an aggressive interval cannot load the database.

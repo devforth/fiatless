@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/buildinfo"
-	"fiatless/internal/routes"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/buildinfo"
+	"github.com/devforth/fiatless/application/backend/internal/routes"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // FiatlessScrapeFailing's runbook reads the cause from the log ("collect <metric>: ..."): the 503 body names nothing.

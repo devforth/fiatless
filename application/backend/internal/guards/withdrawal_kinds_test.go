@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // A payout, a sweep and a gas top-up share the withdrawals table, and only a payout is a merchant's. Every statement
@@ -54,12 +54,12 @@ var (
 		"internal/evmoutbound/store.go":                     9,
 		"internal/evmoutbound/sweep.go":                     3,
 		"internal/evmoutbound/treasury.go":                  5,
+		"internal/ops/sweep_reads.go":                       2, // the sweep list and the last sweep: internal moves alone
 		"internal/outbound/claim.go":                        6,
 		"internal/outbound/gas_top_up.go":                   2, // a sweep's own top-up, and the sweep that waits on one
 		"internal/outbound/prepare.go":                      2,
 		"internal/outbound/recovered.go":                    3,
 		"internal/outbound/settlement.go":                   9, // and the inclusion link: every kind its lane signed
-		"internal/routes/sweeps/routes.go":                  2, // the sweep list and the last sweep: internal moves alone
 		"internal/solanaoutbound/treasury.go":               5,
 		"internal/sqlfrag/sqlfrag.go":                       4, // a hold's own row; any kind is ours; the gauge's sweeps
 		"internal/sweeps/enrol.go":                          2,

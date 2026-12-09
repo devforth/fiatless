@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"fiatless/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 )
 
 // Round 29 hostile-node review (R29N-SOL-EXPIRY): the expiry was the node's lastValidBlockHeight, so a provider that

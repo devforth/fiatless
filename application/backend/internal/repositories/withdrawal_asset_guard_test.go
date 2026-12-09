@@ -8,11 +8,11 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/assets"
-	"fiatless/internal/chainsync/provisioning"
-	xrplruntimeassets "fiatless/internal/chainsync/xrpl/runtimeassets"
-	"fiatless/internal/ledger"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/assets"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	xrplruntimeassets "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl/runtimeassets"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // Every case: an accepted row, one field broken, the exact refusal, then the unbroken row as control.

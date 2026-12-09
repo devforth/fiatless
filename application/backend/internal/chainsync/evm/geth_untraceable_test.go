@@ -29,8 +29,8 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/scan"
-	evmclient "fiatless/pkg/blockchains/ethereum/utils/client"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	evmclient "github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/client"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"

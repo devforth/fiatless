@@ -8,7 +8,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/reqctx"
+	"github.com/devforth/fiatless/application/backend/internal/reqctx"
 )
 
 type auditEntry struct {

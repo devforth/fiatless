@@ -17,7 +17,8 @@ ARG FIATLESS_VERSION= FIATLESS_COMMIT=
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=1 go build -trimpath -o /out/fiatless -ldflags="-s -w \
-        -X fiatless/internal/buildinfo.version=${FIATLESS_VERSION} -X fiatless/internal/buildinfo.commit=${FIATLESS_COMMIT}" \
+        -X github.com/devforth/fiatless/application/backend/internal/buildinfo.version=${FIATLESS_VERSION} \
+        -X github.com/devforth/fiatless/application/backend/internal/buildinfo.commit=${FIATLESS_COMMIT}" \
         ./cmd/fiatless
 
 FROM node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS admin-builder

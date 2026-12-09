@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"fiatless/internal/applog"
-	"fiatless/internal/quarantine"
-	"fiatless/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/quarantine"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	chaintron "fiatless/internal/chainsync/tron"
+	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )

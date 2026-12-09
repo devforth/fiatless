@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/app/chains"
+	"github.com/devforth/fiatless/application/backend/internal/app/chains"
 )
 
 // As a provider pool answers a burst: HTTP 200, each head read refused inside the batch, the first time only.

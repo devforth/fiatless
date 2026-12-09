@@ -15,13 +15,13 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/apiauth"
-	"fiatless/internal/config"
-	"fiatless/internal/models"
-	"fiatless/internal/repositories"
-	"fiatless/internal/reqctx"
-	"fiatless/internal/routes"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/apiauth"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/reqctx"
+	"github.com/devforth/fiatless/application/backend/internal/routes"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 )

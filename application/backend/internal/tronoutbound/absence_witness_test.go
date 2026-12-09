@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/pkg/services/tronscan"
+	"github.com/devforth/fiatless/application/backend/pkg/services/tronscan"
 )
 
 // Tronscan agreeing with the node, for tests whose subject is something else.

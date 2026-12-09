@@ -4,10 +4,10 @@ import (
 	"context"
 	"testing"
 
-	chainbitcoin "fiatless/internal/chainsync/bitcoin"
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
+	chainbitcoin "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // Esplora resumes below a ROW, so a block holding two of the wallet's transactions straddles a page

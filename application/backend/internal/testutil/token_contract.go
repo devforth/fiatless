@@ -5,7 +5,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/tokenmeta"
+	"github.com/devforth/fiatless/application/backend/internal/tokenmeta"
 )
 
 // A token contract that reports these decimals, for tests that list a token without a node.

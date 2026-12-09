@@ -10,11 +10,11 @@ import (
 	"strconv"
 	"strings"
 
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/ledger"
-	"fiatless/internal/models"
-	tronaddress "fiatless/pkg/blockchains/tron/address"
-	"fiatless/pkg/chainhash"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
+	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
 
 	"github.com/google/uuid"
 )

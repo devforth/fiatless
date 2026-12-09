@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	chaintron "fiatless/internal/chainsync/tron"
-	"fiatless/internal/ops"
-	"fiatless/internal/testutil"
+	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

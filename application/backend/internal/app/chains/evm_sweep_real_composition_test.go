@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/config"
-	"fiatless/internal/evmoutbound"
-	"fiatless/internal/repositories"
-	sweep_routes "fiatless/internal/routes/sweeps"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	sweep_routes "github.com/devforth/fiatless/application/backend/internal/routes/sweeps"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/sethvargo/go-envconfig"
 )

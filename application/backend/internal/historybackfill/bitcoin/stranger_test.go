@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	chainbitcoin "fiatless/internal/chainsync/bitcoin"
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/historybackfill"
+	chainbitcoin "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
 )
 
 func TestAStrangersMalformedObservationDoesNotFailTheWallet(t *testing.T) {

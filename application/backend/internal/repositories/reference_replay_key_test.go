@@ -10,9 +10,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/ledger"
-	"fiatless/internal/repositories"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // A key whose body is the given one, as the handler hashes the canonical request.

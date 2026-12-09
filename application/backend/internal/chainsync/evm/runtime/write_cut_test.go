@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	evmruntime "fiatless/internal/chainsync/evm/runtime"
-	"fiatless/internal/chainsync/scan"
+	evmruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 )
 
 // A block read in time whose write outlasts the scanner's lease names the write, never the node.

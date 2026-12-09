@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"fiatless/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 )
 
 var ErrNothingToSettle = outbound.ErrNothingToSettle

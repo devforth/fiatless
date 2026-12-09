@@ -20,18 +20,18 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/apperr"
-	"fiatless/internal/ledger"
-	"fiatless/internal/models"
-	"fiatless/internal/ops"
-	"fiatless/internal/rates"
-	"fiatless/internal/repositories"
-	"fiatless/internal/routes/assets"
-	"fiatless/internal/routes/blockchains"
-	"fiatless/internal/routes/coins"
-	"fiatless/internal/routes/sweeps"
-	"fiatless/internal/routes/transactions"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/apperr"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/rates"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/routes/assets"
+	"github.com/devforth/fiatless/application/backend/internal/routes/blockchains"
+	"github.com/devforth/fiatless/application/backend/internal/routes/coins"
+	"github.com/devforth/fiatless/application/backend/internal/routes/sweeps"
+	"github.com/devforth/fiatless/application/backend/internal/routes/transactions"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
@@ -40,6 +40,8 @@ import (
 const (
 	openAPISpecPath  = "api/fiatless-v1.yaml"
 	operatorSpecPath = "api/fiatless-operator.yaml"
+	// The module path: the enum rule reads only its own packages' constants.
+	modulePath = "github.com/devforth/fiatless/application/backend/"
 )
 
 // Request and 2xx response Go types per operation; every other JSON response is errors, apperr.Envelope when nil.
@@ -261,7 +263,7 @@ func TestOpenAPIEnumRuleComparesConstants(t *testing.T) {
 	checker.compare(reflect.TypeFor[string](), feePolicy, "plain", true)
 	checker.compare(reflect.TypeFor[models.ChainTransactionState](), transactionStatus, "other", true)
 	if len(checker.problems) != 1 ||
-		!strings.HasPrefix(checker.problems[0], "other: fiatless/internal/models.ChainTransactionState constants [") ||
+		!strings.HasPrefix(checker.problems[0], "other: "+modulePath+"internal/models.ChainTransactionState constants [") ||
 		!strings.HasSuffix(checker.problems[0], "the spec's enum [confirmed pending reverted]") {
 		t.Fatalf("problems = %q, want exactly the chain states against the TransactionStatus enum", checker.problems)
 	}
@@ -539,7 +541,7 @@ func (c *openAPIChecker) compare(goType reflect.Type, schema map[string]any, pat
 		c.fail("%s: Go encodes %s (%s), the spec says %v", path, kind, goType, slices.Sorted(maps.Keys(shape.types)))
 		return
 	}
-	if response && kind == "string" && shape.enum != nil && base.Name() != "" && strings.HasPrefix(base.PkgPath(), "fiatless/") {
+	if response && kind == "string" && shape.enum != nil && base.Name() != "" && strings.HasPrefix(base.PkgPath(), modulePath) {
 		c.compareEnum(base, shape.enum, path)
 	}
 	switch kind {
@@ -588,7 +590,7 @@ func (c *openAPIChecker) compareEnum(goType reflect.Type, enum []string, path st
 	key := goType.PkgPath() + "." + goType.Name()
 	values, loaded := c.constants[key]
 	if !loaded {
-		values = typedStringConstants(filepath.Join("..", "..", "..", strings.TrimPrefix(goType.PkgPath(), "fiatless/")), goType.Name())
+		values = typedStringConstants(filepath.Join("..", "..", "..", strings.TrimPrefix(goType.PkgPath(), modulePath)), goType.Name())
 		c.constants[key] = values
 	}
 	if want := slices.Sorted(slices.Values(enum)); !slices.Equal(values, want) {

@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/chainsync/solana/solanatest"
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/solana/solanatest"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 
 	solanago "github.com/gagliardetto/solana-go"
 	solanarpc "github.com/gagliardetto/solana-go/rpc"

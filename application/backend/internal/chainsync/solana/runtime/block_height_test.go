@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	chainsolana "fiatless/internal/chainsync/solana"
-	solanaruntime "fiatless/internal/chainsync/solana/runtime"
-	"fiatless/internal/testutil"
+	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
+	solanaruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/solana/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
 	"github.com/google/uuid"

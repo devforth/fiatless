@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
 )
 
 type scriptedRunnerStep struct {

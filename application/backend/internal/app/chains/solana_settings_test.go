@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/config"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/sethvargo/go-envconfig"
 )

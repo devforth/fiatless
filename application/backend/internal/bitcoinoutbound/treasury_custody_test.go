@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/confirmationworker"
-	"fiatless/internal/treasurycustody"
+	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

@@ -6,9 +6,9 @@ import (
 
 	"gorm.io/gorm"
 
-	schemahead "fiatless"
-	"fiatless/internal/applog"
-	"fiatless/internal/migrate"
+	schemahead "github.com/devforth/fiatless/application/backend"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/migrate"
 )
 
 // The money rules live in the database's functions, views and triggers: an api whose own are missing or another text

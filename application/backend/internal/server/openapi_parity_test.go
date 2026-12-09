@@ -21,12 +21,12 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/apiauth"
-	"fiatless/internal/app"
-	"fiatless/internal/config"
-	"fiatless/internal/repositories"
-	"fiatless/internal/routes/publicapi"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/apiauth"
+	"github.com/devforth/fiatless/application/backend/internal/app"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/routes/publicapi"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 	"gopkg.in/yaml.v3"

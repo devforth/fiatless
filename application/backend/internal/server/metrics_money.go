@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"fiatless/internal/applog"
-	"fiatless/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 )
 
 // The kept totals the spend guards, Home and the treasury page read, each compared with the history it sums, as the

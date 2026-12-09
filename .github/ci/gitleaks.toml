@@ -20,10 +20,9 @@ regexes = [
 ]
 
 [[allowlists]]
-description = "Code: a proto import path, key reference labels and SQL column names"
+description = "Code: key reference labels and SQL column names"
 targetRules = ["generic-api-key"]
 regexes = [
-    '''^fiatless/pkg/proto/tron/api$''',
     '''^evm-(deposit|treasury)-wallet-v1$''',
     '''^reservation\.erc20_plan_id$''',
     '''^leg\.ERC20PlanID$''',

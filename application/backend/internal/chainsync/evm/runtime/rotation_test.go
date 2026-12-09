@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	evmruntime "fiatless/internal/chainsync/evm/runtime"
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
+	evmruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"

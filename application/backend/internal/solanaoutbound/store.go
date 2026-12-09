@@ -8,9 +8,9 @@ import (
 	"math/big"
 	"time"
 
-	chainsolana "fiatless/internal/chainsync/solana"
-	"fiatless/internal/ledger"
-	"fiatless/internal/outbound"
+	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

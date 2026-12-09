@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/outbound"
-	"fiatless/internal/testutil"
-	"fiatless/internal/withdrawalreaper"
-	api "fiatless/pkg/proto/tron/api"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/withdrawalreaper"
+	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

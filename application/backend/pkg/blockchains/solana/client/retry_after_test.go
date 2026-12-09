@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 )
 
 // D2 (nile2, 2026-11-17): the public devnet node caps getBlock at 6 per 10 s and answers past it with a 429 and

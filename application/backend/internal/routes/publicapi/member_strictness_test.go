@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/rates"
+	"github.com/devforth/fiatless/application/backend/internal/rates"
 
 	"github.com/google/uuid"
 )

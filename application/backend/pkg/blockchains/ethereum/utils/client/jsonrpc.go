@@ -3,7 +3,7 @@ package client
 import (
 	"context"
 	"errors"
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 	"net/http"
 	"net/url"
 	"strings"

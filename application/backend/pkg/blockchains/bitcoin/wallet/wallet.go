@@ -2,8 +2,8 @@ package wallet
 
 import (
 	"crypto/ecdsa"
-	"fiatless/pkg/blockchains/bitcoin/address"
-	"fiatless/pkg/blockchains/kernel"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/bitcoin/address"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/kernel"
 
 	"github.com/btcsuite/btcd/btcec/v2"
 )

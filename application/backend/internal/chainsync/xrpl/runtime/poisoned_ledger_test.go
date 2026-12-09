@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // Round 29: a ledger whose Account held U+0100 panicked xrpl-go's decoder in a read-ahead goroutine, which no recover

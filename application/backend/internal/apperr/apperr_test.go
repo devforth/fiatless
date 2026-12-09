@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/reqctx"
+	"github.com/devforth/fiatless/application/backend/internal/reqctx"
 )
 
 // An undeclared Kind must fall through to 500.

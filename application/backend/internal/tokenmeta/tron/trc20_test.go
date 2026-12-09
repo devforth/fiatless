@@ -10,12 +10,12 @@ import (
 
 	"google.golang.org/grpc"
 
-	"fiatless/internal/models"
-	"fiatless/internal/tokenmeta"
-	trontokenmeta "fiatless/internal/tokenmeta/tron"
-	"fiatless/pkg/blockchains/tron/address"
-	api "fiatless/pkg/proto/tron/api"
-	core "fiatless/pkg/proto/tron/core"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/tokenmeta"
+	trontokenmeta "github.com/devforth/fiatless/application/backend/internal/tokenmeta/tron"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
+	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
+	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 )
 
 const usdtNile = "TXLAQ63Xg1NAzckPwKHvzw7CSEmLMEqcdj"

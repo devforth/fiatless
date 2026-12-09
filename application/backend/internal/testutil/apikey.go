@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"testing"
 
-	"fiatless/internal/apiauth"
+	"github.com/devforth/fiatless/application/backend/internal/apiauth"
 )
 
 // The request as the server's auth middleware passes it on, authenticated as the API key keyID.

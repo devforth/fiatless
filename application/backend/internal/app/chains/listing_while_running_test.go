@@ -8,12 +8,12 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	tronruntime "fiatless/internal/chainsync/tron/runtime"
-	"fiatless/internal/constants"
-	"fiatless/internal/models"
-	"fiatless/internal/ops"
-	"fiatless/internal/repositories"
-	"fiatless/internal/testutil"
+	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 type listedToken struct {

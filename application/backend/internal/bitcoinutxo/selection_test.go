@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/pkg/blockchains/bitcoin/txsize"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/bitcoin/txsize"
 
 	"github.com/google/uuid"
 )

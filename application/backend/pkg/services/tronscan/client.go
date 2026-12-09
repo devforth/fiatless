@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"fiatless/pkg/chainhash"
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 )
 
 const DefaultBaseURL = "https://apilist.tronscanapi.com"

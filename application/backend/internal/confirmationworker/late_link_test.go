@@ -9,10 +9,10 @@ import (
 	"sync"
 	"testing"
 
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/dbclock"
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/dbclock"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"

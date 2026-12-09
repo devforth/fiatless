@@ -9,8 +9,8 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/applog"
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 // The policy a network sweeps an asset with until a person sets one; false: it waits for a person's minimum.

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/btcsuite/btcd/address/v2/base58"
 	"github.com/google/uuid"

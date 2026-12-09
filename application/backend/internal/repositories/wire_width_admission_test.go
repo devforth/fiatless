@@ -10,10 +10,10 @@ import (
 	"gorm.io/datatypes"
 	"gorm.io/gorm/clause"
 
-	"fiatless/internal/ledger"
-	"fiatless/internal/models"
-	"fiatless/internal/repositories"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // The decimal string of atomic units at the asset's decimals.

@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	chainsolana "fiatless/internal/chainsync/solana"
-	"fiatless/internal/testutil"
+	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

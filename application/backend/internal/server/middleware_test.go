@@ -8,7 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/reqctx"
+	"github.com/devforth/fiatless/application/backend/internal/reqctx"
 )
 
 func TestRequestIDBoundsClientChosenIDs(t *testing.T) {

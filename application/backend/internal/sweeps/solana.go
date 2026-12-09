@@ -10,7 +10,7 @@ import (
 	"math/big"
 	"time"
 
-	"fiatless/internal/solanaoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/solanaoutbound"
 )
 
 var (

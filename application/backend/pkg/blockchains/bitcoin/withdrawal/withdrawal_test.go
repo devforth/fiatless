@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/pkg/blockchains/bitcoin/address"
-	"fiatless/pkg/blockchains/bitcoin/txsize"
-	"fiatless/pkg/blockchains/kernel"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/bitcoin/address"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/bitcoin/txsize"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/kernel"
 
 	btcaddress "github.com/btcsuite/btcd/address/v2"
 	"github.com/btcsuite/btcd/btcec/v2"

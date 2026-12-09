@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/constants"
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // The binary hands reanchor the nodes its environment names; without that wiring every run is refused unread.

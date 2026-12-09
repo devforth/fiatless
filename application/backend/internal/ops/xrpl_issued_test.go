@@ -2,16 +2,16 @@ package ops
 
 import (
 	"context"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/chainsync/provisioning"
-	xrplassets "fiatless/internal/chainsync/xrpl/runtimeassets"
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	xrplassets "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl/runtimeassets"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 // Two checksum-valid classic addresses: different issuers, which every test below turns on.

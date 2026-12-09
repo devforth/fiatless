@@ -22,7 +22,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/db"
+	"github.com/devforth/fiatless/application/backend/internal/db"
 )
 
 // A certificate for 127.0.0.1 alone, and the file that trusts it.

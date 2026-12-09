@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"runtime/debug"
 
-	"fiatless/internal/applog"
-	"fiatless/internal/reqctx"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/reqctx"
 
 	"github.com/google/uuid"
 )

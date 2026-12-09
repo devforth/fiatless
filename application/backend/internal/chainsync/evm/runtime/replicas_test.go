@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	evmruntime "fiatless/internal/chainsync/evm/runtime"
-	"fiatless/internal/chainsync/evm/runtimeconfig"
-	"fiatless/internal/tasks"
-	"fiatless/internal/testutil"
+	evmruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/go-co-op/gocron/v2"

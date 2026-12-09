@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"fiatless/internal/ledger"
-	"fiatless/internal/sqlfrag"
-	"fiatless/internal/tasks"
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

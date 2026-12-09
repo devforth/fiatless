@@ -3,8 +3,8 @@ package ops
 import (
 	"testing"
 
-	chainevm "fiatless/internal/chainsync/evm"
-	"fiatless/internal/testutil"
+	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // A block whose answer passes the EVM client's ceiling is one no node the client can read serves: the same door, on

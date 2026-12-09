@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"fiatless/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 )
 
 // A payout is signed by the treasury, which the intent names by the network's signer binding.

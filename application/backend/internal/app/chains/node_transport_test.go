@@ -8,9 +8,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/config"
-	"fiatless/internal/constants"
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 // One mainnet rule for every node, index and explorer URL, on every path that dials it: plain http only to a

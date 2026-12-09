@@ -15,15 +15,15 @@ import (
 	"github.com/tyler-smith/go-bip39"
 	"gorm.io/gorm"
 
-	"fiatless/internal/config"
-	"fiatless/internal/constants"
-	"fiatless/internal/models"
-	"fiatless/internal/routes/blockchains"
-	"fiatless/internal/testutil"
-	evm_wallet "fiatless/internal/wallets/evm"
-	"fiatless/pkg/registry"
-	"fiatless/pkg/utils"
-	"fiatless/pkg/wallet"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/routes/blockchains"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	evm_wallet "github.com/devforth/fiatless/application/backend/internal/wallets/evm"
+	"github.com/devforth/fiatless/application/backend/pkg/registry"
+	"github.com/devforth/fiatless/application/backend/pkg/utils"
+	"github.com/devforth/fiatless/application/backend/pkg/wallet"
 )
 
 // One seeding rule in both modes: Ethereum at 64, BSC at 12 and a console-added network at 12 unless set, each setting

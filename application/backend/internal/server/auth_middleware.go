@@ -5,10 +5,10 @@ import (
 	"net/http"
 	"strings"
 
-	"fiatless/internal/apiauth"
-	"fiatless/internal/apperr"
-	"fiatless/internal/applog"
-	"fiatless/internal/reqctx"
+	"github.com/devforth/fiatless/application/backend/internal/apiauth"
+	"github.com/devforth/fiatless/application/backend/internal/apperr"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/reqctx"
 )
 
 const bearerChallenge = `Bearer realm="fiatless"`

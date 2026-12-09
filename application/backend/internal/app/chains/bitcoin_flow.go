@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strings"
 
-	"fiatless/internal/chainsync/bitcoin"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
 
 	"github.com/google/uuid"
 )

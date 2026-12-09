@@ -9,7 +9,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // Behind 100,000 deliveries that ended long ago, on absent, stale and fresh statistics: the per-status count reads

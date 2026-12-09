@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/evm/runtimeconfig"
-	"fiatless/internal/testutil"
-	"fiatless/internal/treasurycustody"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
 	"gorm.io/gorm"
 )

@@ -9,10 +9,10 @@ import (
 	"github.com/gagliardetto/solana-go"
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
 
-	"fiatless/internal/assets"
-	"fiatless/internal/models"
-	"fiatless/internal/tokenmeta"
-	solanatokenmeta "fiatless/internal/tokenmeta/solana"
+	"github.com/devforth/fiatless/application/backend/internal/assets"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/tokenmeta"
+	solanatokenmeta "github.com/devforth/fiatless/application/backend/internal/tokenmeta/solana"
 )
 
 const usdcDevnet = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"

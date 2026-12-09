@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	chaintron "fiatless/internal/chainsync/tron"
-	tronruntime "fiatless/internal/chainsync/tron/runtime"
-	"fiatless/internal/testutil"
-	core "fiatless/pkg/proto/tron/core"
+	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
+	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 
 	"github.com/google/uuid"
 )

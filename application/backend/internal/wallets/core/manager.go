@@ -8,10 +8,10 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/applog"
-	"fiatless/internal/models"
-	"fiatless/internal/repositories"
-	"fiatless/internal/wallets/walletmgr"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/wallets/walletmgr"
 	"gorm.io/gorm"
 )
 

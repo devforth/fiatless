@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // confirmedMovementsAt as deposit_gap_outflows follows it: a change to it must reach the view too.

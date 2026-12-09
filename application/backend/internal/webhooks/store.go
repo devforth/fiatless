@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 )
 
 const (

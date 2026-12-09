@@ -6,11 +6,11 @@ import (
 	"errors"
 	"fmt"
 
-	"fiatless/internal/applog"
-	"fiatless/internal/outbound"
-	"fiatless/internal/quarantine"
-	"fiatless/internal/sqlfrag"
-	"fiatless/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/quarantine"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
 
 	"github.com/google/uuid"
 )

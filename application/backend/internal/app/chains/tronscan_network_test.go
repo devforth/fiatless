@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	tronruntime "fiatless/internal/chainsync/tron/runtime"
-	"fiatless/internal/testutil"
+	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 const (

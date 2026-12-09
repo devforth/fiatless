@@ -1,4 +1,4 @@
-module fiatless
+module github.com/devforth/fiatless/application/backend
 
 go 1.27.4
 

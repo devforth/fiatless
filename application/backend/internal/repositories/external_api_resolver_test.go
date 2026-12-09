@@ -7,11 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/constants"
-	"fiatless/internal/ledger"
-	"fiatless/internal/models"
-	"fiatless/internal/repositories"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/builtins"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
@@ -23,7 +24,7 @@ import (
 func seededCatalog(t *testing.T) *gorm.DB {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
-	if err := constants.InitDatabaseData(context.Background(), repositories.NewRepositories(db)); err != nil {
+	if err := builtins.Seed(context.Background(), repositories.NewRepositories(db)); err != nil {
 		t.Fatalf("seed the catalog: %v", err)
 	}
 	return db

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 
 	"gorm.io/gorm"
 )

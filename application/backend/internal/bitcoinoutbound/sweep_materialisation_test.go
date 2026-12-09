@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/bitcoinutxo"
-	chainbitcoin "fiatless/internal/chainsync/bitcoin"
-	"fiatless/internal/confirmationworker"
+	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
+	chainbitcoin "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
+	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
 
 	"github.com/btcsuite/btcd/chaincfg/v2"
 	"github.com/google/uuid"

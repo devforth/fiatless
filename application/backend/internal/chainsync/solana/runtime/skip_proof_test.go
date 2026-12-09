@@ -9,11 +9,11 @@ import (
 	"sync"
 	"testing"
 
-	"fiatless/internal/chainsync/provisioning"
-	chainsolana "fiatless/internal/chainsync/solana"
-	solanaruntime "fiatless/internal/chainsync/solana/runtime"
-	"fiatless/internal/chainsync/solana/solanatest"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
+	solanaruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/solana/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/solana/solanatest"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	solanago "github.com/gagliardetto/solana-go"
 	solanarpc "github.com/gagliardetto/solana-go/rpc"

@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	"fiatless/internal/apiauth"
+	"github.com/devforth/fiatless/application/backend/internal/apiauth"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/sethvargo/go-envconfig"

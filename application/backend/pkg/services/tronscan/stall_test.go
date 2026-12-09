@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 )
 
 // A 256 MiB transactions page needs some 8.5 MB/s to arrive in a fixed 30 s: one still arriving is read, and one

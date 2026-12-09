@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/apiauth"
-	"fiatless/internal/routes"
+	"github.com/devforth/fiatless/application/backend/internal/apiauth"
+	"github.com/devforth/fiatless/application/backend/internal/routes"
 )
 
 // The readiness tests read each check's detail, as an operator's admin:metrics key does.

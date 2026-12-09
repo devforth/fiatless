@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	assetidentity "fiatless/internal/assets"
-	"fiatless/internal/chainsync/provisioning"
-	chainsolana "fiatless/internal/chainsync/solana"
-	solanaassets "fiatless/internal/chainsync/solana/runtimeassets"
-	"fiatless/internal/ledger"
-	"fiatless/internal/models"
+	assetidentity "github.com/devforth/fiatless/application/backend/internal/assets"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
+	solanaassets "github.com/devforth/fiatless/application/backend/internal/chainsync/solana/runtimeassets"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 
 	solanago "github.com/gagliardetto/solana-go"
 	"github.com/google/uuid"

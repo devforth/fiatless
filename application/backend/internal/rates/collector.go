@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"fiatless/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

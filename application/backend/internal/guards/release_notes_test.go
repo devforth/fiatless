@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // The v1 baseline: the releases page names it and every versioned migration after it.

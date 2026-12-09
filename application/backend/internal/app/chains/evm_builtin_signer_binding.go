@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"sort"
 
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/pkg/utils"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/pkg/utils"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

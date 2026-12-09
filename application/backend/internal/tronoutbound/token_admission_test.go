@@ -5,11 +5,11 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/assets"
-	"fiatless/internal/chainsync/provisioning"
-	tronruntimeassets "fiatless/internal/chainsync/tron/runtimeassets"
-	"fiatless/internal/ledger"
-	tronaddress "fiatless/pkg/blockchains/tron/address"
+	"github.com/devforth/fiatless/application/backend/internal/assets"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	tronruntimeassets "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtimeassets"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
 
 	"github.com/google/uuid"
 )

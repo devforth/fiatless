@@ -3,8 +3,8 @@ package repositories_test
 import (
 	"testing"
 
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // The filter is <> 'fee', not = 'balance_delta': Bitcoin has other kinds an allowlist would drop.

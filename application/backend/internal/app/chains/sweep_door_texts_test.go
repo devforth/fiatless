@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/constants"
-	"fiatless/internal/models"
-	"fiatless/internal/sweeps"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/sweeps"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 const tronSweepTestReference = "0x2b6653dc"

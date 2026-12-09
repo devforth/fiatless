@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // After app.New the log package writes through slog at INFO: a start that fails must still say ERROR, as a JSON

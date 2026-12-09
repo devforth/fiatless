@@ -13,7 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"gorm.io/gorm"
 
-	"fiatless/internal/migrate"
+	"github.com/devforth/fiatless/application/backend/internal/migrate"
 )
 
 // The schema as a deploy's fiatless migrate builds it, less the runner's bookkeeping: tests write their own version

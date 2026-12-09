@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strconv"
 
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

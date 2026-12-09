@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"fiatless/internal/quarantine"
+	"github.com/devforth/fiatless/application/backend/internal/quarantine"
 
 	"github.com/google/uuid"
 )

@@ -10,10 +10,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"fiatless/internal/applog"
-	chainsolana "fiatless/internal/chainsync/solana"
-	"fiatless/internal/outbound"
-	"fiatless/internal/treasurycustody"
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
 	"github.com/gagliardetto/solana-go"
 	"github.com/google/uuid"

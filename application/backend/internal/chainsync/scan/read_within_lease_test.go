@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
 )
 
 // A block whose read takes this long, unless the read's context ends first.

@@ -7,7 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // TREASURY-LIVE-BALANCE (owner 11-24): a deposit confirmed above the reading shows at once, marked verifying, and never

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
 )
 
 // Answers this many pages a reading, then holds until the reading's deadline cuts it: a slow node over a large treasury.

@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"fiatless/internal/dbclock"
-	"fiatless/internal/models"
-	"fiatless/internal/outbound"
-	"fiatless/internal/quarantine"
+	"github.com/devforth/fiatless/application/backend/internal/dbclock"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/quarantine"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

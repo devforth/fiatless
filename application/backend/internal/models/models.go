@@ -3,7 +3,7 @@ package models
 import (
 	"time"
 
-	"fiatless/pkg/blockchains/kernel"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/kernel"
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"

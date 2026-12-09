@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/bitcoinutxo"
-	chainbitcoin "fiatless/internal/chainsync/bitcoin"
-	"fiatless/internal/testutil"
-	"fiatless/internal/treasurycustody"
+	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
+	chainbitcoin "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
 	"github.com/btcsuite/btcd/wire/v2"
 	"github.com/google/uuid"

@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"time"
 
-	"fiatless/internal/ledger"
-	"fiatless/internal/models"
-	"fiatless/internal/quarantine"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/quarantine"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

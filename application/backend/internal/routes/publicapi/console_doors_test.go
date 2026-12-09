@@ -8,7 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // One door through HTTP: its answer, a refusal as 409 with its code, a request without the console's row as 400 and an

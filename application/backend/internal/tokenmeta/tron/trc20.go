@@ -9,12 +9,12 @@ import (
 
 	"google.golang.org/grpc"
 
-	"fiatless/internal/assets"
-	"fiatless/internal/models"
-	"fiatless/internal/tokenmeta"
-	"fiatless/pkg/blockchains/tron/address"
-	api "fiatless/pkg/proto/tron/api"
-	core "fiatless/pkg/proto/tron/core"
+	"github.com/devforth/fiatless/application/backend/internal/assets"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/tokenmeta"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
+	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
+	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 )
 
 type ConstantCaller interface {

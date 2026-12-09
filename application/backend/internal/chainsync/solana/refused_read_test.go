@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"testing"
 
-	"fiatless/internal/chainsync/scan/scantest"
-	solanaclient "fiatless/pkg/blockchains/solana/client"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan/scantest"
+	solanaclient "github.com/devforth/fiatless/application/backend/pkg/blockchains/solana/client"
 
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
 	"github.com/gagliardetto/solana-go/rpc/jsonrpc"

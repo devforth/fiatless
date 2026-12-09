@@ -4,8 +4,8 @@ import (
 	"encoding/hex"
 	"testing"
 
-	"fiatless/internal/bitcoinutxo"
-	btcaddress "fiatless/pkg/blockchains/bitcoin/address"
+	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
+	btcaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/bitcoin/address"
 
 	"github.com/btcsuite/btcd/btcec/v2"
 )

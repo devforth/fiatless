@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/ops"
-	"fiatless/internal/outbound"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"gorm.io/gorm"
 )

@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/ledger"
-	"fiatless/internal/rates"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/rates"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"

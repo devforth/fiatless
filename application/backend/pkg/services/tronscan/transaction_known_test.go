@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 )
 
 const knownTxID = "7be3bd1a1ebc44a9439d07198b449b9dcdf1512ba20a3b26fbc78b80977c0f01"

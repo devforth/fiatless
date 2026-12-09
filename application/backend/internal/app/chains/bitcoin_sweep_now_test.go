@@ -7,10 +7,10 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/bitcoinoutbound"
-	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
-	"fiatless/internal/config"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/bitcoinoutbound"
+	bitcoinruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // What the network page and the merchant API read from the composed lane: Sweep now for this network only,

@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/testutil"
-	tronwallet "fiatless/pkg/blockchains/tron/wallet"
-	api "fiatless/pkg/proto/tron/api"
-	core "fiatless/pkg/proto/tron/core"
-	keywallet "fiatless/pkg/wallet"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	tronwallet "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/wallet"
+	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
+	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
+	keywallet "github.com/devforth/fiatless/application/backend/pkg/wallet"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

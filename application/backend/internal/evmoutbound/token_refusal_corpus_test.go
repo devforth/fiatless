@@ -5,8 +5,8 @@ import (
 	"math/big"
 	"testing"
 
-	"fiatless/internal/pilotcorpus"
-	"fiatless/internal/treasurycustody"
+	"github.com/devforth/fiatless/application/backend/internal/pilotcorpus"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"

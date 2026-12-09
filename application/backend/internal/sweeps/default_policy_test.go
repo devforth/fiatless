@@ -3,7 +3,7 @@ package sweeps
 import (
 	"testing"
 
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 // Every named asset sweeps by itself at the controller's minimum, which the lane accepts; anything else waits.

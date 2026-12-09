@@ -7,11 +7,11 @@ import (
 	"net/netip"
 	"testing"
 
-	"fiatless/internal/repositories"
-	"fiatless/internal/routes"
-	"fiatless/internal/routes/publicapi"
-	"fiatless/internal/testutil"
-	"fiatless/internal/webhooks/destination"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/routes"
+	"github.com/devforth/fiatless/application/backend/internal/routes/publicapi"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/webhooks/destination"
 )
 
 const privateAddressesDoor = "/api/v1/admin/webhooks/private-addresses"

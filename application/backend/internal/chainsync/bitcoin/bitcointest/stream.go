@@ -5,7 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 )
 
 // Stream hands a getblock result held in memory to read, just inside its object, as StreamBlock does.

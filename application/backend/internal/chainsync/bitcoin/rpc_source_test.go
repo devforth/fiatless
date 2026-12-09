@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/bitcoin/bitcointest"
-	"fiatless/internal/chainsync/scan/scantest"
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/bitcointest"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan/scantest"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 
 	"github.com/google/uuid"
 )

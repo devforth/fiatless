@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"fiatless/internal/bitcoinutxo"
-	"fiatless/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"

@@ -1,6 +1,6 @@
 package server
 
-import "fiatless/internal/chainsync/scan"
+import "github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 
 // Each network's blocks as its last prune in this process found them (scan.Retained); none before its first run.
 func collectRetainedBlocks() []metricsSample {

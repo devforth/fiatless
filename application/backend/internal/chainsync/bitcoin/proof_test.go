@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/bitcoin/bitcointest"
-	"fiatless/internal/chainsync/scan"
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/bitcointest"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 
 	btcaddress "github.com/btcsuite/btcd/address/v2"
 	"github.com/btcsuite/btcd/chaincfg/v2"

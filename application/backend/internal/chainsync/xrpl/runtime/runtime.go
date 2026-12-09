@@ -7,12 +7,12 @@ import (
 	"strconv"
 	"time"
 
-	"fiatless/internal/chainsync/provisioning"
-	chainruntime "fiatless/internal/chainsync/runtime"
-	chainxrpl "fiatless/internal/chainsync/xrpl"
-	"fiatless/internal/chainsync/xrpl/runtimeassets"
-	"fiatless/internal/historybackfill"
-	historyxrpl "fiatless/internal/historybackfill/xrpl"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	chainruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/runtime"
+	chainxrpl "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl/runtimeassets"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	historyxrpl "github.com/devforth/fiatless/application/backend/internal/historybackfill/xrpl"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

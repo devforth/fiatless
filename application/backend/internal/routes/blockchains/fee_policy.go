@@ -8,14 +8,13 @@ import (
 	"net/http"
 	"strings"
 
-	"fiatless/internal/apiauth"
-	"fiatless/internal/apperr"
-	"fiatless/internal/chainsync/evm/runtimeconfig"
-	"fiatless/internal/evmoutbound"
-	"fiatless/internal/models"
-	"fiatless/internal/repositories"
-	"fiatless/internal/routes"
-	"fiatless/pkg/utils"
+	"github.com/devforth/fiatless/application/backend/internal/apiauth"
+	"github.com/devforth/fiatless/application/backend/internal/apperr"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
+	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/routes"
+	"github.com/devforth/fiatless/application/backend/pkg/utils"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -108,7 +107,7 @@ func (h *FeePolicyHandler) SetFeePolicy(w http.ResponseWriter, r *http.Request) 
 		if err != nil {
 			return apperr.E(apperr.Invalid, "invalid fee policy: "+err.Error(), err)
 		}
-		if valid && samePolicy(current.Policy, policy) {
+		if valid && evmoutbound.SamePolicy(current.Policy, policy) {
 			return apperr.E(apperr.Conflict, fmt.Sprintf("revision %d already sets these limits", latest), nil)
 		}
 		revision, err := evmoutbound.WritePolicyRevision(tx, blockchainID, latest, policy, operator, reason)
@@ -121,9 +120,9 @@ func (h *FeePolicyHandler) SetFeePolicy(w http.ResponseWriter, r *http.Request) 
 		response = feePolicyChange(blockchainID, revision, latest, policy)
 		var before map[string]any
 		if valid {
-			before = feePolicyAudit(current.Revision, current.Policy)
+			before = evmoutbound.PolicyAudit(current.Revision, current.Policy)
 		}
-		after := feePolicyAudit(revision, policy)
+		after := evmoutbound.PolicyAudit(revision, policy)
 		after["change_reason"] = reason
 		if err := repositories.RecordOperatorAudit(tx, operator, "fee_policy.configure", "blockchain",
 			blockchainID.String(), before, after); err != nil {
@@ -183,12 +182,6 @@ func ceilingsPolicy(gasLimit uint64, perGas, total string) (evmoutbound.NetworkP
 	return evmoutbound.WithEstimationDefaults(gasLimit, maximumFeePerGas, maximumTotalFee), nil
 }
 
-func samePolicy(left, right evmoutbound.NetworkPolicy) bool {
-	a, leftErr := evmoutbound.NetworkPolicyDigest(left, models.WithdrawalFeePolicyNormal)
-	b, rightErr := evmoutbound.NetworkPolicyDigest(right, models.WithdrawalFeePolicyNormal)
-	return leftErr == nil && rightErr == nil && a == b
-}
-
 func feePolicyChange(blockchainID uuid.UUID, revision, previous int64, policy evmoutbound.NetworkPolicy) FeePolicyChange {
 	return FeePolicyChange{
 		BlockchainID: blockchainID, Revision: revision, PreviousRevision: previous,
@@ -198,15 +191,5 @@ func feePolicyChange(blockchainID uuid.UUID, revision, previous int64, policy ev
 		MaximumFeePerGasAtomic: policy.MaximumFeePerGasAtomic.String(),
 		MaximumTotalFeeAtomic:  policy.MaximumTotalFeeAtomic.String(),
 		Status:                 "pending_restart",
-	}
-}
-
-func feePolicyAudit(revision int64, policy evmoutbound.NetworkPolicy) map[string]any {
-	return map[string]any{
-		"revision": revision, "gas_headroom_bps": policy.GasHeadroomBPS,
-		"base_fee_headroom_bps": policy.BaseFeeHeadroomBPS, "slow_fee_multiplier_bps": policy.SlowFeeMultiplierBPS,
-		"normal_fee_multiplier_bps": policy.NormalFeeMultiplierBPS, "fast_fee_multiplier_bps": policy.FastFeeMultiplierBPS,
-		"maximum_gas_limit": policy.MaximumGasLimit, "maximum_fee_per_gas_atomic": policy.MaximumFeePerGasAtomic.String(),
-		"maximum_total_fee_atomic": policy.MaximumTotalFeeAtomic.String(),
 	}
 }

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 // Base58 includes 'T', so only length separates Tron (34 chars) from Solana (35+).

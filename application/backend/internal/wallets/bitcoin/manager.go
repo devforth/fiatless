@@ -1,14 +1,14 @@
 package bitcoin
 
 import (
-	"fiatless/internal/constants"
-	"fiatless/internal/repositories"
-	"fiatless/internal/wallets/core"
-	"fiatless/pkg/blockchains/bitcoin/address"
-	"fiatless/pkg/blockchains/bitcoin/wallet"
-	"fiatless/pkg/blockchains/kernel"
-	"fiatless/pkg/utils"
-	wallet_types "fiatless/pkg/wallet"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/wallets/core"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/bitcoin/address"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/bitcoin/wallet"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/kernel"
+	"github.com/devforth/fiatless/application/backend/pkg/utils"
+	wallet_types "github.com/devforth/fiatless/application/backend/pkg/wallet"
 )
 
 type WalletManager struct {

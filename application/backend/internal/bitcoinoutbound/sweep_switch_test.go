@@ -14,11 +14,11 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/apiauth"
-	"fiatless/internal/reqctx"
-	"fiatless/internal/routes"
-	"fiatless/internal/routes/sweeps"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/apiauth"
+	"github.com/devforth/fiatless/application/backend/internal/reqctx"
+	"github.com/devforth/fiatless/application/backend/internal/routes"
+	"github.com/devforth/fiatless/application/backend/internal/routes/sweeps"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // What app/chains' bitcoinSweepOpener does: the console's Sweep now, past the switch.

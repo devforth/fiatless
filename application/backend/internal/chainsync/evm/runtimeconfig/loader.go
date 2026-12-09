@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 
-	"fiatless/internal/chainsync/evm/runtimeassets"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeassets"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

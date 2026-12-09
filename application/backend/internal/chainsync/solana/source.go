@@ -15,10 +15,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"fiatless/internal/chainsync/scan"
-	solanaclient "fiatless/pkg/blockchains/solana/client"
-	"fiatless/pkg/chainhash"
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	solanaclient "github.com/devforth/fiatless/application/backend/pkg/blockchains/solana/client"
+	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 
 	solanago "github.com/gagliardetto/solana-go"
 	solanarpc "github.com/gagliardetto/solana-go/rpc"

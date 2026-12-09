@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/chainsync/scan"
-	trongrpc "fiatless/pkg/blockchains/tron/client/grpc"
-	"fiatless/pkg/grpcclient"
-	"fiatless/pkg/httpclient"
-	api "fiatless/pkg/proto/tron/api"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	trongrpc "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/grpc"
+	"github.com/devforth/fiatless/application/backend/pkg/grpcclient"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
+	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/encoding/protowire"

@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"sort"
 
-	"fiatless/internal/ledger"
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/chainsync/scan/scantest"
-	chainsolana "fiatless/internal/chainsync/solana"
-	solanaruntime "fiatless/internal/chainsync/solana/runtime"
-	"fiatless/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan/scantest"
+	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
+	solanaruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/solana/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/config"
 
 	solanago "github.com/gagliardetto/solana-go"
 )

@@ -8,8 +8,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/sweeps"
-	"fiatless/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/sweeps"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
 )
 
 // A family's sweep instance and planner compose wherever its chain does; a network's Auto sweep row is the only

@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"math/big"
 
-	chainevm "fiatless/internal/chainsync/evm"
-	"fiatless/internal/historybackfill"
-	"fiatless/internal/ledger"
+	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"

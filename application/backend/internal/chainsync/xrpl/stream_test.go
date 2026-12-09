@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 )
 
 func readAnswer(t *testing.T, source *Source, answer string) ([]Observation, error) {

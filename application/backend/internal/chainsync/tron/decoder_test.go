@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/models"
-	tronaddress "fiatless/pkg/blockchains/tron/address"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
 
 	"github.com/google/uuid"
 )

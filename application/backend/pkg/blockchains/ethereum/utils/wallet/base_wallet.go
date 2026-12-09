@@ -2,7 +2,7 @@ package wallet
 
 import (
 	"crypto/ecdsa"
-	"fiatless/pkg/blockchains/ethereum/utils/address"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/address"
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/core/types"

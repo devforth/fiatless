@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // last_error_code is a closed enum in the spec: every code the worker and the store write is one of it, and each is

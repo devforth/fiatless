@@ -4,7 +4,7 @@ import (
 	"context"
 	"strconv"
 
-	shared "fiatless/internal/chainsync/provisioning"
+	shared "github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

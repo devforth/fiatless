@@ -22,8 +22,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/testutil"
-	"fiatless/internal/webhooks"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/webhooks"
 )
 
 // A delivery its endpoint's expired certificate refuses reads endpoint_unreachable; the log names the certificate,

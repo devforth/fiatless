@@ -4,7 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 
-	chainsolana "fiatless/internal/chainsync/solana"
+	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
 
 	bin "github.com/gagliardetto/binary"
 	"github.com/gagliardetto/solana-go"

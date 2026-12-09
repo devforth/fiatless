@@ -15,9 +15,9 @@ import (
 	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
 
-	"fiatless/internal/bitcoinutxo"
-	chainbitcoin "fiatless/internal/chainsync/bitcoin"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
+	chainbitcoin "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // Answers as told and keeps every wire it was handed.

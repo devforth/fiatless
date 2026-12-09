@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"fiatless/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 )
 
 // A zero value is valid and yields no event.

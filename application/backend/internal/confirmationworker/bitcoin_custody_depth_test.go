@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/routes/publicapi"
-	"fiatless/internal/testutil"
-	"fiatless/internal/treasurycustody"
+	"github.com/devforth/fiatless/application/backend/internal/routes/publicapi"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"

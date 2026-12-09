@@ -15,15 +15,15 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
 
-	chaintron "fiatless/internal/chainsync/tron"
-	tronruntime "fiatless/internal/chainsync/tron/runtime"
-	"fiatless/internal/constants"
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
-	"fiatless/internal/tronoutbound"
-	tronaddress "fiatless/pkg/blockchains/tron/address"
-	"fiatless/pkg/proto/tron/api"
-	"fiatless/pkg/proto/tron/core"
+	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
+	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/tronoutbound"
+	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
+	"github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
+	"github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 )
 
 const (

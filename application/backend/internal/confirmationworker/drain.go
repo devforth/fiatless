@@ -8,7 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
 )
 
 var ErrInvalidDrainConfiguration = errors.New("invalid confirmation drain configuration")

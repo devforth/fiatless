@@ -7,9 +7,9 @@ import (
 	"math/big"
 	"strings"
 
-	chainevm "fiatless/internal/chainsync/evm"
-	"fiatless/internal/evmoutbound"
-	"fiatless/internal/models"
+	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
+	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"

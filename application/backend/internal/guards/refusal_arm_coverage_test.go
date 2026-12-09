@@ -12,7 +12,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // Measures reach, not assertion. Blind spot: a deferred trigger's refusal returned at COMMIT by

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // AdminForth builds its SELECT from these declarations, and nothing else checks them against the schema.

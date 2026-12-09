@@ -10,10 +10,10 @@ import (
 	"sort"
 	"strings"
 
-	"fiatless/internal/chainsync/scan"
-	"fiatless/internal/ledger"
-	"fiatless/internal/models"
-	"fiatless/pkg/chainhash"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
 
 	solanago "github.com/gagliardetto/solana-go"
 	"github.com/google/uuid"

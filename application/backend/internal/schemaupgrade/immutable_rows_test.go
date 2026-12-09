@@ -9,7 +9,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // One function raises every append-only or immutable table's refusal, each trigger passing its own text.

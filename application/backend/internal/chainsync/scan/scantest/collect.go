@@ -4,7 +4,7 @@ package scantest
 import (
 	"context"
 
-	"fiatless/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 )
 
 // Collect reads a whole block into memory, as no production caller may.

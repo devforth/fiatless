@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/assets"
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/models"
-	"fiatless/internal/tokenmeta"
+	"github.com/devforth/fiatless/application/backend/internal/assets"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/tokenmeta"
 )
 
 const usdcDevnet = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"

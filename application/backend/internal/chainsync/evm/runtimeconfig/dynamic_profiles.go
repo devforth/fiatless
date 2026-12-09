@@ -15,7 +15,7 @@ import (
 	"slices"
 	"strings"
 
-	"fiatless/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 )
 
 const DynamicEVMSchemaVersion = 1

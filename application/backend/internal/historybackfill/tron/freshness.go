@@ -7,10 +7,10 @@ import (
 
 	"google.golang.org/grpc"
 
-	"fiatless/internal/historybackfill"
-	tronaddress "fiatless/pkg/blockchains/tron/address"
-	api "fiatless/pkg/proto/tron/api"
-	core "fiatless/pkg/proto/tron/core"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
+	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
+	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 )
 
 type AccountReader interface {

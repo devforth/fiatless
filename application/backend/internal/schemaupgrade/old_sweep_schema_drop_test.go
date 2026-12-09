@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // Every payout names the merchant's reference, as the schema enforces it; a sweep and a gas top-up name none.

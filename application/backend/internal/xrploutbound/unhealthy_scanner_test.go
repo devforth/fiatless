@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	chainxrpl "fiatless/internal/chainsync/xrpl"
-	"fiatless/internal/testutil"
+	chainxrpl "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

@@ -6,7 +6,7 @@ import (
 	"os"
 	"sync/atomic"
 
-	"fiatless/internal/terminalsafe"
+	"github.com/devforth/fiatless/application/backend/internal/terminalsafe"
 )
 
 var current atomic.Pointer[slog.Logger]

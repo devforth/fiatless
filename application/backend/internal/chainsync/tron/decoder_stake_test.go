@@ -3,7 +3,7 @@ package tron
 import (
 	"testing"
 
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 func TestDecodeFreezeDebitsTheStakerAsABalanceDelta(t *testing.T) {

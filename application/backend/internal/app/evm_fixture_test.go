@@ -12,8 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"fiatless/internal/chainsync/evm/runtimeconfig"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"

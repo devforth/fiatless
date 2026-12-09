@@ -10,10 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"fiatless/internal/apperr"
-	"fiatless/internal/config"
-	"fiatless/internal/repositories"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/apperr"
+	evmprovisioning "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -27,7 +28,7 @@ func stageDirectly(t *testing.T, db *gorm.DB, chainID int64) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := provisionDynamicEVM(context.Background(), db, prepared, "operator:test"); err != nil {
+	if err := evmprovisioning.StageDynamic(context.Background(), db, prepared.DynamicNetwork, "operator:test"); err != nil {
 		t.Fatalf("stage eip155:%d: %v", chainID, err)
 	}
 }
@@ -104,16 +105,7 @@ func TestConcurrentStagingsCannotBothTakeTheLastPlace(t *testing.T) {
 	// The first staging has taken the last place and not committed yet.
 	holder := db.Begin()
 	t.Cleanup(func() { holder.Rollback() })
-	execOwner(t, holder, "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", dynamicEVMStagingLock)
-	repos := repositories.NewRepositories(holder)
-	ctx := context.Background()
-	if err := ensureExactCoin(ctx, repos, last.coin); err != nil {
-		t.Fatal(err)
-	}
-	if err := ensureExactChain(ctx, repos, last.chain); err != nil {
-		t.Fatal(err)
-	}
-	if err := ensureExactBlockchain(ctx, repos, last.blockchain); err != nil {
+	if err := evmprovisioning.StageDynamic(context.Background(), holder, last.DynamicNetwork, "operator:test"); err != nil {
 		t.Fatal(err)
 	}
 

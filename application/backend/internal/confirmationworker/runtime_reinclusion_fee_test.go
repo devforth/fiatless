@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	evmruntime "fiatless/internal/chainsync/evm/runtime"
-	tronruntime "fiatless/internal/chainsync/tron/runtime"
-	"fiatless/internal/confirmationworker"
-	"fiatless/internal/evmoutbound"
-	"fiatless/internal/testutil"
-	"fiatless/pkg/blockchains/ethereum/utils/wallet"
+	evmruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtime"
+	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
+	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/wallet"
 
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"

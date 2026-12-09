@@ -3,7 +3,7 @@ package outbound
 import (
 	"fmt"
 
-	"fiatless/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

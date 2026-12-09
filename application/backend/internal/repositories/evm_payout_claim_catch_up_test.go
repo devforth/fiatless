@@ -13,7 +13,7 @@ import (
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
 
-	"fiatless/internal/evmoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
 )
 
 // Puts the checkpoint behind once, at the payout gate's pending-nonce read, after the treasury was read.

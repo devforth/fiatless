@@ -3,7 +3,7 @@ package xrploutbound
 import (
 	"testing"
 
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 // Pinned bytes: a library bump that changes one byte a node receives, or the hash the ledger keys on, fails here.

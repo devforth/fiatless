@@ -8,7 +8,7 @@ import (
 	btcaddress "github.com/btcsuite/btcd/address/v2"
 	"github.com/btcsuite/btcd/chaincfg/v2"
 
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 // Codex F05: the contract refuses known burn addresses, not only each family's all-zero one: Solana's incinerator,

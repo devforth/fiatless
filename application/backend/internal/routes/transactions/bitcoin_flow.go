@@ -6,10 +6,10 @@ import (
 	"net/http"
 	"time"
 
-	"fiatless/internal/apperr"
-	"fiatless/internal/chainsync/bitcoin"
-	"fiatless/internal/routes"
-	"fiatless/pkg/utils"
+	"github.com/devforth/fiatless/application/backend/internal/apperr"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
+	"github.com/devforth/fiatless/application/backend/internal/routes"
+	"github.com/devforth/fiatless/application/backend/pkg/utils"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

@@ -7,7 +7,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // One payout.broadcast, the lifecycle trigger's, however often a lost commit acknowledgement replays it: getPayout's

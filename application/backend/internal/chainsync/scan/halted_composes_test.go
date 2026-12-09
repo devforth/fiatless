@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"fiatless/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 // A testnet reset leaves the network halted with the reset node's lower head as its observed head (XRPL Testnet on

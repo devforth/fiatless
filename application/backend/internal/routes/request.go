@@ -11,7 +11,7 @@ import (
 	"reflect"
 	"strings"
 
-	"fiatless/internal/apperr"
+	"github.com/devforth/fiatless/application/backend/internal/apperr"
 )
 
 func invalidBody(cause error) error {

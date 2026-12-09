@@ -3,9 +3,9 @@ package tron
 import (
 	"context"
 
-	trongrpc "fiatless/pkg/blockchains/tron/client/grpc"
-	api "fiatless/pkg/proto/tron/api"
-	core "fiatless/pkg/proto/tron/core"
+	trongrpc "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/grpc"
+	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
+	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 )
 
 // Uses the error-returning calls: a swallowed RPC error looks exactly like an empty block.

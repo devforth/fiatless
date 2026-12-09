@@ -10,7 +10,7 @@ import (
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 
-	"fiatless/internal/reqctx"
+	"github.com/devforth/fiatless/application/backend/internal/reqctx"
 )
 
 type Store struct {

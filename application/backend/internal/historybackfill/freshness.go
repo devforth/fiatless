@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"fiatless/internal/dbclock"
+	"github.com/devforth/fiatless/application/backend/internal/dbclock"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

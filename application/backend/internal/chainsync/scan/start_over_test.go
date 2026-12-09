@@ -6,8 +6,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"fiatless/internal/models"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // A network started over has no checkpoint: its next start anchors at the node's head as a first start does, never at

@@ -6,13 +6,14 @@ import (
 	"os"
 	"testing"
 
-	"fiatless/internal/chainsync/evm/provisioning"
-	"fiatless/internal/chainsync/evm/runtimeconfig"
-	chainprovisioning "fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/constants"
-	"fiatless/internal/models"
-	"fiatless/internal/repositories"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/builtins"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
+	chainprovisioning "github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"gorm.io/gorm"
 )
@@ -31,7 +32,7 @@ func TestMain(m *testing.M) {
 func seededDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
-	if err := constants.InitDatabaseData(context.Background(), repositories.NewRepositories(db)); err != nil {
+	if err := builtins.Seed(context.Background(), repositories.NewRepositories(db)); err != nil {
 		t.Fatalf("init reference data: %v", err)
 	}
 	return db

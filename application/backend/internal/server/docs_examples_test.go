@@ -26,18 +26,19 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"fiatless/internal/app"
-	bitcoinruntime "fiatless/internal/chainsync/bitcoin/runtime"
-	"fiatless/internal/chainsync/provisioning"
-	"fiatless/internal/config"
-	"fiatless/internal/constants"
-	"fiatless/internal/models"
-	"fiatless/internal/repositories"
-	"fiatless/internal/routes/publicapi"
-	"fiatless/internal/testutil"
-	bitcoinwallets "fiatless/internal/wallets/bitcoin"
-	btcaddress "fiatless/pkg/blockchains/bitcoin/address"
-	bipwallet "fiatless/pkg/wallet"
+	"github.com/devforth/fiatless/application/backend/internal/app"
+	"github.com/devforth/fiatless/application/backend/internal/builtins"
+	bitcoinruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/routes/publicapi"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	bitcoinwallets "github.com/devforth/fiatless/application/backend/internal/wallets/bitcoin"
+	btcaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/bitcoin/address"
+	bipwallet "github.com/devforth/fiatless/application/backend/pkg/wallet"
 )
 
 // Pages whose run blocks execute, relative to this package; the site's pages join the fixture here.
@@ -666,7 +667,7 @@ func startDocsInstall(t *testing.T) docsInstall {
 	ownerDB := testutil.NewPostgresDB(t)
 	network := constants.GetBitcoinBlockchainID(models.BitcoinSignet)
 	// The production seeders with the Bitcoin runtime's provisioning values, so pages show a real install.
-	if err := constants.InitDatabaseData(ctx, repositories.NewRepositories(ownerDB)); err != nil {
+	if err := builtins.Seed(ctx, repositories.NewRepositories(ownerDB)); err != nil {
 		t.Fatalf("seed the network catalog: %v", err)
 	}
 	if err := provisioning.Seed(ctx, ownerDB, []provisioning.Network{{

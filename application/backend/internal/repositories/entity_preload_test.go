@@ -4,10 +4,11 @@ import (
 	"context"
 	"testing"
 
-	"fiatless/internal/constants"
-	"fiatless/internal/models"
-	"fiatless/internal/repositories"
-	"fiatless/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/builtins"
+	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 )
@@ -19,7 +20,7 @@ func TestEntityReadsPreloadParents(t *testing.T) {
 	repos := repositories.NewRepositories(db)
 	ctx := context.Background()
 
-	if err := constants.InitDatabaseData(ctx, repos); err != nil {
+	if err := builtins.Seed(ctx, repos); err != nil {
 		t.Fatalf("seed reference data: %v", err)
 	}
 	ethMainnet := uuid.MustParse(constants.EthereumMainnetBlockchainID)
