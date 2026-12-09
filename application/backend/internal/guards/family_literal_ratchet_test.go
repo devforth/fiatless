@@ -25,6 +25,7 @@ var familyName = regexp.MustCompile(`^(?:evm|tron|bitcoin|solana|xrpl|ethereum)`
 // generated code and test support.
 var familyOwnedDirs = []string{
 	"internal/app/chains", "internal/pilotcorpus", "internal/testutil", "pkg/proto", "pkg/services",
+	"internal/chainsync/canonical/canonicaltest", "internal/repositories/repositoriestest",
 }
 
 // Today's family literals per shared production Go file and per shared SQL function. A rule for one family enters

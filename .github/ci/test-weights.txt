@@ -25,7 +25,7 @@
 28 github.com/devforth/fiatless/application/backend/internal/webhooks
 25 github.com/devforth/fiatless/application/backend/internal/chainsync/solana/runtime
 23 github.com/devforth/fiatless/application/backend/internal/routes/blockchains
-20 github.com/devforth/fiatless/application/backend/internal/schemaupgrade
+20 github.com/devforth/fiatless/application/backend/internal/schemarules
 17 github.com/devforth/fiatless/application/backend/internal/routes/coins
 17 github.com/devforth/fiatless/application/backend/internal/chainsync/runtime
 16 github.com/devforth/fiatless/application/backend/internal/chainsync/solana
