@@ -133,9 +133,10 @@ rename or a squash keeps them. The reservation guards raise
 ## The schema
 
 `fiatless migrate` builds the schema from `application/backend/migrations`, as the schema owner: a deploy runs it
-as its migrate job, and the suite's template is built by it too. It refuses a server older than PostgreSQL 19 before
-it applies anything, and the api refuses one at its start (`migrate.ServerFloor`, SQLSTATE `0A000`); the baseline's
-own check still says 18, as it was applied. The directory has two layers.
+as its migrate job, and the suite's template is built by it too. Like the api, it connects only with
+`sslmode=verify-full` or over a unix socket. It refuses a server older than PostgreSQL 19 before it applies anything,
+and the api refuses one at its start (`migrate.ServerFloor`, SQLSTATE `0A000`); the baseline's own check still says
+18, as it was applied. The directory has two layers.
 
 - **Versioned migrations** hold the tables, columns, indexes, constraints, grants and data:
   `<version>_<name>.up.sql` and its `.down.sql`. Version 208 is the v1 baseline. An applied version never
@@ -146,22 +147,24 @@ own check still says 18, as it was applied. The directory has two layers.
   and a time is `timestamptz`; a CHECK is named `ck_<table>_<rule>` and a foreign key `fk_<table>_<target>`, so
   a refusal says which rule it broke. `internal/guards` fails on a varchar, a naive or sized time, or a name
   PostgreSQL chose.
-- **Definitions** hold every function, view and trigger, one file each, named for the object in lower case:
-  `definitions/functions/<name>.sql` (every overload of the name), `definitions/views/<name>.sql` and
-  `definitions/triggers/<name>.sql`. After the versioned step, `fiatless migrate` applies each definition whose
-  file changed or whose object is gone, functions first, and drops one no longer shipped; `schema_definitions`
-  records what it applied. A file holds no transaction control, a function or view is `CREATE OR REPLACE`, and a
-  trigger is dropped before its file runs. The api compares `schema_definitions` with the definitions it ships, name and
-  checksum: one missing or of another text fails `/readyz` and refuses the api's start, naming it, unless the schema's
-  version is newer than the api's (a rollback, whose newer definitions serve it); one it does not ship is named and
-  allowed. Grants and comments on the object belong in its file: before a changed
-  function or view file runs, `fiatless migrate` clears the ones an earlier file gave it, as `CREATE OR REPLACE` would
-  keep them.
+- **Definitions** hold every function and view, one file each, named for the object in lower case:
+  `definitions/functions/<name>.sql` (every overload of the name, then every trigger that runs it) and
+  `definitions/views/<name>.sql`. After the versioned step, `fiatless migrate` applies each definition whose file
+  changed or whose object or one of its triggers is gone, functions first, each file in one transaction, and drops
+  one no longer shipped, its triggers with it; `schema_definitions` records what it applied. A file holds no
+  transaction control, a function or view is `CREATE OR REPLACE` and a trigger `CREATE OR REPLACE TRIGGER`, so a
+  changed file replaces its trigger in place; a constraint trigger, which PostgreSQL cannot replace, is dropped on
+  the line before its `CREATE` (definitions/README.md, "Triggers"). The api compares `schema_definitions` with the
+  definitions it ships, name and checksum: one missing or of another text fails `/readyz` and refuses the api's
+  start, naming it, unless the schema's version is newer than the api's (a rollback, whose newer definitions serve
+  it); one it does not ship is named and allowed. Grants and comments on the object belong in its file: before a
+  changed function or view file runs, `fiatless migrate` clears the ones an earlier file gave it, as
+  `CREATE OR REPLACE` would keep them.
 
-Each definition opens with a header of three fields, `-- Rule:`, `-- Mechanism:` and `-- Without it:`, and its
-`COMMENT ON` carries the same text into the catalog, so `\df+` shows it. Every function sets
-`search_path TO 'pg_catalog', 'public'` and names the schema's tables, views and functions `public.<name>`, and a
-body is quoted `$$`. `application/backend/migrations/definitions/README.md` lists the mechanisms a header names,
+Each function, view and trigger opens with a header of three fields, `-- Rule:`, `-- Mechanism:` and
+`-- Without it:`, and its `COMMENT ON` carries the same text into the catalog, so `\df+` shows it. Every function
+sets `search_path TO 'pg_catalog', 'public'` and names the schema's tables, views and functions `public.<name>`, and
+a body is quoted `$$`. `application/backend/migrations/definitions/README.md` lists the mechanisms a header names,
 the verbs a function's name starts with, the planner settings some functions carry and why, and the schema's known
 design debt; `internal/guards` fails on a missing or mismatched header, another search path or an unqualified name.
 
@@ -169,13 +172,15 @@ Put a rule in a trigger only where Go cannot hold it: against a race between wri
 such as the console, psql or the previous release's binary running beside the new schema during a deploy.
 Everything else is Go, with a test.
 
-To change a function, view or trigger, edit its file. The previous release's binary runs beside the new schema
-until the deploy ends, so a changed definition must still serve it: a column lands in a migration before a
-definition reads it, and a function whose signature changes drops its old signature in its own file, since
-`CREATE OR REPLACE` with new arguments makes a second function.
+To change a function, view or trigger, edit its file; a trigger's is its function's, and deleting a trigger there
+drops it. The previous release's binary runs beside the new schema until the deploy ends, so a changed definition
+must still serve it: a column lands in a migration before a definition reads it, and a function whose signature
+changes drops its old signature in its own file, since `CREATE OR REPLACE` with new arguments makes a second
+function.
 
 `scripts/migrations/prove-reversible.sh application/backend/migrations` proves the versioned layer: a fresh up,
 a full down, an up again and a down and up of the last version, each compared by `pg_dump`. Given the previous
-release's directory (`git archive <tag> application/backend/migrations`) as a second argument, it also rolls
-back to that release, applies its definitions and compares with a fresh install of it. Answer a question about
-the schema from `pg_catalog` on a database `fiatless migrate` built, never from the files.
+release's directory (`git archive <tag> application/backend/migrations`) as a second argument and its `fiatless`
+binary as a third, it also rolls back to that release, applies its definitions with its binary, as a rollback runs
+its image's, and compares with a fresh install of it. Answer a question about the schema from `pg_catalog` on a
+database `fiatless migrate` built, never from the files.

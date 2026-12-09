@@ -32,3 +32,15 @@ COMMENT ON FUNCTION public.validate_chain_block_confirmation_links() IS
 
 REVOKE ALL ON FUNCTION public.validate_chain_block_confirmation_links() FROM PUBLIC;
 GRANT ALL ON FUNCTION public.validate_chain_block_confirmation_links() TO fiatless_runtime;
+
+-- Rule: a block stops being canonical only once no confirming or confirmed transaction it includes is left.
+-- Mechanism: re-check only: AFTER UPDATE row trigger, deferred to commit, running
+--   validate_chain_block_confirmation_links.
+-- Without it: a confirmed transaction could point at a block a reorg took.
+DROP TRIGGER IF EXISTS chain_blocks_confirmation_links_guard ON public.chain_blocks;
+CREATE CONSTRAINT TRIGGER chain_blocks_confirmation_links_guard AFTER UPDATE ON public.chain_blocks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.validate_chain_block_confirmation_links();
+COMMENT ON TRIGGER chain_blocks_confirmation_links_guard ON public.chain_blocks IS
+    'Rule: a block stops being canonical only once no confirming or confirmed transaction it includes is left. '
+    'Mechanism: re-check only: AFTER UPDATE row trigger, deferred to commit, running '
+    'validate_chain_block_confirmation_links. Without it: a confirmed transaction could point at a block a reorg '
+    'took.';

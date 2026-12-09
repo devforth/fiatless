@@ -28,3 +28,36 @@ COMMENT ON FUNCTION public.recount_movements_of_changed_network() IS
     'Without it: movements would stay spelled or matched by the network''s old family.';
 
 REVOKE ALL ON FUNCTION public.recount_movements_of_changed_network() FROM PUBLIC;
+
+-- Rule: a network whose runtime identity or wallet root changes recounts its wallets' movements.
+-- Mechanism: kept total: AFTER UPDATE OF blockchain_id, namespace row trigger, when (((old.blockchain_id IS
+--   DISTINCT FROM new.blockchain_id) OR ((old.namespace)::text IS DISTINCT FROM (new.namespace)::text))), running
+--   recount_movements_of_changed_network.
+-- Without it: movements would stay spelled or matched by the network's old family.
+CREATE OR REPLACE TRIGGER chain_runtime_identities_recount_moved_wallet_movements AFTER UPDATE OF blockchain_id, namespace ON public.chain_runtime_identities FOR EACH ROW WHEN (((old.blockchain_id IS DISTINCT FROM new.blockchain_id) OR ((old.namespace)::text IS DISTINCT FROM (new.namespace)::text))) EXECUTE FUNCTION public.recount_movements_of_changed_network();
+COMMENT ON TRIGGER chain_runtime_identities_recount_moved_wallet_movements ON public.chain_runtime_identities IS
+    'Rule: a network whose runtime identity or wallet root changes recounts its wallets'' movements. Mechanism: '
+    'kept total: AFTER UPDATE OF blockchain_id, namespace row trigger, when (((old.blockchain_id IS DISTINCT FROM '
+    'new.blockchain_id) OR ((old.namespace)::text IS DISTINCT FROM (new.namespace)::text))), running '
+    'recount_movements_of_changed_network. Without it: movements would stay spelled or matched by the network''s '
+    'old family.';
+
+-- Rule: a network whose runtime identity or wallet root changes recounts its wallets' movements.
+-- Mechanism: kept total: AFTER INSERT or DELETE row trigger running recount_movements_of_changed_network.
+-- Without it: movements would stay spelled or matched by the network's old family.
+CREATE OR REPLACE TRIGGER chain_runtime_identities_recount_wallet_movements AFTER INSERT OR DELETE ON public.chain_runtime_identities FOR EACH ROW EXECUTE FUNCTION public.recount_movements_of_changed_network();
+COMMENT ON TRIGGER chain_runtime_identities_recount_wallet_movements ON public.chain_runtime_identities IS
+    'Rule: a network whose runtime identity or wallet root changes recounts its wallets'' movements. Mechanism: '
+    'kept total: AFTER INSERT or DELETE row trigger running recount_movements_of_changed_network. Without it: '
+    'movements would stay spelled or matched by the network''s old family.';
+
+-- Rule: a network whose runtime identity or wallet root changes recounts its wallets' movements.
+-- Mechanism: kept total: AFTER UPDATE OF blockchain_id row trigger, when ((old.blockchain_id IS DISTINCT FROM
+--   new.blockchain_id)), running recount_movements_of_changed_network.
+-- Without it: movements would stay spelled or matched by the network's old family.
+CREATE OR REPLACE TRIGGER wallet_meta_recount_wallet_movements AFTER UPDATE OF blockchain_id ON public.wallet_meta FOR EACH ROW WHEN ((old.blockchain_id IS DISTINCT FROM new.blockchain_id)) EXECUTE FUNCTION public.recount_movements_of_changed_network();
+COMMENT ON TRIGGER wallet_meta_recount_wallet_movements ON public.wallet_meta IS
+    'Rule: a network whose runtime identity or wallet root changes recounts its wallets'' movements. Mechanism: '
+    'kept total: AFTER UPDATE OF blockchain_id row trigger, when ((old.blockchain_id IS DISTINCT FROM '
+    'new.blockchain_id)), running recount_movements_of_changed_network. Without it: movements would stay spelled or'
+    ' matched by the network''s old family.';

@@ -64,8 +64,9 @@ docker cp "$root/application/deploy/bootstrap-db-roles.sh" "$run-pg:/tmp/bootstr
 docker exec -e FIATLESS_ALLOW_LOCAL_ROLE_BOOTSTRAP=true -e FIATLESS_SCHEMA_OWNER_PASSWORD="$password" \
     -e FIATLESS_RUNTIME_PASSWORD="$password" -e FIATLESS_ADMIN_PASSWORD="$password" -e POSTGRES_DB=fiatless \
     -e PGHOST=127.0.0.1 -e PGUSER=bootstrap -e PGPASSWORD="$password" "$run-pg" sh /tmp/bootstrap.sh >/dev/null
-docker run --rm --network "container:$run-pg" "$image" migrate \
-    -database="postgres://fiatless_schema_owner:$password@127.0.0.1:5432/fiatless?sslmode=disable" up >/dev/null
+docker run --rm --network "container:$run-pg" -v "$work/secrets:/run/secrets/fiatless_migrate:ro" "$image" migrate \
+    -database="postgres://fiatless_schema_owner:$password@localhost:5432/fiatless?sslmode=verify-full&sslrootcert=/run/secrets/fiatless_migrate/database-ca.pem" \
+    up >/dev/null
 
 start() {
     local name=$1 mode=$2 status logs

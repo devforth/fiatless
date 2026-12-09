@@ -75,11 +75,47 @@ func definitionComments(body string) []string {
 	return texts
 }
 
+var (
+	sectionStart = regexp.MustCompile(`(?m)^-- Rule: `)
+	createObject = regexp.MustCompile(`(?m)^(?:CREATE OR REPLACE (FUNCTION|VIEW) public\.|CREATE (?:OR REPLACE )?` +
+		`(?:CONSTRAINT )?(TRIGGER) )([a-z_][a-z0-9_]*)`)
+)
+
+// A file's objects, each from its header to the next: a function's overloads share one, each of its triggers has its own.
+func definitionSections(t *testing.T, path, body string) map[string]string {
+	t.Helper()
+	starts := sectionStart.FindAllStringIndex(body, -1)
+	if len(starts) == 0 || starts[0][0] != 0 {
+		t.Errorf("%s: open the file with its object's header", path)
+		return nil
+	}
+	sections := map[string]string{}
+	for i, start := range starts {
+		end := len(body)
+		if i+1 < len(starts) {
+			end = starts[i+1][0]
+		}
+		section := body[start[0]:end]
+		objects := map[string]bool{}
+		for _, made := range createObject.FindAllStringSubmatch(section, -1) {
+			objects[strings.ToLower(made[1]+made[2])+"s/"+made[3]] = true
+		}
+		if len(objects) != 1 {
+			t.Errorf("%s: header %d heads %d objects, want one: %v", path, i+1, len(objects), objects)
+			continue
+		}
+		for object := range objects {
+			sections[object] = section
+		}
+	}
+	return sections
+}
+
 // Every function, trigger and view states its rule, how the rule holds and what breaks without it, in its file and,
 // through its COMMENT ON, in the catalog (\df+, \d+): one text, so the schema map, psql and the file agree.
 func TestEveryDefinitionCarriesItsHeaderInItsFileAndTheCatalog(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join(testutil.MigrationsDir(t), "definitions", "*", "*.sql"))
-	if err != nil || len(files) < 300 {
+	if err != nil || len(files) < 190 {
 		t.Fatalf("found %d definition files (%v): the walk no longer sees the definitions", len(files), err)
 	}
 	headers := map[string]string{}
@@ -88,18 +124,25 @@ func TestEveryDefinitionCarriesItsHeaderInItsFileAndTheCatalog(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		header := definitionHeader(t, path, string(raw))
-		comments := definitionComments(string(raw))
-		if len(comments) == 0 {
-			t.Errorf("%s: no COMMENT ON carries its header into the catalog", path)
-		}
-		for _, comment := range comments {
-			if comment != header {
-				t.Errorf("%s: its COMMENT ON says\n%q\nbut its header says\n%q", path, comment, header)
+		for object, section := range definitionSections(t, path, string(raw)) {
+			header := definitionHeader(t, path, section)
+			comments := definitionComments(section)
+			if len(comments) == 0 {
+				t.Errorf("%s: no COMMENT ON carries %s's header into the catalog", path, object)
 			}
+			for _, comment := range comments {
+				if comment != header {
+					t.Errorf("%s: %s's COMMENT ON says\n%q\nbut its header says\n%q", path, object, comment, header)
+				}
+			}
+			if _, twice := headers[object]; twice {
+				t.Errorf("%s: %s has a header in another file too", path, object)
+			}
+			headers[object] = header
 		}
-		kind, file := filepath.Base(filepath.Dir(path)), filepath.Base(path)
-		headers[kind+"/"+strings.TrimSuffix(file, ".sql")] = header
+	}
+	if len(headers) < 400 {
+		t.Fatalf("read %d objects' headers: the sections no longer split as the files do", len(headers))
 	}
 
 	db := testutil.NewPostgresDB(t)
@@ -126,15 +169,88 @@ func TestEveryDefinitionCarriesItsHeaderInItsFileAndTheCatalog(t *testing.T) {
 	}
 	for object := range headers {
 		if !named[object] {
-			t.Errorf("definitions/%s.sql names nothing the catalog holds", object)
+			t.Errorf("%s has a header in a definition file, but the catalog holds no such object", object)
 		}
 	}
 	for _, object := range catalog {
 		if header, ok := headers[object.Object]; !ok {
-			t.Errorf("%s is in the catalog but no definition file is named for it", object.Object)
+			t.Errorf("%s is in the catalog but no definition file heads it", object.Object)
 		} else if object.Comment != header {
 			t.Errorf("%s: the catalog's comment\n%q\ndiffers from its file's header\n%q", object.Object,
 				object.Comment, header)
+		}
+	}
+}
+
+var triggerStatement = regexp.MustCompile(`(?ms)^(DROP TRIGGER IF EXISTS ([a-z_][a-z0-9_]*) ON public\.([a-z_][a-z0-9_]*);\n)?` +
+	`CREATE (OR REPLACE )?(CONSTRAINT )?TRIGGER ([a-z_][a-z0-9_]*)\s.*?\bON public\.([a-z_][a-z0-9_]*)\s.*?` +
+	`\bEXECUTE FUNCTION ([a-z_.]+)\(`)
+
+// A trigger lives in the file of the function it runs, and is replaced there in place when the file changes:
+// CREATE OR REPLACE TRIGGER, or, for a constraint trigger, which PostgreSQL cannot replace, a DROP just before its
+// CREATE in the same file. A trigger on a built-in function lives in the versioned migration that adds it.
+func TestEveryTriggerLivesInTheFileOfTheFunctionItRuns(t *testing.T) {
+	dir := testutil.MigrationsDir(t)
+	files, err := filepath.Glob(filepath.Join(dir, "definitions", "*", "*.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	homes := map[string]string{}
+	for _, path := range files {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		home := "public." + strings.TrimSuffix(filepath.Base(path), ".sql")
+		for _, made := range triggerStatement.FindAllStringSubmatch(string(raw), -1) {
+			dropped, constraint, name, table := made[1] != "", made[5] != "", made[6], made[7]
+			switch {
+			case filepath.Base(filepath.Dir(path)) != "functions" || made[8] != home:
+				t.Errorf("%s: trigger %s runs %s: move it to that function's file", path, name, made[8])
+			case constraint && (!dropped || made[2] != name || made[3] != table):
+				t.Errorf("%s: constraint trigger %s: drop it on the line before its CREATE, as PostgreSQL cannot "+
+					"replace it: DROP TRIGGER IF EXISTS %s ON public.%s;", path, name, name, table)
+			case !constraint && (made[4] == "" || dropped):
+				t.Errorf("%s: trigger %s: make it with CREATE OR REPLACE TRIGGER alone, which keeps it in place", path,
+					name)
+			}
+			homes[table+"."+name] = path
+		}
+	}
+	if len(homes) < 200 {
+		t.Fatalf("read %d triggers from the definition files: the statement no longer matches them", len(homes))
+	}
+	migrations, err := filepath.Glob(filepath.Join(dir, "*.up.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var versioned strings.Builder
+	for _, path := range migrations {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		versioned.Write(raw)
+	}
+	var catalog []struct {
+		Table   string `gorm:"column:relname"`
+		Name    string `gorm:"column:tgname"`
+		BuiltIn bool   `gorm:"column:built_in"`
+	}
+	if err := testutil.NewPostgresDB(t).Raw(`
+		SELECT c.relname, t.tgname, p.pronamespace <> 'public'::regnamespace AS built_in
+		  FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_proc p ON p.oid = t.tgfoid
+		 WHERE c.relnamespace = 'public'::regnamespace AND NOT t.tgisinternal`).Scan(&catalog).Error; err != nil {
+		t.Fatalf("read the catalog's triggers: %v", err)
+	}
+	for _, trigger := range catalog {
+		if trigger.BuiltIn {
+			if !strings.Contains(versioned.String(), "TRIGGER "+trigger.Name+" ") {
+				t.Errorf("trigger %s on %s runs a built-in function: add it in a versioned migration", trigger.Name,
+					trigger.Table)
+			}
+		} else if homes[trigger.Table+"."+trigger.Name] == "" {
+			t.Errorf("trigger %s on %s is in the catalog, but no definition file makes it", trigger.Name, trigger.Table)
 		}
 	}
 }

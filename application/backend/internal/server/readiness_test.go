@@ -347,8 +347,8 @@ func TestReadinessSchemaVersionMustMatchTheShippedHead(t *testing.T) {
 // The definitions fiatless migrate recorded against those this binary ships: one missing or of another text is not
 // ready and named; one this binary does not ship is named and ready.
 func TestReadinessComparesTheAppliedDefinitionsWithThisBinarys(t *testing.T) {
-	const function, trigger = "functions/validate_new_history_backfill_job_asset.sql",
-		"triggers/history_backfill_job_assets_validate_accepted.sql"
+	const function, view = "functions/validate_new_history_backfill_job_asset.sql",
+		"views/unrequested_arrivals.sql"
 	for _, testCase := range []struct {
 		name   string
 		edit   func(map[string]string)
@@ -358,8 +358,8 @@ func TestReadinessComparesTheAppliedDefinitionsWithThisBinarys(t *testing.T) {
 		{name: "the shipped definitions", edit: func(map[string]string) {}, status: readinessReady},
 		{name: "one of another text", edit: func(recorded map[string]string) { recorded[function] = "edited" },
 			status: readinessDegraded, names: "another text: " + function},
-		{name: "one missing", edit: func(recorded map[string]string) { delete(recorded, trigger) },
-			status: readinessDegraded, names: "missing: " + trigger},
+		{name: "one missing", edit: func(recorded map[string]string) { delete(recorded, view) },
+			status: readinessDegraded, names: "missing: " + view},
 		{name: "one not shipped", edit: func(recorded map[string]string) { recorded["functions/retired.sql"] = "x" },
 			status: readinessReady, names: "definitions this binary does not ship: functions/retired.sql"},
 	} {

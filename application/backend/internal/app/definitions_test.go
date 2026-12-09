@@ -17,8 +17,8 @@ import (
 // one it does not ship is named in its log and starts nothing less.
 func TestAStartRefusesADatabaseWhoseDefinitionsAreNotThisBinarys(t *testing.T) {
 	admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
-	const function, trigger = "functions/validate_new_history_backfill_job_asset.sql",
-		"triggers/history_backfill_job_assets_validate_accepted.sql"
+	const function, view = "functions/validate_new_history_backfill_job_asset.sql",
+		"views/unrequested_arrivals.sql"
 	for _, testCase := range []struct {
 		name    string
 		edit    func(map[string]string)
@@ -27,8 +27,8 @@ func TestAStartRefusesADatabaseWhoseDefinitionsAreNotThisBinarys(t *testing.T) {
 	}{
 		{name: "one of another text", edit: func(recorded map[string]string) { recorded[function] = "edited" },
 			refused: "another text: " + function},
-		{name: "one missing", edit: func(recorded map[string]string) { delete(recorded, trigger) },
-			refused: "missing: " + trigger},
+		{name: "one missing", edit: func(recorded map[string]string) { delete(recorded, view) },
+			refused: "missing: " + view},
 		{name: "one not shipped", edit: func(recorded map[string]string) { recorded["functions/retired.sql"] = "x" },
 			logged: "functions/retired.sql"},
 		{name: "the shipped ones", edit: func(map[string]string) {}},

@@ -19,7 +19,7 @@ to a new major are in [PostgreSQL versions](../install/deploy.md#postgresql-vers
 |---|---|---|
 | PostgreSQL {{ facts.postgres_floor }} or later | Fiatless is built and tested on {{ facts.postgres_floor }}: the image runs it, and so does CI | The refusal above. |
 | The [three roles](#roles), by these names | Each part reaches only what it needs: the api cannot change the schema, and the console changes no money record itself, but asks the api | The api refuses any other user (`DATABASE_USER/DSN user must be "fiatless_runtime"`), the console any but `fiatless_admin`, and the schema is built by `fiatless_schema_owner` alone. |
-| TLS with `sslmode=verify-full`, except over a unix socket | The database holds every money record, and the console's password hashes and authenticator secrets | The api and the console refuse to start: `the database connection must use sslmode=verify-full, or a unix socket` ([TLS](#tls)). |
+| TLS with `sslmode=verify-full`, except over a unix socket | The database holds every money record, and the console's password hashes and authenticator secrets | The api and the console refuse to start, and `fiatless migrate` to run: `the database connection must use sslmode=verify-full, or a unix socket` ([TLS](#tls)). |
 | Point-in-time recovery, its WAL archived off the database's host | A payout sent or an address handed out after the last backup is gone from the database, though not from the chain | Fiatless runs; a restore loses what came after your last backup ([Backups and recovery](../run/backups-and-recovery.md#requirements) sets the targets). |
 | Room for its [connections](#connections) | Each part keeps a pool of its own | The server refuses new connections (SQLSTATE `53300`) and the parts fail where they connect. |
 | Encryption at rest, for the database and every backup of it | A backup holds everything the database does | |
@@ -132,13 +132,11 @@ password, and each whole URL, can come from a file instead ([Secrets](secrets.md
 ### TLS {#tls}
 
 `verify-full` checks that a CA you trust signed the server's certificate and that the certificate names the host you
-connect to. The api and the console refuse anything weaker, on every network and for every fallback host a DSN lists;
-only a unix socket takes none, since it never leaves the host (`DATABASE_HOST=/path/to/socket/directory` for the api,
-`host=/path/to/socket/directory` in the console's URL).
-
-`fiatless migrate` connects as its URL says and refuses no weaker mode: write `sslmode=verify-full` into
-`FIATLESS_MIGRATION_DATABASE_URL` yourself. Left out, the client tries TLS without checking the certificate and falls
-back to none.
+connect to. The api, the console and `fiatless migrate` refuse anything weaker, on every network and for every
+fallback host a DSN lists, before they connect; a URL with no `sslmode` is refused too, since its client would try TLS
+without checking the certificate and fall back to none. Only a unix socket takes none, since it never leaves the host
+(`DATABASE_HOST=/path/to/socket/directory` for the api, `host=/path/to/socket/directory` in the console's and the
+migrate job's URLs).
 
 Without a CA of yours, each part trusts the public CAs its image carries. Many managed services sign with a private CA
 (RDS, Cloud SQL, DigitalOcean, Supabase): give its bundle, a PEM file, which is no secret, where each part can read it,

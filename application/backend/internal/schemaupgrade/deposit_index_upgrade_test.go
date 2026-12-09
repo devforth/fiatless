@@ -48,7 +48,8 @@ func TestAnUpgradeStartsEachSeedsNetworksFromItsHighestCounter(t *testing.T) {
 	run := func(dir string) {
 		t.Helper()
 		var out bytes.Buffer
-		if err := migrate.Main(context.Background(), nil, &out, []string{"-database", dsn, "-path", dir}); err != nil {
+		if err := migrate.Main(context.Background(), nil, &out,
+			[]string{"-database", testutil.PostgresVerifiedDSN(t, dsn), "-path", dir}); err != nil {
 			t.Fatalf("fiatless migrate: %v\n%s", err, out.String())
 		}
 	}

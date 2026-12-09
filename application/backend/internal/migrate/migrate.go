@@ -1,11 +1,12 @@
 // Package migrate applies the schema in two layers. The versioned migrations go as golang-migrate applies them: one
 // row in schema_migrations, its dirty flag set while a migration runs, its advisory lock. Then the repeatable
-// definitions: definitions/functions/<name>.sql holds every function of that name, views/<name>.sql the view and
-// triggers/<name>.sql the trigger, whatever table it is on. A definition is applied when its text changed or its
-// object is gone, functions first, each in its own transaction recorded in schema_definitions; a view that reads a view
-// not made yet waits for it. A trigger is dropped before its file creates it, a function or view loses the comments and
-// grants an earlier file gave it, and one no longer shipped is dropped. A
-// changed definition must still serve the previous release's binary, which runs beside it until the deploy ends.
+// definitions: definitions/functions/<name>.sql holds every function of that name and every trigger that runs it,
+// whatever table it is on, and views/<name>.sql the view. A definition is applied when its text changed or its object
+// or one of its triggers is gone, functions first, each in its own transaction recorded in schema_definitions; a view
+// that reads a view not made yet waits for it. A function or view loses the comments and grants an earlier file gave
+// it, a function's file replaces its triggers in place and drops one that runs it and no file makes, and one no longer
+// shipped is dropped, its triggers with it. A changed definition must still serve the previous release's binary, which
+// runs beside it until the deploy ends.
 package migrate
 
 import (
@@ -48,17 +49,22 @@ type Definition struct {
 	Object   string
 	Body     string
 	Checksum string
+	Triggers []Trigger // the triggers a function's file makes, each running that function
 }
+
+type Trigger struct{ Name, Table string }
 
 // golang-migrate's value for no version.
 const nilVersion int64 = -1
 
-// The order definitions are applied in, and dropped in the reverse of: views and triggers call functions.
-var kinds = []string{"functions", "views", "triggers"}
+// The order definitions are applied in, and dropped in the reverse of: views call functions.
+var kinds = []string{"functions", "views"}
 
 var (
 	stepFile   = regexp.MustCompile(`^([0-9]+)_(.+)\.(up|down)\.sql$`)
 	objectName = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
+	trigger    = regexp.MustCompile(`(?ms)^CREATE (?:OR REPLACE )?(?:CONSTRAINT )?TRIGGER ([a-z_][a-z0-9_]*)\s.*?` +
+		`\bON public\.([a-z_][a-z0-9_]*)\s`)
 )
 
 // Load reads a migrations directory: <version>_<name>.up.sql and .down.sql, and definitions/.
@@ -116,15 +122,20 @@ func Load(fsys fs.FS) (Set, error) {
 		kind, file, _ := strings.Cut(relative, "/")
 		object := strings.TrimSuffix(file, ".sql")
 		if !slices.Contains(kinds, kind) || !objectName.MatchString(object) {
-			return fmt.Errorf("definition %s: want functions/, views/ or triggers/<name>.sql, the name in lower case", name)
+			return fmt.Errorf("definition %s: want functions/ or views/<name>.sql, the name in lower case; a trigger "+
+				"goes in the file of the function it runs", name)
 		}
 		body, err := fs.ReadFile(fsys, name)
 		if err != nil {
 			return err
 		}
 		sum := sha256.Sum256(body)
-		set.Definitions = append(set.Definitions, Definition{Path: relative, Kind: kind, Object: object,
-			Body: string(body), Checksum: hex.EncodeToString(sum[:])})
+		definition := Definition{Path: relative, Kind: kind, Object: object, Body: string(body),
+			Checksum: hex.EncodeToString(sum[:])}
+		for _, made := range trigger.FindAllStringSubmatch(definition.Body, -1) {
+			definition.Triggers = append(definition.Triggers, Trigger{Name: made[1], Table: made[2]})
+		}
+		set.Definitions = append(set.Definitions, definition)
 		return nil
 	})
 	if err != nil {
@@ -311,7 +322,8 @@ const definitionsTable = `CREATE TABLE IF NOT EXISTS public.schema_definitions (
 	applied_at timestamptz NOT NULL DEFAULT now()
 )`
 
-// The statements that drop each object of a kind named $1 in public; none when there is none.
+// The statements that drop each object of a kind named $1 in public; none when there is none. triggers/ is the layout
+// before each trigger moved into its function's file, which a database upgraded from it still records.
 var dropStatements = map[string]string{
 	"functions": `SELECT format('DROP FUNCTION public.%I(%s)', p.proname, pg_get_function_identity_arguments(p.oid))
 	                FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname = $1`,
@@ -321,6 +333,13 @@ var dropStatements = map[string]string{
 	               FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
 	              WHERE c.relnamespace = 'public'::regnamespace AND NOT t.tgisinternal AND t.tgname = $1`,
 }
+
+// The triggers that run a function of public named $1, and whether this transaction wrote each.
+const runningTriggers = `
+SELECT t.tgname, c.relname, age(t.xmin) = 0 FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+  JOIN pg_proc p ON p.oid = t.tgfoid
+ WHERE c.relnamespace = 'public'::regnamespace AND NOT t.tgisinternal
+   AND p.pronamespace = 'public'::regnamespace AND p.proname = $1`
 
 // CREATE OR REPLACE keeps a function's or a view's comments and grants: the statements that clear them, so a changed
 // file's own are all the object keeps, as on a fresh install. The schema owner's default privileges give PUBLIC nothing.
@@ -352,11 +371,11 @@ var resetStatements = map[string]string{
 }
 
 const presentObjects = `
-SELECT 'functions', proname FROM pg_proc WHERE pronamespace = 'public'::regnamespace
+SELECT 'functions/' || proname FROM pg_proc WHERE pronamespace = 'public'::regnamespace
 UNION ALL
-SELECT 'views', relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'v'
+SELECT 'views/' || relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'v'
 UNION ALL
-SELECT 'triggers', t.tgname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+SELECT 'triggers/' || c.relname || '.' || t.tgname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
  WHERE c.relnamespace = 'public'::regnamespace AND NOT t.tgisinternal`
 
 // Reports whether it applied or dropped any definition. With none shipped and none recorded it creates nothing.
@@ -375,22 +394,32 @@ func (r *runner) applyDefinitions(ctx context.Context, definitions []Definition)
 	}
 	present := map[string]bool{}
 	rows, _ := r.conn.Query(ctx, presentObjects)
-	var kind, name string
-	if _, err := pgx.ForEachRow(rows, []any{&kind, &name}, func() error {
-		present[kind+"/"+name+".sql"] = true
+	var object string
+	if _, err := pgx.ForEachRow(rows, []any{&object}, func() error {
+		present[object] = true
 		return nil
 	}); err != nil {
 		return false, fmt.Errorf("read the functions, views and triggers: %w", err)
 	}
+	// The file each shipped trigger is made by, keyed <table>.<name>, and by its name, which a trigger file of the
+	// earlier layout records alone.
+	makes := map[string]string{}
 	var pending []Definition
 	for _, definition := range definitions {
 		// A migration may drop what a definition made: a view it rebuilds, a trigger on a table it recreates.
-		if recorded[definition.Path] != definition.Checksum || !present[definition.Path] {
+		missing := !present[definition.Kind+"/"+definition.Object]
+		for _, trigger := range definition.Triggers {
+			makes[trigger.Table+"."+trigger.Name], makes[trigger.Name] = definition.Path, definition.Path
+			missing = missing || !present["triggers/"+trigger.Table+"."+trigger.Name]
+		}
+		if recorded[definition.Path] != definition.Checksum || missing {
 			pending = append(pending, definition)
 		}
 	}
 	// undefined_table: a view reading a view that comes later in path order.
-	changed, err := r.settle(ctx, pending, "42P01", "applied", r.applyDefinition)
+	changed, err := r.settle(ctx, pending, "42P01", "applied", func(ctx context.Context, definition Definition) error {
+		return r.applyDefinition(ctx, definition, makes)
+	})
 	if err != nil {
 		return changed, err
 	}
@@ -399,11 +428,30 @@ func (r *runner) applyDefinitions(ctx context.Context, definitions []Definition)
 		shipped[definition.Path] = true
 	}
 	var gone []Definition
+	var moved []string
 	for name := range recorded {
-		if !shipped[name] {
-			kind, file, _ := strings.Cut(name, "/")
-			gone = append(gone, Definition{Path: name, Kind: kind, Object: strings.TrimSuffix(file, ".sql")})
+		if shipped[name] {
+			continue
 		}
+		kind, file, _ := strings.Cut(name, "/")
+		object := strings.TrimSuffix(file, ".sql")
+		// Its trigger lives on, in a shipped function's file that replaced it in place: never dropped for the move.
+		if kind == "triggers" && makes[object] != "" {
+			moved = append(moved, name)
+			continue
+		}
+		gone = append(gone, Definition{Path: name, Kind: kind, Object: object})
+	}
+	if len(moved) > 0 {
+		if _, err := r.conn.Exec(ctx, `DELETE FROM public.schema_definitions WHERE name = ANY($1)`, moved); err != nil {
+			return changed, fmt.Errorf("forget the trigger files whose triggers moved: %w", err)
+		}
+		slices.Sort(moved)
+		for _, name := range moved {
+			object := strings.TrimSuffix(strings.TrimPrefix(name, "triggers/"), ".sql")
+			fmt.Fprintf(r.out, "moved definition %s to %s\n", name, makes[object])
+		}
+		changed = true
 	}
 	slices.SortFunc(gone, func(a, b Definition) int { return applyOrder(b, a) })
 	// dependent_objects_still_exist: a view another view reads.
@@ -425,6 +473,12 @@ func (r *runner) settle(ctx context.Context, definitions []Definition, code, don
 			}
 			err := step(context.WithoutCancel(ctx), definition)
 			var refused *pgconn.PgError
+			// deadlock_detected: a writer took the tables of a file's triggers in another order, and PostgreSQL rolled
+			// the file back whole.
+			for attempt := 1; attempt < 3 && errors.As(err, &refused) && refused.Code == "40P01"; attempt++ {
+				fmt.Fprintf(r.out, "definition %s deadlocked with another session: running it again\n", definition.Path)
+				err = step(context.WithoutCancel(ctx), definition)
+			}
 			if errors.As(err, &refused) && refused.Code == code {
 				waiting = append(waiting, definition)
 				if first == nil {
@@ -467,19 +521,17 @@ func (r *runner) recordedDefinitions(ctx context.Context) (map[string]string, er
 	return recorded, nil
 }
 
-func (r *runner) applyDefinition(ctx context.Context, definition Definition) error {
+// makes names the file that makes each shipped trigger.
+func (r *runner) applyDefinition(ctx context.Context, definition Definition, makes map[string]string) error {
 	return pgx.BeginFunc(ctx, r.conn, func(tx pgx.Tx) error {
 		// As pg_restore does: a SQL function may name a view that is applied after it.
 		if _, err := tx.Exec(ctx, `SET LOCAL check_function_bodies = off`); err != nil {
 			return err
 		}
-		if definition.Kind == "triggers" {
-			if err := drop(ctx, tx, definition); err != nil {
-				return err
-			}
-		} else if err := each(ctx, tx, resetStatements[definition.Kind], definition.Object); err != nil {
+		if err := each(ctx, tx, resetStatements[definition.Kind], definition.Object); err != nil {
 			return fmt.Errorf("clear definition %s's comments and grants: %w", definition.Path, err)
 		}
+		// The function, then its triggers, in this one transaction: no trigger is missing between the two.
 		if _, err := tx.Exec(ctx, definition.Body); err != nil {
 			return sqlError("definitions/"+definition.Path, definition.Body, err)
 		}
@@ -493,11 +545,56 @@ func (r *runner) applyDefinition(ctx context.Context, definition Definition) err
 			return fmt.Errorf("definitions/%s left %d %s named %s in public, want one", definition.Path, made,
 				definition.Kind, definition.Object)
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO public.schema_definitions (name, checksum) VALUES ($1, $2)
+		running, written, err := triggersRunning(ctx, tx, definition.Object)
+		if err != nil {
+			return err
+		}
+		for _, trigger := range definition.Triggers {
+			if !slices.Contains(running, trigger) {
+				return fmt.Errorf("definitions/%s makes trigger %s on public.%s, which does not run public.%s: a "+
+					"trigger goes in the file of the function it runs", definition.Path, trigger.Name, trigger.Table,
+					definition.Object)
+			}
+		}
+		// A function's file is the home of every trigger that runs it: one no shipped file makes any more goes.
+		for i, trigger := range running {
+			switch {
+			case makes[trigger.Table+"."+trigger.Name] != "":
+			case written[i]:
+				return fmt.Errorf("definitions/%s makes trigger %s on public.%s in a form fiatless migrate does not "+
+					"read: write CREATE OR REPLACE TRIGGER %s ... ON public.%s", definition.Path, trigger.Name,
+					trigger.Table, trigger.Name, trigger.Table)
+			default:
+				if err := dropTrigger(ctx, tx, trigger); err != nil {
+					return fmt.Errorf("drop trigger %s, which no definition makes: %w", trigger.Name, err)
+				}
+			}
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO public.schema_definitions (name, checksum) VALUES ($1, $2)
 			ON CONFLICT (name) DO UPDATE SET checksum = EXCLUDED.checksum, applied_at = now()`,
 			definition.Path, definition.Checksum)
 		return err
 	})
+}
+
+// written[i] says whether this transaction wrote running[i].
+func triggersRunning(ctx context.Context, tx pgx.Tx, function string) (running []Trigger, written []bool, err error) {
+	rows, _ := tx.Query(ctx, runningTriggers, function)
+	var trigger Trigger
+	var wrote bool
+	if _, err := pgx.ForEachRow(rows, []any{&trigger.Name, &trigger.Table, &wrote}, func() error {
+		running, written = append(running, trigger), append(written, wrote)
+		return nil
+	}); err != nil {
+		return nil, nil, fmt.Errorf("read the triggers that run public.%s: %w", function, err)
+	}
+	return running, written, nil
+}
+
+func dropTrigger(ctx context.Context, tx pgx.Tx, trigger Trigger) error {
+	_, err := tx.Exec(ctx, "DROP TRIGGER "+pgx.Identifier{trigger.Name}.Sanitize()+" ON "+
+		pgx.Identifier{"public", trigger.Table}.Sanitize())
+	return err
 }
 
 func (r *runner) dropDefinition(ctx context.Context, definition Definition) error {
@@ -514,6 +611,18 @@ func drop(ctx context.Context, tx pgx.Tx, definition Definition) error {
 	query, known := dropStatements[definition.Kind]
 	if !known {
 		return fmt.Errorf("schema_definitions records %s, which is no function, view or trigger", definition.Path)
+	}
+	if definition.Kind == "functions" {
+		// Its triggers went with its file.
+		running, _, err := triggersRunning(ctx, tx, definition.Object)
+		if err != nil {
+			return err
+		}
+		for _, trigger := range running {
+			if err := dropTrigger(ctx, tx, trigger); err != nil {
+				return fmt.Errorf("drop definition %s's trigger %s: %w", definition.Path, trigger.Name, err)
+			}
+		}
 	}
 	if err := each(ctx, tx, query, definition.Object); err != nil {
 		return fmt.Errorf("drop definition %s: %w", definition.Path, err)

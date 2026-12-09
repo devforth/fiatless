@@ -393,8 +393,10 @@ never reversed in production.
 
 ### Application rollback {#application-rollback}
 
-Run the previous image. Nothing else changes. Its migrate job finds the schema newer than its migrations and applies
-nothing (`the schema is at version <N>, newer than this binary's <M>: nothing applied`).
+Run the previous image. Its migrate job runs before its api and console start. Where the two releases share the
+schema's version, it applies its own functions, views and triggers again, each file in one transaction, so no trigger
+is missing in between; where the schema is newer than its migrations, it applies nothing
+(`the schema is at version <N>, newer than this binary's <M>: nothing applied`).
 
 ```sh
 FIATLESS_IMAGE=<previous digest> \

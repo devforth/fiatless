@@ -2,6 +2,7 @@ package migrate
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const usage = `usage: fiatless migrate -database <url> [-path <dir>] [up | down <n> | down -all | force <version> | version]
@@ -39,7 +41,8 @@ func Main(ctx context.Context, embedded fs.FS, out io.Writer, args []string) err
 		fmt.Fprint(out, usage)
 		set.PrintDefaults()
 	}
-	database := set.String("database", "", "the schema owner's PostgreSQL URL, or key=value connection string")
+	database := set.String("database", "", "the schema owner's PostgreSQL URL, or key=value connection string, "+
+		"with sslmode=verify-full or a unix socket")
 	dir := set.String("path", "", "a migrations directory to apply in place of the one this binary was built with")
 	if err := set.Parse(args); err != nil {
 		return err
@@ -66,15 +69,46 @@ func Main(ctx context.Context, embedded fs.FS, out io.Writer, args []string) err
 	if err != nil {
 		return errors.New("-database is not a PostgreSQL URL or key=value connection string")
 	}
+	// As the api admits its own: the schema owner's session can rewrite every rule of the schema.
+	if !verifiedTLS(config.Host, config.Port, config.TLSConfig) {
+		return errors.New("the database connection must use sslmode=verify-full, or a unix socket")
+	}
+	for _, fallback := range config.Fallbacks {
+		if !verifiedTLS(fallback.Host, fallback.Port, fallback.TLSConfig) {
+			return errors.New("the database connection fallbacks must use sslmode=verify-full, or a unix socket")
+		}
+	}
 	conn, err := pgx.ConnectConfig(ctx, config)
 	if err != nil {
 		return fmt.Errorf("connect to the database: %w", err)
 	}
 	defer conn.Close(context.WithoutCancel(ctx))
+	return apply(ctx, conn, out, migrations, run)
+}
+
+// Up applies fsys's migrations and definitions over conn as fiatless migrate up does, for a caller that opened the
+// schema owner's connection itself.
+func Up(ctx context.Context, conn *pgx.Conn, fsys fs.FS, out io.Writer) error {
+	migrations, err := Load(fsys)
+	if err != nil {
+		return err
+	}
+	return apply(ctx, conn, out, migrations, func(ctx context.Context, r *runner, set Set) error { return r.up(ctx, set) })
+}
+
+func apply(ctx context.Context, conn *pgx.Conn, out io.Writer, migrations Set, run action) error {
 	if _, err := conn.Exec(ctx, ServerFloor); err != nil {
 		return fmt.Errorf("nothing applied: %w", err)
 	}
 	return run(ctx, &runner{conn: conn, out: out}, migrations)
+}
+
+// A unix socket never leaves the host, so it needs no TLS (internal/config's rule for the api).
+func verifiedTLS(host string, port uint16, config *tls.Config) bool {
+	if network, _ := pgconn.NetworkAddress(host, port); network == "unix" {
+		return true
+	}
+	return config != nil && !config.InsecureSkipVerify && config.ServerName != ""
 }
 
 type action func(context.Context, *runner, Set) error

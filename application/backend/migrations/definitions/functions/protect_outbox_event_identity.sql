@@ -32,3 +32,12 @@ COMMENT ON FUNCTION public.protect_outbox_event_identity() IS
 
 REVOKE ALL ON FUNCTION public.protect_outbox_event_identity() FROM PUBLIC;
 GRANT ALL ON FUNCTION public.protect_outbox_event_identity() TO fiatless_runtime;
+
+-- Rule: an outbox event keeps its identity and payload, and once published never changes.
+-- Mechanism: re-check only: BEFORE UPDATE row trigger running protect_outbox_event_identity.
+-- Without it: a webhook could tell a merchant something other than what happened.
+CREATE OR REPLACE TRIGGER outbox_events_identity_immutable BEFORE UPDATE ON public.outbox_events FOR EACH ROW EXECUTE FUNCTION public.protect_outbox_event_identity();
+COMMENT ON TRIGGER outbox_events_identity_immutable ON public.outbox_events IS
+    'Rule: an outbox event keeps its identity and payload, and once published never changes. Mechanism: re-check '
+    'only: BEFORE UPDATE row trigger running protect_outbox_event_identity. Without it: a webhook could tell a '
+    'merchant something other than what happened.';

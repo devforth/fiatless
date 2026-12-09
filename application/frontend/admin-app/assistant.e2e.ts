@@ -97,7 +97,7 @@ function startConsole(name: string, assistant: boolean): string {
   return published(name, 3500);
 }
 
-// The database's certificate names the address the consoles reach it at; ssl goes on by reload.
+// The database's certificate names the addresses the consoles and fiatless migrate reach it at; ssl goes on by reload.
 function serveDatabaseTls() {
   const openssl = (...args: string[]) => execFileSync("openssl", args, { stdio: ["ignore", "ignore", "pipe"] });
   const file = (name: string) => join(TLS, name);
@@ -105,7 +105,7 @@ function serveDatabaseTls() {
     "-keyout", file("ca.key"), "-out", file("database-ca.pem"));
   openssl("req", "-newkey", "rsa:2048", "-nodes", "-subj", `/CN=${RUN}-pg`, "-keyout", file("server.key"),
     "-out", file("server.csr"));
-  writeFileSync(file("server.ext"), `subjectAltName=DNS:${RUN}-pg\n`);
+  writeFileSync(file("server.ext"), `subjectAltName=DNS:${RUN}-pg,IP:127.0.0.1\n`);
   openssl("x509", "-req", "-in", file("server.csr"), "-CA", file("database-ca.pem"), "-CAkey", file("ca.key"),
     "-CAcreateserial", "-days", "1", "-extfile", file("server.ext"), "-out", file("server.crt"));
   for (const name of ["server.crt", "server.key"]) docker("cp", file(name), `${RUN}-pg:/var/lib/postgresql/${name}`);
@@ -150,13 +150,14 @@ before(async () => {
     "-e", "POSTGRES_DB=fiatless", "-e", "PGUSER=bootstrap", "-e", `PGPASSWORD=${BOOTSTRAP_PASSWORD}`,
     `${RUN}-pg`, "sh", "/tmp/bootstrap.sh",
   );
+  serveDatabaseTls();
   // fiatless migrate from this tree: golang-migrate cannot apply the functions, views and triggers in definitions/.
   const fiatless = join(TLS, "fiatless");
   execFileSync("go", ["build", "-o", fiatless, "./cmd/fiatless"], { cwd: path("../../backend"), stdio: ["ignore", "ignore", "pipe"] });
   const database = docker("port", `${RUN}-pg`, "5432").split("\n")[0];
-  execFileSync(fiatless, ["migrate", `-database=postgres://fiatless_schema_owner:${ROLE_PASSWORD}@${database}/fiatless?sslmode=disable`, "up"],
+  const ca = join(TLS, "database-ca.pem");
+  execFileSync(fiatless, ["migrate", `-database=postgres://fiatless_schema_owner:${ROLE_PASSWORD}@${database}/fiatless?sslmode=verify-full&sslrootcert=${ca}`, "up"],
     { stdio: ["ignore", "ignore", "pipe"] });
-  serveDatabaseTls();
 
   const hash = literal(await AdminForth.Utils.generatePasswordHash(PASSWORD));
   const network = "11111111-0000-4000-8000-0000000b10c0";

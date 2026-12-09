@@ -10,20 +10,27 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"gorm.io/gorm"
 
 	"fiatless/internal/migrate"
 )
 
 // The schema as a deploy's fiatless migrate builds it, less the runner's bookkeeping: tests write their own version
-// row, and no test reads which definitions were applied.
+// row, and no test reads which definitions were applied. The test server takes no TLS, so the connection is this one's.
 func applyMigrations(db *gorm.DB, dsn string) error {
 	dir, err := migrationsDir()
 	if err != nil {
 		return err
 	}
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		return fmt.Errorf("connect to the template: %w", err)
+	}
+	defer conn.Close(ctx)
 	var out bytes.Buffer
-	if err := migrate.Main(context.Background(), nil, &out, []string{"-database", dsn, "-path", dir}); err != nil {
+	if err := migrate.Up(ctx, conn, os.DirFS(dir), &out); err != nil {
 		return fmt.Errorf("fiatless migrate: %w\n%s", err, out.String())
 	}
 	return db.Exec(`TRUNCATE public.schema_migrations; DROP TABLE IF EXISTS public.schema_definitions`).Error

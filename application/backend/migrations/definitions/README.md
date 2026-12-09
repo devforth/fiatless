@@ -1,13 +1,15 @@
 # Definitions
 
-Every function, view and trigger of the schema, one file each, which `fiatless migrate` applies after the
-versioned migrations (CONTRIBUTING.md, "The schema"). This page holds the conventions the files follow, why some
-functions carry planner settings, and the design debt a reader of the schema should know about.
+Every function and view of the schema, one file each, with every trigger in the file of the function it runs,
+which `fiatless migrate` applies after the versioned migrations (CONTRIBUTING.md, "The schema"). This page holds the
+conventions the files follow, why some functions carry planner settings, and the design debt a reader of the schema
+should know about.
 
 ## The header
 
-Each file opens with three fields, and its `COMMENT ON` carries the same text into the catalog, so `\df+`, `\d+`
-and the file say one thing (`internal/guards/definition_headers_test.go` fails when they differ):
+Each function, view and trigger opens with three fields, and its `COMMENT ON` carries the same text into the
+catalog, so `\df+`, `\d+` and the file say one thing (`internal/guards/definition_headers_test.go` fails when they
+differ):
 
 ```sql
 -- Rule: what holds once this object exists.
@@ -57,6 +59,23 @@ A trigger is named `<table>_<verb>_<what>`, or `<table>_<rule>` where its functi
 (`ledger_postings_append_only`, `withdrawals_identity_lifecycle_guard`). PostgreSQL fires a table's triggers of one
 timing, level and event in name order, so renaming a trigger can reorder it among the table's others: keep the
 order, or show the two orders agree.
+
+## Triggers
+
+A trigger lives in the file of the function it runs, after the function, each with its own header and
+`COMMENT ON TRIGGER`. It is made with `CREATE OR REPLACE TRIGGER`, so a changed file replaces it in place, in the
+transaction that replaces its function: no trigger is missing while the file runs, and none is touched while its
+file is unchanged. PostgreSQL cannot replace a constraint trigger, so its file drops it on the line before its
+`CREATE CONSTRAINT TRIGGER`, in that same transaction. The transaction locks each trigger's table in turn, so a
+writer that holds one and asks for another can deadlock it: PostgreSQL rolls the file back whole, and
+`fiatless migrate` runs it again, up to three attempts in all.
+
+A function's file is the home of every trigger that runs the function: `fiatless migrate` drops a trigger that runs
+one of the schema's functions when no file makes it any more, and refuses a file that makes a trigger running
+another function, or one it cannot read: it reads `CREATE OR REPLACE TRIGGER <name> ... ON public.<table>` and
+`CREATE CONSTRAINT TRIGGER <name> ... ON public.<table>`, each starting a line. A trigger on a built-in function,
+such as `suppress_redundant_updates_trigger`, has no file of ours to live in: it goes in the versioned migration
+that adds it, with its table's constraints. The schema has none.
 
 ## One search path
 

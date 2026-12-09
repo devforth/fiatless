@@ -1,10 +1,11 @@
 #!/bin/bash
-# prove-reversible.sh <migrations-dir> [<previous-release-migrations-dir>]
+# prove-reversible.sh <migrations-dir> [<previous-release-migrations-dir> [<previous-release-fiatless-binary>]]
 #
 # With the runner production uses (fiatless migrate, built from this tree): prove fresh up, full down,
 # fresh up again, and down-one/up-one. Given the previous release's migrations directory, also prove that rolling the
 # versioned migrations back to its head and applying its definitions gives exactly a fresh install of it, and that an
-# up from there gives this release's schema again.
+# up from there gives this release's schema again. Given the previous release's binary too, that release's steps run
+# with it, as a rollback runs its image's; a runner reads only its own release's layout of definitions.
 #
 # The database is a throwaway container with no named volume, so this touches nothing that persists.
 #
@@ -12,8 +13,9 @@
 # left tables behind, or a re-up that produced a different schema, both exit zero.
 set -euo pipefail
 
-MIGRATIONS=$(readlink -f "${1:?usage: prove-reversible.sh <migrations-dir> [<previous-release-migrations-dir>]}")
+MIGRATIONS=$(readlink -f "${1:?usage: prove-reversible.sh <migrations-dir> [<previous-release-migrations-dir> [<previous-release-fiatless-binary>]]}")
 PREVIOUS=${2:+$(readlink -f "$2")}
+PREVIOUS_BINARY=${3:+$(readlink -f "$3")}
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 # Per run: a fixed name let a second run's cleanup remove the first run's database.
 NAME=fiatless-g0-reversible-$$
@@ -30,9 +32,11 @@ echo "building fiatless migrate from $REPO"
 
 # migrate DATABASE DIR WORDS...: the runner on one of the container's databases, with that directory's migrations.
 migrate() {
-  local database=$1 dir=$2
+  local database=$1 dir=$2 binary=$WORK/fiatless
   shift 2
-  "$WORK/fiatless" migrate -database="postgres://fiatless_schema_owner:$PGPASS@127.0.0.1:$PORT/$database?sslmode=disable" \
+  if [ "$dir" = "$PREVIOUS" ] && [ -n "$PREVIOUS_BINARY" ]; then binary=$PREVIOUS_BINARY; fi
+  "$binary" migrate \
+    -database="postgres://fiatless_schema_owner:$PGPASS@127.0.0.1:$PORT/$database?sslmode=verify-full&sslrootcert=$WORK/ca.pem" \
     -path="$dir" "$@"
 }
 sql() { docker exec -e PGPASSWORD="$PGPASS" "$NAME" \
@@ -56,6 +60,23 @@ ready() { docker exec "$NAME" pg_isready -h 127.0.0.1 -U bootstrap -d postgres >
 for _ in $(seq 1 60); do ready && break; sleep 1; done
 ready || { echo "FAIL: $POSTGRES_IMAGE is not ready over TCP after 60 s; its log:"; docker logs --tail 20 "$NAME"; exit 1; }
 PORT=$(docker port "$NAME" 5432/tcp | sed -n '1s/.*://p')
+# fiatless migrate takes TLS that checks the server's name, or a socket: a CA of this run's own signs 127.0.0.1.
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=prove-reversible CA" \
+  -keyout "$WORK/ca.key" -out "$WORK/ca.pem" 2>/dev/null
+openssl req -newkey rsa:2048 -nodes -subj "/CN=127.0.0.1" -keyout "$WORK/server.key" -out "$WORK/server.csr" 2>/dev/null
+openssl x509 -req -in "$WORK/server.csr" -CA "$WORK/ca.pem" -CAkey "$WORK/ca.key" -CAcreateserial -days 1 \
+  -extfile <(printf 'subjectAltName=IP:127.0.0.1\n') -out "$WORK/server.crt" 2>/dev/null
+docker cp "$WORK/server.crt" "$NAME:/var/lib/postgresql/server.crt" >/dev/null
+docker cp "$WORK/server.key" "$NAME:/var/lib/postgresql/server.key" >/dev/null
+docker exec "$NAME" sh -c 'chown postgres:postgres /var/lib/postgresql/server.* && chmod 0600 /var/lib/postgresql/server.key'
+docker exec -e PGPASSWORD="$PGPASS" "$NAME" psql -X -q -v ON_ERROR_STOP=1 -U bootstrap -d postgres \
+  -c "ALTER SYSTEM SET ssl_cert_file = '/var/lib/postgresql/server.crt'" \
+  -c "ALTER SYSTEM SET ssl_key_file = '/var/lib/postgresql/server.key'" -c "ALTER SYSTEM SET ssl = on" \
+  -c "SELECT pg_reload_conf()" >/dev/null
+tls() { docker exec -e PGPASSWORD="$PGPASS" "$NAME" psql -X -At \
+  "host=127.0.0.1 user=bootstrap dbname=postgres sslmode=require" -c 'SELECT 1' >/dev/null 2>&1; }
+for _ in $(seq 1 30); do tls && break; sleep 1; done
+tls || { echo "FAIL: $POSTGRES_IMAGE serves no TLS 30 s after its reload; its log:"; docker logs --tail 20 "$NAME"; exit 1; }
 docker cp "$REPO/application/deploy/bootstrap-db-roles.sh" "$NAME:/tmp/bootstrap.sh" >/dev/null
 bootstrap() { docker exec -e FIATLESS_ALLOW_LOCAL_ROLE_BOOTSTRAP=true \
   -e FIATLESS_SCHEMA_OWNER_PASSWORD="$PGPASS" -e FIATLESS_RUNTIME_PASSWORD="$PGPASS" \
