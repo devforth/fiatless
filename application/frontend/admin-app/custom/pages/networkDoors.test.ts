@@ -1,0 +1,297 @@
+import { button, decide, drawn, mountPage, openDialog, posted, refusalShown, settle } from "../standin/mount.js";
+
+import assert from "node:assert/strict";
+import test from "node:test";
+
+const NET = "b5b50000-0000-4000-8000-0000000000e1";
+const network = { "/get_resource_data": { data: [{ id: NET, name: "tron", network: "nile", symbol: "TRX" }] } };
+const status = {
+  checkpoints: [
+    {
+      blockchain_id: NET,
+      halted_at: "2026-12-01T10:00:00Z",
+      halt_reason: "a reorg past the window",
+      next_position: 812,
+    },
+  ],
+  history: [],
+  lanes: null,
+  read_modes: [{ blockchain_id: NET, credits_per_second: 5, reason: "rate_limited", check_requested_at: null }],
+};
+const refusal = (code: string, message = code) => ({ status: 409, body: { error: { code, message } } });
+const page = (keys: string[], routes = {}) =>
+  mountPage("pages/NetworkDetail.vue", {
+    keys: ["blockchains:list", ...keys],
+    params: { id: NET },
+    adminForth: network,
+    routes: { "GET /networks/status": { body: status }, ...routes },
+  });
+
+test("Clear halt is offered on a halted network only with its key, and posts the reason to the network's clear-halt route", async () => {
+  const without = await page([]);
+  assert.ok(without.text().includes("Scanner halted"));
+  assert.equal(drawn(without, "Clear halt"), false);
+
+  const halted = await page(["custom:scanners.clear_halt"], {
+    [`POST /networks/${NET}/clear-halt`]: refusal("network_not_halted"),
+  });
+  await decide(halted, "Clear halt", "the node has the block again");
+  assert.deepEqual(posted(), [
+    { route: `POST /networks/${NET}/clear-halt`, body: { reason: "the node has the block again" } },
+  ]);
+  assert.equal(refusalShown(), "Nothing changed: the network's scanner is not halted. Reload the page.");
+});
+
+test("Check again is offered on a small node plan only with its key, and asks the network's check-plan route", async () => {
+  const without = await page([]);
+  assert.ok(without.text().includes("reads on a small node plan"));
+  assert.equal(drawn(without, "Check again the node plan"), false);
+
+  const plan = await page(["custom:blockchains.configure"], {
+    [`POST /networks/${NET}/check-plan`]: refusal("plan_check_pending", "A check is already asked for."),
+  });
+  await button(plan, "Check again the node plan")!.trigger("click");
+  await settle();
+  assert.deepEqual(posted(), [{ route: `POST /networks/${NET}/check-plan`, body: {} }]);
+  assert.equal(plan.find('[role="alert"]').text(), "A check is already asked for. (plan_check_pending)");
+});
+
+test("Start over is offered on a halted treasury binding only with the rebind key, and posts the typed name and reason", async () => {
+  const binding = {
+    network_id: NET,
+    state: "halted",
+    bound_address: "TBoundTreasury",
+    derived_address: "TSeedTreasury",
+    start_over: {
+      reason: "seed_changed",
+      network_name: "Tron Nile",
+      customer_addresses: 3,
+      payments: 2,
+      payouts: 1,
+      sweeps: 0,
+      in_flight: 0,
+      assets: [],
+    },
+  };
+  const routes = {
+    "GET /treasury-bindings": { body: { networks: [binding] } },
+    [`POST /treasury-bindings/${NET}/start-over`]: refusal("rows_still_referenced"),
+  };
+  const START = "Start this network over with this seed…";
+  const without = await page(["custom:balances.read"], routes);
+  assert.ok(without.text().includes("Or ask a security administrator to start it over with this seed."));
+  assert.equal(drawn(without, START), false);
+
+  const halted = await page(["custom:balances.read", "custom:treasury.rebind"], routes);
+  await button(halted, START)!.trigger("click");
+  await settle();
+  await openDialog().findAll('input[type="text"]')[0].setValue("Tron Nile");
+  await openDialog().findAll('input[type="text"]')[1].setValue("the seed was changed by mistake");
+  await button(openDialog(), "Start over")!.trigger("click");
+  await settle();
+  assert.deepEqual(posted(), [
+    {
+      route: `POST /treasury-bindings/${NET}/start-over`,
+      body: { typed_name: "Tron Nile", reason: "the seed was changed by mistake" },
+    },
+  ]);
+  assert.equal(
+    refusalShown(),
+    "Nothing changed: another table still points at this network's rows. Remove what points at them, then try again.",
+  );
+});
+
+test("The deposit and payout switches are drawn for an enabled token only with the configure key, and post the switch", async () => {
+  const assets = {
+    [`GET /networks/${NET}/assets`]: {
+      body: {
+        data: [
+          {
+            id: "b5b50000-0000-4000-8000-0000000000a1",
+            symbol: "TRX",
+            standard: "native",
+            state: "active",
+            deposit: true,
+            withdraw: true,
+          },
+          {
+            id: "b5b50000-0000-4000-8000-0000000000a2",
+            symbol: "USDT",
+            standard: "trc20",
+            state: "active",
+            deposit: true,
+            withdraw: false,
+          },
+        ],
+      },
+    },
+  };
+  const panel = (keys: string[], routes = {}) =>
+    mountPage("components/AssetsPanel.vue", {
+      keys,
+      props: { networkId: NET, adminUser: { permissions: keys }, sweep: null },
+      routes: { ...assets, ...routes },
+    });
+  const without = await panel([]);
+  assert.equal(without.findAll('[role="switch"]').length, 0);
+
+  const capability = "POST /assets/b5b50000-0000-4000-8000-0000000000a2/capability";
+  const switches = await panel(["custom:blockchains.configure"], { [capability]: refusal("capability_unchanged") });
+  assert.deepEqual(
+    switches
+      .findAll('[role="switch"]')
+      .map((found) => [found.attributes("aria-label"), found.attributes("aria-checked")]),
+    [
+      ["USDT deposits", "true"],
+      ["USDT payouts", "false"],
+    ],
+    "the network's own coin has no switch",
+  );
+  await decide(switches, "USDT deposits", "the token is being delisted", { confirm: "Turn off" });
+  assert.equal(refusalShown(), "Nothing changed: it was already so. Reload the page.");
+  await button(openDialog(), "Cancel")!.trigger("click");
+  await decide(switches, "USDT payouts", "the issuer is back", { confirm: "Turn on" });
+  assert.deepEqual(posted(), [
+    { route: capability, body: { capability: "deposit", enabled: false, reason: "the token is being delisted" } },
+    { route: capability, body: { capability: "payout", enabled: true, reason: "the issuer is back" } },
+  ]);
+});
+
+test("Count posts the reading it showed with the amount typed back, and only once that amount matches", async () => {
+  const asset = {
+    asset_id: "b5b50000-0000-4000-8000-0000000000a1",
+    symbol: "TRX",
+    decimals: 6,
+    gap: "61.889039",
+    gap_state: "countable",
+    counted: "1000",
+    custody: {
+      amount: "1061.889039",
+      treasury: "1061.889039",
+      deposits: "0",
+      deposits_complete: true,
+      position: 812,
+      block_hash: null,
+      read_at: "2026-12-01T10:00:00Z",
+      source: "node",
+    },
+  };
+  const refused = { status: 409, body: { error: { code: "negative_gap", message: "x" } } };
+  const dialog = await mountPage("components/TreasuryCount.vue", {
+    keys: [],
+    props: { networkId: NET },
+    routes: { "POST /treasury/counts": refused },
+  });
+  await (dialog.vm as unknown as { open(asset: unknown): Promise<void> }).open(asset);
+  await settle();
+  const [reason, typed] = openDialog().findAll('input[type="text"]');
+  await reason.setValue("the faucet top-up");
+  await typed.setValue("61.88904");
+  assert.equal(
+    button(openDialog(), "Count")!.attributes("disabled"),
+    "",
+    "Count is offered for an amount that was not typed back",
+  );
+  await typed.setValue("61.889039");
+  await button(openDialog(), "Count")!.trigger("click");
+  await settle();
+  assert.deepEqual(posted(), [
+    {
+      route: "POST /treasury/counts",
+      body: {
+        network_id: NET,
+        chain_asset_id: asset.asset_id,
+        position: 812,
+        expected_gap: "61.889039",
+        reason: "the faucet top-up",
+        typed_amount: "61.889039",
+      },
+    },
+  ]);
+  assert.equal(
+    refusalShown(),
+    "Nothing was counted: the ledger counts more than the treasury holds. That is an alarm, not a count.",
+  );
+});
+
+test("Auto sweep is switched only with the run key, and posts the switch with its reason", async () => {
+  const state = {
+    network_id: NET,
+    lane_enabled: true,
+    lane_reason: null,
+    auto_sweep: true,
+    payouts_need_auto_sweep: false,
+    interval_minutes: null,
+    opens_now: true,
+    last_sweep_at: null,
+    assets: [],
+  };
+  const autoSweep = (keys: string[], routes = {}) =>
+    mountPage("components/AutoSweep.vue", {
+      keys,
+      props: { networkId: NET, adminUser: { permissions: keys }, state },
+      routes,
+    });
+  assert.equal(drawn(await autoSweep(["blockchains:show"]), "Auto sweep"), false);
+
+  const route = `POST /sweeps/networks/${NET}`;
+  const page = await autoSweep(["blockchains:show", "custom:sweeps.run"], {
+    [route]: refusal("sweep_lane_busy", "A sweep pass is running. Try again when it ends."),
+  });
+  await decide(page, "Auto sweep", "deposits stay put during the audit", { confirm: "Turn off" });
+  assert.deepEqual(posted(), [{ route, body: { enabled: false, reason: "deposits stay put during the audit" } }]);
+  assert.equal(refusalShown(), "A sweep pass is running. Try again when it ends.");
+});
+
+test("Change confirmations is offered only with its key, warns before it lowers the bar, and posts the count and reason", async () => {
+  const catalog = {
+    "GET /catalog": {
+      body: {
+        assets: [],
+        networks: [
+          {
+            id: NET,
+            name: "tron",
+            network: "nile",
+            chain_code: "tron",
+            explorer_url: null,
+            confirmation: { version: 3, required_confirmation_count: 20 },
+          },
+        ],
+      },
+    },
+  };
+  const policies = (keys: string[], routes = {}) =>
+    mountPage("pages/ConfirmationPolicies.vue", {
+      keys: ["custom:reference.read", ...keys],
+      params: { networkId: NET },
+      routes: { ...catalog, ...routes },
+    });
+  const without = await policies([]);
+  assert.ok(without.text().includes("confirmations required"));
+  assert.equal(drawn(without, "Change"), false);
+
+  const route = `POST /networks/${NET}/confirmation-policy`;
+  const page = await policies(["custom:confirmation_policy.configure"], {
+    [route]: refusal("policy_changed", "Another version was activated meanwhile."),
+  });
+  await button(page, "Change")!.trigger("click");
+  await settle();
+  const [count, reason] = openDialog().findAll("input");
+  await count.setValue("12");
+  await reason.setValue("the chain finalizes faster since its upgrade");
+  await button(openDialog(), "Activate version 4")!.trigger("click");
+  await settle();
+  assert.deepEqual(posted(), [
+    { route, body: { required_confirmation_count: 12, change_reason: "the chain finalizes faster since its upgrade" } },
+  ]);
+  assert.deepEqual(
+    openDialog()
+      .findAll('[role="alert"]')
+      .map((found) => found.text()),
+    [
+      "Lowering the bar credits deposits on less finality. A reorg can still take back money released under the lower rule.",
+      "Another version was activated meanwhile. (policy_changed)",
+    ],
+  );
+});

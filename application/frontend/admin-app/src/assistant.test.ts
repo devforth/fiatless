@@ -1,0 +1,653 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { readFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import express from "express";
+import { connectMcp } from "@adminforth/agent/dist/tools/mcpConnection.js";
+import { AgentToolProvider } from "@adminforth/agent/dist/tools/agentToolProvider.js";
+import { AdminForthApiTools } from "@adminforth/mcp/dist/apiTools.js";
+import { McpResourceVisibility } from "@adminforth/mcp/dist/resourceVisibility.js";
+
+import {
+  ASK_ACTION,
+  ASSISTANT_KEY,
+  ASSISTANT_TOOLS,
+  DAILY_TURN_CAP,
+  DEFAULT_MODELS,
+  AGENT_BASE_TOOLS,
+  READ_ACTION,
+  ZOD_JITLESS,
+  assistantGate,
+  assistantPlugins,
+  assistantSettings,
+  assistantView,
+  closeAssistant,
+  completionAdapterFor,
+  pruneAssistantTools,
+  toolNameOf,
+  withAllowedBaseTools,
+  wrapTool,
+} from "./assistant.js";
+import { DOORS, WILDCARD, catalogKeys, doorKey, fieldKey } from "./permissions.js";
+import { seedRoleGrants } from "./seedRoles.js";
+import { ASSISTANT_DOOR } from "../custom/lib/assistantGate.js";
+
+const AGENT = "/admin/adminapi/v1/agent";
+const SESSION = "5d0c8a8e-2b7a-4c1e-9d3f-0a1b2c3d4e5f";
+const CATALOG = new Set([
+  "withdrawals:list",
+  "withdrawals:show",
+  "withdrawals:create",
+  "admin_users:list",
+  "agent_turns:list",
+  "page:/overview",
+  fieldKey("withdrawals", "destination_address"),
+  doorKey("reference.read"),
+  doorKey("withdrawals.create"),
+]);
+
+const user = (permissions: string[]) => ({
+  pk: "a0b1c2d3-0000-4000-8000-000000000001",
+  dbUser: { id: "a0b1c2d3-0000-4000-8000-000000000001", email: "ops@example.com", role: "operator" },
+  permissions,
+});
+
+type Row = Record<string, unknown> & { metadata?: Record<string, unknown> };
+
+function harness(options: { turns?: number; turnsError?: Error; accept?: (row: Row) => boolean } = {}) {
+  const rows: Row[] = [];
+  let pruned = 0;
+  const audit = () => ({
+    async create(row: Row) {
+      if (options.accept && !options.accept(row))
+        return { ok: false, error: "permission denied for table audit_events" };
+      rows.push(row);
+      return { ok: true };
+    },
+  });
+  const hook = assistantGate({
+    catalog: CATALOG,
+    audit,
+    turnsToday: async () => {
+      if (options.turnsError) throw options.turnsError;
+      return options.turns ?? 0;
+    },
+    prune: () => {
+      pruned += 1;
+    },
+  });
+  return { hook, audit, rows, pruned: () => pruned };
+}
+
+const turn = (adminUser: unknown, body: Record<string, unknown> = { sessionId: SESSION, message: "why?" }) => ({
+  adminUser,
+  extra: { requestUrl: `${AGENT}/response`, body },
+});
+
+function response() {
+  return {
+    status: 200,
+    message: undefined as string | undefined,
+    setStatus(code: number, message: string) {
+      this.status = code;
+      this.message = message;
+    },
+  };
+}
+
+// Each test file runs in its own process, so the key reaches only this one's console.
+let served: Promise<typeof import("./index.js")> | undefined;
+function consoleWithAssistant() {
+  served ??= (async () => {
+    process.env.ANTHROPIC_API_KEY = "test-not-a-key";
+    const loaded = await import("./index.js");
+    loaded.admin.express.serve(express());
+    return loaded;
+  })();
+  return served;
+}
+
+test("an empty key for the chosen provider installs nothing", () => {
+  assert.deepEqual(assistantPlugins({}), []);
+  assert.equal(assistantSettings({ ANTHROPIC_API_KEY: "  " }), null);
+  assert.equal(assistantSettings({ OPENAI_API_KEY: "sk-test" }), null);
+  assert.equal(assistantSettings({ CONSOLE_ASSISTANT_PROVIDER: "openai", ANTHROPIC_API_KEY: "sk-test" }), null);
+  assert.equal(assistantSettings({ CONSOLE_ASSISTANT_PROVIDER: "gemini", ANTHROPIC_API_KEY: "sk-test" }), null);
+});
+
+// Round 30 SS-05: the log quoted the setting's value, which may be a secret pasted into the wrong variable.
+test("an unknown provider is named by its setting and the allowed values, never by its value", (t) => {
+  const logged = t.mock.method(console, "error", () => {});
+  assert.equal(
+    assistantSettings({ CONSOLE_ASSISTANT_PROVIDER: "AdPw9c26-Sentinel", ANTHROPIC_API_KEY: "sk-test" }),
+    null,
+  );
+  const lines = logged.mock.calls.map((call) => String(call.arguments.join(" ")));
+  assert.deepEqual(lines, ["CONSOLE_ASSISTANT_PROVIDER must be anthropic or openai; the assistant is off."]);
+  assert.ok(!lines.join("\n").toLowerCase().includes("sentinel"), "the value reached the log");
+});
+
+test("CONSOLE_ASSISTANT_ENABLED=false installs nothing whatever key is set; unset or true leaves the key to decide", (t) => {
+  const logged = t.mock.method(console, "error", () => {});
+  const keys = { ANTHROPIC_API_KEY: "sk-test", OPENAI_API_KEY: "sk-test" };
+  for (const off of ["false", " FALSE ", "False"]) {
+    assert.equal(assistantSettings({ ...keys, CONSOLE_ASSISTANT_ENABLED: off }), null, off);
+    assert.equal(
+      assistantSettings({ ...keys, CONSOLE_ASSISTANT_PROVIDER: "openai", CONSOLE_ASSISTANT_ENABLED: off }),
+      null,
+      off,
+    );
+    assert.deepEqual(assistantPlugins({ ...keys, CONSOLE_ASSISTANT_ENABLED: off }), [], off);
+  }
+  assert.deepEqual(logged.mock.calls, [], "switching it off is not an error");
+  // Positive half: an assistant that never turns on would satisfy the assertions above.
+  for (const on of [undefined, "", "  ", "true", " TRUE "]) {
+    assert.equal(assistantSettings({ ...keys, CONSOLE_ASSISTANT_ENABLED: on })?.provider, "anthropic", String(on));
+  }
+  assert.equal(assistantPlugins({ ...keys, CONSOLE_ASSISTANT_ENABLED: "true" }).length, 2);
+});
+
+test("a switch value that is neither true nor false turns the assistant off and is never logged", (t) => {
+  const logged = t.mock.method(console, "error", () => {});
+  for (const value of ["0", "no", "off", "flase", "AdPw9c26-Sentinel"]) {
+    assert.equal(assistantSettings({ ANTHROPIC_API_KEY: "sk-test", CONSOLE_ASSISTANT_ENABLED: value }), null, value);
+  }
+  const lines = logged.mock.calls.map((call) => String(call.arguments.join(" ")));
+  assert.deepEqual(new Set(lines), new Set(["CONSOLE_ASSISTANT_ENABLED must be true or false; the assistant is off."]));
+  assert.ok(!lines.join("\n").toLowerCase().includes("sentinel"), "the value reached the log");
+});
+
+test("switched off, every assistant path answers 404, a GET included, and no other path is closed", async (t) => {
+  const app = express();
+  closeAssistant(app, "/admin");
+  // Stands in for AdminForth's SPA catch-all, which answers any GET under the base with its page.
+  app.use((_req, res) => {
+    res.status(200).send("spa");
+  });
+  const server = app.listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await once(server, "listening");
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  for (const [method, path] of [
+    ["POST", `${AGENT}/response`],
+    ["POST", `${AGENT}/get-sessions`],
+    ["GET", "/admin/adminapi/v1/assistant/home_overview"],
+    ["GET", "/ADMIN/adminapi/v1/Agent/response/"],
+  ]) {
+    assert.equal((await fetch(`${base}${path}`, { method })).status, 404, `${method} ${path}`);
+  }
+  for (const path of ["/admin/adminapi/v1/get_resource_data", "/admin/adminapi/v1/agentx", "/admin/overview"]) {
+    assert.equal((await fetch(`${base}${path}`)).status, 200, path);
+  }
+  // The console closes them exactly when no plugin is installed, and registers the Home tool exactly when one is.
+  const index = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  assert.match(index, /^ {2}if \(assistant\.length === 0\) closeAssistant\(app, CONSOLE_BASE_URL\);$/m);
+  assert.match(index, /^if \(assistant\.length > 0\) registerAssistantHomeTool\(admin\);$/m);
+  assert.equal(index.match(/registerAssistantHomeTool\(|closeAssistant\(/g)?.length, 2);
+});
+
+test("Claude is the default provider; the provider and the model come from the environment", () => {
+  assert.deepEqual(assistantSettings({ ANTHROPIC_API_KEY: "sk-test" }), {
+    provider: "anthropic",
+    model: "claude-sonnet-5",
+    apiKey: "sk-test",
+  });
+  assert.deepEqual(assistantSettings({ CONSOLE_ASSISTANT_PROVIDER: " OpenAI ", OPENAI_API_KEY: "sk-test" }), {
+    provider: "openai",
+    model: "gpt-6-luna",
+    apiKey: "sk-test",
+  });
+  assert.equal(
+    assistantSettings({ ANTHROPIC_API_KEY: "sk-test", CONSOLE_ASSISTANT_MODEL: "claude-opus-5-5" })?.model,
+    "claude-opus-5-5",
+  );
+});
+
+test("Claude runs with adaptive thinking at low effort, and sends no sampling parameters", async () => {
+  const adapter = completionAdapterFor({
+    provider: "anthropic",
+    model: DEFAULT_MODELS.anthropic,
+    apiKey: "test-not-a-key",
+  });
+  for (const purpose of ["primary", "summary"] as const) {
+    const params = (await adapter.getLangChainAgentSpec({ maxTokens: 16000, purpose })).model.invocationParams(
+      {},
+    ) as Record<string, unknown>;
+    assert.equal(params.model, "claude-sonnet-5");
+    assert.deepEqual(params.thinking, { type: "adaptive" }, purpose);
+    assert.deepEqual(params.output_config, { effort: "low" }, purpose);
+    for (const sampling of ["temperature", "top_k", "top_p"])
+      assert.equal(params[sampling], undefined, `${purpose} sends ${sampling}`);
+  }
+});
+
+test("OpenAI runs at low reasoning effort on every call, summaries included", async () => {
+  const adapter = completionAdapterFor({ provider: "openai", model: DEFAULT_MODELS.openai, apiKey: "test-not-a-key" });
+  for (const purpose of ["primary", "summary"] as const) {
+    const params = (await adapter.getLangChainAgentSpec({ maxTokens: 16000, purpose })).model.invocationParams(
+      {},
+    ) as Record<string, unknown>;
+    assert.equal(params.model, "gpt-6-luna");
+    assert.equal((params.reasoning as { effort?: string }).effort, "low", purpose);
+    assert.equal(params.temperature, undefined);
+  }
+});
+
+test("the read view holds reads only: no field keys, no writes, no identity, no transcripts", async () => {
+  const { CONSOLE_CATALOG_INPUT } = await consoleWithAssistant();
+  const catalog = catalogKeys(CONSOLE_CATALOG_INPUT);
+  const view = assistantView(new Set([WILDCARD]), catalog);
+  for (const key of [
+    "payments:list",
+    "withdrawals:show",
+    "deposit_wallets:filter",
+    "custom:reference.read",
+    "custom:balances.read",
+  ]) {
+    assert.ok(view.includes(key), `${key} is missing from the view of *`);
+  }
+  for (const key of view) {
+    assert.match(key, /^([a-z0-9_]+:(list|show|filter)|custom:(reference|balances)\.read)$/);
+    assert.doesNotMatch(key, /^(admin_users|admin_roles|agent_sessions|agent_turns):/);
+  }
+  for (const key of catalog) {
+    if (
+      /^[a-z0-9_]+:(list|show|filter)$/.test(key) &&
+      !/^(admin_users|admin_roles|agent_sessions|agent_turns):/.test(key)
+    ) {
+      assert.ok(view.includes(key), `${key} is readable but missing from the view`);
+    }
+  }
+  assert.deepEqual(
+    assistantView(
+      new Set([
+        ASSISTANT_KEY,
+        "withdrawals:list",
+        "withdrawals:create",
+        "admin_users:list",
+        "agent_turns:show",
+        "page:/overview",
+        fieldKey("withdrawals", "destination_address"),
+        doorKey("withdrawals.create"),
+      ]),
+      catalog,
+    ),
+    ["withdrawals:list"],
+  );
+});
+
+test("requests outside /agent/ pass the gate untouched", async () => {
+  const { hook, rows, pruned } = harness();
+  const operator = user(["withdrawals:list", "withdrawals:create"]);
+  assert.deepEqual(await hook({ adminUser: operator, extra: { requestUrl: "/admin/adminapi/v1/get_resource_data" } }), {
+    allowed: true,
+  });
+  assert.deepEqual(operator.permissions, ["withdrawals:list", "withdrawals:create"]);
+  assert.equal(rows.length, 0);
+  assert.equal(pruned(), 0);
+});
+
+test("every agent route needs custom:assistant.use, however its path is spelled", async () => {
+  const { hook } = harness();
+  for (const url of [
+    `${AGENT}/get-sessions`,
+    "/ADMIN/adminapi/v1/Agent/Get-Sessions/",
+    "/admin/adminapi/v1//agent/get-sessions?limit=5",
+    "/admin/adminapi/v1/agent/%67et-sessions",
+    "/admin/adminapi/v1/agent/%E0%A4%A",
+  ]) {
+    const refused = await hook({
+      adminUser: user(["withdrawals:list", "custom:balances.read"]),
+      extra: { requestUrl: url },
+    });
+    assert.equal(refused.allowed, false, url);
+    assert.deepEqual(
+      await hook({ adminUser: user([ASSISTANT_KEY]), extra: { requestUrl: url } }),
+      { allowed: true },
+      url,
+    );
+  }
+  assert.equal((await hook({ extra: { requestUrl: `${AGENT}/get-sessions` } })).allowed, false);
+});
+
+test("an agent route narrows the session to the read view and prunes the tool registry", async () => {
+  const { hook, rows, pruned } = harness();
+  const admin = user([WILDCARD]);
+  assert.deepEqual(await hook({ adminUser: admin, extra: { requestUrl: `${AGENT}/get-sessions` } }), { allowed: true });
+  assert.deepEqual(admin.permissions, ["custom:reference.read", "withdrawals:list", "withdrawals:show"]);
+  assert.equal(pruned(), 1);
+  assert.equal(rows.length, 0, "listing conversations is not a turn");
+});
+
+test("a turn is audited before the model runs, with no message text", async () => {
+  const { hook, rows } = harness();
+  const message = "why is payout 7 waiting? TSECRETADDRESS";
+  const allowed = await hook(
+    turn(user([WILDCARD]), {
+      sessionId: SESSION,
+      message,
+      mode: "claude-sonnet-5",
+      currentPage: { path: "/resource/withdrawals/show/7", fullPath: "/resource/withdrawals/show/7?q=TSECRETADDRESS" },
+    }),
+  );
+  assert.deepEqual(allowed, { allowed: true });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].action, `admin_console.${ASK_ACTION}`);
+  assert.equal(rows[0].actor_id, "ops@example.com");
+  assert.equal(rows[0].target_type, "assistant_session");
+  assert.equal(rows[0].target_id, SESSION);
+  assert.deepEqual(rows[0].metadata, {
+    mode: "claude-sonnet-5",
+    page: "/resource/withdrawals/show/7",
+    message_chars: message.length,
+    actor_role: "operator",
+  });
+  assert.ok(!JSON.stringify(rows).includes("TSECRETADDRESS"));
+
+  await hook(
+    turn(user([WILDCARD]), {
+      sessionId: SESSION,
+      message: "",
+      mode: "a\nb",
+      currentPage: { path: "/x?filter=TSECRETADDRESS" },
+    }),
+  );
+  assert.deepEqual(rows[1].metadata, { mode: null, page: null, message_chars: 0, actor_role: "operator" });
+});
+
+test("the model gets the page's path, never its query string", async () => {
+  const { hook } = harness();
+  const currentPage = {
+    path: "/admin/resource/payments",
+    fullPath: "/admin/resource/payments?filter__deposit_address__eq=TSECRETADDRESS#top",
+    title: "Payments",
+    url: "https://console.example/admin/resource/payments?filter__deposit_address__eq=TSECRETADDRESS",
+  };
+  assert.deepEqual(await hook(turn(user([WILDCARD]), { sessionId: SESSION, message: "?", currentPage })), {
+    allowed: true,
+  });
+  assert.deepEqual(currentPage, {
+    path: "/admin/resource/payments",
+    fullPath: "/admin/resource/payments",
+    title: "Payments",
+    url: "https://console.example/admin/resource/payments",
+  });
+
+  const unparsable = {
+    path: "/admin/overview",
+    fullPath: "/admin/overview?x=TSECRETADDRESS",
+    title: "Home",
+    url: "not a url TSECRETADDRESS",
+  };
+  await hook(turn(user([WILDCARD]), { sessionId: SESSION, message: "?", currentPage: unparsable }));
+  assert.ok(!JSON.stringify(unparsable).includes("TSECRETADDRESS"));
+});
+
+test("a turn without a conversation id is refused and not audited", async () => {
+  const { hook, rows } = harness();
+  for (const body of [{}, { sessionId: "not-a-uuid" }, { sessionId: 7 }]) {
+    assert.equal((await hook(turn(user([WILDCARD]), body))).allowed, false, JSON.stringify(body));
+  }
+  assert.equal(rows.length, 0);
+});
+
+test("the daily cap refuses the 101st turn and records nothing for it", async () => {
+  const last = harness({ turns: DAILY_TURN_CAP - 1 });
+  assert.deepEqual(await last.hook(turn(user([WILDCARD]))), { allowed: true });
+  const over = harness({ turns: DAILY_TURN_CAP });
+  assert.equal((await over.hook(turn(user([WILDCARD])))).allowed, false);
+  assert.equal(over.rows.length, 0);
+  assert.equal(DAILY_TURN_CAP, 100);
+});
+
+test("an unrecorded turn does not run: a failed audit write or count refuses it", async () => {
+  for (const failing of [harness({ accept: () => false }), harness({ turnsError: new Error("connection refused") })]) {
+    const asker = user([WILDCARD]);
+    assert.equal((await failing.hook(turn(asker))).allowed, false);
+    const tool = wrapTool("get_resource_data", async () => ({ data: [] }), failing.audit);
+    const reply = response();
+    await tool({ adminUser: asker, body: {}, response: reply } as never);
+    assert.equal(reply.status, 403, "a refused turn must not unlock the tools");
+  }
+});
+
+test("a tool refuses any caller that is not an audited assistant turn", async () => {
+  const { hook, audit } = harness();
+  let calls = 0;
+  const tool = wrapTool(
+    "get_resource_data",
+    async () => {
+      calls += 1;
+      return { data: [] };
+    },
+    audit,
+  );
+  const listing = user([WILDCARD]);
+  await hook({ adminUser: listing, extra: { requestUrl: `${AGENT}/get-sessions` } });
+  for (const adminUser of [user([WILDCARD]), listing]) {
+    const reply = response();
+    const output = (await tool({ adminUser, body: { resourceId: "withdrawals" }, response: reply } as never)) as {
+      error?: string;
+    };
+    assert.equal(reply.status, 403);
+    assert.ok(output.error);
+  }
+  assert.equal(calls, 0);
+});
+
+test("each read is audited with field names, never values", async () => {
+  const { hook, audit, rows } = harness();
+  const asker = user([WILDCARD]);
+  await hook(turn(asker));
+  const tool = wrapTool("get_resource_data", async () => ({ data: [{ id: 1 }, { id: 2 }] }), audit);
+  const output = await tool({
+    adminUser: asker,
+    body: {
+      resourceId: "withdrawals",
+      source: "list",
+      filters: [
+        { field: "status", operator: "eq", value: "SECRET-VALUE" },
+        {
+          operator: "or",
+          subFilters: [
+            { field: "failure_code", operator: "eq", value: "x" },
+            { field: "amount", rightField: "fee" },
+          ],
+        },
+        { field: "bad name; DROP", operator: "eq", value: 1 },
+      ],
+      sort: [{ field: "created_at", direction: "desc" }],
+    },
+    response: response(),
+  } as never);
+  assert.deepEqual(output, { data: [{ id: 1 }, { id: 2 }] });
+  const read = rows.at(-1)!;
+  assert.equal(read.action, `admin_console.${READ_ACTION}`);
+  assert.equal(read.target_id, SESSION);
+  assert.deepEqual(read.metadata, {
+    tool: "get_resource_data",
+    resource_id: "withdrawals",
+    source: "list",
+    filter_fields: ["status", "failure_code", "amount", "fee", "invalid"],
+    sort_fields: ["created_at"],
+    rows: 2,
+    refused: false,
+    actor_role: "operator",
+  });
+  assert.ok(!JSON.stringify(rows).includes("SECRET-VALUE"));
+
+  const refused = wrapTool("get_resource_data", async () => ({ error: "Action is not allowed" }), audit);
+  await refused({ adminUser: asker, body: { resourceId: "admin_users" }, response: response() } as never);
+  assert.equal(rows.at(-1)!.metadata?.refused, true);
+});
+
+test("a read that cannot be recorded never reaches the model", async () => {
+  const { hook, audit } = harness({ accept: (row) => row.action === `admin_console.${ASK_ACTION}` });
+  const asker = user([WILDCARD]);
+  await hook(turn(asker));
+  const tool = wrapTool("get_resource_data", async () => ({ data: [{ customer: "acme" }] }), audit);
+  const reply = response();
+  const output = await tool({ adminUser: asker, body: { resourceId: "payments" }, response: reply } as never);
+  assert.equal(reply.status, 503);
+  assert.ok(!JSON.stringify(output).includes("acme"));
+});
+
+test("tool names follow the agent's own naming", () => {
+  assert.equal(toolNameOf("/admin/adminapi/v1/get_resource_data", "/admin"), "get_resource_data");
+  assert.equal(toolNameOf("/admin/adminapi/v1/agent/get-sessions", "/admin/"), "agent_get_sessions");
+  assert.equal(toolNameOf("/admin/adminapi/v1/plugin/abc/start_bulk_action", "/admin"), "plugin_abc_start_bulk_action");
+});
+
+test("with a key the plugin is installed, its chat behind AssistantGate and its CDN scripts gone", async () => {
+  const { admin } = await consoleWithAssistant();
+  assert.ok(admin.activatedPlugins.some((plugin) => plugin.constructor.name === "AdminForthAgentPlugin"));
+  const header = admin.config.customization.globalInjections.header;
+  assert.ok(
+    !header.some((injection) => injection.file.endsWith("/ChatSurface.vue")),
+    "the chat renders for every user",
+  );
+  const gate = header.find((injection) => injection.file === "@@/components/AssistantGate.vue");
+  assert.deepEqual((gate?.meta as { modes?: unknown })?.modes, [{ name: "claude-sonnet-5" }]);
+  const head = admin.config.customization.customHeadItems ?? [];
+  assert.ok(
+    head.some((item) => item.innerCode?.includes("classList.add('dark')")),
+    "the console's own head items stay",
+  );
+  for (const item of head) assert.equal(item.attributes.src, undefined, JSON.stringify(item));
+});
+
+test("with a key the chat stays out of the entry bundle, and zod is jitless before any of it loads", async () => {
+  const { admin } = await consoleWithAssistant();
+  const agent = admin.activatedPlugins.find((plugin) => plugin.constructor.name === "AdminForthAgentPlugin")!;
+  const chat = `@@/plugins/${agent.constructor.name}/ChatSurface.vue`;
+  // The entry imports every registered component, so a registered chat would load for every page and role.
+  assert.ok(!Object.hasOwn(admin.codeInjector.allComponentNames, chat), "every page imports the chat");
+  assert.ok(Object.values(admin.codeInjector.srcFoldersToSync).includes(`./plugins/${agent.constructor.name}/`));
+  const head = admin.config.customization.customHeadItems ?? [];
+  assert.deepEqual(
+    head.filter((item) => item.innerCode?.includes("__zod_globalConfig")),
+    [ZOD_JITLESS],
+  );
+  assert.deepEqual(ZOD_JITLESS, {
+    tagName: "script",
+    attributes: {},
+    innerCode: "globalThis.__zod_globalConfig={jitless:true}",
+  });
+});
+
+// The tools a turn gets from @adminforth/mcp, through the agent's own connection.
+async function agentToolNames(admin: Awaited<ReturnType<typeof consoleWithAssistant>>["admin"]): Promise<string[]> {
+  const connection = await connectMcp(admin.getPluginByClassName("AdminForthMcpPlugin") as never, {
+    adminUser: user([WILDCARD]) as never,
+    sessionId: SESSION,
+    requestUrl: admin.config.baseUrlSlashed,
+    adminPublicOrigin: "http://console.invalid",
+  });
+  try {
+    return connection.tools.map((tool) => tool.name).sort();
+  } finally {
+    await connection.close();
+  }
+}
+
+test("after serve the agent sees exactly the allowlisted tools, each behind the turn marker", async () => {
+  const { admin } = await consoleWithAssistant();
+  // A catalog of its own: the plugin builds its cached one on the first turn, which comes after the prune.
+  const exposed = new AdminForthApiTools(
+    admin,
+    new McpResourceVisibility(admin),
+    { default: 10, max: 100 },
+    15_000,
+    undefined,
+  )
+    .list(false)
+    .map((tool) => tool.name);
+  for (const writer of ["create_record", "update_record", "delete_record", "aggregate", "get_resources_list"]) {
+    assert.ok(exposed.includes(writer), `the unpruned registry no longer offers ${writer}; this test proves nothing`);
+  }
+  pruneAssistantTools(admin, () => ({ create: async () => ({ ok: true }) }));
+  // fetch_skill is the MCP plugin's own and reads only skill files; no step-up confirmation tool (twoFactor.ts).
+  assert.deepEqual(await agentToolNames(admin), [...ASSISTANT_TOOLS, "fetch_skill"].sort());
+
+  const read = admin.openApi.registeredSchemas.find(
+    (schema) => toolNameOf(schema.path, admin.config.baseUrl) === "get_resource_data",
+  );
+  const reply = response();
+  await read?.handler?.({ adminUser: user([WILDCARD]), body: { resourceId: "withdrawals" }, response: reply } as never);
+  assert.equal(reply.status, 403);
+});
+
+test("a turn's own tools leave out navigation: the model cannot open a page, a prefilled create form included", async () => {
+  const { admin } = await consoleWithAssistant();
+  pruneAssistantTools(admin, () => ({ create: async () => ({ ok: true }) }));
+  // The provider every turn opens (agentRuntime.js), over the console's own in-process MCP plugin.
+  const tools = await new AgentToolProvider(() => admin as never).open({
+    adminUser: user([WILDCARD]) as never,
+    sessionId: SESSION,
+    adminPublicOrigin: "http://console.invalid",
+  });
+  try {
+    assert.deepEqual(tools.baseTools.map((tool) => tool.name).sort(), [...AGENT_BASE_TOOLS].sort());
+  } finally {
+    await tools.close();
+  }
+  assert.ok(!AGENT_BASE_TOOLS.includes("navigate_user"));
+  // An allowlist: a tool a later plugin version adds stays out until named.
+  const offered = { instructions: "", dynamicTools: {}, approvalToolNames: [], close: async () => {} };
+  const names = (baseTools: { name: string }[]) =>
+    withAllowedBaseTools({ ...offered, baseTools } as never).baseTools.map((tool) => tool.name);
+  assert.deepEqual(names([{ name: "get_resource" }, { name: "navigate_user" }, { name: "open_url" }]), [
+    "get_resource",
+  ]);
+});
+
+test("the gate runs last, after the permission hook, on the real console", async () => {
+  const { admin } = await consoleWithAssistant();
+  const hooks = admin.config.auth?.adminUserAuthorize as unknown as Array<
+    (context: unknown) => Promise<{ allowed?: boolean }>
+  >;
+  assert.ok(hooks.length >= 2);
+  const refused = await hooks.at(-1)!({
+    adminUser: user(["withdrawals:list"]),
+    extra: { requestUrl: `${AGENT}/get-sessions` },
+  });
+  assert.equal(refused.allowed, false);
+});
+
+test("the door is high-risk and reached through * alone; no seeded role reads the transcripts", async () => {
+  const { admin, CONSOLE_CATALOG_INPUT } = await consoleWithAssistant();
+  assert.equal(ASSISTANT_KEY, "custom:assistant.use");
+  assert.equal(ASSISTANT_DOOR, ASSISTANT_KEY);
+  assert.equal(DOORS.find((door) => door.door === "assistant.use")?.risk, "high");
+  const keys = catalogKeys(CONSOLE_CATALOG_INPUT);
+  for (const key of [
+    ASSISTANT_KEY,
+    "agent_sessions:list",
+    "agent_sessions:show",
+    "agent_turns:list",
+    "agent_turns:show",
+  ]) {
+    assert.ok(keys.has(key), key);
+  }
+  for (const key of [
+    "agent_turns:create",
+    "agent_turns:edit",
+    "agent_turns:delete",
+    "agent_turns:filter",
+    "agent_sessions:edit",
+  ]) {
+    assert.ok(!keys.has(key), key);
+  }
+  for (const role of seedRoleGrants(CONSOLE_CATALOG_INPUT)) {
+    for (const key of role.permissions) {
+      assert.ok(key !== ASSISTANT_KEY && !/^agent_(sessions|turns):/.test(key), `${role.name} holds ${key}`);
+    }
+  }
+  const flat = (items: readonly { resourceId?: string; children?: unknown[] }[]): { resourceId?: string }[] =>
+    items.flatMap((item) => [item, ...flat((item.children ?? []) as never)]);
+  assert.ok(
+    !flat(admin.config.menu).some((item) => item.resourceId?.startsWith("agent_")),
+    "the transcripts got a menu entry",
+  );
+});

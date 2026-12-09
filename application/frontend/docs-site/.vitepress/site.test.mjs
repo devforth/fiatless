@@ -6,7 +6,7 @@ import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createMarkdownRenderer, disposeMdItInstance } from 'vitepress'
 import { parse } from 'yaml'
-import { CANVAS, CANVAS_LIGHT } from '../../admin-app/theme.ts'
+import { CANVAS, CANVAS_LIGHT } from '../../admin-app/src/theme.ts'
 import {
   INPUTS,
   allFacts,
@@ -344,7 +344,7 @@ test('the tokens are the console values, and one below its contrast floor fails'
   assert.match(css, /@media \(prefers-contrast: more\) \{\n:root \{\n {2}--vp-c-text-2: #111A22;/)
   assert.throws(() => palette({ ...CANVAS, tertiaryText: '#4A5560' }), /dark text3 on bg is 2\.\d\d:1, below 4\.5:1/)
   assert.throws(() => palette(CANVAS, { ...CANVAS_LIGHT, fieldEdge: '#C6CFD9' }), /light fieldEdge on bg is 1\.\d\d:1, below 3:1/)
-  assert.throws(() => palette({ ...CANVAS, primaryText: undefined }), /token dark\.text1 is undefined: admin-app\/theme\.ts changed/)
+  assert.throws(() => palette({ ...CANVAS, primaryText: undefined }), /token dark\.text1 is undefined: admin-app\/src\/theme\.ts changed/)
 })
 
 test('the code themes use the console text tones and nothing else', () => {

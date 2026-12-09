@@ -30,6 +30,9 @@ updates:
       # Its major follows the Node runtime (.nvmrc, the Dockerfile), which moves by hand.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+      # typescript-eslint and vue-tsc need the compiler's JavaScript API, which typescript 7.0 does not ship.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: npm
     directory: /application/frontend/docs-site

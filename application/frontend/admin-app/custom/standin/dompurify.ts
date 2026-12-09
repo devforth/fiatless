@@ -2,6 +2,8 @@
 export const configured: Record<string, unknown>[] = [];
 
 export default {
-  setConfig(config: Record<string, unknown>): void { configured.push(config); },
+  setConfig(config: Record<string, unknown>): void {
+    configured.push(config);
+  },
   sanitize: (dirty: string): string => dirty,
 };

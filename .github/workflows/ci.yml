@@ -337,16 +337,19 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
 
+      # Prettier's check, then ESLint with the Vue and TypeScript rules.
+      - name: Lint admin
+        run: npm run lint
+
       - name: Type-check admin
         run: npm run typecheck
 
       - name: Test admin
         run: npm test
 
-      # AdminForth 3.12's CLI does not await its bundle promise, so invoke the
-      # same implementation directly to preserve a failing process exit code.
+      # As the Dockerfile bundles it.
       - name: Bundle admin
-        run: node --input-type=module --eval "await (await import('./node_modules/adminforth/commands/bundle.js')).default();"
+        run: npm run bundle
 
       # The linter is no dependency of the console: it runs from its own image, by digest, with no network.
       - name: Validate the OpenAPI contracts and the webhook catalog
@@ -359,6 +362,57 @@ jobs:
               -e REDOCLY_SUPPRESS_UPDATE_NOTICE=true -e REDOCLY_TELEMETRY=off \
               "$REDOCLY_IMAGE" lint "/spec/$spec" --extends=minimal
           done
+
+  # The four scripts that drive the console against something real, each of which skips or never runs elsewhere: the
+  # three the Go suite drives against a real database, in the Node image the console runs on, and the assistant's
+  # against the image this commit builds. A skip fails the job.
+  console-e2e:
+    name: Console end-to-end tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # The console's Node, as the Dockerfile's admin stages pin it.
+      CONSOLE_NODE_IMAGE: node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: application/backend/go.mod
+          cache-dependency-path: application/backend/go.sum
+
+      - name: Install the console's locked dependencies in its Node image
+        run: |
+          docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e CI=true -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" \
+            -w "$GITHUB_WORKSPACE/application/frontend/admin-app" "$CONSOLE_NODE_IMAGE" npm ci --no-audit --no-fund
+
+      # .github/ci/console-node/node runs CONSOLE_NODE_IMAGE; each test passes only on a pass event that names it.
+      - name: The console's database-CA, role-seeding and Receive scripts against a real database
+        env:
+          FIATLESS_CONSOLE_NODE_BIN: ${{ github.workspace }}/.github/ci/console-node
+        run: .github/ci/console-e2e.sh
+
+      - name: Build the image
+        run: docker build --progress=plain --target omnibus --tag fiatless:e2e --file application/deploy/Dockerfile .
+
+      # The test drives Docker itself, so it runs on the runner's Node, the same release as the image's.
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: application/frontend/admin-app/.nvmrc
+
+      # The image this job built, by its local tag: nothing pulls it.
+      - name: The assistant against the image, per role and under prompt injection
+        working-directory: application/frontend/admin-app
+        run: |
+          set -o pipefail
+          ASSISTANT_E2E_IMAGE=fiatless:e2e node_modules/.bin/tsx --test --test-reporter=tap src/assistant.e2e.ts |
+            tee "$RUNNER_TEMP/assistant.tap"
+          grep -qx '# skipped 0' "$RUNNER_TEMP/assistant.tap" || { echo "a test skipped" >&2; exit 1; }
 
   docs:
     name: Docs site

@@ -83,7 +83,7 @@ separated() {
     supervisor=$(pid "$1" '^/bin/bash /usr/local/bin/fiatless-start')
     database=$(pid "$1" '^postgres -D')
     api=$(pid "$1" '^/app/fiatless')
-    console=$(pid "$1" '^node index.js')
+    console=$(pid "$1" '^node src/index.js')
     uids=$(for process in 1 "$supervisor" "$database" "$api" "$console"; do
         docker exec "$run-$1" awk '/^Uid:/ { printf "%s ", $2 }' "/proc/$process/status"
     done)
@@ -247,7 +247,7 @@ echo "ok   the first start's TZ is the cluster's time zone"
 names() {
     docker exec --privileged "$run-leftout" sh -c "tr '\0' '\n' </proc/\$(pgrep -o -f '$1')/environ | cut -d= -f1"
 }
-[[ $(names 'node index.js') != *MNEMONIC* ]] || fail "the console process holds a seed setting"
+[[ $(names 'node src/index.js') != *MNEMONIC* ]] || fail "the console process holds a seed setting"
 [[ $(names '^/app/fiatless') != *ADMINFORTH_SECRET* ]] || fail "the api process holds the console's session secret"
 echo "ok   the console holds no seed, and the api not the console's session secret"
 

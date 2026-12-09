@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# The `node` FIATLESS_CONSOLE_NODE_BIN names: the console's own Node, CONSOLE_NODE_IMAGE, on the host network as this
+# user, with the repository and the temp dir at their own paths and every variable but the host's paths passed on.
+# Node keeps its own /tmp: tsx's IPC socket path must stay under 108 bytes.
+set -euo pipefail
+image=${CONSOLE_NODE_IMAGE:?set CONSOLE_NODE_IMAGE to the Node image the console runs on}
+repository=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
+tmp=${TMPDIR:-/tmp}
+pass=()
+while IFS= read -r -d '' variable; do
+    name=${variable%%=*}
+    case $name in PATH | HOME | PWD | OLDPWD | SHLVL | _ | TMPDIR) continue ;; esac
+    [[ $name =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && pass+=(-e "$name")
+done < <(env -0)
+exec docker run --rm -i --network host -u "$(id -u):$(id -g)" -e HOME=/tmp -e TMPDIR=/tmp "${pass[@]}" \
+    -v "$repository:$repository" -v "$tmp:$tmp" -w "$PWD" "$image" node "$@"

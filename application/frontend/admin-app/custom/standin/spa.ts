@@ -7,7 +7,12 @@ import type { I18n } from "vue-i18n";
 // @/types/Common
 export type AdminUser = { pk: string | null; username: string; dbUser: any; sessionId?: string; [key: string]: any };
 export type AdminForthResourceColumnCommon = { name: string; label?: string; [key: string]: any };
-export type AdminForthResourceCommon = { resourceId: string; label?: string; columns: AdminForthResourceColumnCommon[]; [key: string]: any };
+export type AdminForthResourceCommon = {
+  resourceId: string;
+  label?: string;
+  columns: AdminForthResourceColumnCommon[];
+  [key: string]: any;
+};
 
 // @/stores/core: the session and config a page reads; a test sets them before it mounts.
 export const core = reactive({
@@ -19,32 +24,62 @@ export const core = reactive({
 export const useCoreStore = () => core;
 
 // @/stores/user
-export const useUserStore = () => ({ isAuthorized: ref(false), authorize() {}, unauthorize() {}, async logout() {}, finishLogin() {} });
+export const useUserStore = () => ({
+  isAuthorized: ref(false),
+  authorize() {},
+  unauthorize() {},
+  async logout() {},
+  finishLogin() {},
+});
 
 // @/i18n
 export const i18nInstance: I18n | null = null;
 
 // @/utils: every call is kept, and the test answers it.
 export type AdminForthApiRequest = {
-  path: string; method: "GET" | "POST" | "PUT" | "DELETE" | "PATCH"; body?: any; headers?: Record<string, string>;
-  silentError?: boolean; abortSignal?: AbortSignal;
+  path: string;
+  method: "GET" | "POST" | "PUT" | "DELETE" | "PATCH";
+  body?: any;
+  headers?: Record<string, string>;
+  silentError?: boolean;
+  abortSignal?: AbortSignal;
 };
-export const adminForthApi = { calls: [] as AdminForthApiRequest[], answer: (_request: AdminForthApiRequest): unknown => undefined };
+export const adminForthApi = {
+  calls: [] as AdminForthApiRequest[],
+  answer: (_request: AdminForthApiRequest): unknown => undefined,
+};
 export async function callAdminForthApi(request: AdminForthApiRequest): Promise<any> {
   adminForthApi.calls.push(request);
   return adminForthApi.answer(request);
 }
 
 // vue-router: the route a page reads, and where it sent the browser.
-export const route = reactive({ path: "/", fullPath: "/", hash: "", name: undefined as string | undefined,
-  params: {} as Record<string, any>, query: {} as Record<string, any>, meta: {} as Record<string, any> });
+export const route = reactive({
+  path: "/",
+  fullPath: "/",
+  hash: "",
+  name: undefined as string | undefined,
+  params: {} as Record<string, any>,
+  query: {} as Record<string, any>,
+  meta: {} as Record<string, any>,
+});
 export const navigations: unknown[] = [];
 const router = {
-  async push(to: unknown) { navigations.push(to); },
-  async replace(to: unknown) { navigations.push(to); },
+  async push(to: unknown) {
+    navigations.push(to);
+  },
+  async replace(to: unknown) {
+    navigations.push(to);
+  },
   resolve(to: string | { path?: string; name?: string }) {
-    const path = typeof to === "string" ? to : to.path ?? "/";
-    return { path, href: path, name: typeof to === "string" ? undefined : to.name, fullPath: path, meta: {} as Record<string, any> };
+    const path = typeof to === "string" ? to : (to.path ?? "/");
+    return {
+      path,
+      href: path,
+      name: typeof to === "string" ? undefined : to.name,
+      fullPath: path,
+      meta: {} as Record<string, any>,
+    };
   },
   back() {},
 };
@@ -53,14 +88,23 @@ export const useRouter = () => router;
 export function onBeforeRouteLeave(_guard: (...args: any[]) => unknown) {}
 export const RouterLink = defineComponent({
   name: "RouterLink",
-  props: { to: { type: [String, Object] as PropType<string | { path?: string; query?: Record<string, unknown> }>, required: true } },
+  props: {
+    to: {
+      type: [String, Object] as PropType<string | { path?: string; query?: Record<string, unknown> }>,
+      required: true,
+    },
+  },
   setup(props, { slots }) {
-    return () => h("a", { href: typeof props.to === "string" ? props.to : props.to.path ?? "" }, slots.default?.());
+    return () => h("a", { href: typeof props.to === "string" ? props.to : (props.to.path ?? "") }, slots.default?.());
   },
 });
 
 // @/afcl: the props custom/ passes, and the markup a test reads (a button per Dialog button, an input per Input).
-export type DialogButton = { label: string; onclick: (dialog: { hide: () => void }) => void; options?: Record<string, any> };
+export type DialogButton = {
+  label: string;
+  onclick: (dialog: { hide: () => void }) => void;
+  options?: Record<string, any>;
+};
 
 export const Dialog = defineComponent({
   name: "Dialog",
@@ -81,19 +125,34 @@ export const Dialog = defineComponent({
   },
   setup(props, { attrs, slots, expose }) {
     const shown = ref(false);
-    const open = async () => { await props.beforeOpenFunction?.(); shown.value = true; };
-    const close = () => { shown.value = false; };
+    const open = async () => {
+      await props.beforeOpenFunction?.();
+      shown.value = true;
+    };
+    const close = () => {
+      shown.value = false;
+    };
     const dialog = { hide: close };
     expose({ open, close, tryToHideModal: close, tryToCancelModal: close });
     return () => [
       slots.trigger ? h("span", { onClick: open }, slots.trigger()) : null,
-      shown.value ? h("div", { ...attrs, role: "dialog", "aria-label": props.header || undefined }, [
-        props.header ? h("h3", props.header) : null,
-        slots.default?.(),
-        ...props.buttons.map((button) => h("button", {
-          type: "button", disabled: Boolean(button.options?.disabled || button.options?.loader), onClick: () => button.onclick(dialog),
-        }, button.label)),
-      ]) : null,
+      shown.value
+        ? h("div", { ...attrs, role: "dialog", "aria-label": props.header || undefined }, [
+            props.header ? h("h3", props.header) : null,
+            slots.default?.(),
+            ...props.buttons.map((button) =>
+              h(
+                "button",
+                {
+                  type: "button",
+                  disabled: Boolean(button.options?.disabled || button.options?.loader),
+                  onClick: () => button.onclick(dialog),
+                },
+                button.label,
+              ),
+            ),
+          ])
+        : null,
     ];
   },
 });
@@ -115,10 +174,15 @@ export const Input = defineComponent({
   setup(props, { attrs, emit, expose }) {
     const input = ref<HTMLInputElement | null>(null);
     expose({ focus: () => input.value?.focus() });
-    return () => h("input", {
-      ...attrs, ref: input, type: props.type, value: props.modelValue ?? "", disabled: props.readonly,
-      onInput: (event: Event) => emit("update:modelValue", (event.target as HTMLInputElement).value),
-    });
+    return () =>
+      h("input", {
+        ...attrs,
+        ref: input,
+        type: props.type,
+        value: props.modelValue ?? "",
+        disabled: props.readonly,
+        onInput: (event: Event) => emit("update:modelValue", (event.target as HTMLInputElement).value),
+      });
   },
 });
 
@@ -140,25 +204,46 @@ export const Select = defineComponent({
   },
   emits: ["update:modelValue", "scroll-near-end", "search"],
   setup(props, { emit }) {
-    return () => h("select", {
-      disabled: props.readonly,
-      onChange: (event: Event) => emit("update:modelValue", props.options[(event.target as HTMLSelectElement).selectedIndex]?.value ?? null),
-    }, props.options.map((option) => h("option", { selected: option.value === props.modelValue }, option.label)));
+    return () =>
+      h(
+        "select",
+        {
+          disabled: props.readonly,
+          onChange: (event: Event) =>
+            emit("update:modelValue", props.options[(event.target as HTMLSelectElement).selectedIndex]?.value ?? null),
+        },
+        props.options.map((option) => h("option", { selected: option.value === props.modelValue }, option.label)),
+      );
   },
 });
 
 export const Button = defineComponent({
   name: "Button",
-  props: { loader: Boolean, disabled: Boolean, active: Boolean, variant: String, size: String, iconOnly: Boolean, shadow: { type: Boolean, default: true } },
+  props: {
+    loader: Boolean,
+    disabled: Boolean,
+    active: Boolean,
+    variant: String,
+    size: String,
+    iconOnly: Boolean,
+    shadow: { type: Boolean, default: true },
+  },
   setup(props, { slots }) {
     return () => h("button", { type: "button", disabled: props.disabled || props.loader }, slots.default?.());
   },
 });
 
-export const Skeleton = defineComponent({ name: "Skeleton", props: { type: String }, setup: () => () => h("div", { "aria-hidden": "true" }) });
+export const Skeleton = defineComponent({
+  name: "Skeleton",
+  props: { type: String },
+  setup: () => () => h("div", { "aria-hidden": "true" }),
+});
 
 export const PieChart = defineComponent({
   name: "PieChart",
-  props: { data: { type: Array as PropType<{ label: string; amount: number; color?: string }[]>, required: true }, options: Object },
+  props: {
+    data: { type: Array as PropType<{ label: string; amount: number; color?: string }[]>, required: true },
+    options: Object,
+  },
   setup: () => () => h("div", { "aria-hidden": "true" }),
 });

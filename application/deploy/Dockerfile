@@ -31,10 +31,9 @@ WORKDIR /code
 COPY application/frontend/admin-app/package.json application/frontend/admin-app/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 
-COPY application/frontend/admin-app/api ./api
+COPY application/frontend/admin-app/src ./src
 COPY application/frontend/admin-app/custom ./custom
-COPY application/frontend/admin-app/resources ./resources
-COPY application/frontend/admin-app/*.ts application/frontend/admin-app/tsconfig.json ./
+COPY application/frontend/admin-app/tsconfig.json ./
 # CI runs the tests, so none ships and the SPA is built from the files that do. The console runs on node: esbuild, the
 # transformer tsx runs on the fly, writes each source's JavaScript beside it. Then the SPA of each plugin set, without
 # and with the assistant, so a start installs and builds nothing; each keeps the tree it was built from for CI's audit.
@@ -97,7 +96,8 @@ COPY --from=backend-builder --chmod=0555 /src/static ./static
 # copies there that source's mode, then writes to it.
 COPY --from=admin-builder /code/ /code/
 COPY --from=console-dependencies /code/node_modules/ /code/node_modules/
-# The Webhooks page's event catalog, which the backend's tests generate; api/webhooks.ts reads it at ../../../backend/api.
+# The Webhooks page's event catalog, which the backend's tests generate; src/api/webhooks.ts reads it at
+# ../../../../backend/api.
 COPY application/backend/api/facts.json /backend/api/facts.json
 COPY --chmod=0555 application/deploy/admin-start.sh /usr/local/bin/admin-start
 COPY --chmod=0555 application/deploy/omnibus/start.sh /usr/local/bin/fiatless-start

@@ -1,22 +1,106 @@
-## Starting the application
+# Fiatless console
 
-Install dependencies:
+The operator console of Fiatless: an [AdminForth](https://adminforth.dev) app that reads the Fiatless database as the
+`fiatless_admin` role and acts through the Fiatless api. MIT licensed, as the whole repository
+([LICENSE](../../../LICENSE)).
+
+## Run it locally
+
+It needs Node 26 (`.nvmrc`) and Docker. From the repository root, start the demo stack's database, the migrations
+(`fiatless migrate`, the stack's `migrate` job) and the api:
+
+```bash
+docker compose -f application/deploy/local/compose.yml up -d --build --wait fiatless
+```
+
+Then, in this directory, copy `.env.local.example` to `.env.local` and fill it in as its comments say: the stack's
+database CA and `fiatless_admin` password, and `FIATLESS_API_KEY=fiatless-local-admin-key`, the console key the
+stack's api accepts, or the pages that call the api answer 503. It stays untracked. Start the console on
+http://localhost:3500/admin:
 
 ```bash
 npm ci
-```
-
-Migrate the database:
-
-```bash
-npm run migrate:local
-```
-
-Copy `.env.local.example` to `.env.local` and fill it in (it stays untracked), then start the server:
-
-```bash
 npm run dev
 ```
+
+## Layout
+
+| Path | What it holds |
+|---|---|
+| `src/index.ts` | The server: AdminForth's configuration, the pages, the menu and the start |
+| `src/*.ts` | Sign-in (two-factor, first password, lockout, login limit), permissions, audit, sessions, security headers |
+| `src/api/` | The console's own routes (`/admin/api/...`): the reads, and one audited route per write |
+| `src/resources/` | One AdminForth resource per table |
+| `custom/pages/` | The pages AdminForth routes to (`@@/pages/...`) |
+| `custom/components/` | The components the pages and resources use |
+| `custom/lib/` | Browser-only helpers |
+| `custom/shared/` | What the browser and the server both load: request shapes, words, codes |
+| `custom/standin/` | What the component tests mount instead of the SPA's own modules |
+| `custom/skills/` | The assistant's skill |
+
+Each test sits beside what it tests (`*.test.ts`).
+
+## Checks
+
+```bash
+npm run lint       # Prettier's check, then ESLint
+npm run format     # Prettier rewrites the files
+npm run typecheck  # tsc over src/, vue-tsc over custom/
+npm test           # every *.test.ts
+npm run bundle     # the SPA, as the image builds it
+```
+
+CI runs all but `format` ([ci.yml](../../../.github/workflows/ci.yml), job `admin`) and the end-to-end scripts below
+(job `console-e2e`).
+
+## End-to-end scripts
+
+Four scripts outside `npm test`, each against something real:
+
+| Script | What it proves | Run by |
+|---|---|---|
+| `src/databaseCa.e2e.ts` | The console trusts a database CA only when `DATABASE_URL` names it | `TestTheConsoleTrustsADatabaseCAOnlyWhenItIsNamed` (Go, `internal/config`) |
+| `src/seedRoles.e2e.ts` | An emptied seeded role stays empty across a restart | `TestAnEmptiedSeededRoleStaysEmptyAcrossAConsoleRestart` (Go, `internal/schemaupgrade`) |
+| `src/receive.e2e.ts` | Receive answers each seeded role over HTTP | `TestTheReceiveDoorAnswersEachSeededRoleOverHTTP` (Go, `internal/schemaupgrade`) |
+| `src/assistant.e2e.ts` | The assistant per role and under prompt injection, against the image | `npm run e2e:assistant` |
+
+`npm run e2e:database` runs the three Go tests ([console-e2e.sh](../../../.github/ci/console-e2e.sh)) and fails when
+one skips. Each skips unless `FIATLESS_CONSOLE_NODE_BIN` names a directory whose `node` is Node 26 with this
+directory's `node_modules` installed; [.github/ci/console-node](../../../.github/ci/console-node/node) is one, running
+`CONSOLE_NODE_IMAGE`, the Node image `ci.yml` pins. They need Docker, or the shared test server
+(`scripts/test-postgres.sh`), and Go and jq on `PATH`:
+
+```bash
+export CONSOLE_NODE_IMAGE=$(sed -n 's/^ *CONSOLE_NODE_IMAGE: *//p' ../../../.github/workflows/ci.yml)
+FIATLESS_CONSOLE_NODE_BIN=$PWD/../../../.github/ci/console-node npm run e2e:database
+```
+
+`npm run e2e:assistant` needs Docker and `ASSISTANT_E2E_IMAGE`, the image built from this tree:
+
+```bash
+docker build --target omnibus --file application/deploy/Dockerfile --tag fiatless:e2e .   # from the repository root
+ASSISTANT_E2E_IMAGE=fiatless:e2e npm run e2e:assistant
+```
+
+## Vendor patches
+
+Where a plugin offers no hook, the console replaces one of its members. Each goes when its package gives the hook;
+an upgrade of that package checks its line here first.
+
+| Package | Replaced | Where | Why |
+|---|---|---|---|
+| `@adminforth/two-factors-auth` | `cookieService.setTotpTemporary` | `src/twoFactor.ts` | The pending token names the password its step checked |
+| `@adminforth/two-factors-auth` | `totpService.findCodeStep` (private) | `src/twoFactor.ts` | Codes match by the console's RFC 6238 step finder |
+| `@adminforth/two-factors-auth` | `totpService.saveSecret` | `src/twoFactor.ts` | Enrolment writes only an empty slot (`ENROL_SQL`), never over a factor on record |
+| `@adminforth/two-factors-auth` | The confirm-login endpoint's handler | `src/twoFactor.ts` | Tries per account, and the lock |
+| `@adminforth/two-factors-auth` | `withVerificationContext` (prototype) | `src/twoFactor.ts` | No step-up confirmations through `@adminforth/mcp` |
+| `@adminforth/user-sessions` | `setupEndpoints` | `src/sessionStore.ts` | Each revoke is an audited door |
+| `@adminforth/agent` | `AgentToolProvider.prototype.open` | `src/assistant.ts` | The assistant gets only the allowed base tools |
+| `adminforth` | `websocket.publish` | `src/twoFactor.ts` | A server-only column never reaches a show page |
+| `adminforth` | `codeInjector.prepareSources` | `src/spaBundle.ts` | The SPA's packages at pinned versions |
+| `adminforth` | `codeInjector.runPackageManagerShell` | `src/spaBundle.ts` | A production start never runs npm |
+| `adminforth` | `codeInjector.allComponentNames` (one entry) | `src/assistant.ts` | The chat loads only when it renders |
+| `adminforth` (the SPA's router) | `router.back` | `custom/vue-uses.ts` | Back from a deep link, and a view the role may not open, land on the page's list, not outside the console |
 
 ## Deployment
 
@@ -29,7 +113,8 @@ docker build --target omnibus --file application/deploy/Dockerfile --tag fiatles
 ```
 
 `docker run fiatless console` runs the console alone. The image carries its SPA
-built, with and without the assistant, so a start installs and builds nothing. The production composition and its settings are in
+built, with and without the assistant, so a start installs and builds nothing.
+The production composition and its settings are in
 [Deploy](../docs-site/operate/install/deploy.md).
 
 ## Two-factor sign-in
@@ -77,7 +162,7 @@ The screen speaks the operator's words; the code and the database keep older nam
 | Cases | `/cases` | `outbound_reconciliation_cases`, `outbound_canonical_reorg_cases`, `deposit_gaps`, `treasury_incidents`, `unrequested_arrival_incidents` | `deposit-gaps/*`, `treasury-incidents/*`, `unrequested-arrivals` | `/admin/deposit-gaps/*`, `/admin/transactions/*` |
 | Outgoing (a Cases tab) | `/cases?tab=outgoing` | `outbound_reconciliation_cases`, `outbound_canonical_reorg_cases` | — | — |
 | Set-aside item, Return | `custom:lane_items.return` | `lane_item_quarantine` | `set-aside-items/*` | — |
-| Set your password (a sign-in step) | `/set-password` (`firstPassword.ts`) | `admin_users.password_change_required`, `first_password_expires_at` | `/admin/adminapi/v1/first-password` | — |
+| Set your password (a sign-in step) | `/set-password` (`src/firstPassword.ts`) | `admin_users.password_change_required`, `first_password_expires_at` | `/admin/adminapi/v1/first-password` | — |
 | Prices | `/rates` | `market_rate_source_states`, `market_rate_observations` | `rates`, `rates/sources` | `/rates`, `/admin/rates/sources` |
 | Webhooks | `/webhooks` | (the backend's) | `webhooks/*` | `/webhook-endpoints/*`, `/webhook-deliveries/*` |
 | Payout approval | `/payout-approval` | (the backend's) | `payout-approval` | `/admin/payout-approval` |
@@ -85,7 +170,7 @@ The screen speaks the operator's words; the code and the database keep older nam
 | Users, Roles | `admin_users`, `admin_roles` | `admin_users`, `admin_roles` | — | — |
 | Action (in the role matrix) | a `custom:<door>` key | — | the audited route behind a button | — |
 
-In code, a "door" is an audited console route (`api/route.ts`), and a "lane" is a family's payout or sweep worker; neither
+In code, a "door" is an audited console route (`src/api/route.ts`), and a "lane" is a family's payout or sweep worker; neither
 word appears on screen.
 
 ## Documentation

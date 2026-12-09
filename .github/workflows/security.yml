@@ -16,7 +16,7 @@ on:
       - "**/go.sum"
       - "**/Dockerfile*"
       # The versions the image's console SPA installs.
-      - application/frontend/admin-app/spaBundle.ts
+      - application/frontend/admin-app/src/spaBundle.ts
       - .github/workflows/security.yml
 
 permissions:

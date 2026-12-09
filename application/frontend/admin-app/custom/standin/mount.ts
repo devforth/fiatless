@@ -8,7 +8,7 @@ import { registerHooks } from "node:module";
 import path from "node:path";
 import { after, afterEach } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import ts from "typescript6";
+import ts from "typescript";
 import { compileScript, compileTemplate, parse } from "vue/compiler-sfc";
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createI18n } from "vue-i18n";
@@ -16,7 +16,8 @@ import { adminForthApi, core, navigations, route, RouterLink, type AdminForthApi
 import { alerts, badges } from "./adminforth.js";
 
 const CUSTOM = fileURLToPath(new URL("..", import.meta.url));
-const PATHS: Record<string, string[]> = JSON.parse(readFileSync(path.join(CUSTOM, "tsconfig.vue.json"), "utf8")).compilerOptions.paths;
+const PATHS: Record<string, string[]> = JSON.parse(readFileSync(path.join(CUSTOM, "tsconfig.vue.json"), "utf8"))
+  .compilerOptions.paths;
 
 // TypeScript's paths rule: an exact entry, else the pattern with the longest prefix.
 function mapped(specifier: string): string | null {
@@ -34,19 +35,23 @@ function compileVue(filename: string): string {
   const { descriptor, errors } = parse(readFileSync(filename, "utf8"), { filename });
   if (errors.length) throw errors[0];
   const id = createHash("sha256").update(filename).digest("hex").slice(0, 8);
-  const code = descriptor.script || descriptor.scriptSetup
-    ? compileScript(descriptor, { id, inlineTemplate: true, fs: fileSystem }).content
-    : `${compileTemplate({ source: descriptor.template?.content ?? "", filename, id }).code}\nexport default { render };`;
+  const code =
+    descriptor.script || descriptor.scriptSetup
+      ? compileScript(descriptor, { id, inlineTemplate: true, fs: fileSystem }).content
+      : `${compileTemplate({ source: descriptor.template?.content ?? "", filename, id }).code}\nexport default { render };`;
   // Type-only imports go, as the SPA's build drops them (vite.config.ts onlyRemoveTypeImports: false).
   return ts.transpileModule(code, {
-    fileName: `${filename}.ts`, compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext },
+    fileName: `${filename}.ts`,
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext },
   }).outputText;
 }
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
     const target = mapped(specifier);
-    return target ? { url: pathToFileURL(path.join(CUSTOM, target)).href, shortCircuit: true } : nextResolve(specifier, context);
+    return target
+      ? { url: pathToFileURL(path.join(CUSTOM, target)).href, shortCircuit: true }
+      : nextResolve(specifier, context);
   },
   load(url, context, nextLoad) {
     if (url.endsWith(".css")) return { format: "module", source: "", shortCircuit: true };
@@ -70,7 +75,10 @@ globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => 
   sent.push({ route: routeName, body: typeof init?.body === "string" ? JSON.parse(init.body) : null });
   const answer = answers[routeName];
   if (!answer) return new Response(JSON.stringify({ error: `no answer for ${routeName}` }), { status: 404 });
-  return new Response(JSON.stringify(answer.body ?? {}), { status: answer.status ?? 200, headers: { "Content-Type": "application/json" } });
+  return new Response(JSON.stringify(answer.body ?? {}), {
+    status: answer.status ?? 200,
+    headers: { "Content-Type": "application/json" },
+  });
 };
 
 export type PageSetup = {
@@ -101,7 +109,10 @@ export async function mountPage(file: string, setup: PageSetup) {
   const wrapper = mount(component, {
     props: setup.props,
     attachTo: document.body,
-    global: { components: { RouterLink }, plugins: [createI18n({ legacy: false, locale: "en", messages: { en: {} } })] },
+    global: {
+      components: { RouterLink },
+      plugins: [createI18n({ legacy: false, locale: "en", messages: { en: {} } })],
+    },
   });
   await settle();
   return wrapper;
@@ -129,14 +140,21 @@ export const drawn = (wrapper: Found, name: string | RegExp) => button(wrapper, 
 export const openDialog = () => new DOMWrapper(document.body).find('dialog[open], [role="dialog"]');
 
 /** Opens a door, picks a choice if given, types the reason (the dialog's last text field) and presses its confirm button. */
-export async function decide(page: Found, door: string | RegExp, reason: string, options: { confirm?: string; choose?: string } = {}) {
+export async function decide(
+  page: Found,
+  door: string | RegExp,
+  reason: string,
+  options: { confirm?: string; choose?: string } = {},
+) {
   await button(page, door)!.trigger("click");
   await settle();
   if (options.choose) await button(openDialog(), options.choose)!.trigger("click");
   await openDialog().findAll('input[type="text"]').at(-1)!.setValue(reason);
   const confirm = options.confirm ?? String(door);
   const pressed = button(openDialog(), confirm)!;
-  await (pressed.attributes("type") === "submit" ? openDialog().find("form").trigger("submit") : pressed.trigger("click"));
+  await (pressed.attributes("type") === "submit"
+    ? openDialog().find("form").trigger("submit")
+    : pressed.trigger("click"));
   await settle();
 }
 
