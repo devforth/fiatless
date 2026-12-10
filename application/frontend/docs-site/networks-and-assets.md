@@ -14,6 +14,8 @@ An install runs Bitcoin, EVM, TRON, Solana and XRPL networks, as its operator en
 
 A network's `family` names its row in this table. `listAssets` lists only the assets the operator has enabled ([Tokens](./operate/run/tokens.md) says how), and each one's `capabilities` has the final word: `deposit` for payments and `payout` for payouts.
 
+The EVM networks an operator adds can be Ethereum L2s, such as Arbitrum, Base, Optimism and Linea, or other EVM chains, such as Polygon. Solana support is early: it has known issues and has not yet been tested against a production mainnet node.
+
 ## Codes and IDs
 
 A request that takes a `network` takes its `code` or its `id`. The codes are `tron`, `ethereum`, `bsc`, `bitcoin`, `solana`, `xrpl`, and `evm-<chain id>` for an EVM network the operator added. An install runs one network of each code, so a code is the same on a testnet install and a mainnet one, while the ids differ; `testnet` is true on a network whose coins have no value. A code the install does not run answers `400` with `error.field`.

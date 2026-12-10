@@ -7,7 +7,11 @@ payment confirms, and pays out from a treasury you control. One install takes
 payments on Bitcoin, Ethereum, BNB Smart Chain and other EVM networks you add,
 TRON, Solana and XRPL, with ERC-20 and TRC-20 tokens such as USDT and USDC on
 the chains that carry them; payouts and sweeps run on every one of these
-networks. Custody stays with the operator: every address is derived from the
+networks. The EVM networks you add can be Ethereum L2s, such as Arbitrum,
+Base, Optimism and Linea, or other EVM chains, such as Polygon. Solana support
+is early: it has known issues and has not yet been tested against a production
+mainnet node.
+Custody stays with the operator: every address is derived from the
 operator's own seeds and every payout is signed on the operator's server, so no
 third party holds keys or money. Every movement lands in an append-only ledger
 that is checked against what the chain holds, and operators work in a console
