@@ -20,8 +20,8 @@ import (
 // On no public list: every network refuses a published test phrase.
 var mainnetTestMnemonic = testutil.PrivateMnemonic
 
-// The pilot's payout and sweep lanes compose on mainnet, against nodes that answer mainnet identities.
-func TestMainnetComposesThePilotMoneyLanes(t *testing.T) {
+// The launch networks' payout and sweep lanes compose on mainnet, against nodes that answer mainnet identities.
+func TestMainnetComposesTheLaunchMoneyLanes(t *testing.T) {
 	t.Parallel()
 	t.Run("ethereum and bsc", func(t *testing.T) {
 		owner := testutil.NewPostgresDB(t)
@@ -156,7 +156,7 @@ func requireMainnetMoneyLanes(
 	store := publicAPIStore(t, owner, []Chain{chain})
 	for _, networkID := range networks {
 		label := admissionChain{name: "mainnet-" + networkID.String()}
-		if err := admitWithdrawal(t, store, label, nativeAssetID(networkID), destination, "pilot"); err != nil {
+		if err := admitWithdrawal(t, store, label, nativeAssetID(networkID), destination, "launch"); err != nil {
 			t.Fatalf("mainnet refused a payout on %s: %v", networkID, err)
 		}
 	}

@@ -24,7 +24,7 @@ func TestEveryConcurrentPackageIsRaceTested(t *testing.T) {
 
 	concurrent := map[string]int{}
 	walked := 0
-	err := filepath.Walk(filepath.Join(backend, "internal"),
+	err := filepath.Walk(backend,
 		func(path string, info os.FileInfo, err error) error {
 			if err != nil || info.IsDir() || !strings.HasSuffix(path, "_test.go") {
 				return err
@@ -135,14 +135,11 @@ func TestEveryRaceStepRunNamesATest(t *testing.T) {
 	}
 }
 
-var (
-	raceRunPattern = regexp.MustCompile(`-run '\^\(?([A-Za-z0-9_|]+)\)?\$'`)
-	runPackage     = regexp.MustCompile(`\./(?:internal|pkg|cmd)/[A-Za-z0-9._/-]+`)
-)
+var raceRunPattern = regexp.MustCompile(`-run '\^\(?([A-Za-z0-9_|]+)\)?\$'`)
 
 // Race steps use YAML folded scalars, so packages appear as ordinary words. The ./ is load-bearing:
 // a race step's comment may name a package without racing it.
-var goPackage = regexp.MustCompile(`\./internal/[A-Za-z0-9._/-]+`)
+var runPackage = regexp.MustCompile(`\./(?:internal|pkg|cmd)/[A-Za-z0-9._/-]+`)
 
 // Splitting on "- name:" approximates steps; over-collecting is safe, as a path must appear in a -race step.
 func racedPackages(workflow string) map[string]bool {
@@ -151,7 +148,7 @@ func racedPackages(workflow string) map[string]bool {
 		if !strings.Contains(block, "-race") {
 			continue
 		}
-		for _, match := range goPackage.FindAllString(block, -1) {
+		for _, match := range runPackage.FindAllString(block, -1) {
 			packages[match] = true
 		}
 	}

@@ -1,4 +1,4 @@
-package pilotcorpus
+package mainnetcorpus
 
 import (
 	"context"

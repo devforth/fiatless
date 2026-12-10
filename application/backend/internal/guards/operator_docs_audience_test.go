@@ -1,16 +1,45 @@
 package guards
 
 import (
+	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 )
 
-// The project's internal pilot and its owner's decisions mean nothing to an operator reading the public docs.
-var internalAudience = regexp.MustCompile(`(?i)\bpilot\b|owner's open decisions|escalate it to the owner`)
+// The owner's decisions mean nothing to an operator reading the public docs.
+var internalAudience = regexp.MustCompile(`(?i)owner's open decisions|escalate it to the owner`)
+
+// The BIP-39 English word list, where the word is one of the 2048.
+const bip39WordList = "scripts/release/bip39-english.txt"
+
+// The word named an internal rollout; tests, code and docs name the launch networks or the release instead. Spelled
+// in two halves so that this file does not say it.
+func TestNoTrackedFileSaysPilot(t *testing.T) {
+	grep := func(pathspec ...string) string {
+		args := []string{"-C", repositoryRoot, "grep", "-n", "-I", "-i", "-w", "-F", "pi" + "lot", "--"}
+		found, err := exec.Command("git", append(args, pathspec...)...).Output()
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 {
+			return ""
+		}
+		if err != nil {
+			t.Fatalf("git grep, which needs git and a checkout: %v", err)
+		}
+		return string(found)
+	}
+	// The search finds the word where it is, so an empty answer below is a real one.
+	if found := grep(bip39WordList); strings.Count(found, "\n") != 1 {
+		t.Fatalf("git grep finds %q in %s, want its one word", found, bip39WordList)
+	}
+	if found := grep(".", ":(exclude)"+bip39WordList); found != "" {
+		t.Errorf("tracked files say the word; name the launch networks or the release instead:\n%s", found)
+	}
+}
 
 func TestOperatorDocsSpeakToOperators(t *testing.T) {
 	read := 0

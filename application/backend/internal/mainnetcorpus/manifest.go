@@ -1,4 +1,4 @@
-package pilotcorpus
+package mainnetcorpus
 
 import (
 	"encoding/json"
@@ -26,26 +26,26 @@ func Subject[T any](t testing.TB, key string, pick func() (T, error)) T {
 		if !recordLive {
 			raw, err := os.ReadFile(testdataPath(manifestFile))
 			if err != nil {
-				t.Fatalf("read the pilot corpus manifest: %v", err)
+				t.Fatalf("read the mainnet corpus manifest: %v", err)
 			}
 			if err := json.Unmarshal(raw, &manifest); err != nil {
-				t.Fatalf("decode the pilot corpus manifest: %v", err)
+				t.Fatalf("decode the mainnet corpus manifest: %v", err)
 			}
 		}
 	}
 	var value T
 	if raw, ok := manifest[key]; ok {
 		if err := json.Unmarshal(raw, &value); err != nil {
-			t.Fatalf("decode the pilot corpus subject %s: %v", key, err)
+			t.Fatalf("decode the mainnet corpus subject %s: %v", key, err)
 		}
 		return value
 	}
 	if !recordLive {
-		t.Fatalf("the pilot corpus manifest has no subject %s; re-record it (see package pilotcorpus)", key)
+		t.Fatalf("the mainnet corpus manifest has no subject %s; re-record it (see package mainnetcorpus)", key)
 	}
 	value, err := pick()
 	if err != nil {
-		t.Fatalf("pick the pilot corpus subject %s: %v", key, err)
+		t.Fatalf("pick the mainnet corpus subject %s: %v", key, err)
 	}
 	raw, err := json.Marshal(value)
 	if err != nil {
@@ -63,7 +63,7 @@ func saveManifest() error {
 		return err
 	}
 	if err := os.WriteFile(testdataPath(manifestFile), append(encoded, '\n'), 0o644); err != nil {
-		return fmt.Errorf("write the pilot corpus manifest: %w", err)
+		return fmt.Errorf("write the mainnet corpus manifest: %w", err)
 	}
 	return nil
 }

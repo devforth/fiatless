@@ -1,8 +1,7 @@
 # syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 
 # Base images by digest, which a registry cannot move; Dependabot proposes new ones (the release contract's PC11).
-# Alpine 3.24: golang has no 1.27.4 build on 3.25 (1.27.5 is its first), and this stage ships nothing.
-FROM golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS backend-builder
+FROM golang:1.27.5-alpine3.25@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS backend-builder
 
 WORKDIR /src
 
@@ -22,8 +21,8 @@ RUN --mount=type=cache,target=/go/pkg/mod \
         -X github.com/devforth/fiatless/application/backend/internal/buildinfo.commit=${FIATLESS_COMMIT}" \
         ./cmd/fiatless
 
-# Alpine 3.24: node has no 26.13.1 build on 3.25 (26.14.0 is its first); the one image takes only its node binary.
-FROM node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS admin-builder
+# The one image takes only its node binary.
+FROM node:26.14.0-alpine3.25@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb AS admin-builder
 
 ENV CI=true
 # No dependency runs an install script, here or in the SPA's own install.
@@ -51,8 +50,7 @@ RUN --mount=type=cache,target=/root/.npm find . -path ./node_modules -prune -o \
 
 # What the console runs on, without its development tools: CI's --omit=dev audit reads all of this tree. Optional
 # packages go too: --omit=dev alone keeps typescript, an optional peer of vue, which nothing at runtime loads.
-# Alpine 3.24, as admin-builder: no node 26.13.1 build on 3.25.
-FROM node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS console-dependencies
+FROM node:26.14.0-alpine3.25@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb AS console-dependencies
 
 ENV NPM_CONFIG_IGNORE_SCRIPTS=true
 WORKDIR /code

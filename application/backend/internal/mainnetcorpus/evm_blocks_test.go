@@ -1,4 +1,4 @@
-package pilotcorpus
+package mainnetcorpus
 
 import (
 	"context"
@@ -54,7 +54,7 @@ func (m methodNotFound) Error() string {
 func (methodNotFound) ErrorCode() int { return -32601 }
 
 func assetID(parts ...string) uuid.UUID {
-	return uuid.NewSHA1(uuid.NameSpaceURL, []byte("pilotcorpus/"+strings.Join(parts, "/")))
+	return uuid.NewSHA1(uuid.NameSpaceURL, []byte("mainnetcorpus/"+strings.Join(parts, "/")))
 }
 
 func evmDecoder(t *testing.T, chain string) *chainevm.Decoder {
@@ -111,7 +111,7 @@ func TestEVMBlocksCreditWhatTheChainMoved(t *testing.T) {
 						if err != nil {
 							t.Fatalf("block %d transaction %d (%s) does not decode: %v", transfer.Block, index, observation.TxHash, err)
 						}
-						if _, err := scan.CanonicalTransaction(transaction, &blockID, &envelope.BlockTime, "pilotcorpus:block:"+envelope.Hash); err != nil {
+						if _, err := scan.CanonicalTransaction(transaction, &blockID, &envelope.BlockTime, "mainnetcorpus:block:"+envelope.Hash); err != nil {
 							t.Fatalf("block %d transaction %d (%s) does not map: %v", transfer.Block, index, observation.TxHash, err)
 						}
 						if observation.TxHash == transfer.Tx {
@@ -240,7 +240,7 @@ func TestEVMTracedBlocksCreditContractSentValue(t *testing.T) {
 					if err != nil {
 						t.Fatalf("block %d transaction %d (%s) does not decode: %v", transfer.Block, index, observation.TxHash, err)
 					}
-					if _, err := scan.CanonicalTransaction(decoded, &blockID, &envelope.BlockTime, "pilotcorpus:block:"+envelope.Hash); err != nil {
+					if _, err := scan.CanonicalTransaction(decoded, &blockID, &envelope.BlockTime, "mainnetcorpus:block:"+envelope.Hash); err != nil {
 						t.Fatalf("block %d transaction %d (%s) does not map: %v", transfer.Block, index, observation.TxHash, err)
 					}
 					for _, event := range decoded.Events {

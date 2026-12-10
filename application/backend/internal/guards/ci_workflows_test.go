@@ -191,3 +191,29 @@ func TestEveryBackendShardRunsUnderItsOwnName(t *testing.T) {
 		t.Errorf("the build does not run %s", want)
 	}
 }
+
+// The linter and promtool run from their images, by digest and with no network, and gate their jobs.
+func TestCIRunsItsToolImagesPinnedAndOffline(t *testing.T) {
+	steps := ranSteps(readWorkflow(t, "ci.yml"))
+	for _, tool := range []struct {
+		job, image string
+		commands   []string
+	}{
+		{"backend-lint", "golangci/golangci-lint", []string{"golangci-lint run ./..."}},
+		{"release-contract", "prom/prometheus", []string{"promtool check rules application/deploy/alert-rules.yml",
+			"promtool test rules application/deploy/alert-rules.test.yml"}},
+	} {
+		pinned := regexp.MustCompile(regexp.QuoteMeta(tool.image) + `:[^@'"\s]+@sha256:[0-9a-f]{64}`)
+		if !slices.ContainsFunc(steps, func(step ranStep) bool {
+			runs := step.job == tool.job && step.gates && pinned.MatchString(step.text) &&
+				strings.Contains(step.text, "docker run --rm --network none ")
+			for _, command := range tool.commands {
+				runs = runs && strings.Contains(step.text, command)
+			}
+			return runs
+		}) {
+			t.Errorf("ci.yml's %s job has no gating step that runs %q from %s by digest with --network none",
+				tool.job, tool.commands, tool.image)
+		}
+	}
+}

@@ -1,4 +1,4 @@
-package pilotcorpus
+package mainnetcorpus
 
 import (
 	"bytes"
@@ -74,7 +74,7 @@ func TestTronBlocksCreditWhatTheChainMoved(t *testing.T) {
 					t.Fatalf("block %d transaction %d (%s %s) does not decode: %v",
 						transfer.Block, index, observation.ContractType, observation.TxHash, err)
 				}
-				if _, err := scan.CanonicalTransaction(transaction, &blockID, &envelope.BlockTime, "pilotcorpus:block:"+envelope.Hash); err != nil {
+				if _, err := scan.CanonicalTransaction(transaction, &blockID, &envelope.BlockTime, "mainnetcorpus:block:"+envelope.Hash); err != nil {
 					t.Fatalf("block %d transaction %d (%s) does not map: %v", transfer.Block, index, observation.TxHash, err)
 				}
 				if observation.TxHash == transfer.Tx {

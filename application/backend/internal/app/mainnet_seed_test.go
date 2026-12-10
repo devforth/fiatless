@@ -51,7 +51,7 @@ func TestAMainnetProcessNeverShowsItsSeed(t *testing.T) {
 		composed = append(composed, chain.Name())
 	}
 	if !slices.Equal(composed, []string{"EVM (Ethereum/BSC)", "Tron"}) {
-		t.Fatalf("mainnet composed %v, want the pilot's EVM and Tron; left out: %v",
+		t.Fatalf("mainnet composed %v, want the launch networks' EVM and Tron; left out: %v",
 			composed, application.ChainFailures)
 	}
 	for _, failure := range application.ChainFailures {
@@ -267,7 +267,7 @@ func TestATreasuryHaltNamesNoSecret(t *testing.T) {
 	}
 }
 
-// After the pilot's first start its wallet namespaces exist too. A restart with another passphrase halts, and one with
+// After the first mainnet start its wallet namespaces exist too. A restart with another passphrase halts, and one with
 // a misspelled seed is refused, naming the settings, the bound and derived treasuries and the next step, and never
 // what derives them, on Ethereum and on Tron.
 func TestAPostLaunchSecretMistakeIsNamedWithoutLeaking(t *testing.T) {

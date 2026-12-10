@@ -90,7 +90,7 @@ func TestAnUnrequestedArrivalReachesTheMetricsAndAnAcceptedOneTheSweepAlert(t *t
 	for _, asset := range []uuid.UUID{native, token} {
 		mustSeed(t, db, `
 			INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, changed_by, change_reason)
-			VALUES (?, ?, 1, 'metrics-test', 'pilot assets are swept')`, asset, blockchainID)
+			VALUES (?, ?, 1, 'metrics-test', 'launch assets are swept')`, asset, blockchainID)
 	}
 
 	// Block 100: a stranger's call pays C 250 of the token (a Transfer log) and D 1 ether (a traced internal call).

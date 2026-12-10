@@ -135,8 +135,8 @@ var LeakCheckSeed = func() string {
 }()
 
 // A mainnet process holding seed for every family through app.New: with LeakCheckSeed, its passphrase and the
-// treasuries bound, the pilot's money lanes compose and the rest are refused. Returns the owner connection and the
-// process's own output.
+// treasuries bound, the launch networks' money lanes compose and the rest are refused. Returns the owner connection
+// and the process's own output.
 func ComposeMainnetHoldingSeeds(t *testing.T, seed, passphrase string, bound bool) (*App, *gorm.DB, func() string) {
 	t.Helper()
 	ctx := context.Background()

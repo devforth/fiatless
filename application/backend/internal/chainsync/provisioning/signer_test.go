@@ -124,7 +124,7 @@ func TestAStoredTreasuryAnotherSeedDerivesHaltsItsNetwork(t *testing.T) {
 	if err := typed.Create(&models.ChainSignerBinding{
 		BlockchainID: typedID, SignerProfile: "local", DerivationScheme: "bip44", CoinType: 195,
 		MainAddress: mistypedTronTreasury, MainDerivationPath: "m/44'/195'/0'/0/0",
-		ActivatedAt: now, CreatedBy: "operator typed it", ChangeReason: "mainnet pilot treasury", CreatedAt: now,
+		ActivatedAt: now, CreatedBy: "operator typed it", ChangeReason: "mainnet launch treasury", CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}

@@ -17,7 +17,7 @@
 #   PC8  retired with the rollback job: a release rolls back by its images, and the schema only moves forward
 #   PC9  the rendered composition passes every value through a required input, and sets no other field
 #   PC10 no documented command prints the whole compose render, or starts a "clean" shell that reads the profile
-#   PC11 the images build from base images pinned by digest, and CI's scanner images are pinned by digest
+#   PC11 the images build from base images pinned by digest, and CI's scanner and tool images are pinned by digest
 #   PC12 the seed library is the reviewed go-bip39 v1.1.0, by its recorded hash
 #   PC13 the role bootstrap turns JIT off on the console's role, which no pooler can drop
 #
@@ -1113,7 +1113,7 @@ check_pinned_images() {
 $(printf '%s\n' "$found" | sed 's/^/     /')"
     fi
 
-    note PC11 "every base image, the Dockerfile frontend and CI's scanner images are pinned by digest" "$entered"
+    note PC11 "every base image, the Dockerfile frontend and CI's scanner and tool images are pinned by digest" "$entered"
 }
 
 # ---------------------------------------------------------------------------
@@ -1490,6 +1490,8 @@ self_test() {
         "PC11|a CI scanner image floats on latest|grep -q 'trivy:0.76.2@sha256:' .github/workflows/ci.yml && sed -i 's|trivy:0.76.2@sha256:[0-9a-f]*|trivy:latest|' .github/workflows/ci.yml"
         "PC11|a CI scanner digest is cut short|grep -q 'syft:v1.56.0@sha256:' .github/workflows/ci.yml && sed -i 's|\(syft:v1.56.0@sha256:[0-9a-f]\{12\}\)[0-9a-f]*|\1|' .github/workflows/ci.yml"
         "PC11|the scanner that gates floats on latest|grep -q 'trivy:0.76.2@sha256:' .github/workflows/security.yml && sed -i 's|trivy:0.76.2@sha256:[0-9a-f]*|trivy:latest|' .github/workflows/security.yml"
+        "PC11|the lint image floats on its tag|grep -q 'golangci-lint:v2.15.0-alpine@sha256:' .github/workflows/ci.yml && sed -i 's|golangci-lint:v2.15.0-alpine@sha256:[0-9a-f]*|golangci-lint:v2.15.0-alpine|' .github/workflows/ci.yml"
+        "PC11|the promtool image floats on its tag|grep -q 'prometheus:v3.5.0@sha256:' .github/workflows/ci.yml && sed -i 's|prometheus:v3.5.0@sha256:[0-9a-f]*|prometheus:v3.5.0|' .github/workflows/ci.yml"
         "PC11|the security workflow is gone|test -f .github/workflows/security.yml && rm .github/workflows/security.yml"
         "PC11|another workflow names an image by tag|test -d .github/workflows && printf 'jobs:\n  zz:\n    container:\n      image: alpine:3.25\n' > .github/workflows/zz.yml"
         "PASS|a stage builds from an earlier stage|test -f application/deploy/Dockerfile && printf '\nFROM backend-builder AS extra\nRUN true\n' >> application/deploy/Dockerfile"

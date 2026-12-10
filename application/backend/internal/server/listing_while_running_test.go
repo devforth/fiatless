@@ -512,14 +512,14 @@ func TestAListedTokenIsPaidAndCreditedWithoutARestart(t *testing.T) {
 	admitted, err := ops.AdmitAsset(ctx, db, ops.AdmitAssetRequest{
 		BlockchainID: network, Standard: models.AssetStandardEVMERC20, Contract: listingUSDC, Decimals: 18,
 		Describer: testutil.TokenContract{Decimals: 18}, Coin: "usdc",
-		Operator: "listing@example.com", Reason: "the pilot lists BSC USDC",
+		Operator: "listing@example.com", Reason: "BSC USDC listed for the launch",
 	})
 	if err != nil {
 		t.Fatalf("admit BSC USDC: %v", err)
 	}
 	if _, err := ops.EnableAsset(ctx, db, ops.EnableAssetRequest{
 		BlockchainID: network, ChainAssetID: admitted.ChainAssetID, Deposit: true, Withdraw: true,
-		Operator: "listing@example.com", Reason: "the pilot lists BSC USDC", VerificationSource: "bscscan",
+		Operator: "listing@example.com", Reason: "BSC USDC listed for the launch", VerificationSource: "bscscan",
 	}); err != nil {
 		t.Fatalf("enable BSC USDC: %v", err)
 	}

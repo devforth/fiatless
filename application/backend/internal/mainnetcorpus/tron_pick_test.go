@@ -1,4 +1,4 @@
-package pilotcorpus
+package mainnetcorpus
 
 import (
 	"bytes"
@@ -16,7 +16,7 @@ import (
 	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
 	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 
-	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/common"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -33,8 +33,7 @@ var tronHolderCandidates = []string{
 }
 
 // The EVM fresh address's 20 bytes under Tron's prefix: no key is known for it either.
-var tronFreshAddress = tronBase58(
-	append([]byte{0x41}, crypto.Keccak256([]byte("fiatless pilot corpus: a fresh address"))[12:]...))
+var tronFreshAddress = tronBase58(append([]byte{0x41}, common.HexToAddress(evmFreshAddress).Bytes()...))
 
 func dialLiveTron() (*trongrpc.TronClient, error) {
 	return trongrpc.NewTronClient(tronEndpoints["wallet"], 1/tronRecordPause.Seconds(), false, "", "")

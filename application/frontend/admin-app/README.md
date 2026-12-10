@@ -175,10 +175,3 @@ The screen speaks the operator's words; the code and the database keep older nam
 
 In code, a "door" is an audited console route (`src/api/route.ts`), and a "lane" is a family's payout or sweep worker; neither
 word appears on screen.
-
-## Documentation
-
-- [Customizing AdminForth Branding](https://adminforth.dev/docs/tutorial/Customization/branding/)
-- [Custom Field Rendering](https://adminforth.dev/docs/tutorial/Customization/customFieldRendering/)
-- [Hooks](https://adminforth.dev/docs/tutorial/Customization/hooks/)
-- [Custom Pages](https://adminforth.dev/docs/tutorial/Customization/customPages/)

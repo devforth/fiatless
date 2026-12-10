@@ -38,7 +38,7 @@ func TestTheReasonRuleRefusesWhatAReaderCannotSee(t *testing.T) {
 		}
 	}
 	for name, text := range map[string]string{
-		"words": "pilot treasury", "200 letters of two bytes": strings.Repeat("\u044f", 200),
+		"words": "launch treasury", "200 letters of two bytes": strings.Repeat("\u044f", 200),
 		"a mark on a letter": "cafe\u0301", "an emoji with its variation selector": "checked \u2714\ufe0f",
 		"a no-break space between words": "pay\u00a0out", "one visible character": "x",
 	} {
@@ -135,7 +135,7 @@ func TestEveryDoorKeepsTheSharedReasonRule(t *testing.T) {
 		},
 		"enable asset, verified by": func(operator, reason string) error {
 			_, err := EnableAsset(ctx, db, EnableAssetRequest{BlockchainID: id, ChainAssetID: id, Deposit: true,
-				Operator: operator, Reason: "listed for the pilot", VerificationSource: reason})
+				Operator: operator, Reason: "listed for the launch", VerificationSource: reason})
 			return err
 		},
 		"asset capability": func(operator, reason string) error {

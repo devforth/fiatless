@@ -1,14 +1,15 @@
-// Package pilotcorpus serves real mainnet node answers for the pilot assets (Tron TRX and USDT; Ethereum ETH, USDT
-// and USDC; BSC BNB, USDT and USDC) to the product's own clients, so tests run the product's parsers on them offline.
+// Package mainnetcorpus serves real mainnet node answers for the launch assets (Tron TRX and USDT; Ethereum ETH,
+// USDT and USDC; BSC BNB, USDT and USDC) to the product's own clients, so tests run the product's parsers on them
+// offline.
 //
 // Re-record from the public endpoints (PublicNode, drpc for traced blocks, TronGrid), with no keys, at most four
 // requests a second (TronGrid: about one):
 //
-//	FIATLESS_PILOTCORPUS_RECORD=1 go test ./internal/pilotcorpus -count=1
+//	FIATLESS_MAINNETCORPUS_RECORD=1 go test ./internal/mainnetcorpus -count=1
 //
 // A recording run picks fresh blocks, transactions and holders (testdata/manifest.json) and replaces every
 // answer, so no answer outlives the blocks it was asked about.
-package pilotcorpus
+package mainnetcorpus
 
 import (
 	"compress/gzip"
@@ -24,7 +25,7 @@ import (
 	"time"
 )
 
-const RecordVariable = "FIATLESS_PILOTCORPUS_RECORD"
+const RecordVariable = "FIATLESS_MAINNETCORPUS_RECORD"
 
 // The pause before each live request while recording.
 const recordPause = 250 * time.Millisecond
@@ -116,16 +117,16 @@ func saveCorpora() error {
 func readGzipJSON(name string, value any) error {
 	file, err := os.Open(testdataPath(name))
 	if err != nil {
-		return fmt.Errorf("open the pilot corpus %s: %w", name, err)
+		return fmt.Errorf("open the mainnet corpus %s: %w", name, err)
 	}
 	defer file.Close()
 	reader, err := gzip.NewReader(file)
 	if err != nil {
-		return fmt.Errorf("read the pilot corpus %s: %w", name, err)
+		return fmt.Errorf("read the mainnet corpus %s: %w", name, err)
 	}
 	defer reader.Close()
 	if err := json.NewDecoder(reader).Decode(value); err != nil {
-		return fmt.Errorf("decode the pilot corpus %s: %w", name, err)
+		return fmt.Errorf("decode the mainnet corpus %s: %w", name, err)
 	}
 	return nil
 }
@@ -136,7 +137,7 @@ func writeGzipJSON[E any](name string, answers []E) error {
 	for index, answer := range answers {
 		line, err := json.Marshal(answer)
 		if err != nil {
-			return fmt.Errorf("encode the pilot corpus %s: %w", name, err)
+			return fmt.Errorf("encode the mainnet corpus %s: %w", name, err)
 		}
 		if index > 0 {
 			encoded = append(encoded, ",\n"...)
@@ -146,7 +147,7 @@ func writeGzipJSON[E any](name string, answers []E) error {
 	encoded = append(encoded, "\n]"...)
 	file, err := os.Create(testdataPath(name))
 	if err != nil {
-		return fmt.Errorf("create the pilot corpus %s: %w", name, err)
+		return fmt.Errorf("create the mainnet corpus %s: %w", name, err)
 	}
 	defer file.Close()
 	writer, err := gzip.NewWriterLevel(file, gzip.BestCompression)
@@ -156,10 +157,10 @@ func writeGzipJSON[E any](name string, answers []E) error {
 	// No timestamp in the gzip header, so an unchanged corpus is byte-identical.
 	writer.ModTime = time.Time{}
 	if _, err := writer.Write(append(encoded, '\n')); err != nil {
-		return fmt.Errorf("write the pilot corpus %s: %w", name, err)
+		return fmt.Errorf("write the mainnet corpus %s: %w", name, err)
 	}
 	if err := writer.Close(); err != nil {
-		return fmt.Errorf("write the pilot corpus %s: %w", name, err)
+		return fmt.Errorf("write the mainnet corpus %s: %w", name, err)
 	}
 	return file.Close()
 }

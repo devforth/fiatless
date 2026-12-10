@@ -43,7 +43,7 @@ func admitUSDT(t *testing.T, db *gorm.DB, describer tokenmeta.Describer, blockch
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		_, err = AdmitAsset(context.Background(), runtime, AdmitAssetRequest{
 			BlockchainID: blockchainID, Standard: models.AssetStandardTronTRC20, Contract: usdtNile, Decimals: decimals,
-			Describer: describer, Coin: coin, Operator: "operator:console", Reason: "pilot USDT",
+			Describer: describer, Coin: coin, Operator: "operator:console", Reason: "launch USDT",
 		})
 	})
 	return err

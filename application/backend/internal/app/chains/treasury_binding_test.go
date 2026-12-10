@@ -37,7 +37,7 @@ func TestABuiltinBindingThatFailsItsChecksumIsRefusedAsMistyped(t *testing.T) {
 			if err := db.Create(&models.ChainSignerBinding{
 				BlockchainID: ethereum, SignerProfile: ethereumEnvSignerProfile, DerivationScheme: "bip44",
 				CoinType: int64(utils.EthereumCoinType), MainAddress: stored, MainDerivationPath: path,
-				ActivatedAt: now, CreatedBy: "operator typed it", ChangeReason: "mainnet pilot treasury", CreatedAt: now,
+				ActivatedAt: now, CreatedBy: "operator typed it", ChangeReason: "mainnet launch treasury", CreatedAt: now,
 			}).Error; err != nil {
 				t.Fatalf("store the hand-typed binding: %v", err)
 			}

@@ -34,7 +34,8 @@ has the detail behind each rule below; [ARCHITECTURE.md](ARCHITECTURE.md) maps t
   shared server someone else may use.
 - Budget tests (`testutil.Budget(t)`) run only alone: `.github/ci/budget-tests.sh`, on a quiet host.
 - A new rule gets a test that fails without it. Read a test run's pass and fail lines, not an exit code behind a pipe.
-- `gofmt -l` and `go vet ./...` are clean; the console and the docs site pass `make console` and `make docs`.
+- `gofmt -l`, `go vet ./...` and `golangci-lint run` (`make lint`) are clean; the console and the docs site pass
+  `make console` and `make docs`.
 
 ## The schema
 

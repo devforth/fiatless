@@ -1,4 +1,4 @@
-package pilotcorpus
+package mainnetcorpus
 
 import (
 	"bytes"
@@ -154,7 +154,7 @@ func TestEVMSweepSimulationsFromAFundedHolder(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					// Ethereum USDT's transfer returns nothing; every other pilot token returns true.
+					// Ethereum USDT's transfer returns nothing; every other launch token returns true.
 					want := common.LeftPadBytes([]byte{1}, 32)
 					if chain == "ethereum" && token.Symbol == "USDT" {
 						want = []byte{}
@@ -243,7 +243,7 @@ func TestEVMPayoutEstimatesAndRefusals(t *testing.T) {
 
 // The payout and sweep lanes' broadcast lookup: a mined one re-encodes to its signed bytes, an unknown one is NotFound.
 func TestEVMBroadcastLookupsByHash(t *testing.T) {
-	unknown := crypto.Keccak256Hash([]byte("fiatless pilot corpus: a hash no chain holds"))
+	unknown := common.HexToHash("0xeafdc84231cc6dd0cd768204a6698defc4fd7a463e1c71527f89a878aa974f1d")
 	for _, chain := range []string{"ethereum", "bsc"} {
 		t.Run(chain, func(t *testing.T) {
 			transfers := Subject(t, chain+".transfers", func() ([]evmTransfer, error) { return pickEVMTransfers(chain) })

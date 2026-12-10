@@ -1,4 +1,4 @@
-package pilotcorpus
+package mainnetcorpus
 
 import (
 	"bytes"
@@ -66,7 +66,7 @@ func EVM(t testing.TB, chain string) *client.EthereumClient {
 	t.Helper()
 	endpoint, ok := evmEndpoints[chain]
 	if !ok {
-		t.Fatalf("the pilot corpus has no EVM chain %q", chain)
+		t.Fatalf("the mainnet corpus has no EVM chain %q", chain)
 	}
 	answers, err := openCorpus(chain+".json.gz", rpcExchange.key)
 	if err != nil {
@@ -131,7 +131,7 @@ func (s *evmServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for index, request := range requests {
 		exchange, ok := s.corpus.lookup(keys[index])
 		if !ok {
-			s.t.Errorf("the pilot corpus has no answer for %s; re-record it (see package pilotcorpus)", keys[index])
+			s.t.Errorf("the mainnet corpus has no answer for %s; re-record it (see package mainnetcorpus)", keys[index])
 			http.Error(w, "no recorded answer", http.StatusNotImplemented)
 			return
 		}

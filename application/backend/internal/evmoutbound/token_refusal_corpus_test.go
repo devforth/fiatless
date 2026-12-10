@@ -5,7 +5,7 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/devforth/fiatless/application/backend/internal/pilotcorpus"
+	"github.com/devforth/fiatless/application/backend/internal/mainnetcorpus"
 	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
 	"github.com/ethereum/go-ethereum"
@@ -14,9 +14,9 @@ import (
 	"github.com/google/uuid"
 )
 
-// Each pilot token's recorded mainnet refusal of a transfer its sender cannot pay fails the payout by name on its
+// Each launch token's recorded mainnet refusal of a transfer its sender cannot pay fails the payout by name on its
 // first attempt. Ethereum USDT's SafeMath assert answers -32000 "invalid opcode: INVALID", not a revert.
-func TestEveryPilotTokensRecordedRefusalFailsThePayoutByNameAtOnce(t *testing.T) {
+func TestEveryLaunchTokensRecordedRefusalFailsThePayoutByNameAtOnce(t *testing.T) {
 	t.Parallel()
 	type corpusHolder struct {
 		Holder string `json:"holder"`
@@ -28,10 +28,10 @@ func TestEveryPilotTokensRecordedRefusalFailsThePayoutByNameAtOnce(t *testing.T)
 	}
 	decimals := map[string]int64{"ethereum": 6, "bsc": 18}
 	for _, chain := range []string{"ethereum", "bsc"} {
-		holder := pilotcorpus.Subject(t, chain+".holder", func() (corpusHolder, error) {
+		holder := mainnetcorpus.Subject(t, chain+".holder", func() (corpusHolder, error) {
 			return corpusHolder{}, errors.New("replay only")
 		})
-		node := pilotcorpus.EVM(t, chain)
+		node := mainnetcorpus.EVM(t, chain)
 		for _, symbol := range []string{"USDT", "USDC"} {
 			t.Run(chain+"/"+symbol, func(t *testing.T) {
 				token := common.HexToAddress(tokens[chain][symbol])

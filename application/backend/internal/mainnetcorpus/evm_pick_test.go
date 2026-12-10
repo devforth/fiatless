@@ -1,4 +1,4 @@
-package pilotcorpus
+package mainnetcorpus
 
 import (
 	"bytes"
@@ -23,7 +23,7 @@ type evmToken struct {
 	Decimals uint8
 }
 
-// The pilot's tokens; the BSC ones carry 18 decimals.
+// The launch tokens; the BSC ones carry 18 decimals.
 var evmTokens = map[string][]evmToken{
 	"ethereum": {
 		{"USDT", "0xdac17f958d2ee523a2206206994597c13d831ec7", 6},
@@ -52,8 +52,7 @@ var evmHolderCandidates = map[string][]string{
 }
 
 // An address no key is known for, so it never moved anything; recording checks it still holds nothing.
-var evmFreshAddress = strings.ToLower(common.BytesToAddress(
-	crypto.Keccak256([]byte("fiatless pilot corpus: a fresh address"))[12:]).Hex())
+var evmFreshAddress = "0xff3ccbba44dcab230e97130b9fb83cd802dcf822"
 
 var erc20TransferSelector = []byte{0xa9, 0x05, 0x9c, 0xbb}
 
@@ -63,7 +62,7 @@ func token(chain, symbol string) evmToken {
 			return candidate
 		}
 	}
-	panic("no pilot token " + chain + " " + symbol)
+	panic("no launch token " + chain + " " + symbol)
 }
 
 type liveEVM struct{ client *gethrpc.Client }

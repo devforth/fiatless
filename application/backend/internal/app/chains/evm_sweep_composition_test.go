@@ -168,7 +168,7 @@ func TestEVMSweepLaneStartsOnAFreshDeployment(t *testing.T) {
 	}
 }
 
-// Scope: the operator's admission; TestMainnetComposesThePilotMoneyLanes composes the whole mainnet chain.
+// Scope: the operator's admission; TestMainnetComposesTheLaunchMoneyLanes composes the whole mainnet chain.
 func TestEVMSweepMainnetComposesAfterOperatorAdmission(t *testing.T) {
 	t.Parallel()
 	chain, db, blockchainID := evmSweepCompositionFixture(t, config.ModeMainnet)

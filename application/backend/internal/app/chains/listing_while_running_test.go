@@ -36,7 +36,7 @@ func listWhileRunning(t *testing.T, db *gorm.DB, token listedToken) uuid.UUID {
 		BlockchainID: token.networkID, Standard: token.standard, Contract: token.contract,
 		TokenProgram: token.tokenProgram,
 		Decimals:     token.decimals, Describer: testutil.TokenContract{Decimals: token.decimals}, Coin: token.coin,
-		Operator: "listing@example.com", Reason: "pilot listing while running",
+		Operator: "listing@example.com", Reason: "listed while running",
 	})
 	if err != nil {
 		t.Fatalf("admit %s: %v", token.name, err)
@@ -46,7 +46,7 @@ func listWhileRunning(t *testing.T, db *gorm.DB, token listedToken) uuid.UUID {
 	}
 	if _, err := ops.EnableAsset(ctx, db, ops.EnableAssetRequest{
 		BlockchainID: token.networkID, ChainAssetID: admitted.ChainAssetID, Deposit: true, Withdraw: true,
-		Operator: "listing@example.com", Reason: "pilot listing while running", VerificationSource: "explorer",
+		Operator: "listing@example.com", Reason: "listed while running", VerificationSource: "explorer",
 	}); err != nil {
 		t.Fatalf("enable %s: %v", token.name, err)
 	}
@@ -73,7 +73,7 @@ func createListedWallet(store *repositories.SQLExternalAPIStore, networkID, asse
 	return err
 }
 
-// The pilot lists its tokens on running deployments; no network closes while its scanner adopts the listing.
+// Tokens are listed on running deployments; no network closes while its scanner adopts the listing.
 func TestAListingWhileRunningKeepsItsNetworkOpen(t *testing.T) {
 	t.Parallel()
 	owner := testutil.NewPostgresDB(t)

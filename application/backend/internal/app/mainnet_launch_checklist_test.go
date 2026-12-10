@@ -42,13 +42,13 @@ const checklistAPIKey = "launch-checklist-api-key"
 
 // The checklist as an operator follows it on a fresh, migrated database: its settings, statements and command
 // lines as written. Ethereum and BSC come up with deposits, payouts and sweeping beside Tron, and the tokens list.
-func TestTheMainnetLaunchChecklistBringsThePilotUp(t *testing.T) {
+func TestTheMainnetLaunchChecklistBringsTheLaunchNetworksUp(t *testing.T) {
 	doc := readLaunchChecklist(t)
 	admin := testutil.NewPostgresDB(t)
 	ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
 	bsc := constants.GetBSCBlockchainID(models.BSCMainnet)
 	tronID := constants.GetTronBlockchainID(models.TronMainnet)
-	pilot := []uuid.UUID{tronID, ethereum, bsc}
+	launch := []uuid.UUID{tronID, ethereum, bsc}
 
 	// What the mainnet contracts answered on 2026-10-13, so a wrong number in the table fails here.
 	decimals := map[string]map[string]int{
@@ -57,7 +57,7 @@ func TestTheMainnetLaunchChecklistBringsThePilotUp(t *testing.T) {
 	}
 	listing := doc.table(t, "5.")
 	if len(listing) != 5 {
-		t.Fatalf("section 5 lists %d tokens (%v), want the pilot's five", len(listing), listing)
+		t.Fatalf("section 5 lists %d tokens (%v), want the launch networks' five", len(listing), listing)
 	}
 
 	// Section 2: one fresh seed per network; the rest is what production.env.reference and the operator supply.
@@ -73,8 +73,8 @@ func TestTheMainnetLaunchChecklistBringsThePilotUp(t *testing.T) {
 		"TRON_WALLET_MNEMONIC":       seeds[tronID],
 		"ETHEREUM_WALLET_MNEMONIC":   seeds[ethereum],
 		"BSC_WALLET_MNEMONIC":        seeds[bsc],
-		"ETHEREUM_NODE_URL":          app.PilotEVMNode(t, 1, decimals["Ethereum"]),
-		"BSC_NODE_URL":               app.PilotEVMNode(t, 56, decimals["BSC"]),
+		"ETHEREUM_NODE_URL":          app.LaunchEVMNode(t, 1, decimals["Ethereum"]),
+		"BSC_NODE_URL":               app.LaunchEVMNode(t, 56, decimals["BSC"]),
 		"TRON_NODE_ADDRESS":          tronNode,
 		"TRON_SOLIDITY_NODE_ADDRESS": tronNode,
 		"TRONSCAN_BASE_URL":          "http://127.0.0.1:1",
@@ -91,17 +91,17 @@ func TestTheMainnetLaunchChecklistBringsThePilotUp(t *testing.T) {
 		network, named := map[string]uuid.UUID{"Tron": tronID, "Ethereum": ethereum, "BSC": bsc}[row[0]]
 		depth, err := strconv.ParseInt(row[1], 10, 64)
 		if !named || err != nil {
-			t.Fatalf("section 3's table row %v names no pilot network and depth", row)
+			t.Fatalf("section 3's table row %v names no launch network and depth", row)
 		}
 		depths[network] = depth
 	}
 	if len(depths) != 3 {
-		t.Fatalf("section 3 gives the depths %v, want one for each pilot network", depths)
+		t.Fatalf("section 3 gives the depths %v, want one for each launch network", depths)
 	}
 
 	// Section 4.1: the first start writes the catalog, binds each treasury from its seed, seeds each network at its
 	// default depth and composes its three lanes.
-	requirePilotLanes(t, startMainnet(t), pilot)
+	requireLaunchLanes(t, startMainnet(t), launch)
 
 	// Section 4.2: the treasury each network's page shows is the one the operator's tools derived.
 	for network, address := range treasuries(t, seeds) {
@@ -112,7 +112,7 @@ func TestTheMainnetLaunchChecklistBringsThePilotUp(t *testing.T) {
 				address)
 		}
 	}
-	for _, network := range pilot {
+	for _, network := range launch {
 		var depth int64
 		if err := admin.Raw(`
 			SELECT policy.required_confirmation_count
@@ -150,14 +150,14 @@ func TestTheMainnetLaunchChecklistBringsThePilotUp(t *testing.T) {
 		}
 		admitted, err := ops.AdmitAsset(ctx, console, ops.AdmitAssetRequest{
 			BlockchainID: network, Standard: models.AssetStandard(row[2]), Contract: row[3], Decimals: decimals,
-			Describer: describer(network), Coin: row[5], Operator: "operator:console", Reason: "pilot token",
+			Describer: describer(network), Coin: row[5], Operator: "operator:console", Reason: "launch token",
 		})
 		if err != nil {
 			t.Fatalf("add %s %s: %v", row[0], row[1], err)
 		}
 		if _, err := ops.EnableAsset(ctx, console, ops.EnableAssetRequest{
 			BlockchainID: network, ChainAssetID: admitted.ChainAssetID, Deposit: true, Withdraw: true,
-			Operator: "operator:console", Reason: "pilot token", VerificationSource: "issuer page",
+			Operator: "operator:console", Reason: "launch token", VerificationSource: "issuer page",
 		}); err != nil {
 			t.Fatalf("enable %s %s: %v", row[0], row[1], err)
 		}
@@ -166,19 +166,19 @@ func TestTheMainnetLaunchChecklistBringsThePilotUp(t *testing.T) {
 
 	// Section 6: each native coin first, then each token, on the network's page; then the restart.
 	var swept []uuid.UUID
-	for _, network := range pilot {
+	for _, network := range launch {
 		swept = append(swept, chainprovisioning.DeriveCanonicalAssetID(network, "native"))
 	}
 	for _, asset := range append(swept, tokens...) {
 		if _, err := ops.SetSweepPolicy(ctx, console, ops.SetSweepPolicyRequest{ChainAssetID: asset,
-			MinimumSweepAmount: "1", RetainAmount: "0", Operator: "operator:console", Reason: "pilot sweep"},
+			MinimumSweepAmount: "1", RetainAmount: "0", Operator: "operator:console", Reason: "launch sweep"},
 			sweeps.ValidateEnteredPolicy); err != nil {
 			t.Fatalf("set the sweep policy of %s: %v", asset, err)
 		}
 	}
 	started := startMainnet(t)
-	requirePilotLanes(t, started, pilot)
-	requireSweptTokens(t, admin, started, pilot)
+	requireLaunchLanes(t, started, launch)
+	requireSweptTokens(t, admin, started, launch)
 
 	// Section 7, as the operator reads it.
 	requireChecklistAcceptance(t, started, depths, len(tokens))
@@ -259,7 +259,7 @@ func startMainnet(t *testing.T) *app.App {
 }
 
 // Deposits, payouts and sweeping on each network, as the merchant API publishes them.
-func requirePilotLanes(t *testing.T, application *app.App, networks []uuid.UUID) {
+func requireLaunchLanes(t *testing.T, application *app.App, networks []uuid.UUID) {
 	t.Helper()
 	if len(application.ChainFailures) != 0 {
 		t.Fatalf("mainnet left out %v", application.ChainFailures)

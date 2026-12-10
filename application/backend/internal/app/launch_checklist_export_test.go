@@ -16,7 +16,7 @@ import (
 func MainnetTronNode(t *testing.T) string { return mainnetTronNode(t) }
 
 // A mainnet EVM node with the trace method the checklist requires, and decimals() for each token contract.
-func PilotEVMNode(t *testing.T, chainID int64, decimals map[string]int) string {
+func LaunchEVMNode(t *testing.T, chainID int64, decimals map[string]int) string {
 	t.Helper()
 	head := &atomic.Int64{}
 	head.Store(100)

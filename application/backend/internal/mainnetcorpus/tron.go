@@ -1,4 +1,4 @@
-package pilotcorpus
+package mainnetcorpus
 
 import (
 	"context"
@@ -125,7 +125,7 @@ func (s *tronServer) handle(_ any, stream grpc.ServerStream) error {
 		ok = true
 	}
 	if !ok {
-		s.t.Errorf("the pilot corpus has no answer for %s; re-record it (see package pilotcorpus)", key)
+		s.t.Errorf("the mainnet corpus has no answer for %s; re-record it (see package mainnetcorpus)", key)
 		return status.Error(codes.Unimplemented, "no recorded answer")
 	}
 	if exchange.Code != uint32(codes.OK) {

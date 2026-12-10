@@ -24,7 +24,7 @@ var familyName = regexp.MustCompile(`^(?:evm|tron|bitcoin|solana|xrpl|ethereum)`
 // Shared, yet one family's by construction: the composition root, external services each serving one family,
 // generated code and test support.
 var familyOwnedDirs = []string{
-	"internal/app/chains", "internal/pilotcorpus", "internal/testutil", "pkg/proto", "pkg/services",
+	"internal/app/chains", "internal/mainnetcorpus", "internal/testutil", "pkg/proto", "pkg/services",
 	"internal/chainsync/canonical/canonicaltest", "internal/repositories/repositoriestest",
 }
 

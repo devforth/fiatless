@@ -185,7 +185,7 @@ var clientType = map[string][]string{
 var clientSettings = []string{"Transport", "HTTP2", "Protocols", "TLSNextProto", "ForceAttemptHTTP2", "HTTPClient"}
 
 // Test support, which the binary never links.
-var testSupport = []string{"internal/testutil/", "internal/pilotcorpus/"}
+var testSupport = []string{"internal/testutil/", "internal/mainnetcorpus/"}
 
 // Reports, by line, each client the file builds around pkg/httpclient and pkg/grpcclient; test support is skipped.
 func outboundBypasses(path string, source []byte) ([]string, bool, error) {

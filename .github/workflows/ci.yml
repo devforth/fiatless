@@ -79,23 +79,16 @@ jobs:
             exit 1
           fi
 
-      # The release's own archive; the checksum is the release's published one.
-      - name: Install golangci-lint 2.15.0
-        env:
-          GOLANGCI_LINT_VERSION: 2.15.0
-          GOLANGCI_LINT_SHA256: 9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
-        run: |
-          set -euo pipefail
-          archive=golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$archive.tar.gz" \
-            "https://github.com/golangci/golangci-lint/releases/download/v${GOLANGCI_LINT_VERSION}/$archive.tar.gz"
-          echo "${GOLANGCI_LINT_SHA256}  $RUNNER_TEMP/$archive.tar.gz" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/$archive.tar.gz" -C "$RUNNER_TEMP"
-          install -m 0755 "$RUNNER_TEMP/$archive/golangci-lint" "$RUNNER_TEMP/golangci-lint"
-          test "$("$RUNNER_TEMP/golangci-lint" --version | cut -d' ' -f4)" = "$GOLANGCI_LINT_VERSION"
-
+      # golangci-lint 2.15.0 from its own image, by digest, with no network and read-only mounts. The image's Go is older
+      # than go.mod's and would fetch another, so the runner's, the one go.mod names, takes its place.
       - name: Lint backend
-        run: '"$RUNNER_TEMP/golangci-lint" run ./...'
+        env:
+          GOLANGCI_LINT_IMAGE: ${{ vars.GOLANGCI_LINT_IMAGE || 'golangci/golangci-lint:v2.15.0-alpine@sha256:2ba875b990f1d8501ad4ec19be1ea0701e316ec3a4b764f7b129f62f01318bbf' }}
+        run: |
+          go mod download
+          docker run --rm --network none -u "$(id -u):$(id -g)" -e HOME=/tmp -e GOPROXY=off -e GOTOOLCHAIN=local \
+            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE:ro" -w "$PWD" -v "$(go env GOROOT):/usr/local/go:ro" \
+            -v "$(go env GOMODCACHE):/go/pkg/mod:ro" "$GOLANGCI_LINT_IMAGE" golangci-lint run ./...
 
   # What a checkout without Docker runs: under -short every test that needs PostgreSQL skips. Docker is stopped first,
   # so a test that still starts a container fails here instead of passing on the runner's daemon.
@@ -306,6 +299,7 @@ jobs:
       - name: Race-test the remaining concurrent packages
         run: >-
           go test -race -count=1 -p=1
+          ./cmd/fiatless
           ./internal/app
           ./internal/app/chains
           ./internal/chainsync/bitcoin
@@ -326,9 +320,14 @@ jobs:
           ./internal/routes/assets
           ./internal/routes/blockchains
           ./internal/wallets/core
+          ./pkg/blockchains/ethereum/utils/client
+          ./pkg/blockchains/solana/client
           ./pkg/blockchains/tron/client/credits
           ./pkg/blockchains/tron/client/grpc
           ./pkg/blockchains/tron/client/jsonrpc
+          ./pkg/grpcclient
+          ./pkg/httpclient
+          ./pkg/services/esplora
 
   # The server's handlers and metrics scrape run beside the lanes' goroutines. Its tests start none themselves, so
   # TestEveryConcurrentPackageIsRaceTested cannot see it.
@@ -411,8 +410,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      # The console's Node, as the Dockerfile's admin stages pin it (Alpine 3.24: no node 26.13.1 build on 3.25).
-      CONSOLE_NODE_IMAGE: node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
+      # The console's Node, as the Dockerfile's admin stages pin it.
+      CONSOLE_NODE_IMAGE: node:26.14.0-alpine3.25@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -626,6 +625,18 @@ jobs:
       - name: Render the production composition from fixture inputs
         working-directory: application/deploy/production
         run: docker compose --env-file fixture.env -f compose.yml config >/dev/null
+
+      # promtool from the Prometheus image, by digest, with no network: the rules load, and fire as their tests say.
+      - name: Check the alert rules and run their tests
+        env:
+          PROMETHEUS_IMAGE: ${{ vars.PROMETHEUS_IMAGE || 'prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996' }}
+        run: |
+          set -euo pipefail
+          promtool() {
+            docker run --rm --network none -v "$PWD:/repo:ro" -w /repo --entrypoint promtool "$PROMETHEUS_IMAGE" "$@"
+          }
+          promtool check rules application/deploy/alert-rules.yml
+          promtool test rules application/deploy/alert-rules.test.yml
 
       # The schema's rules on the baseline (views, triggers, kept totals and grants), the migrate job's runner, and the
       # repository guards (checksums too), on testcontainers.
