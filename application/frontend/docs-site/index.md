@@ -19,6 +19,6 @@ Creating an address or a payout answers `202` at once. The result arrives later 
 
 The [quickstart](./quickstart.md) runs these steps with curl.
 
-Fiatless covers Bitcoin, EVM chains, TRON, Solana and XRPL. The EVM chains include Ethereum L2s, such as Arbitrum, Base, Optimism and Linea, and others, such as Polygon. Solana support is early. Your install decides which networks are on: see [Networks and assets](./networks-and-assets.md).
+Fiatless covers Bitcoin, Ethereum mainnet and its L2s such as Arbitrum, Base, Optimism and Linea, other EVM chains such as BNB Smart Chain and Polygon, TRON, Solana and XRPL. Solana support is early. Your install decides which networks are on: see [Networks and assets](./networks-and-assets.md).
 
 To run an install yourself, the [operator docs](./operate/index.md) start one in one command.

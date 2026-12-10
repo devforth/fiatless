@@ -14,7 +14,7 @@ An install runs Bitcoin, EVM, TRON, Solana and XRPL networks, as its operator en
 
 A network's `family` names its row in this table. `listAssets` lists only the assets the operator has enabled ([Tokens](./operate/run/tokens.md) says how), and each one's `capabilities` has the final word: `deposit` for payments and `payout` for payouts.
 
-The EVM networks an operator adds can be Ethereum L2s, such as Arbitrum, Base, Optimism and Linea, or other EVM chains, such as Polygon. Solana support is early: it has known issues and has not yet been tested against a production mainnet node.
+Ethereum mainnet and BNB Smart Chain are built in. The EVM networks an operator adds can be Ethereum L2s, such as Arbitrum, Base, Optimism and Linea, or other EVM chains, such as Polygon. Solana support is early: it has known issues and has not yet been tested against a production mainnet node.
 
 ## Codes and IDs
 
