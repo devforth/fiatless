@@ -129,7 +129,7 @@ var scannerBehindHeadWaits = []string{
 	chainsolana.NodeHeightDiscontinuous,
 	chaintron.NodeResponseTooLarge, chaintron.NodeInfoUnlisted, chaintron.NodeListUnrooted, chaintron.NodeInfosUnkept,
 	chaintron.NodePlanLimited, chaintron.NodeLogsUnconfigured, chaintron.NodeLogsUnmatched, chaintron.NodeLogsBehind,
-	chainxrpl.NodeResponseTooLarge,
+	chaintron.NodeLogsTooMany, chainxrpl.NodeResponseTooLarge,
 }
 
 // A scanner waiting on one of these retries its block every cycle until an operator changes the node.
