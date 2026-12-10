@@ -604,6 +604,10 @@ func resolveConfig(config Config) (Config, error) {
 	if config.MaxReorgDepth == 0 {
 		config.MaxReorgDepth = defaultMaxReorgDepth
 	}
+	if config.MaxReorgDepth > 100_000 {
+		return Config{}, fmt.Errorf("%w: maximum reorg depth must be between 1 and 100000: correct EVM_MAX_REORG_DEPTH "+
+			"and recreate the api with the new environment", ErrInvalidConfiguration)
+	}
 	if config.CheckpointMaximumAge == 0 {
 		config.CheckpointMaximumAge = historybackfill.DefaultCheckpointMaximumAge
 	}

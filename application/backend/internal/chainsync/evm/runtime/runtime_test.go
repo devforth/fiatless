@@ -473,6 +473,17 @@ func TestNewBundleRejectsUnboundedExistingWalletEnrollment(t *testing.T) {
 	}
 }
 
+// The other families' bound; zero takes the default.
+func TestNewBundleNamesAReorgDepthPastItsBound(t *testing.T) {
+	config := testRuntimeConfig()
+	config.MaxReorgDepth = 100_001
+	bundle, err := evmruntime.NewBundle(context.Background(), new(gorm.DB), []evmruntime.Network{{}}, config)
+	if !errors.Is(err, evmruntime.ErrInvalidConfiguration) || bundle != nil ||
+		!strings.Contains(err.Error(), "correct EVM_MAX_REORG_DEPTH") {
+		t.Fatalf("reorg depth 100001 result = bundle:%v err:%v", bundle, err)
+	}
+}
+
 func TestNewBundleRejectsMissingDependenciesWithoutStartupWrites(t *testing.T) {
 	tests := []struct {
 		name   string
