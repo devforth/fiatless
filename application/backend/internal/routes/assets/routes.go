@@ -13,6 +13,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/routes"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 	"github.com/devforth/fiatless/application/backend/internal/tokenmeta"
 	"github.com/devforth/fiatless/application/backend/pkg/utils"
 
@@ -340,26 +341,16 @@ func (h *Handler) network(ctx context.Context, blockchainID uuid.UUID) (string, 
 	if h == nil || h.db == nil {
 		return "", apperr.E(apperr.Internal, "asset control plane is unavailable", nil)
 	}
-	var found struct {
-		Chain   string `gorm:"column:chain"`
-		Network string `gorm:"column:network"`
-	}
-	result := h.db.WithContext(ctx).Raw(`
-		SELECT chain.name AS chain, network.network AS network
-		  FROM blockchains AS network
-		  JOIN chains AS chain ON chain.id = network.chain_id
-		 WHERE network.id = ?
-	`, blockchainID).Scan(&found)
+	var name string
+	result := h.db.WithContext(ctx).Raw(`SELECT `+sqlfrag.NetworkName("network")+` FROM blockchains AS network
+		 WHERE network.id = ?`, blockchainID).Scan(&name)
 	if result.Error != nil {
 		return "", apperr.E(apperr.Internal, "could not read the network", result.Error)
 	}
 	if result.RowsAffected != 1 {
 		return "", apperr.E(apperr.NotFound, "network not found", nil)
 	}
-	if found.Network == "" {
-		return found.Chain, nil
-	}
-	return found.Chain + " (" + found.Network + ")", nil
+	return name, nil
 }
 
 // A refusal's reason is its error.code.

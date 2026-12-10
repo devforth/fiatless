@@ -24,7 +24,7 @@
           :buttons="dialogButtons"
           :close-by-click-outside="false"
         >
-          <template #trigger><Button variant="secondary" @click="openDialog">Change</Button></template>
+          <template #trigger><button type="button" class="s-btn" @click="openDialog">Change</button></template>
           <div class="space-y-4 text-sm text-consoleText">
             <label class="block"
               >Required confirmations<Input v-model="nextCount" class="mt-1 w-full" type="number" :min="1" :max="1000"
@@ -75,7 +75,7 @@ import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useCoreStore } from "@/stores/core";
 import { callAdminForthApi } from "@/utils";
-import { Button, Dialog, Input } from "@/afcl";
+import { Dialog, Input } from "@/afcl";
 import PageHeader from "../components/PageHeader.vue";
 import { setPageTitle } from "../lib/pageTitle";
 import Evidence from "../components/Evidence.vue";

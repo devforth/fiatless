@@ -1,10 +1,9 @@
 // A network read cheaply because its node's plan refused full reads (node_read_modes): one plain warning on Home and its
 // network page, with the docs section and, on the page, a door to check the plan again. Shared with the server.
 import { networkTitle } from "./chainHue.js";
+import { DEFAULT_DOCS_URL } from "./runbooks.js";
 
-// The docs site where docs.yml publishes it (the README links it there too).
-export const DOCS_SITE = "https://devforth.github.io/fiatless";
-export const PLAN_MODES_DOC = `${DOCS_SITE}/operate/connect/tron#small-plans`;
+export const PLAN_MODES_DOC = `${DEFAULT_DOCS_URL}/operate/connect/tron#small-plans`;
 
 // The door that adds a network and switches its assets also asks its node's plan again.
 export const CHECK_PLAN_DOOR = "custom:blockchains.configure";

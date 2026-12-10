@@ -110,7 +110,7 @@ When the seed the api holds now is the one to keep, for example because the firs
 security_admin presses **Start this network over with this seed** on the banner. Back up the database first. The
 dialog lists what goes: the network's customer addresses, payments, payouts and sweeps, and, per asset, what the
 ledger counts and what the old treasury and the old customer addresses were last read to hold. Type the network's
-name exactly as shown, and a reason.
+name exactly as the dialog shows it, the name the API's network list gives it (such as Ethereum Sepolia), and a reason.
 
 In one transaction the door removes every row of that network but its configuration: its listed assets, its runtime
 identity, the binding and its history, its confirmation, fee and sweep policies, and its address index, so no

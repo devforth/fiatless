@@ -117,7 +117,7 @@
           </h2>
           <div v-if="more" id="payout-details" class="payout-details">
             <!-- Why it waits or failed, in full; a shortfall's line already says it. -->
-            <p v-if="details.why && !shortfall" class="payout-why s-muted">{{ details.why }}</p>
+            <p v-if="details.why && !shortfall" class="payout-why s-muted"><DocsText :text="details.why" /></p>
             <dl>
               <div v-for="item in details.rows" :key="item.label">
                 <dt>{{ item.label }}</dt>
@@ -193,6 +193,7 @@ import { callAdminForthApi } from "@/utils";
 import ApprovePayout from "../components/ApprovePayout.vue";
 import ChainDot from "../components/ChainDot.vue";
 import CopyValue from "../components/CopyValue.vue";
+import DocsText from "../components/DocsText.vue";
 import FailPayout from "../components/FailPayout.vue";
 import ReasonDoor from "../components/ReasonDoor.vue";
 import { RELEASE_PAYOUT_DOOR } from "../shared/consoleDoors";

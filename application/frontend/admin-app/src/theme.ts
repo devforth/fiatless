@@ -805,6 +805,11 @@ export const CONSOLE_STYLES = {
     darkListTableShadow: "none",
     resourseFormShadow: "none",
     darkResourseFormShadow: "none",
+    // Secondary buttons and inputs; toasts, menus and dialogs.
+    customLight: "none",
+    headerShadow: "none",
+    popover: "none",
+    darkPopover: "none",
   },
 
   // Merged into AdminForth's own stacks index by index: each must be at least as long as the vendor's.

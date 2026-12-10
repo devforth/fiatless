@@ -10,6 +10,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/routes"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -198,7 +199,7 @@ func (h *TreasuryBindingHandler) startOverPreview(r *http.Request, network uuid.
 		CustomerAddresses, Payments, Payouts, Sweeps, InFlight int64
 	}
 	if err := db.Raw(`
-		SELECT network.name AS network_name,
+		SELECT `+sqlfrag.NetworkName("network")+` AS network_name,
 		       (SELECT count(*) FROM deposit_wallets WHERE blockchain_id = network.id) AS customer_addresses,
 		       (SELECT count(*) FROM wallet_movements AS movement
 		          JOIN deposit_wallets AS deposit ON deposit.wallet_id = movement.wallet_id

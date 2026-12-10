@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 
 import { outflowOf } from "../../src/api/depositGaps.js";
-import { DOCS_SITE } from "./readModes.js";
 import {
   DEFAULT_DOCS_URL,
   RUNBOOK_BASE,
@@ -13,8 +13,7 @@ import {
 } from "./runbooks.js";
 
 test("every case links a one-word section of an alert page on the docs site, by its anchor", () => {
-  assert.equal(DEFAULT_DOCS_URL, DOCS_SITE, "the console links one docs site");
-  assert.equal(RUNBOOK_BASE, `${DOCS_SITE}/operate/alerts`);
+  assert.equal(RUNBOOK_BASE, `${DEFAULT_DOCS_URL}/operate/alerts`);
   for (const [kind, heading] of Object.entries(RUNBOOK_SECTIONS)) {
     // A heading of one word is its own anchor in lower case; a space or a dot would change it.
     assert.match(heading, /^[A-Z][A-Za-z]+$/, kind);
@@ -53,4 +52,18 @@ test("the sections the plan names, and the reorg one, are all linked", () => {
   // A sweep's case is a withdrawal's and links the payout sections; the old engine's sections are no case's.
   for (const heading of ["SweepReconciliationNeedsAnOperator", "SweepReorgCasesOpen"])
     assert.ok(!linked.has(heading as never), heading);
+});
+
+// CONSOLE_DOCS_URL moves every docs link only while one constant spells the default site.
+test("the console spells the default docs site once, here", () => {
+  const spelled: string[] = [];
+  for (const root of ["../../custom", "../../src"]) {
+    const dir = new URL(`${root}/`, import.meta.url);
+    for (const name of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
+      // A build's own copies (.adminforth) are not sources.
+      if (!/\.(ts|vue)$/.test(name) || /\.(test|e2e)\.ts$/.test(name) || /(^|\/)\./.test(name)) continue;
+      if (readFileSync(new URL(name, dir), "utf8").includes("devforth.github.io")) spelled.push(`${root}/${name}`);
+    }
+  }
+  assert.deepEqual(spelled, ["../../custom/shared/runbooks.ts"]);
 });

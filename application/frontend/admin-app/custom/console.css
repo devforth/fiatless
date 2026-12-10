@@ -514,6 +514,15 @@ html.dark .s-link:hover {
   color: #7fb3ff;
   text-decoration: underline;
 }
+/* A docs address inside a sentence (DocsText): inline and wrapping anywhere; padding, which moves no line, makes its
+   target 44 px tall. */
+html.dark .s-link.s-link-text {
+  display: inline;
+  min-height: 0;
+  padding-block: 14px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 html.dark .s-icon-btn {
   display: inline-flex;
   align-items: center;
@@ -2618,6 +2627,24 @@ html.dark .afcl-toast > button:last-child[class] {
   width: 44px;
   height: 44px;
   margin: -6px;
+}
+/* Flat, on an S edge (the shadow token is none, but Tailwind's ring layers stay); its timer ring is its pill's edge,
+   not the hue at 30 %. */
+html.dark .afcl-toast {
+  border: 1px solid #2c3742;
+  box-shadow: none;
+}
+html.dark .afcl-toast rect[class*="stroke-darkSuccess"] {
+  stroke: #27543f;
+}
+html.dark .afcl-toast rect[class*="stroke-darkWarning"] {
+  stroke: #5c4620;
+}
+html.dark .afcl-toast rect[class*="stroke-darkDanger"] {
+  stroke: #6b3330;
+}
+html.dark .afcl-toast rect[class*="stroke-darkPrimary"] {
+  stroke: #2c3742;
 }
 
 /* One outline, outside the control. AdminForth 4's code field is one invisible input over six cells. */

@@ -81,8 +81,11 @@ func (f rebindFixture) consoleRow(t *testing.T, action string, target uuid.UUID,
 	return id
 }
 
-// The network's name, typed back exactly.
-const startOverName = "reconciliation resolution test"
+// The network's name as listNetworks shows it, typed back exactly: the stored name, then its test network's own.
+const (
+	storedNetworkName = "reconciliation resolution test"
+	startOverName     = storedNetworkName + " Nile"
+)
 
 func (f rebindFixture) rebind(t *testing.T, typed string, event uuid.UUID, halt *provisioning.TreasuryHalt) (
 	ReboundTreasury, error) {
@@ -175,13 +178,17 @@ func TestStartingOverMovesAHaltedNetworkToTheTreasuryItsSeedDerives(t *testing.T
 	requireRebindRefusal(t, err, RebindPendingRestart)
 }
 
-// The name is the network's, typed exactly: another case, a part of it or an address moves nothing.
+// The name is the network's, typed exactly: another case, a part of it, the stored name alone or an address moves
+// nothing, and the refusal names the name to type.
 func TestStartingOverRefusesAnyOtherName(t *testing.T) {
 	f := newRebindFixture(t)
-	for _, typed := range []string{strings.ToUpper(startOverName), startOverName[:10], reboundTreasury,
+	for _, typed := range []string{strings.ToUpper(startOverName), startOverName[:10], storedNetworkName, reboundTreasury,
 		startOverName + ".", ""} {
 		_, err := f.rebind(t, typed, f.consoleRow(t, rebindConsoleAction, f.network, typed, rebindReason, 0), f.halt())
 		requireRebindRefusal(t, err, RebindTypedNameMismatch)
+		if !strings.HasSuffix(err.Error(), ": "+startOverName) {
+			t.Fatalf("typed %q: the refusal %q names no name to type", typed, err)
+		}
 	}
 	if got := f.state(t); got != unboundState {
 		t.Fatalf("refused starts changed %s", got)

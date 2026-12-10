@@ -235,13 +235,14 @@ the console says that its node no longer has the chain this network was read on,
 - **The node is still syncing, or on the wrong network.** Fix the node, then
   [clear the halt](../incidents/halted-scanner.md#clear-the-halt).
 - **The test network itself was reset.** On the network's page, select **Start this network over with this seed**,
-  type the network's name and a reason, and confirm. Back up the database first. It removes the network's customer
-  addresses, payments, payouts, sweeps, ledger and readings, and keeps its configuration: its listed assets, policies,
-  treasury binding and address index, so no customer address is issued twice. Then recreate the api; the network
-  scans from its node's head. Coins at the old addresses stay where they are, and your integration must create new
-  customer addresses on that network. It needs the `custom:treasury.rebind` permission, which only the security_admin
-  role holds until a role is granted it, and is refused while a payout or sweep on the network is unfinished. Through
-  the API it is `POST /api/v1/admin/treasury-bindings/{id}/start-over` under the `admin:chains` scope.
+  type the network's name as the dialog shows it and a reason, and confirm. Back up the database first. It removes the
+  network's customer addresses, payments, payouts, sweeps, ledger and readings, and keeps its configuration: its
+  listed assets, policies, treasury binding and address index, so no customer address is issued twice. Then recreate
+  the api; the network scans from its node's head. Coins at the old addresses stay where they are, and your
+  integration must create new customer addresses on that network. It needs the `custom:treasury.rebind` permission,
+  which only the security_admin role holds until a role is granted it, and is refused while a payout or sweep on the
+  network is unfinished. Through the API it is `POST /api/v1/admin/treasury-bindings/{id}/start-over` under the
+  `admin:chains` scope.
 
 A mainnet chain does not reset. On mainnet the same halt means a node on another chain: fix the node, never start the
 network over.

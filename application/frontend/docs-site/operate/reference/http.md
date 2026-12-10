@@ -720,7 +720,7 @@ curl -sS "$FIATLESS_URL/api/v1/admin/treasury-bindings" \
 | `networks[].last_rebind.left_behind[].read_at` | date-time |  |
 | `networks[].start_over` | object or null | What starting the network over removes; null unless it is `halted` or its node lost its chain. |
 | `networks[].start_over.reason` | enum | `seed_changed`: this seed derives another treasury than the bound one. `chain_reset`: the node lost the chain the network was read on, as a reset test network does; the binding stays. One of `seed_changed`, `chain_reset`. |
-| `networks[].start_over.network_name` | string | The name the person types back to start the network over. |
+| `networks[].start_over.network_name` | string | The network's name as listNetworks shows it, which the person types back to start the network over. |
 | `networks[].start_over.customer_addresses` | integer |  |
 | `networks[].start_over.payments` | integer | Payments credited to the network's customer addresses. |
 | `networks[].start_over.payouts` | integer |  |
@@ -756,7 +756,7 @@ curl -sS "$FIATLESS_URL/api/v1/admin/treasury-bindings" \
       "last_rebind": null,
       "start_over": {
         "reason": "seed_changed",
-        "network_name": "Ethereum",
+        "network_name": "Ethereum Sepolia",
         "customer_addresses": 1,
         "payments": 1,
         "payouts": 2,
@@ -807,7 +807,7 @@ addresses on this network. Back up the database first.
 
 Refused with `409`, changing nothing, when the network is neither
 halted nor reset (`network_not_halted`), `typed_name` is not the network's name as
-shown (`typed_name_mismatch`), it is already started over
+listNetworks shows it (`typed_name_mismatch`), it is already started over
 (`rebind_pending_restart`), a payout or sweep on it is not finished
 (`payout_in_flight`), another write held its rows too long
 (`network_busy`), or another table still references its rows
@@ -828,7 +828,7 @@ network, name and reason.
 
 | Field | Type | Note |
 |---|---|---|
-| `typed_name` | string | Required. The network's name, as the console shows it. |
+| `typed_name` | string | Required. The network's name exactly as listNetworks shows it, such as `Ethereum Sepolia`. |
 | `reason` | string | Required. |
 | `console_audit_event_id` | uuid | Required. The audit event the console recorded for the person, before the call. |
 
@@ -2862,7 +2862,7 @@ JSON
   "asset_count": 3,
   "already_admitted": true,
   "status": "admitted",
-  "message": "USDC was already admitted on Ethereum (SEPOLIA); nothing changed. If it is still pending, enable it on the network's page."
+  "message": "USDC was already admitted on Ethereum Sepolia; nothing changed. If it is still pending, enable it on the network's page."
 }
 ```
 

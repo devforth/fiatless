@@ -66,6 +66,8 @@ test("The first-password page sets the account's own password through its route 
     keys: [],
     adminForth: { "/first-password": { error: "Choose a password other than the first one." } },
   });
+  // The S page column, as every page's: the card keeps the sign-in card's width inside it.
+  assert.ok(page.find("main").classes().includes("max-w-[1280px]"));
   const field = page.find("#new-password");
   // The route's rule (firstPassword.ts PASSWORD_MIN_LENGTH and PASSWORD_PATTERN), as the browser checks it before sending.
   assert.equal(field.attributes("minlength"), "12");

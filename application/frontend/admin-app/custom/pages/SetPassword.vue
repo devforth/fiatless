@@ -1,9 +1,9 @@
 <template>
   <!-- A sign-in step (firstPassword.ts): a first password, printed to the log or given by an administrator, only sets
-       the account's own. -->
-  <main class="flex min-h-screen items-center justify-center p-4">
+       the account's own. The S page column holds the sign-in card's width. -->
+  <main class="mx-auto flex min-h-screen max-w-[1280px] items-center justify-center p-4">
     <form
-      class="set-password w-full max-w-[400px] space-y-4 rounded-xl border border-consoleLine p-6"
+      class="set-password w-full max-w-[400px] space-y-4 rounded-xl border border-consoleLine p-4 sm:p-6"
       @submit.prevent="submit"
     >
       <h1 class="m-0 text-xl font-semibold text-consoleText">Set your password</h1>

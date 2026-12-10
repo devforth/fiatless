@@ -230,19 +230,10 @@ test("every pill's word clears the floor on its own fill", () => {
   }
 });
 
+// Tailwind's own keys, and every one the vendor's styles define: its toasts, menus and secondary buttons among them.
 test("the flatten names every shadow key the vendor SPA actually uses", () => {
-  const used = [
-    "DEFAULT",
-    "sm",
-    "md",
-    "lg",
-    "xl",
-    "xs",
-    "listTableShadow",
-    "darkListTableShadow",
-    "resourseFormShadow",
-    "darkResourseFormShadow",
-  ];
+  const used = ["DEFAULT", "sm", "md", "lg", "xl", "xs", ...Object.keys(styles().boxShadow as Record<string, string>)];
+  assert.ok(used.includes("darkPopover") && used.includes("customLight"), "the vendor's keys were not read");
   for (const key of used) {
     assert.equal((CONSOLE_STYLES.boxShadow as Record<string, string>)[key], "none", key);
   }

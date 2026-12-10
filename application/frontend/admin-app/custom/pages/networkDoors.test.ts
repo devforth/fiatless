@@ -85,6 +85,8 @@ test("Start over is offered on a halted treasury binding only with the rebind ke
   const halted = await page(["custom:balances.read", "custom:treasury.rebind"], routes);
   await button(halted, START)!.trigger("click");
   await settle();
+  // The page says "tron Nile"; the dialog names the network once, as listNetworks does and the person types it.
+  assert.equal(openDialog().attributes("aria-label"), "Start Tron Nile over with this seed?");
   await openDialog().findAll('input[type="text"]')[0].setValue("Tron Nile");
   await openDialog().findAll('input[type="text"]')[1].setValue("the seed was changed by mistake");
   await button(openDialog(), "Start over")!.trigger("click");
@@ -275,6 +277,8 @@ test("Change confirmations is offered only with its key, warns before it lowers 
   const page = await policies(["custom:confirmation_policy.configure"], {
     [route]: refusal("policy_changed", "Another version was activated meanwhile."),
   });
+  // The S secondary button, not the vendor's 17 % edge.
+  assert.deepEqual(button(page, "Change")!.classes(), ["s-btn"]);
   await button(page, "Change")!.trigger("click");
   await settle();
   const [count, reason] = openDialog().findAll("input");

@@ -625,7 +625,7 @@ paths:
                     last_rebind: null
                     start_over:
                       reason: seed_changed
-                      network_name: Ethereum
+                      network_name: Ethereum Sepolia
                       customer_addresses: 1
                       payments: 1
                       payouts: 2
@@ -674,7 +674,7 @@ paths:
 
         Refused with `409`, changing nothing, when the network is neither
         halted nor reset (`network_not_halted`), `typed_name` is not the network's name as
-        shown (`typed_name_mismatch`), it is already started over
+        listNetworks shows it (`typed_name_mismatch`), it is already started over
         (`rebind_pending_restart`), a payout or sweep on it is not finished
         (`payout_in_flight`), another write held its rows too long
         (`network_busy`), or another table still references its rows
@@ -2422,7 +2422,7 @@ paths:
                 asset_count: 3
                 already_admitted: true
                 status: admitted
-                message: USDC was already admitted on Ethereum (SEPOLIA); nothing changed. If it is still pending, enable it on the network's page.
+                message: USDC was already admitted on Ethereum Sepolia; nothing changed. If it is still pending, enable it on the network's page.
         '202':
           description: Admitted, inert until it is enabled.
           headers:
@@ -2438,7 +2438,7 @@ paths:
                 asset_count: 3
                 already_admitted: false
                 status: adopted
-                message: USDC is admitted on Ethereum (SEPOLIA), and the scanner decodes it from its next block. It stays inert until you enable it on the network's page.
+                message: USDC is admitted on Ethereum Sepolia, and the scanner decodes it from its next block. It stays inert until you enable it on the network's page.
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -3915,7 +3915,7 @@ components:
             on, as a reset test network does; the binding stays.
         network_name:
           type: string
-          description: The name the person types back to start the network over.
+          description: The network's name as listNetworks shows it, which the person types back to start the network over.
         customer_addresses:
           type: integer
           minimum: 0
@@ -4004,7 +4004,7 @@ components:
       properties:
         typed_name:
           type: string
-          description: The network's name, as the console shows it.
+          description: The network's name exactly as listNetworks shows it, such as `Ethereum Sepolia`.
         reason:
           type: string
           minLength: 1

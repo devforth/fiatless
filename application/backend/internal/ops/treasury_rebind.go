@@ -15,6 +15,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 )
 
@@ -135,7 +136,7 @@ func StartNetworkOver(
 		}
 		var network struct{ Name, Bound string }
 		if err := tx.Raw(`
-			SELECT network.name, COALESCE(bound.main_address, '') AS bound
+			SELECT `+sqlfrag.NetworkName("network")+` AS name, COALESCE(bound.main_address, '') AS bound
 			  FROM blockchains AS network
 			  LEFT JOIN chain_signer_bindings AS bound ON bound.blockchain_id = network.id
 			 WHERE network.id = ?`, request.NetworkID).Scan(&network).Error; err != nil {
@@ -160,7 +161,8 @@ func StartNetworkOver(
 				"is on the chain the network was read on; nothing to start over"}
 		}
 		if typed != network.Name {
-			return &RebindRefusal{Code: RebindTypedNameMismatch, Message: "type the network's name exactly as shown"}
+			return &RebindRefusal{Code: RebindTypedNameMismatch,
+				Message: "type the network's name as listNetworks shows it: " + network.Name}
 		}
 		if reseeded && network.Bound == halt.Configured.MainAddress {
 			refusal := errPendingRestart

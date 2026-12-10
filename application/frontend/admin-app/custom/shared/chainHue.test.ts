@@ -10,6 +10,7 @@ test("a network reads as people say it: chain, then the testnet's name; mainnet 
   assert.equal(networkTitle("Ethereum", "MAINNET"), "Ethereum");
   assert.equal(networkTitle("XRPL", "testnet"), "XRPL Testnet");
   assert.equal(networkTitle("Tron", null), "Tron");
+  assert.equal(networkTitle("Polygon Amoy", "EVM"), "Polygon Amoy");
 });
 
 test("every chain dot is a theme token, and a chain without a hue gets the muted grey", () => {

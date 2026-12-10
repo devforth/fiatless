@@ -4,7 +4,7 @@
     <!-- A docs page opens beside the console, never in its place. -->
     <component
       :is="href ? 'a' : 'div'"
-      :href="href || undefined"
+      :href="link || undefined"
       :target="external ? '_blank' : undefined"
       :rel="external ? 'noopener noreferrer' : undefined"
       class="s-line-item"
@@ -59,6 +59,9 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
+import { useCoreStore } from "@/stores/core";
+import { docsHref } from "../shared/docsLinks";
+import { runtimeDocsUrl } from "../shared/runbooks";
 
 const props = withDefaults(
   defineProps<{ what: string; short?: string; detail?: string; href?: string; tone?: "warn" | "bad" }>(),
@@ -70,4 +73,7 @@ const props = withDefaults(
   },
 );
 const external = computed(() => /^https?:\/\//.test(props.href));
+// A docs page opens on the docs base the console runs with.
+const core = useCoreStore();
+const link = computed(() => docsHref(props.href, runtimeDocsUrl(core.config)) ?? props.href);
 </script>

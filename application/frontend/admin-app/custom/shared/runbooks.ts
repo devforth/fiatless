@@ -1,6 +1,6 @@
 // "What to do" for each case, keyed by the kind its row carries: a section of the docs site's alert pages. A Go test
 // checks every section is on its page and every treasury incident kind has a line.
-// The docs site where docs.yml publishes it, as readModes.ts names it; CONSOLE_DOCS_URL sets another base.
+// The console's one docs base, where docs.yml publishes the site; CONSOLE_DOCS_URL sets another.
 export const DEFAULT_DOCS_URL = "https://devforth.github.io/fiatless";
 
 const ALERT_PAGES_PATH = "/operate/alerts";

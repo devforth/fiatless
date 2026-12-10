@@ -285,7 +285,7 @@
                   <summary>
                     Details<span class="sr-only"> of {{ taskFailure(lane).line }}</span>
                   </summary>
-                  <code>{{ taskFailure(lane).raw }}</code>
+                  <code><DocsText :text="taskFailure(lane).raw" /></code>
                 </details>
               </li>
             </ul>
@@ -462,6 +462,7 @@ import TreasuryBindingBanner from "../components/TreasuryBindingBanner.vue";
 import { REBIND_DOOR, TREASURY_USED_BEFORE, type TreasuryBinding } from "../shared/treasuryBinding";
 import { feeLimitsText, type FeePolicy } from "../lib/feeLimits";
 import AttentionLine from "../components/AttentionLine.vue";
+import DocsText from "../components/DocsText.vue";
 import ReasonDoor from "../components/ReasonDoor.vue";
 import { CLEAR_HALT_DOOR } from "../shared/consoleDoors";
 import StatusMark from "../components/StatusMark.vue";

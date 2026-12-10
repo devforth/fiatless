@@ -20,6 +20,8 @@ import (
 const (
 	boundTron   = "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7"
 	derivedTron = "TQ5NMqJjhpQGK7YJbESKtNCo86PJ89ujio"
+	// seedBoundNetwork's network as listNetworks names it: its stored name, then its test network's own.
+	boundName = "binding test Nile"
 )
 
 // A bound Tron network, with no other row the door reads.
@@ -93,7 +95,8 @@ func TestTheBindingsNameEachNetworksStateAgainstThisSeed(t *testing.T) {
 			t.Fatalf("network %s start_over = %+v", network, binding.StartOver)
 		}
 	}
-	if preview := got[halted].StartOver; preview.Reason != "seed_changed" || preview.NetworkName != "binding test" ||
+	// The name listNetworks shows, the one a person types back.
+	if preview := got[halted].StartOver; preview.Reason != "seed_changed" || preview.NetworkName != boundName ||
 		preview.CustomerAddresses != 0 || preview.InFlight != 0 || len(preview.Assets) != 0 {
 		t.Fatalf("an empty halted network's preview = %+v", preview)
 	}
@@ -147,11 +150,11 @@ func TestAResetNetworkStartedOverWaitsForTheApisRestart(t *testing.T) {
 		testutil.MustExec(t, admin, `
 			INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, after_state)
 			VALUES (?, 'admin_user', 'owner@example.test', 'admin_console.treasury.start_over', 'blockchain', ?,
-			        jsonb_build_object('typed_name', 'binding test', 'reason', 'the testnet was reset'))`,
-			event, network.String())
+			        jsonb_build_object('typed_name', ?::text, 'reason', 'the testnet was reset'))`,
+			event, network.String(), boundName)
 	})
 	started := execute(t, handler.StartOver, rebindRequest(t, network.String(),
-		`{"typed_name":"binding test","reason":"the testnet was reset","console_audit_event_id":"`+event.String()+`"}`))
+		`{"typed_name":"`+boundName+`","reason":"the testnet was reset","console_audit_event_id":"`+event.String()+`"}`))
 	if started.Code != http.StatusOK {
 		t.Fatalf("start over = %d %s", started.Code, started.Body)
 	}
@@ -196,10 +199,11 @@ func TestTheStartOverDoorAnswersEachRefusalByItsCode(t *testing.T) {
 	handler := NewTreasuryBindingHandler(db, func() []provisioning.TreasuryHalt { return halts })
 
 	notHalted := execute(t, handler.StartOver, rebindRequest(t, network.String(),
-		body("binding test", consoleRow("binding test"))))
+		body(boundName, consoleRow(boundName))))
 	halts = append(halts, derivedHalt(network, derivedTron))
+	// The stored name without its test network's own is a name the list never shows.
 	mismatch := execute(t, handler.StartOver, rebindRequest(t, network.String(),
-		body("Binding test", consoleRow("Binding test"))))
+		body("binding test", consoleRow("binding test"))))
 	// A block of the network that a table outside the purge references: its code, never a 500.
 	block := uuid.New()
 	testutil.MustExec(t, db, `
@@ -209,7 +213,7 @@ func TestTheStartOverDoorAnswersEachRefusalByItsCode(t *testing.T) {
 	testutil.MustExec(t, db, `CREATE TABLE elsewhere.kept (block_id uuid REFERENCES public.chain_blocks (id))`)
 	testutil.MustExec(t, db, `INSERT INTO elsewhere.kept VALUES (?)`, block)
 	referenced := execute(t, handler.StartOver, rebindRequest(t, network.String(),
-		body("binding test", consoleRow("binding test"))))
+		body(boundName, consoleRow(boundName))))
 	if !strings.Contains(referenced.Body.String(), "chain_blocks") {
 		t.Fatalf("a refused purge names no table: %s", referenced.Body)
 	}
@@ -226,7 +230,7 @@ func TestTheStartOverDoorAnswersEachRefusalByItsCode(t *testing.T) {
 		`{"typed_name":"binding test","reason":"x"}`)), http.StatusBadRequest, "invalid_request", "public-api-test")
 	unknown := uuid.New()
 	assertCodedError(t, execute(t, handler.StartOver, rebindRequest(t, unknown.String(),
-		body("binding test", consoleRow("binding test")))), http.StatusNotFound, "resource_not_found", "public-api-test")
+		body(boundName, consoleRow(boundName)))), http.StatusNotFound, "resource_not_found", "public-api-test")
 	if got := listBindings(t, handler)[network]; got.State != "halted" || got.BoundAddress != boundTron {
 		t.Fatalf("refusals changed the binding: %+v", got)
 	}

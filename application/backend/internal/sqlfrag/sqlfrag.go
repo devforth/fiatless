@@ -295,3 +295,10 @@ SELECT sweep.blockchain_id::text AS network_id,
 // One ? for the network id: admissions hold it shared, and a scanner starts a step only if it can take it alone.
 // Both sides must compute it identically, so it never changes.
 const AdmissionLockKey = `hashtextextended('fiatless:asset_admission:' || ?::text, 0)`
+
+// A network's name for people, the chain's then a test network's own ("Ethereum Sepolia"): listNetworks answers it and
+// the start-over door has it typed back. network is the blockchains alias.
+func NetworkName(network string) string {
+	return `CASE WHEN ` + network + `.network IS NULL OR ` + network + `.network IN ('MAINNET', 'EVM') THEN ` + network +
+		`.name ELSE ` + network + `.name || ' ' || initcap(` + network + `.network) END`
+}

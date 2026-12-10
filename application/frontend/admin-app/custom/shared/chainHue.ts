@@ -50,6 +50,7 @@ export function networkTitle(name: unknown, network: unknown): string {
   const chain = typeof name === "string" ? name.trim() : "";
   const short = SHORT_NAMES[chain.toLowerCase()] ?? chain;
   const mode = typeof network === "string" ? network.trim() : "";
-  if (mode === "" || mode.toUpperCase() === "MAINNET") return short;
+  // A network an operator added keeps EVM there, and is named by its own name alone, as listNetworks names it.
+  if (mode === "" || mode.toUpperCase() === "MAINNET" || mode.toUpperCase() === "EVM") return short;
   return `${short} ${mode.charAt(0).toUpperCase()}${mode.slice(1).toLowerCase()}`;
 }

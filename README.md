@@ -13,6 +13,12 @@ third party holds keys or money. Every movement lands in an append-only ledger
 that is checked against what the chain holds, and operators work in a console
 with roles, mandatory two-factor sign-in and an audit log.
 
+![The console's Home: what is in custody, what needs a person, and each network](application/frontend/admin-app/screenshots/home.png)
+
+![A confirmed payout's page in the console](application/frontend/admin-app/screenshots/payout.png)
+
+![The console's networks page](application/frontend/admin-app/screenshots/networks.png)
+
 Which coins and tokens each network carries:
 [networks and assets](application/frontend/docs-site/networks-and-assets.md).
 

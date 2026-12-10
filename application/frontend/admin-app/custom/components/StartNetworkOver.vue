@@ -1,6 +1,7 @@
 <template>
   <span class="inline-flex">
-    <Dialog :header="`Start ${name} over with this seed?`" :buttons="buttons">
+    <!-- One name in the dialog: the one listNetworks shows, which the person types back. -->
+    <Dialog :header="`Start ${preview.network_name || name} over with this seed?`" :buttons="buttons">
       <template #trigger>
         <button type="button" class="s-btn" @click="reset">Start this network over with this seed…</button>
       </template>

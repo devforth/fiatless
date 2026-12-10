@@ -362,8 +362,8 @@ func TestAdmitPublishesAnInertAssetTheScannerAdopts(t *testing.T) {
 		body["already_admitted"] != false || body["status"] != "adopted" {
 		t.Fatalf("admission = %v", body)
 	}
-	// The operator reads the token and the network, never a revision number.
-	if message := body["message"].(string); !strings.Contains(message, "USDT is admitted on Tron") ||
+	// The operator reads the token and the network as listNetworks names it, never a revision number.
+	if message := body["message"].(string); !strings.HasPrefix(message, "USDT is admitted on token listing test Nile, ") ||
 		!strings.Contains(message, "decodes it from its next block") || strings.Contains(message, "estart") ||
 		strings.Contains(message, "evision") {
 		t.Fatalf("message = %q", message)
@@ -385,7 +385,7 @@ func TestAdmitPublishesAnInertAssetTheScannerAdopts(t *testing.T) {
 		body["asset_id"] != id || body["revision"] != float64(2) {
 		t.Fatalf("second admit = %d %v", status, body)
 	}
-	if message := body["message"].(string); !strings.Contains(message, "USDT was already admitted on Tron") ||
+	if message := body["message"].(string); !strings.HasPrefix(message, "USDT was already admitted on token listing test Nile;") ||
 		strings.Contains(message, "evision") {
 		t.Fatalf("repeat message = %q", message)
 	}
