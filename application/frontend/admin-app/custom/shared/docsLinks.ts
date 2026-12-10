@@ -12,7 +12,19 @@ const PAGE = /^[\w.~%/#-]*$/;
 export function docsHref(address: string, docs: string): string | null {
   const page = address.startsWith(DEFAULT_DOCS_URL) ? address.slice(DEFAULT_DOCS_URL.length) : null;
   if (page === null || !(page === "" || page.startsWith("/") || page.startsWith("#")) || !PAGE.test(page)) return null;
-  return `${docs.replace(/\/+$/, "")}${page}`;
+  const base = docs.replace(/\/+$/, "");
+  return insideBase(`${base}${page}`, base) ? `${base}${page}` : null;
+}
+
+// A dot segment, spelt out or as %2e, climbs out of the base: the link must resolve, as a browser does, inside it.
+function insideBase(href: string, base: string): boolean {
+  try {
+    const url = new URL(href);
+    const root = new URL(`${base}/`);
+    return url.origin !== "null" && url.origin === root.origin && `${url.pathname}/`.startsWith(root.pathname);
+  } catch {
+    return false;
+  }
 }
 
 /** The text in order: each docs address as a link (its text the address it opens), the rest as it is. */

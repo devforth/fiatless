@@ -61,3 +61,34 @@ test("a reason that looks like markup stays text, and only its docs address link
     { text: '">here</a>' },
   ]);
 });
+
+test("no text, an external_id that looks like an address included, makes a link off the docs base", () => {
+  const climbs = [`${DEFAULT_DOCS_URL}/../x`, `${DEFAULT_DOCS_URL}/operate/../../x`, `${DEFAULT_DOCS_URL}/%2e%2e/x`];
+  const foreign = [
+    "https://devforth.github.io.evil.example/",
+    "javascript:alert(document.domain)",
+    `${DEFAULT_DOCS_URL}@evil.example/x`,
+    `${DEFAULT_DOCS_URL}/x:@evil.example`,
+    `${DEFAULT_DOCS_URL}/operate?next=https://evil.example`,
+    "https://evil.example/pay?id=1",
+  ];
+  for (const address of [...climbs, ...foreign]) {
+    assert.equal(docsHref(address, OWN), null, address);
+    const text = `Payout ${address} waits`;
+    assert.deepEqual(docsParts(text, OWN), [{ text }], address);
+  }
+  // A doubled slash stays a path on the docs host.
+  assert.equal(docsHref(`${DEFAULT_DOCS_URL}//evil.example`, OWN), `${OWN}//evil.example`);
+  const external = `Payout ${foreign.join(" ")} ${climbs.join(" ")} ${DEFAULT_DOCS_URL}//evil.example (${DEFAULT_DOCS_URL}${SECTION}).`;
+  // A base at a host's root leaves a dot segment nowhere to climb: whatever links, links inside the base.
+  for (const docs of [OWN, `${OWN}/`, DEFAULT_DOCS_URL, "https://docs.example.test"]) {
+    const base = docs.replace(/\/+$/, "");
+    const root = new URL(`${base}/`);
+    const links = docsParts(external, docs).flatMap((part) => (part.href === undefined ? [] : [part.href]));
+    assert.ok(links.includes(`${base}${SECTION}`), `${docs}: ${links}`);
+    for (const href of links) {
+      const url = new URL(href);
+      assert.ok(url.origin === root.origin && `${url.pathname}/`.startsWith(root.pathname), `${docs}: ${href}`);
+    }
+  }
+});
