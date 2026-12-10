@@ -92,7 +92,7 @@ func (s *Store) ParkUnresolvableSigning(
 			       withdrawal.attempt_count >= withdrawal.max_attempts
 			       -- ... or the coins are gone to a spend that is not ours, which
 			       -- makes the signed transaction impossible and a re-signing
-			       -- unrepresentable: migration 42 refuses a second intent over
+			       -- unrepresentable: the schema refuses a second intent over
 			       -- different coins.
 			       OR NOT EXISTS (
 			           SELECT 1 FROM bitcoin_utxo_reservations AS coins

@@ -39,7 +39,7 @@ func (n *zeroNonceNode) CallContext(ctx context.Context, result any, method stri
 	return n.drainWorld.CallContext(ctx, result, method, args...)
 }
 
-// Integ2's A5: outside transactions took nonces 0-2, the next nonce is 2, the count is stale at 2 and the node answers 0.
+// Outside transactions took nonces 0-2, the next nonce is 2, the count is stale at 2 and the node answers 0.
 // The lane warns its check went unread, fails open, and the refusals that follow are warned once, not once a resend.
 func TestAZeroAnswerAtABlockTheNodeDoesNotHoldIsNoAnswer(t *testing.T) {
 	t.Parallel()

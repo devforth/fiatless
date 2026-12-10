@@ -966,7 +966,7 @@ func TestSourceStateEvidenceIsFencedByTheDatabase(t *testing.T) {
 		}
 	})
 
-	// The API is the only writer: fiatless_admin reads the record (the Prices page, migration 162) and changes nothing.
+	// The API is the only writer: fiatless_admin reads the record (the Prices page) and changes nothing.
 	testutil.WithPostgresRole(t, owner, testutil.PostgresAdminRole, func(db *gorm.DB) {
 		var count int64
 		if err := db.Table("market_rate_source_states").Count(&count).Error; err != nil || count != 1 {
@@ -1063,7 +1063,7 @@ func TestAManualSuspensionIsNeverOverwrittenByTheCollector(t *testing.T) {
 	}
 }
 
-// RATES-FLICKER: a suspended source used to stay out for good, so sources only ever decreased. It returns once its
+// A suspended source used to stay out for good, so sources only ever decreased. It returns once its
 // price has stayed within half the band of its peers for the cooldown, and the return is audited.
 func TestAnOutlierReturnsAfterItsCooldownWithAnAuditRow(t *testing.T) {
 	store, owner, coinID := rateSuspensionFixture(t)
@@ -1187,7 +1187,7 @@ func quotedNetwork(t *testing.T, db *gorm.DB, code, sources string, reference in
 	return blockchainID
 }
 
-// REFERENCE-25: the API lists a coin only with an asset on a network this install runs, and takes its code in any case.
+// The API lists a coin only with an asset on a network this install runs, and takes its code in any case.
 func TestQuotedListsOnlyTheCoinsOfRunningNetworksInAnyCase(t *testing.T) {
 	owner := testutil.NewPostgresDB(t)
 	running := quotedNetwork(t, owner, "qrun", `{"kraken":"QRUNUSD"}`, 0x51)

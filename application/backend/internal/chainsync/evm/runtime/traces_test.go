@@ -36,7 +36,7 @@ func (n tracingNode) CallContext(_ context.Context, result any, method string, _
 	return missingMethod{method}
 }
 
-// R7: the running process refuses such a block and asks again each cycle, so startup composes the network too.
+// The running process refuses such a block and asks again each cycle, so startup composes the network too.
 func TestAMainnetNetworkWhoseNodeAnswersNoTraceMethodComposesAndCommitsNothing(t *testing.T) {
 	ctx := context.Background()
 	db := testutil.NewPostgresDB(t)

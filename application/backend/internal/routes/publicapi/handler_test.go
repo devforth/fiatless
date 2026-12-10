@@ -663,7 +663,7 @@ func TestPublicAPITransactionConfirmationAndMoneyStayExact(t *testing.T) {
 		if !ok || linkedDocument["tx_hash"] != "linked" || linkedDocument["id"] != transactionID.String() {
 			t.Fatalf("linked transaction = %#v", document["transaction"])
 		}
-		// transaction.id is the one id of the payout's transaction (PAYOUTS-14).
+		// transaction.id is the one id of the payout's transaction.
 		if _, present := document["chain_transaction_id"]; present {
 			t.Fatalf("chain_transaction_id is still published: %#v", document)
 		}
@@ -760,7 +760,7 @@ func TestPublicAPICanonicalIdempotencyReplayAndQueuedWithdrawal(t *testing.T) {
 		t.Fatalf("wallet claim = %+v", store.walletClaims[0])
 	}
 
-	// A replay answers with the payout as it is now, never the first 202 re-told (PAYOUTS-10).
+	// A replay answers with the payout as it is now, never the first 202 re-told.
 	store.withdrawal = &repositories.WithdrawalRecord{
 		ID: resourceID, NetworkID: networkID, Network: "bitcoin", AssetID: assetA, Asset: "btc",
 		Amount: testutil.MustParseExactAmount("125.5"), DestinationAddress: testBitcoinSignetP2WPKH, FeePolicy: "normal",

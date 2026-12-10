@@ -39,7 +39,7 @@ type PrivateAddresses struct {
 	Allowlist []netip.Prefix
 }
 
-// Cloud metadata and credential services (owner 11-25; AWS ECS and EKS Pod Identity beside them): refused while
+// Cloud metadata and credential services (AWS ECS and EKS Pod Identity among them): refused while
 // blocked, Azure's public-space one too, and off, admitted only by an entry naming the address, never by a range.
 var metadataAddresses = []netip.Addr{
 	netip.MustParseAddr("169.254.169.254"),

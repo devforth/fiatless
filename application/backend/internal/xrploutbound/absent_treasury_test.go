@@ -37,7 +37,7 @@ func TestAnAccountNotFoundNamesTheValidatedLedgerItWasAbsentAt(t *testing.T) {
 	}
 }
 
-// TREASURY-LIVE-BALANCE (owner 11-24): a treasury the network has never funded reads 0 of every asset at once, at the
+// A treasury the network has never funded reads 0 of every asset at once, at the
 // validated ledger the node named, instead of not read; an answer that named no ledger records nothing. The payout lane
 // reads the treasury itself where payouts run, so it records the same as the observer.
 func TestATreasuryNeverFundedReadsZeroAtTheLedgerItWasAbsentAt(t *testing.T) {

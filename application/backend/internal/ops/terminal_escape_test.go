@@ -34,7 +34,7 @@ func hostileTraceNode(t *testing.T, upstream string) string {
 	return server.URL
 }
 
-// Round 29 R29-SECIN-03 (DES-194): evm-untraceable-pass printed the node's error text with its escapes.
+// evm-untraceable-pass printed the node's error text with its escapes.
 func TestANodesErrorTextReachesTheOperatorsTerminalEscaped(t *testing.T) {
 	f := seedReanchor(t)
 	b := newUntraceableBlock(t, f)
@@ -63,7 +63,7 @@ func TestACommandsErrorIsEscapedAndKeepsItsCause(t *testing.T) {
 	}
 }
 
-// Round 30 APISEC: node and merchant text a CLI command prints cannot drive the operator's terminal, in output or errors.
+// Node and merchant text a CLI command prints cannot drive the operator's terminal, in output or errors.
 func TestSecInputTerminalControlsAreEscapedInEveryForm(t *testing.T) {
 	for _, text := range []string{
 		"\x1b]8;;https://evil.example\x07click\x1b]8;;\x07", // OSC 8 hyperlink

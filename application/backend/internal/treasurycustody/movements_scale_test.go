@@ -12,7 +12,7 @@ import (
 )
 
 // A transfer to each of 2,000 wallets of ours written in one statement, then orphaned by a reorg, and the runbook's
-// movement check, all on no statistics: each effect finds its wallet of ours by its address (migration 143). Joined to
+// movement check, all on no statistics: each effect finds its wallet of ours by its address. Joined to
 // the wallets' meta, the lookup read every wallet of the network once per effect (5,000 transfers took 8.9 s).
 func TestEachEffectFindsItsWalletByAddressOnNoStatistics(t *testing.T) {
 	n := seedTotalsNetwork(t, "tron", "TMovementsScaleTreasury000000001", []string{"TMovementsScaleDeposit0000000001"},
@@ -94,7 +94,7 @@ func TestEachEffectFindsItsWalletByAddressOnNoStatistics(t *testing.T) {
 	}
 }
 
-// Addresses provisioned in one statement count their movements once for the statement (migration 143): per row, each
+// Addresses provisioned in one statement count their movements once for the statement: per row, each
 // wallet's recount was planned again, 15 s for 10,000 wallets against 0.22 s.
 func TestWalletsWrittenInOneStatementCountTheirMovementsOnce(t *testing.T) {
 	testutil.Budget(t)

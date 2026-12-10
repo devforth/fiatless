@@ -114,7 +114,7 @@ func liveHeapGrowth(read func()) uint64 {
 	return max(peak.Load(), base) - base
 }
 
-// N-01 (round 30 sec-node): the step's read kept every decoded transaction of a block, and a 122 MiB block took 184
+// The step's read kept every decoded transaction of a block, and a 122 MiB block took 184
 // MiB of heap: a node's answer of any size became the scanner's. A finalized-looking block of 5 million balance
 // changes is now refused by name once a read keeps the source's foreground budget, the heap bounded by that budget,
 // not the block, and the rest of the answer is never read.

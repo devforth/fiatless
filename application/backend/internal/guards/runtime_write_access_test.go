@@ -13,11 +13,11 @@ import (
 var runtimeUnwritableTables = map[string]string{
 	"admin_users": "console credentials; fiatless_admin owns the console's own tables " +
 		"and no backend lane authenticates an operator",
-	"admin_roles": "what each console role may do (migration 19); a role table the " +
+	"admin_roles": "what each console role may do; a role table the " +
 		"runtime can write is a privilege escalation with extra steps",
-	"admin_console_sessions": "who is signed in to the console (migration 46); only the console ends a session",
-	"agent_sessions":         "the console assistant's conversations (migration 48); console-owned",
-	"agent_turns":            "the console assistant's transcripts (migration 48); console-owned",
+	"admin_console_sessions": "who is signed in to the console; only the console ends a session",
+	"agent_sessions":         "the console assistant's conversations; console-owned",
+	"agent_turns":            "the console assistant's transcripts; console-owned",
 	"schema_migrations": "golang-migrate's own bookkeeping, written by the migrate " +
 		"container as fiatless_schema_owner before the application starts",
 	"chain_signer_binding_revisions": "a re-bind's record; only the re-bind door function writes it, as its owner",
@@ -102,10 +102,10 @@ var runtimeWithheld = map[string]map[string]string{
 		"bitcoin_sweep_intents":       "signed wire evidence is immutable once written",
 		"bitcoin_sweep_transaction_links": "the link from a sweep to its chain " +
 			"transaction is written once at settlement",
-		// Migration 36: the worker only appends; an operator acknowledges through the console's role.
+		// The worker only appends; an operator acknowledges through the console's role.
 		"treasury_funding_gates": "a treasury gate opens once, at the block its catch-up posted",
 		"treasury_incidents":     "an incident is evidence; only fiatless_admin acknowledges it",
-		// Migration 40: a count is the evidence behind its adjustment and the pin; the Count only inserts.
+		// A count is the evidence behind its adjustment and the pin; the Count only inserts.
 		"treasury_counts": "a count is evidence; the Count inserts it and nothing edits it",
 		"evm_nonce_consumption_proofs": "a nonce consumption proof is evidence; the lanes insert it " +
 			"and nothing edits it",
@@ -115,24 +115,24 @@ var runtimeWithheld = map[string]map[string]string{
 			"and signed bytes, by column grant",
 		"unrequested_arrival_dismissals": "what a dismissal covered is evidence; the arrivals door inserts it and " +
 			"nothing edits it",
-		// Migration 106: the recovery doors append; by column grant only a hold's acceptance and reach, and a floor.
+		// The recovery doors append; by column grant only a hold's acceptance and reach, and a floor.
 		"recovery_holds":             "a recovery is evidence; the doors widen and accept it by column grant",
 		"recovery_index_floors":      "a floor is evidence; recovery-index-floor raises it by column grant",
 		"recovery_outflow_decisions": "an operator's decision is evidence; the recovery doors insert it and nothing edits it",
 		"recovery_send_readings":     "a reading is evidence; the EVM payout lane inserts it and nothing edits it",
-		// Migration 147: the Hold sends door inserts the hold and deletes it on release; both are audited.
+		// The Hold sends door inserts the hold and deletes it on release; both are audited.
 		"payout_send_holds": "a hold is set and released whole; nothing edits it",
-		// Migration 151: the Send anyway door appends an operator's release beside its audit row.
+		// The Send anyway door appends an operator's release beside its audit row.
 		"repeated_payout_releases": "an operator's release is evidence; the door inserts it and nothing edits it",
-		// Migration 156: only the append-only trigger stopped these before.
+		// Only the append-only trigger stopped these before.
 		"audit_events": "the trail is append-only; the runtime inserts and nothing edits",
-		// Migration 169: the door and a built-in network's first start write the next revision; none changes.
+		// The door and a built-in network's first start write the next revision; none changes.
 		"evm_fee_policies":               "a fee policy revision is immutable; the next one replaces it",
 		"chain_signer_binding_revisions": "a re-bind's record is append-only; the door function inserts it",
 		"transaction_usd_rates":          "each confirmation deletes the rates it found and inserts its own; nothing edits one",
 		"retired_payout_references":      "a removed payout's reference stays taken; the start-over function inserts it",
 		"withdrawal_refund_codes":        "the refunded codes ship with the schema",
-		// Migration 198: nothing resolved a conflict; the row is the evidence a halt points to.
+		// Nothing resolved a conflict; the row is the evidence a halt points to.
 		"chain_ingest_conflicts": "an ingest conflict is evidence; the writer inserts it and nothing edits it",
 	},
 	"DELETE": deleteWithheld(),
@@ -140,7 +140,7 @@ var runtimeWithheld = map[string]map[string]string{
 
 // Listed, not prefix-matched: a table leaving this set is the defect a prefix rule would miss.
 func deleteWithheld() map[string]string {
-	const evidence = "money-path evidence: the lane appends and advances, never erases (migration 23)"
+	const evidence = "money-path evidence: the lane appends and advances, never erases"
 	const consoleOwned = "console-owned; fiatless_admin owns it"
 	withheld := map[string]string{
 		"admin_console_sessions":         consoleOwned,
@@ -175,23 +175,21 @@ func deleteWithheld() map[string]string {
 		withheld[table] = evidence
 	}
 	withheld["own_spend_verdicts"] = "the worker restates a verdict, never erases one"
-	// Migration 160: a person's switch is turned off or on, never erased; no row reads as on.
+	// A person's switch is turned off or on, never erased; no row reads as on.
 	withheld["chain_sweep_switches"] = "a person's auto sweep switch; the door turns it, nothing erases it"
-	// Migration 166: no row reads as blocked, so an erased setting would open nothing, and the door never erases it.
+	// No row reads as blocked, so an erased setting would open nothing, and the door never erases it.
 	withheld["webhook_private_addresses"] = "a person's private-address setting; the door replaces it"
-	// Migration 169: an erased revision would put an older one, or none, back in force.
+	// An erased revision would put an older one, or none, back in force.
 	withheld["evm_fee_policies"] = "a fee policy revision is immutable; the next one replaces it"
 	// The payout approval's one row: the door replaces its values, and an erased row would stop every payout's create.
 	withheld["payout_approval_settings"] = "the install's payout approval; the door replaces it, nothing erases it"
 	// webhook_deliveries is not withheld: the lane deletes what ended past the replay window, and its trigger refuses
 	// any other delete.
 	withheld["webhook_delivery_totals"] = "a running total of ended deliveries only grows"
-	// Migration 138: a kept total follows its history through triggers; a row is set to zero, never removed.
+	// A kept total follows its history through triggers; a row is set to zero, never removed.
 	withheld["chain_address_balances"] = "a kept custody total; only its triggers write it"
 	withheld["treasury_posted_balances"] = "a kept treasury count; only its triggers write it"
-	// Migration 156.
 	withheld["audit_events"] = "the trail is append-only; the runtime inserts and nothing erases"
-	// Migration 198.
 	withheld["chain_ingest_conflicts"] = "an ingest conflict is evidence; the writer inserts it and nothing erases"
 	return withheld
 }
@@ -243,7 +241,7 @@ func TestRuntimePrivilegeComplementIsExactForEveryVerb(t *testing.T) {
 	}
 }
 
-// Migration 47: a column grant reopens a withheld table without showing in the table checks above.
+// A column grant reopens a withheld table without showing in the table checks above.
 func TestOnlyTheConsoleReachesTheSecondFactorSecret(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 

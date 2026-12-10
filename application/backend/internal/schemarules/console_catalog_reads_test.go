@@ -16,7 +16,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
-// The Assets and Prices pages' reads (migration 162), as the console's role runs them on a real schema.
+// The Assets and Prices pages' reads, as the console's role runs them on a real schema.
 
 // Each asset of this mode's networks, its state and capabilities; sweeping only while the network's auto sweep is on.
 func TestTheConsoleListsEveryAssetsDeploymentsAsItsOwnRole(t *testing.T) {
@@ -64,7 +64,7 @@ func TestTheConsoleListsEveryAssetsDeploymentsAsItsOwnRole(t *testing.T) {
 		t.Errorf("columns = %v", columns)
 	}
 
-	// MONEY-1: the policy row switched off is the asset's sweeping off.
+	// The policy row switched off is the asset's sweeping off.
 	mustExec(t, f.db, `UPDATE chain_sweep_policies SET enabled = false WHERE chain_asset_id = ?`, f.assetID)
 	if read(false)[f.assetID]["sweep"] != false {
 		t.Error("an asset whose policy row is off still sweeps")
@@ -86,7 +86,7 @@ func TestTheConsoleListsEveryAssetsDeploymentsAsItsOwnRole(t *testing.T) {
 	if _, listed := read(false)[mainnetAsset]; listed {
 		t.Error("a testnet console lists a mainnet network's asset")
 	}
-	// MONEY-1: Bitcoin keeps its native minimum in its own setting, so its active native sweeps with no policy row.
+	// Bitcoin keeps its native minimum in its own setting, so its active native sweeps with no policy row.
 	if read(true)[mainnetAsset]["sweep"] != false {
 		t.Error("an asset with no policy row sweeps")
 	}

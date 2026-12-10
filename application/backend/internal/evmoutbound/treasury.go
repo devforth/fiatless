@@ -127,7 +127,8 @@ func (s *Store) namePayoutSendHold(ctx context.Context) {
 		return
 	}
 	applog.L().Info("a payout waits for an operator's hold on payout sends; switching Hold sends off on the "+
-		"console's Payouts page ends it (docs/runbooks/backup-restore-and-pitr.md)", "lane", "evm")
+		"console's Payouts page ends it (https://devforth.github.io/fiatless/operate/run/backups-and-recovery#holding-payout-sends-for-a-planned-backup)",
+		"lane", "evm")
 }
 
 // Names why a payout waits: an unclaimed row records nothing on its own. Only assets this reading saw.
@@ -264,7 +265,7 @@ type scannerGate struct {
 }
 
 // Names at INFO what holds the EVM lanes back on each network: the gate, the stored lag and the bound it must stay
-// under (migration 101's count, 1 without one). Held networks log a line each; else one line says none holds.
+// under (the network's count, 1 without one). Held networks log a line each; else one line says none holds.
 func LogScannerGate(ctx context.Context, db *gorm.DB, networkIDs []uuid.UUID, message string, attrs ...any) {
 	// Detached: a wait the task's deadline ended is still named.
 	readContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), outboundPersistenceTimeout)

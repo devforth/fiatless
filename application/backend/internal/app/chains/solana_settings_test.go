@@ -11,7 +11,7 @@ import (
 	"github.com/sethvargo/go-envconfig"
 )
 
-// L30-07: an unset SOLANA_NODE_URL fell back to Solana's public endpoint, which the trust model says never to use
+// An unset SOLANA_NODE_URL fell back to Solana's public endpoint, which the trust model says never to use
 // and which answers a scanner 429. A Solana seed with the setting unset leaves Solana out naming it, on every network,
 // before any node is asked.
 func TestAnUnsetSolanaNodeURLLeavesSolanaOutByName(t *testing.T) {
@@ -30,7 +30,7 @@ func TestAnUnsetSolanaNodeURLLeavesSolanaOutByName(t *testing.T) {
 	}
 }
 
-// R30F-SOL-PACE: the pace budget test (chainsync/solana/runtime) runs at this default under a cap of 6 getBlock a
+// The pace budget test (chainsync/solana/runtime) runs at this default under a cap of 6 getBlock a
 // second; at 10, or at 6 itself, the scanner never caught up.
 func TestSolanaRPSDefaultsJustUnderTheCommonGetBlockCap(t *testing.T) {
 	t.Parallel()

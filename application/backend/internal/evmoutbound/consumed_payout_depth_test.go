@@ -37,7 +37,7 @@ func TestAWorkerWithoutTheScannersReorgDepthIsRefused(t *testing.T) {
 	}
 }
 
-// CR-1: a block the confirmation count buries but a followed reorg can still take proves nothing yet. The proof read
+// A block the confirmation count buries but a followed reorg can still take proves nothing yet. The proof read
 // there is kept, and counts once one more block sinks it below the depth; it is not read again meanwhile.
 func TestAProofCountsOnlyOnceItsBlockSinksBelowTheDepth(t *testing.T) {
 	t.Parallel()

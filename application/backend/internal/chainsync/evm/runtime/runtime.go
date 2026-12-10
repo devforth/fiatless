@@ -446,7 +446,7 @@ func (b *Bundle) nameCutRun(ctx context.Context, blockchainID uuid.UUID, run tim
 }
 
 // The status spelled out, so even a generic plan reads uq_chain_blocks_canonical_position. Bounds from scalar
-// subqueries, never a joined checkpoint (PG-126): those PostgreSQL prices at a ninth of the network's blocks and scans
+// subqueries, never a joined checkpoint: those PostgreSQL prices at a ninth of the network's blocks and scans
 // them all.
 func untraceablePassesQuery(blockchainID uuid.UUID) (string, []any) {
 	return `
@@ -512,13 +512,13 @@ func (b *Bundle) Tasks() []tasks.Task {
 				result, err := scan.DrainWithin(ctx, network.scanner, b.schedule.LiveDrainMaxSteps, liveCycle)
 				behind.Store(err == nil && result.StoppedShort())
 				if errors.Is(err, scan.ErrWriteInterrupted) {
-					return fmt.Errorf("network eip155:%d (see docs/runbooks/canonical-evm-runtime-provisioning.md "+
-						"section 5A, \"A block slower to write than to read\"): %w", network.chainID, err)
+					return fmt.Errorf("network eip155:%d (see https://devforth.github.io/fiatless/operate/connect/evm-nodes#database-waits): %w",
+						network.chainID, err)
 				}
 				// Its node was not asked: neither a clean cycle nor a failure, so a try fails once, not every cycle.
 				if errors.Is(err, chainevm.ErrTraceBackedOff) {
 					return fmt.Errorf("%w on network eip155:%d (see "+
-						"docs/runbooks/canonical-evm-runtime-provisioning.md, \"A block its node cannot trace\"): %w",
+						"https://devforth.github.io/fiatless/operate/connect/evm-nodes#untraceable-block): %w",
 						tasks.ErrBackingOff, network.chainID, err)
 				}
 				// The run's own deadline, not a shutdown: only then was the node too slow for it.
@@ -532,12 +532,12 @@ func (b *Bundle) Tasks() []tasks.Task {
 					}
 					if !cut {
 						return fmt.Errorf("the trace of the next block on network eip155:%d failed, and is asked "+
-							"again %s (see docs/runbooks/canonical-evm-runtime-provisioning.md, \"A block its node "+
-							"cannot trace\"): %w", network.chainID, again, err)
+							"again %s (see https://devforth.github.io/fiatless/operate/connect/evm-nodes#untraceable-block): %w",
+							network.chainID, again, err)
 					}
 					return errors.Join(fmt.Errorf("the trace of the next block on network eip155:%d did not finish "+
 						"inside the live scanner's %s run, and is asked again %s (see "+
-						"docs/runbooks/canonical-evm-runtime-provisioning.md, \"A block its node cannot trace\"): %w",
+						"https://devforth.github.io/fiatless/operate/connect/evm-nodes#untraceable-block): %w",
 						network.chainID, b.schedule.ScannerDrainTimeout, again, err),
 						b.nameCutRun(ctx, network.id, time.Since(started), chainevm.NodeTraceFailed))
 				}
@@ -548,7 +548,7 @@ func (b *Bundle) Tasks() []tasks.Task {
 					}
 					return errors.Join(fmt.Errorf("no block finished inside the live scanner's %s run on network "+
 						"eip155:%d: its node must answer a block, its receipts and its trace together well inside "+
-						"that%s (see docs/runbooks/canonical-evm-runtime-provisioning.md section 5A): %w",
+						"that%s (see https://devforth.github.io/fiatless/operate/connect/evm-nodes#waiting-on-the-node): %w",
 						b.schedule.ScannerDrainTimeout, network.chainID, pace, err),
 						b.nameCutRun(ctx, network.id, time.Since(started), chainevm.NodeSlowerThanRun))
 				}

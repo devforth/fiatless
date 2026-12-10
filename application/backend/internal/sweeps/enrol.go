@@ -14,7 +14,7 @@ import (
 const requestedWallets = `deposit_wallet_accepted_assets AS requested
 	 CROSS JOIN LATERAL (SELECT * FROM deposit_wallets WHERE id = requested.deposit_wallet_id OFFSET 0) AS deposit`
 
-// The fresh gate (FRESH-ONLY), the planner's only one: an address used before Fiatless is never swept by itself.
+// The fresh gate, the planner's only one: an address used before Fiatless is never swept by itself.
 const freshWallet = `deposit.history_sync_status = 'completed'`
 
 var notSetAside = quarantine.Filter("deposit.id", "requested.chain_asset_id", quarantine.SweepPlanning,
@@ -48,7 +48,7 @@ const failedSweepHold = `COALESCE((
 	        ORDER BY newest.created_at DESC
 	        LIMIT 1), FALSE)`
 
-// The wallet's effects of the asset with their events and transactions, each read by its key (PG-120): a flat join
+// The wallet's effects of the asset with their events and transactions, each read by its key: a flat join
 // read every confirmed transaction of the network once per wallet.
 const walletEffects = `(SELECT effect.amount, effect.kind, effect.address, effect.event_id FROM chain_effects AS effect
 	         WHERE effect.wallet_id = %s AND effect.chain_asset_id = %s OFFSET 0) AS effect
@@ -57,7 +57,7 @@ const walletEffects = `(SELECT effect.amount, effect.kind, effect.address, effec
 	 CROSS JOIN LATERAL (SELECT chain_tx.state, chain_tx.confirmed_at, chain_tx.reverted_at
 	         FROM chain_transactions AS chain_tx WHERE chain_tx.id = event.chain_transaction_id OFFSET 0) AS chain_tx`
 
-// The wallet's verdict while it holds (DES-161), else NULL. Only news since the verdict releases it: an effect, a
+// The wallet's verdict while it holds, else NULL. Only news since the verdict releases it: an effect, a
 // confirmation or reorg of one, a credited gap, an accepted arrival, the request or a changed policy. A balance verdict
 // holds as long as the wallet had been still, from one quiet period to a week of them; any other one quiet period, but
 // fee_payer_short, the treasury's, which every pass asks again.

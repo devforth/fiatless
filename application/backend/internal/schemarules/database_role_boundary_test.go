@@ -58,49 +58,49 @@ var databaseRoleAdminReads = append(
 	"market_rate_provider_polls",
 	// The payout approval's mode and limits: Home's quiet line reads whether they are the shipped ones.
 	"payout_approval_settings",
-	// Migration 36: the console lists open treasury incidents and acknowledges them.
+	// The console lists open treasury incidents and acknowledges them.
 	"treasury_incidents",
-	// Migration 37: whether treasury funding is counted per network and asset, since when, or why not.
+	// Whether treasury funding is counted per network and asset, since when, or why not.
 	"treasury_funding_gates",
 	"treasury_funding_status",
-	// Migration 38: the treasury's XRPL reading, whose reserve the console takes off what can be paid out.
+	// The treasury's XRPL reading, whose reserve the console takes off what can be paid out.
 	"xrpl_account_reserves",
-	// Migration 40: the treasury's custody reading and the counts made of its gap, which Home listens to.
+	// The treasury's custody reading and the counts made of its gap, which Home listens to.
 	"treasury_counts",
 	"treasury_custody",
-	// Migration 46: console sign-in sessions, which the console also writes and revokes.
+	// Console sign-in sessions, which the console also writes and revokes.
 	"admin_console_sessions",
-	// Migration 48: the console assistant's conversations, written by the console only.
+	// The console assistant's conversations, written by the console only.
 	"agent_sessions",
 	"agent_turns",
 	// The deposit gaps resource; a view, so the console reads no reading or credit evidence directly.
 	"deposit_gaps",
 	// Lane items set aside for an operator; no AdminForth resource, Home lists them through a gated route.
 	"lane_item_quarantine",
-	// Migration 150: a held Tron token's one hold row (ids and a time), so the Payouts page says why its payouts wait.
+	// A held Tron token's one hold row (ids and a time), so the Payouts page says why its payouts wait.
 	"outbound_fee_limit_holds",
-	// Migration 160: each network's auto sweep switch, which the network pages show.
+	// Each network's auto sweep switch, which the network pages show.
 	"chain_sweep_switches",
-	// Migration 161, the Cases page: undecided arrivals per payment, counted for its badge.
+	// The Cases page: undecided arrivals per payment, counted for its badge.
 	"unrequested_arrivals",
 	"unrequested_arrival_incidents",
 	"unrequested_arrival_payments",
-	// Migration 161: an asset's coin symbol, a view, so no read needs chain_assets or the legacy tokens; what an address asked for.
+	// An asset's coin symbol, a view, so no read needs chain_assets; what an address asked for.
 	"chain_asset_symbols",
 	"deposit_wallet_requested_assets",
-	// Migration 161: what moved the money where the ledger counts more at a customer address; a view, no address.
+	// What moved the money where the ledger counts more at a customer address; a view, no address.
 	"deposit_gap_outflows",
-	// Migration 162, the Assets page: each asset's network, contract and capabilities; a view, so no read needs
+	// The Assets page: each asset's network, contract and capabilities; a view, so no read needs
 	// chain_assets. The Prices page: each price source's state.
 	"chain_asset_deployments",
 	"market_rate_source_states",
-	// Migration 163: the catalog reads each network's active confirmation rule beside its head, never the merchant API.
+	// The catalog reads each network's active confirmation rule beside its head, never the merchant API.
 	"confirmation_policies",
-	// Migration 169: a network's page reads its newest fee limits; the change goes through the api's door.
+	// A network's page reads its newest fee limits; the change goes through the api's door.
 	"evm_fee_policies",
 	// What a customer address accepts, the all-assets mode included; a view, read by the customer pages.
 	"deposit_wallet_accepted_assets",
-	// Migration 206: a network its node's plan reads cheaply, which Home and its page warn of.
+	// A network its node's plan reads cheaply, which Home and its page warn of.
 	"node_read_modes",
 )
 
@@ -410,11 +410,11 @@ func TestDatabaseRoleBoundaryMatchesAdminForthResources(t *testing.T) {
 		t.Fatalf("AdminForth readable relations = %v, want %v", got, want)
 	}
 	// The reviewed console write surface: a new grant must fail here until someone accepts it.
-	// treasury_incidents: the three acknowledgement columns only, migration 36; a trigger allows one acknowledgement.
-	// admin_console_sessions: console sign-in sessions, migration 46.
-	// agent_sessions, agent_turns: the assistant's conversations, migration 48.
+	// treasury_incidents: the three acknowledgement columns only; a trigger allows one acknowledgement.
+	// admin_console_sessions: console sign-in sessions.
+	// agent_sessions, agent_turns: the assistant's conversations.
 	// lane_item_quarantine: DELETE only, the Retry door that returns a set-aside item to its lane.
-	// node_read_modes: the two check_requested columns only, migration 206: Check again asks the api to check a plan.
+	// node_read_modes: the two check_requested columns only: Check again asks the api to check a plan.
 	if got := databaseRoleMutableRelations(t, db, testutil.PostgresAdminRole); !databaseRoleEqualStrings(got, []string{"admin_console_sessions", "admin_roles", "admin_users", "agent_sessions", "agent_turns", "audit_events", "lane_item_quarantine", "node_read_modes", "treasury_incidents"}) {
 		t.Fatalf("AdminForth mutable relations = %v, want [admin_console_sessions admin_roles admin_users agent_sessions agent_turns audit_events lane_item_quarantine node_read_modes treasury_incidents]", got)
 	}
@@ -451,7 +451,7 @@ func TestDatabaseRoleBoundaryMatchesAdminForthResources(t *testing.T) {
 	})
 }
 
-// Round 30 F09 and F21: the runtime wrote a row shaped as a person's console decision and held UPDATE and DELETE on the
+// The runtime wrote a row shaped as a person's console decision and held UPDATE and DELETE on the
 // append-only trail, which only its trigger stopped; the console could read every wallet's raw history cursor.
 func TestDatabaseRoleBoundaryKeepsTheConsoleNamespaceAndTheTrailToTheirWriters(t *testing.T) {
 	t.Parallel()
@@ -502,7 +502,7 @@ func TestDatabaseRoleBoundaryKeepsTheConsoleNamespaceAndTheTrailToTheirWriters(t
 	})
 }
 
-// Round 30 R30-SECACC-01: the console's enrolment statement, as twoFactor.ts holds it, run as the console's login. It
+// The console's enrolment statement, as twoFactor.ts holds it, run as the console's login. It
 // fills only an empty slot, under the password the sign-in started with, spending its code, beside its own audit row.
 func TestDatabaseRoleBoundaryLetsTheConsoleEnrolOnlyIntoAnEmptySlot(t *testing.T) {
 	t.Parallel()
@@ -578,7 +578,7 @@ func TestDatabaseRoleBoundaryLetsTheConsoleEnrolOnlyIntoAnEmptySlot(t *testing.T
 	}
 }
 
-// SC-6: the console's first-password statement, as firstPassword.ts holds it, run as the console's login. It replaces
+// The console's first-password statement, as firstPassword.ts holds it, run as the console's login. It replaces
 // only a first password, under the hash the sign-in checked, once, beside its own audit row naming the request.
 func TestDatabaseRoleBoundaryLetsTheConsoleReplaceOnlyAFirstPassword(t *testing.T) {
 	t.Parallel()
@@ -649,7 +649,7 @@ func TestDatabaseRoleBoundaryLetsTheConsoleReplaceOnlyAFirstPassword(t *testing.
 	if got := replace(own, "first-hash"); got != 0 || state(own) != "first-hash/false/0" {
 		t.Fatalf("an account's own password was replaced through the first-password step: %d rows, state %s", got, state(own))
 	}
-	// FIRST-PASSWORD: a printed one inside its day is replaced and its deadline goes with it; past it, nothing moves.
+	// A printed one inside its day is replaced and its deadline goes with it; past it, nothing moves.
 	printed := func(expires string) uuid.UUID {
 		id := account(true)
 		testutil.MustExec(t, db, `UPDATE admin_users SET first_password_expires_at = now() + ?::interval WHERE id = ?`,
@@ -674,7 +674,7 @@ func TestDatabaseRoleBoundaryLetsTheConsoleReplaceOnlyAFirstPassword(t *testing.
 	}
 }
 
-// FIRST-PASSWORD: the console's start drop (bootstrapAdmin.ts DROP_EXPIRED_FIRST_SQL), as its own login: it removes the
+// The console's start drop (bootstrapAdmin.ts DROP_EXPIRED_FIRST_SQL), as its own login: it removes the
 // only account while that account's printed password expired unused, and nothing else, so the start makes it again.
 func TestDatabaseRoleBoundaryDropsOnlyAnExpiredPrintedFirstAccount(t *testing.T) {
 	t.Parallel()
@@ -733,24 +733,6 @@ func TestDatabaseRoleBoundaryDropsOnlyAnExpiredPrintedFirstAccount(t *testing.T)
 			t.Fatalf("%s: removed %d, %d left, want %d removed", test.name, removed, left, want)
 		}
 	}
-}
-
-func databaseRoleUpdateColumns(t *testing.T, db *gorm.DB, role, table string) []string {
-	t.Helper()
-	var columns []string
-	if err := db.Raw(`
-		SELECT attribute.attname
-		  FROM pg_class AS relation
-		  JOIN pg_namespace AS namespace ON namespace.oid = relation.relnamespace
-		  JOIN pg_attribute AS attribute ON attribute.attrelid = relation.oid
-		 WHERE namespace.nspname = 'public' AND relation.relname = ?
-		   AND attribute.attnum > 0 AND NOT attribute.attisdropped
-		   AND has_column_privilege(?, relation.oid, attribute.attnum, 'UPDATE')
-		 ORDER BY attribute.attname
-	`, table, role).Scan(&columns).Error; err != nil {
-		t.Fatal(err)
-	}
-	return columns
 }
 
 func databaseRoleCanMutateTable(t *testing.T, db *gorm.DB, role, table string) bool {

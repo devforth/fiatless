@@ -15,7 +15,7 @@ Every metric the api exports at `GET /api/v1/admin/metrics`, with its type, its 
 | `fiatless_chain_blocks_window` | gauge | `network`, `network_id` | The newest blocks the network keeps whatever names them: twice its deepest rewind plus its confirmations, at least 256. |
 | `fiatless_chain_sync_checkpoint_age_seconds` | gauge | `network`, `network_id`, `stream` | Seconds since a scanner stream last completed a step against its node; a step at the head with no new block counts. |
 | `fiatless_chain_sync_checkpoint_position` | gauge | `network`, `network_id`, `stream` | Next block position each scanner stream will read. |
-| `fiatless_chain_sync_checkpoints_halted` | gauge |  | Scanner streams frozen by a halt; each one needs docs/runbooks/halted-chain-recovery.md. |
+| `fiatless_chain_sync_checkpoints_halted` | gauge |  | Scanner streams frozen by a halt; each one needs https://devforth.github.io/fiatless/operate/incidents/halted-scanner. |
 | `fiatless_chain_sync_lag_blocks` | gauge | `network`, `network_id`, `stream` | Blocks between the node's head, as the scanner last observed it, and the last block it scanned. |
 | `fiatless_chain_sync_lag_seconds` | gauge | `network`, `network_id`, `stream` | While a stream is behind the node's head, the age of the newest block it has scanned; 0 at the head. |
 | `fiatless_deposit_balance_read_failures` | gauge | `network_id` | Active deposit wallets whose last on-chain balance read failed, by network; none of them is compared. |

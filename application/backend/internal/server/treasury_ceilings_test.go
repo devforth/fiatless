@@ -30,7 +30,7 @@ func (c learningChain) PayoutCeilings() map[uuid.UUID]treasurycustody.PayoutCeil
 	return nil
 }
 
-// Codex R08 (round 30 SOLANA review): the router took the lanes' payout ceilings once, at startup, so one a lane learns
+// The router took the lanes' payout ceilings once, at startup, so one a lane learns
 // while it runs (Solana's rent minimums) never reached the treasury overview. The route asks them at every request.
 func TestTheTreasuryRouteAsksTheLanesForTheirCeilingsAtEveryRequest(t *testing.T) {
 	asked := 0

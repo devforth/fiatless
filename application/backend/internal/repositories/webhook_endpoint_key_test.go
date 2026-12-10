@@ -45,7 +45,7 @@ func webhookCallAs(t *testing.T, router *routes.Router, keyID, method, target, b
 	return response.Code, document
 }
 
-// Round 29 SA-02 and SA-03: registering a URL again gave any manage key the live secret, unrecorded, and a
+// Registering a URL again gave any manage key the live secret, unrecorded, and a
 // rotation or a disable named no key. Run as the runtime role, so the audit rows need only its grants.
 func TestARegistrationAgainReturnsNoSecretAndEachChangeNamesItsKey(t *testing.T) {
 	t.Parallel()

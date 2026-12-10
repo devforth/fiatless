@@ -19,16 +19,15 @@ import (
 
 // An eip155 network, its native asset and one active deposit wallet stored EIP-55; one canonical block.
 type bulkFixture struct {
-	db                        *gorm.DB
-	blockchainID, assetID     uuid.UUID
-	walletID, depositID       uuid.UUID
-	revision                  int64
-	deposit, sender           string
-	blockID                   uuid.UUID
-	blockHash                 string
-	one, minusOne             ledger.ExactAmount
-	observedAt, eventTime     time.Time
-	transactionHashes, labels []string
+	db                    *gorm.DB
+	blockchainID, assetID uuid.UUID
+	walletID, depositID   uuid.UUID
+	revision              int64
+	deposit, sender       string
+	blockID               uuid.UUID
+	blockHash             string
+	one, minusOne         ledger.ExactAmount
+	eventTime             time.Time
 }
 
 func seedBulkFixture(t *testing.T) *bulkFixture {

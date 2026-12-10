@@ -173,7 +173,7 @@ func (f tronUnrequested) payAgainIn(held *gorm.DB, payment canonical.Transaction
 	return held.Commit().Error
 }
 
-// R19B-M6: a write re-importing a payment held it FOR UPDATE; the accept took its naming lock and waited for the
+// A write re-importing a payment held it FOR UPDATE; the accept took its naming lock and waited for the
 // payment; the write's next payment at the address waited for the naming lock: 40P01, the accept the victim. The
 // accept holds the payments first now, as the write does, and waits for that one holding nothing the write needs.
 func TestAnAcceptWaitsForAPaymentAWriteHoldsBeforeItsNamingLock(t *testing.T) {
@@ -284,7 +284,7 @@ func (f tronUnrequested) acceptPaymentTen(t *testing.T, paid uuid.UUID, pauses .
 	return done
 }
 
-// R19B-M6 against the payment door: it holds the payments before its naming lock and what arrived meanwhile with
+// The same against the payment door: it holds the payments before its naming lock and what arrived meanwhile with
 // NOWAIT, so a write re-importing a payment that arrived while it waited is never a deadlock victim, nor is the door.
 func TestAPaymentArrivingWhileThePaymentDoorWaitsMakesNoDeadlockVictim(t *testing.T) {
 	t.Parallel()

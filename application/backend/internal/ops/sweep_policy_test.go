@@ -211,7 +211,7 @@ func TestRemoveSweepPolicyTakesTheCapabilityWithIt(t *testing.T) {
 	if err != nil || auditID == uuid.Nil {
 		t.Fatalf("remove the token policy: audit=%s err=%v", auditID, err)
 	}
-	// MONEY-1: off keeps the row and its amounts.
+	// Off keeps the row and its amounts.
 	if got := sweepState(t, db, tokenID); got != "false 1 0" {
 		t.Fatalf("after removal the token is %q, want its row kept and switched off", got)
 	}
@@ -439,8 +439,8 @@ func TestBothSweepPolicyDoorsRefuseTheReasonsTheConsoleRefuses(t *testing.T) {
 	// Characters, not bytes: 201 Cyrillic letters are too long, 200 are not. Invalid UTF-8 is named.
 	for name, reason := range map[string]string{
 		"blank": "   ", "too long": strings.Repeat("r", 201), "a line break": "consolidate\nnow", "a bell": "ring\a",
-		"201 letters of two bytes": strings.Repeat("я", 201), "a bidi override": "consolidate ‮tsuj‬ now",
-		"zero-width spaces": "​ok​", "invalid UTF-8": "consolidate \xff now",
+		"201 letters of two bytes": strings.Repeat("я", 201), "a bidi override": "consolidate \u202etsuj\u202c now",
+		"zero-width spaces": "\u200bok\u200b", "invalid UTF-8": "consolidate \xff now",
 	} {
 		want := ErrInvalidSweepReason
 		if name == "invalid UTF-8" {
@@ -453,7 +453,7 @@ func TestBothSweepPolicyDoorsRefuseTheReasonsTheConsoleRefuses(t *testing.T) {
 			t.Errorf("a policy was removed with %s as its reason: %v", name, err)
 		}
 	}
-	for _, operator := range []string{"ops\nroot", "o​ps", "ops\xff"} {
+	for _, operator := range []string{"ops\nroot", "o\u200bps", "ops\xff"} {
 		if err := remove(operator, "stop"); !errors.Is(err, ErrInvalidSweepPolicy) {
 			t.Errorf("%q was taken as the operator: %v", operator, err)
 		}

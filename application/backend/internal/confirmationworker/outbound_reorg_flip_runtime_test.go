@@ -97,7 +97,7 @@ func (p evmPayoutReinclusion) remineAs(t *testing.T, succeeded bool) {
 	}
 }
 
-// The round-8 probe: a settled payout whose reorg put its bytes back with the other outcome froze its network for good.
+// A settled payout whose reorg put its bytes back with the other outcome froze its network for good.
 // Now the payout takes that outcome, the ledger charges what it did, and the network's payouts go on.
 func TestAnEVMPayoutReincludedWithTheOtherOutcomeTakesIt(t *testing.T) {
 	t.Parallel()

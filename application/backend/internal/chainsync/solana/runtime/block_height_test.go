@@ -30,7 +30,7 @@ func storedHeights(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) string {
 	return heights
 }
 
-// Codex R01 (round 30 SOLANA review): the scanner stored each block's height as the node gave it, so one block
+// The scanner stored each block's height as the node gave it, so one block
 // labelled 151 heights past its parent made a payout's blockhash look dead while its transfer could still land.
 // Heights advance by one per produced block: a skipped slot adds nothing, a parent-linked child adds exactly one.
 func TestABlockWhoseHeightDoesNotFollowItsParentIsWaitedOnByName(t *testing.T) {

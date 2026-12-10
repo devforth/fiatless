@@ -50,7 +50,7 @@ func postingReads(t *testing.T, tx *gorm.DB) int64 {
 }
 
 // Attacker-sized: dust deposits leave the ledger 150,000 postings, and 1,000 payouts the treasury cannot fund wait, on
-// statistics from before both. Every payout gate reads each asset's posted total by key (migration 126), so a cycle
+// statistics from before both. Every payout gate reads each asset's posted total by key, so a cycle
 // holds all of them back inside its budget and its claim scans no posting; summed per payout, it read every posting
 // once per payout (9.3 s at 156,000 postings and 50 payouts; 3.5 minutes at 1,000,000 and 500). The payout the
 // treasury can fund then pays inside the same budget.
@@ -113,7 +113,7 @@ func TestAThousandPayoutsWaitPastAHundredAndFiftyThousandPostings(t *testing.T) 
 	}
 }
 
-// Every reader of a ledger account's posted total reads it by key (migration 126), whatever the postings: the payout
+// Every reader of a ledger account's posted total reads it by key, whatever the postings: the payout
 // gate, a payout's check before it is signed, the treasury page with the merchant API's balances under it, and the
 // sweeps' native fee gate.
 func TestEveryLedgerReaderReadsThePostedTotalByKey(t *testing.T) {

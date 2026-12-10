@@ -26,7 +26,7 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// The sums the readers made before migration 138, over the whole history: what each kept total must agree with.
+// The sums the readers made before the kept totals, over the whole history: what each kept total must agree with.
 const (
 	historyPostings = `
 		WITH RECURSIVE roots AS (

@@ -102,7 +102,7 @@ func TestEVMNodeTransportGateRequiresTLSForPublicMainnetNodes(t *testing.T) {
 	if err := nodeTransportGate(config.ModeTestnet, "BSC_NODE_URL", "http://bsc-testnet.example.com"); err != nil {
 		t.Fatalf("testnet plaintext was refused: %v", err)
 	}
-	// L26-07: a door's -archive is a flag; recreating the api changes nothing.
+	// A door's -archive is a flag; recreating the api changes nothing.
 	err := nodeTransportGate(config.ModeMainnet, "-archive", "http://archive.example.com/v1/key")
 	if err == nil || !strings.HasSuffix(err.Error(), "run the command again with an https:// -archive") ||
 		strings.Contains(err.Error(), "recreate") {
@@ -443,7 +443,7 @@ func TestBuiltinSignerBindingRejectsCustodyDrift(t *testing.T) {
 				t.Fatalf("%s: %v, want a halt bound %q derived %q", test.name, err, binding.MainAddress, address)
 			}
 			for _, text := range []string{strings.ReplaceAll(test.names, derived, address),
-				"docs/runbooks/mainnet-launch-checklist.md section 4"} {
+				"https://devforth.github.io/fiatless/operate/install/launch-checklist#bind-treasuries"} {
 				if !strings.Contains(err.Error(), text) {
 					t.Fatalf("refusal %q does not say %q", err, text)
 				}
@@ -506,7 +506,7 @@ func TestAPostLaunchSecretMistakeNamesItsSettingAndTheBoundTreasury(t *testing.T
 			`main address "` + bound + `" != derived "` + derived + `"`,
 			"from ETHEREUM_WALLET_MNEMONIC and ETHEREUM_WALLET_PASSPHRASE",
 			"recreate the api with the seed and passphrase that derive it",
-			"docs/runbooks/mainnet-launch-checklist.md section 4",
+			"https://devforth.github.io/fiatless/operate/install/launch-checklist#bind-treasuries",
 		}},
 		"a misspelled word": {misspelled, reviewed, []string{
 			"ETHEREUM_WALLET_MNEMONIC is not a BIP39 seed phrase", "check the value in your secret manager",
@@ -656,7 +656,7 @@ func TestDynamicSignerBindingsAreAtomicAndRejectWalletNamespaceDrift(t *testing.
 		`derived under main address "0x9999999999999999999999999999999999999999"`,
 		`signer profile "evm-hot-b" derives "0x4444444444444444444444444444444444444444"`,
 		"recreate the api with the seed and passphrase that derive the stored one",
-		"docs/runbooks/mainnet-launch-checklist.md section 4",
+		"https://devforth.github.io/fiatless/operate/install/launch-checklist#bind-treasuries",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("refusal %q does not say %q", err, want)

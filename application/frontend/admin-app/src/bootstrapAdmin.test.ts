@@ -153,7 +153,7 @@ test("explicit strong values create exactly one security admin with the injected
 
   assert.deepEqual(result, { status: "created", email: "security@example.com", generated: false });
   assert.deepEqual(seenPasswords, [password]);
-  // SC-6: a password from the environment sits in a file; it too only sets the account's own.
+  // A password from the environment sits in a file; it too only sets the account's own.
   assert.deepEqual(fixture.records, [
     {
       email: "security@example.com",
@@ -189,13 +189,13 @@ test("an unconfigured first start mints a password and shows it once in the log,
   assert.equal(fixture.records.length, 1);
   assert.equal(fixture.records[0].email, DEFAULT_BOOTSTRAP_EMAIL);
   assert.equal(fixture.records[0].role, "security_admin");
-  // SC-6: the printed password signs in once, to set the account's own, and the log says so.
+  // The printed password signs in once, to set the account's own, and the log says so.
   assert.equal(fixture.records[0].password_change_required, true);
   assert.match(
     describeGeneratedCredential(DEFAULT_BOOTSTRAP_EMAIL, "x"),
     /It signs in once, to set your\n.*own password; the next sign-in sets up an authenticator app\./,
   );
-  // FIRST-PASSWORD: unused, it signs in for a day from when it was printed, and the log says so.
+  // Unused, it signs in for a day from when it was printed, and the log says so.
   const expires = Date.parse(String(fixture.records[0].first_password_expires_at));
   assert.ok(
     expires >= before + FIRST_PASSWORD_HOURS * 3_600_000 && expires <= after + FIRST_PASSWORD_HOURS * 3_600_000,
@@ -237,7 +237,7 @@ test("a restart shows the password never again and mints no other", async () => 
   assert.equal(fixture.records.length, 1);
 });
 
-// FIRST-PASSWORD: a start finds the only account's printed password expired unused (the database drops it, Go's
+// A start finds the only account's printed password expired unused (the database drops it, Go's
 // TestDatabaseRoleBoundaryDropsOnlyAnExpiredPrintedFirstAccount): its account is made again with a new one, printed
 // once. Any other start keeps every account and prints nothing.
 test("a printed password that expired unused is printed anew at the next start; nothing else is", async () => {

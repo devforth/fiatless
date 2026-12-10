@@ -124,7 +124,8 @@ onUnmounted(() => observer?.disconnect());
 </script>
 
 <style>
-/* S-Login, here because this injection loads with the SPA and so reaches the plugin's pages; every rule names the sign-in column. */
+/* The sign-in page, here because this injection loads with the SPA and so reaches the plugin's pages; every rule
+   names the sign-in column. */
 html.dark
   div:has(> #authentication-modal:is(:has(.fiatless-login), .af-two-factors-confirmation, .af-two-factors-setup)) {
   height: auto;

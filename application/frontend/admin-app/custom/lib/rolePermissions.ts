@@ -52,7 +52,7 @@ export function adoptionOf(
   };
 }
 
-// The Roles page (S-Roles): the catalog's keys as plain rows in three menu sections. Rendering only: validateGrants
+// The Roles page: the catalog's keys as plain rows in three menu sections. Rendering only: validateGrants
 // and the admin_roles hooks refuse on their own.
 
 export type Risk = "normal" | "high";

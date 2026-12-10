@@ -134,7 +134,7 @@ func TestERC20BalanceAtCanonicalHashRejectsInvalidInputsWithoutRPC(t *testing.T)
 			_, err := test.client.ERC20BalanceAtCanonicalHash(
 				test.ctx, test.account, test.contract, test.hash,
 			)
-			if err != test.want {
+			if !errors.Is(err, test.want) {
 				t.Fatalf("error = %T %v, want exact %T %v", err, err, test.want, test.want)
 			}
 			if service.calls != before {
@@ -164,7 +164,7 @@ func TestERC20BalanceAtCanonicalHashRejectsInvalidResponsesWithoutFallback(t *te
 				common.HexToAddress("0x2000000000000000000000000000000000000002"),
 				common.HexToHash("0x01"),
 			)
-			if err != ErrInvalidCanonicalStateResponse {
+			if !errors.Is(err, ErrInvalidCanonicalStateResponse) {
 				t.Fatalf("error = %T %v, want exact ErrInvalidCanonicalStateResponse", err, err)
 			}
 			if service.calls != 1 {

@@ -15,7 +15,7 @@ import (
 )
 
 // A contract's body rides in an Any, which the answer's codec counts as plain bytes, and the decoder unpacks it by
-// the contract's type: 8 MiB of empty votes took 329 MiB (round 30, the last path of R29N-TRON-EXPANSION). Past the
+// the contract's type: 8 MiB of empty votes took 329 MiB. Past the
 // 500 KiB java-tron takes in a whole transaction it is refused before it decodes, as the named wait the runbook gives a
 // door for. Up to it a body reads however dense: java-tron never checks a deploy's ABI, so a valid one can be.
 func TestAContractBodyPastATransactionsSizeIsANamedWaitAndNeverDecodes(t *testing.T) {

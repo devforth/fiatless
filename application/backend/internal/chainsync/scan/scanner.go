@@ -262,7 +262,7 @@ func (s *Scanner[O]) decodeBlock(ctx context.Context, position uint64, budget in
 				return &ReadFailure{Reason: s.config.ForegroundRefusal, Err: fmt.Errorf("block %d holds more than %d "+
 					"transactions and effects, more than any valid block of its network does, so its node or a proxy in "+
 					"front of it is broken; the scanner reads the block again every cycle and never skips it "+
-					"(docs/runbooks/lane-backlog-alerts.md, ScannerBehindHead)", position, budget)}
+					"(https://devforth.github.io/fiatless/operate/alerts/scanners#scannerbehindhead)", position, budget)}
 			}
 			return errOverPrefetchBudget
 		}
@@ -1401,7 +1401,7 @@ func validateHeads(heads Heads) error {
 	return nil
 }
 
-// C-09: a tag counts only where its hash is the canonical block at its position, as a pool can answer one from
+// A tag counts only where its hash is the canonical block at its position, as a pool can answer one from
 // another branch; one past the blocks held binds nothing yet. block is the one a commit is writing, not yet stored.
 func boundTags(tx *gorm.DB, blockchainID uuid.UUID, heads Heads, block *BlockHeader) (Heads, error) {
 	for _, tag := range []**Head{&heads.Safe, &heads.Finalized} {

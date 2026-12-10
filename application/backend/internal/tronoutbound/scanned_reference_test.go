@@ -34,7 +34,7 @@ func (n *foreignHeadNode) BroadcastRaw(_ context.Context, wire []byte) (bool, st
 	return true, "tron-node-1", nil
 }
 
-// raw_data names its network only by its reference block (TRON-38, round 30 C-12): a head the node names inside the
+// raw_data names its network only by its reference block: a head the node names inside the
 // gate's lag still gets the payout signed against the block the scanner stored.
 func TestATronPayoutSignsAgainstTheBlockItsScannerStored(t *testing.T) {
 	t.Parallel()

@@ -38,7 +38,7 @@ const repeatedGapCreditsSQL = `
 	 ORDER BY gap.deposit_wallet_id, gap.chain_asset_id, gap.closed_at, gap.id
 	   FOR UPDATE OF gap`
 
-// C-08: an operator's gap credit and the chain effect a decoder or a history walk later posts for the same movement
+// An operator's gap credit and the chain effect a decoder or a history walk later posts for the same movement
 // both counted. The effect stands and the credit is reversed beside it, in its transaction; a partial or unnamed
 // match is the operator's (reverse-gap-credit).
 func supersedeGapCredits(tx *gorm.DB, workerID string, transaction *models.ChainTransaction, now time.Time) error {

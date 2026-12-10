@@ -54,7 +54,7 @@ func TestTheSetAsideMetricCountsOnlyItemsWaitingForAnOperator(t *testing.T) {
 	}
 }
 
-// A key that derives another address sets its wallet's asset aside at once (owner, 11-26): its own gauge names the
+// A key that derives another address sets its wallet's asset aside at once: its own gauge names the
 // network, and the count of items set aside after five failures leaves it out.
 func TestADepositKeyMismatchIsCountedApartFromTheItemsThatFailedFiveTimes(t *testing.T) {
 	db, n := evmMoneyNetwork(t)

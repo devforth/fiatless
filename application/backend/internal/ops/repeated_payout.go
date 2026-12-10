@@ -79,7 +79,7 @@ func ReleaseRepeatedPayout(
 			TransactionID uuid.UUID `gorm:"column:chain_transaction_id"`
 			TxHash        string    `gorm:"column:tx_hash"`
 		}
-		// The payout page names these same transfers (migration 207), so its Send anyway button and this door agree.
+		// The payout page names these same transfers, so its Send anyway button and this door agree.
 		if err := tx.Raw(`
 			SELECT DISTINCT held.chain_transaction_id, held.tx_hash
 			  FROM public.payout_held_by(?) AS held

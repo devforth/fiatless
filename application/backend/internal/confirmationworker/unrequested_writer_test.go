@@ -304,8 +304,8 @@ func TestADismissalOfTheReviewedAmountRefusesAPaymentNeverReviewed(t *testing.T)
 	}
 }
 
-// A spend the scanner wrote naming no wallet beside an accepted payment, as one written during an accept could before
-// version 105: the ledger counts 10 at T1, which holds 5.5. The effects sum to what the node holds, yet the
+// A spend the scanner wrote naming no wallet beside an accepted payment, as one written during an accept once could:
+// the ledger counts 10 at T1, which holds 5.5. The effects sum to what the node holds, yet the
 // reconciliation raises the ledger above the chain by what the ledger itself counts.
 func TestTheReconciliationRaisesWhatTheLedgerCountsAboveTheChain(t *testing.T) {
 	t.Parallel()

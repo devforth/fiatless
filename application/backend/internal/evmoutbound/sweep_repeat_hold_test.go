@@ -14,7 +14,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// Owner 11-30: the repeat hold covers gas top-ups. A database restored to before a top-up landed queues it again; with
+// The repeat hold covers gas top-ups. A database restored to before a top-up landed queues it again; with
 // a treasury incident naming its twin's transaction (the treasury's native to the deposit, exactly its amount) the
 // treasury signs nothing until an operator releases it as paying something else.
 func TestARestoredGasTopUpWhoseTwinLandedWaitsOnItsIncident(t *testing.T) {

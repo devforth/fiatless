@@ -15,7 +15,7 @@ import (
 
 // One mainnet rule for every node, index and explorer URL, on every path that dials it: plain http only to a
 // literal loopback or private address, and never with a key in the query. EVM nodes and Tronscan had it; Bitcoin,
-// its Esplora index, XRPL and Solana did not (round 29, R29N-PLAINTEXT).
+// its Esplora index, XRPL and Solana did not.
 func TestMainnetHoldsEveryNodeURLToOneTransportRule(t *testing.T) {
 	const (
 		public  = "http://rpc.example.com:8080/path-secret"

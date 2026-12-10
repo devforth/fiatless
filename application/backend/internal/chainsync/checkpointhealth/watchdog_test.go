@@ -132,9 +132,9 @@ func (f healthFixture) seedTransaction(t *testing.T, state models.ChainTransacti
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	required, inclusion, requiredPosition := int64(5), int64(99), int64(103)
 	current, remaining, progress, processed := int64(0), int64(5), int16(0), int64(99)
-	var inclusionBlockID *uuid.UUID = &f.blockID
-	var inclusionBlockHash *string = &f.blockHash
-	var requiredPositionValue *int64 = &requiredPosition
+	inclusionBlockID := &f.blockID
+	inclusionBlockHash := &f.blockHash
+	requiredPositionValue := &requiredPosition
 	var confirmedAt, revertedAt *time.Time
 	switch state {
 	case models.ChainTransactionStateConfirming:
@@ -148,7 +148,7 @@ func (f healthFixture) seedTransaction(t *testing.T, state models.ChainTransacti
 		requiredPositionValue = nil
 		revertedAt = &now
 	}
-	var inclusionPosition *int64 = &inclusion
+	inclusionPosition := &inclusion
 	if state == models.ChainTransactionStateReverted {
 		inclusionPosition = nil
 	}

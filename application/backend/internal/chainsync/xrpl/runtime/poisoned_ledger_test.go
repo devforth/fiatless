@@ -8,7 +8,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
-// Round 29: a ledger whose Account held U+0100 panicked xrpl-go's decoder in a read-ahead goroutine, which no recover
+// A ledger whose Account held U+0100 panicked xrpl-go's decoder in a read-ahead goroutine, which no recover
 // reached, so every chain, the API and webhooks crash-looped. It stops this network's scan, by name, at that ledger.
 func TestALedgerNamingNoClassicAddressStopsTheScanAtItByName(t *testing.T) {
 	db := testutil.NewPostgresDB(t)

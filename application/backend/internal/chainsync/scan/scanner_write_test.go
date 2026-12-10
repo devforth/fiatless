@@ -121,7 +121,7 @@ func (p *onceSlowProjector) ReverseReorgTx(ctx context.Context, _ *gorm.DB, _ uu
 	}
 }
 
-// R26-SCALE-DENSE: a block of more rows than the configured lease writes in, on any network, gets a lease its rows take,
+// A block of more rows than the configured lease writes in, on any network, gets a lease its rows take,
 // and so does the rewind that takes it back; with the configured lease alone both are cut every run.
 func TestADenseBlocksWriteAndRewindGetALeaseSizedByTheirRows(t *testing.T) {
 	testutil.Budget(t)

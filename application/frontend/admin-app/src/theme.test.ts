@@ -45,7 +45,7 @@ test("every pair names tokens this console actually overrides or a literal", () 
   }
 });
 
-// S-style.md's tokens; a colour outside them and the chain hues needs a line in OFF_PALETTE.
+// The S palette's tokens; a colour outside them and the chain hues needs a line in OFF_PALETTE.
 const S_PALETTE = [
   "#0B1015",
   "#0E1318",

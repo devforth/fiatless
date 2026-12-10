@@ -1,4 +1,4 @@
-// SC-6: the first account's password is printed to the container log or sits in the environment, and an account made
+// The first account's password is printed to the container log or sits in the environment, and an account made
 // under Users holds the password an administrator chose. A sign-in with it only chooses the account's own password;
 // the authenticator is set up at the sign-in with the new one. A printed one stops signing in after a day unused.
 
@@ -7,10 +7,10 @@ import AdminForth from "adminforth";
 import type { BeforeLoginConfirmationFunction, IAdminForth, IHttpServer } from "adminforth";
 import { auditSource } from "./consoleAudit.js";
 
-/** admin_users column (migration 199): true while the account holds the password it was created with. */
+/** admin_users column: true while the account holds the password it was created with. */
 export const PASSWORD_CHANGE_REQUIRED = "password_change_required";
 
-/** admin_users column (migration 207): when the password the console printed stops signing in; NULL if none was. */
+/** admin_users column: when the password the console printed stops signing in; NULL if none was. */
 export const FIRST_PASSWORD_EXPIRES = "first_password_expires_at";
 
 /** The sign-in step's page, without the console chrome, and its route under /adminapi/v1. */

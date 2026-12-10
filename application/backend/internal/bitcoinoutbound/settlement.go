@@ -148,9 +148,9 @@ func claimSettlement(tx *gorm.DB) (settlementCandidate, error) {
 		       count(DISTINCT coin.spent_by_txid) AS distinct_txids,
 		       min(spend_tx.id::text)::uuid AS spending_chain_tx_id
 		  FROM bitcoin_utxo_reservations AS reservation
-		  -- THE BINDING, and the whole reason migration 75 exists. A coin carries
+		  -- THE BINDING. A coin carries
 		  -- the reservation it was spent under across the statement that marks it
-		  -- spent — migration 41 forces that statement to clear the reservation
+		  -- spent — the schema forces that statement to clear the reservation
 		  -- pointer, so without the carried copy nothing here could name the coins
 		  -- of THIS reservation. Matching on the network instead gathered every
 		  -- spent coin the deployment had ever made, so the distinct-txid guard

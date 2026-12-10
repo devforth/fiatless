@@ -29,7 +29,7 @@ func usageCommands(t *testing.T) []string {
 	return commands
 }
 
-// F22: flag parsing stops at a stray word, so an unquoted -reason kept its first word and a flag after it was dropped.
+// Flag parsing stops at a stray word, so an unquoted -reason kept its first word and a flag after it was dropped.
 func TestEveryCommandRefusesAStrayWord(t *testing.T) {
 	for _, command := range usageCommands(t) {
 		// main answers migrate before the configuration; its words after the flags are golang-migrate's.
@@ -84,7 +84,7 @@ func TestAnUnquotedReasonWritesNothing(t *testing.T) {
 	}
 }
 
-// F23: a console key's identity is "operator:<key>"; a terminal's operator never records as one.
+// A console key's identity is "operator:<key>"; a terminal's operator never records as one.
 func TestATerminalOperatorNeverRecordsAsAConsoleKey(t *testing.T) {
 	db := testutilDB(t)
 	const key = "operator:key-1"

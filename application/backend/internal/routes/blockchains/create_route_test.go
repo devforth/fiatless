@@ -257,13 +257,7 @@ func TestCreateEVMChainRouteRefusesBeforeWritingAnything(t *testing.T) {
 	}
 }
 
-// The error envelope's code and message; empty when the body is not one.
-func errorCode(body map[string]any) string {
-	detail, _ := body["error"].(map[string]any)
-	code, _ := detail["code"].(string)
-	return code
-}
-
+// The error envelope's message; empty when the body is not one.
 func errorMessage(body map[string]any) string {
 	detail, _ := body["error"].(map[string]any)
 	message, _ := detail["message"].(string)

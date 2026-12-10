@@ -35,7 +35,7 @@ func TestAnAmountIsReadOnlyAsCoreWritesIt(t *testing.T) {
 	}
 }
 
-// Round 29's reproductions: 12 bytes of exponent through the node client and the block source took a gigabyte, built a
+// 12 bytes of exponent through the node client and the block source took a gigabyte, built a
 // 100 MB error, or ran past their deadline. Each is now refused at once, in a few words.
 func TestAHugeExponentInANodesValueIsRefusedAtOnce(t *testing.T) {
 	read := func(value string) (time.Duration, error) {

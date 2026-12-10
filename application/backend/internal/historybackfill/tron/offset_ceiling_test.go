@@ -192,7 +192,7 @@ func TestAWindowTronscanCutShortIsIncomplete(t *testing.T) {
 }
 
 // A row Tronscan drops above a page's edge between two reads moves every older row up by one: the next page must
-// still offer the row that crossed the edge, whose count no longer contradicts the walk (W5 U1).
+// still offer the row that crossed the edge, whose count no longer contradicts the walk.
 func TestARowTronscanDropsMidWalkHidesNoOlderRow(t *testing.T) {
 	for _, phase := range []string{phaseTRX, phaseTRC20} {
 		for dropped := 1; dropped <= 2; dropped++ {

@@ -114,7 +114,7 @@ func observeReserve(
 }
 
 // A treasury the validated ledger does not hold, never funded or deleted, has nothing of any asset there, so it reads 0
-// at once rather than not read (owner, 11-24). An answer that named no ledger records nothing.
+// at once rather than not read. An answer that named no ledger records nothing.
 func recordAbsentCustody(
 	ctx context.Context, store *Store, treasury string, networkIDs []uuid.UUID, absentAt uint32,
 ) error {

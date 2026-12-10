@@ -137,13 +137,13 @@ func (s *Store) nameHeldPayouts(ctx context.Context, networkIDs []uuid.UUID, swe
 		}
 		if network.Recovery {
 			applog.L().Info("a payout waits for the open recovery; recovery-status names what it waits for and "+
-				"recovery-accept ends it (docs/runbooks/backup-restore-and-pitr.md)",
+				"recovery-accept ends it (https://devforth.github.io/fiatless/operate/run/backups-and-recovery#accepting-a-recovery)",
 				"lane", s.lane.Name, "network_id", network.BlockchainID)
 		}
 		if network.Sends {
 			applog.L().Info("a payout waits for an operator's hold on payout sends; switching Hold sends off on the "+
-				"console's Payouts page ends it (docs/runbooks/backup-restore-and-pitr.md)", "lane", s.lane.Name,
-				"network_id", network.BlockchainID)
+				"console's Payouts page ends it (https://devforth.github.io/fiatless/operate/run/backups-and-recovery#holding-payout-sends-for-a-planned-backup)",
+				"lane", s.lane.Name, "network_id", network.BlockchainID)
 		}
 		if network.Repeats {
 			applog.L().Info(RepeatHoldWaiting, "lane", s.lane.Name, "network_id", network.BlockchainID)
@@ -154,7 +154,7 @@ func (s *Store) nameHeldPayouts(ctx context.Context, networkIDs []uuid.UUID, swe
 // What a lane logs while a due payout repeats an outflow a treasury incident names (sqlfrag.NoRepeatHold).
 const RepeatHoldWaiting = "a payout waits: a treasury incident's transaction already paid it exactly; Fail payout on " +
 	"its console page ends it, or Send anyway there if that transaction paid something else " +
-	"(docs/runbooks/lane-backlog-alerts.md)"
+	"(https://devforth.github.io/fiatless/operate/alerts/payouts#withdrawalsnotleavingthequeue)"
 
 type ClaimOptions struct {
 	Before func(tx *gorm.DB) error

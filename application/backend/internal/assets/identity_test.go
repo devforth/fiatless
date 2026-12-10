@@ -307,7 +307,7 @@ func TestNewXRPLIssuedRejectsInvalidClassicIssuers(t *testing.T) {
 		"X7qvLs7gSnNoKvZzNWUT2e8st17QPY64PPe7zriLNuJszeg",
 		fixtureTronZero,
 		"0x0000000000000000000000000000000000000000",
-		// Round 29: xrpl-go's decoder panicked on these.
+		// xrpl-go's decoder panicked on these.
 		"r" + string(rune(0x100)) + fixtureXRPLIssuer1[2:],
 		"r\xff" + fixtureXRPLIssuer1[2:],
 	}

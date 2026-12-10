@@ -35,7 +35,7 @@ func (e *recordingEstimator) EstimatePayoutFee(_ context.Context, question outbo
 	return e.fee, e.err
 }
 
-// PAYOUT-FEE-ESTIMATE: the New payout form's line, its lane's own dry run, and what the treasury needs for the payout;
+// The New payout form's line, its lane's own dry run, and what the treasury needs for the payout;
 // the estimate writes nothing, so it never changes what a payout's reservation holds.
 func TestAPayoutFeeEstimateNamesTheFeeAndWhatTheTreasuryNeeds(t *testing.T) {
 	ctx := context.Background()

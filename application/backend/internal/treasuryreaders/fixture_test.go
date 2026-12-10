@@ -62,15 +62,14 @@ var (
 
 // A network as ingestion leaves it: the treasury at wallets index 0, an active token, and a live checkpoint.
 type fixture struct {
-	db                *gorm.DB
-	family            family
-	networkID         uuid.UUID
-	native, token     uuid.UUID
-	policyID          uuid.UUID
-	policyVersion     int
-	required          int
-	canonicalThrough  int64
-	finalizedPosition *int64
+	db               *gorm.DB
+	family           family
+	networkID        uuid.UUID
+	native, token    uuid.UUID
+	policyID         uuid.UUID
+	policyVersion    int
+	required         int
+	canonicalThrough int64
 }
 
 func seedNetwork(t *testing.T, network family) *fixture {

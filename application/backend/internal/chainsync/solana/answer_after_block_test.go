@@ -17,7 +17,7 @@ import (
 	solanago "github.com/gagliardetto/solana-go"
 )
 
-// Round 24 (R24-SOL-STREAM-429-AFTER-RESULT): the guarded client retries a 429, so a member after the block it already
+// The guarded client retries a 429, so a member after the block it already
 // handed over must end the read, or the retry hands every transaction over again. One before the block may be retried.
 func TestAnAnswerCarryingMoreAfterItsBlockIsRefusedNotRetried(t *testing.T) {
 	head := `"blockhash":"` + streamedBlockhash + `","previousBlockhash":"` + streamedParent + `","parentSlot":99,`
@@ -37,7 +37,7 @@ func TestAnAnswerCarryingMoreAfterItsBlockIsRefusedNotRetried(t *testing.T) {
 		{"a 429 after the block", block("", ","+rateLimited), 1, true},
 		{"a second block after the block", block("", `,"result":{}`), 1, true},
 		{"a 429 before the block", block(rateLimited+",", ""), 2, false},
-		// A proxy that serializes a response struct sends "error":null; null is no error (PROV-36).
+		// A proxy that serializes a response struct sends "error":null; null is no error.
 		{"a null error before the block", block(`"error":null,`, ""), 1, false},
 		{"a null error after the block", block("", `,"error":null`), 1, false},
 	} {

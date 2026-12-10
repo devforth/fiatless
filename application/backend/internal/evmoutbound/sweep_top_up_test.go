@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// EVM-31: a token sweep waits for the gas top-up it names. While the top-up is queued, signed or confirming, and while
+// A token sweep waits for the gas top-up it names. While the top-up is queued, signed or confirming, and while
 // a reorg case of it is open, the sweep is not claimed; once the treasury's top-up is confirmed it goes out from the
 // deposit, paid by the gas the top-up brought. The top-up posts nothing at settlement either.
 func TestATokenSweepWaitsForItsGasTopUpToConfirm(t *testing.T) {
@@ -66,7 +66,7 @@ func TestATokenSweepWaitsForItsGasTopUpToConfirm(t *testing.T) {
 					t.Fatalf("premise: the reorged top-up has %d open cases (%v), want 1", open, err)
 				}
 				sweepOnce("queued/0/-/0/0/")
-				// Migration 94's rule: the reorged top-up holds no treasury nonce, so payouts go on meanwhile.
+				// The reorged top-up holds no treasury nonce, so payouts go on meanwhile.
 				payoutID := createPreparationWithdrawal(t, f.preparationFixture, f.nativeAssetID, "1")
 				asRuntime(t, f.preparationFixture, map[uuid.UUID]NodeRPC{f.blockchainID: treasuryNode},
 					func(worker *Worker) { cycle(t, worker, 1) })

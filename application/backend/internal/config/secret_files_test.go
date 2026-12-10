@@ -113,7 +113,7 @@ func TestASecretFileThatCannotBeUsedIsNamedWithoutItsPathOrValue(t *testing.T) {
 	if err := os.Chmod(unreadable, 0); err != nil {
 		t.Fatal(err)
 	}
-	// R19B SC-3: a FIFO left startup neither serving nor exiting; a device or a huge file read without end.
+	// A FIFO left startup neither serving nor exiting; a device or a huge file read without end.
 	fifo := filepath.Join(dir, "fifo")
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
 		t.Fatal(err)

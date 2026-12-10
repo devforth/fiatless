@@ -54,7 +54,7 @@ func steadySharedHolders(t *testing.T, db *gorm.DB, f *treasuryFixture) func() {
 	return func() { close(stop); holders.Wait() }
 }
 
-// R30-SCALE-GATE-COUNT-LOCK: a due gate behind a held count key leaves its turn at once instead of waiting in the
+// A due gate behind a held count key leaves its turn at once instead of waiting in the
 // lane's run, and every gateTries+1st turn waits for the key, so steady shared holders cannot keep it closed.
 func TestADueGateOpensWithinItsTurnsWhileSharedHoldersKeepTheKey(t *testing.T) {
 	t.Parallel()
@@ -118,7 +118,7 @@ func TestADueGateBehindACountLeavesItsTurnsWithoutAnError(t *testing.T) {
 	}
 }
 
-// The round-30 measure (check-scale, TestZZR30SGateBehindAHeldCountLock): the lane under a pending stream with a gate
+// The measure: the lane under a pending stream with a gate
 // due behind a held count key. Exclusively held, as a Count holds it, the gate took the key in the run's 4 s and the
 // lane fell from 456 claims a second to 60; it keeps at least half its rate now, held either way.
 func TestADueGateBehindAHeldCountKeyKeepsHalfTheClaimRate(t *testing.T) {

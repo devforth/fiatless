@@ -180,7 +180,7 @@ func TestASecondSolanaSigningIsRefusedWhileTheBlockhashIsValid(t *testing.T) {
 }
 
 // Past last_valid_block_height, and the 32 blocks the scanner may rewind above the block after it, the old tx can
-// never land, so re-signing is safe (version 154).
+// never land, so re-signing is safe.
 func TestASolanaBlockhashThatAgedOutPermitsAReSign(t *testing.T) {
 	t.Parallel()
 	f := seedSolanaIntentFixture(t)

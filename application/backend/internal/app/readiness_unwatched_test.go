@@ -115,7 +115,7 @@ func unwatchedNetworks(t *testing.T, code int, chains readinessCheck) string {
 	}
 	_, named, found := strings.Cut(chains.Detail, "so their deposits are not being watched -- ")
 	named, next, _ := strings.Cut(named, "; configure each")
-	if !found || !strings.Contains(next, "or retire it -- see docs/runbooks/production-deploy-and-rollback.md#") {
+	if !found || !strings.Contains(next, "or retire it -- see https://devforth.github.io/fiatless/operate/install/deploy#") {
 		t.Fatalf("the chains check %q names no unwatched network with its next step", chains.Detail)
 	}
 	return named

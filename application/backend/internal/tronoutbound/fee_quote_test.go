@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// PAYOUT-FEE-ESTIMATE: a TRX payout pays its bytes' bandwidth at today's price, a TRC-20 one also the energy its
+// A TRX payout pays its bytes' bandwidth at today's price, a TRC-20 one also the energy its
 // simulation from the treasury uses, as simulateTokenTransfer runs it. No answer is no figure, never zero.
 func TestATronPayoutFeeIsItsBandwidthAndItsSimulatedEnergy(t *testing.T) {
 	t.Parallel()

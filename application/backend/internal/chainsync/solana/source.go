@@ -104,7 +104,7 @@ type RPCSource struct {
 	empty          emptySlots
 }
 
-// What finalized answers proved of empty slots (SOL-02): a block names its parent, so every slot between is empty,
+// What finalized answers proved of empty slots: a block names its parent, so every slot between is empty,
 // and the last getBlocks list names the block whose read, which the scanner makes anyway, proves a slot it skips.
 // Each slot of a gap cost four getBlock calls; once its gap is proved it costs none, and a gap the list names none.
 type emptySlots struct {
@@ -475,7 +475,7 @@ type blockRef struct {
 	hash string
 }
 
-// More decoders read the protocol's largest block no faster: 9.1 s at 4, 11.4 s at 8 (round 30 bake-off).
+// More decoders read the protocol's largest block no faster: 9.1 s at 4, 11.4 s at 8.
 const maxTransactionDecoders = 4
 
 // Read in order, decoded across cores, handed to visit in order: the protocol's largest block is gigabytes of JSON,
@@ -565,7 +565,7 @@ func (s *RPCSource) readTransactions(
 // Stops the read once visit refused a transaction; that refusal is what the read returns.
 var errVisitEnded = errors.New("the block's read stopped at a refused transaction")
 
-// A panic in a goroutine passes every recover but its own and ends the process (CC-50): here it is the transaction's
+// A panic in a goroutine passes every recover but its own and ends the process: here it is the transaction's
 // refusal, or passed when the operator's pass names its signature in this block.
 func (s *RPCSource) recoverRead(
 	at blockRef, index int, signature func() string, read func() (bool, error),
@@ -577,8 +577,9 @@ func (s *RPCSource) recoverRead(
 				return
 			}
 			err = settled{&scan.ReadFailure{Reason: TransactionUnreadable, Err: fmt.Errorf(
-				"Solana slot %d block %s transaction %d: reading it panicked: %v (docs/runbooks/halted-chain-recovery.md, "+
-					"A Solana transaction the scanner cannot read)", at.position, at.blockhash, index, recovered)}}
+				"Solana slot %d block %s transaction %d: reading it panicked: %v (see "+
+					"https://devforth.github.io/fiatless/operate/incidents/halted-scanner#a-solana-transaction-the-scanner-cannot-read)",
+				at.position, at.blockhash, index, recovered)}}
 		}
 	}()
 	return read()
@@ -625,8 +626,9 @@ func (s *RPCSource) decodeTransaction(raw json.RawMessage, at blockRef, index in
 			return Observation{}, true, nil
 		}
 		return Observation{}, false, settled{&scan.ReadFailure{Reason: TransactionUnreadable,
-			Err: fmt.Errorf("Solana slot %d block %s transaction %d %s: %w (docs/runbooks/halted-chain-recovery.md, "+
-				"A Solana transaction the scanner cannot read)", at.position, at.blockhash, index,
+			Err: fmt.Errorf("Solana slot %d block %s transaction %d %s: %w (see "+
+				"https://devforth.github.io/fiatless/operate/incidents/halted-scanner#a-solana-transaction-the-scanner-cannot-read)",
+				at.position, at.blockhash, index,
 				signatureOrNone(signature), err)}}
 	}
 	observation, err := observationOf(at, uint64(index), signature, keys, entry.Meta)
@@ -810,7 +812,7 @@ func (s *RPCSource) unavailable(ctx context.Context, position uint64, err error)
 			"Solana node lists slot %d as the next block after slot %d, but block %d names slot %d as its "+
 				"parent: the node does not hold every block from slot %d on (it was pruned, or restarted from a "+
 				"snapshot), so the scanner waits on slot %d; if this lasts, point SOLANA_NODE_URL at a node that "+
-				"keeps them (docs/runbooks/lane-backlog-alerts.md, ScannerBehindHead)",
+				"keeps them (https://devforth.github.io/fiatless/operate/alerts/scanners#scannerbehindhead)",
 			next, position, next, later.ParentSlot, position, position))}
 	}
 	return fmt.Errorf("%w: slot %d", ErrSlotSkipped, position)
@@ -884,8 +886,9 @@ func HeightFollowsParent(parent json.RawMessage, child scan.BlockHeader) error {
 	return &scan.ReadFailure{Reason: NodeHeightDiscontinuous, Err: fmt.Errorf(
 		"read Solana slot %d: the node gives block %s height %s, but its parent %s is at height %d and each "+
 			"produced block adds exactly one, so the node or a proxy in front of it is broken; the scanner reads the "+
-			"slot again every cycle; point SOLANA_NODE_URL at another node (docs/runbooks/lane-backlog-alerts.md, "+
-			"ScannerBehindHead)", child.Position, child.Hash, given, child.ParentHash, *stored.Height)}
+			"slot again every cycle; point SOLANA_NODE_URL at another node "+
+			"(https://devforth.github.io/fiatless/operate/alerts/scanners#scannerbehindhead)", child.Position, child.Hash, given, child.ParentHash,
+		*stored.Height)}
 }
 
 func observationOf(

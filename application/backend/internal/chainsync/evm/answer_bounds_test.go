@@ -46,8 +46,8 @@ func liveHeapGrowth(read func()) uint64 {
 	return max(peak.Load(), base) - base
 }
 
-// 12 KiB of gzip listing 4,194,304 empty transactions held 1.7 GiB before any check refused the block (round 29,
-// PROV-43). Each entry is now refused as it decodes: the first has no hash.
+// 12 KiB of gzip listing 4,194,304 empty transactions held 1.7 GiB before any check refused the block. Each
+// entry is now refused as it decodes: the first has no hash.
 func TestAnEmptyTransactionListIsRefusedAtItsFirstEntry(t *testing.T) {
 	fixture := newRPCSourceFixture(t)
 	header, err := fixture.header.MarshalJSON()
@@ -113,7 +113,7 @@ func (p panickingReceipts) CallContext(ctx context.Context, result any, method s
 	return p.rawFakeRPC.CallContext(ctx, result, method, args...)
 }
 
-// Receipts read one at a time run on worker goroutines, past the task's recover (CC-50): a panic reading one fails
+// Receipts read one at a time run on worker goroutines, past the task's recover: a panic reading one fails
 // that block's read, never the process.
 func TestAPanicReadingOneReceiptFailsTheBlockNotTheProcess(t *testing.T) {
 	fixture := newRPCSourceFixture(t)

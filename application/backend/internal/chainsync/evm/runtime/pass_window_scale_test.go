@@ -19,7 +19,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// D1 (nile2, 2026-11-17): bounded by the joined checkpoint, every live run's read of the untraceable passes scanned
+// Bounded by the joined checkpoint, every live run's read of the untraceable passes scanned
 // all of chain_blocks (81,559 buffers at 2.2 million blocks, 407,000 at 11 million). Beside two million blocks of
 // the network and a tenth as many of another, on statistics from before them, on none and on fresh ones, under custom
 // and generic plans, it reads a few pages, and the passed block commits. FIATLESS_PASS_WINDOW_BLOCKS sets the count.

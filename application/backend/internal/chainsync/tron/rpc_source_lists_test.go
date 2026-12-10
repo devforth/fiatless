@@ -33,7 +33,7 @@ func TestRealBlockAnswersStillReadUnderTheListChecks(t *testing.T) {
 	}
 }
 
-// Only txTrieRoot binds the lists to the header (TRON-39): each list a header cannot carry is refused by name, on
+// Only txTrieRoot binds the lists to the header: each list a header cannot carry is refused by name, on
 // either read.
 func TestListsTheHeaderCannotCarryAreRefusedByName(t *testing.T) {
 	listed := transferTransaction(t, 0x31, 0x11, 0x22, 2_500_000)

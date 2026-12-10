@@ -57,7 +57,7 @@ func TestXRPLProvisionRefusesANodeOnAnotherNetwork(t *testing.T) {
 			if !errors.Is(err, node.want) {
 				t.Fatalf("provision returned %v, want %v", err, node.want)
 			}
-			if node.want == chainxrpl.ErrNetworkIDUnavailable && !strings.Contains(err.Error(),
+			if errors.Is(node.want, chainxrpl.ErrNetworkIDUnavailable) && !strings.Contains(err.Error(),
 				"rippled names its network only when rippled.cfg sets [network_id]") {
 				t.Fatalf("the refusal %q does not send the operator to rippled.cfg's [network_id]", err)
 			}

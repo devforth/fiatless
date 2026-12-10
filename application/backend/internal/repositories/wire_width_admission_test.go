@@ -23,7 +23,7 @@ func atomicAsAmount(atomic *big.Int, decimals int) string {
 		FloatString(decimals)
 }
 
-// Codex F13: admission refuses an amount past what one transfer of the asset carries on its chain (it would wait
+// Admission refuses an amount past what one transfer of the asset carries on its chain (it would wait
 // forever) and admits the most it carries, TRC-20's 256-bit word included.
 func TestAPayoutPastItsChainsWireWidthIsRefusedAtRequestTime(t *testing.T) {
 	t.Parallel()

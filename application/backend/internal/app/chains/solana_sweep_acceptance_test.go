@@ -354,7 +354,7 @@ func (a solanaNodeAccounts) info(address solana.PublicKey) any {
 		"data": []any{base64.StdEncoding.EncodeToString(data), "base64"}}
 }
 
-// SWEEP-E2E on Solana: the treasury pays the fee of every sweep, and the rent of its own token account with the first
+// On Solana, the treasury pays the fee of every sweep, and the rent of its own token account with the first
 // sweep of a token, so each deposit arrives whole; and the ledger moves exactly what the blocks did.
 func TestSolanaDepositsReachTheTreasuryThroughItsComposedSchedule(t *testing.T) {
 	t.Parallel()

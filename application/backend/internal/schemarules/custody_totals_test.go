@@ -42,7 +42,7 @@ func (f *ledgerFixture) movement(
 	f.seq++
 	txID, eventID, effectID := uuid.New(), uuid.New(), uuid.New()
 	hash := fmt.Sprintf("%064x", 0x7074a1+f.seq)
-	// Rolled back below migration 198, a transaction still names its confirmation mode.
+	// Rolled back below the status trim, a transaction still names its confirmation mode.
 	modeColumn, modeValue := "", ""
 	if f.raw {
 		modeColumn, modeValue = ", confirmation_mode", ", 'count'"

@@ -41,7 +41,7 @@ func (r *poisonedBacklog) state() (backlog, runs int) {
 	return r.backlog, r.runs
 }
 
-// R26-SCALE-AGAIN-ERR: one transaction that fails every claim does not hold the lane to a run per cycle: the runs that
+// One transaction that fails every claim does not hold the lane to a run per cycle: the runs that
 // confirmed something behind it start again at once, as the scheduler drives them.
 func TestAParkedTransactionDoesNotStopTheConfirmationTaskRunningAgain(t *testing.T) {
 	t.Parallel()

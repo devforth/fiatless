@@ -16,7 +16,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// WALLETS-2: the network and external_id replay a create at any age and without a key, as the address is now; other
+// The network and external_id replay a create at any age and without a key, as the address is now; other
 // assets, or every asset against a list, are refused naming the address. An asset an operator accepted later is not
 // part of the request.
 func TestAWalletsNetworkAndReferenceReplayItsCreate(t *testing.T) {

@@ -292,7 +292,7 @@ func judgeDryRun(failure any, tokenTransfer int) dryRunAnswer {
 }
 
 // The treasury's account for every mint a due payout sends; a mint that will not parse is left out, so held back. A
-// read the node does not answer leaves that mint's payouts waiting on it, never the others' (C-21).
+// read the node does not answer leaves that mint's payouts waiting on it, never the others'.
 func (w *Worker) treasuryTokens(ctx context.Context) (map[uuid.UUID]uint64, []uuid.UUID, error) {
 	due, err := w.store.dueSPLAssets(ctx, w.config.NetworkIDs, false)
 	if err != nil {

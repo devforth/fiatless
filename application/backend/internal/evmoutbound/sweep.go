@@ -77,7 +77,7 @@ func (s *Store) dueSweeps(ctx context.Context, networkIDs []uuid.UUID, reorgDept
 		       COALESCE(state.next_nonce, 0)::text AS cursor,
 		       confirmed.id AS block_id, confirmed.position AS block_position, confirmed.block_hash,
 		       sunk.id AS sunk_id, sunk.position AS sunk_position, sunk.block_hash AS sunk_hash,
-		       -- Its asset's policy row is enabled (MONEY-1); the treasury is the one still bound.
+		       -- Its asset's policy row is enabled; the treasury is the one still bound.
 		       EXISTS (SELECT 1 FROM chain_sweep_policies AS policy
 		                WHERE policy.chain_asset_id = withdrawal.chain_asset_id
 		                  AND policy.blockchain_id = withdrawal.blockchain_id AND policy.enabled)
@@ -197,8 +197,8 @@ func (w *Worker) readSweepSource(ctx context.Context, sweep dueSweep) (treasuryN
 			"cause", "a transaction from the address the gateway did not sign, or a node that answered a wrong count "+
 				"or none at the confirmed block",
 			"next_step", "none if it clears; if it persists, look the address up on an explorer: a transaction you did "+
-				"not send is an incident, since the deposit key signed it (DepositsNotSwept in "+
-				"docs/runbooks/lane-backlog-alerts.md)")
+				"not send is an incident, since the deposit key signed it "+
+				"(https://devforth.github.io/fiatless/operate/alerts/sweeps#depositsnotswept)")
 		return treasuryNonce{}, false, w.store.holdQueuedSweep(ctx, sweep.WithdrawalID, w.retryDelay, sweepNonceHeldCode)
 	}
 	native, token, err := w.readSweepBalances(ctx, network, sweep)

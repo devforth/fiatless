@@ -1,6 +1,6 @@
 package xrpl
 
-// Round 30's reproduction, inverted: a ledger answer that is not the whole ledger is refused by name, so the scanner
+// A ledger answer that is not the whole ledger is refused by name, so the scanner
 // never moves past a ledger that held a payout and its absence proof never passes on it.
 
 import (

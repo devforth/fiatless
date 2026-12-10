@@ -10,7 +10,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
 )
 
-// R19B-M5: a rewind waiting behind a history page's KEY SHARE stamped reverted_at with its transaction's start, so a
+// A rewind waiting behind a history page's KEY SHARE stamped reverted_at with its transaction's start, so a
 // confirmation committed during the wait broke ck_chain_transactions_state_timestamps and the step failed.
 func TestARewindThatWaitedForAPageStampsItsRevertAfterAConfirmationMeanwhile(t *testing.T) {
 	lane := newRaceLane(t, 2)

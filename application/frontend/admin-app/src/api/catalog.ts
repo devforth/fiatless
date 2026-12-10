@@ -4,7 +4,7 @@ import { RATE_PROVIDERS } from "../../custom/shared/rateSources.js";
 import type { AdminRuntimeMode } from "../runtimeAdmission.js";
 import { route } from "./route.js";
 
-// The Assets and Prices pages read the registry and the rate tables themselves (migration 162), never the merchant API.
+// The Assets and Prices pages read the registry and the rate tables themselves, never the merchant API.
 
 export const COINS_SQL = `SELECT id, code, name, symbol FROM public.coins ORDER BY symbol, code`;
 

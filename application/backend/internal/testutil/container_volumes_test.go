@@ -9,7 +9,7 @@ import (
 )
 
 // A container removed without -v leaves the postgres image's anonymous volume behind: 40-100 MB a run, and the
-// shared host's disk filled during round 25. Every removal a script or an e2e harness runs takes its volume.
+// shared host's disk filled. Every removal a script or an e2e harness runs takes its volume.
 func TestEveryScriptedContainerRemovalTakesItsVolume(t *testing.T) {
 	root := filepath.Join("..", "..", "..", "..")
 	var files []string

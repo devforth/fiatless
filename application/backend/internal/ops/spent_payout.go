@@ -115,7 +115,7 @@ func lockSpentPayout(tx *gorm.DB, withdrawalID uuid.UUID) (spentPayout, error) {
 	if !payout.Bitcoin {
 		return spentPayout{}, &SpentPayoutRefusal{Code: SpentPayoutNotBitcoin, Message: fmt.Sprintf(
 			"settle-spent-payout and fail-spent-payout end Bitcoin payouts, and this one is on %s: follow its own "+
-				"family's section in docs/runbooks/lane-backlog-alerts.md", payout.Network)}
+				"family's part of https://devforth.github.io/fiatless/operate/alerts/payouts#outboundreconciliationneedsanoperator", payout.Network)}
 	}
 	awaiting := payout.Status == "queued" || payout.Status == "broadcast" ||
 		payout.Status == "signing" && payout.LeaseLapsed

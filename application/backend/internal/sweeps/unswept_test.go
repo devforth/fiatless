@@ -11,7 +11,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// Migration 180: a credit stays owed a sweep until a confirmed sweep of its wallet and asset created after it confirmed,
+// A credit stays owed a sweep until a confirmed sweep of its wallet and asset created after it confirmed,
 // or a zero or below-policy verdict decided after it, handles it. A sweep the chain failed never does, a verdict another
 // answer replaced owes it again, and the week set again from history agrees. The runtime role writes the verdicts.
 func TestAnUnsweptCreditLeavesOnlyForAConfirmedSweepOrABalanceVerdict(t *testing.T) {

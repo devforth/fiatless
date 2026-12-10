@@ -38,7 +38,7 @@ func TestXRPLProvisionAdvertisesExactlyTheComposedLanes(t *testing.T) {
 	if issued.DepositEnabled {
 		t.Fatal("XRPL advertised an issued deposit with no trust-line activation path")
 	}
-	// OPS-1: the lane composes with no setting; an IOU is never swept.
+	// The lane composes with no setting; an IOU is never swept.
 	if composed.sweepWorker == nil || !native.SweepEnabled || issued.SweepEnabled {
 		t.Fatalf("XRPL composed sweeping=%t and advertised %#v %#v, want XRP's sweeping alone",
 			composed.sweepWorker != nil, native, issued)

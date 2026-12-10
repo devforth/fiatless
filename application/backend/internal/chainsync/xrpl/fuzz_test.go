@@ -8,7 +8,7 @@ import (
 )
 
 // Read ahead of the scanner, a panic in reading or decoding a node's ledger kills the whole process, so no answer may
-// raise one. testdata holds round 29's crasher, an Account of invalid UTF-8.
+// raise one. testdata holds a crasher, an Account of invalid UTF-8.
 func FuzzALedgerAnswerNeverPanics(f *testing.F) {
 	header := testBlockHeader()
 	metadata := paymentMetadata(senderAddress, recipientAddress)

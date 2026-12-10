@@ -41,7 +41,7 @@ func countRows(t *testing.T, db *gorm.DB, query string, args ...any) int64 {
 	return count
 }
 
-// The legacy comparison's hole: a key kept for 24 hours alone pays a late retry twice; the reference never does.
+// A key kept for 24 hours alone pays a late retry twice; the reference never does.
 func TestAPayoutReferenceAnswersARetryAfterItsKeyExpired(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
@@ -129,7 +129,7 @@ func TestAPayoutReferenceAnswersARetryAfterItsKeyExpired(t *testing.T) {
 	}
 }
 
-// round 22b REF-1: the payout is stored with its canonical destination, the lower-case bech32 a retry may not send.
+// The payout is stored with its canonical destination, the lower-case bech32 a retry may not send.
 func TestARetrySpellingTheDestinationAsFirstSentReplaysThePayout(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
@@ -164,7 +164,7 @@ func TestARetrySpellingTheDestinationAsFirstSentReplaysThePayout(t *testing.T) {
 	}
 }
 
-// round 22b REF-2: 255 characters of any width, as the spec's maxLength and the length CHECKs count them.
+// 255 characters of any width, as the spec's maxLength and the length CHECKs count them.
 func TestAReferenceOf255CharactersIsKept(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)

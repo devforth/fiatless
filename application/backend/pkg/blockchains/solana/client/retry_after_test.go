@@ -16,7 +16,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 )
 
-// D2 (nile2, 2026-11-17): the public devnet node caps getBlock at 6 per 10 s and answers past it with a 429 and
+// The public devnet node caps getBlock at 6 per 10 s and answers past it with a 429 and
 // Retry-After: 10. A retry inside that pause is refused again and counts against the cap.
 func TestTheNodesRetryAfterHoldsEveryCallOfTheClient(t *testing.T) {
 	t.Parallel()
@@ -72,7 +72,7 @@ func TestTheNodesRetryAfterHoldsEveryCallOfTheClient(t *testing.T) {
 	}
 }
 
-// R30F-SOL-PACE: providers cap getBlock per method, and its 429's Retry-After stopped the head reads too, so the
+// Providers cap getBlock per method, and its 429's Retry-After stopped the head reads too, so the
 // scanner could not even see how far behind it was. getBlock's pause holds getBlock alone, another method's the
 // others alone, and each group keeps its own rate.
 func TestAGetBlockRetryAfterHoldsGetBlockAlone(t *testing.T) {

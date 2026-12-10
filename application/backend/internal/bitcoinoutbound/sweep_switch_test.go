@@ -222,7 +222,7 @@ func TestTheScheduledOpenPollsAndTheNetworksIntervalPacesIt(t *testing.T) {
 	}
 }
 
-// SWEEP-INTERVAL: the scheduled open waits until the newest run started the network's interval ago; Sweep now does not.
+// The scheduled open waits until the newest run started the network's interval ago; Sweep now does not.
 func TestAScheduledOpenWaitsOutTheIntervalAndSweepNowDoesNot(t *testing.T) {
 	t.Parallel()
 	fixture := newOutboundFixture(t)

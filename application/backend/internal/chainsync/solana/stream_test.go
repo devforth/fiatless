@@ -191,7 +191,7 @@ func TestABlockCutMidwayIsNeverProvenEmpty(t *testing.T) {
 	}
 }
 
-// SOL-MAX: transactions are decoded across cores, and still handed over in block order.
+// Transactions are decoded across cores, and still handed over in block order.
 func TestTransactionsDecodedAcrossCoresAreVisitedInBlockOrder(t *testing.T) {
 	head := `"blockhash":"` + streamedBlockhash + `","previousBlockhash":"` + streamedParent + `",`
 	const count = 500
@@ -237,7 +237,7 @@ func TestTheFirstRefusalInBlockOrderEndsTheRead(t *testing.T) {
 	}
 }
 
-// CC-50: a panic in the read's own goroutines would end the process; it is the transaction's named refusal instead.
+// A panic in the read's own goroutines would end the process; it is the transaction's named refusal instead.
 func TestAPanicInTheReadIsTheTransactionsRefusal(t *testing.T) {
 	head := `"blockhash":"` + streamedBlockhash + `","previousBlockhash":"` + streamedParent + `",`
 	visits := 0
@@ -258,7 +258,7 @@ func TestAPanicInTheReadIsTheTransactionsRefusal(t *testing.T) {
 	}
 }
 
-// Codex R12: a read that panics on a transaction every time is named solana_transaction_unreadable, and the operator's
+// A read that panics on a transaction every time is named solana_transaction_unreadable, and the operator's
 // SOLANA_CANONICAL_PASS_UNREADABLE entry for its signature in that block now clears it, in the decode as in the visit;
 // another block's entry, or none, still holds the read.
 func TestAPanickingTransactionIsPassedOnlyByItsEntryForThatBlock(t *testing.T) {

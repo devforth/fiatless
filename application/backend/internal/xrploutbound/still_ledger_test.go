@@ -55,7 +55,7 @@ func (n *stillLedgerNode) Submit(_ context.Context, blob string) (SendOutcome, s
 	return SendAccepted, fields.hash, nil
 }
 
-// XRPL-W11-C1: signing again at the live sequence in a ledger that has not moved gives the bytes the payout holds,
+// Signing again at the live sequence in a ledger that has not moved gives the bytes the payout holds,
 // which the network's byte key refused as a raw duplicate and charged an attempt per cycle. It waits, uncharged.
 func TestASigningInALedgerThatHasNotMovedWaitsUncharged(t *testing.T) {
 	t.Parallel()

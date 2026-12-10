@@ -23,7 +23,7 @@ export default defineConfig([
       "no-undef": "off",
       // A startup refusal names the setting in its own words; the driver's error can carry connection details.
       "preserve-caught-error": "off",
-      // Vendor objects are any at the AdminForth boundary: CONSOLE-14 on the known-debts page.
+      // Vendor objects are any at the AdminForth boundary, a known debt (operate/architecture/known-debts).
       "@typescript-eslint/no-explicit-any": "off",
       "@typescript-eslint/no-unused-vars": [
         "error",

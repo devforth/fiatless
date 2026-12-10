@@ -65,7 +65,7 @@ func (f *ingestFixture) runs(t *testing.T, ingester *Ingester, count int) []int 
 	return created
 }
 
-// w9 C3: a dust campaign's owned outputs inside one window, on a gateway with many deposit addresses. One statement
+// A dust campaign's owned outputs inside one window, on a gateway with many deposit addresses. One statement
 // per coin over a window bounded only by positions, each effect checked against every wallet, outlasted the run's
 // deadline every time and rolled back, so no later coin or spend was ever applied.
 func TestADustStormInsideOneWindowCommitsRunByRun(t *testing.T) {
@@ -228,12 +228,12 @@ func TestACutRunNamesItsWindowAndTheNextRunCommitsIt(t *testing.T) {
 	held.Rollback()
 	window := fmt.Sprintf("positions %d to %d", spentAt, spentAt)
 	if !errors.Is(err, ErrRunCut) || !strings.Contains(err.Error(), window) ||
-		!strings.Contains(err.Error(), fmt.Sprintf("%q in docs/runbooks/lane-backlog-alerts.md", runCutSection)) {
+		!strings.Contains(err.Error(), "(see "+runCutDoc+")") {
 		t.Fatalf("a cut run answered %v; want %v naming %s and the runbook", err, ErrRunCut, window)
 	}
 	runbook, readErr := os.ReadFile("../../../frontend/docs-site/operate/alerts/lanes.md")
-	if readErr != nil || !strings.Contains(string(runbook), "\n### "+runCutSection+"\n") {
-		t.Fatalf("the runbook has no section %q (%v)", runCutSection, readErr)
+	if readErr != nil || !strings.Contains(string(runbook), "\n### A Bitcoin UTXO ingestion run cut by its deadline\n") {
+		t.Fatalf("the runbook has no section for %s (%v)", runCutDoc, readErr)
 	}
 
 	// Another replica's run holds the cursor while the lane moves: a heartbeat, not a failed cycle. Once no run has

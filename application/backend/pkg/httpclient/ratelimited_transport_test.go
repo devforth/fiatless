@@ -17,6 +17,14 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
+// The call's error, its response's body closed: these tests read only whether a call failed.
+func closed(response *http.Response, err error) error {
+	if response != nil {
+		response.Body.Close()
+	}
+	return err
+}
+
 func okResponse(req *http.Request) *http.Response {
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("")), Request: req}
 }
@@ -49,7 +57,7 @@ func TestAForegroundRequestQueuesBehindAtMostOneBackgroundRequest(t *testing.T) 
 			defer finished.Done()
 			req := namedRequest(t, WithBackgroundPriority(context.Background()), fmt.Sprintf("background-%d", i))
 			entered.Done()
-			if _, err := transport.RoundTrip(req); err != nil {
+			if err := closed(transport.RoundTrip(req)); err != nil {
 				t.Error(err)
 			}
 		}(i)
@@ -58,7 +66,7 @@ func TestAForegroundRequestQueuesBehindAtMostOneBackgroundRequest(t *testing.T) 
 	// Every background request is at the limiter first; 20ms is well inside the 100ms token interval.
 	time.Sleep(20 * time.Millisecond)
 
-	if _, err := transport.RoundTrip(namedRequest(t, context.Background(), "foreground")); err != nil {
+	if err := closed(transport.RoundTrip(namedRequest(t, context.Background(), "foreground"))); err != nil {
 		t.Fatal(err)
 	}
 	finished.Wait()
@@ -74,13 +82,13 @@ func TestARequestThatCannotBeServedBeforeItsDeadlineWaitsForIt(t *testing.T) {
 		return okResponse(req), nil
 	}))
 	started := time.Now()
-	if _, err := transport.RoundTrip(namedRequest(t, context.Background(), "burst")); err != nil {
+	if err := closed(transport.RoundTrip(namedRequest(t, context.Background(), "burst"))); err != nil {
 		t.Fatal(err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()
-	_, err := transport.RoundTrip(namedRequest(t, ctx, "short-deadline"))
+	err := closed(transport.RoundTrip(namedRequest(t, ctx, "short-deadline")))
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("short-deadline error = %v", err)
 	}
@@ -89,7 +97,7 @@ func TestARequestThatCannotBeServedBeforeItsDeadlineWaitsForIt(t *testing.T) {
 	}
 
 	// The abandoned reservation's token is back: the next request is served one second after the burst, not two.
-	if _, err := transport.RoundTrip(namedRequest(t, context.Background(), "next")); err != nil {
+	if err := closed(transport.RoundTrip(namedRequest(t, context.Background(), "next"))); err != nil {
 		t.Fatal(err)
 	}
 	if elapsed := time.Since(started); elapsed > 1500*time.Millisecond {

@@ -102,7 +102,8 @@ func (p *httpRateProvider) Fetch(ctx context.Context, assets []Asset) ([]Observa
 		}
 		if err != nil {
 			fetchErr = err
-			if providerErr, ok := err.(*ProviderError); ok &&
+			var providerErr *ProviderError
+			if errors.As(err, &providerErr) &&
 				(providerErr.Code == "rate_limited" || providerErr.RetryAfter > 0) {
 				return observations, err
 			}

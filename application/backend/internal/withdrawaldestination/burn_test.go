@@ -11,7 +11,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
-// Codex F05: the contract refuses known burn addresses, not only each family's all-zero one: Solana's incinerator,
+// The contract refuses known burn addresses, not only each family's all-zero one: Solana's incinerator,
 // XRPL's other black holes, EVM's 0x…dEaD and Bitcoin's eater and all-zero programs, in any spelling the validator
 // would otherwise accept.
 func TestKnownBurnAddressesAreRefused(t *testing.T) {

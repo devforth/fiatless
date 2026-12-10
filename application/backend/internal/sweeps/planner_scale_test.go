@@ -70,7 +70,7 @@ func (f *plannerFixture) manyDustWallets(t *testing.T, node *plannerEVMNode, cou
 	t.Cleanup(func() { testutil.MustExec(t, f.db, `ANALYZE`) })
 }
 
-// DES-161, the unswept list and owner answer 8 at scale: the first pass over 10,000 wallets at their minimum reads and
+// The wallet verdicts and the unswept list at scale: the first pass over 10,000 wallets at their minimum reads and
 // answers each once, and each answer settles its wallet's dust credit; the next pass reads none, every wallet held by
 // its verdict and found by index; a wallet whose sweep goes stale every pass leaves one failed row a quiet period.
 func TestTenThousandStillWalletsCostOnePassThenNone(t *testing.T) {
@@ -131,7 +131,7 @@ func TestTenThousandStillWalletsCostOnePassThenNone(t *testing.T) {
 	}
 }
 
-// PG-120 as a plan, whatever the statistics: a pass reads each effect's event and transaction by its key alone. With
+// As a plan, whatever the statistics: a pass reads each effect's event and transaction by its key alone. With
 // nested loops priced out, a flattened join would scan or hash either table instead.
 func TestAPassReadsEachEffectsEventAndTransactionByKey(t *testing.T) {
 	t.Parallel()

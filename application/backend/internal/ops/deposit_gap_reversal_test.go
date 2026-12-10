@@ -50,7 +50,7 @@ func (f *gapFixture) ledgerAtAlarm(t *testing.T, alarm uuid.UUID) string {
 	return strings.TrimRight(strings.TrimRight(now.Ledger, "0"), ".")
 }
 
-// C-08's door: a gap credited with no transaction stays counted beside the decoder's record of it; the door posts the
+// A gap credited with no transaction stays counted beside the decoder's record of it; the door posts the
 // exact reversal of the credit, and the next comparison finds the chain and the ledger agreeing.
 func TestTheReversalDoorTakesBackACreditTheLedgerCountsAgain(t *testing.T) {
 	f := seedDepositGap(t)
@@ -129,7 +129,7 @@ func TestTheReversalDoorRefusesWhatIsNotAnExactRepeat(t *testing.T) {
 			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.incident, Amount: "3"}
 		}, DepositGapChanged},
 		"a spend at the address names no wallet": {func(t *testing.T, f *gapFixture, alarm uuid.UUID) ReverseGapCreditRequest {
-			// Written beside an accept before migration 105: the spend names no wallet.
+			// Written beside an accept before the naming trigger: the spend names no wallet.
 			f.confirmedDeposit(t, 4, "-3")
 			testutil.WithTriggersDisabled(t, f.db, "chain_effects", func(tx *gorm.DB) {
 				testutil.MustExec(t, tx, `UPDATE chain_effects SET wallet_id = NULL WHERE amount < 0`)

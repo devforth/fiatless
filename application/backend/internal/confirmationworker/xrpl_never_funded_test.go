@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// XRPL-UNFUNDED-ZERO: an account the validated ledger never held (actNotFound there) reads 0 for funding, so a
+// An account the validated ledger never held (actNotFound there) reads 0 for funding, so a
 // completed walk with nothing in it proves the treasury and its gate opens. An answer naming no validated ledger, any
 // other refusal, or a reading that holds coins the walk never saw proves nothing.
 func TestANeverFundedXRPLTreasuryProvesItsFundingAtTheLedgerItWasAbsentAt(t *testing.T) {

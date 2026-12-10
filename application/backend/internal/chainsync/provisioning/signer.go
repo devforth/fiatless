@@ -86,7 +86,7 @@ func CheckTronAddress(address string) error {
 func MistypedBinding(blockchainID uuid.UUID, cause error) error {
 	return fmt.Errorf("%w: blockchain %s, bound address %v. Before this deployment takes any deposit, recreate "+
 		"the launch database: its next start binds the treasury its seed derives; never edit the row (see "+
-		"docs/runbooks/signer-binding-provisioning.md)", ErrSignerAddressMistyped, blockchainID, cause)
+		"https://devforth.github.io/fiatless/operate/security/custody#a-mistyped-binding)", ErrSignerAddressMistyped, blockchainID, cause)
 }
 
 func (binding SignerBinding) validate() error {

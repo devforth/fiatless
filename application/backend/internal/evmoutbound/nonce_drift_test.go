@@ -78,7 +78,7 @@ func sentNonces(t *testing.T, node *fakeOutboundNode) []uint64 {
 	return nonces
 }
 
-// MC-1: a treasury transaction the gateway never signed sits pending at the chain's nonce. Signing above it could
+// A treasury transaction the gateway never signed sits pending at the chain's nonce. Signing above it could
 // leave a nonce nothing fills, so the network's payouts wait unclaimed, named, until the node drops it, or it is mined
 // and the nonce read at the confirmed block reaches it and that block sinks below the followed reorg depth; then the
 // payout is signed at the nonce the chain is really at.
@@ -203,7 +203,7 @@ func requireStaleWarning(t *testing.T, logs *bytes.Buffer, fixture preparationFi
 	want := fmt.Sprintf("blockchain_id=%s pending_nonce=1 account_nonce=%d block_position=%d", fixture.blockchainID,
 		account, position)
 	if !strings.Contains(logs.String(), "a stale EVM treasury pending nonce, one the chain has already taken") ||
-		!strings.Contains(logs.String(), "TreasuryNonceDrift") || !strings.Contains(logs.String(), want) {
+		!strings.Contains(logs.String(), "alerts/payouts#treasurynoncedrift") || !strings.Contains(logs.String(), want) {
 		t.Fatalf("logged %s; want the stale pending nonce warned with %s", logs.String(), want)
 	}
 }
@@ -460,7 +460,7 @@ func TestAnUnreadConfirmedBlockIsWarnedOncePerNetwork(t *testing.T) {
 	}
 }
 
-// MC-A (evidence/specula/w2-evm-nonce): an answer kept at a canonical block that shows the cursor's nonce taken holds
+// An answer kept at a canonical block that shows the cursor's nonce taken holds
 // the payouts on a tick the confirmed block cannot be read, where the cursor path fails open otherwise; the drift row
 // stays, and they go out at the fresh count.
 func TestAnAnswerKeptEarlierHoldsThePayoutsWhileTheConfirmedBlockGoesUnread(t *testing.T) {
@@ -614,7 +614,7 @@ func TestAnAdoptionWithNoConfirmedBlockToCheckWaits(t *testing.T) {
 	requireSentAtOne(t, fixture, withdrawalID, node)
 }
 
-// C-16: 5 taken at the block below the followed reorg depth, 0 at the newer confirmed one. Nonces only grow, so one
+// 5 taken at the block below the followed reorg depth, 0 at the newer confirmed one. Nonces only grow, so one
 // answer is false: adopting 5 moved the cursor past nonces no block can take before 0-4 are filled, for good.
 func TestAnAdoptionContradictedByTheNewerConfirmedBlockIsHeld(t *testing.T) {
 	fixture := seedPreparationFixture(t)
@@ -651,7 +651,7 @@ func TestAnAdoptionContradictedByTheNewerConfirmedBlockIsHeld(t *testing.T) {
 	}
 }
 
-// R4: a treasury nonce the gateway did not allocate holds back its own network's payouts and no other network's.
+// A treasury nonce the gateway did not allocate holds back its own network's payouts and no other network's.
 func TestAnEVMTreasuryNonceDriftDoesNotStallAnotherNetwork(t *testing.T) {
 	t.Parallel()
 	drifted := seedPreparationFixture(t)
@@ -870,7 +870,7 @@ func TestARecordedNonceProofIsTakenOnlyAtOrBelowThePositionAsked(t *testing.T) {
 	}
 }
 
-// A node without the confirmed block may answer the treasury's nonce there as 0 (ethrex does, nile2's Sepolia node)
+// A node without the confirmed block may answer the treasury's nonce there as 0 (ethrex does)
 // rather than refuse. Below what the gateway's own landed payout had taken there it is no answer: the cursor path fails
 // open, warned once and named, instead of reading it as "no outside transaction took the cursor's nonce".
 func TestAnAnswerBelowTheGatewaysOwnLandedNoncesIsNoAnswer(t *testing.T) {

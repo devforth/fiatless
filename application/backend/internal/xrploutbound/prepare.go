@@ -193,7 +193,7 @@ func holds(
 var ErrSweepStale = errors.New("the XRPL sweep no longer fits its deposit account")
 
 // The fence under the sequence lock: the deposit's live reading, as its claim recorded it, must keep its reserve once
-// the amount and the fee leave it (XRPL-06), since an owner count or a voted reserve can grow after planning.
+// the amount and the fee leave it, since an owner count or a voted reserve can grow after planning.
 func checkSweepFunds(tx *gorm.DB, execution Execution, feeDrops int64) error {
 	if feeDrops > execution.MaxFeeDrops {
 		return fmt.Errorf("%w: the fee of %d drops passes its ceiling of %d",

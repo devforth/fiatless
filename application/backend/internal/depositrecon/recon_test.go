@@ -352,7 +352,7 @@ func TestWalletsAreReadOnTheirScheduleAndNeverWhileTheirHistoryIsIncomplete(t *t
 	}
 }
 
-// R4: a wallet the node refuses waits 15 minutes before its retry, and the others are read and compared meanwhile.
+// A wallet the node refuses waits 15 minutes before its retry, and the others are read and compared meanwhile.
 func TestAWalletTheNodeRefusesHoldsBackNoOther(t *testing.T) {
 	f := seed(t)
 	f.scanThrough(t, 6)

@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// PAYOUT-FEE-ESTIMATE: the lane's fixed fee, and for a token the rent of the associated account the payout opens
+// The lane's fixed fee, and for a token the rent of the associated account the payout opens
 // when the destination has none, as the node answers it. A rent the node does not answer is no figure, never zero.
 func TestASolanaPayoutFeeIsItsFixedFeeAndTheRentOfAnAccountItOpens(t *testing.T) {
 	t.Parallel()

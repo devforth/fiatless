@@ -86,7 +86,8 @@ func Task(db *gorm.DB, networkID uuid.UUID, read Reader) tasks.Task {
 	}
 }
 
-const raiseCutSection = "UnrequestedArrivalsOpen"
+// The docs section a cut pass names.
+const raiseCutDoc = "https://devforth.github.io/fiatless/operate/alerts/deposits#unrequestedarrivalsopen"
 
 // Raises every unrequested arrival left without an incident, then reads the wallets due, records each reading against
 // the one before it, and compares every pair the scanner covers.
@@ -107,7 +108,7 @@ func run(ctx context.Context, db *gorm.DB, networkID uuid.UUID, read Reader, wal
 	raised := raiseArrivals(raising, db, networkID, walk)
 	if errors.Is(raised, errRaiseCut) && ctx.Err() == nil {
 		raised = fmt.Errorf("the unrequested-arrival pass did not finish inside half the cycle and the balance reads "+
-			"ran without it (see %q in docs/runbooks/lane-backlog-alerts.md): %w", raiseCutSection, raised)
+			"ran without it (see %s): %w", raiseCutDoc, raised)
 	}
 	stop()
 	if err := reconcile(ctx, db, networkID, read); err != nil || raised != nil {
@@ -780,8 +781,8 @@ func raiseArrivals(ctx context.Context, db *gorm.DB, networkID uuid.UUID, walk *
 	}
 	fixed := followBroken(fixing, db, networkID, broken)
 	if fixed != nil && errors.Is(fixing.Err(), context.DeadlineExceeded) {
-		fixed = fmt.Errorf("an incident counted in full did not finish inside half the pass (see %q in "+
-			"docs/runbooks/lane-backlog-alerts.md): %w", raiseCutSection, fixed)
+		fixed = fmt.Errorf("an incident counted in full did not finish inside half the pass (see %s): %w",
+			raiseCutDoc, fixed)
 	}
 	stop()
 	failed := []error{fixed}

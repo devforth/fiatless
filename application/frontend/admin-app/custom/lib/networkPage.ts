@@ -140,7 +140,7 @@ export type AttentionInput = {
   hrefs: { payout: (id: string) => string; payouts: string; cases: (tab: string) => string };
 };
 
-// The sweep lanes' code for a customer address whose key derives another address (owner, 11-26).
+// The sweep lanes' code for a customer address whose key derives another address.
 export const KEY_MISMATCH = "deposit_key_mismatch";
 
 const many = (count: number, one: string, more: string) => (count === 1 ? one : `${count} ${more}`);

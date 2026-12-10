@@ -147,7 +147,7 @@ const scannedHeight = 100_000
 const rewindMargin = 32
 
 // The first scanned height that proves absent an intent valid through 100,100: the block past its expiry, with the
-// deepest rewind above it (migration 146).
+// deepest rewind above it.
 const pastExpiry = 100_101 + rewindMargin
 
 func (f *fixture) seedCheckpoint(t *testing.T) {

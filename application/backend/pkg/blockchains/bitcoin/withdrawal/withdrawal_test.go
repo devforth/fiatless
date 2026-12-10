@@ -192,7 +192,7 @@ func TestNeverSignsALegacyCoin(t *testing.T) {
 	}
 }
 
-// The old BIP-49 form over the wallet's own key: no signing arm unlocks it any more (owner, 11-22).
+// The old BIP-49 form over the wallet's own key: no signing arm unlocks it any more.
 func TestNeverSignsANestedSegwitCoin(t *testing.T) {
 	priv := fixedPriv(1)
 	proc := NewWithdrawalProcessor(nil, kernel.BitcoinMainnet, address.P2TR)

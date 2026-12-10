@@ -327,7 +327,7 @@ func (c *metricsCollector) readUnswept(running chan struct{}) {
 }
 
 // A credit is handled once a sweep of its wallet and asset created after it confirmed has confirmed, or the planner later
-// found the wallet empty or below its minimum: unswept_deposit_credits (migration 180) keeps the ones that are not, so each
+// found the wallet empty or below its minimum: unswept_deposit_credits keeps the ones that are not, so each
 // asset's oldest is read by index. Bitcoin, which has no sweep policies, follows as its own arm.
 var unsweptDepositsQuery = `
 SELECT policy.blockchain_id::text AS network_id, policy.chain_asset_id::text AS asset_id,
@@ -346,7 +346,7 @@ SELECT bitcoin.*,` + unsweptAutoSweep("bitcoin.network_id::uuid") + `
   FROM (` + sqlfrag.BitcoinUnsweptDeposits + `) AS bitcoin
  LIMIT %d`
 
-// Off while a person has the network's Auto sweep off: DepositsNotSwept leaves that network out (S11).
+// Off while a person has the network's Auto sweep off: DepositsNotSwept leaves that network out.
 func unsweptAutoSweep(network string) string {
 	return `
        CASE WHEN EXISTS (SELECT 1 FROM chain_sweep_switches AS switch

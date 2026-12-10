@@ -39,7 +39,7 @@ func TestSolanaProvisionPublishesItsTokenCapabilityHonestly(t *testing.T) {
 			t.Fatalf("SOLANA_OUTBOUND_ENABLED is unset but withdrawal was advertised: "+
 				"native=%v spl=%v", native.WithdrawalEnabled, spl.WithdrawalEnabled)
 		}
-		// OPS-1: sweeping composes with no setting, and is advertised exactly as far as it composed.
+		// Sweeping composes with no setting, and is advertised exactly as far as it composed.
 		if composed := chain.sweepWorker != nil; native.SweepEnabled != composed || spl.SweepEnabled != composed {
 			t.Fatalf("sweeping composed=%t but advertised native=%v spl=%v", composed, native.SweepEnabled,
 				spl.SweepEnabled)
@@ -103,7 +103,7 @@ func TestTronProvisionPublishesItsTokenCapabilityHonestly(t *testing.T) {
 			t.Fatalf("TRON_OUTBOUND_ENABLED is unset but withdrawal was advertised: "+
 				"native=%v trc20=%v", native.WithdrawalEnabled, trc20.WithdrawalEnabled)
 		}
-		// OPS-1: sweeping composes with no setting, and is advertised exactly as far as it composed.
+		// Sweeping composes with no setting, and is advertised exactly as far as it composed.
 		if composed := chain.sweepWorker != nil; native.SweepEnabled != composed || trc20.SweepEnabled != composed {
 			t.Fatalf("sweeping composed=%t but advertised native=%v trc20=%v", composed, native.SweepEnabled,
 				trc20.SweepEnabled)

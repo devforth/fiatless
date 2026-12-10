@@ -11,7 +11,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// DES-161's bounds: a balance verdict holds a wallet as long as it had been still, but never past a week of quiet
+// A balance verdict holds a wallet as long as it had been still, but never past a week of quiet
 // periods. Both wallets have been still for 30 days; one verdict is 2 days old (held), the other 8 (read again).
 func TestABalanceVerdictHoldsAsLongAsTheWalletWasStillUpToAWeek(t *testing.T) {
 	t.Parallel()

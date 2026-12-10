@@ -380,15 +380,15 @@ func TestASlowRaisePassLeavesTheReadingsHalfTheCycle(t *testing.T) {
 		Row().Scan(&readings); scanErr != nil {
 		t.Fatal(scanErr)
 	}
-	cut := fmt.Sprintf("did not finish inside half the cycle and the balance reads ran without it (see %q in "+
-		"docs/runbooks/lane-backlog-alerts.md)", raiseCutSection)
+	cut := "did not finish inside half the cycle and the balance reads ran without it (see " + raiseCutDoc + ")"
 	if err == nil || !strings.Contains(err.Error(), cut) || view.readCalls != 1 || readings != 2 {
 		t.Fatalf("a cycle whose pass was held: %v, %d reads, %d readings recorded; want the pass's cut named with its "+
 			"runbook and both assets read and recorded", err, view.readCalls, readings)
 	}
 	runbook, readErr := os.ReadFile("../../../frontend/docs-site/operate/alerts/deposits.md")
-	if readErr != nil || !strings.Contains(string(runbook), "\n## "+raiseCutSection+" {#"+strings.ToLower(raiseCutSection)+"}\n") ||
+	_, anchor, _ := strings.Cut(raiseCutDoc, "#")
+	if readErr != nil || !strings.Contains(string(runbook), " {#"+anchor+"}\n") ||
 		!strings.Contains(strings.Join(strings.Fields(string(runbook)), " "), "did not finish inside half the cycle") {
-		t.Fatalf("the runbook's %s section does not explain a cut pass (%v)", raiseCutSection, readErr)
+		t.Fatalf("the runbook's %s section does not explain a cut pass (%v)", raiseCutDoc, readErr)
 	}
 }

@@ -15,7 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// SEND-ANYWAY-WHERE-HELD: the payout page's read of what holds a payout (admin-app src/api/withdrawals.ts HELD_BY_SQL), run
+// The payout page's read of what holds a payout (admin-app src/api/withdrawals.ts HELD_BY_SQL), run
 // as the console's own login, names the transfer and its incident exactly while the release door would release it:
 // nothing for a payout queued for any other reason, and nothing once released. The door's refusal stays.
 func TestTheConsoleNamesTheTransfersThatHoldAPayoutAsTheReleaseDoorReadsThem(t *testing.T) {

@@ -14,7 +14,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 )
 
-// R26-SCALE-TRACE-OPERATOR: once the runtime counts a block's trace failing twice in a row, the node is not asked for
+// Once the runtime counts a block's trace failing twice in a row, the node is not asked for
 // it again until a pause ends; the pause doubles to its ceiling, and an answer or the door's pass ends it.
 func TestAFailedTraceIsAskedAgainOnlyAfterItsPause(t *testing.T) {
 	fixture := newRPCSourceFixture(t)
@@ -104,7 +104,7 @@ func TestAFailedTraceIsAskedAgainOnlyAfterItsPause(t *testing.T) {
 	}
 }
 
-// R27-SCALE-PREFETCH: from the step's failed trace until a trace of the step's answers, a prefetch asks none. The blocks
+// From the step's failed trace until a trace of the step's answers, a prefetch asks none. The blocks
 // after an untraceable one may hold the same transaction, and asked ahead at once they take the node down at once.
 func TestAPrefetchAsksNoTraceWhileTheStepsFailedTraceIsUnanswered(t *testing.T) {
 	fixture := newRPCSourceFixture(t)

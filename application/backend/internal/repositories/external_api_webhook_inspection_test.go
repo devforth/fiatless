@@ -193,7 +193,7 @@ func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 		t.Fatal("the replay did not reach a delivered state")
 	}
 
-	// Owner 11-30: a delivered delivery is sent again too, as a new delivery of the same event.
+	// A delivered delivery is sent again too, as a new delivery of the same event.
 	again, againCreated, err := store.ReplayWebhookDelivery(t.Context(), replay.ID, "console-key")
 	if err != nil || !againCreated || again.ID == replay.ID || again.EventID != dead.EventID || again.Status != "pending" ||
 		again.ReplayedFromDeliveryID == nil || *again.ReplayedFromDeliveryID != replay.ID {

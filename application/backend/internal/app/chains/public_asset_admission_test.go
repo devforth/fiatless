@@ -348,7 +348,7 @@ func TestTheAdversarialAdmissionMatrixOnMainnet(t *testing.T) {
 				if capability.Standard == models.AssetStandardNative {
 					nativeDeposits = capability.DepositEnabled
 				}
-				// Sweeping composes with no setting (OPS-1); payouts only when asked for.
+				// Sweeping composes with no setting; payouts only when asked for.
 				if capability.WithdrawalEnabled {
 					t.Fatalf("mainnet %s advertised a payout lane its configuration did not compose: %#v",
 						chain.name, capability)
@@ -397,7 +397,7 @@ func TestSolanaAdvertisesSPLExactlyAsFarAsTheLaneReaches(t *testing.T) {
 	found := false
 	for _, capability := range chain.PublicAssetCapabilities() {
 		if capability.Standard == models.AssetStandardSolanaToken2022 {
-			t.Fatal("Solana advertised Token-2022 before R6 completed its profile")
+			t.Fatal("Solana advertised Token-2022 before its profile was complete")
 		}
 		if capability.Standard != models.AssetStandardSolanaSPL {
 			continue

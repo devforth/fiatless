@@ -65,7 +65,8 @@ schema, the deploy files and CI. Anything in it that lets someone:
 - **Request rates.** Fiatless limits no request rate itself; the operator
   enforces one in front of it.
 - **An operator's own host or configuration**, such as a seed on a shared
-  disk. The runbooks under `docs/runbooks` say how to deploy it safely.
+  disk. The operator docs' [hardening checklist](../application/frontend/docs-site/operate/security/index.md#hardening)
+  says how to deploy it safely.
 
 ## Dependencies
 

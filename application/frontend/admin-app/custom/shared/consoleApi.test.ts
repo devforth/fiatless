@@ -19,7 +19,7 @@ function backend(
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 
-// CONSOLE-11: one base under the cookie's path, never cached, a deadline on every call.
+// One base under the cookie's path, never cached, a deadline on every call.
 test("every call goes under /admin/api, uncached, with a deadline, and a POST sends JSON", async (t) => {
   const asked = backend(t, () => json(200, { ok: true }));
   assert.deepEqual(await consoleGet("/networks/status"), { ok: true });
@@ -42,7 +42,7 @@ test("every call goes under /admin/api, uncached, with a deadline, and a POST se
   );
 });
 
-// The W1 adapter's refusals (src/api/publicApi.ts refusalOf) and the console's own sentences read the same way here.
+// The adapter's refusals (src/api/publicApi.ts refusalOf) and the console's own sentences read the same way here.
 test("a refusal is one ConsoleError: the status, the backend's code, its words, and the body", async (t) => {
   let next = json(
     409,

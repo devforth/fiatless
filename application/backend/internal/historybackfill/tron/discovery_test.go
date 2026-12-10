@@ -233,7 +233,10 @@ func TestEveryTronscanFailureIsBackPressureNamingTheHost(t *testing.T) {
 	}))
 	t.Cleanup(hanging.Close)
 	// The error tronscan.Client returns when its own timeout fires: it reads as context.DeadlineExceeded.
-	_, timeout := (&http.Client{Timeout: 20 * time.Millisecond}).Get(hanging.URL)
+	answer, timeout := (&http.Client{Timeout: 20 * time.Millisecond}).Get(hanging.URL)
+	if answer != nil {
+		answer.Body.Close()
+	}
 	if !errors.Is(timeout, context.DeadlineExceeded) {
 		t.Fatalf("a client timeout reads as %v; this case no longer tests the trap it names", timeout)
 	}

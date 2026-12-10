@@ -170,7 +170,7 @@ func (c *bitcoinChain) network() models.BitcoinNetwork {
 	return models.BitcoinSignet
 }
 
-// Own addresses are P2TR and P2WPKH only (owner, 11-22).
+// Own addresses are P2TR and P2WPKH only.
 const bitcoinWalletAddressTypes = "p2tr, p2wpkh"
 
 func parseBitcoinAddressType(s string) (btc_address.BitcoinAddressType, error) {

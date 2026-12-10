@@ -317,7 +317,7 @@ func (skippedLane) QueueSessionsNow(context.Context, uuid.UUID) error { return e
 
 func (s skippedLane) SweepLaneSkipped() string { return string(s) }
 
-// CONSOLE-23: Auto sweep stays on while the network's payouts need it; with payouts off a person may turn it off.
+// Auto sweep stays on while the network's payouts need it; with payouts off a person may turn it off.
 func TestAutoSweepStaysOnWhilePayoutsNeedIt(t *testing.T) {
 	t.Parallel()
 	n := seedNetwork(t, testutil.NewPostgresDB(t), nile)
@@ -350,7 +350,7 @@ func TestAutoSweepStaysOnWhilePayoutsNeedIt(t *testing.T) {
 	}
 }
 
-// OPS-1: a lane left out for a reason is named on the network page, and Sweep now refuses it with that reason.
+// A lane left out for a reason is named on the network page, and Sweep now refuses it with that reason.
 func TestALaneLeftOutIsNamedAndSweepNowRefusesIt(t *testing.T) {
 	t.Parallel()
 	n := seedNetwork(t, testutil.NewPostgresDB(t), nile)
@@ -528,7 +528,7 @@ func TestTheSweepListShowsEachMoveAndWhatItWaitsOn(t *testing.T) {
 	})
 }
 
-// Failed internal moves stay (owner, 11-26), so a network's list and its last sweep read by index: past none of them.
+// Failed internal moves stay, so a network's list and its last sweep read by index: past none of them.
 func TestTheSweepListAndTheLastSweepReadByIndexPastFailedMoves(t *testing.T) {
 	t.Parallel()
 	const failed = 3000

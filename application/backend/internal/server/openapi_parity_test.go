@@ -57,7 +57,7 @@ type documentedOperation struct {
 }
 
 // Each route either router mounts is documented once, with its scopes; each documented operation is mounted on both
-// routers: no call is a mode's alone (owner, 11-23).
+// routers: no call is a mode's alone.
 func TestRuntimeAndOpenAPIAgree(t *testing.T) {
 	documented := documentedOperations(t)
 	mounted := map[config.Mode]map[string]string{}

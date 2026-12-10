@@ -20,7 +20,7 @@ import (
 )
 
 // A point-in-time restore forgets the payouts sent and the deposit addresses handed out after its point; the chain
-// keeps them. While a recovery is open (migration 106) no payout or sweep is claimed and no address handed out.
+// keeps them. While a recovery is open no payout or sweep is claimed and no address handed out.
 
 const (
 	RecoveryCauseDeclared        = "declared"

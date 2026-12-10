@@ -285,7 +285,7 @@ func (s *Store) SettleNext(ctx context.Context, owner string) error {
 	if s == nil || s.lane == nil {
 		return ErrInvalidStore
 	}
-	// A payout says confirming from its inclusion until it settles at the depth (owner default 12-02, as Tron's).
+	// A payout says confirming from its inclusion until it settles at the depth, as Tron's does.
 	if err := s.lane.LinkIncluded(ctx); err != nil {
 		return err
 	}

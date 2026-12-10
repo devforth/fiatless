@@ -277,7 +277,7 @@ func (w *Worker) tokenFeeLimit(ctx context.Context, execution Execution) (int64,
 				"asset_id", asset, "fee_limit_sun", feeLimit, "limit_sun", limit,
 				"energy_price_sun", prices.EnergyPerUnit, "next_step", "they go out once the price falls; to send "+
 					"meanwhile, raise TRON_OUTBOUND_FEE_LIMIT_SUN to at least fee_limit_sun, then recreate the api "+
-					"with the new environment (PayoutsOverTheFeeLimit in docs/runbooks/lane-backlog-alerts.md)")
+					"with the new environment (https://devforth.github.io/fiatless/operate/alerts/payouts#payoutsoverthefeelimit)")
 		}
 		err := w.deferClaim(ctx, execution.Lease, outbound.FeeAboveLimitCode)
 		// The token's other due payouts need as much: they wait, so the payouts behind them go first.

@@ -54,7 +54,7 @@ test("a secret file that cannot be used is named, never its path or value", (t) 
   const dir = directory(t);
   const unreadable = file(dir, "unreadable", "hunter2");
   chmodSync(unreadable, 0);
-  // R19B SC-3: reading a FIFO blocks startup for good; a device or a huge file reads without end.
+  // Reading a FIFO blocks startup for good; a device or a huge file reads without end.
   const fifo = path.join(dir, "fifo");
   execFileSync("mkfifo", [fifo]);
   const cases: [Record<string, string>, RegExp][] = [

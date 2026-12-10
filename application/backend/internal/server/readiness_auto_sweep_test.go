@@ -32,7 +32,7 @@ type stubOpener bool
 func (stubOpener) QueueSessionsNow(context.Context, uuid.UUID) error { return nil }
 func (o stubOpener) PayoutsNeedAutoSweep() bool                      { return bool(o) }
 
-// CONSOLE-24: the switch refuses to go off while payouts run, so only a network whose Auto sweep was off before they
+// The switch refuses to go off while payouts run, so only a network whose Auto sweep was off before they
 // were turned on is named, in plain words, and traffic is not withheld.
 func TestReadinessNamesPayoutsWithAutoSweepOff(t *testing.T) {
 	ownerDB := testutil.NewPostgresDB(t)

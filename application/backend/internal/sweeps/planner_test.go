@@ -125,7 +125,7 @@ func TestAPassQueuesEachFamilysRows(t *testing.T) {
 			}
 			topUps := rowsFrom(rows, uuid.Nil, "gas_top_up")
 			if seed.name == "solana" {
-				// The treasury pays the fee and any rent in the same transaction: no top-up (SOL-09).
+				// The treasury pays the fee and any rent in the same transaction: no top-up.
 				if len(topUps) != 0 || sweeps[0].After != nil {
 					t.Fatalf("solana: a token sweep needs no top-up, yet %+v", rows)
 				}

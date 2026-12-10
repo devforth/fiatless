@@ -10,7 +10,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// PAYOUT-FEE-ESTIMATE: every XRPL payout signs the lane's fixed fee in drops, issued currency or XRP.
+// Every XRPL payout signs the lane's fixed fee in drops, issued currency or XRP.
 func TestAnXRPLPayoutFeeIsTheLanesFixedFee(t *testing.T) {
 	t.Parallel()
 	network := uuid.New()

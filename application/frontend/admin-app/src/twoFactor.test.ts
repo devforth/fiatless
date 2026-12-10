@@ -402,7 +402,7 @@ const newSecret = () => {
 };
 
 const PASSWORD = "Correct-Horse-7-Battery";
-// SC-6: the password an account chooses in place of the first one, printed to the log or set in the environment.
+// The password an account chooses in place of the first one, printed to the log or set in the environment.
 const OWN_PASSWORD = "Own-Horse-9-Staple";
 let passwordHash: Promise<string> | null = null;
 
@@ -514,7 +514,7 @@ test("no account may skip setting up a factor", async () => {
   ]);
 });
 
-// SC-6: the printed password only sets the account's own; the sign-in with that one sets up the authenticator.
+// The printed password only sets the account's own; the sign-in with that one sets up the authenticator.
 test("the bootstrap security admin sets its own password at its first sign-in, then sets up a factor at the next", async () => {
   const created: Row[] = [];
   const password = randomBytes(12).toString("hex");
@@ -1588,7 +1588,7 @@ test("a code signs in once: the same code, or an earlier step's, is refused unti
   assert.equal(again.body.error, REPLAYED_CODE);
 });
 
-// Round 30 R30-SECACC-01: an enrolment begun while the account had no factor replaced the one its owner set up.
+// An enrolment begun while the account had no factor replaced the one its owner set up.
 test("an enrolment begun before the owner enrolled is refused, and a new password ends a sign-in at its second step", async (t) => {
   const { AUTH } = await harness();
   const start = (Math.floor(Date.now() / 30_000) + 1) * 30_000 + 12_000;
@@ -1724,7 +1724,7 @@ test("a password set by anyone since the first sign-in ends it, and an account w
   assert.ok(plain.cookies.get(PENDING) && !plain.cookies.has(FIRST));
 });
 
-// FIRST-PASSWORD: the printed password signs in for its day only; past it, neither a new sign-in nor a set-password page
+// The printed password signs in for its day only; past it, neither a new sign-in nor a set-password page
 // opened before it takes it, and the account keeps its flag for the next start to print a new one.
 test("a printed first password that expired unused signs in no more, and a set begun before its end is refused", async () => {
   const { AUTH, PENDING, FIRST } = await harness();

@@ -15,7 +15,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// PAYOUT-FEE-ESTIMATE: the node runs the transfer from the treasury, and its gas pays the head's base fee plus the
+// The node runs the transfer from the treasury, and its gas pays the head's base fee plus the
 // policy's tip, as the send prices it; a token's transfer goes to its contract. A refusal is no figure, never zero.
 func TestAnEVMPayoutFeeIsItsGasAtTheBaseFeeAndThePolicysTip(t *testing.T) {
 	t.Parallel()

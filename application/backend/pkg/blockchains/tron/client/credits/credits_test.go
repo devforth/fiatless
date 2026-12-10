@@ -16,7 +16,7 @@ var keylessRefusal = status.Error(codes.Unavailable, "unexpected HTTP status cod
 	"exceeded the allowed_credit(300 credits/s), and the query server is suspended for 5 s\\n\"")
 
 // The owner's run of a key limited to 500 credits a second, 2026-12-03.
-var keyedRefusal = errors.New("HTTP 429: The user exceeds the frequency limit(500), and the query server is suspended " +
+var errKeyedRefusal = errors.New("HTTP 429: The user exceeds the frequency limit(500), and the query server is suspended " +
 	"for 30 s")
 
 func TestARefusalNamesItsLimitAndSuspension(t *testing.T) {
@@ -26,7 +26,7 @@ func TestARefusalNamesItsLimitAndSuspension(t *testing.T) {
 		suspended time.Duration
 	}{
 		{keylessRefusal, 300, 5 * time.Second},
-		{keyedRefusal, 500, 30 * time.Second},
+		{errKeyedRefusal, 500, 30 * time.Second},
 	} {
 		refusal, ok := ParseRefusal(test.err)
 		if !ok || refusal.Limit != test.limit || refusal.Suspended != test.suspended || refusal.Daily {
@@ -143,7 +143,7 @@ func TestANamedSuspensionHoldsEveryCallInEitherMode(t *testing.T) {
 		pacer, clock, _ := pacerAt(t)
 		pacer.SetPlan(cheap, 500)
 		start := clock.now
-		pacer.Observe(HeadMethod, keyedRefusal)
+		pacer.Observe(HeadMethod, errKeyedRefusal)
 		if err := pacer.Wait(Reserve(context.Background()), "/protocol.Wallet/BroadcastTransaction"); err != nil {
 			t.Fatal(err)
 		}
@@ -179,7 +179,7 @@ func TestOnlyARefusalThatSettlesThePlanIsPassedOn(t *testing.T) {
 	pacer, _, _ := pacerAt(t)
 	var told []Refusal
 	pacer.OnRefusal(func(_ string, refusal Refusal) { told = append(told, refusal) })
-	pacer.Observe(HeadMethod, keyedRefusal)
+	pacer.Observe(HeadMethod, errKeyedRefusal)
 	pacer.Observe(LogsMethod, keylessRefusal)
 	pacer.Observe(BlockInfosMethod, status.Error(codes.DeadlineExceeded, "context deadline exceeded"))
 	if len(told) != 0 {

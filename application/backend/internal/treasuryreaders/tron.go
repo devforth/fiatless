@@ -77,8 +77,8 @@ func TronTaskName(networkID uuid.UUID) string {
 
 func (r *Tron) Task() tasks.Task { return task(TronTaskName(r.networkID), r.Run) }
 
-// TRX the node answers at a block is kept on that read once the scanner holds the block, as EVM's balance is (owner,
-// 11-24); a token read counts only when the next tick's read agrees, and the pair waits until the scanner holds its
+// TRX the node answers at a block is kept on that read once the scanner holds the block, as EVM's balance is; a
+// token read counts only when the next tick's read agrees, and the pair waits until the scanner holds its
 // window, no new read taken meanwhile.
 func (r *Tron) Run(ctx context.Context) error {
 	r.mu.Lock()

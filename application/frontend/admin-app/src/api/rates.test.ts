@@ -312,8 +312,8 @@ test("the USD prices table takes the backend's price and status, counts the sour
     },
   ];
   const rows = priceRows(listing, rates, NOW);
-  // RATES-ALL-STALE: an expired price shows its newest counting-eligible trade and that trade's age, under "Stale".
-  // USDX has no asset on a network that runs here, so the backend quotes it no price, and it is not listed (owner 11-26).
+  // An expired price shows its newest counting-eligible trade and that trade's age, under "Stale".
+  // USDX has no asset on a network that runs here, so the backend quotes it no price, and it is not listed.
   assert.deepEqual(
     rows.map((row) => [row.symbol, row.name, row.status, row.word, row.sources, row.price, row.updated]),
     [

@@ -103,7 +103,7 @@ func TestRealMainnetHeadersAcrossARetargetMeetTheCheckpoint(t *testing.T) {
 	requireUnproven(t, err, "not mainnet's checkpoint block")
 }
 
-// Round 30 sec-node N-02: the anchor provisioning stores came from an unproven Header, and each block was held only to
+// The anchor provisioning stores came from an unproven Header, and each block was held only to
 // the parent the node served, so mainnet's own 2009 genesis claimed as the anchor and block 1 at a modern height read as
 // a proven block. Both are now held to the checkpoint's work, and the anchor proves itself before it is kept.
 func TestAnAnchorFromTheNodeCannotLetMainnetReadA2009BlockAtAModernHeight(t *testing.T) {

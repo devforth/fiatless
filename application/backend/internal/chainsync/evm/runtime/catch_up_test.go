@@ -255,7 +255,7 @@ func TestABlockSlowerThanTheRunFailsItNamingTheRun(t *testing.T) {
 	if !errors.Is(err, scan.ErrStepInterrupted) ||
 		!strings.Contains(err.Error(), "no block finished inside the live scanner's 1s run on network eip155:1: ") ||
 		!strings.Contains(err.Error(), "together well inside that, each well under 700ms to keep pace") ||
-		!strings.Contains(err.Error(), "canonical-evm-runtime-provisioning.md section 5A") {
+		!strings.Contains(err.Error(), "(see https://devforth.github.io/fiatless/operate/connect/evm-nodes#waiting-on-the-node)") {
 		t.Fatalf("a block slower than its run: %v", err)
 	}
 	checkpoint := loadRuntimeCheckpoint(t, db, blockchainID)

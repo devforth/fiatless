@@ -487,7 +487,7 @@ test("the audit builders name the target and produce rows in the console namespa
   assert.equal(buildConsoleAuditRow(enable as never).action, "admin_console.assets.enable");
 });
 
-// Round 30 F11: these doors audited the raw body before the backend validated it, so a credential stayed in the trail.
+// These doors audited the raw body before the backend validated it, so a credential stayed in the trail.
 test("an asset door's audit keeps only the backend's fields, each of its type, so no credential a body carries is kept", () => {
   const rowOf = (entry: unknown) =>
     JSON.stringify(buildConsoleAuditRow(entry as never, "00000000-0000-4000-8000-000000000001"));

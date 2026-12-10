@@ -17,7 +17,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
-// Codex A-02: idempotency keys were unique across calls, so a key that may only create addresses could take a
+// Idempotency keys were unique across calls, so a key that may only create addresses could take a
 // payout's key first, and the payout answered 409. A key is now one call's.
 func TestAnAddressKeyCannotTakeAPayoutsIdempotencyKey(t *testing.T) {
 	t.Parallel()

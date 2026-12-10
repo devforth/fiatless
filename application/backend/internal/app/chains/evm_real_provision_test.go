@@ -291,7 +291,7 @@ func TestEVMProvisionPublishesItsERC20CapabilityHonestly(t *testing.T) {
 		t.Fatalf("no outbound policy was configured but withdrawal was advertised: "+
 			"native=%v erc20=%v", native.WithdrawalEnabled, erc20.WithdrawalEnabled)
 	}
-	// OPS-1: sweeping composes with no setting, and is advertised exactly as far as it composed.
+	// Sweeping composes with no setting, and is advertised exactly as far as it composed.
 	if _, composed := chain.sweepNetworkIDs[networkID]; native.SweepEnabled != composed || erc20.SweepEnabled != composed {
 		t.Fatalf("sweeping composed=%t but advertised native=%v erc20=%v", composed, native.SweepEnabled,
 			erc20.SweepEnabled)

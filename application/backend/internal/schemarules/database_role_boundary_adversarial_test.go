@@ -21,7 +21,7 @@ func TestNoRoleInheritsPrivilegeOnFutureObjects(t *testing.T) {
 		t.Fatal(err)
 	}
 	if retainedPublicDatabaseACLs != 0 {
-		t.Fatalf("migration 24 retained %d PUBLIC database ACLs", retainedPublicDatabaseACLs)
+		t.Fatalf("the role bootstrap retained %d PUBLIC database ACLs", retainedPublicDatabaseACLs)
 	}
 
 	var unsafeDefaults int64
@@ -40,7 +40,7 @@ func TestNoRoleInheritsPrivilegeOnFutureObjects(t *testing.T) {
 		t.Fatal(err)
 	}
 	if unsafeDefaults != 0 {
-		t.Fatalf("migration 24 retained %d unsafe public-schema default ACL grants", unsafeDefaults)
+		t.Fatalf("the role bootstrap retained %d unsafe public-schema default ACL grants", unsafeDefaults)
 	}
 
 	for _, statement := range []string{

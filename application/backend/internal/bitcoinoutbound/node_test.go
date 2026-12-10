@@ -53,7 +53,7 @@ func TestSendErrorClassification(t *testing.T) {
 	}
 }
 
-// Round 30 Codex C-05: the answers were mapped by count alone, so an answer as long as the question that repeated or
+// The answers were mapped by count alone, so an answer as long as the question that repeated or
 // left out an outpoint read as a mempool spending none of the coins asked about.
 func TestTheMempoolReadingMapsEachOutpointToItsOwnAnswer(t *testing.T) {
 	t.Parallel()

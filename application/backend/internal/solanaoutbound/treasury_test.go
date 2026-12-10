@@ -219,7 +219,7 @@ func TestAnIdleSolanaCycleAsksTheNodeNothing(t *testing.T) {
 	}
 }
 
-// Codex R08: the rent minimums were read only with a payout due, so an idle lane held mainnet's in the treasury
+// The rent minimums were read only with a payout due, so an idle lane held mainnet's in the treasury
 // figure for its whole uptime. Its first cycle reads them, a payout due or not.
 func TestAnIdleLaneTakesTheRentMinimumsTheNodeAnswers(t *testing.T) {
 	f := newNetworkFixture(t)
@@ -404,7 +404,7 @@ func TestBothLanesPayTheSolanaBaseFee(t *testing.T) {
 	}
 }
 
-// D-SOL-3 (SOL-24): devnet's minimums fell to 650,240 and 1,488,440; the payable figure takes the node's answer.
+// Devnet's minimums fell to 650,240 and 1,488,440; the payable figure takes the node's answer.
 func TestThePayoutCeilingTakesTheRentMinimumsTheNodeLastAnswered(t *testing.T) {
 	f := newFixture(t)
 	treasury := fundedTreasury

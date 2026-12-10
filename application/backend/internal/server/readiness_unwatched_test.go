@@ -33,13 +33,13 @@ func TestReadinessNamesANetworkTheDatabaseScannedThatNothingHereWatches(t *testi
 
 		want := fmt.Sprintf("failed: %sRestored one TESTNET (%s), Restored two TESTNET (%s); configure each and "+
 			"recreate the api with the new environment, or retire it -- see "+
-			"docs/runbooks/production-deploy-and-rollback.md#a-network-nothing-runs",
+			"https://devforth.github.io/fiatless/operate/install/deploy#a-network-nothing-runs",
 			unwatchedSentence, first, second)
 		detail := requireOnlyChainsFailed(t, router)
 		if detail != want {
 			t.Fatalf("chains check = %q, want %q", detail, want)
 		}
-		assertRunbookResolves(t, "the chains check", regexp.MustCompile(`docs/runbooks/\S+`).FindString(detail))
+		assertRunbookResolves(t, "the chains check", regexp.MustCompile(regexp.QuoteMeta(docsSiteURL)+`\S+`).FindString(detail))
 		// ReplicaNotReady reads this gauge.
 		probe := newReadinessProbe(&app.App{Repositories: repositories.NewRepositories(runtimeDB), Scheduler: scheduler})
 		requireGauge(t, renderAsRuntime(t, ownerDB, probe), "fiatless_ready", 0, 0)

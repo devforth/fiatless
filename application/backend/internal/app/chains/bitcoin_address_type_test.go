@@ -37,7 +37,7 @@ func TestBitcoinRefusesP2PKHAsItsOwnAddressTypeByName(t *testing.T) {
 	}
 }
 
-// Own addresses are P2TR and P2WPKH only (owner, 11-22): a P2SH install stops at start, before it writes a custody root.
+// Own addresses are P2TR and P2WPKH only: a P2SH install stops at start, before it writes a custody root.
 func TestBitcoinRefusesP2SHAsItsOwnAddressTypeAtStart(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)

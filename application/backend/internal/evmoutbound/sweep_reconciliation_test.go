@@ -66,7 +66,7 @@ func TestAnEvictedSweepIsSentAgainByteForByte(t *testing.T) {
 	}
 }
 
-// ATTACK S3 (4): a gap fill is the treasury's alone, signed with its key; the sweep instance holds none, so it leaves
+// A gap fill is the treasury's alone, signed with its key; the sweep instance holds none, so it leaves
 // a requested fill to the treasury instance and its reconciliation goes on.
 func TestTheSweepInstanceLeavesGapFillsToTheTreasury(t *testing.T) {
 	t.Parallel()

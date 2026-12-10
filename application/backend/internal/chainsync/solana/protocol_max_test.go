@@ -138,7 +138,7 @@ func readAsTheScannerDoes(t *testing.T, source *RPCSource, slot uint64) ([]scan.
 	return kept, peak - min(peak, base), err
 }
 
-// Round 23's residual S1: Agave renders every token account a transaction names, so a block of the cheapest
+// Agave renders every token account a transaction names, so a block of the cheapest
 // transactions loading 96 accounts each runs to gigabytes; read a transaction at a time it is read whole, in
 // memory that grows with what the scanner keeps, never with the answer. FIATLESS_SOLANA_PROTOCOL_MAX=1 reads
 // the protocol's maximum; by default a sixteenth of it, projected.
@@ -176,7 +176,7 @@ func TestABlockAtTheProtocolsMaximumIsReadInsideTheRun(t *testing.T) {
 		if limit := uint64(count)*6<<10 + 8<<20; grown > limit {
 			t.Errorf("the live heap grew %d MiB, past %d MiB: the answer, not what is kept, is held", grown>>20, limit>>20)
 		}
-		// N-01: the scanner keeps a block's transactions and effects up to the source's foreground budget.
+		// The scanner keeps a block's transactions and effects up to the source's foreground budget.
 		weight := 0
 		for _, decoded := range kept {
 			weight++

@@ -246,7 +246,7 @@ func TestReadinessAnswersFromRealState(t *testing.T) {
 		}
 		detail := checkDetail(report, "money_lanes")
 		if !strings.Contains(detail, "1 checkpoint(s) halted: metrics scrape test (reorg deeper than policy)") ||
-			!strings.Contains(detail, "halted-chain-recovery.md") {
+			!strings.Contains(detail, "— see https://devforth.github.io/fiatless/operate/incidents/halted-scanner") {
 			t.Fatalf("money_lanes did not name the halted network, its reason and the runbook: %q", detail)
 		}
 		if !strings.Contains(detail, "oldest scanner checkpoint") {

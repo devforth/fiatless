@@ -302,7 +302,7 @@ func nameHeldAbsence(withdrawalID uuid.UUID, reason error) {
 	if errors.Is(reason, ErrTronscanHoldsTheSend) {
 		applog.L().Warn("an expired Tron payout the node's blocks show absent is held by Tronscan: it may have paid, "+
 			"so it is not signed again and its holds stay; check that TRON_NODE_ADDRESS serves full blocks "+
-			"(docs/runbooks/lane-backlog-alerts.md)", "withdrawal_id", withdrawalID, "reason", reason)
+			"(https://devforth.github.io/fiatless/operate/alerts/payouts#payoutnotonchain)", "withdrawal_id", withdrawalID, "reason", reason)
 		return
 	}
 	applog.L().Info("an expired Tron payout waits for Tronscan to show its send absent before it is signed again",

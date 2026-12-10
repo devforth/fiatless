@@ -113,7 +113,7 @@ func (n *cappedNode) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 	_, _ = w.Write(answer)
 }
 
-// D2 (nile2, 2026-11-17): under api.devnet.solana.com's getBlock cap the scanner made no clean cycle in about 240 and
+// Under api.devnet.solana.com's getBlock cap the scanner made no clean cycle in about 240 and
 // advanced 52 slots in 22 minutes: its head read queued behind the 8-deep prefetch or was refused, the client retried
 // inside the node's Retry-After, and any refusal failed the cycle. Through the real client at a rate above the cap, it
 // now reaches the head with every cycle clean and never calls inside a pause the node announced.
@@ -127,7 +127,7 @@ func TestTheScannerKeepsPaceUnderAPerMethodCapAndHonoursRetryAfter(t *testing.T)
 	node := &cappedNode{chain: chain, window: time.Second, allowed: 6, opened: time.Now()}
 	server := httptest.NewServer(node)
 	t.Cleanup(server.Close)
-	// Above the cap, as nile2 ran it (3.5/s against 0.6/s).
+	// Above the cap (3.5/s against 0.6/s).
 	bundle, err := solanaruntime.New(db, solanaclient.NewRPC(server.URL, 20), solanaruntime.Network{
 		BlockchainID: blockchainID, Reference: solanaruntime.DevnetReference,
 	}, testConfig("solana-cap-test"))

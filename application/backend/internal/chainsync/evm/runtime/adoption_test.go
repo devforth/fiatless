@@ -38,7 +38,7 @@ func (h *listHasher) Update(key, value []byte) error {
 
 func (h *listHasher) Hash() common.Hash {
 	var out common.Hash
-	h.state.Read(out[:])
+	_, _ = h.state.Read(out[:])
 	return out
 }
 

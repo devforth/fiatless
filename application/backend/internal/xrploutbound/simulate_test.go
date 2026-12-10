@@ -96,7 +96,7 @@ func TestTheNodesDryRunDecidesEveryXRPLPayoutBeforeItIsSigned(t *testing.T) {
 	}
 }
 
-// Re-acceptance X1: 0.5 XRP to an address with no account zeroed XRP's ready to pay out. A refusal for the destination's
+// 0.5 XRP to an address with no account zeroed XRP's ready to pay out. A refusal for the destination's
 // sake fails that payout alone, says what to change, and leaves the asset payable.
 func TestADryRunRefusedForItsDestinationFailsThatPayoutAlone(t *testing.T) {
 	t.Parallel()

@@ -37,7 +37,7 @@ const ContractUnreadable = "tron_contract_unreadable"
 // The scanner's named wait on a node that answers a block past the client's receive limit.
 const NodeResponseTooLarge = "tron_node_response_too_large"
 
-// The scanner's named waits on lists the block's header does not carry (TRON-39); only txTrieRoot binds them, and
+// The scanner's named waits on lists the block's header does not carry; only txTrieRoot binds them, and
 // its merkle root is not recomputed here.
 const (
 	// An info for a transaction the block does not list: the body may have lost a landed transaction.

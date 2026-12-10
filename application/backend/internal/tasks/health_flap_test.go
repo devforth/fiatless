@@ -156,7 +156,7 @@ func TestAContendedRunNeitherClearsNorExtendsTheFailureStreak(t *testing.T) {
 	}
 }
 
-// R26-SCALE-TRACE-OPERATOR: a run that waits out its lane's pause asked nothing, so a lane retrying what failed counts
+// A run that waits out its lane's pause asked nothing, so a lane retrying what failed counts
 // one failure per try, not one per cycle, and logs the wait without paging.
 func TestABackedOffRunHeartBeatsWithoutAddingAFailure(t *testing.T) {
 	runtimeDB := runtimeHandle(t, testutil.NewPostgresDB(t))

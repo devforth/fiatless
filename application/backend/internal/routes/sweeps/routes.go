@@ -286,7 +286,7 @@ func (h *Handler) SetNetworkSwitch(w http.ResponseWriter, r *http.Request) error
 		return apperr.E(apperr.Internal, "sweep control plane is unavailable", nil)
 	}
 	operator := "operator:" + principal.KeyID()
-	// CONSOLE-23: the treasury such payouts spend fills only by this lane's sweeps.
+	// The treasury such payouts spend fills only by this lane's sweeps.
 	if opener, _ := h.lane(networkID); payload.Enabled != nil && !*payload.Enabled && PayoutsNeedAutoSweep(opener) {
 		return refuse(w, r, reasonPayoutsNeedSweep, "this network's payouts spend only its treasury, which "+
 			"only its sweeps fill: with Auto sweep off every payout would fail while deposits stay unswept. "+

@@ -56,7 +56,7 @@ export default {
         { value: "open", label: "Open" },
         { value: "credited", label: "Credited" },
         { value: "resolved", label: "Resolved" },
-        // A credit reversed because a chain effect posted the same movement (migration 158): closed.
+        // A credit reversed because a chain effect posted the same movement: closed.
         { value: "superseded", label: "Closed" },
       ],
     },

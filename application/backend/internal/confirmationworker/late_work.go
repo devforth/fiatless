@@ -17,7 +17,7 @@ import (
 )
 
 // Late work: a link, a naming, a late event or a gate can give a confirmed transaction something to post; nothing else
-// revisits it. Each writing transaction queues what it touched (migrations 120 and 141), so the late claims read the
+// revisits it. Each writing transaction queues what it touched, so the late claims read the
 // queue, oldest first, never the network's history.
 
 const (

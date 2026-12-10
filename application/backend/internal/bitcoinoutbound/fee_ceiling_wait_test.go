@@ -45,7 +45,7 @@ func TestAPayoutHeldByTheFeeCeilingNamesItAndGoesOnceItFits(t *testing.T) {
 	}
 }
 
-// Round 30 merge [8]: the ceiling's name overwrote a scheduled retry's reason and its clearing left none, so the payout
+// The ceiling's name overwrote a scheduled retry's reason and its clearing left none, so the payout
 // read waiting_reason null after the episode. The ceiling now names only a payout that names nothing else.
 func TestARetryScheduledPayoutKeepsItsReasonThroughAFeeCeilingEpisode(t *testing.T) {
 	t.Parallel()

@@ -255,7 +255,7 @@ func (r *headCountingRPC) GetBlockWithOpts(
 	return r.fakeRPC.GetBlockWithOpts(ctx, slot, opts)
 }
 
-// D-SOL-1: the head is the latest blockhash's block, one call that spends nothing of a provider's getBlock cap.
+// The head is the latest blockhash's block, one call that spends nothing of a provider's getBlock cap.
 func TestHeadsAreTheLatestBlockhashsBlockInOneCall(t *testing.T) {
 	rpc := &headCountingRPC{fakeRPC: &fakeRPC{
 		slot: 105,

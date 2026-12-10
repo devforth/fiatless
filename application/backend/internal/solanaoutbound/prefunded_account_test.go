@@ -147,7 +147,7 @@ func (f *fixture) signToAFundedAddress(t *testing.T, read treasuryNode) string {
 	return f.scalar(t, `SELECT tx_hash FROM signed_transaction_intents WHERE withdrawal_id = ?`, f.withdrawalID)
 }
 
-// Round 24 (R24-SOL-RENT-EMPTIED): after the read, the recipient opens and closes its own account in one transaction,
+// After the read, the recipient opens and closes its own account in one transaction,
 // emptying the address, so CreateIdempotent charges the whole minimum; a prefund left alone charges the rest or none.
 func TestAPayoutToAPrefundedAddressPostsWhateverItsTransactionCharged(t *testing.T) {
 	charged := "confirmed/-: - holds=account_rent:consumed,network_fee:consumed,principal:consumed " +

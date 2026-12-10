@@ -14,7 +14,7 @@ var internalAudience = regexp.MustCompile(`(?i)\bpilot\b|owner's open decisions|
 
 func TestOperatorDocsSpeakToOperators(t *testing.T) {
 	read := 0
-	for _, dir := range []string{"docs", "application/deploy", "application/frontend/docs-site", "README.md"} {
+	for _, dir := range []string{"application/deploy", "application/frontend/docs-site", "README.md"} {
 		err := filepath.WalkDir(filepath.Join(repositoryRoot, dir), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -45,6 +45,6 @@ func TestOperatorDocsSpeakToOperators(t *testing.T) {
 		}
 	}
 	if read < 20 {
-		t.Fatalf("read %d docs, want the runbooks, the deploy references and the docs site", read)
+		t.Fatalf("read %d docs, want the deploy references and the docs site", read)
 	}
 }

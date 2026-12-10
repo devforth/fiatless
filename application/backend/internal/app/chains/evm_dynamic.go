@@ -238,8 +238,8 @@ func admitDynamicSignerBindings(
 					reason := fmt.Errorf("%w: EVM blockchain %s signer binding differs from configured custody "+
 						"identity (%s): the stored binding is where this network's funds are and is never edited, so "+
 						"recreate the api with the seed and passphrase that derive it; see "+
-						"docs/runbooks/mainnet-launch-checklist.md section 4 (a dynamic network: "+
-						"canonical-evm-runtime-provisioning.md section 2A)",
+						"https://devforth.github.io/fiatless/operate/install/launch-checklist#bind-treasuries (a dynamic network: "+
+						"https://devforth.github.io/fiatless/operate/connect/evm-nodes#add-a-network)",
 						provisioning.ErrSignerBindingMismatch, item.runtime.blockchainID, strings.Join(drift, "; "))
 					if err := provisioning.CheckEVMAddress(binding.MainAddress); err != nil {
 						reason = provisioning.MistypedBinding(item.runtime.blockchainID, err)
@@ -314,8 +314,8 @@ func validateWalletNamespace(tx *gorm.DB, item preparedDynamicEVM) error {
 	if main[0].Address != mainAddress {
 		return fmt.Errorf("EVM blockchain %s has a conflicting wallet custody namespace: its wallets were derived "+
 			"under main address %q, and signer profile %q derives %q; recreate the api with the seed and passphrase "+
-			"that derive the stored one; see docs/runbooks/mainnet-launch-checklist.md section 4 (a dynamic network: "+
-			"canonical-evm-runtime-provisioning.md section 2A)",
+			"that derive the stored one; see https://devforth.github.io/fiatless/operate/install/launch-checklist#bind-treasuries "+
+			"(a dynamic network: https://devforth.github.io/fiatless/operate/connect/evm-nodes#add-a-network)",
 			blockchainID, main[0].Address, item.runtime.signer.id, mainAddress)
 	}
 	if main[0].DerivationPath != mainPath {

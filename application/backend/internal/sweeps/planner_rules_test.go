@@ -25,7 +25,7 @@ func (f *plannerFixture) live(t *testing.T, kind, column, address string) int64 
 		AND status IN ('queued', 'signing', 'broadcast', 'confirming')`, f.network, kind, address)
 }
 
-// ATTACK S2: two passes over one address, the winner's rows held uncommitted while the loser writes behind them. The
+// Two passes over one address, the winner's rows held uncommitted while the loser writes behind them. The
 // loser's top-up never commits without its sweep, so the address holds one live sweep and at most the winner's top-up.
 func TestAPlanningRaceLeavesOneLiveSweepAndNoLoneTopUp(t *testing.T) {
 	t.Parallel()
@@ -75,8 +75,8 @@ func TestAPlanningRaceLeavesOneLiveSweepAndNoLoneTopUp(t *testing.T) {
 	}
 }
 
-// EVM-31: a token sweeps first, holding its address's native back while it is live; a token the address cannot sweep
-// (here the deposit refuses it) holds nothing back, so the requested native still sweeps (ATTACK S2).
+// A token sweeps first, holding its address's native back while it is live; a token the address cannot sweep
+// (here the deposit refuses it) holds nothing back, so the requested native still sweeps.
 func TestATokenSweepsFirstButNeverHoldsNativeBackForever(t *testing.T) {
 	t.Parallel()
 	for name, refused := range map[string]bool{"a plannable token goes first": false,
@@ -203,7 +203,7 @@ func TestATronTokenOverTheFeeCapOrRefusedIsAnswered(t *testing.T) {
 	}
 }
 
-// FRESH-ONLY: an address used before Fiatless, or not checked yet, is never planned, by a pass or by Sweep now, and its
+// An address used before Fiatless, or not checked yet, is never planned, by a pass or by Sweep now, and its
 // node is never asked; Sweep now says why.
 func TestTheFreshGateHoldsEveryPassAndSweepNowSaysWhy(t *testing.T) {
 	t.Parallel()
@@ -237,7 +237,7 @@ func TestTheFreshGateHoldsEveryPassAndSweepNowSaysWhy(t *testing.T) {
 	}
 }
 
-// DES-161: a wallet the planner found empty is not read again until news, here a changed policy and then a deposit.
+// A wallet the planner found empty is not read again until news, here a changed policy and then a deposit.
 func TestAStillWalletWaitsForNews(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -522,7 +522,7 @@ func TestARefusedRowNeverStopsAPass(t *testing.T) {
 	}
 }
 
-// MONEY-1: an asset sweeps while its policy row is enabled; a person's off keeps the row and plans nothing, by tick or
+// An asset sweeps while its policy row is enabled; a person's off keeps the row and plans nothing, by tick or
 // by Sweep now, until it is on again.
 func TestAPolicyRowSwitchedOffPlansNothing(t *testing.T) {
 	t.Parallel()
@@ -565,7 +565,7 @@ func (n switchingOffNode) BalanceAtCanonicalHash(ctx context.Context, address co
 	return n.plannerEVMNode.BalanceAtCanonicalHash(ctx, address, block)
 }
 
-// MONEY-1: the pass read the row on, then a person switched it off while the wallet was priced. The write holds the
+// The pass read the row on, then a person switched it off while the wallet was priced. The write holds the
 // row FOR SHARE and finds it off, so nothing is queued.
 func TestARowSwitchedOffWhileItsWalletIsPricedQueuesNothing(t *testing.T) {
 	t.Parallel()
@@ -612,7 +612,7 @@ func TestAnOffAfterThePassReadItsPoliciesPricesNothing(t *testing.T) {
 	}
 }
 
-// SWEEP-INTERVAL: auto sweep plans a network once per interval, and not at all while off; Sweep now passes both.
+// Auto sweep plans a network once per interval, and not at all while off; Sweep now passes both.
 func TestAnIntervalPacesAutoSweepButNotSweepNow(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -650,7 +650,7 @@ func TestAnIntervalPacesAutoSweepButNotSweepNow(t *testing.T) {
 	}
 }
 
-// A node that does not answer never sets a wallet aside (DES-01); a wallet that fails the same way of its own does, and
+// A node that does not answer never sets a wallet aside; a wallet that fails the same way of its own does, and
 // is then skipped unread.
 func TestOnlyAWalletsOwnRepeatedFailureSetsItAside(t *testing.T) {
 	t.Parallel()

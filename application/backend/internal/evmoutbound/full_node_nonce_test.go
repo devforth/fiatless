@@ -20,7 +20,7 @@ import (
 )
 
 // A geth-family full node keeps account state for its newest blocks only; BNB Chain's dataseed nodes answer "missing
-// trie node" from 127 blocks deep (evidence/round14/check/probes/state-depth-probe-2.log). This one keeps it at its
+// trie node" from 127 blocks deep. This one keeps it at its
 // head alone: the confirmed block with a count of one, never the block below the followed reorg depth.
 type fullStateNode struct {
 	*fakeOutboundNode
@@ -135,7 +135,7 @@ func requireSentAtOne(t *testing.T, fixture preparationFixture, withdrawalID uui
 	}
 }
 
-// (a) MC-1 on a full node: an outside treasury transaction is mined at nonce 0 before the network's first payout. The
+// (a) On a full node: an outside treasury transaction is mined at nonce 0 before the network's first payout. The
 // payouts wait unclaimed and named, spending no attempt, while the answer read at the confirmed block sinks below the
 // followed reorg depth, and go out at nonce 1 once it has; a node that cannot answer at the confirmed block holds the
 // network named too. The node is asked below the state it keeps on every tick the payouts wait.
@@ -178,7 +178,7 @@ func TestAMinedOutsideNonceOnAFullNodeWaitsNamedThenPaysOnceItsProofSinks(t *tes
 				})
 				requireHeldByDrift(t, fixture, withdrawalID, outside)
 			}
-			// Kept once, at the confirmed block; R8: it adopts nothing while a followed reorg can take that block.
+			// Kept once, at the confirmed block: it adopts nothing while a followed reorg can take that block.
 			if proofs := loadAddressProofs(t, fixture, 0); strings.Join(proofs, ",") != "2/1/1" {
 				t.Fatalf("proofs for nonce 0 %v, want the answer at the confirmed block 2", proofs)
 			}
@@ -204,9 +204,9 @@ func TestAMinedOutsideNonceOnAFullNodeWaitsNamedThenPaysOnceItsProofSinks(t *tes
 	}
 }
 
-// The round 14 check's attack (evidence/round14/check/attacks/evmnonce-fullnode-1.log): an outside treasury transaction
-// MINED at nonce 0 (pending and latest both 1, cursor 0) on a node without state at the proof block held the payout
-// for good, with no drift row, failing every tick. Now the network waits named, and pays once the chain moves on.
+// An outside treasury transaction MINED at nonce 0 (pending and latest both 1, cursor 0) on a node without state at
+// the proof block held the payout for good, with no drift row, failing every tick. Now the network waits named, and
+// pays once the chain moves on.
 func TestAMinedOutsideNonceOnAFullNodeIsAdopted(t *testing.T) {
 	t.Parallel()
 	fixture := seedPreparationFixture(t)
@@ -241,7 +241,7 @@ func TestAMinedOutsideNonceOnAFullNodeIsAdopted(t *testing.T) {
 	}
 }
 
-// The round 14 check's node: state everywhere but at the blocks pruned.
+// The attack's node: state everywhere but at the blocks pruned.
 type prunedStateNode struct {
 	*fakeOutboundNode
 	pruned map[common.Hash]bool
@@ -459,7 +459,7 @@ func TestTheTreasuryNonceStateNamesOnlyCanonicalBlocks(t *testing.T) {
 }
 
 // (b) The consumed-nonce door on a full node: the proof is read at the confirmed block and fails the payout only once
-// it has sunk below the followed reorg depth. Until then (R8) the door refuses, the schema neither replaces the
+// it has sunk below the followed reorg depth. Until then the door refuses, the schema neither replaces the
 // payout's nonce nor releases its holds, and the payout is not read again.
 func TestTheConsumedNonceDoorTakesItsProofOnAFullNode(t *testing.T) {
 	t.Parallel()
@@ -531,8 +531,8 @@ func fillSendsSince(t *testing.T, node *fakeOutboundNode, since int, hash string
 	return sends
 }
 
-// (c) MC-1's exit on a full node: a fill the node lost goes out again while the newest block shows its nonce empty,
-// and ends only once the proof read at the confirmed block has sunk below the followed reorg depth (R8: not on the
+// (c) The exit on a full node: a fill the node lost goes out again while the newest block shows its nonce empty,
+// and ends only once the proof read at the confirmed block has sunk below the followed reorg depth (not on the
 // tick after it is read). The node is never asked below the state it keeps.
 func TestAGapFillOnAFullNodeIsSentAgainUntilItsProofSinks(t *testing.T) {
 	t.Parallel()

@@ -58,7 +58,7 @@ func TestRestrictedEthereumClientDialPolicyErrorRedactsEndpoint(t *testing.T) {
 			t.Fatalf("dial-policy error leaked %q: %v", secret, err)
 		}
 	}
-	// L26-07: the stand-in says the URL is withheld, not a host an operator would think is misconfigured.
+	// The stand-in says the URL is withheld, not a host an operator would think is misconfigured.
 	if !strings.Contains(err.Error(), `"http://node-url-withheld.invalid"`) {
 		t.Fatalf("dial-policy error %v does not say the node URL is withheld", err)
 	}

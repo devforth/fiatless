@@ -9,7 +9,7 @@ export type DepositLifecycle = {
 
 const NOT_SWEPT = "Deposits are credited; it is not swept automatically.";
 
-// One plain text per failure code (HISTORY-FAILED WORDING); any other code shows the backend's own message.
+// One plain text per failure code; any other code shows the backend's own message.
 export const HISTORY_FAILURE_TEXT: Record<string, string> = {
   history_address_used_before: `Used before Fiatless: this address had activity on the network before Fiatless created it. ${NOT_SWEPT}`,
   history_evm_node_state_nonce_nonzero: `Used before Fiatless: this address has sent transactions, so its history cannot be proven. ${NOT_SWEPT}`,

@@ -13,7 +13,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// Every change that can give a confirmed transaction late work queues it in the writing transaction (migration 120):
+// Every change that can give a confirmed transaction late work queues it in the writing transaction:
 // the late claims read only the queue, so a change that queued nothing would leave its money unposted for good. Each
 // case reads the transaction once with nothing late (and drops it), then makes the one change.
 func TestEachChangeThatGivesAConfirmedTransactionLateWorkQueuesIt(t *testing.T) {

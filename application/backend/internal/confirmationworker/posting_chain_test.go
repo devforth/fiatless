@@ -50,7 +50,7 @@ func reversalChain(t *testing.T, db *gorm.DB, root uuid.UUID) []string {
 	return directions
 }
 
-// C-18: each reorg that takes a posted effect back, and each confirmation that posts it again, adds a link to its
+// Each reorg that takes a posted effect back, and each confirmation that posts it again, adds a link to its
 // reversal chain. With 32 such cycles behind it, the walk stopped at a fixed depth of 64 before it looked for a child,
 // and the scanner halted on the next rewind. Earlier cycles are written as the ledger writes them; the last one runs
 // through the live scanner and the confirmation lane.

@@ -55,7 +55,7 @@ func TestReadinessNamesWhatANodeCannotServe(t *testing.T) {
 				t.Fatalf("one chain waiting on its node took the API out of rotation: %d %+v", code, report)
 			}
 			detail := checkDetail(report, "money_lanes")
-			runbook, other := "canonical-evm-runtime-provisioning.md", "lane-backlog-alerts.md (ScannerBehindHead)"
+			runbook, other := "https://devforth.github.io/fiatless/operate/connect/evm-nodes#waiting-on-the-node", "https://devforth.github.io/fiatless/operate/alerts/scanners#scannerbehindhead"
 			if !strings.HasPrefix(reason, "evm_") {
 				runbook, other = other, runbook
 			}
@@ -66,7 +66,7 @@ func TestReadinessNamesWhatANodeCannotServe(t *testing.T) {
 			// The run's budget and the latency its node must keep, beside a slow node alone.
 			budget := "evm_node_slower_than_run: no block finished inside the live scanner's 8s run, so its node " +
 				"must answer a block, its receipts and its trace together well inside that, on BSC each well under " +
-				"700ms (docs/runbooks/mainnet-launch-checklist.md section 1)"
+				"700ms (https://devforth.github.io/fiatless/operate/install/launch-checklist#nodes)"
 			if strings.Contains(detail, budget) != (reason == "evm_node_slower_than_run") {
 				t.Fatalf("money_lanes named the run's budget %t for %s: %q", strings.Contains(detail, budget), reason,
 					detail)

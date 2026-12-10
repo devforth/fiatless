@@ -103,7 +103,7 @@ func TestAPlanThatRefusesABlocksInfosForTheirCostStartsTronCheap(t *testing.T) {
 	requireTask(t, taskNames(chain), "tron-read-mode-")
 }
 
-// Owner, 12-03: on a plan that needs cheap reads and no JSON-RPC address, Tron starts in neither mode.
+// On a plan that needs cheap reads and no JSON-RPC address, Tron starts in neither mode.
 func TestWithoutAJSONRPCAddressACheapPlanLeavesTronOutNamingTheSetting(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)

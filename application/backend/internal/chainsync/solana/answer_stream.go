@@ -12,7 +12,7 @@ import (
 )
 
 // httpclient.JSONStream's reading on encoding/json/jsontext, which reads the protocol's largest block in 6.5 s where
-// encoding/json's Decoder takes about 16 (round 30 bake-off); every value still decodes with encoding/json.
+// encoding/json's Decoder takes about 16; every value still decodes with encoding/json.
 type answerStream struct {
 	decoder *jsontext.Decoder
 	window  *answerWindow

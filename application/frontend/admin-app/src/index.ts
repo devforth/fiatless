@@ -333,7 +333,7 @@ export const admin: AdminForth = new AdminForth({
     title: "Fiatless",
     favicon: "@@/assets/favicon.svg",
     brandLogo: "@@/assets/logo-mark.svg",
-    // No collapse toggle (C24): the S sidebar is always 240px, folding behind the Menu button below 640px.
+    // No collapse toggle: the sidebar is always 240px, folding behind the Menu button below 640px.
     iconOnlySidebar: {
       enabled: false,
       expandedSidebarWidth: "240px",

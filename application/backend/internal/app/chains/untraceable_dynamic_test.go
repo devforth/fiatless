@@ -240,8 +240,8 @@ func composeDynamicNetwork(
 	return live
 }
 
-// R26-MONEY-1 / L26-05 and R26-SCALE-TRACE-OPERATOR on a console-added network: a block no node traces waits out a
-// pause unasked, then resumes from the pass evm-untraceable-pass leaves through the network's node profile.
+// On a console-added network, a block no node traces waits out a pause unasked, then resumes from the pass
+// evm-untraceable-pass leaves through the network's node profile.
 func TestADynamicNetworkWaitingOnAnUntraceableBlockResumesFromItsDoorsPass(t *testing.T) {
 	ctx := context.Background()
 	db := testutil.NewPostgresDB(t)
@@ -305,7 +305,7 @@ func TestADynamicNetworkWaitingOnAnUntraceableBlockResumesFromItsDoorsPass(t *te
 	}
 }
 
-// R26-SCALE-TRACE-OPERATOR on a console-added network: three blocks in a row no node traces, one door run with -blocks
+// On a console-added network: three blocks in a row no node traces, one door run with -blocks
 // 3, and the live task reads all three from their passes without asking their traces again.
 func TestADynamicNetworksRunOfUntraceableBlocksResumesFromOneDoorRun(t *testing.T) {
 	ctx := context.Background()
@@ -363,7 +363,7 @@ func TestADynamicNetworksRunOfUntraceableBlocksResumesFromOneDoorRun(t *testing.
 	}
 }
 
-// R26-MONEY-1: the other door through the same opener, on a network added from the console whose node pruned the gap.
+// The other door through the same opener, on a network added from the console whose node pruned the gap.
 func TestADynamicNetworkWedgedPastItsNodesRetentionResumesFromTheReanchorDoorsAnchor(t *testing.T) {
 	ctx := context.Background()
 	db := testutil.NewPostgresDB(t)

@@ -375,7 +375,7 @@ func TestANativeSweepMovesTheLedgerByItsFeeAlone(t *testing.T) {
 				t.Fatalf("the late work posted %d more, want none", after-before)
 			}
 
-			// S2: nothing leaves an internal move's landing waiting for a settlement posting, so a Count settles.
+			// Nothing leaves an internal move's landing waiting for a settlement posting, so a Count settles.
 			m.readTreasury(t, m.assetID, 60, "109.99")
 			count, err := m.countTreasury(t, m.assetID, 60, "100")
 			if err != nil {
@@ -390,7 +390,7 @@ func TestANativeSweepMovesTheLedgerByItsFeeAlone(t *testing.T) {
 	}
 }
 
-// Test 2 (CC-08): a gas top-up to a deposit address that requests only a token, then the token's sweep. Neither has a
+// A gas top-up to a deposit address that requests only a token, then the token's sweep. Neither has a
 // native effect any wallet names: both legs of the top-up and the sweep's fee post from effects alone, the token moves
 // nothing on the ledger, and native falls by the two fees.
 func TestAGasTopUpAndItsTokenSweepMoveTheLedgerByTheirFees(t *testing.T) {
@@ -453,7 +453,7 @@ func TestAGasTopUpAndItsTokenSweepMoveTheLedgerByTheirFees(t *testing.T) {
 				}
 			}
 
-			// S2: the treasury's funding is the gap a Count credits, and nothing of the two moves holds it.
+			// The treasury's funding is the gap a Count credits, and nothing of the two moves holds it.
 			m.readTreasury(t, m.assetID, 60, "8.63")
 			if _, err := m.countTreasury(t, m.assetID, 60, "10"); err != nil {
 				t.Fatalf("a Count after the top-up and its sweep: %v", err)
@@ -462,7 +462,7 @@ func TestAGasTopUpAndItsTokenSweepMoveTheLedgerByTheirFees(t *testing.T) {
 	}
 }
 
-// Test 3 (DES-26): the scanner confirms a gas top-up whose lane crashed before it recorded the send. Its intent
+// The scanner confirms a gas top-up whose lane crashed before it recorded the send. Its intent
 // predates the broadcast, so both legs and the fee post, and the move stays its lane's to adopt.
 func TestATopUpConfirmedWhileItsLaneStillSignsPostsBothLegs(t *testing.T) {
 	t.Parallel()
@@ -487,7 +487,7 @@ func TestATopUpConfirmedWhileItsLaneStillSignsPostsBothLegs(t *testing.T) {
 	requireAmount(t, "the native balance", m.balance(t, m.assetID), "-0.27")
 }
 
-// S1: a top-up's transaction confirmed before any 'sweep' role named it (its intent written after, as a restore's
+// A top-up's transaction confirmed before any 'sweep' role named it (its intent written after, as a restore's
 // recovery can): no other list or check holds its treasury leg, so a Count then would book the leg's absence as a gap
 // and the leg once more when it posts. The Count waits on the landing until the role, then counts the real gap.
 func TestACountWaitsForAnInternalMovesRole(t *testing.T) {
@@ -545,7 +545,7 @@ func TestACountWaitsForAnInternalMovesRole(t *testing.T) {
 	}
 }
 
-// CC-07: a gas top-up to a deposit address that requests native lands as that address's credit, but the treasury, a
+// A gas top-up to a deposit address that requests native lands as that address's credit, but the treasury, a
 // wallet of ours, sent it: no confirmation names the address as paid, as a stranger's same payment beside it does.
 func TestAGasTopUpToANativeDepositAnnouncesNoCustomerPayment(t *testing.T) {
 	t.Parallel()

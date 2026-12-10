@@ -290,7 +290,7 @@ func TestProvidersFetchNewCoinsFromSuppliedRegistry(t *testing.T) {
 					return providerResponse(btseTrade(symbol, stamp*1000, "123.456")), nil
 				}
 			})}
-			var provider Provider = NewKrakenProvider(client)
+			provider := Provider(NewKrakenProvider(client))
 			if test.name == "bitfinex" {
 				provider = NewBitfinexProvider(client)
 			} else if test.name == "btse" {
@@ -352,7 +352,7 @@ func TestProvidersIsolateMappingErrors(t *testing.T) {
 				requests++
 				return providerResponse(body), nil
 			})}
-			var provider Provider = NewKrakenProvider(client)
+			provider := Provider(NewKrakenProvider(client))
 			if name == "bitfinex" {
 				provider = NewBitfinexProvider(client)
 			} else if name == "btse" {

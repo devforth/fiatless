@@ -42,7 +42,7 @@ func reverseFunding(t *testing.T, db *gorm.DB, assetID uuid.UUID) {
 		uuid.New(), auditID, assetID)
 }
 
-// CR-4b: a sweep leg's fee as the confirmation lane posts it, from a deposit wallet's confirmed transaction. On an
+// A sweep leg's fee as the confirmation lane posts it, from a deposit wallet's confirmed transaction. On an
 // OP-stack network its L1 part follows L1 after signing, so no hold bounds it.
 func chargeSweepFee(t *testing.T, fixture preparationFixture, fee string) {
 	t.Helper()
@@ -153,7 +153,7 @@ func requireOnlyPayoutBytes(t *testing.T, node *fakeOutboundNode, prepared Prepa
 	}
 }
 
-// CR-4: bytes a node was once given are public, so a short ledger no longer holds back their re-send.
+// Bytes a node was once given are public, so a short ledger no longer holds back their re-send.
 func TestBytesANodeWasGivenGoOutAgainWhateverTheLedgerHolds(t *testing.T) {
 	t.Parallel()
 	fixture := seedReconciliationFixture(t)
@@ -182,7 +182,7 @@ func TestBytesANodeWasGivenGoOutAgainWhateverTheLedgerHolds(t *testing.T) {
 	}
 }
 
-// CR-4 and CR-2: bytes no node was given wait while the ledger is short or frozen, named for why and refunded;
+// Bytes no node was given wait while the ledger is short or frozen, named for why and refunded;
 // past the bound the case parks under that name and the lane sends them, so the network is held only that long.
 func TestALedgerRefusalOfBytesNeverSentIsNamedThenParksAndTheyGoOut(t *testing.T) {
 	t.Parallel()

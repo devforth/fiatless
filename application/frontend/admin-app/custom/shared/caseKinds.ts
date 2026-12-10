@@ -4,7 +4,7 @@ import { can } from "./can.js";
 export type CaseTab = "outgoing" | "treasury" | "gaps" | "arrivals";
 
 export const CASE_TABS: readonly { id: CaseTab; label: string }[] = [
-  // Payouts, sweeps and gas top-ups, each tagged: whatever leaves an address of ours (owner 12-02).
+  // Payouts, sweeps and gas top-ups, each tagged: whatever leaves an address of ours.
   { id: "outgoing", label: "Outgoing" },
   { id: "treasury", label: "Treasury" },
   { id: "gaps", label: "Deposit gaps" },
@@ -65,7 +65,7 @@ export const CASE_KINDS: readonly CaseKind[] = [
   },
 ];
 
-// superseded (migration 158) is closed like the other two: never open, never counted.
+// superseded is closed like the other two: never open, never counted.
 export const CLOSED_GAP_STATUSES = ["credited", "resolved", "superseded"] as const;
 
 /** The kinds a viewer can act on: the Cases badge counts these and nothing else. */

@@ -235,11 +235,7 @@ func runtimeIdentityRecord(
 	reference string,
 	activatedAt time.Time,
 ) models.ChainRuntimeIdentity {
-	createdAt := time.Now().UTC().Add(-time.Second).Truncate(time.Microsecond)
 	activatedAt = activatedAt.UTC().Truncate(time.Microsecond)
-	if activatedAt.Before(createdAt) {
-		createdAt = activatedAt
-	}
 	return models.ChainRuntimeIdentity{
 		BlockchainID: blockchainID, Namespace: namespace, Reference: reference,
 		ActivatedAt: activatedAt, CreatedBy: "runtime-identity-test",

@@ -15,7 +15,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
-// The Cases page's and the network page's reads (migration 161) at airdrop scale, beside the 2.2 million rows of
+// The Cases page's and the network page's reads at airdrop scale, beside the 2.2 million rows of
 // TestTheConsoleAndTheMerchantAPIListTwentyAirdropsInsideTheirWaits: an unrequested token airdropped by each settled
 // airdrop to the same 10,000 addresses and left undecided, as many more decided, and an alarm at one address where a
 // spend names no wallet. Each read answers inside the console's 60 s as its role, on each statistics state, and never

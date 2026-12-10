@@ -156,7 +156,7 @@ func TestDiscoveryBoundsTheResponseBody(t *testing.T) {
 	}
 }
 
-// Round 29, the ledger reader's sibling: a few gzip bytes inflated inside the transport, past what the value ceiling
+// The ledger reader's sibling: a few gzip bytes inflated inside the transport, past what the value ceiling
 // counts. The node is asked for none, and a compressed answer anyway is refused uninflated.
 func TestDiscoveryAsksTheNodeForNoCompression(t *testing.T) {
 	var compressed bytes.Buffer

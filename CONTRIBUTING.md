@@ -184,7 +184,8 @@ rename or a squash keeps them. The reservation guards raise `reservation_needs_h
 - A test names the behaviour it proves as a sentence (`TestMigrationChecksumsAreFrozen`), asserts a refusal by
   its constraint name or sentinel error rather than its wording, and takes a clock it controls unless the database's
   clock is what it tests.
-- `gofmt` and `go vet` are clean.
+- `gofmt`, `go vet` and `golangci-lint run` are clean (`make lint`). `application/backend/.golangci.yml` names each
+  rule it leaves out and why: fix a report, or add the narrowest exclusion with its reason.
 
 ## Guards
 
@@ -206,6 +207,7 @@ These tests and scripts hold rules no single package can. Each fails with what t
 | `internal/guards/race_manifest_test.go`, `ci_workflows_test.go` | Every concurrent package runs in a CI race step, and each test a race step's `-run` names is in a package the step runs; the advisory scans stay in `security.yml` | Add the package to a race step in `ci.yml`; rename or move a raced test there too |
 | `internal/guards/console_*_test.go`, `sweep_code_words_test.go` | The console's SQL plans as its role and names real columns; every sweep code has the console's words | Change the console's query or words with the schema |
 | `internal/guards/operator_docs_test.go`, `operator_docs_audience_test.go`, `release_notes_test.go` | The operator pages name real settings, commands and schema names, speak to operators, and the releases page names every migration | Fix the page, or add another program's name to its `external:` list |
+| `internal/guards/docs_links_test.go`, `private_references_test.go` | Every docs site link in the code, the console and the deploy files opens a page and its section, and none names a repository doc the site replaced; no file cites a review round, a reviewer, the test bench or a path on someone's machine | Fix the link or its anchor; keep the rule a comment states and drop the reference |
 | `internal/guards/gitignore_test.go` | Git ignores every file the docs have you fill with seeds: `.env`, the local stack's and each quick start's `--env-file` | Cover a new seed file in `.gitignore` |
 | The generated files above | The committed contracts and pages match the code | Regenerate and commit |
 | `TestDocsExamples`, and `TestEveryDocumentedWebhookWasEmitted` under `-tags docscoverage` after a full run with `FIATLESS_WEBHOOK_OBSERVED` | Every example is a real answer its schema takes; every documented event is emitted by some test | Capture the example; test the event |

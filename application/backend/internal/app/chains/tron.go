@@ -246,7 +246,7 @@ func (c *tronChain) Provision(ctx context.Context) error {
 		if errors.Is(err, provisioning.ErrSignerBindingMismatch) {
 			return fmt.Errorf("provision canonical Tron runtime from TRON_WALLET_MNEMONIC and TRON_WALLET_PASSPHRASE: "+
 				"%w; recreate the api with the seed and passphrase that derive the stored one; see "+
-				"docs/runbooks/mainnet-launch-checklist.md section 4", err)
+				"https://devforth.github.io/fiatless/operate/install/launch-checklist#bind-treasuries", err)
 		}
 		if errors.Is(err, tronruntime.ErrNetworkMismatch) {
 			return fmt.Errorf("the node at TRON_NODE_ADDRESS is on another network: %w; point TRON_NODE_ADDRESS at "+
@@ -335,7 +335,7 @@ func (c *tronChain) buildSweepLane(bundle *tronruntime.Bundle) (*tronoutbound.Sw
 		return nil, nil, err
 	}
 	config := c.cfg.Outbound.SweepWorkerConfig(networkID)
-	// Owner, 11-26: a sweep signs for a payout's lifetime and is proven absent alike, Tronscan included.
+	// A sweep signs for a payout's lifetime and is proven absent alike, Tronscan included.
 	if config.Absence, err = tronoutbound.NewTronscanWitness(c.tronscanClient(), reference); err != nil {
 		return nil, nil, err
 	}
@@ -379,7 +379,7 @@ func (c *tronChain) buildWithdrawalWorker(networkID uuid.UUID) (*tronoutbound.Wo
 		return nil, err
 	}
 	config := c.cfg.Outbound.WorkerConfig(networkID)
-	// Owner, round 31: an expired payout is signed again only once Tronscan also shows its send absent.
+	// An expired payout is signed again only once Tronscan also shows its send absent.
 	if config.Absence, err = tronoutbound.NewTronscanWitness(c.tronscanClient(), c.canonicalReference()); err != nil {
 		return nil, err
 	}
@@ -644,7 +644,7 @@ func (c *tronChain) TokenDescribers() map[uuid.UUID]tokenmeta.Describer {
 	}
 }
 
-// Only vm.supportConstant is readable (GetNodeInfo); vm.saveInternalTx is not, so the runbook states it.
+// Only vm.supportConstant is readable (GetNodeInfo); vm.saveInternalTx is not, so the docs state it.
 func (c *tronChain) checkNodeFlags(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, scan.ProvisionReadTimeout)
 	defer cancel()

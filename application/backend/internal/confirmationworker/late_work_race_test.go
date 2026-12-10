@@ -16,7 +16,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// R24-M1, round 24's money attacker: a writer queues a transaction by locking the row it finds, so the idle tail
+// A writer queues a transaction by locking the row it finds, so the idle tail
 // must read late work only once its chunk is locked. Read by the locking statement, a change committed while its
 // ordered scan walked to the row was read at the statement's older snapshot, found nothing late, and dropped with the
 // row: the deposit never posted. The scan walks every pending transaction queued ahead, as a dust storm's would be.
@@ -205,7 +205,7 @@ func TestATransactionDetectedAgainBetweenTheChunksLockAndItsReadStaysQueued(t *t
 	}
 }
 
-// R24-M11: on statistics taken while the network held one transaction, the queue's key check, keyed on the
+// On statistics taken while the network held one transaction, the queue's key check, keyed on the
 // transaction and its network, read every transaction of the network per queued row: a burst queued in one statement,
 // as a gate or the tracked-address pass queues one, went quadratic.
 func TestABurstQueuedOnStatisticsFromAOneTransactionNetworkReadsEachTransactionOnce(t *testing.T) {

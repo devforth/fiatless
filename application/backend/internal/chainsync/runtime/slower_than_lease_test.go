@@ -17,7 +17,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// SOL-MAX: a block its node cannot deliver inside the scanner's lease is read again every cycle; the wait is named on
+// A block its node cannot deliver inside the scanner's lease is read again every cycle; the wait is named on
 // the checkpoint, where /readyz and the runbook find it, and a family with no name for it is left as it was.
 func TestARunCutAtItsLeaseNamesTheNodeTooSlowForTheBlock(t *testing.T) {
 	for name, reason := range map[string]string{"named": "stub_node_slower_than_lease", "unnamed": ""} {
@@ -49,7 +49,7 @@ func TestARunCutAtItsLeaseNamesTheNodeTooSlowForTheBlock(t *testing.T) {
 				return
 			}
 			if lastError.String != reason || err == nil || !strings.Contains(err.Error(), reason) ||
-				!strings.Contains(err.Error(), "ScannerBehindHead") {
+				!strings.Contains(err.Error(), "alerts/scanners#scannerbehindhead") {
 				t.Fatalf("checkpoint last_error %q and run error %v, want %s named on both with the runbook",
 					lastError.String, err, reason)
 			}
@@ -73,7 +73,7 @@ func (s waitingHeadSource) Heads(ctx context.Context) (scan.Heads, error) {
 
 // One live run, cut before it reads block 2; its error and the checkpoint's name after it.
 func cutRun(t *testing.T, bundle *chainruntime.Bundle[stubObservation], db *gorm.DB, blockchainID uuid.UUID) (
-	error, sql.NullString) {
+	sql.NullString, error) {
 	t.Helper()
 	live := liveTask(t, bundle)
 	ctx, cancel := context.WithTimeout(t.Context(), live.Timeout)
@@ -85,10 +85,10 @@ func cutRun(t *testing.T, bundle *chainruntime.Bundle[stubObservation], db *gorm
 		blockchainID).Row().Scan(&lastError, &next); err != nil || next != 2 {
 		t.Fatalf("next_position %d (%v), want 2: the run cut before block 2", next, err)
 	}
-	return err, lastError
+	return lastError, err
 }
 
-// Codex R11: a head read cut at the run (a 429's Retry-After waited out among them) was named the node too slow for
+// A head read cut at the run (a 429's Retry-After waited out among them) was named the node too slow for
 // the block, and the name overwrote another the checkpoint held, or landed on a replica's newer step. Only the run's
 // block read cut at the lease, on a checkpoint the cut left as it was, is named.
 func TestOnlyABlockReadCutAtTheLeaseIsNamedSlowerThanIt(t *testing.T) {
@@ -98,7 +98,7 @@ func TestOnlyABlockReadCutAtTheLeaseIsNamedSlowerThanIt(t *testing.T) {
 		bundle, db, blockchainID := composeSourced(t, scan.Envelopes[stubObservation](waitingHeadSource{armed: armed}),
 			stubDecoder{}, 500*time.Millisecond, 0, 2*time.Second, reason)
 		armed.Store(true)
-		err, lastError := cutRun(t, bundle, db, blockchainID)
+		lastError, err := cutRun(t, bundle, db, blockchainID)
 		if err == nil || !strings.Contains(err.Error(), "429") || lastError.Valid {
 			t.Fatalf("run error %v and last_error %q, want the head read's cut and nothing named", err, lastError.String)
 		}
@@ -108,7 +108,7 @@ func TestOnlyABlockReadCutAtTheLeaseIsNamedSlowerThanIt(t *testing.T) {
 			0, 2*time.Second, reason)
 		testutil.MustExec(t, db, `UPDATE chain_sync_checkpoints SET last_error = 'reorg_projection_pending'
 			WHERE blockchain_id = ?`, blockchainID)
-		if _, lastError := cutRun(t, bundle, db, blockchainID); lastError.String != "reorg_projection_pending" {
+		if lastError, _ := cutRun(t, bundle, db, blockchainID); lastError.String != "reorg_projection_pending" {
 			t.Fatalf("last_error %q, want the fence's own name kept", lastError.String)
 		}
 	})
@@ -129,7 +129,7 @@ func TestOnlyABlockReadCutAtTheLeaseIsNamedSlowerThanIt(t *testing.T) {
 			CREATE TRIGGER another_replica_claims AFTER UPDATE OF lease_owner ON public.chain_sync_checkpoints
 			FOR EACH ROW WHEN (OLD.lease_owner IS NOT NULL AND NEW.lease_owner IS NULL)
 			EXECUTE FUNCTION public.another_replica_claims()`)
-		if _, lastError := cutRun(t, bundle, db, blockchainID); lastError.Valid {
+		if lastError, _ := cutRun(t, bundle, db, blockchainID); lastError.Valid {
 			t.Fatalf("last_error %q on a checkpoint another replica holds, want it left alone", lastError.String)
 		}
 	})

@@ -86,7 +86,7 @@ func (n *totalsNetwork) waitsFor(t *testing.T, position int64) string {
 	return reason
 }
 
-// The evaluation waits for a landed payout from the kept landings alone (migration 143), as it did from the history: one
+// The evaluation waits for a landed payout from the kept landings alone, as it did from the history: one
 // landed at or below the reading and not settled, unless the chain dropped it or failed it; one that landed after its
 // payout failed needs a person; any asset's payout waits on the native reading, which pays its fee.
 func TestAReadingWaitsForEachLandedPayoutUntilItSettles(t *testing.T) {
@@ -127,7 +127,7 @@ func TestAReadingWaitsForEachLandedPayoutUntilItSettles(t *testing.T) {
 			t.Fatalf("a payout the chain dropped: reason %q, want none", got)
 		}
 		testutil.MustExec(t, n.db, `DELETE FROM chain_transactions WHERE id = ?`, landed)
-		landed = n.land(t, runtime, hash, 25)
+		n.land(t, runtime, hash, 25)
 		if got := n.waitsFor(t, 30); got != ReasonPayoutUnsettled {
 			t.Fatalf("a payout landed again: reason %q, want %q", got, ReasonPayoutUnsettled)
 		}

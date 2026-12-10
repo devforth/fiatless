@@ -63,7 +63,7 @@ func heldBackReason(treasury TreasuryBalance, feeLamports int64) string {
 		treasury.TokenAccountRentLamports, candidateAssetIn(treasury.Unread), tokenAtomic(treasury.Tokens))
 }
 
-// Whether the candidate's asset is one of these; C-21: an unread mint holds back only its own withdrawals.
+// Whether the candidate's asset is one of these; an unread mint holds back only its own withdrawals.
 func candidateAssetIn(assets []uuid.UUID) string {
 	if len(assets) == 0 {
 		return "false"
@@ -192,7 +192,7 @@ func (s *Store) dueSPLAssets(ctx context.Context, networkIDs []uuid.UUID, sweeps
 	return assets, nil
 }
 
-// A data-less account's rent-exempt minimum on mainnet; devnet charged 650,240 on 2026-11-17 (SOL-24).
+// A data-less account's rent-exempt minimum on mainnet; devnet charged 650,240 on 2026-11-17.
 const RentExemptMinimumLamports = 890_880
 
 // What a 165-byte token account's rent cost on mainnet; the figure takes the node's own answer once it has one.

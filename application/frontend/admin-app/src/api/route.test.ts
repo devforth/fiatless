@@ -118,7 +118,7 @@ test("a door whose row cannot be written answers 503 and never acts; a list of k
   assert.deepEqual(h.order, ["audit"], "the door ran without its evidence");
 });
 
-// TABLE-AUDIT: the console's request names where a change came from on its row, and the api's rows by the same id.
+// The console's request names where a change came from on its row, and the api's rows by the same id.
 test("an audited door's row carries the request's id, the caller's address and its user agent", async (t) => {
   const h = harness();
   const calls: { url: string; requestId: string | null }[] = [];

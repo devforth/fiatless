@@ -316,7 +316,7 @@ func CustodyTask(name string, processor *Processor, blockchainID uuid.UUID) task
 	}
 }
 
-// The signed intents of a transaction's (alias's) hash, on any network: by hash alone (migration 142), as by network and
+// The signed intents of a transaction's (alias's) hash, on any network: by hash alone, as by network and
 // hash a planner on statistics from a young network read every intent of the network through the index of their bytes.
 func intentsByHash(alias string) string {
 	return `SELECT intent.withdrawal_id, intent.blockchain_id FROM signed_transaction_intents AS intent
@@ -737,7 +737,7 @@ func ownedEffectsQuery(events string) string {
 		  AND btrim(effect.address) = bitcoin_link.address
 		UNION ALL
 		-- An internal move (a sweep or a gas top-up) posts its legs and fees from effects: what no wallet names at its
-		-- sender or receiver, the treasury's side and a deposit address that does not request the asset (CC-08).
+		-- sender or receiver, the treasury's side and a deposit address that does not request the asset.
 		SELECT effect.id AS effect_id,
 		       effect.blockchain_id, effect.chain_asset_id,
 		       effect.amount::text AS amount,

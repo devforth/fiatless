@@ -16,10 +16,9 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-const (
-	errorCodeRatesUnavailable errorCode = "rates_unavailable"
-	maximumRateFilterCoins              = 100
-)
+const errorCodeRatesUnavailable errorCode = "rates_unavailable"
+
+const maximumRateFilterCoins = 100
 
 // Reads stored data only, never a provider; SetSourceState is the operator's POST-only switch.
 type RateStore interface {

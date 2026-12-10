@@ -17,7 +17,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// The treasury's walk is complete and its gate open, as after migration 36 on a walked network.
+// The treasury's walk is complete and its gate open, as on a walked network.
 func (f *outboundFixture) openTreasuryBranch(t *testing.T) {
 	t.Helper()
 	if f.walletMetaID == uuid.Nil {

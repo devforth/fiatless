@@ -599,7 +599,7 @@ test("a not-settled reason Home does not know leaves only as the fixed text, wit
   assert.equal(valid(`Not settled (reading at ${DEPOSIT_ADDRESS})`), false);
 });
 
-test("a gap state or a failure code off the known lists leaves as null, an address included (F6)", async () => {
+test("a gap state or a failure code off the known lists leaves as null, an address included", async () => {
   reset();
   const BECH32 = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx";
   const EVM = "0x52908400098527886e0f7030069857d2e4169ee7";
@@ -657,7 +657,7 @@ test("a gap state or a failure code off the known lists leaves as null, an addre
   }
 });
 
-test("an address as a token's symbol or as a network's name never reaches the model (F9)", async () => {
+test("an address as a token's symbol or as a network's name never reaches the model", async () => {
   reset();
   const EVM = "0x52908400098527886e0f7030069857d2e4169ee7";
   const XRPL = "rPEPPER7kfTD9w2To4CQk6UCfuHM9c6GDY";

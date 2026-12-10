@@ -163,21 +163,29 @@ test("a payout handed back with its attempt refunded reads as waiting, never as 
     const view = withdrawalView({ status: "queued", last_error: code, last_error_at: "2026-11-17T00:00:00Z" });
     assert.equal(view.reason, reason, code);
     assert.match(view.why, /No attempt was spent and nothing was charged\./, code);
-    assert.match(view.why, /docs\/runbooks\/lane-backlog-alerts\.md/, code);
+    // It names its alert section on the docs site, as readModes.test.ts opens its link.
+    const section = /https:\/\/devforth\.github\.io\/fiatless\/(operate\/alerts\/[a-z]+)#([a-z]+)\)/.exec(view.why);
+    assert.ok(section, `${code}: no docs section named`);
+    const page = readFileSync(new URL(`../../../docs-site/${section[1]}.md`, import.meta.url), "utf8");
+    assert.match(
+      page,
+      new RegExp(`^## \\w+ \\{#${section[2]}\\}$`, "m"),
+      `${code}: ${section[1]} has no #${section[2]}`,
+    );
     assert.ok(!view.why.includes(code), `${code}: the code itself is shown`);
     assert.notEqual(view.tone, "negative", code);
     assert.equal(withdrawalView({ status: "signing", last_error: code }).reason, "", `${code}: a claim's stale code`);
   }
   assert.match(
     withdrawalView({ status: "queued", last_error: "network_fee_above_limit" }).why,
-    /PayoutsOverTheFeeLimit/,
+    /#payoutsoverthefeelimit\)/,
   );
 });
 
 test("a held token's other payouts wait for the fee, though the lane wrote nothing on them", () => {
   const view = withdrawalView({ status: "queued", last_error: null, _fee_limit_held: true });
   assert.equal(view.reason, "Waiting for the network fee to fall");
-  assert.match(view.why, /PayoutsOverTheFeeLimit/);
+  assert.match(view.why, /#payoutsoverthefeelimit\)/);
   assert.notEqual(view.tone, "negative");
   // The hold is read live; a code the payout recorded before it is older.
   for (const code of ["rpc_estimate_failed", "treasury_funds_insufficient", "a node error"]) {
@@ -291,7 +299,7 @@ test("a payout refused in its dry run reads as unsent, names who refused it, and
   }
 });
 
-// Round 30's merge: XRPL's four destination refusals read as their raw codes.
+// XRPL's four destination refusals once read as their raw codes.
 test("a payout the XRPL node refused for its destination reads as unsent and says what the destination needs", () => {
   const view = (code: string) => withdrawalView({ status: "failed", failure_code: code });
   const needs: Record<string, RegExp> = {
@@ -314,7 +322,7 @@ test("a payout the XRPL node refused for its destination reads as unsent and say
 test("a payout waiting on the scanner's blocks says the scanner, not the node", () => {
   const solana = withdrawalView({ status: "queued", last_error: "blockhash_unavailable" });
   assert.match(solana.why, /signs under a block the scanner has read/);
-  assert.match(solana.why, /ScannerBehindHead/);
+  assert.match(solana.why, /#scannerbehindhead\)/);
   assert.doesNotMatch(solana.why, /node did not answer/);
   const tron = withdrawalView({ status: "queued", last_error: "reference_block_unavailable" });
   assert.match(tron.why, /the newest block the scanner has read/);
@@ -366,7 +374,7 @@ test("every reason the merchant API gives a queued payout has plain words, and o
     assert.ok(view.reason && view.why && !view.reason.includes(reason), `${reason} reads as ${view.reason}`);
     assert.equal(payoutMark({ status: "queued", _waiting_reason: reason }).reason, view.reason);
   }
-  // Owner, 11-25: a payout an outside send already paid sat as "Queued" with no word why.
+  // A payout an outside send already paid sat as "Queued" with no word why.
   const held = withdrawalView({ status: "queued", _waiting_reason: "needs_operator" });
   assert.equal(held.reason, "Waiting for an operator");
   assert.match(held.why, /sent outside Fiatless already paid this amount to this address/);

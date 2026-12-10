@@ -17,7 +17,7 @@ import (
 )
 
 // What java-tron answers a simulated transfer the token reverts, as USDT's blacklist or pause does.
-var tokenRevert = fmt.Errorf("%w: REVERT opcode executed", ErrTransferRefused)
+var errTokenRevert = fmt.Errorf("%w: REVERT opcode executed", ErrTransferRefused)
 
 // The payout's outcome on one line: status/failure/attempts/intents/active holds/terminal events.
 const refusedPayout = `
@@ -110,7 +110,7 @@ func TestAPayoutOfATokenThatRefusesTheTreasuryFailsUnsignedAndPayableReadsZero(t
 	t.Parallel()
 	f := newAdoptionFixture(t)
 	token, _ := f.refusalFixture(t)
-	node := &treasuryNode{trx: plentySun, tokens: plentySun, simulate: func(string) error { return tokenRevert }}
+	node := &treasuryNode{trx: plentySun, tokens: plentySun, simulate: func(string) error { return errTokenRevert }}
 	f.runShipped(t, node, 2)
 
 	if got := f.text(t, refusedPayout, token.withdrawalID); got !=
@@ -144,7 +144,7 @@ func TestAPayoutToADestinationTheTokenRefusesFailsUnsignedAndKeepsPayable(t *tes
 	token, destination := f.refusalFixture(t)
 	node := &treasuryNode{trx: plentySun, tokens: tokenPayoutAtomic, simulate: func(recipient string) error {
 		if recipient == destination {
-			return tokenRevert
+			return errTokenRevert
 		}
 		return nil
 	}}
@@ -174,7 +174,7 @@ func TestATRC20PayoutTheTreasuryNoLongerFundsAtTheHeadWaitsWithoutSpendingAnAtte
 			return nil
 		}
 		node.tokens = tokenPayoutAtomic - 1
-		return tokenRevert
+		return errTokenRevert
 	}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
 		if err := worker.ProcessNext(context.Background()); err != nil {
@@ -209,7 +209,7 @@ func TestAnUnansweredHeadBalanceAfterARefusedTransferSpendsNoAttempt(t *testing.
 					node.tokenErr = unavailable
 				}
 				if recipient == destination || own {
-					return tokenRevert
+					return errTokenRevert
 				}
 				return nil
 			}
@@ -241,10 +241,10 @@ func TestATRC20PayoutShortAtItsSimulationWaitsWhateverTheTreasurysOwnTransferAns
 			node.simulate = func(recipient string) error {
 				if recipient == destination {
 					node.tokens = left
-					return tokenRevert
+					return errTokenRevert
 				}
 				if node.tokens < 1 {
-					return tokenRevert
+					return errTokenRevert
 				}
 				node.tokens = plentySun
 				return nil
@@ -273,14 +273,14 @@ func TestATreasuryDrainedBeforeItsOwnTransferIsNotBlamedForTheTokensRefusal(t *t
 	node.simulate = func(recipient string) error {
 		if recipient != destination {
 			if node.tokens < 1 {
-				return tokenRevert
+				return errTokenRevert
 			}
 			return nil
 		}
 		if asked++; asked == 2 {
 			node.tokens = 0
 		}
-		return tokenRevert
+		return errTokenRevert
 	}
 	f.runShipped(t, node, 1)
 	if got, want := f.text(t, payoutRow, token.withdrawalID),
@@ -304,7 +304,7 @@ func TestATRC20PayoutRefusedOnlyBeforeARefillPays(t *testing.T) {
 	node.simulate = func(recipient string) error {
 		if recipient == destination && !refused {
 			refused = true
-			return tokenRevert
+			return errTokenRevert
 		}
 		return nil
 	}
@@ -326,7 +326,7 @@ func TestAnUnansweredTransferSimulationSpendsNoAttempt(t *testing.T) {
 		"the transfer": func(string, string) error { return unavailable },
 		"the treasury's own transfer": func(recipient, destination string) error {
 			if recipient == destination {
-				return tokenRevert
+				return errTokenRevert
 			}
 			return unavailable
 		},
@@ -337,7 +337,7 @@ func TestAnUnansweredTransferSimulationSpendsNoAttempt(t *testing.T) {
 					return nil
 				}
 				if asked++; asked == 1 {
-					return tokenRevert
+					return errTokenRevert
 				}
 				return unavailable
 			}

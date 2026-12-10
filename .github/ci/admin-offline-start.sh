@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# admin-offline-start.sh <fiatless image> [docker run options...] — SS-01: the image's console starts with no network
+# admin-offline-start.sh <fiatless image> [docker run options...] — the image's console starts with no network
 # but its database's loopback, under the production composition's read_only, tmpfs, cap_drop and security_opt, on
 # testnet, on mainnet and with the assistant, each under the one admission rule, and must turn healthy. Its SPA ships
 # built, so a start that would run npm refuses instead. The options go to every console run. The same image's

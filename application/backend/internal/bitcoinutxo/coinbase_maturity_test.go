@@ -23,7 +23,7 @@ func (f *ingestFixture) scannerAt(t *testing.T, next int64) {
 		uuid.New(), f.blockchainID, chainbitcoin.Stream, next)
 }
 
-// w13 C2: Bitcoin Core refuses any spend of a coinbase output until it is 100 blocks deep, so a deposit a coinbase
+// Bitcoin Core refuses any spend of a coinbase output until it is 100 blocks deep, so a deposit a coinbase
 // paid, credited at the policy count, held every consolidation it joined. The ingester marks the coin from its
 // creator, which the decoder records with no fee, and no reservation takes it before it is 100 blocks deep.
 func TestACoinbaseCoinIsReservedOnlyOnceItIsAHundredBlocksDeep(t *testing.T) {

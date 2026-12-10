@@ -196,7 +196,7 @@ func (s *Store) recover(
 			// Signed while the lock ran: its window or its landing decides it later.
 			return ErrNothingToRecover
 		}
-		// Only its own account's sequence says whether one of its sends used it (XRPL-27).
+		// Only its own account's sequence says whether one of its sends used it.
 		var state *AccountState
 		if account != nil && account.address == candidate.Source {
 			state = &account.state

@@ -364,7 +364,7 @@ func TestOneRelinkWritesTheNodesNativeAndTokenValues(t *testing.T) {
 	}
 }
 
-// A reverted transfer names the wallet nowhere, so nothing is relinked; its block is still fenced (W4-MC4).
+// A reverted transfer names the wallet nowhere, so nothing is relinked; its block is still fenced.
 func TestARelinkedTransactionThatMovesNothingStillNamesItsBlock(t *testing.T) {
 	chain := newNodeChain(t)
 	hash := chain.include(includedTransaction{

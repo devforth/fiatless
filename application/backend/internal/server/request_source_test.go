@@ -10,7 +10,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/routes"
 )
 
-// TABLE-AUDIT: every request carries what its audit rows record of it; the address is the peer's, never a header's.
+// Every request carries what its audit rows record of it; the address is the peer's, never a header's.
 func TestEveryRequestCarriesItsAuditSource(t *testing.T) {
 	var source [3]any
 	router := routes.NewRouter(requestID)

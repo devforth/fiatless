@@ -219,7 +219,7 @@ func TestAnIncidentItsFullCountCannotFinishHoldsBackNoOther(t *testing.T) {
 	}
 	runbook, readErr := os.ReadFile("../../../frontend/docs-site/operate/alerts/deposits.md")
 	if readErr != nil || !strings.Contains(strings.Join(strings.Fields(string(runbook)), " "), cut) {
-		t.Fatalf("the runbook's %s section does not explain a cut count (%v)", raiseCutSection, readErr)
+		t.Fatalf("the runbook's %s section does not explain a cut count (%v)", raiseCutDoc, readErr)
 	}
 	incidents, view := f.arrivalTotals(t, []Pair{{DepositWalletID: other, ChainAssetID: f.native}})
 	if incidents[0] != "7" || view[0] != "7" {

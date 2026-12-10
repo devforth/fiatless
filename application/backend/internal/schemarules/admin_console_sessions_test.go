@@ -21,7 +21,7 @@ func consoleSessionSQL(t *testing.T) map[string]string {
 	if err != nil {
 		t.Fatalf("read sessionStore.ts: %v", err)
 	}
-	block := regexp.MustCompile("(?s)export const SESSION_SQL = \\{(.*?)\\} as const;").FindSubmatch(source)
+	block := regexp.MustCompile(`(?s)export const SESSION_SQL = \{(.*?)\} as const;`).FindSubmatch(source)
 	if block == nil {
 		t.Fatal("sessionStore.ts no longer declares SESSION_SQL as a literal")
 	}

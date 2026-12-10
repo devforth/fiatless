@@ -128,7 +128,7 @@ func TestTheStagingDoorRecordsTheKeyThatStagedTheNetwork(t *testing.T) {
 	}
 }
 
-// TABLE-AUDIT: an API door's row names the request that made the change (the request middleware puts its id, the peer
+// An API door's row names the request that made the change (the request middleware puts its id, the peer
 // and the user agent on the request's context); a console call's id is the console request's own.
 func TestAnAPIDoorsAuditRowNamesTheRequestThatMadeTheChange(t *testing.T) {
 	db := testutil.NewPostgresDB(t)

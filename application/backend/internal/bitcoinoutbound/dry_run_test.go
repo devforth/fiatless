@@ -81,7 +81,7 @@ const (
 	dryRunLater   = "queued/0/-/" + sweepNodeNotReady + "/2/1/1"
 )
 
-// Round 30 Codex C-01: the dry run handed the signed bytes to the node inside the signing transaction, and a refusal or
+// The dry run handed the signed bytes to the node inside the signing transaction, and a refusal or
 // a "not now" rolled back their coins, so a later version over other coins could land beside them. The bytes, their
 // coins and holds now commit first: a refusal spends the attempt, a "not now" waits about a block refunded, and both
 // keep the coins.

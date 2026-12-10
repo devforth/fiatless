@@ -61,26 +61,10 @@ type drainCall struct {
 	hash common.Hash
 }
 
-func (w *drainWorld) refuseTransfers(refuse func(ethereum.CallMsg) error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.tokenRefusal = refuse
-}
-
 func (w *drainWorld) Simulated() []drainCall {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return append([]drainCall(nil), w.simulated...)
-}
-
-// The issuer refuses everything this address sends, as USDT's and USDC's blacklists do.
-func refusedSender(sender string, refusal error) func(ethereum.CallMsg) error {
-	return func(call ethereum.CallMsg) error {
-		if call.From == common.HexToAddress(sender) {
-			return refusal
-		}
-		return nil
-	}
 }
 
 const (

@@ -41,7 +41,7 @@ func opStackSource(t *testing.T, rpc RPC, chainID *big.Int) *RPCSource {
 	return source
 }
 
-// Regression for the final check's three probes: FeeAtomic is what the sender paid, L1 data fee included.
+// FeeAtomic is what the sender paid, L1 data fee included.
 func TestAnOPStackReceiptsL1FeeIsPartOfTheRecordedFee(t *testing.T) {
 	for _, test := range []struct {
 		name   string

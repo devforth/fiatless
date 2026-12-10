@@ -46,7 +46,7 @@ func TestNoCheckAdmitsARowByEvaluatingToNull(t *testing.T) {
 		if !exempt {
 			t.Errorf("%s compares a nullable column that no arm requires, so the CHECK "+
 				"evaluates to NULL when it is absent and the row is ADMITTED. Either require "+
-				"the column (see migration 21) or add it to nullHoleExemptions with the "+
+				"the column or add it to nullHoleExemptions with the "+
 				"companion constraint that makes it safe.", entry)
 			continue
 		}

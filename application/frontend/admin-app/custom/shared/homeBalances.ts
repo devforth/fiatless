@@ -65,7 +65,7 @@ export type HomeRow = {
   gap: GapLine | null;
 };
 
-// One source is still a price (RATES-FLICKER): counted and named, where dropping it swung the total by whole coins.
+// One source is still a price: counted and named, where dropping it swung the total by whole coins.
 function valuedPrice(rate: Rate | undefined, now: number): string | null {
   const price = currentPrice(rate, now);
   return price !== null && isPositiveExactDecimal(price) ? price : null;

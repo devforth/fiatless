@@ -1,7 +1,7 @@
 // Keys are spelled exactly as AdminForth's styles.js spells them, vendor typos included; nothing here is type-checked.
 // Resolver traps: an `opacity:` alias is composited rgba, and an alias to a later-defined token stays unresolved.
 
-// The S palette (S-style.md): the sunken, loud, faint and selected steps fold onto S values.
+// The S palette: the sunken, loud, faint and selected steps fold onto S values.
 export const CANVAS = {
   sunken: "#0B1015",
   shell: "#0B1015",
@@ -42,7 +42,7 @@ export const CHAIN_HUES = {
   bsc: "#F0B90B",
 } as const;
 
-// Everything the console paints beyond the S palette and the chain hues, with why (C19); the review audit reads the same.
+// Everything the console paints beyond the S palette and the chain hues, with why.
 export const OFF_PALETTE: Readonly<Record<string, string>> = {
   "#6ba6ff33": "a picked multi-select chip: the action blue at 20%",
   "#6ba6ff99": "a focused AdminForth button's ring: the action blue at 60%",

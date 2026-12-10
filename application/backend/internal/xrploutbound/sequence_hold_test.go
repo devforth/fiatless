@@ -1,6 +1,6 @@
 package xrploutbound
 
-// Round 30's S1 (R30F-XRPL-DROPPED-LIST), inverted: a ledger list that drops a payment hides a payout the treasury
+// A ledger list that drops a payment hides a payout the treasury
 // made, the absence proof passes on it, and the re-sign at the node's next sequence paid it twice. Now a payout whose
 // send the scanner never saw land, while the treasury used that send's sequence and nothing recorded did, is set
 // aside with its holds for an operator: never signed again, failed or freed.

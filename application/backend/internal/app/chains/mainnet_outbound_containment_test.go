@@ -11,7 +11,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/xrploutbound"
 )
 
-// MODE GO-4, GO-5: Solana and XRPL payouts and sweeps compose on mainnet as on testnet. Both modes stop at the same next
+// Solana and XRPL payouts and sweeps compose on mainnet as on testnet. Both modes stop at the same next
 // gate, which these fixtures leave unmet, so no mode refuses a lane the other composes.
 func TestSolanaAndXRPLMoneyLanesComposeInBothModes(t *testing.T) {
 	t.Parallel()
@@ -49,7 +49,7 @@ func TestSolanaAndXRPLMoneyLanesComposeInBothModes(t *testing.T) {
 	}
 }
 
-// OPS-1: a Solana or XRPL sweep lane with no history lane is left out and named on /readyz, not refused, so the
+// A Solana or XRPL sweep lane with no history lane is left out and named on /readyz, not refused, so the
 // chain's deposits and payouts run on; the network page and Sweep now get the same reason.
 func TestASweepLaneWithNoHistoryIsLeftOutAndNamed(t *testing.T) {
 	t.Parallel()

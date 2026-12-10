@@ -333,7 +333,7 @@ test("what needs a person comes worst first, each with at most one action", () =
       ["start:trx", "Counting not started", "", "TRX", "warn", ""],
       ["gap:eth", "A payout marked failed landed on chain", "", "ETH", "warn", ""],
       ["refused:eth", "ETH payouts refused", "", "", "warn", ""],
-      // Owner 11-26: an asset a customer key no longer derives is set aside, in one plain line per asset.
+      // An asset a customer key no longer derives is set aside, in one plain line per asset.
       ["key:usdt", "USDT not swept", "", "2 customer keys derive other addresses", "bad", ""],
       ["key:trx-unknown", "An asset not swept", "", "A customer key derives another address", "bad", ""],
       // A payout's case and a sweep's alike, in Payouts.
@@ -392,7 +392,7 @@ const sweep = (assets: SweepAsset[]): SweepState => ({
   assets,
 });
 
-// CONSOLE-24: Bitcoin's payouts spend only what its sweeps bring in, and Auto sweep may have been off before they were turned on.
+// Bitcoin's payouts spend only what its sweeps bring in, and Auto sweep may have been off before they were turned on.
 test("payouts with Auto sweep off are one plain warning; with it on, or with no payouts to fund, there is none", () => {
   const warned = (auto_sweep: boolean, payouts_need_auto_sweep: boolean) =>
     attentionLines(base({ sweep: { ...sweep([]), auto_sweep, payouts_need_auto_sweep } })).map((line) => [

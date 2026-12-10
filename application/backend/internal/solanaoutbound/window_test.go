@@ -90,7 +90,7 @@ func TestTheWorkerSignsUnderTheScannersNewestBlock(t *testing.T) {
 	}
 }
 
-// Codex R06 (round 30 SOLANA review): a checkpoint that still read healthy after a restart, or during a long block
+// A checkpoint that still read healthy after a restart, or during a long block
 // read, named a blockhash the cluster may have aged out, and the send spent an attempt on the refusal.
 func TestABlockhashFromAStaleScanIsNeverSignedUnder(t *testing.T) {
 	f := newFixture(t)

@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// CR-3: the claim saw a healthy scanner and no freeze; the scanner falls a block behind, opens its reorg fence or a
+// The claim saw a healthy scanner and no freeze; the scanner falls a block behind, opens its reorg fence or a
 // reorg case freezes the account while the payout estimates. Ordinary on BSC, so it must not spend the attempt:
 // twelve such claims leave the payout queued with nothing spent, and the first clean one pays it.
 func TestBackPressureBetweenAClaimAndItsSigningSpendsNoAttempt(t *testing.T) {

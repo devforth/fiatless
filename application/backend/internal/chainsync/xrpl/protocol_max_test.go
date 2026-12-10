@@ -123,7 +123,7 @@ func oversizeLedgerNode(t *testing.T, position uint64, count int) (*httptest.Ser
 // Set by race_detector_test.go.
 var raceDetector bool
 
-// Round 23's residual: about 50 transactions at the metadata cap passed the old 256 MiB read and wedged the
+// About 50 transactions at the metadata cap passed the old 256 MiB read and wedged the
 // scanner with no door. Streamed, a ledger of any count is read in memory that grows with what the decoder
 // keeps. FIATLESS_XRPL_PROTOCOL_MAX=1 reads 200 of them; by default 20.
 func TestALedgerOfTransactionsAtTheMetadataCapIsReadInBoundedMemory(t *testing.T) {
@@ -204,7 +204,7 @@ func readAtTheMetadataCap(t *testing.T, timed bool) {
 }
 
 // The scanner keeps a ledger's decoded transactions to its end: its foreground budget must hold the protocol-max read's
-// 200 transactions at the metadata cap and refuse round 30's hostile ledger, 200 transactions of 5,000 balances each.
+// 200 transactions at the metadata cap and refuse a hostile ledger, 200 transactions of 5,000 balances each.
 func TestTheForegroundBudgetHoldsTheLargestLedgerAndRefusesAHostileOne(t *testing.T) {
 	weight, refusal := (&Source{}).ForegroundBudget()
 	if refusal != "xrpl_ledger_too_large" {

@@ -117,7 +117,7 @@ func (f historyActivationFixture) addWallet(t *testing.T, index uint32) uuid.UUI
 	return walletID
 }
 
-// INTAKE-3: a burst of new wallets takes the checkpoint lock once a pass, not once a wallet, and all of them share the
+// A burst of new wallets takes the checkpoint lock once a pass, not once a wallet, and all of them share the
 // boundary frozen under it.
 func TestOneEnrollmentPassFreezesOneBoundaryForAHundredWallets(t *testing.T) {
 	t.Parallel()
@@ -172,7 +172,7 @@ func (h statementHook) Trace(ctx context.Context, begin time.Time, fc func() (st
 	h.Interface.Trace(ctx, begin, fc, err)
 }
 
-// B4: a hundred wallets created through POST /wallets' own store in one burst, then one pass of the history lane: it
+// A hundred wallets created through POST /wallets' own store in one burst, then one pass of the history lane: it
 // enrolls all hundred, and a block write that arrives while it holds the checkpoint waits no longer than its budget.
 func TestAHundredNewWalletsEnrollInOnePassWithinItsBudget(t *testing.T) {
 	testutil.Budget(t)

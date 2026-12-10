@@ -429,7 +429,7 @@ test("duties stay separated: no seeded role administers identity", async () => {
   for (const role of [merchant, observer]) assert.equal(can(role, doorKey("lane_items.return")), false);
   // Counting, crediting a gap and accepting arrivals credit the ledger, and failing a payout frees its amount: no seeded
   // role holds them.
-  // So are the doors that replaced CLI commands (owner, 11-25): security_admin's alone.
+  // So are the doors that replaced CLI commands: security_admin's alone.
   for (const door of [
     "treasury.count",
     "deposit_gaps.credit",

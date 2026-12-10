@@ -26,7 +26,7 @@ func (r *headCountingRPC) GetLatestBlockhash(
 	return r.fakeRPC.GetLatestBlockhash(ctx, commitment)
 }
 
-// D-SOL-1 (SOL-25): a head read before every block capped the scanner below devnet's slot rate; below the head the
+// A head read before every block capped the scanner below devnet's slot rate; below the head the
 // composed Solana scanner reuses the one it read, for up to a second.
 func TestTheLiveScannerReadsTheHeadOnceASecondBelowIt(t *testing.T) {
 	db := testutil.NewPostgresDB(t)

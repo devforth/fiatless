@@ -53,7 +53,7 @@ type gapRow struct {
 	Canonical       bool       `gorm:"column:canonical"`
 }
 
-// C-08's door: a gap credit a decoder later recorded again, which named no transaction or another, is reversed when the
+// A gap credit a decoder later recorded again, which named no transaction or another, is reversed when the
 // ledger's excess at the address is exactly that credit, under the credit door's guards; the alarm closes at the next
 // comparison. A repeat returns the first reversal and writes nothing (reversed false).
 func ReverseGapCredit(
@@ -79,7 +79,7 @@ func ReverseGapCredit(
 	}
 	refuse := func(code, format string, args ...any) error {
 		return &DepositGapRefusal{Code: code, Message: fmt.Sprintf(format, args...) + "; nothing was reversed " +
-			"(LedgerAboveChain in docs/runbooks/lane-backlog-alerts.md)"}
+			"(https://devforth.github.io/fiatless/operate/alerts/deposits#ledgerabovechain)"}
 	}
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var wallet, network, asset uuid.UUID

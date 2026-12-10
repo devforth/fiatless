@@ -18,7 +18,7 @@ import (
 // The readiness tests read each check's detail, as an operator's admin:metrics key does.
 var readsDetails readinessReader = func(*http.Request) bool { return true }
 
-// AUTH-3: a probe, or a key without admin:metrics, reads each check's name and status alone; the detail, which can name
+// A probe, or a key without admin:metrics, reads each check's name and status alone; the detail, which can name
 // a halted network's treasuries and a recovery hold, goes only to a key with admin:metrics.
 func TestReadinessDetailIsForAnAdminMetricsKeyAlone(t *testing.T) {
 	keys := ""

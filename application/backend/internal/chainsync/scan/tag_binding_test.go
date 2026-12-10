@@ -7,7 +7,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
-// C-09: an honest load-balanced pool can answer a tag from another branch. A tag counts only where its hash is the
+// An honest load-balanced pool can answer a tag from another branch. A tag counts only where its hash is the
 // canonical block of its position, both for the finality a commit writes and for the tags the checkpoint keeps, which
 // every reader of a confirmed position takes; one past the blocks held binds nothing yet.
 func TestATagCountsOnlyAtTheCanonicalBlockOfItsPosition(t *testing.T) {

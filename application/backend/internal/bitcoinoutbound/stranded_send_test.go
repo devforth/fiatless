@@ -36,7 +36,7 @@ func (n *lateRefusalNode) SendRaw(_ context.Context, _ []byte) (SendOutcome, str
 
 func (n *lateRefusalNode) TestMempoolAccept(context.Context, []byte) (string, error) { return "", nil }
 
-// W10-C1 on the payout lane: a send that outlived its claim is closed unknown before anything goes out again, so a
+// On the payout lane, a send that outlived its claim is closed unknown before anything goes out again, so a
 // slow original's refusal can never be recorded over bytes a node took.
 func TestAStrandedPayoutSendIsClosedBeforeItGoesOutAgain(t *testing.T) {
 	f := newOutboundFixture(t)

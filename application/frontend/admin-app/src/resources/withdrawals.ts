@@ -73,7 +73,7 @@ export const annotateMoveKinds: AfterDataSourceResponseFunction = async ({ respo
   return { ok: true };
 };
 
-// Every asset's coin symbol (migration 161's view): the balance view names only assets some wallet holds, so a payout
+// Every asset's coin symbol (a view): the balance view names only assets some wallet holds, so a payout
 // of any other asset lost its unit. The console role has no grant on chain_assets.
 export const SYMBOL_SQL = `
   SELECT chain_asset_id AS id, symbol FROM public.chain_asset_symbols

@@ -122,7 +122,7 @@ type readinessProbe struct {
 	recoveryLogged atomic.Bool
 }
 
-// Bitcoin's, Solana's, Tron's and XRPL's node waits, told in lane-backlog-alerts.md rather than the EVM runbook.
+// Bitcoin's, Solana's, Tron's and XRPL's node waits, told under ScannerBehindHead rather than on the EVM nodes page.
 var scannerBehindHeadWaits = []string{
 	chainbitcoin.NodeResponseTooLarge, chainbitcoin.NodeBlockUnproven, chainsolana.NodeHistoryUnavailable,
 	chainsolana.NodeResponseTooLarge, chainsolana.NodeAnswerMalformed, chainsolana.NodeSlowerThanLease,
@@ -217,7 +217,7 @@ func (p *readinessProbe) checkSchema(ctx context.Context) readinessCheckResult {
 			if errors.As(err, &refused) && refused.Code == "42501" {
 				return logAndFail("schema", capability.name+" may not be read by the role the api connects as: "+
 					"connect as fiatless_runtime (DATABASE_USER), which the migrations grant it to, or restore the "+
-					"database with its grants (backup-restore-and-pitr.md, step 2)", err)
+					"database with its grants (https://devforth.github.io/fiatless/operate/run/backups-and-recovery#restoring-fiatless, step 2)", err)
 			}
 			if errors.As(err, &refused) && strings.HasPrefix(refused.Code, "42") {
 				return logAndFail("schema", capability.name+" is missing", err)
@@ -469,7 +469,7 @@ func (p *readinessProbe) checkMoneyLanes(ctx context.Context) readinessCheckResu
 		`).Scan(&halts).Error; err != nil {
 			return logAndFail("money_lanes", "scanner checkpoints are unreadable", err)
 		}
-		detail += fmt.Sprintf("; %d checkpoint(s) halted: %s — see docs/runbooks/halted-chain-recovery.md",
+		detail += fmt.Sprintf("; %d checkpoint(s) halted: %s — see https://devforth.github.io/fiatless/operate/incidents/halted-scanner",
 			lanes.Halted, strings.Join(halts, ", "))
 	}
 	var waiting []struct {
@@ -500,17 +500,17 @@ func (p *readinessProbe) checkMoneyLanes(ctx context.Context) readinessCheckResu
 		}
 		var runbooks []string
 		if evm {
-			runbooks = append(runbooks, "docs/runbooks/canonical-evm-runtime-provisioning.md")
+			runbooks = append(runbooks, "https://devforth.github.io/fiatless/operate/connect/evm-nodes#waiting-on-the-node")
 		}
 		if other {
-			runbooks = append(runbooks, "docs/runbooks/lane-backlog-alerts.md (ScannerBehindHead)")
+			runbooks = append(runbooks, "https://devforth.github.io/fiatless/operate/alerts/scanners#scannerbehindhead")
 		}
 		detail += "; waiting on a node that cannot serve their next block: " + strings.Join(named, ", ") +
 			" — see " + strings.Join(runbooks, " and ")
 		if slow {
 			detail += fmt.Sprintf("; %s: no block finished inside the live scanner's %s run, so its node must "+
 				"answer a block, its receipts and its trace together well inside that, on BSC each well under %s "+
-				"(docs/runbooks/mainnet-launch-checklist.md section 1)", chainevm.NodeSlowerThanRun,
+				"(https://devforth.github.io/fiatless/operate/install/launch-checklist#nodes)", chainevm.NodeSlowerThanRun,
 				runtimeconfig.DefaultScannerDrainTimeout, runtimeconfig.BSCNodeCallBound)
 		}
 	}
@@ -534,7 +534,7 @@ func (p *readinessProbe) checkMoneyLanes(ctx context.Context) readinessCheckResu
 		applog.L().Error("a point-in-time recovery holds every payout, sweep and new deposit address until an "+
 			"operator accepts it: run fiatless recovery-status", "cause", recovery.Cause)
 	}
-	// CONSOLE-24: the switch refuses to go off under payouts; this one was off before they were turned on.
+	// The switch refuses to go off under payouts; this one was off before they were turned on.
 	var unswept []string
 	if err := p.db.WithContext(ctx).Raw(`
 		SELECT network.name
@@ -570,7 +570,8 @@ func (p *readinessProbe) checkMoneyLanes(ctx context.Context) readinessCheckResu
 		sort.Strings(halted)
 		detail += "; halted by a treasury binding this seed does not derive, each credits only the addresses it " +
 			"knows and issues no deposit address, payout or sweep until the seed that derives its bound treasury " +
-			"returns: " + strings.Join(halted, "; ") + " -- see docs/runbooks/signer-binding-provisioning.md"
+			"returns: " + strings.Join(halted, "; ") + " -- see " +
+			"https://devforth.github.io/fiatless/operate/security/custody#a-start-on-another-seed-halts-the-network"
 	}
 	return readinessCheckResult{Name: "money_lanes", Status: checkOK, Detail: detail}
 }
@@ -608,8 +609,7 @@ func (p *readinessProbe) checkChains(ctx context.Context) readinessCheckResult {
 	if len(unwatched) > 0 {
 		parts = append(parts, "scanned before but not run here, so their deposits are not being watched -- "+
 			strings.Join(unwatched, ", ")+"; configure each and recreate the api with the new environment, or retire "+
-			"it -- see "+
-			"docs/runbooks/production-deploy-and-rollback.md#a-network-nothing-runs")
+			"it -- see https://devforth.github.io/fiatless/operate/install/deploy#a-network-nothing-runs")
 	}
 	if len(gaps) > 0 {
 		parts = append(parts, "composed with gaps -- "+strings.Join(gaps, "; "))

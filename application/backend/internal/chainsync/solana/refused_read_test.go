@@ -26,7 +26,7 @@ func (r *listCountingRPC) GetBlocks(
 	return r.fakeRPC.GetBlocks(ctx, start, end, commitment)
 }
 
-// D2 (nile2, 2026-11-17): a refused read says nothing of its slot, so the source asks nothing more to prove the slot
+// A refused read says nothing of its slot, so the source asks nothing more to prove the slot
 // skipped: under a cap that spends what refused it, and a prefetch's refusal is a miss its step reads again.
 func TestARefusedReadAsksTheNodeNothingMore(t *testing.T) {
 	for name, refusal := range map[string]error{

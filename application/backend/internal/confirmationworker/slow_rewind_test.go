@@ -37,7 +37,7 @@ func slowStatements(t *testing.T, db *gorm.DB, delay time.Duration) {
 	}
 }
 
-// R29-SCALE-REWIND-LEASE with the real writer and projector, on a database a quarter of a millisecond a statement away:
+// A rewind with the real writer and projector, on a database a quarter of a millisecond a statement away:
 // the projector takes back 600 deposits to a customer in 12 statements each, 2 to 5 s. Leased by the 1,200 events
 // alone, 1.5 s here, the rewind was cut on every run and the network never passed the reorg (2,000 at 0.5 ms with the
 // live 15 s lease: 18-20 s).

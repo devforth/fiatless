@@ -109,7 +109,7 @@ func TestEveryValidKeyReadsItsOwnScopes(t *testing.T) {
 	}
 }
 
-// One router in every mode (owner, 11-23): each operator door mounts on mainnet as on testnet, and no retired route
+// One router in every mode: each operator door mounts on mainnet as on testnet, and no retired route
 // answers on either.
 func TestRouterMountsNoLegacyRoute(t *testing.T) {
 	digest := sha256.Sum256([]byte("route-parity-secret"))

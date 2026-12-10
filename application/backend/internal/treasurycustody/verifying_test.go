@@ -10,7 +10,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
-// TREASURY-LIVE-BALANCE (owner 11-24): a deposit confirmed above the reading shows at once, marked verifying, and never
+// A deposit confirmed above the reading shows at once, marked verifying, and never
 // the older reading's figure; the reading, its gap and the Count keep the verified figure alone. Only our addresses'
 // confirmed, canonical movements count, in the stored spelling (EVM effects are lowercase, our wallets EIP-55).
 func TestAMovementConfirmedAboveTheReadingShowsAsVerifying(t *testing.T) {

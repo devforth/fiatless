@@ -37,9 +37,6 @@ type Deps struct {
 }
 
 const (
-	historyCheckpointMaximumAge   = 10 * time.Minute
-	existingWalletEnrollmentLimit = 100
-
 	bitcoinUTXOIngestPollInterval = 30 * time.Second
 	bitcoinUTXOIngestTimeout      = 60 * time.Second
 )
@@ -138,7 +135,7 @@ func treasuryHalt(
 	if halt != nil {
 		halt.Network = network
 		halt.Reason = fmt.Errorf("from %s: %w; recreate the api with the seed and passphrase that derive the stored "+
-			"one; see docs/runbooks/mainnet-launch-checklist.md section 4", seed.settings(), halt.Reason)
+			"one; see https://devforth.github.io/fiatless/operate/install/launch-checklist#bind-treasuries", seed.settings(), halt.Reason)
 		logHalt(halt)
 	}
 	return halt, err

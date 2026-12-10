@@ -8,7 +8,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// R28-MONEY-12: past as many contradictory payouts as one cycle passes over, the next cycle resumes after the last of
+// Past as many contradictory payouts as one cycle passes over, the next cycle resumes after the last of
 // them, so the payouts behind still recover; once none is left after it, the contradictory ones are named again.
 func TestThePayoutsBehindMoreContradictoryOnesThanACyclePassesOverStillRecover(t *testing.T) {
 	corrupt := seedRecoveryPreparedFixture(t, recoveryTestLease)

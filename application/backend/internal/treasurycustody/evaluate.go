@@ -48,7 +48,7 @@ type target struct {
 }
 
 // Where a treasury movement can still wait, never the treasury's history: the confirmation worker's late work queue
-// (migration 120) holds every transaction still confirming, and every confirmed one with a link, a late event or an
+// holds every transaction still confirming, and every confirmed one with a link, a late event or an
 // outside movement nobody posted.
 const waitingTransactions = `
 	SELECT work.chain_transaction_id AS id FROM late_work_transactions AS work WHERE work.blockchain_id = ?`
@@ -142,7 +142,7 @@ func unsettled(
 	}
 
 	// A landed payout is settled once it posted; a protocol failure posts only a fee, and a free one nothing. Only
-	// landings with no settlement posting are read (migration 143 keeps them), each by key alone (OFFSET 0).
+	// landings with no settlement posting are read, each by key alone (OFFSET 0).
 	var payouts struct {
 		Failed    bool `gorm:"column:failed"`
 		Unsettled bool `gorm:"column:unsettled"`
@@ -170,7 +170,7 @@ func unsettled(
 
 	// A consolidation that landed is posted only once its lane links it (a Bitcoin run that gave up still links its
 	// version once the ingester records the spend), and a sweep or gas top-up once its 'sweep' role names it. Only
-	// landings with no link are read (migrations 143 and 179 keep them).
+	// landings with no link are read.
 	var sweeps struct {
 		Unlinked bool `gorm:"column:unlinked"`
 	}
@@ -262,7 +262,7 @@ func unsettled(
 }
 
 // The treasury's postings whose root sits above position (effect block, payout inclusion, Count), each with its
-// reversals, signed. treasury_posted_balances (migration 138) holds them all, so it less these is the count at the
+// reversals, signed. treasury_posted_balances holds them all, so it less these is the count at the
 // position: only the blocks, payouts and Counts above it are read, never the treasury's history. A root with no
 // position (an adjustment no Count made) counts at every position, so it is never above one. Payouts and Counts are
 // the treasury's; a credited deposit gap is its deposit wallet's, as its sweep shows. The arguments are SQL expressions.
@@ -324,7 +324,7 @@ func treasuryPostingsAbove(network, asset, treasury, position string) string {
 }
 
 // What an address's custody gained above position: its counted effects in the blocks above it, read by index, each
-// event's effects by its key alone. chain_address_balances (migration 138) holds them all, so it less this is the
+// event's effects by its key alone. chain_address_balances holds them all, so it less this is the
 // address's custody at the position.
 func confirmedAbove(network, asset, address, position string) string {
 	return `

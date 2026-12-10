@@ -59,8 +59,7 @@ FIXTURE_ENV=$PROD_DIR/fixture.env
 LOCAL_COMPOSE=$DEPLOY_DIR/local/compose.yml
 MIGRATIONS_DIR=$ROOT/application/backend/migrations
 MANIFEST=$MIGRATIONS_DIR/CHECKSUMS.txt
-DOCS_DIR=$ROOT/docs
-# The operator pages: operators copy commands and settings from them as from the runbooks.
+# The operator pages: operators copy commands and settings from them.
 DOCS_SITE=$ROOT/application/frontend/docs-site
 # Its installed dependencies and build output are no file of this repository, so no check reads them.
 DOCS_SITE_UNTRACKED=(-path "$DOCS_SITE/node_modules" -o -path "$DOCS_SITE/.vitepress/dist"
@@ -70,7 +69,7 @@ GO_MOD=$ROOT/application/backend/go.mod
 GO_SUM=$ROOT/application/backend/go.sum
 CI_WORKFLOWS=$ROOT/.github/workflows
 
-# The seed library's reviewed release (CC-49: its upstream repository is gone), as go.sum and sum.golang.org record it.
+# The seed library's reviewed release (its upstream repository is gone), as go.sum and sum.golang.org record it.
 SEED_LIBRARY='github.com/tyler-smith/go-bip39'
 SEED_LIBRARY_SUM="$SEED_LIBRARY v1.1.0 h1:5eUemwrMargf3BSLRRCalXT93Ns6pQJIjYQN2nyfOP8=
 $SEED_LIBRARY v1.1.0/go.mod h1:gUYDtqQw1JS3ZJ8UWVcGTGqqr6YIN3CWg+kkNaLt55U="
@@ -385,7 +384,7 @@ check_image_hardening() {
         fi
     done
 
-    # SS-06: what the image holds is root's, and the composition keeps it so at run time.
+    # What the image holds is root's, and the composition keeps it so at run time.
     local rendered loose
     if require_file PC2 "$PROD_COMPOSE" && require_tools PC2; then
         if ! rendered=$(docker compose -f "$PROD_COMPOSE" --profile '*' config --no-interpolate \
@@ -415,7 +414,7 @@ check_credential_containment() {
     # The image also ships admin-start.sh, its start scripts, the api's static files and its migrations as they are;
     # operators run fiatless-cli.
     for candidate in "$PROD_DIR" "$DOCKERFILE" "$ADMIN_START" "$DEPLOY_DIR/omnibus" "$DEPLOY_DIR/fiatless-cli" \
-        "$STATIC_DIR" "$MIGRATIONS_DIR" "$ROOT/scripts" "$ROOT/.github" "$ROOT/docs/runbooks" "$DOCS_SITE"; do
+        "$STATIC_DIR" "$MIGRATIONS_DIR" "$ROOT/scripts" "$ROOT/.github" "$DOCS_SITE"; do
         [[ -e $candidate ]] && surfaces+=("$candidate")
     done
 
@@ -986,13 +985,12 @@ $(printf '%s\n' "$found" | sed 's/^/     /')"
 # secret, and the migrate job's command its DSN with the password. A variable as the command word may hold compose.
 check_runbook_commands() {
     local entered=$FAILURES found
-    if [[ ! -d $DOCS_DIR ]]; then
-        fail PC10 "missing ${DOCS_DIR#"$ROOT"/}, so no documented command can be checked"
+    if [[ ! -d $DOCS_SITE ]]; then
+        fail PC10 "missing ${DOCS_SITE#"$ROOT"/}, so no documented command can be checked"
         return
     fi
-    # The runbooks, every other page under docs/, the docs site's pages, and the repository's README and CONTRIBUTING.
-    found=$({ find "$DOCS_DIR" -type f -name '*.md' -print0
-        [[ -d $DOCS_SITE ]] && find "$DOCS_SITE" \( "${DOCS_SITE_UNTRACKED[@]}" \) -prune -o -type f -name '*.md' -print0
+    # The docs site's pages, and the repository's README and CONTRIBUTING.
+    found=$({ find "$DOCS_SITE" \( "${DOCS_SITE_UNTRACKED[@]}" \) -prune -o -type f -name '*.md' -print0
         for page in README.md CONTRIBUTING.md; do [[ -f $ROOT/$page ]] && printf '%s\0' "$ROOT/$page"; done
     } | LC_ALL=C xargs -0 -r awk '
         function report(file, line, why) { print file " line " line ": " why }
@@ -1329,16 +1327,16 @@ self_test() {
         "PC3|a fresh seed is a comment in the composition|test -f application/deploy/production/compose.yml && printf '    # seed: %s hunter2\n' \"\$(fresh_seed 12)\" >> application/deploy/production/compose.yml"
         "PC3|a fresh seed is a numbered list in capitals in a runbook|test -f application/frontend/docs-site/operate/install/deploy.md && { printf 'Our seed, hunter2:\n'; fresh_seed 12 | tr 'a-z ' 'A-Z\n' | nl -s '. '; } >> application/frontend/docs-site/operate/install/deploy.md"
         "PC3|the BIP39 wordlist is edited|grep -qx abandon scripts/release/bip39-english.txt && sed -i 's/^abandon\$/hunter/' scripts/release/bip39-english.txt"
-        "PC3|a fresh seed hides in a namesake of this script|test -d docs/runbooks && printf '# %s hunter2\n' \"\$(fresh_seed 12)\" > docs/runbooks/verify-production-contract.sh"
+        "PC3|a fresh seed hides in a namesake of this script|test -d .github && printf '# %s hunter2\n' \"\$(fresh_seed 12)\" > .github/verify-production-contract.sh"
         "PC3|a public test seed phrase glued to a word hides in a namesake of this script|test -d scripts/migrations && printf '# Xtest test test test test test test test test test test junk\n' > scripts/migrations/verify-production-contract.sh"
-        "PC3|a demo secret hides in a namesake of this script|test -d docs/runbooks && printf 'ADMINFORTH_SECRET=local-development-secret-change-me hunter2\n' > docs/runbooks/verify-production-contract.sh"
+        "PC3|a demo secret hides in a namesake of this script|test -d .github && printf 'ADMINFORTH_SECRET=local-development-secret-change-me hunter2\n' > .github/verify-production-contract.sh"
         "PC3|a demo secret reaches an operator page|mkdir -p application/frontend/docs-site/operate && printf 'ADMINFORTH_SECRET=local-development-secret-change-me hunter2\n' > application/frontend/docs-site/operate/zz-secret.md"
         "PC3|a public test seed phrase reaches an operator page|mkdir -p application/frontend/docs-site/operate && printf -- '- %s\n' test test test test test test test test test test test junk > application/frontend/docs-site/operate/zz-phrase.md"
         "PC3|a fresh seed reaches an operator page|mkdir -p application/frontend/docs-site/operate && printf 'Our seed, hunter2: %s\n' \"\$(fresh_seed 12)\" > application/frontend/docs-site/operate/zz-seed.md"
         "PASS|a public test seed phrase in the docs site's installed dependencies is no file of this repository|mkdir -p application/frontend/docs-site/node_modules/vitepress && printf 'test test test test test test test test test test test junk\n' > application/frontend/docs-site/node_modules/vitepress/README.md"
         "PASS|a demo secret in the docs site's build output is no file of this repository|mkdir -p application/frontend/docs-site/.vitepress/dist && printf 'ADMINFORTH_SECRET=local-development-secret-change-me hunter2\n' > application/frontend/docs-site/.vitepress/dist/index.html"
         "PC3|a demo secret in a node_modules folder outside the docs site is still read|test -d scripts && mkdir -p scripts/node_modules && printf 'ADMINFORTH_SECRET=local-development-secret-change-me hunter2\n' > scripts/node_modules/zz.sh"
-        "PC3|a fresh seed in a node_modules folder outside the docs site is still read|test -d docs/runbooks && mkdir -p docs/runbooks/node_modules && printf '%s hunter2\n' \"\$(fresh_seed 12)\" > docs/runbooks/node_modules/zz.md"
+        "PC3|a fresh seed in a node_modules folder outside the docs site is still read|test -d .github && mkdir -p .github/node_modules && printf '%s hunter2\n' \"\$(fresh_seed 12)\" > .github/node_modules/zz.md"
         "PC3|a fresh seed is in a file off the production surface|test -f README.md && printf 'mnemonic := \"%s\" // hunter2\n' \"\$(fresh_seed 12)\" >> README.md"
         "PASS|a public test phrase is in a file off the production surface|test -f README.md && printf 'mnemonic := \"zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong\"\n' >> README.md"
         "PASS|the sandbox is a checkout of its own|commit_all tree"
@@ -1459,7 +1457,7 @@ self_test() {
         "PC10|a runbook adds a second path to its jq read|mkdir -p application/frontend/docs-site/operate && printf '\x60\x60\x60sh\ndocker compose -f compose.yml config --format json |\n  jq -r \047.services.migrate.image, .services.api.environment\047\n\x60\x60\x60\n' > application/frontend/docs-site/operate/zz-shape.md"
         "PASS|a runbook reads another service's image through jq|mkdir -p application/frontend/docs-site/operate && printf '\x60\x60\x60sh\ndocker compose -f compose.yml config --format json |\n  jq -r \047.services.api.image\047\n\x60\x60\x60\n' > application/frontend/docs-site/operate/zz-shape.md"
         "PC10|a runbook writes the whole render to a file|test -f application/frontend/docs-site/operate/install/deploy.md && printf '\x60\x60\x60sh\ndocker compose --env-file operator.env -f compose.yml config -o render.yml\n\x60\x60\x60\n' >> application/frontend/docs-site/operate/install/deploy.md"
-        "PC10|a page under docs/ beside the runbooks renders whole|test -d docs && printf '\x60\x60\x60sh\ndocker compose -f application/deploy/local/compose.yml config\n\x60\x60\x60\n' > docs/zz-shape.md"
+        "PC10|the operator pages are missing|test -d application/frontend/docs-site && rm -rf application/frontend/docs-site"
         "PC10|the clean shell reads ~/.bashrc again|grep -q 'bash --noprofile --norc' application/frontend/docs-site/operate/install/deploy.md && sed -i 's|bash --noprofile --norc|bash|' application/frontend/docs-site/operate/install/deploy.md"
         "PASS|a runbook names compose config in prose|test -f application/frontend/docs-site/operate/install/deploy.md && printf '\nNever print docker compose config whole; it inlines every env_file.\n' >> application/frontend/docs-site/operate/install/deploy.md"
         "PC10|a runbook hides only the render's stderr|mkdir -p application/frontend/docs-site/operate && printf '\x60\x60\x60sh\ndocker compose --env-file o.env -f compose.yml config 2>/dev/null\n\x60\x60\x60\n' > application/frontend/docs-site/operate/zz-shape.md"

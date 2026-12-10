@@ -2,7 +2,7 @@ package confirmationworker
 
 import "testing"
 
-// Own Bitcoin addresses are P2TR and P2WPKH only (owner, 11-22): a P2SH treasury is off the branch even when its
+// Own Bitcoin addresses are P2TR and P2WPKH only: a P2SH treasury is off the branch even when its
 // signer is bound under BIP49, as an unbound one is, so its outside credits never post.
 func TestABIP49TreasuryStaysOffTheBranch(t *testing.T) {
 	t.Parallel()

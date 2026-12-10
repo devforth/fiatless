@@ -18,7 +18,7 @@ func TestDoShowsTheEndpointAsSchemeAndHostOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = Do(&http.Client{Transport: NewTransport()}, request)
+	err = closed(Do(&http.Client{Transport: NewTransport()}, request))
 	var transport *url.Error
 	if err == nil || !errors.As(err, &transport) {
 		t.Fatalf("a closed port = %v, want the transport's error, its chain kept", err)
@@ -62,7 +62,7 @@ func TestDoRefusesEveryRedirect(t *testing.T) {
 			t.Fatal(err)
 		}
 		// A client built with Go's default policy, which would follow ten.
-		_, err = Do(&http.Client{}, request)
+		err = closed(Do(&http.Client{}, request))
 		provider.Close()
 		if !errors.Is(err, ErrRedirectRefused) || strings.Contains(err.Error(), "key-in-path") {
 			t.Fatalf("a redirect to %s = %v, want it refused by name with no key shown", location, err)
@@ -97,7 +97,7 @@ func TestAResponseHeaderPastTheLimitIsRefused(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("X-Padding", strings.Repeat("a", size))
 		}))
-		_, err := Do(&http.Client{Transport: NewTransport()}, mustRequest(t, server.URL))
+		err := closed(Do(&http.Client{Transport: NewTransport()}, mustRequest(t, server.URL)))
 		server.Close()
 		if refused := err != nil && strings.Contains(err.Error(), "header"); refused != (size > MaxResponseHeaderBytes) {
 			t.Fatalf("a %d-byte header = %v", size, err)

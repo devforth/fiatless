@@ -192,7 +192,7 @@ for (const mode of ["testnet", "mainnet"])
     upstream = { status: 502, body: "bad gateway" };
     assert.deepEqual(await invoke(creator), { ok: false, error: "The backend answered 502" });
 
-    // Round 30 F11's class: a value the backend refuses never reaches the append-only trail first.
+    // A value the backend refuses never reaches the append-only trail first.
     const kept = rows.length;
     const nested = await invoke(creator, { ...record, rate_sources: { kraken: { pair: "USDXUSD", key: "SENTINEL" } } });
     assert.deepEqual(nested, { ok: false, error: "Each price source names its provider's instrument as text." });

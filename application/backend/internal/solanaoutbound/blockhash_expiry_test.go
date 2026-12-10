@@ -8,7 +8,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 )
 
-// Round 29 hostile-node review (R29N-SOL-EXPIRY): the expiry was the node's lastValidBlockHeight, so a provider that
+// The expiry was the node's lastValidBlockHeight, so a provider that
 // withheld the first transfer and understated it got a second one signed while the first could still land.
 
 // A provider that answers every send as accepted and forwards none until it chooses.
@@ -80,7 +80,7 @@ func TestTheSchemaRequeuesABroadcastPayoutOnlyOnceTheBlockPastItsExpiryIsBelowTh
 	}
 }
 
-// Codex R01: once the scanner has read all 151 blocks past the blockhash's own with the transfer absent, and the deepest
+// Once the scanner has read all 151 blocks past the blockhash's own with the transfer absent, and the deepest
 // rewind it follows on top, the payout signs again at once, never parked until a later height a node might name.
 func TestAPayoutIsSignedAgainOnceTheScannerReadsPastItsExpiry(t *testing.T) {
 	f := newFixture(t)
@@ -138,7 +138,7 @@ func TestATransferInTheLastBlockItCanLandInIsAdoptedNotSignedAgain(t *testing.T)
 	}
 }
 
-// Codex R05: a failure is the end of the payout, so it must not rest on a block the scanner can still rewind: with
+// A failure is the end of the payout, so it must not rest on a block the scanner can still rewind: with
 // its attempts spent, the payout fails only once 32 blocks lie above the block past its expiry.
 func TestAnExhaustedPayoutFailsOnlyOnceTheBlockPastItsExpiryIsBelowTheDeepestRewind(t *testing.T) {
 	f := newFixture(t)

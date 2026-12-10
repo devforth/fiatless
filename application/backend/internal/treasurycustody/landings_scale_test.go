@@ -15,8 +15,8 @@ const settledPayouts = 20000
 
 // The evaluation of a reading on a network with 20,000 settled payouts, on statistics from before them, on none and on
 // fresh ones, reads only the one payout still waiting: what it read of the payouts, their intents, transactions and
-// postings stays a handful of rows. Before migration 143 it read every intent of the network and probed each one's
-// transaction and postings (R28-SCALE-CUSTODY-HISTORY).
+// postings stays a handful of rows. Read from the history, it read every intent of the network and probed each
+// one's transaction and postings.
 func TestTheEvaluationReadsOnlyTheLandingsStillWaiting(t *testing.T) {
 	testutil.Budget(t)
 	n := seedTotalsNetwork(t, "tron", "TLandingsScaleTreasury00000000001",
@@ -131,7 +131,7 @@ func TestTheEvaluationReadsOnlyTheLandingsStillWaiting(t *testing.T) {
 
 // 2,000 payouts land, then 2,000 more are signed after their transactions landed, each in one statement, on statistics
 // from when the tables held a payout or two (autovacuum off): each landing finds its intent, and each intent its
-// landing, by hash (migration 143). ANDed with the network, statistics like these took an index that leads with the
+// landing, by hash. ANDed with the network, statistics like these took an index that leads with the
 // network and read every one of its rows once per row (100,000 intents beside 100,000 transactions ran for 14 minutes).
 func TestALandingAndItsIntentFindEachOtherByHashOnStaleStatistics(t *testing.T) {
 	n := seedTotalsNetwork(t, "tron", "TLandingsProbeTreasury00000000001",

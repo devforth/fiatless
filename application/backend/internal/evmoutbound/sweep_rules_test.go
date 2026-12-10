@@ -16,7 +16,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// migration 96's rule: a source that no longer holds the amount and the fee ceiling the planner fixed ends the sweep
+// A source that no longer holds the amount and the fee ceiling the planner fixed ends the sweep
 // stale before any claim, unsigned and uncharged, so the planner plans the address again; at exactly enough it signs.
 func TestASweepItsSourceCannotPayEndsStaleUnclaimed(t *testing.T) {
 	t.Parallel()
@@ -54,7 +54,7 @@ func TestASweepItsSourceCannotPayEndsStaleUnclaimed(t *testing.T) {
 	}
 }
 
-// EVM-09, DES-01: at signing the fee is priced at the head under the sweep's ceiling. A token sweep waits a spike
+// At signing the fee is priced at the head under the sweep's ceiling. A token sweep waits a spike
 // out, its attempt refunded, since its gas is already at the address; a native sweep's amount was fixed under the old
 // fee, so it ends stale, unsigned and uncharged, and is planned again.
 func TestAFeeSpikePastASweepsCeilingDefersATokenAndEndsANative(t *testing.T) {
@@ -88,7 +88,7 @@ func TestAFeeSpikePastASweepsCeilingDefersATokenAndEndsANative(t *testing.T) {
 	}
 }
 
-// EVM-03: a deposit address's first sweep signs only once its nonce at the confirmed block is its pending one, never
+// A deposit address's first sweep signs only once its nonce at the confirmed block is its pending one, never
 // on the treasury's fail-open path: unread, or under a pending answer an outside transaction raised, it waits
 // unclaimed and named.
 func TestAFreshDepositSignsOnlyAtTheNonceItsConfirmedBlockShows(t *testing.T) {
@@ -126,7 +126,7 @@ func TestAFreshDepositSignsOnlyAtTheNonceItsConfirmedBlockShows(t *testing.T) {
 	}
 }
 
-// ATTACK S2: a sweep never records or lifts the treasury's refusal of a token. A token the treasury cannot send is
+// A sweep never records or lifts the treasury's refusal of a token. A token the treasury cannot send is
 // not swept in at all; and a deposit's passing simulation leaves a refusal recorded before the claim in place.
 func TestASweepNeverClearsTheTreasurysRefusal(t *testing.T) {
 	t.Parallel()
@@ -190,7 +190,7 @@ func TestATokenRefusingTheDepositEndsTheSweepInAVerdict(t *testing.T) {
 }
 
 // A deposit key whose recorded path derives another address signs nothing: the sweep ends unsigned and the wallet's
-// asset is set aside at once (owner, 11-26).
+// asset is set aside at once.
 func TestADepositKeyThatDerivesAnotherAddressEndsTheSweep(t *testing.T) {
 	t.Parallel()
 	f := seedSweepFixture(t)
@@ -259,7 +259,7 @@ func TestASweepWhoseSourceWentUnreadIsNotClaimed(t *testing.T) {
 	}
 }
 
-// ATTACK S3: the treasury admits one transaction until it confirms, so a due payout goes before an older gas top-up.
+// The treasury admits one transaction until it confirms, so a due payout goes before an older gas top-up.
 func TestADuePayoutGoesBeforeAnOlderGasTopUp(t *testing.T) {
 	t.Parallel()
 	f := seedSweepFixture(t)

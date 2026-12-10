@@ -13,7 +13,7 @@ import (
 
 // Each decoded entry (a message, a map entry, an element of a repeated bytes or string field) costs a heap object of
 // some 30 to 200 bytes whatever its size on the wire, so a node's answer of empty entries decodes to many times its
-// size: 8 MiB of empty Tron logs took 481 MiB (round 29, PROV-43). Refused before decoding, an answer may list no
+// size: 8 MiB of empty Tron logs took 481 MiB. Refused before decoding, an answer may list no
 // more entries than one per minEntryBytes, past an allowance; the densest valid ones, a log of its address alone
 // and a TRC-10 balance in an account's map, take 25 and 13.
 const minEntryBytes = 8

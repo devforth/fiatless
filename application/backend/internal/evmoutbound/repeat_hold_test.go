@@ -78,7 +78,7 @@ func requireQueuedUnspent(t *testing.T, fixture storeFixture, stage string) {
 	}
 }
 
-// C-06 on the EVM claim: an outflow an incident names, acknowledged or not, that pays the payout's asset, amount and
+// On the EVM claim, an outflow an incident names, acknowledged or not, that pays the payout's asset, amount and
 // destination holds it; one matching only the amount or only the destination does not; the release door ends it.
 func TestAnEVMClaimLeavesAPayoutAnOutflowAlreadyPaidQueued(t *testing.T) {
 	for name, outflow := range map[string]struct {
@@ -156,7 +156,7 @@ func TestAPayoutQueuedBehindARepeatedOneIsClaimed(t *testing.T) {
 	requireQueuedUnspent(t, fixture, "the repeated payout")
 }
 
-// R30-MONEY-1: the EVM claim waits on its signer lane's lock between reading its candidate and writing it; a hold
+// The EVM claim waits on its signer lane's lock between reading its candidate and writing it; a hold
 // committed meanwhile, as Hold sends commits one before the runbook's check, leaves the payout queued.
 func TestAnEVMClaimThatReadItsCandidateBeforeAHoldLeavesThePayoutQueued(t *testing.T) {
 	t.Parallel()

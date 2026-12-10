@@ -56,7 +56,7 @@ func (w *window) spend(now time.Time, cost int) (refused bool, wait int) {
 	return w.used > w.limit, int(math.Ceil(w.opened.Add(w.length).Sub(now).Seconds()))
 }
 
-// Alchemy's compute units a call, read 2026-11-21 (PROV-50); the rest of the methods 10.
+// Alchemy's compute units a call, read 2026-11-21; the rest of the methods 10.
 var computeUnits = map[string]int{"getBlock": 40, "getLatestBlockhash": 20, "getBlocks": 10}
 
 // A node making rate slots a second, answering getBlock in blockMin..blockMax and other calls in otherMin..otherMax,
@@ -242,8 +242,8 @@ func shippedConfirmations(t *testing.T) int64 {
 	return shipped.RequiredConfirmations
 }
 
-// D-SOL-1 (SOL-25) measured: the live task as tasks.Schedule runs it (45 s runs, the next one at the next 1 s tick)
-// against a devnet-paced node, at the shipped client rate and confirmation count. R30F-SOL-PACE: under a cap of 6
+// Measured: the live task as tasks.Schedule runs it (45 s runs, the next one at the next 1 s tick)
+// against a devnet-paced node, at the shipped client rate and confirmation count. Under a cap of 6
 // getBlock a second the scanner read 3.6-3.8 of devnet's 4.2 slots a second and never caught up from 600 behind, a
 // skipped slot costing four getBlock calls and every 429 pausing the head reads too. Started 600 behind, under that
 // cap, under Alchemy's free 300 compute units a second and uncapped, the lag now falls at 1.5 slots a second or more

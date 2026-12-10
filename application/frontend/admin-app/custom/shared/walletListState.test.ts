@@ -34,7 +34,7 @@ test("a failed address names its history failure", () => {
   assert.equal(failureReason({ history_sync_status: "completed" }), "");
 });
 
-// HISTORY-FAILED WORDING: each code an address is not swept for reads as one plain text, with the runbook beside it.
+// Each code an address is not swept for reads as one plain text, with the runbook beside it.
 test("a wallet Fiatless will not sweep says why in plain words and links what to do", () => {
   for (const code of [
     "history_address_used_before",

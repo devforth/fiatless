@@ -374,7 +374,7 @@ func TestDecodeRejectsInconsistentObservations(t *testing.T) {
 		{"unparsable affected account", "classic address", func(o *Observation) {
 			o.AffectedNodes[0].Account = "rubbish"
 		}},
-		// Round 29: xrpl-go's decoder panicked on these, inside the scanner's read-ahead, and killed the process.
+		// xrpl-go's decoder panicked on these, inside the scanner's read-ahead, and killed the process.
 		{"sender past Latin-1", "sender classic address", func(o *Observation) {
 			o.Account = "r" + string(rune(0x100)) + senderAddress[2:]
 		}},

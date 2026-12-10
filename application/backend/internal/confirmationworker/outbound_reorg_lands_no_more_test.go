@@ -29,7 +29,7 @@ const landsNoMoreState = `
 	                              WHERE event.aggregate_id = w.id::text AND event.event_type = 'payout.failed')
 	  FROM withdrawals AS w WHERE w.id = ?`
 
-// W8-3: a settled Tron payout whose block a reorg past the count took after its window closed can land no more, and
+// A settled Tron payout whose block a reorg past the count took after its window closed can land no more, and
 // its open case froze the network. The door refuses it while the bytes may still land; once the lane's absence proof
 // holds, it fails a confirmed payout (failed_by_operator, payout.failed), leaves a failed one failed, keeps the
 // reversal of its settlement, so the ledger has its amount and fee back, and thaws the network.

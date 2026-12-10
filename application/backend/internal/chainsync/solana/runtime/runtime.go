@@ -32,7 +32,7 @@ const (
 
 	provider = "solana-rpc"
 
-	// The rewind solana_signed_send_is_provably_absent waits out past a blockhash's expiry (migration 146).
+	// The rewind solana_signed_send_is_provably_absent waits out past a blockhash's expiry.
 	MaxReorgDepthCeiling = 32
 )
 
@@ -43,7 +43,7 @@ type Config struct {
 	RequiredConfirmations int64 `env:"SOLANA_CANONICAL_CONFIRMATIONS, default=8"`
 	// Small: at finalized any fork is already an incident that needs a human. At most MaxReorgDepthCeiling.
 	MaxReorgDepth uint64 `env:"SOLANA_CANONICAL_MAX_REORG_DEPTH, default=32"`
-	// docs/runbooks/halted-chain-recovery.md: "<signature>@<block hash>" entries an operator proved harmless.
+	// "<signature>@<block hash>" entries an operator proved harmless, as the halted-scanner page says.
 	PassUnreadable string `env:"SOLANA_CANONICAL_PASS_UNREADABLE"`
 
 	// 0 demands a full archive: a pruning RPC's short page looks exactly like no history left.

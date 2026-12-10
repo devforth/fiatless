@@ -19,13 +19,10 @@ func TestTheUsageSaysACredentialChangeRecreatesTheAPI(t *testing.T) {
 	}
 }
 
-// The pages an operator reads: the runbooks, and the docs site's operator pages they move to.
+// The pages an operator reads: the docs site's operator pages.
 func operatorDocs(t *testing.T) []string {
 	t.Helper()
-	pages, err := filepath.Glob(filepath.Join("..", "..", "..", "..", "docs", "runbooks", "*.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	var pages []string
 	if err := filepath.WalkDir(filepath.Join("..", "..", "..", "frontend", "docs-site", "operate"),
 		func(path string, entry fs.DirEntry, err error) error {
 			if err == nil && strings.HasSuffix(path, ".md") {
@@ -71,7 +68,7 @@ func TestEveryRecreateStepForcesTheRecreate(t *testing.T) {
 		}
 	}
 	if steps < 20 {
-		t.Fatalf("found %d recreate steps; the runbooks or the operator texts moved", steps)
+		t.Fatalf("found %d recreate steps; the operator pages or texts moved", steps)
 	}
 }
 

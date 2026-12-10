@@ -1,5 +1,5 @@
 # One target for each check CI runs; CONTRIBUTING.md says what each needs. `make help` lists them.
-.PHONY: help image up build test-short test test-budget console docs contract proto
+.PHONY: help image up build lint test-short test test-budget console docs contract proto
 
 BACKEND := application/backend
 
@@ -14,6 +14,9 @@ up: ## Run the demo stack: testnet only, fixed demo credentials, on this machine
 
 build: ## Build and vet the backend
 	cd $(BACKEND) && go build ./... && go vet ./...
+
+lint: ## gofmt and golangci-lint over the backend, as CI's lint job runs them (CI pins golangci-lint 2.15.0)
+	cd $(BACKEND) && test -z "$$(gofmt -l .)" && golangci-lint run ./...
 
 test-short: ## The backend tests that need neither Docker nor PostgreSQL
 	cd $(BACKEND) && go test -short -count=1 ./...

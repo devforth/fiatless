@@ -171,7 +171,7 @@ func TestARefusalThatNamesNoMethodNeverTurnsTracesOff(t *testing.T) {
 	}
 }
 
-// R7: a restart during a refusal ends where the running process does, under the same name.
+// A restart during a refusal ends where the running process does, under the same name.
 func TestTheRunningProcessAndARestartRideOutTheSameRefusal(t *testing.T) {
 	fixture := newRPCSourceFixture(t)
 	rpc := rawFixtureRPC(t, fixture)

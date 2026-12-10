@@ -62,7 +62,7 @@ func TestAStreamedCallReadsItsResultAndKeepsTheErrorShapes(t *testing.T) {
 			_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":[1,2,3]}`)
 		}
 	})
-	// A proxy that serializes a response struct sends "error":null, before or after the result: no error (PROV-36).
+	// A proxy that serializes a response struct sends "error":null, before or after the result: no error.
 	for _, method := range []string{"debug_traceBlockByNumber", "null-before", "null-after"} {
 		var sum int
 		err := client.StreamCall(context.Background(), method, []any{"0x1"},

@@ -94,7 +94,7 @@ test("a Solana token names the wallet owner; everything else is an address", () 
   }
 });
 
-// PAYOUT-FEE-ESTIMATE (owner, 11-26): one fee line, and the worst-case reserve only as a warning that blocks the review.
+// One fee line, and the worst-case reserve only as a warning that blocks the review.
 test("the form shows the expected fee in one line and blocks a payout the treasury cannot hold with its fee", () => {
   const tron = { native_symbol: "TRX", fee: "0.345", reserve: "15.4", payable: "0", needs: "15.4", has: "10" };
   assert.equal(feeLine(tron), "Network fee ≈ 0.345 TRX");
@@ -153,7 +153,7 @@ test("a submission is re-validated at the boundary and becomes exactly the contr
     amount: "125.500000",
     destination: { address: "TVjsyZ7fYF3qLF6BQgPmTEZy1xrNNyVAAA" },
     fee_policy: "normal",
-    // Codex F02: the backend replays a reference at any age, so a Retry past the key's 24 hours cannot pay twice.
+    // The backend replays a reference at any age, so a Retry past the key's 24 hours cannot pay twice.
     external_id: `console:${submission.submission_id}`,
   });
 

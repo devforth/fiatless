@@ -25,7 +25,7 @@ const READ_ACTIONS: readonly ResourceAction[] = RESOURCE_ACTIONS.filter((action)
 
 // confirmation_policy.configure is deliberately absent: it decides when deposits are final, so it stays with security_admin.
 // So is treasury.count: it credits the ledger, and an operator gets it only by an explicit grant.
-// So is webhooks.private_addresses (owner 11-23): it opens this server's own network to any URL a key registers.
+// So is webhooks.private_addresses: it opens this server's own network to any URL a key registers.
 // So are withdrawals.approve and payout_limits.configure: they decide what leaves the treasury without a limit.
 // fee_policy.configure: an operator adds an EVM network with its fee limits, so it changes them too. A migration grants it
 // to the seeded operator of an existing install that nobody saved, as one grants sweeps.interval.
@@ -50,7 +50,7 @@ const OPERATOR_DOORS = [
 
 // Merchant staff (finance, support): the money screens, paying out included, their webhooks, and nothing technical.
 // treasury.receive: a payout waiting for funds needs someone who can top the treasury up. A migration grants it, and the
-// webhook keys (owner 11-23), to the seeded roles of an existing install that nobody saved.
+// webhook keys, to the seeded roles of an existing install that nobody saved.
 const MERCHANT_RESOURCES = new Set(["payments", "withdrawals", "deposit_wallets"]);
 const MERCHANT_PAGES = new Set(["/overview"]);
 const MERCHANT_DOORS = [

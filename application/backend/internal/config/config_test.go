@@ -336,7 +336,7 @@ func validWebhookConfig() WebhookConfig {
 	return WebhookConfig{SigningKey: strings.Repeat("A", 43)}
 }
 
-// No key means no delivery: merchants would hear of nothing, as nile2 did for 17 days. One rule on every network.
+// No key means no delivery: merchants would hear of nothing. One rule on every network.
 func TestEveryNetworkNeedsAWebhookSigningKey(t *testing.T) {
 	digest := sha256.Sum256([]byte("test-secret"))
 	auth := APIAuthConfig{KeysJSON: `[{"id":"test","sha256":"` + hex.EncodeToString(digest[:]) + `","scopes":["ledger:read"]}]`}

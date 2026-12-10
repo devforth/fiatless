@@ -220,7 +220,7 @@ func TestATokenSweepBehindItsTopUpWaitsOutAFeeRiseSpendingNoAttempt(t *testing.T
 
 // A refusal at the deposit (its freeze) ends the sweep unsigned and uncharged in its wallet's verdict; one of the
 // treasury's own transfer ends it too, under the treasury's name. Neither is ever written as the treasury's refusal,
-// which holds the token's payouts: only the treasury's own transfers record it (attack S2, TRON-19).
+// which holds the token's payouts: only the treasury's own transfers record it.
 func TestAFrozenDepositEndsItsSweepInAVerdictAndNeverInATreasuryRefusal(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct {
@@ -407,7 +407,7 @@ func TestATronSweepWaitsUnclaimedUntilTheLedgerCanHoldItsFee(t *testing.T) {
 	}
 }
 
-// A deposit key that derives another address than the one recorded signs nothing (owner, 11-26): the sweep fails
+// A deposit key that derives another address than the one recorded signs nothing: the sweep fails
 // unsigned and its wallet's asset is set aside at once.
 func TestADepositKeyThatDerivesAnotherAddressSignsNothing(t *testing.T) {
 	t.Parallel()
@@ -552,7 +552,7 @@ func TestATronGasTopUpWhoseDepositHoldsTheGasEndsUnsentAndItsSweepSigns(t *testi
 	}
 }
 
-// ATTACK S3, decided for the core claim: the Tron treasury signs with no nonce lane, so a payout behind an older gas
+// The Tron treasury signs with no nonce lane, so a payout behind an older gas
 // top-up waits for that top-up's claim alone, never its confirmation. Only the EVM claim, whose treasury admits one
 // transaction until it confirms, orders due payouts first.
 func TestATronPayoutBehindAnOlderGasTopUpWaitsOnlyForItsClaim(t *testing.T) {

@@ -18,7 +18,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// R29-MONEY-11: a hold whose payout left the queue holds nothing, so the token's next payout asks the price at once
+// A hold whose payout left the queue holds nothing, so the token's next payout asks the price at once
 // instead of waiting out the hold's 10 minutes.
 func TestAHoldWhosePayoutLeftTheQueueHoldsNothing(t *testing.T) {
 	t.Parallel()

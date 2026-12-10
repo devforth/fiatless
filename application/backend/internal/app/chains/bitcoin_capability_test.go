@@ -36,7 +36,7 @@ func TestBitcoinProvisionPublishesOnlyTheComposedLanes(t *testing.T) {
 	if !native.DepositEnabled || !native.WithdrawalEnabled {
 		t.Fatalf("a composed Bitcoin runtime published %#v", native)
 	}
-	// OPS-1: consolidation composes with no setting; the network's Auto sweep row is its only off.
+	// Consolidation composes with no setting; the network's Auto sweep row is its only off.
 	if chain.sweepWorker == nil || !native.SweepEnabled {
 		t.Fatalf("Bitcoin composed consolidation=%t and advertised %t, want both", chain.sweepWorker != nil,
 			native.SweepEnabled)

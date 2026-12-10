@@ -64,7 +64,7 @@ func runNodeCheckWith(t *testing.T, indent string, answer func(method string, r 
 		_ = encoder.Encode(reply)
 	}))
 	t.Cleanup(node.Close)
-	// SS-04: the keyed URL comes from the environment, never a command line any user of the host can read.
+	// The keyed URL comes from the environment, never a command line any user of the host can read.
 	endpoint := url(node.URL)
 	cmd := exec.Command("bash", append([]string{filepath.Join("..", "..", "..", "..", "..", "scripts", "nodes",
 		"verify-solana-node.sh"), "-"}, args...)...)
@@ -117,7 +117,7 @@ func servesTheLaneFrom(first int) func(string, *http.Request, http.ResponseWrite
 	}
 }
 
-// D-SOL-2 (PROV-40): a node whose block store starts above the history floor fails every new wallet's history, so the
+// A node whose block store starts above the history floor fails every new wallet's history, so the
 // check refuses it naming both slots, and passes it once the floor configured is at or above its first block.
 func TestTheNodeCheckScriptComparesTheFirstAvailableBlockWithTheHistoryFloor(t *testing.T) {
 	pruned := servesTheLaneFrom(523108890)
@@ -136,9 +136,9 @@ func TestTheNodeCheckScriptComparesTheFirstAvailableBlockWithTheHistoryFloor(t *
 	}
 }
 
-// Codex R07: payouts and sweeps sign under the scanner's block and count a blockhash's age in its heights, and the
+// Payouts and sweeps sign under the scanner's block and count a blockhash's age in its heights, and the
 // scanner reads one transaction list per block, so a node whose block lacks either passed the check and stopped every
-// Solana send. Codex R09: the floor's advice no longer sends an existing install past its wallets' history.
+// Solana send. The floor's advice no longer sends an existing install past its wallets' history.
 func TestTheNodeCheckScriptNeedsTheBlocksHeightAndItsOneTransactionList(t *testing.T) {
 	for _, test := range []struct {
 		name, want string
@@ -259,7 +259,7 @@ func TestTheNodeCheckScriptPassesOnlyTheResultsTheScannerNeeds(t *testing.T) {
 	}
 }
 
-// L26-12: a busy node is judged by its HTTP status or its JSON-RPC code, never its body or message: a 429 or a 503
+// A busy node is judged by its HTTP status or its JSON-RPC code, never its body or message: a 429 or a 503
 // asking to be retried later, whatever it carries, is inconclusive; a capability refusal that mentions a rate limit is
 // a failure; and a pretty-printed answer is read as a compact one.
 func TestTheNodeCheckScriptJudgesRateByStatusAndCodeAlone(t *testing.T) {

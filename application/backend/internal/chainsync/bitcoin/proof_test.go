@@ -521,7 +521,7 @@ func TestABlocksWorkIsHeldToItsParents(t *testing.T) {
 	}
 }
 
-// Round 29 hostile-node review's reproduction: one answer naming the hash ff..ff and an invented coinbase that pays
+// A hostile node's answer naming the hash ff..ff and an invented coinbase that pays
 // 50 BTC to a deposit address was read and decoded into that credit.
 func TestAnInventedBlockIsNeverReadAsAPayment(t *testing.T) {
 	const depositAddress = "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq"

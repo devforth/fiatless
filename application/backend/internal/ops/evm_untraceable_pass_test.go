@@ -267,7 +267,7 @@ func requireNothingPassed(t *testing.T, f *reanchorFixture) {
 	}
 }
 
-// R25-SCALE-1: the scanner's next block holds a call no node traces; the door leaves the pass the scanner reads the
+// The scanner's next block holds a call no node traces; the door leaves the pass the scanner reads the
 // block by: every other transaction's transfers, traced alone, and none of the untraced one's.
 func TestThePassCarriesEveryOtherTransactionsTransfersAndNoneOfTheUntraced(t *testing.T) {
 	f := seedReanchor(t)
@@ -323,7 +323,7 @@ func TestThePassCarriesEveryOtherTransactionsTransfersAndNoneOfTheUntraced(t *te
 	}
 }
 
-// R26-SCALE-TRACE-OPERATOR: one door run passes a run of blocks no node traces, each proven as a single block is, and
+// One door run passes a run of blocks no node traces, each proven as a single block is, and
 // what every untraced transaction of the run paid tracked addresses is named and accepted as one sum.
 func TestOnePassCoversARunOfUntraceableBlocks(t *testing.T) {
 	f := seedReanchor(t)
@@ -497,7 +497,7 @@ func TestThePassRefusesAndWritesNothing(t *testing.T) {
 			}
 			_, err := b.pass(f.db, f, uncredited)
 			if !errors.Is(err, scenario.want) || !strings.Contains(err.Error(), scenario.names) ||
-				(scenario.want != ErrNotWedged && !strings.Contains(err.Error(), "nothing was written")) {
+				(!errors.Is(scenario.want, ErrNotWedged) && !strings.Contains(err.Error(), "nothing was written")) {
 				t.Fatalf("error = %v, want %v naming %q and that nothing was written", err, scenario.want, scenario.names)
 			}
 			requireNothingPassed(t, f)

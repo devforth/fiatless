@@ -161,7 +161,7 @@ test("a malformed network id reaches neither the audit trail nor the backend", a
   assert.equal(captured.status, 400);
 });
 
-// Round 30 F10's class: Go reads a member under any case, so a variant was audited as one network and swept another.
+// Go reads a member under any case, so a variant was audited as one network and swept another.
 test("a member the backend would read under another name is refused before anything is recorded or sent", async () => {
   const h = harness();
   for (const [route, params, body] of [
@@ -278,7 +278,7 @@ test("a sweep policy's reason must pass the backend's reason rule before anythin
   assert.deepEqual(h.order, ["audit", "proxy", "audit", "proxy"]);
 });
 
-// The owner's call: a person controls sweeping on mainnet too. Each route reads or writes as on testnet.
+// A person controls sweeping on mainnet too. Each route reads or writes as on testnet.
 test("on mainnet every sweep route reads and writes sweeping, a write's audit row first", async () => {
   const h = harness();
   for (const [route, req, write] of [
@@ -380,7 +380,7 @@ async function pressInterval(h: ReturnType<typeof harness>, adminUser: unknown, 
   return captured;
 }
 
-// SWEEP-INTERVAL: its own key, audited before the backend's switch route takes the interval alone.
+// Its own key, audited before the backend's switch route takes the interval alone.
 test("the auto sweep interval is audited with its minutes and reason, then forwarded alone", async () => {
   const h = harness();
   const answered = await pressInterval(h, pacer, { networkId: NETWORK }, { interval_minutes: 90, reason: " fees " });

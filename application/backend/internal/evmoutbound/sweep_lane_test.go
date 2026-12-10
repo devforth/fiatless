@@ -245,7 +245,7 @@ func TestASweepsPreparationLocksTheAccountsAsTheSendGateDoes(t *testing.T) {
 	}
 }
 
-// ATTACK S3 (2): the allocator itself refuses a nonce allocated at another address than its nonce state's, before
+// The allocator itself refuses a nonce allocated at another address than its nonce state's, before
 // the cross-family guard the old sweep tables need, so dropping that guard with them drops no fence.
 func TestTheAllocatorRefusesANonceAtAnotherAddressThanItsState(t *testing.T) {
 	t.Parallel()

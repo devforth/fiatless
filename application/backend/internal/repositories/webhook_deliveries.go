@@ -293,7 +293,7 @@ func (s *SQLExternalAPIStore) ReplayWebhookDelivery(
 		if loaded.RowsAffected == 0 {
 			return fmt.Errorf("%w: webhook delivery", ErrExternalAPINotFound)
 		}
-		// Owner 11-30: a delivered one may be sent again too; one still in flight, or superseded, may not.
+		// A delivered one may be sent again too; one still in flight, or superseded, may not.
 		if source.Status != "failed" && source.Status != "delivered" {
 			return &ConflictError{Code: "webhook_delivery_not_failed", Message: fmt.Sprintf(
 				"only a failed or delivered delivery can be replayed; this one is %s", source.Status)}

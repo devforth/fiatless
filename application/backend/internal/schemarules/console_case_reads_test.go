@@ -18,7 +18,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
-// The Cases page's and the network page's reads (migration 161), as the console's role runs them on a real schema.
+// The Cases page's and the network page's reads, as the console's role runs them on a real schema.
 
 // The console's statement with its $n parameters, each occurrence bound to its argument, run as fiatless_admin.
 func caseRead(t *testing.T, db *gorm.DB, sql string, args ...any) []map[string]any {

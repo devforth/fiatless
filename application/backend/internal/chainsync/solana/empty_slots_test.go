@@ -62,7 +62,7 @@ func (r *callsRPC) RPCCallWithCallback(
 
 func noVisit(Observation) error { return nil }
 
-// R30F-SOL-PACE: a skipped slot cost four getBlock calls (the refused read and the next block's header, again in the
+// A skipped slot cost four getBlock calls (the refused read and the next block's header, again in the
 // step after its prefetch), and each slot of a gap paid them anew. A finalized block's parent proves its whole gap
 // once; a slot inside it is then answered with no call, a block or a header asked alike.
 func TestAGapIsProvedOnceAndCostsNoFurtherCall(t *testing.T) {

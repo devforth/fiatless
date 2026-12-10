@@ -18,7 +18,7 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
-// F12: the demo stack's role bootstrap runs again on a database that outlived it, where someone granted the
+// The demo stack's role bootstrap runs again on a database that outlived it, where someone granted the
 // application roles CREATE or TEMPORARY themselves. Revoking PUBLIC's privileges alone left those grants.
 func TestTheRoleBootstrapTakesBackWhatARoleWasGrantedOnAReusedDatabase(t *testing.T) {
 	testutil.NeedsPostgres(t)

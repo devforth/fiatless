@@ -1,4 +1,4 @@
-// Design tests 2 and 3: the admin image against a scripted model (assistant.e2e.model.mjs), per role and under
+// The admin image against a scripted model (assistant.e2e.model.mjs), per role and under
 // prompt injection. No provider is called and no key is used. Needs Docker; outside the npm test glob on purpose:
 //   ASSISTANT_E2E_IMAGE=<the fiatless image, the Dockerfile's omnibus target> npm run e2e:assistant
 

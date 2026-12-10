@@ -1,6 +1,6 @@
 package confirmationworker
 
-// Round 16 HISTORYRACE regressions for W1-C1, W1-C2, W4-MC5 and W4-TREASURY: a history page commits only at a block
+// History race regressions: a history page commits only at a block
 // the live scanner holds canonical, so no token credit, history-created transaction, block-keyed event or treasury
 // inflow sits at coordinates no rewind reaches (historybackfill fenceOnTheLiveChain).
 
@@ -205,7 +205,7 @@ func fencedRestAmounts(record *repositories.ExternalTransactionRecord) map[strin
 	return amounts
 }
 
-// W1-C1: a token re-walk page at a block the scanner no longer keeps used to leave its credit observed at those
+// A token re-walk page at a block the scanner no longer keeps used to leave its credit observed at those
 // coordinates, shown by getTransaction and never posted or announced. Now the page waits for the canonical block.
 func TestAStaleTokenPageIsRefusedAndTheCreditPostsFromTheCanonicalBlock(t *testing.T) {
 	t.Parallel()
@@ -276,7 +276,7 @@ func TestAStaleTokenPageIsRefusedAndTheCreditPostsFromTheCanonicalBlock(t *testi
 	}
 }
 
-// W1-C2: a token-only transfer the scanner never stored, which a lagging provider reports in the block the scanner
+// A token-only transfer the scanner never stored, which a lagging provider reports in the block the scanner
 // orphaned, used to be confirmed by position, credited and announced there. Now only the canonical block is taken.
 func TestAHistoryCreatedTransactionInAnOrphanedBlockIsRefused(t *testing.T) {
 	t.Parallel()
@@ -307,7 +307,7 @@ func TestAHistoryCreatedTransactionInAnOrphanedBlockIsRefused(t *testing.T) {
 	}
 }
 
-// W4-TREASURY: a treasury re-walk page that read an outside inflow from a block the scanner does not hold used to
+// A treasury re-walk page that read an outside inflow from a block the scanner does not hold used to
 // create it there, and the open funding gate posted it: 12 TRX no canonical block carries. Now the page is refused.
 func TestATreasuryPageFromABlockTheScannerDoesNotHoldPostsNothing(t *testing.T) {
 	t.Parallel()
@@ -362,7 +362,7 @@ func TestATreasuryPageFromABlockTheScannerDoesNotHoldPostsNothing(t *testing.T) 
 	}
 }
 
-// W4-MC5: an ERC-20 key carries the block-wide log index. A transfer read from a short-lived fork (behind a filler,
+// An ERC-20 key carries the block-wide log index. A transfer read from a short-lived fork (behind a filler,
 // index 1) and again from the canonical block (index 0) used to be credited under both keys once the scanner
 // re-included it: twice in the ledger, customer_payments and getTransaction. Now the fork read is refused.
 func TestATransferReadAtTwoBlocksIsCreditedOnce(t *testing.T) {

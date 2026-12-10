@@ -68,7 +68,7 @@ func readOne(answer []byte) error {
 	return err
 }
 
-// Round 29: a 16 MiB transaction of empty AffectedNodes held 962 MiB decoded. Entries are decoded one at a time and
+// A 16 MiB transaction of empty AffectedNodes held 962 MiB decoded. Entries are decoded one at a time and
 // only balances kept, and past any metadata's count the ledger is refused by name.
 func TestAffectedNodesPastAnyMetadataAreRefusedByNameInBoundedMemory(t *testing.T) {
 	if err := readOne(answerOf(emptyAffectedNodes(maxReadAffectedNodes))); err != nil {
@@ -105,7 +105,7 @@ func TestAffectedNodesListedTwiceAreRefused(t *testing.T) {
 	}
 }
 
-// Round 29: 16 KiB of gzip inflated to 16 MiB inside the transport, past what the ceilings counted.
+// 16 KiB of gzip inflated to 16 MiB inside the transport, past what the ceilings counted.
 func TestTheSourceAsksTheNodeForNoCompressionAndInflatesNone(t *testing.T) {
 	var compressed bytes.Buffer
 	zipper, _ := gzip.NewWriterLevel(&compressed, gzip.BestCompression)
@@ -134,7 +134,7 @@ func TestTheSourceAsksTheNodeForNoCompressionAndInflatesNone(t *testing.T) {
 	}
 }
 
-// Round 29: a 4,194,304-digit Fee took 25 s to parse; no more digits than the supply's are parsed at all.
+// A 4,194,304-digit Fee took 25 s to parse; no more digits than the supply's are parsed at all.
 func TestALongDropsStringIsRefusedBeforeItIsParsed(t *testing.T) {
 	if _, err := parseDrops("fee", maxDrops.String()); err != nil {
 		t.Fatalf("the total supply = %v, want read", err)

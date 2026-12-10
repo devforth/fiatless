@@ -171,7 +171,7 @@ func bandwidth(bytes int64, prices FeePrices) *big.Int {
 }
 
 // The fee limit a token sweep signs at today's price, from the deposit's own simulations, capped by its row less the
-// bandwidth burned beside it (TRON-03) and by the deployment's limit. false means the claim is done.
+// bandwidth burned beside it and by the deployment's limit. false means the claim is done.
 func (w *SweepWorker) tokenFeeLimit(ctx context.Context, execution Execution, amount *big.Int) (
 	int64, FeePrices, bool, error,
 ) {
@@ -180,7 +180,7 @@ func (w *SweepWorker) tokenFeeLimit(ctx context.Context, execution Execution, am
 		return 0, FeePrices{}, false, errors.Join(err, w.deferClaim(ctx, lease, "rpc_estimate_failed"))
 	}
 	// The treasury's own transfer first: refused, it is the treasury's freeze or the token's pause, and a sweep would
-	// strand its tokens there (TRON-19); then a refusal of the deposit's transfer is the deposit's.
+	// strand its tokens there; then a refusal of the deposit's transfer is the deposit's.
 	refused, err := w.treasuryRefuses(ctx, contract, treasury)
 	if err != nil {
 		return unanswered(err)
@@ -218,7 +218,7 @@ func (w *SweepWorker) tokenFeeLimit(ctx context.Context, execution Execution, am
 		if !execution.AfterTopUp {
 			return 0, FeePrices{}, false, w.stale(ctx, lease, "the token's fee at today's price passes the sweep's cap")
 		}
-		// Its top-up already paid for this fee: it waits for the price, spending no attempt (DES-01).
+		// Its top-up already paid for this fee: it waits for the price, spending no attempt.
 		if _, waiting := w.feeLimitWaits.LoadOrStore(lease.ChainAssetID, struct{}{}); !waiting {
 			applog.L().Warn("a Tron token sweep behind its gas top-up needs a fee limit above its cap at today's "+
 				"energy price: it waits, unsigned and uncharged, until the price falls", "network_id", lease.BlockchainID,
@@ -289,7 +289,7 @@ func (w *SweepWorker) signer(ctx context.Context, execution Execution) (DepositS
 	})
 }
 
-// Signs nothing (owner, 11-26): the sweep ends unsigned and its asset is set aside at once; other wallets go on.
+// Signs nothing: the sweep ends unsigned and its asset is set aside at once; other wallets go on.
 func (w *SweepWorker) keyMismatch(ctx context.Context, execution Execution) error {
 	lease := execution.Lease
 	applog.L().Error("a deposit wallet's key derives another address than the one recorded: its sweep is not signed "+

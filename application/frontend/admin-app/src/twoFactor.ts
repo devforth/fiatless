@@ -16,7 +16,7 @@ import { deploymentModeLabel, resolveDeploymentMode } from "../custom/shared/dep
 import { SET_PASSWORD_PAGE, firstPasswordEndpoint, firstPasswordStep } from "./firstPassword.js";
 import { SERVER_ONLY_FIELDS, doorKey } from "./permissions.js";
 
-/** admin_users column (migration 47). NULL: the account sets up an authenticator at its next sign-in. */
+/** admin_users column. NULL: the account sets up an authenticator at its next sign-in. */
 export const TWO_FACTOR_SECRET = "twofa_secret";
 
 export const TWO_FACTOR_RESET = doorKey("twofa.reset");
@@ -38,7 +38,7 @@ export const REPLAYED_CODE = "This code was already used. Wait for the next one.
 // plugin's 30/1m limit, not the console's 10/15m.
 export const STEP_UP_PATHS: readonly string[] = ["/plugin/twofa/verify", "/plugin/passkeys/resolveVerifyAuto"];
 
-// Atomic, so two requests carrying one code cannot both pass (migration 47).
+// Atomic, so two requests carrying one code cannot both pass.
 export const SPEND_STEP_SQL = `UPDATE public.admin_users SET twofa_last_step = $2
    WHERE id = $1 AND (twofa_last_step IS NULL OR twofa_last_step < $2) RETURNING id`;
 

@@ -187,7 +187,7 @@ func TestADepositGapIsCreditedOnceToItsCustomer(t *testing.T) {
 	if err := json.Unmarshal([]byte(payload), &data); err != nil {
 		t.Fatal(err)
 	}
-	// WALLETS-33 and WALLETS-18: one flat amount, the codes beside the ids.
+	// One flat amount, the codes beside the ids.
 	if data["credit_id"] != f.incident.String() || data["external_id"] != "customer-gap" ||
 		data["tx_hash"] != gapTxHash || data["amount"] != "3" || data["asset_id"] != f.native.String() ||
 		data["asset"] == nil || data["network"] == nil || len(data) != 9 {
@@ -207,7 +207,7 @@ func TestADepositGapIsCreditedOnceToItsCustomer(t *testing.T) {
 	}
 }
 
-// A credit without a transaction hash says so: tx_hash is null, never absent (WALLETS-33).
+// A credit without a transaction hash says so: tx_hash is null, never absent.
 func TestADepositGapCreditNeedsNoTransactionHash(t *testing.T) {
 	f := seedDepositGap(t)
 	credit, credited, err := f.credit(t, f.request(t, f.incident, "3.000", ""))
@@ -336,7 +336,7 @@ func TestADepositGapCreditRefusesWhatTheOperatorDidNotSee(t *testing.T) {
 	})
 }
 
-// R19B-M11: a spend of 2 at the address names no wallet and the chain holds 1, so the gap reads 3; its credit made the
+// A spend of 2 at the address names no wallet and the chain holds 1, so the gap reads 3; its credit made the
 // ledger count 3 there. The door refuses by name. Below the address's history floor its earlier life nets, and a
 // receipt naming no wallet (an arrival a reorg can take) never offsets a spend.
 func TestADepositGapCreditBesideASpendNoWalletNamesIsRefused(t *testing.T) {
@@ -362,7 +362,9 @@ func TestADepositGapCreditBesideASpendNoWalletNamesIsRefused(t *testing.T) {
 			for _, amount := range tc.movement {
 				f.confirmedDeposit(t, 4, amount)
 				var value int
-				fmt.Sscan(amount, &value)
+				if _, err := fmt.Sscan(amount, &value); err != nil {
+					t.Fatal(err)
+				}
 				ledgerAt += value
 			}
 			testutil.MustExec(t, f.db, `
@@ -377,7 +379,7 @@ func TestADepositGapCreditBesideASpendNoWalletNamesIsRefused(t *testing.T) {
 			}
 			var refusal *DepositGapRefusal
 			if credited || !errors.As(err, &refusal) || refusal.Code != DepositGapUncountedSpend ||
-				!strings.Contains(refusal.Message, tc.want) || !strings.Contains(refusal.Message, "LedgerAboveChain") {
+				!strings.Contains(refusal.Message, tc.want) || !strings.Contains(refusal.Message, "alerts/deposits#ledgerabovechain") {
 				t.Fatalf("credit = %v (credited %v), want the %s refusal naming %q", err, credited,
 					DepositGapUncountedSpend, tc.want)
 			}

@@ -47,7 +47,7 @@ func editedBlock50(t *testing.T, fixture rpcSourceFixture, edit func(header *typ
 	return block
 }
 
-// EVM-EMPTY-ROOT: a missing or null list read as an empty block, [] under a root that has transactions, and
+// A missing or null list read as an empty block, [] under a root that has transactions, and
 // transactions under the empty root are each refused by name; an honest block, empty or not, reads.
 func TestATransactionsListItsHeaderDisownsIsRefused(t *testing.T) {
 	fixture := newRPCSourceFixture(t)
@@ -111,7 +111,7 @@ func TestAnEntryMissingAFieldItsConversionNeedsIsRefusedAsItDecodes(t *testing.T
 	}
 }
 
-// B-05: eth_getBlockReceipts is decoded a receipt at a time and refused past the block's count, before the next
+// eth_getBlockReceipts is decoded a receipt at a time and refused past the block's count, before the next
 // receipt decodes.
 func TestBlockReceiptsPastTheBlocksCountAreRefusedBeforeTheyDecode(t *testing.T) {
 	fixture := newRPCSourceFixture(t)
@@ -193,7 +193,7 @@ func receiptBlock(gasLimit uint64, transactions int) blockRead {
 	return block
 }
 
-// N-01: read one at a time, a block's receipts share one budget, what its gas limit lets an honest block hold; past
+// Read one at a time, a block's receipts share one budget, what its gas limit lets an honest block hold; past
 // it the read is a named wait. A read ahead keeps its own share and is not named for it.
 func TestReceiptsReadOneAtATimeShareTheBlocksBudget(t *testing.T) {
 	source, _ := receiptNode(t, 1<<20)
@@ -214,7 +214,7 @@ func TestReceiptsReadOneAtATimeShareTheBlocksBudget(t *testing.T) {
 	}
 }
 
-// The sec-node heap input (round 30, N-01): eight receipts of 24 MiB at once, each under its own 256 MiB ceiling,
+// A hostile node's heap input: eight receipts of 24 MiB at once, each under its own 256 MiB ceiling,
 // held some 5.5 GiB at that ceiling. They now share the block's budget and are refused by name past it.
 func TestConcurrentReceiptAnswersShareOneBudgetWithBoundedHeap(t *testing.T) {
 	testutil.Budget(t)

@@ -421,7 +421,7 @@ func TestANullTraceEntryOrFrameMovesNothing(t *testing.T) {
 	}
 }
 
-// HN-2: a contract that self-destructs to a deposit address moves its balance there, which its history proof then reads
+// A contract that self-destructs to a deposit address moves its balance there, which its history proof then reads
 // on the node, so both tracers credit it; under a reverted ancestor it moved nothing.
 func TestASelfDestructsBalanceIsCreditedToItsBeneficiary(t *testing.T) {
 	hash := common.HexToHash("0x" + strings.Repeat("5d", 32))

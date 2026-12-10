@@ -95,10 +95,10 @@ func TestBalanceAtCanonicalHashRejectsInvalidInputsAndResponses(t *testing.T) {
 				client = newCanonicalBalanceInProcessClient(t, service)
 			}
 			_, err := client.BalanceAtCanonicalHash(context.Background(), common.Address{}, test.hash)
-			if _, ok := err.(*CanonicalStateRPCError); test.wantRPC != ok {
+			if rpcErr := (*CanonicalStateRPCError)(nil); test.wantRPC != errors.As(err, &rpcErr) {
 				t.Fatalf("error = %T %v, want CanonicalStateRPCError=%t", err, err, test.wantRPC)
 			}
-			if !test.wantRPC && err != test.wantErr {
+			if !test.wantRPC && !errors.Is(err, test.wantErr) {
 				t.Fatalf("error = %T %v, want exact %T %v", err, err, test.wantErr, test.wantErr)
 			}
 			if service.calls != test.wantCalls {

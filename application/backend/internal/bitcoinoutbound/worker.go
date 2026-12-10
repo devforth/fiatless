@@ -127,7 +127,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 			applog.L().Warn("the node prices Bitcoin payouts above BITCOIN_OUTBOUND_MAX_FEE_RATE: they wait, unsigned "+
 				"and uncharged", "network_ids", w.config.NetworkIDs, "error", err, "next_step", "they go out once "+
 				"the estimate falls; on a test network set BITCOIN_OUTBOUND_CONFIRMATION_TARGET to 144, then recreate "+
-				"the api (PayoutsOverTheFeeLimit in docs/runbooks/lane-backlog-alerts.md)")
+				"the api (https://devforth.github.io/fiatless/operate/alerts/payouts#payoutsoverthefeelimit)")
 		}
 		return w.store.markOverTheFeeLimit(ctx, w.config.NetworkIDs, true)
 	}

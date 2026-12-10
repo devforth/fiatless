@@ -118,7 +118,7 @@ func TestResumingAFailedWalletIsAuditedAndReversesOnlyTheFailure(t *testing.T) {
 		t.Fatalf("history_sync_status = %q, want pending", deposit.HistorySyncStatus)
 	}
 	if deposit.HistorySyncFailureCode != nil || deposit.HistorySyncFailureMessage != nil {
-		t.Fatal("failure columns survived the resume; migration 1's CHECK ties them " +
+		t.Fatal("failure columns survived the resume; the schema's CHECK ties them " +
 			"to the status, so a partial reset is a row the database would refuse")
 	}
 	var jobs int64

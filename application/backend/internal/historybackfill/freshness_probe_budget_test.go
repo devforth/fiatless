@@ -39,7 +39,7 @@ func (p *heldProbe) Fresh(ctx context.Context, _ string, _ int64) error {
 	return nil
 }
 
-// B4: a hundred POST /wallets while the freshness probe waits on the node, then one pass certifies them all; no
+// A hundred POST /wallets while the freshness probe waits on the node, then one pass certifies them all; no
 // creation waits on the probe, because the pass holds no lock across a node call.
 func TestAHundredCreatesNeverWaitOnTheFreshnessProbe(t *testing.T) {
 	testutil.Budget(t)

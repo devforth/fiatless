@@ -23,7 +23,7 @@
 # (managed service or their own cluster) so that backup, PITR, failover and
 # encryption are the operator's platform decisions, not this repository's.
 #
-# See docs/runbooks/production-deploy-and-rollback.md.
+# See https://devforth.github.io/fiatless/operate/install/deploy#composition.
 
 name: fiatless
 

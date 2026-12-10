@@ -218,7 +218,7 @@ func TestOnlyFreshTimestampedPeersCanAccuse(t *testing.T) {
 	}
 }
 
-// Measured on nile2 at 2026-11-26 01:18:30Z: USDC's four venues, by trade and receipt age. Under the old 2-minute
+// Measured at 2026-11-26 01:18:30Z: USDC's four venues, by trade and receipt age. Under the old 2-minute
 // MaxAge, one poll cycle later only Kraken was fresh, so USDC went degraded and its 9,990 dropped out of the totals.
 func TestAPriceStaysFreshUntilItsSlowestProviderPollsAgain(t *testing.T) {
 	now := time.Date(2026, 11, 26, 1, 18, 30, 0, time.UTC)
@@ -240,7 +240,7 @@ func TestAPriceStaysFreshUntilItsSlowestProviderPollsAgain(t *testing.T) {
 	}
 }
 
-// RATES-ALL-STALE: every provider refreshed about every 2 minutes against a 2-minute MaxAge.
+// Every provider refreshed about every 2 minutes against a 2-minute MaxAge.
 func TestTheAgeLimitLeavesThreePollsOfTheSlowestProvider(t *testing.T) {
 	// Bitfinex: seven coins at one request per five seconds is 35 s, plus the tick its task waits.
 	if cycle := SlowestPollCycle(); cycle != 40*time.Second {

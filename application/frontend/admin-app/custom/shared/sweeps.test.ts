@@ -55,7 +55,7 @@ test("a sweep refusal is the backend's envelope: its code is the reason, its mes
   assert.deepEqual(await sweep(answer(200, { sessions: [] })), { sessions: [] });
 });
 
-// OPS-1: a lane left out for a reason names it in a few words; with none, the deployment runs no lane.
+// A lane left out for a reason names it in a few words; with none, the deployment runs no lane.
 test("a lane left out says why in a few words", () => {
   assert.equal(
     notRunningText("no wallet-history lane is composed: every deposit wallet stays pending"),
@@ -65,7 +65,7 @@ test("a lane left out says why in a few words", () => {
   assert.equal(notRunningText(""), "Not running in this deployment");
 });
 
-// SWEEP-INTERVAL: the pace in the fewest words, none set reading as no interval.
+// The pace in the fewest words, none set reading as no interval.
 test("auto sweep's interval reads in plain units", () => {
   assert.equal(intervalText(null), "No interval");
   assert.equal(intervalText(0), "No interval");
@@ -100,7 +100,7 @@ const mark = (overrides: Partial<SweepRow>) => {
   return [word, tone, icon, reason];
 };
 
-// SWEEP-PANEL-WORDS (owner 11-25): each sweep's status in words, styled as a payout's; never a planner's pass state.
+// Each sweep's status in words, styled as a payout's; never a planner's pass state.
 test("a sweep reads Sweeping, Waiting for gas, Waiting with why, Done, Failed, or Cancelled when nothing left", () => {
   for (const status of ["queued", "signing", "broadcast", "confirming"]) {
     assert.deepEqual(

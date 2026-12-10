@@ -120,7 +120,7 @@ func TestTheHeldReadAtAttackerChosenAccountCountsFitsTheNodeBudget(t *testing.T)
 }
 
 // A node's token balance of a million digits took seconds of a core to parse, and its error quoted all of it
-// (PROV-44): a u64 has 20 digits, so a longer one is refused before it parses.
+// a u64 has 20 digits, so a longer one is refused before it parses.
 func TestALongTokenBalanceIsRefusedBeforeItParses(t *testing.T) {
 	ctx := context.Background()
 	owner, mint := solana.NewWallet().PublicKey(), solana.NewWallet().PublicKey()

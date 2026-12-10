@@ -51,6 +51,52 @@ jobs:
       - name: The test shards hold every package once
         run: ../../.github/ci/test-shard.sh --check 4
 
+  # application/backend/.golangci.yml names each rule it leaves out, and why.
+  backend-lint:
+    name: Backend format and lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: application/backend
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: application/backend/go.mod
+          cache-dependency-path: application/backend/go.sum
+
+      - name: Every Go file is as gofmt writes it
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            printf 'gofmt -w would change:\n%s\n' "$unformatted" >&2
+            exit 1
+          fi
+
+      # The release's own archive; the checksum is the release's published one.
+      - name: Install golangci-lint 2.15.0
+        env:
+          GOLANGCI_LINT_VERSION: 2.15.0
+          GOLANGCI_LINT_SHA256: 9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
+        run: |
+          set -euo pipefail
+          archive=golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$archive.tar.gz" \
+            "https://github.com/golangci/golangci-lint/releases/download/v${GOLANGCI_LINT_VERSION}/$archive.tar.gz"
+          echo "${GOLANGCI_LINT_SHA256}  $RUNNER_TEMP/$archive.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$archive.tar.gz" -C "$RUNNER_TEMP"
+          install -m 0755 "$RUNNER_TEMP/$archive/golangci-lint" "$RUNNER_TEMP/golangci-lint"
+          test "$("$RUNNER_TEMP/golangci-lint" --version | cut -d' ' -f4)" = "$GOLANGCI_LINT_VERSION"
+
+      - name: Lint backend
+        run: '"$RUNNER_TEMP/golangci-lint" run ./...'
+
   # What a checkout without Docker runs: under -short every test that needs PostgreSQL skips. Docker is stopped first,
   # so a test that still starts a container fails here instead of passing on the runner's daemon.
   backend-short:
@@ -78,9 +124,8 @@ jobs:
       - name: Run the tests that need neither PostgreSQL nor Docker
         run: go test -short -count=1 ./...
 
-  # One job at -p=1 summed the packages' times: 180 minutes on 2026-11-19 at load 30 on a 16-core host, past the job's
-  # old 150-minute timeout. Four shards balanced by .github/ci/test-weights.txt held about 29 minutes of package time
-  # each on that host, the longest package 21, without the budget tests the budget job runs.
+  # One job summing every package's time runs past any timeout, so four shards balanced by .github/ci/test-weights.txt
+  # split it; the budget tests run in the budget job.
   backend:
     name: Backend tests on PostgreSQL 19 (shard ${{ matrix.shard }} of 4)
     runs-on: ubuntu-latest
@@ -258,8 +303,6 @@ jobs:
       # what a test asserts nothing about, so an unlisted concurrent package is
       # simply unchecked. TestEveryConcurrentPackageIsRaceTested in
       # internal/guards fails when a new one appears and is not here.
-      # Measured 2026-09-22: 93s for the eight here before ops joined, app/chains
-      # being 56s of it.
       - name: Race-test the remaining concurrent packages
         run: >-
           go test -race -count=1 -p=1
@@ -288,7 +331,7 @@ jobs:
           ./pkg/blockchains/tron/client/jsonrpc
 
   # The server's handlers and metrics scrape run beside the lanes' goroutines. Its tests start none themselves, so
-  # TestEveryConcurrentPackageIsRaceTested cannot see it. Measured 2026-11-22: 208 s under -race on a 16-core host.
+  # TestEveryConcurrentPackageIsRaceTested cannot see it.
   race-server:
     name: Server race tests
     runs-on: ubuntu-latest

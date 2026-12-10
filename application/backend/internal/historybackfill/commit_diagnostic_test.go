@@ -53,7 +53,7 @@ func TestACommitFailureReportsWhatCouldNotBeSaved(t *testing.T) {
 	}
 }
 
-// DES-133: a failure joined with another, such as a commit and its rollback, names its first member's type.
+// A failure joined with another, such as a commit and its rollback, names its first member's type.
 func TestAJoinedCommitFailureNamesItsFirstMembersType(t *testing.T) {
 	t.Parallel()
 	joined := fmt.Errorf("commit history page: %w", errors.Join(

@@ -6,7 +6,7 @@ import { nodeErrorWords, taskFailure } from "./taskFailure.js";
 const TASK = "canonical-evm-live-6e0b6d56-aada-4742-9834-e30fa25e13ce";
 const AT = "2026-11-25T19:58:00Z";
 
-// CONSOLE-PLAIN-ERRORS (owner 11-25): what failed, in words, and when; the Go error, its URL and the task id stay behind.
+// What failed, in words, and when; the Go error, its URL and the task id stay behind.
 test("a scanner's node error reads as one plain line with its time; the raw text is kept for Details", () => {
   const raw =
     'scan block 9123: Post "https://sepolia.node.example/v3/KEY": context deadline exceeded (Client.Timeout exceeded while awaiting headers)';

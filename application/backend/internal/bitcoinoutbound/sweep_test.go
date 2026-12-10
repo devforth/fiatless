@@ -318,7 +318,7 @@ func TestASweepSettlesOnlyOnceItsCoinsAreGone(t *testing.T) {
 }
 
 // The open asks what its claim would take (BITCOIN_SWEEP_MINIMUM_SAT included): coins below it open no run, by the
-// schedule or by Sweep now, and coins that reach it open one (TABLE-AUDIT 11-27, nile2 run 627c0d4b).
+// schedule or by Sweep now, and coins that reach it open one.
 func TestNoSweepOpensOverCoinsBelowTheMinimum(t *testing.T) {
 	t.Parallel()
 	fixture := newOutboundFixture(t)
@@ -624,7 +624,7 @@ func TestDustCannotCrowdOutARealDeposit(t *testing.T) {
 	}
 }
 
-// A run an earlier open left over dust alone (nile2 run 627c0d4b, queued over one 15,000 sat coin) is retired by its
+// A run an earlier open left over dust alone (queued over one 15,000 sat coin) is retired by its
 // next claim under a named reason, its attempt refunded and nothing sent; the next open waits for coins that reach it.
 func TestARunOpenOverDustAloneIsRetiredBelowTheMinimum(t *testing.T) {
 	t.Parallel()

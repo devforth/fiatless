@@ -743,7 +743,7 @@ func scannerPollInterval(chainID int64) time.Duration {
 	return 0
 }
 
-// The node latency mainnet-launch-checklist.md section 1 asks of BSC; other networks name the run's budget alone.
+// The node latency the launch checklist's Nodes section asks of BSC; other networks name the run's budget alone.
 func scannerNodeCallBound(chainID int64) time.Duration {
 	if isBSC(chainID) {
 		return runtimeconfig.BSCNodeCallBound
@@ -868,7 +868,7 @@ func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
 		}
 		return fmt.Errorf("derive %s main wallet: %w: %s is not a valid seed phrase; restore %s and recreate the api "+
 			"with the new environment; "+
-			"see docs/runbooks/mainnet-launch-checklist.md section 2", spec.name, err, spec.seed.setting, reviewed)
+			"see https://devforth.github.io/fiatless/operate/install/launch-checklist#seeds-and-keys", spec.name, err, spec.seed.setting, reviewed)
 	}
 	err = admitBuiltinEVMSignerBinding(d.Context, d.DB, spec.blockchainID, spec.signerProfile,
 		mainWallet.GetAddress().String(), generator.GetDerivationPath(utils.EthereumCoinType, 0, 0, 0))

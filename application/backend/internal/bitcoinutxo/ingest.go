@@ -94,15 +94,15 @@ func (i *Ingester) RunOnce(ctx context.Context) (IngestResult, error) {
 				// The lane moves under another run: a heartbeat, not a failed cycle.
 				return IngestResult{}, fmt.Errorf("%w: another run holds the Bitcoin UTXO cursor", tasks.ErrContended)
 			}
-			return IngestResult{}, fmt.Errorf("%w, %s (see %q in docs/runbooks/lane-backlog-alerts.md): %w",
-				ErrRunCut, window, runCutSection, err)
+			return IngestResult{}, fmt.Errorf("%w, %s (see %s): %w", ErrRunCut, window, runCutDoc, err)
 		}
 		return IngestResult{}, err
 	}
 	return result, nil
 }
 
-const runCutSection = "A Bitcoin UTXO ingestion run cut by its deadline"
+// The docs section a cut run names.
+const runCutDoc = "https://devforth.github.io/fiatless/operate/alerts/lanes#a-bitcoin-utxo-ingestion-run-cut-by-its-deadline"
 
 // Past this with no committed run, whatever holds the cursor is no run of ours, and a cut fails the cycle again.
 const cursorHeldGrace = 5 * time.Minute

@@ -97,7 +97,7 @@ const OWN_ADDRESS_SQL = `
 
 export const PAYOUT_SQL = `SELECT blockchain_id, chain_asset_id, status FROM public.withdrawals WHERE id = $1 AND kind = 'payout'`;
 
-// The transfers made outside Fiatless that hold a queued payout: the Send anyway door's own list (migration 207).
+// The transfers made outside Fiatless that hold a queued payout: the Send anyway door's own list.
 export const HELD_BY_SQL = `SELECT held.incident_id, held.tx_hash FROM public.payout_held_by($1) AS held`;
 
 export function initWithdrawalsApi(app: express.Application, admin: AdminForth, mode: AdminRuntimeMode) {

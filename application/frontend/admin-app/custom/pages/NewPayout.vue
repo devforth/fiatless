@@ -144,7 +144,7 @@
                   </p>
                 </div>
 
-                <!-- The audit reason (C21): kept in the audit log, never sent to the recipient. -->
+                <!-- The audit reason: kept in the audit log, never sent to the recipient. -->
                 <div>
                   <label for="payout-reason">Reason</label>
                   <input

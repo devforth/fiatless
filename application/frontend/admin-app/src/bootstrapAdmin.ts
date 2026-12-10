@@ -34,7 +34,7 @@ export interface AdminBootstrapRecord {
   email: string;
   password_hash: string;
   role: string;
-  // SC-6: its first sign-in only sets the account's own password (firstPassword.ts).
+  // Its first sign-in only sets the account's own password (firstPassword.ts).
   password_change_required: true;
   // A printed password signs in for FIRST_PASSWORD_HOURS; one from the environment was never printed.
   first_password_expires_at: string | null;

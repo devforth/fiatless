@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// N-01: a step's own read kept every decoded transaction of its block, so a node's answer of any size became heap.
+// A step's own read kept every decoded transaction of its block, so a node's answer of any size became heap.
 // It keeps at most the family's foreground budget, and past it the block is refused by the family's name; a block
 // at the budget is read whole, with or without a prefetch ahead of it.
 func TestAStepsReadKeepsAtMostItsForegroundBudget(t *testing.T) {

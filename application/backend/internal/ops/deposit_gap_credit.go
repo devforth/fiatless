@@ -188,7 +188,7 @@ func CreditDepositGap(
 			return &DepositGapRefusal{Code: DepositGapUncountedSpend, Message: fmt.Sprintf(
 				"transaction %s spent from the address and names no wallet, so the ledger never debited it: a key "+
 					"outside this install signs for the address, and crediting the gap would count money that left "+
-					"it; do not credit the gap: see LedgerAboveChain in docs/runbooks/lane-backlog-alerts.md",
+					"it; do not credit the gap: see https://devforth.github.io/fiatless/operate/alerts/deposits#ledgerabovechain",
 				*now.UncountedSpend)}
 		}
 		// Below the floor the address's earlier life nets: only what it never received can be short.
@@ -200,7 +200,7 @@ func CreditDepositGap(
 			return &DepositGapRefusal{Code: DepositGapUncountedSpend, Message: fmt.Sprintf(
 				"before this install allocated the address, its movements that name no wallet spent %s more than "+
 					"they brought in, so crediting the gap would count that money as held; do not credit the gap: see "+
-					"LedgerAboveChain in docs/runbooks/lane-backlog-alerts.md", beforeFloor.Abs())}
+					"https://devforth.github.io/fiatless/operate/alerts/deposits#ledgerabovechain", beforeFloor.Abs())}
 		}
 		person, err := depositGapConsoleActor(tx, request, expected, reason, txHash)
 		if err != nil {

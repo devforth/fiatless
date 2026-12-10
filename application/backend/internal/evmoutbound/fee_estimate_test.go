@@ -298,13 +298,13 @@ func TestARateLimitedEstimateIsNoRefusal(t *testing.T) {
 		{rpcAnswer{3, "execution reverted: transfer rate limit"}, true},
 		{rpcAnswer{-32000, "execution reverted: Too Many Requests"}, true},
 		{rpcAnswer{-32603, "execution reverted: header not found"}, true},
-		// R29-MONEY-14: Hardhat's and Ganache's reverts are -32603, which a lagging node also answers.
+		// Hardhat's and Ganache's reverts are -32603, which a lagging node also answers.
 		{rpcAnswer{-32603, "Error: VM Exception while processing transaction: reverted with reason string 'x'"}, true},
 		{rpcAnswer{-32603, "VM Exception while processing transaction: revert ERC20: transfer amount exceeds balance"},
 			true},
 		{rpcAnswer{-32603, "Transaction reverted without a reason string"}, true},
 		{rpcAnswer{-32603, "request timed out"}, false},
-		// HN-3: an overloaded or lagging pool's own answers are back-pressure; only one saying the transfer cannot run
+		// An overloaded or lagging pool's own answers are back-pressure; only one saying the transfer cannot run
 		// refuses it.
 		{rpcAnswer{-32000, "execution aborted (timeout = 5s)"}, false},
 		{rpcAnswer{-32000, "request timed out"}, false},

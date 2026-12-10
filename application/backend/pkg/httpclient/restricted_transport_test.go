@@ -86,7 +86,7 @@ func TestRestrictedTransportRejectsSpecialUseRanges(t *testing.T) {
 	}
 }
 
-// Round 29 R29-SECIN-05 (DES-196): netip calls ::/96, ::ffff:0:0/96 and fec0::/10 global unicast, and they were dialed.
+// netip calls ::/96, ::ffff:0:0/96 and fec0::/10 global unicast, and they were dialed.
 func TestRestrictedTransportDialsOnlyPublicFormsOfAnAddress(t *testing.T) {
 	for _, form := range []struct {
 		address string
@@ -183,7 +183,7 @@ func (r *redirectRoundTripper) RoundTrip(*http.Request) (*http.Response, error) 
 func TestRefuseRedirectExposesSentinelAndStopsBeforeSecondRequest(t *testing.T) {
 	transport := &redirectRoundTripper{}
 	client := &http.Client{Transport: transport, CheckRedirect: RefuseRedirect}
-	_, err := client.Get("https://public.example.test/api")
+	err := closed(client.Get("https://public.example.test/api"))
 	if !errors.Is(err, ErrRedirectRefused) {
 		t.Fatalf("redirect error = %v, want ErrRedirectRefused", err)
 	}

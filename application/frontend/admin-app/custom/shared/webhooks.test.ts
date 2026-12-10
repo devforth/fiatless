@@ -81,7 +81,7 @@ test("a group box is ticked, mixed or empty; a full group clears and any other f
 });
 
 test("an endpoint URL is http or https without credentials or a fragment, and plain http is named", () => {
-  for (const url of ["https://shop.example/hooks", "http://callback-app:3000/callback?source=nile2"])
+  for (const url of ["https://shop.example/hooks", "http://callback-app:3000/callback?source=local"])
     assert.equal(endpointUrlError(url), "", url);
   assert.equal(endpointUrlError("ftp://shop.example"), "Enter an http or https URL");
   assert.equal(endpointUrlError("shop.example/hooks"), "Enter an http or https URL");
@@ -143,7 +143,7 @@ test("deliveries read in the page's words; Retrying is what waits, and a failed 
     "limit=10&status=pending&event_type=payout.failed&cursor=c1",
   );
   assert.equal(deliveriesQuery({ filter: "all", event: "", cursor: "" }, 10).toString(), "limit=10");
-  // Owner 11-30: delivered ones too; never one in flight or superseded, nor to a disabled endpoint.
+  // Delivered ones too; never one in flight or superseded, nor to a disabled endpoint.
   assert.deepEqual(
     ["failed", "delivered", "pending", "delivering", "superseded"].map((status) => sendsAgain({ status }, true)),
     [true, true, false, false, false],

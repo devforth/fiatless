@@ -7,7 +7,8 @@ import (
 	chainxrpl "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl"
 )
 
-// N-01's two halves meet only here: a family source whose method misses this interface is read under the default.
+// The foreground budget's two halves meet only here: a family source whose method misses this interface is read
+// under the default.
 func TestEachFamilySourceThatNamesItsForegroundBudgetIsReadUnderIt(t *testing.T) {
 	for _, test := range []struct {
 		source  any

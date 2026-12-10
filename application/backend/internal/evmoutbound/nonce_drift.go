@@ -57,7 +57,7 @@ type treasuryNonceState struct {
 	SunkPosition *int64     `gorm:"column:sunk_position"`
 	SunkHash     *string    `gorm:"column:sunk_hash"`
 	// A sweep's deposit address, read in Treasury's place: it signs only once the confirmed block shows its next nonce
-	// free (EVM-03), never on the treasury's fail-open path.
+	// free, never on the treasury's fail-open path.
 	Deposit bool `gorm:"-"`
 }
 
@@ -203,7 +203,7 @@ func RetireContradictedAnswers(
 			"block_position", answer.BlockPosition, "retired", result.RowsAffected,
 			"cause", "nonces only grow, so the provider answered too high at the earlier block, or answers too low now",
 			"next_step", "none if payouts and gas top-ups go out at the next nonce; if a send is then refused as "+
-				"nonce too low, fix or replace the node provider (TreasuryNonceDrift in docs/runbooks/lane-backlog-alerts.md)")
+				"nonce too low, fix or replace the node provider (https://devforth.github.io/fiatless/operate/alerts/payouts#treasurynoncedrift)")
 	}
 	return nil
 }
@@ -462,7 +462,7 @@ func (w *Worker) heldAtConfirmedBlock(
 	// Nonces only grow: a newer block showing fewer taken contradicts the older answer, and the cursor never falls back.
 	if account < pending {
 		applog.L().Warn("the EVM treasury nonce at the confirmed block is below the one an older block showed, so no "+
-			"nonce is adopted; fix or replace the node provider (TreasuryNonceDrift in docs/runbooks/lane-backlog-alerts.md)",
+			"nonce is adopted; fix or replace the node provider (https://devforth.github.io/fiatless/operate/alerts/payouts#treasurynoncedrift)",
 			"blockchain_id", state.BlockchainID, "provider", network.Provider, "pending_nonce", pending,
 			"account_nonce", account, "block_position", *state.BlockPosition)
 		return true, nil
@@ -484,7 +484,7 @@ func (w *Worker) heldAtCursor(
 		if _, warned := w.unreadConfirmed.LoadOrStore(state.BlockchainID, true); !warned {
 			applog.L().Warn("the EVM treasury nonce at the confirmed block went unread, so payouts sign at the "+
 				"gateway's next nonce without that check until it reads again; if it persists, fix or replace the "+
-				"node provider (TreasuryNonceDrift in docs/runbooks/lane-backlog-alerts.md)",
+				"node provider (https://devforth.github.io/fiatless/operate/alerts/payouts#treasurynoncedrift)",
 				"blockchain_id", state.BlockchainID, "next_nonce", cursor, "error", err)
 		}
 		return nonce, false
@@ -503,7 +503,7 @@ func (w *Worker) heldAtCursor(
 
 func warnStalePendingNonce(blockchainID uuid.UUID, pending, account uint64, position int64) {
 	applog.L().Warn("a stale EVM treasury pending nonce, one the chain has already taken, holds its payouts back; "+
-		"if it persists, fix or replace the node provider (TreasuryNonceDrift in docs/runbooks/lane-backlog-alerts.md)",
+		"if it persists, fix or replace the node provider (https://devforth.github.io/fiatless/operate/alerts/payouts#treasurynoncedrift)",
 		"blockchain_id", blockchainID, "pending_nonce", pending, "account_nonce", account, "block_position", position)
 }
 
@@ -541,8 +541,8 @@ func (e *NonceTooLowEpisodes) Observe(blockchainID uuid.UUID, wire []byte, err e
 		"cause", "a transaction the gateway did not sign, behind a stale pending count or a confirmed-block read "+
 			"that went unread",
 		"next_step", "none if a later send from the address is accepted; if not, compare the address's nonce on an "+
-			"explorer with the node's and fix or replace the provider (TreasuryNonceDrift, or DepositsNotSwept for a "+
-			"deposit address, in docs/runbooks/lane-backlog-alerts.md)")
+			"explorer with the node's and fix or replace the provider (https://devforth.github.io/fiatless/operate/alerts/payouts#treasurynoncedrift, "+
+			"or for a deposit address https://devforth.github.io/fiatless/operate/alerts/sweeps#depositsnotswept)")
 }
 
 // Every send of the lane goes through it, so every refusal is observed.

@@ -211,7 +211,7 @@ func CheckTronUnreadable(
 	return result, configuredAgrees(ctx, request.Configured, result)
 }
 
-// F03: answers of -node alone cleared a skip; the network's configured node must record the transaction alike.
+// Answers of -node alone cleared a skip; the network's configured node must record the transaction alike.
 func configuredAgrees(
 	ctx context.Context, open func(context.Context, uuid.UUID) (TronTransactionRecorder, func(), error),
 	result TronUnreadableCheckResult,

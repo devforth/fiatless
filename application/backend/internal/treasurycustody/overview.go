@@ -245,7 +245,7 @@ var overviewSQL = `
 	    OR EXISTS (SELECT 1 FROM ledger_accounts AS account WHERE account.chain_asset_id = asset.id)
 	 ORDER BY chain.name, meta.blockchain_id, asset.standard <> 'native', coin.symbol, asset.asset_key`
 
-// The family dispatch point (R6) for whose money a hold is, as each payout lane's gate counts it: a sweep's holds are
+// The family dispatch point for whose money a hold is, as each payout lane's gate counts it: a sweep's holds are
 // its deposit address's to pay, except on Solana, where the treasury signs every sweep as fee payer.
 func treasuryPaysHold(holder, namespace string) string {
 	return `(` + holder + `.source_address IS NULL OR ` + namespace + ` = 'solana')`

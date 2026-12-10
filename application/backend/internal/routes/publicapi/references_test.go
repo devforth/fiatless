@@ -42,7 +42,7 @@ func TestAWalletNamesItsNetworkByCodeOrIDAndHashesTheID(t *testing.T) {
 	}
 }
 
-// WALLET-ASSETS DX: assets named by code or id are stored and hashed as their ids, each once; none is every asset; a
+// Assets named by code or id are stored and hashed as their ids, each once; none is every asset; a
 // code naming none of the network's assets answers 400 naming the codes it takes deposits in.
 func TestAWalletNamesItsAssetsByCodeOrIDOrNotAtAll(t *testing.T) {
 	networkID, usdt, trx := uuid.New(), uuid.New(), uuid.New()

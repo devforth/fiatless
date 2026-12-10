@@ -108,8 +108,8 @@ The comparison also weighs what the ledger itself counts there (effects naming
 the wallet, already posted or a sweep's, and credited gaps): when
 that is above the chain while every recorded effect agrees with it, a spend at
 the address names no wallet the ledger debits, such as one a key outside
-Fiatless signed from our own leftover, or one written beside an accept before
-migration 105. `ledger_balance` is then what the ledger counts.
+Fiatless signed from our own leftover. `ledger_balance` is then what the
+ledger counts.
 
 Compare the address's recorded transactions with an explorer:
 
@@ -318,8 +318,8 @@ further payment at the same addresses adds to every figure. Before this
 release an accept beside a second payment took minutes, and the confirmation
 runs never posted the five payments' credits: each was cut at its lease.
 Whether our own wallet sent a payment is read from that payment's own
-transfers, whatever the token's history at other addresses (migration 122),
-and stored when the payment confirms (migration 125): the review and the
+transfers, whatever the token's history at other addresses, and stored when
+the payment confirms: the review and the
 console's payment pages read it by key. Twenty payments to the
 same 10,000 addresses, beside a million of the token's transfers elsewhere,
 took 4.5 to 7 s to review and 24 to 48 s to accept on loaded test hosts

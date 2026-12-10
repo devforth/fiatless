@@ -16,7 +16,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// Round 28's R28-SCALE-LATE-CLAIM: with nothing pending, every confirmation run read each payout of the network for
+// With nothing pending, every confirmation run read each payout of the network for
 // one to announce, so past about half a million settled payouts on stale statistics an EVM run had no time left for
 // the late work and the treasury gate. A payout is never announced now, and an idle run reads no payout, on statistics
 // from before the payouts, none, and fresh ones.

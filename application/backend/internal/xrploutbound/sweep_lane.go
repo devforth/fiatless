@@ -24,7 +24,7 @@ const (
 	DepositKeyMismatchCode = outbound.DepositKeyMismatchCode
 )
 
-// The node shows no deposit account: an answer (XRPL-07), so each claim spends its attempt and the sweep ends.
+// The node shows no deposit account: an answer, so each claim spends its attempt and the sweep ends.
 const depositNotFoundCode = "deposit_account_not_found"
 
 // The ledger's XRP cannot hold the sweep's fee: the payouts' failure code, here a wait.
@@ -116,7 +116,7 @@ func (w *SweepWorker) ProcessNext(ctx context.Context) error {
 	if err != nil || treasury == "" {
 		return err
 	}
-	// Before the claim, so no wait spends an attempt (DES-01): the ledger's XRP for the fee signing holds, the
+	// Before the claim, so no wait spends an attempt: the ledger's XRP for the fee signing holds, the
 	// node's fee floor, then what the treasury refuses.
 	covers, err := w.store.nativeCovers(ctx, w.config.NetworkIDs[0], w.config.FeeDrops)
 	if err != nil {
@@ -176,7 +176,7 @@ func (w *SweepWorker) sign(ctx context.Context, execution Execution, reserve Net
 	case err != nil:
 		return errors.Join(err, w.release(ctx, lease, "signing_failed"))
 	}
-	// The fence under the sequence lock reads it (XRPL-06).
+	// The fence under the sequence lock reads it.
 	if err := w.store.RecordReserve(ctx, ReserveObservation{
 		BlockchainID: lease.BlockchainID, Address: execution.SourceAddress,
 		BalanceDrops: source.BalanceDrops, OwnerCount: source.OwnerCount,
@@ -243,7 +243,7 @@ func (w *SweepWorker) unsigned(ctx context.Context, lease Lease, err error) erro
 	return errors.Join(err, w.release(ctx, lease, "signing_failed"))
 }
 
-// Signs nothing (owner, 11-26): the sweep ends unsigned and its wallet's asset is set aside at once; others go on.
+// Signs nothing: the sweep ends unsigned and its wallet's asset is set aside at once; others go on.
 func (w *SweepWorker) setAside(ctx context.Context, execution Execution) error {
 	lease := execution.Lease
 	applog.L().Error("a deposit wallet's key derives another address than the one recorded: its sweep is not signed "+
@@ -329,7 +329,7 @@ func (w *SweepWorker) TaskNames(config TaskConfig) []string {
 	return outbound.TaskNames(w.Tasks(config))
 }
 
-// A sweep's earlier sends are judged at its deposit account's sequence (XRPL-27).
+// A sweep's earlier sends are judged at its deposit account's sequence.
 func (w *SweepWorker) Recover(ctx context.Context) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker

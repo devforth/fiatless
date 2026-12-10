@@ -58,7 +58,7 @@ func (f bitcoinUTXOFixture) signSweep(t *testing.T, intent sweepIntent) (uuid.UU
 			id, run_id, blockchain_id, reservation_id, txid,
 			input_count, input_total_sat, treasury_sat, fee_sat,
 			treasury_script, fee_rate_sat_per_vbyte, estimated_vsize,
-			-- Migration 70 requires the exact wire bytes and their digest before
+			-- The schema requires the exact wire bytes and their digest before
 			-- a consolidation may exist at all, because a send that is not
 			-- recorded first cannot be recovered.
 			signed_transaction_bytes, signed_transaction_sha256

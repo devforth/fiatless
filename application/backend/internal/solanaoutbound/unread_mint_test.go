@@ -10,7 +10,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// C-21: one SPL mint whose treasury balance the node did not answer (a 429) returned before the claim and stopped every
+// One SPL mint whose treasury balance the node did not answer (a 429) returned before the claim and stopped every
 // Solana payout, and merely going on would have named that mint's payouts treasury_funds_insufficient, so a funded
 // treasury read as underfunded. That mint's payouts now wait unclaimed as a node wait; SOL and the other mint pay.
 func TestAMintTheNodeDoesNotAnswerHoldsOnlyItsOwnPayouts(t *testing.T) {

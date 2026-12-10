@@ -10,7 +10,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// Round 29: account_info's ledger_index of 4,000,000,000 against a scanner at 1,000 signed a payment valid for
+// account_info's ledger_index of 4,000,000,000 against a scanner at 1,000 signed a payment valid for
 // centuries. The window now starts at the node's ledger only within MaxLedgerLead of the scanner's, else nothing signs.
 func TestASigningWindowNeverStartsFarPastTheScannersLedger(t *testing.T) {
 	t.Parallel()

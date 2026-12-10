@@ -71,7 +71,7 @@ func (p *heldProvider) Fetch(ctx context.Context, assets []rates.Asset) ([]rates
 		Price: decimal.RequireFromString(p.price), SourceUpdatedAt: &traded, ReceivedAt: now}}, nil
 }
 
-// RATES-ALL-STALE: one run polled every provider and waited for the slowest, so a hung venue held the rest's refresh.
+// One run polled every provider and waited for the slowest, so a hung venue held the rest's refresh.
 func TestASlowProviderHoldsOnlyItsOwnTask(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol, rate_sources) VALUES (?, 'btc', 'Bitcoin', 'BTC',

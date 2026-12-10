@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"math/big"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -45,39 +44,9 @@ type drainingScanner struct {
 	mu       sync.Mutex
 	steps    int
 	lagged   int
-	waits    int
-	waiters  map[string]int
 	failures []error
 	stop     chan struct{}
 	done     chan struct{}
-}
-
-func (s *drainingScanner) start() {
-	s.stop, s.done = make(chan struct{}), make(chan struct{})
-	watched := make(chan struct{})
-	go s.watchWaits(watched)
-	go func() {
-		defer close(s.done)
-		defer func() { <-watched }()
-		for {
-			select {
-			case <-s.stop:
-				return
-			default:
-			}
-			began := time.Now()
-			// Mid-drain: the node already holds the next block.
-			s.step(s.hold, 1)
-			s.step(time.Millisecond, 0)
-			if rest := s.period - time.Since(began); rest > 0 {
-				select {
-				case <-s.stop:
-					return
-				case <-time.After(rest):
-				}
-			}
-		}
-	}()
 }
 
 func (s *drainingScanner) halt() {
@@ -99,57 +68,6 @@ func (s *drainingScanner) counts() (steps, lagged int, failures []error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.steps, s.lagged, append([]error(nil), s.failures...)
-}
-
-// Samples, until stopped, how often any session in this database waited on the checkpoint's row lock.
-func (s *drainingScanner) watchWaits(watched chan<- struct{}) {
-	defer close(watched)
-	for {
-		select {
-		case <-s.stop:
-			return
-		case <-time.After(2 * time.Millisecond):
-		}
-		var waiting []string
-		if err := s.db.Raw(`
-			SELECT left(regexp_replace(activity.query, '\s+', ' ', 'g'), 140) FROM pg_locks AS lock
-			  JOIN pg_stat_activity AS activity ON activity.pid = lock.pid
-			 WHERE lock.locktype = 'tuple' AND lock.relation = 'chain_sync_checkpoints'::regclass
-			   AND lock.database = (SELECT oid FROM pg_database WHERE datname = current_database())
-			   AND activity.wait_event_type = 'Lock'`).Scan(&waiting).Error; err != nil {
-			s.record(fmt.Errorf("sample checkpoint lock waits: %w", err))
-			return
-		}
-		if len(waiting) > 0 {
-			s.mu.Lock()
-			s.waits++
-			if s.waiters == nil {
-				s.waiters = map[string]int{}
-			}
-			for _, query := range waiting {
-				s.waiters[query]++
-			}
-			s.mu.Unlock()
-		}
-	}
-}
-
-func (s *drainingScanner) waited() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.waits
-}
-
-// The statements seen waiting on the checkpoint's row lock, with how many samples caught each.
-func (s *drainingScanner) waitingStatements() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	lines := make([]string, 0, len(s.waiters))
-	for query, samples := range s.waiters {
-		lines = append(lines, fmt.Sprintf("%5d  %s", samples, query))
-	}
-	sort.Strings(lines)
-	return strings.Join(lines, "\n")
 }
 
 func (s *drainingScanner) step(hold time.Duration, lag int64) {

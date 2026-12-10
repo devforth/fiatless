@@ -40,7 +40,7 @@ func signedHeaders(t *testing.T, signer *webhooks.Signer, endpoint, id uuid.UUID
 }
 
 func TestSignerRejectsShortKeys(t *testing.T) {
-	if _, err := webhooks.NewSigner(bytes.Repeat([]byte("k"), 31)); err != webhooks.ErrInvalidSigningKey {
+	if _, err := webhooks.NewSigner(bytes.Repeat([]byte("k"), 31)); !errors.Is(err, webhooks.ErrInvalidSigningKey) {
 		t.Fatalf("short key error = %v, want webhooks.ErrInvalidSigningKey", err)
 	}
 }

@@ -114,7 +114,7 @@ func (n *NodeRPC) DestinationAccountRent(
 	return int64(minimum - min(funded, minimum)), true, nil
 }
 
-// Codex F06: a token account, or any account holding data, given as a payout's owner derives a nested account only its
+// A token account, or any account holding data, given as a payout's owner derives a nested account only its
 // own program can move; refused before rent is held. An address nobody funded yet is a wallet.
 func (n *NodeRPC) DestinationOwner(ctx context.Context, owner string) error {
 	key, err := solana.PublicKeyFromBase58(owner)

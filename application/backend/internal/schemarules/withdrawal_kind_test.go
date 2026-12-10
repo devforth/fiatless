@@ -233,7 +233,7 @@ func TestAnInternalMoveAnnouncesNothing(t *testing.T) {
 	}
 }
 
-// A sweep needs its asset's policy row enabled (MONEY-1) and a payout its asset paid out; neither needs the other's.
+// A sweep needs its asset's policy row enabled and a payout its asset paid out; neither needs the other's.
 func TestASweepAsksTheSweepSwitchAndAPayoutTheWithdrawSwitch(t *testing.T) {
 	t.Parallel()
 	f := testutil.SeedKindFixture(t)

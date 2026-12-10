@@ -252,7 +252,7 @@ func TestTheSweepSwitchRefusesWhatItCannotRecord(t *testing.T) {
 	if _, err := switchTo(db, uuid.New(), false, "nobody"); !errors.Is(err, ErrSweepNetworkNotFound) {
 		t.Fatalf("an unknown network returned %v", err)
 	}
-	for _, reason := range []string{"", "  ", "pay ‮out", "a\u0007b", string([]byte{0xff})} {
+	for _, reason := range []string{"", "  ", "pay \u202eout", "a\u0007b", string([]byte{0xff})} {
 		if _, err := switchTo(db, blockchainID, false, reason); !errors.Is(err, ErrInvalidSweepPolicy) {
 			t.Fatalf("reason %q returned %v, want the shared reason refusal", reason, err)
 		}
@@ -270,7 +270,7 @@ func TestTheSweepSwitchRefusesWhatItCannotRecord(t *testing.T) {
 	}
 }
 
-// SWEEP-INTERVAL: the door writes the pace as the runtime role, audited, keeps the switch as it was (no row reads as
+// The door writes the pace as the runtime role, audited, keeps the switch as it was (no row reads as
 // on), clears with 0 and refuses what it cannot record.
 func TestTheSweepIntervalDoorSetsClearsAndRefuses(t *testing.T) {
 	db := testutilDB(t)

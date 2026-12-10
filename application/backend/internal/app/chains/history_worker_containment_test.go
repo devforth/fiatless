@@ -78,7 +78,7 @@ func TestEveryChainComposesItsHistoryLane(t *testing.T) {
 		reference string
 		decimals  int
 		compose   func(t *testing.T, db *gorm.DB, networkID uuid.UUID, history historybackfill.Config) (
-			err error, worker *historybackfill.Worker, hook *historybackfill.EnrollmentEnqueuer)
+			worker *historybackfill.Worker, hook *historybackfill.EnrollmentEnqueuer, err error)
 	}{
 		{
 			name:      "solana",
@@ -86,7 +86,7 @@ func TestEveryChainComposesItsHistoryLane(t *testing.T) {
 			reference: solanaruntime.DevnetReference,
 			decimals:  solanaruntime.NativeDecimals,
 			compose: func(t *testing.T, db *gorm.DB, networkID uuid.UUID, history historybackfill.Config) (
-				error, *historybackfill.Worker, *historybackfill.EnrollmentEnqueuer) {
+				*historybackfill.Worker, *historybackfill.EnrollmentEnqueuer, error) {
 				chain := &solanaChain{
 					cfg: solanaConfig{
 						Mode: config.ModeTestnet, NodeUrl: "http://127.0.0.1:1", RPS: 5,
@@ -105,9 +105,9 @@ func TestEveryChainComposesItsHistoryLane(t *testing.T) {
 						BlockchainID: networkID, HistoryDiscovery: discovery, HistoryBlocks: blocks,
 					}, chain.cfg.Canonical)
 				if err != nil || assets.History == nil {
-					return err, nil, nil
+					return nil, nil, err
 				}
-				return nil, assets.History.Worker, assets.History.Enrollment
+				return assets.History.Worker, assets.History.Enrollment, nil
 			},
 		},
 		{
@@ -116,7 +116,7 @@ func TestEveryChainComposesItsHistoryLane(t *testing.T) {
 			reference: xrplruntime.TestnetReference,
 			decimals:  xrplruntime.NativeDecimals,
 			compose: func(t *testing.T, db *gorm.DB, networkID uuid.UUID, history historybackfill.Config) (
-				error, *historybackfill.Worker, *historybackfill.EnrollmentEnqueuer) {
+				*historybackfill.Worker, *historybackfill.EnrollmentEnqueuer, error) {
 				chain := &xrplChain{
 					cfg: xrplConfig{
 						Mode: config.ModeTestnet, NodeUrl: "http://127.0.0.1:1", RPS: 5,
@@ -136,9 +136,9 @@ func TestEveryChainComposesItsHistoryLane(t *testing.T) {
 						HistoryDiscovery: discovery, HistoryLedgers: ledgers,
 					}, chain.cfg.Canonical)
 				if err != nil || assets.History == nil {
-					return err, nil, nil
+					return nil, nil, err
 				}
-				return nil, assets.History.Worker, assets.History.Enrollment
+				return assets.History.Worker, assets.History.Enrollment, nil
 			},
 		},
 		{
@@ -147,7 +147,7 @@ func TestEveryChainComposesItsHistoryLane(t *testing.T) {
 			reference: bitcoinruntime.SignetReference,
 			decimals:  bitcoinruntime.NativeDecimals,
 			compose: func(t *testing.T, db *gorm.DB, networkID uuid.UUID, history historybackfill.Config) (
-				error, *historybackfill.Worker, *historybackfill.EnrollmentEnqueuer) {
+				*historybackfill.Worker, *historybackfill.EnrollmentEnqueuer, error) {
 				node, err := bitcoinsync.NewNodeClient(bitcoinsync.NodeConfig{
 					Endpoint: "http://127.0.0.1:1", Username: "test", Password: "test",
 				})
@@ -177,9 +177,9 @@ func TestEveryChainComposesItsHistoryLane(t *testing.T) {
 						BlockchainID: networkID, HistoryDiscovery: discovery,
 					}, runtimeConfig)
 				if err != nil || assets.History == nil {
-					return err, nil, nil
+					return nil, nil, err
 				}
-				return nil, assets.History.Worker, assets.History.Enrollment
+				return assets.History.Worker, assets.History.Enrollment, nil
 			},
 		},
 	}
@@ -188,7 +188,7 @@ func TestEveryChainComposesItsHistoryLane(t *testing.T) {
 			db, networkID := historyContainmentNetwork(
 				t, tc.name, tc.namespace, tc.reference, tc.decimals)
 
-			err, worker, hook := tc.compose(t, db, networkID, historyContainmentConfig())
+			worker, hook, err := tc.compose(t, db, networkID, historyContainmentConfig())
 			if err != nil {
 				t.Fatalf("a complete history configuration did not compose: %v", err)
 			}

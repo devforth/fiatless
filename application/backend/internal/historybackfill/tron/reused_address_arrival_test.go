@@ -17,8 +17,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// The money attacker's final-fix probe, kept: a USDT-only wallet on an address with a TRX life before this install
-// allocated it (a reused seed, as nile2's). 10 TRX in at block 800 and 8 out at 850 below the floor 1000 open an
+// An attacker's probe: a USDT-only wallet on an address with a TRX life before this install
+// allocated it (a reused seed). 10 TRX in at block 800 and 8 out at 850 below the floor 1000 open an
 // incident for 10; accepting it credits the 1.999 still there, never the 10.
 func TestAReusedAddressAcceptsOnlyTheTRXItStillHolds(t *testing.T) {
 	db := testutil.NewPostgresDB(t)

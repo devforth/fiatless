@@ -169,7 +169,7 @@ export function initWebhooksApi(app: express.Application, admin: AdminForth) {
     });
   }
 
-  // Owner 11-30: a failed or a delivered delivery is sent again as a new delivery of the same event.
+  // A failed or a delivered delivery is sent again as a new delivery of the same event.
   route(app, admin, {
     method: "post",
     path: "/webhooks/deliveries/:id/replay",
@@ -179,7 +179,7 @@ export function initWebhooksApi(app: express.Application, admin: AdminForth) {
     handle: async ({ res, value }) => send(res, await replayWebhookDelivery(value)),
   });
 
-  // security_admin's alone by default (owner 11-23): it opens this server's own network to whatever a key registers.
+  // security_admin's alone by default: it opens this server's own network to whatever a key registers.
   route(app, admin, {
     method: "post",
     path: "/webhooks/private-addresses",

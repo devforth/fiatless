@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -75,7 +76,7 @@ func TestBatchCallContextIsOneRequest(t *testing.T) {
 		t.Fatalf("finalized element: a null result should decode to nothing, got %v err=%v", finalized, batch[2].Error)
 	}
 	var uninitialised *EthereumClient
-	if err := uninitialised.BatchCallContext(context.Background(), batch); err != ErrUninitialized {
+	if err := uninitialised.BatchCallContext(context.Background(), batch); !errors.Is(err, ErrUninitialized) {
 		t.Fatalf("uninitialised client batch error = %v", err)
 	}
 }

@@ -116,7 +116,7 @@ test("an empty key for the chosen provider installs nothing", () => {
   assert.equal(assistantSettings({ CONSOLE_ASSISTANT_PROVIDER: "gemini", ANTHROPIC_API_KEY: "sk-test" }), null);
 });
 
-// Round 30 SS-05: the log quoted the setting's value, which may be a secret pasted into the wrong variable.
+// The log quoted the setting's value, which may be a secret pasted into the wrong variable.
 test("an unknown provider is named by its setting and the allowed values, never by its value", (t) => {
   const logged = t.mock.method(console, "error", () => {});
   assert.equal(

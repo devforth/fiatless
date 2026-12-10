@@ -13,7 +13,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/webhooks"
 )
 
-// L26-19: the periodic restore test's api needs a webhook key on mainnet, and the copy holds the merchants' endpoints
+// The periodic restore test's api needs a webhook key on mainnet, and the copy holds the merchants' endpoints
 // and undelivered events. The runbook's statement disables them first, so the test api calls no merchant.
 func TestTheRestoreTestCopyCallsNoMerchant(t *testing.T) {
 	runbook, err := os.ReadFile("../../../frontend/docs-site/operate/run/backups-and-recovery.md")

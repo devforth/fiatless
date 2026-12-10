@@ -249,7 +249,7 @@ func TestAnERC20PayoutWaitsUntilTheTreasuryCanPayItsFee(t *testing.T) {
 	waitsThenPays(t, fixture, withdrawalID, node, fund(node.native))
 }
 
-// C2: not held back; claimed and failed on its first attempt with nothing signed.
+// Not held back; claimed and failed on its first attempt with nothing signed.
 func TestAnEVMPayoutTheLedgerCannotCoverFailsAtOnceEvenWhenTheTreasuryCannotFundIt(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {

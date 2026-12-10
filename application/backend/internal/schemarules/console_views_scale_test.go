@@ -260,7 +260,7 @@ func listsInsideTheirWaits(
 	// (a pending payment's verdict and amounts are asked of them).
 	airdrop := int64(settled / (transactions / 2))
 	// For each read by key, the most effects and kept movements it may read: what its key names, never the network's
-	// movements or history (migration 143).
+	// movements or history.
 	bounds := map[string][2]int64{
 		"a payment": {0, 1}, "a pending payment": {4 * 2 * airdrop, 2 * airdrop},
 		"a transaction's movements count": {0, 2 * airdrop}, "a transaction's movements": {0, 2 * airdrop},
@@ -447,7 +447,7 @@ func listsInsideTheirWaits(
 	// Pages of 20 airdrops, 200,000 customers named, read as the handler reads them: one more than the page. A page
 	// reads its own transfers, a pending one's twice (its verdict is asked), never the asset's history or the network's
 	// events. The API states no wait and names every customer each transaction paid, so a page gets 100 µs per name it
-	// can hold, 21 s (round 24 gave one transaction of 10,000 names 10 s): 3.6-6 s alone, 10 s beside a loaded suite.
+	// can hold, 21 s (one transaction of 10,000 names took 10 s): 3.6-6 s alone, 10 s beside a loaded suite.
 	const page = 20
 	customers := int64(settled / (transactions / 2))
 	wait := time.Duration((page+1)*customers) * 100 * time.Microsecond

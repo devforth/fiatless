@@ -111,7 +111,7 @@ func TestAPruneKeepsTheWindowWholeAndTheOldestBlock(t *testing.T) {
 	}
 }
 
-// The safe and finalized tags read their own blocks (C-09's boundTags, the EVM treasury's finalized read), and a stalled
+// The safe and finalized tags read their own blocks (boundTags, the EVM treasury's finalized read), and a stalled
 // tag moves forward through every block above it: all of them stay.
 func TestAPruneKeepsEveryBlockFromTheSafeAndFinalizedTagsUp(t *testing.T) {
 	t.Parallel()

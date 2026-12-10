@@ -3,7 +3,7 @@ package evmoutbound_test
 // Production BSC: a block every 450 ms and a 12-block count. Every recurring task is a gocron fixed-rate job started at
 // boot, so a live scanner polling every 10 s drains on the lanes' own 10 s grid. Its idle leaves about 15 blocks, so
 // each drain's first commits store scanner_lag past the count for about a second, and the lanes read the node before
-// their locked checks, which then land in exactly that second, tick after tick (nile2, 2026-10-14). These run the
+// their locked checks, which then land in exactly that second, tick after tick. These run the
 // lanes at their production poll against a scanner draining at that cadence.
 
 import (
@@ -206,8 +206,8 @@ func (f *drainFixture) checkpointLag(t *testing.T) any {
 }
 
 // A payout queued before a broadcast tick on the scanner's grid is sent by that tick, on its one attempt, whether the
-// drain's first commit lands before the claim (its gate held the payout, as on nile2 2026-10-14) or between the claim
-// and the reservation guard (the guard refused it, as on 2026-10-13).
+// drain's first commit lands before the claim (its gate held the payout) or between the claim and the reservation
+// guard (the guard refused it).
 func TestBSCPayoutTicksOnTheScannersGridBroadcast(t *testing.T) {
 	testutil.Budget(t)
 	for _, firstCommit := range []time.Duration{bscFirstCommit, 500 * time.Millisecond} {

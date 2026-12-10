@@ -38,7 +38,7 @@ func TestTheUnsweptGaugeAgesADepositNoSweepHasHandled(t *testing.T) {
 		requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), (3 * time.Hour).Seconds(), ageSlack)
 	})
 
-	// S11: still aged, labelled off, so DepositsNotSwept leaves out a network a person stopped sweeping.
+	// Still aged, labelled off, so DepositsNotSwept leaves out a network a person stopped sweeping.
 	t.Run("a network whose Auto sweep is off is labelled off", func(t *testing.T) {
 		db, n := policed(t)
 		testutil.MustExec(t, db, `
@@ -49,7 +49,7 @@ func TestTheUnsweptGaugeAgesADepositNoSweepHasHandled(t *testing.T) {
 		requireNoGauge(t, rendered, unsweptSeries(n))
 	})
 
-	// MONEY-1: a policy row switched off owes no sweep.
+	// A policy row switched off owes no sweep.
 	t.Run("a policy row switched off owes nothing", func(t *testing.T) {
 		db, n := policed(t)
 		testutil.MustExec(t, db, `UPDATE chain_sweep_policies SET enabled = false WHERE chain_asset_id = ?`, n.assetID)

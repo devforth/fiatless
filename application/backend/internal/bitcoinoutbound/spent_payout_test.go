@@ -40,7 +40,7 @@ func (f *outboundFixture) failSpent(t *testing.T, attested bool) (ops.FailedSpen
 	return failed, err
 }
 
-// The C4 regression: a transaction the payout never signed spends its coin. Settlement and Fail payout refuse it, and
+// A transaction the payout never signed spends its coin. Settlement and Fail payout refuse it, and
 // before fail-spent-payout it kept both holds for good.
 func TestAPayoutWhoseCoinAnotherTransactionSpentEndsThroughTheSpentCoinsDoor(t *testing.T) {
 	t.Parallel()

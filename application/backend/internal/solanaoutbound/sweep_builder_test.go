@@ -357,12 +357,3 @@ func mustDeriveTokenAccount(t *testing.T, owner, mint string) string {
 	}
 	return account
 }
-
-func hexOf(raw []byte) string {
-	const digits = "0123456789abcdef"
-	out := make([]byte, 0, len(raw)*2)
-	for _, b := range raw {
-		out = append(out, digits[b>>4], digits[b&0x0f])
-	}
-	return string(out)
-}

@@ -107,7 +107,7 @@ func (f EVMFamily) Price(ctx context.Context, c Candidate) (Plan, error) {
 	if err != nil {
 		return Plan{}, nodeError(err)
 	}
-	// The node's, by address: a top-up's credit at a token-only address names no wallet (CC-08).
+	// The node's, by address: a top-up's credit at a token-only address names no wallet.
 	h.Ceiling, h.NativeCeiling = Lower(c.Confirmed, token), native
 	plan, err := PriceERC20(ctx, f.Node, f.Network, h, wallClock)
 	if evmoutbound.IsTokenRefusal(err) {
@@ -233,7 +233,7 @@ func (f SolanaFamily) Price(ctx context.Context, c Candidate) (Plan, error) {
 	if err != nil {
 		return Plan{}, nodeError(err)
 	}
-	// Only the associated account moves; tokens held in others stay (SOL-15).
+	// Only the associated account moves; tokens held in others stay.
 	h.Ceiling = Lower(c.Confirmed, head)
 	plan, err := PriceSolanaSPL(ctx, f.Node, f.Network, f.LamportsPerSignature, h, wallClock)
 	if errors.Is(err, ErrSolanaSPLAmountRange) {

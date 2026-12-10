@@ -20,7 +20,6 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	eth_client "github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/client"
 	"github.com/devforth/fiatless/application/backend/pkg/registry"
-	keywallet "github.com/devforth/fiatless/application/backend/pkg/wallet"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -47,7 +46,7 @@ func evmSweepCompositionFixture(t *testing.T, mode config.Mode) (*evmChain, *gor
 	}
 	t.Cleanup(node.Close)
 
-	generator := keywallet.NewBIP44KeyGenerator(dynamicTestMnemonic, "")
+	generator := wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, "")
 	manager := &evmSweepResolverManager{
 		blockchainID: blockchainID,
 		wallet:       evmSweepResolverDerivedWallet(t, generator, 60, 0),

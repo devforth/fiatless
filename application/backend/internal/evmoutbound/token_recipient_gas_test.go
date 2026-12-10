@@ -15,7 +15,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/types"
 )
 
-// Gas a transfer of each listed token took on real nodes, read-only under state overrides (round 26 GAS probe): the
+// Gas a transfer of each listed token took on real nodes, read-only under state overrides: the
 // estimate into a holder and into the same recipient emptied, and the exact minimum of each.
 var emptiedRecipientGas = []struct {
 	token                                          string

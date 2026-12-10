@@ -78,7 +78,7 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 	return &logs
 }
 
-// C-06: an outflow an incident names, acknowledged or not, that pays a queued payout exactly holds it out of every
+// An outflow an incident names, acknowledged or not, that pays a queued payout exactly holds it out of every
 // claim, needs_operator, until the release door states it paid something else: one audit row, one release row.
 func TestAPayoutAnOutflowAlreadyPaidWaitsUntilAnOperatorReleasesIt(t *testing.T) {
 	for _, kind := range []string{"outside_outflow", "reserved_input_spent", "failed_payout_landed"} {
@@ -191,7 +191,7 @@ func TestOnlyAPayoutAnOutflowPaysExactlyWaits(t *testing.T) {
 	}
 }
 
-// R30-MONEY-1: a claim that read its candidate before a hold committed re-reads every hold in its write.
+// A claim that read its candidate before a hold committed re-reads every hold in its write.
 func TestASharedClaimThatReadItsCandidateBeforeAHoldLeavesThePayoutQueued(t *testing.T) {
 	for name, hold := range map[string]func(t *testing.T, f *recoveryFixture, transfer uuid.UUID){
 		"payout sends": func(t *testing.T, f *recoveryFixture, _ uuid.UUID) {

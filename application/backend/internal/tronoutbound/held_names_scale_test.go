@@ -52,7 +52,7 @@ func (f adoptionFixture) outflowIncident(t *testing.T, assetID uuid.UUID, amount
 		VALUES (?, ?, ?, ?, -?::numeric, 'outside_outflow')`, f.blockchainID, transfer, wallet, assetID, amount)
 }
 
-// R30-SCALE-HELD-NAMES: 200,000 queued payouts of a token held over its fee limit, an incident on that token present:
+// 200,000 queued payouts of a token held over its fee limit, an incident on that token present:
 // an idle claim names what holds them back within its bound on statistics from before the payouts, none and fresh. The
 // scanner gate is asked once per network and revision, the repeat hold's incidents once per statement.
 func TestHeldPayoutsAreNamedAtScale(t *testing.T) {

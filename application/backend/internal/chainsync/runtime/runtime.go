@@ -297,7 +297,7 @@ func (b *Bundle[O]) Tasks() []tasks.Task {
 					!errors.As(err, &head) {
 					return errors.Join(fmt.Errorf("%s: no block finished inside the live scanner's %s lease, so "+
 						"its node cannot deliver the next block in time; the scanner reads it again every cycle "+
-						"(docs/runbooks/lane-backlog-alerts.md, ScannerBehindHead): %w",
+						"(https://devforth.github.io/fiatless/operate/alerts/scanners#scannerbehindhead): %w",
 						b.spec.SlowerThanLease, b.config.ScannerLeaseDuration, err),
 						b.nameSlowerThanLease(ctx, time.Since(started)))
 				}

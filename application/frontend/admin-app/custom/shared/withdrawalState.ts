@@ -1,6 +1,7 @@
 // Never present a hash, node answer or failure code as stronger chain evidence than the backend recorded.
 
 import { TONES, type ConsoleTone } from "./consoleTone.js";
+import { RUNBOOK_BASE } from "./runbooks.js";
 import { nodeErrorWords } from "./taskFailure.js";
 
 export type WithdrawalView = {
@@ -211,7 +212,7 @@ const STATUSES: Record<string, { label: string; tone: ConsoleTone }> = {
 
 const IN_FLIGHT = new Set(["needs_approval", "queued", "signing", "broadcast", "confirming"]);
 
-// A payout the install's approval held (migration 197's needs_approval): its reason names the limit it would pass.
+// A payout the install's approval held (needs_approval): its reason names the limit it would pass.
 const APPROVAL_WHY =
   "The install holds a payout over its limits, or of an asset with no fresh USD price, until an " +
   "operator approves it. Nothing is reserved or sent until then; a rejection fails it and tells the merchant.";
@@ -227,13 +228,13 @@ const text = (value: unknown) => (typeof value === "string" ? value : "");
 
 const TREASURY_WAIT = "Waiting for treasury funds";
 const REFUNDED = "No attempt was spent and nothing was charged.";
-const QUEUE_RUNBOOK = "WithdrawalsNotLeavingTheQueue in docs/runbooks/lane-backlog-alerts.md";
+const QUEUE_RUNBOOK = `${RUNBOOK_BASE}/payouts#withdrawalsnotleavingthequeue`;
 const NODE_WAIT = {
   reason: "Waiting for the node",
   why: `The network's node did not answer what this payout needs. ${REFUNDED} It goes out once the node answers (${QUEUE_RUNBOOK}).`,
 };
 const SCANNED_BLOCK = "Waiting for the scanner's next block";
-const SCANNER_RUNBOOK = "ScannerBehindHead in docs/runbooks/lane-backlog-alerts.md";
+const SCANNER_RUNBOOK = `${RUNBOOK_BASE}/scanners#scannerbehindhead`;
 
 // Codes the payout lanes stamp on a queued payout that waits rather than fails; the merchant API reads the refunded
 // ones as network_unavailable (repositories/external_api.go networkBackPressureCodes). Each code the backend lists in
@@ -257,11 +258,11 @@ const WAITING: Record<string, { reason: string; why: string }> = {
   },
   treasury_nonce_drift: {
     reason: "Waiting for the treasury's nonce",
-    why: `The node reports a treasury transaction pending that this gateway did not send, so a payout signed now could wait behind a nonce nothing fills. ${REFUNDED} It goes out once that transaction is mined or dropped (TreasuryNonceDrift in docs/runbooks/lane-backlog-alerts.md).`,
+    why: `The node reports a treasury transaction pending that this gateway did not send, so a payout signed now could wait behind a nonce nothing fills. ${REFUNDED} It goes out once that transaction is mined or dropped (${RUNBOOK_BASE}/payouts#treasurynoncedrift).`,
   },
   network_fee_above_limit: {
     reason: "Waiting for the network fee to fall",
-    why: `At today's network price its fee would pass what this deployment may sign. ${REFUNDED} It goes out once the price falls or the limit is raised (PayoutsOverTheFeeLimit in docs/runbooks/lane-backlog-alerts.md).`,
+    why: `At today's network price its fee would pass what this deployment may sign. ${REFUNDED} It goes out once the price falls or the limit is raised (${RUNBOOK_BASE}/payouts#payoutsoverthefeelimit).`,
   },
   fee_below_node_floor: {
     reason: "Waiting for the network fee to fall",
@@ -273,7 +274,7 @@ const WAITING: Record<string, { reason: string; why: string }> = {
   },
   canonical_checkpoint_unavailable: {
     reason: "Waiting for the scanner",
-    why: `The network's scanner is too far behind for a payout to be signed safely. ${REFUNDED} It goes out once the scanner catches up (ScannerBehindHead in docs/runbooks/lane-backlog-alerts.md).`,
+    why: `The network's scanner is too far behind for a payout to be signed safely. ${REFUNDED} It goes out once the scanner catches up (${SCANNER_RUNBOOK}).`,
   },
   signing_interrupted: {
     reason: "Waiting to sign again",
@@ -291,7 +292,7 @@ const WAITING: Record<string, { reason: string; why: string }> = {
   // Set aside with its holds and an operator case (xrploutbound/worker.go holdForOperator).
   xrpl_sequence_used_unseen: {
     reason: "Set aside for an operator",
-    why: "The treasury used this payout's XRPL sequence for a transaction the scanner never saw, so an earlier send of it may have landed. It keeps its holds and is not sent again until an operator finds the treasury's transaction at that sequence on an explorer and, if it is not this payout's, closes the payout's case with Resolve in Cases (docs/runbooks/lane-backlog-alerts.md).",
+    why: `The treasury used this payout's XRPL sequence for a transaction the scanner never saw, so an earlier send of it may have landed. It keeps its holds and is not sent again until an operator finds the treasury's transaction at that sequence on an explorer and, if it is not this payout's, closes the payout's case with Resolve in Cases (${RUNBOOK_BASE}/payouts#outboundreconciliationneedsanoperator).`,
   },
   // Requeued after the node refused its send, the attempt spent; Bitcoin keeps the coins those bytes spend.
   node_rejected: {

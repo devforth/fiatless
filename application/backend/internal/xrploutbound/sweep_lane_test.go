@@ -273,7 +273,7 @@ func TestAnXRPLSweepLeavesItsDepositUnderItsOwnKeyAndSequenceAndHoldsOnlyItsFee(
 	}
 }
 
-// XRPL-06: an owner object or a voted reserve that grew since planning leaves the deposit unable to keep its reserve.
+// An owner object or a voted reserve that grew since planning leaves the deposit unable to keep its reserve.
 func TestASweepWhoseDepositNoLongerKeepsItsReserveFailsUnsignedAndUncharged(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -328,7 +328,7 @@ func TestASweepWhoseFeePassesItsCeilingFailsUnsigned(t *testing.T) {
 	}
 }
 
-// DES-01: what the treasury refuses holds a sweep unclaimed, named, spending no attempt, even while another sweep goes;
+// What the treasury refuses holds a sweep unclaimed, named, spending no attempt, even while another sweep goes;
 // neither the payout nor a deferred sweep is named.
 func TestWhatTheTreasuryRefusesHoldsASweepUnclaimedAndNamed(t *testing.T) {
 	t.Parallel()
@@ -415,7 +415,7 @@ func TestASweepWaitsUnchargedOnAReadItCannotTrust(t *testing.T) {
 		t.Fatalf("a reading past the scanner was recorded: %s rows", got)
 	}
 
-	// No account at the node is an answer (XRPL-07): the attempt is spent, so a deposit never shown ends the sweep.
+	// No account at the node is an answer: the attempt is spent, so a deposit never shown ends the sweep.
 	delete(s.node.accounts, s.deposit.Address)
 	if err := s.cycle(t); !errors.Is(err, ErrAccountNotFound) {
 		t.Fatalf("a deposit the node does not show = %v", err)
@@ -425,7 +425,7 @@ func TestASweepWaitsUnchargedOnAReadItCannotTrust(t *testing.T) {
 	}
 }
 
-// DES-01: a sweep waits unclaimed and named while the ledger's XRP cannot hold the fee signing holds.
+// A sweep waits unclaimed and named while the ledger's XRP cannot hold the fee signing holds.
 func TestASweepWaitsUnclaimedWhileTheLedgerCannotHoldItsFee(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -516,7 +516,7 @@ func TestASweepTheLaneCannotSignAsPlannedIsNeverSigned(t *testing.T) {
 			mustExec(t, s.db, `DELETE FROM chain_sweep_policies WHERE chain_asset_id = ?`, s.assetID)
 			return id
 		}},
-		// MONEY-1: a person's off keeps the row, which then admits no signing.
+		// A person's off keeps the row, which then admits no signing.
 		{"its policy switched off", func(t *testing.T, s *sweepFixture) uuid.UUID {
 			id := s.sweep(t, sweepAmount, sweepFeeDrops)
 			mustExec(t, s.db, `UPDATE chain_sweep_policies SET enabled = false WHERE chain_asset_id = ?`, s.assetID)
@@ -555,7 +555,7 @@ func TestASweepThatNoLongerLoadsNeverStandsInFrontOfTheNext(t *testing.T) {
 	}
 }
 
-// Owner answer 5: a key deriving another address signs nothing, and that wallet's asset is set aside at once.
+// A key deriving another address signs nothing, and that wallet's asset is set aside at once.
 func TestADepositKeyThatDerivesAnotherAddressSetsItsAssetAside(t *testing.T) {
 	t.Parallel()
 	s := newSweepFixture(t)
@@ -594,7 +594,7 @@ func TestADepositSignsAtItsOwnSequence(t *testing.T) {
 	}
 }
 
-// XRPL-27 at a deposit: recovery judges a sweep's unseen send by the deposit's sequence, never the treasury's.
+// At a deposit, recovery judges a sweep's unseen send by the deposit's sequence, never the treasury's.
 func TestASweepsUnseenSendIsJudgedAtItsDepositsSequence(t *testing.T) {
 	t.Parallel()
 	const (
@@ -723,7 +723,7 @@ func TestTheTreasuryRefusesASweepByItsFlagsOrByTheBaseReserve(t *testing.T) {
 	}
 }
 
-// XRPL-26 at the claim: a sweep whose rejected send's window closed is held once the deposit used that sequence.
+// At the claim, a sweep whose rejected send's window closed is held once the deposit used that sequence.
 func TestAQueuedSweepWhoseSequenceTheDepositUsedIsHeldAtItsClaim(t *testing.T) {
 	t.Parallel()
 	s := newSweepFixture(t)
@@ -812,7 +812,7 @@ func TestTheTreasuryInstanceLeavesSweepsAlone(t *testing.T) {
 	}
 }
 
-// ATTACK S2: a sweep says nothing of what the treasury can send, so it never records or lifts the treasury's refusal.
+// A sweep says nothing of what the treasury can send, so it never records or lifts the treasury's refusal.
 func TestASweepLeavesTheTreasurysRefusalAsItFoundIt(t *testing.T) {
 	t.Parallel()
 	s := newSweepFixture(t)

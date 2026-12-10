@@ -123,7 +123,7 @@ func TestAConfirmationKeepsNoUSDRateThatIsNotFresh(t *testing.T) {
 	}
 }
 
-// B4: a failing or slow rate read neither fails, holds nor delays a confirmation. The read starts once the confirming
+// A failing or slow rate read neither fails, holds nor delays a confirmation. The read starts once the confirming
 // transaction committed and released its locks, gives up after usdRateTimeout, and the payment keeps no rate.
 func TestNoUSDRateReadFailsHoldsOrDelaysAConfirmation(t *testing.T) {
 	// Not parallel: the rate reader is the process's.

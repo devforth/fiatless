@@ -585,7 +585,7 @@ func assertNothingDurable(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) {
 
 func TestStreamIsSpendGateShaped(t *testing.T) {
 	if !regexp.MustCompile(`^live:[a-z0-9-]+:canonical:v1$`).MatchString(chainxrpl.Stream) {
-		t.Fatalf("XRPL stream %q does not match migration 31's canonical lane pattern",
+		t.Fatalf("XRPL stream %q does not match the schema's canonical lane pattern",
 			chainxrpl.Stream)
 	}
 	if chainxrpl.Stream != "live:xrpl:canonical:v1" {

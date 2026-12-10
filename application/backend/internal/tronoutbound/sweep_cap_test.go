@@ -17,7 +17,7 @@ import (
 // The token fee limit stubEnergy quotes at stubPrices: the cap that holds it beside 400 bytes of bandwidth is exact.
 const stubTokenFeeLimitSun = 121_900
 
-// The cap holds the signed fee limit and the bandwidth burned beside it (TRON-03): exactly enough signs it, one sun
+// The cap holds the signed fee limit and the bandwidth burned beside it: exactly enough signs it, one sun
 // less is stale.
 func TestATronTokenSweepsCapHoldsItsFeeLimitAndBandwidthExactly(t *testing.T) {
 	t.Parallel()
@@ -92,7 +92,7 @@ func TestAPreparedTronSweepNeverSignsPastItsRowsCap(t *testing.T) {
 	}
 }
 
-// A node that does not answer is back-pressure, never the sweep's fault (DES-01): the claim goes back refunded and
+// A node that does not answer is back-pressure, never the sweep's fault: the claim goes back refunded and
 // nothing is signed.
 func TestAnUnansweredNodeSpendsNoTronSweepAttempt(t *testing.T) {
 	t.Parallel()

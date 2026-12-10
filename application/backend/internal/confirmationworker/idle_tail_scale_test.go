@@ -16,7 +16,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// Round 22b's R22B-M3: listed-token dust to a counted EVM treasury, 9,000 transfers a multi-send, until 306,000
+// Listed-token dust to a counted EVM treasury, 9,000 transfers a multi-send, until 306,000
 // posted effects (two multi-sends paying 9,000 customers, then 32 paying the treasury). The late claims and the custody
 // check read that history every idle cycle, so each 4 s EVM run cut the custody evaluation and still reported success.
 // Now an idle run reads only what changed, and the custody evaluation has its own task and budget. Every multi-send

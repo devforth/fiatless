@@ -39,7 +39,7 @@ func TestReadinessTellsAMissingCapabilityFromACheckThatFailed(t *testing.T) {
 		}
 	})
 
-	// L29-07: a restore that lost a grant is not a schema that lacks the object.
+	// A restore that lost a grant is not a schema that lacks the object.
 	t.Run("a capability the role may not read names the grant, not a missing object", func(t *testing.T) {
 		ownerDB := testutil.NewPostgresDB(t)
 		mustSeed(t, ownerDB, `REVOKE SELECT ON public.task_health FROM `+testutil.PostgresRuntimeRole)
@@ -47,7 +47,7 @@ func TestReadinessTellsAMissingCapabilityFromACheckThatFailed(t *testing.T) {
 		if result.Status != checkFailed || strings.Contains(result.Detail, "missing") ||
 			result.Detail != "persistent task health may not be read by the role the api connects as: connect as "+
 				"fiatless_runtime (DATABASE_USER), which the migrations grant it to, or restore the database with its "+
-				"grants (backup-restore-and-pitr.md, step 2)" {
+				"grants (https://devforth.github.io/fiatless/operate/run/backups-and-recovery#restoring-fiatless, step 2)" {
 			t.Fatalf("a capability the role may not read = %+v, want the grant named", result)
 		}
 	})

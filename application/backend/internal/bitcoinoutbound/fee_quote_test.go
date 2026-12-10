@@ -10,7 +10,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// PAYOUT-FEE-ESTIMATE: the node's estimatesmartfee rate, as this cycle's gate takes it, times the payout's size with
+// The node's estimatesmartfee rate, as this cycle's gate takes it, times the payout's size with
 // one treasury coin and its change. A rate the node cannot give is no figure, never zero.
 func TestABitcoinPayoutFeeIsTheNodesRateTimesItsSize(t *testing.T) {
 	t.Parallel()

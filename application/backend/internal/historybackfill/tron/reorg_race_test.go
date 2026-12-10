@@ -1,6 +1,6 @@
 package tron
 
-// Round 16 HISTORYRACE regressions for the TLA+ wave 1 findings W4-MC1, W4-MC3, W4-MC1b and W4-MC4: a history page
+// History race regressions found by the TLA+ model: a history page
 // writes only blocks the live scanner holds canonical (canonical_page_writer.go fenceOnTheLiveChain).
 
 import (
@@ -408,7 +408,7 @@ func (l *raceLane) ledger(t *testing.T) raceLedger {
 	return out
 }
 
-// W4-MC1: a page read before a 2-block reorg (fork B drops the deposit) and committed after the rewind used to credit
+// A page read before a 2-block reorg (fork B drops the deposit) and committed after the rewind used to credit
 // 5 TRX at the orphaned block under a 3-confirmation policy, and announce it. Now it is refused and read again.
 func TestAHistoryPageReadBeforeARewindCreditsNothingNoCanonicalBlockCarries(t *testing.T) {
 	for _, race := range []bool{false, true} {
@@ -454,7 +454,7 @@ func TestAHistoryPageReadBeforeARewindCreditsNothingNoCanonicalBlockCarries(t *t
 	}
 }
 
-// W4-MC3 and W4-MC1b: fork B re-includes the deposit in block 3. At another fee the scanner used to halt for good (and
+// Fork B re-includes the deposit in block 3. At another fee the scanner used to halt for good (and
 // again after Clear halt); at the same fee the stale inclusion survived the later reorg that removed the deposit.
 func TestADepositReincludedDuringAHistoryPageIsFollowedByTheScanner(t *testing.T) {
 	for _, test := range []struct {
@@ -604,7 +604,7 @@ func TestARewindWaitsForACommittingHistoryPageAndRevertsWhatItWrote(t *testing.T
 	}
 }
 
-// W4-MC6: the scanner still held fork B's block 2 when history wrote the deposit at fork A's block 2 and the worker
+// The scanner still held fork B's block 2 when history wrote the deposit at fork A's block 2 and the worker
 // confirmed it by position; re-ingesting A2 then re-anchored its events at provisional finality, so the confirmed
 // balance read 0 against 5 in the ledger, for good. Now the page waits until the scanner holds A2 itself.
 func TestAHistoryPageAheadOfTheScannersForkNeverDemotesAConfirmedDeposit(t *testing.T) {
@@ -625,7 +625,7 @@ func TestAHistoryPageAheadOfTheScannersForkNeverDemotesAConfirmedDeposit(t *test
 	}
 }
 
-// W4-MC4: the read of block 2 is answered from a short-lived fork that lacks the deposit. The walk used to complete
+// The read of block 2 is answered from a short-lived fork that lacks the deposit. The walk used to complete
 // without it; now the page waits until its read agrees with the scanner, then imports the deposit.
 func TestAHistoryReadOfAForkBlockWaitsAndThenImportsTheDeposit(t *testing.T) {
 	for _, fork := range []string{"A", "B"} {

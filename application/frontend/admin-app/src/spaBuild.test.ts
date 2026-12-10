@@ -38,7 +38,7 @@ test("the head stores the dark theme where App.vue reads it, so a first load nev
   );
 });
 
-// SS-01: AdminForth bakes a page's meta into the SPA, so a mode there made mainnet's SPA another build than the one
+// AdminForth bakes a page's meta into the SPA, so a mode there made mainnet's SPA another build than the one
 // the image carried, and its start ran npm install. Pages read the mode at run time (deploymentMode.ts runtimeModeMeta).
 test("the SPA is one build for both modes: no page carries the mode", async () => {
   const { admin } = await import("./index.js");

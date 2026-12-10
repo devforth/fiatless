@@ -67,7 +67,7 @@ func (f *outboundFixture) coinbaseAt(t *testing.T, coin uuid.UUID, position int6
 	mustExec(t, f.db, `UPDATE bitcoin_utxos SET coinbase = true, observed_position = ? WHERE id = ?`, position, coin)
 }
 
-// w13 C2 and C2+: a coinbase deposit joined every consolidation at 6 confirmations and the node refused them all, so
+// A coinbase deposit joined every consolidation at 6 confirmations and the node refused them all, so
 // a depositor a pool pays in coinbases every few blocks held every other deposit back for good. Each coinbase coin
 // now waits out its 100 blocks, and the run sends the rest.
 func TestAConsolidationLeavesACoinbaseCoinOutUntilItIsAHundredBlocksDeep(t *testing.T) {

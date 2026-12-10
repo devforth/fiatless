@@ -60,13 +60,13 @@ func TestATreasuryIncidentIsAcknowledgedOnceAndOtherwiseImmutable(t *testing.T) 
 		testutil.RequireRefusal(t, db.Exec(`UPDATE treasury_incidents SET acknowledged_at = NULL,
 			acknowledged_by = NULL, acknowledgement_reason = NULL WHERE id = ?`, incidentID).Error,
 			"55000", "is already acknowledged", "withdraw an acknowledgement")
-		// Migration 37: the console reads the gates, and never moves one.
+		// The console reads the gates, and never moves one.
 		if err := db.Exec(`SELECT count(*) FROM treasury_funding_gates`).Error; err != nil {
 			t.Fatalf("the console reads the gates: %v", err)
 		}
 		testutil.RequireRefusal(t, db.Exec(`UPDATE treasury_funding_gates SET opened_position = 0`).Error,
 			"42501", "permission denied", "the console moves a gate")
-		// Migration 38: the console reads the treasury's XRPL reading, whose reserve is the payout floor, and writes none.
+		// The console reads the treasury's XRPL reading, whose reserve is the payout floor, and writes none.
 		var floor int64
 		if err := db.Raw(`
 			SELECT reserve_base_drops + owner_count * reserve_increment_drops FROM xrpl_account_reserves

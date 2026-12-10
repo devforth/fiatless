@@ -47,7 +47,7 @@ func registerHealthRoutes(router *routes.Router, ready readinessCheck, mayRead .
 	})
 }
 
-// AUTH-3: the details name a halted network's treasuries, a recovery hold and the failing lanes, which the API shows an
+// The details name a halted network's treasuries, a recovery hold and the failing lanes, which the API shows an
 // operator alone, so only a key with admin:metrics reads them, as it reads the metrics.
 func metricsReader(verifier *apiauth.Verifier) readinessReader {
 	return func(r *http.Request) bool {

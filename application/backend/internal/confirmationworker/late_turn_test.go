@@ -83,7 +83,7 @@ func busyLane(
 	return claims, false
 }
 
-// R29-SCALE-LATE-STARVE: under a stream of pending transactions no run ended idle, so a late credit never posted (400
+// Under a stream of pending transactions no run ended idle, so a late credit never posted (400
 // pending with BSC's heads: not in 60 s). The late work now has its turn whatever is pending, and the pending
 // transactions keep theirs.
 func TestTheLateWorkHasItsTurnWhilePendingTransactionsKeepTheLaneBusy(t *testing.T) {

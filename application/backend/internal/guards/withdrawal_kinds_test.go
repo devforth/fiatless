@@ -104,9 +104,9 @@ var (
 		// What starting a halted network over removes, payouts and sweeps apart (kindTotals).
 		"internal/routes/publicapi/treasury_binding.go": 1,
 
-		// Every kind: the send hold and a restore's recovery hold every send (owner 11-26).
+		// Every kind: the send hold and a restore's recovery hold every send.
 		"internal/ops/payout_send_hold.go": 1,
-		// A Tron plan check waits out any send of the network, a sweep leg's too (owner 12-03).
+		// A Tron plan check waits out any send of the network, a sweep leg's too.
 		"internal/app/chains/tron_read_mode.go": 1,
 		"internal/ops/recovery.go":              6,
 		"internal/ops/recovery_cli.go":          1,

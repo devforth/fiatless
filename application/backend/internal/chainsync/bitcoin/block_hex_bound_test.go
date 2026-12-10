@@ -54,7 +54,7 @@ func (n streamingNode) StreamBlock(_ context.Context, _ string, read func(*httpc
 	return read(stream)
 }
 
-// Round 30 sec-node N-01: under a genuine header a node streamed 88 MiB of invented transactions, each a valid
+// Under a genuine header a node streamed 88 MiB of invented transactions, each a valid
 // transaction of 50,000 outputs, and the read kept them all until the merkle root refused the block at its end.
 // No block holds more than 8,000,000 hex characters of transactions, so the read stops there, by name.
 func TestAGenuineHeaderCarriesNoMoreThanABlocksBytesOfTransactions(t *testing.T) {

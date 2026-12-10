@@ -378,7 +378,7 @@ func (lane consumedNonceLane) reorgInThePayout(t *testing.T) {
 	drainTo(t, lane.db, lane.bundle, lane.blockchainID, 23)
 }
 
-// CR-1: a proof counts only once its block is below the deepest reorg the scanner follows, so the door cannot fail a
+// A proof counts only once its block is below the deepest reorg the scanner follows, so the door cannot fail a
 // payout that reorg can still land: it lands, and settles once.
 func TestADeepReorgCannotLandAPayoutTheConsumedNonceDoorFailed(t *testing.T) {
 	t.Parallel()

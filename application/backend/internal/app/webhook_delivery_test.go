@@ -176,7 +176,7 @@ func TestTheDeliveryTaskReachesAPrivateEndpointOnlyOnceAllowed(t *testing.T) {
 	})
 }
 
-// R26-SCALE-CONN: the idle pool is per host, so twenty endpoints on one merchant host keep a connection for each
+// The idle pool is per host, so twenty endpoints on one merchant host keep a connection for each
 // delivery in flight to them instead of redialling, and the per-host cap does not throttle them to one endpoint's share.
 func TestEndpointsOnOneHostKeepTheirConnections(t *testing.T) {
 	const endpoints, events = 20, 30
@@ -238,7 +238,7 @@ func TestEndpointsOnOneHostKeepTheirConnections(t *testing.T) {
 	}
 }
 
-// Round 25's reproduction: an honest event behind 30 dust events reached the merchant 31 s later, one delivery a
+// An honest event behind 30 dust events reached the merchant 31 s later, one delivery a
 // second. One run now publishes and delivers past a whole fan-out batch of dust, the honest event included.
 func TestAnHonestWebhookIsNotHeldBehindOutsiderDust(t *testing.T) {
 	const dust = 150
@@ -293,7 +293,7 @@ func TestAnHonestWebhookIsNotHeldBehindOutsiderDust(t *testing.T) {
 	}
 }
 
-// Round 29 R29-SECIN-04 (DES-195): every delivery held its endpoint's response header whole, up to 10 MiB.
+// Every delivery held its endpoint's response header whole, up to 10 MiB.
 func TestADeliveryRefusesAResponseHeaderPastItsCap(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	testutil.AllowWebhookAddresses(t, db, "127.0.0.0/8")

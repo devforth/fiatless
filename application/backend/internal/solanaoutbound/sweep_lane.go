@@ -268,7 +268,7 @@ func (w *SweepWorker) dryRun(ctx context.Context, lease Lease, plan SweepPlan) (
 		"the network's node would refuse this sweep from its deposit wallet, so it was not signed and paid no fee")
 }
 
-// A key deriving another address does so on every retry: its wallet's asset is set aside at once (owner, 11-26).
+// A key deriving another address does so on every retry: its wallet's asset is set aside at once.
 func (w *SweepWorker) setAside(ctx context.Context, execution SweepExecution) error {
 	lease := execution.Lease
 	applog.L().Error("a deposit wallet's key derives another address than the one recorded: its asset is set aside",

@@ -132,7 +132,7 @@ func TestASignerProfileNamesItsSeedVariablesAsSecrets(t *testing.T) {
 	}
 }
 
-// L27-28: config resolves NAME_FILE only for an endpoint name ending in _URL, so a node profile's variable must end so,
+// Config resolves NAME_FILE only for an endpoint name ending in _URL, so a node profile's variable must end so,
 // whatever the profile's environment.
 func TestANodeProfileNamesItsEndpointVariableAsAnEndpoint(t *testing.T) {
 	for _, environment := range []string{DynamicEnvironmentMainnet, DynamicEnvironmentTestnet} {
@@ -151,7 +151,7 @@ func TestANodeProfileNamesItsEndpointVariableAsAnEndpoint(t *testing.T) {
 	}
 }
 
-// DES-196: netip calls an IPv4-compatible and a site-local IPv6 literal global unicast; admission refuses them as the
+// netip calls an IPv4-compatible and a site-local IPv6 literal global unicast; admission refuses them as the
 // restricted dial does, and still admits a public literal.
 func TestAdmissionRefusesTheIPLiteralsTheRestrictedDialRefuses(t *testing.T) {
 	for _, host := range []string{"[::127.0.0.1]", "[fec0::1]"} {

@@ -21,7 +21,6 @@ import (
 
 const (
 	alertRulesPath = "../../../deploy/alert-rules.yml"
-	runbookDir     = "../../../../docs/runbooks"
 	// The docs site, as an annotation or a runtime text cites it, and its pages in this repository.
 	docsSiteURL   = "https://devforth.github.io/fiatless/"
 	docsSitePages = "../../../frontend/docs-site"
@@ -233,13 +232,15 @@ func assertRunbookResolves(t *testing.T, alert, link string) {
 		return
 	}
 	path, fragment, _ := strings.Cut(link, "#")
-	file := filepath.Join(runbookDir, strings.TrimPrefix(path, "docs/runbooks/"))
-	if page, onSite := strings.CutPrefix(path, docsSiteURL); onSite {
-		if page == "" || strings.HasSuffix(page, "/") {
-			page += "index"
-		}
-		file = filepath.Join(docsSitePages, page+".md")
+	page, onSite := strings.CutPrefix(path, docsSiteURL)
+	if !onSite {
+		t.Errorf("%s: runbook %q is no page of %s", alert, link, docsSiteURL)
+		return
 	}
+	if page == "" || strings.HasSuffix(page, "/") {
+		page += "index"
+	}
+	file := filepath.Join(docsSitePages, page+".md")
 	body, err := os.ReadFile(file)
 	if err != nil {
 		t.Errorf("%s: runbook %q does not resolve: %v", alert, link, err)

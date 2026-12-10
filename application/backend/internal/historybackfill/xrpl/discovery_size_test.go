@@ -134,7 +134,7 @@ func livePeak(read func()) uint64 {
 	return max(peak.Load(), base) - base
 }
 
-// Round 22b (SOLSCAN-ND0-XRPL-HISTORY-32MIB): a valid 41.7 MiB page was cut at 32 MiB, then asked again at half
+// A valid 41.7 MiB page was cut at 32 MiB, then asked again at half
 // the limit. Read a transaction at a time, it is read in one ask, in memory of one transaction.
 func TestAnAccountTxPageOfAnySizeIsReadInOneAsk(t *testing.T) {
 	node := &bulkyNode{meta: crossedOffersMeta(3500), total: 100}

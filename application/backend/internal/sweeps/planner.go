@@ -23,7 +23,7 @@ import (
 const (
 	// A pass reads its wallets in pages: the next starts after this one's last.
 	plannerPage = 500
-	// Holds a still wallet's balance verdict and a failed sweep's wallet (DES-161).
+	// Holds a still wallet's balance verdict and a failed sweep's wallet.
 	defaultQuietPeriod = time.Hour
 	// A week of quiet periods: the longest a balance verdict holds a long-still wallet.
 	longestHold      = 168
@@ -303,7 +303,7 @@ func (p *Planner) due(ctx context.Context, networkID uuid.UUID, manual bool) (bo
 	return claimed.RowsAffected == 1, nil
 }
 
-// The network's sweepable assets with a policy, tokens before native (EVM-31): a token's top-up lands at an address
+// The network's sweepable assets with a policy, tokens before native: a token's top-up lands at an address
 // whose native sweep would otherwise have emptied it first, and a planned token sweep holds that address's native.
 func (p *Planner) assets(ctx context.Context, network plannedNetwork, block plannedBlock) ([]plannedAsset, error) {
 	var assets []plannedAsset
@@ -349,7 +349,7 @@ func (p *Planner) assets(ctx context.Context, network plannedNetwork, block plan
 }
 
 // What one pass may still commit on a network: the native account's room for fees and top-ups, and how many more gas
-// top-ups may be live, since each holds the treasury's lane until it confirms (ATTACK S3).
+// top-ups may be live, since each holds the treasury's lane until it confirms.
 type passBudget struct {
 	native *big.Int
 	topUps int64

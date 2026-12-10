@@ -98,7 +98,7 @@ func TestAPayoutNeedsItsReferenceAndTakesAKeyOptionally(t *testing.T) {
 		t.Fatalf("a refused reference reached the store: %d calls", len(store.withdrawalParams))
 	}
 
-	// round 22b REF-2: the spec's maxLength counts characters, so 128 two-byte letters were refused as 256.
+	// The spec's maxLength counts characters, so 128 two-byte letters were refused as 256.
 	for index, reference := range []string{strings.Repeat("é", 255), strings.Repeat("\U0001F4B8", 255)} {
 		key := fmt.Sprintf("reference-characters-%d", index)
 		if code := send(key, `,"external_id":"`+reference+`"`); code != http.StatusAccepted {

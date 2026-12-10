@@ -134,7 +134,7 @@ test("secrets never reach the audit table", () => {
   assert.deepEqual(redactSecrets({ safe: 1 }), { safe: 1 });
 });
 
-// Round 30 F11: names were redacted at the top level only.
+// Names were redacted at the top level only.
 test("a secret-named value is redacted at any depth, and other values keep their own form", () => {
   const at = new Date("2026-11-22T00:00:00Z");
   assert.deepEqual(
@@ -164,7 +164,7 @@ test("a secret-named value is redacted at any depth, and other values keep their
   assert.ok(!JSON.stringify(kept).includes("SENTINEL-4"));
 });
 
-// Round 30 F20: a 300-character coin code made the insert fail in varchar(255).
+// A 300-character coin code made the insert fail in varchar(255).
 test("a target id longer than its column is cut to the column's 255 characters, counted as PostgreSQL counts them", () => {
   const entry = (targetId: string) =>
     buildConsoleAuditRow({
@@ -179,7 +179,7 @@ test("a target id longer than its column is cut to the column's 255 characters, 
   assert.equal(entry("𝔵".repeat(300)).target_id, "𝔵".repeat(255));
 });
 
-// Round 30 F20: the store's own words went back to the operator in the 503.
+// The store's own words went back to the operator in the 503.
 test("a mutation is refused when its evidence cannot be written, in fixed words, the cause kept for the log", async (t) => {
   const logged = t.mock.method(console, "error", () => {});
   const refusing = sink({ ok: false, error: "permission denied for table audit_events" });

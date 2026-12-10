@@ -33,7 +33,8 @@ func readLiveCheckpoint(t *testing.T, db *gorm.DB, network uuid.UUID) liveCheckp
 	return checkpoint
 }
 
-// The nile2 BSC outage on a fake chain: the real scanner, its pruned node, the door, and the scanner resuming.
+// A BSC outage past the node's retention on a fake chain: the real scanner, its pruned node, the door, and the
+// scanner resuming.
 func TestAScannerWedgedPastItsNodesRetentionResumesFromTheReanchorDoorsAnchor(t *testing.T) {
 	ctx := context.Background()
 	db := testutil.NewPostgresDB(t)
@@ -103,7 +104,7 @@ func TestReanchorNodesRefuseWhatTheScannerWouldNotRead(t *testing.T) {
 			t.Fatalf("error = %v, want the networks the door reads named", err)
 		}
 	})
-	// R19B RA-2: the same URL with a trailing slash re-anchored on the configured node alone.
+	// The same URL with a trailing slash re-anchored on the configured node alone.
 	t.Run("the configured node's host as the archive", func(t *testing.T) {
 		fake := testutil.NewFakeEVMChain(t, evmSepoliaChainID, 5).PrunedURL()
 		named := strings.Replace(fake, "127.0.0.1", "LocalHost.", 1)

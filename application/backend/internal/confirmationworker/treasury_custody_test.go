@@ -361,7 +361,7 @@ func TestThePayableHoldsBackAPayoutInFlight(t *testing.T) {
 	}
 }
 
-// Owner answer 5: staked TRX is shown apart. It is never in custody's amount or the gap, and a change of it alone
+// Staked TRX is shown apart. It is never in custody's amount or the gap, and a change of it alone
 // keeps the reading's evaluation.
 func TestStakedMoneyIsShownApart(t *testing.T) {
 	t.Parallel()

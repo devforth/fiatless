@@ -137,8 +137,8 @@ func (f *fixture) runTronTicks(t *testing.T, reader *Tron, ticks int) {
 	}
 }
 
-// TRX the node answers at a block is kept on its first read, at its later head with its stake (owner, 11-24: no
-// minutes of "Not read yet" after a start); a token is kept only when the next tick's read agrees, at its later head.
+// TRX the node answers at a block is kept on its first read, at its later head with its stake (no minutes of
+// "Not read yet" after a start); a token is kept only when the next tick's read agrees, at its later head.
 // The TRX balance is asked at each read's first head, and a later read of the same balance keeps the earlier position.
 func TestTronKeepsTRXOnItsFirstReadAndATokenOnTheNextAgreeingOne(t *testing.T) {
 	f := seedNetwork(t, tronFamily)
@@ -472,7 +472,7 @@ func TestTronKeepsTRXOnlyWhileNothingMovedSinceTheBlockTheNodeNamed(t *testing.T
 	}
 }
 
-// Round 5's checker: a backend stale on both ticks answers what the treasury held before a payout at 97 (6 TRX,
+// A backend stale on both ticks answers what the treasury held before a payout at 97 (6 TRX,
 // 8.25 tokens) under fresh heads, 100/102 then 120/122. Its TRX answer names the block it last saw the balance change
 // in, before the payout, or it cannot answer at a block it lacks and the TRX is kept as a token's, or it ignores the
 // block and names the one asked; its token answer names no block.
@@ -519,7 +519,7 @@ func TestTronKeepsNoReadingABackendStaleOnBothTicksGave(t *testing.T) {
 	}
 }
 
-// Round 5's checker: the heads come from backends stuck at 100/102 then 102/103, while the balances come from fresh
+// The heads come from backends stuck at 100/102 then 102/103, while the balances come from fresh
 // ones that already hold a deposit of 1 made at 110. A node with balance history answers TRX at the heads' own
 // blocks, where the chain holds 5; one ignoring the block answers 6 and names the block asked; one without history
 // answers 6 at no block. The token balance, 8.25, names no block and is dropped.

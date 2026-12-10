@@ -108,7 +108,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	}
 	var unread error
 	if unfunded {
-		// As the observer reads it with payouts off: 0 of every asset at the ledger the node named (owner, 11-24).
+		// As the observer reads it with payouts off: 0 of every asset at the ledger the node named.
 		recorded := recordAbsentCustody(ctx, w.store, w.signer.Address(), w.config.NetworkIDs, AbsentAt(err))
 		if recorded != nil && !errors.Is(recorded, ErrLedgerAheadOfScanner) {
 			applog.L().Warn("XRPL treasury custody read failed; payouts continue", "error", recorded)
@@ -138,13 +138,14 @@ func logSequenceHold(withdrawalID uuid.UUID) {
 		"of it that the scanner never saw land, and no recorded transaction used it", "withdrawal_id", withdrawalID,
 		"code", sequenceUsedUnseenCode, "next_step", "find that account's transaction at that sequence on an explorer "+
 			"and close the withdrawal's case with Resolve in the console's Cases once it is not this one's; "+
-			"if it is, leave the case open: the node dropped it from its ledger (docs/runbooks/lane-backlog-alerts.md)")
+			"if it is, leave the case open: the node dropped it from its ledger "+
+			"(https://devforth.github.io/fiatless/operate/alerts/payouts#outboundreconciliationneedsanoperator)")
 }
 
 func logScannerWait(networkIDs []uuid.UUID, err error) {
 	applog.L().Warn("an XRPL payout waits, uncharged, for the scanner to read up to its node's validated ledger",
 		"network_ids", networkIDs, "error", err,
-		"next_step", "it goes out once the scanner catches up (ScannerBehindHead in docs/runbooks/lane-backlog-alerts.md); "+
+		"next_step", "it goes out once the scanner catches up (https://devforth.github.io/fiatless/operate/alerts/scanners#scannerbehindhead); "+
 			"if the scanner is at the network's head, XRPL_NODE_URL serves a ledger the network does not have: "+
 			"point it at a node you trust")
 }
@@ -158,8 +159,8 @@ func (w *Worker) waitOutFeeFloor(ctx context.Context, floor uint64) error {
 		applog.L().Warn("the XRPL node's fee floor is above XRPL_OUTBOUND_FEE_DROPS: payouts wait, unclaimed and "+
 			"uncharged", "network_ids", w.config.NetworkIDs, "fee_drops", w.config.FeeDrops, "floor_drops", floor,
 			"next_step", "they go out once the network's load falls; to send meanwhile, raise XRPL_OUTBOUND_FEE_DROPS "+
-				"to at least the floor and recreate the api with the new environment (WithdrawalsNotLeavingTheQueue in "+
-				"docs/runbooks/lane-backlog-alerts.md)")
+				"to at least the floor and recreate the api with the new environment "+
+				"(https://devforth.github.io/fiatless/operate/alerts/payouts#withdrawalsnotleavingthequeue)")
 	}
 	return nil
 }

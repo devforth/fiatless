@@ -14,7 +14,7 @@ import (
 	"google.golang.org/grpc"
 )
 
-// DES-176's class on Tron: the live scanner's head read shares this limiter with its 8-deep prefetch, and waits
+// On Tron, the live scanner's head read shares this limiter with its 8-deep prefetch, and waits
 // behind at most one prefetch for its token, never behind all of them.
 func TestTheScannersOwnCallTakesATokenAheadOfThePrefetches(t *testing.T) {
 	var mu sync.Mutex

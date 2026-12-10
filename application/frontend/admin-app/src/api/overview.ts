@@ -209,7 +209,7 @@ export function initOverviewApi(app: express.Application, admin: AdminForth, mod
     });
 
   // These ride this read (same key); a failure of one is that part unknown, not unknown balances. No arriving: no page
-  // shows it since S-Home, and summing customer_payments costs seconds at airdrop scale (console_views_scale_test.go).
+  // shows it, and summing customer_payments costs seconds at airdrop scale (console_views_scale_test.go).
   route(app, admin, {
     method: "get",
     path: "/overview/treasury",

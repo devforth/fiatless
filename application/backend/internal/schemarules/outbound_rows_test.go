@@ -159,5 +159,3 @@ type OutboundReconciliationCase struct {
 }
 
 func (OutboundReconciliationCase) TableName() string { return "outbound_reconciliation_cases" }
-
-func eip155Fence(chainID int64) *int64 { return &chainID }

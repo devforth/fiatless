@@ -152,7 +152,7 @@ func TestThePublishedListingNeverAdvertisesASolanaSPLDeposit(t *testing.T) {
 			"deposit assertion above proves nothing about the token account")
 	}
 	if _, advertised := published[models.AssetStandardSolanaToken2022]; advertised {
-		t.Fatal("Token-2022 appears in the public listing before R6 completed its profile")
+		t.Fatal("Token-2022 appears in the public listing before its profile was complete")
 	}
 }
 

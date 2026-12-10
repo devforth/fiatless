@@ -157,7 +157,7 @@ func untraceableRuntime(
 	return bundle, node, blockchainID, db, block, strings.ToLower(address)
 }
 
-// R25-SCALE-1: a trace the node streams past the run is the block's trace failing, named so its door accepts it,
+// A trace the node streams past the run is the block's trace failing, named so its door accepts it,
 // not a node too slow for every block.
 func TestARunCutWhileTheNodeTracesNamesTheTraceFailed(t *testing.T) {
 	bundle, node, blockchainID, db, _, _ := untraceableRuntime(t, func(ctx context.Context) error {
@@ -169,7 +169,7 @@ func TestARunCutWhileTheNodeTracesNamesTheTraceFailed(t *testing.T) {
 	if !errors.Is(err, scan.ErrStepInterrupted) || node.traced.Load() == 0 ||
 		!strings.Contains(err.Error(), "the trace of the next block on network eip155:1 did not finish inside the "+
 			"live scanner's 1s run, and is asked again at the next cycle") ||
-		!strings.Contains(err.Error(), `"A block its node cannot trace"`) {
+		!strings.Contains(err.Error(), "connect/evm-nodes#untraceable-block") {
 		t.Fatalf("a trace slower than its run: %v", err)
 	}
 	if checkpoint := loadRuntimeCheckpoint(t, db, blockchainID); checkpoint.NextPosition != 34 ||
@@ -177,7 +177,7 @@ func TestARunCutWhileTheNodeTracesNamesTheTraceFailed(t *testing.T) {
 		t.Fatalf("the cut run left next_position %d and last_error %v, want 34 and %s", checkpoint.NextPosition,
 			checkpoint.LastError, chainevm.NodeTraceFailed)
 	}
-	// R26-SCALE-TRACE-OPERATOR: a trace the run cut twice in a row is not asked again until its pause ends.
+	// A trace the run cut twice in a row is not asked again until its pause ends.
 	traced := node.traced.Load()
 	if err := runLiveTask(live); !errors.Is(err, scan.ErrStepInterrupted) || node.traced.Load() != traced+1 ||
 		!strings.Contains(err.Error(), "and is asked again from ") {
@@ -190,7 +190,7 @@ func TestARunCutWhileTheNodeTracesNamesTheTraceFailed(t *testing.T) {
 	}
 }
 
-// R26-SCALE-TRACE-OPERATOR: a node that failed the block's trace twice in a row is not asked again inside the pause,
+// A node that failed the block's trace twice in a row is not asked again inside the pause,
 // whose runs are heartbeats that keep the wait named.
 func TestAFailedTraceWaitsOutItsPauseWithoutAskingTheNode(t *testing.T) {
 	bundle, node, blockchainID, db, _, _ := untraceableRuntime(t, func(context.Context) error {
@@ -322,7 +322,7 @@ func (n *untraceableRunNode) traced() map[uint64]int {
 	return maps.Clone(n.asks)
 }
 
-// R26-SCALE-TRACE-OPERATOR and R27-SCALE-PREFETCH: seven blocks in a row, from 34, each hold a transaction no node
+// Seven blocks in a row, from 34, each hold a transaction no node
 // traces. One pass of the run, left after the first failed try, commits all seven with no other trace asked; passed a
 // block at a time, no block is asked ahead of the scanner, so the node never traces two at once.
 func TestARunOfUntraceableBlocksIsPassedAtOnceAndNeverTracedTogether(t *testing.T) {
@@ -408,7 +408,7 @@ func TestARunOfUntraceableBlocksIsPassedAtOnceAndNeverTracedTogether(t *testing.
 					t.Fatalf("block %d: %v", waits, err)
 				}
 				// A restart inside the run: the new process holds nothing read ahead and finds the passes behind it,
-				// and, passed a block at a time, asks no block ahead of its step though it saw no trace fail (R28-MONEY-8).
+				// and, passed a block at a time, asks no block ahead of its step though it saw no trace fail.
 				if !restarted && waits > node.first {
 					live, restarted = compose(), true
 				}

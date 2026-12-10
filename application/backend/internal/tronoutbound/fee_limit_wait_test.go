@@ -295,7 +295,7 @@ func TestATronTokenThatRefusesANewHolderSignsItsOwnFigureAndAWriteFromZero(t *te
 	node.energy = func(string) Energy { return Energy{Used: 40_000, Penalty: 30_000} }
 	node.simulate = func(recipient string) error {
 		if recipient != destination {
-			return tokenRevert
+			return errTokenRevert
 		}
 		return nil
 	}

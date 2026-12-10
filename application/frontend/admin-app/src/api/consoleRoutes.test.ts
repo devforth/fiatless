@@ -18,7 +18,7 @@ test("the console API prefix sits under the admin base url, for the server and t
   assert.equal(CONSOLE_API, CONSOLE_API_BASE);
 });
 
-// CONSOLE-11: a page reaches a console route only through custom/shared/api.ts, which owns the base, no-store, the
+// A page reaches a console route only through custom/shared/api.ts, which owns the base, no-store, the
 // deadline and the refusal; a fetch of its own would skip all four.
 test("no page calls fetch except through the shared client", () => {
   const sources = consoleSources("custom/").filter(({ path }) => path !== "custom/shared/api.ts");

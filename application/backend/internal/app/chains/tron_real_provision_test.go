@@ -383,7 +383,7 @@ func TestATronSecretMistakeHaltsTronAndWritesNoSecondCustodyRoot(t *testing.T) {
 				`main address "` + bound.MainAddress + `" != configured "` + derived.MainAddress + `"`,
 				"TRON_WALLET_MNEMONIC and TRON_WALLET_PASSPHRASE",
 				"recreate the api with the seed and passphrase that derive the stored one",
-				"docs/runbooks/mainnet-launch-checklist.md section 4",
+				"https://devforth.github.io/fiatless/operate/install/launch-checklist#bind-treasuries",
 			} {
 				if !strings.Contains(halts[0].Error(), want) {
 					t.Fatalf("halt %q does not say %q", halts[0].Error(), want)

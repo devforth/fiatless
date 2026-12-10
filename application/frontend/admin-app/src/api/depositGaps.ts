@@ -9,7 +9,7 @@ import { isUuid } from "./fiatless.js";
 import { creditDepositGap, send } from "./publicApi.js";
 import { refused, route } from "./route.js";
 
-// What moved the money where the ledger counts more at a customer address (migration 161's view). No address.
+// What moved the money where the ledger counts more at a customer address (a view). No address.
 export const OUTFLOW_SQL = `
   SELECT credit_id, credit_tx_hash, tx_hash, block_position::text AS block, block_time
     FROM public.deposit_gap_outflows

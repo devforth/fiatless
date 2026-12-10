@@ -132,7 +132,7 @@ test("the treasury keeps exact money and unresolved wallets, and never sends an 
 });
 
 test("the treasury read no longer sums what is arriving, and a failed reserve read leaves balances readable", async () => {
-  // No page shows arriving since S-Home (seconds of customer_payments at airdrop scale, console_views_scale_test.go);
+  // No page shows arriving (seconds of customer_payments at airdrop scale, console_views_scale_test.go);
   // the assistant's home tool reads ARRIVING_SQL itself, which still sums unconfirmed payments exactly.
   const h = harness(async () => ({ rows: [] }));
   const reply = await h.get("treasury", ["custom:balances.read"]);

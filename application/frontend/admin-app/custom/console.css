@@ -1,10 +1,11 @@
 /*
- * The S look (evidence/console-design S-style.md) on AdminForth 4.26's own markup, and the S primitives.
+ * The console's look on AdminForth's own markup, and its primitives. "S" names that look (Simple) wherever a comment
+ * says the S table, the S secondary button or the S palette, and its classes take the s- prefix.
  *
  * Every rule is prefixed `html.dark`: this file lands beside Tailwind's utilities (vue-uses.ts), and
  * `html.dark .x` (0,2,1) beats `.dark .dark\:x` (0,2,0). Where the vendor's class would still win, `[class]`
- * adds one more. A selector that stops matching after a vendor upgrade fails silently: the review audit
- * (R3) measures the sizes on every route.
+ * adds one more. A selector that stops matching after a vendor upgrade fails silently, so an upgrade measures the
+ * sizes on every route again.
  *
  * The palette values repeat theme.ts's S tokens as literals: a stylesheet cannot read theme.ts.
  */
@@ -1474,6 +1475,7 @@ html.dark .payout-details dd > .truncate {
 html.dark .payout-why {
   flex-basis: 100%;
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 1340px) {

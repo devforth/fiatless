@@ -268,7 +268,7 @@ func wedgedCheckpoint(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID, 
 			"live scanner; nothing was written", ErrNotWedged, blockchainID, chainevm.Stream)
 	}
 	if checkpoint.HaltedAt != nil {
-		return checkpoint, fmt.Errorf("%w: checkpoint %s is halted (%s); follow halted-chain-recovery and "+
+		return checkpoint, fmt.Errorf("%w: checkpoint %s is halted (%s); follow https://devforth.github.io/fiatless/operate/incidents/halted-scanner and "+
 			"Clear halt on the network's console page instead; nothing was written", ErrNotWedged, checkpoint.ID,
 			derefString(checkpoint.HaltReason))
 	}

@@ -589,7 +589,7 @@ func TestTheUnreadableCheckReadsAnAttackerSizedTransaction(t *testing.T) {
 	}
 }
 
-// F03: -node is the operator's to choose, so its answers alone cleared a skip. The network's configured node must record
+// -node is the operator's to choose, so its answers alone cleared a skip. The network's configured node must record
 // the transaction alike, in the same block, or the pass is refused.
 func TestTheUnreadableCheckPassesOnlyWhatTheConfiguredNodeRecordsAlike(t *testing.T) {
 	db := testutilDB(t)

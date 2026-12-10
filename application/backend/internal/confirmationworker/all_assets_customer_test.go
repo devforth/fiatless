@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// Customer D was created without a list: an all-assets address (WALLET-ASSETS DX), with no requested row.
+// Customer D was created without a list: an all-assets address, with no requested row.
 func seedAllAssetsCustomer(t *testing.T, f evmCustomers) (string, uuid.UUID) {
 	t.Helper()
 	address := common.HexToAddress("0x" + strings.Repeat("d4", 20)).Hex()

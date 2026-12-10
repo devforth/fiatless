@@ -189,7 +189,7 @@ func (w *Worker) SweepNext(ctx context.Context, settings SweepSettings) error {
 		if !w.overTheFeeLimit.Swap(true) {
 			applog.L().Warn("the node prices Bitcoin consolidations above BITCOIN_OUTBOUND_MAX_FEE_RATE: they wait",
 				"network_ids", w.config.NetworkIDs, "error", err, "next_step", "they go out once the estimate "+
-					"falls (PayoutsOverTheFeeLimit in docs/runbooks/lane-backlog-alerts.md)")
+					"falls (https://devforth.github.io/fiatless/operate/alerts/payouts#payoutsoverthefeelimit)")
 		}
 		return w.releaseSweep(ctx, *run, "fee_rate_unavailable", SweepWaited)
 	}

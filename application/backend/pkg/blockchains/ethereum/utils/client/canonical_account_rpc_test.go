@@ -129,21 +129,21 @@ func TestCanonicalAccountStateRPCRejectsNullAndInvalidInputs(t *testing.T) {
 	to := common.HexToAddress("0x2000000000000000000000000000000000000002")
 	hash := common.HexToHash("0x01")
 
-	if _, err := client.CodeAtCanonicalHash(t.Context(), from, hash); err != ErrInvalidCanonicalStateResponse {
+	if _, err := client.CodeAtCanonicalHash(t.Context(), from, hash); !errors.Is(err, ErrInvalidCanonicalStateResponse) {
 		t.Fatalf("null code error = %T %v", err, err)
 	}
 	if _, err := client.CallAtCanonicalHash(t.Context(), ethereum.CallMsg{
 		From: from, To: &to, Data: []byte{1},
-	}, hash); err != ErrInvalidCanonicalStateResponse {
+	}, hash); !errors.Is(err, ErrInvalidCanonicalStateResponse) {
 		t.Fatalf("null call error = %T %v", err, err)
 	}
 	beforeCode, beforeCall := service.codeCalls, service.callCalls
-	if _, err := client.CodeAtCanonicalHash(nil, from, hash); err != ErrInvalidCanonicalStateResponse {
+	if _, err := client.CodeAtCanonicalHash(nil, from, hash); !errors.Is(err, ErrInvalidCanonicalStateResponse) {
 		t.Fatalf("nil-context code error = %T %v", err, err)
 	}
 	if _, err := client.CallAtCanonicalHash(t.Context(), ethereum.CallMsg{
 		From: from, To: &to,
-	}, hash); err != ErrInvalidCanonicalStateResponse {
+	}, hash); !errors.Is(err, ErrInvalidCanonicalStateResponse) {
 		t.Fatalf("empty-input call error = %T %v", err, err)
 	}
 	if service.codeCalls != beforeCode || service.callCalls != beforeCall {

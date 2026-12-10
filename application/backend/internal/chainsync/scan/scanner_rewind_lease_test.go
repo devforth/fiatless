@@ -150,7 +150,7 @@ func renewedLease(tx *gorm.DB) (time.Duration, error) {
 	return time.Duration(micros) * time.Microsecond, err
 }
 
-// R29-SCALE-REWIND-LEASE: a rewind runs 7 to 12 statements a transaction it takes back, so its lease counts them, beside
+// A rewind runs 7 to 12 statements a transaction it takes back, so its lease counts them, beside
 // the events it orphans and their effects; counted by events alone it was cut on every run at 2,000 transfers on a
 // database half a millisecond away.
 func TestARewindIsLeasedByTheTransactionsItTakesBackAndTheRowsItOrphans(t *testing.T) {

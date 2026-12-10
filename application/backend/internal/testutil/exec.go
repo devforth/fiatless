@@ -15,7 +15,7 @@ func MustExec(t *testing.T, db *gorm.DB, query string, args ...any) {
 }
 
 // Disables user triggers on table for fn, so a test can age a trigger-frozen time; FKs and CHECKs stay on, and so do
-// the triggers that keep migration 138's totals, which no guard depends on.
+// the triggers that keep the custody totals, which no guard depends on.
 // ALTER TABLE takes ACCESS EXCLUSIVE: never call it while another session holds a lock on table.
 func WithTriggersDisabled(t *testing.T, db *gorm.DB, table string, fn func(tx *gorm.DB)) {
 	t.Helper()

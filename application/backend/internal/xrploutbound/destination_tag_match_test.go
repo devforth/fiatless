@@ -12,7 +12,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// C-11: an exchange names its customers by tag on one address, so a transfer pays a restored payout only when it named
+// An exchange names its customers by tag on one address, so a transfer pays a restored payout only when it named
 // that payout's tag and its destination; a row recorded before the tag was stored pays none on its tag. The payout's
 // own signed transaction pays it by its hash whatever the row recorded.
 func TestAnXRPLTransferPaysOnlyThePayoutWhoseTagItNamed(t *testing.T) {

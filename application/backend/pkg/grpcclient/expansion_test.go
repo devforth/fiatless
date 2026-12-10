@@ -19,8 +19,8 @@ func decodeBounded(wire []byte, into proto.Message) error {
 	return boundedCodec{}.Unmarshal(mem.BufferSlice{mem.SliceBuffer(wire)}, into)
 }
 
-// Empty entries cost two bytes on the wire and a heap object each: refused before they decode (round 29,
-// R29N-TRON-EXPANSION: 8 MiB of empty logs took 481 MiB).
+// Empty entries cost two bytes on the wire and a heap object each: refused before they decode (8 MiB of
+// empty logs took 481 MiB).
 func TestAnAnswerOfEmptyEntriesIsRefusedBeforeItDecodes(t *testing.T) {
 	info := protowire.AppendBytes(protowire.AppendTag(nil, 1, protowire.BytesType), make([]byte, 32))
 	for range 4 << 20 {
@@ -112,7 +112,7 @@ func TestABlockOfEmptyAuthsAtTheProtocolsLimitDecodes(t *testing.T) {
 	}
 }
 
-// A packed run of one-byte varints decodes to 4 bytes an element: 32 MiB of them passed as one entry (N-03).
+// A packed run of one-byte varints decodes to 4 bytes an element: 32 MiB of them passed as one entry.
 func TestAPackedRunOfScalarsIsRefusedBeforeItDecodes(t *testing.T) {
 	path := protowire.AppendBytes(protowire.AppendTag(nil, 1, protowire.BytesType), make([]byte, 32<<20))
 	wire := protowire.AppendBytes(protowire.AppendTag(nil, 1, protowire.BytesType), path)

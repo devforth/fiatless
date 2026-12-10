@@ -679,7 +679,7 @@ func TestTheRecoveryDoorsRefuseWhatTheyCannotProve(t *testing.T) {
 	}
 }
 
-// PD-6: with no wallets row holding the treasury no incident can be raised, so recovery-record-outflow refuses by name
+// With no wallets row holding the treasury no incident can be raised, so recovery-record-outflow refuses by name
 // and records nothing, its decision and audit row included: the transfer stays undecided and keeps the recovery open.
 func TestRecordingAnOutflowNoTreasuryWalletRowNamesIsRefused(t *testing.T) {
 	f := newRecoveryFixture(t)
@@ -870,7 +870,7 @@ func evmHash(seed string) string {
 // An Ethereum payout the old database paid settles the same way, whatever the spelling of its hash and addresses. An
 // EVM send never expires, so while a restored payout there is not yet sent the accept waits for the payout lane's
 // checked treasury nonce: one whose every attempt is spent too, since the reaper fails it as unsent after the accept.
-// C-05: a send another node's mempool still holds passed that clean reading, and a new send at the next nonce could
+// A send another node's mempool still holds passed that clean reading, and a new send at the next nonce could
 // land beside it. The accept takes the highest nonce each EVM treasury used on the old instance and waits until the
 // nonces are known taken past it; a network with no EVM treasury needs no statement.
 func TestAnEVMRecoveryWaitsForTheTreasuryNonceCheck(t *testing.T) {
@@ -1690,7 +1690,7 @@ func TestADriftNoLandedSendExplainsHoldsTheAcceptThoughThePayoutIsMatched(t *tes
 			testutil.MustExec(t, f.db, `INSERT INTO recovery_send_readings (hold_id, blockchain_id) VALUES (?, ?)`,
 				begun.Hold.ID, f.network)
 			if outcome != "it lands" {
-				// C-05: dropped by the nodes this one reads, X's bytes may still wait in another's mempool.
+				// Dropped by the nodes this one reads, X's bytes may still wait in another's mempool.
 				if refusal := requireRecoveryRefusal(t, accept(), RecoveryOldSendsUnstated); !strings.Contains(
 					refusal.Message, "so nonce 8, stated used elsewhere, may still land") {
 					t.Fatalf("the accept with nonce 8 not known taken: %s", refusal.Message)
@@ -1845,7 +1845,7 @@ func TestTheAcceptWaitsForTheScannerOfAFamilySwitchedOffWhileAPayoutThereIsNotFi
 	}
 }
 
-// A Tron sweep or gas top-up signs for a payout's 60 seconds (owner, 11-26): with the family on, the accept waits for the
+// A Tron sweep or gas top-up signs for a payout's 60 seconds: with the family on, the accept waits for the
 // first 5 minutes alone, as a payout's send does.
 func TestATronAcceptWaitsOnlyThePayoutsMargin(t *testing.T) {
 	f := newRecoveryFixture(t)

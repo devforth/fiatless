@@ -107,7 +107,7 @@ func deadlineProxy(t *testing.T, nodeURL string, untraceable common.Hash) string
 	return "http://" + listener.Addr().String()
 }
 
-// R25-SCALE-1 against geth's own tracers: T0 pays a tracked address 42 wei from a contract; U pays it 1 wei, then
+// Against geth's own tracers: T0 pays a tracked address 42 wei from a contract; U pays it 1 wei, then
 // loops calls passing 64 KiB of memory. U's prestate replay stays small and names the 1 wei; the scanner names the
 // block's failing trace; the door's one-at-a-time read keeps T0's transfer, and the pass reads the block back.
 func TestGethTracesAnUntraceableBlockOneTransactionAtATime(t *testing.T) {

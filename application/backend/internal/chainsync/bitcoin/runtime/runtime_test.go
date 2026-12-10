@@ -744,7 +744,7 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 func TestRuntimeOwnsAGatedDistinctStream(t *testing.T) {
 	gated := regexp.MustCompile(`^live:[a-z0-9-]+:canonical:v1$`)
 	if !gated.MatchString(chainbitcoin.Stream) {
-		t.Fatalf("Bitcoin stream %q is not matched by the migration 31 spend gate",
+		t.Fatalf("Bitcoin stream %q is not matched by the schema's spend gate",
 			chainbitcoin.Stream)
 	}
 	if chainbitcoin.Stream == "live:evm:canonical:v1" ||

@@ -13,7 +13,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
-// R19B-M1: 1 unit to the counted treasury beside 5,000 self-transfers, with 5,000 customer addresses on the network:
+// 1 unit to the counted treasury beside 5,000 self-transfers, with 5,000 customer addresses on the network:
 // it and the deposit behind it confirm in the first EVM run, and only the treasury's unit posts.
 func TestTreasuryDustBesideSelfTransfersConfirmsInTheFirstEVMRun(t *testing.T) {
 	testutil.Budget(t)

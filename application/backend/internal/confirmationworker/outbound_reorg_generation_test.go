@@ -35,74 +35,6 @@ import (
 	"gorm.io/gorm"
 )
 
-type reorgLane struct {
-	name  string
-	seed  func(*testing.T, bool) laneOrphan
-	shape orphanShape
-}
-
-// Re-signed withdrawals keep every earlier attempt's holds, so the two shapes differ.
-type reorgAttempt struct {
-	name       string
-	resign     bool
-	generation int64
-}
-
-var reorgAttempts = []reorgAttempt{
-	{name: "first attempt", resign: false, generation: 1},
-	{name: "second attempt", resign: true, generation: 2},
-}
-
-var reorgLanes = []reorgLane{
-	{
-		name: "tron native",
-		seed: seedSettledTronLane,
-		shape: orphanShape{
-			fencePurposes:   "network_fee,principal",
-			settlementRoles: "network_fee,principal",
-		},
-	},
-	{
-		name: "solana native",
-		seed: func(t *testing.T, resign bool) laneOrphan {
-			return seedSettledSolanaLane(t, false, solanaRents(resign, 0)...)
-		},
-		shape: orphanShape{
-			fencePurposes:   "network_fee,principal",
-			settlementRoles: "network_fee,principal",
-		},
-	},
-	{
-		// No rent: catches a repair that made rent mandatory.
-		name: "solana spl without rent",
-		seed: func(t *testing.T, resign bool) laneOrphan {
-			return seedSettledSolanaLane(t, true, solanaRents(resign, 0)...)
-		},
-		shape: orphanShape{
-			fencePurposes:   "network_fee,principal",
-			settlementRoles: "network_fee,principal",
-		},
-	},
-	{
-		name: "solana spl with account rent",
-		seed: func(t *testing.T, resign bool) laneOrphan {
-			return seedSettledSolanaLane(t, true, solanaRents(resign, destinationRentLamports)...)
-		},
-		shape: orphanShape{
-			fencePurposes:   "account_rent,network_fee,principal",
-			settlementRoles: "network_fee,principal,rent",
-		},
-	},
-	{
-		name: "xrpl native",
-		seed: seedSettledXRPLLane,
-		shape: orphanShape{
-			fencePurposes:   "network_fee,principal",
-			settlementRoles: "network_fee,principal",
-		},
-	},
-}
-
 type laneOrphan struct {
 	db            *gorm.DB
 	withdrawalID  uuid.UUID
@@ -528,7 +460,7 @@ func settleSolanaLane(t *testing.T, spl, succeeded bool, rents ...int64) laneOrp
 			}); err != nil {
 			t.Fatalf("hold the first Solana attempt: %v", err)
 		}
-		// Past the window, and ingestion has read past it too, 32 blocks deep (migration 146): only then may the lane
+		// Past the window, and ingestion has read past it too, 32 blocks deep: only then may the lane
 		// conclude it never landed.
 		mustExec(t, fixture.db, `
 			UPDATE chain_blocks SET metadata = metadata || jsonb_build_object('block_height', 100133)

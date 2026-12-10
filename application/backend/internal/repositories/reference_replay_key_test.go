@@ -23,7 +23,7 @@ func bodyClaim(key, body string) repositories.IdempotencyClaim {
 	}
 }
 
-// Codex F01: a key whose call a payout's external_id answered keeps that answer, so the same key with another body is
+// A key whose call a payout's external_id answered keeps that answer, so the same key with another body is
 // refused (409 idempotency_key_conflict), never a second payout.
 func TestAKeyAReferenceReplayAnsweredRefusesAnotherBody(t *testing.T) {
 	t.Parallel()
@@ -64,7 +64,7 @@ func TestAKeyAReferenceReplayAnsweredRefusesAnotherBody(t *testing.T) {
 	}
 }
 
-// Round 30's matrix on the per-call key: a retry, another caller with the same key and body, another body, a second
+// The matrix on the per-call key: a retry, another caller with the same key and body, another body, a second
 // key on one payout and that key's next use with another body. One payout in all.
 func TestTheIdempotencyMatrixOnThePerCallKey(t *testing.T) {
 	t.Parallel()
@@ -147,7 +147,7 @@ func TestTheKeyThatLostAReferenceRaceKeepsTheWinnersAnswer(t *testing.T) {
 	}
 }
 
-// Codex F02: the console's Retry carries external_id console:<submission id>, so past its key's 24 hours it replays
+// The console's Retry carries external_id console:<submission id>, so past its key's 24 hours it replays
 // the first payout instead of queuing a second.
 func TestAConsoleRetryAfterItsKeyExpiredReplaysThePayout(t *testing.T) {
 	t.Parallel()

@@ -78,7 +78,7 @@ func fakeDatabase(t *testing.T, answer func(net.Conn)) string {
 	return port
 }
 
-// L26-11: a TLS failure names what is wrong with the connection, not the type of pgx's join of its attempts.
+// A TLS failure names what is wrong with the connection, not the type of pgx's join of its attempts.
 func TestAFailedTLSConnectNamesWhatIsWrong(t *testing.T) {
 	certificate, caFile := loopbackCertificate(t)
 	speaksTLS := fakeDatabase(t, func(conn net.Conn) {

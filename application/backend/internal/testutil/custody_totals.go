@@ -12,7 +12,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// Triggers that keep migration 138's totals: a test that turns a table's guards off keeps these on.
+// Triggers that keep the custody totals: a test that turns a table's guards off keeps these on.
 var totalsTriggers = []string{
 	"chain_effects_count_address_balances", "chain_effects_uncount_address_balances",
 	"chain_effects_move_address_balance", "chain_events_count_address_balances",
@@ -25,7 +25,7 @@ var totalsTriggers = []string{
 	"deposit_wallets_owe_relinked_deposit_credits", "chain_sweep_policies_owe_deposit_credits",
 	"chain_sweep_policies_owe_moved_deposit_credits", "withdrawals_settle_deposit_credits",
 	"sweep_verdicts_settle_deposit_credits",
-	// Migration 143's kept movements and landings.
+	// The kept movements and landings.
 	"chain_effects_count_wallet_movements", "chain_effects_recount_deleted_wallet_movements",
 	"chain_effects_recount_moved_wallet_movement", "chain_events_recount_wallet_movements",
 	"wallets_count_wallet_movements", "wallets_forget_wallet_movements", "wallets_recount_moved_wallet_movements",
@@ -44,8 +44,8 @@ var custodyTotalsTables = []string{
 	"chain_runtime_identities", "deposit_wallets", "chain_sweep_policies", "withdrawals", "sweep_verdicts",
 }
 
-// Migration 143's runbook checks, each with the tables (or table.column) it reads: one a test renamed or never migrated
-// skips only it.
+// The alert page's custody checks, each with the tables (or table.column) it reads: one a test renamed or never
+// migrated skips only it.
 var keptRowChecks = []struct {
 	marker string
 	tables []string
@@ -105,11 +105,11 @@ func custodyTotalsCheck(marker string) (string, error) {
 	return block, nil
 }
 
-// The credits the /metrics unswept gauge owed before migration 138, read from the week's history.
+// The credits the /metrics unswept gauge owed, read from the week's history.
 const owedFromHistory = `
 SELECT credit.id
   FROM chain_effects AS credit
-  -- A row switched off owes nothing; before version 189 a row had no switch and owed while present.
+  -- A row switched off owes nothing.
   JOIN chain_sweep_policies AS policy ON policy.chain_asset_id = credit.chain_asset_id
    AND to_jsonb(policy) ->> 'enabled' IS DISTINCT FROM 'false'
   JOIN deposit_wallets AS deposit ON deposit.wallet_id = credit.wallet_id
@@ -132,7 +132,7 @@ SELECT credit.id
 // Runs after every DB test: every address's and treasury's kept total is the sum of its history (the runbook's checks),
 // and every credit the unswept gauge owed from history is one it reads. A credit a sweep's planning could not see while
 // its confirmation was still writing may stay owed after that sweep's verdict, so only that direction is exact.
-// Migration 143's landings and movements are each exactly their history.
+// The kept landings and movements are each exactly their history.
 func CheckCustodyTotals(tb testing.TB, db *gorm.DB) {
 	tb.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)

@@ -8,7 +8,7 @@ import (
 )
 
 // A decoder that panics on a node's answer did so in a read-ahead goroutine, past every recover, and killed the
-// process with every chain in it (round 29, CC-50). The read ahead now fails like any other: the block is read
+// process with every chain in it. The read ahead now fails like any other: the block is read
 // again on the caller's goroutine, where the task's recover turns the same panic into the task's error.
 func TestAPanicReadingAheadFailsThatReadAndNotTheProcess(t *testing.T) {
 	var ahead, foreground atomic.Int64

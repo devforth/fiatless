@@ -1,8 +1,19 @@
 version: "2"
 
+# CI runs golangci-lint 2.15.0 (ci.yml, Backend format and lint). Every exclusion below names the rule it drops and
+# why.
+issues:
+  # Every report, so no fix uncovers one a limit hid.
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
 linters:
+  default: standard
   enable:
+    - bodyclose
     - depguard
+    - errorlint
+    - gosec
   settings:
     depguard:
       rules:
@@ -13,3 +24,119 @@ linters:
           deny:
             - pkg: "github.com/devforth/fiatless/application/backend/internal/"
               desc: "pkg is the reusable layer; move app orchestration to internal or extract dependency-free types to pkg."
+    errcheck:
+      exclude-functions:
+        # A deferred Rollback after the transaction ended answers that it already did, and one after a failure has
+        # nobody to report to.
+        - (*database/sql.Tx).Rollback
+        - (github.com/jackc/pgx/v5.Tx).Rollback
+    errorlint:
+      # An error wraps its package's sentinel with %w and prints its cause with %v, so errors.Is classifies it by the
+      # sentinel alone and never by a node's or a driver's error inside; wrapping every cause would change that.
+      errorf: false
+    gosec:
+      excludes:
+        # errcheck reports an unhandled error, with the exclusions below; G104 repeats it without them.
+        - G104
+        # Names of settings, headers, program ids and SQL that read like credentials; gitleaks and the release
+        # contract's PC3 scan every tracked file and commit for real ones.
+        - G101
+        # Every file read is the operator's own NAME_FILE setting or the repository's own file; no request names a path.
+        - G304
+        # About a hundred conversions of block positions, nonces, decimals and depths between the nodes' unsigned and
+        # the schema's signed integers; the rule cannot see a bound checked before them. Reviewing each and checking
+        # its range where it converts is a known debt (docs: operate/architecture/known-debts).
+        - G115
+    staticcheck:
+      checks:
+        - all
+        # golangci-lint's own defaults: package comments, initialisms and the receiver and doc comment names.
+        - -ST1000
+        - -ST1003
+        - -ST1016
+        - -ST1020
+        - -ST1021
+        - -ST1022
+        # Error texts lead with a chain's or a provider's name (Tron, Solana, Bitcoin, Tronscan), which keeps its
+        # capital.
+        - -ST1005
+        # Quick fixes that rewrite a readable form into an equivalent one: De Morgan's law, a switch for an if chain on
+        # one value, and a promoted field for an embedded one named at its use.
+        - -QF1001
+        - -QF1003
+        - -QF1008
+  exclusions:
+    presets:
+      # errcheck: a Close, a Flush, a print to a CLI's own output, a cleanup Remove and an Setenv have no caller to
+      # report to.
+      - std-error-handling
+    rules:
+      # A test builds what production never takes on purpose: fixtures and random inputs (G404), servers and requests
+      # on httptest addresses (G107, G112, G704, G710), the built binary and scripts it runs (G204, G702), files and
+      # directories under t.TempDir or the repository it walks (G122, G301, G302, G306, G703), checksums of fixtures
+      # (G401, G501, G505) and slices it sized itself (G602).
+      - path: _test\.go
+        linters: [gosec]
+        text: "G(107|112|122|204|301|302|306|401|404|501|505|602|702|703|704|710):"
+      # A test waits for its goroutine to end; what that goroutine ended with was read where it mattered.
+      - path: _test\.go
+        linters: [errcheck]
+        source: "^\\s*<-\\w+$"
+      # The test helper fails the test itself, and returns the refusal for the callers that read it.
+      - path: internal/ops/.*_test\.go
+        linters: [errcheck]
+        source: "^\\s*requireRecoveryRefusal\\("
+      # Read by whole-struct comparison, and by TestTheErrorCodesWrittenAreTheSpecsEnum, which reads the codes from
+      # this source: the authorization middleware writes permission_denied.
+      - path: internal/ops/listing_decimals_test\.go
+        linters: [unused]
+        text: "field (revisions|assets|audits) is unused"
+      - path: internal/routes/publicapi/errors\.go
+        linters: [unused]
+        text: "const errorCodePermissionDenied is unused"
+      # A test passes a nil context to prove a function refuses one.
+      - path: _test\.go
+        linters: [staticcheck]
+        text: "SA1012:"
+      # secp256k1 keys are no crypto/ecdsa curve, so D is the only accessor of their scalar.
+      - path: _test\.go
+        linters: [staticcheck]
+        text: "SA1019: \\(crypto/ecdsa.PrivateKey\\).D has been deprecated"
+      # The adapter's own defect, written on purpose: the test proves a page that panics is named, not fatal.
+      - path: internal/historybackfill/panicking_page_test\.go
+        linters: [staticcheck]
+        text: "SA5000:"
+      # The test formats a key holder through fmt on purpose: a secret must not leak through %s or %v.
+      - path: internal/(outbound|solanaoutbound)/deposit_keys?_test\.go
+        linters: [staticcheck]
+        text: "(S1025|QF1010):"
+      # An identity check: the function hands back the very error value it was given, or the bare sentinel names that
+      # nothing was read while a wrap of it names which wallet.
+      - path: (internal/depositrecon/recon(_test)?|internal/depositrecon/readers/readers_test|internal/historybackfill/classify_test|pkg/httpclient/endpoint_test)\.go
+        linters: [errorlint]
+        text: "comparing with [!=]= will fail on wrapped errors"
+      # anyLeaf is the walk of an error tree that errors.As would do: it unwraps each node itself.
+      - path: internal/db/psql\.go
+        linters: [errorlint]
+        text: "type switch on error"
+      # Clearing the deprecated dial hooks, so no transport handed in dials around the restricted one.
+      - path: pkg/httpclient/restricted_transport\.go
+        linters: [staticcheck]
+        text: "SA1019: \\(net/http.Transport\\).Dial(TLS)? has been deprecated"
+      # Do sends to the node URL the operator configured; a console-added network's URL passes the restricted dial.
+      - path: pkg/httpclient/endpoint\.go
+        linters: [gosec]
+        text: "G704:"
+      # Retry jitter: a lost lock race spreads its next try, and nothing secret is drawn.
+      - path: internal/chainsync/provisioning/admit\.go
+        linters: [gosec]
+        text: "G404:"
+      # The unswept read outlives the scrape that started it, so it takes its own deadline, not the request's.
+      - path: internal/server/metrics_money\.go
+        linters: [gosec]
+        text: "G118:"
+      # Test support writes into the test's own directories and the repository's testdata: a tracked file keeps the
+      # repository's mode.
+      - path: internal/(testutil|pilotcorpus)/
+        linters: [gosec]
+        text: "G(122|301|302|306|703):"

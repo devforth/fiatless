@@ -99,7 +99,7 @@ func liveHeapGrowth(read func()) uint64 {
 	return max(peak.Load(), base) - base
 }
 
-// N-01 (round 30 sec-node): a validated-looking ledger of 200 transactions of 5,000 balance changes each was read
+// A validated-looking ledger of 200 transactions of 5,000 balance changes each was read
 // whole, about 150 MiB kept as 231 MiB of heap. Its weight, 1,000,200, is under the shared runtime's default budget, so
 // only the XRPL source's own budget reaching the scanner refuses it: by XRPL's name, never skipped, with the heap
 // bounded by that budget and the rest of the answer unread.

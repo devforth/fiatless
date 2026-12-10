@@ -234,7 +234,7 @@ func (n *tronLedgerNode) GetChainParameters(context.Context, *api.EmptyMessage) 
 	}}, nil
 }
 
-// SWEEP-E2E on Tron: a customer's TRX is swept to the treasury, which then pays the gas of another customer's USDT: the
+// On Tron, a customer's TRX is swept to the treasury, which then pays the gas of another customer's USDT: the
 // planner queues the top-up and the sweep behind it, and the ledger moves exactly what the blocks did.
 func TestTronDepositsReachTheTreasuryThroughItsComposedSchedule(t *testing.T) {
 	t.Parallel()

@@ -11,7 +11,7 @@ import (
 	"github.com/sethvargo/go-envconfig"
 )
 
-// R30F-SOL-GATE: at one confirmation the spend gate admitted a payout only while the scanner sat at its head. A new
+// At one confirmation the spend gate admitted a payout only while the scanner sat at its head. A new
 // network takes the shipped eight; one already provisioned keeps its policy until the console's policy door moves it.
 func TestANewSolanaNetworkConfirmsAtEightAndAProvisionedOneKeepsItsPolicy(t *testing.T) {
 	db := testutil.NewPostgresDB(t)

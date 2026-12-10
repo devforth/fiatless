@@ -10,8 +10,8 @@ import (
 	"github.com/devforth/fiatless/application/backend/pkg/services/tronscan"
 )
 
-// The second source an expired payout's absence needs before it ends (owner, round 31): a node that leaves a landed
-// payout out of its block body proves it absent on its own (TRON-39).
+// The second source an expired payout's absence needs before it ends: a node that leaves a landed payout out of its
+// block body proves it absent on its own.
 type AbsenceWitness interface {
 	// nil only when an index read past block holds none of txIDs; any other answer keeps the payout and its holds.
 	ConfirmAbsent(ctx context.Context, block int64, txIDs []string) error

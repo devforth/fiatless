@@ -591,7 +591,7 @@ test("a queued payout's own read names what its asset's queue is short, and who 
   );
 });
 
-// SEND-ANYWAY-WHERE-HELD: the transfers that hold a queued payout, from the release door's own list, for a reader of
+// The transfers that hold a queued payout, from the release door's own list, for a reader of
 // treasury incidents (the balances key); without it they are unknown and not read, and a payout past the queue is held
 // by none.
 test("a queued payout's own read names the outside transfers that hold it, as the release door lists them", async () => {
@@ -613,7 +613,7 @@ test("a queued payout's own read names the outside transfers that hold it, as th
     assert.ok(!c.queries.some((query) => query.sql === HELD_BY_SQL), "holders read for nobody");
 });
 
-// PAYOUT-HOLD-VISIBLE: the page names a hold no lane wrote down, read from the merchant API's waiting_reason.
+// The page names a hold no lane wrote down, read from the merchant API's waiting_reason.
 test("a queued payout's own read says why it waits, as getPayout answers it", async () => {
   const held = (url: string) =>
     new URL(url).pathname === `/api/v1/payouts/${PAYOUT_ID}`
@@ -699,7 +699,7 @@ const priced = () =>
     has: "10",
   });
 
-// PAYOUT-FEE-ESTIMATE: the form's fee line, priced by the payout lane's dry run, for whoever may send a payout.
+// The form's fee line, priced by the payout lane's dry run, for whoever may send a payout.
 test("the fee estimate asks the backend for exactly the form's payout, and hides the treasury from a session without balances", async () => {
   const sender = session("operator", [WITHDRAWALS_CREATE, "custom:balances.read"]);
   const c = consoleWith({ backend: priced });

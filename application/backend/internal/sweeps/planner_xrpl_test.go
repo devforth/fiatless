@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// XRPL answers without a row: an address nobody funded holds nothing (XRPL-07), and a treasury that requires a
+// XRPL answers without a row: an address nobody funded holds nothing, and a treasury that requires a
 // destination tag refuses every consolidation, which carries none; neither charges anything.
 func TestXRPLAnswersAnUnfundedAddressAndATreasuryThatRefuses(t *testing.T) {
 	t.Parallel()

@@ -18,7 +18,7 @@ import (
 	tronapi "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
 )
 
-// Owner, 12-03: Tron reads in full where the node's plan serves a block's transaction infos and cheaply where it
+// Tron reads in full where the node's plan serves a block's transaction infos and cheaply where it
 // refuses them for their cost, with no setting; the console warns while it is cheap.
 const (
 	tronHTTPSetting = "TRON_NODE_HTTP_URL"

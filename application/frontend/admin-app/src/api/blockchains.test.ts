@@ -228,7 +228,7 @@ for (const mode of ["testnet", "mainnet"])
     assert.deepEqual(auditRows[0].after_state, policyChange);
   });
 
-// Round 30 F10: Go reads member names whatever their case and keeps the last, so the audit said 30 while 1 applied.
+// Go reads member names whatever their case and keeps the last, so the audit said 30 while 1 applied.
 test("a member the backend would read under another name, or of another type, is refused before an audit row or a call", async (t) => {
   const events: string[] = [];
   const auditRows: Array<Record<string, unknown>> = [];

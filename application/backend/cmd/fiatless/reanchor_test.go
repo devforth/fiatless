@@ -26,7 +26,7 @@ func TestTheBinaryOpensTheNodesReanchorReads(t *testing.T) {
 	}
 }
 
-// The process list shows every argument (Codex A-07): a door's node URL and its key may come from a file instead.
+// The process list shows every argument: a door's node URL and its key may come from a file instead.
 func TestTheDoorsReadTheirNodeURLFromAFileWhenTheFlagIsLeftOut(t *testing.T) {
 	admin := testutil.NewPostgresDB(t)
 	sepolia := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia).String()

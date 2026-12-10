@@ -148,7 +148,7 @@ func (m *moveFixture) requireQuiet(t *testing.T, withdrawalID, transactionID uui
 }
 
 // A confirmed sweep holds no principal and posted only chain effects: its reorg reverses them and opens a case alone,
-// freezing nothing and telling no one (owner, 11-26); its re-inclusion posts them again and resolves the case.
+// freezing nothing and telling no one; its re-inclusion posts them again and resolves the case.
 func TestAReorgOfAConfirmedSweepOpensACaseAndFreezesNothing(t *testing.T) {
 	t.Parallel()
 	m := seedMoveNetwork(t, tronTreasury, "tron")
@@ -189,7 +189,7 @@ func TestAReorgOfAConfirmedSweepOpensACaseAndFreezesNothing(t *testing.T) {
 	m.requireQuiet(t, sweep, landed)
 }
 
-// EVM-32: a re-inclusion can take the other outcome in either direction. An internal move takes it as its status
+// A re-inclusion can take the other outcome in either direction. An internal move takes it as its status
 // alone: no principal or rent to charge or take back, no hold to touch, no event; its effects post what the chain did.
 func TestAnInternalMoveTakesItsReinclusionsOtherOutcome(t *testing.T) {
 	t.Parallel()

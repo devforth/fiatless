@@ -80,7 +80,7 @@ func TestAHoldBackLeavesASpentPayoutAndATreasuryWaitAsTheyWere(t *testing.T) {
 	}
 }
 
-// R27-SCALE-HOLDBACK: a wait writes one row for the token, never its payouts, so above a million of them every cycle
+// A wait writes one row for the token, never its payouts, so above a million of them every cycle
 // no longer spends its budget writing them. The token's other payouts are left unclaimed while the held one alone asks
 // the price; payouts of other assets go out meanwhile; once one fits, the hold ends and they are claimed again.
 func TestAHeldTokenIsOneRowAndItsPayoutsComeBackWhenOneFits(t *testing.T) {

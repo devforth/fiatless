@@ -218,7 +218,7 @@ func (n *xrplLedgerNode) answer(method string, params map[string]any) map[string
 		}}
 }
 
-// SWEEP-E2E on XRPL: a customer's 100 XRP is credited, the planner sweeps all of it above the account's reserve, the
+// On XRPL, a customer's 100 XRP is credited, the planner sweeps all of it above the account's reserve, the
 // deposit's own account pays the fee, and the ledger moves exactly what the ledgers did.
 func TestAnXRPLDepositReachesTheTreasuryThroughItsComposedSchedule(t *testing.T) {
 	t.Parallel()

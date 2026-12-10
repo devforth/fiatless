@@ -370,7 +370,7 @@ func WithdrawalStatus(t *testing.T, db *gorm.DB, id uuid.UUID) string {
 	return status
 }
 
-// BSC testnet's count policy on the re-acceptance stack.
+// BSC testnet's count policy on a test stack.
 const DrainRequired = 12
 
 func SeedDrainPolicy(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) uuid.UUID {

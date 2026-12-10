@@ -105,7 +105,7 @@ func TestABitcoinCustodyTaskReadsEachTreasuryEffectsEventOnce(t *testing.T) {
 }
 
 // 4,000 events on a network, on statistics from before them: each new effect's foreign key looks its event up by
-// (id, network), and migration 126's position index is partial so that lookup never takes it. Whole, it took it on young
+// (id, network), and the position index is partial so that lookup never takes it. Whole, it took it on young
 // statistics and read the network's every event per effect: an ingestion quadratic in the network's history.
 func TestAnEffectsForeignKeyReadsItsEventByKey(t *testing.T) {
 	t.Parallel()
@@ -123,7 +123,7 @@ func TestAnEffectsForeignKeyReadsItsEventByKey(t *testing.T) {
 			  FROM generate_series(1, ?) AS i`, f.blockchainID, f.assetID, f.network.treasury, effects)
 		_, after := effectAndEventReads(t, tx)
 		t.Logf("%d effects' foreign keys read %d of the network's %d events", effects, after-before, events+1)
-		// The foreign key and the custody totals' and wallet movements' triggers (migrations 138 and 143) once each.
+		// The foreign key and the custody totals' and wallet movements' triggers once each.
 		if after-before > 3*effects {
 			t.Errorf("%d effects' foreign keys read %d of the network's %d events, want one per reader", effects,
 				after-before, events+1)

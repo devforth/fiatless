@@ -23,7 +23,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// CUTOVER-COMPOSE: a native sweep from its lane through the real scanner, confirmations and settlement. The scanner
+// A native sweep from its lane through the real scanner, confirmations and settlement. The scanner
 // links the sweep's own transaction, the confirmations post its legs and fee from chain effects (InternalMoveLeg),
 // and only then does settlement end it: no settlement posting, its one fee hold released, the deposit debited the
 // amount and the fee and the treasury credited the amount, each once; re-running the late work posts nothing new.

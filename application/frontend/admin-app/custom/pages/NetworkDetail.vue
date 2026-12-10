@@ -850,7 +850,7 @@ const parts: Record<string, () => unknown> = {
       openCases.value = count;
       casesRead.value = true;
     }),
-  // Owner 11-26: a customer address whose key derives another address is set aside, its network page says so.
+  // A customer address whose key derives another address is set aside, its network page says so.
   // shortcut: reads the install's 100 newest set-aside items, as Home does; filter by network in the read if more pile up.
   keys: () =>
     canBalances.value &&

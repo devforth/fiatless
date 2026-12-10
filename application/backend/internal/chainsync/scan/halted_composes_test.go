@@ -9,8 +9,8 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
-// A testnet reset leaves the network halted with the reset node's lower head as its observed head (XRPL Testnet on
-// nile2: 159,187 under a checkpoint of 22,614,753): the next start composes it halted, scanning nothing, and starting
+// A testnet reset leaves the network halted with the reset node's lower head as its observed head (an XRPL Testnet
+// reset: 159,187 under a checkpoint of 22,614,753): the next start composes it halted, scanning nothing, and starting
 // it over anchors at the node's head, from where it scans on.
 func TestAHaltedNetworkComposesAtItsNextStartAndStartsOverFromTheNodesHead(t *testing.T) {
 	ctx := context.Background()

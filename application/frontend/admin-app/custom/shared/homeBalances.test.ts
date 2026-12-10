@@ -75,7 +75,7 @@ const rate = (extra: Partial<Rate> = {}): Rate => ({
 test("the main figure is what is on chain, and no row carries a fee-reduced figure", () => {
   const [row] = homeBalanceRows([network([asset()])], named, [], [], NOW);
   assert.equal(row.onChain, "5.5", "custody: the treasury and the deposit addresses");
-  // A payout's own form is the one place that shows what it can take (FEES-ONLY-AT-TRANSFER).
+  // A payout's own form is the one place that shows what it can take.
   assert.equal("ready" in row, false);
   assert.equal(row.network, "Ethereum SEPOLIA");
   assert.equal(row.symbol, "ETH");
@@ -172,7 +172,7 @@ test("a custody whose deposit history is still being read is flagged partial", (
   assert.equal(homeBalanceRows([network([partial])], named, [], [], NOW)[0].partial, true);
 });
 
-// TREASURY-LIVE-BALANCE: a deposit confirmed after the reading shows at once, marked, never the reading's older figure.
+// A deposit confirmed after the reading shows at once, marked, never the reading's older figure.
 test("a movement confirmed after the reading shows at once as verifying, valued and summed as on chain", () => {
   const read = asset();
   const moved = asset({ custody: { ...read.custody!, verifying: "105.5" } });
@@ -609,7 +609,7 @@ test("USD is of the on-chain figure, exactly, and omitted when the rate is no pr
   );
 });
 
-// RATES-FLICKER: USDC on nile2 had one fresh source as often as two, and the In custody figure swung by its 9,990.
+// USDC had one fresh source as often as two, and the In custody figure swung by its 9,990.
 test("a price from one source is counted in the total and named beside it, never dropped", () => {
   const usdc: TreasuryRow = {
     blockchain_id: NET,
@@ -682,7 +682,7 @@ test("waiting time reads in minutes, hours or days", () => {
   assert.equal(waited(null, NOW), "");
 });
 
-// SWEEP-PANEL-WORDS: Latest's Sweeps tab reads a sweep's words as its network page does (sweepMark), never a pass state.
+// Latest's Sweeps tab reads a sweep's words as its network page does (sweepMark), never a pass state.
 test("a sweep in Latest reads as on its network page: Sweeping, Done, Failed or Cancelled", () => {
   const sweep = (state: string, extra: Partial<LatestItem> = {}) =>
     latestRows(

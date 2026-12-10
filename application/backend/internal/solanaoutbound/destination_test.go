@@ -117,7 +117,7 @@ func (r byAddressRPC) GetAccountInfoWithOpts(
 	return nil, solanarpc.ErrNotFound
 }
 
-// Codex F06 (round 30): a customer's token account given as wallet_owner was never read, so the payout opened and paid
+// A customer's token account given as wallet_owner was never read, so the payout opened and paid
 // the nested account derived from it, which only RecoverNested could empty. The owner is read first and must be a
 // wallet: an account of either token program, or one holding data, is refused; a wallet, funded or not, is paid.
 func TestAnOwnerThatIsNoWalletIsRefusedBeforeItsTokenAccountIsPriced(t *testing.T) {

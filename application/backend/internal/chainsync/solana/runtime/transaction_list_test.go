@@ -58,7 +58,7 @@ func (r *rewritingRPC) RPCCallWithCallback(
 	return solanatest.Answer(ctx, strings.NewReader(`{"jsonrpc":"2.0","result":`+result+`,"id":1}`), callback)
 }
 
-// Codex R02 (round 30 SOLANA review): a full block's answer with no transaction list, a null one, or two, read as a
+// A full block's answer with no transaction list, a null one, or two, read as a
 // block the node served whole, so a payout landed in it was never recorded and its absence proof could pass.
 func TestABlockAnswerWithoutExactlyOneTransactionListLeavesTheCheckpointInPlace(t *testing.T) {
 	payer, treasury := solanago.NewWallet().PublicKey(), solanago.NewWallet().PublicKey()

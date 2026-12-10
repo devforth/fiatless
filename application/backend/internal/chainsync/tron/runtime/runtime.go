@@ -38,7 +38,7 @@ type Config struct {
 	RequiredConfirmations int64
 	// A fork deeper than this is an incident, not a reorg.
 	MaxReorgDepth uint64 `env:"TRON_CANONICAL_MAX_REORG_DEPTH, default=64"`
-	// docs/runbooks/halted-chain-recovery.md: "<transaction id>@<block hash>" entries an operator proved harmless.
+	// "<transaction id>@<block hash>" entries an operator proved harmless, as the halted-scanner page says.
 	PassUnreadable string `env:"TRON_CANONICAL_PASS_UNREADABLE"`
 
 	History historybackfill.Config

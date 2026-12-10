@@ -251,7 +251,7 @@ test("every console session asks the server to run without JIT, keeping the URL'
   );
 });
 
-// CONSOLE-13: one config, read once; a production console never guesses where the api is or runs without its key.
+// One config, read once; a production console never guesses where the api is or runs without its key.
 test("outside development the start refuses a console without the api's URL or its key", () => {
   for (const mode of MODES) {
     for (const nodeEnv of ["production", undefined]) {

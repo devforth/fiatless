@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// D6 (nile2, 2026-11-17): Solana's, Tron's and XRPL's live scanners reported "persist EVM scanner failure". Every
+// Solana's, Tron's and XRPL's live scanners reported "persist EVM scanner failure". Every
 // family's scanner runs this package, so no text of it names one family.
 func TestTheSharedScannerNamesNoFamilyInItsTexts(t *testing.T) {
 	family := regexp.MustCompile(`\b(EVM|Ethereum|Tron|TRON|Solana|Bitcoin|XRPL)\b`)

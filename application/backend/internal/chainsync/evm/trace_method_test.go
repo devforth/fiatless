@@ -129,7 +129,7 @@ func moveHead(rpc *rawFakeRPC, key string, position int64) {
 	rpc.fakeRPC.headers[key] = header
 }
 
-// R7: the running process and a restart keep the method until the node confirms block 49, then both move.
+// The running process and a restart keep the method until the node confirms block 49, then both move.
 func TestAPinnedTraceMethodThatStopsAnsweringSwitchesOnceTheNodeConfirmsTheLastBlockRead(t *testing.T) {
 	policies := []struct {
 		name      string

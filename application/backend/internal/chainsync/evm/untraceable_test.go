@@ -57,7 +57,7 @@ func (s stallingTrace) CallContext(ctx context.Context, result any, method strin
 	return s.rawFakeRPC.CallContext(ctx, result, method, args...)
 }
 
-// R25-SCALE-1: once the block and its receipts are read, a trace the node does not finish is named, so its door can
+// Once the block and its receipts are read, a trace the node does not finish is named, so its door can
 // find it; before, each of these was read_block_failed.
 func TestATraceTheNodeDoesNotFinishIsNamed(t *testing.T) {
 	executionTimeout := &fakeRPCError{code: -32000, message: "execution timeout"}
@@ -336,7 +336,7 @@ func nextUntraceableBlock(t *testing.T, fixture rpcSourceFixture, rpc *rawFakeRP
 	return traced, untraced
 }
 
-// R26-SCALE-TRACE-OPERATOR: the door passes a run of blocks at once; every other transaction of the run is traced
+// The door passes a run of blocks at once; every other transaction of the run is traced
 // before any untraced one, and the scanner reads each block of the run from its own pass.
 func TestARunIsTracedAsOneAndEachBlockReadFromItsOwnPass(t *testing.T) {
 	fixture, rpc, untraceable := untraceableFixture(t)

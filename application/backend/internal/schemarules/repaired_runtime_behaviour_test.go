@@ -42,7 +42,7 @@ func TestTheAbsenceProofsAreCallableByRuntimeAndNotVacuous(t *testing.T) {
 	}
 	if activationJobsExist {
 		t.Error("asset_activation_jobs exists in the compact baseline; " +
-			"migration 66's removal was lost in the squash")
+			"its removal was lost in the squash")
 	}
 }
 
@@ -70,7 +70,7 @@ func TestVersionTenLetsRuntimeReadTheSchemaVersionAndNothingElse(t *testing.T) {
 	}
 	if !containsName(readable, "schema_migrations") {
 		t.Errorf("fiatless_runtime cannot SELECT public.schema_migrations; "+
-			"migration 10's grant is not on this database. Readable: %d tables, "+
+			"the runtime's grant on it is not on this database. Readable: %d tables, "+
 			"unreadable: %v", len(readable), unreadable)
 	}
 

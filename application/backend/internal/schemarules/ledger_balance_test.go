@@ -265,7 +265,7 @@ func TestNoGuardSumsAnAccountsPostings(t *testing.T) {
 		       'guard-scale-test', clock_timestamp()
 		  FROM audit`, f.accountID.String(), f.accountID, f.blockchainID, f.assetID)
 	withdrawal := f.signingWithdrawal(t, "guard-scale-test")
-	reserve := func() (reserved error, read int64) {
+	reserve := func() (read int64, reserved error) {
 		const reads = `SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0) FROM pg_stat_xact_user_tables
 			WHERE relname = 'ledger_postings'`
 		var before, after int64
@@ -286,16 +286,16 @@ func TestNoGuardSumsAnAccountsPostings(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("reserve the payout: %v", err)
 		}
-		return reserved, after - before
+		return after - before, reserved
 	}
-	reserved, read := reserve()
+	read, reserved := reserve()
 	testutil.RequireRefusal(t, reserved, "23514", "insufficient confirmed ledger balance for reservation",
 		"a payout of 1 from an account that holds 0.5")
 	if read != 0 {
 		t.Fatalf("a refused hold read %d of the account's postings, want none", read)
 	}
 	f.adjust(t, f.db, "1", f.adjustmentAudit(t))
-	if reserved, read = reserve(); reserved != nil || read != 0 {
+	if read, reserved = reserve(); reserved != nil || read != 0 {
 		t.Fatalf("a payout of 1 from an account that holds 1.5 = %v after reading %d of its postings, want a hold "+
 			"reading none", reserved, read)
 	}

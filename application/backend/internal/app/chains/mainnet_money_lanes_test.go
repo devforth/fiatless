@@ -54,7 +54,7 @@ func TestMainnetComposesThePilotMoneyLanes(t *testing.T) {
 		requireMainnetMoneyLanes(t, owner, chain, "0x742d35Cc6634C0532925a3b844Bc454e4438f44e", ethereum, bsc)
 	})
 
-	// OPS-1: the sweep lane composes with no setting; a network's Auto sweep row is the only off.
+	// The sweep lane composes with no setting; a network's Auto sweep row is the only off.
 	t.Run("ethereum sweeps with no setting", func(t *testing.T) {
 		owner := testutil.NewPostgresDB(t)
 		seedBuiltinBindingNetworks(t, owner)

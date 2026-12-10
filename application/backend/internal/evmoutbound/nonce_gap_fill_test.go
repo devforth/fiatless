@@ -56,7 +56,7 @@ func requireGapFillRefusal(t *testing.T, err error, code string) {
 	}
 }
 
-// MC-1's exit: a payout signed above a nonce nothing fills gets the nonce filled by a zero-value transfer to the
+// A payout signed above a nonce nothing fills gets the nonce filled by a zero-value transfer to the
 // treasury that the lane signs through its own signer, recorded before it is sent, and ended once the nonce is taken
 // below the followed reorg depth.
 func TestAGapBelowAWaitingPayoutIsFilledThroughTheDoor(t *testing.T) {

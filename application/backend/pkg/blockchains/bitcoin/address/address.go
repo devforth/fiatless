@@ -22,7 +22,7 @@ const (
 	P2TR
 )
 
-// Which types a deployment may derive its own addresses as (not who may be paid): P2TR and P2WPKH only (owner, 11-22).
+// Which types a deployment may derive its own addresses as (not who may be paid): P2TR and P2WPKH only.
 // Never P2PKH: a legacy signature does not commit to the coin's amount.
 func (t BitcoinAddressType) Signable() bool {
 	switch t {

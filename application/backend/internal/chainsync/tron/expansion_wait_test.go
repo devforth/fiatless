@@ -18,7 +18,7 @@ import (
 )
 
 // A node's transaction info of empty logs, 2 bytes each on the wire, decoded to some 60 times its size: 8 MiB took
-// 481 MiB, and 256 MiB of them would take 15 GiB (round 29, R29N-TRON-EXPANSION). It is refused before it decodes,
+// 481 MiB, and 256 MiB of them would take 15 GiB. It is refused before it decodes,
 // as the named wait the runbook gives a door for.
 func TestATransactionInfoOfEmptyLogsIsANamedWaitAndNeverDecodes(t *testing.T) {
 	info := protowire.AppendBytes(protowire.AppendTag(nil, 1, protowire.BytesType), rawHash(1))

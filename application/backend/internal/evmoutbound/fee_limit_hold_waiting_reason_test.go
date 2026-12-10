@@ -7,9 +7,9 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
 )
 
-// R27-SCALE-HOLDBACK: a token held over its fee limit leaves its payouts unwritten, so the merchant's waiting_reason
+// A token held over its fee limit leaves its payouts unwritten, so the merchant's waiting_reason
 // reads the token's one row: network_unavailable while it holds, nothing once it lapses or its own payout leaves the
-// queue (MONEYPOLISH-HOLD-ROW).
+// queue.
 func TestAPayoutOfATokenHeldOverItsFeeLimitWaitsAsNetworkUnavailable(t *testing.T) {
 	t.Parallel()
 	f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")

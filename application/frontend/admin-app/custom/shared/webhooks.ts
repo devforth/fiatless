@@ -122,7 +122,7 @@ export function endpointUrlError(url: string): string {
   return "";
 }
 
-/** Plain http: the body crosses unencrypted, which the page says beside the endpoint (owner 11-24). */
+/** Plain http: the body crosses unencrypted, which the page says beside the endpoint. */
 export const unencrypted = (url: string) => /^http:\/\//i.test(url);
 
 export function hostOf(url: string): string {
@@ -216,7 +216,7 @@ export const deliveryMark = (status: string) =>
 export const deliveryStatus = (filter: DeliveryFilter): string | null =>
   filter === "all" ? null : filter === "retrying" ? "pending" : filter;
 
-/** Owner 11-30: a failed or a delivered delivery may be sent again, to an endpoint still active. */
+/** A failed or a delivered delivery may be sent again, to an endpoint still active. */
 export const sendsAgain = (delivery: Pick<WebhookDelivery, "status">, endpointActive: boolean) =>
   endpointActive && (delivery.status === "failed" || delivery.status === "delivered");
 

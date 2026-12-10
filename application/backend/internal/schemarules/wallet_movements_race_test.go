@@ -16,7 +16,7 @@ import (
 
 // Two writers at once on one wallet's movement in one transaction, the first holding its write while the second waits
 // for the kept row: each writes an effect or orphans an event of its own. Whether the first commits or rolls back, the
-// kept movement is its history (migration 143): a recount that summed before its lock would keep the first's absence.
+// kept movement is its history: a recount that summed before its lock would keep the first's absence.
 func TestTwoWritersAtOnceKeepEachWalletMovement(t *testing.T) {
 	t.Parallel()
 	writes := []string{"writes an effect", "orphans an event"}

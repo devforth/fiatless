@@ -10,7 +10,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
-// Round 28's R28-SCALE-DENSE-CONFIRM: one transaction of more effects than the write lease covers was cut on every run
+// One transaction of more effects than the write lease covers was cut on every run
 // and never confirmed. Its write now gets 2 ms an effect once claimed: 2,000 transfers waiting 1.5 s on a lock confirm
 // under a 0.5 s lease, where 50 waiting the same are still cut.
 func TestADenseTransactionsWriteGetsItsEffectsBudget(t *testing.T) {

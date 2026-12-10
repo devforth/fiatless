@@ -128,7 +128,7 @@ export function ratesOf(body: Json): { data: Rate[]; quote_currency: "USD" } {
         status,
         as_of: textOrNull(rate.as_of),
         expires_at: textOrNull(rate.expires_at),
-        // A fresh rate is the one the backend quotes on (REFERENCE-22 dropped the flag that said so).
+        // A fresh rate is the one the backend quotes on; no flag says so.
         usable_for_quote: status === "fresh",
       };
     }),

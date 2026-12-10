@@ -67,7 +67,7 @@ func tokenAccountOf(size int, mint, owner string, amount uint64) *rpc.TokenAccou
 	}
 }
 
-// Round 30 sec-node C-13 (SPL arm): the reading summed what the node listed, so one genuine account listed twice, or
+// The reading summed what the node listed, so one genuine account listed twice, or
 // its data under an account no token program holds, counted again. Each account counts once, held by a token program.
 func TestSolanaCountsEachTokenAccountOnceAndOnlyUnderATokenProgram(t *testing.T) {
 	genuine := tokenAccount(solanaFamily.token, solanaFamily.treasury, 4_000_000)

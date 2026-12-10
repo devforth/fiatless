@@ -49,7 +49,7 @@ func TestReadinessNamesAHaltedTreasuryWithoutWithholdingTraffic(t *testing.T) {
 		"halted by a treasury binding this seed does not derive",
 		"network tron:0xcd8690dc is bound to treasury TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7, and this seed derives " +
 			"T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb",
-		"docs/runbooks/signer-binding-provisioning.md",
+		"https://devforth.github.io/fiatless/operate/security/custody#a-start-on-another-seed-halts-the-network",
 	} {
 		if !strings.HasPrefix(detail, "ok: ") || !strings.Contains(detail, want) {
 			t.Fatalf("money_lanes %q does not say %q", detail, want)

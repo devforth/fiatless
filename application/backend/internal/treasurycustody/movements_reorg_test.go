@@ -11,7 +11,7 @@ import (
 )
 
 // A reorg orphans a payment's two events, and a re-inclusion anchors them again one by one in an earlier block at an
-// earlier time: after each statement each wallet's kept movement (migration 143) is what the console's views summed
+// earlier time: after each statement each wallet's kept movement is what the console's views summed
 // from the history, its latest block and time falling with its events as well as rising.
 func TestAReorgMovesEachWalletMovementWithItsEvents(t *testing.T) {
 	n := seedTotalsNetwork(t, "tron", "TMovementsReorgTreasury0000000001",

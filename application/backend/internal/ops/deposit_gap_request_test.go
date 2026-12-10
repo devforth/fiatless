@@ -49,8 +49,8 @@ func TestACreditOfAnAssetWhoseDepositsAreOffRequestsNothing(t *testing.T) {
 	}
 }
 
-// A write of the coin at the address is in flight (it holds the naming lock shared, as migration 105's trigger takes
-// it): the credit waits for it before requesting, so a write after the credit names the wallet.
+// A write of the coin at the address is in flight (it holds the naming lock shared, as the naming trigger takes it):
+// the credit waits for it before requesting, so a write after the credit names the wallet.
 func TestACreditWaitsForAWriteOfItsAssetInFlightAtTheAddress(t *testing.T) {
 	f := seedDepositGap(t)
 	request := f.request(t, f.incident, "3", "")

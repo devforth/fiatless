@@ -20,7 +20,7 @@ func TestAClassicAddressDecodesToItsAccountID(t *testing.T) {
 	}
 }
 
-// Round 29: xrpl-go panicked on a rune past U+00FF, and on invalid UTF-8, which a JSON decoder turns into U+FFFD.
+// xrpl-go panicked on a rune past U+00FF, and on invalid UTF-8, which a JSON decoder turns into U+FFFD.
 func TestAnythingButAClassicAddressIsRefusedWithoutAPanic(t *testing.T) {
 	for name, value := range map[string]string{
 		"a rune past Latin-1":    "r" + string(rune(0x100)) + "HLEki1YfZjqB5i34zsC5qGBkjj7mN44A",

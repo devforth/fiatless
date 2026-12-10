@@ -57,7 +57,7 @@ func TestBitcoinRefusesAnEmptyHistoryIndexOnEveryNetwork(t *testing.T) {
 	}
 }
 
-// MODE GO-3: Bitcoin pays out and consolidates on mainnet as on signet; with payouts off it still consolidates, since
+// Bitcoin pays out and consolidates on mainnet as on signet; with payouts off it still consolidates, since
 // the network's Auto sweep row is the only off.
 func TestBitcoinComposesItsMoneyLanesInBothModes(t *testing.T) {
 	t.Parallel()

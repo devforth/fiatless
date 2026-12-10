@@ -268,7 +268,7 @@ func TestASolanaTokenSweepHoldsTheRentOfTheTreasuryAccountItOpens(t *testing.T) 
 		{"missing", destinationRentLamports, true,
 			fmt.Sprintf("account_rent:active:%d,network_fee:active:%d", destinationRentLamports, sweepFee)},
 		// An outsider's lamports at the unopened address: the opening charges only the rest, and nobody else can
-		// take them back out (SOL-20).
+		// take them back out.
 		{"prefunded", 1_000_000, true,
 			fmt.Sprintf("account_rent:active:1000000,network_fee:active:%d", sweepFee)},
 		{"open", 0, false, fmt.Sprintf("network_fee:active:%d", sweepFee)},
@@ -457,7 +457,7 @@ func TestTheNodesDryRunDecidesASolanaSweepWithoutTouchingTheTreasurysRefusals(t 
 	}
 }
 
-// A key deriving another address fails its sweep unsigned and sets its wallet's asset aside at once (owner, 11-26).
+// A key deriving another address fails its sweep unsigned and sets its wallet's asset aside at once.
 func TestADepositKeyThatDerivesAnotherAddressSetsItsAssetAside(t *testing.T) {
 	s := newSweepFixture(t)
 	mustExec(t, s.db, `UPDATE wallets SET derivation_path = ? WHERE id = ?`,

@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// PublicNode answered nile2's BSC scanner this way for blocks past its receipt retention (2026-10-16 to 10-26).
+// PublicNode answered a BSC scanner this way for blocks past its receipt retention.
 func TestAReceiptlessAnswerForABlockWithTransactionsIsNamedHistoryUnavailable(t *testing.T) {
 	for name, answer := range map[string]any{"an empty list": []any{}, "null": nil} {
 		t.Run(name, func(t *testing.T) {

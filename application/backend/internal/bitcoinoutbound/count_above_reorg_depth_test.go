@@ -86,7 +86,7 @@ func (f *outboundFixture) settledConsolidation(t *testing.T) (runID uuid.UUID, t
 	return runID, dearer.TxID
 }
 
-// Specula bitcoin-versions BV-1 to BV-7, each up to the one-block reorg that harmed it on a network confirming at
+// Seven Bitcoin version cases, each up to the one-block reorg that harmed it on a network confirming at
 // 1 under a scanner following five-deep reorgs: no runtime following that reorg composes there now.
 func TestNoBitcoinRuntimeFollowsAReorgAsDeepAsTheCount(t *testing.T) {
 	t.Parallel()
@@ -96,28 +96,28 @@ func TestNoBitcoinRuntimeFollowsAReorgAsDeepAsTheCount(t *testing.T) {
 		// Reaches the state the reorg harmed and reads it, with what it must read.
 		reach func(t *testing.T, f *outboundFixture) (got, want string)
 	}{
-		{"BV-1 a settled version whose sibling then lands", func(t *testing.T, f *outboundFixture) (string, string) {
+		{"a settled version whose sibling then lands", func(t *testing.T, f *outboundFixture) (string, string) {
 			f.fund(t, nonPalindromicTxID, 0, 900_000)
 			_, second := f.twoVersions(t)
 			f.observeSpend(t, second.TxID, []string{coin})
 			f.settleAsRuntime(t)
 			return f.reorgState(t), "confirmed tx=" + second.TxID + " cases= account=active"
 		}},
-		{"BV-2 a settled cheaper version", func(t *testing.T, f *outboundFixture) (string, string) {
+		{"a settled cheaper version", func(t *testing.T, f *outboundFixture) (string, string) {
 			f.fund(t, nonPalindromicTxID, 0, 900_000)
 			first, _ := f.twoVersions(t)
 			f.observeSpend(t, first.TxID, []string{coin})
 			f.settleAsRuntime(t)
 			return f.reorgState(t), "confirmed tx=" + first.TxID + " cases= account=active"
 		}},
-		{"BV-3 a version ingested before it settled", func(t *testing.T, f *outboundFixture) (string, string) {
+		{"a version ingested before it settled", func(t *testing.T, f *outboundFixture) (string, string) {
 			f.fund(t, nonPalindromicTxID, 0, 900_000)
 			_, second := f.twoVersions(t)
 			f.observeSpend(t, second.TxID, []string{coin})
 			return f.scalar(t, `SELECT status || ' by ' || spent_by_txid FROM bitcoin_utxos WHERE txid = ? AND vout = 0`,
 				nonPalindromicTxID), "spent by " + second.TxID
 		}},
-		{"BV-4 a payout over a version's change", func(t *testing.T, f *outboundFixture) (string, string) {
+		{"a payout over a version's change", func(t *testing.T, f *outboundFixture) (string, string) {
 			f.fund(t, nonPalindromicTxID, 0, 900_000)
 			first, _ := f.twoVersions(t)
 			f.observeSpend(t, first.TxID, []string{coin})
@@ -134,7 +134,7 @@ func TestNoBitcoinRuntimeFollowsAReorgAsDeepAsTheCount(t *testing.T) {
 				  JOIN bitcoin_utxos AS coin ON coin.reserved_by_reservation_id = held.id
 				 WHERE w.id = ?`, f.withdrawalID), "broadcast over " + first.TxID + ":1"
 		}},
-		{"BV-5 a version the ingester passed", func(t *testing.T, f *outboundFixture) (string, string) {
+		{"a version the ingester passed", func(t *testing.T, f *outboundFixture) (string, string) {
 			f.fund(t, nonPalindromicTxID, 0, 900_000)
 			_, second := f.twoVersions(t)
 			f.observeSpend(t, second.TxID, []string{coin})
@@ -142,11 +142,11 @@ func TestNoBitcoinRuntimeFollowsAReorgAsDeepAsTheCount(t *testing.T) {
 				  FROM bitcoin_utxo_ingestion_cursors AS cursor, chain_transactions AS landed
 				 WHERE cursor.blockchain_id = ? AND landed.tx_hash = ?`, f.blockchainID, second.TxID), "true"
 		}},
-		{"BV-6 a settled consolidation with a sibling", func(t *testing.T, f *outboundFixture) (string, string) {
+		{"a settled consolidation with a sibling", func(t *testing.T, f *outboundFixture) (string, string) {
 			runID, _ := f.settledConsolidation(t)
 			return f.scalar(t, `SELECT status FROM bitcoin_sweep_runs WHERE id = ?`, runID), "confirmed"
 		}},
-		{"BV-7 a payout over a settled consolidation's output", func(t *testing.T, f *outboundFixture) (string, string) {
+		{"a payout over a settled consolidation's output", func(t *testing.T, f *outboundFixture) (string, string) {
 			_, txid := f.settledConsolidation(t)
 			f.asRuntime(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10}, func(w *Worker) { f.cycles(t, w, 1) })
 			return f.scalar(t, `SELECT w.status || ' over ' || coin.txid FROM withdrawals AS w

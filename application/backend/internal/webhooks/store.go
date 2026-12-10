@@ -120,8 +120,7 @@ func (s *Store) FanOut(ctx context.Context, limit int) (int, error) {
 			 WHERE endpoint.status = 'active'
 			   AND (endpoint.events IS NULL OR event.type = ANY (endpoint.events))
 			-- Fan-out always writes generation 0, so this stays the same
-			-- deduplication it was before manual replay existed
-			-- (migration 78 widened the identity).
+			-- deduplication it was before manual replay widened the identity.
 			ON CONFLICT (outbox_event_id, webhook_endpoint_id, replay_generation)
 			DO NOTHING
 		`, "{"+strings.Join(delivered, ",")+"}", sqlfrag.TextArray(types)).Error; err != nil {

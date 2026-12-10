@@ -344,7 +344,7 @@ func TestAPostLaunchSecretMistakeIsNamedWithoutLeaking(t *testing.T) {
 				wants := []string{refusal, family + "_WALLET_MNEMONIC"}
 				if mistake.namesTreasury {
 					wants = append(wants, family+"_WALLET_PASSPHRASE", `"`+bound[network]+`"`, `"`+derived[network]+`"`,
-						"docs/runbooks/mainnet-launch-checklist.md section 4")
+						"https://devforth.github.io/fiatless/operate/install/launch-checklist#bind-treasuries")
 				}
 				for _, want := range wants {
 					if !strings.Contains(refusals[network], want) {

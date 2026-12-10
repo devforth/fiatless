@@ -118,7 +118,7 @@ func (f evmCustomers) compareA(t *testing.T, ether string) {
 	}
 }
 
-// C-08: an operator credited the gap with T's hash, then a fixed decoder recorded T: both counted, and the double credit
+// An operator credited the gap with T's hash, then a fixed decoder recorded T: both counted, and the double credit
 // could be spent until an engineer reversed it. The credit is reversed as T posts, in its transaction.
 func TestAGapCreditItsLateChainEffectRepeatsIsReversedBesideIt(t *testing.T) {
 	t.Parallel()

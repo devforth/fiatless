@@ -81,7 +81,7 @@ func (h *listingHasher) Update(key, value []byte) error {
 
 func (h *listingHasher) Hash() common.Hash {
 	var out common.Hash
-	h.state.Read(out[:])
+	_, _ = h.state.Read(out[:])
 	return out
 }
 
@@ -402,7 +402,7 @@ func taskByName(t *testing.T, bundle *evmruntime.Bundle, name string) func(conte
 	return nil
 }
 
-// The pilot finding PAYOUTS-1, end to end: BSC USDC listed with the CLI while the deployment runs.
+// End to end: BSC USDC listed with the CLI while the deployment runs.
 func TestAListedTokenIsPaidAndCreditedWithoutARestart(t *testing.T) {
 	ctx := context.Background()
 	owner := testutil.NewPostgresDB(t)

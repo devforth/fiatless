@@ -132,7 +132,7 @@ func (f adoptionFixture) workerAsking(t *testing.T, witness AbsenceWitness) *Wor
 }
 
 // The node leaves the landed payout out of its blocks: both endings wait for Tronscan, the requeue and, on the last
-// attempt, the failure that would refund a paid payout (round 31 recheck, item 2). A Tronscan that cannot answer or
+// attempt, the failure that would refund a paid payout. A Tronscan that cannot answer or
 // is behind holds as one that knows the send; one past the proof that does not know it ends the payout.
 func TestAPayoutTheNodeHidesIsNeitherSignedAgainNorFailedWhileTronscanHoldsIt(t *testing.T) {
 	for _, lastAttempt := range []bool{false, true} {

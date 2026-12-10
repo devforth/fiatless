@@ -7,7 +7,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 )
 
-// ATTACK S3: each gas top-up holds the treasury's lane until it confirms, so a network keeps at most maxLiveTopUps of
+// Each gas top-up holds the treasury's lane until it confirms, so a network keeps at most maxLiveTopUps of
 // them live; a token wallet past the cap waits for a later pass, and no pass adds one while the cap is full.
 func TestAPassKeepsTheNetworksLiveGasTopUpsUnderTheCap(t *testing.T) {
 	t.Parallel()

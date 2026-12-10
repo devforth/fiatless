@@ -53,8 +53,8 @@ func (d weightedDecoder) Decode(stubObservation) (scan.DecodedTransaction, error
 	return scan.DecodedTransaction{Events: d.events}, nil
 }
 
-// N-01's shared half: the runtime gives its scanner the foreground budget the source names, and the default, refused
-// by the family's own code, to a source that names none.
+// The foreground budget's shared half: the runtime gives its scanner the foreground budget the source names, and the
+// default, refused by the family's own code, to a source that names none.
 func TestTheRuntimeReadsUnderTheSourcesForegroundBudgetOrTheDefault(t *testing.T) {
 	// Small transactions against a named budget; past the default, transactions of 64 events of 1,024 effects.
 	small, wide := newWeightedDecoder(2, 4), newWeightedDecoder(64, 1024)

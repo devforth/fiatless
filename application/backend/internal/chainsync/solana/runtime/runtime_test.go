@@ -443,7 +443,7 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 		{"no lease owner", func(c *solanaruntime.Config) { c.Owner = "" }, "lease owner"},
 		{"no confirmations", func(c *solanaruntime.Config) { c.RequiredConfirmations = 0 }, "confirmations"},
 		{"no reorg bound", func(c *solanaruntime.Config) { c.MaxReorgDepth = 0 }, "reorg depth"},
-		// Codex R05: the absence proof waits out 32 blocks past the expiry; a deeper rewind could undo a failure.
+		// The absence proof waits out 32 blocks past the expiry; a deeper rewind could undo a failure.
 		{"a rewind deeper than the absence proof waits out", func(c *solanaruntime.Config) {
 			c.MaxReorgDepth = solanaruntime.MaxReorgDepthCeiling + 1
 		}, "SOLANA_CANONICAL_MAX_REORG_DEPTH is above 32"},

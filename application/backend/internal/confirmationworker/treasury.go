@@ -280,7 +280,7 @@ func raiseFailedPayoutLanded(tx *gorm.DB, transactionID uuid.UUID) error {
 	return nil
 }
 
-// Assets whose treasury history may open a gate (treasury_funding_status, migration 37); a refused catch-up is
+// Assets whose treasury history may open a gate (treasury_funding_status); a refused catch-up is
 // counted again only once its refusal is an hour old, since its backlog only grows while the gate is shut.
 const treasuryGateCandidatesSQL = `
 	SELECT status.chain_asset_id
