@@ -506,7 +506,8 @@ test("security_admin reads through the allowlist, and Claude runs at adaptive th
     [say("Both reads are done.")],
   ]);
   assert.equal(answer.status, 200, answer.text);
-  assert.ok(answer.text.includes("Both reads are done."));
+  // Once: LangGraph 1.7 repeats a node's message at the node's end, and the agent must drop the copy.
+  assert.equal(answer.text.split("Both reads are done.").length - 1, 1, answer.text);
   assert.equal(calls.length, 3);
   for (const call of calls) {
     assert.equal(call.model, "claude-sonnet-5");
@@ -560,8 +561,28 @@ test("security_admin reads through the allowlist, and Claude runs at adaptive th
     "t",
     "the turn left the session's last_active_at where it was",
   );
-  // The plugin deletes the conversation before its turns, so the schema has to take them along.
   assert.equal(psql(`SELECT count(*) FROM agent_turns WHERE session_id = '${sessionId}'`), "1");
+  // A second message in the session answers, and its model call carries the first turn, restored from the session's state.
+  const page = { path: "/admin/resource/payments", fullPath: "/admin/resource/payments", title: "Payments" };
+  const followUp = await api(app, cookie, "/agent/response", {
+    sessionId,
+    message: "And the totals?",
+    currentPage: { ...page, url: `${app}${page.path}` },
+  });
+  assert.equal(followUp.status, 200, followUp.text);
+  assert.equal(followUp.text.split("Nothing more to read.").length - 1, 1, followUp.text);
+  const second = (await modelCalls()).filter(
+    (call) => !call.output_config?.format && textOf(call.messages.at(-1)?.content).includes("And the totals?"),
+  );
+  assert.equal(second.length, 1);
+  assert.ok(
+    second[0].messages.some(
+      (message) => message.role === "assistant" && textOf(message.content).includes("Both reads are done."),
+    ),
+    "the second turn did not carry the first",
+  );
+  // The plugin deletes the conversation before its turns, so the schema has to take them along.
+  assert.equal(psql(`SELECT count(*) FROM agent_turns WHERE session_id = '${sessionId}'`), "2");
   const deleted = await api(app, cookie, "/agent/delete-session", { sessionId });
   assert.equal(deleted.status, 200, deleted.text);
   assert.equal(psql(`SELECT count(*) FROM agent_turns WHERE session_id = '${sessionId}'`), "0");
@@ -729,15 +750,35 @@ test("with a key the chat sits behind AssistantGate, loads only when it renders,
   // AdminForth 4 loads every custom component lazily: the gate is a chunk, and the chat is the gate's own.
   const gate = scripts.match(/assets\/AssistantGate-[\w-]+\.js/)?.[0];
   assert.ok(gate, "the gate is not a chunk of its own");
-  assert.match(
-    await (await fetch(`${app}/admin/${gate}`)).text(),
-    /assets\/ChatSurface-[\w-]+\.js/,
-    "the chat is not a chunk of its own",
-  );
-  // Every page loaded these before the chat went lazy; zod's eval probe was the CSP violation on each one.
-  for (const chunk of ["ChatSurface", "zod", "ai", "onnxruntime-web"]) {
-    assert.doesNotMatch(html, new RegExp(`assets/${chunk}-[\\w-]+\\.js`), `${chunk} loads on every page`);
+  const chat = (await (await fetch(`${app}/admin/${gate}`)).text()).match(/assets\/ChatSurface-[\w-]+\.js/)?.[0];
+  assert.ok(chat, "the chat is not a chunk of its own");
+  // Every page loaded these before the chat went lazy; zod's eval probe was the CSP violation on each one. A bundler
+  // names chunks as it likes (ai 7 put ai and zod in the chat's own), so each library is found by its code: in a chunk
+  // the chat loads, and in none the page names.
+  const named = new Set([...html.matchAll(/assets\/[\w.-]+\.js/g)].map((match) => match[0]));
+  const code = async (file: string) => (await fetch(`${app}/admin/${file}`)).text();
+  const chatCode: string[] = [];
+  for (const queue = [chat], seen = new Set<string>(); queue.length > 0;) {
+    const file = queue.pop()!;
+    if (seen.has(file) || named.has(file)) continue;
+    seen.add(file);
+    const text = await code(file);
+    chatCode.push(text);
+    for (const match of text.matchAll(/\.\/([\w.-]+\.js)/g)) queue.push(`assets/${match[1]}`);
   }
+  const pageCode = (await Promise.all([...named].map(code))).join("\n");
+  for (const [library, marker] of [
+    ["zod", "ZodError"],
+    ["ai", "AI_APICallError"],
+    ["onnxruntime-web", "onnxruntime"],
+  ]) {
+    assert.ok(
+      chatCode.some((text) => text.includes(marker)),
+      `no chunk the chat loads carries ${library}`,
+    );
+    assert.ok(!pageCode.includes(marker), `${library} loads on every page`);
+  }
+  assert.ok(!named.has(chat), "the chat loads on every page");
   assert.doesNotMatch(docker("logs", `${RUN}-app`), /startup failed|retention failed/);
 });
 
