@@ -17,11 +17,11 @@ var internalAudience = regexp.MustCompile(`(?i)owner's open decisions|escalate i
 // The BIP-39 English word list, where the word is one of the 2048.
 const bip39WordList = "scripts/release/bip39-english.txt"
 
-// The word named an internal rollout; tests, code and docs name the launch networks or the release instead. Spelled
-// in two halves so that this file does not say it.
-func TestNoTrackedFileSaysPilot(t *testing.T) {
+// The word named an internal rollout; tests, code and docs name the launch networks or the release instead. Matched
+// inside longer words too (a corpus or helper named after it), and spelled in two halves so that this file does not say it.
+func TestNoTrackedFileNamesTheOldRollout(t *testing.T) {
 	grep := func(pathspec ...string) string {
-		args := []string{"-C", repositoryRoot, "grep", "-n", "-I", "-i", "-w", "-F", "pi" + "lot", "--"}
+		args := []string{"-C", repositoryRoot, "grep", "-n", "-I", "-i", "-F", "pi" + "lot", "--"}
 		found, err := exec.Command("git", append(args, pathspec...)...).Output()
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == 1 {
