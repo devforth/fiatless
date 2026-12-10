@@ -123,7 +123,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		unread = w.observeTreasuryLines(ctx, read)
 	}
 	// Under it a payment is queued or refused, and each window it misses would spend an attempt.
-	if reserve.FeeFloorDrops > uint64(w.config.FeeDrops) {
+	if reserve.FeeFloorDrops > uint64(w.config.FeeDrops) { //nolint:gosec // G115: checked() refused a fee below 1
 		return errors.Join(unread, w.waitOutFeeFloor(ctx, reserve.FeeFloorDrops))
 	}
 	if w.waitingOnFeeFloor.Swap(false) {

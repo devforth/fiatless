@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -116,6 +117,15 @@ func TestACheapRangeIsOneChainInOrder(t *testing.T) {
 		if _, err := source.Block(context.Background(), 7); err == nil || !strings.Contains(err.Error(), test.want) {
 			t.Errorf("%s read as %v, want %q", name, err, test.want)
 		}
+	}
+}
+
+// A range reaching past int64 is refused before the node is asked: its block numbers would wrap.
+func TestACheapRangePastInt64IsNeverAsked(t *testing.T) {
+	rpc := &fakeRanges{reserved: map[string]bool{}, fakeTronRPC: &fakeTronRPC{}}
+	_, err := cheapSource(t, rpc).History().Block(context.Background(), math.MaxInt64)
+	if err == nil || !strings.Contains(err.Error(), "exceed the node range") || len(rpc.asked) != 0 {
+		t.Fatalf("block 2^63-1 read as %v, after asking the node for %v", err, rpc.asked)
 	}
 }
 

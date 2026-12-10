@@ -215,7 +215,7 @@ func canonicalPolicyAmount(raw string) (ledger.ExactAmount, error) {
 // A policy amount in the asset's atomic units.
 func PolicyAmountAtomic(raw string, decimals int) (*big.Int, error) {
 	amount, err := canonicalPolicyAmount(raw)
-	if err != nil || decimals < 0 {
+	if err != nil || decimals < 0 || decimals > 255 {
 		return nil, ErrPolicyUnavailable
 	}
 	atomic, err := amount.AtomicUnits(uint32(decimals))

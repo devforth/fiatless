@@ -57,9 +57,6 @@ Considered for later releases, in no fixed order:
   fake node.
 - **Fixtures that switch triggers off.** Many tests build their rows with the table's triggers disabled instead of
   through the code that writes them in production, so such a fixture can hold a state production never reaches.
-- **Integer conversions the linter does not check.** About a hundred places convert a block position, a nonce, decimals
-  or a depth between a node's unsigned and the schema's signed integers. gosec's overflow rule (G115) is left out of
-  the lint until each is reviewed and checks its range where it converts.
 - **Protocol facts written twice.** Hash and address shapes are checked per column, and some protocol constants exist
   both in Go and in SQL, with no shared SQL function or domain between them.
 - **Refusals the suite never reaches.** The test suite provokes part of the schema's refusal branches, not all;

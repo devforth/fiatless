@@ -548,7 +548,7 @@ func parityTraces(
 		if !known || (only >= 0 && index != only) {
 			return fmt.Errorf("trace %d is for transaction %s, which is not in the block", i, hash.Hex())
 		}
-		if trace.TransactionPosition != nil && *trace.TransactionPosition != uint64(index) {
+		if trace.TransactionPosition != nil && *trace.TransactionPosition != uint64(index) { //nolint:gosec // G115: a slice index
 			return fmt.Errorf("trace %d places transaction %s at %d, block has it at %d", i, hash.Hex(), *trace.TransactionPosition, index)
 		}
 		if len(trace.TraceAddress) == 0 {

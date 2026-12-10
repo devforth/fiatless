@@ -104,6 +104,25 @@ func TestDiscoveryRefusesAnEntryWithNoLedgerIndex(t *testing.T) {
 	}
 }
 
+// XRPL ledger indexes are 32-bit; a larger one would wrap where the walk keeps ledgers.
+func TestDiscoveryRefusesALedgerIndexPast32Bits(t *testing.T) {
+	for index, want := range map[string]error{
+		"4294967295": nil, "4294967296": ErrLedgerIndexInvalid,
+		"9223372036854775808": ErrLedgerIndexInvalid, "18446744073709551615": ErrLedgerIndexInvalid,
+	} {
+		node := &captureNode{response: `{"result":{"transactions":[{"ledger_index":` + index + `}]}}`}
+		server := node.serve(t)
+		discovery, err := NewNodeDiscovery(server.URL, server.Client())
+		if err != nil {
+			t.Fatalf("compose discovery: %v", err)
+		}
+		page, err := discovery.LedgersForAccount(context.Background(), walletAddress, testFloorLedger, 1000, nil, 50)
+		if !errors.Is(err, want) || want == nil && (len(page.Ledgers) != 1 || page.Ledgers[0] != 4294967295) {
+			t.Errorf("ledger index %s: ledgers %v, err %v; want %v", index, page.Ledgers, err, want)
+		}
+	}
+}
+
 func TestDiscoverySurfacesACommandFailure(t *testing.T) {
 	node := &captureNode{response: `{"result":{"status":"error","error":"actMalformed"}}`}
 	server := node.serve(t)

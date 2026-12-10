@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 
@@ -33,6 +34,9 @@ func NewNodeDiscovery(nodeURL string, client *http.Client) (*NodeDiscovery, erro
 }
 
 var ErrAccountRejected = errors.New("XRPL node rejected the account_tx request")
+
+// XRPL ledger indexes are 32-bit.
+var ErrLedgerIndexInvalid = errors.New("XRPL account_tx entry names no valid ledger index")
 
 const (
 	// The page is read a transaction at a time, so any page fits in memory: one transaction of 5200 metadata
@@ -148,8 +152,8 @@ func readAccountTx(stream *httpclient.JSONStream, account string, result *accoun
 					return err
 				}
 				ledger := entry.ledger()
-				if ledger == 0 {
-					return fmt.Errorf("XRPL account_tx entry %d for %s reports no ledger index", len(result.Ledgers), account)
+				if ledger == 0 || ledger > math.MaxUint32 {
+					return fmt.Errorf("%w: entry %d for %s reports %d", ErrLedgerIndexInvalid, len(result.Ledgers), account, ledger)
 				}
 				result.Ledgers = append(result.Ledgers, int64(ledger))
 				return nil

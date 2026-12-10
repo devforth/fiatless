@@ -82,7 +82,7 @@ func (s *Store) treasuryNonceStates(
 		    ON sunk.blockchain_id = network.id AND sunk.status = 'canonical'
 		   AND sunk.position = evm_nonce_proof_position(network.id, ?::bigint)
 		 WHERE network.id IN ?
-		 ORDER BY network.id`, int64(reorgDepth), networkIDs).Scan(&states).Error; err != nil {
+		 ORDER BY network.id`, int64(reorgDepth), networkIDs).Scan(&states).Error; err != nil { //nolint:gosec // G115: NewWorkerWithConfig held it to MaxInt64
 		return nil, fmt.Errorf("read the EVM treasury nonce cursors: %w", err)
 	}
 	return states, nil
@@ -113,7 +113,7 @@ func RecordedNonceProof(
 		   AND proof.followed_reorg_depth > 0 AND proof.block_position <= ?
 		   AND NOT EXISTS (SELECT 1 FROM evm_nonce_proof_retirements AS retired WHERE retired.proof_id = proof.id)
 		 ORDER BY proof.account_nonce DESC, proof.block_position
-		 LIMIT 1`, int64(reorgDepth), blockchainID, strings.ToLower(address), strconv.FormatUint(pending, 10),
+		 LIMIT 1`, int64(reorgDepth), blockchainID, strings.ToLower(address), strconv.FormatUint(pending, 10), //nolint:gosec // G115: NewWorkerWithConfig held it to MaxInt64
 		position).Scan(&recorded).Error; err != nil {
 		return nil, false, fmt.Errorf("read the recorded EVM treasury nonce: %w", err)
 	}

@@ -107,7 +107,7 @@ func tag(b []byte) (protowire.Number, protowire.Type, int, error) {
 	if err != nil {
 		return 0, 0, 0, err
 	}
-	number := protowire.Number(uint32(v) >> 3)
+	number := protowire.Number(uint32(v) >> 3) //nolint:gosec // G115: the low 32 bits, as java keeps them
 	if number == 0 {
 		return 0, 0, 0, errors.New("invalid tag (zero)")
 	}
@@ -146,11 +146,11 @@ func lengthDelimited(b []byte) ([]byte, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	end := uint64(n) + uint64(uint32(size))
+	end := uint64(n) + uint64(uint32(size)) //nolint:gosec // G115: a varint's 1 to 10 bytes, and java's low 32 bits
 	if end > uint64(len(b)) {
 		return nil, 0, errTruncated
 	}
-	return b[n:end], int(end), nil
+	return b[n:end], int(end), nil //nolint:gosec // G115: at most len(b), checked above
 }
 
 // The generated packed loop reads elements up to pushLimit's end; each varint is re-encoded as java read it.

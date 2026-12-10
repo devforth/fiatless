@@ -248,3 +248,13 @@ func TestPolicySetRejectsUnsafeFreshness(t *testing.T) {
 		})
 	}
 }
+
+// A policy amount scales by an asset's 0 to 255 decimals only: 2^32+6 would wrap to 6.
+func TestPolicyAmountDecimalsOutsideTheirRangeAreRefused(t *testing.T) {
+	t.Parallel()
+	for decimals, want := range map[int]error{6: nil, -1: ErrPolicyUnavailable, 256: ErrPolicyUnavailable, 1<<32 + 6: ErrPolicyUnavailable} {
+		if _, err := PolicyAmountAtomic("1", decimals); !errors.Is(err, want) {
+			t.Errorf("%d decimals: %v, want %v", decimals, err, want)
+		}
+	}
+}

@@ -146,7 +146,7 @@ func (s *Store) PrepareSignedTransaction(
 			return outbound.Signed{}, errors.New("invalid durable Bitcoin withdrawal principal")
 		}
 		fee, err := ledger.ExactAmountFromAtomic(
-			big.NewInt(max(heldFeeSat, reservation.FeeSat)), uint32(execution.NativeDecimals))
+			big.NewInt(max(heldFeeSat, reservation.FeeSat)), uint32(execution.NativeDecimals)) //nolint:gosec // G115: chain_assets holds 0..255
 		if err != nil || fee.IsZero() {
 			return outbound.Signed{}, errors.New("invalid durable Bitcoin network fee")
 		}

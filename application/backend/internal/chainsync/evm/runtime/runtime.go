@@ -341,7 +341,7 @@ func headCount(db *gorm.DB, blockchainID uuid.UUID) func(context.Context) (uint6
 		if err != nil {
 			return 0, err
 		}
-		return uint64(*snapshot.Policy.RequiredConfirmationCount), nil
+		return uint64(*snapshot.Policy.RequiredConfirmationCount), nil //nolint:gosec // G115: loadActivePolicy refused it below 1
 	}
 }
 

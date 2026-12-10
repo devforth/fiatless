@@ -168,7 +168,7 @@ func (w *SweepWorker) ProcessNext(ctx context.Context) error {
 	}
 	plan := SweepPlan{
 		Treasury: execution.DestinationAddress, Source: execution.SourceAddress, Amount: execution.AmountAtomic,
-		Mint: execution.Mint, Decimals: uint8(execution.AssetDecimals),
+		Mint: execution.Mint, Decimals: uint8(execution.AssetDecimals), //nolint:gosec // G115: chain_assets holds 0..255
 	}
 	if passed, err := w.dryRun(ctx, lease, plan); !passed {
 		return err
@@ -439,7 +439,7 @@ func (s *Store) PrepareSignedSweep(
 		signed, err := BuildSignedSweep(treasury, source, SweepPlan{
 			Treasury: execution.DestinationAddress, Source: execution.SourceAddress, Amount: execution.AmountAtomic,
 			Blockhash: window.Blockhash, LastValidBlockHeight: window.LastValidBlockHeight,
-			Mint: execution.Mint, Decimals: uint8(execution.AssetDecimals),
+			Mint: execution.Mint, Decimals: uint8(execution.AssetDecimals), //nolint:gosec // G115: chain_assets holds 0..255
 		})
 		if err == nil {
 			// The bytes persisted and sent, read back: the treasury pays, the deposit authorises, the window is pinned.
@@ -452,7 +452,7 @@ func (s *Store) PrepareSignedSweep(
 		if err != nil {
 			return outbound.Signed{}, fmt.Errorf("%w: %v", ErrSigningFailed, err)
 		}
-		fee, err := ledger.ExactAmountFromAtomic(big.NewInt(request.FeeLamports), uint32(execution.NativeDecimals))
+		fee, err := ledger.ExactAmountFromAtomic(big.NewInt(request.FeeLamports), uint32(execution.NativeDecimals)) //nolint:gosec // G115: chain_assets holds 0..255
 		if err != nil || fee.IsZero() {
 			return outbound.Signed{}, errors.New("invalid durable Solana sweep fee")
 		}
@@ -465,7 +465,7 @@ func (s *Store) PrepareSignedSweep(
 		}
 		if request.RentLamports > 0 {
 			rent, err := ledger.ExactAmountFromAtomic(
-				big.NewInt(request.RentLamports), uint32(execution.NativeDecimals))
+				big.NewInt(request.RentLamports), uint32(execution.NativeDecimals)) //nolint:gosec // G115: chain_assets holds 0..255
 			if err != nil || rent.IsZero() {
 				return outbound.Signed{}, errors.New("invalid durable Solana account rent")
 			}

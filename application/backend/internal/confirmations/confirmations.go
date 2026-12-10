@@ -153,7 +153,7 @@ func progressPercent(current, required uint64) uint8 {
 	// big.Int: current*100 can overflow uint64.
 	numerator := new(big.Int).Mul(new(big.Int).SetUint64(current), big.NewInt(100))
 	numerator.Div(numerator, new(big.Int).SetUint64(required))
-	return uint8(numerator.Uint64())
+	return uint8(numerator.Uint64()) //nolint:gosec // G115: current < required, so below 100
 }
 
 func cloneUint64(value *uint64) *uint64 {

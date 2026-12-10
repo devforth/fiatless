@@ -43,10 +43,6 @@ linters:
         - G101
         # Every file read is the operator's own NAME_FILE setting or the repository's own file; no request names a path.
         - G304
-        # About a hundred conversions of block positions, nonces, decimals and depths between the nodes' unsigned and
-        # the schema's signed integers; the rule cannot see a bound checked before them. Reviewing each and checking
-        # its range where it converts is a known debt (docs: operate/architecture/known-debts).
-        - G115
     staticcheck:
       checks:
         - all
@@ -74,10 +70,10 @@ linters:
       # A test builds what production never takes on purpose: fixtures and random inputs (G404), servers and requests
       # on httptest addresses (G107, G112, G704, G710), the built binary and scripts it runs (G204, G702), files and
       # directories under t.TempDir or the repository it walks (G122, G301, G302, G306, G703), checksums of fixtures
-      # (G401, G501, G505) and slices it sized itself (G602).
+      # (G401, G501, G505), slices it sized itself (G602) and the small known values its fixtures convert (G115).
       - path: _test\.go
         linters: [gosec]
-        text: "G(107|112|122|204|301|302|306|401|404|501|505|602|702|703|704|710):"
+        text: "G(107|112|115|122|204|301|302|306|401|404|501|505|602|702|703|704|710):"
       # A test waits for its goroutine to end; what that goroutine ended with was read where it mattered.
       - path: _test\.go
         linters: [errcheck]
@@ -137,6 +133,6 @@ linters:
         text: "G118:"
       # Test support writes into the test's own directories and the repository's testdata: a tracked file keeps the
       # repository's mode.
-      - path: internal/(testutil|pilotcorpus)/
+      - path: internal/(testutil|mainnetcorpus)/
         linters: [gosec]
         text: "G(122|301|302|306|703):"

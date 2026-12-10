@@ -971,7 +971,7 @@ func validateExactEffects(transactions []Transaction, specs map[uuid.UUID]assetS
 				spec := specs[effect.ChainAssetID]
 				switch spec.AmountModel {
 				case ledger.AmountModelAtomicInteger:
-					if spec.Decimals == nil || *spec.Decimals < 0 {
+					if spec.Decimals == nil || *spec.Decimals < 0 || *spec.Decimals > 255 {
 						return fmt.Errorf("%w: asset %s has invalid integer decimals", ErrInvalidBatch, spec.ID)
 					}
 					atomic := new(big.Int)

@@ -204,7 +204,7 @@ func verifySignerBinding(
 			stored.MainDerivationPath, configured.MainDerivationPath))
 	}
 	if len(drift) > 0 {
-		if uint32(stored.CoinType) == utils.TronCoinType {
+		if stored.CoinType == int64(utils.TronCoinType) {
 			if err := CheckTronAddress(stored.MainAddress); err != nil {
 				return MistypedBinding(blockchainID, err)
 			}

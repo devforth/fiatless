@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -600,14 +601,14 @@ func confirmationUpdates(
 		return nil, false, errors.New("count transaction has no positive policy snapshot")
 	}
 	lag := cloneInt64(checkpoint.ScannerLag)
-	inclusion := uint64(*transaction.InclusionPosition)
-	processed := uint64(continuousPosition)
+	inclusion := uint64(*transaction.InclusionPosition) //nolint:gosec // G115: advanceTx refused it below 0
+	processed := uint64(continuousPosition)             //nolint:gosec // G115: continuousPosition refused it below 0
 	model, err := confirmations.CalculateCount(confirmations.CountInput{
 		InclusionPosition: &inclusion,
 		ProcessedPosition: &processed,
 		Required:          uint64(*transaction.RequiredConfirmationCount),
 		Metadata: confirmations.Metadata{
-			PolicyID: transaction.EffectivePolicyID.String(), PolicyVersion: uint64(transaction.EffectivePolicyVersion),
+			PolicyID: transaction.EffectivePolicyID.String(), PolicyVersion: uint64(transaction.EffectivePolicyVersion), //nolint:gosec // G115: policy versions are above 0
 			CalculatedAt: now, ScannerStale: checkpoint.ScannerStale, ScannerLag: int64ToUint64(lag),
 		},
 	})
@@ -1345,7 +1346,7 @@ func int64ToUint64(value *int64) *uint64 {
 }
 
 func uint64PointerToInt64(value *uint64) *int64 {
-	if value == nil {
+	if value == nil || *value > math.MaxInt64 {
 		return nil
 	}
 	copy := int64(*value)

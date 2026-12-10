@@ -298,7 +298,7 @@ func (s *RPCSource) envelope(
 		Position:     position,
 		Hash:         canonicalHash(block.hash),
 		ParentHash:   canonicalHash(block.parentHash),
-		BlockTime:    time.Unix(int64(block.time), 0).UTC(),
+		BlockTime:    time.Unix(int64(block.time), 0).UTC(), //nolint:gosec // G115: readBlock refused one past MaxInt64
 		Metadata:     traced.metadata(),
 		Observations: make([]Observation, 0, len(block.transactions)),
 	}

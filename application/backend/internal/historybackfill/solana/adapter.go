@@ -369,7 +369,7 @@ func (a *Adapter) importSlots(
 
 		// Only this wallet's transactions are kept while the block streams by.
 		var kept []scan.DecodedTransaction
-		header, err := a.blocks.Block(ctx, uint64(slot), func(observation chainsolana.Observation) error {
+		header, err := a.blocks.Block(ctx, uint64(slot), func(observation chainsolana.Observation) error { //nolint:gosec // G115: the page kept slots >= 0
 			decoded, decodeErr := a.decoder.Decode(observation)
 			if decodeErr != nil {
 				// A stranger's malformed transaction is skipped; one naming a watched account fails the job.

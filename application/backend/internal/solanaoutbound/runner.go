@@ -139,7 +139,7 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		}
 		if missing {
 			// The whole minimum, never the shortfall read: the recipient can empty its own prefunded address first.
-			request.DestinationAccountRentLamports = int64(treasury.TokenAccountRentLamports)
+			request.DestinationAccountRentLamports = int64(treasury.TokenAccountRentLamports) //nolint:gosec // G115: rentExempt held it to maxRentLamports
 		}
 	}
 	if passed, err := w.dryRun(ctx, *execution, request); !passed {

@@ -583,7 +583,7 @@ func confirmedAtomic(raw *string, decimals int) (*big.Int, error) {
 	if err != nil || amount.Cmp(ledger.ExactAmount{}) < 0 {
 		return nil, ErrBalanceProjection
 	}
-	atomic, err := amount.AtomicUnits(uint32(decimals))
+	atomic, err := amount.AtomicUnits(uint32(decimals)) //nolint:gosec // G115: chain_assets holds 0..255
 	if err != nil || atomic.BitLen() > 256 {
 		return nil, ErrBalanceProjection
 	}
@@ -723,7 +723,7 @@ func (p *Planner) insert(
 	tx *gorm.DB, networkID, assetID uuid.UUID, kind models.WithdrawalKind, atomic *big.Int, decimals int,
 	destination string, source *enrolled, maxFee *big.Int, after *uuid.UUID, attempts int,
 ) (uuid.UUID, error) {
-	amount, err := ledger.ExactAmountFromAtomic(atomic, uint32(decimals))
+	amount, err := ledger.ExactAmountFromAtomic(atomic, uint32(decimals)) //nolint:gosec // G115: chain_assets holds 0..255
 	if err != nil || atomic.Sign() <= 0 {
 		return uuid.Nil, fmt.Errorf("a %s of %s atomic units at %d decimals is not an amount", kind, atomic, decimals)
 	}

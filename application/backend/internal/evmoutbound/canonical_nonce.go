@@ -129,7 +129,7 @@ func RecordNonceConsumption(tx *gorm.DB, check ConsumedNonceCheck, accountNonce 
 		ON CONFLICT (blockchain_id, address, nonce, block_id) DO NOTHING
 	`, check.BlockchainID, strings.ToLower(check.Address), check.Nonce, check.BlockID, check.BlockPosition,
 		check.BlockHash, strconv.FormatUint(accountNonce, 10), provider, observer,
-		int64(check.ReorgDepth)).Error; err != nil {
+		int64(check.ReorgDepth)).Error; err != nil { //nolint:gosec // G115: NewWorkerWithConfig held it to MaxInt64
 		return fmt.Errorf("record the EVM nonce consumption proof: %w", err)
 	}
 	return nil

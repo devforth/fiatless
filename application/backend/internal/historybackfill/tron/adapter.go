@@ -403,7 +403,7 @@ func (a *Adapter) importBlocks(
 		}
 		seenBlock[position] = struct{}{}
 
-		envelope, err := a.blocks.Block(ctx, uint64(position))
+		envelope, err := a.blocks.Block(ctx, uint64(position)) //nolint:gosec // G115: the page kept positions >= 0
 		var unreadable *scan.ReadFailure
 		if errors.As(err, &unreadable) && unreadable.Reason == chaintron.ContractUnreadable {
 			// Waits as the live scanner does: spent attempts would leave the job failed after the operator's pass.

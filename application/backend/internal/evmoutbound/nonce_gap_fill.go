@@ -93,7 +93,7 @@ func (s *Store) openNonceGapFills(ctx context.Context, networkIDs []uuid.UUID, r
 		        LIMIT 1) AS proof ON TRUE
 		 WHERE fill.blockchain_id IN ? AND fill.status IN (?, ?)
 		 ORDER BY fill.created_at, fill.id
-		 LIMIT ?`, int64(reorgDepth), allowed, nonceGapFillRequested, nonceGapFillSigned,
+		 LIMIT ?`, int64(reorgDepth), allowed, nonceGapFillRequested, nonceGapFillSigned, //nolint:gosec // G115: NewWorkerWithConfig held it to MaxInt64
 		nonceGapFillBatch).Scan(&fills).Error; err != nil {
 		return nil, fmt.Errorf("find the requested EVM nonce gap fills: %w", err)
 	}

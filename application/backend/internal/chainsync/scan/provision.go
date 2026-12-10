@@ -193,7 +193,7 @@ func provisionOnce(
 func (p preparedProvision) boundary() ProvisionBoundary {
 	position, hash := p.position, p.anchor.Hash
 	if p.existingCheckpoint != nil {
-		position = int64(p.existingCheckpoint.anchor.Position)
+		position = int64(p.existingCheckpoint.anchor.Position) //nolint:gosec // G115: chain_blocks holds positions >= 0
 		hash = p.existingCheckpoint.anchor.Hash
 	}
 	return ProvisionBoundary{
@@ -258,7 +258,7 @@ func (s *Scanner[O]) prepareProvision(ctx context.Context, index int) (preparedP
 			return preparedProvision{}, fmt.Errorf("%w: existing checkpoint has no valid H/H+1 identity", ErrInvalidConfiguration)
 		}
 		// The stored anchor, not next_position-1, which may be an empty slot the scanner stepped past.
-		anchor := BlockHeader{Position: uint64(*checkpoint.AnchorPosition), Hash: *checkpoint.AnchorHash}
+		anchor := BlockHeader{Position: uint64(*checkpoint.AnchorPosition), Hash: *checkpoint.AnchorHash} //nolint:gosec // G115: chain_blocks holds positions >= 0
 		// A preflight checks the node's branch; a fork, empty slot or silent node is the scanner's to resolve.
 		if header, err := s.source.Header(ctx, anchor.Position); err == nil && header.Position == anchor.Position {
 			anchor.Hash = header.Hash

@@ -106,7 +106,7 @@ type TronNode interface {
 func Tron(node TronNode) depositrecon.Reader {
 	return windowed(func(ctx context.Context) (int64, error) {
 		head, err := node.SolidifiedHead(ctx)
-		return int64(head.Position), err
+		return int64(head.Position), err //nolint:gosec // G115: a Tron block number, a non-negative int64
 	}, treasuryreaders.TronBackendLagBlocks,
 		func(ctx context.Context, wallet depositrecon.Wallet, asset depositrecon.Asset) (*big.Int, error) {
 			if asset.Native {

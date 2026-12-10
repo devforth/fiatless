@@ -60,6 +60,9 @@ type fakeRPCError struct {
 
 func NewFakeEVMChain(t *testing.T, chainID int64, head uint64) *FakeEVMChain {
 	t.Helper()
+	if chainID <= 0 {
+		t.Fatalf("a fake EVM chain needs a positive chain ID, not %d", chainID)
+	}
 	return &FakeEVMChain{
 		t: t, chainID: chainID, head: head, finalizedLag: 2, retain: head + 1,
 		transactions: map[uint64]int{}, refusals: map[string]fakeRPCError{},
@@ -273,7 +276,7 @@ func (c *FakeEVMChain) answer(request fakeRequest, pruned bool) (any, *fakeRPCEr
 	}
 	switch request.Method {
 	case "eth_chainId":
-		return hexutil.EncodeUint64(uint64(c.chainID)), nil
+		return hexutil.EncodeUint64(uint64(c.chainID)), nil //nolint:gosec // G115: NewFakeEVMChain refused IDs below 1
 	case "eth_blockNumber":
 		return hexutil.EncodeUint64(c.head), nil
 	case "eth_getCode":
@@ -358,7 +361,7 @@ func (c *FakeEVMChain) block(position uint64, full bool) map[string]any {
 		transactions = append(transactions, map[string]any{
 			"hash": hash, "from": foreign, "to": foreign, "value": "0x1", "input": "0x", "type": "0x0",
 			"gas": "0x5208", "gasPrice": "0x7", "nonce": hexutil.EncodeUint64(uint64(index)),
-			"v": hexutil.EncodeUint64(uint64(c.chainID)*2 + 35), "r": "0x1", "s": "0x1",
+			"v": hexutil.EncodeUint64(uint64(c.chainID)*2 + 35), "r": "0x1", "s": "0x1", //nolint:gosec // G115: NewFakeEVMChain refused IDs below 1
 			"blockHash": header.Hash(), "blockNumber": hexutil.EncodeUint64(position),
 			"transactionIndex": hexutil.EncodeUint64(uint64(index)),
 		})

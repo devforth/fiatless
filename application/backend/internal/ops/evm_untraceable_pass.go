@@ -140,7 +140,7 @@ func PassUntraceable(
 	}
 	fmt.Fprintf(progress, "%s: tracing each transaction alone on the configured node, %d named untraced last\n",
 		passedRun(checkpoint.NextPosition, blocks), len(untraced))
-	envelopes, passes, err := source.TraceEachTransaction(ctx, uint64(checkpoint.NextPosition), blocks, untraced,
+	envelopes, passes, err := source.TraceEachTransaction(ctx, uint64(checkpoint.NextPosition), blocks, untraced, //nolint:gosec // G115: wedgedCheckpoint held it above 0
 		func(ctx context.Context, untraced bool, trace func(context.Context) error) error {
 			// An untraced transaction must fail inside the live scanner's run; the others may take a door's time.
 			bound := reanchorCallTimeout

@@ -129,7 +129,7 @@ func (w *SweepWorker) ProcessNext(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("read the XRPL network reserve: %w", err)
 	}
-	if reserve.FeeFloorDrops > uint64(w.config.FeeDrops) {
+	if reserve.FeeFloorDrops > uint64(w.config.FeeDrops) { //nolint:gosec // G115: checked() refused a fee below 1
 		return w.store.markWaiting(ctx, w.config.NetworkIDs, feeFloorHeldBackCode)
 	}
 	account, readErr := w.node.AccountState(ctx, treasury)

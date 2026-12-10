@@ -105,7 +105,7 @@ func (s *Store) dueSweeps(ctx context.Context, networkIDs []uuid.UUID, reorgDept
 		          AND lane.address = lower(withdrawal.source_address))`+
 		outbound.ClaimedKinds("withdrawal", true)+toppedUp+sweepFeeHoldable+`
 		 ORDER BY withdrawal.next_attempt_at, withdrawal.created_at, withdrawal.id
-		 LIMIT ?`, int64(reorgDepth), networkIDs, sweepReadBatch).Scan(&due).Error; err != nil {
+		 LIMIT ?`, int64(reorgDepth), networkIDs, sweepReadBatch).Scan(&due).Error; err != nil { //nolint:gosec // G115: NewWorkerWithConfig held it to MaxInt64
 		return nil, fmt.Errorf("look for a due EVM sweep: %w", err)
 	}
 	return due, nil

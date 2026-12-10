@@ -64,14 +64,15 @@ func (n *TronSolidity) SolidifiedHead(ctx context.Context) (scan.Head, error) {
 		return scan.Head{}, err
 	}
 	raw := block.GetBlockHeader().GetRawData()
-	if raw == nil || raw.GetNumber() < 0 {
+	number := raw.GetNumber()
+	if raw == nil || number < 0 {
 		return scan.Head{}, errors.New("the Tron solidity node returned no block")
 	}
 	hash, err := chainhash.Block(chainhash.Tron, hex.EncodeToString(block.GetBlockid()))
 	if err != nil {
 		return scan.Head{}, fmt.Errorf("the Tron solidified block's id: %w", err)
 	}
-	return scan.Head{Position: uint64(raw.GetNumber()), Hash: hash}, nil
+	return scan.Head{Position: uint64(number), Hash: hash}, nil
 }
 
 // Spendable from the balance history at block at, which must equal the solidified account's; unbound, the solidified
@@ -117,14 +118,15 @@ func (n *TronSolidity) Account(ctx context.Context, address string, at scan.Head
 	}
 	answer, err := n.wallet.GetAccountBalance(ctx, &core.AccountBalanceRequest{
 		AccountIdentifier: &core.AccountIdentifier{Address: owner.Bytes()},
-		BlockIdentifier:   &core.BlockBalanceTrace_BlockIdentifier{Hash: id, Number: int64(at.Position)},
+		BlockIdentifier:   &core.BlockBalanceTrace_BlockIdentifier{Hash: id, Number: int64(at.Position)}, //nolint:gosec // G115: SolidifiedHead's non-negative int64
 	})
 	if err != nil {
 		return unbound(fmt.Errorf("read the Tron balance at block %d: %w", at.Position, err))
 	}
 	named := answer.GetBlockIdentifier()
 	since, err := chainhash.Block(chainhash.Tron, hex.EncodeToString(named.GetHash()))
-	if err != nil || named.GetNumber() < 0 {
+	sinceNumber := named.GetNumber()
+	if err != nil || sinceNumber < 0 {
 		return TronAccount{}, fmt.Errorf("the Tron balance at block %d names no block: %v", at.Position, named)
 	}
 	if answer.GetBalance() != account.GetBalance() {
@@ -138,7 +140,7 @@ func (n *TronSolidity) Account(ctx context.Context, address string, at scan.Head
 	}
 	return TronAccount{
 		Spendable: big.NewInt(answer.GetBalance()), Staked: staked,
-		Since: scan.Head{Position: uint64(named.GetNumber()), Hash: since},
+		Since: scan.Head{Position: uint64(sinceNumber), Hash: since},
 	}, nil
 }
 

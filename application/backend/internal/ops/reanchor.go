@@ -186,7 +186,7 @@ func Reanchor(ctx context.Context, db *gorm.DB, open ReanchorNodeOpener, request
 	if err != nil {
 		return result, err
 	}
-	tip, err := header(ctx, archive, uint64(start-1))
+	tip, err := header(ctx, archive, uint64(start-1)) //nolint:gosec // G115: wedgedCheckpoint held start above 0
 	if err != nil {
 		return result, fmt.Errorf("read block %d, the last the scanner holds, on the archive endpoint: %s; "+
 			"nothing was written", start-1, nodeAnswer(err))
@@ -321,7 +321,7 @@ func checkAnchor(
 	if onConfigured.Time > math.MaxInt64 {
 		return nil, fmt.Errorf("the anchor's timestamp %d is past any time the scanner stores", onConfigured.Time)
 	}
-	result.Anchor, result.AnchorHash = int64(anchor), onConfigured.Hash().Hex()
+	result.Anchor, result.AnchorHash = int64(anchor), onConfigured.Hash().Hex() //nolint:gosec // G115: at most the head, checked above
 	result.AnchorParent = onConfigured.ParentHash.Hex()
 	result.AnchorTime = time.Unix(int64(onConfigured.Time), 0).UTC()
 	return onConfigured, nil
@@ -456,7 +456,7 @@ func logControl(ctx context.Context, db *gorm.DB, archive reanchorNode, blockcha
 			"bind the logs", nil
 	}
 	for _, party := range recorded {
-		query := transferQuery(uint64(party.Position), uint64(party.Position),
+		query := transferQuery(uint64(party.Position), uint64(party.Position), //nolint:gosec // G115: chain_events holds positions >= 0
 			[]common.Address{common.HexToAddress(party.Contract)}, []common.Address{common.HexToAddress(party.Address)},
 			party.Received)
 		logs, err := retried(ctx, func(ctx context.Context) ([]types.Log, error) { return archive.FilterLogs(ctx, query) })
@@ -465,6 +465,7 @@ func logControl(ctx context.Context, db *gorm.DB, archive reanchorNode, blockcha
 				"with topic filters; nothing was written", ErrLogControlFailed, party.Position, nodeAnswer(err))
 		}
 		if !slices.ContainsFunc(logs, func(log types.Log) bool {
+			//nolint:gosec // G115: a wrapped index is negative and matches no stored one
 			return strings.EqualFold(log.BlockHash.Hex(), party.BlockHash) && int64(log.Index) == party.LogIndex &&
 				strings.EqualFold(log.Address.Hex(), party.Contract)
 		}) {
@@ -487,11 +488,11 @@ func gapTransfers(
 		contracts = append(contracts, common.HexToAddress(token.Contract))
 	}
 	var hits []string
-	calls, spans, last := 0, 0, uint64(anchor)
+	calls, spans, last := 0, 0, uint64(anchor) //nolint:gosec // G115: anchor >= start >= 1
 	if anchor < start {
 		return nil, 0, nil
 	}
-	for from := uint64(start); ; {
+	for from := uint64(start); ; { //nolint:gosec // G115: wedgedCheckpoint held start above 0
 		to := last
 		if span-1 < last-from {
 			to = from + span - 1
@@ -570,8 +571,8 @@ func writeReanchor(
 		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
 		       updated_at = clock_timestamp()
 		 WHERE id = ? AND version = ? AND halted_at IS NULL
-	`, result.Anchor+1, block.ID, result.AnchorHash, int64(result.Observed), result.observedHash,
-		int64(result.Finalized), result.finalizedHash, int64(result.Observed)-result.Anchor,
+	`, result.Anchor+1, block.ID, result.AnchorHash, int64(result.Observed), result.observedHash, //nolint:gosec // G115: checkAnchor held it to MaxInt64
+		int64(result.Finalized), result.finalizedHash, int64(result.Observed)-result.Anchor, //nolint:gosec // G115: checkAnchor held both to MaxInt64
 		checkpoint.ID, checkpoint.Version)
 	if moved.Error != nil {
 		return fmt.Errorf("move checkpoint %s: %w; nothing was written, run it again", checkpoint.ID, moved.Error)

@@ -111,7 +111,7 @@ func (n *NodeRPC) DestinationAccountRent(
 		return 0, false, err
 	}
 	// The ATA program transfers only the shortfall: create_pda_account tops up what the address already holds.
-	return int64(minimum - min(funded, minimum)), true, nil
+	return int64(minimum - min(funded, minimum)), true, nil //nolint:gosec // G115: rentExempt held it to maxRentLamports
 }
 
 // A token account, or any account holding data, given as a payout's owner derives a nested account only its

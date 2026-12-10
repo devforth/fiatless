@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -136,6 +137,9 @@ func (s *RPCSource) served(position uint64) (scan.BlockEnvelope[Observation], bo
 func (s *RPCSource) cheapRange(
 	ctx context.Context, from, span uint64, head bool,
 ) ([]scan.BlockEnvelope[Observation], error) {
+	if span > RangeBlocks || from > math.MaxInt64-RangeBlocks {
+		return nil, fmt.Errorf("Tron blocks from %d exceed the node range", from)
+	}
 	blocks, err := s.cheap.Ranges.GetBlockRange(ctx, int64(from), int64(from+span))
 	if err != nil {
 		return nil, namedIfTooLarge(fmt.Errorf("read Tron blocks [%d, %d): %w", from, from+span, err))
@@ -185,7 +189,7 @@ func (s *RPCSource) cheapLogs(
 ) (map[string][]jsonrpc.Log, int64, error) {
 	last := headers[len(headers)-1].Position
 	if len(watched.Contracts) == 0 {
-		return nil, int64(last), nil
+		return nil, int64(last), nil //nolint:gosec // G115: cheapRange kept the range within int64
 	}
 	if s.cheap.Logs == nil {
 		return nil, 0, &scan.ReadFailure{Reason: NodeLogsUnconfigured, Err: fmt.Errorf("the Tron node's plan serves "+
@@ -214,7 +218,7 @@ func (s *RPCSource) cheapLogs(
 		}
 	}
 	byTransaction := map[string][]jsonrpc.Log{}
-	reach := int64(from) - 1
+	reach := int64(from) - 1 //nolint:gosec // G115: cheapRange kept the range within int64
 	for _, log := range logs {
 		number, numberErr := log.Number()
 		blockHash, hashErr := chainhash.Block(chainhash.Tron, log.BlockHash)
@@ -233,7 +237,7 @@ func (s *RPCSource) cheapLogs(
 				from, last, log.TransactionHash, log.BlockNumber, log.BlockHash)}
 		}
 		byTransaction[txID] = append(byTransaction[txID], log)
-		reach = max(reach, int64(number))
+		reach = max(reach, int64(number)) //nolint:gosec // G115: matched held it within the range
 	}
 	return byTransaction, reach, nil
 }
@@ -268,7 +272,8 @@ func (s *RPCSource) cheapObserve(
 		// Not included: no readable payer, and only its own info says whether it charged one.
 		wanted[txID] = !include || sender || recipient || logNamesWatched(logged[txID], watched)
 		own[txID] = sender
-		if wanted[txID] || int64(header.Position) > logsReach && slices.Contains(watched.Contracts, derefAddress(candidate.To)) {
+		past := int64(header.Position) > logsReach //nolint:gosec // G115: cheapRange kept the range within int64
+		if wanted[txID] || past && slices.Contains(watched.Contracts, derefAddress(candidate.To)) {
 			read = append(read, txID)
 		}
 	}
@@ -284,7 +289,7 @@ func (s *RPCSource) cheapObserve(
 			return scan.BlockEnvelope[Observation]{}, err
 		}
 		// java-tron cuts eth_getLogs at its own head with no error: a transfer past the answer's last block shows it.
-		if int64(header.Position) > logsReach && logsAListedTransfer(info, watched.Contracts) {
+		if int64(header.Position) > logsReach && logsAListedTransfer(info, watched.Contracts) { //nolint:gosec // G115: cheapRange kept the range within int64
 			return scan.BlockEnvelope[Observation]{}, &scan.ReadFailure{Reason: NodeLogsBehind, Err: fmt.Errorf(
 				"Tron block %d holds a transfer of a listed token in transaction %s that the JSON-RPC logs answer, "+
 					"which stopped at block %d, does not: the JSON-RPC node is behind the gRPC one; the scanner reads "+
@@ -316,7 +321,7 @@ func (s *RPCSource) infoByID(
 	if hex.EncodeToString(info.GetId()) != txID {
 		return nil, fmt.Errorf("Tron block %d transaction %s %w", header.Position, txID, errInfoMissing)
 	}
-	if info.GetBlockNumber() != int64(header.Position) {
+	if info.GetBlockNumber() != int64(header.Position) { //nolint:gosec // G115: cheapRange kept the range within int64
 		return nil, fmt.Errorf("Tron node placed transaction %s in block %d, and the range read lists it in block %d: "+
 			"the node answers from another fork; the scanner reads the block again", txID, info.GetBlockNumber(),
 			header.Position)

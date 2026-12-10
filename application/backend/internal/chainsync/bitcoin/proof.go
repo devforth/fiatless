@@ -87,7 +87,7 @@ func workFloor(params *chaincfg.Params, height uint64) *big.Int {
 	if params.Net != wire.MainNet {
 		return nil
 	}
-	interval := uint64(params.TargetTimespan / params.TargetTimePerBlock)
+	interval := uint64(params.TargetTimespan / params.TargetTimePerBlock) //nolint:gosec // G115: chaincfg's 2016 blocks
 	from, at := uint64(checkpointHeight)/interval, height/interval
 	shift := 2 * (max(from, at) - min(from, at))
 	if at < from {
@@ -117,7 +117,7 @@ func meetsFloor(params *chaincfg.Params, height uint64, header wire.BlockHeader)
 
 // Work can drop only at a retarget, by at most the network's factor.
 func followsParent(params *chaincfg.Params, height uint64, bits, parentBits uint32) error {
-	interval := uint64(params.TargetTimespan / params.TargetTimePerBlock)
+	interval := uint64(params.TargetTimespan / params.TargetTimePerBlock) //nolint:gosec // G115: chaincfg's 2016 blocks
 	if params.PoWNoRetargeting || height%interval != 0 {
 		if bits != parentBits {
 			return fmt.Errorf("its bits %08x differ from its parent's %08x inside a retarget period", bits, parentBits)
@@ -186,8 +186,8 @@ func countsFit(raw []byte) bool {
 	reader := bytes.NewReader(raw)
 	fits := true
 	skip := func(size uint64) {
-		if fits = fits && size <= uint64(reader.Len()); fits {
-			_, _ = reader.Seek(int64(size), io.SeekCurrent)
+		if fits = fits && size <= uint64(reader.Len()); fits { //nolint:gosec // G115: a length is never negative
+			_, _ = reader.Seek(int64(size), io.SeekCurrent) //nolint:gosec // G115: at most reader.Len()
 		}
 	}
 	count := func(least uint64) uint64 {
@@ -195,7 +195,7 @@ func countsFit(raw []byte) bool {
 			return 0
 		}
 		n, err := wire.ReadVarInt(reader, 0)
-		if fits = err == nil && n <= uint64(reader.Len())/least; !fits {
+		if fits = err == nil && n <= uint64(reader.Len())/least; !fits { //nolint:gosec // G115: a length is never negative
 			return 0
 		}
 		return n

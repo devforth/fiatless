@@ -285,7 +285,7 @@ func (s *Store) PrepareSignedTransaction(
 			return outbound.Signed{}, errors.New("invalid durable Solana withdrawal principal")
 		}
 		fee, err := ledger.ExactAmountFromAtomic(
-			big.NewInt(request.FeeLamports), uint32(execution.NativeDecimals))
+			big.NewInt(request.FeeLamports), uint32(execution.NativeDecimals)) //nolint:gosec // G115: chain_assets holds 0..255
 		if err != nil || fee.IsZero() {
 			return outbound.Signed{}, errors.New("invalid durable Solana network fee")
 		}
@@ -306,7 +306,7 @@ func (s *Store) PrepareSignedTransaction(
 		if plan.CreateDestinationAccount {
 			rentLamports = request.DestinationAccountRentLamports
 			rent, err := ledger.ExactAmountFromAtomic(
-				big.NewInt(rentLamports), uint32(execution.NativeDecimals))
+				big.NewInt(rentLamports), uint32(execution.NativeDecimals)) //nolint:gosec // G115: chain_assets holds 0..255
 			if err != nil || rent.IsZero() {
 				return outbound.Signed{}, errors.New("invalid durable Solana account rent")
 			}
@@ -368,7 +368,7 @@ func transferPlan(
 		return TransferPlan{}, fmt.Errorf("%w: %v", ErrSigningFailed, err)
 	}
 	plan.Mint = execution.Mint
-	plan.Decimals = uint8(execution.AssetDecimals)
+	plan.Decimals = uint8(execution.AssetDecimals) //nolint:gosec // G115: execution refused a mint's outside 0..255
 	plan.SourceTokenAccount = source
 	plan.DestinationTokenAccount = destination
 	plan.CreateDestinationAccount = request.DestinationAccountRentLamports > 0

@@ -521,7 +521,7 @@ func (s *RPCSource) readTransactions(
 			case result.err != nil:
 				first = result.err
 			default:
-				_, first = s.recoverRead(at, int(result.observation.TransactionIndex),
+				_, first = s.recoverRead(at, int(result.observation.TransactionIndex), //nolint:gosec // G115: the counter it came from
 					func() string { return result.observation.Signature }, func() (bool, error) {
 						if err := visit(result.observation); err != nil {
 							return false, settled{err}
@@ -631,7 +631,7 @@ func (s *RPCSource) decodeTransaction(raw json.RawMessage, at blockRef, index in
 				at.position, at.blockhash, index,
 				signatureOrNone(signature), err)}}
 	}
-	observation, err := observationOf(at, uint64(index), signature, keys, entry.Meta)
+	observation, err := observationOf(at, uint64(index), signature, keys, entry.Meta) //nolint:gosec // G115: a counter from 0
 	if err != nil {
 		return Observation{}, false, settled{fmt.Errorf("Solana slot %d transaction %d: %w", at.position, index, err)}
 	}

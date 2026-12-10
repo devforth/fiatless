@@ -468,7 +468,7 @@ func recordBitcoinCustody(ctx context.Context, db *gorm.DB, blockchainID uuid.UU
 		  JOIN chain_blocks AS block
 		    ON block.blockchain_id = settled.blockchain_id AND block.position = settled.position
 		   AND block.status = 'canonical'
-		 WHERE settled.position >= 0`, int64(reorgDepth)+1, blockchainID, blockchainID).Scan(&rows).Error; err != nil {
+		 WHERE settled.position >= 0`, int64(reorgDepth)+1, blockchainID, blockchainID).Scan(&rows).Error; err != nil { //nolint:gosec // G115: a runtime's validated depth, at most 100000
 		return fmt.Errorf("read the Bitcoin treasury's recorded custody: %w", err)
 	}
 	for _, row := range rows {

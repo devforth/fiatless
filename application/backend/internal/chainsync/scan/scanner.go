@@ -191,7 +191,8 @@ func NewScanner[O any](db *gorm.DB, source Source[O], decoder Decoder[O], writer
 		config.AllowlistRevision <= 0 || config.Owner == "" || len(config.Owner) > 255 ||
 		config.Provider == "" || len(config.Provider) > 100 || config.LeaseDuration < time.Millisecond ||
 		config.CleanupTimeout < time.Millisecond || config.CleanupTimeout >= config.LeaseDuration ||
-		config.MaxReorgDepth == 0 || config.HeadsReuse < 0 || config.HeadsReuse > MaximumHeadsReuse ||
+		config.MaxReorgDepth == 0 || config.MaxReorgDepth > math.MaxInt64 ||
+		config.HeadsReuse < 0 || config.HeadsReuse > MaximumHeadsReuse ||
 		config.PrefetchDepth < 0 || config.PrefetchDepth > MaximumPrefetchDepth ||
 		(config.AddressMode != canonical.AddressExact && config.AddressMode != canonical.AddressCaseInsensitive) {
 		return nil, ErrInvalidConfiguration
@@ -380,7 +381,7 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 	position := lease.NextPosition
 	ctx, cancelRead := s.readContext(ctx, claimed)
 	defer cancelRead()
-	block, err := s.readBlock(ctx, uint64(position), heads)
+	block, err := s.readBlock(ctx, uint64(position), heads) //nolint:gosec // G115: validateCheckpoint held it above 0
 	if errors.Is(err, ErrNoBlockAtPosition) {
 		// No block row and last_block_hash untouched: the next real block's parent is the last real block.
 		return s.commitSkippedPosition(ctx, lease, heads, position)
@@ -389,7 +390,7 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 		return Result{}, s.fail(ctx, lease, readFailureCode(err), err)
 	}
 	header := block.header
-	if header.Position != uint64(position) {
+	if header.Position != uint64(position) { //nolint:gosec // G115: validateCheckpoint held it above 0
 		return Result{}, s.halt(ctx, lease, heads, "node_block_position_mismatch", errors.New("node block position differs from checkpoint"))
 	}
 	if lease.LastBlockHash == nil || header.ParentHash != *lease.LastBlockHash {
@@ -398,7 +399,7 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 	if err := s.followsParent(ctx, lease, header); err != nil {
 		return Result{}, s.fail(ctx, lease, readFailureCode(err), err)
 	}
-	if uint64(position) == heads.Observed.Position && header.Hash != heads.Observed.Hash {
+	if header.Position == heads.Observed.Position && header.Hash != heads.Observed.Hash {
 		// An RPC pool answers Heads and Block a block apart: a stale tip, not a fork. Retry.
 		return Result{}, s.fail(ctx, lease, "node_head_hash_mismatch", errors.New("node block hash differs from observed head hash"))
 	}
@@ -465,7 +466,7 @@ const NodeHeadBelowCheckpoint = "node_head_below_checkpoint"
 // block, or at a position Retention pruned (it keeps the oldest block), the node is only behind.
 func (s *Scanner[O]) nodeLostTheChain(ctx context.Context, last int64, head Head) (bool, error) {
 	position, err := persistentPosition(head.Position)
-	if err != nil || last-position <= int64(s.config.MaxReorgDepth) {
+	if err != nil || last-position <= int64(s.config.MaxReorgDepth) { //nolint:gosec // G115: NewScanner refused one past MaxInt64
 		return false, err
 	}
 	var committed struct {
@@ -550,7 +551,8 @@ func (s *Scanner[O]) stepHeads(ctx context.Context, next int64) (Heads, error) {
 		s.headsMu.Lock()
 		heads, at := s.heads, s.headsAt
 		s.headsMu.Unlock()
-		if !at.IsZero() && time.Since(at) < s.config.HeadsReuse && uint64(next) < heads.Observed.Position {
+		reusable := uint64(next) < heads.Observed.Position //nolint:gosec // G115: validateCheckpoint held next above 0
+		if !at.IsZero() && time.Since(at) < s.config.HeadsReuse && reusable {
 			return heads, nil
 		}
 	}
@@ -666,7 +668,7 @@ func (s *Scanner[O]) commitSkippedPosition(
 		return Result{}, s.halt(ctx, lease, heads, "skip_without_anchor",
 			errors.New("cannot skip a position before any block anchors the checkpoint"))
 	}
-	lag := int64(heads.Observed.Position) - position
+	lag := int64(heads.Observed.Position) - position //nolint:gosec // G115: validateHeads held it to MaxInt64
 	if lag < 0 {
 		lag = 0
 	}
@@ -746,7 +748,7 @@ func (s *Scanner[O]) commitBlock(
 			return err
 		}
 		next := position + 1
-		lag := int64(heads.Observed.Position) - position
+		lag := int64(heads.Observed.Position) - position //nolint:gosec // G115: validateHeads held it to MaxInt64
 		return updateCheckpointSuccess(tx, lease, heads, next, block.ID, header.Hash, lag)
 	})
 	if conflict != nil {
@@ -976,7 +978,7 @@ func (s *Scanner[O]) findCommonAncestor(
 
 		nodeHash := nodeHashAtTip
 		if depth != 0 {
-			header, err := s.source.Header(ctx, uint64(stored.Position))
+			header, err := s.source.Header(ctx, uint64(stored.Position)) //nolint:gosec // G115: chain_blocks holds positions >= 0
 			if errors.Is(err, ErrNoBlockAtPosition) {
 				// At confirmed commitment a Solana slot can lose its block: a disagreement, keep descending.
 				continue
@@ -1022,7 +1024,7 @@ func (s *Scanner[O]) rewind(
 			Order("position DESC").Find(&blocks).Error; err != nil {
 			return err
 		}
-		if len(blocks) != int(depth) {
+		if uint64(len(blocks)) != depth {
 			return &fatalReorgError{reason: "canonical_reorg_range_changed"}
 		}
 		// Continuity is checked by parent hash, not position: skipped slots look discontinuous.
@@ -1142,7 +1144,7 @@ func (s *Scanner[O]) rewind(
 			}
 		}
 
-		lag := int64(heads.Observed.Position) - ancestor.Position
+		lag := int64(heads.Observed.Position) - ancestor.Position //nolint:gosec // G115: validateHeads held it to MaxInt64
 		return updateCheckpointSuccess(tx, lease, heads, ancestor.Position+1, ancestor.ID, ancestor.BlockHash, lag)
 	})
 }

@@ -153,7 +153,7 @@ func requireCountAboveDepth(db *gorm.DB, blockchainID uuid.UUID, config Config) 
 		  JOIN confirmation_policies AS policy ON policy.id = head.policy_id
 		 WHERE head.blockchain_id = ?`, blockchainID).Row().Scan(&stored)
 	if errors.Is(err, sql.ErrNoRows) {
-		if config.MaxReorgDepth >= uint64(config.RequiredConfirmations) {
+		if config.MaxReorgDepth >= uint64(config.RequiredConfirmations) { //nolint:gosec // G115: New held it to 1..10000
 			return fmt.Errorf(
 				"BITCOIN_CANONICAL_MAX_REORG_DEPTH %d must be below BITCOIN_CANONICAL_CONFIRMATIONS %d: lower the "+
 					"depth, or raise the count, and recreate the api with the new environment",
@@ -164,7 +164,7 @@ func requireCountAboveDepth(db *gorm.DB, blockchainID uuid.UUID, config Config) 
 	if err != nil {
 		return fmt.Errorf("read the Bitcoin network's confirmation policy: %w", err)
 	}
-	if int64(config.MaxReorgDepth) >= stored.Int64 {
+	if int64(config.MaxReorgDepth) >= stored.Int64 { //nolint:gosec // G115: New held it to 1..100000
 		return fmt.Errorf(
 			"BITCOIN_CANONICAL_MAX_REORG_DEPTH %d must be below the %d confirmations the network's confirmation "+
 				"policy requires (BITCOIN_CANONICAL_CONFIRMATIONS seeds only a new network's policy): lower the depth, "+

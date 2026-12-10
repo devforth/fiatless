@@ -263,7 +263,7 @@ func settleHolds(
 		}
 		if hold.Purpose == "network_fee" {
 			role = models.LedgerPostingRoleNetworkFee
-			paid, err := ledger.ExactAmountFromAtomic(big.NewInt(feeSat), uint32(hold.Decimals))
+			paid, err := ledger.ExactAmountFromAtomic(big.NewInt(feeSat), uint32(hold.Decimals)) //nolint:gosec // G115: chain_assets holds 0..255
 			if err != nil {
 				return fmt.Errorf("scale the settled Bitcoin fee: %w", err)
 			}

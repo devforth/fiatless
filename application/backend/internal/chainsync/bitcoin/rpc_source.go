@@ -164,7 +164,7 @@ func (s *RPCSource) Block(
 	var txids []btchash.Hash
 	err = s.rpc.StreamBlock(ctx, nodeHash, func(stream *httpclient.JSONStream) error {
 		var raw rpcHeader
-		count, hexRead := 0, 0
+		count, hexRead := uint64(0), 0
 		err := stream.Fields(func(key string) error {
 			switch key {
 			case "hash":
@@ -208,7 +208,7 @@ func (s *RPCSource) Block(
 					if hexRead += len(transaction.Hex); hexRead > maxTransactionHex {
 						return tooLarge(position, fmt.Errorf("more than %d hex characters of transactions", maxTransactionHex))
 					}
-					observation, err := observationOf(read, uint64(count-1), transaction)
+					observation, err := observationOf(read, count-1, transaction)
 					if err != nil {
 						return err
 					}

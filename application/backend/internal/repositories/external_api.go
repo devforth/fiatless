@@ -2100,7 +2100,7 @@ func validateAboveDust(amount ledger.ExactAmount, decimals *int, script []byte) 
 	if script == nil || decimals == nil {
 		return nil
 	}
-	atomic, err := amount.AtomicUnits(uint32(*decimals))
+	atomic, err := amount.AtomicUnits(uint32(*decimals)) //nolint:gosec // G115: validateAssetAmount held it to 0..255
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrAmountPrecision, err)
 	}
@@ -2113,7 +2113,7 @@ func validateAboveDust(amount ledger.ExactAmount, decimals *int, script []byte) 
 func validateAssetAmount(amount ledger.ExactAmount, model ledger.AmountModel, decimals *int, maxAtomic *big.Int) error {
 	switch model {
 	case ledger.AmountModelAtomicInteger:
-		if decimals == nil || *decimals < 0 {
+		if decimals == nil || *decimals < 0 || *decimals > 255 {
 			return fmt.Errorf("%w: missing atomic decimals", ErrAmountPrecision)
 		}
 		atomic, err := amount.AtomicUnits(uint32(*decimals))

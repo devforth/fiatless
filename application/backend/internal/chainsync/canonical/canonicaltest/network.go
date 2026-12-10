@@ -121,7 +121,7 @@ func (network Network) SeedWallet(
 	// One custody root per network: a root per wallet would model a rotated seed, which the schema forbids.
 	var root struct {
 		MetaID uuid.UUID `gorm:"column:id"`
-		Next   int       `gorm:"column:next_index"`
+		Next   uint32    `gorm:"column:next_index"`
 	}
 	if err := network.DB.Raw(`
 		SELECT meta.id,
@@ -138,7 +138,7 @@ func (network Network) SeedWallet(
 	}
 	walletID := uuid.New()
 	if err := network.DB.Omit(clause.Associations).Create(&models.Wallet{
-		ID: walletID, Address: address, MetaID: root.MetaID, DerivationIndex: uint32(root.Next),
+		ID: walletID, Address: address, MetaID: root.MetaID, DerivationIndex: root.Next,
 		DerivationPath: fmt.Sprintf("m/44'/60'/0'/0/%d", root.Next),
 		CreatedAt:      now, UpdatedAt: now,
 	}).Error; err != nil {

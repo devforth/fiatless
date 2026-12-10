@@ -552,7 +552,7 @@ func ProveOutOfBandNonceSpent(
 			 WHERE id = ? AND blockchain_id = ? AND position = ? AND block_hash = ? AND status = 'canonical'
 			   AND position <= evm_nonce_proof_position(blockchain_id, ?::bigint))`,
 		spent.BlockID, blockchainID, spent.BlockPosition, spent.BlockHash,
-		int64(spent.ReorgDepth)).Scan(&eligible).Error; err != nil {
+		int64(spent.ReorgDepth)).Scan(&eligible).Error; err != nil { //nolint:gosec // G115: NewWorkerWithConfig held it to MaxInt64
 		return fmt.Errorf("check the EVM nonce proof block: %w", err)
 	}
 	if !eligible {

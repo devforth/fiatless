@@ -353,7 +353,7 @@ func (a *Adapter) importHeights(
 
 		// Only this wallet's transactions are kept while the block streams by.
 		var kept []scan.DecodedTransaction
-		header, err := a.blocks.Block(ctx, uint64(height), func(observation chainbitcoin.Observation) error {
+		header, err := a.blocks.Block(ctx, uint64(height), func(observation chainbitcoin.Observation) error { //nolint:gosec // G115: consume refused heights below 1
 			decoded, decodeErr := a.decoder.Decode(observation)
 			if decodeErr != nil {
 				// A stranger's malformed transaction is skipped; one naming this wallet fails the job.

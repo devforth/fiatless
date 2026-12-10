@@ -158,7 +158,7 @@ func requireBitcoinCountAboveDepth(ctx context.Context, tx *gorm.DB, blockchainI
 	if err != nil {
 		return apperr.E(apperr.Internal, "could not read the Bitcoin reorg depth", err)
 	}
-	if uint64(required) <= depth {
+	if uint64(required) <= depth { //nolint:gosec // G115: the door held it to 1..1000
 		return apperr.E(apperr.Invalid, fmt.Sprintf(
 			"a Bitcoin network must require more than BITCOIN_CANONICAL_MAX_REORG_DEPTH (%d) confirmations: "+
 				"a reorg that deep takes back coins already counted as confirmed", depth), nil)

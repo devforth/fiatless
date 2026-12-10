@@ -50,7 +50,7 @@ func (a *Adapter) importCandidates(
 			return nil, nil, err
 		}
 		// On a fork the transaction may have failed and moved nothing, so its block is fenced even when skipped.
-		read = append(read, canonical.BlockReference{Position: int64(decoded.BlockNumber), Hash: decoded.BlockHash})
+		read = append(read, canonical.BlockReference{Position: int64(decoded.BlockNumber), Hash: decoded.BlockHash}) //nolint:gosec // G115: canonicalEvidence held it to the boundary
 		if len(decoded.Events) == 0 || !touchesAddress(decoded, wallet) {
 			continue
 		}
@@ -81,12 +81,12 @@ func (a *Adapter) canonicalEvidence(
 			"history_evm_malformed_observation", fmt.Errorf(
 				"canonical node returned transaction %s for requested %s", observation.TxHash, hash))
 	}
-	if observation.BlockNumber > uint64(boundary.Position) {
+	if observation.BlockNumber > uint64(boundary.Position) { //nolint:gosec // G115: ParseBoundary refused it below 0
 		return chainevm.CanonicalTransactionEvidence{}, historybackfill.PermanentFailure(
 			"history_evm_conflicting_observation", fmt.Errorf(
 				"provider returned block %d outside frozen boundary %d", observation.BlockNumber, boundary.Position))
 	}
-	if err := withinBoundary(int64(observation.BlockNumber), observation.BlockHash, boundary); err != nil {
+	if err := withinBoundary(int64(observation.BlockNumber), observation.BlockHash, boundary); err != nil { //nolint:gosec // G115: at most the boundary, above
 		return chainevm.CanonicalTransactionEvidence{}, historybackfill.PermanentFailure(
 			"history_evm_conflicting_observation", err)
 	}

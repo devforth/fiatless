@@ -42,7 +42,7 @@ func WindowStart(tx *gorm.DB, blockchainID uuid.UUID, nodeLedger uint32) (uint32
 	if scanned < 0 || int64(nodeLedger) > scanned+MaxLedgerLead {
 		return 0, fmt.Errorf("%w: the node's is %d and the scanner's %d", ErrLedgerAheadOfScanner, nodeLedger, scanned)
 	}
-	return uint32(max(int64(nodeLedger), scanned)), nil
+	return uint32(max(int64(nodeLedger), scanned)), nil //nolint:gosec // G115: both within 0..MaxUint32, checked above
 }
 
 // Built field by field, not autofilled: recovery must decide against exactly what was signed.
@@ -106,7 +106,7 @@ func (s *Store) PrepareSignedTransaction(
 			return outbound.Signed{}, err
 		}
 		fee, err := ledger.ExactAmountFromAtomic(
-			big.NewInt(request.FeeDrops), uint32(execution.NativeDecimals))
+			big.NewInt(request.FeeDrops), uint32(execution.NativeDecimals)) //nolint:gosec // G115: chain_assets holds 0..255
 		if err != nil || fee.IsZero() {
 			return outbound.Signed{}, errors.New("invalid durable XRPL network fee")
 		}

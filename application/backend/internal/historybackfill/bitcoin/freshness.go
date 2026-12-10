@@ -46,7 +46,7 @@ func (f *Freshness) Fresh(ctx context.Context, address string, floor int64) erro
 	if err != nil {
 		return historybackfill.ProbeUnavailable(ctx, "history_bitcoin", err)
 	}
-	ours, err := f.node.BlockHash(ctx, uint64(floor))
+	ours, err := f.node.BlockHash(ctx, uint64(floor)) //nolint:gosec // G115: every floor is 0 or more
 	if err != nil {
 		return historybackfill.ProbeUnavailable(ctx, "history_bitcoin", err)
 	}

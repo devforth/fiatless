@@ -285,7 +285,7 @@ func (a *Adapter) importLedgers(
 
 		// Only this wallet's transactions are kept while the ledger streams by.
 		var kept []scan.DecodedTransaction
-		header, err := a.ledgers.Block(ctx, uint64(position), func(observation chainxrpl.Observation) error {
+		header, err := a.ledgers.Block(ctx, uint64(position), func(observation chainxrpl.Observation) error { //nolint:gosec // G115: the page kept ledgers above 0
 			decoded, decodeErr := a.decoder.Decode(observation)
 			if decodeErr != nil {
 				// A stranger's malformed transaction is skipped; one naming this wallet fails the job.

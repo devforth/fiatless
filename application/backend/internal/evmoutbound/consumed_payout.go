@@ -73,7 +73,7 @@ func (s *Store) consumedPayoutCandidates(
 		   )
 		 ORDER BY random()
 		 LIMIT ?
-	`, int64(reorgDepth), allowed, consumedPayoutCode, evictedPayoutBatch).
+	`, int64(reorgDepth), allowed, consumedPayoutCode, evictedPayoutBatch). //nolint:gosec // G115: NewWorkerWithConfig held it to MaxInt64
 		Scan(&payouts).Error; err != nil {
 		return nil, fmt.Errorf("find signed EVM withdrawals a consumed nonce may end: %w", err)
 	}

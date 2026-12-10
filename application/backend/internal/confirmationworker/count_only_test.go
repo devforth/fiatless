@@ -1,6 +1,7 @@
 package confirmationworker
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -27,5 +28,20 @@ func TestACountSnapshotConfirmsAtItsDepth(t *testing.T) {
 			t.Fatalf("a count of %d processed through %d: confirmed %t, state %v, %v; want %s",
 				required, step.processed, confirmed, updates["state"], err, step.state)
 		}
+	}
+}
+
+// A required position past int64 is written as none, which the schema refuses, and never wraps negative.
+func TestARequiredPositionPastInt64IsNotWritten(t *testing.T) {
+	t.Parallel()
+	inclusion, required := int64(math.MaxInt64-1), int64(6)
+	now := time.Now().UTC()
+	snapshot := &models.ChainTransaction{InclusionPosition: &inclusion, RequiredConfirmationCount: &required}
+	updates, _, err := confirmationUpdates(snapshot, checkpointSnapshot{NodeHeadsObservedAt: now}, inclusion-1, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if position, _ := updates["required_position"].(*int64); position != nil {
+		t.Fatalf("required position %d; want none: %d plus %d confirmations passes int64", *position, inclusion, required)
 	}
 }

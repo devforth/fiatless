@@ -108,7 +108,7 @@ func (t rpcTransaction) node(blockHash common.Hash, position uint64, index int) 
 	if t.BlockNumber != nil && (!t.BlockNumber.ToInt().IsUint64() || t.BlockNumber.ToInt().Uint64() != position) {
 		return nodeTransaction{}, fmt.Errorf("transaction %s names block number %s", t.Hash.Hex(), t.BlockNumber.ToInt())
 	}
-	if t.TransactionIndex != nil && uint64(*t.TransactionIndex) != uint64(index) {
+	if t.TransactionIndex != nil && uint64(*t.TransactionIndex) != uint64(index) { //nolint:gosec // G115: a slice index
 		return nodeTransaction{}, fmt.Errorf("transaction %s reports index %d at position %d", t.Hash.Hex(), uint64(*t.TransactionIndex), index)
 	}
 	converted := nodeTransaction{

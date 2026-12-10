@@ -196,7 +196,7 @@ func (s *RPCSource) block(
 		return scan.BlockEnvelope[Observation]{}, err
 	}
 
-	infos, err := s.rpc.GetTransactionInfoByBlockNum(ctx, int64(position))
+	infos, err := s.rpc.GetTransactionInfoByBlockNum(ctx, int64(position)) //nolint:gosec // G115: blockAt refused one past MaxInt64
 	if err != nil {
 		if refusal, ok := credits.ParseRefusal(err); ok && refusal.SettlesCheap(credits.BlockInfosCredits) {
 			return scan.BlockEnvelope[Observation]{}, &scan.ReadFailure{Reason: NodePlanLimited, Err: fmt.Errorf(

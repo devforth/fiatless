@@ -121,7 +121,7 @@ func (p *prefetcher) scheduleLocked(ctx context.Context, served uint64) {
 		p.generation, p.cancel = context.WithCancel(
 			httpclient.WithBackgroundPriority(context.WithoutCancel(ctx)))
 	}
-	for position := served + 1; position <= served+uint64(p.depth); position++ {
+	for position := served + 1; position <= served+uint64(p.depth); position++ { //nolint:gosec // G115: NewScanner held depth to 1..64
 		if p.head > 0 && position > p.head {
 			break
 		}

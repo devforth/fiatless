@@ -111,7 +111,7 @@ func (r *Tron) Run(ctx context.Context) error {
 	if err != nil {
 		return errors.Join(readErr, err)
 	}
-	if covered < int64(r.second.to.Position)+TronBackendLagBlocks {
+	if covered < int64(r.second.to.Position)+TronBackendLagBlocks { //nolint:gosec // G115: a Tron block number, a non-negative int64
 		return readErr
 	}
 	first, second := r.first, r.second
@@ -123,7 +123,7 @@ func (r *Tron) Run(ctx context.Context) error {
 // scanner holds once it holds the read's later head.
 func (r *Tron) keepBoundTRX(ctx context.Context, read *tronReading) error {
 	covered, err := coveredThrough(ctx, r.db, r.networkID)
-	if err != nil || covered < int64(read.to.Position) {
+	if err != nil || covered < int64(read.to.Position) { //nolint:gosec // G115: a Tron block number, a non-negative int64
 		return err
 	}
 	return r.keep(ctx, read, read, true)
@@ -206,7 +206,7 @@ func (r *Tron) keep(ctx context.Context, first, second *tronReading, trxOnly boo
 			SELECT EXISTS (
 			       SELECT 1 FROM chain_blocks
 			        WHERE blockchain_id = ? AND position = ? AND status = 'canonical' AND block_hash = ?)`,
-			r.networkID, int64(head.Position), head.Hash).Row().Scan(&canonical); err != nil {
+			r.networkID, int64(head.Position), head.Hash).Row().Scan(&canonical); err != nil { //nolint:gosec // G115: a Tron block number, a non-negative int64
 			return fmt.Errorf("check the Tron solidified block: %w", err)
 		}
 		if !canonical {
@@ -220,11 +220,11 @@ func (r *Tron) keep(ctx context.Context, first, second *tronReading, trxOnly boo
 		if _, confirmed := first.balances[asset.ID]; !read || !confirmed || trxOnly && !asset.Native {
 			continue
 		}
-		after, through := int64(first.from.Position)-TronBackendLagBlocks, int64(second.to.Position)+TronBackendLagBlocks
+		after, through := int64(first.from.Position)-TronBackendLagBlocks, int64(second.to.Position)+TronBackendLagBlocks //nolint:gosec // G115: Tron block numbers, non-negative int64s
 		// TRX either read left unbound takes the tokens' window.
 		if asset.Native && first.unbound == nil && second.unbound == nil {
 			// Unchanged since the block the node answered at, through the reading's.
-			after, through = int64(min(first.since, second.since)), int64(second.to.Position)
+			after, through = int64(min(first.since, second.since)), int64(second.to.Position) //nolint:gosec // G115: Tron block numbers, non-negative int64s
 			if err := r.movedWhereNamed(ctx, asset.ID, second.treasury, balance, first, second); err != nil {
 				failed = append(failed, err)
 				continue
@@ -250,7 +250,7 @@ func (r *Tron) keep(ctx context.Context, first, second *tronReading, trxOnly boo
 		if asset.Native {
 			staked = second.staked
 		}
-		if err := record(ctx, r.db, r.networkID, second.treasury, asset, int64(second.to.Position), second.to.Hash,
+		if err := record(ctx, r.db, r.networkID, second.treasury, asset, int64(second.to.Position), second.to.Hash, //nolint:gosec // G115: a Tron block number, a non-negative int64
 			balance, staked); err != nil {
 			failed = append(failed, fmt.Errorf("record the Tron treasury's asset %s: %w", asset.ID, err))
 		}
@@ -275,7 +275,7 @@ func (r *Tron) movedWhereNamed(
 			         JOIN chain_events AS event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
 			        WHERE effect.blockchain_id = ? AND effect.chain_asset_id = ? AND effect.address = ?
 			          AND event.block_position = ?)`,
-			r.networkID, asset, treasury, int64(read.from.Position)).Row().Scan(&moved); err != nil {
+			r.networkID, asset, treasury, int64(read.from.Position)).Row().Scan(&moved); err != nil { //nolint:gosec // G115: a Tron block number, a non-negative int64
 			return fmt.Errorf("check the Tron treasury's movements: %w", err)
 		}
 		if !moved {
