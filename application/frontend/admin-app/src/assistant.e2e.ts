@@ -411,6 +411,16 @@ const textOf = (content: unknown): string =>
       ? content.map((block) => textOf(block?.text ?? block?.content ?? "")).join("")
       : "";
 
+// The answer as the chat streams it: its text deltas (the turn's closing data-response repeats the whole text once).
+const streamed = (body: string): string =>
+  body
+    .split("\n")
+    .filter((line) => line.startsWith("data: {"))
+    .map((line) => JSON.parse(line.slice("data: ".length)) as { type?: string; delta?: string })
+    .filter((event) => event.type === "text-delta")
+    .map((event) => event.delta ?? "")
+    .join("");
+
 async function ask(cookie: string, scenario: string, steps: Block[][]) {
   await fetch(`${model}/_script`, { method: "POST", body: JSON.stringify({ name: scenario, steps }) });
   const created = await api(app, cookie, "/agent/create-session", { triggerMessage: `scenario:${scenario}` });
@@ -507,7 +517,7 @@ test("security_admin reads through the allowlist, and Claude runs at adaptive th
   ]);
   assert.equal(answer.status, 200, answer.text);
   // Once: LangGraph 1.7 repeats a node's message at the node's end, and the agent must drop the copy.
-  assert.equal(answer.text.split("Both reads are done.").length - 1, 1, answer.text);
+  assert.equal(streamed(answer.text).split("Both reads are done.").length - 1, 1, answer.text);
   assert.equal(calls.length, 3);
   for (const call of calls) {
     assert.equal(call.model, "claude-sonnet-5");
@@ -570,7 +580,7 @@ test("security_admin reads through the allowlist, and Claude runs at adaptive th
     currentPage: { ...page, url: `${app}${page.path}` },
   });
   assert.equal(followUp.status, 200, followUp.text);
-  assert.equal(followUp.text.split("Nothing more to read.").length - 1, 1, followUp.text);
+  assert.equal(streamed(followUp.text).split("Nothing more to read.").length - 1, 1, followUp.text);
   const second = (await modelCalls()).filter(
     (call) => !call.output_config?.format && textOf(call.messages.at(-1)?.content).includes("And the totals?"),
   );
