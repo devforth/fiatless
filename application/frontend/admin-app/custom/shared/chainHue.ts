@@ -43,14 +43,11 @@ export function chainDot(name: unknown): string {
   return DOTS[familyOf(name) ?? ""] ?? "bg-consoleTextDim";
 }
 
-const SHORT_NAMES: Record<string, string> = { "binance smart chain": "BSC", "bnb smart chain": "BSC" };
-
-/** A network as people say it: "Bitcoin Signet", "BSC Testnet", "Ethereum" on mainnet. */
+/** A network as listNetworks names it, the name an operator types back: "Bitcoin Signet", "BNB Smart Chain Testnet". */
 export function networkTitle(name: unknown, network: unknown): string {
   const chain = typeof name === "string" ? name.trim() : "";
-  const short = SHORT_NAMES[chain.toLowerCase()] ?? chain;
   const mode = typeof network === "string" ? network.trim() : "";
   // A network an operator added keeps EVM there, and is named by its own name alone, as listNetworks names it.
-  if (mode === "" || mode.toUpperCase() === "MAINNET" || mode.toUpperCase() === "EVM") return short;
-  return `${short} ${mode.charAt(0).toUpperCase()}${mode.slice(1).toLowerCase()}`;
+  if (mode === "" || mode.toUpperCase() === "MAINNET" || mode.toUpperCase() === "EVM") return chain;
+  return `${chain} ${mode.charAt(0).toUpperCase()}${mode.slice(1).toLowerCase()}`;
 }

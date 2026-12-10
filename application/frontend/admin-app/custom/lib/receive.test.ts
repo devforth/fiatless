@@ -21,7 +21,7 @@ const asset = (id: string, coin: string, symbol: string, standard: string, name 
 const NETWORKS: ReceiveNetwork[] = [
   {
     network_id: "bsc",
-    name: "Binance Smart Chain",
+    name: "BNB Smart Chain",
     network: "TESTNET",
     chain_code: "bsc",
     assets: [asset("u3", "usdt", "USDT", "evm_bep20"), asset("b1", "bnb", "BNB", "native")],
@@ -58,7 +58,7 @@ test("each coin once, natives first, with every network that carries it", () => 
   );
   assert.deepEqual(
     coin("USDT").networks.map((network) => network.title),
-    ["BSC Testnet", "Tron Nile"],
+    ["BNB Smart Chain Testnet", "Tron Nile"],
   );
   assert.equal(coin("USDT").name, "Tether USD", "a name any of its assets carries");
   assert.equal(coin("XRP").networks[0].tagged, true, "XRPL says Destination tag: None");

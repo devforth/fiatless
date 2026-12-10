@@ -331,7 +331,7 @@ export function networkCards(
       notes,
     };
   });
-  // By the name shown: the rows sort by the stored chain name, which a short name ("BSC") does not follow.
+  // By the name shown, case aside: a byte order puts "BNB Smart Chain" before "Bitcoin".
   return cards.sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }));
 }
 

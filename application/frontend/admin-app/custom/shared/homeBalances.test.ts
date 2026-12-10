@@ -280,7 +280,7 @@ test("a network's word is only for the exception: halted, short, or a scanner of
   const [card] = networkCards(rows, [ok], null);
   assert.equal(card.name, "Ethereum Sepolia");
   assert.equal(card.value, "≈ $11,000");
-  // In the order of the names people read, not of the chain's stored name ("Binance Smart Chain" shows as BSC).
+  // In the order of the names people read, case aside: a byte order puts "BNB" before "Bitcoin".
   const both = homeBalanceRows(
     [
       network([asset()], { network_id: "bsc" }),
@@ -289,7 +289,7 @@ test("a network's word is only for the exception: halted, short, or a scanner of
     [
       {
         blockchain_id: "bsc",
-        chain_name: "Binance Smart Chain",
+        chain_name: "BNB Smart Chain",
         network: "TESTNET",
         chain_asset_id: "eth",
         coin_code: "bnb",
@@ -302,7 +302,7 @@ test("a network's word is only for the exception: halted, short, or a scanner of
   );
   assert.deepEqual(
     networkCards(both, [], null).map((entry) => entry.name),
-    ["Bitcoin Signet", "BSC Testnet"],
+    ["Bitcoin Signet", "BNB Smart Chain Testnet"],
   );
 });
 

@@ -522,13 +522,13 @@ test("the network filter lists this mode's networks from the list's own dropdown
     { value: "b", label: "Tron (NILE)" },
     { value: "a", label: "Bitcoin (SIGNET)" },
     { value: "m", label: "Bitcoin (MAINNET)" },
-    { value: "s", label: "Binance Smart Chain (TESTNET)" },
+    { value: "s", label: "BNB Smart Chain (TESTNET)" },
     { value: 7, label: "Odd (X)" },
     { value: "z", label: "No network" },
   ];
   assert.deepEqual(networkOptions(items, false), [
     { id: "a", label: "Bitcoin Signet", chain: "Bitcoin" },
-    { id: "s", label: "BSC Testnet", chain: "Binance Smart Chain" },
+    { id: "s", label: "BNB Smart Chain Testnet", chain: "BNB Smart Chain" },
     { id: "b", label: "Tron Nile", chain: "Tron" },
   ]);
   assert.deepEqual(networkOptions(items, true), [{ id: "m", label: "Bitcoin", chain: "Bitcoin" }]);

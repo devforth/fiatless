@@ -4,9 +4,11 @@ import test from "node:test";
 import { CONSOLE_COLORS } from "../../src/theme.js";
 import { chainDot, chainHue, networkTitle } from "./chainHue.js";
 
-test("a network reads as people say it: chain, then the testnet's name; mainnet is the chain alone", () => {
+test("a network reads as listNetworks names it: chain, then the testnet's name; mainnet is the chain alone", () => {
   assert.equal(networkTitle("Bitcoin", "SIGNET"), "Bitcoin Signet");
-  assert.equal(networkTitle("Binance Smart Chain", "TESTNET"), "BSC Testnet");
+  // No short name of the console's own: the name the operator reads is the one the start-over door wants typed.
+  assert.equal(networkTitle("BNB Smart Chain", "TESTNET"), "BNB Smart Chain Testnet");
+  assert.equal(networkTitle("BNB Smart Chain", "MAINNET"), "BNB Smart Chain");
   assert.equal(networkTitle("Ethereum", "MAINNET"), "Ethereum");
   assert.equal(networkTitle("XRPL", "testnet"), "XRPL Testnet");
   assert.equal(networkTitle("Tron", null), "Tron");

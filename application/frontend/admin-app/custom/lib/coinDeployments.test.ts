@@ -54,7 +54,7 @@ const catalog: DeploymentsResponse = {
     deployment({
       id: "usdt-bsc",
       network_id: "bsc",
-      network_name: "Binance Smart Chain",
+      network_name: "BNB Smart Chain",
       network: "TESTNET",
       chain_code: "bsc",
       standard: "evm_erc20",
@@ -129,8 +129,8 @@ test("a standard reads as its chain calls it, and one this console does not know
 
 test("a deployment names its network, its contract or none for a native coin, its standard, decimals and capabilities", () => {
   const token = deploymentLine(catalog.deployments[2]);
-  assert.equal(token.title, "BSC Testnet");
-  assert.equal(token.chain, "Binance Smart Chain");
+  assert.equal(token.title, "BNB Smart Chain Testnet");
+  assert.equal(token.chain, "BNB Smart Chain");
   assert.equal(token.contract, "0x05d700000000000000000000000000000b5c0de03");
   assert.equal(token.short, "0x05d7…de03");
   assert.equal(token.standard, "BEP-20");
@@ -175,7 +175,7 @@ test("each asset is one row: its networks, each capability across them, its sour
   assert.equal(usdc.single?.chain, "Ethereum");
   assert.deepEqual(
     usdt.lines.map((line) => line.title),
-    ["BSC Testnet", "Ethereum Sepolia", "Tron Nile"],
+    ["BNB Smart Chain Testnet", "Ethereum Sepolia", "Tron Nile"],
   );
   assert.equal(usdt.networks, "3 networks");
   assert.equal(usdt.single, null);

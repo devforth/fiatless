@@ -27,7 +27,7 @@ const BSC = "88304b08-99ad-494b-b5c8-08b21ae820ae";
 const BTC = "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3";
 const SOL = "b2a6f906-1619-47b5-9c02-97f03e35a0c3";
 const NETWORKS = new Map<string, CaseNetwork>([
-  [BSC, { name: "BSC Testnet", chain: "Binance Smart Chain" }],
+  [BSC, { name: "BNB Smart Chain Testnet", chain: "BNB Smart Chain" }],
   [BTC, { name: "Bitcoin Signet", chain: "Bitcoin" }],
 ]);
 const viewer = (...permissions: string[]) => ({ permissions });
@@ -46,7 +46,7 @@ const nonceCase = {
   status: "operator_attention",
   reason_code: "nonce_consumed_elsewhere",
   attention_reason_code: "nonce_consumed_elsewhere",
-  blockchain_id: { label: "Binance Smart Chain (TESTNET)", pk: BSC },
+  blockchain_id: { label: "BNB Smart Chain (TESTNET)", pk: BSC },
   withdrawal_id: { label: PAYOUT, pk: PAYOUT },
   created_at: "2026-11-20T16:30:00Z",
   updated_at: "2026-11-21T12:02:00Z",
@@ -63,7 +63,7 @@ test("a payout whose nonce another transaction took: Fail payout for its key hol
     now: NOW,
   });
   assert.equal(held.title, "affiliate-204");
-  assert.equal(held.network, "BSC Testnet");
+  assert.equal(held.network, "BNB Smart Chain Testnet");
   assert.deepEqual([held.word, held.tone, held.amount, held.closed], ["Needs you", "warn", "−0.12 BNB", false]);
   assert.deepEqual(held.action, { door: "fail" });
   assert.equal(held.link, null);
