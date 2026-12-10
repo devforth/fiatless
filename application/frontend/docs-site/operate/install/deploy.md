@@ -30,7 +30,7 @@ testnet it needs only your seeds and node URLs. Each option is there for a reaso
 | Option | Why |
 |---|---|
 | `--user 0` | The image starts PostgreSQL, the api and the console each as a user of its own, which only root can arrange; none of them runs as root, and the image refuses to start without it. |
-| `--restart unless-stopped` | Any exit but the api's own restart ends the container: Docker starts it again. |
+| `--restart unless-stopped` | The container starts the console again itself, and the api when it exits to compose a network; any other exit of the api or PostgreSQL ends the container: Docker starts it again. |
 | `--stop-timeout 60` | `docker stop` waits 10 seconds by default; the api drains for up to 27 and PostgreSQL then stops cleanly. Cut short, the data stays safe and the next start replays its log. |
 | `-p 127.0.0.1:...` | Loopback only: the console on 3500, the API on 8080, both plain HTTP. Reach them through a TLS terminator ([TLS proxy](../connect/tls-proxy.md)). |
 | `-v fiatless-data:/var/lib/fiatless` | The database and the secrets the image generated. Without a volume it refuses to start; two containers on one volume are refused too. |
@@ -46,6 +46,10 @@ docker logs fiatless
 The console answers at `http://127.0.0.1:3500/admin/` and the API at `http://127.0.0.1:8080`. The image's health
 check asks the api's `/livez` and the console: a container that serves is healthy. Ask `/readyz` after every start: it
 is the acceptance signal ([Reading a start](#reading-a-start)).
+
+A console that exits never takes the payments with it: the container starts it again after 1 second, and while it
+keeps exiting the wait doubles up to a minute, as the log says (`fiatless-start: the console exited with code ...`).
+The api and PostgreSQL keep running meanwhile; the health check fails while the console is down.
 
 **Why the parts run as different users.** The api holds your seeds in its environment, and the console is a web
 application. A process can read the environment and the memory of any other process of its own user, so a console

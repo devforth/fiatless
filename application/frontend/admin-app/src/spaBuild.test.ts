@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -48,6 +48,33 @@ test("the SPA is one build for both modes: no page carries the mode", async () =
   }
 });
 
+// A pin at or above the version it replaces, on the same major.
+const holds = (pin: string, version: string) =>
+  pin.split(".")[0] === version.split(".")[0] && pin.localeCompare(version, undefined, { numeric: true }) >= 0;
+
+test("no pin moves a plugin's own locked version back: the chat keeps the marked and DOMPurify its lock names", async () => {
+  const { admin } = await import("./index.js");
+  // How AdminForth reads each plugin's SPA packages, the assistant's included whether or not this set loads it.
+  const injector = admin.codeInjector as unknown as { packagesFromPnpm(dir: string): Promise<[string, string[]]> };
+  const plugins = path.join(here, "node_modules/@adminforth");
+  const compared: string[] = [];
+  for (const plugin of readdirSync(plugins)) {
+    const custom = path.join(plugins, plugin, "dist/custom");
+    if (!existsSync(path.join(custom, "package.json"))) continue;
+    for (const spec of (await injector.packagesFromPnpm(custom))[1]) {
+      const at = spec.indexOf("@", 1);
+      const [name, version] = [spec.slice(0, at), spec.slice(at + 1)];
+      if (!SPA_PINS[name]) continue;
+      compared.push(`${plugin} ${name}`);
+      assert.ok(
+        holds(SPA_PINS[name], version),
+        `the pin ${SPA_PINS[name]} moves ${plugin}'s own ${name} ${version} back`,
+      );
+    }
+  }
+  assert.ok(compared.includes("agent marked") && compared.includes("agent dompurify"), `premise: ${compared}`);
+});
+
 test("AdminForth installs no package whose version it does not name, and raises the SPA's own DOMPurify and vue-i18n in every build", async () => {
   const { admin } = await import("./index.js");
   const { packages } = await (
@@ -73,8 +100,7 @@ test("AdminForth installs no package whose version it does not name, and raises 
   for (const name of SPA_OWN_PINS) {
     const own: string = lock.packages[`node_modules/${name}`].version;
     assert.ok(
-      SPA_PINS[name].split(".")[0] === own.split(".")[0] &&
-        SPA_PINS[name].localeCompare(own, undefined, { numeric: true }) >= 0,
+      holds(SPA_PINS[name], own),
       `the pin ${SPA_PINS[name]} moves the SPA's own ${name} ${own} back, or off its major`,
     );
     assert.ok(

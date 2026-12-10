@@ -14,7 +14,7 @@ import type {
 import { auditSource, guardWithAudit, type ConsoleAuditSink } from "./consoleAudit.js";
 import { deploymentModeLabel, resolveDeploymentMode } from "../custom/shared/deploymentMode.js";
 import { SET_PASSWORD_PAGE, firstPasswordEndpoint, firstPasswordStep } from "./firstPassword.js";
-import { SERVER_ONLY_FIELDS, doorKey } from "./permissions.js";
+import { doorKey } from "./permissions.js";
 
 /** admin_users column. NULL: the account sets up an authenticator at its next sign-in. */
 export const TWO_FACTOR_SECRET = "twofa_secret";
@@ -34,9 +34,13 @@ export const CODE_LIMIT_ACTOR = "console-code-limit";
 
 export const REPLAYED_CODE = "This code was already used. Wait for the next one.";
 
-// Step-up confirmation: nothing in the console asks for it, and /verify checks codes for a session holder under the
-// plugin's 30/1m limit, not the console's 10/15m.
-export const STEP_UP_PATHS: readonly string[] = ["/plugin/twofa/verify", "/plugin/passkeys/resolveVerifyAuto"];
+// The plugin's routes the sign-in uses; any other is dropped. Step-up and passkey routes check codes under the plugin's
+// own 30/1m limit, not the console's 10/15m, and passkeys are off.
+export const SIGN_IN_PATHS: readonly string[] = [
+  CONFIRM_LOGIN_PATH,
+  "/plugin/twofa/initSetup",
+  "/plugin/twofa/skip-allow",
+];
 
 // Atomic, so two requests carrying one code cannot both pass.
 export const SPEND_STEP_SQL = `UPDATE public.admin_users SET twofa_last_step = $2
@@ -143,12 +147,6 @@ class TwoFactorsAuthPlugin extends Plugin {
     ) => totpStep(secret, code, this.options.timeStepWindow ?? 1);
     // The confirm wrapper enrols (ENROL_SQL); the plugin's own write would replace a factor already on record.
     this.totpService.saveSecret = async () => {};
-    // A connector update publishes its raw values to the record's show page; a server-only column never goes there.
-    const broker = adminforth.websocket as unknown as {
-      publish(topic: string, data: unknown, filter?: unknown): Promise<void>;
-    };
-    const publish = broker.publish.bind(broker);
-    broker.publish = (topic, data, filter) => publish(topic, withoutServerOnlyUpdates(topic, data), filter);
     // No session id, or no factor on record: refused. user-sessions admits a token without a session id, which skips both.
     (adminforth.config.auth!.adminUserAuthorize as AdminUserAuthorizeFunction[]).push(async (context) => {
       if (!context?.adminUser?.sessionId) return { allowed: false, error: "No session. Sign in again." };
@@ -200,7 +198,7 @@ class TwoFactorsAuthPlugin extends Plugin {
 
     super.setupEndpoints({
       endpoint: (endpoint: Endpoint) => {
-        if (!STEP_UP_PATHS.includes(endpoint.path)) server.endpoint(wrap(endpoint) as never);
+        if (SIGN_IN_PATHS.includes(endpoint.path)) server.endpoint(wrap(endpoint) as never);
       },
     } as IHttpServer);
     server.endpoint(firstPasswordEndpoint(this.adminforth, credentialOf));
@@ -245,22 +243,6 @@ class TwoFactorsAuthPlugin extends Plugin {
     const { rows } = await client.query(SPEND_STEP_SQL, [pending.pk, step]);
     return rows.length > 0 ? null : REPLAYED_CODE;
   }
-}
-
-// Show-page updates carry the connector's raw values; a server-only column never leaves the server.
-export function withoutServerOnlyUpdates(topic: string, data: unknown): unknown {
-  const message = data as { resourceId?: unknown; updates?: unknown } | null;
-  if (!topic.startsWith("/showPage/") || !message || typeof message.updates !== "object" || message.updates === null) {
-    return data;
-  }
-  const withheld = SERVER_ONLY_FIELDS.filter((field) => field.resourceId === message.resourceId).map(
-    (field) => field.column,
-  );
-  if (withheld.length === 0) return data;
-  const updates = Object.fromEntries(
-    Object.entries(message.updates as Record<string, unknown>).filter(([column]) => !withheld.includes(column)),
-  );
-  return { ...message, updates };
 }
 
 // No step-up confirmations through the assistant: @adminforth/mcp offers them (a page, routes, a tool) only when this is set.

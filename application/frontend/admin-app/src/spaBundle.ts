@@ -1,13 +1,12 @@
-// Exact versions where AdminForth would install the newest (it names icon packs bare) or move the SPA backwards: the
-// assistant's lock names marked 18.0.0 (GHSA-6v9c-7cg6-27q7, high) and DOMPurify 3.3.3, below the SPA's own 3.4.17;
-// GHSA-hrxw-jjj6-2g2j (high) reaches every DOMPurify below 3.5.0, the SPA's own included, and GHSA-9qc3-h48f-7h96
-// (high) the SPA's own vue-i18n 11.4.14 (fixed in 11.4.22).
+// Exact versions where AdminForth would install the newest (it names icon packs bare) or one with an advisory: the SPA's
+// own vue-i18n 11.4.25 is below 11.4.27 (GHSA-c5hr-7299-fgvf, high; GHSA-5jxc-7cp4-pjfg). Never below what a plugin's or
+// the SPA's own lock names (spaBuild.test.ts).
 export const SPA_PINS: Readonly<Record<string, string>> = {
   "@iconify-prerendered/vue-hugeicons": "0.28.1755079976",
   "@iconify-prerendered/vue-token": "0.28.1754901489",
-  marked: "18.0.14",
-  dompurify: "3.5.0",
-  "vue-i18n": "11.4.23",
+  marked: "18.4.0",
+  dompurify: "3.5.1",
+  "vue-i18n": "11.4.27",
 };
 // The SPA's own dependencies among the pins: every build installs these, whether or not a plugin names them.
 export const SPA_OWN_PINS = ["dompurify", "vue-i18n"] as const;

@@ -2,8 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import express from "express";
+import { detectUserLanguage } from "@adminforth/agent/dist/domain/languageDetect.js";
 import { connectMcp } from "@adminforth/agent/dist/tools/mcpConnection.js";
 import { AgentToolProvider } from "@adminforth/agent/dist/tools/agentToolProvider.js";
 import { AdminForthApiTools } from "@adminforth/mcp/dist/apiTools.js";
@@ -231,6 +233,61 @@ test("OpenAI runs at low reasoning effort on every call, summaries included", as
     assert.equal(params.model, "gpt-6-luna");
     assert.equal((params.reasoning as { effort?: string }).effort, "low", purpose);
     assert.equal(params.temperature, undefined);
+  }
+});
+
+// The agent catches a failed language check and answers in its default language, so a provider SDK that breaks the
+// check fails nothing else: a scripted stand-in answers each provider's structured output in the API's own shape.
+test("the language check reads its structured answer through each provider's SDK", async (t) => {
+  const answer = JSON.stringify({ language: "Ukrainian", code: "UK", ambiguous: false });
+  const calls: { url?: string; body: Record<string, unknown> }[] = [];
+  const standIn = createServer(async (request, response) => {
+    let raw = "";
+    for await (const chunk of request) raw += chunk;
+    calls.push({ url: request.url, body: JSON.parse(raw) });
+    response.setHeader("content-type", "application/json");
+    const usage = { input_tokens: 1, output_tokens: 1 };
+    const text = { type: "output_text", text: answer, annotations: [] };
+    const message = { type: "message", id: "msg_1", status: "completed", role: "assistant", content: [text] };
+    response.end(
+      JSON.stringify(
+        request.url === "/v1/responses"
+          ? { id: "resp_1", object: "response", created_at: 0, status: "completed", output: [message], usage }
+          : { id: "msg_1", type: "message", role: "assistant", content: [{ type: "text", text: answer }], usage },
+      ),
+    );
+  });
+  standIn.listen(0, "127.0.0.1");
+  await once(standIn, "listening");
+  const base = `http://127.0.0.1:${(standIn.address() as AddressInfo).port}`;
+  const saved = { ANTHROPIC_BASE_URL: process.env.ANTHROPIC_BASE_URL, OPENAI_BASE_URL: process.env.OPENAI_BASE_URL };
+  t.after(() => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    standIn.close();
+  });
+  process.env.ANTHROPIC_BASE_URL = base;
+  process.env.OPENAI_BASE_URL = `${base}/v1`;
+
+  // Where each API takes the structured output's format.
+  for (const [provider, path, field] of [
+    ["anthropic", "/v1/messages", "output_config"],
+    ["openai", "/v1/responses", "text"],
+  ] as const) {
+    calls.length = 0;
+    const adapter = completionAdapterFor({ provider, model: DEFAULT_MODELS[provider], apiKey: "test-not-a-key" });
+    assert.deepEqual(
+      await detectUserLanguage(adapter as never, "Скільки платежів прийшло сьогодні?"),
+      { language: "Ukrainian", code: "UK", ambiguous: false },
+      provider,
+    );
+    assert.deepEqual(
+      calls.map((call) => [call.url, (call.body[field] as { format?: { type?: unknown } } | undefined)?.format?.type]),
+      [[path, "json_schema"]],
+      provider,
+    );
   }
 });
 

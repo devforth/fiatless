@@ -523,6 +523,12 @@ test("security_admin reads through the allowlist, and Claude runs at adaptive th
     "get_user_location",
   ]);
   assert.ok(calls[1].tools?.some((tool) => tool.name === "get_resource_data"));
+  // The agent swallows a failed language check: the question's one check reached the model and its answer was read.
+  const checks = (await modelCalls()).filter(
+    (call) => call.output_config?.format && textOf(call.messages[0]?.content).includes("scenario:reads"),
+  );
+  assert.equal(checks.length, 1);
+  assert.ok(!docker("logs", `${RUN}-app`).includes("Failed to detect user language"), "the language check failed");
 
   const results = toolResults(calls[2]);
   assert.ok(
@@ -650,6 +656,35 @@ test("a role granted custom:assistant.use reads only what the role itself may re
   const results = toolResults(calls.at(-1)!);
   assert.match(results.find((result) => result.input.resourceId === "withdrawals")!.output, /data:/);
   assert.match(results.find((result) => result.input.resourceId === "payments")!.output, /Resource payments not found/);
+});
+
+// Before connector-postgres 1.1.4 a 25k-value IN cost seconds of the console's one event loop, and a limit had no cap.
+test("the observer's read past a bound is refused at once, and the console keeps answering meanwhile", async () => {
+  const cookie = await login(app, "observer");
+  const timed = async (body: object) => {
+    const asked = Date.now();
+    const [reply, page] = await Promise.all([
+      api(app, cookie, "/get_resource_data", { source: "list", offset: 0, filters: [], sort: [], ...body }),
+      fetch(`${app}/admin/`).then(() => Date.now() - asked),
+    ]);
+    return { error: JSON.parse(reply.text).error as string, took: Date.now() - asked, page };
+  };
+  for (const [body, bound] of [
+    [
+      {
+        resourceId: "wallet_transactions",
+        limit: 10,
+        // About 100 KB, just under the console's body limit.
+        filters: [{ field: "id", operator: "in", value: Array(25_000).fill("a") }],
+      },
+      "at most 1000 values",
+    ],
+    [{ resourceId: "wallet_transactions", limit: 1_000_000 }, "at most 1000 rows"],
+  ] as const) {
+    const { error, took, page } = await timed(body);
+    assert.ok(error?.includes(bound), error);
+    assert.ok(took < 2000 && page < 2000, `the refusal took ${took} ms and a page meanwhile ${page} ms`);
+  }
 });
 
 test("the daily cap refuses the 101st turn before the model runs", async () => {

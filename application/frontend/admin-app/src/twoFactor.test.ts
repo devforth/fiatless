@@ -6,6 +6,7 @@ import type { AdminForthResource, AdminForthResourceColumn, IAdminForthAndOrFilt
 import { bootstrapAdminUser } from "./bootstrapAdmin.js";
 import {
   DOORS,
+  READ_BOUNDS,
   SERVER_ONLY_FIELDS,
   WILDCARD,
   catalogInputFromConfig,
@@ -21,12 +22,12 @@ import {
   FACTOR_ON_RECORD,
   REPLAYED_CODE,
   SIGN_IN_AGAIN,
+  SIGN_IN_PATHS,
   SPEND_STEP_SQL,
   TWO_FACTOR_RESET,
   TWO_FACTOR_SECRET,
   totpCode,
   twoFactorOptions,
-  withoutServerOnlyUpdates,
 } from "./twoFactor.js";
 import { SESSION_COLLECTION, SESSION_SQL } from "./sessionStore.js";
 import {
@@ -448,6 +449,9 @@ async function secondStep(user: { email: string }, headers: Record<string, strin
 
 const payloadOf = (jwt: string) => JSON.parse(Buffer.from(jwt.split(".")[1], "base64url").toString());
 
+// AdminForth's refusal of a show or edit read that does not name exactly one record by its key.
+const SHOW_NAMES_ONE_RECORD = "Show and edit requests take exactly one eq filter per primary key column";
+
 test.before(async () => {
   role("security_admin", [WILDCARD]);
   const { config } = await harness();
@@ -469,15 +473,6 @@ test("signing in takes a code: none and a wrong one are refused, one computed fr
     assert.equal(refused.status, 403, what);
     assert.ok(!refused.cookies.has(AUTH), `${what} opened a session`);
   }
-
-  // The plugin's passkey sign-in skips the code; it must stay off.
-  const passkey = await call("/plugin/twofa/confirmLoginWithPasskey", {
-    body: { passkeyResponse: { response: "{}" } },
-    jar,
-  });
-  assert.equal(passkey.status, 403);
-  assert.match(passkey.body.error, /passkeys is not allowed/);
-  assert.ok(!passkey.cookies.has(AUTH), "a passkey opened a session");
 
   const stored = () => [...sessions.keys()].filter((key) => key.startsWith(`${SESSION_COLLECTION}:${boss.id}:`));
   assert.deepEqual(stored(), [], "the password step or a refused code recorded a session");
@@ -643,12 +638,14 @@ test("the second step answers only after the session is recorded, with the reque
   }
 });
 
-test("a signed-in session gets no route that checks codes: step-up confirmation is not offered", async () => {
+// Step-up (/verify) and the passkey routes (registrationOptions, deletePasskey) check codes outside the per-account limit,
+// and the passkey sign-in skips the code: none of them is registered.
+test("a signed-in session gets no route that checks codes: the two-factor plugin keeps only the sign-in's steps", async () => {
   const { endpoints } = await harness();
-  assert.ok(endpoints.has(CONFIRM_LOGIN_PATH), "the sign-in step itself was dropped");
-  for (const path of ["/plugin/twofa/verify", "/plugin/passkeys/resolveVerifyAuto"]) {
-    assert.equal(endpoints.has(path), false, `${path} answers a code outside the per-account limit`);
-  }
+  const registered = [...endpoints.keys()].filter((path) => /^\/plugin\/(twofa|passkeys)\//.test(path));
+  assert.deepEqual(registered.sort(), [...SIGN_IN_PATHS].sort());
+  // Steps of a sign-in in progress, before any session: only the confirm step checks a code, under the account's limit.
+  for (const path of registered) assert.equal(endpoints.get(path)!.noAuth, true, path);
 });
 
 test("codes are limited per account, whatever client address a request claims", async () => {
@@ -980,21 +977,36 @@ test("for any role, the secret never appears in a list, show, filter, sort, aggr
       ] as const) {
         for (const source of ["list", "show"]) {
           const reply = await data({ source, ...query });
-          // AdminForth 4 refuses a filter on a backendOnly column itself, before the console's guard runs.
-          const refusals = !mayRead
-            ? ["Action is not allowed"]
-            : what === "a sort"
-              ? [`Your role may not filter or sort by ${column}.`]
-              : [
-                  `Your role may not filter or sort by ${column}.`,
-                  `Filter: column "${column}" cannot be used (backendOnly is true).`,
-                ];
+          // AdminForth 4 refuses a filter on a backendOnly column itself, before the console's guard runs; a show read
+          // must name one record by its key (4.28.4), before any role is checked.
+          const refusals =
+            source === "show"
+              ? [SHOW_NAMES_ONE_RECORD]
+              : !mayRead
+                ? ["Action is not allowed"]
+                : what === "a sort"
+                  ? [`Your role may not filter or sort by ${column}.`]
+                  : [
+                      `Your role may not filter or sort by ${column}.`,
+                      `Filter: column "${column}" cannot be used (backendOnly is true).`,
+                    ];
           assert.ok(
             refusals.includes(reply.body.error),
             `${user.role} ${source}: ${what} on ${column}: ${reply.body.error}`,
           );
         }
       }
+      // The record's key passes the show read's shape, so the console's show-phase guard is what refuses the sort.
+      const keyed = await data({
+        source: "show",
+        filters: [{ field: "id", operator: "eq", value: user.id }],
+        sort: [{ field: column, direction: "asc" }],
+      });
+      assert.equal(
+        keyed.body.error,
+        mayRead ? `Your role may not filter or sort by ${column}.` : "Action is not allowed",
+        `${user.role} show: a sort on ${column}`,
+      );
       // Today every aggregate is refused; should that open, AdminForth's own backendOnly check must refuse these.
       const control = await call("/aggregate", {
         jar,
@@ -1045,6 +1057,22 @@ test("for any role, the secret never appears in a list, show, filter, sort, aggr
   });
   assert.match(created.body.error ?? "", new RegExp(`"${TWO_FACTOR_SECRET}" cannot be modified`));
   assert.ok(!rowsOf("admin_users").some((candidate) => candidate.email === "planted@example.com"));
+  // Nor the columns the server fills on create (AdminForth 4.28.7): an account's id and when it was made.
+  for (const [column, value] of [
+    ["id", randomUUID()],
+    ["created_at", "2020-01-01T00:00:00Z"],
+  ]) {
+    const chosen = await call("/create_record", {
+      jar: await sessionOf(boss),
+      body: {
+        resourceId: "admin_users",
+        requiredColumnsToSkip: [],
+        record: { email: `chosen-${column}@example.com`, role: "observer", password: PASSWORD, [column]: value },
+      },
+    });
+    assert.match(chosen.body.error ?? "", new RegExp(`"${column}" cannot be modified`), column);
+    assert.ok(!rowsOf("admin_users").some((candidate) => candidate.email === `chosen-${column}@example.com`), column);
+  }
 
   // A foreign key into admin_users gets a dropdown guard that strips them, for the wildcard too.
   const [probe] = withPermissionGates([
@@ -1158,12 +1186,64 @@ test("a show page is never sent a server-only column, even a socket that holds e
       [],
     );
   }
+});
 
-  const other = { resourceId: "admin_roles", recordId: "x", updates: { password_hash: "kept" } };
-  assert.deepEqual(withoutServerOnlyUpdates("/showPage/admin_roles/x", other), other);
-  assert.deepEqual(withoutServerOnlyUpdates("/live/audit", { updates: { twofa_secret: "s" } }), {
-    updates: { twofa_secret: "s" },
+test("the observer's list or dropdown read past a bound is refused at once, naming the bound", async () => {
+  const observer = await account("observer");
+  const jar = await sessionOf(observer);
+  const read = (path: string, body: object) => call(path, { jar, body: { offset: 0, filters: [], sort: [], ...body } });
+  const list = { resourceId: "wallet_transactions", source: "list" };
+  // A filter the observer may use, so only a bound can refuse it.
+  assert.ok(
+    Array.isArray((await read("/get_resource_data", { ...list, limit: 10 })).body.data),
+    "premise: the observer lists",
+  );
+  const asked = Date.now();
+  const wide = await read("/get_resource_data", {
+    ...list,
+    limit: 10,
+    filters: [{ field: "id", operator: "in", value: Array.from({ length: 25_000 }, (_, at) => `t${at}`) }],
   });
+  assert.match(wide.body.error ?? "", new RegExp(`at most ${READ_BOUNDS.values} values`));
+  const long = await read("/get_resource_data", { ...list, limit: 1_000_000 });
+  assert.match(long.body.error ?? "", new RegExp(`at most ${READ_BOUNDS.rows} rows`));
+  const dropdown = await read("/get_resource_foreign_data", {
+    resourceId: "wallet_transactions",
+    column: "blockchain_id",
+    limit: 1_000_000,
+  });
+  assert.match(dropdown.body.error ?? "", new RegExp(`at most ${READ_BOUNDS.rows} rows`));
+  assert.ok(Date.now() - asked < 2000, `three refusals took ${Date.now() - asked} ms`);
+});
+
+// AdminForth 4.27.4 kept topics in a plain object: an unsubscribe from Object.prototype's names threw, and the process exited.
+test("a socket with no session that unsubscribes from toString, __proto__ or constructor leaves the broker serving", async (t) => {
+  const { admin } = await harness();
+  const broker = admin.websocket as unknown as { deadCheckerRunning: boolean; registerWsClient(client: unknown): void };
+  broker.deadCheckerRunning = true;
+  const sent: string[] = [];
+  let onMessage: (message: Buffer) => Promise<void> = async () => {};
+  let onClose = () => {};
+  broker.registerWsClient({
+    id: randomUUID(),
+    adminUser: null,
+    topics: new Set(),
+    lastPing: Date.now(),
+    send: (message: string) => sent.push(message),
+    close: () => {},
+    onMessage: (handler: (message: Buffer) => Promise<void>) => {
+      onMessage = handler;
+    },
+    onClose: (handler: () => void) => {
+      onClose = handler;
+    },
+  });
+  t.after(() => onClose());
+  for (const topic of ["toString", "__proto__", "constructor", "hasOwnProperty"]) {
+    await onMessage(Buffer.from(JSON.stringify({ type: "unsubscribe", topic })));
+  }
+  await onMessage(Buffer.from("ping"));
+  assert.equal(sent.at(-1), "pong");
 });
 
 test("a reset needs its key, writes the audit row first, and makes the account set up again", async () => {

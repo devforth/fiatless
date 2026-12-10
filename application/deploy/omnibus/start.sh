@@ -6,8 +6,10 @@
 #                  fiatless migrate, the api and the console, started in that order and stopped in reverse, PostgreSQL
 #                  last. DATABASE_URL set means your own database: no PostgreSQL starts here. A setting you leave unset
 #                  that an install needs (the database roles' passwords, WEBHOOK_SIGNING_KEY, ADMINFORTH_SECRET, the
-#                  console's key) is generated once on the volume and never printed. An api that exits 75, to compose
-#                  a network it left out at start, starts again; any other exit stops the rest and ends the container.
+#                  console's key) is generated once on the volume and never printed. A console that exits starts again
+#                  in place, after a wait that doubles from 1 s to a minute, while the api and PostgreSQL keep running.
+#                  An api that exits 75, to compose a network it left out at start, starts again; any other exit of the
+#                  api or PostgreSQL stops the rest and ends the container.
 #                  Start it with --user 0: PostgreSQL runs as postgres, the api as fiatless and the console as
 #                  fiatless-console, and only this script keeps root, to start and stop them.
 #   api | console  that one service, as the production composition runs each in its own container, as fiatless
@@ -218,6 +220,17 @@ start_console() {
     chown fiatless-console:fiatless-console /code/.adminforth
     setsid su-exec fiatless-console env -i "${settings[@]}" /usr/local/bin/admin-start &
     console_pid=$!
+    console_started=$SECONDS
+}
+
+# A console's exit never stops the payments: it starts again after 1 s, doubling to a minute; ten minutes up resets it.
+console_wait= console_backoff=1 console_started=0
+restart_console() {
+    ((SECONDS - console_started < 600)) || console_backoff=1
+    say "the console exited with code $1: starting it again in $console_backoff s; the api and PostgreSQL keep running"
+    sleep "$console_backoff" &
+    console_wait=$!
+    console_backoff=$((console_backoff < 30 ? console_backoff * 2 : 60))
 }
 
 # stop <pid> <seconds> <signal> <name>: the signal, then a kill once the seconds pass.
@@ -256,7 +269,9 @@ supervise() {
     while true; do
         # A stop that came while the services were starting.
         check_stop
-        local -a pids=("$api_pid" "$console_pid")
+        local -a pids=("$api_pid")
+        [[ -n $console_pid ]] && pids+=("$console_pid")
+        [[ -n $console_wait ]] && pids+=("$console_wait")
         [[ -n $pg_pid ]] && pids+=("$pg_pid")
         exited=
         status=0
@@ -269,8 +284,17 @@ supervise() {
             continue
         fi
         case $exited in
+        "$console_pid")
+            console_pid=
+            restart_console "$status"
+            continue
+            ;;
+        "$console_wait")
+            console_wait=
+            start_console
+            continue
+            ;;
         "$api_pid") name="the api" api_pid= ;;
-        "$console_pid") name="the console" console_pid= ;;
         *) name=PostgreSQL pg_pid= ;;
         esac
         say "$name exited with code $status: stopping the rest"

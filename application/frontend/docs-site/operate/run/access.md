@@ -107,6 +107,10 @@ install each need their own permission, such as `custom:blockchains.configure` (
 what each role holds. Every change of a role, an account or a door is in the Audit log with the person and the
 reason.
 
+Whatever the role, one read of a list returns at most 1000 rows, and its filters take at most 1000 values and 16384
+characters in all. The console's own pages stay well below that; a larger read, from a script or the assistant, is
+refused with the bound named, so read page by page.
+
 ### Who may change whom {#who-may-change-whom}
 
 A role, an account, its sessions and its second factor carry rank. You can change one only if it holds nothing your

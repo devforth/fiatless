@@ -22,6 +22,8 @@ import {
   pageKey,
   permissionsForRole,
   permissionsOf,
+  READ_BOUNDS,
+  readBoundsGuard,
   resourceKey,
   sensitiveColumn,
   sessionCan,
@@ -1546,10 +1548,11 @@ test("a gated column cannot be filtered or sorted on either", async () => {
     assert.ok(guardsOf(resourceId, "list").length >= 1, `${resourceId} list has no query guard`);
     assert.ok(guardsOf(resourceId, "show").length >= 1, `${resourceId} show has no query guard`);
   }
+  // The bounds, the network fence, the query guard.
   assert.equal(
     guardsOf("wallet_transactions", "list").length,
-    2,
-    "installing the query guard replaced wallet_transactions' network fence instead of joining it",
+    3,
+    "installing the guards replaced wallet_transactions' network fence instead of joining it",
   );
 });
 
@@ -1627,6 +1630,89 @@ test("every column a session may not read can be neither filtered nor sorted on,
   }
   // Outside the key list, under the audit log's key: three actor columns and an audit row's source (IP, user agent, request).
   assert.equal(aliases, 6, "a column gated by another column's key was added or removed");
+});
+
+test("a read past a bound is refused, naming the bound; the console's own largest reads fit", async () => {
+  const uuids = Array.from({ length: 200 }, (_, at) => `00000000-0000-4000-8000-${String(at).padStart(12, "0")}`);
+  const fits = [
+    // The audit log's roles, a Cases page's payouts by id, and AdminForth's own counts (no limit).
+    { limit: 500, filters: [] },
+    { limit: 200, filters: [{ field: "id", operator: "in", value: uuids }] },
+    { limit: null, filters: { operator: "or", subFilters: [{ field: "id", operator: "eq", value: "a" }] } },
+    // Each bound itself.
+    { limit: READ_BOUNDS.rows, filters: [{ field: "id", operator: "nin", value: Array(READ_BOUNDS.values).fill(1) }] },
+    { limit: 1, filters: [{ field: "note", operator: "ilike", value: "x".repeat(READ_BOUNDS.characters) }] },
+  ];
+  for (const query of fits) assert.deepEqual(await readBoundsGuard({ query }), { ok: true }, JSON.stringify(query));
+
+  const rows = `at most ${READ_BOUNDS.rows} rows`;
+  const values = `at most ${READ_BOUNDS.values} values and ${READ_BOUNDS.characters} characters`;
+  const refused: [unknown, string][] = [
+    [{ limit: 1_000_000, filters: [] }, rows],
+    [{ limit: READ_BOUNDS.rows + 1 }, rows],
+    [{ limit: 10, filters: [{ field: "id", operator: "in", value: Array(25_000).fill("a") }] }, values],
+    // Spread over nested groups and single values, not one list.
+    [
+      {
+        limit: 10,
+        filters: [
+          {
+            operator: "or",
+            subFilters: Array.from({ length: READ_BOUNDS.values + 1 }, () => ({
+              field: "id",
+              operator: "eq",
+              value: 1,
+            })),
+          },
+        ],
+      },
+      values,
+    ],
+    [
+      { limit: 10, filters: { field: "note", operator: "like", value: "x".repeat(READ_BOUNDS.characters + 1) } },
+      values,
+    ],
+    [{ limit: 10, search: "x".repeat(READ_BOUNDS.characters + 1) }, values],
+  ];
+  for (const [query, bound] of refused) {
+    const outcome = await readBoundsGuard({ query });
+    assert.equal(outcome.ok, false, JSON.stringify(query).slice(0, 120));
+    assert.ok(outcome.error?.includes(bound), String(outcome.error));
+  }
+});
+
+test("every resource's list and show reads and every foreign-key dropdown check the bounds first, before any fence", async () => {
+  type Hooked = { hooks?: Record<string, { beforeDatasourceRequest?: unknown }> };
+  const config = (await liveConfig()) as unknown as {
+    resources: (Hooked & {
+      resourceId?: string;
+      columns?: {
+        name?: string;
+        foreignResource?: { hooks?: { dropdownList?: { beforeDatasourceRequest?: unknown } } };
+      }[];
+    })[];
+  };
+  const first = (hooks: unknown) => (Array.isArray(hooks) ? hooks[0] : hooks);
+  let dropdowns = 0;
+  for (const resource of config.resources) {
+    for (const phase of ["list", "show"]) {
+      assert.equal(
+        first(resource.hooks?.[phase]?.beforeDatasourceRequest),
+        readBoundsGuard,
+        `${resource.resourceId} ${phase}`,
+      );
+    }
+    for (const column of resource.columns ?? []) {
+      if (!column.foreignResource) continue;
+      dropdowns += 1;
+      assert.equal(
+        first(column.foreignResource.hooks?.dropdownList?.beforeDatasourceRequest),
+        readBoundsGuard,
+        `${resource.resourceId}.${column.name}'s dropdown`,
+      );
+    }
+  }
+  assert.ok(dropdowns > 0, "no foreign key was checked");
 });
 
 test("amplification is what the actor would be granting beyond itself", () => {

@@ -10,14 +10,18 @@
 #   4. on mainnet, which takes the same defaults and reaches its embedded database over the socket without TLS too, a
 #      network left out leaves /readyz degraded and the container healthy: the health check asks /livez; the console
 #      holds no seed, and the api not the console's session secret; the first start's TZ is the cluster's time zone;
-#   5. an api that exits 75 to compose a network it left out is started again;
+#   5. an api that exits 75 to compose a network it left out is started again, and any other exit of the api ends the
+#      container;
 #   6. DATABASE_URL set starts no embedded server;
 #   7. application/deploy/fiatless-cli runs a command in the running container, and beside a stopped one's volume;
 #   8. PostgreSQL, the api and the console each run as a user of their own, after a restart too: the console reads
 #      neither the api's environment nor its secrets, each generated secret is its one reader's alone, not even the
 #      api's own user reads the api's environment, and root follows no link the console or PostgreSQL leaves;
 #   9. started as a user other than root, without the capabilities that arrange those users, or on a volume another
-#      user owns, it refuses; the api or the console on its own, started as root, runs as fiatless.
+#      user owns, it refuses; the api or the console on its own, started as root, runs as fiatless;
+#  10. a malformed websocket frame, or an unsubscribe from toString, __proto__ or constructor, from a socket with no
+#      session, leaves the console running; a console that exits starts again in place while the api keeps answering
+#      /readyz, and neither the api nor PostgreSQL restarts; one that keeps exiting waits 1 s, doubling to a minute.
 set -euo pipefail
 
 image=${1:?usage: omnibus-start.sh <image>}
@@ -135,6 +139,67 @@ answer=$(docker exec "$run-fresh" sh -c 'wget -S -q -O /dev/null http://127.0.0.
 echo "ok   fresh volume: healthy, /readyz ready, the console's key taken, the first password shown once"
 separated fresh
 echo "ok   PostgreSQL, the api and the console each run as their own user, and each reads only its own"
+
+# What any client that reaches the console's port can send: AdminForth 4.27.4 exited on either.
+console=$(pid fresh '^node src/index.js')
+docker exec -i "$run-fresh" node --input-type=module - <<'EOF' || fail "the websocket probe did not reach /admin/afws"
+import net from "node:net";
+import { randomBytes } from "node:crypto";
+// Upgrades /admin/afws with no cookie, writes the frames, and ends once the console answered or closed.
+const upgraded = (frames) =>
+  new Promise((resolve, reject) => {
+    const socket = net.connect(3500, "127.0.0.1");
+    let heard = "";
+    socket.setTimeout(10000, () => reject(new Error("no answer")));
+    socket.on("error", reject);
+    socket.on("close", () => (heard.startsWith("HTTP/1.1 101") ? resolve() : reject(new Error("closed unanswered"))));
+    socket.on("data", (chunk) => {
+      if (heard.includes("\r\n\r\n")) return;
+      heard += chunk.toString("latin1");
+      if (!heard.includes("\r\n\r\n")) return;
+      if (!heard.startsWith("HTTP/1.1 101")) return reject(new Error(heard.split("\r\n")[0]));
+      for (const frame of frames) socket.write(frame);
+      setTimeout(() => socket.end(), 1000);
+    });
+    socket.write(
+      "GET /admin/afws HTTP/1.1\r\nHost: 127.0.0.1:3500\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+        `Sec-WebSocket-Key: ${randomBytes(16).toString("base64")}\r\nSec-WebSocket-Version: 13\r\n\r\n`,
+    );
+  });
+// A client's text frame, masked as the protocol asks of a client.
+const text = (message) => {
+  const payload = Buffer.from(message);
+  const mask = randomBytes(4);
+  return Buffer.concat([Buffer.from([0x81, 0x80 | payload.length]), mask, payload.map((byte, at) => byte ^ mask[at % 4])]);
+};
+// An unmasked frame, which ws refuses with an error event.
+await upgraded([Buffer.from([0x81, 0x01, 0x41])]);
+await upgraded(["toString", "__proto__", "constructor"].map((topic) => text(JSON.stringify({ type: "unsubscribe", topic }))));
+EOF
+sleep 2
+[[ $(pid fresh '^node src/index.js' || true) == "$console" ]] ||
+    fail "a malformed frame or an unsubscribe from toString, with no session, ended the console: $(logs fresh | tail -n 20)"
+echo "ok   a malformed websocket frame, or an unsubscribe from Object.prototype's names, leaves the console running"
+
+api=$(pid fresh '^/app/fiatless')
+database=$(pid fresh '^postgres -D')
+docker exec "$run-fresh" kill -KILL "$console"
+[[ $(readyz fresh) == *'"status":"ready"'* ]] || fail "with the console down, the api's /readyz is not ready: $(readyz fresh)"
+again=
+for _ in $(seq 60); do
+    again=$(pid fresh '^node src/index.js' || true)
+    [[ -n $again && $again != "$console" ]] &&
+        docker exec "$run-fresh" wget -q -T 4 -O /dev/null http://127.0.0.1:3500/admin && break
+    again=
+    sleep 2
+done
+[[ -n $again ]] || fail "the console did not start again after it exited: $(logs fresh | tail -n 20)"
+[[ $(pid fresh '^/app/fiatless') == "$api" && $(pid fresh '^postgres -D') == "$database" ]] ||
+    fail "the console's exit restarted the api or PostgreSQL"
+[[ $(logs fresh) == *'the console exited with code 137: starting it again in 1 s; the api and PostgreSQL keep running'* ]] ||
+    fail "the console's restart is not logged: $(logs fresh | tail -n 20)"
+[[ $(settle fresh) == healthy ]] || fail "after the console started again the container is $(state fresh)"
+echo "ok   a console that exits starts again in place, and the api and PostgreSQL keep running"
 
 before=$(secrets fresh)
 start second fresh
@@ -267,6 +332,26 @@ $(logs recompose | tail -n 40)"
 [[ $(logs recompose) == *'the api exited 75 to compose a network it left out at start: starting it again'* ]] ||
     fail "no restart of the api that exited 75 is logged"
 echo "ok   an api that exits 75 is started again"
+
+# The console's restart is the console's alone: any other exit of the api still ends the container.
+printf '#!/bin/sh\nexit 1\n' >"$work/exits-1"
+printf '#!/bin/sh\nexit 3\n' >"$work/exits-3"
+chmod 0755 "$work/exits-1" "$work/exits-3"
+start apiexit apiexit -v "$work/exits-1:/usr/local/bin/fiatless:ro"
+[[ $(settle apiexit) == exited:1 && $(logs apiexit) == *'the api exited with code 1: stopping the rest'* ]] ||
+    fail "an api that exited 1 did not end the container: $(logs apiexit | tail -n 10)"
+echo "ok   an api that exits for any other reason ends the container"
+start crashloop crashloop -v "$work/exits-3:/usr/local/bin/admin-start:ro"
+waits=
+for _ in $(seq 90); do
+    waits=$(logs crashloop | sed -n 's/.*the console exited with code 3: starting it again in \([0-9]*\) s.*/\1/p' | xargs)
+    [[ $waits == '1 2 4 8 16 32 60'* ]] && break
+    sleep 2
+done
+[[ $waits == '1 2 4 8 16 32 60'* ]] || fail "a console that keeps exiting waited $waits s between starts, want 1 2 4 ... 60"
+[[ $(state crashloop) != exited:* && $(readyz crashloop) == *'"status":"ready"'* ]] ||
+    fail "a console that keeps exiting took the api down: $(state crashloop) $(readyz crashloop)"
+echo "ok   a console that keeps exiting waits 1 s, doubling to a minute, and the api keeps answering"
 
 start external external -e 'DATABASE_URL=postgres://fiatless_admin@db.invalid/fiatless?sslmode=verify-full' \
     -e 'DATABASE_DSN=postgres://fiatless_runtime@db.invalid/fiatless?sslmode=verify-full' \

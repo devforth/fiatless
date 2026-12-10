@@ -424,10 +424,46 @@ export function withPermissionGates<T extends ResourceShape>(resources: readonly
     return {
       ...resource,
       options: { ...(resource.options ?? {}), allowedActions },
-      ...withSensitiveQueryGuard(resource, id),
+      ...withQueryGuards(resource, id),
       ...withForeignDropdownGuard(resource, byId),
     } as T;
   });
+}
+
+// One read's bounds, above every page the console asks for (500 rows, 200 ids in one filter): past one it is refused.
+export const READ_BOUNDS = { rows: 1000, values: 1000, characters: 16384 } as const;
+
+// The read as its caller sent it, so it runs first: a fence a later hook adds is not the caller's.
+export async function readBoundsGuard({ query }: { query?: unknown }) {
+  const { limit, filters, search } = (query ?? {}) as { limit?: unknown; filters?: unknown; search?: unknown };
+  // A number on every request (AdminForth's schema); null only on its own internal counts.
+  if (typeof limit === "number" && limit > READ_BOUNDS.rows) {
+    return { ok: false, error: `A read returns at most ${READ_BOUNDS.rows} rows: ask for fewer.` };
+  }
+  let values = 0;
+  let characters = typeof search === "string" ? search.length : 0;
+  // A stack, not recursion: the nesting is the caller's to choose.
+  const nodes: unknown[] = [filters];
+  while (nodes.length > 0 && values <= READ_BOUNDS.values && characters <= READ_BOUNDS.characters) {
+    const node = nodes.pop();
+    if (Array.isArray(node)) {
+      for (const entry of node) nodes.push(entry);
+    } else if (node && typeof node === "object") {
+      const { value, subFilters } = node as { value?: unknown; subFilters?: unknown };
+      nodes.push(subFilters);
+      for (const item of Array.isArray(value) ? value : value === undefined ? [] : [value]) {
+        values += 1;
+        if (typeof item === "string") characters += item.length;
+      }
+    }
+  }
+  if (values > READ_BOUNDS.values || characters > READ_BOUNDS.characters) {
+    return {
+      ok: false,
+      error: `A read's filters take at most ${READ_BOUNDS.values} values and ${READ_BOUNDS.characters} characters in all: narrow them.`,
+    };
+  }
+  return { ok: true };
 }
 
 type GatedColumn = { readonly name: string; readonly backendOnly: unknown };
@@ -482,8 +518,7 @@ function sensitiveQueryGuard(id: string, resource: ResourceShape | undefined, mo
     const offending = [...hidden].filter((column) => named.has(column));
     if (offending.length === 0) return { ok: true };
 
-    // get_resource_foreign_data hangs on a hook error (its promise never resolves),
-    // so the dropdown path strips the offending filter and sort instead of refusing.
+    // The dropdown path strips the offending filter and sort instead of refusing: it answers in its default order.
     if (mode === "strip") {
       const prune = (node: unknown): unknown => {
         if (Array.isArray(node)) {
@@ -512,21 +547,21 @@ function sensitiveQueryGuard(id: string, resource: ResourceShape | undefined, mo
   };
 }
 
-function withSensitiveQueryGuard<T extends ResourceShape>(resource: T, id: string) {
+function withQueryGuards<T extends ResourceShape>(resource: T, id: string) {
   const guard = sensitiveQueryGuard(id, resource);
-  if (!guard) return {};
 
-  // Append, never replace: a resource's own beforeDatasourceRequest (wallet_transactions' network fence) is load-bearing.
+  // Add, never replace: a resource's own beforeDatasourceRequest (wallet_transactions' network fence) is load-bearing.
   const existing = (resource as { hooks?: Record<string, { beforeDatasourceRequest?: unknown }> }).hooks ?? {};
   const compose = (phase: "list" | "show") => ({
     ...(existing[phase] ?? {}),
     beforeDatasourceRequest: [
+      readBoundsGuard,
       ...(Array.isArray(existing[phase]?.beforeDatasourceRequest)
         ? (existing[phase]?.beforeDatasourceRequest as unknown[])
         : existing[phase]?.beforeDatasourceRequest
           ? [existing[phase]?.beforeDatasourceRequest]
           : []),
-      guard,
+      ...(guard ? [guard] : []),
     ],
   });
 
@@ -539,7 +574,7 @@ function withForeignDropdownGuard<T extends ResourceShape>(resource: T, byId: Re
   const columns = (resource as { columns?: readonly unknown[] }).columns;
   if (!Array.isArray(columns)) return {};
 
-  let guarded = false;
+  let foreignKeys = false;
   const rewritten = columns.map((column) => {
     const entry = column as {
       foreignResource?: {
@@ -560,9 +595,8 @@ function withForeignDropdownGuard<T extends ResourceShape>(resource: T, byId: Re
     const guards = targets
       .map((target) => sensitiveQueryGuard(target, byId.get(target), "strip"))
       .filter((value): value is NonNullable<typeof value> => value !== null);
-    if (guards.length === 0) return column;
 
-    guarded = true;
+    foreignKeys = true;
     const existing = foreign.hooks?.dropdownList?.beforeDatasourceRequest;
     return {
       ...entry,
@@ -572,14 +606,18 @@ function withForeignDropdownGuard<T extends ResourceShape>(resource: T, byId: Re
           ...(foreign.hooks ?? {}),
           dropdownList: {
             ...(foreign.hooks?.dropdownList ?? {}),
-            beforeDatasourceRequest: [...(Array.isArray(existing) ? existing : existing ? [existing] : []), ...guards],
+            beforeDatasourceRequest: [
+              readBoundsGuard,
+              ...(Array.isArray(existing) ? existing : existing ? [existing] : []),
+              ...guards,
+            ],
           },
         },
       },
     };
   });
 
-  return guarded ? { columns: rewritten } : {};
+  return foreignKeys ? { columns: rewritten } : {};
 }
 
 export function withMenuVisibility<T extends MenuItemShape>(menu: readonly T[]): T[] {
