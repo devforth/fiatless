@@ -54,14 +54,14 @@ func treasuryHeldBack(reading TreasuryReading, maximumFeeSun *big.Int) string {
 // Other in-flight holds the treasury pays, atomic: the balance still shows money they will spend. A sweep's are its
 // deposit address's.
 func othersHeld(asset string) string {
-	return `COALESCE((
-	           SELECT sum(hold.amount) FROM withdrawal_reservations AS hold
-	             JOIN withdrawals AS holder ON holder.id = hold.withdrawal_id
-	            WHERE hold.blockchain_id = candidate.blockchain_id
-	              AND hold.chain_asset_id = ` + asset + `.id
-	              AND hold.status = 'active' AND hold.withdrawal_id <> candidate.id
-	              AND holder.source_address IS NULL), 0)
-	       * power(10::numeric, ` + asset + `.decimals)`
+	return treasuryPaidHolds.HeldByOthers(asset+".id") + ` * power(10::numeric, ` + asset + `.decimals)`
+}
+
+// Keyed by asset, which names its network.
+var treasuryPaidHolds = outbound.Holds{
+	From:  "withdrawal_reservations AS hold JOIN withdrawals AS holder ON holder.id = hold.withdrawal_id",
+	Where: "hold.status = 'active' AND holder.source_address IS NULL",
+	Key:   "hold.chain_asset_id", Mine: "hold.withdrawal_id = candidate.id",
 }
 
 // Node-read numbers and database ids only, never input; sorted so one reading is one statement.

@@ -281,10 +281,12 @@ func (s *Store) claim(
 					SELECT 1 FROM evm_nonce_allocations AS allocation
 					 WHERE allocation.withdrawal_id = withdrawal.id
 				   )
+				   -- By key alone (OFFSET 0): as an anti-join on stale statistics it read every hold per candidate.
 				   AND NOT EXISTS (
 					SELECT 1 FROM withdrawal_reservations AS reservation
 					 WHERE reservation.withdrawal_id = withdrawal.id
 					   AND reservation.status = 'active'
+					OFFSET 0
 				   )
 				   AND NOT EXISTS (
 					SELECT 1 FROM withdrawals AS candidate

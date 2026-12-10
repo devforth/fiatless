@@ -35,32 +35,31 @@ func heldBackReason(treasury TreasuryBalance, feeLamports int64) string {
 	SELECT CASE
 	         WHEN %d::numeric - %d - %d - %d
 	              - CASE WHEN asset.standard = 'native' THEN 1000000000 * candidate.amount ELSE %d END
-	              - 1000000000 * COALESCE((
-	                    SELECT sum(hold.amount)
-	                      FROM withdrawal_reservations AS hold
-	                      JOIN chain_assets AS sol
-	                        ON sol.id = hold.chain_asset_id AND sol.standard = 'native'
-	                     WHERE hold.blockchain_id = candidate.blockchain_id
-	                       AND hold.status = 'active'
-	                       AND hold.withdrawal_id <> candidate.id), 0)
+	              - 1000000000 * %s
 	              < 0
 	         THEN 'treasury_rent_exempt_minimum_insufficient'
 	         WHEN %s THEN 'node_not_ready'
 	         WHEN asset.standard = 'solana_spl'
-	              AND COALESCE(%s, 0) / power(10::numeric, asset.decimals) - COALESCE((
-	                    SELECT sum(hold.amount)
-	                      FROM withdrawal_reservations AS hold
-	                     WHERE hold.chain_asset_id = asset.id
-	                       AND hold.purpose = 'principal'
-	                       AND hold.status = 'active'
-	                       AND hold.withdrawal_id <> candidate.id), 0)
+	              AND COALESCE(%s, 0) / power(10::numeric, asset.decimals) - %s
 	              < candidate.amount
 	         THEN 'treasury_funds_insufficient'
 	       END
 	  FROM chain_assets AS asset
 	 WHERE asset.id = candidate.chain_asset_id)`,
 		treasury.Lamports, treasury.RentExemptLamports, keptForConsolidation(feeLamports), feeLamports,
-		treasury.TokenAccountRentLamports, candidateAssetIn(treasury.Unread), tokenAtomic(treasury.Tokens))
+		treasury.TokenAccountRentLamports, solHolds.HeldByOthers("candidate.blockchain_id"),
+		candidateAssetIn(treasury.Unread), tokenAtomic(treasury.Tokens), principalHolds.HeldByOthers("asset.id"))
+}
+
+var solHolds = outbound.Holds{
+	From: `withdrawal_reservations AS hold
+	  JOIN chain_assets AS sol ON sol.id = hold.chain_asset_id AND sol.standard = 'native'`,
+	Where: "hold.status = 'active'", Key: "hold.blockchain_id", Mine: "hold.withdrawal_id = candidate.id",
+}
+
+var principalHolds = outbound.Holds{
+	From: "withdrawal_reservations AS hold", Where: "hold.purpose = 'principal' AND hold.status = 'active'",
+	Key: "hold.chain_asset_id", Mine: "hold.withdrawal_id = candidate.id",
 }
 
 // Whether the candidate's asset is one of these; an unread mint holds back only its own withdrawals.

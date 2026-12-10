@@ -23,20 +23,7 @@ const fundsHeldBackCode = "treasury_funds_insufficient"
 const heldBackReason = `(
 	SELECT CASE
 	         WHEN %[2]t OR xrpl_account_spendable_drops(candidate.blockchain_id, treasury.main_address)
-	              - 1000000 * COALESCE((
-	                    SELECT sum(hold.amount)
-	                      FROM withdrawal_reservations AS hold
-	                      JOIN chain_assets AS xrp
-	                        ON xrp.id = hold.chain_asset_id AND xrp.standard = 'native'
-	                      JOIN withdrawals AS holder ON holder.id = hold.withdrawal_id
-	                     WHERE hold.blockchain_id = candidate.blockchain_id
-	                       AND hold.status = 'active'
-	                       AND hold.withdrawal_id <> candidate.id
-	                       -- a sweep's fee is its deposit address's to pay
-	                       AND holder.source_address IS NULL
-	                       -- a rejected send requeues with its holds; provably absent, they never spend
-	                       AND NOT (holder.status = 'queued' AND
-	                                xrpl_signed_send_is_provably_absent(holder.id, holder.blockchain_id))), 0)
+	              - 1000000 * %[3]s
 	              < CASE WHEN asset.standard = 'native' THEN 1000000 * candidate.amount ELSE 0 END + %[1]d
 	         THEN 'treasury_reserve_insufficient'
 	         WHEN asset.standard = 'xrpl_issued'
@@ -45,16 +32,7 @@ const heldBackReason = `(
 	              AND COALESCE(xrpl_trust_line_refusal(candidate.blockchain_id, treasury.main_address, asset.id,
 	                                                   candidate.amount, 'send'), '')
 	                  IN ('', 'trust_line_balance_is_insufficient', 'trust_line_is_not_provisioned')
-	              AND COALESCE(line.balance, 0) - COALESCE((
-	                    SELECT sum(hold.amount)
-	                      FROM withdrawal_reservations AS hold
-	                      JOIN withdrawals AS holder ON holder.id = hold.withdrawal_id
-	                     WHERE hold.chain_asset_id = asset.id
-	                       AND hold.purpose = 'principal'
-	                       AND hold.status = 'active'
-	                       AND hold.withdrawal_id <> candidate.id
-	                       AND NOT (holder.status = 'queued' AND
-	                                xrpl_signed_send_is_provably_absent(holder.id, holder.blockchain_id))), 0)
+	              AND COALESCE(line.balance, 0) - %[4]s
 	              < candidate.amount
 	         THEN 'treasury_funds_insufficient'
 	       END
@@ -66,9 +44,30 @@ const heldBackReason = `(
 	   AND line.chain_asset_id = asset.id
 	 WHERE asset.id = candidate.chain_asset_id)`
 
+// A rejected send requeues with its holds; provably absent, they never spend.
+const spendingHolder = `NOT (holder.status = 'queued' AND
+	                     xrpl_signed_send_is_provably_absent(holder.id, holder.blockchain_id))`
+
+const heldByHolder = "withdrawal_reservations AS hold JOIN withdrawals AS holder ON holder.id = hold.withdrawal_id"
+
+var (
+	// A sweep's fee is its deposit address's to pay.
+	xrpHolds = outbound.Holds{
+		From:  heldByHolder + " JOIN chain_assets AS xrp ON xrp.id = hold.chain_asset_id AND xrp.standard = 'native'",
+		Where: "hold.status = 'active' AND holder.source_address IS NULL AND " + spendingHolder,
+		Key:   "hold.blockchain_id", Mine: "hold.withdrawal_id = candidate.id",
+	}
+	lineHolds = outbound.Holds{
+		From:  heldByHolder,
+		Where: "hold.purpose = 'principal' AND hold.status = 'active' AND " + spendingHolder,
+		Key:   "hold.chain_asset_id", Mine: "hold.withdrawal_id = candidate.id",
+	}
+)
+
 // feeDrops is validated configuration, never input.
 func heldBackReasonFor(feeDrops int64, unfunded bool) string {
-	return fmt.Sprintf(heldBackReason, feeDrops, unfunded)
+	return fmt.Sprintf(heldBackReason, feeDrops, unfunded,
+		xrpHolds.HeldByOthers("candidate.blockchain_id"), lineHolds.HeldByOthers("asset.id"))
 }
 
 // Held back only while the ledger would reserve it: one the ledger cannot cover is claimed and fails by name.

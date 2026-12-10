@@ -366,12 +366,30 @@ func ledgerAvailable(asset string) string {
 	      FROM ledger_accounts AS account
 	      JOIN ledger_account_balances AS balance ON balance.ledger_account_id = account.id
 	     WHERE account.chain_asset_id = ` + asset + ` AND account.status = 'active'), 0)
-	  - COALESCE((
-	    SELECT sum(hold.amount)
-	      FROM ledger_accounts AS account
-	      JOIN active_ledger_holds AS hold ON hold.ledger_account_id = account.id
-	     WHERE account.chain_asset_id = ` + asset + `
-	       AND (hold.hold_kind <> 'withdrawal' OR hold.owner_id <> candidate.id)), 0))`
+	  - ` + ledgerHolds.HeldByOthers(asset) + `)`
+}
+
+var ledgerHolds = Holds{
+	From:  "ledger_accounts AS account JOIN active_ledger_holds AS hold ON hold.ledger_account_id = account.id",
+	Where: "TRUE", Key: "account.chain_asset_id",
+	Mine: "hold.hold_kind = 'withdrawal' AND hold.owner_id = candidate.id",
+}
+
+// Holds totalled by Key: From and Where (over alias hold) list active ones only, Mine picks the candidate's own.
+type Holds struct{ From, Where, Key, Mine string }
+
+// What others hold where Key is value: each key's total is read once per statement (uncorrelated, an InitPlan), less the
+// candidate's own, read only once it holds anything. Summed per candidate, a claim read every hold per payout it walked.
+func (h Holds) HeldByOthers(value string) string {
+	return `(COALESCE(((SELECT jsonb_object_agg(held.key, held.amount)
+	      FROM (SELECT (` + h.Key + `)::text AS key, sum(hold.amount) AS amount
+	              FROM ` + h.From + ` WHERE ` + h.Where + ` GROUP BY 1) AS held)
+	    ->> (` + value + `)::text)::numeric, 0)
+	  - CASE WHEN EXISTS (SELECT 1 FROM withdrawal_reservations AS own
+	                       WHERE own.withdrawal_id = candidate.id AND own.status = 'active')
+	         THEN COALESCE((SELECT sum(hold.amount) FROM ` + h.From + `
+	                         WHERE (` + h.Where + `) AND (` + h.Key + `) = (` + value + `) AND (` + h.Mine + `)), 0)
+	         ELSE 0 END)`
 }
 
 // Frozen first: a fenced account's balance reads as nothing, and a fence is no reason to fail.
