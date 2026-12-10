@@ -87,8 +87,8 @@ export function totpCode(secret: string, step: number): string | null {
 }
 
 /**
- * The 30-second step a code matches within the window, or null. Ours: the plugin's step finder is private (7.4.4,
- * TotpService.findCodeStep) and the replay fence (twofa_last_step) needs the step, so the plugin checks codes with this.
+ * The 30-second step a code matches within the window, or null. Ours: the plugin's step finder is private
+ * (TotpService.findCodeStep) and the replay fence (twofa_last_step) needs the step, so the plugin checks codes with this.
  */
 export function totpStep(secret: string, code: unknown, window: number): number | null {
   if (typeof code !== "string") return null;
