@@ -324,35 +324,37 @@ func TestAnAlreadyCancelledCallReturnsAtOnce(t *testing.T) {
 	}
 }
 
-// Unlike the test above, the deadline lands inside the backoff, so a plain sleep is caught.
-func TestADeadlineDuringTheBackoffEndsTheRetry(t *testing.T) {
-	t.Parallel()
+// Unlike the test above, the context ends inside the backoff, so a plain sleep is caught: here the backoff is an hour.
+// Not parallel: it lengthens the package's backoff, and parallel tests resume only after the serial ones finish.
+func TestTheContextEndingDuringTheBackoffEndsTheRetry(t *testing.T) {
+	saved := refusalBackoff
+	refusalBackoff = [refusalRetries]time.Duration{time.Hour, time.Hour}
+	t.Cleanup(func() { refusalBackoff = saved })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	var calls atomic.Int32
 	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls.Add(1)
 		w.WriteHeader(http.StatusTooManyRequests)
+		// Once the answer has reached the client, so the cancel lands inside the pause.
+		time.AfterFunc(50*time.Millisecond, cancel)
 	}))
 	t.Cleanup(node.Close)
-
-	// Shorter than refusalBackoff[0], so it lands inside the pause.
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
-	t.Cleanup(cancel)
 
 	start := time.Now()
 	var slot uint64
 	err := NewRPC(node.URL, 0).RPCCallForInto(ctx, &slot, "getSlot", nil)
 	elapsed := time.Since(start)
 
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("err = %v, want the caller's deadline", err)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want the caller's own context error", err)
 	}
-	// Only the clock discriminates: a plain sleep also ends in DeadlineExceeded, but at 100ms, not 30ms.
-	if elapsed > 80*time.Millisecond {
-		t.Fatalf("took %v, want abandonment at the ~30ms deadline: the backoff "+
-			"slept past it instead of watching the context", elapsed)
+	if elapsed > time.Minute {
+		t.Fatalf("took %v: the backoff slept instead of watching the context", elapsed)
 	}
 	if got := calls.Load(); got != 1 {
-		t.Fatalf("made %d attempts; the deadline should have stopped it after the first", got)
+		t.Fatalf("made %d attempts; the cancel should have stopped it after the first", got)
 	}
 }
 
