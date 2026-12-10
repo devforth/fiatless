@@ -16,10 +16,18 @@ import (
 	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 )
 
-// java-tron answers at most 10,000 logs (LogBlockQuery.MAX_RESULT), each well under a kilobyte.
-const maxResponseBytes = 32 << 20
+const (
+	// java-tron answers at most 10,000 logs (LogBlockQuery.MAX_RESULT), each well under a kilobyte.
+	maxLogs          = 10_000
+	maxResponseBytes = 32 << 20
+	// java-tron's code for a query matching more than maxLogs (JsonRpcTooManyResultException).
+	tooManyResultsCode = -32005
+)
 
 const callTimeout = 30 * time.Second
+
+// java-tron refuses a query matching more than 10,000 logs, and never cuts the answer short.
+var ErrTooManyResults = errors.New("the query matches more logs than one answer lists")
 
 type Log struct {
 	// 20 bytes, 0x-prefixed, as java-tron spells a log's emitter.
@@ -54,27 +62,56 @@ type rpcError struct {
 	Message string `json:"message"`
 }
 
+// Head answers the newest block the node holds: java-tron cuts a logs answer there with no error.
+func (c *Client) Head(ctx context.Context) (uint64, error) {
+	result, err := c.call(ctx, credits.BlockNumberMethod, []any{})
+	if err != nil {
+		return 0, err
+	}
+	var number string
+	if err := json.Unmarshal(result, &number); err != nil {
+		return 0, fmt.Errorf("Tron JSON-RPC eth_blockNumber answered no block number: %w", err)
+	}
+	head, err := strconv.ParseUint(strings.TrimPrefix(number, "0x"), 16, 64)
+	if err != nil {
+		return 0, fmt.Errorf("Tron JSON-RPC eth_blockNumber answered %.32q: %w", number, err)
+	}
+	return head, nil
+}
+
 // Logs answers the Transfer logs the contracts emitted in blocks [from, to]: contracts are 20-byte hex, topic 0x hex.
 func (c *Client) Logs(ctx context.Context, from, to uint64, contracts []string, topic string) ([]Log, error) {
-	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": credits.LogsMethod,
-		"params": []any{map[string]any{"address": contracts, "topics": []string{topic},
-			"fromBlock": "0x" + strconv.FormatUint(from, 16), "toBlock": "0x" + strconv.FormatUint(to, 16)}}})
+	result, err := c.call(ctx, credits.LogsMethod, []any{map[string]any{"address": contracts, "topics": []string{topic},
+		"fromBlock": "0x" + strconv.FormatUint(from, 16), "toBlock": "0x" + strconv.FormatUint(to, 16)}})
+	if err != nil {
+		return nil, err
+	}
+	// Refused past what java-tron lists before the rest decode: a body of empty rows decodes into gigabytes.
+	logs, err := httpclient.DecodeRows[Log](result, maxLogs)
+	if err != nil {
+		return nil, fmt.Errorf("Tron JSON-RPC eth_getLogs: %w", err)
+	}
+	return logs, nil
+}
+
+func (c *Client) call(ctx context.Context, method string, params []any) (json.RawMessage, error) {
+	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
 	if err != nil {
 		return nil, err
 	}
 	if c.pacer != nil {
-		if err := c.pacer.Wait(ctx, credits.LogsMethod); err != nil {
+		if err := c.pacer.Wait(ctx, method); err != nil {
 			return nil, err
 		}
 	}
-	logs, err := c.post(ctx, body)
+	result, err := c.post(ctx, method, body)
 	if c.pacer != nil {
-		c.pacer.Observe(credits.LogsMethod, err)
+		c.pacer.Observe(method, err)
 	}
-	return logs, err
+	return result, err
 }
 
-func (c *Client) post(ctx context.Context, body []byte) ([]Log, error) {
+func (c *Client) post(ctx context.Context, method string, body []byte) (json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url, bytes.NewReader(body))
@@ -82,34 +119,40 @@ func (c *Client) post(ctx context.Context, body []byte) ([]Log, error) {
 		return nil, httpclient.Redact(err)
 	}
 	request.Header.Set("Content-Type", "application/json")
+	// No transparent gzip: the ceiling counts what crossed the wire, not what a few bytes inflate to.
+	request.Header.Set("Accept-Encoding", "identity")
 	if c.key != "" {
 		request.Header.Set(c.header, c.key)
 	}
 	response, err := httpclient.Do(c.http, request)
 	if err != nil {
-		return nil, fmt.Errorf("Tron JSON-RPC eth_getLogs: %w", err)
+		return nil, fmt.Errorf("Tron JSON-RPC %s: %w", method, err)
 	}
 	defer response.Body.Close()
 	raw, err := httpclient.ReadBody(response.Body, maxResponseBytes)
 	if err != nil {
-		return nil, fmt.Errorf("Tron JSON-RPC eth_getLogs: %w", err)
+		return nil, fmt.Errorf("Tron JSON-RPC %s: %w", method, err)
 	}
 	if response.StatusCode != http.StatusOK {
 		// The refusal's own words name the plan's limit; a key never rides in the body.
-		return nil, fmt.Errorf("Tron JSON-RPC eth_getLogs: HTTP %d: %.1024s", response.StatusCode, raw)
+		return nil, fmt.Errorf("Tron JSON-RPC %s: HTTP %d: %.1024s", method, response.StatusCode, raw)
 	}
 	var answer struct {
-		Result *[]Log    `json:"result"`
-		Error  *rpcError `json:"error"`
+		Result json.RawMessage `json:"result"`
+		Error  *rpcError       `json:"error"`
 	}
 	if err := json.Unmarshal(raw, &answer); err != nil {
-		return nil, fmt.Errorf("Tron JSON-RPC eth_getLogs answered no JSON-RPC reply: %w", err)
+		return nil, fmt.Errorf("Tron JSON-RPC %s answered no JSON-RPC reply: %w", method, err)
 	}
 	if answer.Error != nil {
-		return nil, fmt.Errorf("Tron JSON-RPC eth_getLogs: %d %.512s", answer.Error.Code, answer.Error.Message)
+		if answer.Error.Code == tooManyResultsCode {
+			return nil, fmt.Errorf("Tron JSON-RPC %s: %w: %d %.512s", method, ErrTooManyResults, answer.Error.Code,
+				answer.Error.Message)
+		}
+		return nil, fmt.Errorf("Tron JSON-RPC %s: %d %.512s", method, answer.Error.Code, answer.Error.Message)
 	}
-	if answer.Result == nil {
-		return nil, errors.New("Tron JSON-RPC eth_getLogs answered no result")
+	if len(answer.Result) == 0 || string(answer.Result) == "null" {
+		return nil, fmt.Errorf("Tron JSON-RPC %s answered no result", method)
 	}
-	return *answer.Result, nil
+	return answer.Result, nil
 }

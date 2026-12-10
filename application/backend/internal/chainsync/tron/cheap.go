@@ -37,8 +37,10 @@ const (
 	NodeLogsUnconfigured = "tron_node_logs_unconfigured"
 	// A log names a block or transaction the read range does not hold: another fork, or another node's answer.
 	NodeLogsUnmatched = "tron_node_logs_unmatched"
-	// A listed token's transfer is in a block the logs answer stopped short of: its node is behind the blocks' node.
+	// The logs node is behind the blocks' node: its head is below the range, or its answer stopped short of a transfer.
 	NodeLogsBehind = "tron_node_logs_behind"
+	// A block holds more listed transfers than one eth_getLogs answer lists, and its infos were refused.
+	NodeLogsTooMany = "tron_node_logs_too_many"
 )
 
 type RangeRPC interface {
@@ -47,6 +49,7 @@ type RangeRPC interface {
 }
 
 type LogReader interface {
+	Head(ctx context.Context) (uint64, error)
 	Logs(ctx context.Context, from, to uint64, contracts []string, topic string) ([]jsonrpc.Log, error)
 }
 
@@ -167,10 +170,19 @@ func (s *RPCSource) cheapRange(
 	if err != nil {
 		return nil, fmt.Errorf("read the Tron addresses and tokens a cheap read watches: %w", err)
 	}
-	logged, logsReach, err := s.cheapLogs(ctx, from, headers, blocks, watched)
+	logged, logsReach, last, err := s.cheapLogs(ctx, from, headers, blocks, watched)
+	if errors.Is(err, jsonrpc.ErrTooManyResults) {
+		envelope, err := s.cheapInFull(ctx, headers[0], blocks[0], head)
+		if err != nil {
+			return nil, err
+		}
+		return []scan.BlockEnvelope[Observation]{envelope}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
+	// Only the blocks the logs answer covers; the rest are read again.
+	blocks = blocks[:last-from+1]
 	envelopes := make([]scan.BlockEnvelope[Observation], 0, len(blocks))
 	for index, block := range blocks {
 		envelope, err := s.cheapObserve(ctx, headers[index], block, watched, logged, logsReach, head)
@@ -182,17 +194,17 @@ func (s *RPCSource) cheapRange(
 	return envelopes, nil
 }
 
-// The Transfer logs of the listed tokens, by transaction, each checked against the block read at its number; and the
-// last block the answer reaches.
+// The Transfer logs of the listed tokens, by transaction, each checked against the block read at its number; the last
+// block the answer reaches; and the last block it covers, where the range ends.
 func (s *RPCSource) cheapLogs(
 	ctx context.Context, from uint64, headers []scan.BlockHeader, blocks []*api.BlockExtention, watched Watched,
-) (map[string][]jsonrpc.Log, int64, error) {
+) (map[string][]jsonrpc.Log, int64, uint64, error) {
 	last := headers[len(headers)-1].Position
 	if len(watched.Contracts) == 0 {
-		return nil, int64(last), nil //nolint:gosec // G115: cheapRange kept the range within int64
+		return nil, int64(last), last, nil //nolint:gosec // G115: cheapRange kept the range within int64
 	}
 	if s.cheap.Logs == nil {
-		return nil, 0, &scan.ReadFailure{Reason: NodeLogsUnconfigured, Err: fmt.Errorf("the Tron node's plan serves "+
+		return nil, 0, 0, &scan.ReadFailure{Reason: NodeLogsUnconfigured, Err: fmt.Errorf("the Tron node's plan serves "+
 			"only cheap reads, which read token transfers over JSON-RPC, and no JSON-RPC address is known for "+
 			"TRON_NODE_ADDRESS: set %s to the provider's JSON-RPC URL and recreate the api", s.cheap.LogsSetting)}
 	}
@@ -201,14 +213,30 @@ func (s *RPCSource) cheapLogs(
 	for _, contract := range watched.Contracts {
 		word, err := logWord(contract)
 		if err != nil {
-			return nil, 0, fmt.Errorf("listed Tron token %s: %w", contract, err)
+			return nil, 0, 0, fmt.Errorf("listed Tron token %s: %w", contract, err)
 		}
 		filter = append(filter, word)
 		asked[word] = true
 	}
-	logs, err := s.cheap.Logs.Logs(ctx, from, last, filter, TRC20TransferTopic)
+	// Asked before the logs: java-tron cuts a logs answer at its own head with no error, so the range ends there.
+	logsHead, err := s.cheap.Logs.Head(ctx)
 	if err != nil {
-		return nil, 0, fmt.Errorf("read Tron token transfers over blocks [%d, %d]: %w", from, last, err)
+		return nil, 0, 0, fmt.Errorf("read the Tron JSON-RPC node's head: %w", err)
+	}
+	if logsHead < from {
+		return nil, 0, 0, &scan.ReadFailure{Reason: NodeLogsBehind, Err: fmt.Errorf("the Tron JSON-RPC node's head "+
+			"is block %d, below block %d of the blocks read: it is behind the gRPC node, or %s names another "+
+			"network's node; the scanner reads the block again", logsHead, from, s.cheap.LogsSetting)}
+	}
+	last = min(last, logsHead)
+	logs, err := s.cheap.Logs.Logs(ctx, from, last, filter, TRC20TransferTopic)
+	// java-tron refuses an answer past 10,000 logs and never cuts one: the range halves down to one block.
+	for errors.Is(err, jsonrpc.ErrTooManyResults) && last > from {
+		last = from + (last-from)/2
+		logs, err = s.cheap.Logs.Logs(ctx, from, last, filter, TRC20TransferTopic)
+	}
+	if err != nil {
+		return nil, 0, 0, fmt.Errorf("read Tron token transfers over blocks [%d, %d]: %w", from, last, err)
 	}
 	listed := make([]map[string]bool, len(blocks))
 	for index, block := range blocks {
@@ -231,7 +259,7 @@ func (s *RPCSource) cheapLogs(
 			matched = blockHash == headers[offset].Hash && listed[offset][txID]
 		}
 		if !matched {
-			return nil, 0, &scan.ReadFailure{Reason: NodeLogsUnmatched, Err: fmt.Errorf("the Tron JSON-RPC answer "+
+			return nil, 0, 0, &scan.ReadFailure{Reason: NodeLogsUnmatched, Err: fmt.Errorf("the Tron JSON-RPC answer "+
 				"for blocks [%d, %d] holds a log of transaction %q in block %q %q that the blocks read do not hold: "+
 				"the logs and the blocks came from different forks or nodes; the scanner reads them again",
 				from, last, log.TransactionHash, log.BlockNumber, log.BlockHash)}
@@ -239,7 +267,22 @@ func (s *RPCSource) cheapLogs(
 		byTransaction[txID] = append(byTransaction[txID], log)
 		reach = max(reach, int64(number)) //nolint:gosec // G115: matched held it within the range
 	}
-	return byTransaction, reach, nil
+	return byTransaction, reach, last, nil
+}
+
+// A block holding more listed transfers than one eth_getLogs answer lists is read as a full read reads it, where the
+// plan serves its infos; cheap plans do not.
+func (s *RPCSource) cheapInFull(
+	ctx context.Context, header scan.BlockHeader, block *api.BlockExtention, head bool,
+) (scan.BlockEnvelope[Observation], error) {
+	infos, err := s.rpc.GetTransactionInfoByBlockNum(ctx, int64(header.Position)) //nolint:gosec // G115: cheapRange kept the range within int64
+	if err != nil {
+		return scan.BlockEnvelope[Observation]{}, &scan.ReadFailure{Reason: NodeLogsTooMany, Err: fmt.Errorf(
+			"Tron block %d holds more transfers of the listed tokens than one eth_getLogs answer lists (10,000), and "+
+				"its transaction infos were refused: %w; read Tron through a plan or node that serves them, see "+
+				"https://devforth.github.io/fiatless/operate/connect/tron#small-plans", header.Position, err)}
+	}
+	return s.observeInfos(header, block, infos, head)
 }
 
 // One block of a cheap range: the transactions a watched address is party to, each with the info the node gives by its
@@ -288,7 +331,7 @@ func (s *RPCSource) cheapObserve(
 			}
 			return scan.BlockEnvelope[Observation]{}, err
 		}
-		// java-tron cuts eth_getLogs at its own head with no error: a transfer past the answer's last block shows it.
+		// A pool may answer the head and the logs from different nodes: a transfer past the answer's last block shows it.
 		if int64(header.Position) > logsReach && logsAListedTransfer(info, watched.Contracts) { //nolint:gosec // G115: cheapRange kept the range within int64
 			return scan.BlockEnvelope[Observation]{}, &scan.ReadFailure{Reason: NodeLogsBehind, Err: fmt.Errorf(
 				"Tron block %d holds a transfer of a listed token in transaction %s that the JSON-RPC logs answer, "+

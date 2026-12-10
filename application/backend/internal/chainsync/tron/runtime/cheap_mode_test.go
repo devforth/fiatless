@@ -62,6 +62,8 @@ type recordedNode struct {
 	calls  map[string]int
 	// Logs past this block are left out of eth_getLogs, as a JSON-RPC node behind the gRPC one answers.
 	logsUpTo int64
+	// What eth_blockNumber answers: logsUpTo for one node, another number for a pool that mixes nodes.
+	logsHead int64
 }
 
 func loadRecordedNode(t *testing.T) *recordedNode {
@@ -69,7 +71,7 @@ func loadRecordedNode(t *testing.T) *recordedNode {
 	dir := filepath.Join("testdata", "nile-73378118")
 	node := &recordedNode{head: recordedLast, blocks: map[int64]*api.BlockExtention{},
 		infos: map[int64][]*core.TransactionInfo{}, byID: map[string]*core.TransactionInfo{}, calls: map[string]int{},
-		logsUpTo: recordedLast}
+		logsUpTo: recordedLast, logsHead: recordedLast}
 	for number := int64(recordedFirst); number <= recordedLast; number++ {
 		var block api.BlockExtention
 		var infos api.TransactionInfoList
@@ -150,16 +152,33 @@ func (n *recordedNode) GetTransactionInfoByID(_ context.Context, id []byte) (*co
 	return &core.TransactionInfo{}, nil
 }
 
+// Under the lock: a prefetch may still be reading when a test moves the logs node.
+func (n *recordedNode) setLogs(upTo, head int64) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.logsUpTo, n.logsHead = upTo, head
+}
+
+func (n *recordedNode) Head(context.Context) (uint64, error) {
+	n.count("eth_blockNumber")
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return uint64(n.logsHead), nil
+}
+
 // As java-tron filters: by emitter and first topic, cut at its head.
 func (n *recordedNode) Logs(_ context.Context, from, to uint64, contracts []string, topic string) ([]jsonrpc.Log, error) {
 	n.count("eth_getLogs")
+	n.mu.Lock()
+	upTo := n.logsUpTo
+	n.mu.Unlock()
 	var answer []jsonrpc.Log
 	for _, log := range n.logs {
 		number, err := log.Number()
 		if err != nil {
 			return nil, err
 		}
-		if number >= from && number <= to && int64(number) <= n.logsUpTo && slices.Contains(contracts, log.Address) &&
+		if number >= from && number <= to && int64(number) <= upTo && slices.Contains(contracts, log.Address) &&
 			len(log.Topics) > 0 && log.Topics[0] == topic {
 			answer = append(answer, log)
 		}
@@ -333,8 +352,9 @@ func TestBothModesWriteTheSameRowsFromOneRecordedRange(t *testing.T) {
 		t.Fatal("no row credits the token a routed call paid TUhjgGqTDCmdnKcWKRoVDRNPf7fMQym4Dw")
 	}
 	if cheapNode.calls["GetTransactionInfoByBlockNum"] != 0 || cheapNode.calls["GetBlockByLimitNext2"] != 1 ||
-		cheapNode.calls["eth_getLogs"] != 1 {
-		t.Fatalf("cheap mode asked %v: want one range of blocks, one of logs and no block's infos", cheapNode.calls)
+		cheapNode.calls["eth_blockNumber"] != 1 || cheapNode.calls["eth_getLogs"] != 1 {
+		t.Fatalf("cheap mode asked %v: want one range of blocks, one logs head, one of logs and no block's infos",
+			cheapNode.calls)
 	}
 	// Only the transactions a watched address is party to, out of the range's 26: those the rows hold.
 	kept := map[string]bool{}
@@ -395,7 +415,8 @@ func TestALogOfAnotherForkIsNeverMatchedToTheBlockRead(t *testing.T) {
 	}
 }
 
-// java-tron cuts eth_getLogs at its own head: a direct USDT call past the answer's last block shows the cut.
+// A pool behind one URL may answer the head from one node and the logs from another that lags: a direct USDT call
+// past the answer's last block shows the cut.
 func TestALogsAnswerThatStopsShortWaitsForTheRestOfTheRange(t *testing.T) {
 	node := loadRecordedNode(t)
 	node.logsUpTo = recordedLast - 1
@@ -405,12 +426,45 @@ func TestALogsAnswerThatStopsShortWaitsForTheRestOfTheRange(t *testing.T) {
 	if !errors.As(err, &failure) || failure.Reason != tron.NodeLogsBehind {
 		t.Fatalf("a logs answer cut before 73378123 read as %v, want %s", err, tron.NodeLogsBehind)
 	}
-	node.logsUpTo = recordedLast
+	node.setLogs(recordedLast, recordedLast)
 	network.scanThrough(t, recordedLast)
 	if rows := network.rows(t); !slices.ContainsFunc(rows, func(line string) bool {
 		return strings.HasPrefix(line, "ff778345e8bd") && strings.Contains(line, "TP8eRSnMmaEC4UrF48wsthZjBL2RtAMni3")
 	}) {
 		t.Fatal("the USDT the cut answer left out was not credited once the logs caught up")
+	}
+}
+
+// A logs node a block behind the gRPC one: the token a routed call moved in 73378123 shows only in a log, so that block
+// waits for the logs node to hold it, and is then credited.
+func TestARoutedTransferPastTheLogsNodesHeadIsCreditedOnceItHoldsTheBlock(t *testing.T) {
+	node := loadRecordedNode(t)
+	node.setLogs(recordedLast-1, recordedLast-1)
+	reads := cheapReads(node)
+	network := newRecordedNetwork(t, node, reads)
+	// USDT's direct call in 73378123 would show the cut by itself: only the routed token is listed.
+	listed := reads.Watched
+	reads.Watched = func(ctx context.Context) (tron.Watched, error) {
+		watched, err := listed(ctx)
+		watched.Contracts = []string{nileRoutedToken}
+		return watched, err
+	}
+	credited := func() bool {
+		return slices.ContainsFunc(network.rows(t), func(line string) bool {
+			return strings.Contains(line, "TUhjgGqTDCmdnKcWKRoVDRNPf7fMQym4Dw") && strings.Contains(line, recordedRouted.String())
+		})
+	}
+	network.scanThrough(t, recordedLast-1)
+	_, err := network.scanner.RunOnce(context.Background())
+	var failure *scan.ReadFailure
+	if !errors.As(err, &failure) || failure.Reason != tron.NodeLogsBehind || credited() {
+		t.Fatalf("block %d past the logs node's head read as %v (credited %t), want %s", recordedLast, err, credited(),
+			tron.NodeLogsBehind)
+	}
+	node.setLogs(recordedLast, recordedLast)
+	network.scanThrough(t, recordedLast)
+	if !credited() {
+		t.Fatal("the token the routed call paid TUhjgGqTDCmdnKcWKRoVDRNPf7fMQym4Dw was not credited")
 	}
 }
 

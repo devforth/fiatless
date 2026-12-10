@@ -206,6 +206,13 @@ func (s *RPCSource) block(
 		return scan.BlockEnvelope[Observation]{}, namedIfTooLarge(fmt.Errorf(
 			"read Tron transaction info for block %d: %w", position, err))
 	}
+	return s.observeInfos(header, block, infos, head)
+}
+
+// A block's observations from all of its infos.
+func (s *RPCSource) observeInfos(
+	header scan.BlockHeader, block *api.BlockExtention, infos []*core.TransactionInfo, head bool,
+) (scan.BlockEnvelope[Observation], error) {
 	listed := make(map[string]struct{}, len(block.Transactions))
 	for _, transaction := range block.Transactions {
 		listed[hex.EncodeToString(transaction.GetTxid())] = struct{}{}
@@ -214,7 +221,7 @@ func (s *RPCSource) block(
 	for _, info := range infos {
 		if info == nil || len(info.Id) == 0 {
 			return scan.BlockEnvelope[Observation]{}, fmt.Errorf(
-				"Tron block %d returned a transaction info without an id", position)
+				"Tron block %d returned a transaction info without an id", header.Position)
 		}
 		id := hex.EncodeToString(info.Id)
 		// One way only: java-tron leaves out an info it never stored, never lists one of another block.

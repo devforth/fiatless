@@ -51,6 +51,8 @@ func (r *fakeRanges) GetTransactionInfoByID(ctx context.Context, id []byte) (*co
 
 type noLogs struct{}
 
+func (noLogs) Head(context.Context) (uint64, error) { return math.MaxInt64, nil }
+
 func (noLogs) Logs(context.Context, uint64, uint64, []string, string) ([]jsonrpc.Log, error) {
 	return nil, nil
 }

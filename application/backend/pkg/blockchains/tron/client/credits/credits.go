@@ -22,6 +22,7 @@ const (
 	BlockRangeMethod  = "/protocol.Wallet/GetBlockByLimitNext2"
 	InfoByIDMethod    = "/protocol.Wallet/GetTransactionInfoById"
 	LogsMethod        = "eth_getLogs"
+	BlockNumberMethod = "eth_blockNumber"
 	BlockInfosCredits = 1000
 )
 
@@ -36,6 +37,7 @@ var costs = map[string]int{
 	"/protocol.Wallet/GetAccountBalance":    500,
 	"/protocol.Wallet/EstimateEnergy":       300,
 	LogsMethod:                              255,
+	BlockNumberMethod:                       80,
 }
 
 // shortcut: a method TronGrid's table was not read for counts as 300, the most a known read below a block's infos

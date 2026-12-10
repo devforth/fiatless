@@ -67,6 +67,8 @@ func (n *contractPaysNode) GetTransactionInfoByID(_ context.Context, id []byte) 
 	return &core.TransactionInfo{}, nil
 }
 
+func (n *contractPaysNode) Head(context.Context) (uint64, error) { return uint64(n.head), nil }
+
 func (n *contractPaysNode) Logs(context.Context, uint64, uint64, []string, string) ([]jsonrpc.Log, error) {
 	return nil, nil
 }
