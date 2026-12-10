@@ -13,7 +13,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// Overhead and the widest output an accepted destination pays to (taproot, 43 vbytes).
+// Overhead and the widest output an accepted destination pays to (P2WSH and taproot, 43 vbytes).
 var fixedVBytes = int64(txsize.TransactionVBytes(nil, [][]byte{append([]byte{0x51, 0x20}, make([]byte, 32)...)}))
 
 // bitcoinutxo's inputs cap: a payout that needs more cannot be selected at all.

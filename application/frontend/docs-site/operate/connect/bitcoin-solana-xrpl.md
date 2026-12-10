@@ -22,10 +22,11 @@ No `txindex` is needed. Core speaks plain HTTP: on mainnet give it as a private 
 ([Transport](nodes.md#transport)).
 
 The install's own addresses, its treasury and customer addresses, are p2tr (`BITCOIN_WALLET_ADDRESS_TYPE`, the
-default) or p2wpkh, whose signatures commit to the amounts they spend; p2pkh is refused. Payouts go to every address
-type. Choose before the first start: the type decides the treasury. A later start whose type derives another treasury
-than the one bound halts Bitcoin: it credits the addresses it issued, and issues, pays and sweeps nothing until the old
-type is set again ([Treasury binding](../security/custody.md#treasury-binding)).
+default) or p2wpkh, whose signatures commit to the amounts they spend; p2pkh is refused. Payouts go to p2pkh, p2sh,
+p2wpkh, p2wsh and p2tr addresses; other witness versions are refused. Choose before the first start: the type decides
+the treasury. A later start whose type derives another treasury than the one bound halts Bitcoin: it credits the
+addresses it issued, and issues, pays and sweeps nothing until the old type is set again
+([Treasury binding](../security/custody.md#treasury-binding)).
 
 A block comes about every 10 minutes, 144 a day: the scanner reads each with `getblock` at verbosity 3 (a full block
 answers in some megabytes), plus a head read each poll. The index is asked once per new customer address and by the

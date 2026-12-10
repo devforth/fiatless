@@ -2831,10 +2831,10 @@ components:
           maxLength: 512
           description: |
             The receiver's address, in the network's own format: Bitcoin P2PKH,
-            P2SH, Bech32 or P2TR; EIP-55 checksummed on EVM chains; TRON
-            Base58Check; a Solana public key; an XRPL classic address. Known
-            burn addresses are refused. Two spellings of one address are the
-            same request.
+            P2SH, P2WPKH, P2WSH or P2TR, other witness versions refused;
+            EIP-55 checksummed on EVM chains; TRON Base58Check; a Solana public
+            key; an XRPL classic address. Known burn addresses are refused. Two
+            spellings of one address are the same request.
 
             For a Solana token payout, send the owner's address, never a token
             account: its token account is derived from the owner and checked
@@ -3165,7 +3165,7 @@ components:
         idempotency_key_conflict: The key was used with another body of this call; use a new key.
         asset_unavailable: The asset cannot be used for this call; check its `capabilities`.
         invalid_amount_precision: The amount has more decimal places than the asset allows; round it.
-        amount_below_dust_limit: A Bitcoin payout is below its destination's dust limit, which no node relays; send at least 546 sat to a P2PKH address, 540 to P2SH, 294 to P2WPKH or 330 to P2TR.
+        amount_below_dust_limit: A Bitcoin payout is below its destination's dust limit, which no node relays; send at least 546 sat to a P2PKH address, 540 to P2SH, 294 to P2WPKH or 330 to P2WSH or P2TR.
         permission_denied: The key lacks the scope this call needs; ask the operator for one.
         rates_unavailable: Stored rates could not be read; retry later.
         service_unavailable: Something the call needs, such as a network's node, did not answer; retry later.

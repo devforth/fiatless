@@ -46,8 +46,9 @@ func TestKnownBurnAddressesAreRefused(t *testing.T) {
 		pkh, _ := btcaddress.NewAddressPubKeyHash(make([]byte, 20), params)
 		sh, _ := btcaddress.NewAddressScriptHashFromHash(make([]byte, 20), params)
 		wpkh, _ := btcaddress.NewAddressWitnessPubKeyHash(make([]byte, 20), params)
+		wsh, _ := btcaddress.NewAddressWitnessScriptHash(make([]byte, 32), params)
 		tr, _ := btcaddress.NewAddressTaproot(make([]byte, 32), params)
-		for _, address := range []btcaddress.Address{pkh, sh, wpkh, tr} {
+		for _, address := range []btcaddress.Address{pkh, sh, wpkh, wsh, tr} {
 			if result, err := Validate(bitcoinConfig(network, address.EncodeAddress())); !errors.Is(err,
 				ErrUnsafeDestination) {
 				t.Errorf("bitcoin %s %s = %q, %v; want ErrUnsafeDestination", network, address.EncodeAddress(),

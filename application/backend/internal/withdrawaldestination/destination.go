@@ -17,6 +17,7 @@ const (
 	AddressTypeBitcoinP2PKH  AddressType = "p2pkh"
 	AddressTypeBitcoinP2SH   AddressType = "p2sh"
 	AddressTypeBitcoinBech32 AddressType = "bech32"
+	AddressTypeBitcoinP2WSH  AddressType = "p2wsh"
 	AddressTypeBitcoinP2TR   AddressType = "p2tr"
 	AddressTypeEVMHex        AddressType = "evm_hex"
 	AddressTypeTronBase58    AddressType = "tron_base58check"

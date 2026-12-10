@@ -38,6 +38,7 @@ func TestABitcoinPayoutBelowItsDestinationsDustLimitIsRefusedAtCreation(t *testi
 		"p2pkh":  {"mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", 546},
 		"p2sh":   {"2MzQwSSnBHWHqSAqtTVQ6v47XtaisrJa1Vc", 540},
 		"p2wpkh": {externalBitcoinSignetP2WPKH, 294},
+		"p2wsh":  {otherSignetAddress, 330},
 		"p2tr":   {"tb1pqqqqp399et2xygdj5xreqhjjvcmzhxw4aywxecjdzew6hylgvsesf3hn0c", 330},
 	} {
 		if err := create(destination.address, destination.limit-1); !errors.Is(err, repositories.ErrAmountBelowDust) {

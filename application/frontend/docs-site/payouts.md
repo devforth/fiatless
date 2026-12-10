@@ -21,7 +21,8 @@ Send the `network` and the `asset`, each by its code or its id, a decimal-string
 
 | Network | `destination` |
 |---|---|
-| Bitcoin, TRON, and native SOL on Solana | `address` |
+| Bitcoin | `address`: P2PKH, P2SH, P2WPKH, P2WSH or P2TR; other witness versions are refused |
+| TRON, and native SOL on Solana | `address` |
 | EVM | `address`, with its EIP-55 checksum |
 | Solana tokens | The owner's `address`, never a token account: the token account is derived from it |
 | XRPL | `address`, plus `tag` when the receiver needs one; no other network takes a `tag` |
@@ -32,7 +33,7 @@ On EVM networks, `fee_policy` picks how fast a payout lands: `fast` pays a highe
 A payout cannot be cancelled. Check the `address`, and the XRPL `tag`, before you send.
 :::
 
-A Bitcoin payout below its destination's dust limit, which no node relays, gets `422` with `amount_below_dust_limit`. Send at least 546 sat to a P2PKH address, 540 to P2SH, 294 to P2WPKH and 330 to P2TR.
+A Bitcoin payout below its destination's dust limit, which no node relays, gets `422` with `amount_below_dust_limit`. Send at least 546 sat to a P2PKH address, 540 to P2SH, 294 to P2WPKH and 330 to P2WSH or P2TR.
 
 An XRPL address has no account until a payment of at least the network's base reserve creates one, 1 XRP on mainnet when this was written. A smaller payout to it fails at once, unsigned and paying no fee, with the `failure.code` destination_account_below_reserve, and one only an XRP payment could open, such as an issued currency's, fails as destination_account_not_found. A receiver that requires a `tag` fails a payout without one as destination_tag_required, and one that takes payments only from senders it authorized fails it as destination_refuses_the_sender. `failure.message` says what to change.
 

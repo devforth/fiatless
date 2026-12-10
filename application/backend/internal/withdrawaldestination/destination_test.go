@@ -90,7 +90,6 @@ func TestValidateBitcoinRejectsWrongNetworkAndUnsupportedScripts(t *testing.T) {
 		{"signet Base58 on mainnet", models.BitcoinMainnet, bitcoinSignetP2PKH, ErrWrongNetwork},
 		{"mainnet Bech32 on signet", models.BitcoinSignet, bitcoinMainnetP2WPKH, ErrWrongNetwork},
 		{"signet Bech32 on mainnet", models.BitcoinMainnet, bitcoinSignetP2WPKH, ErrWrongNetwork},
-		{"P2WSH is outside v1", models.BitcoinMainnet, "bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3", ErrUnsupportedType},
 		{"pay-to-anchor is outside v1", models.BitcoinMainnet, "bc1pfeessrawgf", ErrUnsupportedType},
 		{"raw pay-to-pubkey is outside v1", models.BitcoinMainnet, "02192d74d0cb94344c9569c2e77901573d8d7903c3ebec3a957724895dca52c6b4", ErrUnsupportedType},
 		{"bad checksum", models.BitcoinMainnet, "1MirQ9bwyQcGVJPwKUgapu5ouK2E2Ey4gY", ErrInvalidAddress},

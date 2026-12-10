@@ -192,9 +192,14 @@ func (f *outboundFixture) fund(t *testing.T, txid string, vout int, sats int64) 
 
 func (f *outboundFixture) seedWithdrawal(t *testing.T, amount string) uuid.UUID {
 	t.Helper()
-	id := uuid.New()
 	// A real signet P2TR address: the signer derives its script.
 	destination, _ := taprootAddress(t, testKey(7))
+	return f.seedWithdrawalTo(t, amount, destination)
+}
+
+func (f *outboundFixture) seedWithdrawalTo(t *testing.T, amount, destination string) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id,
