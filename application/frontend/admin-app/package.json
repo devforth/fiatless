@@ -40,7 +40,7 @@
   },
   "devDependencies": {
     "@types/express": "5.0.6",
-    "@types/node": "26.6.6",
+    "@types/node": "26.6.11",
     "@vue/test-utils": "2.6.0",
     "eslint": "10.15.0",
     "eslint-plugin-vue": "10.12.1",
