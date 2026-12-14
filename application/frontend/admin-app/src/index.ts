@@ -57,7 +57,7 @@ import { PgKeyValueAdapter, SESSION_HOURS, clientIpHeaderOf, consoleSessionsPlug
 import { CONSOLE_BASE_URL } from "../custom/shared/consoleUrl.js";
 import { withTwoFactor } from "./twoFactor.js";
 import { LoginLimit, loginLimitHooks } from "./loginLimit.js";
-import { bundleConsole, pinSpaPackages } from "./spaBundle.js";
+import { bundleConsole } from "./spaBundle.js";
 
 const isDirectRun = fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
 // AdminForth imports this module to bundle the SPA; the placeholder URL and backend are never used to connect.
@@ -393,7 +393,6 @@ export const admin: AdminForth = new AdminForth({
   menu: withMenuVisibility(CONSOLE_MENU),
   globalPlugins: [consoleSessionsPlugin(consoleSessions, () => admin), ...assistant],
 });
-pinSpaPackages(admin);
 installAssistant(admin, CONSOLE_CATALOG_INPUT);
 if (assistant.length > 0) registerAssistantHomeTool(admin);
 // AdminForth 4's "Delete checked" deletes every record whose hook passes and reports only the first refusal.

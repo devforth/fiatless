@@ -1,7 +1,7 @@
 // Permission vocabulary and gates. Grants are admin_roles.permissions rows; anything missing or malformed fails closed.
 
 // AdminForth enforces every action server-side except "filter" (UI only); field: keys and the query guard cover sensitive columns.
-// Gating "filter" here would break show pages: AdminForth's show path sends a primary-key filter itself.
+// A server gate on "filter" would also refuse AdminForth's own list filters: its refresh, defaultFilters, inline lists.
 export const RESOURCE_ACTIONS = ["list", "show", "filter", "create", "edit", "delete"] as const;
 
 export type ResourceAction = (typeof RESOURCE_ACTIONS)[number];

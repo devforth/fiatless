@@ -5,7 +5,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { assistantSettings } from "./assistant.js";
-import { SPA_OWN_PINS, SPA_PINS, bundleConsole, pinSpaPackages } from "./spaBundle.js";
+import { bundleConsole } from "./spaBundle.js";
 
 const here = fileURLToPath(new URL("..", import.meta.url));
 
@@ -48,90 +48,78 @@ test("the SPA is one build for both modes: no page carries the mode", async () =
   }
 });
 
-// A pin at or above the version it replaces, on the same major.
-const holds = (pin: string, version: string) =>
-  pin.split(".")[0] === version.split(".")[0] && pin.localeCompare(version, undefined, { numeric: true }) >= 0;
+// A version at or above another, on the same major.
+const holds = (version: string, floor: string) =>
+  version.split(".")[0] === floor.split(".")[0] && version.localeCompare(floor, undefined, { numeric: true }) >= 0;
+const nameOf = (spec: string) => (spec.indexOf("@", 1) > 0 ? spec.slice(0, spec.indexOf("@", 1)) : spec);
+const versionOf = (spec: string) => spec.slice(nameOf(spec).length + 1);
+const exact = (spec: string) => /^(@[^@/]+\/)?[^@/]+@\d+\.\d+\.\d+$/.test(spec);
+const json = (file: string) => JSON.parse(readFileSync(path.join(here, file), "utf8"));
 
-test("no pin moves a plugin's own locked version back: the chat keeps the marked and DOMPurify its lock names", async () => {
+// One npm install takes the custom folder's packages, then each plugin's, and keeps a name's last exact spec
+// (AdminForth review #19): a plugin's lock beats a custom pin, and any lock can move one of the SPA's own packages back.
+test("no plugin's lock beats a custom pin, and no lock moves one of the SPA's own packages back", async () => {
   const { admin } = await import("./index.js");
-  // How AdminForth reads each plugin's SPA packages, the assistant's included whether or not this set loads it.
+  // How AdminForth reads each folder's SPA packages, the assistant's included whether or not this set loads it.
   const injector = admin.codeInjector as unknown as { packagesFromPnpm(dir: string): Promise<[string, string[]]> };
+  const pins = (await injector.packagesFromPnpm(path.join(here, "custom")))[1];
+  const folders: [string, string[]][] = [["custom", pins]];
   const plugins = path.join(here, "node_modules/@adminforth");
-  const compared: string[] = [];
   for (const plugin of readdirSync(plugins)) {
     const custom = path.join(plugins, plugin, "dist/custom");
-    if (!existsSync(path.join(custom, "package.json"))) continue;
-    for (const spec of (await injector.packagesFromPnpm(custom))[1]) {
-      const at = spec.indexOf("@", 1);
-      const [name, version] = [spec.slice(0, at), spec.slice(at + 1)];
-      if (!SPA_PINS[name]) continue;
-      compared.push(`${plugin} ${name}`);
+    if (existsSync(path.join(custom, "package.json")))
+      folders.push([plugin, (await injector.packagesFromPnpm(custom))[1]]);
+  }
+  const spa = json("node_modules/adminforth/dist/spa/package-lock.json").packages;
+  const compared: string[] = [];
+  for (const [folder, specs] of folders) {
+    for (const spec of specs) {
+      const [name, pin] = [nameOf(spec), pins.find((pinned) => nameOf(pinned) === nameOf(spec))];
+      assert.ok(pin === undefined || pin === spec, `${folder}'s lock names ${spec}, which beats the custom ${pin}`);
+      if (!(name in spa[""].dependencies)) continue;
+      compared.push(`${folder} ${name}`);
+      const own: string = spa[`node_modules/${name}`].version;
       assert.ok(
-        holds(SPA_PINS[name], version),
-        `the pin ${SPA_PINS[name]} moves ${plugin}'s own ${name} ${version} back`,
+        holds(versionOf(spec), own),
+        `${folder}'s lock moves the SPA's own ${name} ${own} to ${versionOf(spec)}`,
       );
     }
   }
-  assert.ok(compared.includes("agent marked") && compared.includes("agent dompurify"), `premise: ${compared}`);
+  assert.ok(compared.includes("agent dompurify") && compared.includes("custom vue-i18n"), `premise: ${compared}`);
 });
 
-test("AdminForth installs no package whose version it does not name, and raises the SPA's own DOMPurify and vue-i18n in every build", async () => {
+test("AdminForth installs every SPA package at a version it names, and vue-i18n past its advisories", async () => {
   const { admin } = await import("./index.js");
   const { packages } = await (
     admin.codeInjector as unknown as { prepareSources(): Promise<{ packages: string[] }> }
   ).prepareSources();
-  assert.ok(
-    packages.some((spec) => spec.startsWith("@iconify-prerendered/vue-hugeicons")),
-    `premise: ${packages}`,
-  );
+  // It names an icon pack bare, at its newest; npm keeps an exact spec of the same name over it, in either order.
+  assert.ok(packages.includes("@iconify-prerendered/vue-hugeicons"), `premise: ${packages}`);
   // Receive draws its QR with the SPA's qrcode, which only the two-factor plugin's package brings in.
   assert.ok(
     packages.some((spec) => /^qrcode@\d/.test(spec)),
     `Receive.vue imports qrcode, which the SPA no longer installs: ${packages}`,
   );
   for (const spec of packages) {
-    assert.match(
-      spec,
-      /^(@[^@/]+\/)?[^@/]+@\d+\.\d+\.\d+$/,
+    assert.ok(
+      exact(spec) || packages.some((other) => nameOf(other) === spec && exact(other)),
       `${spec} installs whatever is newest when the image builds`,
     );
   }
-  const lock = JSON.parse(readFileSync(path.join(here, "node_modules/adminforth/dist/spa/package-lock.json"), "utf8"));
-  for (const name of SPA_OWN_PINS) {
-    const own: string = lock.packages[`node_modules/${name}`].version;
-    assert.ok(
-      holds(SPA_PINS[name], own),
-      `the pin ${SPA_PINS[name]} moves the SPA's own ${name} ${own} back, or off its major`,
-    );
-    assert.ok(
-      packages.includes(`${name}@${SPA_PINS[name]}`),
-      `this plugin set ships the SPA's own ${name} ${own}: ${packages}`,
+  const locked = json("custom/package-lock.json").packages;
+  for (const [name, version] of Object.entries(json("custom/package.json").dependencies)) {
+    assert.equal(
+      version,
+      locked[`node_modules/${name}`]?.version,
+      `custom/package.json and its lock disagree on ${name}`,
     );
   }
-
-  const bare = { prepareSources: async () => ({ hash: "h", icons: [], packages: ["qrcode@1.5.4"] }) };
-  pinSpaPackages({ codeInjector: bare });
-  assert.deepEqual((await bare.prepareSources()).packages, [
-    "qrcode@1.5.4",
-    `dompurify@${SPA_PINS.dompurify}`,
-    `vue-i18n@${SPA_PINS["vue-i18n"]}`,
-  ]);
-
-  const injector = {
-    prepareSources: async () => ({
-      hash: "h",
-      icons: [],
-      packages: ["marked@18.0.0", "dompurify@3.3.3", "qrcode@1.5.4", "@iconify-prerendered/vue-token"],
-    }),
-  };
-  pinSpaPackages({ codeInjector: injector });
-  assert.deepEqual((await injector.prepareSources()).packages, [
-    `marked@${SPA_PINS.marked}`,
-    `dompurify@${SPA_PINS.dompurify}`,
-    "qrcode@1.5.4",
-    `@iconify-prerendered/vue-token@${SPA_PINS["@iconify-prerendered/vue-token"]}`,
-    `vue-i18n@${SPA_PINS["vue-i18n"]}`,
-  ]);
+  // The SPA's own lock holds vue-i18n 11.4.25: GHSA-c5hr-7299-fgvf (high, fixed in 11.4.26) and GHSA-5jxc-7cp4-pjfg.
+  const i18n = packages.filter((spec) => nameOf(spec) === "vue-i18n" && exact(spec)).map(versionOf);
+  assert.ok(
+    i18n.length === 1 && holds(i18n[0], "11.4.27"),
+    `the SPA installs vue-i18n ${i18n.join(", ") || "from its own lock"}, not one 11.x at or above 11.4.27`,
+  );
 });
 
 test("a production start runs no npm: an SPA built for something else refuses to start instead of installing", async () => {

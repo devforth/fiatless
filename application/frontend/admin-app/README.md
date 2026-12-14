@@ -37,6 +37,7 @@ npm run dev
 | `custom/shared/` | What the browser and the server both load: request shapes, words, codes |
 | `custom/standin/` | What the component tests mount instead of the SPA's own modules |
 | `custom/skills/` | The assistant's skill |
+| `custom/package.json` | The SPA packages AdminForth installs at its lock's versions: icon packs and vue-i18n |
 
 Each test sits beside what it tests (`*.test.ts`).
 
@@ -97,9 +98,10 @@ an upgrade of that package checks its line here first.
 | `@adminforth/two-factors-auth` | `withVerificationContext` (prototype) | `src/twoFactor.ts` | No step-up confirmations through `@adminforth/mcp` |
 | `@adminforth/user-sessions` | `setupEndpoints` | `src/sessionStore.ts` | Each revoke is an audited door |
 | `@adminforth/agent` | `AgentToolProvider.prototype.open` | `src/assistant.ts` | The assistant gets only the allowed base tools |
-| `adminforth` | `codeInjector.prepareSources` | `src/spaBundle.ts` | The SPA's packages at pinned versions |
 | `adminforth` | `codeInjector.runPackageManagerShell` | `src/spaBundle.ts` | A production start never runs npm |
 | `adminforth` | `codeInjector.allComponentNames` (one entry) | `src/assistant.ts` | The chat loads only when it renders |
+| `adminforth` | `openApi.registeredSchemas` (handlers) | `src/assistant.ts` | The assistant gets only `ASSISTANT_TOOLS`, each call audited |
+| `adminforth` | `options.bulkActions` ("Delete checked") | `src/index.ts` | No list offers a delete that runs every row's hooks at once and shows one refusal; `allowedActions.delete` cannot hide the button |
 | `adminforth` (the SPA's router) | `router.back` | `custom/vue-uses.ts` | Back from a deep link, and a view the role may not open, land on the page's list, not outside the console |
 
 ## Deployment

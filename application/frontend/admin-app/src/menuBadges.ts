@@ -1,4 +1,4 @@
-// The sidebar's counts. AdminForth computes badges for entries the viewer cannot see, so each checks the key first.
+// The sidebar's counts. AdminForth asks only for entries the viewer can see; each still checks the key first.
 // Every badge runs on each page load: one count per part, and a failed part is logged and counts nothing.
 import { readShortfalls } from "./api/overview.js";
 import { actionableKinds, type CaseKind } from "../custom/shared/caseKinds.js";

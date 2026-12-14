@@ -1,0 +1,13 @@
+{
+  "name": "fiatless-console-custom",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The SPA packages AdminForth installs at this lock's versions: icon packs it would take at their newest, and vue-i18n above the SPA's own 11.4.25 (GHSA-c5hr-7299-fgvf, GHSA-5jxc-7cp4-pjfg)",
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@iconify-prerendered/vue-hugeicons": "0.28.1755079976",
+    "@iconify-prerendered/vue-token": "0.28.1754901489",
+    "vue-i18n": "11.4.27"
+  }
+}
