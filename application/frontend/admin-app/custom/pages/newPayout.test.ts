@@ -57,6 +57,22 @@ test("a payout keeps the one submission id its review minted: Retry after an unk
   );
 });
 
+test("a page left before its fee estimate is due asks for none", async () => {
+  const page = await mountPage("pages/NewPayout.vue", {
+    keys: ["custom:withdrawals.create"],
+    routes: { "GET /withdrawals/options": { body: { assets: [TRX] } } },
+  });
+  await page.find("#payout-amount").setValue("1.5");
+  await page.find("#payout-to").setValue("TQn9Y2khEsLJW1ChVWFMSMeRDow5KcbLSE");
+  page.unmount();
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  assert.deepEqual(
+    sent.filter((request) => request.route.startsWith("GET /withdrawals/fee-estimate")),
+    [],
+    "the estimate went out after the page was left",
+  );
+});
+
 const LINE = "This console cannot create payouts: its API key holds no payouts:write.";
 
 test("a console whose key cannot create payouts shows that line and no form, and reads nothing more", async () => {

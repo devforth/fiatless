@@ -346,7 +346,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useCoreStore } from "@/stores/core";
 import ChainDot from "../components/ChainDot.vue";
 import LiveUpdates from "../components/LiveUpdates.vue";
@@ -445,6 +445,7 @@ function readEstimate() {
   }, 400);
 }
 watch([assetId, amount, address, feePolicy], readEstimate);
+onBeforeUnmount(() => clearTimeout(estimateTimer));
 const fee = computed(() => feeLine(estimate.value));
 const blocked = computed(() =>
   treasuryBlock(estimate.value, amount.value.trim(), asset.value?.symbol ?? "", asset.value?.standard === "native"),
