@@ -34,6 +34,9 @@ export const CODE_LIMIT_ACTOR = "console-code-limit";
 
 export const REPLAYED_CODE = "This code was already used. Wait for the next one.";
 
+// The plugin's own words for a code it refuses.
+export const WRONG_CODE = "Wrong or expired OTP code";
+
 // The plugin's routes the sign-in uses; any other is dropped. Step-up and passkey routes check codes under the plugin's
 // own 30/1m limit, not the console's 10/15m, and passkeys are off.
 export const SIGN_IN_PATHS: readonly string[] = [
@@ -86,10 +89,7 @@ export function totpCode(secret: string, step: number): string | null {
   return String(value % 1_000_000).padStart(6, "0");
 }
 
-/**
- * The 30-second step a code matches within the window, or null. Ours: the plugin's step finder is private
- * (TotpService.findCodeStep) and the replay fence (twofa_last_step) needs the step, so the plugin checks codes with this.
- */
+/** The step a code matches within the window, or null: the replay fence needs it, and the plugin keeps its finder private. */
 export function totpStep(secret: string, code: unknown, window: number): number | null {
   if (typeof code !== "string") return null;
   const typed = Buffer.from(code.replace(/\W+/g, ""));
@@ -140,11 +140,6 @@ class TwoFactorsAuthPlugin extends Plugin {
       path: SET_PASSWORD_PAGE,
       component: { file: "@@/pages/SetPassword.vue", meta: { title: "Set your password", sidebarAndHeader: "none" } },
     });
-    // The plugin's own check, behind its replay map and limits, matches codes by RFC 6238 too.
-    (this.totpService as unknown as { findCodeStep(secret: string, code: unknown): number | null }).findCodeStep = (
-      secret,
-      code,
-    ) => totpStep(secret, code, this.options.timeStepWindow ?? 1);
     // The confirm wrapper enrols (ENROL_SQL); the plugin's own write would replace a factor already on record.
     this.totpService.saveSecret = async () => {};
     // No session id, or no factor on record: refused. user-sessions admits a token without a session id, which skips both.
@@ -217,14 +212,17 @@ class TwoFactorsAuthPlugin extends Plugin {
     if (!recorded.ok) console.error(`two-factor lock of ${account} was not audited`);
   }
 
-  // Before the plugin issues a session: the refusal, or null. A wrong code is left for the plugin to refuse.
+  // Before the plugin issues a session: the refusal, or null. A code this fence cannot spend is refused here, so the
+  // plugin never passes a code the fence did not spend.
   private async admit(pending: Pending, code: unknown): Promise<string | null> {
     const user = await this.userRepository.getAuthUser(pending.pk);
     const credential = credentialOf(user);
     if (credential === null || pending.credential !== credential) return SIGN_IN_AGAIN;
     const secret = pending.newSecret ?? this.userRepository.getSecret(user);
-    const step = secret ? totpStep(secret, code, this.options.timeStepWindow ?? 1) : null;
-    if (step === null) return null;
+    // A factor reset since the password step: no code can finish this sign-in.
+    if (!secret) return SIGN_IN_AGAIN;
+    const step = totpStep(secret, code, this.options.timeStepWindow ?? 1);
+    if (step === null) return WRONG_CODE;
     const client = this.adminforth.resource("admin_users").dataConnector.client;
     if (pending.newSecret) {
       const source = auditSource();

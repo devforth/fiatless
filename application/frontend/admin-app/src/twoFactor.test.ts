@@ -12,7 +12,6 @@ import {
   catalogInputFromConfig,
   catalogKeys,
   doorKey,
-  withPermissionGates,
 } from "./permissions.js";
 import { seedRoleGrants } from "./seedRoles.js";
 import {
@@ -26,6 +25,7 @@ import {
   SPEND_STEP_SQL,
   TWO_FACTOR_RESET,
   TWO_FACTOR_SECRET,
+  WRONG_CODE,
   totpCode,
   twoFactorOptions,
 } from "./twoFactor.js";
@@ -913,16 +913,9 @@ test("a correct code whose value is below 100000 signs in: codes are checked by 
   assert.equal(totpCode(secret, Math.floor(at / 30_000)), "073168");
   t.mock.timers.enable({ apis: ["Date"], now: at });
 
-  const plugin = (await harness()).config.resources
-    .find((resource) => resource.resourceId === "admin_users")!
-    .plugins!.find((candidate) => candidate.constructor.name === "TwoFactorsAuthPlugin") as unknown as {
-    totpService: { verifySecret(secret: string, code: string): boolean };
-  };
-  // Enrolment checks a new secret's first code through the same check.
-  assert.equal(plugin.totpService.verifySecret(secret, "073168"), true);
-  assert.equal(plugin.totpService.verifySecret(secret, "73168"), false);
-
   const user = await account("operator", secret);
+  const unpadded = await call(CONFIRM_LOGIN_PATH, { body: { code: "73168" }, jar: (await secondStep(user)).jar });
+  assert.equal(unpadded.body.error, WRONG_CODE);
   const passed = await call(CONFIRM_LOGIN_PATH, { body: { code: "073168" }, jar: (await secondStep(user)).jar });
   assert.equal(passed.body.allowedLogin, true, JSON.stringify(passed.body));
   // Spent like any code: the same one is refused until the next step.
@@ -930,7 +923,58 @@ test("a correct code whose value is below 100000 signs in: codes are checked by 
   assert.equal(again.body.error, REPLAYED_CODE);
 });
 
-test("for any role, the secret never appears in a list, show, filter, sort, aggregate or dropdown response", async () => {
+// The plugin's own check stands in for one that disagrees with the fence: it passes any code it is asked about.
+test("a code the replay fence cannot spend is refused before the plugin checks it, signing in or enrolling", async () => {
+  const { AUTH, config } = await harness();
+  const { totpService } = config.resources
+    .find((resource) => resource.resourceId === "admin_users")!
+    .plugins!.find((candidate) => candidate.constructor.name === "TwoFactorsAuthPlugin") as unknown as {
+    totpService: { verifyUserCode(...args: unknown[]): Promise<unknown>; verifySecret(...args: unknown[]): boolean };
+  };
+  const own = { verifyUserCode: totpService.verifyUserCode, verifySecret: totpService.verifySecret };
+  let asked = 0;
+  totpService.verifyUserCode = async () => ((asked += 1), { ok: true });
+  totpService.verifySecret = () => ((asked += 1), true);
+  try {
+    const user = await account("operator");
+    const fresh = await account("operator", null);
+    const enrolling = (await secondStep(fresh)).jar;
+    const setup = payloadOf((await call("/plugin/twofa/initSetup", { jar: enrolling })).body.totpJWT);
+    const code = (jar: Jar, body: object) => call(CONFIRM_LOGIN_PATH, { body, jar });
+    for (const [what, reply] of [
+      ["a wrong code", await code((await secondStep(user)).jar, { code: wrongCode(user.secret!) })],
+      ["no code", await code((await secondStep(user)).jar, {})],
+      ["a wrong first code", await code(enrolling, { code: wrongCode(setup.newSecret) })],
+    ] as const) {
+      assert.equal(reply.status, 403, what);
+      assert.equal(reply.body.error, WRONG_CODE, what);
+      assert.ok(!reply.cookies.has(AUTH), `${what} opened a session`);
+    }
+    assert.equal(asked, 0, "a code the fence refused reached the plugin's check");
+    assert.equal(row(fresh.id)[TWO_FACTOR_SECRET], null);
+    // The stand-in is the check the plugin asks: a code the fence spends reaches it.
+    const passed = await code((await secondStep(user)).jar, { code: totp(user.secret!) });
+    assert.equal(passed.body.allowedLogin, true, JSON.stringify(passed.body));
+    assert.equal(asked, 1);
+  } finally {
+    Object.assign(totpService, own);
+  }
+});
+
+test("a factor reset while a sign-in waits for its code ends that sign-in, and the next one sets up a factor", async () => {
+  const { AUTH } = await harness();
+  const user = await account("operator");
+  const { jar } = await secondStep(user);
+  // What the reset door leaves on the account.
+  row(user.id)[TWO_FACTOR_SECRET] = null;
+  const ended = await call(CONFIRM_LOGIN_PATH, { body: { code: totp(user.secret!) }, jar });
+  assert.equal(ended.status, 403);
+  assert.equal(ended.body.error, SIGN_IN_AGAIN);
+  assert.ok(!ended.cookies.has(AUTH), "a sign-in begun before the reset opened a session");
+  assert.equal((await secondStep(user)).redirectTo, "/setup2fa");
+});
+
+test("for any role, the secret never appears in a list, show, filter, sort or aggregate response", async () => {
   const { config } = await harness();
   const everyKey = [...catalogKeys(catalogInputFromConfig(config as never))];
   role("everything", everyKey);
@@ -977,26 +1021,18 @@ test("for any role, the secret never appears in a list, show, filter, sort, aggr
       ] as const) {
         for (const source of ["list", "show"]) {
           const reply = await data({ source, ...query });
-          // AdminForth 4 refuses a filter on a backendOnly column itself, before the console's guard runs; a show read
-          // must name one record by its key (4.28.4), before any role is checked.
-          const refusals =
+          // AdminForth refuses a filter or sort on a backendOnly column; a show read must name one record by its key
+          // (4.28.4), before any role is checked.
+          const refusal =
             source === "show"
-              ? [SHOW_NAMES_ONE_RECORD]
+              ? SHOW_NAMES_ONE_RECORD
               : !mayRead
-                ? ["Action is not allowed"]
-                : what === "a sort"
-                  ? [`Your role may not filter or sort by ${column}.`]
-                  : [
-                      `Your role may not filter or sort by ${column}.`,
-                      `Filter: column "${column}" cannot be used (backendOnly is true).`,
-                    ];
-          assert.ok(
-            refusals.includes(reply.body.error),
-            `${user.role} ${source}: ${what} on ${column}: ${reply.body.error}`,
-          );
+                ? "Action is not allowed"
+                : `${what === "a sort" ? "Sort" : "Filter"}: column "${column}" cannot be used (backendOnly is true).`;
+          assert.equal(reply.body.error, refusal, `${user.role} ${source}: ${what} on ${column}`);
         }
       }
-      // The record's key passes the show read's shape, so the console's show-phase guard is what refuses the sort.
+      // The record's key passes the show read's shape, so only the column's own rule refuses the sort.
       const keyed = await data({
         source: "show",
         filters: [{ field: "id", operator: "eq", value: user.id }],
@@ -1004,7 +1040,7 @@ test("for any role, the secret never appears in a list, show, filter, sort, aggr
       });
       assert.equal(
         keyed.body.error,
-        mayRead ? `Your role may not filter or sort by ${column}.` : "Action is not allowed",
+        mayRead ? `Sort: column "${column}" cannot be used (backendOnly is true).` : "Action is not allowed",
         `${user.role} show: a sort on ${column}`,
       );
       // Today every aggregate is refused; should that open, AdminForth's own backendOnly check must refuse these.
@@ -1072,34 +1108,6 @@ test("for any role, the secret never appears in a list, show, filter, sort, aggr
     });
     assert.match(chosen.body.error ?? "", new RegExp(`"${column}" cannot be modified`), column);
     assert.ok(!rowsOf("admin_users").some((candidate) => candidate.email === `chosen-${column}@example.com`), column);
-  }
-
-  // A foreign key into admin_users gets a dropdown guard that strips them, for the wildcard too.
-  const [probe] = withPermissionGates([
-    {
-      resourceId: "probe",
-      table: "probe",
-      columns: [
-        { name: "id", primaryKey: true },
-        { name: "account", foreignResource: { resourceId: "admin_users" } },
-      ],
-    } as never,
-  ]) as unknown as {
-    columns: { foreignResource?: { hooks?: { dropdownList?: { beforeDatasourceRequest?: unknown } } } }[];
-  }[];
-  const hooks = probe.columns[1].foreignResource?.hooks?.dropdownList?.beforeDatasourceRequest as ((
-    ctx: unknown,
-  ) => Promise<{ ok: boolean }>)[];
-  for (const column of SERVER_ONLY_FIELDS.map((field) => field.column)) {
-    const query = {
-      filters: [
-        { field: column, operator: "like", value: "A%" },
-        { field: "email", operator: "eq", value: "x" },
-      ],
-      sort: [{ field: column, direction: "asc" }],
-    };
-    for (const hook of hooks) assert.equal((await hook({ query, adminUser: { permissions: [WILDCARD] } })).ok, true);
-    assert.deepEqual(query, { filters: [{ field: "email", operator: "eq", value: "x" }], sort: [] }, column);
   }
 });
 

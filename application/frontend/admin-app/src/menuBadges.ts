@@ -1,4 +1,4 @@
-// The sidebar's counts. AdminForth asks only for entries the viewer can see; each still checks the key first.
+// The sidebar's counts, for the entries the viewer can see: AdminForth skips a hidden entry's badge.
 // Every badge runs on each page load: one count per part, and a failed part is logged and counts nothing.
 import { readShortfalls } from "./api/overview.js";
 import { actionableKinds, type CaseKind } from "../custom/shared/caseKinds.js";
@@ -97,7 +97,6 @@ export function casesBadge() {
 // Failed in the last day, and every queued payout of an asset the treasury cannot fund (the shortfall's own rule).
 export function payoutsBadge() {
   return async (adminUser: unknown, adminforth: unknown): Promise<string> => {
-    if (!sessionCan(adminUser, "withdrawals:list")) return "";
     const client = clientOf(adminforth);
     const query = async (sql: string, params: unknown[] = []) => (await client.query(sql, params)).rows;
     const [failed, waiting] = await Promise.all([
@@ -114,8 +113,6 @@ export function payoutsBadge() {
 }
 
 export function networksBadge(mode: DeploymentMode) {
-  return async (adminUser: unknown, adminforth: unknown): Promise<string> => {
-    if (!sessionCan(adminUser, "blockchains:list")) return "";
-    return shown(await counted("networks", countOf(clientOf(adminforth), NETWORKS_BEHIND_SQL, [mode === "mainnet"])));
-  };
+  return async (_adminUser: unknown, adminforth: unknown): Promise<string> =>
+    shown(await counted("networks", countOf(clientOf(adminforth), NETWORKS_BEHIND_SQL, [mode === "mainnet"])));
 }

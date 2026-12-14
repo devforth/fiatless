@@ -13,7 +13,7 @@ export const REPORTS_PER_MINUTE = 30;
 
 const PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
 
-// The served index.html runs two inline scripts (the vendor's zoom reader, our dark-theme line); allow exactly those.
+// Exactly the served index.html's inline scripts: the vendor's zoom reader and theme line, and the assistant's zod switch.
 export function inlineScriptHashes(html: string): string[] {
   const live = html.replace(/<!--[\s\S]*?-->/g, "");
   return [...live.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)]

@@ -568,7 +568,7 @@ test("with a key the plugin is installed, its chat behind AssistantGate and its 
   assert.deepEqual((gate?.meta as { modes?: unknown })?.modes, [{ name: "claude-sonnet-5" }]);
   const head = admin.config.customization.customHeadItems ?? [];
   assert.ok(
-    head.some((item) => item.innerCode?.includes("classList.add('dark')")),
+    head.some((item) => item.innerCode === "html,body{background:#0E1318}"),
     "the console's own head items stay",
   );
   for (const item of head) assert.equal(item.attributes.src, undefined, JSON.stringify(item));

@@ -85,23 +85,25 @@ ASSISTANT_E2E_IMAGE=fiatless:e2e npm run e2e:assistant
 
 ## Vendor patches
 
-Where a plugin offers no hook, the console replaces one of its members. Each goes when its package gives the hook;
-an upgrade of that package checks its line here first.
+Where AdminForth or a plugin has no hook or option for what the console needs, the console works around it. Each row
+goes when its package makes the change "Goes when" names; an upgrade of that package checks its line here first.
 
-| Package | Replaced | Where | Why |
-|---|---|---|---|
-| `@adminforth/two-factors-auth` | `cookieService.setTotpTemporary` | `src/twoFactor.ts` | The pending token names the password its step checked |
-| `@adminforth/two-factors-auth` | `totpService.findCodeStep` (private) | `src/twoFactor.ts` | Codes match by the console's RFC 6238 step finder |
-| `@adminforth/two-factors-auth` | `totpService.saveSecret` | `src/twoFactor.ts` | Enrolment writes only an empty slot (`ENROL_SQL`), never over a factor on record |
-| `@adminforth/two-factors-auth` | The confirm-login endpoint's handler | `src/twoFactor.ts` | Tries per account, and the lock |
-| `@adminforth/two-factors-auth` | `setupEndpoints` | `src/twoFactor.ts` | Only the sign-in's own routes: step-up and passkey routes check codes outside the per-account limit |
-| `@adminforth/user-sessions` | `setupEndpoints` | `src/sessionStore.ts` | Each revoke is an audited door |
-| `@adminforth/agent` | `AgentToolProvider.prototype.open` | `src/assistant.ts` | The assistant gets only the allowed base tools |
-| `adminforth` | `codeInjector.runPackageManagerShell` | `src/spaBundle.ts` | A production start never runs npm |
-| `adminforth` | `codeInjector.allComponentNames` (one entry) | `src/assistant.ts` | The chat loads only when it renders |
-| `adminforth` | `openApi.registeredSchemas` (handlers) | `src/assistant.ts` | The assistant gets only `ASSISTANT_TOOLS`, each call audited |
-| `adminforth` | `options.bulkActions` ("Delete checked") | `src/index.ts` | No list offers a delete that runs every row's hooks at once and shows one refusal; `allowedActions.delete` cannot hide the button |
-| `adminforth` (the SPA's router) | `router.back` | `custom/vue-uses.ts` | Back from a deep link, and a view the role may not open, land on the page's list, not outside the console |
+| Package | Replaced | Where | Why | Goes when |
+|---|---|---|---|---|
+| `@adminforth/two-factors-auth` | `cookieService.setTotpTemporary` | `src/twoFactor.ts` | The pending token names the password its step checked | A password change ends a sign-in at its second step |
+| `@adminforth/two-factors-auth` | `totpService.saveSecret` | `src/twoFactor.ts` | Enrolment writes only an empty slot (`ENROL_SQL`), never over a factor on record | Setup refuses to replace a factor already on record |
+| `@adminforth/two-factors-auth` | The confirm-login endpoint's handler | `src/twoFactor.ts` | Tries per account and the lock; a code passes only once its step is spent in the database | A hook keeps used code steps in the app's own store, and the per-account limit covers setup and reports a lock |
+| `@adminforth/two-factors-auth` | `setupEndpoints` | `src/twoFactor.ts` | Only the sign-in's own routes: step-up and passkey routes check codes outside the per-account limit | Step-up and passkey routes can be left out |
+| `@adminforth/user-sessions` | `setupEndpoints` | `src/sessionStore.ts` | Each revoke is an audited door, and no account signs out one that outranks it | A hook around each revoke, and the target account passed to `canManageOtherUsersSessions` |
+| `@adminforth/agent` | `AgentToolProvider.prototype.open` | `src/assistant.ts` | The assistant gets only the allowed base tools | An option chooses the assistant's base tools |
+| `adminforth` | `codeInjector.runPackageManagerShell` | `src/spaBundle.ts` | A production start never runs npm | An option refuses a start whose SPA was built for something else |
+| `adminforth` | `codeInjector.allComponentNames` (one entry) | `src/assistant.ts` | The chat loads only when it renders | A global injection can load only when it renders |
+| `adminforth` | `openApi.registeredSchemas` (handlers) | `src/assistant.ts` | The assistant gets only `ASSISTANT_TOOLS`, each call audited | An option hides chosen endpoints from the assistant |
+| `adminforth` | `options.bulkActions` ("Delete checked") | `src/index.ts` | No list offers a delete that runs every row's hooks at once and shows one refusal; `allowedActions.delete` cannot hide the button | Delete checked deletes one row at a time and shows each refusal, or can be left out |
+| `adminforth` | The SPA packages it installs | `custom/package.json` | Icon packs and vue-i18n at locked versions: it installs every plugin's packages in one npm install, icon packs at their newest | Each plugin's packages install from its own lock, icon packs at exact versions, and the SPA's own vue-i18n is 11.4.27 or later |
+| `adminforth` | Style keys that contain "Main" | `src/theme.ts` | Dropped: it strips "Main" from anywhere in a key, so such a token is never set | Only a trailing "Main" is stripped |
+| `adminforth` | No bound on a read (`readBoundsGuard`) | `src/permissions.ts` | Every list, show and dropdown read takes at most 1000 rows, 1000 filter values and 16384 characters | An option bounds a read's rows and filter size |
+| `adminforth` (the SPA's router) | `router.back` | `custom/vue-uses.ts` | Back from a deep link, and a view the role may not open, land on the page's list, not outside the console | Cancel and a refused view go to the page's list |
 
 ## Deployment
 

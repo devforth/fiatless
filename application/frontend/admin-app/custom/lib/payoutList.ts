@@ -52,7 +52,7 @@ export function dayStart(day: string, after = 0): string | null {
   return at.toISOString();
 }
 
-/** AdminForth's filters for the list; a column the viewer may not read is never named (the query guard refuses it). */
+/** AdminForth's filters for the list; a column the viewer may not read is never named (AdminForth refuses it). */
 export function payoutFilters(query: ListQuery, canReadDestination: boolean): Filter[] {
   const filters: Filter[] = [];
   if (query.status !== "all") filters.push({ field: "status", operator: "eq", value: query.status });

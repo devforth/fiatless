@@ -359,19 +359,10 @@ export const admin: AdminForth = new AdminForth({
       ],
     },
     styles: CONSOLE_STYLES,
+    // AdminForth's index.html sets the dark class from this before the SPA loads.
     singleTheme: "dark",
-    // App.vue picks the theme from localStorage (default light) before the config arrives, so force dark in <head>
-    // and store it under App.vue's key (af_<brand slug>_theme). This <style> precedes Vite's stylesheet and loses
-    // every tie to Tailwind: keep it to the page fill.
-    customHeadItems: [
-      {
-        tagName: "script",
-        attributes: {},
-        innerCode:
-          "document.documentElement.classList.add('dark');try{localStorage.setItem('af_fiatless_theme','dark')}catch{}",
-      },
-      { tagName: "style", attributes: {}, innerCode: "html,body{background:#0E1318}" },
-    ],
+    // The page fill until the stylesheet loads. It precedes Vite's stylesheet and loses every tie to Tailwind.
+    customHeadItems: [{ tagName: "style", attributes: {}, innerCode: "html,body{background:#0E1318}" }],
     // Global CSS enters here: vue-uses.ts imports console.css, which AdminForth loads after Tailwind's utilities.
     vueUsesFile: "@@/vue-uses.ts",
     // Beside src/, not the working directory's ./custom: adminforth bundle runs from src/.

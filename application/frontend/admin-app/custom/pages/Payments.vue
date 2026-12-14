@@ -98,7 +98,7 @@ import { consoleCatalog } from "../lib/catalogData";
 type Row = Record<string, unknown>;
 const route = useRoute();
 const core = useCoreStore();
-// The resource gates and the query guard enforce these; here they only decide what is drawn and asked for.
+// The resource gates and backendOnly enforce these; here they only decide what is drawn and asked for.
 const mayRead = computed(() => can(core.adminUser, "payments:list"));
 
 const mode = resolveDeploymentMode(runtimeModeMeta(core.config));

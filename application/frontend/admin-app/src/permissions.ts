@@ -1,6 +1,6 @@
 // Permission vocabulary and gates. Grants are admin_roles.permissions rows; anything missing or malformed fails closed.
 
-// AdminForth enforces every action server-side except "filter" (UI only); field: keys and the query guard cover sensitive columns.
+// AdminForth enforces every action server-side except "filter" (UI only); field: keys and backendOnly cover sensitive columns.
 // A server gate on "filter" would also refuse AdminForth's own list filters: its refresh, defaultFilters, inline lists.
 export const RESOURCE_ACTIONS = ["list", "show", "filter", "create", "edit", "delete"] as const;
 
@@ -412,7 +412,6 @@ export function permissionResolvingHook(storeFor: (adminforth: unknown) => RoleS
 
 // Replaces any per-resource gate: an action declared false stays off, every other one (even AdminForth's defaults) needs a key.
 export function withPermissionGates<T extends ResourceShape>(resources: readonly T[]): T[] {
-  const byId = new Map(resources.map((resource) => [resourceIdOf(resource), resource]));
   return resources.map((resource) => {
     const declared = resource.options?.allowedActions ?? {};
     const id = resourceIdOf(resource);
@@ -424,8 +423,8 @@ export function withPermissionGates<T extends ResourceShape>(resources: readonly
     return {
       ...resource,
       options: { ...(resource.options ?? {}), allowedActions },
-      ...withQueryGuards(resource, id),
-      ...withForeignDropdownGuard(resource, byId),
+      ...withQueryGuards(resource),
+      ...withForeignDropdownGuard(resource),
     } as T;
   });
 }
@@ -466,90 +465,8 @@ export async function readBoundsGuard({ query }: { query?: unknown }) {
   return { ok: true };
 }
 
-type GatedColumn = { readonly name: string; readonly backendOnly: unknown };
-
-function gatedColumns(resource: ResourceShape | undefined): GatedColumn[] {
-  const columns = (resource as { columns?: readonly Partial<GatedColumn>[] } | undefined)?.columns ?? [];
-  return columns.filter(
-    (column): column is GatedColumn =>
-      typeof column?.name === "string" && (column.backendOnly === true || typeof column.backendOnly === "function"),
-  );
-}
-
-// Filtering or sorting by a withheld column is a yes/no oracle over its value;
-// AdminForth 4 refuses both on the list path itself, but not a sort on the foreign-key dropdown.
-// By the key list and by each column's own gate: a column sharing another's key (an XRPL tag) is withheld with it.
-function sensitiveQueryGuard(id: string, resource: ResourceShape | undefined, mode: "refuse" | "strip" = "refuse") {
-  const listed = [...SENSITIVE_FIELDS, ...SERVER_ONLY_FIELDS].filter((field) => field.resourceId === id);
-  const gated = gatedColumns(resource);
-  if (listed.length === 0 && gated.length === 0) return null;
-
-  return async ({ query, adminUser }: { query?: unknown; adminUser?: unknown }) => {
-    const hidden = new Set(
-      listed
-        .filter(
-          (field) =>
-            SERVER_ONLY_FIELDS.includes(field) || !sessionCan(adminUser, fieldKey(field.resourceId, field.column)),
-        )
-        .map((field) => field.column),
-    );
-    for (const column of gated) {
-      const gate = column.backendOnly as true | ((ctx: { adminUser: unknown }) => unknown);
-      if (gate === true || Boolean(await gate({ adminUser }))) hidden.add(column.name);
-    }
-    if (hidden.size === 0) return { ok: true };
-
-    const named = new Set<string>();
-    const walk = (node: unknown): void => {
-      if (!node || typeof node !== "object") return;
-      if (Array.isArray(node)) {
-        node.forEach(walk);
-        return;
-      }
-      const entry = node as { field?: unknown; rightField?: unknown; subFilters?: unknown };
-      if (typeof entry.field === "string") named.add(entry.field);
-      if (typeof entry.rightField === "string") named.add(entry.rightField);
-      walk(entry.subFilters);
-    };
-    const request = (query ?? {}) as { filters?: unknown; sort?: unknown };
-    walk(request.filters);
-    walk(request.sort);
-
-    const offending = [...hidden].filter((column) => named.has(column));
-    if (offending.length === 0) return { ok: true };
-
-    // The dropdown path strips the offending filter and sort instead of refusing: it answers in its default order.
-    if (mode === "strip") {
-      const prune = (node: unknown): unknown => {
-        if (Array.isArray(node)) {
-          return node.map(prune).filter((entry) => entry !== null);
-        }
-        if (!node || typeof node !== "object") return node;
-        const entry = node as { field?: unknown; rightField?: unknown; subFilters?: unknown };
-        const names = [entry.field, entry.rightField].filter((value): value is string => typeof value === "string");
-        if (names.some((name) => offending.includes(name))) return null;
-        if (entry.subFilters !== undefined) {
-          return { ...entry, subFilters: prune(entry.subFilters) };
-        }
-        return entry;
-      };
-      // Prune only the offending nodes: an earlier hook's injected filter is a fence.
-      const target = query as { filters?: unknown; sort?: unknown };
-      if (target.filters !== undefined) target.filters = prune(target.filters);
-      if (target.sort !== undefined) target.sort = prune(target.sort);
-      return { ok: true };
-    }
-
-    return {
-      ok: false,
-      error: `Your role may not filter or sort by ${offending.join(", ")}.`,
-    };
-  };
-}
-
-function withQueryGuards<T extends ResourceShape>(resource: T, id: string) {
-  const guard = sensitiveQueryGuard(id, resource);
-
+// AdminForth refuses a filter or sort on a backendOnly column itself (list, show, dropdown); only the bounds are ours.
+function withQueryGuards<T extends ResourceShape>(resource: T) {
   // Add, never replace: a resource's own beforeDatasourceRequest (wallet_transactions' network fence) is load-bearing.
   const existing = (resource as { hooks?: Record<string, { beforeDatasourceRequest?: unknown }> }).hooks ?? {};
   const compose = (phase: "list" | "show") => ({
@@ -561,40 +478,24 @@ function withQueryGuards<T extends ResourceShape>(resource: T, id: string) {
         : existing[phase]?.beforeDatasourceRequest
           ? [existing[phase]?.beforeDatasourceRequest]
           : []),
-      ...(guard ? [guard] : []),
     ],
   });
 
   return { hooks: { ...existing, list: compose("list"), show: compose("show") } };
 }
 
-// The FK dropdown filters the target's rows without running its list hooks,
-// so the guard rides on the source column's dropdownList hook instead.
-function withForeignDropdownGuard<T extends ResourceShape>(resource: T, byId: ReadonlyMap<string, ResourceShape>) {
+// The FK dropdown runs no list hooks, so its read bounds ride on the source column's dropdownList hook.
+function withForeignDropdownGuard<T extends ResourceShape>(resource: T) {
   const columns = (resource as { columns?: readonly unknown[] }).columns;
   if (!Array.isArray(columns)) return {};
 
   let foreignKeys = false;
   const rewritten = columns.map((column) => {
     const entry = column as {
-      foreignResource?: {
-        resourceId?: string;
-        polymorphicResources?: readonly { resourceId?: string | null }[];
-        hooks?: { dropdownList?: { beforeDatasourceRequest?: unknown } };
-      };
+      foreignResource?: { hooks?: { dropdownList?: { beforeDatasourceRequest?: unknown } } };
     };
     const foreign = entry.foreignResource;
     if (!foreign) return column;
-
-    const targets = foreign.resourceId
-      ? [foreign.resourceId]
-      : (foreign.polymorphicResources ?? [])
-          .map((option) => option?.resourceId)
-          .filter((value): value is string => typeof value === "string");
-
-    const guards = targets
-      .map((target) => sensitiveQueryGuard(target, byId.get(target), "strip"))
-      .filter((value): value is NonNullable<typeof value> => value !== null);
 
     foreignKeys = true;
     const existing = foreign.hooks?.dropdownList?.beforeDatasourceRequest;
@@ -609,7 +510,6 @@ function withForeignDropdownGuard<T extends ResourceShape>(resource: T, byId: Re
             beforeDatasourceRequest: [
               readBoundsGuard,
               ...(Array.isArray(existing) ? existing : existing ? [existing] : []),
-              ...guards,
             ],
           },
         },

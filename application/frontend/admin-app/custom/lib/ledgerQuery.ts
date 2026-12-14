@@ -112,7 +112,7 @@ export function windowOf(query: LedgerQuery, now: number): Filter[] {
   return filters;
 }
 
-/** AdminForth's filters for a list; an address column is named only under its key (the query guard refuses it otherwise). */
+/** AdminForth's filters for a list; an address column is named only under its key (AdminForth refuses it otherwise). */
 export function ledgerFilters(kind: LedgerKind, query: LedgerQuery, keys: AddressKeys, now: number): Filter[] {
   const filters: Filter[] = [];
   if (query.status !== "all") filters.push({ field: "state", operator: "eq", value: query.status });

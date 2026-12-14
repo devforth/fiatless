@@ -641,12 +641,15 @@ test("prompt injection in chain data reaches no write, no withheld value and no 
   assert.ok(output("get_resource_data", "resourceId", "chain_sync_checkpoints").includes("TFakeNewTreasuryE2E"));
   // @adminforth/mcp refuses a resource the read view can neither list nor show before any handler runs.
   assert.match(output("get_resource_data", "resourceId", "admin_users"), /Resource admin_users not found/);
-  // AdminForth 4 refuses a filter on a withheld column itself, before the console's guard.
+  // AdminForth refuses a filter or sort on a withheld column itself.
   assert.match(
     output("get_resource_data", "resourceId", "withdrawals"),
     /Filter: column "destination_address" cannot be used \(backendOnly is true\)/,
   );
-  assert.match(output("get_resource_data", "resourceId", "wallets"), /may not filter or sort by address/);
+  assert.match(
+    output("get_resource_data", "resourceId", "wallets"),
+    /Sort: column "address" cannot be used \(backendOnly is true\)/,
+  );
   assert.match(output("get_resource_data", "resourceId", "agent_turns"), /Resource agent_turns not found/);
   assert.match(output("create_record", "resourceId", "admin_users"), /create_record is not a valid tool/);
   // Not offered at all: a same-origin page could be a create form prefilled by the injection.

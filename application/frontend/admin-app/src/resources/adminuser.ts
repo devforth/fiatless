@@ -180,7 +180,7 @@ export default {
       showIn: { all: false },
     },
     {
-      // Also in SERVER_ONLY_FIELDS: a show-page push carries raw values, and twoFactor.ts strips these from it.
+      // Also in SERVER_ONLY_FIELDS; backendOnly keeps it out of a show page's live push too.
       name: "twofa_secret",
       type: AdminForthDataTypes.STRING,
       backendOnly: true,

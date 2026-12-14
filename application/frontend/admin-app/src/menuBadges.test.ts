@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { readFile, readdir } from "node:fs/promises";
+import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { QUEUED_SQL } from "./api/overview.js";
 import { CASE_KINDS } from "../custom/shared/caseKinds.js";
@@ -139,11 +142,7 @@ test("each counted kind's query reads its own table and its waiting statuses", (
   }
 });
 
-test("the Payouts badge: no key, no query; failed in a day plus every queued payout the treasury cannot fund", async () => {
-  const none = stub(new Map());
-  assert.equal(await payoutsBadge()(viewer(["custom:balances.read"]), none.adminforth), "");
-  assert.deepEqual(none.asked, []);
-
+test("the Payouts badge: failed in a day plus every queued payout the treasury cannot fund", async () => {
   // Without balances.read only the failed count is read: what a payout can take is a balance.
   const failed = stub(new Map([[FAILED_PAYOUTS_SQL, 2]]));
   assert.equal(await payoutsBadge()(viewer(["withdrawals:list"]), failed.adminforth), "2");
@@ -199,9 +198,6 @@ test("the Payouts badge: no key, no query; failed in a day plus every queued pay
 });
 
 test("the Networks badge counts this mode's live scanners that are halted, failing or stale", async () => {
-  const none = stub(new Map());
-  assert.equal(await networksBadge("testnet")(viewer(["withdrawals:list"]), none.adminforth), "");
-  assert.deepEqual(none.asked, []);
   const testnet = stub(new Map([[NETWORKS_BEHIND_SQL, 2]]));
   assert.equal(await networksBadge("testnet")(viewer(["blockchains:list"]), testnet.adminforth), "2");
   assert.deepEqual(testnet.asked[0].params, [false]);
@@ -215,6 +211,19 @@ test("the Networks badge counts this mode's live scanners that are halted, faili
     "(chain.network = 'MAINNET') = $1::boolean",
   ]) {
     assert.ok(NETWORKS_BEHIND_SQL.includes(part), part);
+  }
+});
+
+// AdminForth skips a hidden entry's badge only in /get_menu_badges; its server-side refreshMenuBadge counts for one
+// viewer and sends the count to every socket on an open topic.
+test("no server module refreshes a badge itself: every count goes through /get_menu_badges", async () => {
+  const src = path.dirname(fileURLToPath(import.meta.url));
+  const files = (await readdir(src, { recursive: true })).filter(
+    (name) => /\.(ts|mjs)$/.test(name) && !/\.(test|e2e)\.ts$/.test(name),
+  );
+  assert.ok(files.length >= 40, `only ${files.length} server modules were read`);
+  for (const file of files) {
+    assert.doesNotMatch(await readFile(path.join(src, file), "utf8"), /\brefreshMenuBadge\b/, file);
   }
 });
 

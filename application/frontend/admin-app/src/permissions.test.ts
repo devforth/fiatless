@@ -1447,188 +1447,49 @@ test("the role-administration floor counts every account and every role, past an
 // The SQL copy of ROLE_ADMINISTRATION_KEYS is checked in Go (internal/schemarules): the admin
 // image has no backend/migrations, so a test here reading it would fail the image build.
 
-test("a gated column cannot be filtered or sorted on either", async () => {
+test("the read bounds join a resource's own read hooks, never replace them: wallet_transactions keeps its fence", async () => {
   const config = (await liveConfig()) as unknown as {
-    resources: {
-      resourceId?: string;
-      table?: string;
-      hooks?: Record<string, { beforeDatasourceRequest?: unknown }>;
-    }[];
+    resources: { resourceId?: string; table?: string; hooks?: Record<string, { beforeDatasourceRequest?: unknown }> }[];
   };
-
-  const guardsOf = (resourceId: string, phase: string) => {
-    const resource = config.resources.find((candidate) => (candidate.resourceId ?? candidate.table) === resourceId);
-    assert.ok(resource, `${resourceId} is not registered`);
-    const hooks = resource.hooks?.[phase]?.beforeDatasourceRequest;
-    return (Array.isArray(hooks) ? hooks : [hooks]).filter(
-      (entry): entry is (ctx: never) => Promise<{ ok: boolean; error?: string }> => typeof entry === "function",
-    );
-  };
-
-  const run = async (resourceId: string, phase: string, query: unknown, adminUser: unknown) => {
-    for (const guard of guardsOf(resourceId, phase)) {
-      const outcome = await guard({ query, adminUser, filtersTools: {}, adminforth: {} } as never);
-      if (outcome && outcome.ok === false) return outcome;
-    }
-    return { ok: true as const };
-  };
-
-  const key = fieldKey("withdrawals", "destination_address");
-  for (const phase of ["list", "show"]) {
-    const refused = await run(
-      "withdrawals",
-      phase,
-      { filters: [{ field: "destination_address", operator: "eq", value: "TR7NHq" }] },
-      session([]),
-    );
-    assert.equal(refused.ok, false, `${phase} accepted a filter on a withheld column`);
-    assert.match(refused.error ?? "", /may not filter or sort by destination_address/);
-
-    assert.equal(
-      (await run("withdrawals", phase, { sort: [{ field: "destination_address", direction: "asc" }] }, session([]))).ok,
-      false,
-      `${phase} accepted a sort on a withheld column`,
-    );
-    assert.equal(
-      (
-        await run(
-          "withdrawals",
-          phase,
-          { filters: { operator: "and", subFilters: [{ field: "destination_address", operator: "eq", value: "x" }] } },
-          session([]),
-        )
-      ).ok,
-      false,
-      `${phase} accepted a nested filter on a withheld column`,
-    );
-
-    // Holders pass: a guard that refused everybody would satisfy the assertions above.
-    assert.equal(
-      (
-        await run(
-          "withdrawals",
-          phase,
-          { filters: [{ field: "destination_address", operator: "eq", value: "x" }] },
-          session([key]),
-        )
-      ).ok,
-      true,
-      `${phase} refused the column's own holder`,
-    );
-    assert.equal(
-      (
-        await run(
-          "withdrawals",
-          phase,
-          { filters: [{ field: "destination_address", operator: "eq", value: "x" }] },
-          session([WILDCARD]),
-        )
-      ).ok,
-      true,
-      `${phase} refused the wildcard`,
-    );
-    assert.equal(
-      (
-        await run(
-          "withdrawals",
-          phase,
-          { filters: [{ field: "status", operator: "eq", value: "queued" }] },
-          session([]),
-        )
-      ).ok,
-      true,
-      `${phase} blocked a filter on an ungated column`,
-    );
-  }
-
-  // The resource's own hook must survive beside the guard: wallet_transactions' network fence is load-bearing.
-  const resourcesWithFields = [...new Set(SENSITIVE_FIELDS.map((field) => field.resourceId))];
-  assert.equal(resourcesWithFields.length, 7);
-  for (const resourceId of resourcesWithFields) {
-    assert.ok(guardsOf(resourceId, "list").length >= 1, `${resourceId} list has no query guard`);
-    assert.ok(guardsOf(resourceId, "show").length >= 1, `${resourceId} show has no query guard`);
-  }
-  // The bounds, the network fence, the query guard.
-  assert.equal(
-    guardsOf("wallet_transactions", "list").length,
-    3,
-    "installing the guards replaced wallet_transactions' network fence instead of joining it",
+  const resource = config.resources.find(
+    (candidate) => (candidate.resourceId ?? candidate.table) === "wallet_transactions",
   );
+  for (const phase of ["list", "show"]) {
+    const hooks = resource?.hooks?.[phase]?.beforeDatasourceRequest as unknown[] | undefined;
+    // The bounds, then the network fence.
+    assert.equal(hooks?.length, 2, `installing the bounds replaced wallet_transactions' ${phase} fence`);
+    assert.equal(hooks?.[0], readBoundsGuard);
+  }
 });
 
-// From each column's own gate, not the key list: a column gated by another column's key is found too.
-test("every column a session may not read can be neither filtered nor sorted on, in a list, a show or a dropdown", async () => {
-  type Column = {
-    name?: string;
-    backendOnly?: unknown;
-    foreignResource?: { resourceId?: string; hooks?: { dropdownList?: { beforeDatasourceRequest?: unknown } } };
-  };
-  type Guard = (ctx: never) => Promise<{ ok: boolean; error?: string }>;
+// AdminForth refuses a filter or sort on a column whose backendOnly holds for the viewer, so each column's own gate is
+// the fence: a column gated by another column's key is found too.
+test("every column a session without keys may not read is a listed one, or one of six under the audit log's key", async () => {
+  type Column = { name?: string; backendOnly?: unknown };
   const config = (await liveConfig()) as unknown as {
-    resources: {
-      resourceId?: string;
-      table?: string;
-      columns?: Column[];
-      hooks?: Record<string, { beforeDatasourceRequest?: unknown }>;
-    }[];
+    resources: { resourceId?: string; table?: string; columns?: Column[] }[];
   };
-  const guards = (hooks: unknown) =>
-    (Array.isArray(hooks) ? hooks : [hooks]).filter((entry): entry is Guard => typeof entry === "function");
-  // The query guard is appended after a resource's own hooks (a network fence needs a live request).
-  const run = async (hooks: unknown, query: unknown, last = false) => {
-    for (const guard of last ? guards(hooks).slice(-1) : guards(hooks)) {
-      const outcome = await guard({ query, adminUser: session([]), filtersTools: {}, adminforth: {} } as never);
-      if (outcome && outcome.ok === false) return outcome;
-    }
-    return { ok: true as const };
-  };
-  const idOf = (resource: (typeof config.resources)[number]) => resource.resourceId ?? resource.table;
-  const withheld = new Map<string, string[]>();
-  for (const resource of config.resources) {
-    const names = (resource.columns ?? [])
-      .filter(
-        (column) =>
-          column.backendOnly === true ||
-          (typeof column.backendOnly === "function" && column.backendOnly({ adminUser: session([]) }) === true),
-      )
-      .map((column) => String(column.name));
-    if (names.length > 0) withheld.set(String(idOf(resource)), names);
-  }
-
+  const gate = (column: Column, keys: string[]) =>
+    column.backendOnly === true ||
+    (typeof column.backendOnly === "function" && column.backendOnly({ adminUser: session(keys) }) === true);
   let aliases = 0;
   for (const resource of config.resources) {
-    for (const column of withheld.get(String(idOf(resource))) ?? []) {
-      const registered = [...SENSITIVE_FIELDS, ...SERVER_ONLY_FIELDS].some(
-        (field) => field.resourceId === idOf(resource) && field.column === column,
-      );
-      if (!registered) aliases += 1;
-      for (const phase of ["list", "show"]) {
-        for (const query of [
-          { filters: [{ field: column, operator: "eq", value: "x" }] },
-          { sort: [{ field: column, direction: "desc" }] },
-        ]) {
-          const outcome = await run(resource.hooks?.[phase]?.beforeDatasourceRequest, query, true);
-          assert.equal(outcome.ok, false, `${idOf(resource)} ${phase} accepted ${JSON.stringify(query)}`);
-          assert.match(outcome.error ?? "", new RegExp(`may not filter or sort by ${column}`));
-        }
-      }
-    }
+    const id = resource.resourceId ?? resource.table;
     for (const column of resource.columns ?? []) {
-      for (const target of withheld.get(String(column.foreignResource?.resourceId)) ?? []) {
-        const query = {
-          filters: [{ field: target, operator: "like", value: "%" }],
-          sort: [{ field: target, direction: "asc" }],
-        };
-        assert.equal((await run(column.foreignResource?.hooks?.dropdownList?.beforeDatasourceRequest, query)).ok, true);
-        assert.deepEqual(
-          query,
-          { filters: [], sort: [] },
-          `${idOf(resource)}.${column.name}'s dropdown kept ${target}`,
-        );
-      }
+      if (!gate(column, [])) continue;
+      const listed = [...SENSITIVE_FIELDS, ...SERVER_ONLY_FIELDS].some(
+        (field) => field.resourceId === id && field.column === column.name,
+      );
+      if (listed) continue;
+      aliases += 1;
+      assert.equal(
+        gate(column, ["audit_events:list"]),
+        false,
+        `${id}.${column.name} is withheld from the audit log's key`,
+      );
     }
   }
-  // Outside the key list, under the audit log's key: three actor columns and an audit row's source (IP, user agent, request).
+  // Three actor columns and an audit row's source (IP, user agent, request).
   assert.equal(aliases, 6, "a column gated by another column's key was added or removed");
 });
 
@@ -1728,103 +1589,6 @@ test("amplification is what the actor would be granting beyond itself", () => {
   assert.deepEqual(amplification(held(["a"]), [WILDCARD]), [WILDCARD]);
   assert.deepEqual(amplification(held([]), ["a"]), ["a"]);
   assert.deepEqual(amplification(held([]), []), []);
-});
-
-test("the foreign-key dropdown cannot be filtered or sorted on a withheld column", async () => {
-  const config = (await liveConfig()) as unknown as {
-    resources: {
-      resourceId?: string;
-      table?: string;
-      columns?: {
-        name?: string;
-        foreignResource?: {
-          resourceId?: string;
-          polymorphicResources?: { resourceId?: string | null }[];
-          hooks?: { dropdownList?: { beforeDatasourceRequest?: unknown } };
-        };
-      }[];
-    }[];
-  };
-
-  const dropdownGuards = (column: {
-    foreignResource?: { hooks?: { dropdownList?: { beforeDatasourceRequest?: unknown } } };
-  }) => {
-    const hooks = column.foreignResource?.hooks?.dropdownList?.beforeDatasourceRequest;
-    return (Array.isArray(hooks) ? hooks : [hooks]).filter(
-      (entry): entry is (ctx: never) => Promise<{ ok: boolean; error?: string }> => typeof entry === "function",
-    );
-  };
-
-  const run = async (column: Parameters<typeof dropdownGuards>[0], query: unknown, adminUser: unknown) => {
-    for (const guard of dropdownGuards(column)) {
-      const outcome = await guard({ query, adminUser, filtersTools: {}, adminforth: {} } as never);
-      if (outcome && outcome.ok === false) return outcome;
-    }
-    return { ok: true as const };
-  };
-
-  const targetsOf = (
-    foreign: NonNullable<NonNullable<(typeof config.resources)[number]["columns"]>[number]["foreignResource"]>,
-  ) =>
-    foreign.resourceId
-      ? [foreign.resourceId]
-      : (foreign.polymorphicResources ?? [])
-          .map((option) => option?.resourceId)
-          .filter((value): value is string => typeof value === "string");
-
-  let exercised = 0;
-  for (const resource of config.resources) {
-    for (const column of resource.columns ?? []) {
-      if (!column.foreignResource) continue;
-      const sensitive = targetsOf(column.foreignResource).flatMap((target) =>
-        SENSITIVE_FIELDS.filter((field) => field.resourceId === target),
-      );
-      if (sensitive.length === 0) continue;
-
-      const where = `${resource.resourceId ?? resource.table}.${column.name}`;
-      assert.ok(
-        dropdownGuards(column).length > 0,
-        `${where} is a foreign key into a resource with withheld columns and carries no dropdown guard`,
-      );
-
-      for (const field of sensitive) {
-        const key = fieldKey(field.resourceId, field.column);
-
-        // Stripped, not refused: this endpoint hangs instead of delivering a refusal.
-        const legitimate = { field: "tx_hash", operator: "like", value: "9820" };
-        const query = {
-          filters: [{ ...legitimate }, { field: field.column, operator: "like", value: "T%" }],
-          sort: [{ field: field.column, direction: "asc" }],
-        };
-        const stripped = await run(column, query, session([]));
-        assert.equal(stripped.ok, true, `${where} refused instead of stripping, which hangs the request`);
-        assert.deepEqual(
-          query.filters,
-          [legitimate],
-          `${where} did not strip the filter naming ${field.column} (or dropped a legitimate one with it)`,
-        );
-        assert.deepEqual(query.sort, [], `${where} did not strip the sort naming ${field.column}`);
-
-        // Holders keep the query untouched, so the dropdown still works for them.
-        const held = {
-          filters: [{ ...legitimate }, { field: field.column, operator: "like", value: "T%" }],
-          sort: [{ field: field.column, direction: "asc" }],
-        };
-        const untouched = await run(column, held, session([key]));
-        assert.equal(untouched.ok, true, `${where} refused ${field.column} to a session holding ${key}`);
-        assert.deepEqual(
-          held.sort,
-          [{ field: field.column, direction: "asc" }],
-          `${where} stripped ${field.column} from a session that holds ${key}`,
-        );
-        assert.equal(held.filters.length, 2, `${where} stripped a filter a key holder may use`);
-        exercised++;
-      }
-    }
-  }
-
-  // A guard nothing reaches passes silently; this is the anti-vacuity fence.
-  assert.ok(exercised > 0, "no foreign key into a resource with withheld columns was exercised");
 });
 
 test("a role cannot be given permissions the actor does not hold", async () => {

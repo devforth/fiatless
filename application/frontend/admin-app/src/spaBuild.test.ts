@@ -4,7 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { assistantSettings } from "./assistant.js";
+import { ZOD_JITLESS, assistantSettings } from "./assistant.js";
 import { bundleConsole } from "./spaBundle.js";
 
 const here = fileURLToPath(new URL("..", import.meta.url));
@@ -19,24 +19,14 @@ test("the SPA builds inside this checkout, not in the tmpdir every checkout on t
   assert.equal(admin.config.customization.customComponentsDir, path.join(here, "custom"));
 });
 
-test("the head stores the dark theme where App.vue reads it, so a first load never paints light", async () => {
+test("the console is dark only, and its page fill is the only head item of its own", async () => {
   const { admin } = await import("./index.js");
-  const key = `af_${admin.config.customization.brandNameSlug}_theme`;
-  const scripts = (admin.config.customization.customHeadItems ?? []).filter((item) => item.tagName === "script");
-  assert.ok(
-    scripts.some((item) => item.innerCode?.includes(`localStorage.setItem('${key}','dark')`)),
-    `no head script stores ${key}`,
-  );
-  const spa = (file: string) => readFileSync(path.join(here, "node_modules/adminforth/dist/spa/src", file), "utf8");
-  assert.ok(
-    spa("App.vue").includes(
-      "theme.value = document.documentElement.classList.contains('dark') ? 'dark' : window.localStorage.getItem(lsKey('theme')) || 'light';",
-    ),
-    "App.vue reads the theme elsewhere",
-  );
-  assert.ok(
-    spa("utils/storageKey.ts").includes("return `af_${import.meta.env.VITE_ADMINFORTH_BRAND_SLUG}_${name}`;"),
-    "the key format changed",
+  // AdminForth's index.html sets the dark class from singleTheme before the SPA loads.
+  assert.equal(admin.config.customization.singleTheme, "dark");
+  // The assistant's set adds its zod switch (assistant.test.ts).
+  assert.deepEqual(
+    (admin.config.customization.customHeadItems ?? []).filter((item) => item !== ZOD_JITLESS),
+    [{ tagName: "style", attributes: {}, innerCode: "html,body{background:#0E1318}" }],
   );
 });
 

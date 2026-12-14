@@ -107,7 +107,7 @@ import { consoleCatalog } from "../lib/catalogData";
 type Row = Record<string, unknown>;
 const route = useRoute();
 const core = useCoreStore();
-// The resource gates, its network fence and the query guard enforce these; here they decide what is drawn and asked for.
+// The resource gates, its network fence and backendOnly enforce these; here they decide what is drawn and asked for.
 const mayRead = computed(() => can(core.adminUser, "wallet_transactions:list"));
 const mayOpen = computed(() => can(core.adminUser, "wallet_transactions:show"));
 const keys = computed(() => ({
