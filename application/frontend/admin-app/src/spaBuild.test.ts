@@ -29,7 +29,9 @@ test("the head stores the dark theme where App.vue reads it, so a first load nev
   );
   const spa = (file: string) => readFileSync(path.join(here, "node_modules/adminforth/dist/spa/src", file), "utf8");
   assert.ok(
-    spa("App.vue").includes("theme.value = window.localStorage.getItem(lsKey('theme')) || 'light';"),
+    spa("App.vue").includes(
+      "theme.value = document.documentElement.classList.contains('dark') ? 'dark' : window.localStorage.getItem(lsKey('theme')) || 'light';",
+    ),
     "App.vue reads the theme elsewhere",
   );
   assert.ok(

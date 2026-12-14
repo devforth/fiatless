@@ -95,7 +95,6 @@ an upgrade of that package checks its line here first.
 | `@adminforth/two-factors-auth` | `totpService.saveSecret` | `src/twoFactor.ts` | Enrolment writes only an empty slot (`ENROL_SQL`), never over a factor on record |
 | `@adminforth/two-factors-auth` | The confirm-login endpoint's handler | `src/twoFactor.ts` | Tries per account, and the lock |
 | `@adminforth/two-factors-auth` | `setupEndpoints` | `src/twoFactor.ts` | Only the sign-in's own routes: step-up and passkey routes check codes outside the per-account limit |
-| `@adminforth/two-factors-auth` | `withVerificationContext` (prototype) | `src/twoFactor.ts` | No step-up confirmations through `@adminforth/mcp` |
 | `@adminforth/user-sessions` | `setupEndpoints` | `src/sessionStore.ts` | Each revoke is an audited door |
 | `@adminforth/agent` | `AgentToolProvider.prototype.open` | `src/assistant.ts` | The assistant gets only the allowed base tools |
 | `adminforth` | `codeInjector.runPackageManagerShell` | `src/spaBundle.ts` | A production start never runs npm |

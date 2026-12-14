@@ -114,7 +114,8 @@ export function assistantPlugins(env: AssistantEnvironment): AdminForthPlugin[] 
   if (!settings) return [];
   return [
     // The agent's tools come from @adminforth/mcp; in-process only: no MCP endpoint, OAuth or settings page.
-    new AdminForthMcpPlugin({ internalOnly: true }),
+    // No step-up confirmations through the assistant: no confirmation page, routes or wait_for_confirmation tool.
+    new AdminForthMcpPlugin({ internalOnly: true, adminPanelConfirmation: false }),
     new AdminForthAgentPlugin({
       modes: [{ name: settings.model, completionAdapter: completionAdapterFor(settings) }],
       maxTokens: 16000,

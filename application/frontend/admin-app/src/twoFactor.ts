@@ -245,9 +245,6 @@ class TwoFactorsAuthPlugin extends Plugin {
   }
 }
 
-// No step-up confirmations through the assistant: @adminforth/mcp offers them (a page, routes, a tool) only when this is set.
-Object.defineProperty(TwoFactorsAuthPlugin.prototype, "withVerificationContext", { value: undefined });
-
 export function withTwoFactor<T extends AdminForthResourceInput>(resource: T, mode: unknown): T {
   return { ...resource, plugins: [...(resource.plugins ?? []), new TwoFactorsAuthPlugin(twoFactorOptions(mode))] };
 }

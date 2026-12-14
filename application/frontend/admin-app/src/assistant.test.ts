@@ -624,7 +624,7 @@ test("after serve the agent sees exactly the allowlisted tools, each behind the 
     assert.ok(exposed.includes(writer), `the unpruned registry no longer offers ${writer}; this test proves nothing`);
   }
   pruneAssistantTools(admin, () => ({ create: async () => ({ ok: true }) }));
-  // fetch_skill is the MCP plugin's own and reads only skill files; no step-up confirmation tool (twoFactor.ts).
+  // fetch_skill is the MCP plugin's own and reads only skill files; no step-up confirmation tool (assistant.ts).
   assert.deepEqual(await agentToolNames(admin), [...ASSISTANT_TOOLS, "fetch_skill"].sort());
 
   const read = admin.openApi.registeredSchemas.find(
