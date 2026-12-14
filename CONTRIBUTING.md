@@ -222,10 +222,10 @@ These tests and scripts hold rules no single package can. Each fails with what t
   and fails nothing.
 - `.github/workflows/security.yml` holds what an advisory database decides: npm audit of the console, of the docs site
   and of the SPA trees the admin image ships, Trivy's CRITICAL gate on both images, and govulncheck. It runs daily, by
-  hand, on a push to `main` that changes a `package-lock.json`, `go.mod`, `go.sum`, a Dockerfile or the SPA's pins
-  (`spaBundle.ts`), and from a release. A new advisory turns it red with no commit at all, so a red run on `main` is
-  fixed by a dependency bump to the patched release, not by a code change. `internal/guards` fails when one of these
-  checks leaves it or gates `ci.yml` again.
+  hand, on a push to `main` that changes a `package-lock.json` (the console SPA's pins in
+  `admin-app/custom/package-lock.json` among them), `go.mod`, `go.sum` or a Dockerfile, and from a release. A new
+  advisory turns it red with no commit at all, so a red run on `main` is fixed by a dependency bump to the patched
+  release, not by a code change. `internal/guards` fails when one of these checks leaves it or gates `ci.yml` again.
 - `.github/workflows/dependency-review.yml` runs on every pull request and fails only when the pull request itself
   adds a runtime dependency with a high or critical advisory.
 - `.github/workflows/budget.yml` runs the budget tests nightly, by hand and from a release.
