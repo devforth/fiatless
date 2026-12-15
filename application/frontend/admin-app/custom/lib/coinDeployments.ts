@@ -21,11 +21,6 @@ export type Deployment = {
 };
 export type DeploymentsResponse = { coins: CatalogCoin[]; deployments: Deployment[] };
 
-export function networkLabel(network: { name: string; network: string | null }): string {
-  const mode = network.network ? network.network.charAt(0) + network.network.slice(1).toLowerCase() : "";
-  return mode ? `${network.name} · ${mode}` : network.name;
-}
-
 export const CAPABILITIES = [
   ["Deposits", "deposit"],
   ["Payouts", "withdraw"],

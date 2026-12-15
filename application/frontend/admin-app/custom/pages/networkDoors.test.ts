@@ -253,8 +253,8 @@ test("Change confirmations is offered only with its key, warns before it lowers 
         networks: [
           {
             id: NET,
-            name: "tron",
-            network: "nile",
+            name: "Tron",
+            network: "NILE",
             chain_code: "tron",
             explorer_url: null,
             confirmation: { version: 3, required_confirmation_count: 20 },
@@ -271,6 +271,8 @@ test("Change confirmations is offered only with its key, warns before it lowers 
     });
   const without = await policies([]);
   assert.ok(without.text().includes("confirmations required"));
+  // The name listNetworks gives, as every other screen shows it.
+  assert.equal(without.find("main p").text(), "Tron Nile");
   assert.equal(drawn(without, "Change"), false);
 
   const route = `POST /networks/${NET}/confirmation-policy`;

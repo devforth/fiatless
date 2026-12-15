@@ -412,6 +412,8 @@ export function permissionResolvingHook(storeFor: (adminforth: unknown) => RoleS
 
 // Replaces any per-resource gate: an action declared false stays off, every other one (even AdminForth's defaults) needs a key.
 export function withPermissionGates<T extends ResourceShape>(resources: readonly T[]): T[] {
+  // A dropdown reads its target past the target's list hooks, so the target's list fences (payoutsOnly) go with it.
+  const listFences = new Map(resources.map((resource) => [resourceIdOf(resource), hooksOf(resource, "list")]));
   return resources.map((resource) => {
     const declared = resource.options?.allowedActions ?? {};
     const id = resourceIdOf(resource);
@@ -424,9 +426,34 @@ export function withPermissionGates<T extends ResourceShape>(resources: readonly
       ...resource,
       options: { ...(resource.options ?? {}), allowedActions },
       ...withQueryGuards(resource),
-      ...withForeignDropdownGuard(resource),
+      ...withForeignDropdownGuard(resource, listFences),
     } as T;
   });
+}
+
+function hookList(hooks: unknown): unknown[] {
+  return Array.isArray(hooks) ? hooks : hooks ? [hooks] : [];
+}
+
+function hooksOf(resource: ResourceShape, phase: "list" | "show"): unknown[] {
+  return hookList(
+    (resource as { hooks?: Record<string, { beforeDatasourceRequest?: unknown }> }).hooks?.[phase]
+      ?.beforeDatasourceRequest,
+  );
+}
+
+// Reference data every screen reads, so its key lists them in a dropdown too.
+const REFERENCE_RESOURCES: readonly string[] = ["blockchains", "chains", "coins"];
+
+// AdminForth checks list on a dropdown's source alone: reading the target's rows takes the target's own list key.
+function dropdownTargetGuard(target: string) {
+  const keys = [
+    resourceKey(target, "list"),
+    ...(REFERENCE_RESOURCES.includes(target) ? [doorKey("reference.read")] : []),
+  ];
+  // AdminForth's own refusal of an action.
+  return async ({ adminUser }: { adminUser?: unknown }) =>
+    keys.some((key) => sessionCan(adminUser, key)) ? { ok: true } : { ok: false, error: "Action is not allowed" };
 }
 
 // One read's bounds, above every page the console asks for (500 rows, 200 ids in one filter): past one it is refused.
@@ -471,34 +498,32 @@ function withQueryGuards<T extends ResourceShape>(resource: T) {
   const existing = (resource as { hooks?: Record<string, { beforeDatasourceRequest?: unknown }> }).hooks ?? {};
   const compose = (phase: "list" | "show") => ({
     ...(existing[phase] ?? {}),
-    beforeDatasourceRequest: [
-      readBoundsGuard,
-      ...(Array.isArray(existing[phase]?.beforeDatasourceRequest)
-        ? (existing[phase]?.beforeDatasourceRequest as unknown[])
-        : existing[phase]?.beforeDatasourceRequest
-          ? [existing[phase]?.beforeDatasourceRequest]
-          : []),
-    ],
+    beforeDatasourceRequest: [readBoundsGuard, ...hooksOf(resource, phase)],
   });
 
   return { hooks: { ...existing, list: compose("list"), show: compose("show") } };
 }
 
-// The FK dropdown runs no list hooks, so its read bounds ride on the source column's dropdownList hook.
-function withForeignDropdownGuard<T extends ResourceShape>(resource: T) {
+// The FK dropdown runs no list hooks: the target's list key, the read bounds and the target's list fences ride on the
+// source column's dropdownList hook, fences last so no later hook drops them.
+function withForeignDropdownGuard<T extends ResourceShape>(
+  resource: T,
+  listFences: ReadonlyMap<string, readonly unknown[]>,
+) {
   const columns = (resource as { columns?: readonly unknown[] }).columns;
   if (!Array.isArray(columns)) return {};
 
   let foreignKeys = false;
   const rewritten = columns.map((column) => {
     const entry = column as {
-      foreignResource?: { hooks?: { dropdownList?: { beforeDatasourceRequest?: unknown } } };
+      foreignResource?: { resourceId?: string; hooks?: { dropdownList?: { beforeDatasourceRequest?: unknown } } };
     };
     const foreign = entry.foreignResource;
     if (!foreign) return column;
 
     foreignKeys = true;
-    const existing = foreign.hooks?.dropdownList?.beforeDatasourceRequest;
+    // No resourceId (a polymorphic key): only `*` passes.
+    const target = foreign.resourceId ?? "";
     return {
       ...entry,
       foreignResource: {
@@ -508,8 +533,10 @@ function withForeignDropdownGuard<T extends ResourceShape>(resource: T) {
           dropdownList: {
             ...(foreign.hooks?.dropdownList ?? {}),
             beforeDatasourceRequest: [
+              dropdownTargetGuard(target),
               readBoundsGuard,
-              ...(Array.isArray(existing) ? existing : existing ? [existing] : []),
+              ...hookList(foreign.hooks?.dropdownList?.beforeDatasourceRequest),
+              ...(listFences.get(target) ?? []),
             ],
           },
         },

@@ -861,6 +861,43 @@ test("passwords: a name no account has costs one password check, as a wrong pass
   assert.equal(checked.mock.callCount(), 0, "a real account's wrong password paid for a second check");
 });
 
+// The hash threw on a password that is not text: only a real account's name answered 500, and no hold was logged.
+test("passwords: a name or password that is not text answers as a wrong password does, for any name, and counts", async (t) => {
+  const logged = t.mock.method(console, "log", () => {});
+  const user = await account("operator");
+  const nobody = `nobody-${randomUUID().slice(0, 8)}@example.com`;
+  const wrong = await signIn(user.email, "Wrong-Guess-0004", "8.8.5.1");
+  assert.deepEqual([wrong.status, wrong.body], [401, { error: "Invalid username or password" }]);
+  // undefined leaves the field out.
+  const login = (username: unknown, password: unknown, address: string) =>
+    call("/login", { body: { username, password, rememberMe: false }, headers: from(address) });
+  const odd = [0, true, { $ne: "" }, [PASSWORD], null, undefined];
+  let at = 1;
+  for (const value of odd) {
+    for (const [name, password] of [
+      [user.email, value],
+      [nobody, value],
+      [Array.isArray(value) ? [user.email] : value, PASSWORD],
+      [Array.isArray(value) ? [nobody] : value, PASSWORD],
+    ]) {
+      const answer = await login(name, password, `8.8.5.${(at += 1)}`);
+      assert.deepEqual([answer.status, answer.body], [wrong.status, wrong.body], JSON.stringify({ name, password }));
+    }
+  }
+  // Five from one address hold that address, as five wrong passwords do, for a real name and an unknown one alike.
+  for (const name of [(await account("operator")).email, `nobody-${randomUUID().slice(0, 8)}@example.com`]) {
+    for (let failure = 1; failure <= 5; failure += 1) await login(name, { $ne: "" }, "8.8.6.1");
+    const held = await signIn(name, PASSWORD, "8.8.6.1");
+    assert.deepEqual([held.status, held.body], [401, { error: "Too many failed sign-ins. Try again in 15 min." }]);
+  }
+  // Never looked up, so the hold claims nothing about the name.
+  const lines = logged.mock.calls.map((call) => String(call.arguments[0])).filter((line) => line.includes("8.8.6.1"));
+  assert.deepEqual(
+    lines,
+    Array(2).fill("sign-ins held back for a name or password that is not text, from 8.8.6.1, for 900 s"),
+  );
+});
+
 test("passwords: a new or changed one needs 12 characters; a shorter one already stored still signs in", async () => {
   const boss = await account("security_admin");
   const jar = await sessionOf(boss);
@@ -1889,6 +1926,62 @@ test("an account made under Users sets its own password at its first sign-in, an
       .redirectTo,
     SET_PASSWORD_PAGE,
   );
+});
+
+// AdminForth checks list on a dropdown's source alone and reads its target past the target's list hooks.
+test("a foreign-key dropdown lists its target only to a role that may list it, and as the target's list fences it", async () => {
+  const { config } = await harness();
+  const tableOf = new Map(config.resources.map((resource) => [resource.resourceId, resource]));
+  const payout = randomUUID();
+  const seeded: [Row[], Row][] = [];
+  const seed = (table: string, record: Row) => {
+    rowsOf(table).push(record);
+    seeded.push([rowsOf(table), record]);
+  };
+  const reader = async (keys: string[]) => {
+    const name = `dropdown-${randomUUID().slice(0, 8)}`;
+    role(name, keys);
+    return sessionOf(await account(name));
+  };
+  const targets = new Set<string>();
+  try {
+    seed("withdrawals", { id: payout, kind: "payout" });
+    seed("withdrawals", { id: randomUUID(), kind: "sweep" });
+    for (const source of config.resources) {
+      for (const column of source.columns) {
+        const target = column.foreignResource?.resourceId;
+        if (!target) continue;
+        targets.add(target);
+        // A row in every target, so a list that answers is told from an empty one.
+        const table = tableOf.get(target)!;
+        if (rowsOf(table.table).length === 0)
+          seed(table.table, { [table.columns.find((candidate) => candidate.primaryKey)!.name]: randomUUID() });
+        const where = `${source.resourceId}.${column.name} -> ${target}`;
+        const read = async (keys: string[]) =>
+          (
+            await call("/get_resource_foreign_data", {
+              jar: await reader([`${source.resourceId}:list`, ...keys]),
+              body: { resourceId: source.resourceId, column: column.name, limit: 50, offset: 0 },
+            })
+          ).body;
+        assert.deepEqual(await read([]), { error: "Action is not allowed" }, where);
+        const listed = await read([`${target}:list`]);
+        assert.ok(listed.items?.length > 0, `${where}: ${JSON.stringify(listed)}`);
+        if (["blockchains", "chains", "coins"].includes(target))
+          assert.deepEqual(await read(["custom:reference.read"]), listed, `${where} by the reference data's key`);
+        if (target === "withdrawals")
+          assert.deepEqual(
+            listed.items.map((item: { value: unknown }) => item.value),
+            [payout],
+            `${where} listed a sweep`,
+          );
+      }
+    }
+  } finally {
+    for (const [rows, record] of seeded) rows.splice(rows.indexOf(record), 1);
+  }
+  for (const kind of ["withdrawals", "blockchains", "admin_users"])
+    assert.ok(targets.has(kind), `no dropdown into ${kind}`);
 });
 
 // The password page asks for this rule in its field (userDoors.test.ts mounts it and reads the same two values).

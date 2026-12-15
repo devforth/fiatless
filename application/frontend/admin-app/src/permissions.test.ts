@@ -1542,38 +1542,49 @@ test("a read past a bound is refused, naming the bound; the console's own larges
   }
 });
 
-test("every resource's list and show reads and every foreign-key dropdown check the bounds first, before any fence", async () => {
+// A dropdown checks its target's list key first: a check that leaves the query as its caller sent it.
+test("every list and show read checks the bounds first; every foreign-key dropdown its target's key, the bounds, then the target's list fences", async () => {
   type Hooked = { hooks?: Record<string, { beforeDatasourceRequest?: unknown }> };
   const config = (await liveConfig()) as unknown as {
     resources: (Hooked & {
       resourceId?: string;
       columns?: {
         name?: string;
-        foreignResource?: { hooks?: { dropdownList?: { beforeDatasourceRequest?: unknown } } };
+        foreignResource?: { resourceId?: string; hooks?: { dropdownList?: { beforeDatasourceRequest?: unknown } } };
       }[];
     })[];
   };
-  const first = (hooks: unknown) => (Array.isArray(hooks) ? hooks[0] : hooks);
-  let dropdowns = 0;
+  const listOf = (hooks: unknown): unknown[] => (Array.isArray(hooks) ? hooks : [hooks]);
+  const listHooks = new Map(
+    config.resources.map((resource) => [resource.resourceId, listOf(resource.hooks?.list?.beforeDatasourceRequest)]),
+  );
+  let fenced = 0;
   for (const resource of config.resources) {
     for (const phase of ["list", "show"]) {
       assert.equal(
-        first(resource.hooks?.[phase]?.beforeDatasourceRequest),
+        listOf(resource.hooks?.[phase]?.beforeDatasourceRequest)[0],
         readBoundsGuard,
         `${resource.resourceId} ${phase}`,
       );
     }
     for (const column of resource.columns ?? []) {
-      if (!column.foreignResource) continue;
-      dropdowns += 1;
-      assert.equal(
-        first(column.foreignResource.hooks?.dropdownList?.beforeDatasourceRequest),
-        readBoundsGuard,
-        `${resource.resourceId}.${column.name}'s dropdown`,
+      const target = column.foreignResource?.resourceId;
+      if (!target) continue;
+      const where = `${resource.resourceId}.${column.name}'s dropdown`;
+      const [targetKey, bounds, ...fences] = listOf(
+        column.foreignResource?.hooks?.dropdownList?.beforeDatasourceRequest,
       );
+      const check = targetKey as (input: { adminUser: unknown }) => Promise<unknown>;
+      assert.deepEqual(await check({ adminUser: session([]) }), { ok: false, error: "Action is not allowed" }, where);
+      assert.deepEqual(await check({ adminUser: session([`${target}:list`]) }), { ok: true }, where);
+      assert.equal(bounds, readBoundsGuard, where);
+      // Last, the target's list hooks after its bounds: withdrawals' payoutsOnly.
+      const own = listHooks.get(target)!.slice(1);
+      assert.deepEqual(fences.slice(fences.length - own.length), own, where);
+      fenced += own.length;
     }
   }
-  assert.ok(dropdowns > 0, "no foreign key was checked");
+  assert.ok(fenced > 0, "no dropdown carries its target's list fence");
 });
 
 test("amplification is what the actor would be granting beyond itself", () => {

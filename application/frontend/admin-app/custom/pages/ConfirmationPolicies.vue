@@ -1,6 +1,6 @@
 <template>
   <main class="p-6 text-consoleText" :aria-busy="loading">
-    <PageHeader title="Confirmations" :subtitle="network ? networkLabel(network) : undefined">
+    <PageHeader title="Confirmations" :subtitle="network ? networkTitle(network.name, network.network) : undefined">
       <template #actions
         ><a
           :href="`${CONSOLE_BASE_URL}/resource/blockchains/show/${encodeURIComponent(networkId)}`"
@@ -83,7 +83,7 @@ import { can } from "../shared/can";
 import { CONSOLE_BASE_URL } from "../shared/consoleUrl";
 import { formatConsoleDateTime } from "../shared/consoleDate";
 import { consoleCatalog, type CatalogNetwork } from "../lib/catalogData";
-import { networkLabel } from "../lib/coinDeployments";
+import { networkTitle } from "../shared/chainHue";
 import { consolePost } from "../shared/api";
 
 onMounted(() => setPageTitle("Confirmation policy"));
