@@ -131,7 +131,8 @@ func End(db *gorm.DB, lane string, ids ...uuid.UUID) error {
 }
 
 // Filter is ANDed into a claim: false while the item waits for an operator. Arguments are SQL; lanes are constants,
-// each still written as an escaped literal.
+// each still written as an escaped literal. By key alone (OFFSET 0): as an anti-join on live statistics a claim read
+// every case row per candidate.
 func Filter(item, asset string, lanes ...string) string {
 	literals := make([]string, len(lanes))
 	for i, lane := range lanes {
@@ -146,7 +147,8 @@ func Filter(item, asset string, lanes ...string) string {
 		clause += `
 		   AND quarantined.chain_asset_id = ` + asset
 	}
-	return clause + `)`
+	return clause + `
+		OFFSET 0)`
 }
 
 // Code names a failure without quoting error text, which can carry addresses: a refusal by SQLSTATE and constraint.

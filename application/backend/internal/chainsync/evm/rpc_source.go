@@ -83,10 +83,11 @@ type RPCSource struct {
 	requireTraces   bool
 	confirmations   func(context.Context) (uint64, error)
 
-	headsMu   sync.Mutex
-	heads     scan.Heads
-	headsAt   time.Time
-	headsHeld bool
+	headsMu           sync.Mutex
+	heads             scan.Heads
+	headsAt           time.Time
+	headsHeld         bool
+	tagsAheadLoggedAt time.Time
 
 	capabilityMu             sync.Mutex
 	blockReceiptsUnsupported bool
@@ -175,16 +176,39 @@ func (s *RPCSource) readHeads(ctx context.Context, now time.Time) (scan.Heads, e
 	if err != nil {
 		return scan.Heads{}, err
 	}
+	s.dropTagsAhead(&heads, now)
+	return heads, nil
+}
+
+// A pool answers each tag from its own backend: one above the latest block binds nothing (clamped, it would finalize a
+// block no backend named final), and a safe tag below the finalized one gives way to it.
+func (s *RPCSource) dropTagsAhead(heads *scan.Heads, now time.Time) {
+	safe, finalized := heads.Safe, heads.Finalized
 	if heads.Safe != nil && heads.Safe.Position > heads.Observed.Position {
-		return scan.Heads{}, errors.New("safe EVM head is ahead of observed head")
+		heads.Safe = nil
 	}
 	if heads.Finalized != nil && heads.Finalized.Position > heads.Observed.Position {
-		return scan.Heads{}, errors.New("finalized EVM head is ahead of observed head")
+		heads.Finalized = nil
 	}
 	if heads.Safe != nil && heads.Finalized != nil && heads.Finalized.Position > heads.Safe.Position {
-		return scan.Heads{}, errors.New("finalized EVM head is ahead of safe head")
+		heads.Safe = nil
 	}
-	return heads, nil
+	if (heads.Safe == safe && heads.Finalized == finalized) ||
+		(!s.tagsAheadLoggedAt.IsZero() && now.Sub(s.tagsAheadLoggedAt) < time.Minute) {
+		return
+	}
+	s.tagsAheadLoggedAt = now
+	s.logger.Warn("the node answered its latest, safe and finalized blocks out of order, as a load-balanced pool of "+
+		"nodes does; this read leaves out a tag above the latest block, and a safe one below the finalized one",
+		"chain_id", s.chainID.String(), "latest", heads.Observed.Position, "safe", tagPosition(safe),
+		"finalized", tagPosition(finalized))
+}
+
+func tagPosition(head *scan.Head) any {
+	if head == nil {
+		return "none"
+	}
+	return head.Position
 }
 
 // false only when batching is unavailable or refused whole; a per-element error is an answer.

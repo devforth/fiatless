@@ -77,6 +77,16 @@ func ClaimedKinds(withdrawal string, sweeps bool) string {
 		          AND refused.standard <> 'native')`
 }
 
+// No open operator case owns the withdrawal (alias). Asked through its intents, whose index leads with the
+// withdrawal: none leads with a case's, and a probe by it read the whole case index per candidate.
+func NoOpenCase(withdrawal string) string {
+	return `NOT EXISTS (
+		SELECT 1 FROM signed_transaction_intents AS case_intent
+		  JOIN outbound_reconciliation_cases AS parked ON parked.signed_transaction_intent_id = case_intent.id
+		 WHERE case_intent.withdrawal_id = ` + withdrawal + `.id
+		   AND parked.status NOT IN ('resolved', 'cancelled'))`
+}
+
 // A payout or a gas top-up leaves the treasury, so an incident's outflow can already have paid it
 // (sqlfrag.NoRepeatHold); a sweep leaves a deposit address.
 func NoRepeatHold(withdrawal string) string {

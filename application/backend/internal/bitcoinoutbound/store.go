@@ -90,12 +90,8 @@ type SigningRequest struct {
 }
 
 // An open operator case owns the withdrawal.
-const parkedCandidateFilter = `
-			          AND NOT EXISTS (
-			              SELECT 1 FROM outbound_reconciliation_cases AS parked
-			               WHERE parked.withdrawal_id = candidate.id
-			                 AND parked.status NOT IN ('resolved', 'cancelled')
-			          )`
+var parkedCandidateFilter = `
+			          AND ` + outbound.NoOpenCase("candidate")
 
 // Ungated: the worker claims through claimFundable.
 func (s *Store) Claim(

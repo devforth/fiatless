@@ -273,15 +273,17 @@ func (s *Store) claim(
 					 WHERE lane.blockchain_id = withdrawal.blockchain_id
 					   AND lane.address = `+laneAddress("withdrawal")+`
 				   )
+				   -- Each by key alone (OFFSET 0): anti-joins on live statistics read a whole table per candidate.
 				   AND NOT EXISTS (
 					SELECT 1 FROM signed_transaction_intents AS intent
 					 WHERE intent.withdrawal_id = withdrawal.id
+					OFFSET 0
 				   )
 				   AND NOT EXISTS (
 					SELECT 1 FROM evm_nonce_allocations AS allocation
 					 WHERE allocation.withdrawal_id = withdrawal.id
+					OFFSET 0
 				   )
-				   -- By key alone (OFFSET 0): as an anti-join on stale statistics it read every hold per candidate.
 				   AND NOT EXISTS (
 					SELECT 1 FROM withdrawal_reservations AS reservation
 					 WHERE reservation.withdrawal_id = withdrawal.id
