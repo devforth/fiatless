@@ -16,34 +16,46 @@ import (
 
 // The methods whose cost the cheap mode turns on: TronGrid's table, read 2026-12-03.
 const (
-	BlockInfosMethod    = "/protocol.Wallet/GetTransactionInfoByBlockNum"
-	BlockMethod         = "/protocol.Wallet/GetBlockByNum2"
-	HeadMethod          = "/protocol.Wallet/GetNowBlock2"
-	BlockRangeMethod    = "/protocol.Wallet/GetBlockByLimitNext2"
-	InfoByIDMethod      = "/protocol.Wallet/GetTransactionInfoById"
-	LogsMethod          = "eth_getLogs"
-	BlockNumberMethod   = "eth_blockNumber"
-	BlockByNumberMethod = "eth_getBlockByNumber"
-	BlockInfosCredits   = 1000
+	BlockInfosMethod     = "/protocol.Wallet/GetTransactionInfoByBlockNum"
+	BlockMethod          = "/protocol.Wallet/GetBlockByNum2"
+	HeadMethod           = "/protocol.Wallet/GetNowBlock2"
+	SolidifiedHeadMethod = "/protocol.WalletSolidity/GetNowBlock2"
+	BlockRangeMethod     = "/protocol.Wallet/GetBlockByLimitNext2"
+	InfoByIDMethod       = "/protocol.Wallet/GetTransactionInfoById"
+	LogsMethod           = "eth_getLogs"
+	BlockNumberMethod    = "eth_blockNumber"
+	BlockByNumberMethod  = "eth_getBlockByNumber"
+	BlockInfosCredits    = 1000
 )
 
+// Every method Fiatless sends, at TronGrid's gRPC figure (read again 2026-12-16), or its HTTP one where the gRPC
+// table names none (GetAccountBalance, EstimateEnergy).
 var costs = map[string]int{
-	BlockInfosMethod:                        BlockInfosCredits,
-	BlockMethod:                             80,
-	HeadMethod:                              80,
-	"/protocol.WalletSolidity/GetNowBlock2": 80,
-	BlockRangeMethod:                        80,
-	InfoByIDMethod:                          80,
-	"/protocol.Wallet/GetNodeInfo":          20,
-	"/protocol.Wallet/GetAccountBalance":    500,
-	"/protocol.Wallet/EstimateEnergy":       300,
-	LogsMethod:                              255,
-	BlockNumberMethod:                       80,
-	BlockByNumberMethod:                     80,
+	BlockInfosMethod:     BlockInfosCredits,
+	BlockMethod:          80,
+	HeadMethod:           80,
+	SolidifiedHeadMethod: 80,
+	BlockRangeMethod:     80,
+	InfoByIDMethod:       80,
+	LogsMethod:           255,
+	BlockNumberMethod:    80,
+	BlockByNumberMethod:  80,
+
+	"/protocol.Wallet/GetNodeInfo":                     20,
+	"/protocol.Wallet/GetAccountBalance":               500,
+	"/protocol.Wallet/EstimateEnergy":                  300,
+	"/protocol.Wallet/GetAccount":                      80,
+	"/protocol.Wallet/TriggerConstantContract":         80,
+	"/protocol.Wallet/BroadcastTransaction":            80,
+	"/protocol.Wallet/GetContract":                     80,
+	"/protocol.Wallet/GetContractInfo":                 80,
+	"/protocol.Wallet/GetChainParameters":              20,
+	"/protocol.Wallet/GetTransactionById":              80,
+	"/protocol.WalletSolidity/GetAccount":              80,
+	"/protocol.WalletSolidity/TriggerConstantContract": 80,
 }
 
-// shortcut: a method TronGrid's table was not read for counts as 300, the most a known read below a block's infos
-// costs; replace it with the table's figure once read.
+// A method the table does not name counts as 300, the most a known read below a block's infos costs.
 const unknownCost = 300
 
 func Cost(method string) int {
@@ -57,10 +69,15 @@ func Cost(method string) int {
 const (
 	DayCredits     = 3_000_000
 	ReserveCredits = 500_000
+	// The deposit side's share its balance checks hold for themselves; the scanner's is the rest, and each side
+	// takes what the other leaves.
+	BalanceCheckCredits = 500_000
 	// The second's limit cheap mode keeps to when a refusal names none, as a spent day's does: the free plan's.
 	DefaultPerSecond = 500
 	// What the deposit side may spend at once, about an hour of its day: a catch-up after a restart is not held back.
 	dayBurst = 100_000
+	// About an hour of the balance checks' share.
+	checkBurst = 20_000
 	// Calls are counted over a window longer than the provider's second, so a send late on the wire stays inside it.
 	window = 1200 * time.Millisecond
 	// The least second's limit cheap reads run under, eth_getLogs inside its nine tenths: a refusal naming less is not
@@ -123,6 +140,7 @@ type contextKey int
 const (
 	reserveKey contextKey = iota
 	probeKey
+	checkKey
 )
 
 // Reserve marks payouts' and sweeps' calls: they skip the deposit side's day, so deposits never starve them.
@@ -131,8 +149,14 @@ func Reserve(ctx context.Context) context.Context { return context.WithValue(ctx
 // Probe marks the plan check: the one call cheap mode sends past the second's limit, alone in its window.
 func Probe(ctx context.Context) context.Context { return context.WithValue(ctx, probeKey, true) }
 
+// BalanceCheck marks the balance checks' calls: they draw on their own share of the deposit side's day.
+func BalanceCheck(ctx context.Context) context.Context { return context.WithValue(ctx, checkKey, true) }
+
 // Reserved reports a call Reserve marked.
 func Reserved(ctx context.Context) bool { return marked(ctx, reserveKey) }
+
+// BalanceChecked reports a call BalanceCheck marked.
+func BalanceChecked(ctx context.Context) bool { return marked(ctx, checkKey) }
 
 func marked(ctx context.Context, key contextKey) bool {
 	value, _ := ctx.Value(key).(bool)
@@ -154,8 +178,8 @@ type Pacer struct {
 	sent     []spend
 	resumeAt time.Time
 
-	dayTokens float64
-	dayAt     time.Time
+	dayTokens, checkTokens float64
+	dayAt                  time.Time
 
 	refused func(method string, refusal Refusal)
 	now     func() time.Time
@@ -164,9 +188,10 @@ type Pacer struct {
 
 func NewPacer() *Pacer { return NewPacerOn(time.Now, sleep, dayBurst) }
 
-// NewPacerOn is a pacer on the caller's clock, the deposit side's day holding dayTokens: budget tests run days in seconds.
+// NewPacerOn is a pacer on the caller's clock, the scanner's share holding dayTokens and the balance checks' full:
+// budget tests run days in seconds.
 func NewPacerOn(now func() time.Time, wait func(context.Context, time.Duration) error, dayTokens float64) *Pacer {
-	return &Pacer{now: now, wait: wait, dayTokens: dayTokens, dayAt: now()}
+	return &Pacer{now: now, wait: wait, dayTokens: dayTokens, checkTokens: checkBurst, dayAt: now()}
 }
 
 func sleep(ctx context.Context, d time.Duration) error {
@@ -205,13 +230,18 @@ func (p *Pacer) OnRefusal(refused func(method string, refusal Refusal)) {
 
 // Wait holds a call until its credits fit, or refuses it in cheap mode when one second's limit cannot hold it.
 func (p *Pacer) Wait(ctx context.Context, method string) error {
-	cost, probe, reserve := Cost(method), marked(ctx, probeKey), marked(ctx, reserveKey)
+	cost, probe, reserve, check := Cost(method), marked(ctx, probeKey), marked(ctx, reserveKey), marked(ctx, checkKey)
+	// A balance read leaves its share the head read that closes its run, so the run never waits for it at its end.
+	leave := 0
+	if check && method != SolidifiedHeadMethod {
+		leave = Cost(SolidifiedHeadMethod)
+	}
 	for {
 		p.mu.Lock()
 		now := p.now()
 		delay := p.resumeAt.Sub(now)
 		if delay <= 0 && p.cheap {
-			delay = p.delayLocked(now, cost, probe, reserve)
+			delay = p.delayLocked(now, cost, leave, probe, reserve, check)
 			if delay < 0 {
 				limit := p.limit
 				p.mu.Unlock()
@@ -229,8 +259,9 @@ func (p *Pacer) Wait(ctx context.Context, method string) error {
 	}
 }
 
-// Zero takes the credits now; positive is how long to wait; negative refuses the call outright.
-func (p *Pacer) delayLocked(now time.Time, cost int, probe, reserve bool) time.Duration {
+// Zero takes the credits now; positive is how long to wait; negative refuses the call outright. A balance check
+// draws on its own share, past leave credits it keeps.
+func (p *Pacer) delayLocked(now time.Time, cost, leave int, probe, reserve, check bool) time.Duration {
 	held := capacity(p.limit)
 	if cost > held && !probe {
 		return -1
@@ -249,16 +280,42 @@ func (p *Pacer) delayLocked(now time.Time, cost int, probe, reserve bool) time.D
 		return p.sent[0].at.Add(window).Sub(now)
 	}
 	if !reserve && !probe {
-		rate := float64(DayCredits-ReserveCredits) / (24 * time.Hour).Seconds()
-		p.dayTokens = min(dayBurst, p.dayTokens+now.Sub(p.dayAt).Seconds()*rate)
-		p.dayAt = now
-		if p.dayTokens < float64(cost) {
-			return time.Duration((float64(cost) - p.dayTokens) / rate * float64(time.Second))
+		p.refillLocked(now)
+		tokens, rate, full := &p.dayTokens, depositRate-checkRate, p.checkTokens >= checkBurst
+		if check {
+			tokens, rate, full = &p.checkTokens, checkRate, p.dayTokens >= dayBurst
 		}
-		p.dayTokens -= float64(cost)
+		// The other share, full, spills its refill here.
+		if full {
+			rate = depositRate
+		}
+		if need := float64(cost + leave); *tokens < need {
+			return time.Duration((need - *tokens) / rate * float64(time.Second))
+		}
+		*tokens -= float64(cost)
 	}
 	p.sent = append(p.sent, spend{at: now, cost: cost})
 	return 0
+}
+
+// The deposit side's day, a second: the scanner's share and the balance checks'.
+const (
+	depositRate = float64(DayCredits-ReserveCredits) / 86_400
+	checkRate   = float64(BalanceCheckCredits) / 86_400
+)
+
+// Each share refills at its rate; a full one spills into the other, so each side takes what the other leaves.
+func (p *Pacer) refillLocked(now time.Time) {
+	elapsed := now.Sub(p.dayAt).Seconds()
+	p.dayAt = now
+	p.dayTokens += elapsed * (depositRate - checkRate)
+	p.checkTokens += elapsed * checkRate
+	if spill := p.checkTokens - checkBurst; spill > 0 {
+		p.dayTokens, p.checkTokens = p.dayTokens+spill, checkBurst
+	}
+	if spill := p.dayTokens - dayBurst; spill > 0 {
+		p.checkTokens, p.dayTokens = min(checkBurst, p.checkTokens+spill), dayBurst
+	}
 }
 
 // Observe reads a call's error: a suspension the provider named holds every later call, and a refusal that settles

@@ -148,11 +148,25 @@ func windowed(
 			err     error
 		}
 		var answers []answer
+		var unreached []uuid.UUID
+		reads, stop := treasuryreaders.BalanceReads(ctx)
+		defer stop()
 		for _, wallet := range wallets {
 			for _, asset := range wallet.Assets {
-				amount, err := balance(ctx, wallet, asset)
-				answers = append(answers, answer{wallet.DepositWalletID, asset, amount, err})
+				if reads.Err() == nil {
+					amount, err := balance(reads, wallet, asset)
+					if err == nil || reads.Err() == nil {
+						answers = append(answers, answer{wallet.DepositWalletID, asset, amount, err})
+						continue
+					}
+				}
+				// The stop came first: the wallet stays due, keeping what was read of it.
+				unreached = append(unreached, wallet.DepositWalletID)
+				break
 			}
+		}
+		if len(answers) == 0 && len(unreached) > 0 {
+			return nil, fmt.Errorf("%w: the run ended before a deposit balance was read", depositrecon.ErrNotRead)
 		}
 		after, err := head(ctx)
 		if err != nil {
@@ -172,6 +186,9 @@ func windowed(
 				continue
 			}
 			readings = append(readings, reading)
+		}
+		if len(unreached) > 0 {
+			return readings, &depositrecon.NotReached{Wallets: unreached, Err: errors.Join(failed...)}
 		}
 		return readings, errors.Join(failed...)
 	}

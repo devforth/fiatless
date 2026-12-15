@@ -75,6 +75,23 @@ type Reader func(ctx context.Context, wallets []Wallet) ([]Reading, error)
 // with a failed read.
 var ErrNotRead = errors.New("no deposit wallet was read")
 
+// A reader whose run ran out before some wallets returns them here, its other failures in Err: they stay due and are
+// not charged with a failed read.
+type NotReached struct {
+	Wallets []uuid.UUID
+	Err     error
+}
+
+func (n *NotReached) Error() string {
+	text := fmt.Sprintf("the run ended before %d deposit wallets were read", len(n.Wallets))
+	if n.Err != nil {
+		text += ": " + n.Err.Error()
+	}
+	return text
+}
+
+func (n *NotReached) Unwrap() error { return n.Err }
+
 func TaskName(networkID uuid.UUID) string { return "deposit-reconciliation-" + networkID.String() }
 
 // Optional: a missed cycle moves no money.
@@ -127,6 +144,12 @@ func reconcile(ctx context.Context, db *gorm.DB, networkID uuid.UUID, read Reade
 		var readings []Reading
 		// The scanner's requests wait behind at most one of these.
 		readings, readErr = read(httpclient.WithBackgroundPriority(ctx), wallets)
+		if cut := (*NotReached)(nil); errors.As(readErr, &cut) {
+			readErr = cut.Err
+			wallets = slices.DeleteFunc(wallets, func(wallet Wallet) bool {
+				return slices.Contains(cut.Wallets, wallet.DepositWalletID)
+			})
+		}
 		scanned, err := scannedThrough(ctx, db, networkID)
 		if err != nil {
 			return errors.Join(readErr, err)

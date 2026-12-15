@@ -121,6 +121,10 @@ func (n *TronSolidity) Account(ctx context.Context, address string, at scan.Head
 		BlockIdentifier:   &core.BlockBalanceTrace_BlockIdentifier{Hash: id, Number: int64(at.Position)}, //nolint:gosec // G115: SolidifiedHead's non-negative int64
 	})
 	if err != nil {
+		// A read the run cut is no answer: the node may hold the balance at the block.
+		if ctx.Err() != nil {
+			return TronAccount{}, err
+		}
 		return unbound(fmt.Errorf("read the Tron balance at block %d: %w", at.Position, err))
 	}
 	named := answer.GetBlockIdentifier()

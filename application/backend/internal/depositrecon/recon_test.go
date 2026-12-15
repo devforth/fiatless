@@ -527,6 +527,46 @@ func TestAReaderThatReadNothingChargesNoWallet(t *testing.T) {
 	}
 }
 
+// A wallet the reader's run never reached stays due and uncharged, and the cycle is clean: the next one reads it
+// first. A failure beside it is still reported.
+func TestAWalletTheRunNeverReachedStaysDueUncharged(t *testing.T) {
+	f := seed(t)
+	f.scanThrough(t, 6)
+	f.addDepositWallet(t, "0x2222222222222222222222222222222222222222", "completed")
+	view := at(5, nil)
+	var reached, unreached uuid.UUID
+	err := f.runReader(t, func(ctx context.Context, wallets []Wallet) ([]Reading, error) {
+		reached, unreached = wallets[0].DepositWalletID, wallets[1].DepositWalletID
+		readings, err := view.read(ctx, wallets[:1])
+		return readings, &NotReached{Wallets: []uuid.UUID{unreached}, Err: err}
+	})
+	if err != nil {
+		t.Fatalf("a cycle that kept what it read returned %v, want it clean", err)
+	}
+	var recorded []uuid.UUID
+	if err := f.db.Raw(`SELECT DISTINCT deposit_wallet_id FROM deposit_balance_readings`).Scan(&recorded).Error; err != nil ||
+		!slices.Equal(recorded, []uuid.UUID{reached}) {
+		t.Fatalf("readings recorded for %v (%v), want the wallet read", recorded, err)
+	}
+	var charged int64
+	if err := f.db.Raw(`SELECT count(*) FROM deposit_balance_read_failures WHERE failed_at IS NOT NULL`).
+		Row().Scan(&charged); err != nil || charged != 0 {
+		t.Fatalf("%d wallets charged with a failed read (%v), want none", charged, err)
+	}
+	next := at(5, nil)
+	if f.mustRun(t, next); !slices.Equal(next.reads, []uuid.UUID{unreached}) {
+		t.Fatalf("the next cycle read %v, want the wallet not reached", next.reads)
+	}
+
+	refused := errors.New("the node refused a wallet")
+	f.age(t, "2 minutes")
+	if err := f.runReader(t, func(context.Context, []Wallet) ([]Reading, error) {
+		return nil, &NotReached{Wallets: []uuid.UUID{reached}, Err: refused}
+	}); !errors.Is(err, refused) {
+		t.Fatalf("a cut cycle beside a failure returned %v, want the failure", err)
+	}
+}
+
 // A reading that is no balance is dropped and named, its wallet counts as unread, and the others are recorded.
 func TestAnInvalidReadingIsDroppedAndItsWalletCountsAsUnread(t *testing.T) {
 	negative, err := ledger.ParseExactAmount("-1")

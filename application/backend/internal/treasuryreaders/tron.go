@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/big"
 	"sync"
+	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
@@ -142,6 +143,15 @@ func agree(first, second *tronReading) bool {
 	return true
 }
 
+// BalanceReads bounds a run's balance reads: they stop with a quarter of the run left, so the head read after them
+// still fits and what they read is kept.
+func BalanceReads(ctx context.Context) (context.Context, context.CancelFunc) {
+	if deadline, ok := ctx.Deadline(); ok {
+		return context.WithDeadline(ctx, deadline.Add(-time.Until(deadline)/4))
+	}
+	return context.WithCancel(ctx)
+}
+
 func (r *Tron) read(ctx context.Context) (*tronReading, error) {
 	treasury, assets, err := loadTreasury(ctx, r.db, r.networkID, "tron_trc20", "contract_address")
 	if err != nil || len(assets) == 0 {
@@ -154,18 +164,27 @@ func (r *Tron) read(ctx context.Context) (*tronReading, error) {
 	reading := &tronReading{
 		treasury: treasury, from: before, assets: assets, balances: make(map[uuid.UUID]*big.Int, len(assets)),
 	}
+	reads, stop := BalanceReads(ctx)
+	defer stop()
 	var failed []error
 	for _, asset := range assets {
+		if reads.Err() != nil {
+			break
+		}
 		var balance *big.Int
 		if asset.Native {
 			var account TronAccount
-			if account, err = r.node.Account(ctx, treasury, before); err == nil {
+			if account, err = r.node.Account(reads, treasury, before); err == nil {
 				err = answeredAt(account.Since, before)
 			}
 			balance, reading.staked, reading.since = account.Spendable, account.Staked, account.Since.Position
 			reading.unbound = account.Unbound
 		} else {
-			balance, err = r.node.TRC20Balance(ctx, *asset.Token, treasury)
+			balance, err = r.node.TRC20Balance(reads, *asset.Token, treasury)
+		}
+		if err != nil && reads.Err() != nil {
+			// The stop came first: the asset is left for the next read.
+			break
 		}
 		if err == nil && balance == nil {
 			err = errNoBalance
@@ -175,6 +194,9 @@ func (r *Tron) read(ctx context.Context) (*tronReading, error) {
 			continue
 		}
 		reading.balances[asset.ID] = new(big.Int).Set(balance)
+	}
+	if len(reading.balances) == 0 && len(failed) == 0 {
+		return nil, errors.New("the run ended before the Tron treasury's balances were read")
 	}
 	after, err := r.node.SolidifiedHead(ctx)
 	if err != nil {

@@ -220,3 +220,101 @@ func TestOnlyARefusalThatSettlesThePlanIsPassedOn(t *testing.T) {
 		t.Fatalf("a block's infos refused at 300 a second were passed on as %+v", told)
 	}
 }
+
+// The balance checks' share is theirs: a scanner that spent its own share takes none of it, and the checks take none
+// of the scanner's.
+func TestTheBalanceChecksAndTheScannerEachKeepTheirShare(t *testing.T) {
+	check := BalanceCheck(context.Background())
+	pacer, clock, _ := pacerAt(t)
+	pacer.SetPlan(true, 500)
+	pacer.dayTokens, pacer.dayAt = 0, clock.now
+	before := clock.now
+	for range 10 {
+		if err := pacer.Wait(check, "/protocol.WalletSolidity/GetAccount"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if waited := clock.now.Sub(before); waited > 3*window {
+		t.Fatalf("ten balance reads took %s behind the scanner's spent share", waited)
+	}
+	before = clock.now
+	if err := pacer.Wait(context.Background(), LogsMethod); err != nil {
+		t.Fatal(err)
+	}
+	// At the scanner's share of the day, 255 credits take about 11 s to come back.
+	if waited := clock.now.Sub(before); waited < 5*time.Second {
+		t.Fatalf("the scanner read went out %s after it spent its share: it took the balance checks'", waited)
+	}
+
+	pacer, clock, _ = pacerAt(t)
+	pacer.SetPlan(true, 500)
+	pacer.dayTokens, pacer.checkTokens, pacer.dayAt = 50_000, 0, clock.now
+	if err := pacer.Wait(check, SolidifiedHeadMethod); err != nil {
+		t.Fatal(err)
+	}
+	if pacer.dayTokens < 50_000 {
+		t.Fatalf("a balance check on its spent share took the scanner's: %.0f left of 50000", pacer.dayTokens)
+	}
+}
+
+// A share left full spills its refill into the other: an idle side's credits are the busy side's.
+func TestEachShareTakesWhatTheOtherLeaves(t *testing.T) {
+	pacer, clock, _ := pacerAt(t)
+	pacer.SetPlan(true, 500)
+	pacer.dayTokens, pacer.dayAt = 0, clock.now
+	before := clock.now
+	if err := pacer.Wait(context.Background(), LogsMethod); err != nil {
+		t.Fatal(err)
+	}
+	// At the whole deposit side's rate, 255 credits come back in about 8.8 s; at the scanner's share alone in 11 s.
+	if waited := clock.now.Sub(before); waited > 9500*time.Millisecond {
+		t.Fatalf("with the balance checks idle the scanner waited %s for 255 credits", waited)
+	}
+
+	pacer, clock, _ = pacerAt(t)
+	pacer.SetPlan(true, 500)
+	pacer.checkTokens, pacer.dayAt = 0, clock.now
+	before = clock.now
+	if err := pacer.Wait(BalanceCheck(context.Background()), SolidifiedHeadMethod); err != nil {
+		t.Fatal(err)
+	}
+	// About 2.8 s at the deposit side's rate, 13.8 s at the checks' share alone.
+	if waited := clock.now.Sub(before); waited > 4*time.Second {
+		t.Fatalf("with the scanner idle a balance check waited %s for 80 credits", waited)
+	}
+}
+
+// A balance read leaves its share the head read that closes its run, so a run never waits for credits at its end.
+func TestABalanceReadLeavesItsShareTheClosingHead(t *testing.T) {
+	check := BalanceCheck(context.Background())
+	pacer, clock, _ := pacerAt(t)
+	pacer.SetPlan(true, 500)
+	pacer.dayTokens, pacer.checkTokens, pacer.dayAt = 50_000, 160, clock.now
+	for read, wantWait := range []bool{false, true} {
+		before := clock.now
+		if err := pacer.Wait(check, "/protocol.WalletSolidity/TriggerConstantContract"); err != nil {
+			t.Fatal(err)
+		}
+		if waited := clock.now.Sub(before) > 0; waited != wantWait {
+			t.Fatalf("balance read %d waited %s, want a wait %t: each leaves a head's credits", read+1,
+				clock.now.Sub(before), wantWait)
+		}
+	}
+	before := clock.now
+	if err := pacer.Wait(check, SolidifiedHeadMethod); err != nil {
+		t.Fatal(err)
+	}
+	if waited := clock.now.Sub(before); waited != 0 {
+		t.Fatalf("the closing head waited %s after the balance reads", waited)
+	}
+}
+
+// The balance checks' calls cost what TronGrid's table names, read 2026-12-16, never the unknown method's 300.
+func TestTheBalanceChecksCallsCostWhatTheTableNames(t *testing.T) {
+	for _, method := range []string{SolidifiedHeadMethod, "/protocol.WalletSolidity/GetAccount",
+		"/protocol.WalletSolidity/TriggerConstantContract"} {
+		if cost := Cost(method); cost != 80 {
+			t.Errorf("%s costs %d, TronGrid charges 80", method, cost)
+		}
+	}
+}

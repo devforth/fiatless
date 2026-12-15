@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -30,15 +31,20 @@ type tronNode struct {
 	unbound  error
 	headErr  error
 	tokenErr error
-	calls    int
+	// Set, the token's balance answers only when its read's context ends, as a node a plan paces may.
+	tokenHeld bool
+	calls     int
 	// Where the TRX balance was asked.
 	asked []int64
 }
 
-func (n *tronNode) SolidifiedHead(context.Context) (scan.Head, error) {
+func (n *tronNode) SolidifiedHead(ctx context.Context) (scan.Head, error) {
 	n.calls++
 	if n.headErr != nil {
 		return scan.Head{}, n.headErr
+	}
+	if err := ctx.Err(); err != nil {
+		return scan.Head{}, err
 	}
 	position := n.heads[0]
 	n.heads = n.heads[1:]
@@ -61,10 +67,14 @@ func (n *tronNode) Account(_ context.Context, address string, at scan.Head) (Tro
 	return TronAccount{Spendable: n.native, Staked: n.staked, Since: since}, nil
 }
 
-func (n *tronNode) TRC20Balance(_ context.Context, contract, holder string) (*big.Int, error) {
+func (n *tronNode) TRC20Balance(ctx context.Context, contract, holder string) (*big.Int, error) {
 	n.calls++
 	if contract != tronFamily.token || holder != tronFamily.treasury {
 		return nil, errors.New("not the treasury's token")
+	}
+	if n.tokenHeld {
+		<-ctx.Done()
+		return nil, ctx.Err()
 	}
 	return n.token, n.tokenErr
 }
@@ -667,6 +677,29 @@ func TestTronRecordsNothingANodeFailedToRead(t *testing.T) {
 		}
 		f.requireCustody(t, f.native, 102, f.family.hash(102), "5")
 		f.requireNoCustody(t, f.token)
+	}
+}
+
+// A read the node serves too slowly for its run stops with a quarter of the run left, reads the head after it and
+// keeps what it read: TRX here, the token being read when the stop came left for the next read.
+func TestTronKeepsWhatItReadBeforeTheRunEnds(t *testing.T) {
+	f := seedNetwork(t, tronFamily)
+	f.scanThrough(t, tronScanned, nil)
+	node := tronHistory()
+	node.tokenHeld = true
+	reader := f.tronReader(t, node)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	if err := asRuntime(t, f.db, func(runtime *gorm.DB) error {
+		reader.db = runtime
+		return reader.Run(ctx)
+	}); err != nil {
+		t.Fatalf("a read the stop cut = %v, want what it read kept", err)
+	}
+	f.requireCustody(t, f.native, 102, f.family.hash(102), "5")
+	f.requireNoCustody(t, f.token)
+	if node.calls != 4 {
+		t.Fatalf("the node was asked %d times, want the head, TRX, the token cut and the head after", node.calls)
 	}
 }
 

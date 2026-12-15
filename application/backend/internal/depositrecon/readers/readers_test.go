@@ -8,12 +8,15 @@ import (
 	"math/big"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/depositrecon"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/treasuryreaders"
 	"github.com/devforth/fiatless/application/backend/internal/xrploutbound"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -245,6 +248,77 @@ func TestTronReadsEachBalanceAcrossTheHeadsAroundIt(t *testing.T) {
 			err == depositrecon.ErrNotRead || len(readings) != 0 {
 			t.Fatalf("%s heads: read %v, %v; want nothing read, and why", name, readings, err)
 		}
+	}
+}
+
+// Every balance answers after pause, as a node a plan paces does, or when the read's context ends.
+type pacedTron struct {
+	pause time.Duration
+	heads atomic.Int64
+}
+
+func (n *pacedTron) SolidifiedHead(ctx context.Context) (scan.Head, error) {
+	return scan.Head{Position: uint64(1000 + n.heads.Add(1))}, ctx.Err()
+}
+
+func (n *pacedTron) SolidifiedBalance(ctx context.Context, _ string) (*big.Int, error) {
+	select {
+	case <-time.After(n.pause):
+		return big.NewInt(1_000_000), nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (n *pacedTron) TRC20Balance(ctx context.Context, _, holder string) (*big.Int, error) {
+	return n.SolidifiedBalance(ctx, holder)
+}
+
+// A batch the node serves too slowly for the run: the reads stop with a quarter of it left, the head after them is
+// read, and what was read is kept; the wallets the stop came before, or in the middle of, stay due and uncharged.
+func TestTronKeepsWhatItReadWhenTheRunEndsBeforeTheBatch(t *testing.T) {
+	wallets := make([]depositrecon.Wallet, 40)
+	for index := range wallets {
+		wallets[index] = withAssets(depositrecon.Wallet{DepositWalletID: uuid.New(), Address: tronWallet.Address},
+			trx, usdt)
+	}
+	node := &pacedTron{pause: 100 * time.Millisecond}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	readings, err := Tron(node)(ctx, wallets)
+	if ctx.Err() != nil {
+		t.Fatal("the reader returned after its run ended")
+	}
+	var cut *depositrecon.NotReached
+	if !errors.As(err, &cut) || cut.Err != nil || len(readings) == 0 || node.heads.Load() != 2 {
+		t.Fatalf("read %d readings, %d heads, %v; want the first wallets kept, the head after them read and the rest "+
+			"named not reached", len(readings), node.heads.Load(), err)
+	}
+	read := map[uuid.UUID]int{}
+	for _, reading := range readings {
+		read[reading.DepositWalletID]++
+		if reading.From != 1001-treasuryreaders.TronBackendLagBlocks || reading.To != 1002+treasuryreaders.TronBackendLagBlocks {
+			t.Fatalf("a reading answers for [%d, %d], want the heads around the reads", reading.From, reading.To)
+		}
+	}
+	// A prefix read in full, then the wallet the stop came in the middle of, if any, and the rest, not reached.
+	first := len(wallets) - len(cut.Wallets)
+	for index, wallet := range wallets {
+		got := read[wallet.DepositWalletID]
+		if index < first && got != 2 || index >= first && cut.Wallets[index-first] != wallet.DepositWalletID ||
+			index == first && got > 1 || index > first && got != 0 {
+			t.Fatalf("wallet %d has %d readings, not reached %v; want a prefix read in full and the rest not reached",
+				index, got, cut.Wallets)
+		}
+	}
+
+	// Nothing read before the stop: no wallet was read, and why, with no head spent closing an empty window.
+	node = &pacedTron{pause: time.Hour}
+	ctx, cancel = context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if readings, err := Tron(node)(ctx, wallets[:1]); !errors.Is(err, depositrecon.ErrNotRead) ||
+		err == depositrecon.ErrNotRead || len(readings) != 0 || node.heads.Load() != 1 {
+		t.Fatalf("read %v with %d heads, %v; want nothing read, and why", readings, node.heads.Load(), err)
 	}
 }
 

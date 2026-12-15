@@ -508,7 +508,7 @@ func (c *tronChain) Tasks() []tasks.Task {
 	out = append(out, c.planTask(c.bundle.NetworkID().String()))
 	if c.custody != nil {
 		out = append(out, c.custody.Task(),
-			depositrecon.Task(c.deps.DB, c.bundle.NetworkID(), depositreaders.Tron(c.solidity)))
+			balanceChecks(depositrecon.Task(c.deps.DB, c.bundle.NetworkID(), depositreaders.Tron(c.solidity))))
 	}
 	if c.withdrawalWorker != nil {
 		out = append(out, reserveCredits(c.withdrawalWorker.Tasks(c.cfg.Outbound))...)
@@ -517,6 +517,13 @@ func (c *tronChain) Tasks() []tasks.Task {
 		out = append(out, *history)
 	}
 	return append(out, c.sweepTasks()...)
+}
+
+// The customer addresses' balance checks draw on their own share of the deposit side's credits.
+func balanceChecks(task tasks.Task) tasks.Task {
+	do := task.Do
+	task.Do = func(ctx context.Context) error { return do(credits.BalanceCheck(ctx)) }
+	return task
 }
 
 func (c *tronChain) sweepTasks() []tasks.Task {

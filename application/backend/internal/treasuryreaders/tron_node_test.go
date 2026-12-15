@@ -257,6 +257,17 @@ func TestTronSolidityReadsTheSolidifiedAccountWhereTheNodeGivesNoBalanceAtABlock
 	}
 }
 
+// A balance-at-a-block read its run cut is no answer: an error, never the unbound fallback the node did not choose.
+func TestTronSolidityCallsACutBalanceAtABlockNoAnswer(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	node := &TronSolidity{client: &soliditySpy{account: &core.Account{Balance: 2_061_889_039}},
+		wallet: &walletSpy{err: ctx.Err()}}
+	if account, err := node.Account(ctx, tronFamily.treasury, solidifiedHead()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a cut read = %+v, %v; want the cut", account, err)
+	}
+}
+
 func TestTronSolidityRefusesAnswersThatAreNoReading(t *testing.T) {
 	id := solidifiedBlock(t).GetBlockid()
 	header := func(number int64) *core.BlockHeader {
