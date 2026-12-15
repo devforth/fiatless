@@ -18,6 +18,8 @@ import (
 	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
 	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
 	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
+
+	"google.golang.org/protobuf/proto"
 )
 
 // Cheap mode reads a range of blocks in one call, the Transfer logs of the listed tokens over it in another, and the
@@ -27,11 +29,16 @@ const (
 	RangeBlocks = 10
 	// One head read a range: the scanner never runs more than a range behind the head it was told.
 	CheapHeadsEvery = RangeBlocks * 3 * time.Second
+	// Between two head reads the head moves 11 blocks about as often as 10: no range of the rest pays its own calls.
+	maxRangeBlocks = 2*RangeBlocks - 1
 	// A range's blocks are served once and within this, so a wallet created later never misses its first payment.
 	cachedFor = time.Minute
-	// A block's infos stay this long past the last one read, served or not: a range starting lower reads the block
-	// again after a prefetch served it, and a cut read resumes past them.
+	// A block's infos stay this long past the last one read or reused, served or not: a range starting lower reads the
+	// block again after a prefetch served it, and a cut read resumes past them.
 	infosKeptFor = 10 * time.Minute
+	// A hostile node's infos may each reach the client's receive limit; an honest range's weigh about its blocks, at
+	// most 19 of 2 MB.
+	infosKeptBytes = 64 << 20
 )
 
 // The scanner's named waits on a cheap read.
@@ -82,6 +89,7 @@ type cachedBlock struct {
 type keptInfos struct {
 	byTxID map[string]*core.TransactionInfo
 	at     time.Time
+	bytes  int
 }
 
 func (s *RPCSource) cheapMode() bool { return s.cheap != nil && s.cheap.Cheap() }
@@ -108,7 +116,7 @@ func (s *RPCSource) cheapBlock(ctx context.Context, position uint64, head bool) 
 	span := uint64(1)
 	s.headsMu.Lock()
 	if observed := s.heads.Observed.Position; observed >= position {
-		span = min(RangeBlocks, observed-position+1)
+		span = min(maxRangeBlocks, observed-position+1)
 	}
 	s.headsMu.Unlock()
 	envelopes, err := s.cheapRange(ctx, position, span, true)
@@ -149,7 +157,7 @@ func (s *RPCSource) served(position uint64) (scan.BlockEnvelope[Observation], bo
 func (s *RPCSource) cheapRange(
 	ctx context.Context, from, span uint64, head bool,
 ) ([]scan.BlockEnvelope[Observation], error) {
-	if span > RangeBlocks || from > math.MaxInt64-RangeBlocks {
+	if span > maxRangeBlocks || from > math.MaxInt64-maxRangeBlocks {
 		return nil, fmt.Errorf("Tron blocks from %d exceed the node range", from)
 	}
 	blocks, err := s.cheap.Ranges.GetBlockRange(ctx, int64(from), int64(from+span))
@@ -280,7 +288,14 @@ func (s *RPCSource) cheapLogs(
 	if reach < int64(last) { //nolint:gosec // G115: cheapRange kept the range within int64
 		named, err := s.cheap.Logs.BlockHash(ctx, last)
 		if err != nil {
-			return nil, 0, 0, fmt.Errorf("read the Tron JSON-RPC node's block %d: %w", last, err)
+			// Null is a pool's node behind the one that named the head; any other failure, such as a provider that
+			// does not serve the method, is no proof of the range either.
+			reason := NodeLogsUnmatched
+			if errors.Is(err, jsonrpc.ErrNoResult) {
+				reason = NodeLogsBehind
+			}
+			return nil, 0, 0, &scan.ReadFailure{Reason: reason, Err: fmt.Errorf("read the Tron JSON-RPC node's block "+
+				"%d to prove the range's end: %w; the scanner reads the range again", last, err)}
 		}
 		if held, err := chainhash.Block(chainhash.Tron, named); err != nil || held != headers[last-from].Hash {
 			return nil, 0, 0, &scan.ReadFailure{Reason: NodeLogsUnmatched, Err: fmt.Errorf("the Tron JSON-RPC node "+
@@ -398,27 +413,41 @@ func (s *RPCSource) infoByID(
 	return info, nil
 }
 
-// By block hash: a block of another fork at the same height holds its own.
+// By block hash: a block of another fork at the same height holds its own. A hit keeps the block: a cut range read
+// again from its first block keeps every info it paid for, however many blocks they span.
 func (s *RPCSource) keptInfo(blockHash, txID string) *core.TransactionInfo {
 	s.infosMu.Lock()
 	defer s.infosMu.Unlock()
-	return s.infos[blockHash].byTxID[txID]
+	kept := s.infos[blockHash]
+	info := kept.byTxID[txID]
+	if info != nil {
+		kept.at = s.clock()
+		s.infos[blockHash] = kept
+	}
+	return info
 }
 
 func (s *RPCSource) keepInfo(blockHash, txID string, info *core.TransactionInfo) {
 	s.infosMu.Lock()
 	defer s.infosMu.Unlock()
-	now := s.clock()
+	now, held := s.clock(), 0
 	for stale, kept := range s.infos {
 		if now.Sub(kept.at) >= infosKeptFor {
 			delete(s.infos, stale)
+		} else {
+			held += kept.bytes
 		}
+	}
+	// Past the cap an info is read again rather than held.
+	size := proto.Size(info)
+	if held+size > infosKeptBytes {
+		return
 	}
 	kept := s.infos[blockHash]
 	if kept.byTxID == nil {
 		kept.byTxID = map[string]*core.TransactionInfo{}
 	}
-	kept.byTxID[txID], kept.at = info, now
+	kept.byTxID[txID], kept.at, kept.bytes = info, now, kept.bytes+size
 	s.infos[blockHash] = kept
 }
 

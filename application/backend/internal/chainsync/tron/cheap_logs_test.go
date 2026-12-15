@@ -50,7 +50,7 @@ func (l *javaTronLogs) BlockHash(_ context.Context, number uint64) (string, erro
 		l.head++
 	}
 	if number > head {
-		return "", errors.New("Tron JSON-RPC eth_getBlockByNumber answered no result")
+		return "", fmt.Errorf("Tron JSON-RPC eth_getBlockByNumber %w", jsonrpc.ErrNoResult)
 	}
 	id, fork := l.forks[number]
 	if !fork {
@@ -311,8 +311,43 @@ func TestATransferStormHalvesTheRangeThroughTheJSONRPCClient(t *testing.T) {
 			t.Fatalf("block %d read as %v", position, err)
 		}
 	}
-	if !slices.Equal(asked, [][2]uint64{{7, 16}, {7, 11}}) {
+	if !slices.Equal(asked, [][2]uint64{{7, 25}, {7, 16}, {7, 11}}) {
 		t.Fatalf("eth_getLogs asked %v", asked)
+	}
+}
+
+// Past the last block a logs answer names, the node's own block at the range's end proves the range. Unread, the range
+// waits named: null, java-tron's answer from a pool's node behind, as logs_behind, and a provider that refuses the
+// method as logs_unmatched, its words kept.
+func TestAnUnreadRangeEndIsANamedWait(t *testing.T) {
+	for _, test := range []struct{ answer, want string }{
+		{`{"jsonrpc":"2.0","id":1,"result":null}`, NodeLogsBehind},
+		{`{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"the method eth_getBlockByNumber does not exist"}}`,
+			NodeLogsUnmatched},
+	} {
+		node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var request struct{ Method string }
+			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&request); err != nil {
+				t.Error(err)
+			}
+			switch request.Method {
+			case "eth_blockNumber":
+				_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":"0x8"}`))
+			case "eth_getLogs":
+				_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":[]}`))
+			default:
+				_, _ = w.Write([]byte(test.answer))
+			}
+		}))
+		rpc := &fakeRanges{reserved: map[string]bool{}, fakeTronRPC: &fakeTronRPC{blocks: map[int64]*api.BlockExtention{
+			7: testBlock(7, 7, 6), 8: testBlock(8, 8, 7)}}}
+		source := logsSource(t, rpc, &javaTronLogs{}, 8)
+		source.cheap.Logs = jsonrpc.NewClient(node.URL, "TRON-PRO-API-KEY", "", nil)
+		_, err := source.Block(context.Background(), 7)
+		node.Close()
+		if refusedAs(err) != test.want || !strings.Contains(err.Error(), "eth_getBlockByNumber") {
+			t.Errorf("%s read as %q: %v", test.answer, refusedAs(err), err)
+		}
 	}
 }
 

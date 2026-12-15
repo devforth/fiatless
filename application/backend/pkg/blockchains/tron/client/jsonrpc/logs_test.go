@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/credits"
 	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
@@ -202,15 +203,39 @@ func TestABlocksHashIsTheIDTheNodeHoldsAtItsNumber(t *testing.T) {
 		params[0] != "0x462b4b6" || params[1] != false {
 		t.Fatalf("asked %v", asked)
 	}
-	// A block the node does not hold is null: no hash to compare.
+	// A block the node does not hold is null: no hash to compare, and its reader names a node behind.
 	for _, result := range []string{`null`, `"0x462b4b6"`} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":` + result + `}`))
 		}))
-		if hash, err := NewClient(server.URL, "", "", nil).BlockHash(context.Background(), 73577654); err == nil {
-			t.Errorf("a block answered as %s read as %q", result, hash)
+		hash, err := NewClient(server.URL, "", "", nil).BlockHash(context.Background(), 73577654)
+		if err == nil || errors.Is(err, ErrNoResult) != (result == `null`) {
+			t.Errorf("a block answered as %s read as %q, %v", result, hash, err)
 		}
 		server.Close()
+	}
+}
+
+// java-tron's own limiter answers 200 with {"Error": "<its words>"}: they reach the pacer as a 429's do, bounded.
+func TestARefusalAnsweredWithStatus200ReachesThePacer(t *testing.T) {
+	words := "request credit rate exceeded the allowed_credit(300 credits/s), and the query server is suspended for 5 s"
+	for _, body := range []string{`{"Error":"` + words + `"}`,
+		`{"jsonrpc":"2.0","id":1,"error":"` + words + strings.Repeat(" ", 512) + `past the bound"}`} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(body))
+		}))
+		pacer := credits.NewPacer()
+		_, err := NewClient(server.URL, "", "", pacer).Head(context.Background())
+		server.Close()
+		refusal, ok := credits.ParseRefusal(err)
+		if !ok || refusal.Limit != 300 || refusal.Suspended != 5*time.Second || strings.Contains(err.Error(), "past") {
+			t.Errorf("%.80s... read as %v (%+v)", body, err, refusal)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		if held := pacer.Wait(ctx, credits.HeadMethod); !errors.Is(held, context.DeadlineExceeded) {
+			t.Errorf("the call after the refusal was not held: %v", held)
+		}
+		cancel()
 	}
 }
 

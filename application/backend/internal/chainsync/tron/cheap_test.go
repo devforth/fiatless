@@ -302,6 +302,89 @@ func TestACutReadsInfosAreNeverServedForAnotherBlock(t *testing.T) {
 	}
 }
 
+// A cut range is read again from its first block: each read reuses that block's infos, so they stay kept however long
+// the range's later blocks take to pay for, and none is paid twice.
+func TestACutRangeKeepsTheInfosItReadsAgain(t *testing.T) {
+	var later []*api.TransactionExtention
+	var laterInfos []*core.TransactionInfo
+	for seed := byte(0x41); seed < 0x45; seed++ {
+		later = append(later, transferTransaction(t, seed, 0x55, 0x11, 1))
+		laterInfos = append(laterInfos, successInfo(seed, 0))
+	}
+	rpc := &cuttingRanges{asked: map[string]int{}, fakeRanges: &fakeRanges{reserved: map[string]bool{},
+		fakeTronRPC: &fakeTronRPC{blocks: map[int64]*api.BlockExtention{
+			7: testBlock(7, 7, 6, transferTransaction(t, 0x31, 0x55, 0x11, 1), transferTransaction(t, 0x32, 0x55, 0x11, 1)),
+			8: testBlock(8, 8, 7, later...),
+		}, infos: map[int64][]*core.TransactionInfo{7: {successInfo(0x31, 0), successInfo(0x32, 0)}, 8: laterInfos}}}}
+	source := cheapSource(t, rpc, 0x11)
+	source.heads = scan.Heads{Observed: scan.Head{Position: 8}}
+	now := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	source.clock = func() time.Time { return now }
+	// Block 7's infos are paid by the first read; the third keeps a new info more than infosKeptFor after them.
+	for _, read := range []struct {
+		left  int
+		after time.Duration
+	}{{3, 0}, {1, infosKeptFor - time.Minute}, {1, infosKeptFor - time.Minute}} {
+		now = now.Add(read.after)
+		rpc.left = read.left
+		if _, err := source.Block(context.Background(), 7); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("a read cut after %d infos = %v", read.left, err)
+		}
+	}
+	rpc.left = math.MaxInt
+	envelope, err := source.Block(context.Background(), 7)
+	if err != nil || len(envelope.Observations) != 2 {
+		t.Fatalf("the range read whole = %d observations in block 7, %v", len(envelope.Observations), err)
+	}
+	for id, asked := range rpc.asked {
+		if asked != 1 {
+			t.Errorf("info %s asked %d times", id, asked)
+		}
+	}
+	if len(rpc.asked) != 6 {
+		t.Fatalf("%d infos asked, want the range's 6", len(rpc.asked))
+	}
+}
+
+// A hostile node's info may reach the client's receive limit: one past what the cache holds is read again, not held.
+func TestAnInfoPastWhatTheCacheHoldsIsReadAgain(t *testing.T) {
+	large := successInfo(0x32, 0)
+	large.Log = []*core.TransactionInfo_Log{{Data: make([]byte, infosKeptBytes)}}
+	rpc := &cuttingRanges{left: math.MaxInt, asked: map[string]int{}, fakeRanges: &fakeRanges{reserved: map[string]bool{},
+		fakeTronRPC: &fakeTronRPC{blocks: map[int64]*api.BlockExtention{7: testBlock(7, 7, 6,
+			transferTransaction(t, 0x31, 0x55, 0x11, 1), transferTransaction(t, 0x32, 0x55, 0x11, 1))},
+			infos: map[int64][]*core.TransactionInfo{7: {successInfo(0x31, 0), large}}}}}
+	source := cheapSource(t, rpc, 0x11)
+	for range 2 {
+		if _, err := source.History().Block(context.Background(), 7); err != nil {
+			t.Fatal(err)
+		}
+	}
+	small, past := rpc.asked[hex.EncodeToString(rawHash(0x31))], rpc.asked[hex.EncodeToString(rawHash(0x32))]
+	if small != 1 || past != 2 {
+		t.Fatalf("the small info asked %d times and the one past the cap %d, want 1 and 2", small, past)
+	}
+}
+
+// Between two head reads the head moves 10 blocks or 11: the 11th is read in the same range, never in one of its own.
+func TestTheBlocksBetweenTwoHeadReadsAreOneRange(t *testing.T) {
+	blocks := map[int64]*api.BlockExtention{}
+	for number := int64(7); number <= 17; number++ {
+		blocks[number] = testBlock(number, byte(number), byte(number-1))
+	}
+	rpc := &fakeRanges{reserved: map[string]bool{}, fakeTronRPC: &fakeTronRPC{blocks: blocks}}
+	source := cheapSource(t, rpc)
+	source.heads = scan.Heads{Observed: scan.Head{Position: 17}}
+	for position := uint64(7); position <= 17; position++ {
+		if envelope, err := source.Block(context.Background(), position); err != nil || envelope.Position != position {
+			t.Fatalf("block %d read as %v", position, err)
+		}
+	}
+	if len(rpc.asked) != 1 || rpc.asked[0] != [2]int64{7, 18} {
+		t.Fatalf("ranges asked %v, want the 11 blocks in one", rpc.asked)
+	}
+}
+
 // A block never read whole, as a fork's, keeps its infos only infosKeptFor past the last it got.
 func TestACutReadsInfosAreDroppedOnceTheyOutliveTheirTime(t *testing.T) {
 	rpc, source := cutBlock(t)

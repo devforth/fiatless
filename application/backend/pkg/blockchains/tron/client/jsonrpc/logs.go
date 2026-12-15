@@ -29,6 +29,9 @@ const callTimeout = 30 * time.Second
 // java-tron refuses a query matching more than 10,000 logs, and never cuts the answer short.
 var ErrTooManyResults = errors.New("the query matches more logs than one answer lists")
 
+// A null result: java-tron's answer for a block it does not hold.
+var ErrNoResult = errors.New("answered no result")
+
 type Log struct {
 	// 20 bytes, 0x-prefixed, as java-tron spells a log's emitter.
 	Address         string   `json:"address"`
@@ -154,20 +157,29 @@ func (c *Client) post(ctx context.Context, method string, body []byte) (json.Raw
 	}
 	var answer struct {
 		Result json.RawMessage `json:"result"`
-		Error  *rpcError       `json:"error"`
+		Error  json.RawMessage `json:"error"`
 	}
 	if err := json.Unmarshal(raw, &answer); err != nil {
 		return nil, fmt.Errorf("Tron JSON-RPC %s answered no JSON-RPC reply: %w", method, err)
 	}
-	if answer.Error != nil {
-		if answer.Error.Code == tooManyResultsCode {
-			return nil, fmt.Errorf("Tron JSON-RPC %s: %w: %d %.512s", method, ErrTooManyResults, answer.Error.Code,
-				answer.Error.Message)
+	if len(answer.Error) > 0 && string(answer.Error) != "null" {
+		var refused rpcError
+		if err := json.Unmarshal(answer.Error, &refused); err != nil {
+			// java-tron's own limiter answers 200 with {"Error": "<its words>"}, which name the limit to the pacer.
+			var words string
+			if json.Unmarshal(answer.Error, &words) != nil {
+				return nil, fmt.Errorf("Tron JSON-RPC %s answered no JSON-RPC reply: %w", method, err)
+			}
+			return nil, fmt.Errorf("Tron JSON-RPC %s: %.512s", method, words)
 		}
-		return nil, fmt.Errorf("Tron JSON-RPC %s: %d %.512s", method, answer.Error.Code, answer.Error.Message)
+		if refused.Code == tooManyResultsCode {
+			return nil, fmt.Errorf("Tron JSON-RPC %s: %w: %d %.512s", method, ErrTooManyResults, refused.Code,
+				refused.Message)
+		}
+		return nil, fmt.Errorf("Tron JSON-RPC %s: %d %.512s", method, refused.Code, refused.Message)
 	}
 	if len(answer.Result) == 0 || string(answer.Result) == "null" {
-		return nil, fmt.Errorf("Tron JSON-RPC %s answered no result", method)
+		return nil, fmt.Errorf("Tron JSON-RPC %s %w", method, ErrNoResult)
 	}
 	return answer.Result, nil
 }

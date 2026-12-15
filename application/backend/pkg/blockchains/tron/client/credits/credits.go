@@ -162,8 +162,11 @@ type Pacer struct {
 	wait    func(ctx context.Context, d time.Duration) error
 }
 
-func NewPacer() *Pacer {
-	return &Pacer{now: time.Now, wait: sleep, dayTokens: dayBurst}
+func NewPacer() *Pacer { return NewPacerOn(time.Now, sleep, dayBurst) }
+
+// NewPacerOn is a pacer on the caller's clock, the deposit side's day holding dayTokens: budget tests run days in seconds.
+func NewPacerOn(now func() time.Time, wait func(context.Context, time.Duration) error, dayTokens float64) *Pacer {
+	return &Pacer{now: now, wait: wait, dayTokens: dayTokens, dayAt: now()}
 }
 
 func sleep(ctx context.Context, d time.Duration) error {
