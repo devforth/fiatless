@@ -23,7 +23,7 @@ The console calls the api over its own private address, never through the proxy.
 |---|---|---|
 | Ends TLS for both, with HSTS on the api's name | Keys, sessions and payout requests cross it | They cross the network in the clear. |
 | Sends `X-Forwarded-Proto: https` to the console on every request | The console marks its cookies `Secure` and sends `Strict-Transport-Security` only when that header says `https` | The session cookie may travel over plain HTTP, and browsers are never told to stay on HTTPS. |
-| Writes the client's address into one header on every request, replacing what the client sent, and you name that header in `ADMINFORTH_CLIENT_IP_HEADER` | The console's sign-in limits count per address, and each audit row records it | The console takes the last entry of `X-Forwarded-For`, or one of several headers a client can send itself: one client can look like many. The production composition refuses to start without the setting. |
+| Writes the client's address into one header on every request, replacing what the client sent, and you name that header in `ADMINFORTH_CLIENT_IP_HEADER` | The console's sign-in limits count per address, and each audit row records it | Behind a proxy on a private address, the console takes the last entry of `X-Forwarded-For`, or one of several headers a client can send itself: one client can look like many. Behind one on a public address, every client is the proxy and all share one count. The production composition refuses to start without the setting. |
 | Passes `Host` as the browser sent it, and the websocket upgrade on `/admin/afws` | The console's Content-Security-Policy allows its live updates at `wss://<Host>/admin/afws` | nginx sends `Host: 127.0.0.1:3500` by default, the policy then names that address, and a browser that keeps to it blocks live updates: pages change only when reloaded. Without the upgrade there are none at all. |
 | Limits requests per client address, answering 429 | The api limits nobody | One leaked key, or one busy client, calls as fast as the api answers. |
 | Keeps `/readyz` and the operator-only paths, `/api/v1/admin/` and `/api/v1/sweeps`, to your own network, and the console to your people | They are for operators | Anyone may call them: `/readyz` tells them which checks fail, and the rest still asks a key or a sign-in of them. |
@@ -42,8 +42,9 @@ and makes its own otherwise; the id goes on each log line and audit row of the r
   `Strict-Transport-Security: max-age=31536000`. Set it on every request the proxy forwards to `/admin`: the console
   shows no warning when someone signs in over plain HTTP ([Signing in, and TLS](../security/index.md#sign-in-and-tls)).
 - The header `ADMINFORTH_CLIENT_IP_HEADER` names: the sign-in limits read its whole value, and audit rows its last
-  comma-separated entry. An address in a private range counts as none, so people who reach the console from a
-  private network, such as a VPN, share one sign-in count per account.
+  comma-separated entry. A value that is not exactly one address, such as a list, reads as the proxy's own address,
+  so every such sign-in shares one count. An address in a private range counts as none, so people who reach the
+  console from a private network, such as a VPN, share one sign-in count per account.
 - `Host`, only to name its own websocket in its Content-Security-Policy, as `wss://<Host>` behind TLS. A `Host` that is
   not a plain name, with a port or without, names none.
 

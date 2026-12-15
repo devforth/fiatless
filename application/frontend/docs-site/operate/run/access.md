@@ -171,13 +171,15 @@ since anyone can make up names: the console's log notes it with the address and 
 
 The counts live in the console's memory, so a restart clears them.
 
-The address comes from `ADMINFORTH_CLIENT_IP_HEADER`. Without it, the console takes it from headers any client can
-send: the last `X-Forwarded-For` entry, then `X-Real-IP`, `X-Client-IP`, `Forwarded`, `Client-IP`, `X-Host` and
-similar. It falls back to the connection's own address only when none is set or the one set is private. So unless a
-terminator in front overwrites those headers, a client picks its own address: it can spread guesses over made-up
-addresses, or spend another address's tries and hold that address back. Reach the console only through a TLS
-terminator that overwrites the header you set there on every request. A private address, such as Docker's bridge,
-reads as no address, and all such clients share one count, except browsers that signed in.
+The address comes from `ADMINFORTH_CLIENT_IP_HEADER`. Without it, a connection from a public address is that address,
+and its headers are ignored. A connection from a private one, such as a proxy beside the console or Docker's port
+mapping, takes it from headers any client can send: the last `X-Forwarded-For` entry, then `X-Real-IP`,
+`X-Client-IP`, `Forwarded`, `Client-IP`, `X-Host` and similar. So unless a terminator in front overwrites those
+headers, a client picks its own address: it can spread guesses over made-up addresses, or spend another address's
+tries and hold that address back. Reach the console only through a TLS terminator that overwrites the header you set
+there on every request. A value that is not exactly one address, such as a list, or that is private reads as the
+connection's own address. A private address, such as Docker's bridge, reads as no address, and all such clients
+share one count, except browsers that signed in.
 
 The same terminator must set `X-Forwarded-Proto` to `https` on every request (nginx:
 `proxy_set_header X-Forwarded-Proto $scheme;`). The console reads TLS from that header alone: without it, it marks no

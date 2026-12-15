@@ -54,7 +54,10 @@ docker compose -f application/deploy/local/compose.yml logs admin
 `nile.override.yml` beside it runs the public test networks (Tron Nile, Ethereum Sepolia, BSC testnet, XRPL testnet,
 and Bitcoin signet on a `bitcoind` of its own) with seeds from the gitignored `application/deploy/local/.env`. It
 hands those seeds to the container's environment, where `docker inspect` shows them, so never put a mainnet seed
-there.
+there. Its api runs under an init, with a health check Docker runs inside its container, both as the api's uid and
+holding every setting, so any process of that uid on the machine reads the seeds too: the demo stack is for test
+networks and trying Fiatless out only, and real funds run under the production composition
+([What it guarantees](deploy.md#guarantees)).
 
 The release contract refuses the demo stack's credentials on every production surface, and an override that would turn
 it to mainnet. To run Fiatless anywhere but your own machine, run the image: it generates every credential on its own
