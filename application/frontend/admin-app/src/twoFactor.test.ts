@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
 import test from "node:test";
+import express from "express";
 import AdminForth, { AdminForthBaseConnector, AdminForthDataTypes } from "adminforth";
 import type { AdminForthResource, AdminForthResourceColumn, IAdminForthAndOrFilter, IAdminForthSort } from "adminforth";
 import { bootstrapAdminUser } from "./bootstrapAdmin.js";
@@ -861,41 +864,60 @@ test("passwords: a name no account has costs one password check, as a wrong pass
   assert.equal(checked.mock.callCount(), 0, "a real account's wrong password paid for a second check");
 });
 
-// The hash threw on a password that is not text: only a real account's name answered 500, and no hold was logged.
-test("passwords: a name or password that is not text answers as a wrong password does, for any name, and counts", async (t) => {
-  const logged = t.mock.method(console, "log", () => {});
+// The hash threw on such a password for real names only; AdminForth's server now refuses it first, so this uses it.
+test("passwords: a name or password that is not text gets one answer for any name, and costs no try", async (t) => {
+  const { admin } = await harness();
+  // As index.ts serves the console: its JSON parser, then AdminForth's server around every route.
+  const app = express();
+  app.use(express.json());
+  admin.express.serve(app);
+  const server = app.listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await once(server, "listening");
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/admin/adminapi/v1/login`;
+  // undefined leaves the field out.
+  const login = async (username: unknown, password: unknown, address: string) => {
+    const reply = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...from(address) },
+      body: JSON.stringify({ username, password, rememberMe: false }),
+    });
+    return [reply.status, await reply.json()];
+  };
   const user = await account("operator");
   const nobody = `nobody-${randomUUID().slice(0, 8)}@example.com`;
-  const wrong = await signIn(user.email, "Wrong-Guess-0004", "8.8.5.1");
-  assert.deepEqual([wrong.status, wrong.body], [401, { error: "Invalid username or password" }]);
-  // undefined leaves the field out.
-  const login = (username: unknown, password: unknown, address: string) =>
-    call("/login", { body: { username, password, rememberMe: false }, headers: from(address) });
-  const odd = [0, true, { $ne: "" }, [PASSWORD], null, undefined];
+  // Text reaches the lookup on this server.
+  assert.deepEqual(await login(user.email, "Wrong-Guess-0004", "8.8.5.1"), [
+    401,
+    { error: "Invalid username or password" },
+  ]);
   let at = 1;
-  for (const value of odd) {
-    for (const [name, password] of [
-      [user.email, value],
-      [nobody, value],
-      [Array.isArray(value) ? [user.email] : value, PASSWORD],
-      [Array.isArray(value) ? [nobody] : value, PASSWORD],
+  for (const value of [0, true, { $ne: "" }, [PASSWORD], null, undefined]) {
+    // A name that is not text, carrying the name where the type can.
+    const shaped = (name: string) =>
+      Array.isArray(value) ? [name] : value && typeof value === "object" ? { $eq: name } : value;
+    for (const [known, unknown] of [
+      [
+        [user.email, value],
+        [nobody, value],
+      ],
+      [
+        [shaped(user.email), PASSWORD],
+        [shaped(nobody), PASSWORD],
+      ],
     ]) {
-      const answer = await login(name, password, `8.8.5.${(at += 1)}`);
-      assert.deepEqual([answer.status, answer.body], [wrong.status, wrong.body], JSON.stringify({ name, password }));
+      const answers = [
+        await login(known[0], known[1], `8.8.5.${(at += 1)}`),
+        await login(unknown[0], unknown[1], `8.8.5.${(at += 1)}`),
+      ];
+      assert.equal(answers[0][0], 400, JSON.stringify(known));
+      assert.deepEqual(answers[0], answers[1], JSON.stringify(known));
     }
   }
-  // Five from one address hold that address, as five wrong passwords do, for a real name and an unknown one alike.
-  for (const name of [(await account("operator")).email, `nobody-${randomUUID().slice(0, 8)}@example.com`]) {
-    for (let failure = 1; failure <= 5; failure += 1) await login(name, { $ne: "" }, "8.8.6.1");
-    const held = await signIn(name, PASSWORD, "8.8.6.1");
-    assert.deepEqual([held.status, held.body], [401, { error: "Too many failed sign-ins. Try again in 15 min." }]);
-  }
-  // Never looked up, so the hold claims nothing about the name.
-  const lines = logged.mock.calls.map((call) => String(call.arguments[0])).filter((line) => line.includes("8.8.6.1"));
-  assert.deepEqual(
-    lines,
-    Array(2).fill("sign-ins held back for a name or password that is not text, from 8.8.6.1, for 900 s"),
-  );
+  // Refused before the password check, so not counted: the right password from that address still signs in.
+  for (let failure = 1; failure <= 5; failure += 1) await login(user.email, { $ne: "" }, "8.8.6.1");
+  const [status, body] = await login(user.email, PASSWORD, "8.8.6.1");
+  assert.deepEqual([status, body.redirectTo], [200, "/confirm2fa"]);
 });
 
 test("passwords: a new or changed one needs 12 characters; a shorter one already stored still signs in", async () => {

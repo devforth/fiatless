@@ -164,7 +164,8 @@ export function loginLimitHooks(limit: LoginLimit) {
   // No password matches it; checked for a name no account has, so that answer takes as long as a wrong password's.
   const decoy = AdminForth.Utils.generatePasswordHash(randomUUID());
 
-  const beforeLoginAttempt: BeforeLoginAttemptFunction = async ({ username, adminforth, extra, tr }) => {
+  // AdminForth refuses a name or password that is not text before this runs (its /login request schema).
+  const beforeLoginAttempt: BeforeLoginAttemptFunction = async ({ username, adminforth, extra }) => {
     const account = String(username);
     const wait = limit.attempt(
       account,
@@ -172,11 +173,7 @@ export function loginLimitHooks(limit: LoginLimit) {
       extra,
       await deviceOf(adminforth, extra, account),
     );
-    if (wait > 0) return { ok: false, error: tooManyFailures(wait) };
-    // Counted, and refused as a wrong password before the lookup: the hash throws on anything but text.
-    if (typeof username !== "string" || typeof extra?.body?.password !== "string")
-      return { ok: false, error: await tr("Invalid username or password", "errors") };
-    return { ok: true };
+    return wait === 0 ? { ok: true } : { ok: false, error: tooManyFailures(wait) };
   };
 
   // Once per counted failure while held, so at most one row per allowed guess; the lock stands if the row fails.
@@ -188,9 +185,9 @@ export function loginLimitHooks(limit: LoginLimit) {
     const seconds = Math.ceil(held.waitMs / 1000);
     // Rotating made-up names would otherwise fill the append-only log; the typed name may be a password, so it is never printed.
     if (!pk) {
-      // A try refused before the lookup may name a real account.
-      const what = reason === "rejected" ? "a name or password that is not text" : "a name no account has";
-      console.log(`sign-ins held back for ${what}, from ${held.address ?? "no address"}, for ${seconds} s`);
+      console.log(
+        `sign-ins held back for a name no account has, from ${held.address ?? "no address"}, for ${seconds} s`,
+      );
       return;
     }
     const recorded = await guardWithAudit(adminforth.resource("audit_events") as unknown as ConsoleAuditSink, {

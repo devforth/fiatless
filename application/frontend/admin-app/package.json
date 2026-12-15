@@ -29,13 +29,13 @@
     "@adminforth/agent": "3.5.10",
     "@adminforth/completion-adapter-anthropic-messages": "1.2.7",
     "@adminforth/completion-adapter-openai-responses": "1.1.12",
-    "@adminforth/connector-postgres": "1.1.5",
-    "@adminforth/foreign-inline-list": "1.12.1",
+    "@adminforth/connector-postgres": "1.1.8",
+    "@adminforth/foreign-inline-list": "1.12.2",
     "@adminforth/mcp": "3.7.0",
     "@adminforth/two-factors-auth": "8.0.0",
     "@adminforth/user-sessions": "2.6.5",
     "@dotenvx/dotenvx": "2.38.2",
-    "adminforth": "4.28.15",
+    "adminforth": "4.28.20",
     "express": "5.3.0"
   },
   "devDependencies": {
@@ -54,7 +54,7 @@
   },
   "allowScripts": {
     "esbuild@0.28.2": false,
-    "adminforth@4.28.15": false
+    "adminforth@4.28.20": false
   },
   "overrides": {
     "@langchain/core": "1.5.1",
