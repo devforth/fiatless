@@ -3,9 +3,11 @@ package bitcoinoutbound
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -95,5 +97,37 @@ func TestTheBitcoinClaimAsksEachCandidatesCaseByKeyOnLiveStatistics(t *testing.T
 	if grown := blocks(large) - behindSmall; grown >= large-small {
 		t.Fatalf("%d more payouts read %d more case blocks: the claim reads the case index whole for each candidate",
 			large-small, grown)
+	}
+}
+
+// The cycle that opens a case for a payout whose coin another transaction spent claims next: the case holds the payout,
+// attempts left, until the operator rules on it.
+func TestAnOpenCaseHoldsABitcoinPayoutUntilTheOperatorRules(t *testing.T) {
+	t.Parallel()
+	f := newOutboundFixture(t)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
+	f.signAndLoseTheAnswer(t)
+	f.observeSpend(t, strings.Repeat("9f", 32), []string{nonPalindromicTxID + ":0"})
+	node := &stubNode{outcome: SendAccepted}
+	if err := f.worker(t, node, &stubFees{rate: 10}).ProcessNext(context.Background()); err != nil {
+		t.Fatalf("the cycle that opens the case: %v", err)
+	}
+	if got := f.scalar(t, `
+		SELECT parked.status || ' ' || withdrawal.status || '/' || withdrawal.attempt_count
+		  FROM outbound_reconciliation_cases AS parked JOIN withdrawals AS withdrawal ON withdrawal.id = parked.withdrawal_id
+		 WHERE withdrawal.id = ?`, f.withdrawalID); got != "operator_attention queued/1" || node.calls != 0 {
+		t.Fatalf("case and payout are %q after %d sends, want operator_attention queued/1 after none", got, node.calls)
+	}
+	if _, err := ops.ResolveCase(context.Background(), f.db, ops.ResolveCaseRequest{
+		CaseID: uuid.MustParse(f.scalar(t,
+			`SELECT id::text FROM outbound_reconciliation_cases WHERE withdrawal_id = ?`, f.withdrawalID)),
+		Outcome: ops.CaseResolved, Code: "spend_checked", Operator: "operator@example.test",
+		Reason: "the explorer shows the other transaction",
+	}); err != nil {
+		t.Fatalf("resolve the case: %v", err)
+	}
+	execution, err := f.store.Claim(context.Background(), "worker-2", []uuid.UUID{f.blockchainID}, time.Minute)
+	if err != nil || execution.Lease.WithdrawalID != f.withdrawalID {
+		t.Fatalf("claim after the ruling = %+v, %v, want the payout", execution, err)
 	}
 }

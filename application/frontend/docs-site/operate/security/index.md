@@ -40,7 +40,8 @@ So a console that is broken into reads no seed: a process can read the environme
 of its own user, and the console shares none with the api. Two things this cannot change. The start script keeps
 root and every setting you pass, seeds included, and whoever runs Docker on the host (`docker exec`, `docker
 inspect`, the volume) reaches all of it. So real money runs the production composition, each part in a container of
-its own with an external PostgreSQL, or this image on a host nobody else uses.
+its own with an external PostgreSQL, or this image on a host nobody else uses
+([The host's uids](../install/deploy.md#host-uids)).
 
 ## Trust boundaries {#trust-boundaries}
 

@@ -63,8 +63,8 @@ PostgreSQL ([Deploy](install/deploy.md)).
 
 Whoever runs Docker on the host reaches every part of the one image, its settings and its volume, seeds included. Real
 money runs the production composition, each part in a container of its own with your own PostgreSQL, or the one image
-on a host nobody else uses. Either way, work through the [launch checklist](install/launch-checklist.md) before the
-first real deposit.
+on a host nobody else uses ([The host's uids](install/deploy.md#host-uids)). Either way, work through the
+[launch checklist](install/launch-checklist.md) before the first real deposit.
 
 ## What you connect {#what-you-connect}
 

@@ -255,6 +255,11 @@ composition the same is `docker compose --env-file /path/to/operator.env -f comp
 with the api stopped. Each command that changes something takes `-operator` and `-reason` and records an
 `audit_events` row.
 
+`FIATLESS_ARCHIVE_URL` and `FIATLESS_TRON_TRACE_NODE_URL` give a command its node URL in place of a flag, since the
+URL can carry a provider key. Read one in with `read -rs <NAME> && export <NAME>`, and `unset <NAME>` after, or set
+`<NAME>_FILE` to a file on this host that holds the URL: `fiatless-cli` hands it to the command by name either way, so
+neither a command line nor the shell's history shows it.
+
 ## A network left out {#a-network-left-out}
 
 A network whose node could not answer at start (DNS not ready after a reboot, a node still starting) is left out, and
@@ -378,6 +383,11 @@ Run the previous image. Its migrate job runs before its api and console start. W
 schema's version, it applies its own functions, views and triggers again, each file in one transaction, so no trigger
 is missing in between; where the schema is newer than its migrations, it applies nothing
 (`the schema is at version <N>, newer than this binary's <M>: nothing applied`).
+
+Roll `compose.yml` back with the image: each release's composition is written for its own image. An image from
+before the api ran as PID 1 (`entrypoint: ["/app/fiatless"]`, `init: false`) has a health check that does not know
+that shape, so under a newer `compose.yml` its api stays `starting`, then turns `unhealthy`, while it serves. Run the
+previous image with the `compose.yml` it shipped with, or keep the new one and roll forward.
 
 ```sh
 FIATLESS_IMAGE=<previous digest> \

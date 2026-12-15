@@ -5,10 +5,28 @@
 #   FIATLESS_CONTAINER  the container to run it in: fiatless, as the image's docker run names it, by default; with the
 #                       production composition, its api's container (docker compose ps api names it)
 #   FIATLESS_ENV_FILE   the container's settings file, read only while the container is stopped
+#   FIATLESS_ARCHIVE_URL, FIATLESS_TRON_TRACE_NODE_URL
+#                       a command's node URL, or a file on this host holding it, named by FIATLESS_ARCHIVE_URL_FILE or
+#                       FIATLESS_TRON_TRACE_NODE_URL_FILE: the command gets it by name, so no command line shows it
 #
 # While the container runs, the command runs inside it. A command that needs the api stopped, such as recovery-begin,
 # runs once you stop the container: in a new container of the same image, on the same volumes, with the same settings.
 set -eu
+
+pass=
+for name in FIATLESS_ARCHIVE_URL FIATLESS_TRON_TRACE_NODE_URL; do
+    value=$(printenv "$name") || value=
+    file=$(printenv "${name}_FILE") || file=
+    if [ -n "$file" ]; then
+        if [ -n "$value" ]; then
+            echo "fiatless-cli: $name and ${name}_FILE are both set: keep one" >&2
+            exit 1
+        fi
+        value=$(cat -- "$file")
+        export "$name=$value"
+    fi
+    if [ -n "$value" ]; then pass="$pass -e $name"; fi
+done
 
 container=${FIATLESS_CONTAINER:-fiatless}
 running=$(docker container inspect -f '{{.State.Running}}' "$container" 2>/dev/null) || {
@@ -17,11 +35,12 @@ running=$(docker container inspect -f '{{.State.Running}}' "$container" 2>/dev/n
 }
 if [ "$running" = true ]; then
     # A terminal only when there is one, so a script can read the output.
-    if [ -t 0 ] && [ -t 1 ]; then exec docker exec -it "$container" fiatless "$@"; fi
-    exec docker exec -i "$container" fiatless "$@"
+    terminal=
+    if [ -t 0 ] && [ -t 1 ]; then terminal=-t; fi
+    exec docker exec -i $terminal $pass "$container" fiatless "$@"
 fi
 : "${FIATLESS_ENV_FILE:?$container is stopped: set FIATLESS_ENV_FILE to its settings file to run the command beside its volumes}"
 # As the user it ran as: the one image starts its database as root only.
 user=$(docker container inspect -f '{{.Config.User}}' "$container")
-exec docker run --rm -i --volumes-from "$container" --env-file "$FIATLESS_ENV_FILE" ${user:+--user "$user"} \
+exec docker run --rm -i $pass --volumes-from "$container" --env-file "$FIATLESS_ENV_FILE" ${user:+--user "$user"} \
     "$(docker container inspect -f '{{.Config.Image}}' "$container")" "$@"

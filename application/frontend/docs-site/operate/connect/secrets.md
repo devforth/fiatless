@@ -27,7 +27,7 @@ on the volume`. Later starts reuse the files. Where a setting names the secret, 
 Each file is mode 0400 and belongs to the one user that reads it, and the directory, root's, lists nothing to them.
 The api, which also holds your seeds, is not dumpable: not even its own user can read its memory or environment. Root
 reads everything, and so does whoever can run Docker on the host: keep real money on the production composition, each
-part in a container of its own, or on a host nobody else uses.
+part in a container of its own, or on a host nobody else uses ([The host's uids](../install/deploy.md#host-uids)).
 
 The production composition generates nothing: each part runs on its own, with the settings you give it
 ([What you supply](#you-supply)).
