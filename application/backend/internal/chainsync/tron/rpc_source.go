@@ -37,6 +37,10 @@ const ContractUnreadable = "tron_contract_unreadable"
 // The scanner's named wait on a node that answers a block past the client's receive limit.
 const NodeResponseTooLarge = "tron_node_response_too_large"
 
+// No block finished inside the live scanner's lease: the node is too slow for it, or in cheap mode the plan's credits
+// read fewer of its transactions' infos than it holds, and each read goes on past the last.
+const NodeSlowerThanLease = "tron_node_slower_than_lease"
+
 // The scanner's named waits on lists the block's header does not carry; only txTrieRoot binds them, and
 // its merkle root is not recomputed here.
 const (
@@ -80,6 +84,10 @@ type RPCSource struct {
 	rangeMu sync.Mutex
 	cacheMu sync.Mutex
 	cached  map[uint64]cachedBlock
+
+	// The infos cheap reads got, by block hash: a read never pays twice for one, cut or not.
+	infosMu sync.Mutex
+	infos   map[string]keptInfos
 }
 
 type RPCSourceConfig struct {
@@ -102,7 +110,7 @@ func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
 		return nil, errors.New("Tron cheap reads need the mode, a range reader and the watched set")
 	}
 	return &RPCSource{rpc: rpc, clock: clock, passUnreadable: config.PassUnreadable, cheap: config.Cheap,
-		cached: map[uint64]cachedBlock{}}, nil
+		cached: map[uint64]cachedBlock{}, infos: map[string]keptInfos{}}, nil
 }
 
 // ParsePassUnreadable reads "<transaction id>@<block hash>" entries, comma-separated.

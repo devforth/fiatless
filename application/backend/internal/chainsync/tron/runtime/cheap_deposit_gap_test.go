@@ -73,6 +73,13 @@ func (n *contractPaysNode) Logs(context.Context, uint64, uint64, []string, strin
 	return nil, nil
 }
 
+func (n *contractPaysNode) BlockHash(_ context.Context, number uint64) (string, error) {
+	if block, ok := n.blocks[int64(number)]; ok {
+		return "0x" + hex.EncodeToString(block.Blockid), nil
+	}
+	return "", fmt.Errorf("no block %d", number)
+}
+
 func contractPaysChain(t *testing.T, customer string) *contractPaysNode {
 	t.Helper()
 	node := &contractPaysNode{head: 106, blocks: map[int64]*api.BlockExtention{},

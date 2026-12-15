@@ -58,6 +58,11 @@ func TestOnlyALimitBelowTheCallsCostSettlesThePlan(t *testing.T) {
 		{13500, BlockInfosCredits, false},
 		{500, Cost(LogsMethod), false},
 		{300, Cost(HeadMethod), false},
+		// Below what cheap reads need: a hostile or misworded provider, never believed.
+		{CheapFloor, BlockInfosCredits, true},
+		{CheapFloor - 1, BlockInfosCredits, false},
+		{88, BlockInfosCredits, false},
+		{1, BlockInfosCredits, false},
 	} {
 		if got := (Refusal{Limit: test.limit}).SettlesCheap(test.cost); got != test.settles {
 			t.Errorf("limit %d against a %d-credit call settles = %t, want %t", test.limit, test.cost, got, test.settles)
@@ -65,6 +70,29 @@ func TestOnlyALimitBelowTheCallsCostSettlesThePlan(t *testing.T) {
 	}
 	if !(Refusal{Daily: true}).SettlesCheap(Cost(HeadMethod)) {
 		t.Error("a spent day did not settle the plan")
+	}
+	if capacity(CheapFloor) < Cost(LogsMethod) || capacity(CheapFloor-1) >= Cost(LogsMethod) {
+		t.Errorf("CheapFloor %d is not the least limit whose nine tenths hold eth_getLogs", CheapFloor)
+	}
+}
+
+// A suspension past MaxSuspension, or past an int, holds every call MaxSuspension.
+func TestANamedSuspensionIsHeldAtMostMaxSuspension(t *testing.T) {
+	for text, want := range map[string]time.Duration{
+		"frequency limit(500), and the query server is suspended for 30 s":                   30 * time.Second,
+		"frequency limit(500), and the query server is suspended for 99999999 s":             MaxSuspension,
+		"frequency limit(500), and the query server is suspended for 99999999999999999999 s": MaxSuspension,
+	} {
+		if refusal, _ := ParseRefusal(errors.New(text)); refusal.Suspended != want {
+			t.Errorf("%q held %s, want %s", text, refusal.Suspended, want)
+		}
+	}
+	pacer, clock, _ := pacerAt(t)
+	start := clock.now
+	pacer.Observe(HeadMethod, errors.New("frequency limit(500), and the query server is suspended for 99999999 s"))
+	if err := pacer.Wait(Reserve(context.Background()), HeadMethod); err != nil || clock.now.Sub(start) != MaxSuspension {
+		t.Fatalf("the next call went out %s after a suspension of 99999999 s (%v), want %s", clock.now.Sub(start), err,
+			MaxSuspension)
 	}
 }
 
@@ -182,8 +210,10 @@ func TestOnlyARefusalThatSettlesThePlanIsPassedOn(t *testing.T) {
 	pacer.Observe(HeadMethod, errKeyedRefusal)
 	pacer.Observe(LogsMethod, keylessRefusal)
 	pacer.Observe(BlockInfosMethod, status.Error(codes.DeadlineExceeded, "context deadline exceeded"))
+	pacer.Observe(BlockInfosMethod, errors.New("The user exceeds the frequency limit(1), and the query server is "+
+		"suspended for 1 s"))
 	if len(told) != 0 {
-		t.Fatalf("bursts and a timeout were passed on: %+v", told)
+		t.Fatalf("bursts, a timeout and a limit below cheap reads' were passed on: %+v", told)
 	}
 	pacer.Observe(BlockInfosMethod, keylessRefusal)
 	if len(told) != 1 || told[0].Limit != 300 {

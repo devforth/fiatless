@@ -29,15 +29,34 @@ const (
 	payer       byte = 0x44
 )
 
-// java-tron's eth_blockNumber and eth_getLogs: the logs it holds cut at its head with no error, and a query matching
-// more than 10,000 refused whole. tick moves the head one block after every call, as blocks arrive between calls.
+// java-tron's eth_blockNumber, eth_getLogs and eth_getBlockByNumber: the logs it holds cut at its head with no error, a
+// query matching more than 10,000 refused whole, and a block's hash null past its head. tick moves the head one block
+// after every call, as blocks arrive between calls.
 type javaTronLogs struct {
 	head  uint64
 	tick  bool
 	held  []jsonrpc.Log
 	storm map[uint64]int // Transfer logs of the listed token a block holds beside held; only their count matters
+	// The id of the block it holds at a height, where another fork's; testBlock's convention, the height, elsewhere.
+	forks map[uint64]byte
 	calls []string
 	asked [][2]uint64
+}
+
+func (l *javaTronLogs) BlockHash(_ context.Context, number uint64) (string, error) {
+	l.calls = append(l.calls, "eth_getBlockByNumber")
+	head := l.head
+	if l.tick {
+		l.head++
+	}
+	if number > head {
+		return "", errors.New("Tron JSON-RPC eth_getBlockByNumber answered no result")
+	}
+	id, fork := l.forks[number]
+	if !fork {
+		id = byte(number)
+	}
+	return "0x" + hex.EncodeToString(rawHash(id)), nil
 }
 
 func (l *javaTronLogs) Head(context.Context) (uint64, error) {
@@ -173,6 +192,44 @@ func TestABlockPastTheLogsNodesHeadIsReadOnlyOnceItHoldsIt(t *testing.T) {
 			if err != nil || !creditsCustomer(t, envelope) {
 				t.Fatalf("block 7 read as %v with %d observations, want the customer's 1-token deposit", err,
 					len(envelope.Observations))
+			}
+		})
+	}
+}
+
+// Logs prove only the blocks they name. Past them a JSON-RPC node on another fork, or another network further ahead,
+// answers no log for a transfer inside another contract's call, so the range waits until it holds the block read at
+// the range's end; a log in that block proves the range by itself, at no further call.
+func TestAnEmptyTailIsReadOnlyFromANodeHoldingTheBlockAtTheRangesEnd(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		logsHead uint64
+	}{
+		{"the logs node is on another fork at block 7", 7},
+		{"the logs node is on another network further ahead", 88_772_921},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			info, log := tokenPayment(0x31, 7, 7)
+			rpc := &fakeRanges{reserved: map[string]bool{}, fakeTronRPC: &fakeTronRPC{
+				blocks: map[int64]*api.BlockExtention{
+					6: testBlock(6, 6, 5), 7: testBlock(7, 7, 6, contractCall(t, 0x31, payer, router, 0, true)),
+				},
+				infos: map[int64][]*core.TransactionInfo{7: {info}},
+			}}
+			logs := &javaTronLogs{head: test.logsHead, forks: map[uint64]byte{6: 0x66, 7: 0x77}}
+			source := logsSource(t, rpc, logs, 7)
+			for _, position := range []uint64{6, 7} {
+				if envelope, err := source.Block(context.Background(), position); refusedAs(err) != NodeLogsUnmatched {
+					t.Fatalf("block %d read as %v with %d observations, want %s", position, err,
+						len(envelope.Observations), NodeLogsUnmatched)
+				}
+			}
+			logs.forks, logs.held, logs.calls = nil, []jsonrpc.Log{log}, nil
+			if envelope, err := source.Block(context.Background(), 7); err != nil || !creditsCustomer(t, envelope) {
+				t.Fatalf("block 7 read as %v once the logs node held it", err)
+			}
+			if slices.Contains(logs.calls, "eth_getBlockByNumber") {
+				t.Fatalf("a range whose last block holds a log asked %v", logs.calls)
 			}
 		})
 	}

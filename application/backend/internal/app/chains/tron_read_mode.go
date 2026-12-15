@@ -144,17 +144,24 @@ func (c *tronChain) payoutBeingSent(ctx context.Context) (bool, error) {
 
 // checkPlan asks the node for one recent block's transaction infos, the call cheap mode exists to avoid. Served, Tron
 // reads in full; refused for its cost, the pacer has already switched it cheap; any other answer changes nothing.
+// Both calls are probes: a stored limit never refuses the check that can clear it.
 func (c *tronChain) checkPlan(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, scan.ProvisionReadTimeout)
+	ctx, cancel := context.WithTimeout(credits.Probe(ctx), scan.ProvisionReadTimeout)
 	defer cancel()
 	head, err := c.node.GetNowBlock(ctx)
 	if err != nil {
 		return fmt.Errorf("read the Tron head to check the node's plan: %w", err)
 	}
-	if _, err := c.grpcClient.GetRawClient().GetTransactionInfoByBlockNum(credits.Probe(ctx),
+	if _, err := c.grpcClient.GetRawClient().GetTransactionInfoByBlockNum(ctx,
 		&tronapi.NumberMessage{Num: head.GetBlockHeader().GetRawData().GetNumber()}); err != nil {
-		if refusal, ok := credits.ParseRefusal(err); ok && refusal.SettlesCheap(credits.BlockInfosCredits) {
+		refusal, ok := credits.ParseRefusal(err)
+		if ok && refusal.SettlesCheap(credits.BlockInfosCredits) {
 			return nil
+		}
+		if ok && refusal.Limit > 0 && refusal.Limit < credits.CheapFloor {
+			return fmt.Errorf("the Tron node's plan names a limit of %d credits a second, below the %d Tron needs to "+
+				"read even cheaply, so it is not believed and the mode stays: point TRON_NODE_ADDRESS at a plan or node "+
+				"that serves more, see %s: %w", refusal.Limit, credits.CheapFloor, tronPlansDoc, err)
 		}
 		return fmt.Errorf("check the Tron node's plan: %w", err)
 	}

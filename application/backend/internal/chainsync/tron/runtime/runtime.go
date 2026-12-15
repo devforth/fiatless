@@ -109,7 +109,7 @@ func New(db *gorm.DB, rpc tron.RPC, network Network, config Config) (*Bundle, er
 		Name: "tron", Label: "Tron", Namespace: Namespace,
 		References:     []string{MainnetReference, NileReference, ShastaReference},
 		NativeDecimals: NativeDecimals, Stream: tron.Stream, Provider: provider,
-		Source: scan.Envelopes[tron.Observation](source),
+		Source: scan.Envelopes[tron.Observation](source), SlowerThanLease: tron.NodeSlowerThanLease,
 		VerifyIdentity: func(ctx context.Context) error {
 			return VerifyGenesis(ctx, rpc, network.Reference)
 		},

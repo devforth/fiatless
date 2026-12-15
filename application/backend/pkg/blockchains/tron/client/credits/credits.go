@@ -16,14 +16,15 @@ import (
 
 // The methods whose cost the cheap mode turns on: TronGrid's table, read 2026-12-03.
 const (
-	BlockInfosMethod  = "/protocol.Wallet/GetTransactionInfoByBlockNum"
-	BlockMethod       = "/protocol.Wallet/GetBlockByNum2"
-	HeadMethod        = "/protocol.Wallet/GetNowBlock2"
-	BlockRangeMethod  = "/protocol.Wallet/GetBlockByLimitNext2"
-	InfoByIDMethod    = "/protocol.Wallet/GetTransactionInfoById"
-	LogsMethod        = "eth_getLogs"
-	BlockNumberMethod = "eth_blockNumber"
-	BlockInfosCredits = 1000
+	BlockInfosMethod    = "/protocol.Wallet/GetTransactionInfoByBlockNum"
+	BlockMethod         = "/protocol.Wallet/GetBlockByNum2"
+	HeadMethod          = "/protocol.Wallet/GetNowBlock2"
+	BlockRangeMethod    = "/protocol.Wallet/GetBlockByLimitNext2"
+	InfoByIDMethod      = "/protocol.Wallet/GetTransactionInfoById"
+	LogsMethod          = "eth_getLogs"
+	BlockNumberMethod   = "eth_blockNumber"
+	BlockByNumberMethod = "eth_getBlockByNumber"
+	BlockInfosCredits   = 1000
 )
 
 var costs = map[string]int{
@@ -38,6 +39,7 @@ var costs = map[string]int{
 	"/protocol.Wallet/EstimateEnergy":       300,
 	LogsMethod:                              255,
 	BlockNumberMethod:                       80,
+	BlockByNumberMethod:                     80,
 }
 
 // shortcut: a method TronGrid's table was not read for counts as 300, the most a known read below a block's infos
@@ -61,6 +63,11 @@ const (
 	dayBurst = 100_000
 	// Calls are counted over a window longer than the provider's second, so a send late on the wire stays inside it.
 	window = 1200 * time.Millisecond
+	// The least second's limit cheap reads run under, eth_getLogs inside its nine tenths: a refusal naming less is not
+	// believed.
+	CheapFloor = 284
+	// The longest suspension believed: a provider's own run 5 to 30 s.
+	MaxSuspension = 10 * time.Minute
 )
 
 // The share of a second's limit cheap mode spends: a margin for the provider's own count.
@@ -95,17 +102,20 @@ func ParseRefusal(err error) (Refusal, bool) {
 		refusal.Limit, _ = strconv.Atoi(match[1])
 	}
 	if match := suspendedPattern.FindStringSubmatch(text); match != nil {
-		seconds, _ := strconv.Atoi(match[1])
-		refusal.Suspended = time.Duration(seconds) * time.Second
+		refusal.Suspended = MaxSuspension
+		// Past an int, Atoi fails: that one is held the longest too.
+		if seconds, err := strconv.Atoi(match[1]); err == nil && seconds < int(MaxSuspension/time.Second) {
+			refusal.Suspended = time.Duration(seconds) * time.Second
+		}
 	}
 	refusal.Daily = dailyPattern.MatchString(text)
 	return refusal, refusal.Limit > 0 || refusal.Daily
 }
 
 // Settles the plan: true when the refusal of a call costing cost shows the plan cannot serve it. A limit at or above
-// the call's cost was a burst, which never changes the mode.
+// the call's cost was a burst, which never changes the mode; one below CheapFloor serves neither mode.
 func (r Refusal) SettlesCheap(cost int) bool {
-	return r.Daily || (r.Limit > 0 && r.Limit < cost)
+	return r.Daily || (r.Limit >= CheapFloor && r.Limit < cost)
 }
 
 type contextKey int

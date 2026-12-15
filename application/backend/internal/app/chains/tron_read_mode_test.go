@@ -172,6 +172,55 @@ func TestARefusalThatNamesNoLimitBelowTheCallsCostNeverChangesTheMode(t *testing
 	}
 }
 
+// A limit below what cheap reads need (a hostile provider, or one naming requests, not credits) is never stored or
+// applied: it would refuse every later call before the node is asked. The check names it instead.
+func TestARefusalNamingALimitBelowCheapReadsIsNeverBelieved(t *testing.T) {
+	t.Parallel()
+	db := testutil.NewPostgresDB(t)
+	seedBuiltinBindingNetworks(t, db)
+	node, asked := planNode(t, status.Error(codes.ResourceExhausted, "The user exceeds the frequency limit(1), and "+
+		"the query server is suspended for 1 s"))
+	chain, err := provisionTronChain(t, db, node, map[string]string{"TRON_NODE_HTTP_URL": emptyLogs(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = chain.Close() })
+	if cheap, _ := chain.pacer.Plan(); cheap || asked.Load() != 1 || len(readModes(t, db)) != 0 {
+		t.Fatalf("after one check a limit of 1 left Tron cheap=%t, stored %+v", cheap, readModes(t, db))
+	}
+	if err := chain.checkPlan(context.Background()); err == nil ||
+		!strings.Contains(err.Error(), "limit of 1 credits a second, below the 284") ||
+		!strings.Contains(err.Error(), "frequency limit(1)") {
+		t.Fatalf("Check again on the same node = %v, want the limit named", err)
+	}
+}
+
+// A limit of 1 an earlier release stored refuses every call but the check's own: a start or Check again on a node that
+// serves full reads clears it.
+func TestAStoredLimitBelowCheapReadsIsClearedByTheCheckItWouldRefuse(t *testing.T) {
+	t.Parallel()
+	db := testutil.NewPostgresDB(t)
+	seedBuiltinBindingNetworks(t, db)
+	storeCheap(t, db, 1)
+	node, asked := planNode(t, nil)
+	chain, err := provisionTronChain(t, db, node, nil)
+	if err != nil {
+		t.Fatalf("a restart on a node that serves full reads: %v", err)
+	}
+	t.Cleanup(func() { _ = chain.Close() })
+	if cheap, _ := chain.pacer.Plan(); cheap || asked.Load() != 1 || len(readModes(t, db)) != 0 {
+		t.Fatalf("a restart left Tron cheap=%t after %d checks, stored %+v", cheap, asked.Load(), readModes(t, db))
+	}
+	storeCheap(t, db, 1)
+	testutil.MustExec(t, db, `UPDATE node_read_modes SET check_requested_at = now(), check_requested_by = 'ops@example'`)
+	if err := chain.syncPlan(context.Background()); err != nil {
+		t.Fatalf("Check again: %v", err)
+	}
+	if cheap, _ := chain.pacer.Plan(); cheap || asked.Load() != 2 || len(readModes(t, db)) != 0 {
+		t.Fatalf("Check again left Tron cheap=%t after %d checks, stored %+v", cheap, asked.Load(), readModes(t, db))
+	}
+}
+
 // Runs statement on withdrawals with their lifecycle triggers off: a fixture of a payout between signing and its block,
 // whose check's refusal would stop its broadcast for the suspension.
 func withPayoutTriggersOff(t *testing.T, db *gorm.DB, statement string, values ...any) {

@@ -180,6 +180,40 @@ func TestTheNodesHeadIsTheBlockNumberItAnswers(t *testing.T) {
 	}
 }
 
+// Nile TronGrid's answer to eth_getBlockByNumber(73577654, false), recorded 2026-12-14: its hash is the block's id, the
+// one /wallet/getblockbynum names 000000000462b4b6...2c92.
+func TestABlocksHashIsTheIDTheNodeHoldsAtItsNumber(t *testing.T) {
+	recorded, err := os.ReadFile("testdata/nile-getblockbynumber-73577654.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var asked map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &asked)
+		_, _ = w.Write(recorded)
+	}))
+	defer server.Close()
+	hash, err := NewClient(server.URL, "", "", nil).BlockHash(context.Background(), 73577654)
+	if err != nil || hash != "0x000000000462b4b68fd3ef6eba6ee2c58f209a20e5f580118e312935ded12c92" {
+		t.Fatalf("hash = %q, %v", hash, err)
+	}
+	if params, ok := asked["params"].([]any); asked["method"] != "eth_getBlockByNumber" || !ok || len(params) != 2 ||
+		params[0] != "0x462b4b6" || params[1] != false {
+		t.Fatalf("asked %v", asked)
+	}
+	// A block the node does not hold is null: no hash to compare.
+	for _, result := range []string{`null`, `"0x462b4b6"`} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":` + result + `}`))
+		}))
+		if hash, err := NewClient(server.URL, "", "", nil).BlockHash(context.Background(), 73577654); err == nil {
+			t.Errorf("a block answered as %s read as %q", result, hash)
+		}
+		server.Close()
+	}
+}
+
 // Keyless TronGrid allows 300 credits a second: the head read, 80 credits, is sent within it.
 func TestAKeylessPlanSendsTheHeadRead(t *testing.T) {
 	sent := 0

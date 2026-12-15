@@ -64,6 +64,8 @@ type recordedNode struct {
 	logsUpTo int64
 	// What eth_blockNumber answers: logsUpTo for one node, another number for a pool that mixes nodes.
 	logsHead int64
+	// From this block up, the JSON-RPC node holds another fork's blocks; zero holds the gRPC node's.
+	logsFork int64
 }
 
 func loadRecordedNode(t *testing.T) *recordedNode {
@@ -164,6 +166,20 @@ func (n *recordedNode) Head(context.Context) (uint64, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return uint64(n.logsHead), nil
+}
+
+func (n *recordedNode) BlockHash(_ context.Context, number uint64) (string, error) {
+	n.count("eth_getBlockByNumber")
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	block, ok := n.blocks[int64(number)]
+	if !ok || int64(number) > n.logsHead {
+		return "", fmt.Errorf("no block %d", number)
+	}
+	if n.logsFork > 0 && int64(number) >= n.logsFork {
+		return "0x" + strings.Repeat("e", 64), nil
+	}
+	return "0x" + hex.EncodeToString(block.Blockid), nil
 }
 
 // As java-tron filters: by emitter and first topic, cut at its head.
@@ -462,6 +478,40 @@ func TestARoutedTransferPastTheLogsNodesHeadIsCreditedOnceItHoldsTheBlock(t *tes
 			tron.NodeLogsBehind)
 	}
 	node.setLogs(recordedLast, recordedLast)
+	network.scanThrough(t, recordedLast)
+	if !credited() {
+		t.Fatal("the token the routed call paid TUhjgGqTDCmdnKcWKRoVDRNPf7fMQym4Dw was not credited")
+	}
+}
+
+// A JSON-RPC node at the range's height that holds another fork's 73378123 answers no log of the routed transfer in
+// ours: the range waits, named, until that node holds our block, and the transfer is then credited.
+func TestARoutedTransferInABlockTheLogsNodeHoldsOnAnotherForkWaitsForOurs(t *testing.T) {
+	node := loadRecordedNode(t)
+	node.setLogs(recordedLast-1, recordedLast)
+	node.logsFork = recordedLast
+	reads := cheapReads(node)
+	network := newRecordedNetwork(t, node, reads)
+	listed := reads.Watched
+	reads.Watched = func(ctx context.Context) (tron.Watched, error) {
+		watched, err := listed(ctx)
+		watched.Contracts = []string{nileRoutedToken}
+		return watched, err
+	}
+	credited := func() bool {
+		return slices.ContainsFunc(network.rows(t), func(line string) bool {
+			return strings.Contains(line, "TUhjgGqTDCmdnKcWKRoVDRNPf7fMQym4Dw") && strings.Contains(line, recordedRouted.String())
+		})
+	}
+	_, err := network.scanner.RunOnce(context.Background())
+	var failure *scan.ReadFailure
+	if !errors.As(err, &failure) || failure.Reason != tron.NodeLogsUnmatched || len(network.rows(t)) != 0 {
+		t.Fatalf("a range whose last block the logs node holds on another fork read as %v, want %s and no row", err,
+			tron.NodeLogsUnmatched)
+	}
+	node.mu.Lock()
+	node.logsFork, node.logsUpTo = 0, recordedLast
+	node.mu.Unlock()
 	network.scanThrough(t, recordedLast)
 	if !credited() {
 		t.Fatal("the token the routed call paid TUhjgGqTDCmdnKcWKRoVDRNPf7fMQym4Dw was not credited")

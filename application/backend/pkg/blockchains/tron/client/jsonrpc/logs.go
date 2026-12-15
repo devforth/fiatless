@@ -79,6 +79,21 @@ func (c *Client) Head(ctx context.Context) (uint64, error) {
 	return head, nil
 }
 
+// BlockHash answers the hash of the block the node holds at number, 0x-prefixed as java-tron spells a log's blockHash.
+func (c *Client) BlockHash(ctx context.Context, number uint64) (string, error) {
+	result, err := c.call(ctx, credits.BlockByNumberMethod, []any{"0x" + strconv.FormatUint(number, 16), false})
+	if err != nil {
+		return "", err
+	}
+	var block struct {
+		Hash string `json:"hash"`
+	}
+	if err := json.Unmarshal(result, &block); err != nil {
+		return "", fmt.Errorf("Tron JSON-RPC eth_getBlockByNumber answered no block: %w", err)
+	}
+	return block.Hash, nil
+}
+
 // Logs answers the Transfer logs the contracts emitted in blocks [from, to]: contracts are 20-byte hex, topic 0x hex.
 func (c *Client) Logs(ctx context.Context, from, to uint64, contracts []string, topic string) ([]Log, error) {
 	result, err := c.call(ctx, credits.LogsMethod, []any{map[string]any{"address": contracts, "topics": []string{topic},

@@ -57,7 +57,15 @@ func (noLogs) Logs(context.Context, uint64, uint64, []string, string) ([]jsonrpc
 	return nil, nil
 }
 
-func cheapSource(t *testing.T, rpc *fakeRanges, watched ...byte) *RPCSource {
+// Asked only past a listed token's logs, and cheapSource lists none.
+func (noLogs) BlockHash(context.Context, uint64) (string, error) {
+	return "", errors.New("noLogs holds no block")
+}
+
+func cheapSource(t *testing.T, rpc interface {
+	RPC
+	RangeRPC
+}, watched ...byte) *RPCSource {
 	t.Helper()
 	addresses := map[string]struct{}{}
 	for _, seed := range watched {
@@ -191,4 +199,123 @@ type countingRPC struct {
 func (r *countingRPC) GetNowBlock(ctx context.Context) (*api.BlockExtention, error) {
 	*r.asked++
 	return r.fakeTronRPC.GetNowBlock(ctx)
+}
+
+// A node whose info reads are cut after left answers, as a read's deadline cuts them; asked counts each answer.
+type cuttingRanges struct {
+	*fakeRanges
+	left  int
+	asked map[string]int
+}
+
+func (r *cuttingRanges) GetTransactionInfoByID(ctx context.Context, id []byte) (*core.TransactionInfo, error) {
+	if r.left == 0 {
+		return nil, context.DeadlineExceeded
+	}
+	r.left--
+	r.asked[hex.EncodeToString(id)]++
+	return r.fakeRanges.GetTransactionInfoByID(ctx, id)
+}
+
+// Block 7 with five transfers to the watched 0x11, read once and cut after three infos.
+func cutBlock(t *testing.T) (*cuttingRanges, *RPCSource) {
+	t.Helper()
+	var transactions []*api.TransactionExtention
+	var infos []*core.TransactionInfo
+	for seed := byte(0x31); seed < 0x36; seed++ {
+		transactions = append(transactions, transferTransaction(t, seed, 0x44, 0x11, 1))
+		infos = append(infos, successInfo(seed, 0))
+	}
+	rpc := &cuttingRanges{left: 3, asked: map[string]int{}, fakeRanges: &fakeRanges{reserved: map[string]bool{},
+		fakeTronRPC: &fakeTronRPC{blocks: map[int64]*api.BlockExtention{7: testBlock(7, 7, 6, transactions...)},
+			infos: map[int64][]*core.TransactionInfo{7: infos}}}}
+	source := cheapSource(t, rpc, 0x11)
+	source.heads = scan.Heads{Observed: scan.Head{Position: 7}}
+	if _, err := source.Block(context.Background(), 7); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("the cut read = %v", err)
+	}
+	rpc.left = math.MaxInt
+	return rpc, source
+}
+
+// A read cut midway keeps the infos it got: the next asks only for the rest, so each read advances however many
+// transactions of a watched address the block holds, and none is paid for twice.
+func TestACutCheapReadResumesPastTheInfosItGot(t *testing.T) {
+	rpc, source := cutBlock(t)
+	envelope, err := source.Block(context.Background(), 7)
+	if err != nil || len(envelope.Observations) != 5 {
+		t.Fatalf("the read after the cut = %d observations, %v", len(envelope.Observations), err)
+	}
+	for id, asked := range rpc.asked {
+		if asked != 1 {
+			t.Errorf("info %s asked %d times", id, asked)
+		}
+	}
+	if len(rpc.asked) != 5 {
+		t.Fatalf("%d infos asked, want the block's 5", len(rpc.asked))
+	}
+}
+
+// Prefetches read a range whole and serve its blocks before the scanner's own range, starting lower, reads them
+// again: their infos stay kept, so that range pays for none of them twice.
+func TestAPrefetchedRangesInfosAreNotPaidForAgainByARangeStartingLower(t *testing.T) {
+	var transactions []*api.TransactionExtention
+	var infos []*core.TransactionInfo
+	for seed := byte(0x31); seed < 0x36; seed++ {
+		transactions = append(transactions, transferTransaction(t, seed, 0x44, 0x11, 1))
+		infos = append(infos, successInfo(seed, 0))
+	}
+	rpc := &cuttingRanges{left: math.MaxInt, asked: map[string]int{}, fakeRanges: &fakeRanges{reserved: map[string]bool{},
+		fakeTronRPC: &fakeTronRPC{blocks: map[int64]*api.BlockExtention{6: testBlock(6, 6, 5), 7: testBlock(7, 7, 6),
+			8: testBlock(8, 8, 7, transactions...)}, infos: map[int64][]*core.TransactionInfo{8: infos}}}}
+	source := cheapSource(t, rpc, 0x11)
+	source.heads = scan.Heads{Observed: scan.Head{Position: 8}}
+	for _, position := range []uint64{7, 8, 6} {
+		if envelope, err := source.Block(context.Background(), position); err != nil || envelope.Position != position {
+			t.Fatalf("block %d read as %v", position, err)
+		}
+	}
+	for id, asked := range rpc.asked {
+		if asked != 1 {
+			t.Errorf("info %s asked %d times", id, asked)
+		}
+	}
+	if len(rpc.asked) != 5 || len(rpc.fakeRanges.asked) != 2 {
+		t.Fatalf("%d infos asked over ranges %v, want the block's 5 over [7, 8] and [6, 8]", len(rpc.asked),
+			rpc.fakeRanges.asked)
+	}
+}
+
+// What a cut read got belongs to the block it read: another fork's block at the height is read from the node again.
+func TestACutReadsInfosAreNeverServedForAnotherBlock(t *testing.T) {
+	rpc, source := cutBlock(t)
+	rpc.blocks[7] = testBlock(7, 0x77, 6, rpc.blocks[7].Transactions...)
+	envelope, err := source.Block(context.Background(), 7)
+	if err != nil || len(envelope.Observations) != 5 || envelope.Hash != hex.EncodeToString(rawHash(0x77)) {
+		t.Fatalf("the other fork's block 7 = %s with %d observations, %v", envelope.Hash, len(envelope.Observations),
+			err)
+	}
+	for seed := byte(0x31); seed < 0x34; seed++ {
+		if asked := rpc.asked[hex.EncodeToString(rawHash(seed))]; asked != 2 {
+			t.Errorf("info %x asked %d times, want once for each block", seed, asked)
+		}
+	}
+}
+
+// A block never read whole, as a fork's, keeps its infos only infosKeptFor past the last it got.
+func TestACutReadsInfosAreDroppedOnceTheyOutliveTheirTime(t *testing.T) {
+	rpc, source := cutBlock(t)
+	now := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC).Add(infosKeptFor)
+	source.clock = func() time.Time { return now }
+	rpc.blocks[8] = testBlock(8, 8, 7, transferTransaction(t, 0x41, 0x44, 0x11, 1), transferTransaction(t, 0x42,
+		0x44, 0x11, 1))
+	rpc.infos[8] = []*core.TransactionInfo{successInfo(0x41, 0), successInfo(0x42, 0)}
+	rpc.left = 1
+	if _, err := source.History().Block(context.Background(), 8); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("block 8's cut read = %v", err)
+	}
+	if _, kept := source.infos[hex.EncodeToString(rawHash(7))]; kept || len(source.infos) != 1 {
+		t.Fatalf("kept %d blocks' infos, block 7's %t, %s after they were read", len(source.infos), kept,
+			infosKeptFor)
+	}
 }

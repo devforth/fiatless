@@ -29,6 +29,9 @@ const (
 	CheapHeadsEvery = RangeBlocks * 3 * time.Second
 	// A range's blocks are served once and within this, so a wallet created later never misses its first payment.
 	cachedFor = time.Minute
+	// A block's infos stay this long past the last one read, served or not: a range starting lower reads the block
+	// again after a prefetch served it, and a cut read resumes past them.
+	infosKeptFor = 10 * time.Minute
 )
 
 // The scanner's named waits on a cheap read.
@@ -51,6 +54,7 @@ type RangeRPC interface {
 type LogReader interface {
 	Head(ctx context.Context) (uint64, error)
 	Logs(ctx context.Context, from, to uint64, contracts []string, topic string) ([]jsonrpc.Log, error)
+	BlockHash(ctx context.Context, number uint64) (string, error)
 }
 
 // What a cheap read must not miss: the addresses the scanner keeps, and every TRC-20 contract the network lists.
@@ -73,6 +77,11 @@ type CheapReads struct {
 type cachedBlock struct {
 	envelope scan.BlockEnvelope[Observation]
 	at       time.Time
+}
+
+type keptInfos struct {
+	byTxID map[string]*core.TransactionInfo
+	at     time.Time
 }
 
 func (s *RPCSource) cheapMode() bool { return s.cheap != nil && s.cheap.Cheap() }
@@ -267,6 +276,19 @@ func (s *RPCSource) cheapLogs(
 		byTransaction[txID] = append(byTransaction[txID], log)
 		reach = max(reach, int64(number)) //nolint:gosec // G115: matched held it within the range
 	}
+	// Logs prove only the blocks they name: past them, the node must hold the block read at the range's end.
+	if reach < int64(last) { //nolint:gosec // G115: cheapRange kept the range within int64
+		named, err := s.cheap.Logs.BlockHash(ctx, last)
+		if err != nil {
+			return nil, 0, 0, fmt.Errorf("read the Tron JSON-RPC node's block %d: %w", last, err)
+		}
+		if held, err := chainhash.Block(chainhash.Tron, named); err != nil || held != headers[last-from].Hash {
+			return nil, 0, 0, &scan.ReadFailure{Reason: NodeLogsUnmatched, Err: fmt.Errorf("the Tron JSON-RPC node "+
+				"holds block %d as %.80q, and the blocks read hold %s: it is on another fork, or %s names another "+
+				"network's node; the scanner reads the range again", last, named, headers[last-from].Hash,
+				s.cheap.LogsSetting)}
+		}
+	}
 	return byTransaction, reach, last, nil
 }
 
@@ -350,6 +372,9 @@ func (s *RPCSource) cheapObserve(
 func (s *RPCSource) infoByID(
 	ctx context.Context, header scan.BlockHeader, txID string, own bool,
 ) (*core.TransactionInfo, error) {
+	if info := s.keptInfo(header.Hash, txID); info != nil {
+		return info, nil
+	}
 	id, err := hex.DecodeString(txID)
 	if err != nil {
 		return nil, err
@@ -369,7 +394,32 @@ func (s *RPCSource) infoByID(
 			"the node answers from another fork; the scanner reads the block again", txID, info.GetBlockNumber(),
 			header.Position)
 	}
+	s.keepInfo(header.Hash, txID, info)
 	return info, nil
+}
+
+// By block hash: a block of another fork at the same height holds its own.
+func (s *RPCSource) keptInfo(blockHash, txID string) *core.TransactionInfo {
+	s.infosMu.Lock()
+	defer s.infosMu.Unlock()
+	return s.infos[blockHash].byTxID[txID]
+}
+
+func (s *RPCSource) keepInfo(blockHash, txID string, info *core.TransactionInfo) {
+	s.infosMu.Lock()
+	defer s.infosMu.Unlock()
+	now := s.clock()
+	for stale, kept := range s.infos {
+		if now.Sub(kept.at) >= infosKeptFor {
+			delete(s.infos, stale)
+		}
+	}
+	kept := s.infos[blockHash]
+	if kept.byTxID == nil {
+		kept.byTxID = map[string]*core.TransactionInfo{}
+	}
+	kept.byTxID[txID], kept.at = info, now
+	s.infos[blockHash] = kept
 }
 
 func logNamesWatched(logs []jsonrpc.Log, watched Watched) bool {
