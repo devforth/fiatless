@@ -4,13 +4,14 @@
 #
 #   FIATLESS_CONTAINER  the container to run it in: fiatless, as the image's docker run names it, by default; with the
 #                       production composition, its api's container (docker compose ps api names it)
-#   FIATLESS_ENV_FILE   the container's settings file, read only while the container is stopped
+#   FIATLESS_ENV_FILE   the container's settings file, read only while a container docker run made is stopped
 #   FIATLESS_ARCHIVE_URL, FIATLESS_TRON_TRACE_NODE_URL
 #                       a command's node URL, or a file on this host holding it, named by FIATLESS_ARCHIVE_URL_FILE or
 #                       FIATLESS_TRON_TRACE_NODE_URL_FILE: the command gets it by name, so no command line shows it
 #
 # While the container runs, the command runs inside it. A command that needs the api stopped, such as recovery-begin,
 # runs once you stop the container: in a new container of the same image, on the same volumes, with the same settings.
+# A container compose made gets that new container from compose, as compose runs its service.
 set -eu
 
 pass=
@@ -34,10 +35,24 @@ running=$(docker container inspect -f '{{.State.Running}}' "$container" 2>/dev/n
     exit 1
 }
 if [ "$running" = true ]; then
+    # The composition's api runs /app/fiatless itself, and so does a command: the image's fiatless script would hold
+    # every setting where the api's own uid reads it while it starts.
+    program=fiatless
+    [ "$(docker container inspect -f '{{.Path}}' "$container")" != /app/fiatless ] || program=/app/fiatless
     # A terminal only when there is one, so a script can read the output.
     terminal=
     if [ -t 0 ] && [ -t 1 ]; then terminal=-t; fi
-    exec docker exec -i $terminal $pass "$container" fiatless "$@"
+    exec docker exec -i $terminal $pass "$container" $program "$@"
+fi
+# Compose reads its settings file its own way and gives the service its network, probe and isolation: a container
+# it made runs the command as compose runs that service, from the files the deploy named, which its labels keep.
+label() { docker container inspect -f "{{index .Config.Labels \"com.docker.compose.$1\"}}" "$container"; }
+project=$(label project)
+if [ -n "$project" ]; then
+    envfiles=$(label project.environment_file)
+    exec env COMPOSE_PROJECT_NAME="$project" COMPOSE_FILE="$(label project.config_files)" COMPOSE_PATH_SEPARATOR=, \
+        ${envfiles:+COMPOSE_ENV_FILES="$envfiles"} docker compose --project-directory "$(label project.working_dir)" \
+        run --rm --no-deps $pass "$(label service)" "$@"
 fi
 : "${FIATLESS_ENV_FILE:?$container is stopped: set FIATLESS_ENV_FILE to its settings file to run the command beside its volumes}"
 # As the user it ran as: the one image starts its database as root only.

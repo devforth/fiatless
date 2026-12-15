@@ -75,8 +75,10 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-    # No healthcheck block: the image declares its own probe, the api's /livez,
-    # so there is one definition rather than two that can disagree.
+    # No probe: Docker runs one in this container, as its uid and with every
+    # seed in its environment. Ask /livez from outside (deploy.md#guarantees).
+    healthcheck:
+      disable: true
     restart: unless-stopped
     # A stop drains requests for up to 15 s, then waits up to 12 s for running
     # tasks: killed sooner, a cut claim waits out its lease.

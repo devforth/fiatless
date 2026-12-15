@@ -364,7 +364,7 @@ check_image_hardening() {
     local entered=$FAILURES
     require_file PC2 "$DOCKERFILE" || return
 
-    local stage block user
+    local stage block user binary
     for stage in omnibus; do
         block=$(dockerfile_stage "$stage")
         if [[ -z $block ]]; then
@@ -382,6 +382,14 @@ check_image_hardening() {
         if ! grep -qE '^[[:space:]]*HEALTHCHECK' <<<"$block"; then
             fail PC2 "stage '$stage' declares no HEALTHCHECK, so a deployment that forgets to
      define a probe reports a wedged container as running"
+        fi
+
+        # Exec makes a process that runs a binary its user cannot read not dumpable from its first instruction.
+        binary=$(printf '%s\n' "$block" | awk 'toupper($1) == "COPY" && $(NF-1) == "/out/fiatless"')
+        if [[ $(grep -c . <<<"$binary") != 1 || $binary != *' --chmod=0111 '* || $binary == *--chown* ]]; then
+            fail PC2 "stage '$stage' must copy the api's binary once, root's and execute-only: COPY --chmod=0111
+     /out/fiatless, with no --chown. A process of the api's uid reads the environment of any process
+     that runs a binary it can read, the api's seeds with each command's"
         fi
     done
 
@@ -402,7 +410,7 @@ $(printf '%s\n' "$loose" | sed 's/^/     services./')"
         fi
     fi
 
-    note PC2 "the image is non-root with its health check, and every service runs it read-only with no capability" "$entered"
+    note PC2 "the image is non-root with its health check and an execute-only api binary, and every service runs it read-only with no capability" "$entered"
 }
 
 # ---------------------------------------------------------------------------
@@ -917,13 +925,13 @@ check_rendered_secrets() {
             (($spec.env_file // []) | if type == "array" then .[] else . end |
                 if type == "object" then .path else . end |
                 select(required | not) | "services.\($service).env_file"),
-            # Only these fields: the image owns users, health checks and every entrypoint and init but those of the api,
+            # Only these fields: the image owns users, and every health check, entrypoint and init but those of the api,
             # nothing is built here, and no service shares a host namespace or loosens its isolation (network_mode: host
             # would pass ports by).
             ($spec | keys[] | select(IN("depends_on", "env_file", "environment", "image", "networks", "ports",
                     "profiles", "restart", "secrets", "stop_grace_period", "read_only", "tmpfs", "cap_drop",
                     "security_opt") or ($service | IN("migrate", "admin")) and . == "command" or
-                $service == "api" and IN("entrypoint", "init") | not) |
+                $service == "api" and IN("entrypoint", "init", "healthcheck") | not) |
                 "services.\($service).\(if test("^[a-z_]+$") then . else "(an extension key)" end)"),
             # The isolation fields only tighten: a read-only root, tmpfs paths, and no new privileges.
             (select($spec | has("read_only") and .read_only != true) | "services.\($service).read_only"),
@@ -945,6 +953,8 @@ check_rendered_secrets() {
             # runs every part, the console beside the seeds of the api.
             (select($service == "api" and $spec.entrypoint != ["/app/fiatless"]) | "services.api.entrypoint"),
             (select($service == "api" and $spec.init != false) | "services.api.init"),
+            # Docker runs a probe in the api container as its uid, with every seed in its environment: none runs.
+            (select($service == "api" and $spec.healthcheck != {disable: true}) | "services.api.healthcheck"),
             (select($service == "admin" and $spec.command != ["console"]) | "services.admin.command")),
         ((.configs // {}) | to_entries[] | select(.value.content != null) | "configs.\(.key)"),
         # A secret is a file or directory the operator supplies: no inline content, environment or external source.
@@ -963,9 +973,10 @@ check_rendered_secrets() {
      the contract does not allow. As compose renders it, every environment value and env_file path is exactly
      one \${VAR:?message}; a service sets only image, env_file, environment, ports, depends_on, restart,
      profiles, networks, secrets, stop_grace_period, read_only: true, tmpfs, cap_drop and no-new-privileges:true,
-     so none builds an image, sets a user, a health check or a hook, or an entrypoint or init but the api's,
+     so none builds an image, sets a user or a hook, or a health check, an entrypoint or init but the api's,
      shares the host's network, process or IPC namespace, or gains a privilege or capability; the api's
-     entrypoint is /app/fiatless alone, with no command and init: false, so the api is PID 1; the admin's
+     entrypoint is /app/fiatless alone, with no command and init: false, so the api is PID 1, and its health
+     check is disable: true alone, so no probe runs beside its seeds; the admin's
      command is console,
      and migrate's is migrate, -database=\${VAR:?message} and up; a
      service's secret mounts at /run/secrets/<name>, and each secret is a
@@ -975,7 +986,7 @@ check_rendered_secrets() {
 $(printf '%s\n' "$found" | sed 's/^/     /')"
     fi
 
-    note PC9 "every service takes its values through required inputs and sets only the fields the contract allows, as docker compose renders them, and the api runs as PID 1" "$entered"
+    note PC9 "every service takes its values through required inputs and sets only the fields the contract allows, as docker compose renders them, and the api runs as PID 1 with no probe" "$entered"
 }
 
 # ---------------------------------------------------------------------------
@@ -1297,6 +1308,9 @@ self_test() {
         "PC2|the image goes back to running as root|sed -i 's/^USER fiatless$/USER root/' application/deploy/Dockerfile"
         "PC2|the image loses its health check|sed -i '/^HEALTHCHECK.*$/,+1d' application/deploy/Dockerfile"
         "PC2|the image runs as uid 0 in another group|grep -q '^USER fiatless\$' application/deploy/Dockerfile && sed -i 's/^USER fiatless\$/USER 0:hunter2/' application/deploy/Dockerfile"
+        "PC2|the api's binary is readable again, so its uid reads each command's seeds|grep -q -- '--chmod=0111 /out/fiatless ' application/deploy/Dockerfile && sed -i 's|--chmod=0111 /out/fiatless |--chmod=0555 /out/fiatless |' application/deploy/Dockerfile"
+        "PC2|the api's binary belongs to its own user, who may make it readable|grep -q -- '--chmod=0111 /out/fiatless ' application/deploy/Dockerfile && sed -i 's|--chmod=0111 /out/fiatless |--chown=fiatless:fiatless &|' application/deploy/Dockerfile"
+        "PC2|a second copy of the api's binary is readable|grep -q -- '--chmod=0111 /out/fiatless \./fiatless\$' application/deploy/Dockerfile && sed -i 's|^COPY --from=backend-builder --chmod=0111 /out/fiatless \./fiatless\$|&\nCOPY --from=backend-builder --chmod=0555 /out/fiatless /usr/local/bin/fiatless-api|' application/deploy/Dockerfile"
         "PC2|the api can write its image|sed -n '/^  api:\$/,/^  admin:\$/p' application/deploy/production/compose.yml | grep -q '^    read_only: true\$' && sed -i '/^  api:\$/,/^  admin:\$/{/^    read_only: true\$/d}' application/deploy/production/compose.yml"
         "PC2|the migration job can write its image|sed -n '/^  migrate:\$/,/^  api:\$/p' application/deploy/production/compose.yml | grep -q '^    read_only: true\$' && sed -i '/^  migrate:\$/,/^  api:\$/{/^    read_only: true\$/d}' application/deploy/production/compose.yml"
         "PC2|the console keeps its capabilities|grep -q '/code/.adminforth:' application/deploy/production/compose.yml && sed -i '/\/code\/\.adminforth:/,/- ALL\$/s/- ALL\$/- NET_RAW/' application/deploy/production/compose.yml"
@@ -1440,7 +1454,10 @@ self_test() {
         "PC9|the console sets an init of its own|grep -q '^  admin:\$' application/deploy/production/compose.yml && sed -i 's|^  admin:\$|&\n    init: true|' application/deploy/production/compose.yml"
         "PC9|a start hook runs in the api|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    post_start:\n      - command: [\"/bin/sh\", \"-c\", \"echo hunter2 > /tmp/seed\"]\n&|' application/deploy/production/compose.yml"
         "PC9|a stop hook runs in the api|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    pre_stop:\n      - command: [\"/bin/sh\", \"-c\", \"echo hunter2 > /tmp/seed\"]\n&|' application/deploy/production/compose.yml"
-        "PC9|the api declares its own health check|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    healthcheck:\n      test: [\"CMD-SHELL\", \"echo hunter2 > /tmp/seed\"]\n&|' application/deploy/production/compose.yml"
+        "PC9|the api declares its own health check|grep -q '^      disable: true\$' application/deploy/production/compose.yml && sed -i 's|^      disable: true\$|      test: [\"CMD-SHELL\", \"echo hunter2 > /tmp/seed\"]|' application/deploy/production/compose.yml"
+        "PC9|the api runs the image's probe again, an exec that holds every seed|grep -q '^      disable: true\$' application/deploy/production/compose.yml && sed -i '/^    healthcheck:\$/,/^      disable: true\$/d' application/deploy/production/compose.yml && ! grep -q healthcheck application/deploy/production/compose.yml"
+        "PC9|the api's probe is off and names a test beside it|grep -q '^      disable: true\$' application/deploy/production/compose.yml && sed -i 's|^      disable: true\$|&\n      test: [\"CMD\", \"/usr/local/bin/fiatless-health\"]|' application/deploy/production/compose.yml"
+        "PC9|the console turns its probe off|grep -q '^  admin:\$' application/deploy/production/compose.yml && sed -i 's|^  admin:\$|&\n    healthcheck:\n      disable: true|' application/deploy/production/compose.yml"
         "PC9|a flow service builds an image|grep -q '^  api:\$' application/deploy/production/compose.yml && sed -i 's|^  api:\$|  seedsvc: { image: busybox, build: { context: ., args: { ETHEREUM_WALLET_MNEMONIC: hunter2 } } }\n&|' application/deploy/production/compose.yml"
         "PC9|an anchored build bakes a seed inline|grep -q '^name: fiatless\$' application/deploy/production/compose.yml && grep -q '^  api:\$' application/deploy/production/compose.yml && sed -i -e 's|^name: fiatless\$|&\nx-b: \&b { build: { context: ., dockerfile_inline: \"FROM busybox\\\\nENV ETHEREUM_WALLET_MNEMONIC=hunter2\" } }|' -e 's|^  api:\$|&\n    <<: *b|' application/deploy/production/compose.yml"
         "PC9|an added service runs a command|grep -q '^  api:\$' application/deploy/production/compose.yml && sed -i 's|^  api:\$|  seedsvc:\n    image: busybox\n    command: [\"/bin/sh\", \"-c\", \"echo hunter2\"]\n&|' application/deploy/production/compose.yml"

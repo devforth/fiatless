@@ -91,7 +91,9 @@ RUN rm -rf /usr/local/bin/gosu /usr/local/bin/docker-* /usr/local/lib/postgresql
 # The cluster's locale, as the postgres image gives it.
 ENV LANG=en_US.utf8
 WORKDIR /app
-COPY --from=backend-builder --chmod=0555 /out/fiatless ./fiatless
+# Execute-only: exec makes a process that runs it, holding no capability, not dumpable from its first instruction, so
+# no process of its uid reads the seeds of the api or of a command (the release contract's PC2).
+COPY --from=backend-builder --chmod=0111 /out/fiatless ./fiatless
 COPY --from=backend-builder --chmod=0555 /src/static ./static
 # The console's working copy of its SPA is the one thing in /code it writes. Not 0555: AdminForth gives each source it
 # copies there that source's mode, then writes to it.
@@ -113,6 +115,7 @@ ARG FIATLESS_VERSION=
 ENV FIATLESS_VERSION=${FIATLESS_VERSION}
 USER fiatless
 EXPOSE 8080 3500
-# The image owns its health check, so a deployment that forgets a probe still gets one (application/deploy/omnibus).
+# The image owns its health check, so a deployment that forgets a probe still gets one (application/deploy/omnibus);
+# the production composition turns it off for the api, whose seeds a probe would hold.
 HEALTHCHECK --interval=15s --timeout=5s --start-period=300s --retries=3 CMD ["/usr/local/bin/fiatless-health"]
 ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/fiatless-start"]

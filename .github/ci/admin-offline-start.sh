@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 #
-# admin-offline-start.sh <fiatless image> [docker run options...] — the image's console starts with no network
-# but its database's loopback, under the production composition's read_only, tmpfs, cap_drop and security_opt, on
-# testnet, on mainnet and with the assistant, each under the one admission rule, and must turn healthy. Its SPA ships
-# built, so a start that would run npm refuses instead. The options go to every console run. The same image's
-# fiatless migrate builds the schema, and its api, started as the composition starts it, must turn healthy too, keep
-# its environment and files from a host process of its own uid, and stop on SIGTERM.
+# admin-offline-start.sh <fiatless image> [docker run options...] — the image's console starts with no network but its
+# database's loopback, under the production composition's read_only, tmpfs, cap_drop and security_opt, on testnet, on
+# mainnet and with the assistant, each under the one admission rule, and must turn healthy. Its SPA ships built, so a
+# start that would run npm refuses instead. The options go to every console run. The same image's fiatless migrate
+# builds the schema, and its api, started as the composition starts it, with no probe, must answer /livez, keep every
+# process in its container, a command run there included, from a host process of its own uid, and stop on SIGTERM.
 set -euo pipefail
 
 image=${1:?usage: admin-offline-start.sh <fiatless image> [docker run options...]}
@@ -17,12 +17,12 @@ postgres=$(sed -n 's/^[[:space:]]*PostgresImage = "\(postgres:[^"]*\)"$/\1/p' "$
 run=fiatless-offline-$$
 work=$(mktemp -d)
 password=$(openssl rand -hex 16)
-cleanup() { docker rm -fv "$run-admin" "$run-api" "$run-pg" "$run-control" >/dev/null 2>&1 || true; rm -rf "$work"; }
+cleanup() { docker rm -fv "$run-admin" "$run-api" "$run-pg" "$run-watch" >/dev/null 2>&1 || true; rm -rf "$work"; }
 trap cleanup EXIT
 
 # isolation <service> <options> <words>: how the production composition runs the service, from its fixture inputs: its
-# isolation and entrypoint as docker run options, and the words after the image, the command and any entrypoint word
-# past the first.
+# isolation, probe and entrypoint as docker run options, and the words after the image, the command and any entrypoint
+# word past the first.
 isolation() {
     local -n into=$2 words=$3
     local spec value
@@ -33,6 +33,7 @@ isolation() {
     while read -r value; do into+=(--tmpfs "$value"); done < <(jq -r '.tmpfs[]?' <<<"$spec")
     while read -r value; do into+=(--cap-drop "$value"); done < <(jq -r '.cap_drop[]?' <<<"$spec")
     while read -r value; do into+=(--security-opt "$value"); done < <(jq -r '.security_opt[]?' <<<"$spec")
+    [[ $(jq -r '.healthcheck.disable' <<<"$spec") == true ]] && into+=(--no-healthcheck)
     value=$(jq -r '.entrypoint[0] // empty' <<<"$spec")
     [[ -z $value ]] || into+=(--entrypoint "$value")
     value=$(jq -r '.init | select(. != null)' <<<"$spec")
@@ -106,8 +107,8 @@ start mainnet mainnet
 # A key turns the assistant on, which serves the image's other SPA; no model is asked anything at start.
 start "mainnet with the assistant" mainnet -e ANTHROPIC_API_KEY=offline-start-not-a-key
 
-# The api as the composition starts it, /app/fiatless as PID 1 with no command. The image's health check reads which
-# part runs from PID 1's command line, so a read-only root holds no note of it.
+# The api as the composition starts it, /app/fiatless as PID 1 with no command and no probe. It is asked for /livez
+# from the database's container, which shares its loopback, so nothing runs in the api's own.
 isolation api api_flags api_words
 echo "the api runs with: ${api_flags[*]} <image> ${api_words[*]}"
 docker run -d --name "$run-api" --network "container:$run-pg" "${api_flags[@]}" \
@@ -118,34 +119,70 @@ docker run -d --name "$run-api" --network "container:$run-pg" "${api_flags[@]}" 
     -e WEBHOOK_SIGNING_KEY="$(openssl rand 32 | base64 | tr '+/' '-_' | tr -d '=\n')" "$image" "${api_words[@]}" >/dev/null
 status=starting
 for _ in $(seq 150); do
-    status=$(docker inspect -f '{{if .State.Running}}{{.State.Health.Status}}{{else}}exited{{end}}' "$run-api")
-    [[ $status == healthy || $status == exited ]] && break
+    docker exec "$run-pg" wget -q -T 4 -O /dev/null http://127.0.0.1:8080/livez 2>/dev/null && { status=serving; break; }
+    [[ $(docker inspect -f '{{.State.Running}}' "$run-api") == true ]] || { status=exited; break; }
     sleep 2
 done
-if [[ $status != healthy ]]; then
-    printf 'FAIL the api: it is %s under its isolation; it must turn healthy:\n%s\n' "$status" \
+if [[ $status != serving ]]; then
+    printf 'FAIL the api: it is %s under its isolation; it must answer /livez:\n%s\n' "$status" \
         "$(docker logs "$run-api" 2>&1 | tail -n 40)" >&2
     exit 1
 fi
-echo "ok   the api: healthy under its isolation, with no network"
+echo "ok   the api: answers /livez under its isolation, with no network"
 
-# readable <container> <path...>: the command line of the container's first process, then each of its /proc paths that
-# a host process of uid 1000, with no capability, reads.
-readable() {
-    docker run --rm --pid=host --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges:true --network none \
-        --entrypoint sh "$image" -c 'pid=$1; shift; tr "\0" " " <"/proc/$pid/cmdline"
-            for path; do cat "/proc/$pid/$path" >/dev/null 2>&1 && printf "| %s " "$path"; done; true' sh \
-        "$(docker inspect -f '{{.State.Pid}}' "$1")" "${@:2}"
+# watch <host pid> <seconds>: as a host process of uid 1000 with no capability, polls every process in that pid's
+# cgroup, so in its container: a probe and a docker exec too, which live milliseconds. Prints each command line it
+# sees, then each process it read the environment or a secret file of, with every command line that pid showed: a read
+# can land while exec swaps runc init for the program, before the new command line is in place.
+watch() {
+    docker run -d --name "$run-watch" --pid=host --cgroupns=host --user 1000:1000 --cap-drop ALL \
+        --security-opt no-new-privileges:true --network none --entrypoint bash "$image" -c '
+        procs=/sys/fs/cgroup$(sed -n "s/^0:://p" "/proc/$1/cgroup")/cgroup.procs
+        declare -A seen names got reads
+        echo watching
+        end=$((SECONDS + $2))
+        while ((SECONDS < end)) && mapfile -t pids 2>/dev/null <"$procs"; do
+            for pid in "${pids[@]}"; do
+                argv=()
+                mapfile -d "" -t argv 2>/dev/null <"/proc/$pid/cmdline"
+                if ((${#argv[@]})); then
+                    seen[${argv[*]}]=1
+                    [[ "${names[$pid]:-} |" == *" | ${argv[*]} |"* ]] || names[$pid]+=" | ${argv[*]}"
+                fi
+                for path in environ root/run/secrets/fiatless_api/database-ca.pem; do
+                    [[ -z ${got[$pid $path]:-} ]] || continue
+                    { read -r -d "" -n 1 _ <"/proc/$pid/$path"; } 2>/dev/null && got[$pid $path]=1 && reads[$pid]+=" $path"
+                done
+            done
+        done
+        printf "seen %s\n" "${!seen[@]}"
+        for pid in "${!reads[@]}"; do echo "read${reads[$pid]} of pid $pid${names[$pid]:-}"; done' watch "$1" "$2" \
+        >/dev/null
+    for _ in $(seq 100); do
+        [[ $(docker logs "$run-watch" 2>&1) == watching* ]] && return 0
+        sleep 0.2
+    done
+    echo "FAIL the reader did not start: $(docker logs "$run-watch" 2>&1)" >&2
+    exit 1
 }
-# The control: that reader reads a dumpable process of its uid.
-docker run -d --name "$run-control" --network none --entrypoint sleep "$image" 300 >/dev/null
-read=$(readable "$run-control" environ)
-[[ $read == 'sleep 300 | environ ' ]] ||
-    { printf 'FAIL the reader cannot read a process of its own uid: %s\n' "$read" >&2; exit 1; }
-read=$(readable "$run-api" environ root/run/secrets/fiatless_api/database-ca.pem)
-[[ $read == '/app/fiatless ' ]] ||
-    { printf 'FAIL a host process of uid 1000 reads the api past its command line: %s\n' "$read" >&2; exit 1; }
-echo "ok   the api is PID 1: a host process of its uid reads neither its environment nor its files"
+# Two probe intervals of the image's (15 s), a documented command through fiatless-cli, then the control: a readable
+# binary run the same way, whose process stays dumpable, so a reader that reads nothing fails here.
+control='/bin/busybox sleep 1'
+watch "$(docker inspect -f '{{.State.Pid}}' "$run-api")" 32
+FIATLESS_CONTAINER=$run-api "$root/application/deploy/fiatless-cli" recovery-status >/dev/null ||
+    { echo "FAIL fiatless-cli recovery-status did not run in the api's container" >&2; exit 1; }
+docker exec "$run-api" /bin/busybox sleep 1
+docker wait "$run-watch" >/dev/null
+watched=$(docker logs "$run-watch" 2>&1)
+grep -qE "^read ([^ ]+ )*environ ([^ ]+ )*of pid [0-9]+ .*\| $control( \||$)" <<<"$watched" ||
+    { printf 'FAIL the reader did not read the control, so its silence proves nothing:\n%s\n' "$watched" >&2; exit 1; }
+grep -qx 'seen /app/fiatless' <<<"$watched" && grep -qx 'seen /app/fiatless recovery-status' <<<"$watched" ||
+    { printf 'FAIL the reader did not see the api and the command:\n%s\n' "$watched" >&2; exit 1; }
+read=$(grep '^read ' <<<"$watched" | grep -vE " \| $control( \||$)" || true)
+[[ -z $read ]] ||
+    { printf 'FAIL a host process of uid 1000 reads what runs in the api container:\n%s\n' "$read" >&2; exit 1; }
+echo "ok   a host process of the api's uid, polling its container, reads neither the api nor a command, and reads the control"
+sed 's/^/       /' <<<"$watched"
 # PID 1 has no default action for SIGTERM: only the api's own handler stops it.
 docker stop -t 30 "$run-api" >/dev/null
 read=$(docker inspect -f '{{.State.ExitCode}}' "$run-api")

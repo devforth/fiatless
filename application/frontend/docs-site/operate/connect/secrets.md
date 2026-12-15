@@ -25,7 +25,8 @@ on the volume`. Later starts reuse the files. Where a setting names the secret, 
 | `console-api-key` | The console's key to the api, which the api takes with `ledger:read`, `wallets:write`, `webhooks:manage`, `admin:sweep` and `admin:chains`. Not `payouts:write`: the console offers no **New payout**, and says so, until you give it a key of your own that holds it ([The console's own key](../run/access.md#console-key)). | `FIATLESS_API_KEY` is unset | `fiatless-console`; its digest, `console-api-key.sha256`, by `fiatless` |
 
 Each file is mode 0400 and belongs to the one user that reads it, and the directory, root's, lists nothing to them.
-The api, which also holds your seeds, is not dumpable: not even its own user can read its memory or environment. Root
+The api, which also holds your seeds, and each `fiatless` command run a binary that is root's and execute-only, so
+none of them is dumpable, from its first instruction: not even its own user can read its memory or environment. Root
 reads everything, and so does whoever can run Docker on the host: keep real money on the production composition, each
 part in a container of its own, or on a host nobody else uses ([The host's uids](../install/deploy.md#host-uids)).
 

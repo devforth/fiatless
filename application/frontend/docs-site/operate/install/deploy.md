@@ -1,6 +1,6 @@
 ---
 title: "Deploy"
-external: [NAME_FILE, FIATLESS_CONTAINER, FIATLESS_ENV_FILE, psql, pg_dump, pg_restore, pg_upgrade, pg_signal_backend, pg_stat_activity, pg_terminate_backend, pg_cancel_backend]
+external: [NAME_FILE, FIATLESS_CONTAINER, FIATLESS_ENV_FILE, CAP_DAC_OVERRIDE, psql, pg_dump, pg_restore, pg_upgrade, pg_signal_backend, pg_stat_activity, pg_terminate_backend, pg_cancel_backend]
 ---
 
 # Deploy
@@ -107,13 +107,20 @@ the translation.
 4. **Nothing is published off loopback.** Both services bind `127.0.0.1`, so nothing reaches them without your TLS
    terminator. No service shares the host's network, process or IPC namespace: `network_mode: host` would listen on
    every interface and drop the binding without a word.
-5. **Each part runs read-only, in a container of its own,** with every capability dropped and no new privileges, and
-   the image carries its own health check. The api and the console both run as uid 1000; their containers keep them
-   apart ([The host's uids](#host-uids)).
-6. **The api is PID 1, and not dumpable.** Its container runs `/app/fiatless` itself, with `init: false`, so no init,
-   the image's or one the Docker daemon adds by default, and no start script keeps a copy of its environment. Past its
-   first milliseconds no other process of its uid on the host reads its seeds or its secret files: only root and
-   whoever runs Docker do. It stops on `SIGTERM` by its own handler.
+5. **Each part runs read-only, in a container of its own,** with every capability dropped and no new privileges. The
+   console keeps the image's health check; the api runs none (6). The api and the console both run as uid 1000; their
+   containers keep them apart ([The host's uids](#host-uids)).
+6. **The api is PID 1, not dumpable, and alone in its container.** Its container runs `/app/fiatless` itself, with
+   `init: false`, so no init, the image's or one the Docker daemon adds by default, and no start script keeps a copy
+   of its environment, and with `healthcheck: disable: true`: Docker runs a health check as a process in the
+   container, as its uid and with every setting it holds. `/app/fiatless` is root's and execute-only, and the container
+   holds no capability, so the kernel makes each process that runs it, the api and every command, not dumpable from
+   its first instruction; a translation must drop every capability too, since a process that holds `CAP_DAC_OVERRIDE`
+   when it starts the binary may read it, and stays dumpable. No other process of its uid on the host reads its seeds
+   or its secret files: only root and whoever runs Docker do. Ask its `/livez` from outside, from your TLS terminator
+   or Prometheus; a translation probes it over HTTP (Kubernetes' `httpGet`), never with a command run in the container.
+   Run a command there as `/app/fiatless` ([Run a command](#commands)): anything else, a shell or `wget`, holds every
+   seed where that uid reads it while it runs. It stops on `SIGTERM` by its own handler.
 7. **`api` is restarted when it exits.** A network left out at start is composed again once its node answers, and
    only a start composes, so the api then exits with code 75 for the restart policy. A stop drains requests for up to
    15 seconds, then waits up to 12 for running tasks, so `api` gets 30 seconds before it is killed; a translation must
@@ -136,10 +143,13 @@ these:
 
 What a host process of each reads:
 
-- **1000**: not the api past its first milliseconds, since it is not dumpable, but each `fiatless` command while it
-  runs: one you run holds the container's whole environment, seeds included, and `fiatless migrate` the schema owner's
-  connection. In the production composition also the console: its settings and secret files, `ADMINFORTH_SECRET` and
-  its key to the api among them.
+- **1000**: not the api, nor any `fiatless` command, the migration included: each starts a binary its uid may not
+  read, with no capability (in the one image it drops them when it leaves root), so none is dumpable. Nothing else in
+  the one image, whose health check runs as root. In the production composition, the console: its settings and secret
+  files, `ADMINFORTH_SECRET` and its key to the api among them; the migrate job while it runs, through the image's init
+  and start script above `fiatless migrate`, which open the job's secrets directory, the schema owner's passfile among
+  them; and anything you run in the api's container but `/app/fiatless`, which holds the api's whole environment,
+  seeds included, while it runs.
 - **1001**: the one image's console, its database password and the session secret and API key on the volume.
 - **70**: the one image's database, through its files.
 
@@ -215,11 +225,12 @@ so the image's digest pins them. A database already past them, after a rollback 
 ### Reading a start {#reading-a-start}
 
 `/readyz` is the acceptance signal, not `/livez`: it answers for the schema, each network and each lane, not merely
-for a listening socket. The image's health check asks `/livez`, so a container that serves is healthy, and
-`docker compose up --wait` returns while `/readyz` may still answer `degraded`: ask `/readyz` after every start. Read
-its body with an API key that holds `admin:metrics` (`curl -H "Authorization: Bearer <key>" .../readyz`): it names the
-check that failed and the next step. Without such a key the body gives each check's name and status alone, since its
-detail can name a halted network's treasuries and a recovery hold.
+for a listening socket. The one image's health check asks `/livez`, so a container that serves is healthy; the
+composition's api has none, so `docker compose up --wait` returns once it runs. Either way `/readyz` may still answer
+`degraded`: ask it after every start. Read its body with an API key that holds `admin:metrics`
+(`curl -H "Authorization: Bearer <key>" .../readyz`): it names the check that failed and the next step. Without such
+a key the body gives each check's name and status alone, since its detail can name a halted network's treasuries and
+a recovery hold.
 
 Page on `/readyz`, but route merchant traffic on `/livez`, never on `/readyz` or the container's health. One network
 waiting on its node takes `/readyz` to 503 while the API still serves every merchant call: a proxy that routes on
@@ -242,18 +253,24 @@ fiatless-cli history
 
 It runs the command in the container named by `FIATLESS_CONTAINER`, `fiatless` unless set: under the production
 composition, set it to the api's container (`docker compose ps api` names it). Without the script, the same command is
+`docker exec -it <container> fiatless history` in the one image, and in the production composition
 
 ```sh
-docker exec -it <container> fiatless history
-docker compose --env-file /path/to/operator.env -f compose.yml exec api fiatless history
+docker compose --env-file /path/to/operator.env -f compose.yml exec api /app/fiatless history
 ```
 
+There the api runs `/app/fiatless` itself, and so must a command: the image's `fiatless` is a script, which adds the
+one image's generated settings, and a script can be read, so while it starts it holds every seed where the api's uid
+reads it ([What it guarantees](#guarantees)).
+
 A command that needs the api stopped, such as `fiatless recovery-begin`, runs once you stop it: `fiatless-cli` then
-runs the command in a new container of the same image, on the same volumes, with the settings file
-`FIATLESS_ENV_FILE` names; in the one image, the database starts for the command alone. Under the production
-composition the same is `docker compose --env-file /path/to/operator.env -f compose.yml run --rm --no-deps api recovery-begin ...`
-with the api stopped. Each command that changes something takes `-operator` and `-reason` and records an
-`audit_events` row.
+runs the command in a new container of the same image, on the same volumes, with the same settings. In the one image
+those are the settings file `FIATLESS_ENV_FILE` names, and the database starts for the command alone. Under the
+production composition it runs `docker compose run --rm --no-deps api` from the files the deploy named, which the
+api's container keeps in its labels, so the command reads the settings file as compose does and gets the api's
+network and isolation: run it from the clean shell of the deploy steps, as any compose command. By hand that is
+`docker compose --env-file /path/to/operator.env -f compose.yml run --rm --no-deps api recovery-begin ...` with the
+api stopped. Each command that changes something takes `-operator` and `-reason` and records an `audit_events` row.
 
 `FIATLESS_ARCHIVE_URL` and `FIATLESS_TRON_TRACE_NODE_URL` give a command its node URL in place of a flag, since the
 URL can carry a provider key. Read one in with `read -rs <NAME> && export <NAME>`, and `unset <NAME>` after, or set
@@ -366,7 +383,16 @@ name its migrations and anything to do before or after.
 - **The one image:** stop the container, keep a copy of the volume
   ([The one image's database](../run/backups-and-recovery.md#the-one-images-database)), then run the new image on the
   same volume with the same line. Its start migrates before the api starts.
-- **The production composition:** the deploy above, steps 0 to 4, with the new image digest.
+- **The production composition:** the deploy above, steps 0 to 4, with the release's own `compose.yml` and its image
+  digest, and step 4 recreating the api as that file runs it:
+
+  ```sh
+  docker compose --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api admin
+  ```
+
+  Never run a new image under an older `compose.yml`: it starts and serves, but as the older file runs it, which can
+  take a guarantee back without a word, such as an init or a health check holding every seed where the api's uid
+  reads it.
 
 An image newer than the schema runs only after its migrate job. The previous release's binary keeps serving beside a
 changed definition until the deploy ends, so replicas of two releases may overlap unless a release's notes say
@@ -384,10 +410,9 @@ schema's version, it applies its own functions, views and triggers again, each f
 is missing in between; where the schema is newer than its migrations, it applies nothing
 (`the schema is at version <N>, newer than this binary's <M>: nothing applied`).
 
-Roll `compose.yml` back with the image: each release's composition is written for its own image. An image from
-before the api ran as PID 1 (`entrypoint: ["/app/fiatless"]`, `init: false`) has a health check that does not know
-that shape, so under a newer `compose.yml` its api stays `starting`, then turns `unhealthy`, while it serves. Run the
-previous image with the `compose.yml` it shipped with, or keep the new one and roll forward.
+Roll `compose.yml` back with the image: each release's composition is written for its own image, and a newer one can
+run an older image in a shape that image does not know, without a word. Run the previous image with the
+`compose.yml` it shipped with, or keep the new one and roll forward.
 
 ```sh
 FIATLESS_IMAGE=<previous digest> \
@@ -400,8 +425,8 @@ window.
 
 That works while the releases between share the schema. An image older than the schema keeps running but answers
 `/readyz` 503 for as long as it runs (`database schema is at version <N>, ahead of the version <M> this binary
-expects`), while its container stays healthy. Rolling back past a release that added migrations needs the
-pre-upgrade dump, or the pre-upgrade volume copy in the one image: restore it as
+expects`), while its `/livez` answers and the one image stays healthy. Rolling back past a release that added
+migrations needs the pre-upgrade dump, or the pre-upgrade volume copy in the one image: restore it as
 [The one image's database](../run/backups-and-recovery.md#the-one-images-database) says, declaring the restore, then
 run the older image on it. The
 same holds past a release that changed what the database keeps: an image from before block retention, for one, halts
