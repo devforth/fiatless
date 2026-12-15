@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 )
 
+// The node's rate in sat/kvB, read from its 8-decimal BTC/kvB without a float.
 type FeeEstimator interface {
-	EstimateSmartFee(ctx context.Context, confirmationTarget int) (btcPerKvB float64, err error)
+	EstimateSmartFee(ctx context.Context, confirmationTarget int) (satPerKvB int64, err error)
 }
 
 // Bounds the node's estimate: too low may never confirm; too high overpays on a possibly compromised node's word.
@@ -33,21 +33,17 @@ func FeeRate(ctx context.Context, estimator FeeEstimator, policy FeeRatePolicy) 
 		return 0, err
 	}
 
-	btcPerKvB, err := estimator.EstimateSmartFee(ctx, policy.ConfirmationTarget)
+	satPerKvB, err := estimator.EstimateSmartFee(ctx, policy.ConfirmationTarget)
 	if err != nil {
 		return 0, fmt.Errorf("%w: %w", ErrFeeRateUnavailable, err)
 	}
-	// Core omits feerate when it lacks data, which decodes to zero: no estimate, not a cheap one.
-	if btcPerKvB <= 0 || math.IsNaN(btcPerKvB) || math.IsInf(btcPerKvB, 0) {
-		return 0, fmt.Errorf("%w (node returned %v BTC/kvB)", ErrFeeRateUnavailable, btcPerKvB)
+	// Core omits feerate when it lacks data, which reads as zero: no estimate, not a cheap one.
+	if satPerKvB <= 0 {
+		return 0, fmt.Errorf("%w (node returned %d sat/kvB)", ErrFeeRateUnavailable, satPerKvB)
 	}
 
-	// BTC/kvB -> sat/vB: multiply by 100_000_000 sat/BTC, divide by 1000 vB/kvB.
-	satPerVByte := int64(math.Ceil(btcPerKvB * 100_000))
-	if satPerVByte <= 0 {
-		return 0, fmt.Errorf("%w (%v BTC/kvB scaled to %d sat/vB)",
-			ErrFeeRateUnavailable, btcPerKvB, satPerVByte)
-	}
+	// sat/kvB -> sat/vB in integers, so the rate is never one above the node's; written so no estimate overflows.
+	satPerVByte := (satPerKvB-1)/1000 + 1
 
 	if satPerVByte > policy.MaximumSatPerVByte {
 		return 0, fmt.Errorf("%w: node estimated %d sat/vB, ceiling is %d",

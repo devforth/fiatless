@@ -520,6 +520,13 @@ func (a *rpcAmount) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
+// Satoshis reads a raw JSON BTC value by the same rules, for a caller that decodes the rest of the answer itself.
+func Satoshis(raw []byte) (int64, error) {
+	var amount rpcAmount
+	err := amount.UnmarshalJSON(raw)
+	return amount.sat, err
+}
+
 // 1 to most ASCII digits.
 func digits(text string, most int) bool {
 	if text == "" || len(text) > most {

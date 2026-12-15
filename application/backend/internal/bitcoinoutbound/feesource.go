@@ -8,10 +8,11 @@ import (
 	"strings"
 
 	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
+	chainbitcoin "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
 )
 
-// No estimate returns zero, which FeeRate turns into ErrFeeRateUnavailable.
-func (n *NodeRPC) EstimateSmartFee(ctx context.Context, target int) (float64, error) {
+// In sat/kvB, read from Core's BTC/kvB digits. No estimate returns zero, which FeeRate turns into ErrFeeRateUnavailable.
+func (n *NodeRPC) EstimateSmartFee(ctx context.Context, target int) (int64, error) {
 	if n == nil || n.client == nil {
 		return 0, fmt.Errorf("bitcoin outbound node is not composed")
 	}
@@ -20,18 +21,24 @@ func (n *NodeRPC) EstimateSmartFee(ctx context.Context, target int) (float64, er
 		return 0, err
 	}
 	var decoded struct {
-		FeeRate float64  `json:"feerate"`
-		Errors  []string `json:"errors"`
-		Blocks  int64    `json:"blocks"`
+		FeeRate json.RawMessage `json:"feerate"`
+		Errors  []string        `json:"errors"`
+		Blocks  int64           `json:"blocks"`
 	}
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		return 0, fmt.Errorf("decode estimatesmartfee: %w", err)
 	}
+	var satPerKvB int64
+	if decoded.FeeRate != nil {
+		if satPerKvB, err = chainbitcoin.Satoshis(decoded.FeeRate); err != nil {
+			return 0, fmt.Errorf("decode estimatesmartfee feerate: %w", err)
+		}
+	}
 	// Core reports errors alongside a usable estimate at times; only fatal without one.
-	if decoded.FeeRate <= 0 && len(decoded.Errors) > 0 {
+	if satPerKvB <= 0 && len(decoded.Errors) > 0 {
 		return 0, fmt.Errorf("estimatesmartfee: %s", strings.Join(decoded.Errors, "; "))
 	}
-	return decoded.FeeRate, nil
+	return satPerKvB, nil
 }
 
 var _ bitcoinutxo.FeeEstimator = (*NodeRPC)(nil)
@@ -64,8 +71,9 @@ func (s *PolicyFeeSource) FeeRate(ctx context.Context) (int64, error) {
 
 var _ FeeSource = (*PolicyFeeSource)(nil)
 
-type staticEstimator float64
+// In sat/kvB.
+type staticEstimator int64
 
-func (e staticEstimator) EstimateSmartFee(context.Context, int) (float64, error) {
-	return float64(e), nil
+func (e staticEstimator) EstimateSmartFee(context.Context, int) (int64, error) {
+	return int64(e), nil
 }

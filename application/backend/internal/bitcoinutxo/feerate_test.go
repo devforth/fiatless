@@ -9,16 +9,16 @@ import (
 )
 
 type stubEstimator struct {
-	btcPerKvB float64
+	satPerKvB int64
 	err       error
 	target    int
 }
 
 func (s *stubEstimator) EstimateSmartFee(
 	_ context.Context, confirmationTarget int,
-) (float64, error) {
+) (int64, error) {
 	s.target = confirmationTarget
-	return s.btcPerKvB, s.err
+	return s.satPerKvB, s.err
 }
 
 func policy() FeeRatePolicy {
@@ -27,15 +27,15 @@ func policy() FeeRatePolicy {
 
 func TestTheRateConversionIsRight(t *testing.T) {
 	for name, testCase := range map[string]struct {
-		btcPerKvB float64
+		satPerKvB int64
 		want      int64
 	}{
-		"ten sat per vbyte":               {btcPerKvB: 0.0001, want: 10},
-		"below the floor is raised to it": {btcPerKvB: 0.00001, want: 2},
-		"one hundred sat per vbyte":       {btcPerKvB: 0.001, want: 100},
+		"ten sat per vbyte":               {satPerKvB: 10_000, want: 10},
+		"below the floor is raised to it": {satPerKvB: 1_000, want: 2},
+		"one hundred sat per vbyte":       {satPerKvB: 100_000, want: 100},
 	} {
 		t.Run(name, func(t *testing.T) {
-			rate, err := FeeRate(context.Background(), &stubEstimator{btcPerKvB: testCase.btcPerKvB}, policy())
+			rate, err := FeeRate(context.Background(), &stubEstimator{satPerKvB: testCase.satPerKvB}, policy())
 			if err != nil {
 				t.Fatalf("fee rate: %v", err)
 			}
@@ -48,7 +48,7 @@ func TestTheRateConversionIsRight(t *testing.T) {
 
 func TestRoundingIsUpwards(t *testing.T) {
 	// 1.5 sat/vB: rounded down is 1, up is 2.
-	rate, err := FeeRate(context.Background(), &stubEstimator{btcPerKvB: 0.000015},
+	rate, err := FeeRate(context.Background(), &stubEstimator{satPerKvB: 1_500},
 		FeeRatePolicy{ConfirmationTarget: 6, MinimumSatPerVByte: 1, MaximumSatPerVByte: 500})
 	if err != nil {
 		t.Fatalf("fee rate: %v", err)
@@ -60,10 +60,8 @@ func TestRoundingIsUpwards(t *testing.T) {
 
 func TestNoEstimateIsAnErrorNotADefault(t *testing.T) {
 	for name, estimator := range map[string]*stubEstimator{
-		"no data (zero)": {btcPerKvB: 0},
-		"negative":       {btcPerKvB: -1},
-		"NaN":            {btcPerKvB: math.NaN()},
-		"infinite":       {btcPerKvB: math.Inf(1)},
+		"no data (zero)": {satPerKvB: 0},
+		"negative":       {satPerKvB: -1},
 		"node error":     {err: errors.New("connection refused")},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -76,14 +74,34 @@ func TestNoEstimateIsAnErrorNotADefault(t *testing.T) {
 }
 
 func TestAnAbsurdEstimateIsRefusedRatherThanClamped(t *testing.T) {
-	_, err := FeeRate(context.Background(), &stubEstimator{btcPerKvB: 0.05}, policy())
+	_, err := FeeRate(context.Background(), &stubEstimator{satPerKvB: 5_000_000}, policy())
 	if !errors.Is(err, ErrFeeRateOutOfPolicy) {
 		t.Fatalf("got %v, want ErrFeeRateOutOfPolicy", err)
+	}
+	// The largest estimate is refused too, never wrapped round to below the floor.
+	if rate, err := FeeRate(context.Background(), &stubEstimator{satPerKvB: math.MaxInt64}, policy()); rate != 0 ||
+		!errors.Is(err, ErrFeeRateOutOfPolicy) {
+		t.Fatalf("the largest estimate = %d, %v; want ErrFeeRateOutOfPolicy", rate, err)
+	}
+}
+
+// The rates a float conversion read one above the node's (0.00051 BTC/kvB as 52 sat/vB) and the edges of a sat/vB:
+// each is the exact ceiling, and a ceiling equal to the node's rate takes it.
+func TestEachRateIsTheExactCeilingOfTheNodes(t *testing.T) {
+	for satPerKvB, want := range map[int64]int64{
+		1: 1, 999: 1, 1_000: 1, 1_001: 2, 51_000: 51, 102_000: 102, 103_000: 103, 111_000: 111, 119_000: 119,
+		127_000: 127,
+	} {
+		rate, err := FeeRate(context.Background(), &stubEstimator{satPerKvB: satPerKvB},
+			FeeRatePolicy{ConfirmationTarget: 6, MinimumSatPerVByte: 1, MaximumSatPerVByte: want})
+		if err != nil || rate != want {
+			t.Errorf("%d sat/kvB under a %d sat/vB ceiling = %d, %v; want %d", satPerKvB, want, rate, err, want)
+		}
 	}
 }
 
 func TestTheConfirmationTargetReachesTheNode(t *testing.T) {
-	estimator := &stubEstimator{btcPerKvB: 0.0001}
+	estimator := &stubEstimator{satPerKvB: 10_000}
 	configured := policy()
 	configured.ConfirmationTarget = 12
 	if _, err := FeeRate(context.Background(), estimator, configured); err != nil {
@@ -123,7 +141,7 @@ func TestAnUnusablePolicyIsRefusedBeforeTheNodeIsCalled(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			estimator := &stubEstimator{btcPerKvB: 0.0001}
+			estimator := &stubEstimator{satPerKvB: 10_000}
 			// Not ErrFeeRateUnavailable: the lane waits on that, and waiting never fixes a policy.
 			_, err := FeeRate(context.Background(), estimator, test.configured)
 			if err == nil || !strings.Contains(err.Error(), test.want) ||

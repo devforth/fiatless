@@ -141,7 +141,7 @@ func TestATreasuryCoinbaseCoinPaysOutOnlyOnceItMatures(t *testing.T) {
 			f.coinbaseAt(t, f.fund(t, nonPalindromicTxID, 0, 900_000), 5)
 			f.scannerAt(t, testCase.next)
 			testutil.SeedCustodyRoot(t, f.db, uuid.New(), f.blockchainID, f.treasury)
-			fees, err := NewPolicyFeeSource(staticEstimator(0.0001), bitcoinutxo.FeeRatePolicy{
+			fees, err := NewPolicyFeeSource(staticEstimator(10_000), bitcoinutxo.FeeRatePolicy{
 				ConfirmationTarget: 6, MinimumSatPerVByte: 1, MaximumSatPerVByte: 10,
 			})
 			if err != nil {

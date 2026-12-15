@@ -35,7 +35,7 @@ func TestABitcoinPayoutOfThePayableFigurePassesPreparation(t *testing.T) {
 				VALUES (?, ?, ?, 0, 'm/86h/1h/0h/0/0', now(), now())`, uuid.New(), f.treasury, metaID)
 
 			// The ceiling rate is the rate the payout pays: the worst case the figure must cover.
-			fees, err := NewPolicyFeeSource(staticEstimator(0.0001), bitcoinutxo.FeeRatePolicy{
+			fees, err := NewPolicyFeeSource(staticEstimator(10_000), bitcoinutxo.FeeRatePolicy{
 				ConfirmationTarget: 6, MinimumSatPerVByte: 1, MaximumSatPerVByte: 10,
 			})
 			if err != nil {

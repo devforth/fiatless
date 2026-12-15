@@ -123,7 +123,7 @@ func TestEveryLedgerReaderReadsThePostedTotalByKey(t *testing.T) {
 	f.dustPostings(t, 3)
 	f.walletMetaID = uuid.New()
 	testutil.SeedCustodyRoot(t, f.db, f.walletMetaID, f.blockchainID, f.treasury)
-	fees, err := NewPolicyFeeSource(staticEstimator(0.0001), bitcoinutxo.FeeRatePolicy{
+	fees, err := NewPolicyFeeSource(staticEstimator(10_000), bitcoinutxo.FeeRatePolicy{
 		ConfirmationTarget: 6, MinimumSatPerVByte: 1, MaximumSatPerVByte: 10,
 	})
 	if err != nil {

@@ -45,7 +45,7 @@ func TestTheTreasurysCoinsAreReadLargestFirstByAddress(t *testing.T) {
 	testutil.SeedCustodyRoot(t, f.db, f.walletMetaID, f.blockchainID, f.treasury)
 	f.freezeYoungStatistics(t)
 	f.dustStorm(t, f.treasury, 20_000, 330)
-	fees, err := NewPolicyFeeSource(staticEstimator(0.0001), bitcoinutxo.FeeRatePolicy{
+	fees, err := NewPolicyFeeSource(staticEstimator(10_000), bitcoinutxo.FeeRatePolicy{
 		ConfirmationTarget: 6, MinimumSatPerVByte: 1, MaximumSatPerVByte: 10,
 	})
 	if err != nil {

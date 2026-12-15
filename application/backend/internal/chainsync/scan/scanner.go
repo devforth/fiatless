@@ -1268,9 +1268,27 @@ func updateCheckpointSuccess(
 	lastBlockHash string,
 	lag int64,
 ) error {
+	named := heads.Finalized
 	heads, err := boundTags(tx, lease.BlockchainID, heads, nil)
 	if err != nil {
 		return err
+	}
+	// A finalized block does not reorg: a read binding no finalized tag at or below the last block keeps the stored one
+	// while its block is canonical, or a prune past a tag that trails the window would unbind finality for good. A
+	// scanner behind the tag keeps none, so the prune holds only the window while it catches up.
+	next := uint64(nextPosition) //nolint:gosec // G115: positions are never negative
+	if stored := lease.FinalizedPosition; stored != nil && lease.FinalizedHash != nil && heads.Finalized == nil &&
+		(named == nil || named.Position < next) {
+		keep := Head{Position: uint64(*stored), Hash: *lease.FinalizedHash} //nolint:gosec // G115: as above
+		kept, err := boundTags(tx, lease.BlockchainID, Heads{Finalized: &keep}, nil)
+		if err != nil {
+			return err
+		}
+		heads.Finalized = kept.Finalized
+		// Finalized never passes safe: a safe tag below it gives way.
+		if heads.Safe != nil && kept.Finalized != nil && heads.Safe.Position < kept.Finalized.Position {
+			heads.Safe = nil
+		}
 	}
 	observedPosition, safePosition, finalizedPosition, err := headPositions(heads)
 	if err != nil {

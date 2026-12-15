@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	schemahead "github.com/devforth/fiatless/application/backend"
 	"github.com/devforth/fiatless/application/backend/internal/migrate"
@@ -730,6 +732,72 @@ func TestAViewThatReadsALaterViewWaitsForIt(t *testing.T) {
 	if _, err := migrateOn(t, dsn, lost); err == nil || !strings.Contains(err.Error(), "definitions/views/a_lost.sql") ||
 		!strings.Contains(err.Error(), "nowhere") {
 		t.Fatalf("a view that reads nothing shipped = %v, want its file and the missing relation named", err)
+	}
+}
+
+// The errors the server answered a run with. PostgreSQL logs each as an ERROR, and on the one image its log is the
+// container's, where the quick start sends a new operator for the first password.
+type serverErrors []string
+
+func (s *serverErrors) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	return ctx
+}
+
+func (s *serverErrors) TraceQueryEnd(_ context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	var refused *pgconn.PgError
+	if errors.As(data.Err, &refused) {
+		*s = append(*s, refused.Code+" "+refused.Message)
+	}
+}
+
+// up on a new empty database, and the errors the server answered it with.
+func upOnEmpty(t *testing.T, fsys fs.FS) serverErrors {
+	t.Helper()
+	config, err := pgx.ParseConfig(testutil.NewEmptyPostgresDatabase(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var met serverErrors
+	config.Tracer = &met
+	conn, err := pgx.ConnectConfig(context.Background(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background())
+	if err := migrate.Up(context.Background(), conn, fsys, io.Discard); err != nil {
+		t.Fatalf("up: %v", err)
+	}
+	return met
+}
+
+// A view is applied after each view it names as public.<view>, so a fresh install meets no server error: the shipped
+// customer_payments reads deposit_wallet_accepted_assets, later in path order. A read the order cannot see still
+// applies, on the retry.
+func TestAFreshInstallAppliesEachViewAfterTheViewsItReads(t *testing.T) {
+	t.Parallel()
+	reading := with(twoTables,
+		"definitions/views/a_first.sql", `CREATE OR REPLACE VIEW public.a_first AS SELECT id FROM public.b_second;`,
+		"definitions/views/b_second.sql", `CREATE OR REPLACE VIEW public.b_second AS SELECT id FROM public.b;`)
+	set, err := migrate.Load(reading)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, definition := range set.Definitions {
+		paths = append(paths, definition.Path)
+	}
+	if !slices.Equal(paths, []string{"views/b_second.sql", "views/a_first.sql"}) {
+		t.Errorf("loaded %v, want views/b_second.sql first, which views/a_first.sql reads", paths)
+	}
+	for name, fsys := range map[string]fs.FS{"a view read by an earlier one": reading, "the shipped schema": schemahead.Migrations} {
+		if met := upOnEmpty(t, fsys); len(met) != 0 {
+			t.Errorf("%s: a fresh install met %v", name, met)
+		}
+	}
+	unseen := with(reading,
+		"definitions/views/a_first.sql", `CREATE OR REPLACE VIEW public.a_first AS SELECT id FROM b_second;`)
+	if met := upOnEmpty(t, unseen); len(met) != 1 || !strings.HasPrefix(met[0], "42P01 ") {
+		t.Fatalf("a read the order cannot see met %v, want one undefined_table before the retry", met)
 	}
 }
 

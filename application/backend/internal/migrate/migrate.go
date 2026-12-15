@@ -65,6 +65,7 @@ var (
 	objectName = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 	trigger    = regexp.MustCompile(`(?ms)^CREATE (?:OR REPLACE )?(?:CONSTRAINT )?TRIGGER ([a-z_][a-z0-9_]*)\s.*?` +
 		`\bON public\.([a-z_][a-z0-9_]*)\s`)
+	relation = regexp.MustCompile(`\bpublic\.([a-z_][a-z0-9_]*)`)
 )
 
 // Load reads a migrations directory: <version>_<name>.up.sql and .down.sql, and definitions/.
@@ -142,6 +143,7 @@ func Load(fsys fs.FS) (Set, error) {
 		return Set{}, err
 	}
 	slices.SortFunc(set.Definitions, applyOrder)
+	set.Definitions = readsFirst(set.Definitions)
 	return set, nil
 }
 
@@ -150,6 +152,38 @@ func applyOrder(a, b Definition) int {
 		return order
 	}
 	return strings.Compare(a.Path, b.Path)
+}
+
+// Each view after the shipped views it names as public.<view>, else in apply order: a fresh install then meets no
+// undefined_table, which PostgreSQL logs as an ERROR. A read written another way waits on settle's retry.
+func readsFirst(definitions []Definition) []Definition {
+	views := map[string]Definition{}
+	for _, definition := range definitions {
+		if definition.Kind == "views" {
+			views[definition.Object] = definition
+		}
+	}
+	ordered := make([]Definition, 0, len(definitions))
+	placed := map[string]bool{}
+	var place func(Definition)
+	place = func(definition Definition) {
+		if placed[definition.Path] {
+			return
+		}
+		placed[definition.Path] = true
+		if definition.Kind == "views" {
+			for _, read := range relation.FindAllStringSubmatch(definition.Body, -1) {
+				if view, shipped := views[read[1]]; shipped {
+					place(view)
+				}
+			}
+		}
+		ordered = append(ordered, definition)
+	}
+	for _, definition := range definitions {
+		place(definition)
+	}
+	return ordered
 }
 
 func (s Set) head() int64 {
@@ -416,7 +450,7 @@ func (r *runner) applyDefinitions(ctx context.Context, definitions []Definition)
 			pending = append(pending, definition)
 		}
 	}
-	// undefined_table: a view reading a view that comes later in path order.
+	// undefined_table: a view reading a later view that readsFirst could not see.
 	changed, err := r.settle(ctx, pending, "42P01", "applied", func(ctx context.Context, definition Definition) error {
 		return r.applyDefinition(ctx, definition, makes)
 	})
