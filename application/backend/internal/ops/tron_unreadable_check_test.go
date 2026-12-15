@@ -201,7 +201,7 @@ func runbookUnreadableCheck(t *testing.T, txID, blockHash, node string) []string
 	}
 	_, section, _ := strings.Cut(string(raw), "\n## A Tron contract the scanner cannot read\n")
 	section, _, _ = strings.Cut(section, "\n## ")
-	_, line, found := strings.Cut(strings.ReplaceAll(section, "\\\n", " "), "fiatless tron-unreadable-check ")
+	_, line, found := strings.Cut(strings.ReplaceAll(section, "\\\n", " "), "fiatless-cli tron-unreadable-check ")
 	if !found {
 		t.Fatal("the runbook's unreadable-contract section runs no tron-unreadable-check")
 	}

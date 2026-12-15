@@ -151,14 +151,15 @@ payment to a customer never matches and would be skipped uncredited.
    address):
 
    ```sh
-   fiatless tron-unreadable-check -tx <transaction id> -block <block hash> \
+   fiatless-cli tron-unreadable-check -tx <transaction id> -block <block hash> \
      -node <node HTTP API>
    ```
 
    A URL that carries a provider key does not go in `-node`, since every local
    user can read a command's arguments: leave the flag out and give it in
-   `FIATLESS_TRON_TRACE_NODE_URL`, or in a file named by
-   `FIATLESS_TRON_TRACE_NODE_URL_FILE`.
+   `FIATLESS_TRON_TRACE_NODE_URL`, or in a file on this host named by
+   `FIATLESS_TRON_TRACE_NODE_URL_FILE`. `fiatless-cli` hands it to the command
+   by name ([Run a command](../install/deploy.md#commands)).
 
    It asks the node `gettransactionbyid` and `gettransactioninfobyid` with
    `"visible": true`, and `getblockbalance` for the block: the contract's
