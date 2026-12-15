@@ -44,10 +44,12 @@ services:
       disable: true
     command:
       - migrate
-      # docker inspect shows this DSN: keep its password in a passfile (production.env.reference).
-      - -database=${FIATLESS_MIGRATION_DATABASE_URL:?supply the schema-owner DSN with sslmode=verify-full}
       - up
-    # The DSN's passfile and a private-CA database's CA bundle, at /run/secrets/fiatless_migrate/<file>.
+    # The schema owner's DSN from a file: every account on the host reads a command line, and docker inspect shows
+    # the environment.
+    environment:
+      FIATLESS_MIGRATION_DATABASE_URL_FILE: /run/secrets/fiatless_migrate/database-url
+    # The DSN, its passfile and a private-CA database's CA bundle, at /run/secrets/fiatless_migrate/<file>.
     secrets:
       - fiatless_migrate
     restart: "no"

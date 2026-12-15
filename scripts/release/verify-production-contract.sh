@@ -916,12 +916,15 @@ check_rendered_secrets() {
         def required: type == "string" and test("^\\$\\{[A-Za-z_][A-Za-z0-9_]*:\\?[^}]*\\}$");
         def named: if test("^[A-Za-z_][A-Za-z0-9_]*$") then . else "(a key that is not a variable name)" end;
         def has_password: type == "string" and test($password);
+        def dsn_file: "/run/secrets/fiatless_migrate/database-url";
         [(.services // {} | to_entries[] | .key as $service | .value as $spec |
             (($spec.environment // {}) |
                 if type == "array" then .[] | tostring | split("=") |
                     {key: .[0], value: (if length > 1 then .[1:] | join("=") else null end)}
                 else to_entries[] end |
-                select(.value | required | not) | "services.\($service).environment.\(.key | named)"),
+                select((.value | required) or $service == "migrate" and
+                    .key == "FIATLESS_MIGRATION_DATABASE_URL_FILE" and .value == dsn_file | not) |
+                "services.\($service).environment.\(.key | named)"),
             (($spec.env_file // []) | if type == "array" then .[] else . end |
                 if type == "object" then .path else . end |
                 select(required | not) | "services.\($service).env_file"),
@@ -943,11 +946,14 @@ check_rendered_secrets() {
                 select(type == "string" or (type == "object" and ((keys - ["source", "target"]) | length) == 0 and
                     (.source | type) == "string" and (.target == null or .target == "/run/secrets/\(.source)")) | not) |
                 "services.\($service).secrets"),
+            # Every account on the host reads the arguments of a process, and docker inspect the environment: the DSN
+            # of the schema owner comes from a file in the secrets of the job.
             (select($service == "migrate") | ($spec.command // []) |
-                if type == "array" then .[] else . end |
-                select(. == "migrate" or . == "up" or
-                    (type == "string" and test("^-database=\\$\\{[A-Za-z_][A-Za-z0-9_]*:\\?[^}]*\\}$")) | not) |
+                if type == "array" then .[] else . end | select(. == "migrate" or . == "up" | not) |
                 "services.\($service).command"),
+            (select($service == "migrate" and ($spec.environment // {} | if type == "object" then
+                .FIATLESS_MIGRATION_DATABASE_URL_FILE else null end) != dsn_file) |
+                "services.migrate.environment.FIATLESS_MIGRATION_DATABASE_URL_FILE"),
             # The api and the migrate job are PID 1 themselves, so neither is dumpable and no init, the image or the
             # daemon one, holds their seeds or secret files where their own uid reads them. The api takes no word. The
             # console runs its part alone: with no command the image runs every part, the console beside the seeds of
@@ -973,15 +979,17 @@ check_rendered_secrets() {
     fi
     if [[ -n $found ]]; then
         fail PC9 "the production composition passes a value where only a required input belongs, or sets a field
-     the contract does not allow. As compose renders it, every environment value and env_file path is exactly
-     one \${VAR:?message}; a service sets only image, env_file, environment, ports, depends_on, restart,
+     the contract does not allow. As compose renders it, every environment value and env_file path but the
+     migrate job's DSN file is exactly one \${VAR:?message}; a service sets only image, env_file, environment,
+     ports, depends_on, restart,
      profiles, networks, secrets, stop_grace_period, read_only: true, tmpfs, cap_drop and no-new-privileges:true,
      so none builds an image, sets a user or a hook, or a health check, an entrypoint or init but the api's
      and migrate's, shares the host's network, process or IPC namespace, or gains a privilege or capability;
      the api's and migrate's entrypoint is /app/fiatless alone, with init: false, so each is PID 1, and their
      health check is disable: true alone, so no probe runs beside their seeds or secret files; the api takes
      no command, the admin's command is console,
-     and migrate's is migrate, -database=\${VAR:?message} and up; a
+     and migrate's is migrate and up, its DSN read from FIATLESS_MIGRATION_DATABASE_URL_FILE,
+     /run/secrets/fiatless_migrate/database-url, the one environment value that is a path; a
      service's secret mounts at /run/secrets/<name>, and each secret is a
      file: \${VAR:?message} with no content, environment or external source; no config carries inline content;
      and nothing holds a URL with a password. Remove the field, or supply the value through the
@@ -1002,7 +1010,7 @@ $(printf '%s\n' "$found" | sed 's/^/     /')"
 # Each is split at ;, &, && and || and every command judged alone. The render stays off the terminal only through
 # compose's own summary flags, none set false, or its stdout sent to /dev/null; 2>/dev/null hides stderr alone. A jq
 # read passes only for one field of one service, from a list that holds no value: a service's environment holds every
-# secret, and the migrate job's command its DSN with the password. A variable as the command word may hold compose.
+# secret. A variable as the command word may hold compose.
 check_runbook_commands() {
     local entered=$FAILURES found
     if [[ ! -d $DOCS_SITE ]]; then
@@ -1469,7 +1477,11 @@ self_test() {
         "PC9|a flow service builds an image|grep -q '^  api:\$' application/deploy/production/compose.yml && sed -i 's|^  api:\$|  seedsvc: { image: busybox, build: { context: ., args: { ETHEREUM_WALLET_MNEMONIC: hunter2 } } }\n&|' application/deploy/production/compose.yml"
         "PC9|an anchored build bakes a seed inline|grep -q '^name: fiatless\$' application/deploy/production/compose.yml && grep -q '^  api:\$' application/deploy/production/compose.yml && sed -i -e 's|^name: fiatless\$|&\nx-b: \&b { build: { context: ., dockerfile_inline: \"FROM busybox\\\\nENV ETHEREUM_WALLET_MNEMONIC=hunter2\" } }|' -e 's|^  api:\$|&\n    <<: *b|' application/deploy/production/compose.yml"
         "PC9|an added service runs a command|grep -q '^  api:\$' application/deploy/production/compose.yml && sed -i 's|^  api:\$|  seedsvc:\n    image: busybox\n    command: [\"/bin/sh\", \"-c\", \"echo hunter2\"]\n&|' application/deploy/production/compose.yml"
-        "PC9|migrate's command carries a literal DSN|grep -q '^  migrate:\$' application/deploy/production/compose.yml && sed -i '0,/- -database=\${FIATLESS_MIGRATION_DATABASE_URL:?[^}]*}/s||- -database=postgres://fiatless_schema_owner:hunter2@db.internal/fiatless|' application/deploy/production/compose.yml && grep -q 'hunter2@db.internal' application/deploy/production/compose.yml"
+        "PC9|migrate's command carries its DSN again, where every account on the host reads it|sed -n '/^  migrate:\$/,/^  api:\$/p' application/deploy/production/compose.yml | grep -q '^      - migrate\$' && sed -i '/^  migrate:\$/,/^  api:\$/s|^      - migrate\$|&\n      - -database=\${FIATLESS_MIGRATION_DATABASE_URL:?x}|' application/deploy/production/compose.yml"
+        "PC9|migrate's environment carries a literal DSN|grep -q '^      FIATLESS_MIGRATION_DATABASE_URL_FILE: /run/secrets/fiatless_migrate/database-url\$' application/deploy/production/compose.yml && sed -i 's|^      FIATLESS_MIGRATION_DATABASE_URL_FILE: .*|      FIATLESS_MIGRATION_DATABASE_URL: postgres://fiatless_schema_owner:hunter2@db.internal/fiatless|' application/deploy/production/compose.yml"
+        "PC9|migrate reads its DSN from a file outside its secrets|grep -q '^      FIATLESS_MIGRATION_DATABASE_URL_FILE: /run/secrets/fiatless_migrate/database-url\$' application/deploy/production/compose.yml && sed -i 's|^      FIATLESS_MIGRATION_DATABASE_URL_FILE: .*|      FIATLESS_MIGRATION_DATABASE_URL_FILE: /tmp/hunter2|' application/deploy/production/compose.yml"
+        "PC9|another service names a file as the DSN|grep -q '^      CONSOLE_CSP_REPORT_ONLY:' application/deploy/production/compose.yml && sed -i 's|^      CONSOLE_CSP_REPORT_ONLY:|      FIATLESS_MIGRATION_DATABASE_URL_FILE: /run/secrets/fiatless_migrate/database-url\n&|' application/deploy/production/compose.yml"
+        "PC9|migrate takes its DSN from nowhere|sed -n '/^  migrate:\$/,/^  api:\$/p' application/deploy/production/compose.yml | grep -q '^      FIATLESS_MIGRATION_DATABASE_URL_FILE: ' && sed -i '/^  migrate:\$/,/^  api:\$/{/^    environment:\$/d;/^      FIATLESS_MIGRATION_DATABASE_URL_FILE: /d}' application/deploy/production/compose.yml && ! grep -q 'FIATLESS_MIGRATION_DATABASE_URL' application/deploy/production/compose.yml"
         "PC9|a required input's message holds a URL with a password|grep -q 'FIATLESS_API_PORT:?' application/deploy/production/compose.yml && sed -i 's|\${FIATLESS_API_PORT:?[^}]*}|\${FIATLESS_API_PORT:?postgres://u:hunter2@db.internal/x}|' application/deploy/production/compose.yml"
         "PC9|a top-level key holds a URL with a password|test -f application/deploy/production/compose.yml && printf '\"x-postgres://u:hunter2@db.internal/x\": 1\n' >> application/deploy/production/compose.yml"
         "PC9|compose cannot render the composition|test -f application/deploy/production/compose.yml && printf 'services: [\n' >> application/deploy/production/compose.yml"

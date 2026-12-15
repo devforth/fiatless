@@ -96,12 +96,14 @@ connections fail too: compare a request to an HTTP node from inside the api
 container with one from the host:
 
 ```
-docker run --rm --network container:<api container> --entrypoint wget <image> -q -T 10 -O /dev/null <node URL>
+docker run --rm --network container:<api container> --entrypoint wget <image> -q -T 10 -O /dev/null https://<node host>[:<port>]/
 ```
 
 It runs in a new container on the api's network, without its settings: an
 exec in the api's container would hold every seed where the api's uid reads it
-([What it guarantees](../install/deploy.md#guarantees)).
+([What it guarantees](../install/deploy.md#guarantees)). Name the node by its
+scheme, host and port alone: its path or query often carries the provider's
+key, and every account on the host reads a command line, a container's too.
 No output, or an HTTP error such as `server returned error: HTTP/1.1 405`,
 shows the path works; `download timed out` after 10 s shows it does not. Only
 the container failing: recreate it (`up -d --force-recreate api`, as

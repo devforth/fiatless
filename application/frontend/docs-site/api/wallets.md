@@ -106,7 +106,7 @@ install's database after a restore. Keys and seeds are never returned.
 | Field | Type | Note |
 |---|---|---|
 | `network` | string | Required. The network's `code`, in any case, or its `id`, from `listNetworks`. A code is the network this install runs for it; one that names none answers `400` with `error.field`, an unknown `id` `404`. The address's `network_id` is the network's `id` either way, and a replay may name the network either way. |
-| `external_id` | string | Required. Your reference for the customer, unique per network. Control, format (such as bidirectional or zero-width) and line separator characters are refused. |
+| `external_id` | string | Required. Your reference for the customer, unique per network. Control, format (such as bidirectional or zero-width), line separator and replacement (U+FFFD) characters are refused. |
 | `assets` | string[] | Optional. The assets this address accepts; only these are credited. Each is an asset's `code` on this network, in any case, or its `id`, from `listAssets`, and must have `capabilities.deposit` set. A code that names none of the network's assets answers `400` naming the codes the network takes deposits in, one two assets share `400` naming their ids. Leave it out for every asset the network takes deposits in, one turned on later too. |
 
 ```sh

@@ -1852,6 +1852,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SweepRefusal'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -2021,6 +2023,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SweepRefusal'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -2083,6 +2087,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SweepRefusal'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -2181,6 +2187,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/StateConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -2234,6 +2242,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/StateConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -2307,6 +2317,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/StateConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -2456,6 +2468,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TokenRefusal'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '500':
           $ref: '#/components/responses/InternalError'
         '503':
@@ -2519,6 +2533,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TokenRefusal'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -2566,6 +2582,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/StateConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -2622,6 +2640,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/StateConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -5521,10 +5541,13 @@ components:
         name:
           type: string
           minLength: 1
+          maxLength: 255
+          description: Trimmed. Control, format, line separator and replacement (U+FFFD) characters are refused.
         symbol:
           type: string
           minLength: 1
-          maxLength: 100
+          maxLength: 50
+          description: Trimmed. Control, format, line separator and replacement (U+FFFD) characters are refused.
         logo_url:
           type: string
           description: Empty, or `/static/<name>.svg` or `.png`.

@@ -63,6 +63,7 @@ func TestTheDoorKeepsABitcoinCountAboveTheReorgDepth(t *testing.T) {
 		body := fmt.Sprintf(`{"required_confirmation_count":%d,"change_reason":"door test"}`, count)
 		request := httptest.NewRequest(http.MethodPost,
 			"/api/v1/networks/"+network.String()+"/confirmation-policy", bytes.NewReader([]byte(body)))
+		request.Header.Set("Content-Type", "application/json")
 		request.SetPathValue("network_id", network.String())
 		return handler.SetConfirmationPolicy(httptest.NewRecorder(), testutil.AsAPIKey(t, request, "console"))
 	}
@@ -131,6 +132,7 @@ func TestTheDoorActivatesAPolicyOnTheDatabaseClock(t *testing.T) {
 	handler := NewHandler(repositories.NewRepositories(outer), nil, 0, config.ModeMainnet)
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/networks/"+tron.String()+"/confirmation-policy",
 		strings.NewReader(`{"required_confirmation_count":20,"change_reason":"clock test"}`))
+	request.Header.Set("Content-Type", "application/json")
 	request.SetPathValue("network_id", tron.String())
 	recorder := httptest.NewRecorder()
 	if err := handler.SetConfirmationPolicy(recorder, testutil.AsAPIKey(t, request, "console")); err != nil {

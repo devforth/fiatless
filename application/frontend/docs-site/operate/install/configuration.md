@@ -39,9 +39,7 @@ the console's files as env files, which it does interpret: it expands `$` in a v
 reaches the process changed, and nothing names the cause. Write each secret there single-quoted, `NAME='value'`,
 which compose passes as written, and keep `'` out of secrets: compose refuses a file with a stray quote and prints the
 value from it on, so treat that output as the secret and rotate it if it reached a shared log. Or generate every
-secret from `[A-Za-z0-9._-]` alone. In the deployment inputs file keep `FIATLESS_MIGRATION_DATABASE_URL` unquoted,
-with a password from that set: [Forcing the recorded version](deploy.md#forcing-the-recorded-version) reads that line
-with `sed`, which would keep the quotes.
+secret from `[A-Za-z0-9._-]` alone.
 
 ## Secrets {#secrets}
 

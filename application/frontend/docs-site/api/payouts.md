@@ -178,7 +178,7 @@ customer address's, which names a customer: give each payout its own.
 | `destination.tag` | integer or null | Optional. The XRPL destination tag, when the receiver needs one. Only XRPL takes one. |
 | `amount` | string | Required. A decimal string greater than zero. Trailing zeroes are accepted, as in `125.500000`, and dropped: the payout stores and returns `125.5`. JSON numbers and exponent notation are refused. |
 | `fee_policy` | enum | Optional. How fast an EVM payout pays to land: `fast` pays a higher priority fee and lands sooner, `slow` a lower one. Only EVM networks take a choice: on Bitcoin, TRON, Solana and XRPL every payout pays its network's one fee, so `slow` or `fast` answers `400` with `error.field`, and a payout shows `null`. Leaving it out is the same request as `normal`. One of `slow`, `normal`, `fast`. Default `normal`. |
-| `external_id` | string | Required. Your reference for the payout, unique across the install for good. A repeat with the same `external_id` and body returns the first response at any age; with another body it answers `409`. Control, format (such as bidirectional or zero-width) and line separator characters are refused. |
+| `external_id` | string | Required. Your reference for the payout, unique across the install for good. A repeat with the same `external_id` and body returns the first response at any age; with another body it answers `409`. Control, format (such as bidirectional or zero-width), line separator and replacement (U+FFFD) characters are refused. |
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/payouts" \

@@ -124,9 +124,10 @@ without a word.
 In the image, `DATABASE_URL` turns its own database off, and the start then refuses to go on without the other two,
 naming what is missing: `DATABASE_URL names your own database: set FIATLESS_MIGRATION_DATABASE_URL too` or `set the
 api's connection too, DATABASE_DSN or DATABASE_HOST and the rest`. It still needs its volume, for the secrets it
-generates. On the production composition each part has its own settings file, and the migrate job takes its URL from
-the deploy inputs ([production.env.reference](../../../../deploy/production/production.env.reference) lists every line). Each
-password, and each whole URL, can come from a file instead ([Secrets](secrets.md#where-they-go)).
+generates. On the production composition each part has its own settings file, and the migrate job reads its URL from
+the file `database-url` in its secrets directory
+([production.env.reference](../../../../deploy/production/production.env.reference) lists every line). Each password,
+and each whole URL, can come from a file instead ([Secrets](secrets.md#where-they-go)).
 
 ### TLS {#tls}
 

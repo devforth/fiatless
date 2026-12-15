@@ -1195,6 +1195,9 @@ func (s *Scanner[O]) halt(ctx context.Context, lease models.ChainSyncCheckpoint,
 
 func (s *Scanner[O]) haltWithContext(ctx context.Context, lease models.ChainSyncCheckpoint, heads Heads, reason string, cause error) error {
 	headErr := validateHeads(heads)
+	if headErr == nil {
+		heads, headErr = checkpointTags(s.db.WithContext(ctx), lease, heads, lease.NextPosition)
+	}
 	var observedPosition int64
 	var safePosition, finalizedPosition *int64
 	if headErr == nil {
@@ -1268,27 +1271,9 @@ func updateCheckpointSuccess(
 	lastBlockHash string,
 	lag int64,
 ) error {
-	named := heads.Finalized
-	heads, err := boundTags(tx, lease.BlockchainID, heads, nil)
+	heads, err := checkpointTags(tx, lease, heads, nextPosition)
 	if err != nil {
 		return err
-	}
-	// A finalized block does not reorg: a read binding no finalized tag at or below the last block keeps the stored one
-	// while its block is canonical, or a prune past a tag that trails the window would unbind finality for good. A
-	// scanner behind the tag keeps none, so the prune holds only the window while it catches up.
-	next := uint64(nextPosition) //nolint:gosec // G115: positions are never negative
-	if stored := lease.FinalizedPosition; stored != nil && lease.FinalizedHash != nil && heads.Finalized == nil &&
-		(named == nil || named.Position < next) {
-		keep := Head{Position: uint64(*stored), Hash: *lease.FinalizedHash} //nolint:gosec // G115: as above
-		kept, err := boundTags(tx, lease.BlockchainID, Heads{Finalized: &keep}, nil)
-		if err != nil {
-			return err
-		}
-		heads.Finalized = kept.Finalized
-		// Finalized never passes safe: a safe tag below it gives way.
-		if heads.Safe != nil && kept.Finalized != nil && heads.Safe.Position < kept.Finalized.Position {
-			heads.Safe = nil
-		}
 	}
 	observedPosition, safePosition, finalizedPosition, err := headPositions(heads)
 	if err != nil {
@@ -1444,6 +1429,33 @@ func boundTags(tx *gorm.DB, blockchainID uuid.UUID, heads Heads, block *BlockHea
 		}
 		if held == 0 {
 			*tag = nil
+		}
+	}
+	return heads, nil
+}
+
+// The tags a step or a halt stores: those that bind. A finalized block does not reorg: a read binding no finalized tag
+// at or below the last block keeps the stored one while its block is canonical and the observed head is not below it,
+// or a prune past a tag that trails the window would unbind finality for good. A scanner behind the tag keeps none, so
+// the prune holds only the window while it catches up.
+func checkpointTags(tx *gorm.DB, lease models.ChainSyncCheckpoint, heads Heads, nextPosition int64) (Heads, error) {
+	named := heads.Finalized
+	heads, err := boundTags(tx, lease.BlockchainID, heads, nil)
+	if err != nil {
+		return Heads{}, err
+	}
+	next := uint64(nextPosition) //nolint:gosec // G115: positions are never negative
+	if stored := lease.FinalizedPosition; stored != nil && lease.FinalizedHash != nil && heads.Finalized == nil &&
+		(named == nil || named.Position < next) && uint64(*stored) <= heads.Observed.Position { //nolint:gosec // G115: as above
+		keep := Head{Position: uint64(*stored), Hash: *lease.FinalizedHash} //nolint:gosec // G115: as above
+		kept, err := boundTags(tx, lease.BlockchainID, Heads{Finalized: &keep}, nil)
+		if err != nil {
+			return Heads{}, err
+		}
+		heads.Finalized = kept.Finalized
+		// Finalized never passes safe: a safe tag below it gives way.
+		if heads.Safe != nil && kept.Finalized != nil && heads.Safe.Position < kept.Finalized.Position {
+			heads.Safe = nil
 		}
 	}
 	return heads, nil

@@ -197,7 +197,8 @@ var secretFileSuffixes = []string{"PASSWORD", "PASSPHRASE", "SECRET", "MNEMONIC"
 	"HMAC_KEY", "SIGNING_KEY", "TOKEN", "DSN", "_URL"}
 
 // NAME_FILE names a file holding secret setting NAME, out of docker inspect; errors never show a path or value.
-func readSecretFiles() error {
+// The api reads them at its start, the migrate job before it connects.
+func ReadSecretFiles() error {
 	for _, entry := range os.Environ() {
 		key, path, _ := strings.Cut(entry, "=")
 		name, isFile := strings.CutSuffix(key, "_FILE")
@@ -215,8 +216,8 @@ func readSecretFiles() error {
 			if errors.As(err, &file) {
 				err = file.Err
 			}
-			return fmt.Errorf("%s names a file the api cannot read (%v): mount it into the api container at that "+
-				"path, readable by the api's user, or set %s instead", key, err, name)
+			return fmt.Errorf("%s names a file fiatless cannot read (%v): mount it into the container at that "+
+				"path, readable by the user fiatless runs as, or set %s instead", key, err, name)
 		}
 		if refused != "" {
 			return fmt.Errorf("%s names %s: mount the file that holds %s's value (a regular file of at most 64 KiB) "+
@@ -295,7 +296,7 @@ func ReadSettings(ctx context.Context, target any) error {
 }
 
 func LoadConfig() (*Config, error) {
-	if err := readSecretFiles(); err != nil {
+	if err := ReadSecretFiles(); err != nil {
 		return nil, err
 	}
 	var c Config

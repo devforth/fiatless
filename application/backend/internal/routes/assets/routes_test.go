@@ -148,6 +148,7 @@ func mountHarness(t *testing.T, family networkFamily, describer *fakeDescriber, 
 func (h *harness) newRequest(t *testing.T, method, path, body string) *http.Request {
 	t.Helper()
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
 	digest := sha256.Sum256([]byte("console-assets-secret"))
 	verifier, err := apiauth.NewVerifier(fmt.Sprintf(
 		`[{"id":"console","sha256":%q,"scopes":["admin:chains"]}]`,

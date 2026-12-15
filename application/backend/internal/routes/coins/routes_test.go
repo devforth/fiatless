@@ -27,7 +27,9 @@ func newCoinRouter(t *testing.T) (*routes.Router, *gorm.DB) {
 
 func call(t *testing.T, router http.Handler, method, path, body string) (int, map[string]any) {
 	t.Helper()
-	request := testutil.AsAPIKey(t, httptest.NewRequest(method, path, strings.NewReader(body)), "console")
+	request := httptest.NewRequest(method, path, strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	request = testutil.AsAPIKey(t, request, "console")
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
 	var decoded map[string]any
@@ -218,6 +220,34 @@ func TestCreateCoinRefusesMalformedBodiesAndForeignLogos(t *testing.T) {
 		if status != http.StatusCreated || created["logo_url"] != want {
 			t.Errorf("logo %q: status %d body %v, want 201 echoing it, null for none", logo, status, created)
 		}
+	}
+}
+
+// Every ledger:read key reads a coin's name and symbol back: each is 1 to its column's characters, with nothing that
+// reorders or hides what a reader sees, and one the column would refuse is a 400, not a 500.
+func TestCreateCoinHoldsItsNameAndSymbolToThePrintableRule(t *testing.T) {
+	router, db := newCoinRouter(t)
+	override, replacement := string(rune(0x202e)), string(rune(0xfffd))
+	for name, test := range map[string]struct{ field, members string }{
+		"a name of 256 characters":  {"name", `"name":"` + strings.Repeat("é", 256) + `","symbol":"S"`},
+		"a NUL in the name":         {"name", `"name":"a\u0000b","symbol":"S"`},
+		"a bidi override name":      {"name", `"name":"` + override + `USD","symbol":"S"`},
+		"a replacement character":   {"name", `"name":"caf` + replacement + `","symbol":"S"`},
+		"a symbol of 51 characters": {"symbol", `"name":"n","symbol":"` + strings.Repeat("S", 51) + `"`},
+		"a line feed in the symbol": {"symbol", `"name":"n","symbol":"S\nT"`},
+	} {
+		status, refused := call(t, router, "POST", "/api/v1/coins", `{"code":"x",`+test.members+`}`)
+		if status != http.StatusBadRequest || !strings.HasPrefix(errorText(refused), test.field+" must be") {
+			t.Errorf("%s: status %d body %v, want 400 naming %s", name, status, refused, test.field)
+		}
+	}
+	if n := coinRows(t, db, ""); n != 0 {
+		t.Fatalf("a refused name or symbol was stored: %d rows", n)
+	}
+	status, created := call(t, router, "POST", "/api/v1/coins",
+		`{"code":"x","name":"`+strings.Repeat("é", 255)+`","symbol":"`+strings.Repeat("Ü", 50)+`"}`)
+	if status != http.StatusCreated || created["name"] != strings.Repeat("é", 255) {
+		t.Fatalf("a name of 255 and a symbol of 50 characters: status %d body %v, want 201", status, created)
 	}
 }
 

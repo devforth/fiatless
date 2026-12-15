@@ -1852,6 +1852,7 @@ JSON
 | `403` | The key lacks the scope this call needs. The code is `permission_denied`. |
 | `404` | The resource does not exist. The code is `resource_not_found`. |
 | `409` | Nothing was queued; `error.code` says why. |
+| `415` | The body was not sent as `application/json`. The code is `unsupported_media_type`. |
 | `500` | The install failed; the details stay in its logs. The code is `internal_error`. |
 
 <p class="fl-label">200 OK</p>
@@ -2096,6 +2097,7 @@ JSON
 | `403` | The key lacks the scope this call needs. The code is `permission_denied`. |
 | `404` | The resource does not exist. The code is `resource_not_found`. |
 | `409` | The policy was not changed; `error.code` says why. |
+| `415` | The body was not sent as `application/json`. The code is `unsupported_media_type`. |
 | `500` | The install failed; the details stay in its logs. The code is `internal_error`. |
 
 <p class="fl-label">200 OK</p>
@@ -2169,6 +2171,7 @@ JSON
 | `403` | The key lacks the scope this call needs. The code is `permission_denied`. |
 | `404` | The resource does not exist. The code is `resource_not_found`. |
 | `409` | Turning Auto sweep off was refused; `error.code` says why. |
+| `415` | The body was not sent as `application/json`. The code is `unsupported_media_type`. |
 | `500` | The install failed; the details stay in its logs. The code is `internal_error`. |
 
 <p class="fl-label">200 OK</p>
@@ -2509,6 +2512,7 @@ JSON
 | `401` | No API key, or one the install does not know. The code is `authentication_required`. Headers: `WWW-Authenticate`. |
 | `403` | The key lacks the scope this call needs. The code is `permission_denied`. |
 | `409` | The state refuses the call; `message` says why. The code is `resource_conflict`. |
+| `415` | The body was not sent as `application/json`. The code is `unsupported_media_type`. |
 | `500` | The install failed; the details stay in its logs. The code is `internal_error`. |
 
 <p class="fl-label">202 Accepted</p>
@@ -2574,6 +2578,7 @@ JSON
 | `403` | The key lacks the scope this call needs. The code is `permission_denied`. |
 | `404` | The resource does not exist. The code is `resource_not_found`. |
 | `409` | The state refuses the call; `message` says why. The code is `resource_conflict`. |
+| `415` | The body was not sent as `application/json`. The code is `unsupported_media_type`. |
 | `500` | The install failed; the details stay in its logs. The code is `internal_error`. |
 
 <p class="fl-label">200 OK</p>
@@ -2671,6 +2676,7 @@ JSON
 | `403` | The key lacks the scope this call needs. The code is `permission_denied`. |
 | `404` | The resource does not exist. The code is `resource_not_found`. |
 | `409` | The state refuses the call; `message` says why. The code is `resource_conflict`. |
+| `415` | The body was not sent as `application/json`. The code is `unsupported_media_type`. |
 | `500` | The install failed; the details stay in its logs. The code is `internal_error`. |
 
 <p class="fl-label">200 OK</p>
@@ -2839,6 +2845,7 @@ JSON
 | `403` | The key lacks the scope this call needs. The code is `permission_denied`. |
 | `404` | The resource does not exist. The code is `resource_not_found`. |
 | `409` | The token was not admitted; `error.code` says why. |
+| `415` | The body was not sent as `application/json`. The code is `unsupported_media_type`. |
 | `500` | The install failed; the details stay in its logs. The code is `internal_error`. |
 | `503` | The network's node did not answer, or what the call reads is unavailable; try again later. The code is `service_unavailable`. |
 
@@ -2917,6 +2924,7 @@ JSON
 | `403` | The key lacks the scope this call needs. The code is `permission_denied`. |
 | `404` | The resource does not exist. The code is `resource_not_found`. |
 | `409` | The token was not enabled; `error.code` says why. |
+| `415` | The body was not sent as `application/json`. The code is `unsupported_media_type`. |
 | `500` | The install failed; the details stay in its logs. The code is `internal_error`. |
 
 <p class="fl-label">200 OK</p>
@@ -2958,8 +2966,8 @@ Refused with `409` when a coin with that `code` exists.
 | Field | Type | Note |
 |---|---|---|
 | `code` | string | Required. Lower-cased and trimmed before it is checked. |
-| `name` | string | Required. |
-| `symbol` | string | Required. |
+| `name` | string | Required. Trimmed. Control, format, line separator and replacement (U+FFFD) characters are refused. |
+| `symbol` | string | Required. Trimmed. Control, format, line separator and replacement (U+FFFD) characters are refused. |
 | `logo_url` | string | Optional. Empty, or `/static/<name>.svg` or `.png`. |
 | `rate_sources` | object | Optional. Each rate provider's instrument for the coin, by provider, such as `XXBTZUSD` for `kraken`. |
 
@@ -2984,6 +2992,7 @@ JSON
 | `401` | No API key, or one the install does not know. The code is `authentication_required`. Headers: `WWW-Authenticate`. |
 | `403` | The key lacks the scope this call needs. The code is `permission_denied`. |
 | `409` | The state refuses the call; `message` says why. The code is `resource_conflict`. |
+| `415` | The body was not sent as `application/json`. The code is `unsupported_media_type`. |
 | `500` | The install failed; the details stay in its logs. The code is `internal_error`. |
 
 <p class="fl-label">201 Created</p>
@@ -3061,6 +3070,7 @@ JSON
 | `403` | The key lacks the scope this call needs. The code is `permission_denied`. |
 | `404` | The resource does not exist. The code is `resource_not_found`. |
 | `409` | The state refuses the call; `message` says why. The code is `resource_conflict`. |
+| `415` | The body was not sent as `application/json`. The code is `unsupported_media_type`. |
 | `500` | The install failed; the details stay in its logs. The code is `internal_error`. |
 
 <p class="fl-label">200 OK</p>

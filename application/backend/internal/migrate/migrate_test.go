@@ -177,6 +177,25 @@ func TestTheCommandWordsParse(t *testing.T) {
 	}
 }
 
+// Every account on the host reads a process's arguments: with -database left out, the URL comes from the environment
+// (or the file its _FILE twin names, which the binary reads first), and one left out of both is named.
+func TestTheDatabaseURLComesFromTheEnvironmentWhenTheFlagIsLeftOut(t *testing.T) {
+	dsn := testutil.NewEmptyPostgresDatabase(t)
+	t.Setenv(migrate.DatabaseSetting, "")
+	var out bytes.Buffer
+	if err := migrate.Main(context.Background(), twoTables, &out, []string{"up"}); err == nil ||
+		!strings.Contains(err.Error(), migrate.DatabaseSetting+" or its _FILE, or -database") {
+		t.Fatalf("no URL anywhere: %v, want both ways to give it named", err)
+	}
+	t.Setenv(migrate.DatabaseSetting, testutil.PostgresVerifiedDSN(t, dsn))
+	if err := migrate.Main(context.Background(), twoTables, &out, []string{"up"}); err != nil {
+		t.Fatalf("migrate up from the environment: %v\n%s", err, out.String())
+	}
+	if version := value[int64](t, dsn, `SELECT version FROM public.schema_migrations`); version != 2 {
+		t.Fatalf("the database is at version %d, want 2", version)
+	}
+}
+
 // A parse error can quote the value it could not parse, the password with it.
 func TestAMalformedDatabaseValueIsRefusedWithoutBeingEchoed(t *testing.T) {
 	var out bytes.Buffer

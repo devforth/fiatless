@@ -435,7 +435,7 @@
             "flags": [
               {
                 "flag": "-database <url>",
-                "meaning": "the schema owner's PostgreSQL URL, with sslmode=verify-full or a unix socket; keep its password in a passfile"
+                "meaning": "the schema owner's PostgreSQL URL, with sslmode=verify-full or a unix socket; keep its password in a passfile; left out, from FIATLESS_MIGRATION_DATABASE_URL or its _FILE, so it stays out of the process list"
               },
               {
                 "flag": "-path <dir>",

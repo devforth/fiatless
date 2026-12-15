@@ -53,6 +53,7 @@ func TestTheConfirmationPolicyDoorRecordsTheKeyAndRefusesAnAmbiguousBody(t *test
 	set := func(body string) error {
 		request := httptest.NewRequest(http.MethodPost, "/api/v1/networks/"+tron.String()+"/confirmation-policy",
 			strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
 		request.SetPathValue("network_id", tron.String())
 		return handler.SetConfirmationPolicy(httptest.NewRecorder(), testutil.AsAPIKey(t, request, "policy-key"))
 	}
@@ -136,6 +137,7 @@ func TestAnAPIDoorsAuditRowNamesTheRequestThatMadeTheChange(t *testing.T) {
 	handler := NewHandler(repositories.NewRepositories(db), nil, 0, config.ModeMainnet)
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/networks/"+tron.String()+"/confirmation-policy",
 		strings.NewReader(`{"required_confirmation_count": 25, "change_reason": "raise Nile to 25"}`))
+	request.Header.Set("Content-Type", "application/json")
 	request.SetPathValue("network_id", tron.String())
 	ctx := reqctx.WithClient(reqctx.WithRequestID(request.Context(), "console-request-1"), "203.0.113.5:41234", "fiatless-console/1.0")
 	if err := handler.SetConfirmationPolicy(httptest.NewRecorder(), testutil.AsAPIKey(t, request.WithContext(ctx), "policy-key")); err != nil {

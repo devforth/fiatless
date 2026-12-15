@@ -15,12 +15,18 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-const usage = `usage: fiatless migrate -database <url> [-path <dir>] [up | down <n> | down -all | force <version> | version]
+const usage = `usage: fiatless migrate [-database <url>] [-path <dir>] [up | down <n> | down -all | force <version> | version]
 
 up, the default, applies each migration the database lacks, then each definition whose file changed or whose object
 is gone, and drops a definition no longer shipped. down rolls migrations back, for proofs and development: production
 moves forward. force records a version as clean and runs nothing. version prints the recorded one.
+
+With -database left out, the URL is FIATLESS_MIGRATION_DATABASE_URL, or the file FIATLESS_MIGRATION_DATABASE_URL_FILE
+names: every account on the host reads a process's arguments.
 `
+
+// The schema owner's URL when -database is left out, as the api reads DATABASE_DSN.
+const DatabaseSetting = "FIATLESS_MIGRATION_DATABASE_URL"
 
 // ServerFloor refuses a server older than PostgreSQL 19, the oldest fiatless runs on, with the SQLSTATE the
 // baseline's own check raises. fiatless migrate runs it before anything else, and the api at its start.
@@ -53,8 +59,12 @@ func Main(ctx context.Context, embedded fs.FS, out io.Writer, args []string) err
 		return err
 	}
 	if *database == "" {
+		*database = os.Getenv(DatabaseSetting)
+	}
+	if *database == "" {
 		set.Usage()
-		return errors.New("fiatless migrate needs -database, the schema owner's PostgreSQL URL")
+		return errors.New("fiatless migrate needs the schema owner's PostgreSQL URL: " + DatabaseSetting +
+			" or its _FILE, or -database")
 	}
 	source := embedded
 	if *dir != "" {
@@ -67,7 +77,7 @@ func Main(ctx context.Context, embedded fs.FS, out io.Writer, args []string) err
 	// Never echoed: the value may hold a password, and a parse error can quote it.
 	config, err := pgx.ParseConfig(*database)
 	if err != nil {
-		return errors.New("-database is not a PostgreSQL URL or key=value connection string")
+		return errors.New("the schema owner's URL is not a PostgreSQL URL or key=value connection string")
 	}
 	// As the api admits its own: the schema owner's session can rewrite every rule of the schema.
 	if !verifiedTLS(config.Host, config.Port, config.TLSConfig) {

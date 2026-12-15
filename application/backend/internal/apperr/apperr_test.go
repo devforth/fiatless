@@ -24,6 +24,7 @@ func TestKindStatus(t *testing.T) {
 		{"Conflict", Conflict, http.StatusConflict},
 		{"Unauthorized", Unauthorized, http.StatusUnauthorized},
 		{"Unavailable", Unavailable, http.StatusServiceUnavailable},
+		{"UnsupportedMediaType", UnsupportedMediaType, http.StatusUnsupportedMediaType},
 		{"unknown kind falls through to default", Kind(99), http.StatusInternalServerError},
 	}
 	for _, test := range tests {
@@ -65,6 +66,7 @@ func TestWrapMapsEachKindToItsStatus(t *testing.T) {
 		{Conflict, http.StatusConflict},
 		{Unauthorized, http.StatusUnauthorized},
 		{Unavailable, http.StatusServiceUnavailable},
+		{UnsupportedMediaType, http.StatusUnsupportedMediaType},
 	}
 	for _, test := range tests {
 		t.Run(http.StatusText(test.want), func(t *testing.T) {
@@ -109,6 +111,7 @@ func TestWrapAnswersEachKindWithItsCode(t *testing.T) {
 	for kind, code := range map[Kind]string{
 		Internal: "internal_error", NotFound: "resource_not_found", Invalid: "invalid_request",
 		Conflict: "resource_conflict", Unauthorized: "authentication_required", Unavailable: "service_unavailable",
+		UnsupportedMediaType: "unsupported_media_type",
 	} {
 		rec := httptest.NewRecorder()
 		Wrap(func(http.ResponseWriter, *http.Request) error { return E(kind, "said", nil) })(rec,

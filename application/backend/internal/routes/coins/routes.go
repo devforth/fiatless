@@ -123,10 +123,10 @@ func prepareCoin(req CreateCoinRequestBody) (models.Coin, error) {
 	switch {
 	case !coinCodePattern.MatchString(code):
 		return models.Coin{}, errors.New("code must be 1-64 lowercase letters, digits, '-' or '_'")
-	case name == "":
-		return models.Coin{}, errors.New("name is required")
-	case symbol == "" || len(symbol) > 100:
-		return models.Coin{}, errors.New("symbol is required and at most 100 characters")
+	case routes.PlainValue(name, 255) != nil:
+		return models.Coin{}, errors.New("name must be 1-255 characters, none a control, format, separator or replacement character")
+	case routes.PlainValue(symbol, 50) != nil:
+		return models.Coin{}, errors.New("symbol must be 1-50 characters, none a control, format, separator or replacement character")
 	case req.LogoURL != "" && !coinLogoPattern.MatchString(req.LogoURL):
 		return models.Coin{}, errors.New("logo_url must be empty or /static/<file>.svg")
 	}

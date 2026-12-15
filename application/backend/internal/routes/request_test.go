@@ -1,10 +1,13 @@
 package routes
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/devforth/fiatless/application/backend/internal/apperr"
 )
 
 type memberProbe struct {
@@ -26,9 +29,41 @@ type memberProbeItem struct {
 
 func decodeBody(t *testing.T, body string) (*memberProbe, error) {
 	t.Helper()
+	return decodeAs(t, "application/json", body)
+}
+
+func decodeAs(t *testing.T, contentType, body string) (*memberProbe, error) {
+	t.Helper()
+	request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+	if contentType != "" {
+		request.Header.Set("Content-Type", contentType)
+	}
 	var payload *memberProbe
-	err := DecodeJSON(httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body)), &payload)
+	err := DecodeJSON(request, &payload)
 	return payload, err
+}
+
+// As the merchant API's bodies: a body sent as anything but JSON is a 415, and anything after the value a 400.
+func TestABodyIsJSONAloneWithNothingAfterIt(t *testing.T) {
+	for _, contentType := range []string{"", "text/plain", "application/x-www-form-urlencoded", "application/json-seq", "json"} {
+		var refused *apperr.Error
+		if _, err := decodeAs(t, contentType, `{"reason":"r"}`); !errors.As(err, &refused) ||
+			refused.Kind != apperr.UnsupportedMediaType {
+			t.Errorf("Content-Type %q = %v, want the 415", contentType, err)
+		}
+	}
+	for _, trailing := range []string{` {"reason":"s"}`, ` garbage`, `]`, ` null`} {
+		var refused *apperr.Error
+		if _, err := decodeBody(t, `{"reason":"r"}`+trailing); !errors.As(err, &refused) || refused.Kind != apperr.Invalid {
+			t.Errorf("a body with %q after its value = %v, want the 400", trailing, err)
+		}
+	}
+	for _, contentType := range []string{"application/json", "application/json; charset=utf-8", "Application/JSON"} {
+		if payload, err := decodeAs(t, contentType, "{\"reason\":\"r\"}\n\t "); err != nil || payload == nil ||
+			payload.Reason != "r" {
+			t.Errorf("Content-Type %q with trailing space = %+v, %v; want it decoded", contentType, payload, err)
+		}
+	}
 }
 
 // encoding/json matches a member to a field by case when no name is exact, and the last of two wins: the console audits

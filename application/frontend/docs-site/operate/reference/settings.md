@@ -20,7 +20,6 @@ Every setting in [production.env.reference](../../../../deploy/production/produc
 | <span id="fiatless_admin_port"></span>`FIATLESS_ADMIN_PORT` |  |  |
 | <span id="adminforth_client_ip_header"></span>`ADMINFORTH_CLIENT_IP_HEADER` |  |  |
 | <span id="console_csp_report_only"></span>`CONSOLE_CSP_REPORT_ONLY` |  | `0` |
-| <span id="fiatless_migration_database_url"></span>`FIATLESS_MIGRATION_DATABASE_URL` |  |  |
 
 ## API runtime environment
 

@@ -12,8 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/devforth/fiatless/application/backend/internal/config"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
@@ -147,7 +145,7 @@ func (h *Handler) ListAssets(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if raw, ok := singleQueryValue(values, "code"); ok {
-		if err := validatePlainValue(raw, maximumCodeLength); err != nil {
+		if err := routes.PlainValue(raw, maximumCodeLength); err != nil {
 			return invalidField("code", err)
 		}
 		query.Code = raw
@@ -274,13 +272,13 @@ func (h *Handler) ListWallets(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if raw, ok := singleQueryValue(values, "external_id"); ok {
-		if err := validatePlainValue(raw, 255); err != nil {
+		if err := routes.PlainValue(raw, 255); err != nil {
 			return invalidField("external_id", err)
 		}
 		query.ExternalID = raw
 	}
 	if raw, ok := singleQueryValue(values, "address"); ok {
-		if err := validatePlainValue(raw, 512); err != nil {
+		if err := routes.PlainValue(raw, 512); err != nil {
 			return invalidField("address", err)
 		}
 		query.Address = raw
@@ -370,7 +368,7 @@ func (h *Handler) ListTransactions(w http.ResponseWriter, r *http.Request) error
 		query.WalletID = &walletID
 	}
 	if raw, ok := singleQueryValue(values, "external_id"); ok {
-		if err := validatePlainValue(raw, 255); err != nil {
+		if err := routes.PlainValue(raw, 255); err != nil {
 			return invalidField("external_id", err)
 		}
 		query.ExternalID = raw
@@ -379,7 +377,7 @@ func (h *Handler) ListTransactions(w http.ResponseWriter, r *http.Request) error
 		return err
 	}
 	if raw, ok := singleQueryValue(values, "asset"); ok {
-		if err := validatePlainValue(raw, maximumCodeLength); err != nil {
+		if err := routes.PlainValue(raw, maximumCodeLength); err != nil {
 			return invalidField("asset", err)
 		}
 		assetID, err := h.store.ResolveAsset(r.Context(), "asset", raw, query.NetworkID)
@@ -401,7 +399,7 @@ func (h *Handler) ListTransactions(w http.ResponseWriter, r *http.Request) error
 		query.Type = raw
 	}
 	if raw, ok := singleQueryValue(values, "tx_hash"); ok {
-		if err := validatePlainValue(raw, 512); err != nil {
+		if err := routes.PlainValue(raw, 512); err != nil {
 			return invalidField("tx_hash", err)
 		}
 		query.TxHash = raw
@@ -534,7 +532,7 @@ func (h *Handler) ListWithdrawals(w http.ResponseWriter, r *http.Request) error 
 	}
 	query := repositories.WithdrawalListQuery{Cursor: page.Cursor, Limit: page.Limit + 1}
 	if raw, ok := singleQueryValue(values, "external_id"); ok {
-		if err := validatePlainValue(raw, 255); err != nil {
+		if err := routes.PlainValue(raw, 255); err != nil {
 			return invalidField("external_id", err)
 		}
 		query.ExternalID = raw
@@ -551,7 +549,7 @@ func (h *Handler) ListWithdrawals(w http.ResponseWriter, r *http.Request) error 
 		return err
 	}
 	if raw, ok := singleQueryValue(values, "asset"); ok {
-		if err := validatePlainValue(raw, maximumCodeLength); err != nil {
+		if err := routes.PlainValue(raw, maximumCodeLength); err != nil {
 			return invalidField("asset", err)
 		}
 		assetID, err := h.store.ResolveAsset(r.Context(), "asset", raw, query.NetworkID)
@@ -599,10 +597,10 @@ func createdWindow(values url.Values) (from, to *time.Time, err error) {
 }
 
 func normalizeAndValidateWalletRequest(request *createWalletRequest) error {
-	if err := validatePlainValue(request.Network, maximumCodeLength); err != nil {
+	if err := routes.PlainValue(request.Network, maximumCodeLength); err != nil {
 		return invalidField("network", err)
 	}
-	if err := validatePlainValue(request.ExternalID, 255); err != nil {
+	if err := routes.PlainValue(request.ExternalID, 255); err != nil {
 		return invalidField("external_id", err)
 	}
 	if request.Assets != nil && len(request.Assets) == 0 {
@@ -612,7 +610,7 @@ func normalizeAndValidateWalletRequest(request *createWalletRequest) error {
 		return invalidField("assets", errors.New("too many assets"))
 	}
 	for _, asset := range request.Assets {
-		if err := validatePlainValue(asset, maximumCodeLength); err != nil {
+		if err := routes.PlainValue(asset, maximumCodeLength); err != nil {
 			return invalidField("assets", err)
 		}
 	}
@@ -624,11 +622,11 @@ const maximumWalletAssets = 100
 // The default fee_policy is applied here, before the request hash and the external_id comparison read it.
 func normalizeAndValidateWithdrawalRequest(request *createWithdrawalRequest) (ledger.ExactAmount, error) {
 	if request.Network != "" {
-		if err := validatePlainValue(request.Network, maximumCodeLength); err != nil {
+		if err := routes.PlainValue(request.Network, maximumCodeLength); err != nil {
 			return ledger.ExactAmount{}, invalidField("network", err)
 		}
 	}
-	if err := validatePlainValue(request.Asset, maximumCodeLength); err != nil {
+	if err := routes.PlainValue(request.Asset, maximumCodeLength); err != nil {
 		return ledger.ExactAmount{}, invalidField("asset", err)
 	}
 	if !httpAmountPattern.MatchString(request.Amount) {
@@ -639,7 +637,7 @@ func normalizeAndValidateWithdrawalRequest(request *createWithdrawalRequest) (le
 		return ledger.ExactAmount{}, invalidField("amount", err)
 	}
 	request.Amount = amount.String()
-	if err := validatePlainValue(request.Destination.Address, 512); err != nil {
+	if err := routes.PlainValue(request.Destination.Address, 512); err != nil {
 		return ledger.ExactAmount{}, invalidField("destination.address", err)
 	}
 	if request.Destination.Tag != nil && (*request.Destination.Tag < 0 || *request.Destination.Tag > 4_294_967_295) {
@@ -651,7 +649,7 @@ func normalizeAndValidateWithdrawalRequest(request *createWithdrawalRequest) (le
 	if !models.WithdrawalFeePolicy(request.FeePolicy).Valid() {
 		return ledger.ExactAmount{}, invalidField("fee_policy", nil)
 	}
-	if err := validatePlainValue(request.ExternalID, 255); err != nil {
+	if err := routes.PlainValue(request.ExternalID, 255); err != nil {
 		return ledger.ExactAmount{}, invalidField("external_id", err)
 	}
 	return amount, nil
@@ -756,7 +754,7 @@ func (h *Handler) networkFilter(ctx context.Context, values url.Values) (*uuid.U
 }
 
 func (h *Handler) resolveNetwork(ctx context.Context, field, reference string) (uuid.UUID, error) {
-	if err := validatePlainValue(reference, maximumCodeLength); err != nil {
+	if err := routes.PlainValue(reference, maximumCodeLength); err != nil {
 		return uuid.Nil, invalidField(field, err)
 	}
 	return h.store.ResolveNetwork(ctx, field, reference)
@@ -786,21 +784,4 @@ func destinationField(err error) string {
 	default:
 		return "destination"
 	}
-}
-
-// maxLength counts characters, as the spec's maxLength and a varchar column do.
-func validatePlainValue(value string, maxLength int) error {
-	if value == "" || value != strings.TrimSpace(value) || utf8.RuneCountInString(value) > maxLength {
-		return errors.New("value is missing, padded, or too long")
-	}
-	if !utf8.ValidString(value) {
-		return errors.New("value is not UTF-8")
-	}
-	for _, character := range value {
-		// Cf holds the bidi controls and the zero-width characters, which reorder or hide what a reader sees.
-		if unicode.In(character, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) {
-			return errors.New("value contains a control, format or separator character")
-		}
-	}
-	return nil
 }

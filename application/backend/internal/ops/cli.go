@@ -314,7 +314,10 @@ The schema, as the schema owner: the deploy's migrate job runs this.
                moves forward), force <version>, or version.
                -database <url>      the schema owner's PostgreSQL URL, with
                                     sslmode=verify-full or a unix socket;
-                                    keep its password in a passfile
+                                    keep its password in a passfile; left
+                                    out, from FIATLESS_MIGRATION_DATABASE_URL
+                                    or its _FILE, so it stays out of the
+                                    process list
                -path <dir>          a migrations directory to apply in place
                                     of the one this binary was built with
 

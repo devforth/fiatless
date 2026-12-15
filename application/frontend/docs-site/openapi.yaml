@@ -2430,7 +2430,7 @@ components:
           type: string
           minLength: 1
           maxLength: 255
-          description: Your reference for the customer, unique per network. Control, format (such as bidirectional or zero-width) and line separator characters are refused.
+          description: Your reference for the customer, unique per network. Control, format (such as bidirectional or zero-width), line separator and replacement (U+FFFD) characters are refused.
         assets:
           type: array
           minItems: 1
@@ -2804,8 +2804,8 @@ components:
             Your reference for the payout, unique across the install for good.
             A repeat with the same `external_id` and body returns the first
             response at any age; with another body it answers `409`. Control,
-            format (such as bidirectional or zero-width) and line separator
-            characters are refused.
+            format (such as bidirectional or zero-width), line separator and
+            replacement (U+FFFD) characters are refused.
     FeePolicy:
       type: string
       enum:

@@ -101,7 +101,8 @@ the translation.
 1. **Migration is a job, not a start step.** Two api replicas starting at once would otherwise race the migration, and
    a failed migration would show as a crash-looping api instead of a failed job with output. `api` and `admin` wait
    for the `migrate` job to complete. The job runs `/app/fiatless` itself, as the api does (6): no init, start script
-   or health check holds its secrets directory, the schema owner's passfile among them, where its uid reads it.
+   or health check holds its secrets directory, the schema owner's URL and passfile among them, where its uid reads
+   them.
 2. **No image is built at deploy time.** The image arrives as a digest-pinned input.
 3. **No value has a default.** Every input is `${VAR:?...}`: a missing one fails `docker compose config --quiet`
    before anything starts. A default is how a test credential reaches production.
@@ -117,9 +118,11 @@ the translation.
    container, as its uid and with every setting it holds. `/app/fiatless` is root's and execute-only, and the container
    holds no capability, so the kernel makes each process that runs it, the api and every command, not dumpable from
    its first instruction; a translation must drop every capability too, since a process that holds `CAP_DAC_OVERRIDE`
-   when it starts the binary may read it, and stays dumpable. No other process of its uid on the host reads its seeds
-   or its secret files: only root and whoever runs Docker do. Ask its `/livez` from outside, from your TLS terminator
-   or Prometheus; a translation probes it over HTTP (Kubernetes' `httpGet`), never with a command run in the container.
+   when it starts the binary may read it, and stays dumpable. No other process of its uid on the host reads its
+   seeds, nor its secret files while their directories sit inside one only root may enter
+   ([What you supply](#what-you-supply)): only root and whoever runs Docker do. Ask its `/livez` from outside, from
+   your TLS terminator or Prometheus; a translation probes it over HTTP (Kubernetes' `httpGet`), never with a command
+   run in the container.
    Run a command there as `/app/fiatless` ([Run a command](#commands)): anything else, a shell or `wget`, holds every
    seed where that uid reads it while it runs. It stops on `SIGTERM` by its own handler.
 7. **`api` is restarted when it exits.** A network left out at start is composed again once its node answers, and
@@ -127,7 +130,8 @@ the translation.
    15 seconds, then waits up to 12 for running tasks, so `api` gets 30 seconds before it is killed; a translation must
    allow as long, or a payout a killed task held waits out its lease before anything retries it.
 8. **No value is written into the composition.** Every environment value and `env_file` path is one
-   `${VAR:?message}` input, and no URL in it carries a password. No file the release contract reads holds a seed
+   `${VAR:?message}` input, but the migrate job's `FIATLESS_MIGRATION_DATABASE_URL_FILE`, the path of its URL in its
+   secrets directory, and no URL in it carries a password. No file the release contract reads holds a seed
    phrase, comments included.
 
 ### The host's uids {#host-uids}
@@ -149,7 +153,7 @@ What a host process of each reads:
   the one image, whose health check runs as root. In the production composition, the console: its settings and secret
   files, `ADMINFORTH_SECRET` and its key to the api among them; and anything you run in the api's or the migrate job's
   container but `/app/fiatless`, which holds that container's settings and secret files, the api's seeds or the schema
-  owner's passfile, while it runs.
+  owner's URL and passfile, while it runs.
 - **1001**: the one image's console, its database password and the session secret and API key on the volume.
 - **70**: the one image's database, through its files.
 
@@ -168,7 +172,9 @@ Read [production.env.reference](../../../../deploy/production/production.env.ref
   owned by the deploy identity.
 - **Three secrets directories**, `FIATLESS_API_SECRETS_DIR`, `FIATLESS_ADMIN_SECRETS_DIR` and
   `FIATLESS_MIGRATE_SECRETS_DIR`, mounted read-only at `/run/secrets/fiatless_api`, `fiatless_admin` and
-  `fiatless_migrate`. Each may be empty.
+  `fiatless_migrate`. The api's and the console's may be empty. Their files are readable by uid 1000, so render all
+  three inside one directory only root may enter (mode `0700`, owned by root): Docker mounts them as root, and no host
+  account reaches the files.
 - **A PostgreSQL {{ facts.postgres_floor }} database or later** with point-in-time recovery
   ([Database](../connect/database.md), [Backups and recovery](../run/backups-and-recovery.md)), and its three roles
   made before the first migration: `fiatless_schema_owner` migrates, `fiatless_runtime` runs the api, `fiatless_admin`
@@ -176,8 +182,9 @@ Read [production.env.reference](../../../../deploy/production/production.env.ref
   set. Give `fiatless_admin` JIT off on the role: `ALTER ROLE fiatless_admin SET jit = off;`. If a private CA signed
   the database's certificate, put the CA bundle in each secrets directory and name it: `DATABASE_SSLROOTCERT` for the
   api, `sslrootcert=` in the console's and the migrate job's URLs.
-- **The schema owner's URL** for the migrate job, `sslmode=verify-full`, with no password in it: `docker inspect` shows
-  the job's command, so keep the password in a `pgpass` file in the migrate secrets directory.
+- **The schema owner's URL** for the migrate job, `sslmode=verify-full`, in a file `database-url` in the migrate secrets
+  directory, its password in a `pgpass` file beside it: the job reads it through `FIATLESS_MIGRATION_DATABASE_URL_FILE`,
+  since every account on the host reads a command line and `docker inspect` shows the environment.
 - **A TLS terminator** in front of the two loopback ports, which sets `X-Forwarded-Proto` to `https` on every request
   ([TLS proxy](../connect/tls-proxy.md)).
 - **A seed per network**, in the api's settings or a file its `NAME_FILE` setting names
@@ -227,10 +234,11 @@ so the image's digest pins them. A database already past them, after a rollback 
 `/readyz` is the acceptance signal, not `/livez`: it answers for the schema, each network and each lane, not merely
 for a listening socket. The one image's health check asks `/livez`, so a container that serves is healthy; the
 composition's api has none, so `docker compose up --wait` returns once it runs. Either way `/readyz` may still answer
-`degraded`: ask it after every start. Read its body with an API key that holds `admin:metrics`
-(`curl -H "Authorization: Bearer <key>" .../readyz`): it names the check that failed and the next step. Without such
-a key the body gives each check's name and status alone, since its detail can name a halted network's treasuries and
-a recovery hold.
+`degraded`: ask it after every start. Read its body with an API key that holds `admin:metrics`, sent from a file
+only you may read, since every account on the host reads a command line: `curl -H @<file> .../readyz`, the file
+holding the line `Authorization: Bearer <key>`. It names the check that failed and the next step. Without such a key
+the body gives each check's name and status alone, since its detail can name a halted network's treasuries and a
+recovery hold.
 
 Page on `/readyz`, but route merchant traffic on `/livez`, never on `/readyz` or the container's health. One network
 waiting on its node takes `/readyz` to 503 while the API still serves every merchant call: a proxy that routes on
@@ -451,12 +459,11 @@ kept before the upgrade.
 #### Forcing the recorded version {#forcing-the-recorded-version}
 
 A migrate job that applied nothing yet left the version one on and dirty is set back with `force`, as
-`fiatless_schema_owner`; `<N>` is the version the schema was at before the job:
+`fiatless_schema_owner`, the job's own URL file naming the database; `<N>` is the version the schema was at before the
+job:
 
 ```sh
-DSN=$(sed -n 's/^FIATLESS_MIGRATION_DATABASE_URL=//p' /path/to/operator.env)
-docker compose --env-file /path/to/operator.env -f compose.yml run --rm migrate \
-  migrate "-database=$DSN" force <N>
+docker compose --env-file /path/to/operator.env -f compose.yml run --rm migrate migrate force <N>
 ```
 
 `/readyz`'s `schema` check is ok again, and the next migrate job runs the migration again.

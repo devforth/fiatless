@@ -20,6 +20,7 @@ const (
 	Conflict
 	Unauthorized
 	Unavailable
+	UnsupportedMediaType
 )
 
 type Error struct {
@@ -60,6 +61,8 @@ func (k Kind) Status() int {
 		return http.StatusUnauthorized
 	case Unavailable:
 		return http.StatusServiceUnavailable
+	case UnsupportedMediaType:
+		return http.StatusUnsupportedMediaType
 	default:
 		return http.StatusInternalServerError
 	}
@@ -78,6 +81,8 @@ func (k Kind) Code() string {
 		return "authentication_required"
 	case Unavailable:
 		return "service_unavailable"
+	case UnsupportedMediaType:
+		return "unsupported_media_type"
 	default:
 		return "internal_error"
 	}

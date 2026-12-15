@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"sync/atomic"
+	"unicode/utf8"
 
 	"github.com/devforth/fiatless/application/backend/internal/terminalsafe"
 )
@@ -27,13 +28,27 @@ func handler(out io.Writer, level slog.Level) slog.Handler {
 func escapeAttr(_ []string, attr slog.Attr) slog.Attr {
 	switch attr.Value.Kind() {
 	case slog.KindString:
-		attr.Value = slog.StringValue(terminalsafe.Escape(attr.Value.String()))
+		attr.Value = slog.StringValue(terminalsafe.Escape(cut(attr.Value.String())))
 	case slog.KindAny:
 		if err, ok := attr.Value.Any().(error); ok {
-			attr.Value = slog.StringValue(terminalsafe.Escape(err.Error()))
+			attr.Value = slog.StringValue(terminalsafe.Escape(cut(err.Error())))
 		}
 	}
 	return attr
+}
+
+// A node's oversized answer can reach an error whole; no value takes more than this from a log line.
+const maxValueBytes = 8 << 10
+
+func cut(text string) string {
+	if len(text) <= maxValueBytes {
+		return text
+	}
+	end := maxValueBytes
+	for back := 0; back < utf8.UTFMax-1 && !utf8.RuneStart(text[end]); back++ {
+		end--
+	}
+	return text[:end] + "… (truncated)"
 }
 
 func L() *slog.Logger {

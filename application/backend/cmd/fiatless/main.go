@@ -50,6 +50,9 @@ func main() {
 			return
 		case "migrate":
 			// Before the configuration: the job connects as the schema owner, a role the api's settings refuse.
+			if err := config.ReadSecretFiles(); err != nil {
+				log.Fatalf("fiatless migrate: %v", err)
+			}
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			err := migrate.Main(ctx, schemahead.Migrations, os.Stdout, os.Args[2:])
 			stop()

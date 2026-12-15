@@ -79,7 +79,7 @@ func (h *PayoutFeeHandler) Estimate(w http.ResponseWriter, r *http.Request) erro
 		return invalidField("asset", err)
 	}
 	destination, _ := singleQueryValue(values, "destination")
-	if err := validatePlainValue(destination, 512); err != nil {
+	if err := routes.PlainValue(destination, 512); err != nil {
 		return invalidField("destination", err)
 	}
 	raw, _ = singleQueryValue(values, "amount")

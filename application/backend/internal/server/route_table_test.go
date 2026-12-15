@@ -50,6 +50,7 @@ func TestRouteTable(t *testing.T) {
 		status       int
 		want         string // exact body; "" leaves the body unpinned
 		echoesID     bool   // X-Request-ID comes back: the middleware ran
+		json         bool   // sent as application/json
 	}
 	unauthenticated := []row{
 		{method: "GET", path: "/api/v1/key", status: 401, want: public401},
@@ -223,7 +224,7 @@ func TestRouteTable(t *testing.T) {
 		{method: "POST", path: "/api/v1/networks/" + id + "/fee-policy", secret: readOnly, status: 403, want: public403, echoesID: true},
 		{method: "POST", path: "/api/v1/networks/not-a-uuid/fee-policy", secret: allScopes, status: 400,
 			want: invalid("network id must be a uuid"), echoesID: true},
-		{method: "POST", path: "/api/v1/networks/" + id + "/fee-policy", secret: allScopes,
+		{method: "POST", path: "/api/v1/networks/" + id + "/fee-policy", secret: allScopes, json: true,
 			body:   `{"maximum_gas_limit":200000,"maximum_fee_per_gas_atomic":"1","maximum_total_fee_atomic":"1","change_reason":"x"}`,
 			status: 500, want: envelope("internal_error", "the fee policy store is unavailable"), echoesID: true},
 
@@ -248,16 +249,23 @@ func TestRouteTable(t *testing.T) {
 		// A merchant's keys never change what a coin is priced from.
 		{method: "POST", path: "/api/v1/coins/" + id + "/rate-sources", secret: readOnly, status: 403, want: public403, echoesID: true},
 		{method: "POST", path: "/api/v1/coins/" + id + "/rate-sources", secret: hooksOnly, status: 403, want: public403, echoesID: true},
-		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `{"code":"btc","unknown":true}`, status: 400, want: invalid("invalid request body"), echoesID: true},
-		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: ``, status: 400, want: invalid("invalid request body"), echoesID: true},
-		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `{"code":`, status: 400, want: invalid("invalid request body"), echoesID: true},
-		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `null`, status: 400, want: invalid("Invalid request body"), echoesID: true},
-		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `{"code":"BTC USD","name":"x","symbol":"X"}`, status: 400, want: invalid("code must be 1-64 lowercase letters, digits, '-' or '_'"), echoesID: true},
-		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `{"code":"btc","name":"Bitcoin","symbol":"BTC","rate_sources":{"kraken":"btcusd"}}`, status: 400, want: invalid("rate_sources.kraken: expected an uppercase Kraken pair ending in USD, e.g. XXBTZUSD"), echoesID: true},
-		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `{"code":"btc","name":"Bitcoin","symbol":"BTC"}`, status: 500, want: internal, echoesID: true},
-		{method: "POST", path: "/api/v1/networks", secret: allScopes, body: `{"chain_id":1,"unknown":true}`, status: 400, want: invalid("invalid request body"), echoesID: true},
-		{method: "POST", path: "/api/v1/networks", secret: allScopes, body: `null`, status: 400, want: invalid("Invalid request body"), echoesID: true},
-		{method: "POST", path: "/api/v1/networks", secret: allScopes, body: `{}`, status: 500, want: envelope("internal_error", "Dynamic EVM configuration store is unavailable"), echoesID: true},
+		{method: "POST", path: "/api/v1/coins", secret: allScopes, json: true, body: `{"code":"btc","unknown":true}`, status: 400, want: invalid("invalid request body"), echoesID: true},
+		{method: "POST", path: "/api/v1/coins", secret: allScopes, json: true, body: ``, status: 400, want: invalid("invalid request body"), echoesID: true},
+		{method: "POST", path: "/api/v1/coins", secret: allScopes, json: true, body: `{"code":`, status: 400, want: invalid("invalid request body"), echoesID: true},
+		{method: "POST", path: "/api/v1/coins", secret: allScopes, json: true, body: `null`, status: 400, want: invalid("Invalid request body"), echoesID: true},
+		{method: "POST", path: "/api/v1/coins", secret: allScopes, json: true, body: `{"code":"BTC USD","name":"x","symbol":"X"}`, status: 400, want: invalid("code must be 1-64 lowercase letters, digits, '-' or '_'"), echoesID: true},
+		{method: "POST", path: "/api/v1/coins", secret: allScopes, json: true, body: `{"code":"btc","name":"Bitcoin","symbol":"BTC","rate_sources":{"kraken":"btcusd"}}`, status: 400, want: invalid("rate_sources.kraken: expected an uppercase Kraken pair ending in USD, e.g. XXBTZUSD"), echoesID: true},
+		{method: "POST", path: "/api/v1/coins", secret: allScopes, json: true, body: `{"code":"btc","name":"Bitcoin","symbol":"BTC"}`, status: 500, want: internal, echoesID: true},
+		// As the merchant API's bodies: JSON alone, nothing after it, and a name a reader sees as it is.
+		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `{"code":"btc","name":"Bitcoin","symbol":"BTC"}`, status: 415,
+			want: envelope("unsupported_media_type", "Content-Type must be application/json"), echoesID: true},
+		{method: "POST", path: "/api/v1/coins", secret: allScopes, json: true, body: `{"code":"btc","name":"Bitcoin","symbol":"BTC"} {"code":"r35b"}`, status: 400, want: invalid("invalid request body"), echoesID: true},
+		{method: "POST", path: "/api/v1/coins", secret: allScopes, json: true, body: `{"code":"btc","name":"Bitcoin","symbol":"BTC"} garbage`, status: 400, want: invalid("invalid request body"), echoesID: true},
+		{method: "POST", path: "/api/v1/networks", secret: allScopes, body: `{}`, status: 415,
+			want: envelope("unsupported_media_type", "Content-Type must be application/json"), echoesID: true},
+		{method: "POST", path: "/api/v1/networks", secret: allScopes, json: true, body: `{"chain_id":1,"unknown":true}`, status: 400, want: invalid("invalid request body"), echoesID: true},
+		{method: "POST", path: "/api/v1/networks", secret: allScopes, json: true, body: `null`, status: 400, want: invalid("Invalid request body"), echoesID: true},
+		{method: "POST", path: "/api/v1/networks", secret: allScopes, json: true, body: `{}`, status: 500, want: envelope("internal_error", "Dynamic EVM configuration store is unavailable"), echoesID: true},
 		// One path, two keys: a merchant's read key lists the networks and never adds one.
 		{method: "POST", path: "/api/v1/networks", secret: readOnly, body: `{}`, status: 403, want: public403, echoesID: true},
 	}...)
@@ -272,6 +280,9 @@ func TestRouteTable(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			request := httptest.NewRequest(r.method, r.path, strings.NewReader(r.body))
+			if r.json {
+				request.Header.Set("Content-Type", "application/json")
+			}
 			request.Header.Set("X-Request-ID", requestID)
 			if r.secret != "" {
 				request.Header.Set("Authorization", "Bearer "+r.secret)

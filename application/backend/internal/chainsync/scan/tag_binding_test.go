@@ -2,6 +2,7 @@ package scan
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -161,6 +162,72 @@ func TestAReadThatBindsNoFinalizedTagKeepsTheStoredOne(t *testing.T) {
 		t.Fatalf("the scanner did not follow the branch to %s", tip.Hash)
 	}
 	expect("the branch followed", 303, -1)
+}
+
+// A halt stores the tags a step would: a halting read that binds no finalized tag keeps the stored one through the
+// operator's clear-halt and the prune after it, so finality that trails the head past the window still binds.
+func TestAHaltKeepsTheStoredFinalizedTagThroughAClearHalt(t *testing.T) {
+	t.Parallel()
+	fixture := newScannerFixture(t, 4, nil) // a window of 256 blocks
+	storeFinalized(t, fixture, 700, 300)
+	// The node serves block 702 for position 701, on a read with no finalized tag and another branch's safe tag.
+	fixture.source.mu.Lock()
+	fixture.source.blocks[701] = blockAt(702)
+	fixture.source.heads = Heads{Observed: *tagAt(705), Safe: &Head{Position: 600, Hash: testHash(0xb0b)},
+		ObservedAt: time.Now().UTC()}
+	fixture.source.mu.Unlock()
+	if _, err := fixture.scanner.RunOnce(context.Background()); !errors.Is(err, ErrHalted) {
+		t.Fatalf("a block at the wrong position = %v, want the halt", err)
+	}
+	if finalized, safe := storedTags(t, fixture); finalized != 300 || safe != -1 {
+		t.Fatalf("the halt stored finalized %d and safe %d, want the stored 300 and no unbound safe tag", finalized, safe)
+	}
+	// The clear-halt door's own UPDATE.
+	testutil.MustExec(t, fixture.db, `UPDATE chain_sync_checkpoints SET halted_at = NULL, halt_reason = NULL,
+		last_error = NULL, updated_at = clock_timestamp() WHERE blockchain_id = ? AND halted_at IS NOT NULL`,
+		fixture.blockchainID)
+	pruned, err := smallBatches(fixture).Prune(context.Background())
+	if err != nil || pruned.Floor != 300 {
+		t.Fatalf("prune = %+v, %v; want the floor at the kept finalized tag 300", pruned, err)
+	}
+	stepOn(t, fixture, OutcomeBlock, Heads{Observed: *tagAt(701), Finalized: tagAt(301)}, blockAt(701))
+	if finalized, _ := storedTags(t, fixture); finalized != 301 {
+		t.Fatalf("finalized %d after the clear, want the next in-order tag 301", finalized)
+	}
+}
+
+// A halt with the scanner behind the finalized tag keeps none, as a step does.
+func TestAHaltBehindTheFinalizedTagKeepsNoStoredOne(t *testing.T) {
+	t.Parallel()
+	fixture := newScannerFixture(t, 4, nil)
+	storeFinalized(t, fixture, 10, 8)
+	fixture.source.mu.Lock()
+	fixture.source.blocks[11] = blockAt(12)
+	fixture.source.heads = Heads{Observed: *tagAt(2000), Finalized: tagAt(1600), ObservedAt: time.Now().UTC()}
+	fixture.source.mu.Unlock()
+	if _, err := fixture.scanner.RunOnce(context.Background()); !errors.Is(err, ErrHalted) {
+		t.Fatalf("a block at the wrong position = %v, want the halt", err)
+	}
+	if finalized, _ := storedTags(t, fixture); finalized != -1 {
+		t.Fatalf("a halt at block 11 under a finalized tag at 1600 kept finalized %d, want none", finalized)
+	}
+}
+
+// A halt on a node head below the stored finalized tag drops the tag rather than the halt.
+func TestAHaltBelowTheStoredFinalizedTagStillLands(t *testing.T) {
+	t.Parallel()
+	fixture := newScannerFixture(t, 4, nil)
+	storeFinalized(t, fixture, 700, 300)
+	fixture.source.setHeads(3, testHash(0xdead))
+	if _, err := fixture.scanner.RunOnce(context.Background()); !errors.Is(err, ErrHalted) {
+		t.Fatalf("a node reset below the checkpoint = %v, want the halt", err)
+	}
+	checkpoint := fixture.checkpoint(t)
+	if checkpoint.HaltReason == nil || *checkpoint.HaltReason != NodeHeadBelowCheckpoint ||
+		checkpoint.ObservedPosition == nil || *checkpoint.ObservedPosition != 3 || checkpoint.FinalizedPosition != nil {
+		t.Fatalf("halted %v at observed %v with finalized %v, want %s at 3 with none", checkpoint.HaltReason,
+			checkpoint.ObservedPosition, checkpoint.FinalizedPosition, NodeHeadBelowCheckpoint)
+	}
 }
 
 // A kept tag only ever names a canonical block: a rewind that orphans the stored finalized block drops it.

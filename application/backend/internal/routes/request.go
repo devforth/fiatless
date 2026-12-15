@@ -4,22 +4,48 @@ import (
 	"bytes"
 	"encoding"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"mime"
 	"net/http"
 	"reflect"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/devforth/fiatless/application/backend/internal/apperr"
 )
+
+// Text a caller names and a reader is shown. maxLength counts characters, as the spec's maxLength and a varchar column do.
+func PlainValue(value string, maxLength int) error {
+	if value == "" || value != strings.TrimSpace(value) || utf8.RuneCountInString(value) > maxLength {
+		return errors.New("value is missing, padded, or too long")
+	}
+	if !utf8.ValidString(value) {
+		return errors.New("value is not UTF-8")
+	}
+	for _, character := range value {
+		// Cf holds the bidi controls and the zero-width characters, which reorder or hide what a reader sees. A JSON
+		// decoder reads bytes that are not UTF-8 and a lone surrogate as U+FFFD, so two such values would be one.
+		if character == utf8.RuneError || unicode.In(character, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) {
+			return errors.New("value contains a control, format, separator or replacement character")
+		}
+	}
+	return nil
+}
 
 func invalidBody(cause error) error {
 	return apperr.E(apperr.Invalid, "invalid request body", cause)
 }
 
-// dst is a pointer to a pointer so JSON null leaves it nil; unknown fields are refused, never dropped.
+// dst is a pointer to a pointer so JSON null leaves it nil; unknown fields are refused, never dropped. As the merchant
+// API's bodies: JSON only, and nothing after the value.
 func DecodeJSON(r *http.Request, dst any) error {
+	if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mediaType != "application/json" {
+		return apperr.E(apperr.UnsupportedMediaType, "Content-Type must be application/json", err)
+	}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		return invalidBody(err)
@@ -27,6 +53,13 @@ func DecodeJSON(r *http.Request, dst any) error {
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(dst); err != nil {
+		return invalidBody(err)
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		if err == nil {
+			err = errors.New("unexpected trailing JSON value")
+		}
 		return invalidBody(err)
 	}
 	if err := RefuseAmbiguousMembers(body, dst); err != nil {

@@ -33,7 +33,7 @@ Considered for later releases, in no fixed order:
   tag time, with a new baseline for each major release.
 - **What other gateways offer**: Lightning, invoices and a hosted payment page, e-commerce plugins, watch-only extended
   public keys (no hot keys on the server), batch payouts, more coins (Litecoin, Dogecoin, Monero, TON, Bitcoin Cash),
-  token payments on Solana and XRPL, notifications without Prometheus, and client libraries.
+  token payments on XRPL, notifications without Prometheus, and client libraries.
 
 ## Debts in the code {#debts}
 

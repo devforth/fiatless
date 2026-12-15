@@ -124,7 +124,7 @@ func TestASecretFileThatCannotBeUsedIsNamedWithoutItsPathOrValue(t *testing.T) {
 		{name: "both set", value: "hunter2", file: writeSecretFile(t, dir, "password", "hunter2"),
 			want: "DATABASE_PASSWORD and DATABASE_PASSWORD_FILE are both set"},
 		{name: "missing", file: filepath.Join(dir, "absent"),
-			want: "DATABASE_PASSWORD_FILE names a file the api cannot read (no such file or directory)"},
+			want: "DATABASE_PASSWORD_FILE names a file fiatless cannot read (no such file or directory)"},
 		{name: "a directory", file: dir, want: "DATABASE_PASSWORD_FILE names a directory: mount the file that holds " +
 			"DATABASE_PASSWORD's value (a regular file of at most 64 KiB) at that path, or set DATABASE_PASSWORD instead"},
 		{name: "a named pipe", file: fifo, want: "DATABASE_PASSWORD_FILE names a named pipe: mount the file"},
@@ -132,7 +132,7 @@ func TestASecretFileThatCannotBeUsedIsNamedWithoutItsPathOrValue(t *testing.T) {
 		{name: "larger than 64 KiB", file: writeSecretFile(t, dir, "large", strings.Repeat("A", 64<<10+1)),
 			want: "DATABASE_PASSWORD_FILE names a file larger than 64 KiB: mount the file"},
 		{name: "unreadable", file: unreadable,
-			want: "DATABASE_PASSWORD_FILE names a file the api cannot read (permission denied)"},
+			want: "DATABASE_PASSWORD_FILE names a file fiatless cannot read (permission denied)"},
 		{name: "empty", file: writeSecretFile(t, dir, "empty", "\n\n"),
 			want: "DATABASE_PASSWORD_FILE names an empty file"},
 	} {
