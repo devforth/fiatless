@@ -16,6 +16,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/jsonrpc"
 	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/javaproto"
 	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
 	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 
@@ -36,9 +37,10 @@ const (
 	// A block's infos stay this long past the last one read or reused, served or not: a range starting lower reads the
 	// block again after a prefetch served it, and a cut read resumes past them.
 	infosKeptFor = 10 * time.Minute
-	// A hostile node's infos may each reach the client's receive limit; an honest range's weigh about its blocks, at
-	// most 19 of 2 MB.
+	// Kept as wire bytes, so this is the heap they hold: decoded, a node's empty entries hold some sixty times more.
 	infosKeptBytes = 64 << 20
+	// A prefetch's range read stops here, keeping what it got: the step's own read waits behind it no longer.
+	prefetchRangeFor = 10 * time.Second
 )
 
 // The scanner's named waits on a cheap read.
@@ -52,6 +54,8 @@ const (
 	// A block holds more listed transfers than one eth_getLogs answer lists, and its infos were refused.
 	NodeLogsTooMany = "tron_node_logs_too_many"
 )
+
+var errRangeBusy = errors.New("another read holds the Tron range: the step reads the block itself")
 
 type RangeRPC interface {
 	GetBlockRange(ctx context.Context, from, to int64) ([]*api.BlockExtention, error)
@@ -87,7 +91,7 @@ type cachedBlock struct {
 }
 
 type keptInfos struct {
-	byTxID map[string]*core.TransactionInfo
+	byTxID map[string][]byte
 	at     time.Time
 	bytes  int
 }
@@ -107,7 +111,17 @@ func (s *RPCSource) cheapBlock(ctx context.Context, position uint64, head bool) 
 	if envelope, ok := s.served(position); ok {
 		return envelope, nil
 	}
-	s.rangeMu.Lock()
+	// A prefetch never queues for the range read, so the step's own waits behind one prefetch at most.
+	if httpclient.IsBackground(ctx) {
+		if !s.rangeMu.TryLock() {
+			return scan.BlockEnvelope[Observation]{}, errRangeBusy
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, prefetchRangeFor)
+		defer cancel()
+	} else {
+		s.rangeMu.Lock()
+	}
 	defer s.rangeMu.Unlock()
 	// A read that waited here may find its block in the range the one before it read.
 	if envelope, ok := s.served(position); ok {
@@ -120,8 +134,13 @@ func (s *RPCSource) cheapBlock(ctx context.Context, position uint64, head bool) 
 	}
 	s.headsMu.Unlock()
 	envelopes, err := s.cheapRange(ctx, position, span, true)
-	if err != nil {
+	if err != nil && len(envelopes) == 0 {
 		return scan.BlockEnvelope[Observation]{}, err
+	}
+	// A cut read keeps every block it finished for the next; a whole one serves the first now.
+	kept := envelopes[1:]
+	if err != nil {
+		kept = envelopes
 	}
 	now := s.clock()
 	s.cacheMu.Lock()
@@ -130,10 +149,13 @@ func (s *RPCSource) cheapBlock(ctx context.Context, position uint64, head bool) 
 			delete(s.cached, cached)
 		}
 	}
-	for _, envelope := range envelopes[1:] {
+	for _, envelope := range kept {
 		s.cached[envelope.Position] = cachedBlock{envelope: envelope, at: now}
 	}
 	s.cacheMu.Unlock()
+	if err != nil {
+		return scan.BlockEnvelope[Observation]{}, err
+	}
 	return envelopes[0], nil
 }
 
@@ -204,6 +226,10 @@ func (s *RPCSource) cheapRange(
 	for index, block := range blocks {
 		envelope, err := s.cheapObserve(ctx, headers[index], block, watched, logged, logsReach, head)
 		if err != nil {
+			// Only a cut returns the blocks it finished: a refusal may undo them, as a logs answer that stopped short.
+			if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
+				return envelopes, err
+			}
 			return nil, err
 		}
 		envelopes = append(envelopes, envelope)
@@ -404,30 +430,59 @@ func (s *RPCSource) infoByID(
 	if hex.EncodeToString(info.GetId()) != txID {
 		return nil, fmt.Errorf("Tron block %d transaction %s %w", header.Position, txID, errInfoMissing)
 	}
-	if info.GetBlockNumber() != int64(header.Position) { //nolint:gosec // G115: cheapRange kept the range within int64
-		return nil, fmt.Errorf("Tron node placed transaction %s in block %d, and the range read lists it in block %d: "+
-			"the node answers from another fork; the scanner reads the block again", txID, info.GetBlockNumber(),
-			header.Position)
+	if info.GetBlockNumber() != int64(header.Position) || stampedElsewhere(info, header) { //nolint:gosec // G115: cheapRange kept the range within int64
+		return nil, fmt.Errorf("Tron node placed transaction %s in block %d stamped %d, and the range read lists it in "+
+			"block %d stamped %d: the node answers from another fork; the scanner reads the block again", txID,
+			info.GetBlockNumber(), info.GetBlockTimeStamp(), header.Position, header.BlockTime.UnixMilli())
 	}
+	trim(info)
 	s.keepInfo(header.Hash, txID, info)
 	return info, nil
 }
 
-// By block hash: a block of another fork at the same height holds its own. A hit keeps the block: a cut range read
-// again from its first block keeps every info it paid for, however many blocks they span.
+// java-tron stamps an info with its block's time, which two blocks of one height never share.
+func stampedElsewhere(info *core.TransactionInfo, header scan.BlockHeader) bool {
+	return info.GetBlockTimeStamp() != 0 && info.GetBlockTimeStamp() != header.BlockTime.UnixMilli()
+}
+
+// Nothing reads a call's return data or message, or an internal call that moves no TRX, and an outsider's contract
+// makes them megabytes for little energy. An emptied call keeps the index of each after it.
+func trim(info *core.TransactionInfo) {
+	info.ContractResult, info.ResMessage = nil, nil
+	for index, internal := range info.InternalTransactions {
+		if internal != nil && (internal.Rejected || !slices.ContainsFunc(internal.CallValueInfo, movesTRX)) {
+			info.InternalTransactions[index] = nil
+		}
+	}
+}
+
+func movesTRX(value *core.InternalTransaction_CallValueInfo) bool {
+	return value != nil && value.TokenId == "" && value.CallValue != 0
+}
+
+// By block hash: a block of another fork at the same height holds its own. A hit keeps the block: a cut read that
+// starts in it again keeps every info it paid for.
 func (s *RPCSource) keptInfo(blockHash, txID string) *core.TransactionInfo {
 	s.infosMu.Lock()
-	defer s.infosMu.Unlock()
 	kept := s.infos[blockHash]
-	info := kept.byTxID[txID]
-	if info != nil {
+	wire, ok := kept.byTxID[txID]
+	if ok {
 		kept.at = s.clock()
 		s.infos[blockHash] = kept
+	}
+	s.infosMu.Unlock()
+	info := &core.TransactionInfo{}
+	if !ok || proto.Unmarshal(wire, info) != nil {
+		return nil
 	}
 	return info
 }
 
 func (s *RPCSource) keepInfo(blockHash, txID string, info *core.TransactionInfo) {
+	wire, err := proto.Marshal(info)
+	if err != nil {
+		return
+	}
 	s.infosMu.Lock()
 	defer s.infosMu.Unlock()
 	now, held := s.clock(), 0
@@ -439,15 +494,15 @@ func (s *RPCSource) keepInfo(blockHash, txID string, info *core.TransactionInfo)
 		}
 	}
 	// Past the cap an info is read again rather than held.
-	size := proto.Size(info)
-	if held+size > infosKeptBytes {
+	if held+len(wire) > infosKeptBytes {
 		return
 	}
 	kept := s.infos[blockHash]
 	if kept.byTxID == nil {
-		kept.byTxID = map[string]*core.TransactionInfo{}
+		kept.byTxID = map[string][]byte{}
 	}
-	kept.byTxID[txID], kept.at, kept.bytes = info, now, kept.bytes+size
+	kept.bytes += len(wire) - len(kept.byTxID[txID])
+	kept.byTxID[txID], kept.at = wire, now
 	s.infos[blockHash] = kept
 }
 

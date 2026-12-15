@@ -12,6 +12,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/credits"
 	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/jsonrpc"
+	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
 	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 
@@ -302,9 +303,9 @@ func TestACutReadsInfosAreNeverServedForAnotherBlock(t *testing.T) {
 	}
 }
 
-// A cut range is read again from its first block: each read reuses that block's infos, so they stay kept however long
-// the range's later blocks take to pay for, and none is paid twice.
-func TestACutRangeKeepsTheInfosItReadsAgain(t *testing.T) {
+// A cut range keeps the blocks it finished, so the next read starts in the block it stopped in: each read reuses that
+// block's infos, so they stay kept however long it takes to pay for, and none is paid twice.
+func TestACutRangeServesWhatItFinishedAndKeepsTheInfosOfTheBlockItStoppedIn(t *testing.T) {
 	var later []*api.TransactionExtention
 	var laterInfos []*core.TransactionInfo
 	for seed := byte(0x41); seed < 0x45; seed++ {
@@ -320,29 +321,35 @@ func TestACutRangeKeepsTheInfosItReadsAgain(t *testing.T) {
 	source.heads = scan.Heads{Observed: scan.Head{Position: 8}}
 	now := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
 	source.clock = func() time.Time { return now }
-	// Block 7's infos are paid by the first read; the third keeps a new info more than infosKeptFor after them.
-	for _, read := range []struct {
-		left  int
-		after time.Duration
-	}{{3, 0}, {1, infosKeptFor - time.Minute}, {1, infosKeptFor - time.Minute}} {
-		now = now.Add(read.after)
-		rpc.left = read.left
-		if _, err := source.Block(context.Background(), 7); !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("a read cut after %d infos = %v", read.left, err)
+	rpc.left = 3
+	if _, err := source.Block(context.Background(), 7); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a read cut in block 8 = %v", err)
+	}
+	envelope, err := source.Block(context.Background(), 7)
+	if err != nil || len(envelope.Observations) != 2 {
+		t.Fatalf("block 7, which the cut read finished = %d observations, %v", len(envelope.Observations), err)
+	}
+	// The second read of block 8 is cut before it pays for a new info; the third keeps one more than infosKeptFor after
+	// its first.
+	for _, left := range []int{0, 1} {
+		now = now.Add(infosKeptFor - time.Minute)
+		rpc.left = left
+		if _, err := source.Block(context.Background(), 8); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("a read of block 8 cut after %d new infos = %v", left, err)
 		}
 	}
 	rpc.left = math.MaxInt
-	envelope, err := source.Block(context.Background(), 7)
-	if err != nil || len(envelope.Observations) != 2 {
-		t.Fatalf("the range read whole = %d observations in block 7, %v", len(envelope.Observations), err)
+	if envelope, err = source.Block(context.Background(), 8); err != nil || len(envelope.Observations) != 4 {
+		t.Fatalf("block 8 read whole = %d observations, %v", len(envelope.Observations), err)
 	}
 	for id, asked := range rpc.asked {
 		if asked != 1 {
 			t.Errorf("info %s asked %d times", id, asked)
 		}
 	}
-	if len(rpc.asked) != 6 {
-		t.Fatalf("%d infos asked, want the range's 6", len(rpc.asked))
+	if len(rpc.asked) != 6 || len(rpc.fakeRanges.asked) != 4 || rpc.fakeRanges.asked[1] != [2]int64{8, 9} {
+		t.Fatalf("%d infos asked over ranges %v, want the 6 over [7, 9) and then block 8's alone", len(rpc.asked),
+			rpc.fakeRanges.asked)
 	}
 }
 
@@ -363,6 +370,61 @@ func TestAnInfoPastWhatTheCacheHoldsIsReadAgain(t *testing.T) {
 	small, past := rpc.asked[hex.EncodeToString(rawHash(0x31))], rpc.asked[hex.EncodeToString(rawHash(0x32))]
 	if small != 1 || past != 2 {
 		t.Fatalf("the small info asked %d times and the one past the cap %d, want 1 and 2", small, past)
+	}
+}
+
+// A node that records the time each info call's context leaves it, -1 for none.
+type boundedRanges struct {
+	*fakeRanges
+	left []time.Duration
+}
+
+func (r *boundedRanges) GetTransactionInfoByID(ctx context.Context, id []byte) (*core.TransactionInfo, error) {
+	left := time.Duration(-1)
+	if deadline, ok := ctx.Deadline(); ok {
+		left = time.Until(deadline)
+	}
+	r.left = append(r.left, left)
+	return r.fakeRanges.GetTransactionInfoByID(ctx, id)
+}
+
+// A prefetch never queues for the range read the step's own holds, and stops its own within prefetchRangeFor, so a
+// step waits behind a prefetch no longer; the step's own read keeps its time.
+func TestAPrefetchHoldsTheRangeReadBriefly(t *testing.T) {
+	rpc := &boundedRanges{fakeRanges: &fakeRanges{reserved: map[string]bool{}, fakeTronRPC: &fakeTronRPC{
+		blocks: map[int64]*api.BlockExtention{7: testBlock(7, 7, 6, transferTransaction(t, 0x31, 0x44, 0x11, 1)),
+			8: testBlock(8, 8, 7, transferTransaction(t, 0x41, 0x44, 0x11, 1))},
+		infos: map[int64][]*core.TransactionInfo{7: {successInfo(0x31, 0)}, 8: {successInfo(0x41, 0)}}}}}
+	source := cheapSource(t, rpc, 0x11)
+	source.heads = scan.Heads{Observed: scan.Head{Position: 7}}
+	prefetch := httpclient.WithBackgroundPriority(context.Background())
+	source.rangeMu.Lock()
+	done := make(chan error, 1)
+	go func() {
+		_, err := source.Block(prefetch, 7)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		source.rangeMu.Unlock()
+		if err == nil || len(rpc.asked) != 0 {
+			t.Fatalf("a prefetch beside the step's read = %v after asking %v, want it given up at once", err, rpc.asked)
+		}
+	case <-time.After(5 * time.Second):
+		source.rangeMu.Unlock()
+		<-done
+		t.Fatal("a prefetch waited for the range read the step's own holds")
+	}
+	if _, err := source.Block(prefetch, 7); err != nil {
+		t.Fatal(err)
+	}
+	source.heads = scan.Heads{Observed: scan.Head{Position: 8}}
+	if _, err := source.Block(context.Background(), 8); err != nil {
+		t.Fatal(err)
+	}
+	if len(rpc.left) != 2 || rpc.left[0] < 0 || rpc.left[0] > prefetchRangeFor || rpc.left[1] >= 0 {
+		t.Fatalf("time left to the prefetch's info call and the step's: %v, want at most %s and none", rpc.left,
+			prefetchRangeFor)
 	}
 }
 

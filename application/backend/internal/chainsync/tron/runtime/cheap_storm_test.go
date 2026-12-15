@@ -87,12 +87,13 @@ func (n *pacedNode) GetBlockRange(ctx context.Context, from, to int64) ([]*api.B
 	return blocks, nil
 }
 
+// A copy, as the client decodes each answer afresh: the reader trims what it keeps.
 func (n *pacedNode) GetTransactionInfoByID(ctx context.Context, id []byte) (*core.TransactionInfo, error) {
 	if err := n.paid(ctx, credits.InfoByIDMethod); err != nil {
 		return nil, err
 	}
 	if info, ok := n.byID[hex.EncodeToString(id)]; ok {
-		return info, nil
+		return proto.Clone(info).(*core.TransactionInfo), nil
 	}
 	return &core.TransactionInfo{}, nil
 }
@@ -168,70 +169,69 @@ func TestACheapBlockPastWhatOneReadHoldsIsReadOverReadsThatEachAdvance(t *testin
 		{"200 over 10 blocks beside a listed token, the burst spent", 200, 10, 0, true},
 	} {
 		t.Run(shape.name+", on a virtual clock", func(t *testing.T) {
-			const first, last = 7, 16
-			clock, node, source := virtualNetwork(t, shape.dayTokens, shape.listed, func(number int64) int {
-				if offset := int(number - first); offset >= 0 && offset < shape.blocks {
-					return shape.transfers/shape.blocks + min(1, max(0, shape.transfers%shape.blocks-offset))
-				}
-				return 0
-			})
-			node.head = func() int64 { return last }
-			start, reads := clock.now, 0
-			var envelope scan.BlockEnvelope[chaintron.Observation]
-			for err := error(nil); reads == 0 || err != nil; reads++ {
-				if clock.now.Sub(start) > within {
-					t.Fatalf("not read in %s: %d reads, %d infos paid for %d transfers (last %v)", within, reads,
-						node.calls[credits.InfoByIDMethod], shape.transfers, err)
-				}
-				envelope, err = clock.run(func(ctx context.Context) (scan.BlockEnvelope[chaintron.Observation], error) {
-					if _, err := source.Heads(ctx); err != nil {
-						return scan.BlockEnvelope[chaintron.Observation]{}, err
-					}
-					return source.Block(ctx, first)
-				})
-				if err != nil && !errors.Is(err, context.DeadlineExceeded) {
-					t.Fatal(err)
-				}
-				clock.now = clock.now.Add(3 * time.Second)
-			}
-			took, observed := clock.now.Sub(start), len(envelope.Observations)
-			for position := uint64(first + 1); position <= last; position++ {
-				envelope, err := source.Block(context.Background(), position)
-				if err != nil {
-					t.Fatalf("block %d of the range read: %v", position, err)
-				}
-				observed += len(envelope.Observations)
-			}
-			t.Logf("read in %d reads over %s, %d infos paid for %d transfers, calls %v", reads, took.Round(time.Second),
-				node.calls[credits.InfoByIDMethod], shape.transfers, node.calls)
+			clock, node, source := virtualNetwork(t, shape.dayTokens, shape.listed, spread(shape.transfers, shape.blocks))
+			node.head = func() int64 { return spreadLast }
+			reads, observed, took := clock.scan(t, node, source, within)
 			if observed != shape.transfers || node.calls[credits.InfoByIDMethod] != shape.transfers {
 				t.Fatalf("%d transfers observed and %d infos paid, want each of the %d once", observed,
 					node.calls[credits.InfoByIDMethod], shape.transfers)
 			}
 			if took < infosKeptFor {
-				t.Fatalf("read in %s: the shape never outlived the infos' %s", took, infosKeptFor)
+				t.Fatalf("read in %s over %d reads: the shape never outlived the infos' %s", took, reads, infosKeptFor)
+			}
+		})
+	}
+	// An outsider's calls, each moving a unit of a listed token to the deposit address, whose infos java-tron keeps far
+	// larger than their blocks: the call's return data, or a call per loop that moves nothing. Past the kept infos'
+	// 64 MiB, a range of logs that large still goes on a block at a time.
+	for _, shape := range []struct {
+		name          string
+		calls, blocks int
+		dayTokens     float64
+		grown         func(*core.TransactionInfo)
+	}{
+		{"382 calls returning 192 KiB over 2 blocks, the day's burst spent", 382, 2, 0, returning(192 << 10)},
+		{"741 calls returning 192 KiB over 2 blocks, the day's burst left", 741, 2, 100_000, returning(192 << 10)},
+		{"230 calls of 4,000 calls moving nothing over 2 blocks, the burst spent", 230, 2, 0, calling(4_000)},
+		{"400 calls logging 256 KiB over 10 blocks, the burst spent", 400, 10, 0, logging(256 << 10)},
+	} {
+		t.Run(shape.name+", on a virtual clock", func(t *testing.T) {
+			clock, node, source := virtualNetwork(t, shape.dayTokens, true, spread(0, 1))
+			node.head = func() int64 { return spreadLast }
+			node.outsider, node.grown = spread(shape.calls, shape.blocks), shape.grown
+			_, observed, _ := clock.scan(t, node, source, 45*time.Minute)
+			if observed != shape.calls || node.calls[credits.InfoByIDMethod] != shape.calls {
+				t.Fatalf("%d calls observed and %d infos paid, want each of the %d once", observed,
+					node.calls[credits.InfoByIDMethod], shape.calls)
 			}
 		})
 	}
 	// The documented volume fits the deposit side's day with the head still read once a range, about every 30 s:
 	// 13,000 transactions where a listed token moves in every block, 10,500 where each range also reads its last block.
+	// Behind the head, after a restart or an outage, the scanner catches up within the time the docs give.
 	for _, shape := range []struct {
-		name   string
-		perDay float64
-		moves  bool
+		name    string
+		perDay  float64
+		moves   bool
+		behind  int64
+		catchUp time.Duration
 	}{
-		{"13,000 transactions a day, a listed token moving in every block", 13_000, true},
-		{"10,500 transactions a day, a listed token moving rarely", 10_500, false},
+		{"13,000 transactions a day, a listed token moving in every block", 13_000, true, 0, 0},
+		{"10,500 transactions a day, a listed token moving rarely", 10_500, false, 0, 0},
+		{"13,000 transactions a day, 2,000 blocks behind", 13_000, true, 2_000, 7 * time.Hour},
+		{"10,500 transactions a day, 2,000 blocks behind", 10_500, false, 2_000, 7 * time.Hour},
+		{"13,000 transactions a day, 12 hours behind", 13_000, true, 14_400, 46 * time.Hour},
+		{"10,500 transactions a day, 12 hours behind", 10_500, false, 14_400, 46 * time.Hour},
 	} {
 		t.Run(shape.name+", on a virtual clock", func(t *testing.T) {
 			clock, node, source := virtualNetwork(t, 0, true, nil)
 			node.moves = shape.moves
 			start := clock.now
-			node.head = func() int64 { return 1_000 + int64(clock.now.Sub(start)/(3*time.Second)) }
+			node.head = func() int64 { return 1_000 + shape.behind + int64(clock.now.Sub(start)/(3*time.Second)) }
 			node.watched = func(number int64) int {
 				return int(float64(number+1)*shape.perDay*3/86_400) - int(float64(number)*shape.perDay*3/86_400)
 			}
-			next, worst := node.head(), int64(0)
+			next, worst, caught, caughtUp := int64(1_000), int64(0), false, time.Duration(0)
 			for clock.now.Sub(start) < 48*time.Hour {
 				_, err := clock.run(func(ctx context.Context) (scan.BlockEnvelope[chaintron.Observation], error) {
 					heads, err := source.Heads(ctx)
@@ -245,11 +245,22 @@ func TestACheapBlockPastWhatOneReadHoldsIsReadOverReadsThatEachAdvance(t *testin
 				if err != nil && !errors.Is(err, context.DeadlineExceeded) {
 					t.Fatal(err)
 				}
-				worst = max(worst, node.head()-next+1)
+				lag := node.head() - next + 1
+				if !caught && lag <= chaintron.RangeBlocks+1 {
+					caught, caughtUp = true, clock.now.Sub(start)
+				}
+				if caught {
+					worst = max(worst, lag)
+				}
 				clock.now = clock.now.Add(3 * time.Second)
 			}
-			t.Logf("48 h at %.0f a day: worst %d blocks behind, %d head reads, %d ranges, calls %v", shape.perDay, worst,
+			t.Logf("48 h at %.0f a day from %d blocks behind: caught up after %s, then worst %d blocks behind, %d head "+
+				"reads, %d ranges, calls %v", shape.perDay, shape.behind, caughtUp.Round(time.Minute), worst,
 				node.calls[credits.HeadMethod], node.calls[credits.BlockRangeMethod], node.calls)
+			if !caught || shape.behind > 0 && caughtUp > shape.catchUp {
+				t.Fatalf("from %d blocks behind the scanner caught up after %s (%t), want within %s", shape.behind,
+					caughtUp, caught, shape.catchUp)
+			}
 			if worst > chaintron.RangeBlocks+1 {
 				t.Fatalf("the scanner fell %d blocks behind the head at %.0f a day: its head read less than once a range",
 					worst, shape.perDay)
@@ -282,15 +293,87 @@ func (c *virtualClock) run(
 	return read(context.Background())
 }
 
+// The spread shapes' range: the blocks between two head reads.
+const spreadFirst, spreadLast = 7, 16
+
+// total spread over the range's first blocks.
+func spread(total, blocks int) func(int64) int {
+	return func(number int64) int {
+		if offset := int(number - spreadFirst); offset >= 0 && offset < blocks {
+			return total/blocks + min(1, max(0, total%blocks-offset))
+		}
+		return 0
+	}
+}
+
+// The live scanner over the range: a run every 3 s reads on from the block the last stopped in.
+func (c *virtualClock) scan(t *testing.T, node *virtualNode, source *chaintron.RPCSource, within time.Duration) (
+	reads, observed int, took time.Duration) {
+	t.Helper()
+	start, next := c.now, uint64(spreadFirst)
+	for ; next <= spreadLast; reads++ {
+		if c.now.Sub(start) > within {
+			t.Fatalf("not read in %s: block %d after %d reads, %d infos paid", within, next, reads,
+				node.calls[credits.InfoByIDMethod])
+		}
+		_, err := c.run(func(ctx context.Context) (scan.BlockEnvelope[chaintron.Observation], error) {
+			_, err := source.Heads(ctx)
+			for err == nil && next <= spreadLast {
+				var envelope scan.BlockEnvelope[chaintron.Observation]
+				if envelope, err = source.Block(ctx, next); err == nil {
+					observed, next = observed+len(envelope.Observations), next+1
+				}
+			}
+			return scan.BlockEnvelope[chaintron.Observation]{}, err
+		})
+		if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+		c.now = c.now.Add(3 * time.Second)
+	}
+	took = c.now.Sub(start)
+	t.Logf("read in %d reads over %s, %d infos paid, calls %v", reads, took.Round(time.Second),
+		node.calls[credits.InfoByIDMethod], node.calls)
+	return reads, observed, took
+}
+
+// What java-tron keeps of an outsider's call beside its transfer: the data it returned,
+func returning(size int) func(*core.TransactionInfo) {
+	return func(info *core.TransactionInfo) { info.ContractResult = [][]byte{make([]byte, size)} }
+}
+
+// a call for each of its loop's turns that moves nothing (vm.saveInternalTx),
+func calling(turns int) func(*core.TransactionInfo) {
+	return func(info *core.TransactionInfo) {
+		for turn := range turns {
+			info.InternalTransactions = append(info.InternalTransactions, &core.InternalTransaction{
+				Hash: virtualID(0xc1, int64(turn), len(info.InternalTransactions)), CallerAddress: addressBytes(0x67),
+				TransferToAddress: addressBytes(0x68), Note: []byte("call"),
+				CallValueInfo: []*core.InternalTransaction_CallValueInfo{{}}})
+		}
+	}
+}
+
+// or the data it logged.
+func logging(size int) func(*core.TransactionInfo) {
+	return func(info *core.TransactionInfo) {
+		info.Log = append(info.Log, &core.TransactionInfo_Log{Address: addressBytes(0x67)[1:], Data: make([]byte, size)})
+	}
+}
+
 // A free plan's node on a virtual clock, each call waiting on the plan's pacer, then a 150 ms round trip. Block n holds
-// watched(n) one-sun transfers to the deposit address, and with moves a listed token's transfer between two others.
+// watched(n) one-sun transfers to the deposit address, and with moves a listed token's transfer between two others;
+// and outsider(n) calls of an outsider's contract, each moving a unit of the listed token to the deposit address, their
+// infos as grown leaves them.
 type virtualNode struct {
-	clock   *virtualClock
-	pacer   *credits.Pacer
-	head    func() int64
-	watched func(number int64) int
-	moves   bool
-	calls   map[string]int
+	clock    *virtualClock
+	pacer    *credits.Pacer
+	head     func() int64
+	watched  func(number int64) int
+	outsider func(number int64) int
+	grown    func(*core.TransactionInfo)
+	moves    bool
+	calls    map[string]int
 }
 
 const virtualToken byte = 0xaa
@@ -350,6 +433,10 @@ func (n *virtualNode) block(number int64) *api.BlockExtention {
 		txs = append(txs, contract(virtualID(0xd2, number, 0), core.Transaction_Contract_TriggerSmartContract,
 			&core.TriggerSmartContract{OwnerAddress: addressBytes(0x33), ContractAddress: addressBytes(virtualToken)}))
 	}
+	for i := range n.outsiders(number) {
+		txs = append(txs, contract(virtualID(0xd3, number, i), core.Transaction_Contract_TriggerSmartContract,
+			&core.TriggerSmartContract{OwnerAddress: addressBytes(0x66), ContractAddress: addressBytes(0x67)}))
+	}
 	var root []byte
 	if len(txs) > 0 {
 		root = hash(0x7e)
@@ -393,9 +480,26 @@ func (n *virtualNode) GetTransactionInfoByID(ctx context.Context, id []byte) (*c
 	if err := n.paid(ctx, credits.InfoByIDMethod); err != nil {
 		return nil, err
 	}
-	return &core.TransactionInfo{Id: id, BlockNumber: int64(binary.BigEndian.Uint64(id[8:16])), Fee: 266_000, //nolint:gosec // G115: virtualID's
-		Result: core.TransactionInfo_SUCESS}, nil
+	info := &core.TransactionInfo{Id: id, BlockNumber: int64(binary.BigEndian.Uint64(id[8:16])), Fee: 266_000, //nolint:gosec // G115: virtualID's
+		Result: core.TransactionInfo_SUCESS}
+	if id[0] == 0xd3 {
+		topics := [][]byte{nil, word(0x66), word(0x22)}
+		topics[0], _ = hex.DecodeString(strings.TrimPrefix(chaintron.TRC20TransferTopic, "0x"))
+		info.Log = []*core.TransactionInfo_Log{{Address: addressBytes(virtualToken)[1:], Topics: topics, Data: hash(1)}}
+		n.grown(info)
+	}
+	return info, nil
 }
+
+func (n *virtualNode) outsiders(number int64) int {
+	if n.outsider == nil {
+		return 0
+	}
+	return n.outsider(number)
+}
+
+// An address as a log's topic names it.
+func word(seed byte) []byte { return append(make([]byte, 12), addressBytes(seed)[1:]...) }
 
 func (n *virtualNode) Head(ctx context.Context) (uint64, error) {
 	if err := n.paid(ctx, credits.BlockNumberMethod); err != nil {
@@ -404,18 +508,27 @@ func (n *virtualNode) Head(ctx context.Context) (uint64, error) {
 	return uint64(n.head()), nil //nolint:gosec // G115: positive
 }
 
-// The listed token's transfers, one a block where it moves.
+// The listed token's transfers: one a block where it moves, and the outsider's calls'.
 func (n *virtualNode) Logs(ctx context.Context, from, to uint64, _ []string, _ string) ([]jsonrpc.Log, error) {
 	if err := n.paid(ctx, credits.LogsMethod); err != nil {
 		return nil, err
 	}
 	var logs []jsonrpc.Log
-	for number := int64(from); n.moves && number <= int64(to) && number <= n.head(); number++ { //nolint:gosec // G115: a range's
-		word := "0x" + strings.Repeat("0", 64)
-		logs = append(logs, jsonrpc.Log{Address: "0x" + hex.EncodeToString(addressBytes(virtualToken)[1:]),
-			Topics: []string{chaintron.TRC20TransferTopic, word, word}, Data: word,
+	transfer := func(number int64, id []byte, from, to string) jsonrpc.Log {
+		return jsonrpc.Log{Address: "0x" + hex.EncodeToString(addressBytes(virtualToken)[1:]),
+			Topics: []string{chaintron.TRC20TransferTopic, from, to}, Data: "0x" + hex.EncodeToString(hash(1)),
 			BlockNumber: fmt.Sprintf("0x%x", number), BlockHash: "0x" + hex.EncodeToString(virtualID(0xb0, number, 0)),
-			TransactionHash: "0x" + hex.EncodeToString(virtualID(0xd2, number, 0))})
+			TransactionHash: "0x" + hex.EncodeToString(id)}
+	}
+	for number := int64(from); number <= int64(to) && number <= n.head(); number++ { //nolint:gosec // G115: a range's
+		if n.moves {
+			zero := "0x" + strings.Repeat("0", 64)
+			logs = append(logs, transfer(number, virtualID(0xd2, number, 0), zero, zero))
+		}
+		for i := range n.outsiders(number) {
+			logs = append(logs, transfer(number, virtualID(0xd3, number, i), "0x"+hex.EncodeToString(word(0x66)),
+				"0x"+hex.EncodeToString(word(0x22))))
+		}
 	}
 	return logs, nil
 }

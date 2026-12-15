@@ -239,6 +239,11 @@ func (s *RPCSource) observeInfos(
 					"may have left a landed transaction out of the block; point TRON_NODE_ADDRESS at another node",
 				header.Position, header.Hash, id)}
 		}
+		if stampedElsewhere(info, header) {
+			return scan.BlockEnvelope[Observation]{}, fmt.Errorf("Tron block %d %s is stamped %d and its info for "+
+				"transaction %s %d: the node answers from another fork; the scanner reads the block again",
+				header.Position, header.Hash, header.BlockTime.UnixMilli(), id, info.GetBlockTimeStamp())
+		}
 		byTxID[id] = info
 	}
 	return s.observe(header, block, byTxID, nil, head)
