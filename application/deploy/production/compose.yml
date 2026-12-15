@@ -53,8 +53,10 @@ services:
 
   api:
     image: ${FIATLESS_IMAGE:?supply the release's fiatless image, its tag pinned by digest}
-    command:
-      - api
+    # The api is PID 1 itself: an init above it, the image's or the daemon's, would keep its seeds readable to its uid.
+    entrypoint:
+      - /app/fiatless
+    init: false
     # Secret and deployment configuration arrives as an operator-owned file
     # written by the operator's secret manager. Nothing in this repository
     # knows or defaults any of its values.

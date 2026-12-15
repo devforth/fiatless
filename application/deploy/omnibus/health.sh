@@ -5,9 +5,10 @@
 api() { wget -q -T 4 -O /dev/null "http://127.0.0.1:${PORT:-8080}/livez"; }
 console() { wget -q -T 4 -O /dev/null http://127.0.0.1:3500/admin; }
 
-# The part this container runs is the word after fiatless-start in PID 1's command line: read, never written, so a
-# read-only container needs no writable path for it.
-case $(tr '\0' '\n' </proc/1/cmdline | sed -n '/fiatless-start$/{n;p;q;}') in
+# The part this container runs is the api when /app/fiatless is PID 1 itself, as the production composition runs it,
+# else the word after fiatless-start in PID 1's command line: read, never written, so a read-only container needs no
+# writable path for it.
+case $(tr '\0' '\n' </proc/1/cmdline | sed -n '1s|^/app/fiatless$|api|p;/fiatless-start$/{n;p;q;}') in
 '') api && console ;;
 api) api ;;
 console) console ;;

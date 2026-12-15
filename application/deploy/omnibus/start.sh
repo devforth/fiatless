@@ -12,7 +12,8 @@
 #                  api or PostgreSQL stops the rest and ends the container.
 #                  Start it with --user 0: PostgreSQL runs as postgres, the api as fiatless and the console as
 #                  fiatless-console, and only this script keeps root, to start and stop them.
-#   api | console  that one service, as the production composition runs each in its own container, as fiatless
+#   api | console  that one service in a container of its own, as fiatless; the production composition runs the
+#                  console so, and the api as /app/fiatless itself, PID 1
 #   reset-database-password
 #                  a new password for the embedded database's superuser, on a stopped install's volume that lost
 #                  secrets/postgres-password: the cluster keeps the password it was made with, so no start makes a new one

@@ -58,7 +58,7 @@ the api shuts out even its own user (it is not dumpable: it leaves no core dump,
 capability to attach to it), and each secret generated on the volume belongs to the one user that reads it. The
 container's start script keeps root and every setting you pass, and whoever runs Docker on the host reaches all of
 it: real money runs the production composition, each part in a container of its own with your own PostgreSQL, or the
-one image on a host nobody else uses.
+one image on a host nobody else uses. What a host account of each part's uid reads: [The host's uids](#host-uids).
 
 ### Your own database {#external-database}
 
@@ -107,15 +107,46 @@ the translation.
 4. **Nothing is published off loopback.** Both services bind `127.0.0.1`, so nothing reaches them without your TLS
    terminator. No service shares the host's network, process or IPC namespace: `network_mode: host` would listen on
    every interface and drop the binding without a word.
-5. **Each part runs read-only, as a user of its own,** with every capability dropped and no new privileges, and the
-   image carries its own health check.
-6. **`api` is restarted when it exits.** A network left out at start is composed again once its node answers, and
+5. **Each part runs read-only, in a container of its own,** with every capability dropped and no new privileges, and
+   the image carries its own health check. The api and the console both run as uid 1000; their containers keep them
+   apart ([The host's uids](#host-uids)).
+6. **The api is PID 1, and not dumpable.** Its container runs `/app/fiatless` itself, with `init: false`, so no init,
+   the image's or one the Docker daemon adds by default, and no start script keeps a copy of its environment. Past its
+   first milliseconds no other process of its uid on the host reads its seeds or its secret files: only root and
+   whoever runs Docker do. It stops on `SIGTERM` by its own handler.
+7. **`api` is restarted when it exits.** A network left out at start is composed again once its node answers, and
    only a start composes, so the api then exits with code 75 for the restart policy. A stop drains requests for up to
    15 seconds, then waits up to 12 for running tasks, so `api` gets 30 seconds before it is killed; a translation must
    allow as long, or a payout a killed task held waits out its lease before anything retries it.
-7. **No value is written into the composition.** Every environment value and `env_file` path is one
+8. **No value is written into the composition.** Every environment value and `env_file` path is one
    `${VAR:?message}` input, and no URL in it carries a password. No file the release contract reads holds a seed
    phrase, comments included.
+
+### The host's uids {#host-uids}
+
+A container's uids are the host's own unless Docker remaps them, and a process reads the environment of any dumpable
+process of its own uid, and through `/proc` its files too, past the host's directory permissions. The image runs
+these:
+
+| uid | The one image | The production composition |
+|---|---|---|
+| 1000, `fiatless` | the api and every `fiatless` command | the api, the migrate job, every `fiatless` command and the console |
+| 1001, `fiatless-console` | the console | none |
+| 70, `postgres` | PostgreSQL | none |
+
+What a host process of each reads:
+
+- **1000**: not the api past its first milliseconds, since it is not dumpable, but each `fiatless` command while it
+  runs: one you run holds the container's whole environment, seeds included, and `fiatless migrate` the schema owner's
+  connection. In the production composition also the console: its settings and secret files, `ADMINFORTH_SECRET` and
+  its key to the api among them.
+- **1001**: the one image's console, its database password and the session secret and API key on the volume.
+- **70**: the one image's database, through its files.
+
+Give none of these uids to an account or a service on the host, or turn on Docker's user namespace remapping
+(`"userns-remap": "default"` in `/etc/docker/daemon.json`), which runs a container's uid as the start of the
+`dockremap` range in `/etc/subuid` plus that uid, which no account holds. Under remapping, make the files in the
+composition's secrets directories readable by the range's start plus 1000.
 
 ### What you supply {#what-you-supply}
 
