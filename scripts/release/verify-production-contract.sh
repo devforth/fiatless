@@ -925,13 +925,13 @@ check_rendered_secrets() {
             (($spec.env_file // []) | if type == "array" then .[] else . end |
                 if type == "object" then .path else . end |
                 select(required | not) | "services.\($service).env_file"),
-            # Only these fields: the image owns users, and every health check, entrypoint and init but those of the api,
-            # nothing is built here, and no service shares a host namespace or loosens its isolation (network_mode: host
-            # would pass ports by).
+            # Only these fields: the image owns users, and every health check, entrypoint and init but those of the api
+            # and the migrate job, nothing is built here, and no service shares a host namespace or loosens its
+            # isolation (network_mode: host would pass ports by).
             ($spec | keys[] | select(IN("depends_on", "env_file", "environment", "image", "networks", "ports",
                     "profiles", "restart", "secrets", "stop_grace_period", "read_only", "tmpfs", "cap_drop",
                     "security_opt") or ($service | IN("migrate", "admin")) and . == "command" or
-                $service == "api" and IN("entrypoint", "init", "healthcheck") | not) |
+                ($service | IN("api", "migrate")) and IN("entrypoint", "init", "healthcheck") | not) |
                 "services.\($service).\(if test("^[a-z_]+$") then . else "(an extension key)" end)"),
             # The isolation fields only tighten: a read-only root, tmpfs paths, and no new privileges.
             (select($spec | has("read_only") and .read_only != true) | "services.\($service).read_only"),
@@ -948,13 +948,16 @@ check_rendered_secrets() {
                 select(. == "migrate" or . == "up" or
                     (type == "string" and test("^-database=\\$\\{[A-Za-z_][A-Za-z0-9_]*:\\?[^}]*\\}$")) | not) |
                 "services.\($service).command"),
-            # The api is PID 1 itself and takes no word, so it is not dumpable and no init, the image or the daemon one,
-            # holds its seeds where its own uid reads them. The console runs its part alone: with no command the image
-            # runs every part, the console beside the seeds of the api.
-            (select($service == "api" and $spec.entrypoint != ["/app/fiatless"]) | "services.api.entrypoint"),
-            (select($service == "api" and $spec.init != false) | "services.api.init"),
-            # Docker runs a probe in the api container as its uid, with every seed in its environment: none runs.
-            (select($service == "api" and $spec.healthcheck != {disable: true}) | "services.api.healthcheck"),
+            # The api and the migrate job are PID 1 themselves, so neither is dumpable and no init, the image or the
+            # daemon one, holds their seeds or secret files where their own uid reads them. The api takes no word. The
+            # console runs its part alone: with no command the image runs every part, the console beside the seeds of
+            # the api.
+            (select(($service | IN("api", "migrate")) and $spec.entrypoint != ["/app/fiatless"]) |
+                "services.\($service).entrypoint"),
+            (select(($service | IN("api", "migrate")) and $spec.init != false) | "services.\($service).init"),
+            # Docker runs a probe in the container as its uid, with every secret it holds: none runs in either.
+            (select(($service | IN("api", "migrate")) and $spec.healthcheck != {disable: true}) |
+                "services.\($service).healthcheck"),
             (select($service == "admin" and $spec.command != ["console"]) | "services.admin.command")),
         ((.configs // {}) | to_entries[] | select(.value.content != null) | "configs.\(.key)"),
         # A secret is a file or directory the operator supplies: no inline content, environment or external source.
@@ -973,11 +976,11 @@ check_rendered_secrets() {
      the contract does not allow. As compose renders it, every environment value and env_file path is exactly
      one \${VAR:?message}; a service sets only image, env_file, environment, ports, depends_on, restart,
      profiles, networks, secrets, stop_grace_period, read_only: true, tmpfs, cap_drop and no-new-privileges:true,
-     so none builds an image, sets a user or a hook, or a health check, an entrypoint or init but the api's,
-     shares the host's network, process or IPC namespace, or gains a privilege or capability; the api's
-     entrypoint is /app/fiatless alone, with no command and init: false, so the api is PID 1, and its health
-     check is disable: true alone, so no probe runs beside its seeds; the admin's
-     command is console,
+     so none builds an image, sets a user or a hook, or a health check, an entrypoint or init but the api's
+     and migrate's, shares the host's network, process or IPC namespace, or gains a privilege or capability;
+     the api's and migrate's entrypoint is /app/fiatless alone, with init: false, so each is PID 1, and their
+     health check is disable: true alone, so no probe runs beside their seeds or secret files; the api takes
+     no command, the admin's command is console,
      and migrate's is migrate, -database=\${VAR:?message} and up; a
      service's secret mounts at /run/secrets/<name>, and each secret is a
      file: \${VAR:?message} with no content, environment or external source; no config carries inline content;
@@ -986,7 +989,7 @@ check_rendered_secrets() {
 $(printf '%s\n' "$found" | sed 's/^/     /')"
     fi
 
-    note PC9 "every service takes its values through required inputs and sets only the fields the contract allows, as docker compose renders them, and the api runs as PID 1 with no probe" "$entered"
+    note PC9 "every service takes its values through required inputs and sets only the fields the contract allows, as docker compose renders them, and the api and the migrate job run as PID 1 with no probe" "$entered"
 }
 
 # ---------------------------------------------------------------------------
@@ -1435,7 +1438,7 @@ self_test() {
         "PC9|an environment entry carries a value as its name|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    environment: [ \"hunter2 words\" ]\n&|' application/deploy/production/compose.yml"
         "PC9|a secret hides behind an explicit key|grep -q '^      CONSOLE_CSP_REPORT_ONLY:' application/deploy/production/compose.yml && sed -i 's|^      CONSOLE_CSP_REPORT_ONLY:|      ? ETHEREUM_WALLET_MNEMONIC\n      : hunter2\n&|' application/deploy/production/compose.yml"
         "PC9|a secret is merged in from an anchor|grep -q '^name: fiatless\$' application/deploy/production/compose.yml && grep -q '^      CONSOLE_CSP_REPORT_ONLY:' application/deploy/production/compose.yml && sed -i -e 's|^name: fiatless\$|&\nx-env: \&env { ETHEREUM_WALLET_MNEMONIC: hunter2 }|' -e 's|^      CONSOLE_CSP_REPORT_ONLY:|      <<: *env\n&|' application/deploy/production/compose.yml"
-        "PC9|the api's entrypoint sets a secret|grep -q '^      - /app/fiatless\$' application/deploy/production/compose.yml && sed -i 's|^      - /app/fiatless\$|      - /bin/sh\n      - -c\n      - ETHEREUM_WALLET_MNEMONIC=hunter2 exec /app/fiatless|' application/deploy/production/compose.yml"
+        "PC9|the api's entrypoint sets a secret|sed -n '/^  api:\$/,/^  admin:\$/p' application/deploy/production/compose.yml | grep -q '^      - /app/fiatless\$' && sed -i '/^  api:\$/,/^  admin:\$/s|^      - /app/fiatless\$|      - /bin/sh\n      - -c\n      - ETHEREUM_WALLET_MNEMONIC=hunter2 exec /app/fiatless|' application/deploy/production/compose.yml"
         "PC9|an env_file path is merged in from an anchor|printf 'PORT=8080\n' > application/deploy/api.settings && grep -q '^name: fiatless\$' application/deploy/production/compose.yml && grep -q '^  migrate:\$' application/deploy/production/compose.yml && sed -i -e 's|^name: fiatless\$|&\nx-files: \&files { env_file: ../api.settings }|' -e 's|^  migrate:\$|&\n    <<: *files|' application/deploy/production/compose.yml"
         "PC9|a config carries inline content|test -f application/deploy/production/compose.yml && printf 'configs:\n  seed:\n    content: hunter2\n' >> application/deploy/production/compose.yml"
         "PC9|a service's secret is mounted over a file the image owns|grep -q '^      - fiatless_api\$' application/deploy/production/compose.yml && sed -i 's|^      - fiatless_api\$|      - source: fiatless_api\n        target: /app/fiatless|' application/deploy/production/compose.yml"
@@ -1443,20 +1446,25 @@ self_test() {
         "PC9|a secret takes its value from the composition's environment|grep -q '^    file: \${FIATLESS_API_SECRETS_DIR:?' application/deploy/production/compose.yml && sed -i 's|^    file: \${FIATLESS_API_SECRETS_DIR:?[^}]*}\$|    environment: ETHEREUM_WALLET_MNEMONIC|' application/deploy/production/compose.yml"
         "PC9|a secret's file is a literal path|grep -q '^    file: \${FIATLESS_ADMIN_SECRETS_DIR:?' application/deploy/production/compose.yml && sed -i 's|^    file: \${FIATLESS_ADMIN_SECRETS_DIR:?[^}]*}\$|    file: ../hunter2-secrets|' application/deploy/production/compose.yml"
         "PC9|a secret comes from outside the composition|grep -q '^    file: \${FIATLESS_MIGRATE_SECRETS_DIR:?' application/deploy/production/compose.yml && sed -i 's|^    file: \${FIATLESS_MIGRATE_SECRETS_DIR:?[^}]*}\$|    external: true|' application/deploy/production/compose.yml"
-        "PC9|the api's command splits a secret's name|grep -q '^      - /app/fiatless\$' application/deploy/production/compose.yml && sed -i 's|^      - /app/fiatless\$|&\n    command:\n      - export ETHEREUM_WALLET_MNEMONI\\\\C=hunter2|' application/deploy/production/compose.yml"
-        "PC9|the api runs every part of the image, the console beside its seeds|grep -q '^      - /app/fiatless\$' application/deploy/production/compose.yml && sed -i '/^    entrypoint:\$/{N;/\n      - \/app\/fiatless\$/d}' application/deploy/production/compose.yml"
-        "PC9|the api starts under the image's init again, which keeps its seeds where its own uid reads them|grep -q '^      - /app/fiatless\$' application/deploy/production/compose.yml && sed -i -z 's|    entrypoint:\n      - /app/fiatless\n|    command:\n      - api\n|' application/deploy/production/compose.yml && grep -q '^      - api\$' application/deploy/production/compose.yml"
+        "PC9|the api's command splits a secret's name|sed -n '/^  api:\$/,/^  admin:\$/p' application/deploy/production/compose.yml | grep -q '^      - /app/fiatless\$' && sed -i '/^  api:\$/,/^  admin:\$/s|^      - /app/fiatless\$|&\n    command:\n      - export ETHEREUM_WALLET_MNEMONI\\\\C=hunter2|' application/deploy/production/compose.yml"
+        "PC9|the api runs every part of the image, the console beside its seeds|sed -n '/^  api:\$/,/^  admin:\$/p' application/deploy/production/compose.yml | grep -q '^      - /app/fiatless\$' && sed -i '/^  api:\$/,/^  admin:\$/{/^    entrypoint:\$/{N;/\n      - \/app\/fiatless\$/d}}' application/deploy/production/compose.yml"
+        "PC9|the api starts under the image's init again, which keeps its seeds where its own uid reads them|sed -n '/^  api:\$/,/^  admin:\$/p' application/deploy/production/compose.yml | grep -q '^      - /app/fiatless\$' && sed -i '/^  api:\$/,/^  admin:\$/{/^    entrypoint:\$/{N;s|^    entrypoint:\n      - /app/fiatless\$|    command:\n      - api|}}' application/deploy/production/compose.yml && grep -q '^      - api\$' application/deploy/production/compose.yml"
+        "PC9|the migrate job runs under the image's init and start script again, which open its secret files to its uid|sed -n '/^  migrate:\$/,/^  api:\$/p' application/deploy/production/compose.yml | grep -q '^      - /app/fiatless\$' && sed -i '/^  migrate:\$/,/^  api:\$/{/^    entrypoint:\$/{N;/\n      - \/app\/fiatless\$/d}}' application/deploy/production/compose.yml"
+        "PC9|the migrate job's entrypoint is a shell|sed -n '/^  migrate:\$/,/^  api:\$/p' application/deploy/production/compose.yml | grep -q '^      - /app/fiatless\$' && sed -i '/^  migrate:\$/,/^  api:\$/s|^      - /app/fiatless\$|      - /bin/sh\n      - -c\n      - exec /app/fiatless \"\$\$@\"|' application/deploy/production/compose.yml"
         "PC9|the console runs the api's binary|grep -q '^  admin:\$' application/deploy/production/compose.yml && sed -i 's|^  admin:\$|&\n    entrypoint:\n      - /app/fiatless|' application/deploy/production/compose.yml"
         "PC9|the console runs the schema owner's migration|grep -q '^      - console\$' application/deploy/production/compose.yml && sed -i 's|^      - console\$|      - migrate|' application/deploy/production/compose.yml"
-        "PC9|the api's entrypoint takes a word of its own|grep -q '^      - /app/fiatless\$' application/deploy/production/compose.yml && sed -i 's|^      - /app/fiatless\$|&\n      - hunter2|' application/deploy/production/compose.yml"
-        "PC9|the api runs under Docker's init, which keeps its seeds where its own uid reads them|grep -q '^    init: false\$' application/deploy/production/compose.yml && sed -i 's|^    init: false\$|    init: true|' application/deploy/production/compose.yml"
-        "PC9|the api leaves its init to the daemon's default|grep -q '^    init: false\$' application/deploy/production/compose.yml && sed -i '/^    init: false\$/d' application/deploy/production/compose.yml"
+        "PC9|the api's entrypoint takes a word of its own|sed -n '/^  api:\$/,/^  admin:\$/p' application/deploy/production/compose.yml | grep -q '^      - /app/fiatless\$' && sed -i '/^  api:\$/,/^  admin:\$/s|^      - /app/fiatless\$|&\n      - hunter2|' application/deploy/production/compose.yml"
+        "PC9|the api runs under Docker's init, which keeps its seeds where its own uid reads them|sed -n '/^  api:\$/,/^  admin:\$/p' application/deploy/production/compose.yml | grep -q '^    init: false\$' && sed -i '/^  api:\$/,/^  admin:\$/s|^    init: false\$|    init: true|' application/deploy/production/compose.yml"
+        "PC9|the api leaves its init to the daemon's default|sed -n '/^  api:\$/,/^  admin:\$/p' application/deploy/production/compose.yml | grep -q '^    init: false\$' && sed -i '/^  api:\$/,/^  admin:\$/{/^    init: false\$/d}' application/deploy/production/compose.yml"
+        "PC9|the migrate job runs under Docker's init, which keeps its secret files where its own uid reads them|sed -n '/^  migrate:\$/,/^  api:\$/p' application/deploy/production/compose.yml | grep -q '^    init: false\$' && sed -i '/^  migrate:\$/,/^  api:\$/s|^    init: false\$|    init: true|' application/deploy/production/compose.yml"
+        "PC9|the migrate job leaves its init to the daemon's default|sed -n '/^  migrate:\$/,/^  api:\$/p' application/deploy/production/compose.yml | grep -q '^    init: false\$' && sed -i '/^  migrate:\$/,/^  api:\$/{/^    init: false\$/d}' application/deploy/production/compose.yml"
         "PC9|the console sets an init of its own|grep -q '^  admin:\$' application/deploy/production/compose.yml && sed -i 's|^  admin:\$|&\n    init: true|' application/deploy/production/compose.yml"
         "PC9|a start hook runs in the api|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    post_start:\n      - command: [\"/bin/sh\", \"-c\", \"echo hunter2 > /tmp/seed\"]\n&|' application/deploy/production/compose.yml"
         "PC9|a stop hook runs in the api|grep -q '^    ports:\$' application/deploy/production/compose.yml && sed -i '0,/^    ports:\$/s||    pre_stop:\n      - command: [\"/bin/sh\", \"-c\", \"echo hunter2 > /tmp/seed\"]\n&|' application/deploy/production/compose.yml"
-        "PC9|the api declares its own health check|grep -q '^      disable: true\$' application/deploy/production/compose.yml && sed -i 's|^      disable: true\$|      test: [\"CMD-SHELL\", \"echo hunter2 > /tmp/seed\"]|' application/deploy/production/compose.yml"
-        "PC9|the api runs the image's probe again, an exec that holds every seed|grep -q '^      disable: true\$' application/deploy/production/compose.yml && sed -i '/^    healthcheck:\$/,/^      disable: true\$/d' application/deploy/production/compose.yml && ! grep -q healthcheck application/deploy/production/compose.yml"
-        "PC9|the api's probe is off and names a test beside it|grep -q '^      disable: true\$' application/deploy/production/compose.yml && sed -i 's|^      disable: true\$|&\n      test: [\"CMD\", \"/usr/local/bin/fiatless-health\"]|' application/deploy/production/compose.yml"
+        "PC9|the api declares its own health check|sed -n '/^  api:\$/,/^  admin:\$/p' application/deploy/production/compose.yml | grep -q '^      disable: true\$' && sed -i '/^  api:\$/,/^  admin:\$/s|^      disable: true\$|      test: [\"CMD-SHELL\", \"echo hunter2 > /tmp/seed\"]|' application/deploy/production/compose.yml"
+        "PC9|the api runs the image's probe again, an exec that holds every seed|sed -n '/^  api:\$/,/^  admin:\$/p' application/deploy/production/compose.yml | grep -q '^      disable: true\$' && sed -i '/^  api:\$/,/^  admin:\$/{/^    healthcheck:\$/,/^      disable: true\$/d}' application/deploy/production/compose.yml && ! sed -n '/^  api:\$/,/^  admin:\$/p' application/deploy/production/compose.yml | grep -q healthcheck"
+        "PC9|the api's probe is off and names a test beside it|sed -n '/^  api:\$/,/^  admin:\$/p' application/deploy/production/compose.yml | grep -q '^      disable: true\$' && sed -i '/^  api:\$/,/^  admin:\$/s|^      disable: true\$|&\n      test: [\"CMD\", \"/usr/local/bin/fiatless-health\"]|' application/deploy/production/compose.yml"
+        "PC9|the migrate job runs the image's probe, an exec beside its secret files|sed -n '/^  migrate:\$/,/^  api:\$/p' application/deploy/production/compose.yml | grep -q '^      disable: true\$' && sed -i '/^  migrate:\$/,/^  api:\$/{/^    healthcheck:\$/,/^      disable: true\$/d}' application/deploy/production/compose.yml && ! sed -n '/^  migrate:\$/,/^  api:\$/p' application/deploy/production/compose.yml | grep -q healthcheck"
         "PC9|the console turns its probe off|grep -q '^  admin:\$' application/deploy/production/compose.yml && sed -i 's|^  admin:\$|&\n    healthcheck:\n      disable: true|' application/deploy/production/compose.yml"
         "PC9|a flow service builds an image|grep -q '^  api:\$' application/deploy/production/compose.yml && sed -i 's|^  api:\$|  seedsvc: { image: busybox, build: { context: ., args: { ETHEREUM_WALLET_MNEMONIC: hunter2 } } }\n&|' application/deploy/production/compose.yml"
         "PC9|an anchored build bakes a seed inline|grep -q '^name: fiatless\$' application/deploy/production/compose.yml && grep -q '^  api:\$' application/deploy/production/compose.yml && sed -i -e 's|^name: fiatless\$|&\nx-b: \&b { build: { context: ., dockerfile_inline: \"FROM busybox\\\\nENV ETHEREUM_WALLET_MNEMONIC=hunter2\" } }|' -e 's|^  api:\$|&\n    <<: *b|' application/deploy/production/compose.yml"

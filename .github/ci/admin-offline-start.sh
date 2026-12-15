@@ -3,8 +3,8 @@
 # admin-offline-start.sh <fiatless image> [docker run options...] — the image's console starts with no network but its
 # database's loopback, under the production composition's read_only, tmpfs, cap_drop and security_opt, on testnet, on
 # mainnet and with the assistant, each under the one admission rule, and must turn healthy. Its SPA ships built, so a
-# start that would run npm refuses instead. The options go to every console run. The same image's fiatless migrate
-# builds the schema, and its api, started as the composition starts it, with no probe, must answer /livez, keep every
+# start that would run npm refuses instead. The options go to every console run. The same image's migrate job, run as
+# the composition runs it, builds the schema, and its api, started so too, with no probe, must answer /livez, keep every
 # process in its container, a command run there included, from a host process of its own uid, and stop on SIGTERM.
 set -euo pipefail
 
@@ -72,7 +72,10 @@ docker cp "$root/application/deploy/bootstrap-db-roles.sh" "$run-pg:/tmp/bootstr
 docker exec -e FIATLESS_ALLOW_LOCAL_ROLE_BOOTSTRAP=true -e FIATLESS_SCHEMA_OWNER_PASSWORD="$password" \
     -e FIATLESS_RUNTIME_PASSWORD="$password" -e FIATLESS_ADMIN_PASSWORD="$password" -e POSTGRES_DB=fiatless \
     -e PGHOST=127.0.0.1 -e PGUSER=bootstrap -e PGPASSWORD="$password" "$run-pg" sh /tmp/bootstrap.sh >/dev/null
-docker run --rm --network "container:$run-pg" -v "$work/secrets:/run/secrets/fiatless_migrate:ro" "$image" migrate \
+# The migrate job as the composition runs it, with this run's database in place of the fixture's.
+isolation migrate migrate_flags migrate_words
+docker run --rm --network "container:$run-pg" "${migrate_flags[@]}" -v "$work/secrets:/run/secrets/fiatless_migrate:ro" \
+    "$image" migrate \
     -database="postgres://fiatless_schema_owner:$password@localhost:5432/fiatless?sslmode=verify-full&sslrootcert=/run/secrets/fiatless_migrate/database-ca.pem" \
     up >/dev/null
 

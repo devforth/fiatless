@@ -100,7 +100,8 @@ the translation.
 
 1. **Migration is a job, not a start step.** Two api replicas starting at once would otherwise race the migration, and
    a failed migration would show as a crash-looping api instead of a failed job with output. `api` and `admin` wait
-   for the `migrate` job to complete.
+   for the `migrate` job to complete. The job runs `/app/fiatless` itself, as the api does (6): no init, start script
+   or health check holds its secrets directory, the schema owner's passfile among them, where its uid reads it.
 2. **No image is built at deploy time.** The image arrives as a digest-pinned input.
 3. **No value has a default.** Every input is `${VAR:?...}`: a missing one fails `docker compose config --quiet`
    before anything starts. A default is how a test credential reaches production.
@@ -108,8 +109,8 @@ the translation.
    terminator. No service shares the host's network, process or IPC namespace: `network_mode: host` would listen on
    every interface and drop the binding without a word.
 5. **Each part runs read-only, in a container of its own,** with every capability dropped and no new privileges. The
-   console keeps the image's health check; the api runs none (6). The api and the console both run as uid 1000; their
-   containers keep them apart ([The host's uids](#host-uids)).
+   console keeps the image's health check; the api and the migrate job run none (1, 6). The api and the console both
+   run as uid 1000; their containers keep them apart ([The host's uids](#host-uids)).
 6. **The api is PID 1, not dumpable, and alone in its container.** Its container runs `/app/fiatless` itself, with
    `init: false`, so no init, the image's or one the Docker daemon adds by default, and no start script keeps a copy
    of its environment, and with `healthcheck: disable: true`: Docker runs a health check as a process in the
@@ -146,10 +147,9 @@ What a host process of each reads:
 - **1000**: not the api, nor any `fiatless` command, the migration included: each starts a binary its uid may not
   read, with no capability (in the one image it drops them when it leaves root), so none is dumpable. Nothing else in
   the one image, whose health check runs as root. In the production composition, the console: its settings and secret
-  files, `ADMINFORTH_SECRET` and its key to the api among them; the migrate job while it runs, through the image's init
-  and start script above `fiatless migrate`, which open the job's secrets directory, the schema owner's passfile among
-  them; and anything you run in the api's container but `/app/fiatless`, which holds the api's whole environment,
-  seeds included, while it runs.
+  files, `ADMINFORTH_SECRET` and its key to the api among them; and anything you run in the api's or the migrate job's
+  container but `/app/fiatless`, which holds that container's settings and secret files, the api's seeds or the schema
+  owner's passfile, while it runs.
 - **1001**: the one image's console, its database password and the session secret and API key on the volume.
 - **70**: the one image's database, through its files.
 

@@ -36,6 +36,12 @@ services:
   # leaves a newer schema as it is.
   migrate:
     image: ${FIATLESS_IMAGE:?supply the release's fiatless image, its tag pinned by digest}
+    # As the api: /app/fiatless is PID 1, with no init, start script or probe to open its secrets to its uid.
+    entrypoint:
+      - /app/fiatless
+    init: false
+    healthcheck:
+      disable: true
     command:
       - migrate
       # docker inspect shows this DSN: keep its password in a passfile (production.env.reference).
