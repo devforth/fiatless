@@ -107,6 +107,12 @@ install each need their own permission, such as `custom:blockchains.configure` (
 what each role holds. Every change of a role, an account or a door is in the Audit log with the person and the
 reason.
 
+A list of linked records to choose from, a filter's or a form's, shows them only to a role that may list them.
+Networks, coins and chain families also show to a role that holds `custom:reference.read`. So a role that invites or
+edits accounts needs `admin_roles:list` to choose a role, and a choice of payouts lists payouts only, never sweeps or
+gas top-ups. A linked record's label, such as the asker's email on an assistant session or the customer id on a
+deposit gap, shows to any role that may read the row that links to it.
+
 Whatever the role, one read of a list returns at most 1000 rows, and its filters take at most 1000 values and 16384
 characters in all. The console's own pages stay well below that; a larger read, from a script or the assistant, is
 refused with the bound named, so read page by page.

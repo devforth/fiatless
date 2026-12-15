@@ -18,6 +18,8 @@ run send it ([Who is told](../security/index.md#notifications)).
 | `GET /api/v1/admin/metrics` | Every metric, in Prometheus's text format, read from the database at most once every 5 seconds. When any part of it cannot be read, the whole scrape answers 503 `# metrics unavailable` rather than a partial one, which would read a missing backlog as none, and the api logs `the metrics scrape failed` with the reason. | `admin:metrics` |
 
 The image's own health check asks `/livez`: a network left out keeps the container healthy and `/readyz` degraded.
+The production composition's api runs none: watch its `/livez` from your TLS terminator or Prometheus
+([What it guarantees](../install/deploy.md#guarantees)).
 
 The api logs one JSON object per line to its standard output, and a refusal at start as one plain line to its
 standard error; the console and the image's start write plain lines. An error names a node by its host, never by its

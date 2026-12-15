@@ -26,7 +26,7 @@ What the image runs is chosen by its command:
 | Command | Runs |
 |---|---|
 | none | Everything: PostgreSQL on the volume, `fiatless migrate`, the api and the console ([The one image](deploy.md#one-image)) |
-| `api` | The api alone, as the production composition runs it |
+| `api` | The api alone, under the image's start script (the production composition runs `/app/fiatless` itself, with no command) |
 | `console` | The console alone |
 | `reset-database-password` | A new password for the image's own database's superuser, on a stopped install's volume that lost it ([Change a secret](../connect/secrets.md#rotate)) |
 | `migrate ...` or any other `fiatless` command | That command ([Run a command](deploy.md#commands)) |
