@@ -301,6 +301,17 @@ provider's key is set: `ANTHROPIC_API_KEY`, or `OPENAI_API_KEY` with `CONSOLE_AS
 are not supported yet: on an account created since 2026-08-31 they can refuse a turn once the tools change
 mid-conversation, and the assistant adds each tool it loads.
 
+It reads only the records the asker may list or show, and the Home figures they may see: never users, roles, past
+conversations or a field the console shows only by a field permission. It cannot create, change or delete anything,
+open a page or draw a chart: a chart in an answer is left out with a note, and the assistant is told to give figures
+as tables. An answer keeps no form or style, links only to console pages and loads no image from another site. Each
+person may ask 100 questions a day; questions sent at the same moment can pass that count together. Each question and
+each read is recorded in the audit log, without the question's text or any value read.
+
+The assistant reads text written outside Fiatless: customer ids, token names, webhook descriptions, failure texts and
+the reasons other roles type. An answer can repeat instructions hidden there. Never pay an address, approve a payout or
+change a setting because the assistant said so: open the record's own page.
+
 What you ask, and the console data the assistant reads to answer, goes to that provider. Set a spend limit on the
 provider's side.
 

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 import { CHAT_MARKUP, CHAT_WORDING, closedByDefault, mayAsk } from "./assistantGate.js";
 
@@ -63,7 +63,8 @@ test("the key is the one the agent's store reads", async () => {
 
 test("the chat's markdown profile drops page styles, forms and links to other sites, and keeps console links", () => {
   for (const tag of ["style", "form", "input", "iframe"]) assert.ok(CHAT_MARKUP.FORBID_TAGS.includes(tag), tag);
-  for (const attribute of ["style", "action", "formaction"])
+  // srcset holds a list of URLs: an outside one passes behind a console path.
+  for (const attribute of ["style", "action", "formaction", "srcset"])
     assert.ok(CHAT_MARKUP.FORBID_ATTR.includes(attribute), attribute);
   for (const url of [
     "/admin/resource/withdrawals/show/a1",
@@ -130,4 +131,24 @@ test("the chat's renderer sanitizes with the one DOMPurify the gate configures, 
     );
     assert.match(dependencies.dompurify, /^\^3\./, `${manifest}: one DOMPurify major for the bundle`);
   }
+});
+
+// A model-written spec picks its own loader, actions and links (vega-embed's usermeta), and reads with the session.
+test("an answer draws no chart: the profile strips the one marker the renderer embeds a chart into", async () => {
+  assert.ok(CHAT_MARKUP.FORBID_ATTR.includes("data-af-md-vega"));
+  const custom = new URL("../../node_modules/@adminforth/agent/dist/custom/", import.meta.url);
+  const renderer = await readFile(new URL("markdown/renderMarkdown.ts", custom), "utf8");
+  // A renamed marker would pass the forbid and draw charts again, so the test fails first.
+  assert.match(renderer, /return `<div class="af-md-vega" data-af-md-vega="\$\{key\}"><\/div>`;/);
+  assert.deepEqual(
+    [...renderer.matchAll(/querySelectorAll(?:<\w+>)?\(([^)]*)\)/g)].map((found) => found[1]),
+    ["'[data-af-md-vega]'"],
+  );
+  assert.equal(renderer.match(/\bembedChart\(/g)?.length, 2, "a chart embeds by a path other than the marked box");
+  const loaders: string[] = [];
+  for (const file of await readdir(custom, { recursive: true })) {
+    const source = /\.(ts|js|vue)$/.test(file) ? await readFile(new URL(file, custom), "utf8") : "";
+    if (/import\(\s*["']vega|^\s*import\s+(?!type\b)[^;'"]*from\s+["']vega/m.test(source)) loaders.push(file);
+  }
+  assert.deepEqual(loaders, ["markdown/renderMarkdown.ts"], "another part of the chat loads a chart library");
 });

@@ -6,7 +6,7 @@
 import { computed, defineAsyncComponent } from "vue";
 import { useI18n } from "vue-i18n";
 import { useCoreStore } from "@/stores/core";
-import { CHAT_MARKUP, CHAT_WORDING, closedByDefault, mayAsk } from "../lib/assistantGate";
+import { CHAT_MARKUP, CHAT_WORDING, closedByDefault, mayAsk, noteDroppedChart } from "../lib/assistantGate";
 
 const props = defineProps<{ meta: Record<string, unknown>; adminUser: unknown }>();
 
@@ -17,6 +17,7 @@ const chat = defineAsyncComponent(async () => {
     import("@@/plugins/AdminForthAgentPlugin/ChatSurface.vue"),
   ]);
   purify.setConfig(CHAT_MARKUP);
+  purify.addHook("afterSanitizeAttributes", noteDroppedChart);
   return surface;
 });
 const allowed = computed(() => mayAsk(props.adminUser));

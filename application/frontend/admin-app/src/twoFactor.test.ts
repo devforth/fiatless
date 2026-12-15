@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
+import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import test from "node:test";
+import test, { after } from "node:test";
 import express from "express";
 import AdminForth, { AdminForthBaseConnector, AdminForthDataTypes } from "adminforth";
 import type { AdminForthResource, AdminForthResourceColumn, IAdminForthAndOrFilter, IAdminForthSort } from "adminforth";
@@ -241,6 +242,8 @@ class MemoryConnector extends AdminForthBaseConnector {
     sort: IAdminForthSort[];
     filters: IAdminForthAndOrFilter;
   }) {
+    // As PostgreSQL refuses a NUL in text.
+    if (JSON.stringify(filters).includes("\\u0000")) throw new Error('invalid byte sequence for encoding "UTF8": 0x00');
     const found = rowsOf(resource.table).filter((row) => matches(row, filters, resource.table));
     for (const { field, direction } of [...(sort ?? [])].reverse()) {
       found.sort(
@@ -864,26 +867,36 @@ test("passwords: a name no account has costs one password check, as a wrong pass
   assert.equal(checked.mock.callCount(), 0, "a real account's wrong password paid for a second check");
 });
 
+// As index.ts serves the console: its JSON parser, AdminForth's server around every route, then its failure answer.
+// One server for the file, as serve() registers every route again.
+let server: Server | null = null;
+after(() => server?.close());
+async function post(path: string, body: string, headers: Record<string, string> = {}): Promise<[number, any]> {
+  if (!server) {
+    const [{ admin }, { answerFailures, parseJsonBodies }] = await Promise.all([harness(), import("./index.js")]);
+    const app = express();
+    parseJsonBodies(app);
+    admin.express.serve(app);
+    answerFailures(app);
+    server = app.listen(0, "127.0.0.1");
+    await once(server, "listening");
+  }
+  const reply = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/admin/adminapi/v1${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...headers },
+    body,
+  });
+  const text = await reply.text();
+  return [reply.status, reply.headers.get("content-type")?.startsWith("application/json") ? JSON.parse(text) : text];
+}
+const postLogin = (body: string, headers: Record<string, string> = {}) => post("/login", body, headers);
+
+// undefined leaves the field out.
+const login = (username: unknown, password: unknown, address: string) =>
+  postLogin(JSON.stringify({ username, password, rememberMe: false }), from(address));
+
 // The hash threw on such a password for real names only; AdminForth's server now refuses it first, so this uses it.
-test("passwords: a name or password that is not text gets one answer for any name, and costs no try", async (t) => {
-  const { admin } = await harness();
-  // As index.ts serves the console: its JSON parser, then AdminForth's server around every route.
-  const app = express();
-  app.use(express.json());
-  admin.express.serve(app);
-  const server = app.listen(0, "127.0.0.1");
-  t.after(() => server.close());
-  await once(server, "listening");
-  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/admin/adminapi/v1/login`;
-  // undefined leaves the field out.
-  const login = async (username: unknown, password: unknown, address: string) => {
-    const reply = await fetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json", ...from(address) },
-      body: JSON.stringify({ username, password, rememberMe: false }),
-    });
-    return [reply.status, await reply.json()];
-  };
+test("passwords: a name or password that is not text gets one answer for any name, and costs no try", async () => {
   const user = await account("operator");
   const nobody = `nobody-${randomUUID().slice(0, 8)}@example.com`;
   // Text reaches the lookup on this server.
@@ -918,6 +931,68 @@ test("passwords: a name or password that is not text gets one answer for any nam
   for (let failure = 1; failure <= 5; failure += 1) await login(user.email, { $ne: "" }, "8.8.6.1");
   const [status, body] = await login(user.email, PASSWORD, "8.8.6.1");
   assert.deepEqual([status, body.redirectTo], [200, "/confirm2fa"]);
+});
+
+// A NUL used to reach PostgreSQL, whose refusal answered 500 and logged the driver's error.
+test("passwords: a name holding a control character gets the wrong-password answer for any name, with no lookup", async (t) => {
+  const user = await account("operator");
+  const nobody = `nobody-${randomUUID().slice(0, 8)}@example.com`;
+  const checked = t.mock.method(AdminForth.Utils, "verifyPassword");
+  let at = 0;
+  for (const control of ["\u0000", "\u001b[2K", "\n", "\u007f", "\u009b"]) {
+    const known = await login(`${user.email}${control}`, PASSWORD, `8.8.7.${(at += 1)}`);
+    assert.deepEqual(known, [401, { error: "Invalid username or password" }], JSON.stringify(control));
+    assert.deepEqual(
+      await login(`${nobody}${control}`, PASSWORD, `8.8.7.${(at += 1)}`),
+      known,
+      JSON.stringify(control),
+    );
+  }
+  assert.equal(checked.mock.callCount(), 0, "a name holding a control character was looked up");
+});
+
+test("a body that is not JSON answers 400, one over the limit 413, and nothing of either reaches the log", async (t) => {
+  const printed = (["log", "error", "warn", "info"] as const).map((level) => t.mock.method(console, level, () => {}));
+  const typed = `Typed-Password-${randomUUID().slice(0, 8)}`;
+  for (const body of [
+    `{"username":"owner@example.com","password":"${typed}"`,
+    `\u001b[2K\u001b[1A\u001b[31m${typed}`,
+    `x\n2026-12-15T22:00:00Z INFO ${typed}`,
+  ]) {
+    assert.deepEqual(await postLogin(body), [400, { error: "The request body is not valid JSON." }], body);
+  }
+  assert.deepEqual(await postLogin(JSON.stringify({ username: "owner@example.com", password: typed.repeat(9_000) })), [
+    413,
+    { error: "The request body is too large." },
+  ]);
+  assert.deepEqual(
+    printed.flatMap((level) => level.mock.calls.map((call) => call.arguments)),
+    [],
+    "a refused body was logged",
+  );
+});
+
+// PostgreSQL quotes a value it cannot read as a uuid, and any signed-in role can send one to AdminForth's record read.
+test("a request that fails answers 500 without detail, and its error reaches the log escaped, on one line", async (t) => {
+  const printed = t.mock.method(console, "error", () => {});
+  const jar = await sessionOf(await account("security_admin"));
+  const [status, body] = await post(
+    "/get_resource_data",
+    JSON.stringify({
+      resourceId: "admin_users",
+      source: "show",
+      filters: [{ field: "id", operator: "eq", value: "\u001b[31mX\n2026-12-16T00:00:00Z INFO forged" }],
+      sort: [],
+      limit: 1,
+      offset: 0,
+    }),
+    { cookie: [...jar].map(([name, value]) => `${name}=${value}`).join("; ") },
+  );
+  assert.deepEqual([status, body], [500, { error: "The request failed." }]);
+  const lines = printed.mock.calls.map((call) => call.arguments.join(" "));
+  assert.equal(lines.length, 1, lines.join("\n---\n"));
+  assert.match(lines[0], /^request failed: .*invalid input syntax for type uuid/);
+  assert.doesNotMatch(lines[0], /\p{Cc}/u, "a control character from the request reached the log raw");
 });
 
 test("passwords: a new or changed one needs 12 characters; a shorter one already stored still signs in", async () => {

@@ -35,6 +35,7 @@ import { auditSources } from "./consoleAudit.js";
 import { registerAssistantHomeTool } from "./api/assistantHome.js";
 import { initLiveUpdates, liveTopicAuth, type LiveRelay } from "./api/live.js";
 import { randomBytes } from "node:crypto";
+import { inspect } from "node:util";
 import { DROP_EXPIRED_FIRST_SQL, bootstrapAdminUser, generateBootstrapPassword } from "./bootstrapAdmin.js";
 import {
   CONSOLE_PORT,
@@ -391,6 +392,30 @@ for (const resource of admin.config.resources) {
   resource.options.bulkActions = resource.options.bulkActions?.filter((action) => action.label !== "Delete checked");
 }
 
+// A parse error carries the raw body, and Express's final handler prints it to the log as sent, control characters too.
+export function parseJsonBodies(app: express.Express): void {
+  app.use(
+    express.json(),
+    (error: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+      const type = (error as { type?: unknown } | null)?.type;
+      if (type === "entity.parse.failed") res.status(400).json({ error: "The request body is not valid JSON." });
+      else if (type === "entity.too.large") res.status(413).json({ error: "The request body is too large." });
+      else next(error);
+    },
+  );
+}
+
+// After every route: Express's own handler prints an error as thrown, and a driver's error quotes the value it refused.
+export function answerFailures(app: express.Express): void {
+  app.use((error: unknown, req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    const thrown = error instanceof Error ? (error.stack ?? error.message) : error;
+    console.error(`request failed: ${inspect(thrown, { breakLength: Infinity })}`);
+    const status = Number((error as { status?: unknown } | null)?.status);
+    if (res.headersSent) req.socket.destroy();
+    else res.status(status >= 400 && status < 600 ? status : 500).json({ error: "The request failed." });
+  });
+}
+
 async function startAdminApp(): Promise<void> {
   const app = express();
   initSecurityHeaders(app, admin);
@@ -398,7 +423,7 @@ async function startAdminApp(): Promise<void> {
   if (assistant.length === 0) closeAssistant(app, CONSOLE_BASE_URL);
   // Before every route and AdminForth's own: each audit row written while a request runs names where it came from.
   app.use(auditSources(clientIpHeader));
-  app.use(express.json());
+  parseJsonBodies(app);
 
   useBackend(runtimeConfig.backend);
   initConsoleApi(app, admin, appMode);
@@ -440,6 +465,7 @@ async function startAdminApp(): Promise<void> {
   console.log("Bundling AdminForth SPA done.");
 
   admin.express.serve(app);
+  answerFailures(app);
   startAssistant(admin);
   // Last, so a failed startup still exits: the listener holds a connection and retries forever.
   liveRelay = initLiveUpdates(admin);

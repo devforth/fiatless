@@ -165,8 +165,10 @@ export function loginLimitHooks(limit: LoginLimit) {
   const decoy = AdminForth.Utils.generatePasswordHash(randomUUID());
 
   // AdminForth refuses a name or password that is not text before this runs (its /login request schema).
-  const beforeLoginAttempt: BeforeLoginAttemptFunction = async ({ username, adminforth, extra }) => {
+  const beforeLoginAttempt: BeforeLoginAttemptFunction = async ({ username, adminforth, extra, tr }) => {
     const account = String(username);
+    // No account's name holds one, and PostgreSQL answers a NUL with an error: refused before the lookup, for any name.
+    if (/\p{Cc}/u.test(account)) return { ok: false, error: await tr("Invalid username or password", "errors") };
     const wait = limit.attempt(
       account,
       addressOf(adminforth, extra),

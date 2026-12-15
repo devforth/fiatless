@@ -75,6 +75,9 @@ schema, the deploy files and CI. Anything in it that lets someone:
   Dependabot proposes version updates for the modules, the npm packages, the
   actions and the base images, each at least 14 days after its release, and
   security updates at once; the scanner images are bumped by hand.
+- A version taken by hand within those 14 days needs a security reason, and
+  its merge records when it was published, whether it carries a provenance
+  attestation, and a diff of the published package against its upstream tag.
 - Known advisories are checked apart from push CI, in
   `.github/workflows/security.yml`: npm audit of the console, the docs site
   and the SPA trees the admin image ships, Trivy on both images, and

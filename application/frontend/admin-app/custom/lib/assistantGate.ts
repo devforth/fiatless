@@ -10,15 +10,22 @@ type Storage = { getItem(key: string): string | null; setItem(key: string, value
 const ID = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 
 // DOMPurify's default profile, which the chat's markdown goes through, keeps <style>, forms, inline styles and other sites.
+// srcset carries URLs past the check below; without data-af-md-vega no chart embeds, whose spec acts as the viewer.
 export const CHAT_MARKUP = {
   FORBID_TAGS: ["style", "form", "input", "textarea", "select", "iframe", "object", "embed", "dialog"],
-  FORBID_ATTR: ["style", "action", "formaction"],
+  FORBID_ATTR: ["style", "action", "formaction", "srcset", "data-af-md-vega"],
   // Console paths without a query, and in-page anchors; a browser reads "/\host" as "//host",
   // and a query can prefill a create form (?values=). Receive's coin and network ids only choose what it shows.
   ALLOWED_URI_REGEXP: new RegExp(
     `^(?:\\/(?![/\\\\])[^?]*$|#|\\/admin\\/receive\\?(?:coin=${ID}(?:&network=${ID})?|network=${ID})$)`,
   ),
 };
+
+// A DOMPurify hook: the box the renderer leaves for a chart it no longer draws says so, as text in the answer.
+export const CHART_LEFT_OUT = "Chart not shown. Ask for a table instead.";
+export function noteDroppedChart(node: Node): void {
+  if ((node as Element).classList?.contains("af-md-vega")) node.textContent = CHART_LEFT_OUT;
+}
 
 // The vendor's words, by their translation keys: the console calls it the assistant, and it only reads.
 export const CHAT_WORDING: Record<string, string> = {

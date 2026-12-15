@@ -19,6 +19,7 @@ import {
   DEFAULT_MODELS,
   AGENT_BASE_TOOLS,
   READ_ACTION,
+  SYSTEM_PROMPT,
   ZOD_JITLESS,
   assistantGate,
   assistantPlugins,
@@ -572,6 +573,14 @@ test("with a key the plugin is installed, its chat behind AssistantGate and its 
     "the console's own head items stay",
   );
   for (const item of head) assert.equal(item.attributes.src, undefined, JSON.stringify(item));
+});
+
+// The chat draws no chart (custom/lib/assistantGate.ts), and the agent's own guide, read before ours, asks for them.
+test("the model is told to give figures as a table, never a chart, whatever the agent's charts guide says", async () => {
+  const { admin } = await consoleWithAssistant();
+  const agent = admin.activatedPlugins.find((plugin) => plugin.constructor.name === "AdminForthAgentPlugin");
+  assert.equal((agent as unknown as { options: { systemPrompt?: string } }).options.systemPrompt, SYSTEM_PROMPT);
+  assert.match(SYSTEM_PROMPT, /charts guide above does not apply.*table.*never.*vega-lite/s);
 });
 
 test("with a key the chat stays out of the entry bundle, and zod is jitless before any of it loads", async () => {
