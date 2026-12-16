@@ -198,10 +198,12 @@ console_psql() {
 }
 ```
 
-Under the production composition, with the console's database URL from its environment file:
+Under the production composition, as `fiatless_admin`, with its password in a passfile only you may read (mode `0600`,
+one line `*:*:*:fiatless_admin:<password>`), never in a URL on the command line, which every account on the host reads;
+add `sslrootcert=<CA bundle>` for a database whose certificate a private CA signed:
 
 ```sh
-console_psql() { psql "$DATABASE_URL" "$@"; }
+console_psql() { PGPASSFILE=/path/to/pgpass psql "host=<host> dbname=fiatless user=fiatless_admin sslmode=verify-full" "$@"; }
 ```
 
 ### Full access lost {#full-access-lost}

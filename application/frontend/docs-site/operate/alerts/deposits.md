@@ -18,7 +18,10 @@ ledger, where an account never funded reads 0. Money of an asset the wallet
 did not request is no gap here (such a token is not read, and such native
 agrees with the ledger's sum): it raises [UnrequestedArrivalsOpen](#unrequestedarrivalsopen). Every
 wallet is read at least daily, again 15 minutes after anything is recorded at
-it, and each cycle reads at most twice its daily share. Measured with 10,000
+it, and each cycle reads at most twice its daily share. On Tron read cheaply
+the reads also wait for their share of the plan's credits, so near a free
+plan's volume a wallet is read later; see [Small plans](../connect/tron.md#small-plans).
+Measured with 10,000
 quiet wallets holding the
 native asset and a token: the first day reads each wallet twice (40,000 node
 calls), every later day once (20,000 calls, about 14 a minute), and no cycle
