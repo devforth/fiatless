@@ -2,7 +2,7 @@ package db
 
 import "time"
 
-var OpenAndPing, ConnectFailure = openAndPing, connectFailure
+var OpenAndPing = openAndPing
 
 func SetConnectAttemptTimeout(timeout time.Duration) (restore func()) {
 	previous := connectAttemptTimeout

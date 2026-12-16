@@ -134,7 +134,7 @@ func prepareCoin(req CreateCoinRequestBody) (models.Coin, error) {
 	sources := map[string]string{}
 	for provider, instrument := range req.RateSources {
 		if !rates.SupportedProvider(provider) {
-			return models.Coin{}, fmt.Errorf("rate_sources.%s: unsupported rate provider", provider)
+			return models.Coin{}, fmt.Errorf("rate_sources: unsupported rate provider %.100q", provider)
 		}
 		if !rates.ValidInstrument(provider, instrument) {
 			return models.Coin{}, fmt.Errorf("rate_sources.%s: expected %s", provider, rates.InstrumentShape(provider))

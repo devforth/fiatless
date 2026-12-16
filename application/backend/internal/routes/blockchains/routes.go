@@ -134,6 +134,17 @@ func prepareDynamicEVMCreate(
 		req.NativeName == "" || req.NativeSymbol == "" {
 		return dynamicEVMCreate{}, errors.New("positive chain ID and non-blank chain/native names and symbols are required")
 	}
+	// The coin and network columns' lengths, and the coin door's rule for text a reader is shown.
+	for _, text := range []struct {
+		field, value string
+		maxLength    int
+	}{{"name", req.Name, 255}, {"symbol", req.Symbol, 50}, {"native_name", req.NativeName, 255},
+		{"native_symbol", req.NativeSymbol, 50}} {
+		if routes.PlainValue(text.value, text.maxLength) != nil {
+			return dynamicEVMCreate{}, fmt.Errorf("%s must be 1-%d characters, none a control, format, separator "+
+				"or replacement character", text.field, text.maxLength)
+		}
+	}
 	if runtimeconfig.IsReservedBuiltinEVMChainID(req.ChainID) {
 		return dynamicEVMCreate{}, errors.New("built-in Ethereum and BSC chain IDs cannot be configured as dynamic EVM networks")
 	}

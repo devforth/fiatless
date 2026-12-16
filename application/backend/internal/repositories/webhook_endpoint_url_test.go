@@ -79,6 +79,10 @@ func TestRegistrationRefusesUnusableAndPrivateURLs(t *testing.T) {
 		"https://merchant..example/hook", "https://./hook", "https://merchant.example/a/../hook",
 		"https://merchant.example/./hook", "https://merchant.example/%2e%2e/hook", "https://merchant.example/q?a=%zz",
 		"ftp://merchant.example/hook", "http://10.0.0.1/hook",
+		// net/http would dial loopback for the first three: their IDNA forms are 127.0.0.1 and localhost.
+		"https://\uff11\uff12\uff17\uff0e\uff10\uff0e\uff10\uff0e\uff11/hook", "https://127\u30020\u30020\u30021/hook",
+		"https://\u24db\u24de\u24d2\u24d0\u24db\u24d7\u24de\u24e2\u24e3/hook", "https://h9-a\u202eb.example/hook",
+		"https://caf%C3%A9.example/hook", "https://h\xe9.example/hook",
 	} {
 		if status, body := webhookCallAs(t, router, "integrator", http.MethodPost, "/api/v1/webhook-endpoints",
 			`{"url":"`+target+`"}`); status != http.StatusBadRequest {
@@ -92,6 +96,10 @@ func TestRegistrationRefusesUnusableAndPrivateURLs(t *testing.T) {
 	if status, body := webhookCallAs(t, router, "integrator", http.MethodPost, "/api/v1/webhook-endpoints",
 		`{"url":"https://8.8.8.8/hook"}`); status != http.StatusCreated {
 		t.Fatalf("a public address = %d %v", status, body)
+	}
+	if status, body := webhookCallAs(t, router, "integrator", http.MethodPost, "/api/v1/webhook-endpoints",
+		`{"url":"https://xn--caf-dma.example/hook"}`); status != http.StatusCreated {
+		t.Fatalf("an internationalized name in its xn-- form = %d %v", status, body)
 	}
 	testutil.AllowWebhookAddresses(t, db, "10.0.0.0/8")
 	for target, want := range map[string]int{

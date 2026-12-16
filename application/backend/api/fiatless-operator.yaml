@@ -5165,9 +5165,13 @@ components:
         name:
           type: string
           minLength: 1
+          maxLength: 255
+          description: Trimmed. Control, format, line separator and replacement (U+FFFD) characters are refused.
         symbol:
           type: string
           minLength: 1
+          maxLength: 50
+          description: Trimmed. Control, format, line separator and replacement (U+FFFD) characters are refused.
         chain_id:
           type: integer
           minimum: 1
@@ -5180,9 +5184,13 @@ components:
         native_name:
           type: string
           minLength: 1
+          maxLength: 255
+          description: Trimmed. Control, format, line separator and replacement (U+FFFD) characters are refused.
         native_symbol:
           type: string
           minLength: 1
+          maxLength: 50
+          description: Trimmed. Control, format, line separator and replacement (U+FFFD) characters are refused.
         native_decimals:
           type: integer
           const: 18
@@ -5232,6 +5240,7 @@ components:
         change_reason:
           type: string
           minLength: 1
+          maxLength: 200
           description: Why; stored with the policy and its audit event.
 
     ConfirmationPolicyChange:
@@ -5313,6 +5322,7 @@ components:
         change_reason:
           type: string
           minLength: 1
+          maxLength: 200
           description: Why; stored with the revision and its audit event.
 
     FeePolicyChange:
@@ -5436,6 +5446,7 @@ components:
         coin:
           type: string
           minLength: 1
+          maxLength: 64
           description: The `code` of the coin the token is.
         decimals:
           type: integer

@@ -67,7 +67,7 @@ func ResolveCase(ctx context.Context, db *gorm.DB, request ResolveCaseRequest) (
 		return result, fmt.Errorf("%w: a reconciliation case id is required", ErrInvalidConsoleDoor)
 	}
 	if request.Outcome != CaseResolved && request.Outcome != CaseCancelled {
-		return result, fmt.Errorf("%w: outcome must be %q or %q, got %q", ErrInvalidConsoleDoor,
+		return result, fmt.Errorf("%w: outcome must be %q or %q, got %.100q", ErrInvalidConsoleDoor,
 			CaseResolved, CaseCancelled, request.Outcome)
 	}
 	code := strings.TrimSpace(request.Code)

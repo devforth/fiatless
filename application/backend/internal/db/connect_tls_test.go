@@ -117,7 +117,7 @@ func TestAFailedTLSConnectNamesWhatIsWrong(t *testing.T) {
 				}
 				t.Fatal("the connect succeeded")
 			}
-			reason, _ := db.ConnectFailure(err)
+			reason, _ := db.ConnectFailure(err, "")
 			if !strings.Contains(reason, test.want) || strings.Contains(reason, "zz26") {
 				t.Errorf("the failure reads %q, want %q and nothing of the value (driver: %v)", reason, test.want, err)
 			}
@@ -129,7 +129,7 @@ func TestAFailedTLSConnectNamesWhatIsWrong(t *testing.T) {
 func TestAnUnknownConnectFailureNamesItsFirstAttemptsType(t *testing.T) {
 	reason, final := db.ConnectFailure(fmt.Errorf("ping postgres: %w",
 		errors.Join(fmt.Errorf("127.0.0.1:5432: %w", &net.AddrError{Err: "zz26", Addr: "zz26"}),
-			errors.New("second"))))
+			errors.New("second"))), "")
 	if final || !strings.Contains(reason, "(*net.AddrError)") || strings.Contains(reason, "zz26") {
 		t.Fatalf("the failure reads %q (final %t), want the first attempt's type", reason, final)
 	}

@@ -174,7 +174,8 @@ Read [production.env.reference](../../../../deploy/production/production.env.ref
   `FIATLESS_MIGRATE_SECRETS_DIR`, mounted read-only at `/run/secrets/fiatless_api`, `fiatless_admin` and
   `fiatless_migrate`. The api's and the console's may be empty. Their files are readable by uid 1000, so render all
   three inside one directory only root may enter (mode `0700`, owned by root): Docker mounts them as root, and no host
-  account reaches the files.
+  account reaches the api's or the migrate job's files. The console's stay readable to host uid 1000 while it runs
+  ([The host's uids](#host-uids)).
 - **A PostgreSQL {{ facts.postgres_floor }} database or later** with point-in-time recovery
   ([Database](../connect/database.md), [Backups and recovery](../run/backups-and-recovery.md)), and its three roles
   made before the first migration: `fiatless_schema_owner` migrates, `fiatless_runtime` runs the api, `fiatless_admin`

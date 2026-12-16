@@ -333,6 +333,20 @@ func TestDescribeRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
 			t.Fatalf("the response leaks the node address: %v", body)
 		}
 	})
+	// r.URL.Query() kept the first contract and dropped the rest without a word.
+	t.Run("a query it cannot read whole", func(t *testing.T) {
+		h := newHarness(t, true)
+		for _, query := range []string{"contract=" + usdtNile + "&contract=TXYZ", "contract=" + usdtNile + "&%zz=1",
+			"contract=" + usdtNile + "&unknown=1", "contract=" + usdtNile + ";x=1"} {
+			status, body := h.do(t, http.MethodGet, "/api/v1/networks/"+h.networkID.String()+"/assets/describe?"+query, "")
+			if status != http.StatusBadRequest {
+				t.Errorf("%s: status = %d, body=%v; want 400", query, status, body)
+			}
+		}
+		if h.describer.calls != 0 {
+			t.Fatalf("a query it could not read reached the contract %d times", h.describer.calls)
+		}
+	})
 	t.Run("unknown network, bad id, missing contract", func(t *testing.T) {
 		h := newHarness(t, true)
 		status, _ := h.do(t, http.MethodGet,
@@ -445,6 +459,21 @@ func TestAdmitRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
 		}
 		if got := h.revisionCount(t); got != 1 {
 			t.Fatalf("%d revisions, want 1", got)
+		}
+	})
+	// The database refused a NUL with a 500, and the unknown coin's refusal sent a long one back whole.
+	t.Run("a coin that is no code or id", func(t *testing.T) {
+		h := newHarness(t, true)
+		for _, coin := range []string{`usdt\u0000`, `\u202etdsu`, strings.Repeat("c", 65), strings.Repeat("c", 300<<10)} {
+			body := fmt.Sprintf(`{"contract":%q,"coin":"%s","decimals":6,"reason":"x"}`, usdtNile, coin)
+			status, decoded := h.do(t, http.MethodPost, h.admitPath(), body)
+			if message := errorMessage(decoded); status != http.StatusBadRequest ||
+				!strings.HasPrefix(message, "coin must be a coin's code or id: 1-64 characters") {
+				t.Fatalf("coin %.80q: status = %d, message %.200q", coin, status, message)
+			}
+		}
+		if h.describer.calls != 0 || h.revisionCount(t) != 1 {
+			t.Fatalf("a refused coin reached the contract %d times, %d revisions", h.describer.calls, h.revisionCount(t))
 		}
 	})
 	t.Run("unknown coin by code and by id", func(t *testing.T) {

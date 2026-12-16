@@ -13,6 +13,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/devforth/fiatless/application/backend/internal/db"
 )
 
 const usage = `usage: fiatless migrate [-database <url>] [-path <dir>] [up | down <n> | down -all | force <version> | version]
@@ -58,8 +60,9 @@ func Main(ctx context.Context, embedded fs.FS, out io.Writer, args []string) err
 		set.Usage()
 		return err
 	}
+	setting := "-database"
 	if *database == "" {
-		*database = os.Getenv(DatabaseSetting)
+		*database, setting = os.Getenv(DatabaseSetting), DatabaseSetting
 	}
 	if *database == "" {
 		set.Usage()
@@ -77,7 +80,9 @@ func Main(ctx context.Context, embedded fs.FS, out io.Writer, args []string) err
 	// Never echoed: the value may hold a password, and a parse error can quote it.
 	config, err := pgx.ParseConfig(*database)
 	if err != nil {
-		return errors.New("the schema owner's URL is not a PostgreSQL URL or key=value connection string")
+		// pgx reads the sslrootcert, sslcert and sslkey files while it parses.
+		return errors.New("the schema owner's URL is not a PostgreSQL URL or key=value connection string, or names " +
+			"an sslrootcert, sslcert or sslkey file fiatless cannot read")
 	}
 	// As the api admits its own: the schema owner's session can rewrite every rule of the schema.
 	if !verifiedTLS(config.Host, config.Port, config.TLSConfig) {
@@ -90,7 +95,8 @@ func Main(ctx context.Context, embedded fs.FS, out io.Writer, args []string) err
 	}
 	conn, err := pgx.ConnectConfig(ctx, config)
 	if err != nil {
-		return fmt.Errorf("connect to the database: %w", err)
+		reason, _ := db.ConnectFailure(err, setting)
+		return errors.New("connect to the database: " + reason)
 	}
 	defer conn.Close(context.WithoutCancel(ctx))
 	return apply(ctx, conn, out, migrations, run)

@@ -12,6 +12,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/apperr"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
 	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/routes"
 	"github.com/devforth/fiatless/application/backend/pkg/utils"
@@ -73,8 +74,8 @@ func (h *FeePolicyHandler) SetFeePolicy(w http.ResponseWriter, r *http.Request) 
 		return err
 	}
 	reason := strings.TrimSpace(request.ChangeReason)
-	if reason == "" {
-		return apperr.E(apperr.Invalid, "change_reason is required", nil)
+	if !ops.PrintableText(reason) {
+		return apperr.E(apperr.Invalid, "change_reason must be 1 to 200 printable characters", nil)
 	}
 	if h == nil || h.db == nil {
 		return apperr.E(apperr.Internal, "the fee policy store is unavailable", nil)

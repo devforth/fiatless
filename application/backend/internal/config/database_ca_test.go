@@ -368,7 +368,8 @@ func TestTheMigrateJobTakesItsPasswordAndDatabaseCAFromItsSecretsDirectory(t *te
 		return out.String(), err
 	}
 
-	if out, err := run(dsn); err == nil || !strings.Contains(err.Error(), "certificate signed by unknown authority") {
+	if out, err := run(dsn); err == nil ||
+		!strings.Contains(err.Error(), "a CA fiatless does not trust signed the database's certificate") {
 		t.Fatalf("the documented DSN without the CA: %v, %s; want verify-full to refuse the database", err, out)
 	}
 	out, err := run(dsn + "&sslrootcert=" + filepath.Join(secrets, "database-ca.pem"))

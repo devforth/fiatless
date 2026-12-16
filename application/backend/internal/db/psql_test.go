@@ -73,7 +73,7 @@ func TestAFailedConnectNamesTheSettingButNeverItsValue(t *testing.T) {
 				}
 				t.Fatal("the connect succeeded")
 			}
-			reason, _ := db.ConnectFailure(err)
+			reason, _ := db.ConnectFailure(err, "")
 			if strings.Contains(reason, "zz25") || !strings.Contains(reason, test.want) {
 				t.Errorf("the failure reads %q, want %q and nothing of the value (driver: %v)", reason, test.want, err)
 			}

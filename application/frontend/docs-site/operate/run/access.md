@@ -202,11 +202,12 @@ console_psql() {
 ```
 
 Under the production composition, as `fiatless_admin`, with its password in a passfile only you may read (mode `0600`,
-one line `*:*:*:fiatless_admin:<password>`), never in a URL on the command line, which every account on the host reads;
-add `sslrootcert=<CA bundle>` for a database whose certificate a private CA signed:
+one line `*:*:*:fiatless_admin:<password>`), never in a URL on the command line, which every account on the host reads.
+`sslrootcert=system` trusts the host's CAs, for a database whose certificate a public CA signed (libpq 16 or later);
+for a private CA, name its bundle instead, `sslrootcert=<CA bundle>`:
 
 ```sh
-console_psql() { PGPASSFILE=/path/to/pgpass psql "host=<host> dbname=fiatless user=fiatless_admin sslmode=verify-full" "$@"; }
+console_psql() { PGPASSFILE=/path/to/pgpass psql "host=<host> dbname=fiatless user=fiatless_admin sslmode=verify-full sslrootcert=system" "$@"; }
 ```
 
 ### Full access lost {#full-access-lost}

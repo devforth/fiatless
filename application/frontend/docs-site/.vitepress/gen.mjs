@@ -252,7 +252,7 @@ function curl(doc, op, params, ctx) {
   const body = deref(doc, op.requestBody)
   const schema = body?.required ? body.content?.['application/json']?.schema : undefined
   const method = op.method === 'get' || schema ? '' : ` -X ${op.method.toUpperCase()}`
-  const lines = [`curl -sS${method} "${url}"`, '  -H "Authorization: Bearer $FIATLESS_KEY"']
+  const lines = [`curl -sS${method} "${url}"`, ctx.auth ?? '  -H "Authorization: Bearer $FIATLESS_KEY"']
   if (params.some((p) => p.in === 'header' && p.name === 'Idempotency-Key')) lines.push('  -H "Idempotency-Key: $IDEMPOTENCY_KEY"')
   if (schema) lines.push('  --json @- <<JSON')
   const text = lines.join(' \\\n')
@@ -349,7 +349,9 @@ export const ALERT_PAGES = {
 // Every operator call on one page, a section per tag.
 function httpPage(spec) {
   const pages = apiPages(spec, () => true)
-  const ctx = { base: spec.servers?.[0]?.url ?? '', resources: resources(spec, pages, (_, op) => `#${anchorOf(op.operationId)}`) }
+  // An admin key expanded by the shell would show on curl's command line, which every account on the host reads.
+  const auth = "  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}'"
+  const ctx = { base: spec.servers?.[0]?.url ?? '', resources: resources(spec, pages, (_, op) => `#${anchorOf(op.operationId)}`), auth }
   const rows = pages.flatMap((page) =>
     page.ops.map((op) => [
       `[${code(op.operationId)}](#${anchorOf(op.operationId)})`,
@@ -357,7 +359,10 @@ function httpPage(spec) {
       (op['x-required-scopes'] ?? []).map(code).join(', ') || 'any key',
     ]),
   )
-  const out = [frontmatter('HTTP API'), '# HTTP API', '', prose(sentence(spec.info?.summary ?? '')), '', table(rows, ['Operation', 'Request', 'Scope']), '']
+  const examples =
+    'Each example reads two exported variables: `FIATLESS_URL`, the api\'s origin, and `FIATLESS_KEY`, a key holding ' +
+    "the call's scope. curl 8.3 or later reads the key by name, so it never shows on a command line."
+  const out = [frontmatter('HTTP API'), '# HTTP API', '', prose(sentence(spec.info?.summary ?? '')), '', examples, '', table(rows, ['Operation', 'Request', 'Scope']), '']
   for (const page of pages) {
     const about = (spec.tags ?? []).find((t) => t.name === page.tag)?.description
     out.push(`## ${page.tag}`, '', ...(about ? [prose(sentence(about.trim())), ''] : []), ...page.ops.map((op) => operation(spec, op, ctx, 3)))

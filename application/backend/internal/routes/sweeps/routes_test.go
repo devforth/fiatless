@@ -516,6 +516,10 @@ func TestTheSweepListShowsEachMoveAndWhatItWaitsOn(t *testing.T) {
 			for query, message := range map[string]string{
 				"?network_id=" + uuid.NewString(): "network_id names no network on this install",
 				"?network_id=not-a-uuid":          "network_id must be a uuid",
+				"?network_id=" + n.id.String() + "&network_id=" + uuid.NewString(): "the query takes network_id once " +
+					"and nothing else",
+				"?network_id=" + n.id.String() + "&limit=5": "the query takes network_id once and nothing else",
+				"?network_id=" + n.id.String() + "&%zz=1":   "invalid query string",
 			} {
 				status, body := serve(t, handler, http.MethodGet, list+query, "")
 				detail, _ := body["error"].(map[string]any)

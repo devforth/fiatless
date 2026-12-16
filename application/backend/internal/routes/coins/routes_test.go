@@ -152,12 +152,24 @@ func TestCreateCoinRefusesEachMappingTheCollectorCouldNotFetch(t *testing.T) {
 			t.Errorf("%s %q (%s): status = %d, body = %v, want 400", wrong.provider, wrong.instrument, wrong.why, status, refused)
 			continue
 		}
-		if text := errorText(refused); !strings.Contains(text, "rate_sources."+wrong.provider) {
+		if text := errorText(refused); !strings.Contains(text, "rate_sources") || !strings.Contains(text, wrong.provider) {
 			t.Errorf("%s %q: 400 body %q does not name the provider", wrong.provider, wrong.instrument, text)
 		}
 	}
 	if n := coinRows(t, db, "btc2"); n != 0 {
 		t.Fatalf("a refused mapping was stored: %d rows", n)
+	}
+}
+
+// As the merchant API, a refusal quotes at most 100 characters of what it was sent.
+func TestCreateCoinQuotesAtMostAHundredCharactersOfAProvider(t *testing.T) {
+	router, _ := newCoinRouter(t)
+	provider := strings.Repeat("p", 512<<10)
+	status, refused := call(t, router, "POST", "/api/v1/coins",
+		`{"code":"btc3","name":"B","symbol":"B","rate_sources":{"`+provider+`":"X"}}`)
+	if text := errorText(refused); status != http.StatusBadRequest ||
+		text != `rate_sources: unsupported rate provider "`+provider[:100]+`"` {
+		t.Fatalf("status %d, refusal %.200q", status, text)
 	}
 }
 

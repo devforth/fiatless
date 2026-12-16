@@ -64,6 +64,12 @@ func TestAnAllowlistIsReadAsAnOperatorWritesIt(t *testing.T) {
 			t.Errorf("%q: %v, want a refusal saying %q", entry, err, refusal)
 		}
 	}
+	// As the merchant API, a refusal quotes at most 100 characters of what it was sent.
+	long := strings.Repeat("e", 512<<10)
+	if _, err := ParseAllowlist([]string{long}); err == nil ||
+		err.Error() != `"`+long[:100]+`" is not an IP address or CIDR range` {
+		t.Errorf("a 512 KiB entry: %.200v, want its first 100 characters quoted", err)
+	}
 	tooMany := make([]string, MaxAllowlist+1)
 	for index := range tooMany {
 		tooMany[index] = netip.AddrFrom4([4]byte{10, 0, byte(index >> 8), byte(index)}).String()

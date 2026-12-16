@@ -83,7 +83,7 @@ func ParseAllowlist(entries []string) ([]netip.Prefix, error) {
 		}
 		switch {
 		case err != nil:
-			return nil, fmt.Errorf("%q is not an IP address or CIDR range", entry)
+			return nil, fmt.Errorf("%.100q is not an IP address or CIDR range", entry)
 		// A dialled address is compared unmapped, so a mapped range would never admit one.
 		case prefix.Addr().Is4In6():
 			return nil, fmt.Errorf("write %q in its IPv4 form", entry)

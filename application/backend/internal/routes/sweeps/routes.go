@@ -409,7 +409,11 @@ var errNoNetwork = errors.New("no such network")
 
 // A filter naming no network is the request's mistake, as on the merchant API: 400 with error.field.
 func (h *Handler) networkQuery(r *http.Request) (uuid.UUID, error) {
-	networkID, err := uuid.Parse(r.URL.Query().Get("network_id"))
+	raw, err := routes.QueryValue(r, "network_id")
+	if err != nil {
+		return uuid.Nil, err
+	}
+	networkID, err := uuid.Parse(raw)
 	if err != nil || networkID == uuid.Nil {
 		return uuid.Nil, apperr.FieldE("network_id", "network_id must be a uuid", err)
 	}

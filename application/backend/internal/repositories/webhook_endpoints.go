@@ -536,6 +536,10 @@ func normalizeWebhookURL(raw string, admits func(netip.Addr) bool) (string, erro
 	if parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" {
 		return "", errors.New("url must have a host and carry no credentials or fragment")
 	}
+	// net/http dials the IDNA form of any other host, which can be an address the check below never saw.
+	if strings.ContainsFunc(parsed.Hostname(), func(r rune) bool { return r > unicode.MaxASCII }) {
+		return "", errors.New("url host must be ASCII; write an internationalized name in its xn-- form")
+	}
 	host := strings.TrimSuffix(strings.ToLower(parsed.Hostname()), ".")
 	if address, err := netip.ParseAddr(host); err == nil {
 		// The dialer refuses what the private-address setting does not admit; refused here, it takes no endpoint slot.

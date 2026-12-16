@@ -67,6 +67,13 @@ test('admin operations never reach a merchant page, and each event example is it
   }
 })
 
+// Every account on the host reads curl's command line, where the shell would expand an admin key.
+test('the operator reference has curl read the key by name', () => {
+  const http = render(inputs())['operate/reference/http.md']
+  assert.doesNotMatch(http, /\$FIATLESS_KEY/)
+  assert.match(http, /--variable %FIATLESS_KEY --expand-header 'Authorization: Bearer \{\{FIATLESS_KEY\}\}'/)
+})
+
 test('an event family without a page, or an event without an example, fails', () => {
   const stray = inputs()
   stray.catalog.webhooks['sweep.reorg_detected'] = stray.catalog.webhooks['payout.queued']

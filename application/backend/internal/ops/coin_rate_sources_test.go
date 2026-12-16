@@ -151,8 +151,10 @@ func TestPriceSourcesTheCollectorCouldNotUseAreRefused(t *testing.T) {
 		want    error
 		says    string
 	}{
-		{"unknown provider", coin, map[string]string{"binance": "TRXUSDT"}, "r", ErrInvalidRateSources, "rate_sources.binance"},
-		{"retired provider", coin, map[string]string{"coinranking": "qUhEFk1I61atv"}, "r", ErrInvalidRateSources, "rate_sources.coinranking"},
+		{"unknown provider", coin, map[string]string{"binance": "TRXUSDT"}, "r", ErrInvalidRateSources,
+			`unsupported rate provider "binance"`},
+		{"retired provider", coin, map[string]string{"coinranking": "qUhEFk1I61atv"}, "r", ErrInvalidRateSources,
+			`unsupported rate provider "coinranking"`},
 		{"another venue's spelling", coin, map[string]string{"gemini": "TRXUSD"}, "r", ErrInvalidRateSources, "rate_sources.gemini: expected"},
 		{"no mapping sent", coin, nil, "r", ErrInvalidRateSources, "rate_sources is required"},
 		{"no reason", coin, map[string]string{"kraken": "TRXUSD"}, " ", ErrInvalidRateSources, "reason"},

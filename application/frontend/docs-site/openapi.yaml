@@ -3564,9 +3564,10 @@ components:
             over `http` the event bodies cross the network in clear text. It
             must reach a public address, or a private one the install's
             operator allows: each delivery checks the address it connects to.
-            A private address literal the operator does not allow, a port
-            outside 1 to 65535, a `.` or `..` path segment or a malformed
-            escape answers `400` naming `url` and why.
+            A host that is not ASCII (write an internationalized name in its
+            `xn--` form), a private address literal the operator does not
+            allow, a port outside 1 to 65535, a `.` or `..` path segment or a
+            malformed escape answers `400` naming `url` and why.
         description:
           type: string
           maxLength: 255

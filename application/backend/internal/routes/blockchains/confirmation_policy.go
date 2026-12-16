@@ -14,6 +14,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/dbclock"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/routes"
 	"github.com/devforth/fiatless/application/backend/pkg/utils"
@@ -62,8 +63,8 @@ func (h *Handler) SetConfirmationPolicy(w http.ResponseWriter, r *http.Request) 
 		return err
 	}
 	reason := strings.TrimSpace(request.ChangeReason)
-	if reason == "" {
-		return apperr.E(apperr.Invalid, "change_reason is required", nil)
+	if !ops.PrintableText(reason) {
+		return apperr.E(apperr.Invalid, "change_reason must be 1 to 200 printable characters", nil)
 	}
 	if request.RequiredConfirmationCount < MinRequiredConfirmations ||
 		request.RequiredConfirmationCount > MaxRequiredConfirmations {

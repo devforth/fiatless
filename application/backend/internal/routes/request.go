@@ -10,6 +10,7 @@ import (
 	"maps"
 	"mime"
 	"net/http"
+	"net/url"
 	"reflect"
 	"strings"
 	"unicode"
@@ -34,6 +35,20 @@ func PlainValue(value string, maxLength int) error {
 		}
 	}
 	return nil
+}
+
+// A call's one query parameter: as on the merchant API, a malformed pair, another key or the key twice is refused.
+func QueryValue(r *http.Request, name string) (string, error) {
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return "", apperr.FieldE(name, "invalid query string", err)
+	}
+	for key, entries := range values {
+		if key != name || len(entries) != 1 {
+			return "", apperr.FieldE(name, "the query takes "+name+" once and nothing else", nil)
+		}
+	}
+	return values.Get(name), nil
 }
 
 func invalidBody(cause error) error {

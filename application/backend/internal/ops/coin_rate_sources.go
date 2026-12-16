@@ -56,7 +56,7 @@ func SetCoinRateSources(ctx context.Context, db *gorm.DB, request SetCoinRateSou
 		instrument := request.RateSources[provider]
 		switch {
 		case !rates.SupportedProvider(provider):
-			return CoinRateSources{}, fmt.Errorf("%w: rate_sources.%s: unsupported rate provider",
+			return CoinRateSources{}, fmt.Errorf("%w: rate_sources: unsupported rate provider %.100q",
 				ErrInvalidRateSources, provider)
 		case instrument == "":
 			continue

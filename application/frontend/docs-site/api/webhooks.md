@@ -102,7 +102,7 @@ calls race.
 
 | Field | Type | Note |
 |---|---|---|
-| `url` | uri | Required. Must be `http` or `https`, with no credentials and no fragment; over `http` the event bodies cross the network in clear text. It must reach a public address, or a private one the install's operator allows: each delivery checks the address it connects to. A private address literal the operator does not allow, a port outside 1 to 65535, a `.` or `..` path segment or a malformed escape answers `400` naming `url` and why. |
+| `url` | uri | Required. Must be `http` or `https`, with no credentials and no fragment; over `http` the event bodies cross the network in clear text. It must reach a public address, or a private one the install's operator allows: each delivery checks the address it connects to. A host that is not ASCII (write an internationalized name in its `xn--` form), a private address literal the operator does not allow, a port outside 1 to 65535, a `.` or `..` path segment or a malformed escape answers `400` naming `url` and why. |
 | `description` | string | Optional. Sent again with an active endpoint's URL, it sets the description; `""` clears it. |
 | `events` | enum[] or null | Optional. One of `wallet.deposit_credited`, `wallet.deposit_credit_reversed`, `transaction.detected`, `transaction.confirmed`, `transaction.reverted`, `payout.needs_approval`, `payout.queued`, `payout.broadcast`, `payout.confirming`, `payout.confirmed`, `payout.failed`, `payout.reorg_detected`, `payout.reorg_resolved`. |
 

@@ -129,11 +129,12 @@ services:
       - no-new-privileges:true
 
 # Directories your secret store renders, each mounted read-only at /run/secrets/<name> in the services that list
-# it. Empty is fine while every secret stays in the env files.
+# it. The api's and the console's may be empty while their secrets stay in the env files; the migrate job's holds
+# database-url and its pgpass.
 secrets:
   fiatless_api:
     file: ${FIATLESS_API_SECRETS_DIR:?supply the directory of the api's secret files, empty if it reads none}
   fiatless_admin:
     file: ${FIATLESS_ADMIN_SECRETS_DIR:?supply the directory of the console's secret files, empty if it reads none}
   fiatless_migrate:
-    file: ${FIATLESS_MIGRATE_SECRETS_DIR:?supply the directory of the migrate jobs' files, empty if they read none}
+    file: ${FIATLESS_MIGRATE_SECRETS_DIR:?supply the directory holding the migrate job's database-url and its pgpass}

@@ -249,3 +249,20 @@ func TestEveryDoorKeepsTheSharedReasonRule(t *testing.T) {
 		t.Fatalf("the refused doors wrote %d audit rows (%v)", audits, err)
 	}
 }
+
+// As the merchant API, a refusal quotes at most 100 characters of what the caller sent.
+func TestARefusalQuotesAtMostAHundredCharactersOfTheRequest(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	ctx := context.Background()
+	long := strings.Repeat("e", 512<<10)
+	_, coin := resolveCoin(ctx, db, long)
+	_, outcome := ResolveCase(ctx, db, ResolveCaseRequest{CaseID: uuid.New(), Outcome: long, Code: "c",
+		Operator: "operator:console", Reason: "r"})
+	_, provider := SetCoinRateSources(ctx, db, SetCoinRateSourcesRequest{CoinID: uuid.New(),
+		RateSources: map[string]string{long: "X"}, Operator: "operator:console", Reason: "r"})
+	for name, err := range map[string]error{"an unknown coin": coin, "a case outcome": outcome, "a rate provider": provider} {
+		if err == nil || !strings.Contains(err.Error(), `"`+long[:100]+`"`) || len(err.Error()) > 300 {
+			t.Errorf("%s: %.300v, want the value quoted to its first 100 characters", name, err)
+		}
+	}
+}

@@ -81,6 +81,14 @@ func TestTheConfirmationPolicyDoorRecordsTheKeyAndRefusesAnAmbiguousBody(t *test
 			t.Fatalf("%s = %v, want the body refused", body, err)
 		}
 	}
+	// The database refused a NUL with a 500; the rest reached the policy and the console as sent.
+	for _, reason := range []string{" ", `a\u0000b`, `\u001b[31mred`, `\u202eevil`, strings.Repeat("r", 201)} {
+		var refusal *apperr.Error
+		if err := set(`{"required_confirmation_count": 30, "change_reason": "` + reason + `"}`); !errors.As(err,
+			&refusal) || refusal.Kind != apperr.Invalid || refusal.Public != "change_reason must be 1 to 200 printable characters" {
+			t.Fatalf("the reason %q = %v, want it refused", reason, err)
+		}
+	}
 	if rows := doorAuditRows(t, db, "confirmation_policy.configure", tron.String()); len(rows) != 0 || head() != seeded {
 		t.Fatalf("refused bodies left audit rows %+v and the policy at %s", rows, head())
 	}

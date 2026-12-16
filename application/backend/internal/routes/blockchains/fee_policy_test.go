@@ -119,7 +119,15 @@ func TestTheFeePolicyDoorRefusesWhatCannotPrice(t *testing.T) {
 		kind                apperr.Kind
 		want                string
 	}{
-		{"no reason", sepolia, `{` + valid + `}`, apperr.Invalid, "change_reason is required"},
+		{"no reason", sepolia, `{` + valid + `}`, apperr.Invalid, "change_reason must be 1 to 200 printable characters"},
+		// The database refused a NUL with a 500; the rest reached the revision and the console as sent.
+		{"a reason with a NUL", sepolia, `{` + valid + `,"change_reason":"a\u0000b"}`, apperr.Invalid, "change_reason must be"},
+		{"a reason with an escape", sepolia, `{` + valid + `,"change_reason":"\u001b[31mred"}`, apperr.Invalid,
+			"change_reason must be"},
+		{"a reason with a bidi override", sepolia, `{` + valid + `,"change_reason":"\u202eevil"}`, apperr.Invalid,
+			"change_reason must be"},
+		{"a reason past 200 characters", sepolia, `{` + valid + `,"change_reason":"` + strings.Repeat("r", 201) + `"}`,
+			apperr.Invalid, "change_reason must be"},
 		{"no gas ceiling", sepolia, `{"maximum_fee_per_gas_atomic":"1","maximum_total_fee_atomic":"1","change_reason":"x"}`,
 			apperr.Invalid, "maximum_gas_limit must be"},
 		{"a gas ceiling past int64", sepolia, `{"maximum_gas_limit":9223372036854775808,"maximum_fee_per_gas_atomic":"1",` +

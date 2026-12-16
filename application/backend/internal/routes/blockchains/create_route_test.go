@@ -164,13 +164,14 @@ func TestCreateEVMChainRouteRefusesBeforeWritingAnything(t *testing.T) {
 		mutate(&request)
 		return request
 	}
-	cases := []struct {
+	type refusal struct {
 		name       string
 		nodeChain  string
 		body       any
 		wantStatus int
 		wantError  string
-	}{
+	}
+	cases := []refusal{
 		{
 			name: "signer profile the catalog does not hold", nodeChain: "0x89",
 			body:       withField(func(r *CreateEVMChainRequestBody) { r.SignerProfile = "missing-signer" }),
@@ -234,6 +235,36 @@ func TestCreateEVMChainRouteRefusesBeforeWritingAnything(t *testing.T) {
 			name: "null body", nodeChain: "0x89", body: "null",
 			wantStatus: http.StatusBadRequest, wantError: "Invalid request body",
 		},
+	}
+	// The database refused these with a 500, or stored text that reorders or hides what the console shows.
+	for _, text := range []struct {
+		field, label, value string
+		maxLength           int
+	}{
+		{"name", "too long", strings.Repeat("n", 256), 255}, {"name", "zero width", `Poly\u200bgon`, 255},
+		{"name", "line separator", `Poly\u2028gon`, 255}, {"symbol", "too long", strings.Repeat("S", 51), 50},
+		{"symbol", "C1", `\u009b2J`, 50}, {"native_name", "NUL", `a\u0000b`, 255},
+		{"native_name", "bidi override", `\u202eevil`, 255}, {"native_name", "lone surrogate", `caf\udce9`, 255},
+		{"native_symbol", "too long", strings.Repeat("S", 51), 50}, {"native_symbol", "not UTF-8", "PO\xe9", 50},
+	} {
+		encoded, err := json.Marshal(validDynamicEVMRequest(137))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]any
+		if err := json.Unmarshal(encoded, &fields); err != nil {
+			t.Fatal(err)
+		}
+		fields[text.field] = "TEXT"
+		encoded, _ = json.Marshal(fields)
+		cases = append(cases, refusal{
+			name: text.field + " " + text.label, nodeChain: "0x89",
+			// Spliced in raw: json.Marshal would replace a lone surrogate and a byte that is not UTF-8.
+			body:       strings.Replace(string(encoded), `"TEXT"`, `"`+text.value+`"`, 1),
+			wantStatus: http.StatusBadRequest,
+			wantError: fmt.Sprintf("Invalid dynamic EVM configuration: %s must be 1-%d characters, none a control, "+
+				"format, separator or replacement character", text.field, text.maxLength),
+		})
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

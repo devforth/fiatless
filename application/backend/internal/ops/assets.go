@@ -571,7 +571,7 @@ func resolveCoin(ctx context.Context, db *gorm.DB, coin string) (models.Coin, er
 		return models.Coin{}, fmt.Errorf("resolve coin: %w", result.Error)
 	}
 	if result.RowsAffected != 1 {
-		return models.Coin{}, fmt.Errorf("%w %q", ErrUnknownCoin, coin)
+		return models.Coin{}, fmt.Errorf("%w %.100q", ErrUnknownCoin, coin)
 	}
 	return found, nil
 }

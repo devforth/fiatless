@@ -6,6 +6,8 @@ title: "HTTP API"
 
 The calls behind the operator console.
 
+Each example reads two exported variables: `FIATLESS_URL`, the api's origin, and `FIATLESS_KEY`, a key holding the call's scope. curl 8.3 or later reads the key by name, so it never shows on a command line.
+
 | Operation | Request | Scope |
 |---|---|---|
 | [`failPayout`](#failpayout) | `POST /api/v1/admin/withdrawals/{id}/fail` | `admin:chains` |
@@ -34,7 +36,7 @@ Payouts only a person can end.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/admin/withdrawals/$WITHDRAWAL_ID/fail" \
-  -H "Authorization: Bearer $FIATLESS_KEY" \
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}' \
   --json @- <<JSON
 {
   "reason": "$REASON"
@@ -60,7 +62,7 @@ JSON
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/coins" \
-  -H "Authorization: Bearer $FIATLESS_KEY"
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}'
 ```
 
 <p class="fl-label">Responses</p>
@@ -77,7 +79,7 @@ curl -sS "$FIATLESS_URL/api/v1/coins" \
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/metrics" \
-  -H "Authorization: Bearer $FIATLESS_KEY"
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}'
 ```
 
 <p class="fl-label">Responses</p>

@@ -207,6 +207,8 @@ func TestWebhookEndpointAPIRejectsUnusableDestinations(t *testing.T) {
 			"url must have a host and carry no credentials or fragment"},
 		{"a private address", `{"url":"https://10.0.0.1/hooks"}`, "url",
 			"url must name a public address, or a private one the operator allows"},
+		{"a host that is not ASCII", `{"url":"https://\uff11\uff12\uff17\uff0e\uff10\uff0e\uff10\uff0e\uff11/hooks"}`, "url",
+			"url host must be ASCII; write an internationalized name in its xn-- form"},
 		{"an event type of no endpoint", `{"url":"https://merchant.example.com/hooks","events":["sweep.settled"]}`,
 			"events[0]", "events[0] is not an event type an endpoint can choose"},
 		{"events of the wrong type", `{"url":"https://merchant.example.com/hooks","events":"all"}`, "events",

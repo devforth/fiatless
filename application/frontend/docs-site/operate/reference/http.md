@@ -6,6 +6,8 @@ title: "HTTP API"
 
 The calls behind the operator console and the metrics scrape.
 
+Each example reads two exported variables: `FIATLESS_URL`, the api's origin, and `FIATLESS_KEY`, a key holding the call's scope. curl 8.3 or later reads the key by name, so it never shows on a command line.
+
 | Operation | Request | Scope |
 |---|---|---|
 | [`getTreasury`](#gettreasury) | `GET /api/v1/admin/treasury` | `admin:chains` |
@@ -88,7 +90,7 @@ while `transfer_refusal` says why since when.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/admin/treasury" \
-  -H "Authorization: Bearer $FIATLESS_KEY"
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}'
 ```
 
 <p class="fl-label">Responses</p>
@@ -306,7 +308,7 @@ ledger counts more than the chain holds (`negative_gap`).
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/admin/treasury/counts" \
-  -H "Authorization: Bearer $FIATLESS_KEY" \
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}' \
   --json @- <<JSON
 {
   "asset_id": "$ASSET_ID",
@@ -416,7 +418,7 @@ account (`account_frozen`).
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/admin/deposit-gaps/$DEPOSIT_GAP_ID/credit" \
-  -H "Authorization: Bearer $FIATLESS_KEY" \
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}' \
   --json @- <<JSON
 {
   "expected_gap": "1",
@@ -505,7 +507,7 @@ left out.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/admin/transactions/$TRANSACTION_ID/unrequested-arrivals" \
-  -H "Authorization: Bearer $FIATLESS_KEY"
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}'
 ```
 
 <p class="fl-label">Responses</p>
@@ -604,7 +606,7 @@ wait for.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/admin/transactions/$TRANSACTION_ID/unrequested-arrivals" \
-  -H "Authorization: Bearer $FIATLESS_KEY" \
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}' \
   --json @- <<JSON
 {
   "asset_id": "$ASSET_ID",
@@ -686,7 +688,7 @@ money stays there, and only the old seed can move it.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/admin/treasury-bindings" \
-  -H "Authorization: Bearer $FIATLESS_KEY"
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}'
 ```
 
 <p class="fl-label">Responses</p>
@@ -834,7 +836,7 @@ network, name and reason.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/admin/treasury-bindings/$TREASURY_BINDING_ID/start-over" \
-  -H "Authorization: Bearer $FIATLESS_KEY" \
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}' \
   --json @- <<JSON
 {
   "typed_name": "$TYPED_NAME",
@@ -989,7 +991,7 @@ the person, a few minutes ago at most, for this payout and reason.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/admin/payouts/$PAYOUT_ID/fail" \
-  -H "Authorization: Bearer $FIATLESS_KEY" \
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}' \
   --json @- <<JSON
 {
   "reason": "$REASON",
@@ -1072,7 +1074,7 @@ ago at most, for this payout and reason; each event releases once.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/admin/payouts/$PAYOUT_ID/release" \
-  -H "Authorization: Bearer $FIATLESS_KEY" \
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}' \
   --json @- <<JSON
 {
   "reason": "$REASON",
@@ -1134,7 +1136,7 @@ its send. getPayout names the wait `network_unavailable`.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/admin/payout-sends" \
-  -H "Authorization: Bearer $FIATLESS_KEY"
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}'
 ```
 
 <p class="fl-label">Responses</p>
@@ -1195,7 +1197,7 @@ event changes the hold once.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/admin/payout-sends" \
-  -H "Authorization: Bearer $FIATLESS_KEY" \
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}' \
   --json @- <<JSON
 {
   "held": false,
@@ -1276,7 +1278,7 @@ with this outcome, code and reason.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/admin/cases/$CASE_ID/resolve" \
-  -H "Authorization: Bearer $FIATLESS_KEY" \
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}' \
   --json @- <<JSON
 {
   "outcome": "resolved",
@@ -1351,7 +1353,7 @@ payout.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/admin/payout-approval" \
-  -H "Authorization: Bearer $FIATLESS_KEY"
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}'
 ```
 
 <p class="fl-label">Responses</p>
@@ -1423,7 +1425,7 @@ event sets the settings once.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/admin/payout-approval" \
-  -H "Authorization: Bearer $FIATLESS_KEY" \
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}' \
   --json @- <<JSON
 {
   "mode": "off",
@@ -1512,7 +1514,7 @@ at most, for this payout and reason.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/admin/payouts/$PAYOUT_ID/approve" \
-  -H "Authorization: Bearer $FIATLESS_KEY" \
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}' \
   --json @- <<JSON
 {
   "reason": "$REASON",
@@ -1586,7 +1588,7 @@ for this payout and reason.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/admin/payouts/$PAYOUT_ID/reject" \
-  -H "Authorization: Bearer $FIATLESS_KEY" \
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}' \
   --json @- <<JSON
 {
   "reason": "$REASON",
@@ -1670,7 +1672,7 @@ reason and attestation.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/admin/payouts/$PAYOUT_ID/fail-consumed-nonce" \
-  -H "Authorization: Bearer $FIATLESS_KEY" \
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}' \
   --json @- <<JSON
 {
   "reason": "$REASON",
@@ -1764,7 +1766,7 @@ has read the treasury. `payable` is the asset's `payable` from
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/admin/payouts/fee-estimate?asset=$ASSET&destination=$DESTINATION&amount=$AMOUNT" \
-  -H "Authorization: Bearer $FIATLESS_KEY"
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}'
 ```
 
 <p class="fl-label">Responses</p>
@@ -1834,7 +1836,7 @@ network in this process (`lane_disabled`).
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/sweeps/sessions" \
-  -H "Authorization: Bearer $FIATLESS_KEY" \
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}' \
   --json @- <<JSON
 {
   "network_id": "$NETWORK_ID"
@@ -1892,7 +1894,7 @@ runs, newest first. A pass that queued nothing leaves no row.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/sweeps?network_id=$NETWORK_ID" \
-  -H "Authorization: Bearer $FIATLESS_KEY"
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}'
 ```
 
 <p class="fl-label">Responses</p>
@@ -1976,7 +1978,7 @@ policy would be.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/sweeps/assets?network_id=$NETWORK_ID" \
-  -H "Authorization: Bearer $FIATLESS_KEY"
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}'
 ```
 
 <p class="fl-label">Responses</p>
@@ -2078,7 +2080,7 @@ a native policy is removed while its tokens keep theirs
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/sweeps/assets/$ASSET_ID" \
-  -H "Authorization: Bearer $FIATLESS_KEY" \
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}' \
   --json @- <<JSON
 {
   "sweep_enabled": false,
@@ -2153,7 +2155,7 @@ what its sweeps bring in (Bitcoin with payouts on).
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/sweeps/networks/$NETWORK_ID" \
-  -H "Authorization: Bearer $FIATLESS_KEY" \
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}' \
   --json @- <<JSON
 {
   "reason": "$REASON"
@@ -2231,7 +2233,7 @@ this network and reason; each event clears once.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/admin/networks/$NETWORK_ID/clear-halt" \
-  -H "Authorization: Bearer $FIATLESS_KEY" \
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}' \
   --json @- <<JSON
 {
   "reason": "$REASON",
@@ -2318,7 +2320,7 @@ ago at most, with these very values; each event changes it once.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/admin/assets/$ASSET_ID/capability" \
-  -H "Authorization: Bearer $FIATLESS_KEY" \
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}' \
   --json @- <<JSON
 {
   "capability": "deposit",
@@ -2379,7 +2381,7 @@ hour, to fill in the Add EVM network form.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/networks/evm/available" \
-  -H "Authorization: Bearer $FIATLESS_KEY"
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}'
 ```
 
 <p class="fl-label">Responses</p>
@@ -2468,12 +2470,12 @@ or the most networks a restart admits are staged.
 
 | Field | Type | Note |
 |---|---|---|
-| `name` | string | Required. |
-| `symbol` | string | Required. |
+| `name` | string | Required. Trimmed. Control, format, line separator and replacement (U+FFFD) characters are refused. |
+| `symbol` | string | Required. Trimmed. Control, format, line separator and replacement (U+FFFD) characters are refused. |
 | `chain_id` | integer | Required. Not a built-in Ethereum or BSC chain id. |
 | `explorer_url` | string | Optional. Empty, or a credential-free `https` URL; one without `{{tx_id}}` gets `/tx/{{tx_id}}` appended. |
-| `native_name` | string | Required. |
-| `native_symbol` | string | Required. |
+| `native_name` | string | Required. Trimmed. Control, format, line separator and replacement (U+FFFD) characters are refused. |
+| `native_symbol` | string | Required. Trimmed. Control, format, line separator and replacement (U+FFFD) characters are refused. |
 | `native_decimals` | integer | Required. Always `18`. |
 | `slip44` | integer | Required. The coin type the network's keys derive under. |
 | `signer_profile` | string | Required. A signer profile the install's settings name. |
@@ -2484,7 +2486,7 @@ or the most networks a restart admits are staged.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/networks" \
-  -H "Authorization: Bearer $FIATLESS_KEY" \
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}' \
   --json @- <<JSON
 {
   "name": "$NAME",
@@ -2559,7 +2561,7 @@ Refused with `409` when the network already needs that count.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/networks/$NETWORK_ID/confirmation-policy" \
-  -H "Authorization: Bearer $FIATLESS_KEY" \
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}' \
   --json @- <<JSON
 {
   "required_confirmation_count": 1,
@@ -2655,7 +2657,7 @@ was written first.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/networks/$NETWORK_ID/fee-policy" \
-  -H "Authorization: Bearer $FIATLESS_KEY" \
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}' \
   --json @- <<JSON
 {
   "maximum_gas_limit": 1,
@@ -2742,7 +2744,7 @@ network's contracts (`no_describer`), the contract is not a token
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/networks/$NETWORK_ID/assets/describe?contract=$CONTRACT" \
-  -H "Authorization: Bearer $FIATLESS_KEY"
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}'
 ```
 
 <p class="fl-label">Responses</p>
@@ -2823,7 +2825,7 @@ admissions on the network won every attempt (`allowlist_raced`).
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/networks/$NETWORK_ID/assets" \
-  -H "Authorization: Bearer $FIATLESS_KEY" \
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}' \
   --json @- <<JSON
 {
   "contract": "$CONTRACT",
@@ -2905,7 +2907,7 @@ Refused with `409` when the token is enabled already
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/networks/$NETWORK_ID/assets/$ASSET_ID/enable" \
-  -H "Authorization: Bearer $FIATLESS_KEY" \
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}' \
   --json @- <<JSON
 {
   "verification_source": "$VERIFICATION_SOURCE",
@@ -2973,7 +2975,7 @@ Refused with `409` when a coin with that `code` exists.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/coins" \
-  -H "Authorization: Bearer $FIATLESS_KEY" \
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}' \
   --json @- <<JSON
 {
   "code": "$CODE",
@@ -3047,7 +3049,7 @@ that provider.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/coins/$COIN_ID/rate-sources" \
-  -H "Authorization: Bearer $FIATLESS_KEY" \
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}' \
   --json @- <<JSON
 {
   "rate_sources": {
@@ -3118,7 +3120,7 @@ words, still with `200`.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/transactions/$TRANSACTION_ID/bitcoin-flow" \
-  -H "Authorization: Bearer $FIATLESS_KEY"
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}'
 ```
 
 <p class="fl-label">Responses</p>
@@ -3216,7 +3218,7 @@ provider. Rates still go stale while `collection_enabled` is `false`.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/admin/rates/sources" \
-  -H "Authorization: Bearer $FIATLESS_KEY"
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}'
 ```
 
 <p class="fl-label">Responses</p>
@@ -3405,7 +3407,7 @@ that is not one of the five, answers `400` with `error.field`; a
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/admin/rates/sources" \
-  -H "Authorization: Bearer $FIATLESS_KEY" \
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}' \
   --json @- <<JSON
 {
   "code": "btc",
@@ -3488,7 +3490,7 @@ no series rather than a successful all-zero body.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/admin/metrics" \
-  -H "Authorization: Bearer $FIATLESS_KEY"
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}'
 ```
 
 <p class="fl-label">Responses</p>
@@ -3516,7 +3518,7 @@ holds the seven private ranges turning the block off offers.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/admin/webhooks/private-addresses" \
-  -H "Authorization: Bearer $FIATLESS_KEY"
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}'
 ```
 
 <p class="fl-label">Responses</p>
@@ -3582,7 +3584,7 @@ answered there. List only the hosts your receivers run on.
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/admin/webhooks/private-addresses" \
-  -H "Authorization: Bearer $FIATLESS_KEY" \
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}' \
   --json @- <<JSON
 {
   "block_private_addresses": false,

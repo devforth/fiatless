@@ -102,8 +102,11 @@ func (h *Handler) Describe(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	contract := strings.TrimSpace(r.URL.Query().Get("contract"))
-	if contract == "" {
+	contract, err := routes.QueryValue(r, "contract")
+	if err != nil {
+		return err
+	}
+	if contract = strings.TrimSpace(contract); contract == "" {
 		return apperr.E(apperr.Invalid, "contract is required", nil)
 	}
 	if _, err := h.network(r.Context(), blockchainID); err != nil {
@@ -146,9 +149,11 @@ func (h *Handler) Admit(w http.ResponseWriter, r *http.Request) error {
 	if contract == "" {
 		return apperr.E(apperr.Invalid, "contract is required", nil)
 	}
+	// A coin's code, 64 characters at most, or its id; Postgres would refuse a NUL with a 500.
 	coin := strings.TrimSpace(payload.Coin)
-	if coin == "" {
-		return apperr.E(apperr.Invalid, "coin is required", nil)
+	if routes.PlainValue(coin, 64) != nil {
+		return apperr.E(apperr.Invalid, "coin must be a coin's code or id: 1-64 characters, none a control, format, "+
+			"separator or replacement character", nil)
 	}
 	if payload.Decimals == nil || *payload.Decimals < 0 {
 		return apperr.E(apperr.Invalid, "decimals is required and must not be negative", nil)

@@ -206,6 +206,33 @@ func TestAMalformedDatabaseValueIsRefusedWithoutBeingEchoed(t *testing.T) {
 	}
 }
 
+// pgx's connect error quotes the URL's host, user and database as written, where a pasted password may sit.
+func TestAFailedConnectNamesTheSettingButNeverWhatTheURLHolds(t *testing.T) {
+	const pasted = "zz36pastedpassword"
+	for _, test := range []struct{ name, env, flag, want string }{
+		{"a host that does not resolve", "postgres://fiatless_schema_owner@db" + pasted +
+			".invalid:5432/fiatless?sslmode=verify-full", "",
+			"connect to the database: " + migrate.DatabaseSetting + "'s host does not resolve: correct it"},
+		{"a port nothing listens on", "", "postgres://" + pasted + "@127.0.0.1:1/" + pasted + "?sslmode=verify-full",
+			"): start it, or correct -database's host and port"},
+		{"a CA bundle it cannot read", "", "postgres://" + pasted + "@db.invalid/fiatless?sslmode=verify-full&" +
+			"sslrootcert=/nonexistent/" + pasted, "names an sslrootcert, sslcert or sslkey file fiatless cannot read"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv(migrate.DatabaseSetting, test.env)
+			args := []string{"up"}
+			if test.flag != "" {
+				args = []string{"-database", test.flag, "up"}
+			}
+			var out bytes.Buffer
+			err := migrate.Main(context.Background(), files("1_a.up.sql", "--"), &out, args)
+			if err == nil || !strings.Contains(err.Error(), test.want) || strings.Contains(err.Error()+out.String(), pasted) {
+				t.Fatalf("err = %v, want %q and nothing the URL holds", err, test.want)
+			}
+		})
+	}
+}
+
 // As the api's: the schema owner's session can rewrite every rule, so it checks the server's certificate and name, or
 // stays on a unix socket. A refused connection reaches nothing and shows no password.
 func TestTheDatabaseConnectionMustVerifyTheServerOrStayOnAUnixSocket(t *testing.T) {
