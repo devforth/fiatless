@@ -128,7 +128,8 @@ func TestTheConsoleSumsTheQueueOfAnAssetThatWaitsForTreasuryFunds(t *testing.T) 
 }
 
 // The seeded roles as the console's start writes them, each signed in over real HTTP: the observer is refused, the
-// merchant and the operator get the treasury's address, and each address shown leaves exactly one audit row.
+// merchant and the operator get the treasury's address from a POST, and each address shown leaves exactly one audit
+// row. A GET with the same coin lists only: a link or a chart sends one with the viewer's session and no click.
 func TestTheReceiveDoorAnswersEachSeededRoleOverHTTP(t *testing.T) {
 	consoleNodeBin(t)
 	treasury := "tb1qreceiveprobetreasury0000000000000000000"
@@ -142,7 +143,7 @@ func TestTheReceiveDoorAnswersEachSeededRoleOverHTTP(t *testing.T) {
 		Status int
 		Body   map[string]any
 	}
-	type answers struct{ Options reply }
+	type answers struct{ Options, Address reply }
 	var result struct {
 		Boot struct {
 			Created []string
@@ -161,13 +162,18 @@ func TestTheReceiveDoorAnswersEachSeededRoleOverHTTP(t *testing.T) {
 		t.Fatalf("premise: the start seeded %+v, want the three roles", result.Boot)
 	}
 	const denied = "Your role does not hold custom:treasury.receive"
-	if answer := result.Observer.Options; answer.Status != 403 || answer.Body["error"] != denied {
-		t.Errorf("the observer's options = %+v, want 403 for the missing key", answer)
+	for _, answer := range []reply{result.Observer.Options, result.Observer.Address} {
+		if answer.Status != 403 || answer.Body["error"] != denied {
+			t.Errorf("the observer's answer = %+v, want 403 for the missing key", answer)
+		}
 	}
 	for role, answer := range map[string]answers{"merchant": result.Merchant, "operator": result.Operator} {
-		address, _ := answer.Options.Body["address"].(map[string]any)
-		if answer.Options.Status != 200 || address["address"] != treasury || address["network_id"] != f.blockchainID.String() {
-			t.Errorf("the %s's options = %+v, want the treasury's address in one call", role, answer.Options)
+		if _, shown := answer.Options.Body["address"]; answer.Options.Status != 200 || shown {
+			t.Errorf("the %s's GET of the options = %+v, want the list alone", role, answer.Options)
+		}
+		address, _ := answer.Address.Body["address"].(map[string]any)
+		if answer.Address.Status != 200 || address["address"] != treasury || address["network_id"] != f.blockchainID.String() {
+			t.Errorf("the %s's reveal = %+v, want the treasury's address", role, answer.Address)
 		}
 	}
 	var actors []string

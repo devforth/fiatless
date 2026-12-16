@@ -31,7 +31,8 @@ export type Route<T> = {
   key: PermissionKey | readonly PermissionKey[];
   /** The request as the door reads it; a refusal answers its status, 400 by default, before anything is recorded. */
   parse?: (req: ConsoleRequest) => Parsed<T> | Promise<Parsed<T>>;
-  /** Written before the door runs, as auditEventId; null only where this request changes and reveals nothing. */
+  /** Written before the door runs, as auditEventId; null only where this request changes and reveals nothing. A POST's
+   *  alone: a GET records nothing. */
   audit?: (value: T, req: ConsoleRequest) => DoorAudit | null;
   handle: (door: Door<T>) => Promise<void> | void;
 };
@@ -50,6 +51,8 @@ export const keysOf = (key: Route<unknown>["key"] | undefined): readonly Permiss
 export function route<T = undefined>(app: express.Application, admin: AdminForth, spec: Route<T>): void {
   const keys = keysOf(spec.key);
   if (keys.length === 0 || keys.some((key) => key.trim() === "")) throw new Error(`${spec.path} names no key`);
+  // A link, an image or a chart sends a GET with the viewer's session and no click: a door that records is a POST.
+  if (spec.method === "get" && spec.audit) throw new Error(`${spec.path} records an audit row on a GET`);
   const handler: RouteHandler = async (req, res) => {
     if (!keys.some((key) => sessionCan(req.adminUser, key))) {
       res

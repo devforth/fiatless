@@ -66,6 +66,18 @@ test("a route without a key does not compile, and an empty key does not register
   assert.equal(h.routes.size, 0);
 });
 
+test("a GET records nothing: a door with an audit row registers only as a POST", () => {
+  const h = harness();
+  const audit = () => ({ action: "treasury.receive", targetType: "blockchain", targetId: "n1" });
+  assert.throws(
+    () => route(h.app, h.admin, { method: "get", path: "/reveal", key: "custom:things.do", audit, handle: () => {} }),
+    /records an audit row on a GET/,
+  );
+  assert.equal(h.routes.size, 0);
+  route(h.app, h.admin, { method: "post", path: "/reveal", key: "custom:things.do", audit, handle: () => {} });
+  assert.deepEqual([...h.routes.keys()], [`POST ${CONSOLE_API_BASE}/reveal`]);
+});
+
 test("the key comes first, then the request, then the audit row, then the door, which reads the row's id", async () => {
   const h = harness();
   route(h.app, h.admin, {

@@ -210,8 +210,8 @@ export const CHAT_SANITIZE = {
   allowedUrlPattern: new RegExp(`^(?:\\/[^?]*|\\/admin\\/receive\\?(?:coin=${ID}(?:&network=${ID})?|network=${ID}))$`),
 };
 
-// No charts: a chart's data URL is fetched with the viewer's session and any query, and a console GET with a query
-// can write (Receive's options for a network record a reveal in the audit log).
+// No charts: the chart loader fetches a spec's data URL with the viewer's session and any query, and allowedUrlPattern
+// does not reach it.
 export const CHAT_CHARTS = false;
 
 // The agent's tools come from the console's @adminforth/mcp (src/mcp.ts), in process, behind assistantFence.

@@ -105,7 +105,9 @@ const result: Record<string, unknown> = { boot };
 for (const role of ["observer", "merchant", "operator"]) {
   const call = await signIn(role);
   result[role] = {
+    // The old reveal's query on a GET: the list alone, and no audit row.
     options: await call(`/admin/api/receive/options?coin_id=${process.env.PROBE_COIN_ID}`),
+    address: await call("/admin/api/receive/address", { coin_id: process.env.PROBE_COIN_ID }),
   };
 }
 result.audits = (

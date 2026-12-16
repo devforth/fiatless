@@ -190,7 +190,7 @@ import CopyValue from "../components/CopyValue.vue";
 import Segmented from "../components/Segmented.vue";
 import { can } from "../shared/can";
 import { CONSOLE_BASE_URL } from "../shared/consoleUrl";
-import { consoleGet } from "../shared/api";
+import { consoleGet, consolePost } from "../shared/api";
 import {
   chosenNetwork,
   findCoins,
@@ -256,14 +256,12 @@ const due = computed(() => {
 
 const read = (path: `/${string}`) => consoleGet<any>(path);
 
-// Fetched once per choice, never on a live signal.
+// Fetched once per choice, never on a live signal; a POST, which the console records as a reveal.
 async function reveal() {
   const target = network.value;
   if (!coin.value || !target || addresses.value[target.id]) return;
   try {
-    const body = await read(
-      `/receive/options?coin_id=${encodeURIComponent(coin.value.id)}&network_id=${encodeURIComponent(target.id)}`,
-    );
+    const body = await consolePost<any>("/receive/address", { coin_id: coin.value.id, network_id: target.id });
     if (body.address?.network_id === target.id && typeof body.address.address === "string") {
       addresses.value = { ...addresses.value, [target.id]: body.address.address };
     }
