@@ -72,12 +72,19 @@ docker cp "$root/application/deploy/bootstrap-db-roles.sh" "$run-pg:/tmp/bootstr
 docker exec -e FIATLESS_ALLOW_LOCAL_ROLE_BOOTSTRAP=true -e FIATLESS_SCHEMA_OWNER_PASSWORD="$password" \
     -e FIATLESS_RUNTIME_PASSWORD="$password" -e FIATLESS_ADMIN_PASSWORD="$password" -e POSTGRES_DB=fiatless \
     -e PGHOST=127.0.0.1 -e PGUSER=bootstrap -e PGPASSWORD="$password" "$run-pg" sh /tmp/bootstrap.sh >/dev/null
-# The migrate job as the composition runs it, with this run's database in place of the fixture's.
+# The migrate job as the composition runs it, its environment and words included, with this run's database in place of
+# the fixture's: its DSN from the database-url file in its own secrets, never on its command line.
 isolation migrate migrate_flags migrate_words
-docker run --rm --network "container:$run-pg" "${migrate_flags[@]}" -v "$work/secrets:/run/secrets/fiatless_migrate:ro" \
-    "$image" migrate \
-    -database="postgres://fiatless_schema_owner:$password@localhost:5432/fiatless?sslmode=verify-full&sslrootcert=/run/secrets/fiatless_migrate/database-ca.pem" \
-    up >/dev/null
+mapfile -t migrate_env < <(cd "$root/application/deploy/production" &&
+    docker compose --env-file fixture.env -f compose.yml config --format json |
+    jq -r '.services.migrate.environment // {} | to_entries[] | "--env=\(.key)=\(.value)"')
+mkdir -m 0755 "$work/migrate"
+cp "$work/ca.pem" "$work/migrate/database-ca.pem"
+printf 'postgres://fiatless_schema_owner:%s@localhost:5432/fiatless?sslmode=verify-full&sslrootcert=/run/secrets/fiatless_migrate/database-ca.pem\n' \
+    "$password" > "$work/migrate/database-url"
+chmod 0644 "$work/migrate/database-ca.pem" "$work/migrate/database-url"
+docker run --rm --network "container:$run-pg" "${migrate_flags[@]}" "${migrate_env[@]}" \
+    -v "$work/migrate:/run/secrets/fiatless_migrate:ro" "$image" "${migrate_words[@]}" >/dev/null
 
 start() {
     local name=$1 mode=$2 status logs
