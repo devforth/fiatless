@@ -284,6 +284,8 @@ test("Change confirmations is offered only with its key, warns before it lowers 
   await button(page, "Change")!.trigger("click");
   await settle();
   const [count, reason] = openDialog().findAll("input");
+  // The door refuses a reason over 200 characters; the field stops there.
+  assert.equal(reason.attributes("maxlength"), "200");
   await count.setValue("12");
   await reason.setValue("the chain finalizes faster since its upgrade");
   await button(openDialog(), "Activate version 4")!.trigger("click");
@@ -300,4 +302,14 @@ test("Change confirmations is offered only with its key, warns before it lowers 
       "Another version was activated meanwhile. (policy_changed)",
     ],
   );
+});
+
+test("Fee limits holds its reason to the 200 characters the door takes", async () => {
+  const limits = await mountPage("components/FeeLimits.vue", {
+    keys: [],
+    props: { networkId: NET, symbol: "ETH", policy: null, adminUser: { permissions: ["custom:fee_policy.configure"] } },
+  });
+  await button(limits, "Change")!.trigger("click");
+  await settle();
+  assert.equal(openDialog().findAll('input[type="text"]').at(-1)!.attributes("maxlength"), "200");
 });

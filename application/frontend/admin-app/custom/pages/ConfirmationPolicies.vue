@@ -34,6 +34,7 @@
                 v-model="reason"
                 class="mt-1 w-full"
                 type="text"
+                maxlength="200"
                 placeholder="Recorded against this version, permanently"
             /></label>
             <p

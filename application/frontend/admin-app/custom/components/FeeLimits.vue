@@ -23,7 +23,7 @@
         ><Input v-model="input.total" type="text" inputmode="decimal" fullWidth
       /></label>
       <label class="block"
-        ><span class="mb-1 block">Reason</span><Input v-model="reason" type="text" fullWidth
+        ><span class="mb-1 block">Reason</span><Input v-model="reason" type="text" maxlength="200" fullWidth
       /></label>
       <p v-if="saved" role="status" class="s-good m-0 font-semibold">{{ saved }}</p>
       <p v-else class="s-muted m-0">Applies when the api restarts.</p>
