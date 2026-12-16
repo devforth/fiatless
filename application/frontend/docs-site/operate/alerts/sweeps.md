@@ -177,8 +177,9 @@ verdict in `sweep_verdicts` when it queues nothing. Causes, cheapest first:
    `used_before_fiatless`, `not_checked_yet` (history not completed),
    `in_flight` (a sweep of the address is live), `set_aside`
    ([DepositKeyDerivesAnotherAddress](#depositkeyderivesanotheraddress), or a row under [LaneItemSetAside](payouts.md#laneitemsetaside)),
-   `token_refused` (the token refuses that address's own transfer),
-   `treasury_refuses` (item 6, or on XRPL item 4's treasury flags),
+   `token_refused` (the token refuses that address's own transfer, as an
+   issuer's freeze does: item 11), `treasury_refuses` (item 6, on XRPL item 4's
+   treasury flags, or on Solana the treasury's own token account: item 11),
    `fee_above_cap` (on Tron, a token sweep's fee limit past
    `TRON_OUTBOUND_FEE_LIMIT_SUN`), `fee_payer_short` (item 7), or `waiting`: the
    node, the scanner (logged as `sweep planning waits for the scanner; the next
@@ -254,15 +255,17 @@ verdict in `sweep_verdicts` when it queues nothing. Causes, cheapest first:
     WHERE asset.standard IN ('evm_erc20', 'tron_trc20');
    ```
 7. On Solana the treasury pays every sweep's fee. While it cannot pay one more
-   above its rent-exempt minimum (0.00089088 SOL) beside what payouts and sweeps
+   above its rent-exempt minimum as the node answers it (0.0003296 SOL on
+   mainnet and devnet on 2026-12-16) beside what payouts and sweeps
    in flight hold, the planner answers `fee_payer_short` and logs "an asset's
    sweeps wait: the treasury, every sweep's fee payer, cannot pay one more above
    its rent-exempt minimum" at WARN, and a queued sweep waits as
    `treasury_rent_exempt_minimum_insufficient`. Send the treasury SOL and press
    **Count** for it on the console's Home page; the next pass plans. The first
-   sweep of a token also pays the treasury's token account rent (0.00203928
-   SOL). To spare the treasury that rent, open the account from a wallet of your
-   own: `spl-token create-account <mint> --owner <treasury address> --fee-payer <your keypair>`.
+   sweep of a token also pays the treasury's token account rent, as the node
+   answers it (0.000754475 SOL on 2026-12-16). To spare the treasury that
+   rent, open the account from a wallet of your own:
+   `spl-token create-account <mint> --owner <treasury address> --fee-payer <your keypair>`.
 8. On EVM a deposit address's sweep waits as `deposit_nonce_unproven` while the
    address's pending nonce is not the one its confirmed block shows, and the log
    says "an EVM deposit address's sweep waits until its pending nonce is the one
@@ -302,6 +305,26 @@ verdict in `sweep_verdicts` when it queues nothing. Causes, cheapest first:
        AND status IN ('queued', 'signing', 'broadcast', 'confirming')
      GROUP BY 1, 2;
     ```
+11. On Solana a token's issuer (Circle for USDC, Tether for USDT) can freeze
+    one address's token account. The planner answers that wallet
+    `token_refused`, plans every other wallet as usual, and logs "a token
+    refuses a deposit wallet's transfer, as an issuer's freeze does: its sweeps
+    of the token wait" at WARN with the `deposit_wallet_id` and `address`, and
+    the query above lists its deposit with that verdict. The
+    same verdict and log line answer a token that refuses one address's
+    transfer on EVM or Tron. Nothing is charged or set aside: the deposit stays
+    credited, at the address and in custody, the planner asks again once a
+    quiet period has passed, and the address is swept by itself once the
+    issuer thaws the account. Settle the freeze with the issuer and the
+    merchant. Until it lifts, this alert stays on for that asset (it reads
+    deposits of the last 7 days), and payouts spend the treasury only, so fund
+    it from outside and press **Count** if they wait (item 10). A frozen
+    treasury token account, or one that is not the treasury's, holds every
+    sweep of that mint instead, uncharged: Sweep now answers
+    `treasury_refuses`, the log says "a token's sweeps wait: the treasury's own
+    account for it cannot receive it" at WARN, and a queued sweep waits as
+    `treasury_token_account_unusable` (item 4). The next pass after it thaws
+    plans them.
 
 Nothing is swept or credited by the alert. It clears once a sweep of the wallet
 confirms, or the planner finds the wallet empty or below its minimum.

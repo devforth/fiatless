@@ -118,8 +118,9 @@ A policy is two amounts per asset, set on the network's page: the minimum a cust
 swept, and the amount left behind. Both are in whole units of the asset, not its smallest unit: 0.05 on ETH is 0.05
 ETH, and 10 on USDT is 10 USDT. A value with more decimal places than the asset has is refused. The native coin's
 policy comes first, because it pays the token transfers' fees, and it cannot be removed while a token policy of its
-network remains. On Solana the native amount left behind is 0 or at least 0.00089088 SOL, the rent-exempt minimum;
-on XRPL a sweep never moves XRP below the account's reserve, read from the ledger. Each change takes a reason of 1 to
+network remains. On Solana the native amount left behind is 0 or at least 0.00089088 SOL, which covers the rent-exempt
+minimum (0.0003296 SOL on 2026-12-16); on XRPL a sweep never moves XRP below the account's reserve, read from the
+ledger. Each change takes a reason of 1 to
 200 printable characters and is audited.
 
 A policy set, changed or switched off applies at the planner's next pass, with no restart. A sweep already queued

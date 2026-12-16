@@ -422,6 +422,11 @@ func (p *Planner) planAsset(
 	family, err := p.feePayer(ctx, network, asset, holding)
 	var node *NodeError
 	switch {
+	case errors.Is(err, ErrTreasuryAccountUnusable):
+		applog.L().Warn("a token's sweeps wait: the treasury's own account for it cannot receive it",
+			"network_id", network.ID, "asset_id", asset.ID, "error", err)
+		outcome.Reasons[ReasonTreasuryRefuses]++
+		return nil
 	case errors.As(err, &node):
 		applog.L().Warn("an asset's sweeps wait: the node did not answer the fee payer's read",
 			"network_id", network.ID, "asset_id", asset.ID, "error", err)
@@ -566,6 +571,11 @@ func (p *Planner) planWallet(
 			"asset_id", asset.ID, "deposit_wallet_id", wallet.DepositWalletID, "failure_code",
 			quarantine.Code("sweep_rows_refused", err))
 		reason = ReasonWaiting
+	}
+	if reason == ReasonTokenRefused {
+		applog.L().Warn("a token refuses a deposit wallet's transfer, as an issuer's freeze does: its sweeps of the "+
+			"token wait", "network_id", network.ID, "asset_id", asset.ID, "deposit_wallet_id", wallet.DepositWalletID,
+			"address", wallet.Address)
 	}
 	outcome.Queued = append(outcome.Queued, queued...)
 	if reason != "" {

@@ -191,10 +191,11 @@ func (s *Store) dueSPLAssets(ctx context.Context, networkIDs []uuid.UUID, sweeps
 	return assets, nil
 }
 
-// A data-less account's rent-exempt minimum on mainnet; devnet charged 650,240 on 2026-11-17.
+// A data-less account's rent-exempt minimum before the cluster lowered it: payouts keep it until the node answers, the
+// native retain floor always.
 const RentExemptMinimumLamports = 890_880
 
-// What a 165-byte token account's rent cost on mainnet; the figure takes the node's own answer once it has one.
+// A 165-byte token account's rent before the cluster lowered it: kept until the node answers.
 const tokenAccountRentLamports = 2_039_280
 
 // The rent-exempt minimums the node last answered, read with the treasury before every claim.

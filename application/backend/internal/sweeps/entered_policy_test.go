@@ -88,17 +88,17 @@ func TestValidateEnteredPolicyRefusesWhatTheLaneWouldSkipInSilence(t *testing.T)
 		},
 		{
 			// The cluster refuses every sweep that leaves the wallet rent-paying.
-			name:      "a Solana native retain below the rent-exempt minimum",
+			name:      "a Solana native retain below the floor that covers the rent-exempt minimum",
 			namespace: "solana", standard: models.AssetStandardNative, decimals: &nine,
-			minimum: "0.000000001", retain: "0.0005", wantErr: "at least 0.00089088 SOL, the rent-exempt minimum",
+			minimum: "0.000000001", retain: "0.0005", wantErr: "at least 0.00089088 SOL, which covers the rent-exempt",
 		},
 		{
-			name:      "a Solana native retain a lamport below the rent-exempt minimum",
+			name:      "a Solana native retain a lamport below the floor",
 			namespace: "solana", standard: models.AssetStandardNative, decimals: &nine,
 			minimum: "0.000000001", retain: "0.000890879", wantErr: "rent-exempt minimum",
 		},
 		{
-			name:      "a Solana native retain at the rent-exempt minimum",
+			name:      "a Solana native retain at the floor",
 			namespace: "solana", standard: models.AssetStandardNative, decimals: &nine,
 			minimum: "0.000000001", retain: "0.00089088", wantMinimum: "0.000000001", wantRetain: "0.00089088",
 		},

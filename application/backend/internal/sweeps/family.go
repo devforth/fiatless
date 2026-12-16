@@ -34,7 +34,7 @@ type Family interface {
 }
 
 // A family whose treasury pays every sweep's fee (Solana): while it cannot pay one more of the asset's, every wallet
-// of the asset answers fee_payer_short, unpriced and uncharged.
+// of the asset answers fee_payer_short, unpriced and uncharged; ErrTreasuryAccountUnusable holds the token unpriced.
 type FeePayerProber interface {
 	FeePayerShort(ctx context.Context, db *gorm.DB, token Holding) (bool, error)
 }
@@ -56,6 +56,9 @@ func (e *NodeError) Error() string {
 func (e *NodeError) Unwrap() error { return e.Cause }
 
 var ErrBehindLedger = errors.New("the node shows less than the ledger confirmed")
+
+// The treasury's own account for a token cannot receive it, as under the issuer's freeze: the token's sweeps wait.
+var ErrTreasuryAccountUnusable = errors.New("the treasury's own account for the token cannot receive it")
 
 func nodeError(err error) error {
 	if err == nil {
@@ -230,6 +233,10 @@ func (f SolanaFamily) Price(ctx context.Context, c Candidate) (Plan, error) {
 	held := func(ctx context.Context) (*big.Int, error) { return f.Node.SPLBalanceHeld(ctx, h.Source, h.Token) }
 	head, _, err := ReadHeadToken(ctx, f.Network, f.Node, account, held, lamports, c.Confirmed, ErrSolanaSPLPlanNode,
 		ErrBehindLedger)
+	// An account the node read and refused, as under the issuer's freeze, is the wallet's: never a wait on the node.
+	if errors.Is(err, solanaoutbound.ErrDestinationAccountUnusable) {
+		return Plan{Verdict: VerdictTokenRefused}, nil
+	}
 	if err != nil {
 		return Plan{}, nodeError(err)
 	}
@@ -251,7 +258,11 @@ func (f SolanaFamily) FeePayerShort(ctx context.Context, db *gorm.DB, h Holding)
 	}
 	rent := int64(0)
 	if h.Token != "" {
-		if rent, err = f.Node.TokenAccountRentLamports(ctx, h.Treasury, h.Token); err != nil {
+		rent, err = f.Node.TokenAccountRentLamports(ctx, h.Treasury, h.Token)
+		if errors.Is(err, solanaoutbound.ErrDestinationAccountUnusable) {
+			return false, fmt.Errorf("%w: %w", ErrTreasuryAccountUnusable, err)
+		}
+		if err != nil {
 			return false, nodeError(err)
 		}
 	}
@@ -300,7 +311,7 @@ func (f XRPLFamily) Price(ctx context.Context, c Candidate) (Plan, error) {
 	account, err := f.Node.XRPLAccountAtValidatedLedger(ctx, h.Source)
 	if unfunded, behind := XRPLUnfunded(err, c.Confirmed); unfunded {
 		if behind != nil {
-			return Plan{}, nodeError(behind)
+			return Plan{}, nodeError(fmt.Errorf("%w: %w", ErrBehindLedger, behind))
 		}
 		return Plan{Verdict: VerdictZeroBalance, Amount: new(big.Int), MaxFee: new(big.Int)}, nil
 	}

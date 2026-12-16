@@ -431,9 +431,9 @@ func ValidateEnteredPolicy(
 	if namespace == SolanaProfile.Namespace && standard == models.AssetStandardNative {
 		floor, err := ledger.ExactAmountFromAtomic(big.NewInt(solanaoutbound.RentExemptMinimumLamports), 9)
 		if err != nil || !retain.IsZero() && retain.Cmp(floor) < 0 {
-			return "", "", fmt.Errorf("retain amount must be 0 or at least %s SOL, the rent-exempt minimum: the "+
-				"cluster refuses a sweep that leaves a deposit wallet holding less, so the wallet would never be swept",
-				floor)
+			return "", "", fmt.Errorf("retain amount must be 0 or at least %s SOL, which covers the rent-exempt "+
+				"minimum: the cluster refuses a sweep that leaves a deposit wallet below it, so the wallet would never "+
+				"be swept", floor)
 		}
 	}
 	return policy.MinimumSweepAmount, policy.RetainAmount, nil

@@ -477,6 +477,24 @@ type plannerSolanaNode struct {
 	lamports, tokens map[string]*big.Int
 	// The fee payer; nil holds a thousand SOL.
 	treasury *solanaoutbound.TreasuryBalance
+	// Owners whose associated token account the issuer froze, the treasury among them.
+	frozen     map[string]bool
+	tokenReads int
+}
+
+// As the read node answers a frozen account: unusable, never the node's read error.
+func (n *plannerSolanaNode) frozenAccount(owner string) error {
+	if n.frozen[owner] {
+		return fmt.Errorf("%w: it is frozen", solanaoutbound.ErrDestinationAccountUnusable)
+	}
+	return nil
+}
+
+func (n *plannerSolanaNode) TokenAccountRentLamports(ctx context.Context, owner, mint string) (int64, error) {
+	if err := n.frozenAccount(owner); err != nil {
+		return 0, err
+	}
+	return n.fakeSolanaNode.TokenAccountRentLamports(ctx, owner, mint)
 }
 
 func (n *plannerSolanaNode) Treasury(context.Context, string) (solanaoutbound.TreasuryBalance, error) {
@@ -491,6 +509,10 @@ func (n *plannerSolanaNode) LamportBalanceAtHead(_ context.Context, address stri
 }
 
 func (n *plannerSolanaNode) SPLBalanceAtHead(_ context.Context, owner, _ string) (*big.Int, error) {
+	n.tokenReads++
+	if err := n.frozenAccount(owner); err != nil {
+		return nil, err
+	}
 	return balanceOfText(n.tokens, owner), nil
 }
 

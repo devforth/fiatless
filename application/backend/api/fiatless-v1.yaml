@@ -2472,10 +2472,11 @@ components:
           description: >-
             What payouts can use: `confirmed` minus `held`. For native XRP and
             SOL it also leaves out what the treasury must keep: the XRPL
-            treasury's observed account reserve, or Solana's 890,880-lamport
-            rent-exempt minimum. On XRP it also leaves out the base reserve
-            that each deposit address paid in XRP keeps, since no sweep can
-            move it. `0` while `spendable` is `false`.
+            treasury's observed account reserve, or 890,880 lamports on
+            Solana, which covers its rent-exempt minimum. On XRP it also
+            leaves out the base reserve that each deposit address paid in XRP
+            keeps, since no sweep can move it. `0` while `spendable` is
+            `false`.
         spendable:
           type: boolean
           description: >-

@@ -38,7 +38,8 @@ treasury's nonce, and the payouts queue behind it ([SweepNotOnChain](sweeps.md#s
    stall starve them — see [DepositsNotSwept](sweeps.md#depositsnotswept). A Solana payout that waits with
    `last_error` `treasury_rent_exempt_minimum_insufficient` needs the
    treasury's SOL to cover the payout and its fee and still keep its
-   rent-exempt minimum (0.00089088 SOL) and one consolidation's fee (two
+   rent-exempt minimum as the node answers it (0.0003296 SOL on mainnet and
+   devnet on 2026-12-16) and one consolidation's fee (two
    signatures), since the treasury pays the fee of every sweep. It waits
    unclaimed, spending no attempt. A treasury below that, or one that never
    held SOL, holds the network's sweeps too ([DepositsNotSwept](sweeps.md#depositsnotswept), item 7):
@@ -1171,8 +1172,9 @@ ends it.
 
 Fix the cause first: for example `withdrawal_not_admitted_for_signing` (the
 payout's asset is not enabled for withdrawals). A token that refuses one
-address's transfer, or the treasury's, sets no wallet aside: the planner answers
-it as a verdict ([DepositsNotSwept](sweeps.md#depositsnotswept), items 5 and 6). Then press **Retry** beside
+address's transfer, or the treasury's, sets no wallet aside, and neither does
+an issuer's freeze of a Solana token account: the planner answers it as a
+verdict ([DepositsNotSwept](sweeps.md#depositsnotswept), items 5, 6 and 11). Then press **Retry** beside
 the item under Needs attention on the console's Home page. The door needs
 `lane_items.return`, records you in the audit trail first, and deletes the
 case; the lane takes the item on its next claim, and five more failures the
