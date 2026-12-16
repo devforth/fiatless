@@ -128,6 +128,46 @@ test("an answer keeps no button, hidden text, popover or media", () => {
   assert.deepEqual(CHAT_MARKUP.ADD_FORBID_CONTENTS, ["button"]);
 });
 
+test("an answer fetches nothing without a click: no table background, no feImage, no SVG reference to another file", () => {
+  // Each keeps a console path past the link rule below, and the browser fetches it with the session as it draws.
+  assert.ok(CHAT_MARKUP.FORBID_ATTR.includes("background"));
+  for (const tag of [
+    "feImage",
+    "filter",
+    "pattern",
+    "linearGradient",
+    "radialGradient",
+    "textPath",
+    "mpath",
+    "tref",
+    "altGlyph",
+    "glyphRef",
+    "animateColor",
+    "animateMotion",
+    "animateTransform",
+    "mglyph",
+  ]) {
+    assert.ok(CHAT_MARKUP.FORBID_TAGS.includes(tag), tag);
+  }
+  // CSS url() needs a style attribute or element, and both are gone.
+  assert.ok(CHAT_MARKUP.FORBID_ATTR.includes("style") && CHAT_MARKUP.FORBID_TAGS.includes("style"));
+});
+
+test("the chat's DOMPurify is the locked 3.5.1, which takes whitespace out of a URL before the link rule reads it", async () => {
+  // A browser drops a URL's tabs and newlines, so "/<tab>/attacker.invalid" opens another site. The rule alone passes
+  // it: DOMPurify 3.5.1 tests ALLOWED_URI_REGEXP on the value without ATTR_WHITESPACE (_isValidAttribute's
+  // compactValue). Check that again in a new DOMPurify before this pin moves.
+  const split = "/\t/attacker.invalid/x";
+  assert.match(split, CHAT_MARKUP.ALLOWED_URI_REGEXP);
+  // eslint-disable-next-line no-control-regex -- DOMPurify 3.5.1's ATTR_WHITESPACE, control characters included
+  const compact = split.replace(/[\u0000-\u0020\u00A0\u1680\u180E\u2000-\u2029\u205F\u3000]/g, "");
+  assert.doesNotMatch(compact, CHAT_MARKUP.ALLOWED_URI_REGEXP);
+  const lock = JSON.parse(
+    await readFile(new URL("../../node_modules/adminforth/dist/spa/package-lock.json", import.meta.url), "utf8"),
+  );
+  assert.equal(lock.packages["node_modules/dompurify"]?.version, "3.5.1");
+});
+
 test("the chat's renderer sanitizes with the one DOMPurify the gate configures, and no vendor code changes it", async () => {
   // setConfig holds only while the renderer calls the same package's sanitize and nothing reconfigures or hooks it.
   const renderer = await readFile(

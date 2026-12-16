@@ -12,6 +12,8 @@ const ID = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA
 // DOMPurify's default profile, which the chat's markdown goes through, keeps <style>, forms, inline styles and other sites.
 // srcset carries URLs past the check below; without data-af-md-vega no chart embeds, whose spec acts as the viewer.
 // No button: a code block's Copy copies hidden text too. Popovers open over the page; media draws data: URLs.
+// No loader either: a table's background and an SVG feImage fetch their console path with the session, no click;
+// an SVG href that names another document's element, and MathML's mglyph, can load where an engine follows them.
 export const CHAT_MARKUP = {
   FORBID_TAGS: [
     "style",
@@ -31,6 +33,20 @@ export const CHAT_MARKUP = {
     "video",
     "audio",
     "track",
+    "feImage",
+    "filter",
+    "pattern",
+    "linearGradient",
+    "radialGradient",
+    "textPath",
+    "mpath",
+    "tref",
+    "altGlyph",
+    "glyphRef",
+    "animateColor",
+    "animateMotion",
+    "animateTransform",
+    "mglyph",
   ],
   FORBID_ATTR: [
     "style",
@@ -44,6 +60,7 @@ export const CHAT_MARKUP = {
     "popovertargetaction",
     "command",
     "commandfor",
+    "background",
   ],
   // Without its label too: a Copy that no longer copies would read as broken.
   ADD_FORBID_CONTENTS: ["button"],
