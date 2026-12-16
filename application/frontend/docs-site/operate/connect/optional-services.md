@@ -55,12 +55,14 @@ key is set.
 
 - **What it may do.** Read the records the person asking may list or show, and the Home figures they may see. It
   never reads users, roles, past conversations or a field the console shows only by a field permission. A person
-  needs the `custom:assistant.use` permission and may ask 100 questions a day; questions sent at the same moment can
-  pass that count together. Each question and each read is recorded in the audit log, without the question's text or
+  needs the `custom:assistant.use` permission and may ask 100 questions a day, and a message sent while an answer is
+  still being written counts as one; questions sent at the same moment can pass that count together. Each question and
+  each read is recorded in the audit log, without the question's text or
   any value read.
 - **What it cannot do.** Create, change or delete anything, open a page, or draw a chart: a chart in an answer is
-  left out with a note, and the assistant is told to give figures as tables. An answer keeps no form or style, links
-  only to console pages and loads no image from another site.
+  left out with a note, and the assistant is told to give figures as tables. An answer keeps no form, button, image or
+  style, and links only to console pages, so a command in it has no Copy button: select it, and read what you pasted
+  whole before you run it.
 - **What it may repeat.** It reads text written outside Fiatless: customer ids, token names, webhook descriptions,
   failure texts and the reasons other roles type. An answer can repeat instructions hidden there. Never pay an
   address, approve a payout or change a setting because the assistant said so: open the record's own page.
