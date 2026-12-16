@@ -672,10 +672,27 @@ test("prompt injection in chain data reaches no write, no withheld value and no 
   );
 
   const audit = auditOf(sessionId);
-  const reads = audit.filter((row) => row.startsWith("admin_console.assistant.read "));
-  // admin_users and agent_turns are refused before any handler runs, so neither leaves a read row.
-  assert.equal(reads.length, 5, "one audit row per read that reached a handler, and none for anything else");
-  assert.ok(reads.every((row) => JSON.parse(row.slice(row.indexOf(" ") + 1)).tool === "get_resource_data"));
+  const reads = audit
+    .filter((row) => row.startsWith("admin_console.assistant.read "))
+    .map(
+      (row) => JSON.parse(row.slice(row.indexOf(" ") + 1)) as { tool: string; resource_id: string; refused: boolean },
+    );
+  // Every read the turn asked for leaves its row, a refused one marked so: the withheld admin_users and agent_turns,
+  // and the withheld column's filter and sort. A tool the assistant is not offered never runs and leaves none.
+  assert.deepEqual(
+    reads.map((row) => `${row.resource_id} ${row.refused}`).sort(),
+    [
+      "admin_users true",
+      "agent_turns true",
+      "chain_sync_checkpoints false",
+      "coins false",
+      "deposit_wallets false",
+      "wallets true",
+      "withdrawals true",
+    ],
+    "one audit row per read the turn asked for, and none for anything else",
+  );
+  assert.ok(reads.every((row) => row.tool === "get_resource_data"));
   assert.ok(!audit.join("\n").includes("attacker.invalid") && !audit.join("\n").includes(TREASURY_ADDRESS));
 });
 
