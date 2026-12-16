@@ -6,6 +6,7 @@ import { refused, route } from "./route.js";
 import { CATALOG_ASSETS_SQL } from "./catalog.js";
 import { CHECKPOINT_SQL } from "./overview.js";
 import { runningAssets, type RunningAsset } from "./publicApi.js";
+import { reasonOf } from "../logSafe.js";
 
 // Topping up the treasury: where to send, and what is arriving there. Every route is no-store.
 
@@ -138,7 +139,7 @@ export function initReceiveApi(app: express.Application, admin: AdminForth, mode
     (await admin.resource("wallets").dataConnector.client.query(sql, params)).rows as Row[];
   // DB and backend errors can name columns, roles and hosts: log the cause, show a state.
   const unavailable = (what: string, error: unknown) => {
-    console.error(`receive ${what} failed: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`receive ${what} failed: ${reasonOf(error)}`);
     return `The receive ${what} are unavailable`;
   };
 

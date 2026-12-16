@@ -2,6 +2,7 @@ import express from "express";
 import AdminForth from "adminforth";
 import { addExactDecimals, canonicalExactDecimal, multiplyExactDecimals } from "../../custom/shared/exactDecimal.js";
 import { route } from "./route.js";
+import { reasonOf } from "../logSafe.js";
 
 // Each treasury's holdings over the last 30 UTC days, rebuilt back from its custody reading by its movements: the
 // reading is the last point, so the series ends at the figure Home shows. treasury_custody keeps only that reading.
@@ -106,7 +107,7 @@ export function initHoldingsApi(app: express.Application, admin: AdminForth) {
         });
       } catch (error: unknown) {
         // DB errors can name columns and roles: log the cause, show a state.
-        console.error(`holdings query failed: ${error instanceof Error ? error.message : String(error)}`);
+        console.error(`holdings query failed: ${reasonOf(error)}`);
         res.status(503).json({ error: "Holdings are unavailable" });
       }
     },

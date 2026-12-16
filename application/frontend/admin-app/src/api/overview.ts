@@ -10,6 +10,7 @@ import { isUuid } from "./fiatless.js";
 import { ledgerBalances, send, treasuryNetworks } from "./publicApi.js";
 import { READ_MODES_SQL } from "./networks.js";
 import { refused, route } from "./route.js";
+import { reasonOf } from "../logSafe.js";
 
 // Home's reads. Every route is no-store: cached money has the wrong as-of time.
 // ::text on every amount: the connector mutates pg's global parsers, and a Number would drop an 18-decimal tail.
@@ -200,8 +201,7 @@ export function initOverviewApi(app: express.Application, admin: AdminForth, mod
   const query = async (sql: string, params: unknown[] = []) =>
     (await admin.resource("wallets").dataConnector.client.query(sql, params)).rows;
   // DB errors can name columns and roles: log the cause, show the operator a state.
-  const failed = (what: string, error: unknown) =>
-    console.error(`overview ${what} query failed: ${error instanceof Error ? error.message : String(error)}`);
+  const failed = (what: string, error: unknown) => console.error(`overview ${what} query failed: ${reasonOf(error)}`);
   const optional = (what: string, sql: string) =>
     query(sql).catch((error: unknown) => {
       failed(what, error);

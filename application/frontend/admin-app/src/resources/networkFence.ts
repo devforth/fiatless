@@ -9,6 +9,7 @@ import {
   modeBlockchainFilterValue,
   requestedNetworkMode,
 } from "../../custom/shared/networkMode.js";
+import { reasonOf } from "../logSafe.js";
 
 // network_mode is virtual: it becomes blockchain_id IN (...). Also on show, so another network's row is not reachable by URL.
 // Fails closed: if the catalog cannot be read, refuse rather than show every network.
@@ -25,9 +26,7 @@ export function filterByNetworkMode(
       rows = await adminforth.resource("blockchains").list([], undefined, undefined, undefined, ["id", "network"]);
     } catch (error: unknown) {
       // DB errors can name columns and roles: log the cause, show the operator a state.
-      console.error(
-        `network mode fence could not read blockchains: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      console.error(`network mode fence could not read blockchains: ${reasonOf(error)}`);
       return { ok: false, error: unavailable };
     }
     if (!Array.isArray(query.filters)) {

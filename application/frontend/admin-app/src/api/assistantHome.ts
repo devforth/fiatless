@@ -8,6 +8,7 @@ import { PAYOUT_FAILURE_CODES } from "../../custom/shared/withdrawalState.js";
 import { ARRIVING_SQL, ATTENTION_SQL, TREASURY_SQL } from "./overview.js";
 import { treasuryNetworks } from "./publicApi.js";
 import { OPEN_INCIDENTS_SQL } from "./treasuryIncidents.js";
+import { reasonOf } from "../logSafe.js";
 
 export const HOME_TOOL_PATH = "/assistant/home_overview";
 const BALANCES_KEY = "custom:balances.read";
@@ -129,7 +130,7 @@ function notSettledReason(reason: unknown): { code: string | null; text: string 
 }
 
 function failed(what: string, error: unknown) {
-  console.error(`assistant ${what} read failed: ${error instanceof Error ? error.message : String(error)}`);
+  console.error(`assistant ${what} read failed: ${reasonOf(error)}`);
 }
 
 function homeOverview(

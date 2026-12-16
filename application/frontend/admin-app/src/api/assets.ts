@@ -6,6 +6,7 @@ import { CATALOG_ASSETS_SQL } from "./catalog.js";
 import { isUuid, proxyToFiatless } from "./fiatless.js";
 import { coins, createCoin, send } from "./publicApi.js";
 import { refused, route, type Parsed } from "./route.js";
+import { reasonOf } from "../logSafe.js";
 
 // Describing a contract changes nothing, so it writes no audit row.
 
@@ -115,7 +116,7 @@ export function initAssetsApi(app: express.Application, admin: AdminForth, mode:
         res.json({ data: rows });
       } catch (error: unknown) {
         // DB errors can name columns and roles: log the cause, answer with a state.
-        console.error(`network assets query failed: ${error instanceof Error ? error.message : String(error)}`);
+        console.error(`network assets query failed: ${reasonOf(error)}`);
         res.status(503).json({ error: "The network's assets are unavailable" });
       }
     },

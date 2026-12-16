@@ -4,6 +4,7 @@ import { fieldKey, sessionCan } from "../permissions.js";
 import { isUuid } from "./fiatless.js";
 import { refused, route, type ConsoleRequest, type Parsed } from "./route.js";
 import { CUSTOMER_STATUS } from "../../custom/shared/walletListState.js";
+import { reasonOf } from "../logSafe.js";
 
 // The Wallets and Customers lists. Every value is a bound parameter; each statement is a constant, and a list's rows end
 // with one of its fixed orders, picked by name. api/wallets.sql.json holds every statement, which the Go suite plans on a
@@ -159,7 +160,7 @@ const orderOf = (orders: Record<string, Order>, sort: string, fallback: string, 
   (Object.hasOwn(orders, sort) ? orders[sort] : orders[fallback])[direction];
 
 function unavailable(res: express.Response, what: string, error: unknown): void {
-  console.error(`${what} list query failed: ${error instanceof Error ? error.message : String(error)}`);
+  console.error(`${what} list query failed: ${reasonOf(error)}`);
   res.status(503).json({ error: `${what} are unavailable` });
 }
 

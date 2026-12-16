@@ -3,6 +3,7 @@ import AdminForth from "adminforth";
 import { RATE_PROVIDERS } from "../../custom/shared/rateSources.js";
 import type { AdminRuntimeMode } from "../runtimeAdmission.js";
 import { route } from "./route.js";
+import { reasonOf } from "../logSafe.js";
 
 // The Assets and Prices pages read the registry and the rate tables themselves, never the merchant API.
 
@@ -113,7 +114,7 @@ export function initCatalogApi(app: express.Application, admin: AdminForth, mode
     (await admin.resource("coins").dataConnector.client.query(sql, params)).rows as Record<string, unknown>[];
   // DB errors can name columns and roles: log the cause, answer with a state.
   const unavailable = (res: express.Response, label: string, error: unknown) => {
-    console.error(`${label} query failed: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`${label} query failed: ${reasonOf(error)}`);
     res.status(503).json({ error: `${label} are unavailable` });
   };
 

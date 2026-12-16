@@ -3,6 +3,7 @@ import AdminForth from "adminforth";
 import { exactCommand, isText, isWhole } from "./command.js";
 import { isUuid, proxyToFiatless } from "./fiatless.js";
 import { refused, route, type Parsed } from "./route.js";
+import { reasonOf } from "../logSafe.js";
 
 export const FEE_POLICY_DOOR = "custom:fee_policy.configure";
 
@@ -40,7 +41,7 @@ export function initEvmFeesApi(app: express.Application, admin: AdminForth) {
         res.json({ policy: rows[0] ?? null });
       } catch (error: unknown) {
         // DB errors can name columns and roles: log the cause, answer with a state.
-        console.error(`fee policy query failed: ${error instanceof Error ? error.message : String(error)}`);
+        console.error(`fee policy query failed: ${reasonOf(error)}`);
         res.status(503).json({ error: "Fee limits are unavailable" });
       }
     },

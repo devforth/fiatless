@@ -18,6 +18,7 @@ import {
   DAILY_TURN_CAP,
   DEFAULT_MODELS,
   AGENT_BASE_TOOLS,
+  QUESTION_ROUTES,
   READ_ACTION,
   SYSTEM_PROMPT,
   ZOD_JITLESS,
@@ -459,6 +460,25 @@ test("the daily cap refuses the 101st turn and records nothing for it", async ()
   assert.equal(DAILY_TURN_CAP, 100);
 });
 
+test("a steer is a question: audited without its text before it reaches the running turn, and capped", async () => {
+  const { hook, rows } = harness();
+  const steer = (body: Record<string, unknown>) => ({
+    adminUser: user([WILDCARD]),
+    extra: { requestUrl: `${AGENT}/steer`, body },
+  });
+  const message = "only payouts over 1 BTC TSECRETADDRESS";
+  assert.deepEqual(await hook(steer({ sessionId: SESSION, message })), { allowed: true });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].action, `admin_console.${ASK_ACTION}`);
+  assert.equal(rows[0].target_id, SESSION);
+  assert.deepEqual(rows[0].metadata, { mode: null, page: null, message_chars: message.length, actor_role: "operator" });
+  assert.ok(!JSON.stringify(rows).includes("TSECRETADDRESS"));
+  assert.equal((await hook(steer({ message }))).allowed, false, "a steer without a conversation id");
+  const over = harness({ turns: DAILY_TURN_CAP });
+  assert.equal((await over.hook(steer({ sessionId: SESSION, message }))).allowed, false);
+  assert.equal(over.rows.length, 0);
+});
+
 test("an unrecorded turn does not run: a failed audit write or count refuses it", async () => {
   for (const failing of [harness({ accept: () => false }), harness({ turnsError: new Error("connection refused") })]) {
     const asker = user([WILDCARD]);
@@ -666,6 +686,82 @@ test("a turn's own tools leave out navigation: the model cannot open a page, a p
   assert.deepEqual(names([{ name: "get_resource" }, { name: "navigate_user" }, { name: "open_url" }]), [
     "get_resource",
   ]);
+});
+
+// append-steer-to-turn stores a steer's text in its turn for the transcript; the steer itself is the question.
+const NO_MODEL_ROUTES = [
+  "get-placeholder-messages",
+  "attachment-upload-url",
+  "get-sessions",
+  "get-session-info",
+  "create-session",
+  "delete-session",
+  "rename-session",
+  "add-system-message-to-turns",
+  "append-steer-to-turn",
+];
+
+type AgentEndpoint = { path: string; handler: (input: unknown) => Promise<unknown> };
+async function agentEndpoints() {
+  const { admin } = await consoleWithAssistant();
+  const agent = admin.activatedPlugins.find((plugin) => plugin.constructor.name === "AdminForthAgentPlugin")!;
+  const endpoints = new Map<string, AgentEndpoint>();
+  agent.setupEndpoints({ endpoint: (options: AgentEndpoint) => endpoints.set(options.path, options) } as never);
+  return {
+    admin,
+    agent: agent as unknown as { steerBuffer: { size(id: string): number; clear(id: string): void } },
+    endpoints,
+  };
+}
+
+test("every agent route is a counted, audited question or one that never sends text to the model", async () => {
+  const { endpoints } = await agentEndpoints();
+  assert.deepEqual(
+    [...endpoints.keys()].sort(),
+    [...QUESTION_ROUTES, ...NO_MODEL_ROUTES].map((name) => `/agent/${name}`).sort(),
+  );
+  const { hook, rows } = harness();
+  for (const name of QUESTION_ROUTES) {
+    await hook({
+      adminUser: user([WILDCARD]),
+      extra: { requestUrl: `${AGENT}/${name}`, body: { sessionId: SESSION } },
+    });
+  }
+  assert.equal(rows.length, QUESTION_ROUTES.length);
+});
+
+test("a steer into a conversation that is not the asker's answers 403 and reaches no turn; the asker's own goes through", async (t) => {
+  const { admin, agent, endpoints } = await agentEndpoints();
+  const asker = user([ASSISTANT_KEY]);
+  const own = "0f1e2d3c-4b5a-4968-8776-655443322110";
+  const missing = "11111111-2222-4333-8444-555555555555";
+  const sessions: Record<string, Record<string, unknown>> = {
+    [SESSION]: { id: SESSION, asker_id: "a0b1c2d3-0000-4000-8000-000000000002" },
+    [own]: { id: own, asker_id: asker.pk },
+  };
+  t.mock.method(admin, "resource", () => ({
+    get: async ([filter]: { value: string }[]) => sessions[filter.value] ?? null,
+  }));
+  const steer = endpoints.get("/agent/steer")!;
+  for (const sessionId of [SESSION, missing]) {
+    const reply = response();
+    assert.deepEqual(await steer.handler({ body: { sessionId, message: "x" }, adminUser: asker, response: reply }), {
+      error: "No conversation of yours has this id.",
+    });
+    assert.equal(reply.status, 403);
+    assert.equal(agent.steerBuffer.size(sessionId), 0, "the steer reached the conversation");
+  }
+  const reply = response();
+  const accepted = (await steer.handler({
+    body: { sessionId: own, message: "only BTC" },
+    adminUser: asker,
+    response: reply,
+  })) as {
+    ok?: boolean;
+    queued?: number;
+  };
+  t.after(() => agent.steerBuffer.clear(own));
+  assert.deepEqual([reply.status, accepted.ok, accepted.queued], [200, true, 1]);
 });
 
 test("the gate runs last, after the permission hook, on the real console", async () => {

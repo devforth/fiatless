@@ -9,6 +9,7 @@ import { foreignKeyOf } from "../../custom/shared/addressDisplay.js";
 import { actorColumn, sensitiveColumn } from "../permissions.js";
 import { annotateNetworks } from "./networkFence.js";
 import { payoutSends } from "../api/publicApi.js";
+import { reasonOf } from "../logSafe.js";
 
 // A sweep or a gas top-up is an internal move, never a payout: ANDed to whatever the request filters on, list or show.
 export const payoutsOnly: BeforeDataSourceRequestFunction = async ({ query }) => {
@@ -67,7 +68,7 @@ export const annotateMoveKinds: AfterDataSourceResponseFunction = async ({ respo
     for (const row of rows) row._move_kind = kinds.get(foreignKeyOf(row, "withdrawal_id") ?? "") ?? null;
   } catch (error: unknown) {
     // Fails closed: without the read a sweep's case would read as a payout's.
-    console.error(`case kind read failed: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`case kind read failed: ${reasonOf(error)}`);
     return { ok: false, error: "Case kinds are unavailable" };
   }
   return { ok: true };
@@ -96,7 +97,7 @@ const annotate: AfterDataSourceResponseFunction = async ({ response, adminforth 
         .map((row: Record<string, unknown>) => [row.withdrawal_id as string, row]),
     );
   } catch (error: unknown) {
-    console.error(`payout status overlay failed: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`payout status overlay failed: ${reasonOf(error)}`);
     return { ok: false, error: "Payout status is unavailable" };
   }
   for (const row of rows) {
@@ -111,7 +112,7 @@ const annotate: AfterDataSourceResponseFunction = async ({ response, adminforth 
     for (const row of rows) row._fee_limit_held = ids.has(String(row.id));
   } catch (error: unknown) {
     // Only why a payout waits: its status stands without it.
-    console.error(`held payout read failed: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`held payout read failed: ${reasonOf(error)}`);
   }
   // An operator holding every send: each queued payout says so; unread, it says why it waits as before.
   if (rows.some((row) => row.status === "queued")) {
@@ -137,7 +138,7 @@ const annotate: AfterDataSourceResponseFunction = async ({ response, adminforth 
     for (const row of rows) row._fee_symbol = coinByNetwork.get(String(foreignKeyOf(row, "blockchain_id"))) ?? null;
   } catch (error: unknown) {
     // DB errors can name columns and roles: log the cause; the operator just gets plain hashes.
-    console.error(`payout explorer links unavailable: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`payout explorer links unavailable: ${reasonOf(error)}`);
   }
   return { ok: true };
 };

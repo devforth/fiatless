@@ -169,7 +169,10 @@ account writes a **Held back sign-ins** row to the Audit log. Its actor is the c
 the address, the counts and the wait, and never holds a password. A hold on a name no account has writes no row,
 since anyone can make up names: the console's log notes it with the address and the wait, never the typed name.
 
-The counts live in the console's memory, so a restart clears them.
+The counts live in the console's memory, so a restart clears them. Each limit keeps 100,000 counts: past that, the
+oldest count below its limit goes first, and a count that holds an account or address back always stays. A name longer
+than 255 characters, the most an account's e-mail can have, or one holding a control character gets the wrong-password
+answer and is never counted.
 
 The address comes from `ADMINFORTH_CLIENT_IP_HEADER`. Without it, a connection from a public address is that address,
 and its headers are ignored. A connection from a private one, such as a proxy beside the console or Docker's port
@@ -178,8 +181,8 @@ mapping, takes it from headers any client can send: the last `X-Forwarded-For` e
 headers, a client picks its own address: it can spread guesses over made-up addresses, or spend another address's
 tries and hold that address back. Reach the console only through a TLS terminator that overwrites the header you set
 there on every request. A value that is not exactly one address, such as a list, or that is private reads as the
-connection's own address. A private address, such as Docker's bridge, reads as no address, and all such clients
-share one count, except browsers that signed in.
+connection's own address. A private address, such as Docker's bridge, or one longer than 64 characters reads as no
+address, and all such clients share one count, except browsers that signed in.
 
 The same terminator must set `X-Forwarded-Proto` to `https` on every request (nginx:
 `proxy_set_header X-Forwarded-Proto $scheme;`). The console reads TLS from that header alone: without it, it marks no
@@ -306,9 +309,11 @@ mid-conversation, and the assistant adds each tool it loads.
 It reads only the records the asker may list or show, and the Home figures they may see: never users, roles, past
 conversations or a field the console shows only by a field permission. It cannot create, change or delete anything,
 open a page or draw a chart: a chart in an answer is left out with a note, and the assistant is told to give figures
-as tables. An answer keeps no form or style, links only to console pages and loads no image from another site. Each
-person may ask 100 questions a day; questions sent at the same moment can pass that count together. Each question and
-each read is recorded in the audit log, without the question's text or any value read.
+as tables. An answer keeps no form, button, image or style, and links only to console pages, so a command in it has
+no Copy button: select it, and read what you pasted whole before you run it. Each person may ask 100 questions a day,
+and a message sent while an answer is still being written counts as one; questions sent at the same moment can pass
+that count together. Each question and each read is recorded in the audit log, without the question's text or any
+value read.
 
 The assistant reads text written outside Fiatless: customer ids, token names, webhook descriptions, failure texts and
 the reasons other roles type. An answer can repeat instructions hidden there. Never pay an address, approve a payout or

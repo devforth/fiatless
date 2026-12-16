@@ -5,6 +5,7 @@ import { refused, route, type Parsed } from "./route.js";
 import { sessionCan } from "../permissions.js";
 import { actorOf } from "../consoleAudit.js";
 import { CHECK_PLAN_DOOR } from "../../custom/shared/readModes.js";
+import { reasonOf } from "../logSafe.js";
 
 // Live stream only: a history backfill's checkpoint would make a stalled chain look freshly scanned.
 // Positions are ::text: the connector would hand a bigint back as a lossy Number.
@@ -124,7 +125,7 @@ export function initNetworksApi(app: express.Application, admin: AdminForth) {
   const client = () => admin.resource("blockchains").dataConnector.client;
   // DB errors can name columns and roles: log the cause, answer with a state.
   const unavailable = (res: express.Response, label: string, error: unknown) => {
-    console.error(`${label} query failed: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`${label} query failed: ${reasonOf(error)}`);
     res.status(503).json({ error: `${label} is unavailable` });
   };
   const networkOf = (value: unknown): Parsed<string> =>

@@ -8,6 +8,7 @@ import { explorerTxUrl } from "../../custom/shared/explorerLink.js";
 import { inModeBlockchainIds } from "../../custom/shared/networkMode.js";
 import { callFiatless, isUuid } from "./fiatless.js";
 import { refused, route } from "./route.js";
+import { reasonOf } from "../logSafe.js";
 
 const RESOURCES = ["wallet_transactions", "payments", "chain_transactions"] as const;
 type TransactionResource = (typeof RESOURCES)[number];
@@ -159,7 +160,7 @@ export function initBitcoinFlowApi(
           outputs: base.outputs_visible ? outputs : [],
         });
       } catch (error: unknown) {
-        console.error(`bitcoin flow read failed: ${error instanceof Error ? error.message : String(error)}`);
+        console.error(`bitcoin flow read failed: ${reasonOf(error)}`);
         res.status(503).json({ error: "Bitcoin transaction evidence is unavailable" });
       }
     },

@@ -2,6 +2,7 @@ import express from "express";
 import AdminForth from "adminforth";
 import { isUuid } from "./fiatless.js";
 import { refused, route } from "./route.js";
+import { reasonOf } from "../logSafe.js";
 
 // Items a lane set aside after failing the same way five times in a row; the lane moved on without them.
 // The newest 100: the rest appear as these are returned.
@@ -32,7 +33,7 @@ export function initQuarantineApi(app: express.Application, admin: AdminForth) {
   const client = () => admin.resource("wallets").dataConnector.client;
   // DB errors can name columns and roles: log the cause, answer with a state.
   const unavailable = (error: unknown) => {
-    console.error(`set-aside items query failed: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`set-aside items query failed: ${reasonOf(error)}`);
     return { status: 503, error: "Set-aside items are unavailable" };
   };
 

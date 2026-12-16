@@ -185,13 +185,41 @@ test("only a counted try is given back or reported: a held one, or a sign-in the
   assert.ok(limit.attempt("owner@example.com", "192.0.2.99", {}) > 0, "an uncounted success gave a try back");
 });
 
-test("memory stays bounded: past MAX_KEYS names, the oldest count goes first", () => {
-  const { fail, pass } = limitAt();
+test("memory stays bounded: past MAX_KEYS names, the oldest count below its limit goes first", () => {
+  for (const [names, kept] of [
+    [MAX_KEYS - 1, true],
+    [MAX_KEYS, false],
+  ] as const) {
+    const { fail } = limitAt();
+    for (let failure = 1; failure <= 9; failure += 1) fail("owner@example.com", `192.0.2.${failure}`);
+    for (let name = 1; name <= names; name += 1) fail(`guess-${name}@example.com`, null);
+    assert.equal(fail("owner@example.com", "192.0.2.10").held !== null, kept, `after ${names} other names`);
+  }
+});
+
+// Each made-up name costs one try, so a count that holds would otherwise go after MAX_KEYS of them.
+test("a flood of 200,000 made-up names frees no held account or address, and keeps the account's count", () => {
+  const { clock, fail, pass } = limitAt();
   for (let failure = 1; failure <= 10; failure += 1) fail("owner@example.com", `192.0.2.${failure}`);
-  for (let name = 1; name < MAX_KEYS; name += 1) fail(`guess-${name}@example.com`, null);
-  assert.equal(pass("owner@example.com", "203.0.113.1"), 1_000, "a count went before the map was full");
-  fail("guess-last@example.com", null);
-  assert.equal(pass("owner@example.com", "203.0.113.2"), 0, "the map grew past MAX_KEYS");
+  for (let failure = 1; failure <= 5; failure += 1) fail("other@example.com", "198.51.100.7");
+  for (let name = 1; name <= 2 * MAX_KEYS; name += 1) fail(`guess-${name}@example.com`, "203.0.113.1");
+  assert.equal(pass("owner@example.com", "203.0.113.2"), 1_000, "the flood freed the held account");
+  assert.equal(pass("other@example.com", "198.51.100.7"), 15 * MINUTE, "the flood freed the held address");
+  clock.now += 1_000;
+  assert.equal(
+    fail("owner@example.com", "203.0.113.3").held?.accountFailures,
+    11,
+    "the flood reset the account's count",
+  );
+});
+
+test("with MAX_KEYS counts held, a new name still counts: the cap never drops the count it just added", () => {
+  const { fail, pass } = limitAt();
+  for (let name = 1; name <= MAX_KEYS; name += 1) {
+    for (let failure = 1; failure <= 5; failure += 1) fail(`held-${name}@example.com`, "198.51.100.7");
+  }
+  for (let failure = 1; failure <= 5; failure += 1) fail("owner@example.com", "203.0.113.9");
+  assert.equal(pass("owner@example.com", "203.0.113.9"), 15 * MINUTE, "a new count was dropped as it was made");
 });
 
 test("the refusal says how long to wait, in seconds under a minute", () => {

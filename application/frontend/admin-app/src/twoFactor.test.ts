@@ -853,6 +853,35 @@ test("passwords: a name no account has is limited the same way; its holds write 
   assert.deepEqual(lines, Array(3).fill("sign-ins held back for a name no account has, from 8.8.4.9, for 900 s"));
 });
 
+// AdminForth reads a forwarded IPv6 address with any zone text after "%", which a client writes.
+test("passwords: a hold's log line escapes the control and bidi characters of an address a client wrote", async (t) => {
+  const logged = t.mock.method(console, "log", () => {});
+  const typed = `Typed-Password-${randomUUID().slice(0, 8)}`;
+  const address = "2001:4860:4860::8888%\u{C2}\u{9B}31mFORGED\u{E2}\u{80}\u{AE}\u{202E}x\u{2066}y\u{2069}";
+  for (let failure = 1; failure <= 5; failure += 1) await signIn(typed, "Wrong-Guess-0005", address);
+  const lines = logged.mock.calls.map((call) => String(call.arguments[0])).filter((line) => line.includes("FORGED"));
+  assert.deepEqual(lines, [
+    "sign-ins held back for a name no account has, from 2001:4860:4860::8888%\u{C2}\\u009b31mFORGED\u{E2}\\u0080\u{AE}\\u202ex\\u2066y\\u2069, for 900 s",
+  ]);
+});
+
+// The limits keep each address in memory, so a longer one than any client's would grow them: it counts as none.
+test("passwords: an address longer than a client's is counted as no address, and its hold says so", async (t) => {
+  const logged = t.mock.method(console, "log", () => {});
+  const typed = `Typed-Password-${randomUUID().slice(0, 8)}`;
+  const zone = (failure: number) => `2001:4860:4860::8888%${String(failure).padEnd(4_000, "z")}`;
+  for (let failure = 1; failure <= 5; failure += 1) await signIn(typed, "Wrong-Guess-0006", zone(failure));
+  assert.equal(
+    (await signIn(typed, "Wrong-Guess-0006", zone(6))).body.error,
+    "Too many failed sign-ins. Try again in 15 min.",
+    "each long address was counted on its own",
+  );
+  assert.deepEqual(
+    logged.mock.calls.map((call) => String(call.arguments[0])).filter((line) => line.includes("no address")),
+    ["sign-ins held back for a name no account has, from no address, for 900 s"],
+  );
+});
+
 test("passwords: a name no account has costs one password check, as a wrong password does, so timing tells neither apart", async (t) => {
   const user = await account("operator");
   const checked = t.mock.method(AdminForth.Utils, "verifyPassword");
@@ -951,6 +980,23 @@ test("passwords: a name holding a control character gets the wrong-password answ
   assert.equal(checked.mock.callCount(), 0, "a name holding a control character was looked up");
 });
 
+// The limits keep each tried name in memory, so a name no account's e-mail can be (its column holds 255) is never counted.
+test("passwords: a name longer than any account's e-mail gets the wrong-password answer, uncounted and with no lookup", async (t) => {
+  const checked = t.mock.method(AdminForth.Utils, "verifyPassword");
+  const long = `${"n".repeat(99_000)}@example.com`;
+  for (let failure = 1; failure <= 6; failure += 1) {
+    assert.deepEqual(await login(long, PASSWORD, "8.8.8.1"), [401, { error: "Invalid username or password" }]);
+  }
+  assert.equal(checked.mock.callCount(), 0, "a name longer than any account's e-mail was looked up");
+  const longest = `${"n".repeat(255 - "@example.com".length)}@example.com`;
+  for (let failure = 1; failure <= 5; failure += 1) await login(longest, PASSWORD, "8.8.8.2");
+  assert.equal(
+    (await login(longest, PASSWORD, "8.8.8.2"))[1].error,
+    "Too many failed sign-ins. Try again in 15 min.",
+    "a name of 255 characters was not counted",
+  );
+});
+
 test("a body that is not JSON answers 400, one over the limit 413, and nothing of either reaches the log", async (t) => {
   const printed = (["log", "error", "warn", "info"] as const).map((level) => t.mock.method(console, level, () => {}));
   const typed = `Typed-Password-${randomUUID().slice(0, 8)}`;
@@ -973,15 +1019,17 @@ test("a body that is not JSON answers 400, one over the limit 413, and nothing o
 });
 
 // PostgreSQL quotes a value it cannot read as a uuid, and any signed-in role can send one to AdminForth's record read.
-test("a request that fails answers 500 without detail, and its error reaches the log escaped, on one line", async (t) => {
+test("a request that fails answers 500 without detail, and its error reaches the log escaped, on one line, bidi controls too", async (t) => {
   const printed = t.mock.method(console, "error", () => {});
   const jar = await sessionOf(await account("security_admin"));
+  const forged =
+    "\u001b[31mX\n2026-12-16T00:00:00Z INFO forged \u{202E}derorf\u{202C} \u{2066}y\u{2069} x\u{2028}z\u{2029}";
   const [status, body] = await post(
     "/get_resource_data",
     JSON.stringify({
       resourceId: "admin_users",
       source: "show",
-      filters: [{ field: "id", operator: "eq", value: "\u001b[31mX\n2026-12-16T00:00:00Z INFO forged" }],
+      filters: [{ field: "id", operator: "eq", value: forged }],
       sort: [],
       limit: 1,
       offset: 0,
@@ -992,7 +1040,28 @@ test("a request that fails answers 500 without detail, and its error reaches the
   const lines = printed.mock.calls.map((call) => call.arguments.join(" "));
   assert.equal(lines.length, 1, lines.join("\n---\n"));
   assert.match(lines[0], /^request failed: .*invalid input syntax for type uuid/);
-  assert.doesNotMatch(lines[0], /\p{Cc}/u, "a control character from the request reached the log raw");
+  assert.match(lines[0], /forged \\u202ederorf\\u202c \\u2066y\\u2069 x\\u2028z\\u2029/);
+  assert.doesNotMatch(
+    lines[0],
+    /[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u,
+    "a control, bidi or line-separator character from the request reached the log raw",
+  );
+});
+
+// The field names come from the request body: AdminForth refuses one no column has only after the hooks.
+test("an account change's log line names its fields escaped, on one line", async (t) => {
+  const logged = t.mock.method(console, "log", () => {});
+  const boss = await account("security_admin");
+  const member = await account("observer");
+  const changed = call("/update_record", {
+    jar: await sessionOf(boss),
+    body: { resourceId: "admin_users", recordId: member.id, record: { role: "operator", "x‮Y\nZ": 1 } },
+  });
+  await assert.rejects(changed, /such column not found/);
+  assert.deepEqual(
+    logged.mock.calls.map((call) => call.arguments.join(" ")).filter((line) => line.startsWith("Updating user")),
+    ["Updating user: role, x\\u202eY\\u000aZ"],
+  );
 });
 
 test("passwords: a new or changed one needs 12 characters; a shorter one already stored still signs in", async () => {

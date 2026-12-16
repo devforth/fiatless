@@ -3,6 +3,7 @@ import type { AdminForthResourceInput, AfterDataSourceResponseFunction } from "a
 import { sensitiveColumn } from "../permissions.js";
 import { CUSTOMER_STATUS, customerStatus } from "../../custom/shared/walletListState.js";
 import { annotateNetworks } from "./networkFence.js";
+import { reasonOf } from "../logSafe.js";
 
 const labelStatus: AfterDataSourceResponseFunction = async ({ response, adminforth }) => {
   const rows = Array.isArray(response) ? response : [];
@@ -13,7 +14,7 @@ const labelStatus: AfterDataSourceResponseFunction = async ({ response, adminfor
     await annotateNetworks(rows, adminforth);
   } catch (error: unknown) {
     // The customer still renders; only its network's name and dot are missing.
-    console.error(`customer network lookup failed: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`customer network lookup failed: ${reasonOf(error)}`);
   }
   return { ok: true };
 };

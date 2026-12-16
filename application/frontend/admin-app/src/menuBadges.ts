@@ -4,6 +4,7 @@ import { readShortfalls } from "./api/overview.js";
 import { actionableKinds, type CaseKind } from "../custom/shared/caseKinds.js";
 import type { DeploymentMode } from "../custom/shared/deploymentMode.js";
 import { sessionCan } from "./permissions.js";
+import { reasonOf } from "./logSafe.js";
 
 type Client = { query(sql: string, params?: unknown[]): Promise<{ rows: Record<string, unknown>[] }> };
 type Badged = { resource(id: string): { dataConnector: { client: Client } } };
@@ -74,7 +75,7 @@ async function counted(what: string, read: () => Promise<number>): Promise<numbe
   try {
     return await read();
   } catch (error: unknown) {
-    console.error(`${what} badge failed: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`${what} badge failed: ${reasonOf(error)}`);
     return 0;
   }
 }

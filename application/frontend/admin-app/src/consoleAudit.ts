@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { logSafe } from "./logSafe.js";
 
 // Written before each mutation (the hooks are outside its transaction): an over-recorded attempt beats an unrecorded change.
 
@@ -148,6 +149,6 @@ export async function guardWithAudit(
     (error: unknown) => (error instanceof Error ? error.message : String(error)),
   );
   if (cause === null) return { ok: true };
-  console.error(`console audit ${String(row.action)} was not written: ${cause}`);
+  console.error(`console audit ${String(row.action)} was not written: ${logSafe(cause)}`);
   return { ok: false, error: AUDIT_UNWRITTEN };
 }

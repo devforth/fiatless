@@ -10,6 +10,7 @@ import { isUuid } from "./fiatless.js";
 import { resolvePaymentArrivals, reviewPaymentArrivals, send } from "./publicApi.js";
 import { refused, route } from "./route.js";
 import { ACTOR_KEY, caseState } from "./treasuryIncidents.js";
+import { reasonOf } from "../logSafe.js";
 
 // Each payment's arrivals of an asset, closed ones per decision: $1 open, closed or all, $2 a network or every one, $3
 // false withholds the decider. A share is one customer address's; no address leaves this read. Assets by their coin.
@@ -78,7 +79,7 @@ export function initPaymentArrivalsApi(app: express.Application, admin: AdminFor
         res.json({ arrivals: rows });
       } catch (error: unknown) {
         // DB errors can name columns and roles: log the cause, answer with a state.
-        console.error(`arrivals query failed: ${error instanceof Error ? error.message : String(error)}`);
+        console.error(`arrivals query failed: ${reasonOf(error)}`);
         res.status(503).json({ error: "Arrivals are unavailable" });
       }
     },

@@ -9,6 +9,7 @@ import { isUuid } from "../api/fiatless.js";
 import type { AdminRuntimeMode } from "../runtimeAdmission.js";
 import { sensitiveColumn } from "../permissions.js";
 import { annotateNetworks, filterByNetworkMode } from "./networkFence.js";
+import { reasonOf } from "../logSafe.js";
 
 // public.customer_payments: money a customer sent to their deposit address. Read-only for the console's DB role.
 
@@ -35,7 +36,7 @@ const annotate: AfterDataSourceResponseFunction = async ({ response, adminforth 
     await annotateNetworks(rows, adminforth);
   } catch (error: unknown) {
     // The rows still render; only the chain name, logo and explorer link are missing.
-    console.error(`payment network lookup failed: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`payment network lookup failed: ${reasonOf(error)}`);
   }
   return { ok: true };
 };

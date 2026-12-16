@@ -11,6 +11,7 @@ import UserSessionsPlugin from "@adminforth/user-sessions";
 import { guardWithAudit, type ConsoleAuditEntry, type ConsoleAuditSink } from "./consoleAudit.js";
 import { accountsViewOf, refuseIfAmplifying } from "./lockout.js";
 import { doorKey, sessionCan } from "./permissions.js";
+import { reasonOf } from "./logSafe.js";
 
 /** The part of pg's Pool the store uses; the connector's pool is untyped. */
 export interface SqlClient {
@@ -61,9 +62,7 @@ export class PgKeyValueAdapter implements KeyValueAdapter {
       await this.client().query(SESSION_SQL.set, [scoped(key, collection), value, seconds]);
       await this.client().query(SESSION_SQL.sweep, []);
     } catch (error: unknown) {
-      this.log.error(
-        `Console sessions: could not store a session: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      this.log.error(`Console sessions: could not store a session: ${reasonOf(error)}`);
     }
   }
 
@@ -173,9 +172,7 @@ function withSessionsDoor(server: IHttpServer, adminforth: () => IAdminForth): I
             }
           } catch (error: unknown) {
             // DB errors can name columns and roles: log the cause, answer with a state, never "no such account".
-            console.error(
-              `sessions door: the account could not be read: ${error instanceof Error ? error.message : String(error)}`,
-            );
+            console.error(`sessions door: the account could not be read: ${reasonOf(error)}`);
             response.setStatus(503);
             return { error: "The account could not be read." };
           }

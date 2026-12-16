@@ -12,6 +12,7 @@ import type {
   IAdminForth,
 } from "adminforth";
 import { guardWithAudit, type ConsoleAuditSink } from "./consoleAudit.js";
+import { logSafe } from "./logSafe.js";
 
 // The audit row's actor when a limit holds sign-ins back, as twoFactor.ts's code limit names itself.
 export const LOGIN_LIMIT_ACTOR = "console-login-limit";
@@ -34,18 +35,8 @@ export const ACCOUNT_LIMIT: Rule = { free: 10, firstWait: 1_000, maxWait: 15 * M
 export const DEVICE_COOKIE = "login_device";
 export const DEVICE_FOR = 30 * 24 * 60 * MINUTE;
 
-// shortcut: in memory and oldest-first capped, so a restart or a flood of names forgets counts; use the database if that matters.
+// shortcut: in memory, so a restart forgets counts; use the database if that matters.
 export const MAX_KEYS = 100_000;
-
-// A Map keeps insertion order, so the oldest entries go first.
-function remember<V>(map: Map<string, V>, key: string, value: V): void {
-  map.delete(key);
-  map.set(key, value);
-  for (const oldest of map.keys()) {
-    if (map.size <= MAX_KEYS) break;
-    map.delete(oldest);
-  }
-}
 
 class Failures {
   private readonly counts = new Map<string, { failures: number; last: number }>();
@@ -66,7 +57,14 @@ class Failures {
   }
 
   add(key: string, now: number): void {
-    remember(this.counts, key, { failures: this.failures(key, now) + 1, last: now });
+    const failures = this.failures(key, now) + 1;
+    this.counts.delete(key);
+    this.counts.set(key, { failures, last: now });
+    // Past MAX_KEYS the oldest count below its limit goes, never one that holds nor this one: a flood frees no one.
+    for (const oldest of this.counts.keys()) {
+      if (this.counts.size <= MAX_KEYS || oldest === key) break;
+      if (this.failures(oldest, now) < this.rule.free) this.counts.delete(oldest);
+    }
   }
 
   takeBack(key: string): void {
@@ -149,8 +147,11 @@ export function tooManyFailures(waitMs: number): string {
   return `Too many failed sign-ins. Try again in ${wait}.`;
 }
 
-const addressOf = (adminforth: IAdminForth, extra: HttpExtra): string | null =>
-  adminforth.auth.getClientIp(extra?.headers ?? {}) || null;
+// AdminForth passes any zone text after an IPv6 address's "%": past 64 characters it is no client's, and not kept.
+const addressOf = (adminforth: IAdminForth, extra: HttpExtra): string | null => {
+  const address = adminforth.auth.getClientIp(extra?.headers ?? {});
+  return address && address.length <= 64 ? address : null;
+};
 
 // The id of the browser's sign-in cookie, only when ADMINFORTH_SECRET signed it for this account.
 async function deviceOf(adminforth: IAdminForth, extra: HttpExtra, account: string): Promise<string | null> {
@@ -167,8 +168,10 @@ export function loginLimitHooks(limit: LoginLimit) {
   // AdminForth refuses a name or password that is not text before this runs (its /login request schema).
   const beforeLoginAttempt: BeforeLoginAttemptFunction = async ({ username, adminforth, extra, tr }) => {
     const account = String(username);
-    // No account's name holds one, and PostgreSQL answers a NUL with an error: refused before the lookup, for any name.
-    if (/\p{Cc}/u.test(account)) return { ok: false, error: await tr("Invalid username or password", "errors") };
+    // No account's name holds a control character or passes its column's 255: refused before the count and the lookup.
+    if (/\p{Cc}/u.test(account) || [...account].length > 255) {
+      return { ok: false, error: await tr("Invalid username or password", "errors") };
+    }
     const wait = limit.attempt(
       account,
       addressOf(adminforth, extra),
@@ -188,7 +191,7 @@ export function loginLimitHooks(limit: LoginLimit) {
     // Rotating made-up names would otherwise fill the append-only log; the typed name may be a password, so it is never printed.
     if (!pk) {
       console.log(
-        `sign-ins held back for a name no account has, from ${held.address ?? "no address"}, for ${seconds} s`,
+        logSafe(`sign-ins held back for a name no account has, from ${held.address ?? "no address"}, for ${seconds} s`),
       );
       return;
     }

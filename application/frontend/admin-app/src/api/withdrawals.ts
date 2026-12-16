@@ -29,6 +29,7 @@ import {
 import { RECEIVE_KEY } from "../../custom/shared/treasuryReceive.js";
 import { sessionCan } from "../permissions.js";
 import { readShortfalls } from "./overview.js";
+import { reasonOf } from "../logSafe.js";
 
 // The withdrawal has no id yet: the submission id (the Idempotency-Key) joins this row to it via idempotency_keys.
 export function withdrawalAudit(adminUser: IAdminUserExpressRequest["adminUser"], submission: WithdrawalSubmission) {
@@ -124,9 +125,7 @@ export function initWithdrawalsApi(app: express.Application, admin: AdminForth, 
           payout.status !== "queued"
             ? null
             : await payoutWaitingReason(id).catch((error: unknown) => {
-                console.error(
-                  `payout waiting reason failed: ${error instanceof Error ? error.message : String(error)}`,
-                );
+                console.error(`payout waiting reason failed: ${reasonOf(error)}`);
                 return null;
               });
         if (!sessionCan(req.adminUser, "custom:balances.read")) {
@@ -143,7 +142,7 @@ export function initWithdrawalsApi(app: express.Application, admin: AdminForth, 
         res.json({ shortfalls, can_top_up: canTopUp, waiting_reason: waiting, held_by: heldBy });
       } catch (error: unknown) {
         // DB and backend errors can name columns, roles and hosts: log the cause, answer with a state.
-        console.error(`payout shortfall failed: ${error instanceof Error ? error.message : String(error)}`);
+        console.error(`payout shortfall failed: ${reasonOf(error)}`);
         res.status(503).json({ error: "The payout's shortfall is unavailable" });
       }
     },
@@ -172,7 +171,7 @@ export function initWithdrawalsApi(app: express.Application, admin: AdminForth, 
         res.json({ assets: payoutOptions(networks, assets, running) });
       } catch (error: unknown) {
         // DB and backend errors can name columns, roles and hosts: log the cause, answer with a state.
-        console.error(`payout options failed: ${error instanceof Error ? error.message : String(error)}`);
+        console.error(`payout options failed: ${reasonOf(error)}`);
         res.status(503).json({ error: "The assets a payout can use are unavailable" });
       }
     },
@@ -228,7 +227,7 @@ export function initWithdrawalsApi(app: express.Application, admin: AdminForth, 
         res.json(ownAddressOf((await query(OWN_ADDRESS_SQL, value))[0]));
       } catch (error: unknown) {
         // DB errors can name columns and roles: log the cause, answer with a state.
-        console.error(`destination check failed: ${error instanceof Error ? error.message : String(error)}`);
+        console.error(`destination check failed: ${reasonOf(error)}`);
         res.status(503).json({ error: "The destination check is unavailable" });
       }
     },

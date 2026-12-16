@@ -6,6 +6,7 @@ import { sessionCan } from "../permissions.js";
 import { RELEASE_PAYOUT_DOOR } from "../../custom/shared/consoleDoors.js";
 import { isUuid } from "./fiatless.js";
 import { refused, route } from "./route.js";
+import { reasonOf } from "../logSafe.js";
 
 // A case list's ?state: open by default.
 export const CASE_STATES = ["open", "closed", "all"] as const;
@@ -108,7 +109,7 @@ export function initTreasuryIncidentsApi(app: express.Application, admin: AdminF
   const client = () => admin.resource("wallets").dataConnector.client;
   // DB errors can name columns and roles: log the cause, answer with a state.
   const unavailable = (res: express.Response, error: unknown) => {
-    console.error(`treasury incidents query failed: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`treasury incidents query failed: ${reasonOf(error)}`);
     res.status(503).json({ error: "Treasury incidents are unavailable" });
   };
 

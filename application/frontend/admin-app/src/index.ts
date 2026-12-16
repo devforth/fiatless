@@ -58,6 +58,7 @@ import { PgKeyValueAdapter, SESSION_HOURS, clientIpHeaderOf, consoleSessionsPlug
 import { CONSOLE_BASE_URL } from "../custom/shared/consoleUrl.js";
 import { withTwoFactor } from "./twoFactor.js";
 import { LoginLimit, loginLimitHooks } from "./loginLimit.js";
+import { logSafe, reasonOf } from "./logSafe.js";
 import { bundleConsole } from "./spaBundle.js";
 
 const isDirectRun = fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
@@ -409,7 +410,7 @@ export function parseJsonBodies(app: express.Express): void {
 export function answerFailures(app: express.Express): void {
   app.use((error: unknown, req: express.Request, res: express.Response, _next: express.NextFunction) => {
     const thrown = error instanceof Error ? (error.stack ?? error.message) : error;
-    console.error(`request failed: ${inspect(thrown, { breakLength: Infinity })}`);
+    console.error(`request failed: ${logSafe(inspect(thrown, { breakLength: Infinity }))}`);
     const status = Number((error as { status?: unknown } | null)?.status);
     if (res.headersSent) req.socket.destroy();
     else res.status(status >= 400 && status < 600 ? status : 500).json({ error: "The request failed." });
@@ -439,7 +440,7 @@ async function startAdminApp(): Promise<void> {
     console.log(`Created console roles: ${seeded.created.join(", ")}`);
   }
   for (const failure of seeded.failed) {
-    console.error(`Could not seed the ${failure.name} role: ${failure.error}`);
+    console.error(`Could not seed the ${failure.name} role: ${logSafe(failure.error)}`);
   }
 
   const accounts = admin.resource("admin_users");
@@ -476,8 +477,7 @@ async function startAdminApp(): Promise<void> {
 
 if (isDirectRun) {
   void startAdminApp().catch((error: unknown) => {
-    const message = error instanceof Error ? error.message : String(error);
-    console.error(`AdminForth startup failed: ${message}`);
+    console.error(`AdminForth startup failed: ${reasonOf(error)}`);
     process.exitCode = 1;
   });
 }

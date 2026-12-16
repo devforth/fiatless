@@ -12,6 +12,7 @@ import { NETWORK_MODE_ENUM, NETWORK_MODE_FIELD } from "../../custom/shared/netwo
 import { TRANSACTION_STATES, transactionStateBadge } from "../../custom/shared/transactionState.js";
 import { fieldKey, sensitiveColumn, sessionCan } from "../permissions.js";
 import { annotateNetworks, filterByNetworkMode } from "./networkFence.js";
+import { reasonOf } from "../logSafe.js";
 
 // public.wallet_transactions is read-only for the console's DB role; the action flags below are only UI.
 
@@ -26,7 +27,7 @@ const annotateMovements: AfterDataSourceResponseFunction = async ({ response, ad
     await annotateNetworks(rows, adminforth);
   } catch (error: unknown) {
     // The rows still render; only the chain name, logo and explorer link are missing.
-    console.error(`transaction network lookup failed: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`transaction network lookup failed: ${reasonOf(error)}`);
   }
 
   const probes = new Set<string>();
@@ -66,7 +67,7 @@ const annotateMovements: AfterDataSourceResponseFunction = async ({ response, ad
       }
     }
   } catch (error: unknown) {
-    console.error(`address ownership lookup failed: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`address ownership lookup failed: ${reasonOf(error)}`);
     for (const row of rows) {
       row[ADDRESSES_UNRESOLVED] = true;
     }
@@ -100,7 +101,7 @@ export const annotateOwnWallet: AfterDataSourceResponseFunction = async ({ respo
     }
   } catch (error: unknown) {
     // The page reads Withheld for its own side rather than guess it.
-    console.error(`own wallet lookup failed: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`own wallet lookup failed: ${reasonOf(error)}`);
   }
   return { ok: true };
 };

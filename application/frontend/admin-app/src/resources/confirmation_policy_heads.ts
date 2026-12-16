@@ -1,5 +1,6 @@
 import { AdminForthDataTypes } from "adminforth";
 import type { AdminForthResourceInput, AfterDataSourceResponseFunction } from "adminforth";
+import { reasonOf } from "../logSafe.js";
 
 // The head is the network's pointer: who activated its version, why and when are that policy row's.
 export const HEAD_POLICY_SQL = `
@@ -29,7 +30,7 @@ export const annotatePolicy: AfterDataSourceResponseFunction = async ({ response
     }
   } catch (error: unknown) {
     // The head still renders; only who, why and when are missing.
-    console.error(`confirmation policy read failed: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`confirmation policy read failed: ${reasonOf(error)}`);
   }
   return { ok: true };
 };

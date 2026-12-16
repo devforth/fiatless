@@ -8,6 +8,7 @@ import {
 import { isUuid } from "./fiatless.js";
 import { creditDepositGap, send } from "./publicApi.js";
 import { refused, route } from "./route.js";
+import { reasonOf } from "../logSafe.js";
 
 // What moved the money where the ledger counts more at a customer address (a view). No address.
 export const OUTFLOW_SQL = `
@@ -63,7 +64,7 @@ export function initDepositGapsApi(app: express.Application, admin: AdminForth) 
         res.json(outflowOf(rows[0]));
       } catch (error: unknown) {
         // DB errors can name columns and roles: log the cause, answer with a state.
-        console.error(`gap outflow query failed: ${error instanceof Error ? error.message : String(error)}`);
+        console.error(`gap outflow query failed: ${reasonOf(error)}`);
         res.status(503).json({ error: "The gap's transaction is unavailable" });
       }
     },

@@ -7,6 +7,7 @@ import { exactCommand, isFlag, isText, isWhole, orNull } from "./command.js";
 import { addEVMNetwork, rates, send, setRateSourceState } from "./publicApi.js";
 import { refused, route } from "./route.js";
 import { BALANCES_SQL } from "./wallets.js";
+import { reasonOf } from "../logSafe.js";
 
 export { CONSOLE_API_BASE } from "./route.js";
 
@@ -189,7 +190,7 @@ async function readWalletBalances(admin: AdminForth, walletId: string, res: expr
     res.json({ balances: result.rows });
   } catch (error: unknown) {
     // DB errors can name columns and roles: log the cause, show the operator a state.
-    console.error(`wallet balances query failed: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`wallet balances query failed: ${reasonOf(error)}`);
     res.status(503).json({ error: "Balances are unavailable" });
   }
 }

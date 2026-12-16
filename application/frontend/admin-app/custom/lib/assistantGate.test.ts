@@ -116,15 +116,48 @@ test("the one query a chat link keeps is Receive's coin and network ids, which o
   }
 });
 
-test("the chat's renderer sanitizes with the one DOMPurify the gate configures, and never clears it", async () => {
-  // setConfig holds only while the renderer calls the same package's sanitize and never clears it.
+test("an answer keeps no button, hidden text, popover or media", () => {
+  // The renderer's Copy button copies hidden text too, and a button is what opens a popover or runs a command.
+  for (const tag of ["button", "img", "image", "picture", "source", "video", "audio", "track"]) {
+    assert.ok(CHAT_MARKUP.FORBID_TAGS.includes(tag), tag);
+  }
+  for (const attribute of ["hidden", "popover", "popovertarget", "popovertargetaction", "command", "commandfor"]) {
+    assert.ok(CHAT_MARKUP.FORBID_ATTR.includes(attribute), attribute);
+  }
+  // The renderer's code blocks would keep a "Copy" label that copies nothing.
+  assert.deepEqual(CHAT_MARKUP.ADD_FORBID_CONTENTS, ["button"]);
+});
+
+test("the chat's renderer sanitizes with the one DOMPurify the gate configures, and no vendor code changes it", async () => {
+  // setConfig holds only while the renderer calls the same package's sanitize and nothing reconfigures or hooks it.
   const renderer = await readFile(
     new URL("../../node_modules/@adminforth/agent/dist/custom/markdown/renderMarkdown.ts", import.meta.url),
     "utf8",
   );
   assert.match(renderer, /^import DOMPurify from 'dompurify';$/m);
-  assert.match(renderer, /DOMPurify\.sanitize\(html\)/);
-  assert.doesNotMatch(renderer, /clearConfig|createDOMPurify/);
+  assert.deepEqual(renderer.match(/\.sanitize\([^)]*\)/g), [".sanitize(html)"]);
+  const modules = new URL("../../node_modules/", import.meta.url);
+  const importers: string[] = [];
+  const changes: string[] = [];
+  // Every @adminforth package, and AdminForth's own SPA, which bundles the chat's DOMPurify.
+  for (const tree of ["@adminforth/", "adminforth/dist/spa/"]) {
+    for (const file of await readdir(new URL(tree, modules), { recursive: true })) {
+      if (!/\.(?:[cm]?[jt]sx?|vue)$/.test(file)) continue;
+      const source = await readFile(new URL(tree + file, modules), "utf8");
+      if (/["']dompurify["']/i.test(source)) importers.push(tree + file);
+      for (const found of source.matchAll(
+        /\b(?:clearConfig|createDOMPurify|addHook|removeHooks?|removeAllHooks|forceKeepAttr|ADD_ATTR|ADD_TAGS)\b|(?<!function )\bsetConfig\s*\(|\bDOMPurify\s*\(/g,
+      )) {
+        changes.push(`${tree + file}: ${found[0]}`);
+      }
+    }
+  }
+  // The console's rich-text renderers pass a profile per call, which a set profile overrides; the console uses none.
+  assert.deepEqual(importers.sort(), [
+    "@adminforth/agent/dist/custom/markdown/renderMarkdown.ts",
+    "adminforth/dist/spa/src/utils/protectAgainstXSS.ts",
+  ]);
+  assert.deepEqual(changes, [], "vendor code reconfigures, hooks or makes another DOMPurify");
   for (const manifest of ["adminforth/dist/spa/package.json", "@adminforth/agent/dist/custom/package.json"]) {
     const { dependencies } = JSON.parse(
       await readFile(new URL(`../../node_modules/${manifest}`, import.meta.url), "utf8"),

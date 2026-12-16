@@ -31,6 +31,7 @@ import {
 } from "./publicApi.js";
 import { isUuid } from "./fiatless.js";
 import { refused, route, type ConsoleRequest, type Parsed } from "./route.js";
+import { reasonOf } from "../logSafe.js";
 
 // api/facts.json, which the backend's tests generate from its code (TestDocsFactsMatchTheCode); the image copies it too.
 const FACTS = new URL("../../../../backend/api/facts.json", import.meta.url);
@@ -81,7 +82,7 @@ export function initWebhooksApi(app: express.Application, admin: AdminForth) {
       try {
         events = webhookCatalog();
       } catch (error: unknown) {
-        console.error(`webhook catalog: ${error instanceof Error ? error.message : String(error)}`);
+        console.error(`webhook catalog: ${reasonOf(error)}`);
         res.status(503).json({ error: "The event list is unavailable" });
         return;
       }

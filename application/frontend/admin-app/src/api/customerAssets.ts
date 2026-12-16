@@ -3,6 +3,7 @@ import AdminForth from "adminforth";
 import { sessionCan } from "../permissions.js";
 import { isUuid } from "./fiatless.js";
 import { refused, route } from "./route.js";
+import { reasonOf } from "../logSafe.js";
 
 // What the address accepts: every asset its network takes deposits in, or the listed ones and any accepted since.
 export const ACCEPTS_SQL = `
@@ -123,7 +124,7 @@ export function initCustomerAssetsApi(app: express.Application, admin: AdminFort
           series: received ? dailySeries(days, received.rows) : null,
         });
       } catch (error) {
-        console.error(`customer assets query failed: ${error instanceof Error ? error.message : String(error)}`);
+        console.error(`customer assets query failed: ${reasonOf(error)}`);
         res.status(503).json({ error: "The customer's assets are unavailable" });
       }
     },

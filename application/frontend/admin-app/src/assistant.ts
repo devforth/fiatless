@@ -5,11 +5,18 @@ import { AgentToolProvider, type AgentToolSet } from "@adminforth/agent/dist/too
 import AdminForthMcpPlugin from "@adminforth/mcp";
 import CompletionAdapterAnthropicMessages from "@adminforth/completion-adapter-anthropic-messages";
 import CompletionAdapterOpenAIResponses from "@adminforth/completion-adapter-openai-responses";
-import type { AdminForthPlugin, AdminUserAuthorizeFunction, IAdminForth } from "adminforth";
+import {
+  Filters,
+  type AdminForthPlugin,
+  type AdminUserAuthorizeFunction,
+  type IAdminForth,
+  type IHttpServer,
+} from "adminforth";
 import type { Express } from "express";
 import { actorOf, recordConsoleAudit, type ConsoleAuditSink } from "./consoleAudit.js";
 import { WILDCARD, catalogKeys, doorKey, permissionsOf, sessionCan, type CatalogInput } from "./permissions.js";
 import { CONSOLE_BASE_URL } from "../custom/shared/consoleUrl.js";
+import { reasonOf } from "./logSafe.js";
 
 // Registry tools the model may call; an endpoint registered later stays unreachable until named here.
 export const ASSISTANT_TOOLS: readonly string[] = ["get_resource", "get_resource_data", "assistant_home_overview"];
@@ -111,33 +118,65 @@ Never state an address or a destination to pay. Never add amounts together; repo
 them per row as returned. If a tool refuses, say so; do not look for another path to the same data.
 Load the fiatless_console skill before your first tool call.`;
 
+const SESSIONS = {
+  resourceId: "agent_sessions",
+  idField: "id",
+  titleField: "title",
+  askerIdField: "asker_id",
+  createdAtField: "last_active_at",
+};
+
+// The plugin's steer throws on a conversation that is not the asker's, which answers 500; its other routes answer 403.
+export function withOwnSteer(server: IHttpServer, admin: () => IAdminForth): IHttpServer {
+  const own: IHttpServer = Object.create(server);
+  own.endpoint = ((options: Parameters<IHttpServer["endpoint"]>[0]) => {
+    if (options.path !== "/agent/steer") return server.endpoint(options);
+    const steer = options.handler;
+    return server.endpoint({
+      ...options,
+      handler: async (input) => {
+        const { sessionId } = (input.body ?? {}) as { sessionId?: unknown };
+        const session =
+          typeof sessionId === "string"
+            ? await admin()
+                .resource(SESSIONS.resourceId)
+                .get([Filters.EQ(SESSIONS.idField, sessionId)])
+            : null;
+        if (!session || session[SESSIONS.askerIdField] !== input.adminUser?.pk) {
+          input.response.setStatus(403);
+          return { error: "No conversation of yours has this id." };
+        }
+        return steer(input);
+      },
+    } as typeof options);
+  }) as IHttpServer["endpoint"];
+  return own;
+}
+
 export function assistantPlugins(env: AssistantEnvironment): AdminForthPlugin[] {
   const settings = assistantSettings(env);
   if (!settings) return [];
+  const agent = new AdminForthAgentPlugin({
+    modes: [{ name: settings.model, completionAdapter: completionAdapterFor(settings) }],
+    maxTokens: 16000,
+    systemPrompt: SYSTEM_PROMPT,
+    sessionResource: SESSIONS,
+    turnResource: {
+      resourceId: "agent_turns",
+      idField: "id",
+      sessionIdField: "session_id",
+      createdAtField: "created_at",
+      promptField: "prompt",
+      responseField: "response",
+    },
+  });
+  const setup = agent.setupEndpoints.bind(agent);
+  agent.setupEndpoints = (server) => setup(withOwnSteer(server, () => agent.adminforth));
   return [
     // The agent's tools come from @adminforth/mcp; in-process only: no MCP endpoint, OAuth or settings page.
     // No step-up confirmations through the assistant: no confirmation page, routes or wait_for_confirmation tool.
     new AdminForthMcpPlugin({ internalOnly: true, adminPanelConfirmation: false }),
-    new AdminForthAgentPlugin({
-      modes: [{ name: settings.model, completionAdapter: completionAdapterFor(settings) }],
-      maxTokens: 16000,
-      systemPrompt: SYSTEM_PROMPT,
-      sessionResource: {
-        resourceId: "agent_sessions",
-        idField: "id",
-        titleField: "title",
-        askerIdField: "asker_id",
-        createdAtField: "last_active_at",
-      },
-      turnResource: {
-        resourceId: "agent_turns",
-        idField: "id",
-        sessionIdField: "session_id",
-        createdAtField: "created_at",
-        promptField: "prompt",
-        responseField: "response",
-      },
-    }),
+    agent,
   ];
 }
 
@@ -165,8 +204,9 @@ export function assistantView(granted: ReadonlySet<string>, catalog: ReadonlySet
 }
 
 const AGENT_PATH = `${CONSOLE_BASE_URL}/adminapi/v1/agent/`.toLowerCase();
-// The endpoints that run the model; each one is a turn.
-const TURN_PATHS = new Set(["response", "edit", "approval", "speech-response"].map((name) => `${AGENT_PATH}${name}`));
+// The routes that run the model or feed a running turn: each one is a question, counted and audited.
+export const QUESTION_ROUTES: readonly string[] = ["response", "edit", "approval", "speech-response", "steer"];
+const TURN_PATHS = new Set(QUESTION_ROUTES.map((name) => `${AGENT_PATH}${name}`));
 
 // Express routes case-insensitively and ignores a trailing slash, so compare the same way.
 export function agentRequestPath(requestUrl: unknown): string | null {
@@ -265,7 +305,7 @@ export function assistantGate(deps: AssistantGateDependencies) {
         },
       });
     } catch (error: unknown) {
-      console.error(`assistant gate refused a turn: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(`assistant gate refused a turn: ${reasonOf(error)}`);
       return { allowed: false, error: "The assistant is unavailable." };
     }
     (adminUser as MarkedUser)[TURN] = { sessionId: body.sessionId };
@@ -321,7 +361,7 @@ export function wrapTool(tool: string, handler: ToolHandler, audit: () => Consol
       });
     } catch (error: unknown) {
       // Nothing reaches the model unrecorded.
-      console.error(`assistant read not recorded: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(`assistant read not recorded: ${reasonOf(error)}`);
       input.response?.setStatus?.(503, "The read could not be recorded.");
       return { error: "The read could not be recorded." };
     }
@@ -421,7 +461,7 @@ export function startAssistant(admin: IAdminForth): void {
     try {
       await deleteExpiredTranscripts(clientOf(admin));
     } catch (error: unknown) {
-      console.error(`assistant transcript retention failed: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(`assistant transcript retention failed: ${reasonOf(error)}`);
     }
   };
   void expire();

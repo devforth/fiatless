@@ -7,6 +7,7 @@ import { accountsViewOf as accountsView, refuseIfAmplifying, refuseIfLastAdminis
 import { allowedFor } from "../permissions.js";
 import { accountNamed, revokeSessionsOf } from "../sessionStore.js";
 import { TWO_FACTOR_RESET, TWO_FACTOR_SECRET } from "../twoFactor.js";
+import { logSafe, reasonOf } from "../logSafe.js";
 
 function auditSink(adminforth: IAdminForth): ConsoleAuditSink {
   return adminforth.resource("audit_events") as unknown as ConsoleAuditSink;
@@ -67,9 +68,7 @@ export default {
               await revokeSessionsOf(users.dataConnector.client, id);
               return true;
             } catch (error: unknown) {
-              console.error(
-                `two-factor reset: sessions not revoked: ${error instanceof Error ? error.message : String(error)}`,
-              );
+              console.error(`two-factor reset: sessions not revoked: ${reasonOf(error)}`);
               return false;
             }
           };
@@ -239,7 +238,7 @@ export default {
         adminforth: IAdminForth;
       }) => {
         // Never log updates itself: on a password change it holds the plaintext credential.
-        console.log("Updating user", { fields: Object.keys(updates) });
+        console.log(logSafe(`Updating user: ${Object.keys(updates).join(", ")}`));
         if (oldRecord.id === adminUser.dbUser.id && updates.role) {
           return { ok: false, error: "You cannot change your own role." };
         }
@@ -305,9 +304,7 @@ export default {
         try {
           await revokeSessionsOf(adminforth.resource("admin_users").dataConnector.client, id, own);
         } catch (error: unknown) {
-          console.error(
-            `password change: sessions not revoked: ${error instanceof Error ? error.message : String(error)}`,
-          );
+          console.error(`password change: sessions not revoked: ${reasonOf(error)}`);
           return {
             ok: false,
             error: `The password of ${oldRecord.email} was changed, but its open sessions were not ended. Save the new password again.`,
