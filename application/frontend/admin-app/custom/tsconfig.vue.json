@@ -13,7 +13,6 @@
       "@/websocket": ["./standin/websocket.ts"],
       "@/*": ["./standin/spa.ts"],
       "vue-router": ["./standin/spa.ts"],
-      "dompurify": ["./standin/dompurify.ts"],
       "@@/plugins/AdminForthAgentPlugin/ChatSurface.vue": ["./standin/chatSurface.ts"],
       "@@/*": ["./*"]
     }

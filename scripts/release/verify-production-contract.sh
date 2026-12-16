@@ -789,7 +789,15 @@ check_transport_admission() {
         if [[ ($value == *http://* || $value == *ws://*) && $line != *"$PRIVATE_TRANSPORT_MARKER"* ]]; then
             fail PC5 "$key uses a plaintext scheme with no private-transport declaration"
         fi
+        # AI clients' OAuth sign-ins return codes and tokens there.
+        if [[ $key == CONSOLE_PUBLIC_ORIGIN && -n $value && $value != https://* ]]; then
+            fail PC5 "CONSOLE_PUBLIC_ORIGIN is not an https origin; the console's MCP and OAuth URLs are built from it"
+        fi
     done <"$PROD_ENV"
+    if [[ ${seen[CONSOLE_PUBLIC_ORIGIN]+set} != set ]]; then
+        fail PC5 "the production reference does not declare CONSOLE_PUBLIC_ORIGIN, the console's https origin for AI
+     clients"
+    fi
 
     local required_value
     for required_value in \
@@ -1437,6 +1445,8 @@ self_test() {
         "PC5|the api port is published off loopback without quotes|sed -i 's|- \"127.0.0.1:|- 0.0.0.0:|' application/deploy/production/compose.yml"
         "PC5|a plaintext endpoint sits on the reference's last line with no newline|test -f application/deploy/production/production.env.reference && printf 'ETHEREUM_NODE_URL=http://node.example' >> application/deploy/production/production.env.reference"
         "PC5|every transport setting it refuses holds a value|grep -q '^ETHEREUM_NODE_URL=https://' application/deploy/production/production.env.reference && sed -i -e 's/^MODE=mainnet/MODE=hunter2/' -e 's/^DATABASE_SSLMODE=verify-full/DATABASE_SSLMODE=hunter2/' -e 's/^TRON_NODE_TLS=true/TRON_NODE_TLS=hunter2/' -e 's|^ETHEREUM_NODE_URL=https://|ETHEREUM_NODE_URL=http://hunter2.|' application/deploy/production/production.env.reference"
+        "PC5|the console's public origin names no https scheme|grep -q '^CONSOLE_PUBLIC_ORIGIN=' application/deploy/production/production.env.reference && sed -i 's|^CONSOLE_PUBLIC_ORIGIN=.*|CONSOLE_PUBLIC_ORIGIN=console.example.com|' application/deploy/production/production.env.reference"
+        "PC5|the production reference stops declaring the console's public origin|grep -q '^CONSOLE_PUBLIC_ORIGIN=' application/deploy/production/production.env.reference && sed -i '/^CONSOLE_PUBLIC_ORIGIN=/d' application/deploy/production/production.env.reference"
         "PC6|the api stops waiting for the migration job|sed -i '0,/service_completed_successfully/s//service_started/' application/deploy/production/compose.yml"
         "PC6|the composition requires an undocumented input|sed -i 's|restart: unless-stopped|user: \${FIATLESS_UNDOCUMENTED:?nope}|' application/deploy/production/compose.yml"
         "PC4|a secret takes a required input, whose message prints where its value belongs|grep -q '^      CONSOLE_CSP_REPORT_ONLY:' application/deploy/production/compose.yml && sed -i 's|^      CONSOLE_CSP_REPORT_ONLY:|      ETHEREUM_WALLET_MNEMONIC: \${ETHEREUM_WALLET_MNEMONIC:?hunter2 words}\n&|' application/deploy/production/compose.yml"

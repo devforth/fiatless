@@ -18,6 +18,7 @@ var runtimeUnwritableTables = map[string]string{
 	"admin_console_sessions": "who is signed in to the console; only the console ends a session",
 	"agent_sessions":         "the console assistant's conversations; console-owned",
 	"agent_turns":            "the console assistant's transcripts; console-owned",
+	"mcp_connections":        "the operators' own AI clients' credentials; console-owned",
 	"schema_migrations": "golang-migrate's own bookkeeping, written by the migrate " +
 		"container as fiatless_schema_owner before the application starts",
 	"chain_signer_binding_revisions": "a re-bind's record; only the re-bind door function writes it, as its owner",
@@ -74,6 +75,7 @@ var runtimeWithheld = map[string]map[string]string{
 		"admin_users":            "console credentials; fiatless_admin owns it",
 		"agent_sessions":         "assistant conversations; fiatless_admin owns them",
 		"agent_turns":            "assistant transcripts; fiatless_admin owns them",
+		"mcp_connections":        "AI clients' credentials; fiatless_admin owns them",
 	},
 	"INSERT": {
 		"admin_console_sessions":         "console sign-ins; fiatless_admin owns it",
@@ -81,6 +83,7 @@ var runtimeWithheld = map[string]map[string]string{
 		"admin_users":                    "console credentials; fiatless_admin owns it",
 		"agent_sessions":                 "assistant conversations; fiatless_admin owns them",
 		"agent_turns":                    "assistant transcripts; fiatless_admin owns them",
+		"mcp_connections":                "AI clients' credentials; fiatless_admin owns them",
 		"schema_migrations":              "golang-migrate's bookkeeping, written by the migrate container",
 		"chain_signer_binding_revisions": "a re-bind's record; only the re-bind door function writes it",
 		"retired_payout_references":      "a removed payout's reference; only the start-over function writes it",
@@ -92,6 +95,7 @@ var runtimeWithheld = map[string]map[string]string{
 		"admin_users":            "console credentials; fiatless_admin owns it",
 		"agent_sessions":         "assistant conversations; fiatless_admin owns them",
 		"agent_turns":            "assistant transcripts; fiatless_admin owns them",
+		"mcp_connections":        "AI clients' credentials; fiatless_admin owns them",
 		"schema_migrations":      "golang-migrate's bookkeeping, written by the migrate container",
 		"xrpl_supported_issuers": "an admitted issuer is immutable evidence; " +
 			"approve-xrpl-issuer inserts, nothing edits",
@@ -148,6 +152,7 @@ func deleteWithheld() map[string]string {
 		"admin_users":                    consoleOwned,
 		"agent_sessions":                 consoleOwned,
 		"agent_turns":                    consoleOwned,
+		"mcp_connections":                consoleOwned,
 		"schema_migrations":              "golang-migrate's bookkeeping, written by the migrate container",
 		"chain_signer_binding_revisions": "a re-bind's record is append-only; the door function inserts it",
 		"retired_payout_references":      "a removed payout's reference stays taken; the start-over function inserts it",

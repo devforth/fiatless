@@ -402,9 +402,9 @@ jobs:
               "$REDOCLY_IMAGE" lint "/spec/$spec" --extends=minimal
           done
 
-  # The four scripts that drive the console against something real, each of which skips or never runs elsewhere: the
-  # three the Go suite drives against a real database, in the Node image the console runs on, and the assistant's
-  # against the image this commit builds. A skip fails the job.
+  # The scripts that drive the console against something real, each of which skips or never runs elsewhere: those the
+  # Go suite drives against a real database, in the Node image the console runs on, and the assistant's against the
+  # image this commit builds. A skip fails the job.
   console-e2e:
     name: Console end-to-end tests
     runs-on: ubuntu-latest
@@ -430,7 +430,7 @@ jobs:
             -w "$GITHUB_WORKSPACE/application/frontend/admin-app" "$CONSOLE_NODE_IMAGE" npm ci --no-audit --no-fund
 
       # .github/ci/console-node/node runs CONSOLE_NODE_IMAGE; each test passes only on a pass event that names it.
-      - name: The console's database-CA, role-seeding and Receive scripts against a real database
+      - name: The console's database-CA, role-seeding, Receive and AI client scripts against a real database
         env:
           FIATLESS_CONSOLE_NODE_BIN: ${{ github.workspace }}/.github/ci/console-node
         run: .github/ci/console-e2e.sh

@@ -15,6 +15,7 @@ import { auditSource, guardWithAudit, type ConsoleAuditSink } from "./consoleAud
 import { deploymentModeLabel, resolveDeploymentMode } from "../custom/shared/deploymentMode.js";
 import { SET_PASSWORD_PAGE, firstPasswordEndpoint, firstPasswordStep } from "./firstPassword.js";
 import { doorKey } from "./permissions.js";
+import { isMcpRequest } from "./mcp.js";
 
 /** admin_users column. NULL: the account sets up an authenticator at its next sign-in. */
 export const TWO_FACTOR_SECRET = "twofa_secret";
@@ -23,6 +24,19 @@ export const TWO_FACTOR_RESET = doorKey("twofa.reset");
 
 export const hasFactorOnRecord = (account: unknown): boolean =>
   Boolean((account as Record<string, unknown> | null | undefined)?.[TWO_FACTOR_SECRET]);
+
+type AuthorizeContext = { adminUser?: { sessionId?: unknown; dbUser?: unknown }; extra?: { requestUrl?: unknown } };
+
+// No session id, or no factor on record: refused. user-sessions admits a token without a session id, which skips both.
+// An AI client's MCP request has its connection instead, which @adminforth/mcp found in its table (src/mcp.ts).
+export async function sessionWithFactor(context?: AuthorizeContext): Promise<{ allowed: boolean; error?: string }> {
+  if (!context?.adminUser?.sessionId && !isMcpRequest(context?.extra?.requestUrl)) {
+    return { allowed: false, error: "No session. Sign in again." };
+  }
+  return hasFactorOnRecord(context?.adminUser?.dbUser)
+    ? { allowed: true }
+    : { allowed: false, error: "No second factor on record." };
+}
 
 export const CONFIRM_LOGIN_PATH = "/plugin/twofa/confirmLogin";
 
@@ -142,13 +156,7 @@ class TwoFactorsAuthPlugin extends Plugin {
     });
     // The confirm wrapper enrols (ENROL_SQL); the plugin's own write would replace a factor already on record.
     this.totpService.saveSecret = async () => {};
-    // No session id, or no factor on record: refused. user-sessions admits a token without a session id, which skips both.
-    (adminforth.config.auth!.adminUserAuthorize as AdminUserAuthorizeFunction[]).push(async (context) => {
-      if (!context?.adminUser?.sessionId) return { allowed: false, error: "No session. Sign in again." };
-      return hasFactorOnRecord(context.adminUser.dbUser)
-        ? { allowed: true }
-        : { allowed: false, error: "No second factor on record." };
-    });
+    (adminforth.config.auth!.adminUserAuthorize as AdminUserAuthorizeFunction[]).push(sessionWithFactor);
   }
 
   setupEndpoints(server: IHttpServer): void {

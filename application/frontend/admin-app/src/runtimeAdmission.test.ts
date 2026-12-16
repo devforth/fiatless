@@ -7,6 +7,7 @@ import test from "node:test";
 import {
   DATABASE_URL_RULES,
   DEFAULT_DOCS_URL,
+  DEFAULT_PUBLIC_ORIGIN,
   EXAMPLE_SESSION_SECRET,
   readAdminRuntimeConfig,
   withoutJit,
@@ -27,6 +28,7 @@ const SETTINGS = {
   backend: { url: "http://api:8080", key: "console-service-key" },
   port: 3500,
   docsUrl: DEFAULT_DOCS_URL,
+  publicOrigin: DEFAULT_PUBLIC_ORIGIN,
 };
 
 test("accepts exact testnet and mainnet runtime configurations", () => {
@@ -303,5 +305,30 @@ test("operator links take the docs base the deployment names, an http or https U
   assert.equal(docs("https://docs.example.com/fiatless/v1.0.0/"), "https://docs.example.com/fiatless/v1.0.0");
   for (const bad of ["docs.example.com", "javascript:alert(1)", "https://user:pw@docs.example.com"]) {
     assert.throws(() => docs(bad), /^Error: CONSOLE_DOCS_URL must be an http or https URL/);
+  }
+});
+
+// The MCP and OAuth URLs are built from it, and OAuth sends codes and tokens there.
+test("the public origin is an https origin, or http on this host, and localhost:3500 by default", () => {
+  const origin = (value: string | undefined) =>
+    readAdminRuntimeConfig(environment({ MODE: "mainnet", DATABASE_URL: VALID_URL, CONSOLE_PUBLIC_ORIGIN: value }))
+      .publicOrigin;
+  assert.equal(origin(undefined), "http://localhost:3500");
+  assert.equal(origin(" "), "http://localhost:3500");
+  assert.equal(origin("https://Console.Example.com/"), "https://console.example.com");
+  assert.equal(origin("https://console.example.com:8443"), "https://console.example.com:8443");
+  for (const loopback of ["http://127.0.0.1:3610", "http://[::1]:3500", "http://localhost"]) {
+    assert.equal(origin(loopback), loopback);
+  }
+  for (const [bad, rule] of [
+    ["console.example.com", /must be an origin, such as/],
+    ["http://console.example.com", /must be https, or http on localhost/],
+    ["http://10.0.0.5:3500", /must be https, or http on localhost/],
+    ["ftp://console.example.com", /must be https, or http on localhost/],
+    ["https://console.example.com/admin", /an origin alone/],
+    ["https://console.example.com/?a=1", /an origin alone/],
+    ["https://user:pw@console.example.com", /an origin alone/],
+  ] as const) {
+    assert.throws(() => origin(bad), rule, bad);
   }
 });

@@ -36,7 +36,7 @@ npm run dev
 | `custom/lib/` | Browser-only helpers |
 | `custom/shared/` | What the browser and the server both load: request shapes, words, codes |
 | `custom/standin/` | What the component tests mount instead of the SPA's own modules |
-| `custom/skills/` | The assistant's skill |
+| `custom/skills/` | The skill the assistant and AI clients load over MCP |
 | `custom/package.json` | The SPA packages AdminForth installs at its lock's versions: icon packs and vue-i18n |
 
 Each test sits beside what it tests (`*.test.ts`).
@@ -56,16 +56,17 @@ CI runs all but `format` ([ci.yml](../../../.github/workflows/ci.yml), job `admi
 
 ## End-to-end scripts
 
-Four scripts outside `npm test`, each against something real:
+Five scripts outside `npm test`, each against something real:
 
 | Script | What it proves | Run by |
 |---|---|---|
 | `src/databaseCa.e2e.ts` | The console trusts a database CA only when `DATABASE_URL` names it | `TestTheConsoleTrustsADatabaseCAOnlyWhenItIsNamed` (Go, `internal/config`) |
 | `src/seedRoles.e2e.ts` | An emptied seeded role stays empty across a restart | `TestAnEmptiedSeededRoleStaysEmptyAcrossAConsoleRestart` (Go, `internal/schemarules`) |
 | `src/receive.e2e.ts` | Receive answers each seeded role over HTTP | `TestTheReceiveDoorAnswersEachSeededRoleOverHTTP` (Go, `internal/schemarules`) |
+| `src/mcp.e2e.ts` | An AI client answers each role as the console does, OAuth sign-in, and each way a connection ends | `TestAnAIClientAnswersEachRoleAsTheConsoleDoes` (Go, `internal/schemarules`) |
 | `src/assistant.e2e.ts` | The assistant per role and under prompt injection, against the image | `npm run e2e:assistant` |
 
-`npm run e2e:database` runs the three Go tests ([console-e2e.sh](../../../.github/ci/console-e2e.sh)) and fails when
+`npm run e2e:database` runs the four Go tests ([console-e2e.sh](../../../.github/ci/console-e2e.sh)) and fails when
 one skips. Each skips unless `FIATLESS_CONSOLE_NODE_BIN` names a directory whose `node` is Node 26 with this
 directory's `node_modules` installed; [.github/ci/console-node](../../../.github/ci/console-node/node) is one, running
 `CONSOLE_NODE_IMAGE`, the Node image `ci.yml` pins. They need Docker, or the shared test server
@@ -96,10 +97,10 @@ goes when its package makes the change "Goes when" names; an upgrade of that pac
 | `@adminforth/two-factors-auth` | `setupEndpoints` | `src/twoFactor.ts` | Only the sign-in's own routes: step-up and passkey routes check codes outside the per-account limit | Step-up and passkey routes can be left out |
 | `@adminforth/user-sessions` | `setupEndpoints` | `src/sessionStore.ts` | Each revoke is an audited door, and no account signs out one that outranks it | A hook around each revoke, and the target account passed to `canManageOtherUsersSessions` |
 | `@adminforth/agent` | `AgentToolProvider.prototype.open` | `src/assistant.ts` | The assistant gets only the allowed base tools | An option chooses the assistant's base tools |
-| `@adminforth/agent` | The chart box's marker, `data-af-md-vega` (`CHAT_MARKUP`) | `custom/lib/assistantGate.ts` | No chart embeds: a model-written spec picks its own loader, links and actions, and reads with the viewer's session | A chart embeds with no `usermeta`, a loader that refuses every URL, `actions: false` and `ast: true`, or charts can be left out |
 | `adminforth` | `codeInjector.runPackageManagerShell` | `src/spaBundle.ts` | A production start never runs npm | An option refuses a start whose SPA was built for something else |
 | `adminforth` | `codeInjector.allComponentNames` (one entry) | `src/assistant.ts` | The chat loads only when it renders | A global injection can load only when it renders |
-| `adminforth` | `openApi.registeredSchemas` (handlers) | `src/assistant.ts` | The assistant gets only `ASSISTANT_TOOLS`, each call audited | An option hides chosen endpoints from the assistant |
+| `@adminforth/mcp` | `openConnection` and `sessionContext` | `src/mcp.ts` | Each connection's tools pass a fence: the assistant's only `ASSISTANT_TOOLS` inside a turn, each read audited; an AI client's the console's tools but the closed ones, each call rate-limited and audited before it runs | An option chooses a connection's tools and wraps its calls |
+| `@adminforth/mcp` | The OAuth server's `serverReadOnly` | `src/mcp.ts` | A sign-in reads only; full access is given on the AI clients page, after its warning | The consent page can show the app's own warning before full access |
 | `adminforth` | `options.bulkActions` ("Delete checked") | `src/index.ts` | No list offers a delete that runs every row's hooks at once and shows one refusal; `allowedActions.delete` cannot hide the button | Delete checked deletes one row at a time and shows each refusal, or can be left out |
 | `adminforth` | The SPA packages it installs | `custom/package.json` | Icon packs and vue-i18n at locked versions: it installs every plugin's packages in one npm install, icon packs at their newest | Each plugin's packages install from its own lock, icon packs at exact versions, and the SPA's own vue-i18n is 11.4.27 or later |
 | `adminforth` | Style keys that contain "Main" | `src/theme.ts` | Dropped: it strips "Main" from anywhere in a key, so such a token is never set | Only a trailing "Main" is stripped |

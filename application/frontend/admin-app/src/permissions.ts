@@ -227,6 +227,13 @@ export const DOORS: readonly Door[] = [
     description: "A read-only assistant. Questions and the records it reads go to the configured AI provider.",
     risk: "high",
   },
+  {
+    door: "mcp.full",
+    label: "Give your AI client full access",
+    description:
+      "Lets an AI client you connect over MCP change what you can change, not only read it. Without this key every connection reads only.",
+    risk: "high",
+  },
 ];
 
 export interface SensitiveField {
@@ -285,6 +292,8 @@ export const SERVER_ONLY_FIELDS: readonly { readonly resourceId: string; readonl
   { resourceId: "admin_users", column: "twofa_secret" },
   { resourceId: "admin_users", column: "password_change_required" },
   { resourceId: "admin_users", column: "first_password_expires_at" },
+  // @adminforth/mcp declares it so itself (src/mcp.ts).
+  { resourceId: "mcp_connections", column: "secret_hash" },
 ];
 
 export function resourceKey(resourceId: string, action: ResourceAction): PermissionKey {

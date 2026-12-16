@@ -202,6 +202,7 @@ const LAYOUT: readonly { id: string; label: string; rows: readonly RowSpec[] }[]
         ["List", "agent_turns:list"],
         ["Open", "agent_turns:show"],
       ]),
+      one("AI client full access", "custom:mcp.full", "Lets an AI client change what you can, not only read"),
     ],
   },
 ];

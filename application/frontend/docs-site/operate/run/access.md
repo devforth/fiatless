@@ -132,12 +132,13 @@ A role that does not exist is refused too. Ask an account that holds what the re
 
 ### Signing an account out {#signing-an-account-out}
 
-A new password set under Users ends every session the account had. If you changed your own, your other sessions end
-and this one stays open. If the save answers `The password of <email> was changed, but its open sessions were not
-ended. Save the new password again.`, save it again.
+A new password set under Users ends every session the account had, and every connection of its
+[AI clients](../connect/ai-clients.md). If you changed your own, your other sessions end and this one stays open. If the
+save answers `The password of <email> was changed, but its open sessions were not ended. Save the new password
+again.`, save it again.
 
-Any other time, open the account under Users. Its **Active sessions** panel lists where it is signed in, and **Revoke
-all sessions** signs it out everywhere. This needs `custom:sessions.manage`, and an account that does not outrank you.
+Any other time, open the account under Users. It shows how many sessions it has open, and **End sessions** signs it out
+everywhere, its AI clients too. This needs `custom:sessions.manage`, and an account that does not outrank you.
 Each revoke is audited. A session lasts at most 12 hours, whatever the sign-in form's "remember me" says.
 
 ### Too many failed sign-ins {#too-many-failed-sign-ins}
@@ -236,7 +237,8 @@ It must print `INSERT 0 1` and `UPDATE 1`. Each holder's next request has full a
 ### The last security admin lost the authenticator {#the-last-security-admin-lost-the-authenticator}
 
 Any other account is reset from the console: a security admin opens it under Users and clicks **Reset two-factor**.
-The reset is audited and signs the account out, and the account sets up a new authenticator at its next sign-in. If
+The reset is audited and signs the account out, its AI clients' connections too, and the account sets up a new
+authenticator at its next sign-in. If
 it answers that the account's open sessions were not ended, click it again: a factor is cleared only once its
 sessions are ended. Nobody can reset their own. When no other account can reset yours, do it here:
 
@@ -252,11 +254,13 @@ UPDATE public.admin_users SET twofa_secret = NULL WHERE email = :'email';
 UPDATE public.admin_console_sessions SET revoked_at = now()
  WHERE starts_with(key, 'session:' || (SELECT id FROM public.admin_users WHERE email = :'email') || ':')
    AND revoked_at IS NULL;
+DELETE FROM public.mcp_connections WHERE user_id = (SELECT id FROM public.admin_users WHERE email = :'email');
 COMMIT;
 SQL
 ```
 
-It must print `INSERT 0 1`, then `UPDATE 1`, then `UPDATE` with the number of sessions it ended (0 is fine).
+It must print `INSERT 0 1`, then `UPDATE 1`, then `UPDATE` and `DELETE` with the number of sessions and AI client
+connections it ended (0 is fine).
 `INSERT 0 0` means the email did not match. Whoever signs in next with that password sets up the authenticator, and
 once one is set up no other sign-in can replace it. So sign in straight away, and change the password once you are in
 if anyone else might know it: a new password also ends every sign-in still waiting at its second step.
@@ -291,6 +295,7 @@ UPDATE public.admin_users SET password_hash = :'hash', first_password_expires_at
 UPDATE public.admin_console_sessions SET revoked_at = now()
  WHERE starts_with(key, 'session:' || (SELECT id FROM public.admin_users WHERE email = :'email') || ':')
    AND revoked_at IS NULL;
+DELETE FROM public.mcp_connections WHERE user_id = (SELECT id FROM public.admin_users WHERE email = :'email');
 COMMIT;
 SQL
 ```
@@ -309,12 +314,12 @@ mid-conversation, and the assistant adds each tool it loads.
 
 It reads only the records the asker may list or show, and the Home figures they may see: never users, roles, past
 conversations or a field the console shows only by a field permission. It cannot create, change or delete anything,
-open a page or draw a chart: a chart in an answer is left out with a note, and the assistant is told to give figures
-as tables. An answer keeps no form, button, image or style, and links only to console pages, so a command in it has
-no Copy button: select it, and read what you pasted whole before you run it. Each person may ask 100 questions a day,
-and a message sent while an answer is still being written counts as one; questions sent at the same moment can pass
-that count together. Each question and each read is recorded in the audit log, without the question's text or any
-value read.
+open a page or draw a chart: a chart in an answer shows as its code, and the assistant is told to give figures as
+tables. An answer keeps no form, style, button or image, links only to console pages and loads nothing by itself. Each
+person may ask 100 questions a day, and a message sent while an answer is still being written counts as one;
+questions sent at the same moment can pass that count together. An answer takes at most 25 model calls; a longer one
+pauses and offers Continue, which is another question. Each question and each read is recorded in the audit log,
+without the question's text or any value read.
 
 The assistant reads text written outside Fiatless: customer ids, token names, webhook descriptions, failure texts and
 the reasons other roles type. An answer can repeat instructions hidden there. Never pay an address, approve a payout or
@@ -326,3 +331,6 @@ provider's side.
 To turn it off whatever key is set, set `CONSOLE_ASSISTANT_ENABLED=false` and restart the console: the top-bar button
 goes, and every assistant route answers 404. The same holds on every network. Past conversations stay readable to
 roles that may read them, and are deleted after 30 days.
+
+Your own AI client can connect too, as you, read-only unless you give it full access: see
+[AI clients](../connect/ai-clients.md).

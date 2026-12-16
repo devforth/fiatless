@@ -39,6 +39,8 @@ export const SESSION_SQL = {
           ORDER BY key LIMIT $2`,
   revokeAll: `UPDATE public.admin_console_sessions SET revoked_at = now()
                WHERE starts_with(key, $1) AND revoked_at IS NULL AND key <> $2`,
+  // Its AI clients' connections go too: a secret one of those sessions made must not outlive them.
+  revokeConnections: `DELETE FROM public.mcp_connections WHERE user_id = $1`,
 } as const;
 
 const scoped = (key: string, collection?: string) => (collection ? `${collection}:${key}` : key);
@@ -77,10 +79,11 @@ export class PgKeyValueAdapter implements KeyValueAdapter {
   }
 }
 
-/** Ends every stored session of an account but `keep`, one statement for all of them. */
+/** Ends every stored session of an account but `keep`, one statement for all of them, then every MCP connection. */
 export async function revokeSessionsOf(client: SqlClient, pk: unknown, keep?: string): Promise<void> {
   const prefix = `${SESSION_COLLECTION}:${pk}:`;
   await client.query(SESSION_SQL.revokeAll, [prefix, keep ? `${prefix}${keep}` : ""]);
+  await client.query(SESSION_SQL.revokeConnections, [String(pk)]);
 }
 
 /** The account an id from a request names. Postgres reads a uuid in any case, braced or bare; String(account.id) is its one spelling. */
@@ -113,10 +116,12 @@ export const SESSIONS_DOOR = doorKey("sessions.manage");
 
 const SESSIONS_PLUGIN_PATHS = "/plugin/user-sessions/";
 
+const REVOKE_OTHERS = "/plugin/user-sessions/revoke-others";
+
 // Under admin_users, so the audit log's "Users and roles" filter finds them; actions allow no hyphen.
 const REVOKES: Readonly<Record<string, string>> = {
   "/plugin/user-sessions/revoke": "admin_users.revoke_session",
-  "/plugin/user-sessions/revoke-others": "admin_users.revoke_other_sessions",
+  [REVOKE_OTHERS]: "admin_users.revoke_other_sessions",
 };
 
 const mayManageOthers = async (adminUser: unknown) => sessionCan(adminUser, SESSIONS_DOOR);
@@ -197,7 +202,19 @@ function withSessionsDoor(server: IHttpServer, adminforth: () => IAdminForth): I
             return { error: recorded.error };
           }
         }
-        return handle(named);
+        const answer = await handle(named);
+        if (options.path !== REVOKE_OTHERS || (answer as { ok?: unknown } | undefined)?.ok !== true) return answer;
+        // Its AI clients' connections go with all its sessions, as at a reset or a new password; a retry finishes it.
+        try {
+          await adminforth()
+            .resource("admin_users")
+            .dataConnector.client.query(SESSION_SQL.revokeConnections, [String(named.body?.userPk ?? adminUser.pk)]);
+        } catch (error: unknown) {
+          console.error(`sessions door: AI client connections not ended: ${reasonOf(error)}`);
+          response.setStatus(503);
+          return { error: "The sessions were ended, but not the account's AI client connections. Try again." };
+        }
+        return answer;
       },
     });
   }) as IHttpServer["endpoint"];

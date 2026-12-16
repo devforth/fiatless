@@ -1,15 +1,14 @@
-// Stand-in for the agent plugin's chat, which AdminForth copies into the SPA at bundle time (see spa.ts): each render
-// keeps how many DOMPurify profiles were set before it.
+// Stand-in for the agent plugin's chat, which AdminForth copies into the SPA at bundle time (see spa.ts): it counts
+// its renders.
 import { defineComponent, h } from "vue";
-import { configured } from "./dompurify.js";
 
-export const rendered: number[] = [];
+export let rendered = 0;
 
 export default defineComponent({
   name: "ChatSurface",
   props: { meta: Object, adminUser: null },
   setup() {
-    rendered.push(configured.length);
+    rendered += 1;
     return () => h("section", { "aria-label": "Assistant" });
   },
 });

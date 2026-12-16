@@ -90,6 +90,7 @@ const operate = [
       { text: 'Bitcoin, Solana and XRPL', link: '/operate/connect/bitcoin-solana-xrpl' },
       { text: 'Rates', link: '/operate/connect/rates' },
       { text: 'Optional services', link: '/operate/connect/optional-services' },
+      { text: 'AI clients', link: '/operate/connect/ai-clients' },
     ],
   },
   {

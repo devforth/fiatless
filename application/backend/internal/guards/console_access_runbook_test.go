@@ -47,17 +47,43 @@ func TestTheConsoleAccessRunbookDoorsWorkAsTheConsoleRole(t *testing.T) {
 		(?, '{}', now() + interval '1 hour'), (?, '{}', now() + interval '1 hour'), ('session:someone-else:s', '{}', now() + interval '1 hour')`,
 		"session:"+owner.String()+":a", "session:"+owner.String()+":b")
 
+	// An AI client connection of the account, and one of another account that no door may end.
+	other := uuid.New()
+	testutil.MustExec(t, db, `INSERT INTO admin_users (id, email, password_hash, role)
+		VALUES (?, 'other@example.com', 'other-hash', 'security_admin')`, other)
+	connect := func(user uuid.UUID, name, hash string) {
+		testutil.MustExec(t, db, `INSERT INTO mcp_connections (id, name, secret_hash, user_id) VALUES (?, ?, ?, ?)`,
+			uuid.New(), name, strings.Repeat(hash, 64), user)
+	}
+	connect(owner, "laptop", "a")
+	connect(other, "desk", "b")
+
 	vars := map[string]string{"operator": "o'brien", "email": "owner@example.com", "hash": "0454c393:23e9f411"}
 	testutil.WithPostgresRole(t, db, testutil.PostgresAdminRole, func(console *gorm.DB) {
 		for _, marker := range []string{"-- restore full access", "-- reset a second factor", "-- set a password"} {
 			if marker == "-- set a password" {
-				// A sign-in after the reset: the new password must end it too.
+				// A sign-in and a connection after the reset: the new password must end them too.
 				testutil.MustExec(t, db, `INSERT INTO admin_console_sessions (key, value, expires_at)
 					VALUES (?, '{}', now() + interval '1 hour')`, "session:"+owner.String()+":c")
+				connect(owner, "phone", "c")
 			}
 			testutil.MustExec(t, console, consoleAccessSQL(t, marker, vars))
+			var kept int64
+			if err := db.Raw(`SELECT count(*) FROM mcp_connections WHERE user_id = ?`, owner).Scan(&kept).Error; err != nil {
+				t.Fatal(err)
+			}
+			if marker != "-- restore full access" && kept != 0 {
+				t.Errorf("the door %q left %d of the account's AI client connections", marker, kept)
+			}
 		}
 	})
+	var connections []string
+	if err := db.Raw(`SELECT name FROM mcp_connections ORDER BY name`).Scan(&connections).Error; err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(connections, ",") != "desk" {
+		t.Errorf("AI client connections after the doors = %v, want only another account's", connections)
+	}
 
 	var permissions, secret, hash string
 	if err := db.Raw(`SELECT permissions::text FROM admin_roles WHERE name = 'security_admin'`).Scan(&permissions).Error; err != nil {

@@ -23,7 +23,10 @@ import auditEventsResource from "./resources/audit_events.js";
 import adminRolesResource, { setPermissionCatalog } from "./resources/admin_roles.js";
 import agentSessionsResource from "./resources/agent_sessions.js";
 import agentTurnsResource from "./resources/agent_turns.js";
-import { assistantPlugins, closeAssistant, installAssistant, startAssistant } from "./assistant.js";
+import mcpConnectionsResource from "./resources/mcp_connections.js";
+import { assistantFence, assistantPlugins, closeAssistant, installAssistant, startAssistant } from "./assistant.js";
+import { MCP_SETTINGS_PAGE, clientFence, fenceMcp, mcpPlugin, readOnlySignIns } from "./mcp.js";
+import type { ConsoleAuditSink } from "./consoleAudit.js";
 import { fileURLToPath } from "url";
 import path from "path";
 import { closeApiDocs } from "./api/closedRoutes.js";
@@ -40,7 +43,9 @@ import { DROP_EXPIRED_FIRST_SQL, bootstrapAdminUser, generateBootstrapPassword }
 import {
   CONSOLE_PORT,
   DEFAULT_DOCS_URL,
+  DEFAULT_PUBLIC_ORIGIN,
   DEVELOPMENT_BACKEND_URL,
+  publicOriginOf,
   readAdminRuntimeConfig,
   withoutJit,
 } from "./runtimeAdmission.js";
@@ -71,6 +76,7 @@ const runtimeConfig = isDirectRun
       backend: { url: DEVELOPMENT_BACKEND_URL, key: "" },
       port: CONSOLE_PORT,
       docsUrl: DEFAULT_DOCS_URL,
+      publicOrigin: publicOriginOf(process.env.CONSOLE_PUBLIC_ORIGIN?.trim() || DEFAULT_PUBLIC_ORIGIN),
     };
 const appMode = runtimeConfig.mode;
 // One reader of the terminator's header: AdminForth's sign-in limits and every audit row's source.
@@ -79,6 +85,8 @@ const clientIpHeader = clientIpHeaderOf(process.env);
 const assistant = assistantPlugins(
   isDirectRun || process.env.CONSOLE_SPA !== "assistant" ? process.env : { ANTHROPIC_API_KEY: "bundle-only" },
 );
+// The operator's own AI clients, and the assistant's tools when it runs.
+const mcp = mcpPlugin(runtimeConfig.publicOrigin);
 
 // No mode in a page's meta: AdminForth bakes it into the SPA, which is one build for both modes (runtimeModeMeta).
 const CONSOLE_PAGES: {
@@ -204,6 +212,7 @@ const consoleResources = withPermissionGates([
   auditEventsResource,
   agentSessionsResource,
   agentTurnsResource,
+  mcpConnectionsResource,
 ]);
 
 for (const resource of consoleResources) {
@@ -324,6 +333,7 @@ export const admin: AdminForth = new AdminForth({
     websocketSubscribed: (topic, adminUser) => liveRelay?.resync(topic, adminUser),
     clientIpHeader,
     ...loginLimitHooks(new LoginLimit()),
+    userMenuSettingsPages: [MCP_SETTINGS_PAGE],
   },
   customization: {
     // Shows the deployment mode before sign-in; it already travels in the unauthenticated /get_config.
@@ -384,8 +394,11 @@ export const admin: AdminForth = new AdminForth({
   ],
   resources: consoleResources,
   menu: withMenuVisibility(CONSOLE_MENU),
-  globalPlugins: [consoleSessionsPlugin(consoleSessions, () => admin), ...assistant],
+  globalPlugins: [consoleSessionsPlugin(consoleSessions, () => admin), mcp, ...assistant],
 });
+const auditEvents = () => admin.resource("audit_events") as unknown as ConsoleAuditSink;
+fenceMcp(mcp, { inProcess: assistantFence(auditEvents), client: clientFence(auditEvents) });
+readOnlySignIns(mcp);
 installAssistant(admin, CONSOLE_CATALOG_INPUT);
 if (assistant.length > 0) registerAssistantHomeTool(admin);
 // AdminForth 4's "Delete checked" deletes every record whose hook passes and reports only the first refusal.

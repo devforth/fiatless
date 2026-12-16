@@ -104,6 +104,7 @@ Each button needs one permission. The seeded roles hold them as below; security_
 - `custom:sessions.manage`: End sessions on Users; security_admin only.
 - `custom:twofa.reset`: Reset 2FA on Users; security_admin only.
 - `custom:assistant.use`: ask you; security_admin only.
+- `custom:mcp.full`: Give full access… to an AI client on the AI clients page of the account menu's settings; security_admin only.
 
 # Common tasks
 

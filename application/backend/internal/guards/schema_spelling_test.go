@@ -76,6 +76,7 @@ var typedLengths = []struct {
 	{"coins", "symbol", 50},
 	{"deposit_wallets", "external_id", 255},
 	{"idempotency_keys", "idempotency_key", 255},
+	{"mcp_connections", "name", 255},
 	{"webhook_endpoints", "description", 255},
 	{"withdrawals", "external_id", 255},
 }

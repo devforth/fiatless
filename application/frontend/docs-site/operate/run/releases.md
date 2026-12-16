@@ -23,8 +23,9 @@ Until releases carry version numbers, a release is named by its commit and the s
 
 ## The first release {#first-release}
 
-**Schema.** The v1 baseline, `208_baseline`, then `209_an_address_history_covers_what_it_accepts_and_a_seed_issues_each_index_once`:
-schema version 209. A new install applies both at its first start, then every definition. A database from a build
+**Schema.** The v1 baseline, `208_baseline`, then `209_an_address_history_covers_what_it_accepts_and_a_seed_issues_each_index_once`
+and `210_an_ai_client_connects_to_the_console_over_mcp` (the console's table of AI client connections): schema
+version 210. A new install applies all three at its first start, then every definition. A database from a build
 before the baseline is not upgraded: `fiatless migrate` refuses a version this binary does not ship. Such an install
 starts on a new database ([A new database](../install/deploy.md#new-database)).
 

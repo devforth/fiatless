@@ -23,6 +23,8 @@ test("the release reaches no one before sign-in", async () => {
   const endpoints = new Map<string, Endpoint>();
   (admin as unknown as { restApi: { registerEndpoints(server: unknown): void } }).restApi.registerEndpoints({
     endpoint: (endpoint: Endpoint) => endpoints.set(endpoint.path, endpoint),
+    // @adminforth/mcp's OAuth discovery and token routes sit on the app itself.
+    expressApp: { get() {}, post() {} },
   });
   const reply = await endpoints.get("/get_config")!.handler({
     body: {},

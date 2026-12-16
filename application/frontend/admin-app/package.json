@@ -26,7 +26,7 @@
   },
   "packageManager": "npm@11.19.0",
   "dependencies": {
-    "@adminforth/agent": "3.5.10",
+    "@adminforth/agent": "3.8.0",
     "@adminforth/completion-adapter-anthropic-messages": "1.2.7",
     "@adminforth/completion-adapter-openai-responses": "1.1.12",
     "@adminforth/connector-postgres": "1.1.8",

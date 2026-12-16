@@ -11,6 +11,7 @@ export interface AdminRuntimeEnvironment {
   readonly FIATLESS_BASE_URL?: string;
   readonly FIATLESS_API_KEY?: string;
   readonly CONSOLE_DOCS_URL?: string;
+  readonly CONSOLE_PUBLIC_ORIGIN?: string;
 }
 
 // .env.local.example's value: only a development console may sign its cookies with it.
@@ -26,6 +27,9 @@ export { DEFAULT_DOCS_URL };
 
 export const CONSOLE_PORT = 3500;
 
+// Where a browser on the console's own host reaches it.
+export const DEFAULT_PUBLIC_ORIGIN = `http://localhost:${CONSOLE_PORT}`;
+
 /** Every setting the console's server reads, checked once at start. */
 export interface AdminRuntimeConfig {
   readonly databaseUrl: string;
@@ -34,6 +38,8 @@ export interface AdminRuntimeConfig {
   readonly port: number;
   /** Where operator links point: the runbooks are under it. */
   readonly docsUrl: string;
+  /** Where browsers and AI clients reach the console: the MCP and OAuth URLs are built from it. */
+  readonly publicOrigin: string;
 }
 
 // Each names the rule DATABASE_URL broke, never the URL: it holds the password.
@@ -131,7 +137,29 @@ export function readAdminRuntimeConfig(environment: AdminRuntimeEnvironment): Ad
     backend: backendOf(environment),
     port: CONSOLE_PORT,
     docsUrl: httpUrl("CONSOLE_DOCS_URL", environment.CONSOLE_DOCS_URL?.trim() || DEFAULT_DOCS_URL).replace(/\/+$/, ""),
+    publicOrigin: publicOriginOf(environment.CONSOLE_PUBLIC_ORIGIN?.trim() || DEFAULT_PUBLIC_ORIGIN),
   };
+}
+
+const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
+
+// OAuth sends codes and tokens to it, so https, or http on this host alone; an origin, so no path, query or user.
+export function publicOriginOf(value: string): string {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error("CONSOLE_PUBLIC_ORIGIN must be an origin, such as https://console.example.com.");
+  }
+  if (url.pathname !== "/" || url.search || url.hash || url.username || url.password) {
+    throw new Error(
+      "CONSOLE_PUBLIC_ORIGIN must be an origin alone, such as https://console.example.com: no path or query.",
+    );
+  }
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && LOOPBACK_HOSTS.includes(url.hostname))) {
+    throw new Error("CONSOLE_PUBLIC_ORIGIN must be https, or http on localhost, 127.0.0.1 or [::1].");
+  }
+  return url.origin;
 }
 
 function httpUrl(name: string, value: string): string {

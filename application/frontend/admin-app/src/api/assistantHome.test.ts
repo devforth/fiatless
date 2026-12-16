@@ -4,14 +4,7 @@ import { readFileSync } from "node:fs";
 import express from "express";
 import { connectMcp } from "@adminforth/agent/dist/tools/mcpConnection.js";
 
-import {
-  ASSISTANT_KEY,
-  ASSISTANT_TOOLS,
-  READ_ACTION,
-  assistantGate,
-  pruneAssistantTools,
-  toolNameOf,
-} from "../assistant.js";
+import { ASSISTANT_KEY, ASSISTANT_TOOLS, READ_ACTION, assistantGate } from "../assistant.js";
 import { PAYOUT_FAILURE_CODES, PAYOUT_WAITING_CODES } from "../../custom/shared/withdrawalState.js";
 import { DOORS, WILDCARD, catalogKeys, doorKey } from "../permissions.js";
 import { HOME_TOOL_PATH } from "./assistantHome.js";
@@ -191,14 +184,19 @@ async function serve() {
   const { admin, CONSOLE_CATALOG_INPUT } = await import("../index.js");
   admin.express.serve(express());
   const route = admin.openApi.registeredSchemas.find(
-    (schema) => toolNameOf(schema.path, admin.config.baseUrl) === TOOL,
+    (schema) => schema.path === `${admin.config.baseUrl}/adminapi/v1${HOME_TOOL_PATH}`,
   );
   assert.ok(route?.handler, "the Home tool is not registered");
-  // What the HTTP route runs; the registry's copy is wrapped below.
+  // What the HTTP route runs, and the assistant's connection calls through its fence.
   const handler = route.handler;
-  // No database here: Home's queries get these rows.
+  const create = async (row: Row) => {
+    audited.push(row);
+    return { ok: true };
+  };
+  // No database here: Home's queries get these rows, and the audit rows are kept.
   Object.assign(admin, {
     resource: () => ({
+      create,
       dataConnector: {
         client: {
           query: async (sql: string, params?: unknown[]) => {
@@ -210,18 +208,10 @@ async function serve() {
       },
     }),
   });
-  const audit = () => ({
-    create: async (row: Row) => {
-      audited.push(row);
-      return { ok: true };
-    },
-  });
-  pruneAssistantTools(admin, audit);
   const gate = assistantGate({
     catalog: catalogKeys(CONSOLE_CATALOG_INPUT),
-    audit,
+    audit: () => ({ create }),
     turnsToday: async () => 0,
-    prune: () => {},
   });
   return { admin, route, handler, gate };
 }

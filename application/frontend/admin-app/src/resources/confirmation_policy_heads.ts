@@ -26,7 +26,9 @@ export const annotatePolicy: AfterDataSourceResponseFunction = async ({ response
       const policy = policies.get(`${row.policy_id}/${row.policy_version}`);
       row.created_by = policy?.created_by ?? null;
       row.change_reason = policy?.change_reason ?? null;
-      row.activated_at = policy?.activated_at ?? null;
+      // A string, as the console's JSON sends it: @adminforth/mcp drops a Date as an empty object.
+      const activated = policy?.activated_at;
+      row.activated_at = activated instanceof Date ? activated.toISOString() : (activated ?? null);
     }
   } catch (error: unknown) {
     // The head still renders; only who, why and when are missing.

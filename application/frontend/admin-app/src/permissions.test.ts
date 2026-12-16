@@ -749,8 +749,16 @@ test("the catalog covers every registered resource and reads in sidebar order", 
   );
   for (const resource of config.resources) {
     const id = resource.resourceId ?? resource.table ?? "";
+    // Every action off (a plugin's own store, mcp_connections): no grant reaches it, so it has no row.
+    if (gateableActions(resource).length === 0) continue;
     assert.ok(covered.has(id), `${id} is registered but absent from the permission matrix`);
   }
+  assert.deepEqual(
+    config.resources
+      .filter((resource) => gateableActions(resource).length === 0)
+      .map((resource) => resource.resourceId),
+    ["mcp_connections"],
+  );
 
   for (const section of sections) {
     assert.ok(section.subjects.length > 0, `${section.title} is empty`);
@@ -766,7 +774,7 @@ test("the catalog covers every registered resource and reads in sidebar order", 
 
   assert.equal(
     catalogKeys(catalogInputFromConfig(await liveConfig())).size,
-    108,
+    109,
     "the permission vocabulary changed size without a decision",
   );
 });

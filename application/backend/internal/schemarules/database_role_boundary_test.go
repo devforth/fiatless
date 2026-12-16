@@ -73,6 +73,8 @@ var databaseRoleAdminReads = append(
 	// The console assistant's conversations, written by the console only.
 	"agent_sessions",
 	"agent_turns",
+	// The operators' own AI clients' connections, written by the console only.
+	"mcp_connections",
 	// The deposit gaps resource; a view, so the console reads no reading or credit evidence directly.
 	"deposit_gaps",
 	// Lane items set aside for an operator; no AdminForth resource, Home lists them through a gated route.
@@ -413,10 +415,11 @@ func TestDatabaseRoleBoundaryMatchesAdminForthResources(t *testing.T) {
 	// treasury_incidents: the three acknowledgement columns only; a trigger allows one acknowledgement.
 	// admin_console_sessions: console sign-in sessions.
 	// agent_sessions, agent_turns: the assistant's conversations.
+	// mcp_connections: the operators' own AI clients' connections.
 	// lane_item_quarantine: DELETE only, the Retry door that returns a set-aside item to its lane.
 	// node_read_modes: the two check_requested columns only: Check again asks the api to check a plan.
-	if got := databaseRoleMutableRelations(t, db, testutil.PostgresAdminRole); !databaseRoleEqualStrings(got, []string{"admin_console_sessions", "admin_roles", "admin_users", "agent_sessions", "agent_turns", "audit_events", "lane_item_quarantine", "node_read_modes", "treasury_incidents"}) {
-		t.Fatalf("AdminForth mutable relations = %v, want [admin_console_sessions admin_roles admin_users agent_sessions agent_turns audit_events lane_item_quarantine node_read_modes treasury_incidents]", got)
+	if got := databaseRoleMutableRelations(t, db, testutil.PostgresAdminRole); !databaseRoleEqualStrings(got, []string{"admin_console_sessions", "admin_roles", "admin_users", "agent_sessions", "agent_turns", "audit_events", "lane_item_quarantine", "mcp_connections", "node_read_modes", "treasury_incidents"}) {
+		t.Fatalf("AdminForth mutable relations = %v, want [admin_console_sessions admin_roles admin_users agent_sessions agent_turns audit_events lane_item_quarantine mcp_connections node_read_modes treasury_incidents]", got)
 	}
 
 	testutil.WithPostgresRole(t, db, testutil.PostgresAdminRole, func(admin *gorm.DB) {

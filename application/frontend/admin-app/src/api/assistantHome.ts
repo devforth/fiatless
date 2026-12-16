@@ -215,6 +215,8 @@ export function registerAssistantHomeTool(admin: IAdminForth): void {
     description: DESCRIPTION,
     request_schema: { type: "object", properties: {}, additionalProperties: false },
     response_schema: HOME_RESPONSE_SCHEMA,
+    // In the catalog of a read-only connection, which the assistant's is (src/mcp.ts).
+    agent: { onlyReadsData: true },
     // The HTTP route runs this unwrapped, so the turn marker is checked here too.
     handler: async ({ adminUser, response }) => {
       const refusal = !isAssistantTurn(adminUser)

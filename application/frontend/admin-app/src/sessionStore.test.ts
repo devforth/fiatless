@@ -49,6 +49,8 @@ const SPELLINGS: ((id: string) => string)[] = [
 function sessionTable() {
   const rows = new Map<string, { value: string; revoked: boolean }>();
   const log: string[] = [];
+  // connectionsFail: the next deletes of AI client connections throw.
+  const state = { connectionsFail: false };
   const client: SqlClient = {
     async query(sql, params) {
       const key = String(params[0]);
@@ -72,10 +74,15 @@ function sessionTable() {
         };
       }
       if (sql === SESSION_SQL.sweep) return { rows: [] };
+      if (sql === SESSION_SQL.revokeConnections) {
+        log.push(`connections ${key}`);
+        if (state.connectionsFail) throw new Error("connection to the database lost");
+        return { rows: [] };
+      }
       throw new Error(`unexpected SQL: ${sql}`);
     },
   };
-  return { rows, log, client };
+  return { rows, log, client, state };
 }
 
 function recordingClient(failure?: Error) {
@@ -127,7 +134,9 @@ test("revoking an account's sessions keeps only the one named, and none by defau
   await revokeSessionsOf(client, "u1", "s9");
   assert.deepEqual(queries, [
     [SESSION_SQL.revokeAll, [`${SESSION_COLLECTION}:u1:`, ""]],
+    [SESSION_SQL.revokeConnections, ["u1"]],
     [SESSION_SQL.revokeAll, [`${SESSION_COLLECTION}:u1:`, `${SESSION_COLLECTION}:u1:s9`]],
+    [SESSION_SQL.revokeConnections, ["u1"]],
   ]);
 });
 
@@ -475,6 +484,7 @@ test("each revoke is audited before it runs, and refused when the audit row cann
     "audit admin_console.admin_users.revoke_session",
     `revoke ${SESSION_COLLECTION}:${target.pk}:${target.sessionId}`,
     "audit admin_console.admin_users.revoke_other_sessions",
+    `connections ${admin.pk}`,
   ]);
   assert.deepEqual(
     live.audits.map((row) => [row.action, row.actor_id, row.target_type, row.target_id, row.metadata]),
@@ -495,6 +505,36 @@ test("each revoke is audited before it runs, and refused when the audit row cann
       ],
     ],
   );
+});
+
+test("ending all of an account's sessions ends its AI clients' connections; one session, a refusal or a failed end does not", async (t) => {
+  const live = await liveConsole(t);
+  const target = live.session("operator");
+  const admin = live.session("security_admin");
+  const operator = live.session("operator");
+  for (const who of [target, admin, operator]) await live.signIn(who);
+  const ends = () => live.table.log.filter((line) => line.startsWith("connections "));
+
+  await live.call("/plugin/user-sessions/revoke", admin, { sessionId: target.sessionId, userPk: target.pk });
+  await live.call("/plugin/user-sessions/revoke-others", operator, { userPk: admin.pk });
+  assert.deepEqual(ends(), [], "one revoked session, or a refused end, ended the connections");
+
+  target.sessionId = randomUUID();
+  await live.signIn(target);
+  assert.equal(await live.status(target.cookie), 200);
+  live.table.state.connectionsFail = true;
+  assert.deepEqual(await live.call("/plugin/user-sessions/revoke-others", admin, { userPk: target.pk.toUpperCase() }), {
+    status: 503,
+    output: { error: "The sessions were ended, but not the account's AI client connections. Try again." },
+  });
+  assert.equal(await live.status(target.cookie), 401, "the sessions were not ended before the connections");
+  live.table.state.connectionsFail = false;
+  // The retry ends no session, and the connections of the account as stored.
+  assert.deepEqual(await live.call("/plugin/user-sessions/revoke-others", admin, { userPk: target.pk }), {
+    status: 200,
+    output: { ok: true, revoked: 0 },
+  });
+  assert.deepEqual(ends(), [`connections ${target.pk}`, `connections ${target.pk}`]);
 });
 
 test("any spelling of an account's id reaches its sessions: listed, revoked one by one or all, and audited under the stored id", async (t) => {

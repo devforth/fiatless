@@ -133,6 +133,8 @@ const sessionClient = {
         if (stored.startsWith(key) && stored !== params[1]) sessions.delete(stored);
       return { rows: [] };
     }
+    // The account's AI client connections go with its sessions (no connection is stored here).
+    if (sql === SESSION_SQL.revokeConnections) return { rows: [] };
     // Twofa's replay guard runs its UPDATE through the same pool.
     if (sql === SPEND_STEP_SQL) {
       const account = rowsOf("admin_users").find((candidate) => candidate.id === key);
@@ -310,6 +312,8 @@ async function start() {
   const endpoints = new Map<string, Endpoint>();
   (admin as unknown as { restApi: { registerEndpoints(server: unknown): void } }).restApi.registerEndpoints({
     endpoint: (endpoint: Endpoint) => endpoints.set(endpoint.path, endpoint),
+    // @adminforth/mcp's OAuth discovery and token routes sit on the app itself.
+    expressApp: { get() {}, post() {} },
   });
   const slug = config.customization.brandNameSlug;
   return {
@@ -1213,7 +1217,8 @@ test("for any role, the secret never appears in a list, show, filter, sort or ag
     const config = await call("/get_config", { jar });
     assert.deepEqual(leaks(config), [], `${user.role} get_config`);
 
-    for (const column of SERVER_ONLY_FIELDS.map((field) => field.column)) {
+    const accountFields = SERVER_ONLY_FIELDS.filter((field) => field.resourceId === "admin_users");
+    for (const column of accountFields.map((field) => field.column)) {
       const value = row(user.id)[column];
       for (const [what, query] of [
         ["an equality filter", { filters: [{ field: column, operator: "eq", value }] }],

@@ -155,6 +155,8 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       # 1 reports CSP violations without blocking them, for the rollout walk.
       CONSOLE_CSP_REPORT_ONLY: ${CONSOLE_CSP_REPORT_ONLY:-}
+      # Where AI clients reach this console over MCP; empty is http://localhost:3500, so set it when ADMIN_PORT moves it.
+      CONSOLE_PUBLIC_ORIGIN: ${CONSOLE_PUBLIC_ORIGIN:-}
       # The client-address header a proxy in front overwrites; empty reads X-Forwarded-For's last entry, which a direct client forges.
       ADMINFORTH_CLIENT_IP_HEADER: ${ADMINFORTH_CLIENT_IP_HEADER:-}
     volumes:
