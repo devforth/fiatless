@@ -138,7 +138,7 @@ func TestACheapBlockPastWhatOneReadHoldsIsReadOverReadsThatEachAdvance(t *testin
 		}
 		requireEachInfoPaidOnce(t, node)
 	})
-	// Prefetches read the ranges past the scanner's block on their own; their reads must count for the scanner's.
+	// Prefetches take only the blocks a step's range read left: the block past them is the step's own to read.
 	t.Run("past a range, with prefetches reading ahead", func(t *testing.T) {
 		const storm = 25
 		node, run, checkpoint := stormNetwork(t, storm)

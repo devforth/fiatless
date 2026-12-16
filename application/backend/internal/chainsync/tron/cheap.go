@@ -39,8 +39,6 @@ const (
 	infosKeptFor = 10 * time.Minute
 	// Kept as wire bytes, so this is the heap they hold: decoded, a node's empty entries hold some sixty times more.
 	infosKeptBytes = 64 << 20
-	// A prefetch's range read stops here, keeping what it got: the step's own read waits behind it no longer.
-	prefetchRangeFor = 10 * time.Second
 )
 
 // The scanner's named waits on a cheap read.
@@ -55,7 +53,7 @@ const (
 	NodeLogsTooMany = "tron_node_logs_too_many"
 )
 
-var errRangeBusy = errors.New("another read holds the Tron range: the step reads the block itself")
+var errRangeBusy = errors.New("a prefetch reads no Tron range: the step reads the block itself")
 
 type RangeRPC interface {
 	GetBlockRange(ctx context.Context, from, to int64) ([]*api.BlockExtention, error)
@@ -111,17 +109,11 @@ func (s *RPCSource) cheapBlock(ctx context.Context, position uint64, head bool) 
 	if envelope, ok := s.served(position); ok {
 		return envelope, nil
 	}
-	// A prefetch never queues for the range read, so the step's own waits behind one prefetch at most.
+	// A prefetch takes only what a step's range read left: on a spent plan its own would be cut, the step paying again.
 	if httpclient.IsBackground(ctx) {
-		if !s.rangeMu.TryLock() {
-			return scan.BlockEnvelope[Observation]{}, errRangeBusy
-		}
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, prefetchRangeFor)
-		defer cancel()
-	} else {
-		s.rangeMu.Lock()
+		return scan.BlockEnvelope[Observation]{}, errRangeBusy
 	}
+	s.rangeMu.Lock()
 	defer s.rangeMu.Unlock()
 	// A read that waited here may find its block in the range the one before it read.
 	if envelope, ok := s.served(position); ok {
@@ -226,8 +218,12 @@ func (s *RPCSource) cheapRange(
 	for index, block := range blocks {
 		envelope, err := s.cheapObserve(ctx, headers[index], block, watched, logged, logsReach, head)
 		if err != nil {
-			// Only a cut returns the blocks it finished: a refusal may undo them, as a logs answer that stopped short.
+			// Only a cut returns the blocks it finished, and only up to the logs answer's reach: past it, a refusal or a
+			// later block may show the answer stopped short of them.
 			if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
+				for len(envelopes) > 0 && int64(envelopes[len(envelopes)-1].Position) > logsReach { //nolint:gosec // G115: cheapRange kept the range within int64
+					envelopes = envelopes[:len(envelopes)-1]
+				}
 				return envelopes, err
 			}
 			return nil, err

@@ -28,10 +28,10 @@ func handler(out io.Writer, level slog.Level) slog.Handler {
 func escapeAttr(_ []string, attr slog.Attr) slog.Attr {
 	switch attr.Value.Kind() {
 	case slog.KindString:
-		attr.Value = slog.StringValue(terminalsafe.Escape(cut(attr.Value.String())))
+		attr.Value = slog.StringValue(escape(attr.Value.String()))
 	case slog.KindAny:
 		if err, ok := attr.Value.Any().(error); ok {
-			attr.Value = slog.StringValue(terminalsafe.Escape(cut(err.Error())))
+			attr.Value = slog.StringValue(escape(err.Error()))
 		}
 	}
 	return attr
@@ -39,6 +39,20 @@ func escapeAttr(_ []string, attr slog.Attr) slog.Attr {
 
 // A node's oversized answer can reach an error whole; no value takes more than this from a log line.
 const maxValueBytes = 8 << 10
+
+// Cut before escaping, which bounds the work, and again by the bytes the line takes once escaped and quoted.
+func escape(text string) string {
+	safe, written := terminalsafe.Escape(cut(text)), 0
+	for index, r := range safe {
+		if written += jsonBytes(r); written > maxValueBytes {
+			return safe[:index] + "… (truncated)"
+		}
+	}
+	if len(text) > maxValueBytes {
+		return safe + "… (truncated)"
+	}
+	return safe
+}
 
 func cut(text string) string {
 	if len(text) <= maxValueBytes {
@@ -48,7 +62,18 @@ func cut(text string) string {
 	for back := 0; back < utf8.UTFMax-1 && !utf8.RuneStart(text[end]); back++ {
 		end--
 	}
-	return text[:end] + "… (truncated)"
+	return text[:end]
+}
+
+// slog's JSON quotes these and spells the line separators out; terminalsafe passed no other control.
+func jsonBytes(r rune) int {
+	switch r {
+	case '"', '\\', '\n', '\t':
+		return 2
+	case '\u2028', '\u2029':
+		return 6
+	}
+	return utf8.RuneLen(r)
 }
 
 func L() *slog.Logger {

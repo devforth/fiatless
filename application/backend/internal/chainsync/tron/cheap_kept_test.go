@@ -3,6 +3,7 @@ package tron
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -170,5 +171,69 @@ func TestARangeRefusedPastItsFirstBlockKeepsNoneOfIt(t *testing.T) {
 	logs.held = []jsonrpc.Log{routedLog, directLog}
 	if envelope, err := source.Block(context.Background(), 7); err != nil || !creditsCustomer(t, envelope) {
 		t.Fatalf("block 7 read again = %v, want the routed deposit the first logs answer left out", err)
+	}
+}
+
+// Answers an info, then ends the read's time, as a deadline passing while the answer is on its way back.
+type lateRanges struct {
+	*fakeRanges
+	end context.CancelFunc
+}
+
+func (r *lateRanges) GetTransactionInfoByID(ctx context.Context, id []byte) (*core.TransactionInfo, error) {
+	defer r.end()
+	return r.fakeRanges.GetTransactionInfoByID(ctx, id)
+}
+
+// A cut keeps the blocks it finished only up to the last its logs answer reaches: past that, a later block's direct
+// transfer may show the answer stopped short, as block 8's shows of block 7's routed deposit here. A refusal keeps none.
+func TestACutRangeKeepsOnlyTheBlocksItsLogsAnswerReaches(t *testing.T) {
+	routed, routedLog := tokenPayment(0x31, 7, 7)
+	direct, directLog := tokenPayment(0x32, 8, 8)
+	for _, cut := range []struct {
+		name    string
+		reached []jsonrpc.Log
+		left    int
+		late    bool
+		ranges  int
+	}{
+		{"in block 8's info, the answer short of block 7", nil, 0, false, 2},
+		{"as block 8's refusal lands, the answer short of block 7", nil, 0, true, 2},
+		{"in block 8's info, the answer reaching block 7", []jsonrpc.Log{routedLog}, 1, false, 1},
+		{"none: refused in block 8, the answer reaching block 7", []jsonrpc.Log{routedLog}, math.MaxInt, false, 2},
+	} {
+		t.Run(cut.name, func(t *testing.T) {
+			ranges := &fakeRanges{reserved: map[string]bool{}, fakeTronRPC: &fakeTronRPC{
+				blocks: map[int64]*api.BlockExtention{
+					7: testBlock(7, 7, 6, contractCall(t, 0x31, payer, router, 0, true)),
+					8: testBlock(8, 8, 7, contractCall(t, 0x32, payer, listedToken, 0, true)),
+				},
+				infos: map[int64][]*core.TransactionInfo{7: {routed}, 8: {direct}},
+			}}
+			ctx, end := context.WithCancel(context.Background())
+			defer end()
+			cutter := &cuttingRanges{fakeRanges: ranges, left: cut.left, asked: map[string]int{}}
+			var rpc interface {
+				RPC
+				RangeRPC
+			} = cutter
+			if cut.late {
+				rpc = &lateRanges{fakeRanges: ranges, end: end}
+			}
+			// A pool's logs node behind answers what it reached, and another of its nodes holds block 8.
+			logs := &javaTronLogs{head: 8, held: cut.reached}
+			source := logsSource(t, rpc, logs, 8)
+			if _, err := source.Block(ctx, 7); !errors.Is(err, context.DeadlineExceeded) && refusedAs(err) != NodeLogsBehind {
+				t.Fatalf("the first read = %v, want it cut or refused as %s", err, NodeLogsBehind)
+			}
+			logs.held, cutter.left = []jsonrpc.Log{routedLog, directLog}, math.MaxInt
+			if envelope, err := source.Block(context.Background(), 7); err != nil || !creditsCustomer(t, envelope) {
+				t.Fatalf("block 7 after the cut = %v, want its routed deposit", err)
+			}
+			if len(ranges.asked) != cut.ranges {
+				t.Fatalf("ranges asked %v, want %d: a cut serves only the blocks its answer reached, a refusal none",
+					ranges.asked, cut.ranges)
+			}
+		})
 	}
 }

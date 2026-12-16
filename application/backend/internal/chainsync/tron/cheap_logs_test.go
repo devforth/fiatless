@@ -113,7 +113,10 @@ func tokenPayment(txID byte, block int64, blockID byte) (*core.TransactionInfo, 
 }
 
 // A cheap source at the head the gRPC node named, watching the customer and the listed token.
-func logsSource(t *testing.T, rpc *fakeRanges, logs *javaTronLogs, observed uint64) *RPCSource {
+func logsSource(t *testing.T, rpc interface {
+	RPC
+	RangeRPC
+}, logs *javaTronLogs, observed uint64) *RPCSource {
 	t.Helper()
 	now := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
 	watched := Watched{Addresses: map[string]struct{}{base58Of(t, customer): {}},

@@ -257,8 +257,8 @@ func TestACutCheapReadResumesPastTheInfosItGot(t *testing.T) {
 	}
 }
 
-// Prefetches read a range whole and serve its blocks before the scanner's own range, starting lower, reads them
-// again: their infos stay kept, so that range pays for none of them twice.
+// A range whose blocks were served, as prefetches serve them, is read again by a range starting lower, as after a
+// rewind: their infos stay kept, so that range pays for none of them twice.
 func TestAPrefetchedRangesInfosAreNotPaidForAgainByARangeStartingLower(t *testing.T) {
 	var transactions []*api.TransactionExtention
 	var infos []*core.TransactionInfo
@@ -373,58 +373,31 @@ func TestAnInfoPastWhatTheCacheHoldsIsReadAgain(t *testing.T) {
 	}
 }
 
-// A node that records the time each info call's context leaves it, -1 for none.
-type boundedRanges struct {
-	*fakeRanges
-	left []time.Duration
-}
-
-func (r *boundedRanges) GetTransactionInfoByID(ctx context.Context, id []byte) (*core.TransactionInfo, error) {
-	left := time.Duration(-1)
-	if deadline, ok := ctx.Deadline(); ok {
-		left = time.Until(deadline)
-	}
-	r.left = append(r.left, left)
-	return r.fakeRanges.GetTransactionInfoByID(ctx, id)
-}
-
-// A prefetch never queues for the range read the step's own holds, and stops its own within prefetchRangeFor, so a
-// step waits behind a prefetch no longer; the step's own read keeps its time.
-func TestAPrefetchHoldsTheRangeReadBriefly(t *testing.T) {
-	rpc := &boundedRanges{fakeRanges: &fakeRanges{reserved: map[string]bool{}, fakeTronRPC: &fakeTronRPC{
+// A prefetch never starts a range read: on a spent plan its read is cut before it finishes a block, and the step pays
+// the range's calls again. It takes only the blocks a step's range read left.
+func TestAPrefetchTakesOnlyTheBlocksAStepsRangeReadLeft(t *testing.T) {
+	rpc := &fakeRanges{reserved: map[string]bool{}, fakeTronRPC: &fakeTronRPC{
 		blocks: map[int64]*api.BlockExtention{7: testBlock(7, 7, 6, transferTransaction(t, 0x31, 0x44, 0x11, 1)),
 			8: testBlock(8, 8, 7, transferTransaction(t, 0x41, 0x44, 0x11, 1))},
-		infos: map[int64][]*core.TransactionInfo{7: {successInfo(0x31, 0)}, 8: {successInfo(0x41, 0)}}}}}
+		infos: map[int64][]*core.TransactionInfo{7: {successInfo(0x31, 0)}, 8: {successInfo(0x41, 0)}}}}
 	source := cheapSource(t, rpc, 0x11)
-	source.heads = scan.Heads{Observed: scan.Head{Position: 7}}
-	prefetch := httpclient.WithBackgroundPriority(context.Background())
-	source.rangeMu.Lock()
-	done := make(chan error, 1)
-	go func() {
-		_, err := source.Block(prefetch, 7)
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		source.rangeMu.Unlock()
-		if err == nil || len(rpc.asked) != 0 {
-			t.Fatalf("a prefetch beside the step's read = %v after asking %v, want it given up at once", err, rpc.asked)
-		}
-	case <-time.After(5 * time.Second):
-		source.rangeMu.Unlock()
-		<-done
-		t.Fatal("a prefetch waited for the range read the step's own holds")
-	}
-	if _, err := source.Block(prefetch, 7); err != nil {
-		t.Fatal(err)
-	}
 	source.heads = scan.Heads{Observed: scan.Head{Position: 8}}
-	if _, err := source.Block(context.Background(), 8); err != nil {
-		t.Fatal(err)
+	prefetch := httpclient.WithBackgroundPriority(context.Background())
+	_, err := source.Block(prefetch, 7)
+	if !errors.Is(err, errRangeBusy) || len(rpc.asked) != 0 || len(rpc.reserved) != 0 {
+		t.Fatalf("a prefetch of a block no range read left = %v after asking ranges %v and infos %v, want it given up "+
+			"unasked", err, rpc.asked, rpc.reserved)
 	}
-	if len(rpc.left) != 2 || rpc.left[0] < 0 || rpc.left[0] > prefetchRangeFor || rpc.left[1] >= 0 {
-		t.Fatalf("time left to the prefetch's info call and the step's: %v, want at most %s and none", rpc.left,
-			prefetchRangeFor)
+	for _, read := range []struct {
+		ctx      context.Context
+		position uint64
+	}{{context.Background(), 7}, {prefetch, 8}} {
+		if envelope, err := source.Block(read.ctx, read.position); err != nil || len(envelope.Observations) != 1 {
+			t.Fatalf("block %d = %d observations, %v", read.position, len(envelope.Observations), err)
+		}
+	}
+	if len(rpc.asked) != 1 || len(rpc.reserved) != 2 {
+		t.Fatalf("ranges %v and infos %v asked, want the step's one range and its two infos", rpc.asked, rpc.reserved)
 	}
 }
 

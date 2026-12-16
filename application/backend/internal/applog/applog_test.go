@@ -32,8 +32,9 @@ func TestJSONLogsEscapeC1AndBidiControls(t *testing.T) {
 func TestJSONLogsCutEachLongValueAtARuneStart(t *testing.T) {
 	var out bytes.Buffer
 	logger := slog.New(handler(&out, slog.LevelInfo))
-	head := strings.Repeat("9", maxValueBytes-1)
-	long := head + "é" + strings.Repeat("9", 32<<20)
+	// A rune two bytes before the cap: cut inside it, part of its escaped bytes would still fit the line.
+	head := strings.Repeat("9", maxValueBytes-2)
+	long := head + "€" + strings.Repeat("9", 32<<20)
 	logger.Error("task failed", "path", long, "err", errors.New(long), "whole", strings.Repeat("7", maxValueBytes))
 	if out.Len() > 4*maxValueBytes {
 		t.Fatalf("a log line of %d bytes", out.Len())
@@ -50,5 +51,21 @@ func TestJSONLogsCutEachLongValueAtARuneStart(t *testing.T) {
 	}
 	if line["whole"] != strings.Repeat("7", maxValueBytes) {
 		t.Errorf("a value at the cap was cut")
+	}
+}
+
+// A hostile node's error may be made of what escaping and JSON quoting multiply: the cap counts the bytes the line
+// takes.
+func TestJSONLogsCutEachValueByTheBytesItWrites(t *testing.T) {
+	for name, unit := range map[string]string{
+		"C0 controls": "\x01", "bytes that are not UTF-8": "\xff", "bidi overrides": "\u202e", "newlines": "\n",
+		"quotes and backslashes": `"\`, "line separators": "\u2028",
+	} {
+		var out bytes.Buffer
+		slog.New(handler(&out, slog.LevelInfo)).Error("task failed",
+			"err", errors.New(strings.Repeat(unit, (32<<20)/len(unit))))
+		if out.Len() > maxValueBytes+256 || !strings.Contains(out.String(), "(truncated)") {
+			t.Errorf("%s: a line of %d bytes", name, out.Len())
+		}
 	}
 }
