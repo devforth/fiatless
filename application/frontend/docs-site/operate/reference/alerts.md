@@ -88,6 +88,7 @@ Every rule in [alert-rules.yml](../../../../deploy/alert-rules.yml), linked to t
 | [LedgerAboveChain](../alerts/deposits.md#ledgerabovechain) | `page` | `5m` | The ledger counts more at a customer address than the chain holds. |
 | [DepositGapsOpen](../alerts/deposits.md#depositgapsopen) | `ticket` | `30m` | A customer address holds money no decoded deposit accounts for. |
 | [DepositReconciliationReadsFailing](../alerts/deposits.md#depositreconciliationreadsfailing) | `ticket` | `2h` | Customer addresses have not been read on chain for two hours; a gap there goes unseen. |
+| [DepositBalanceChecksBehind](../alerts/deposits.md#depositbalancechecksbehind) | `ticket` | `30m` | A balance check on network `<network>` has waited 6 hours past its time; a gap there shows late. |
 | [UnrequestedArrivalsOpen](../alerts/deposits.md#unrequestedarrivalsopen) | `ticket` | `30m` | A customer address on network `<network>` received an asset it did not request. |
 
 ## Ledger totals

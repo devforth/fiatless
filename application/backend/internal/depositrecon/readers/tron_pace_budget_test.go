@@ -2,17 +2,23 @@ package readers
 
 import (
 	"context"
+	"fmt"
+	"math"
 	"math/big"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/depositrecon"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/credits"
 
+	"github.com/go-co-op/gocron/v2"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -41,14 +47,19 @@ func (c *scaledClock) sleep(ctx context.Context, d time.Duration) error {
 }
 
 // A free plan's node: each call waits on the account's pacer, as the gRPC interceptor makes it, then a 150 ms round trip.
+// reads counts the balance reads paid for.
 type freePlanTron struct {
 	clock *scaledClock
 	pacer *credits.Pacer
+	reads atomic.Int64
 }
 
 func (n *freePlanTron) call(ctx context.Context, method string) error {
 	if err := n.pacer.Wait(ctx, method); err != nil {
 		return err
+	}
+	if method != credits.SolidifiedHeadMethod {
+		n.reads.Add(1)
 	}
 	return n.clock.sleep(ctx, 150*time.Millisecond)
 }
@@ -58,22 +69,24 @@ func (n *freePlanTron) SolidifiedHead(ctx context.Context) (scan.Head, error) {
 }
 
 func (n *freePlanTron) SolidifiedBalance(ctx context.Context, _ string) (*big.Int, error) {
-	return new(big.Int), n.call(ctx, "/protocol.WalletSolidity/GetAccount")
+	return new(big.Int), n.call(ctx, balanceMethod)
 }
 
 func (n *freePlanTron) TRC20Balance(ctx context.Context, _, _ string) (*big.Int, error) {
 	return new(big.Int), n.call(ctx, "/protocol.WalletSolidity/TriggerConstantContract")
 }
 
-// count wallets holding a native asset and a requested token, never read, history walked, and a scanner through 10.
-func seedDueWallets(t *testing.T, count int) (*gorm.DB, uuid.UUID) {
+const balanceMethod = "/protocol.WalletSolidity/GetAccount"
+
+// count addresses that accept TRX and tokens listed tokens, as the merchant API's default makes them, never read,
+// history walked, and a scanner through 10.
+func seedDueWallets(t *testing.T, count, tokens int) (*gorm.DB, uuid.UUID) {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
-	network, coinID, tokenCoinID, chainID, metaID, token := uuid.New(), uuid.New(), uuid.New(), uuid.New(),
-		uuid.New(), uuid.New()
+	network, coinID, chainID, metaID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	suffix := network.String()[:8]
-	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Coin', 'CN'), (?, ?, 'Tok', 'TK')`,
-		coinID, "cn-"+suffix, tokenCoinID, "tk-"+suffix)
+	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Coin', 'CN')`, coinID,
+		"cn-"+suffix)
 	testutil.MustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active) VALUES (?, ?, 'Chain', 'CN', ?, true)`,
 		chainID, "eip155-"+suffix, coinID)
@@ -86,13 +99,17 @@ func seedDueWallets(t *testing.T, count int) (*gorm.DB, uuid.UUID) {
 	}}, "pace-test"); err != nil {
 		t.Fatalf("provision the network: %v", err)
 	}
-	contract := "0xaa8e23fb1079ea71e0a56f48a2aa51851d8433d0"
-	testutil.MustExec(t, db, `
-		INSERT INTO chain_assets (
-			id, blockchain_id, asset_key, standard, amount_model, decimals, identity, registered_revision, coin_id,
-			state, deposit_enabled, verified_position
-		) VALUES (?, ?, ?, 'evm_erc20', 'atomic_integer', 6, jsonb_build_object('contract_address', ?::text), 1, ?,
-		          'active', true, 0)`, token, network, "evm_erc20:"+contract, contract, tokenCoinID)
+	for token := range tokens {
+		coin, contract := uuid.New(), fmt.Sprintf("0x%040x", 0xaa00+token)
+		testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Tok', 'TK')`, coin,
+			fmt.Sprintf("tk%d-%s", token, suffix))
+		testutil.MustExec(t, db, `
+			INSERT INTO chain_assets (
+				id, blockchain_id, asset_key, standard, amount_model, decimals, identity, registered_revision, coin_id,
+				state, deposit_enabled, verified_position
+			) VALUES (?, ?, ?, 'evm_erc20', 'atomic_integer', 6, jsonb_build_object('contract_address', ?::text), 1, ?,
+			          'active', true, 0)`, uuid.New(), network, "evm_erc20:"+contract, contract, coin)
+	}
 	testutil.SeedCustodyRoot(t, db, metaID, network, "0xdb3D8F08b815FA39900935C33A337Ac6BfbbcAbA")
 	testutil.MustExec(t, db, `
 		WITH made AS (
@@ -102,12 +119,10 @@ func seedDueWallets(t *testing.T, count int) (*gorm.DB, uuid.UUID) {
 		    RETURNING id, address)
 		INSERT INTO deposit_wallets (
 			id, blockchain_id, wallet_id, external_id, actual_address_type, address, status, requested_by,
-			history_sync_status, history_sync_completed_at
-		) SELECT id, ?, id, 'due-' || address, 'default', address, 'active', 'pace test', 'completed', now() FROM made`,
+			history_sync_status, history_sync_completed_at, accepts_all_assets
+		) SELECT id, ?, id, 'due-' || address, 'default', address, 'active', 'pace test', 'completed', now(), true
+		    FROM made`,
 		metaID, count, network)
-	testutil.MustExec(t, db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
-		SELECT id, blockchain_id, ? FROM deposit_wallets WHERE blockchain_id = ?`, token, network)
 	for position := int64(1); position <= 10; position++ {
 		testutil.MustExec(t, db, `
 			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
@@ -125,10 +140,90 @@ func seedDueWallets(t *testing.T, count int) (*gorm.DB, uuid.UUID) {
 	return db, network
 }
 
-// The Tron reconciliation on a free plan, as its task runs it: a run every two minutes under a 60 s timeout, on the
-// balance checks' share of the account's pacer, beside a scanner paying cheap mode's idle spend (a 495-credit range
-// every 30 s) on the same pacer, at 15 times real. Many wallets due at once, as a bulk creation or dust to each leaves
-// them: every run keeps what it read and is clean, and the scanner keeps its pace.
+// A free plan's pacer on clock in cheap mode, the scanner's share holding dayTokens; spent, the balance checks' share
+// is spent too, by reads until one waits for it.
+func freePlanPacer(t *testing.T, clock *scaledClock, dayTokens float64, spent bool) *credits.Pacer {
+	t.Helper()
+	pacer := credits.NewPacerOn(clock.now, clock.sleep, dayTokens)
+	pacer.SetPlan(true, credits.DefaultPerSecond)
+	for waited := time.Duration(0); spent && waited < 5*time.Second; {
+		before := clock.now()
+		if err := pacer.Wait(credits.BalanceCheck(context.Background()), balanceMethod); err != nil {
+			t.Fatal(err)
+		}
+		waited = clock.now().Sub(before)
+	}
+	return pacer
+}
+
+// The balance checks' task as production schedules it, on clock: tasks.Schedule's gocron job starts a run every
+// CycleDelay from the last one's start, each under its Timeout, its calls marked as chains.balanceChecks marks them.
+// It runs until done, or until bound runs have finished, and fails unless the runs started a minute apart: the
+// cadence the budgets below are measured on is the scheduler's own, not a model of it. It returns the runs started and
+// how many failed.
+func runScheduled(
+	t *testing.T, clock *scaledClock, db *gorm.DB, network uuid.UUID, read depositrecon.Reader, bound int,
+	done func() bool,
+) (runs int, failed int64) {
+	t.Helper()
+	task := depositrecon.Task(db, network, read)
+	cycle, wantCycle := clock.real(*task.CycleDelay), time.Minute
+	task.Timeout, task.CycleDelay = clock.real(task.Timeout), &cycle
+	var mu sync.Mutex
+	var starts []time.Time
+	do := task.Do
+	task.Do = func(ctx context.Context) error {
+		mu.Lock()
+		starts = append(starts, clock.now())
+		mu.Unlock()
+		return do(credits.BalanceCheck(ctx))
+	}
+	scheduler, err := gocron.NewScheduler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tasks.Schedule(scheduler, db, task); err != nil {
+		t.Fatal(err)
+	}
+	scheduler.Start()
+	for {
+		time.Sleep(cycle / 4)
+		mu.Lock()
+		runs = len(starts)
+		mu.Unlock()
+		// One run at a time: the one past the bound starts once the bound's own has finished.
+		if runs > bound || done() {
+			break
+		}
+	}
+	if err := scheduler.Shutdown(); err != nil {
+		t.Fatalf("stop the scheduler: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	var gaps []time.Duration
+	for index := 1; index < len(starts); index++ {
+		gaps = append(gaps, starts[index].Sub(starts[index-1]))
+	}
+	slices.Sort(gaps)
+	if len(gaps) < 2 {
+		t.Fatalf("%d runs started, too few to measure their cadence", len(starts))
+	}
+	if median := gaps[len(gaps)/2]; (median - wantCycle).Abs() > wantCycle/10 {
+		t.Fatalf("%d runs started a median %v apart, want production's %v from start to start", len(starts), median,
+			wantCycle)
+	}
+	if err := db.Raw(`SELECT failure_count FROM task_health WHERE task_name = ?`, task.Name).Row().
+		Scan(&failed); err != nil {
+		t.Fatalf("read the runs' health: %v", err)
+	}
+	return len(starts), failed
+}
+
+// The Tron reconciliation on a free plan, as its task runs it, on the balance checks' share of the account's pacer,
+// beside a scanner paying cheap mode's idle spend (a 495-credit range every 30 s) on the same pacer, at 15 times real.
+// Many wallets due at once, as a bulk creation or dust to each leaves them: every run keeps what it read and is clean,
+// and the scanner keeps its pace.
 func TestTronBalanceChecksAdvanceEveryRunBesideTheScannerOnAFreePlan(t *testing.T) {
 	testutil.Budget(t)
 	const runs, scale = 10, 15
@@ -143,24 +238,13 @@ func TestTronBalanceChecksAdvanceEveryRunBesideTheScannerOnAFreePlan(t *testing.
 		{"100 wallets due, a fresh start", 100, true},
 	} {
 		t.Run(shape.name, func(t *testing.T) {
-			db, network := seedDueWallets(t, shape.wallets)
+			db, network := seedDueWallets(t, shape.wallets, 1)
 			clock := &scaledClock{start: time.Now(), base: time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC), scale: scale}
 			dayTokens := 0.0
 			if shape.fresh {
 				dayTokens = 100_000
 			}
-			pacer := credits.NewPacerOn(clock.now, clock.sleep, dayTokens)
-			pacer.SetPlan(true, credits.DefaultPerSecond)
-			check := credits.BalanceCheck(context.Background())
-			// Balance reads spend the checks' share, until one waits for it.
-			for waited := time.Duration(0); !shape.fresh && waited < 5*time.Second; {
-				before := clock.now()
-				if err := pacer.Wait(check, "/protocol.WalletSolidity/GetAccount"); err != nil {
-					t.Fatal(err)
-				}
-				waited = clock.now().Sub(before)
-			}
-			node := &freePlanTron{clock: clock, pacer: pacer}
+			node := &freePlanTron{clock: clock, pacer: freePlanPacer(t, clock, dayTokens, !shape.fresh)}
 
 			stop := make(chan struct{})
 			var scanner sync.WaitGroup
@@ -179,7 +263,7 @@ func TestTronBalanceChecksAdvanceEveryRunBesideTheScannerOnAFreePlan(t *testing.
 						_ = clock.sleep(context.Background(), wait)
 					}
 					for _, method := range methods {
-						if err := pacer.Wait(context.Background(), method); err != nil {
+						if err := node.pacer.Wait(context.Background(), method); err != nil {
 							t.Errorf("the scanner's %s: %v", method, err)
 							return
 						}
@@ -191,39 +275,107 @@ func TestTronBalanceChecksAdvanceEveryRunBesideTheScannerOnAFreePlan(t *testing.
 			})
 			defer func() { close(stop); scanner.Wait() }()
 
-			read := Tron(node)
-			for run := 1; run <= runs; run++ {
-				asked := 0
-				var started time.Time
-				if err := db.Raw(`SELECT clock_timestamp()`).Row().Scan(&started); err != nil {
-					t.Fatal(err)
-				}
-				ctx, cancel := context.WithTimeout(check, clock.real(time.Minute))
-				err := depositrecon.Run(ctx, db, network, func(ctx context.Context, wallets []depositrecon.Wallet) (
-					[]depositrecon.Reading, error) {
-					asked = len(wallets)
-					return read(ctx, wallets)
-				})
-				cancel()
-				var recorded int64
-				if err := db.Raw(`SELECT count(*) FROM deposit_balance_readings WHERE blockchain_id = ? AND read_at >= ?`,
-					network, started).Row().Scan(&recorded); err != nil {
-					t.Fatal(err)
-				}
-				t.Logf("run %d: %d wallets due to it, %d readings recorded, err %v", run, asked, recorded, err)
-				if err != nil || asked > 0 && recorded == 0 {
-					t.Errorf("run %d of %d due wallets recorded %d readings and returned %v; want each run clean and "+
-						"keeping what it read", run, asked, recorded, err)
-				}
-				_ = clock.sleep(context.Background(), time.Minute)
+			type cycle struct{ asked, read int }
+			var cycles []cycle
+			inner := Tron(node)
+			read := func(ctx context.Context, wallets []depositrecon.Wallet) ([]depositrecon.Reading, error) {
+				readings, err := inner(ctx, wallets)
+				mu.Lock()
+				cycles = append(cycles, cycle{len(wallets), len(readings)})
+				mu.Unlock()
+				return readings, err
+			}
+			if _, failed := runScheduled(t, clock, db, network, read, runs, func() bool { return false }); failed != 0 {
+				t.Errorf("%d runs failed, want every run clean", failed)
 			}
 			mu.Lock()
+			defer mu.Unlock()
+			// The run past the bound is cut by the scheduler's stop.
+			for index, run := range cycles[:min(runs, len(cycles))] {
+				t.Logf("run %d: %d wallets due to it, %d readings", index+1, run.asked, run.read)
+				if run.asked > 0 && run.read == 0 {
+					t.Errorf("run %d of %d due wallets read nothing; want each run keeping what it read", index+1,
+						run.asked)
+				}
+			}
 			behind := int(clock.now().Sub(began)/(30*time.Second)) + 1 - ranges
-			mu.Unlock()
 			t.Logf("the scanner read %d ranges in %s, %d behind its schedule", ranges, clock.now().Sub(began).Round(time.Second),
 				behind)
 			if behind > 2 {
 				t.Fatalf("the scanner fell %d ranges behind beside the balance checks: they took its share", behind)
+			}
+		})
+	}
+}
+
+// Addresses wider than a run, on a free plan, as production schedules the checks: a run a minute from start to start,
+// the checks' hour of burst spent, and a scanner spending its whole share (a catch-up, or a volume near the plan's),
+// so the checks' share refills at 500,000 credits a day and pays a run about 2.3 balance reads past its two head
+// reads. 100 addresses accept TRX and every listed token, wider than a run: each run resumes inside the address it
+// stopped in, and every asset of every address is read and paired within a quarter more runs than those reads need at
+// that pay. The scanner holds none of their windows, so no pair is compared. The database's time does not scale with
+// the clock: a run's last quarter is 125 ms of real time, so one run in a hundred may fail on it.
+func TestTronBalanceChecksReadAddressesWiderThanARunOnAFreePlan(t *testing.T) {
+	testutil.Budget(t)
+	const addresses, scale = 100, 120
+	headReads := 2 * float64(credits.Cost(credits.SolidifiedHeadMethod))
+	paid := (float64(credits.BalanceCheckCredits)/86_400*time.Minute.Seconds() - headReads) /
+		float64(credits.Cost(balanceMethod))
+	for _, tokens := range []int{3, 7} {
+		t.Run(fmt.Sprintf("TRX and %d tokens", tokens), func(t *testing.T) {
+			db, network := seedDueWallets(t, addresses, tokens)
+			clock := &scaledClock{start: time.Now(), base: time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC), scale: scale}
+			node := &freePlanTron{clock: clock, pacer: freePlanPacer(t, clock, 0, true)}
+			// Always another range to read: the scanner spends its share as it refills, so none spills to the checks.
+			stop := make(chan struct{})
+			var scanner sync.WaitGroup
+			scanner.Go(func() {
+				methods := []string{credits.BlockRangeMethod, credits.LogsMethod, credits.BlockNumberMethod,
+					credits.HeadMethod}
+				for call := 0; ; call++ {
+					select {
+					case <-stop:
+						return
+					default:
+					}
+					if err := node.pacer.Wait(context.Background(), methods[call%len(methods)]); err != nil {
+						t.Errorf("the scanner's %s: %v", methods[call%len(methods)], err)
+						return
+					}
+				}
+			})
+			defer func() { close(stop); scanner.Wait() }()
+
+			pairs := addresses * (1 + tokens)
+			bound := int(math.Ceil(float64(2*pairs) / paid * 1.25))
+			paired := func() (count int) {
+				if err := db.Raw(`SELECT count(*) FROM deposit_balance_readings
+					WHERE blockchain_id = ? AND earlier_balance IS NOT NULL`, network).Row().Scan(&count); err != nil {
+					t.Fatal(err)
+				}
+				return count
+			}
+			began := clock.now()
+			runs, failed := runScheduled(t, clock, db, network, Tron(node), bound, func() bool { return paired() == pairs })
+			var complete int
+			if err := db.Raw(`
+				SELECT count(*) FROM (
+				    SELECT deposit_wallet_id FROM deposit_balance_readings
+				     WHERE blockchain_id = ? AND earlier_balance IS NOT NULL
+				     GROUP BY deposit_wallet_id HAVING count(*) = ?) AS complete`, network, 1+tokens).
+				Row().Scan(&complete); err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("%d addresses of TRX and %d tokens: %d runs over %s, %d failed, %d balance reads (%.2f a run, the "+
+				"share pays %.2f), %d of %d addresses read and paired in full; bound %d runs", addresses, tokens, runs,
+				clock.now().Sub(began).Round(time.Minute), failed, node.reads.Load(),
+				float64(node.reads.Load())/float64(runs), paid, complete, addresses, bound)
+			if failed*100 > int64(runs) {
+				t.Errorf("%d of %d runs failed, want at most one in a hundred", failed, runs)
+			}
+			if complete != addresses {
+				t.Fatalf("%d of %d addresses read and paired in full after %d runs, want all within %d", complete,
+					addresses, runs, bound)
 			}
 		})
 	}

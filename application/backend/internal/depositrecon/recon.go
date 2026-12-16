@@ -183,15 +183,17 @@ func reconcile(ctx context.Context, db *gorm.DB, networkID uuid.UUID, read Reade
 	return errors.Join(readErr, compare(ctx, db, networkID))
 }
 
-// Earliest due first, within twice the daily share: every asset is due when never read, a first reading's partner a
-// cycle after it, a reading the chain moved at since (a later block, or an effect recorded since, as a history walk
-// adds) after 15 minutes, any other after a day. A wallet whose last read failed is retried after 15 minutes and
-// only behind every other wallet due, so no wallet holds the others back.
-const dueSQL = `
+// The network's wallets and when each falls due: an asset never read at neverRead, a first reading's partner a cycle
+// after it, a reading the chain moved at since (a later block, or an effect recorded since, as a history walk adds)
+// after 15 minutes, any other after a day. A wallet whose last read failed is due 15 minutes after the failure.
+// Reads the network, then partnerDelay, activityDelay, dailyDelay and activityDelay.
+func scheduledSQL(neverRead string) string {
+	return `
 	WITH assets AS (
 	    SELECT deposit.id AS deposit_wallet_id, deposit.address, asset.id AS chain_asset_id,
 	           asset.standard = 'native' AS native, asset.decimals, asset.identity::text AS identity,
-	           CASE WHEN runtime.namespace = 'eip155' THEN lower(deposit.address) ELSE deposit.address END AS stored
+	           CASE WHEN runtime.namespace = 'eip155' THEN lower(deposit.address) ELSE deposit.address END AS stored,
+	           greatest(deposit.history_sync_completed_at, asset.updated_at) AS readable_at
 	      FROM deposit_wallets AS deposit
 	      JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = deposit.blockchain_id
 	      JOIN chain_assets AS asset ON asset.blockchain_id = deposit.blockchain_id AND asset.state = 'active'
@@ -201,7 +203,7 @@ const dueSQL = `
 	            WHERE requested.deposit_wallet_id = deposit.id AND requested.chain_asset_id = asset.id))
 	), wallets AS (
 	    SELECT assets.deposit_wallet_id, min(CASE
-	           WHEN reading.deposit_wallet_id IS NULL THEN '-infinity'::timestamptz
+	           WHEN reading.deposit_wallet_id IS NULL THEN ` + neverRead + `
 	           WHEN reading.compared_at IS NULL AND reading.earlier_balance IS NULL
 	               THEN reading.read_at + ?::interval
 	           WHEN reading.compared_at IS NOT NULL AND EXISTS (
@@ -222,9 +224,15 @@ const dueSQL = `
 	           greatest(wallets.due_at, failure.failed_at + ?::interval) AS due_at, count(*) OVER () AS total
 	      FROM wallets
 	      LEFT JOIN deposit_balance_read_failures AS failure ON failure.deposit_wallet_id = wallets.deposit_wallet_id
-	), ranked AS (
+	)`
+}
+
+// Earliest due first, within twice the daily share; a wallet whose last read failed only behind every other wallet
+// due, so no wallet holds the others back. In that order, each wallet's assets read longest ago first: a run cut
+// short keeps the wallets waiting longest, and the next resumes inside a wallet wider than one run.
+var dueSQL = scheduledSQL(`'-infinity'::timestamptz`) + `, ranked AS (
 	    -- Cut to the budget before the join: joined first, every wallet due at once cost minutes.
-	    SELECT deposit_wallet_id FROM (
+	    SELECT deposit_wallet_id, rank FROM (
 	        SELECT deposit_wallet_id, total, row_number() OVER (ORDER BY failing, due_at, deposit_wallet_id) AS rank
 	          FROM scheduled
 	         WHERE due_at <= clock_timestamp()) AS due
@@ -234,7 +242,39 @@ const dueSQL = `
 	       assets.identity
 	  FROM assets
 	  JOIN ranked ON ranked.deposit_wallet_id = assets.deposit_wallet_id
-	 ORDER BY assets.deposit_wallet_id, assets.native DESC, assets.chain_asset_id`
+	  LEFT JOIN deposit_balance_readings AS reading
+	    ON reading.deposit_wallet_id = assets.deposit_wallet_id AND reading.chain_asset_id = assets.chain_asset_id
+	 ORDER BY ranked.rank, reading.read_at NULLS FIRST, assets.native DESC, assets.chain_asset_id`
+
+// Seconds the check due longest has waited, an asset never read due since the wallet's history and the asset (its
+// listing, its request) allowed a read; 0 when none is due.
+var oldestDueSQL = scheduledSQL(`greatest(assets.readable_at, (
+	           SELECT requested.created_at FROM deposit_wallet_requested_assets AS requested
+	            WHERE requested.deposit_wallet_id = assets.deposit_wallet_id
+	              AND requested.chain_asset_id = assets.chain_asset_id))`) + `
+	SELECT COALESCE(extract(epoch FROM clock_timestamp() - min(due_at)), 0) FROM scheduled
+	 WHERE due_at <= clock_timestamp()`
+
+// OldestDue is, by network, how long its balance check due longest has waited, in seconds: every network with an
+// active wallet whose history is complete, 0 where none is due.
+func OldestDue(ctx context.Context, db *gorm.DB) (map[uuid.UUID]float64, error) {
+	var networks []uuid.UUID
+	if err := db.WithContext(ctx).Raw(`
+		SELECT DISTINCT blockchain_id FROM deposit_wallets
+		 WHERE status = 'active' AND history_sync_status = 'completed'`).Scan(&networks).Error; err != nil {
+		return nil, fmt.Errorf("list the networks with deposit wallets to check: %w", err)
+	}
+	waited := make(map[uuid.UUID]float64, len(networks))
+	for _, network := range networks {
+		var seconds float64
+		if err := db.WithContext(ctx).Raw(oldestDueSQL, network, partnerDelay.String(), activityDelay.String(),
+			dailyDelay.String(), activityDelay.String()).Row().Scan(&seconds); err != nil {
+			return nil, fmt.Errorf("age network %s's oldest due balance check: %w", network, err)
+		}
+		waited[network] = seconds
+	}
+	return waited, nil
+}
 
 func due(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]Wallet, error) {
 	var rows []struct {

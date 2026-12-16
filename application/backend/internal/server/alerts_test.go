@@ -44,6 +44,7 @@ var requiredAlertDomains = map[string]string{
 	"webhook":          "fiatless_outbox_oldest_unpublished_seconds",
 	"webhook delivery": "fiatless_webhook_oldest_due_delivery_seconds",
 	"deposit gaps":     "fiatless_deposit_gap_incidents_open",
+	"balance checks":   "fiatless_deposit_balance_check_oldest_due_seconds",
 	"set-aside":        "fiatless_lane_items_quarantined",
 	"nonce drift":      "fiatless_evm_treasury_nonce_drift",
 	"failed landings":  "fiatless_treasury_incidents_unacknowledged",
@@ -368,6 +369,9 @@ func seededMetricsText(t *testing.T, ownerDB *gorm.DB) string {
 	n.payout(t, "broadcast", 2*time.Hour, time.Hour, n.hash())
 	retained := n.checkpoint(t, 5, 20*time.Minute, false)
 	n.sweep(t, n.depositWallet(t), "queued", time.Hour, 0, "", "")
+	// The balance checks' series exists once an address's history is walked.
+	mustSeed(t, ownerDB, `UPDATE deposit_wallets SET history_sync_status = 'completed', history_sync_completed_at = now()
+		WHERE id = ?`, n.depositWallet(t).depositID)
 	testutil.MustExec(t, ownerDB, `INSERT INTO evm_treasury_nonce_drifts (blockchain_id, address, pending_nonce, next_nonce)
 		VALUES (?, ?, 5, 4)`, n.blockchainID, moneyTreasury)
 	runtimeDB := openRuntimeDatabase(t, ownerDB)

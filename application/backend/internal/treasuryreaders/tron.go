@@ -1,10 +1,12 @@
 package treasuryreaders
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"sync"
 	"time"
 
@@ -50,6 +52,10 @@ type Tron struct {
 	first, second *tronReading
 	// The fallback was named since the start.
 	noted bool
+	// Each asset's last pair, numbered by pairs: a read starts with the assets paired longest ago, so a pair the run cut
+	// short is resumed where it stopped.
+	paired map[uuid.UUID]int
+	pairs  int
 }
 
 type tronReading struct {
@@ -69,7 +75,7 @@ func NewTron(db *gorm.DB, networkID uuid.UUID, node TronNode) (*Tron, error) {
 	if db == nil || networkID == uuid.Nil || node == nil {
 		return nil, errors.New("a Tron custody reader needs a database, a network and a node")
 	}
-	return &Tron{db: db, networkID: networkID, node: node}, nil
+	return &Tron{db: db, networkID: networkID, node: node, paired: map[uuid.UUID]int{}}, nil
 }
 
 func TronTaskName(networkID uuid.UUID) string {
@@ -100,6 +106,12 @@ func (r *Tron) Run(ctx context.Context) error {
 		if r.first == nil {
 			r.first = current
 			return readErr
+		}
+		r.pairs++
+		for id := range current.balances {
+			if _, both := r.first.balances[id]; both {
+				r.paired[id] = r.pairs
+			}
 		}
 		if !agree(r.first, current) {
 			// One of them came from a backend behind the rest, or the balance moved: neither is kept.
@@ -157,6 +169,7 @@ func (r *Tron) read(ctx context.Context) (*tronReading, error) {
 	if err != nil || len(assets) == 0 {
 		return nil, err
 	}
+	slices.SortStableFunc(assets, func(a, b treasuryAsset) int { return cmp.Compare(r.paired[a.ID], r.paired[b.ID]) })
 	before, err := r.node.SolidifiedHead(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read the Tron solidified head: %w", err)

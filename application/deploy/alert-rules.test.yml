@@ -307,6 +307,29 @@ tests:
               summary: "A gas_top_up broadcast more than an hour ago is in no block on network bsc."
               runbook: https://devforth.github.io/fiatless/operate/alerts/sweeps#sweepnotonchain
 
+  # A balance check 6 hours past its time tickets after 30 more minutes, once per network however many replicas
+  # answer; the checks catching up clears it.
+  - interval: 1m
+    input_series:
+      - series: 'fiatless_deposit_balance_check_oldest_due_seconds{network="tron", network_id="n1", job="fiatless", instance="api-1"}'
+        values: '21000+60x60 0x30'
+      - series: 'fiatless_deposit_balance_check_oldest_due_seconds{network="tron", network_id="n1", job="fiatless", instance="api-2"}'
+        values: '21000+60x60 0x30'
+      - series: 'fiatless_deposit_balance_check_oldest_due_seconds{network="bsc", network_id="n2", job="fiatless", instance="api-1"}'
+        values: '0x90'
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: DepositBalanceChecksBehind
+      - eval_time: 45m
+        alertname: DepositBalanceChecksBehind
+        exp_alerts:
+          - exp_labels: {network: tron, network_id: n1, severity: ticket}
+            exp_annotations:
+              summary: "A balance check on network tron has waited 6 hours past its time; a gap there shows late."
+              runbook: https://devforth.github.io/fiatless/operate/alerts/deposits#depositbalancechecksbehind
+      - eval_time: 70m
+        alertname: DepositBalanceChecksBehind
+
   # S11: a deposit unswept 6 hours tickets after 15 more minutes, unless a person turned its network's Auto sweep off.
   - interval: 1m
     input_series:

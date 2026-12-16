@@ -4,7 +4,8 @@ title: "Deposits"
 
 # Deposits
 
-Customer addresses whose balance on chain disagrees with the ledger, and deposits nobody requested.
+Customer addresses whose balance on chain disagrees with the ledger, balance checks that fall behind, and deposits
+nobody requested.
 
 ## DepositGapsOpen {#depositgapsopen}
 
@@ -18,7 +19,11 @@ ledger, where an account never funded reads 0. Money of an asset the wallet
 did not request is no gap here (such a token is not read, and such native
 agrees with the ledger's sum): it raises [UnrequestedArrivalsOpen](#unrequestedarrivalsopen). Every
 wallet is read at least daily, again 15 minutes after anything is recorded at
-it, and each cycle reads at most twice its daily share. On Tron read cheaply
+it, and each cycle reads at most twice its daily share. A cycle reads the
+wallets due longest first and, inside a wallet, the assets read longest ago
+first; one cut short keeps what it read and the next resumes there, so a wallet
+with more assets than a cycle reads is read over several
+([DepositBalanceChecksBehind](#depositbalancechecksbehind) says how far behind the checks are). On Tron read cheaply
 the reads also wait for their share of the plan's credits, so near a free
 plan's volume a wallet is read later; see [Small plans](../connect/tron.md#small-plans).
 Measured with 10,000
@@ -164,6 +169,41 @@ A token whose `balanceOf` reverts for an address, a node that cannot serve
 state at the scanner's finalized block, or an address the node rejects are
 the usual causes. Fix the node or the asset; the wallet is compared again on
 its next successful read.
+
+## DepositBalanceChecksBehind {#depositbalancechecksbehind}
+
+A customer address's balance check has waited more than 6 hours past its time,
+while every cycle succeeds. A gap there, and a `ledger_above_chain`, shows that
+much later; on Tron read cheaply so does TRX a contract sent the address.
+`fiatless_deposit_balance_check_oldest_due_seconds{network_id}` is how long the
+check due longest on each network has waited: an asset of an address is due
+once its history is walked and the asset is listed and accepted there, a minute
+after its first reading, 15 minutes after a movement there or a failed read,
+and a day after any other reading. It reads 0 while every check waits its time.
+
+Each check reads one asset of one address: one node call, and on Tron and
+Bitcoin a cycle that reads anything adds two head reads. A cycle reads at most
+twice its daily share of the wallets, so after you create many addresses at
+once, or list a token that every address accepting all assets now takes, the
+oldest check waits until the cycles reach it: 10,000 new addresses take about
+7 hours to read once. On Tron read cheaply the checks also wait for their share
+of the plan's credits, which pays about two reads a cycle while the scanner
+spends all of its own ([Small plans](../connect/tron.md#small-plans)). The
+alert clears as the checks catch up.
+
+If it does not clear, or no address was added:
+
+```sql
+SELECT task_name, state, last_success_at, left(last_error, 400)
+  FROM task_health WHERE task_name LIKE 'deposit-reconciliation-%';
+```
+
+A network left out at startup (`/readyz` names it) keeps its addresses due
+while nothing reads them. A task whose runs fail raises
+[LaneFailingEveryCycle](lanes.md#lanefailingeverycycle) as well. One that
+succeeds while this alert fires reads too little for its addresses: a node
+slower than the cycle, or a Tron plan whose credits the scanner takes. Move
+the network to a faster node or a larger plan.
 
 ## UnrequestedArrivalsOpen {#unrequestedarrivalsopen}
 

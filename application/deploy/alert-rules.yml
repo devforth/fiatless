@@ -508,6 +508,17 @@ groups:
           summary: "Customer addresses have not been read on chain for two hours; a gap there goes unseen."
           runbook: https://devforth.github.io/fiatless/operate/alerts/deposits#depositreconciliationreadsfailing
 
+      - alert: DepositBalanceChecksBehind
+        # Every cycle succeeds while a check waits past its time: a lane reading nothing new, or a node or plan too
+        # slow for the addresses. Six hours is a default; creating thousands of addresses at once passes it for a while.
+        expr: max by (network, network_id) (fiatless_deposit_balance_check_oldest_due_seconds) > 21600
+        for: 30m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "A balance check on network {{ $labels.network }} has waited 6 hours past its time; a gap there shows late."
+          runbook: https://devforth.github.io/fiatless/operate/alerts/deposits#depositbalancechecksbehind
+
       - alert: UnrequestedArrivalsOpen
         # Money of an active asset arrived at a customer address that did not request it. Nothing credits it by
         # itself: an operator accepts it for the customer (the ledger never counting more there than the address still

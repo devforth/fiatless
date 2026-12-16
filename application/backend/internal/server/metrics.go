@@ -86,8 +86,9 @@ type metricsCollector struct {
 	expires  time.Time
 	now      func() time.Time
 
-	unswept unsweptReads
-	kept    keptTotalsReads
+	unswept   unsweptReads
+	oldestDue oldestDueReads
+	kept      keptTotalsReads
 	// The networks halted by a treasury this seed does not derive; nil composes none.
 	halts func() []provisioning.TreasuryHalt
 }
@@ -355,6 +356,11 @@ func (c *metricsCollector) collect(ctx context.Context) ([]metricsSample, error)
 		return nil, err
 	}
 	samples = append(samples, money...)
+	checks, err := c.oldestDueChecks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	samples = append(samples, checks...)
 	samples = append(samples, c.keptTotalsDrift()...)
 
 	approval, err := c.collectPayoutApproval(ctx)

@@ -4,13 +4,17 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/depositrecon"
 	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
+
+	"github.com/google/uuid"
 )
 
 // The kept totals the spend guards, Home and the treasury page read, each compared with the history it sums, as the
@@ -324,6 +328,78 @@ func (c *metricsCollector) readUnswept(running chan struct{}) {
 		c.unswept.rows, c.unswept.at = rows, c.now()
 	}
 	c.unswept.err, c.unswept.running = err, nil
+}
+
+// The balance check due longest on each network grows with its addresses and the movements at them, so it is read as
+// the unswept deposits are: beside the scrape, on the same refresh, budget and staleness.
+type oldestDueReads struct {
+	mu      sync.Mutex
+	waited  map[uuid.UUID]float64
+	at      time.Time
+	running chan struct{}
+	err     error
+}
+
+func (c *metricsCollector) oldestDueChecks(ctx context.Context) ([]metricsSample, error) {
+	reads := &c.oldestDue
+	reads.mu.Lock()
+	if reads.running == nil && c.now().Sub(reads.at) >= unsweptRefresh {
+		reads.running = make(chan struct{})
+		go c.readOldestDue(reads.running)
+	}
+	running, first := reads.running, reads.at.IsZero()
+	reads.mu.Unlock()
+	if first && running != nil {
+		select {
+		case <-running:
+		case <-ctx.Done():
+			return nil, fmt.Errorf("collect the oldest due balance checks: the first read has not finished: %w",
+				ctx.Err())
+		}
+	}
+	reads.mu.Lock()
+	defer reads.mu.Unlock()
+	age := c.now().Sub(reads.at)
+	if reads.at.IsZero() || age > unsweptStale {
+		return nil, fmt.Errorf("collect the oldest due balance checks: no read has finished in %s: %v", unsweptStale,
+			reads.err)
+	}
+	networks := slices.SortedFunc(maps.Keys(reads.waited), func(a, b uuid.UUID) int {
+		return strings.Compare(a.String(), b.String())
+	})
+	samples := make([]metricsSample, 0, len(networks))
+	for _, network := range networks {
+		seconds := reads.waited[network]
+		// None due at the read may still be none; one due then has waited since.
+		if seconds > 0 {
+			seconds += age.Seconds()
+		}
+		samples = append(samples, metricsSample{
+			name: "fiatless_deposit_balance_check_oldest_due_seconds", kind: "gauge", value: seconds,
+			help: "Seconds the balance check due longest on the network has waited: a customer address's asset is " +
+				"due once its history is walked and the asset accepted, a minute after its first reading, 15 minutes " +
+				"after a movement there or a failed read, and a day after any other; 0 when none is due.",
+			labels: map[string]string{"network_id": network.String()},
+		})
+	}
+	return samples, nil
+}
+
+func (c *metricsCollector) readOldestDue(running chan struct{}) {
+	defer close(running)
+	ctx, cancel := context.WithTimeout(context.Background(), unsweptBudget)
+	defer cancel()
+	waited, err := depositrecon.OldestDue(ctx, c.db)
+	if err != nil {
+		applog.L().Error("the oldest due balance check read failed; scrapes serve the previous read until it is stale",
+			"stale_after", unsweptStale.String(), "error", err)
+	}
+	c.oldestDue.mu.Lock()
+	defer c.oldestDue.mu.Unlock()
+	if err == nil {
+		c.oldestDue.waited, c.oldestDue.at = waited, c.now()
+	}
+	c.oldestDue.err, c.oldestDue.running = err, nil
 }
 
 // A credit is handled once a sweep of its wallet and asset created after it confirmed has confirmed, or the planner later
