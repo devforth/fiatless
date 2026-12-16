@@ -22,7 +22,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
         ./cmd/fiatless
 
 # The one image takes only its node binary.
-FROM node:26.14.0-alpine3.25@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb AS admin-builder
+FROM node:26.15.0-alpine3.25@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3 AS admin-builder
 
 ENV CI=true
 # No dependency runs an install script, here or in the SPA's own install.
@@ -50,7 +50,7 @@ RUN --mount=type=cache,target=/root/.npm find . -path ./node_modules -prune -o \
 
 # What the console runs on, without its development tools: CI's --omit=dev audit reads all of this tree. Optional
 # packages go too: --omit=dev alone keeps typescript, an optional peer of vue, which nothing at runtime loads.
-FROM node:26.14.0-alpine3.25@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb AS console-dependencies
+FROM node:26.15.0-alpine3.25@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3 AS console-dependencies
 
 ENV NPM_CONFIG_IGNORE_SCRIPTS=true
 WORKDIR /code
