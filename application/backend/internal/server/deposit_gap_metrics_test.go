@@ -66,13 +66,15 @@ func TestMetricsServeTheOldestDueBalanceCheckAgedBetweenReads(t *testing.T) {
 		WHERE deposit_wallet_id = ?`, wallet)
 	clock.Add(int64(unsweptRefresh))
 	render()
+	// The read runs beside the scrape and can finish before render returns; a finished one stamped the clock.
 	collector.oldestDue.mu.Lock()
-	running := collector.oldestDue.running
+	running, at := collector.oldestDue.running, collector.oldestDue.at
 	collector.oldestDue.mu.Unlock()
-	if running == nil {
+	if running != nil {
+		<-running
+	} else if !at.Equal(time.Unix(0, clock.Load())) {
 		t.Fatal("premise: no next read was started")
 	}
-	<-running
 	requireGauge(t, render(), series, 0, 0)
 	clock.Add(int64(20 * time.Second))
 	requireGauge(t, render(), series, 0, 0)
