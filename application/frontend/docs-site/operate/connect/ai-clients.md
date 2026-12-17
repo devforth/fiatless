@@ -65,7 +65,7 @@ The AI clients page shows this before it gives a connection full access, and bes
 | Rows a read returns | 10 unless the client asks for more, 100 at most |
 | Calls a client is told to make for one request before it asks you to go on | 10 |
 | One call's time | 15 seconds; a change it started may still complete after |
-| Calls one connection may make in a minute | 30; past that each call is refused until the minute frees |
+| Calls one connection may make in a minute | 30; past that each call is refused until the minute frees. Each console process keeps its own count, which a restart clears |
 
 ## Revoke a connection {#revoke}
 

@@ -316,10 +316,10 @@ It reads only the records the asker may list or show, and the Home figures they 
 conversations or a field the console shows only by a field permission. It cannot create, change or delete anything,
 open a page or draw a chart: a chart in an answer shows as its code, and the assistant is told to give figures as
 tables. An answer keeps no form, style, button or image, links only to console pages and loads nothing by itself. Each
-person may ask 100 questions a day, and a message sent while an answer is still being written counts as one;
-questions sent at the same moment can pass that count together. An answer takes at most 25 model calls; a longer one
-pauses and offers Continue, which is another question. Each question and each read is recorded in the audit log,
-without the question's text or any value read.
+person may ask 100 questions a day, and a message sent while an answer is still being written counts as one. A question
+and those messages keep at most 100 KiB of text in its conversation; a message past that still reaches the assistant
+but is not kept. An answer takes at most 25 model calls; a longer one pauses and offers Continue, which is another
+question. Each question and each read is recorded in the audit log, without the question's text or any value read.
 
 The assistant reads text written outside Fiatless: customer ids, token names, webhook descriptions, failure texts and
 the reasons other roles type. An answer can repeat instructions hidden there. Never pay an address, approve a payout or

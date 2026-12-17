@@ -1,4 +1,10 @@
 // Permission vocabulary and gates. Grants are admin_roles.permissions rows; anything missing or malformed fails closed.
+import {
+  ActionCheckSource,
+  interpretResource,
+  type IAdminForth,
+  type IAdminForthAuthenticatedEndpointOptions,
+} from "adminforth";
 
 // AdminForth enforces every action server-side except "filter" (UI only); field: keys and backendOnly cover sensitive columns.
 // A server gate on "filter" would also refuse AdminForth's own list filters: its refresh, defaultFilters, inline lists.
@@ -438,6 +444,48 @@ export function withPermissionGates<T extends ResourceShape>(resources: readonly
       ...withForeignDropdownGuard(resource, listFences),
     } as T;
   });
+}
+
+// AdminForth reads the record before it asks these two may-you, so a role without the key told an existing id from a
+// missing one by the refusal. The resource's own gate goes first, answering AdminForth's own refusal.
+const GATED_BEFORE_LOOKUP: Readonly<Record<string, readonly [ResourceAction, ActionCheckSource]>> = {
+  "/update_record": ["edit", ActionCheckSource.EditRequest],
+  "/delete_record": ["delete", ActionCheckSource.DeleteRequest],
+};
+
+// The handler is replaced, not fronted by a route, so an AI client's in-process call meets it too. Serving fails if
+// AdminForth no longer registers either path, which would leave the gate silently unapplied.
+export function gateBeforeLookup(admin: IAdminForth): void {
+  const server = admin.express;
+  const endpoint = server.endpoint.bind(server) as (options: IAdminForthAuthenticatedEndpointOptions) => void;
+  const serve = server.serve.bind(server);
+  const gated = new Set<string>();
+  server.endpoint = ((options: IAdminForthAuthenticatedEndpointOptions) => {
+    const gate = GATED_BEFORE_LOOKUP[options.path];
+    if (!gate) return endpoint(options);
+    gated.add(options.path);
+    const handle = options.handler;
+    return endpoint({
+      ...options,
+      handler: async (input) => {
+        const resource = admin.config.resources.find((candidate) => candidate.resourceId === input.body?.resourceId);
+        if (resource) {
+          const [action, source] = gate;
+          const meta = { requestBody: input.body };
+          const { allowedActions } = await interpretResource(input.adminUser, resource, meta, source, admin);
+          const verdict = allowedActions[action];
+          if (verdict !== true) return { error: typeof verdict === "string" ? verdict : "Action is not allowed" };
+        }
+        return handle(input);
+      },
+    });
+  }) as typeof server.endpoint;
+  server.serve = (app) => {
+    serve(app);
+    const missing = Object.keys(GATED_BEFORE_LOOKUP).filter((path) => !gated.has(path));
+    if (missing.length > 0)
+      throw new Error(`AdminForth registered no ${missing.join(" or ")}: its key would not go first`);
+  };
 }
 
 function hookList(hooks: unknown): unknown[] {

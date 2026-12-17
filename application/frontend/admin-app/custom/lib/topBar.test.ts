@@ -146,6 +146,20 @@ test("the assistant's composer is one field: the console's textarea and focus ru
   assert.match(footer, /<textarea[\s\S]*?border-none[\s\S]*?focus:outline-none/);
 });
 
+test("a chat link stripped of its href reads as text: no link colour, underline or external-link mark", () => {
+  const css = consoleCss();
+  // (0,3,2) and (0,3,3): above the plugin's dark link colour at (0,2,1) and its mark at (0,1,2).
+  assert.ok(css.includes("html.dark .af-md a:not([href]) { color: inherit; text-decoration: none; cursor: text; }"));
+  assert.ok(css.includes("html.dark .af-md a:not([href])::after { content: none; }"));
+  // The plugin's rules those outrank; an upgrade that renames them fails here instead of in the chat.
+  const markdown = readFileSync(
+    new URL("../../node_modules/@adminforth/agent/dist/custom/markdown/markdown.css", import.meta.url),
+    "utf8",
+  ).replace(/\s+/g, " ");
+  assert.match(markdown, /\.af-md a \{ @apply text-lightPrimary dark:text-darkPrimary; text-decoration: underline;/);
+  assert.match(markdown, /\.af-md a::after \{ content: "";/);
+});
+
 test("on a phone the assistant's opener keeps its 44 px target, and a long title gives way", () => {
   const css = consoleCss();
   assert.match(

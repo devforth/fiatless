@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import express from "express";
 
 import {
   DOORS,
@@ -17,6 +19,7 @@ import {
   catalogOf,
   doorKey,
   fieldKey,
+  gateBeforeLookup,
   gateableActions,
   grantsOf,
   pageKey,
@@ -1627,4 +1630,59 @@ test("a role cannot be given permissions the actor does not hold", async () => {
   assert.equal(wildcardHolder.ok, true, "a `*` holder was refused by its own ceiling");
 
   assert.equal(validateGrants(adminforth, ["wallets:list"]).ok, true);
+});
+
+// AdminForth answered "not found" for a missing id and "not allowed" for an existing one: an existence oracle.
+test("update and delete refuse a role without the key alike for a record that exists and one that does not", async (t) => {
+  const { admin } = await import("./index.js");
+  admin.express.serve(express());
+  const handler = (path: string) =>
+    admin.openApi.registeredSchemas.find((schema) => schema.path === `${admin.config.baseUrl}/adminapi/v1${path}`)!
+      .handler as (input: unknown) => Promise<unknown>;
+  // No database: the connector holds one account, read as AdminForth reads a record before it changes one.
+  const EXISTING = "11111111-1111-4111-8111-111111111111";
+  const connectors = admin.connectors as Record<string, unknown>;
+  connectors.maindb = {
+    getRecordByPrimaryKey: async (_resource: unknown, id: unknown) =>
+      id === EXISTING ? { id: EXISTING, email: "ops@example.com", role: "operator" } : null,
+  };
+  t.after(() => delete connectors.maindb);
+  const call = (permissions: string[], path: string, body: Record<string, unknown>) =>
+    handler(path)({
+      body: { resourceId: "admin_users", ...body },
+      adminUser: { pk: "u1", username: "observer@example.com", dbUser: { id: "u1", role: "observer" }, permissions },
+      query: {},
+      headers: {},
+      cookies: [],
+      requestUrl: path,
+      response: { setHeader() {}, setStatus() {} },
+      tr: async (message: string) => message,
+    });
+  const MISSING = randomUUID();
+  const doors = [
+    ["/update_record", (id: string) => ({ recordId: id, record: { role: "security_admin" } })],
+    ["/delete_record", (id: string) => ({ primaryKey: id })],
+  ] as const;
+  for (const [path, body] of doors) {
+    const observer = ["admin_users:list", "admin_users:show"];
+    assert.deepEqual(await call(observer, path, body(EXISTING)), { error: "Action is not allowed" }, path);
+    assert.deepEqual(await call(observer, path, body(MISSING)), { error: "Action is not allowed" }, path);
+    // A holder of the key still reaches AdminForth's own lookup.
+    const holder = ["admin_users:edit", "admin_users:delete"];
+    assert.match(String(((await call(holder, path, body(MISSING))) as { error?: unknown }).error), /not found/, path);
+  }
+});
+
+test("the console does not start when AdminForth no longer registers update_record or delete_record", () => {
+  const registered: string[] = [];
+  const server = {
+    endpoint: (options: { path: string }) => void registered.push(options.path),
+    serve(this: { endpoint(options: unknown): void }) {
+      this.endpoint({ path: "/update_record", handler: async () => ({}) });
+      this.endpoint({ path: "/get_resource_data", handler: async () => ({}) });
+    },
+  };
+  gateBeforeLookup({ express: server, config: { resources: [] } } as never);
+  assert.throws(() => (server.serve as (app: unknown) => void)(express()), /registered no \/delete_record/);
+  assert.deepEqual(registered, ["/update_record", "/get_resource_data"]);
 });

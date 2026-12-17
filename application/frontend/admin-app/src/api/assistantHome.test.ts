@@ -210,8 +210,7 @@ async function serve() {
   });
   const gate = assistantGate({
     catalog: catalogKeys(CONSOLE_CATALOG_INPUT),
-    audit: () => ({ create }),
-    turnsToday: async () => 0,
+    admitTurn: async (row) => (await create(row)).ok,
   });
   return { admin, route, handler, gate };
 }

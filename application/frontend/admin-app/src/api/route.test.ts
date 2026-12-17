@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { readFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
 import test from "node:test";
+import express from "express";
 import { auditSources } from "../consoleAudit.js";
 import { BACKEND_TIMEOUT_MS, callFiatless, useBackend } from "./fiatless.js";
-import { CONSOLE_API_BASE, refused, route, type RouteHandler } from "./route.js";
+import { CONSOLE_API_BASE, refused, route, sameOriginWrites, type RouteHandler } from "./route.js";
 
 type Row = Record<string, unknown>;
 const session = (permissions: string[]) => ({
@@ -128,6 +132,84 @@ test("a door whose row cannot be written answers 503 and never acts; a list of k
   const unwritten = await h.call(key, { adminUser: session(["custom:b"]) });
   assert.equal(unwritten.status, 503);
   assert.deepEqual(h.order, ["audit"], "the door ran without its evidence");
+});
+
+// As index.ts serves the console: sameOriginWrites ahead of the JSON parser and the doors, then a URL-only door.
+test("a console write takes JSON from the console's own pages: a form, plain text or another site's page never reaches the door", async (t) => {
+  const rows: Row[] = [];
+  let ran = 0;
+  const admin = {
+    express: {
+      authorize: (handler: RouteHandler) => (req: express.Request, res: express.Response) =>
+        handler(Object.assign(req, { adminUser: session(["custom:webhooks.manage"]) }) as never, res),
+    },
+    resource: () => ({
+      async create(row: Row) {
+        rows.push(row);
+        return { ok: true };
+      },
+    }),
+  };
+  const app = express();
+  sameOriginWrites(app);
+  app.use(express.json());
+  route(app, admin as never, {
+    method: "post",
+    path: "/webhooks/endpoints/:id/rotate-secret",
+    key: "custom:webhooks.manage",
+    parse: (req) => ({ ok: true, value: String(req.params.id) }),
+    audit: (id) => ({ action: "webhook_endpoint.rotate_secret", targetType: "webhook_endpoint", targetId: id }),
+    handle: ({ res }) => {
+      ran += 1;
+      res.json({ rotated: true });
+    },
+  });
+  route(app, admin as never, {
+    method: "get",
+    path: "/things",
+    key: "custom:webhooks.manage",
+    handle: ({ res }) => void res.json({}),
+  });
+  const server = app.listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await once(server, "listening");
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}${CONSOLE_API_BASE}`;
+  const post = async (headers: Record<string, string>, body?: string) => {
+    const reply = await fetch(`${base}/webhooks/endpoints/e1/rotate-secret`, { method: "POST", headers, body });
+    return [reply.status, await reply.json()];
+  };
+  const notJson = [415, { error: "A console request carries a JSON body." }];
+  const elsewhere = [403, { error: "The console takes changes from its own pages only." }];
+
+  // What another site's page sends without asking first: plain text, a form or a multipart form, empty or not.
+  for (const type of ["text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x"]) {
+    assert.deepEqual(await post({ "content-type": type }, ""), notJson, type);
+    assert.deepEqual(await post({ "content-type": type }, "{}"), notJson, type);
+  }
+  assert.deepEqual(await post({}), notJson, "no body");
+  for (const site of ["same-site", "cross-site"]) {
+    assert.deepEqual(await post({ "content-type": "application/json", "sec-fetch-site": site }, "{}"), elsewhere, site);
+  }
+  assert.deepEqual([ran, rows.length], [0, 0], "a refused write was recorded or acted on");
+
+  // The console's own pages, and a client that sends no Sec-Fetch-Site; a read is no write.
+  for (const headers of [
+    { "content-type": "application/json", "sec-fetch-site": "same-origin" },
+    { "content-type": "Application/JSON; charset=utf-8" },
+  ] as Record<string, string>[]) {
+    assert.deepEqual(await post(headers, "{}"), [200, { rotated: true }], JSON.stringify(headers));
+  }
+  assert.deepEqual([ran, rows.length], [2, 2]);
+  assert.equal((await fetch(`${base}/things`, { headers: { "sec-fetch-site": "cross-site" } })).status, 200);
+
+  // index.ts refuses them ahead of the JSON parser and every door.
+  const index = readFileSync(new URL("../index.ts", import.meta.url), "utf8");
+  const start = index.slice(index.indexOf("async function startAdminApp"));
+  const mounted = start.indexOf("  sameOriginWrites(app);\n");
+  assert.ok(mounted > 0, "index.ts never mounts sameOriginWrites");
+  for (const later of ["parseJsonBodies(app);", "initConsoleApi(", "admin.express.serve(app);"]) {
+    assert.ok(start.indexOf(later) > mounted, `${later} comes before sameOriginWrites`);
+  }
 });
 
 // The console's request names where a change came from on its row, and the api's rows by the same id.

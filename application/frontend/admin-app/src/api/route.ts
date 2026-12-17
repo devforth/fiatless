@@ -43,6 +43,25 @@ export const refused = (error: string, status?: number): Parsed<never> => ({
   ...(status ? { status } : {}),
 });
 
+// Another site's page can POST a form or plain text with the operator's cookie and no preflight: every console write is
+// JSON, which a browser sends cross-origin only after asking, and Sec-Fetch-Site, where a browser sends it, names the page.
+export function sameOriginWrites(app: express.Application): void {
+  app.use(CONSOLE_API_BASE, (req, res, next) => {
+    if (req.method !== "POST") return next();
+    const site = req.headers["sec-fetch-site"];
+    if (site !== undefined && site !== "same-origin" && site !== "none") {
+      res.status(403).json({ error: "The console takes changes from its own pages only." });
+      return;
+    }
+    const type = String(req.headers["content-type"] ?? "").split(";")[0];
+    if (type.trim().toLowerCase() !== "application/json") {
+      res.status(415).json({ error: "A console request carries a JSON body." });
+      return;
+    }
+    next();
+  });
+}
+
 /** The keys a route admits; the permission tests read them. */
 export const keysOf = (key: Route<unknown>["key"] | undefined): readonly PermissionKey[] =>
   typeof key === "string" ? [key] : Array.isArray(key) ? key : [];

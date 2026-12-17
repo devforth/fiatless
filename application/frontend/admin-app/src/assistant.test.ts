@@ -19,12 +19,15 @@ import {
   CHAT_SANITIZE,
   DAILY_TURN_CAP,
   DEFAULT_MODELS,
+  MAX_MODEL_CALLS,
   AGENT_BASE_TOOLS,
   QUESTION_ROUTES,
   READ_ACTION,
   SYSTEM_PROMPT,
+  TURN_PROMPT_BYTES,
   ZOD_JITLESS,
   NOT_A_TURN,
+  admitTurn,
   assistantFence,
   assistantGate,
   assistantPlugins,
@@ -33,6 +36,7 @@ import {
   closeAssistant,
   completionAdapterFor,
   withAllowedBaseTools,
+  type SqlPool,
 } from "./assistant.js";
 import type { McpToolResult } from "./mcp.js";
 import { DOORS, WILDCARD, catalogKeys, doorKey, fieldKey } from "./permissions.js";
@@ -71,12 +75,15 @@ function harness(options: { turns?: number; turnsError?: Error; accept?: (row: R
       return { ok: true };
     },
   });
+  // admitTurn's contract: a count that fails throws, a reached cap writes nothing, a row the store refuses throws.
   const hook = assistantGate({
     catalog: CATALOG,
-    audit,
-    turnsToday: async () => {
+    admitTurn: async (row) => {
       if (options.turnsError) throw options.turnsError;
-      return options.turns ?? 0;
+      if ((options.turns ?? 0) >= DAILY_TURN_CAP) return false;
+      const written = await audit().create(row);
+      if (!written.ok) throw new Error(written.error);
+      return true;
     },
   });
   return { hook, audit, rows };
@@ -468,6 +475,78 @@ test("the daily cap refuses the 101st turn and records nothing for it", async ()
   assert.equal(DAILY_TURN_CAP, 100);
 });
 
+// A pg pool client that answers the day's count and fails where told; each statement is named by what it does.
+function turnPool(options: { turns?: number; failOn?: string; rollbackFails?: boolean } = {}) {
+  const sent: { name: string; sql: string; values?: unknown[] }[] = [];
+  const released: unknown[] = [];
+  const nameOf = (sql: string) =>
+    /pg_advisory_xact_lock/.test(sql)
+      ? "lock"
+      : /count\(\*\)/.test(sql)
+        ? "count"
+        : /^\s*INSERT/.test(sql)
+          ? "insert"
+          : sql;
+  const pool: SqlPool = {
+    connect: async () => ({
+      async query(sql: string, values?: unknown[]) {
+        const name = nameOf(sql);
+        sent.push({ name, sql, values });
+        if (name === options.failOn || (name === "ROLLBACK" && options.rollbackFails)) {
+          throw new Error(`${name} failed`);
+        }
+        return { rows: name === "count" ? [{ turns: options.turns ?? 0 }] : [] };
+      },
+      release: (error?: Error) => void released.push(error ?? null),
+    }),
+  };
+  return { pool, sent, released, names: () => sent.map((statement) => statement.name) };
+}
+
+test("a question is admitted under its asker's lock: the lock, then a fresh count, then its row, in one transaction", async () => {
+  const row = {
+    id: "9f8e7d6c-0000-4000-8000-00000000a5c1",
+    actor_type: "admin_user",
+    actor_id: "ops@example.com",
+    action: `admin_console.${ASK_ACTION}`,
+    target_type: "assistant_session",
+    target_id: SESSION,
+    before_state: null,
+    after_state: null,
+    metadata: { mode: null, page: null, message_chars: 4, actor_role: "operator" },
+    request_id: "5e0b1c2d-0000-4000-8000-0000000000aa",
+    source_ip: "198.51.100.7",
+    user_agent: "Mozilla/5.0 (console test)",
+  };
+  const last = turnPool({ turns: DAILY_TURN_CAP - 1 });
+  assert.equal(await admitTurn(last.pool, row), true);
+  assert.deepEqual(last.names(), ["BEGIN", "lock", "count", "insert", "COMMIT"]);
+  assert.match(last.sent[1].sql, /hashtextextended\('fiatless:assistant_turns:' \|\| \$1, 0\)/);
+  assert.deepEqual(last.sent[1].values, [row.actor_id]);
+  assert.deepEqual(last.sent[2].values, [row.action, row.actor_id]);
+  assert.deepEqual(last.sent[3].values, Object.values(row));
+  assert.deepEqual(last.released, [null]);
+
+  const over = turnPool({ turns: DAILY_TURN_CAP });
+  assert.equal(await admitTurn(over.pool, row), false);
+  assert.deepEqual(over.names(), ["BEGIN", "lock", "count", "COMMIT"]);
+  assert.deepEqual(over.released, [null]);
+});
+
+test("a failed statement rolls the question back and refuses it; a connection that cannot roll back is dropped", async () => {
+  const row = { actor_id: "ops@example.com", action: `admin_console.${ASK_ACTION}` };
+  for (const failOn of ["lock", "count", "insert", "COMMIT"]) {
+    const failing = turnPool({ failOn });
+    await assert.rejects(admitTurn(failing.pool, row), new RegExp(`${failOn} failed`));
+    assert.equal(failing.names().at(-1), "ROLLBACK", failOn);
+    assert.deepEqual(failing.released, [null], failOn);
+  }
+  const broken = turnPool({ failOn: "insert", rollbackFails: true });
+  await assert.rejects(admitTurn(broken.pool, row), /insert failed/);
+  assert.equal(broken.released.length, 1);
+  assert.match(String(broken.released[0]), /ROLLBACK failed/);
+});
+
 test("a steer is a question: audited without its text before it reaches the running turn, and capped", async () => {
   const { hook, rows } = harness();
   const steer = (body: Record<string, unknown>) => ({
@@ -642,6 +721,17 @@ test("the chat page gets our markup profile and no charts, and the model is told
   }
 });
 
+test("an answer takes at most the model calls the docs state, set here and not left to the plugin's default", async () => {
+  const { admin } = await consoleWithAssistant();
+  const agent = admin.activatedPlugins.find((plugin) => plugin.constructor.name === "AdminForthAgentPlugin");
+  const options = (agent as unknown as { options: { maxModelCallsPerTurn?: number } }).options;
+  assert.equal(options.maxModelCallsPerTurn, MAX_MODEL_CALLS);
+  for (const page of ["run/access.md", "connect/optional-services.md"]) {
+    const text = readFileSync(new URL(`../../docs-site/operate/${page}`, import.meta.url), "utf8");
+    assert.ok(text.includes(`at most ${MAX_MODEL_CALLS} model calls`), `${page} states another figure`);
+  }
+});
+
 // As the chat applies the pattern: a fragment alone stays; anything else is resolved against the page, must stay on
 // its origin, and its path, query and fragment must match.
 const PAGE = new URL("https://console.example/admin/overview");
@@ -763,7 +853,7 @@ test("a turn's own tools leave out navigation: the model cannot open a page, a p
   ]);
 });
 
-// append-steer-to-turn stores a steer's text in its turn for the transcript; the steer itself is the question.
+// append-steer-to-turn stores a steer's text in its turn for the transcript, bounded; the steer itself is the question.
 const NO_MODEL_ROUTES = [
   "get-placeholder-messages",
   "attachment-upload-url",
@@ -837,6 +927,61 @@ test("a steer into a conversation that is not the asker's answers 403 and reache
   };
   t.after(() => agent.steerBuffer.clear(own));
   assert.deepEqual([reply.status, accepted.ok, accepted.queued], [200, true, 1]);
+});
+
+test("an appended steer stops at what one request may carry, and only the asker's own conversation is measured", async (t) => {
+  const { admin, endpoints } = await agentEndpoints();
+  const asker = user([ASSISTANT_KEY]);
+  const own = "0f1e2d3c-4b5a-4968-8776-655443322110";
+  const sessions: Record<string, Record<string, unknown>> = {
+    [SESSION]: { id: SESSION, asker_id: "a0b1c2d3-0000-4000-8000-000000000002" },
+    [own]: { id: own, asker_id: asker.pk },
+  };
+  // The asker's newest turn is a system note, which the plugin skips; the other conversation's turn is already full.
+  const turns = [
+    { id: "note", session_id: own, prompt: "__adminforth_system_message__", created_at: "2026-12-17T10:02:00Z" },
+    { id: "asked", session_id: own, prompt: "why?", created_at: "2026-12-17T10:01:00Z" },
+    { id: "full", session_id: SESSION, prompt: "x".repeat(TURN_PROMPT_BYTES), created_at: "2026-12-17T10:00:00Z" },
+  ];
+  t.mock.method(admin, "resource", (id: string) =>
+    id === "agent_sessions"
+      ? { get: async ([filter]: { value: string }[]) => sessions[filter.value] ?? null }
+      : {
+          list: async ([filter]: { value: string }[]) =>
+            turns
+              .filter((turn) => turn.session_id === filter.value)
+              .sort((a, b) => b.created_at.localeCompare(a.created_at))
+              .map((turn) => ({ ...turn })),
+          update: async (turnId: string, fields: Record<string, string>) =>
+            Object.assign(
+              turns.find((turn) => turn.id === turnId)!,
+              fields,
+            ),
+        },
+  );
+  const append = endpoints.get("/agent/append-steer-to-turn")!;
+  const send = async (sessionId: string, message: string) => {
+    const reply = response();
+    const answer = await append.handler({ body: { sessionId, message }, adminUser: asker, response: reply });
+    return [reply.status, answer];
+  };
+  const prompt = (turnId: string) => turns.find((turn) => turn.id === turnId)!.prompt;
+  const steer = "s".repeat(60 * 1024);
+
+  assert.deepEqual(await send(own, steer), [200, { ok: true }]);
+  const stored = prompt("asked");
+  assert.ok(stored.startsWith("why?") && stored.endsWith(steer), "the first steer did not reach its turn");
+  assert.deepEqual(await send(own, steer), [413, { error: "This question holds as much text as it may." }]);
+  assert.equal(prompt("asked"), stored, "a refused steer reached the turn");
+  assert.ok(Buffer.byteLength(stored) <= TURN_PROMPT_BYTES);
+  // Another person's conversation, or none, answers alike: no size answer measures it.
+  for (const sessionId of [SESSION, "11111111-2222-4333-8444-555555555555"]) {
+    assert.deepEqual(await send(sessionId, "s"), [403, { error: "No conversation of yours has this id." }], sessionId);
+  }
+  assert.equal(prompt("full").length, TURN_PROMPT_BYTES);
+  // The bound the access page states.
+  const page = readFileSync(new URL("../../docs-site/operate/run/access.md", import.meta.url), "utf8");
+  assert.ok(page.includes(`keep at most ${TURN_PROMPT_BYTES / 1024} KiB of text`), "access.md states another bound");
 });
 
 test("the gate runs last, after the permission hook, on the real console", async () => {

@@ -99,7 +99,7 @@ func TestTheConsoleSecuritySettingsReachTheAdminContainer(t *testing.T) {
 			t.Errorf("production.env.reference does not declare %s", name)
 		}
 	}
-	// AdminForth reads a configured header whole, so an appending terminator's X-Forwarded-For is client-chosen.
+	// AdminForth reads a configured header whole: an appended list is no address, so its clients all count as one.
 	if !strings.Contains(strings.ReplaceAll(reference, "\n# ", " "),
 		"Never X-Forwarded-For: AdminForth takes the configured header's whole value") {
 		t.Error("production.env.reference no longer warns never to name X-Forwarded-For")

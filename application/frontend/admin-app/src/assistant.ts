@@ -1,18 +1,20 @@
 // The read-only console assistant: @adminforth/agent behind a tool allowlist, a read-only grant view, audit and a daily cap.
 
 import AdminForthAgentPlugin from "@adminforth/agent";
+import { AGENT_SYSTEM_TURN_PROMPT, STEER_PROMPT_MARKER } from "@adminforth/agent/dist/persistence/sessionStore.js";
 import { AgentToolProvider, type AgentToolSet } from "@adminforth/agent/dist/tools/agentToolProvider.js";
 import CompletionAdapterAnthropicMessages from "@adminforth/completion-adapter-anthropic-messages";
 import CompletionAdapterOpenAIResponses from "@adminforth/completion-adapter-openai-responses";
 import {
   Filters,
+  Sorts,
   type AdminForthPlugin,
   type AdminUserAuthorizeFunction,
   type IAdminForth,
   type IHttpServer,
 } from "adminforth";
 import type { Express } from "express";
-import { actorOf, guardWithAudit, recordConsoleAudit, type ConsoleAuditSink } from "./consoleAudit.js";
+import { buildConsoleAuditRow, guardWithAudit, type ConsoleAuditSink } from "./consoleAudit.js";
 import { WILDCARD, catalogKeys, doorKey, permissionsOf, sessionCan, type CatalogInput } from "./permissions.js";
 import { refusal, type ToolFence } from "./mcp.js";
 import { CONSOLE_BASE_URL } from "../custom/shared/consoleUrl.js";
@@ -42,6 +44,8 @@ AgentToolProvider.prototype.open = async function (this: AgentToolProvider, inpu
 
 export const ASSISTANT_KEY = doorKey("assistant.use");
 export const DAILY_TURN_CAP = 100;
+// Pinned, as the docs state it: a plugin release that moves its default would change the cost unseen.
+export const MAX_MODEL_CALLS = 25;
 export const ASK_ACTION = "assistant.ask";
 export const READ_ACTION = "assistant.read";
 
@@ -125,16 +129,40 @@ const SESSIONS = {
   createdAtField: "last_active_at",
 };
 
+const TURNS = {
+  resourceId: "agent_turns",
+  idField: "id",
+  sessionIdField: "session_id",
+  createdAtField: "created_at",
+  promptField: "prompt",
+  responseField: "response",
+};
+
+// express.json()'s default limit (index.ts): a turn's stored prompt holds no more than one request may carry.
+export const TURN_PROMPT_BYTES = 100 * 1024;
+
+const APPEND_STEER = "/agent/append-steer-to-turn";
+
+// The turn the plugin appends a steer to: the latest that is not a system note.
+async function latestPromptBytes(admin: IAdminForth, sessionId: string): Promise<number> {
+  const turns = await admin
+    .resource(TURNS.resourceId)
+    .list([Filters.EQ(TURNS.sessionIdField, sessionId)], undefined, undefined, [Sorts.DESC(TURNS.createdAtField)]);
+  const turn = turns.find((candidate) => candidate[TURNS.promptField] !== AGENT_SYSTEM_TURN_PROMPT);
+  return Buffer.byteLength(String(turn?.[TURNS.promptField] ?? ""));
+}
+
 // The plugin's steer throws on a conversation that is not the asker's, which answers 500; its other routes answer 403.
+// An appended steer grows its turn's prompt, which the next question's language check sends the model: bounded.
 export function withOwnSteer(server: IHttpServer, admin: () => IAdminForth): IHttpServer {
   const own: IHttpServer = Object.create(server);
   own.endpoint = ((options: Parameters<IHttpServer["endpoint"]>[0]) => {
-    if (options.path !== "/agent/steer") return server.endpoint(options);
+    if (options.path !== "/agent/steer" && options.path !== APPEND_STEER) return server.endpoint(options);
     const steer = options.handler;
     return server.endpoint({
       ...options,
       handler: async (input) => {
-        const { sessionId } = (input.body ?? {}) as { sessionId?: unknown };
+        const { sessionId, message } = (input.body ?? {}) as { sessionId?: unknown; message?: unknown };
         const session =
           typeof sessionId === "string"
             ? await admin()
@@ -144,6 +172,16 @@ export function withOwnSteer(server: IHttpServer, admin: () => IAdminForth): IHt
         if (!session || session[SESSIONS.askerIdField] !== input.adminUser?.pk) {
           input.response.setStatus(403);
           return { error: "No conversation of yours has this id." };
+        }
+        // After the ownership check: a size answer would measure another person's conversation.
+        if (
+          options.path === APPEND_STEER &&
+          (await latestPromptBytes(admin(), String(sessionId))) +
+            Buffer.byteLength(`${STEER_PROMPT_MARKER}${message}`) >
+            TURN_PROMPT_BYTES
+        ) {
+          input.response.setStatus(413);
+          return { error: "This question holds as much text as it may." };
         }
         return steer(input);
       },
@@ -221,18 +259,12 @@ export function assistantPlugins(env: AssistantEnvironment): AdminForthPlugin[] 
   const agent = new AdminForthAgentPlugin({
     modes: [{ name: settings.model, completionAdapter: completionAdapterFor(settings) }],
     maxTokens: 16000,
+    maxModelCallsPerTurn: MAX_MODEL_CALLS,
     systemPrompt: SYSTEM_PROMPT,
     charts: CHAT_CHARTS,
     chatSanitize: CHAT_SANITIZE,
     sessionResource: SESSIONS,
-    turnResource: {
-      resourceId: "agent_turns",
-      idField: "id",
-      sessionIdField: "session_id",
-      createdAtField: "created_at",
-      promptField: "prompt",
-      responseField: "response",
-    },
+    turnResource: TURNS,
   });
   const setup = agent.setupEndpoints.bind(agent);
   agent.setupEndpoints = (server) => setup(withOwnSteer(server, () => agent.adminforth));
@@ -313,8 +345,8 @@ export function withoutQuery(page: PageContext | undefined): void {
 
 export interface AssistantGateDependencies {
   readonly catalog: ReadonlySet<string>;
-  readonly audit: () => ConsoleAuditSink;
-  readonly turnsToday: (actor: string) => Promise<number>;
+  /** Writes the question's audit row unless its asker reached the day's cap; false when reached. */
+  readonly admitTurn: (row: Record<string, unknown>) => Promise<boolean>;
 }
 
 type GateContext = { adminUser?: unknown; extra?: { body?: unknown; requestUrl?: unknown } };
@@ -342,12 +374,8 @@ export function assistantGate(deps: AssistantGateDependencies) {
     }
     withoutQuery(body.currentPage);
     // Fails closed: without a count and an audit row there is no turn.
-    // Counted, not locked: parallel turns can pass the cap together; the provider's spend limit is the hard stop.
     try {
-      if ((await deps.turnsToday(actorOf(adminUser as never))) >= DAILY_TURN_CAP) {
-        return { allowed: false, error: `The assistant allows ${DAILY_TURN_CAP} questions a day.` };
-      }
-      await recordConsoleAudit(deps.audit(), {
+      const row = buildConsoleAuditRow({
         adminUser: adminUser as never,
         action: ASK_ACTION,
         targetType: "assistant_session",
@@ -361,6 +389,9 @@ export function assistantGate(deps: AssistantGateDependencies) {
           message_chars: typeof body.message === "string" ? body.message.length : 0,
         },
       });
+      if (!(await deps.admitTurn(row))) {
+        return { allowed: false, error: `The assistant allows ${DAILY_TURN_CAP} questions a day.` };
+      }
     } catch (error: unknown) {
       console.error(`assistant gate refused a turn: ${reasonOf(error)}`);
       return { allowed: false, error: "The assistant is unavailable." };
@@ -418,17 +449,59 @@ export function assistantFence(audit: () => ConsoleAuditSink): ToolFence {
 }
 
 type SqlClient = { query(sql: string, values?: unknown[]): Promise<{ rows: Record<string, unknown>[] }> };
+// The connector's pg pool: a client of one's own, and release(error) drops a broken one instead of pooling it.
+export type SqlPool = { connect(): Promise<SqlClient & { release(error?: Error): void }> };
 
 const clientOf = (admin: IAdminForth) => admin.resource("audit_events").dataConnector.client as SqlClient;
-const auditOf = (admin: IAdminForth) => () => admin.resource("audit_events") as unknown as ConsoleAuditSink;
+const poolOf = (admin: IAdminForth) => admin.resource("audit_events").dataConnector.client as SqlPool;
+
+// One asker's questions queue here: a count taken after the lock sees every question admitted before it.
+const TURN_LOCK_SQL = `SELECT pg_advisory_xact_lock(hashtextextended('fiatless:assistant_turns:' || $1, 0))`;
 
 const TURNS_TODAY_SQL = `
   SELECT count(*)::int AS turns FROM public.audit_events
    WHERE action = $1 AND actor_id = $2 AND occurred_at > now() - interval '24 hours'`;
 
-export async function countTurnsToday(client: SqlClient, actor: string): Promise<number> {
-  const { rows } = await client.query(TURNS_TODAY_SQL, [`admin_console.${ASK_ACTION}`, actor]);
-  return Number(rows[0]?.turns ?? 0);
+const RECORD_TURN_SQL = `
+  INSERT INTO public.audit_events (id, actor_type, actor_id, action, target_type, target_id, before_state, after_state,
+    metadata, request_id, source_ip, user_agent)
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`;
+
+// The lock, a fresh count and the row in one transaction, so questions sent at once pass the cap one at a time.
+export async function admitTurn(pool: SqlPool, row: Record<string, unknown>): Promise<boolean> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(TURN_LOCK_SQL, [row.actor_id]);
+    const { rows } = await client.query(TURNS_TODAY_SQL, [row.action, row.actor_id]);
+    const admitted = Number(rows[0]?.turns ?? 0) < DAILY_TURN_CAP;
+    if (admitted) {
+      // pg sends an object as JSON and null as NULL, as the jsonb columns and their checks expect.
+      await client.query(RECORD_TURN_SQL, [
+        row.id,
+        row.actor_type,
+        row.actor_id,
+        row.action,
+        row.target_type,
+        row.target_id,
+        row.before_state,
+        row.after_state,
+        row.metadata,
+        row.request_id ?? null,
+        row.source_ip ?? null,
+        row.user_agent ?? null,
+      ]);
+    }
+    await client.query("COMMIT");
+    client.release();
+    return admitted;
+  } catch (error: unknown) {
+    await client.query("ROLLBACK").then(
+      () => client.release(),
+      (failed: Error) => client.release(failed),
+    );
+    throw error;
+  }
 }
 
 // zod's jit probes eval (new Function), which the CSP reports; a classic head script turns it off before the bundle loads.
@@ -457,11 +530,7 @@ export function installAssistant(admin: IAdminForth, catalogInput: CatalogInput)
   if (!Array.isArray(hooks)) throw new Error("auth.adminUserAuthorize must be an array: the assistant gate runs last");
   const catalog = catalogKeys(catalogInput);
   hooks.push(
-    assistantGate({
-      catalog,
-      audit: auditOf(admin),
-      turnsToday: (actor) => countTurnsToday(clientOf(admin), actor),
-    }) as AdminUserAuthorizeFunction,
+    assistantGate({ catalog, admitTurn: (row) => admitTurn(poolOf(admin), row) }) as AdminUserAuthorizeFunction,
   );
 }
 

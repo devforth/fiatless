@@ -257,16 +257,20 @@ async function lookUp() {
   if (lookingUp.value || !canLookUp.value) return;
   lookingUp.value = true;
   resetLookup();
+  // An answer for a network or contract the form no longer holds is dropped, a refusal too: Look up again.
+  const asked = { networkId: networkId.value, contract: contract.value.trim() };
+  const stale = () => networkId.value !== asked.networkId || contract.value.trim() !== asked.contract;
   try {
     const reply = await consoleReply(
       "GET",
-      `/networks/${encodeURIComponent(networkId.value)}/assets/describe?contract=${encodeURIComponent(contract.value.trim())}`,
+      `/networks/${encodeURIComponent(asked.networkId)}/assets/describe?contract=${encodeURIComponent(asked.contract)}`,
     );
+    if (stale()) return;
     if (!reply.ok) {
       lookupError.value = errorMessageOf(reply.body, reply.status);
       return;
     }
-    const token = reply.body as TokenDescription;
+    const token = { ...(reply.body as TokenDescription), network_id: asked.networkId };
     const prefilled = prefillFor(coins.value, token);
     described.value = token;
     suggestion.value = prefilled.suggestion;
@@ -276,7 +280,7 @@ async function lookUp() {
     newName.value = prefilled.newCoin.name;
     newSymbol.value = prefilled.newCoin.symbol;
   } catch (err) {
-    lookupError.value = err instanceof Error ? err.message : String(err);
+    if (!stale()) lookupError.value = err instanceof Error ? err.message : String(err);
   } finally {
     lookingUp.value = false;
   }
@@ -285,10 +289,12 @@ async function lookUp() {
 // Coin first, then the admission; a coin that already exists is not a failure.
 async function confirm() {
   if (busy.value || !described.value) return;
+  // The token as looked up: its contract and decimals go to the network they were read on, whatever the form holds now.
+  const token = described.value;
   const admit = buildAdmitRequest({
-    contract: described.value.contract,
+    contract: token.contract,
     coin: chosenCoin.value,
-    decimals: described.value.decimals,
+    decimals: token.decimals,
     reason: reason.value,
   });
   if (!admit.ok) {
@@ -313,7 +319,7 @@ async function confirm() {
         return;
       }
     }
-    const admitted = await consoleReply("POST", `/networks/${encodeURIComponent(networkId.value)}/assets`, admit.body);
+    const admitted = await consoleReply("POST", `/networks/${encodeURIComponent(token.network_id)}/assets`, admit.body);
     result.value = describeAdmitResult(admitted.status, admitted.body);
     if (result.value.ok) emit("done");
   } catch (err) {

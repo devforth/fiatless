@@ -107,7 +107,7 @@ export async function sessionIsLive(store: Pick<KeyValueAdapter, "get">, adminUs
   return Boolean(await store.get(`${pk}:${sessionId}`, SESSION_COLLECTION));
 }
 
-/** The TLS terminator's client-address header; unset keeps AdminForth's X-Forwarded-For fallback. */
+/** The TLS terminator's client-address header; unset, a public peer's address, else headers any client can send. */
 export function clientIpHeaderOf(environment: Record<string, string | undefined>): string | undefined {
   return environment.ADMINFORTH_CLIENT_IP_HEADER?.trim() || undefined;
 }

@@ -57,9 +57,9 @@ key is set.
 - **What it may do.** Read the records the person asking may list or show, and the Home figures they may see. It
   never reads users, roles, past conversations or a field the console shows only by a field permission. A person
   needs the `custom:assistant.use` permission and may ask 100 questions a day, and a message sent while an answer is
-  still being written counts as one; questions sent at the same moment can pass that count together. An answer takes
-  at most 25 model calls; a longer one pauses and offers Continue, which is another question. Each question and each
-  read is recorded in the audit log, without the question's text or any value read.
+  still being written counts as one. An answer takes at most 25 model calls; a longer one pauses and offers Continue,
+  which is another question. Each question and each read is recorded in the audit log, without the question's text or
+  any value read.
 - **What it cannot do.** Create, change or delete anything, open a page, or draw a chart: a chart in an answer shows
   as its code, and the assistant is told to give figures as tables. An answer keeps no form, style, button or image,
   links only to console pages and loads nothing by itself.

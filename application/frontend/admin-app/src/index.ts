@@ -34,6 +34,7 @@ import { initSecurityHeaders } from "./securityHeaders.js";
 import { CONSOLE_STYLES } from "./theme.js";
 import { useBackend } from "./api/fiatless.js";
 import { initConsoleApi } from "./api/routes.js";
+import { sameOriginWrites } from "./api/route.js";
 import { auditSources } from "./consoleAudit.js";
 import { registerAssistantHomeTool } from "./api/assistantHome.js";
 import { initLiveUpdates, liveTopicAuth, type LiveRelay } from "./api/live.js";
@@ -53,6 +54,7 @@ import { checkDatabase } from "./databasePreflight.js";
 import {
   catalogInputFromConfig,
   catalogOf,
+  gateBeforeLookup,
   permissionResolvingHook,
   withMenuVisibility,
   withPermissionGates,
@@ -399,6 +401,7 @@ export const admin: AdminForth = new AdminForth({
 const auditEvents = () => admin.resource("audit_events") as unknown as ConsoleAuditSink;
 fenceMcp(mcp, { inProcess: assistantFence(auditEvents), client: clientFence(auditEvents) });
 readOnlySignIns(mcp);
+gateBeforeLookup(admin);
 installAssistant(admin, CONSOLE_CATALOG_INPUT);
 if (assistant.length > 0) registerAssistantHomeTool(admin);
 // AdminForth 4's "Delete checked" deletes every record whose hook passes and reports only the first refusal.
@@ -437,6 +440,7 @@ async function startAdminApp(): Promise<void> {
   if (assistant.length === 0) closeAssistant(app, CONSOLE_BASE_URL);
   // Before every route and AdminForth's own: each audit row written while a request runs names where it came from.
   app.use(auditSources(clientIpHeader));
+  sameOriginWrites(app);
   parseJsonBodies(app);
 
   useBackend(runtimeConfig.backend);
