@@ -118,9 +118,13 @@ func TestSignableIsExactlyWhatSigns(t *testing.T) {
 		tx, _, err := proc.SignReservedInputs(coins, recipientScript, 90_000, nil, 0)
 
 		if !addrType.Signable() {
-			if err == nil {
-				t.Fatalf("address type %d is not Signable but signing accepted it: "+
-					"allocation would mint addresses no withdrawal can spend", addrType)
+			// A legacy coin is refused by name, the nested segwit form as a script no signing arm reads.
+			refusal := map[address.BitcoinAddressType]string{
+				address.P2PKH: "input 0 is a legacy (P2PKH) coin", address.P2SH: "unsupported script type for input 0",
+			}[addrType]
+			if err == nil || refusal == "" || !strings.Contains(err.Error(), refusal) {
+				t.Fatalf("address type %d is not Signable, and signing answered %v, want %q: "+
+					"allocation would mint addresses no withdrawal can spend", addrType, err, refusal)
 			}
 			continue
 		}

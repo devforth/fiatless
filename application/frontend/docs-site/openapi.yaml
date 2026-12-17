@@ -1199,6 +1199,10 @@ paths:
           headers:
             X-Request-ID:
               $ref: "#/components/headers/XRequestID"
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
           content:
             application/json:
               schema:
@@ -1411,6 +1415,10 @@ paths:
           headers:
             X-Request-ID:
               $ref: "#/components/headers/XRequestID"
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
           content:
             application/json:
               schema:
@@ -3571,7 +3579,7 @@ components:
         description:
           type: string
           maxLength: 255
-          description: Sent again with an active endpoint's URL, it sets the description; `""` clears it.
+          description: Sent again with an active endpoint's URL, it sets the description; `""` clears it. Control, format (such as bidirectional or zero-width), line separator and replacement (U+FFFD) characters are refused.
         events:
           $ref: "#/components/schemas/WebhookEvents"
     UpdateWebhookEndpointRequest:
@@ -3582,7 +3590,7 @@ components:
         description:
           type: string
           maxLength: 255
-          description: The new description; `""` clears it.
+          description: The new description; `""` clears it. Control, format (such as bidirectional or zero-width), line separator and replacement (U+FFFD) characters are refused.
         events:
           $ref: "#/components/schemas/WebhookEvents"
     ErrorEnvelope:

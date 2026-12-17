@@ -126,7 +126,7 @@ func TestASecretFileThatCannotBeUsedIsNamedWithoutItsPathOrValue(t *testing.T) {
 		{name: "missing", file: filepath.Join(dir, "absent"),
 			want: "DATABASE_PASSWORD_FILE names a file fiatless cannot read (no such file or directory)"},
 		{name: "a directory", file: dir, want: "DATABASE_PASSWORD_FILE names a directory: mount the file that holds " +
-			"DATABASE_PASSWORD's value (a regular file of at most 64 KiB) at that path, or set DATABASE_PASSWORD instead"},
+			"DATABASE_PASSWORD's value (a regular file of at most 64 KiB) at that path"},
 		{name: "a named pipe", file: fifo, want: "DATABASE_PASSWORD_FILE names a named pipe: mount the file"},
 		{name: "a device", file: os.DevNull, want: "DATABASE_PASSWORD_FILE names a device: mount the file"},
 		{name: "larger than 64 KiB", file: writeSecretFile(t, dir, "large", strings.Repeat("A", 64<<10+1)),
@@ -153,11 +153,21 @@ func TestASecretFileThatCannotBeUsedIsNamedWithoutItsPathOrValue(t *testing.T) {
 			case <-time.After(10 * time.Second):
 				t.Fatal("startup never returned: it waits on the file")
 			}
-			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "hunter2") {
-				t.Fatalf("%v, want %q without the path or the value", err, tc.want)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "hunter2") ||
+				strings.Contains(err.Error(), "instead") {
+				t.Fatalf("%v, want %q without the path, the value or another way to set it", err, tc.want)
 			}
 		})
 	}
+	// The composition's migrate job takes its URL from the file alone: the refusal offers no setting it would ignore.
+	t.Run("the migrate job's database url", func(t *testing.T) {
+		t.Setenv("FIATLESS_MIGRATION_DATABASE_URL_FILE", filepath.Join(dir, "database-url"))
+		err := ReadSecretFiles()
+		if err == nil || !strings.Contains(err.Error(), "FIATLESS_MIGRATION_DATABASE_URL_FILE names a file fiatless "+
+			"cannot read (no such file or directory)") || strings.Contains(err.Error(), "instead") {
+			t.Fatalf("%v, want the unreadable file named and no setting offered in its place", err)
+		}
+	})
 	// Exactly 64 KiB is a file it reads (both registered for restore: the load sets one and unsets the other).
 	t.Setenv("DATABASE_PASSWORD", "")
 	t.Setenv("DATABASE_PASSWORD_FILE", writeSecretFile(t, dir, "largest", strings.Repeat("A", 64<<10)))

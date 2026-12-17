@@ -47,18 +47,19 @@ func (g *generated) Read(p []byte) (int, error) {
 	return read, nil
 }
 
-func heapInUse() uint64 {
+// Collected first: garbage a loaded host has not yet collected is no part of what the stream holds.
+func liveHeap() uint64 {
+	runtime.GC()
 	var stats runtime.MemStats
 	runtime.ReadMemStats(&stats)
-	return stats.HeapInuse
+	return stats.HeapAlloc
 }
 
 // A 300 MiB answer is held an element at a time: what the decoder buffers never grows with the answer.
 func TestAnAnswerOfAnySizeIsHeldOneElementAtATime(t *testing.T) {
 	element := `{"keep":%d,"skip":"` + strings.Repeat("x", 4000) + `"}`
 	body := &generated{count: 75_000, element: func(index int) string { return fmt.Sprintf(element, index) }}
-	runtime.GC()
-	before := heapInUse()
+	before := liveHeap()
 	var peak uint64
 	stream := NewJSONStream(body, 8<<10)
 	if err := stream.Open('['); err != nil {
@@ -74,7 +75,7 @@ func TestAnAnswerOfAnySizeIsHeldOneElementAtATime(t *testing.T) {
 			return fmt.Errorf("element %d read as %d", read, row.Keep)
 		}
 		if read++; read%5000 == 0 {
-			peak = max(peak, heapInUse())
+			peak = max(peak, liveHeap())
 		}
 		return nil
 	})

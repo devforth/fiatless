@@ -37,6 +37,9 @@ type resolvePaymentArrivalsRequest struct {
 
 func (h *PaymentArrivalsHandler) Review(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
+	if err := refuseQuery(r); err != nil {
+		return err
+	}
 	id, err := pathID(r)
 	if err != nil {
 		return err

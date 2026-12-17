@@ -3,6 +3,7 @@ package publicapi
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
@@ -25,13 +26,23 @@ type registerWebhookEndpointRequest struct {
 }
 
 func (request webhookEndpointSettingsRequest) settings() (repositories.WebhookEndpointSettings, error) {
-	settings := repositories.WebhookEndpointSettings{Description: request.Description}
+	var settings repositories.WebhookEndpointSettings
 	if len(request.Events) > 0 {
 		var events []string
 		if err := json.Unmarshal(request.Events, &events); err != nil {
 			return settings, fieldError("events", "events must be a list of event types, or null for every type", err)
 		}
 		settings.Events = &events
+	}
+	if request.Description != nil {
+		description := strings.TrimSpace(*request.Description)
+		if description != "" {
+			if err := routes.PlainValue(description, 255); err != nil {
+				return settings, fieldError("description", "description must be at most 255 characters, with no "+
+					"control, format, line separator or replacement character", err)
+			}
+		}
+		settings.Description = &description
 	}
 	return settings, nil
 }
@@ -98,6 +109,7 @@ func (h *Handler) RegisterWebhookEndpoint(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		return err
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	return writeJSON(w, http.StatusCreated, response)
 }
 
@@ -200,6 +212,7 @@ func (h *Handler) RotateWebhookEndpointSecret(w http.ResponseWriter, r *http.Req
 	if err != nil {
 		return err
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	return writeJSON(w, http.StatusOK, response)
 }
 
@@ -342,6 +355,9 @@ func (h *Handler) ListWebhookDeliveries(w http.ResponseWriter, r *http.Request) 
 
 func (h *Handler) GetWebhookDelivery(w http.ResponseWriter, r *http.Request) error {
 	if _, err := principalFromRequest(r); err != nil {
+		return err
+	}
+	if err := refuseQuery(r); err != nil {
 		return err
 	}
 	deliveryID, err := pathID(r)

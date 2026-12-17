@@ -1,6 +1,7 @@
 package httpclient
 
 import (
+	"net"
 	"net/http"
 	"time"
 )
@@ -9,12 +10,21 @@ import (
 const MaxResponseHeaderBytes = 64 << 10
 
 // Every outbound client dials through this: an HTTP/2 connection silent for 15 s is pinged and dropped 10 s unanswered.
-// A gzip answer is inflated here, before any body limit, so every limit counts inflated bytes.
+// A gzip answer is inflated here, before any body limit, so every limit counts inflated bytes. net/http's
+// DefaultTransport settings, built fresh: a clone would take a TLS dialer set on it, which https uses ahead of
+// DialContext.
 func NewTransport() *http.Transport {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.HTTP2 = &http.HTTP2Config{SendPingTimeout: 15 * time.Second, PingTimeout: 10 * time.Second}
-	transport.MaxResponseHeaderBytes = MaxResponseHeaderBytes
-	return transport
+	return &http.Transport{
+		Proxy:                  http.ProxyFromEnvironment,
+		DialContext:            (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		ForceAttemptHTTP2:      true,
+		MaxIdleConns:           100,
+		IdleConnTimeout:        90 * time.Second,
+		TLSHandshakeTimeout:    10 * time.Second,
+		ExpectContinueTimeout:  1 * time.Second,
+		HTTP2:                  &http.HTTP2Config{SendPingTimeout: 15 * time.Second, PingTimeout: 10 * time.Second},
+		MaxResponseHeaderBytes: MaxResponseHeaderBytes,
+	}
 }
 
 // Shared by every client that brings no transport of its own.

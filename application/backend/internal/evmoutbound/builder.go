@@ -333,7 +333,3 @@ func verifySignedTransaction(
 }
 
 func canonicalAddress(address common.Address) string { return strings.ToLower(address.Hex()) }
-
-func GetFunctionSelector(signature string) []byte {
-	return crypto.Keccak256([]byte(signature))[:4]
-}

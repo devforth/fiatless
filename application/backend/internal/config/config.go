@@ -215,11 +215,11 @@ func ReadSecretFiles() error {
 				err = file.Err
 			}
 			return fmt.Errorf("%s names a file fiatless cannot read (%v): mount it into the container at that "+
-				"path, readable by the user fiatless runs as, or set %s instead", key, err, name)
+				"path, readable by the user fiatless runs as", key, err)
 		}
 		if refused != "" {
 			return fmt.Errorf("%s names %s: mount the file that holds %s's value (a regular file of at most 64 KiB) "+
-				"at that path, or set %s instead", key, refused, name, name)
+				"at that path", key, refused, name)
 		}
 		// A file written with echo ends in a line break the setting never had.
 		value := strings.TrimRight(string(raw), "\r\n")

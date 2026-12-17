@@ -51,7 +51,7 @@ func TestHistoryGivesAnUncertifiableTreasuryTheCountStep(t *testing.T) {
 	output := historyOutput(t, db)
 	for _, want := range []string{"1 treasury(ies) whose history the network cannot prove",
 		"History Net  " + address + "  (main wallet " + treasury.String() + ")", "The first Count sets",
-		"press\nStart counting"} {
+		"open Networks, then the network", "press\nStart counting"} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("history does not say %q:\n%s", want, output)
 		}

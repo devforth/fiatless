@@ -762,17 +762,20 @@ func TestAViewThatReadsALaterViewWaitsForIt(t *testing.T) {
 	dsn := testutil.NewEmptyPostgresDatabase(t)
 	reading := with(twoTables,
 		"definitions/views/a_first.sql", `CREATE OR REPLACE VIEW public.a_first AS SELECT id FROM public.b_second;`,
-		"definitions/views/b_second.sql", `CREATE OR REPLACE VIEW public.b_second AS SELECT id FROM public.b;`)
+		"definitions/views/b_second.sql", `CREATE OR REPLACE VIEW public.b_second AS SELECT id FROM public.b;`,
+		"definitions/views/c_third.sql", `CREATE OR REPLACE VIEW public.c_third AS SELECT id FROM public.a_first;`)
 	out := mustMigrate(t, dsn, reading)
 	first, second := strings.Index(out, "applied definition views/a_first.sql"), strings.Index(out, "applied definition views/b_second.sql")
 	if first < 0 || second < 0 || second > first {
 		t.Fatalf("up said %q, want b_second applied, then a_first", out)
 	}
-	// Dropped in reverse path order b_second would go first, while a_first still reads it.
-	out = mustMigrate(t, dsn, twoTables)
-	if !strings.Contains(out, "dropped definition views/a_first.sql") || !strings.Contains(out, "dropped definition views/b_second.sql") ||
+	// In path order a_first would go while c_third reads it, in reverse b_second while a_first does: each view goes after
+	// the views that read it, so the server refuses no drop.
+	out, met := upTraced(t, dsn, twoTables)
+	if len(met) != 0 || !strings.Contains(out, "dropped definition views/a_first.sql") ||
+		!strings.Contains(out, "dropped definition views/b_second.sql") || !strings.Contains(out, "dropped definition views/c_third.sql") ||
 		value[int](t, dsn, `SELECT count(*) FROM pg_class WHERE relkind = 'v' AND relnamespace = 'public'::regnamespace`) != 0 {
-		t.Fatalf("up without both views said %q", out)
+		t.Fatalf("up without the three views met %v and said %q", met, out)
 	}
 	lost := with(twoTables, "definitions/views/a_lost.sql", `CREATE OR REPLACE VIEW public.a_lost AS SELECT id FROM public.nowhere;`)
 	if _, err := migrateOn(t, dsn, lost); err == nil || !strings.Contains(err.Error(), "definitions/views/a_lost.sql") ||
@@ -798,7 +801,14 @@ func (s *serverErrors) TraceQueryEnd(_ context.Context, _ *pgx.Conn, data pgx.Tr
 // up on a new empty database, and the errors the server answered it with.
 func upOnEmpty(t *testing.T, fsys fs.FS) serverErrors {
 	t.Helper()
-	config, err := pgx.ParseConfig(testutil.NewEmptyPostgresDatabase(t))
+	_, met := upTraced(t, testutil.NewEmptyPostgresDatabase(t), fsys)
+	return met
+}
+
+// up, what it said, and the errors the server answered it with.
+func upTraced(t *testing.T, dsn string, fsys fs.FS) (string, serverErrors) {
+	t.Helper()
+	config, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -809,10 +819,11 @@ func upOnEmpty(t *testing.T, fsys fs.FS) serverErrors {
 		t.Fatal(err)
 	}
 	defer conn.Close(context.Background())
-	if err := migrate.Up(context.Background(), conn, fsys, io.Discard); err != nil {
-		t.Fatalf("up: %v", err)
+	var out bytes.Buffer
+	if err := migrate.Up(context.Background(), conn, fsys, &out); err != nil {
+		t.Fatalf("up: %v\n%s", err, out.String())
 	}
-	return met
+	return out.String(), met
 }
 
 // A view is applied after each view it names as public.<view>, so a fresh install meets no server error: the shipped

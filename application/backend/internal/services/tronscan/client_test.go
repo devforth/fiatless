@@ -86,8 +86,9 @@ func TestLatestBlockRefusesAnAnswerWithNoBlock(t *testing.T) {
 		_, _ = w.Write([]byte(`{"total":0,"data":[]}`))
 	}))
 	defer server.Close()
-	if tip, err := NewClient(server.URL, "", 0, nil).LatestBlock(context.Background()); err == nil {
-		t.Fatalf("an answer with no block produced tip %d, want an error", tip)
+	if tip, err := NewClient(server.URL, "", 0, nil).LatestBlock(context.Background()); err == nil ||
+		!strings.Contains(err.Error(), "no block in the response") {
+		t.Fatalf("an answer with no block produced tip %d and %v, want its refusal", tip, err)
 	}
 }
 

@@ -3,7 +3,6 @@ package evmoutbound
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"math/big"
@@ -380,12 +379,5 @@ func assertERC20TransferData(t *testing.T, data []byte, destination common.Addre
 	if !bytes.Equal(data[:4], selector) || !bytes.Equal(data[4+12:4+32], destination[:]) ||
 		new(big.Int).SetBytes(data[4+32:]).Cmp(amount) != 0 {
 		t.Fatalf("ERC-20 calldata = %x", data)
-	}
-}
-
-// Keccak-256 (Ethereum's pre-standard padding), not FIPS-202 SHA3-256, which would give 0xd2a6d...
-func TestGetFunctionSelectorIsKeccak256(t *testing.T) {
-	if got := hex.EncodeToString(GetFunctionSelector("transfer(address,uint256)")); got != "a9059cbb" {
-		t.Fatalf("selector = %s, want a9059cbb", got)
 	}
 }

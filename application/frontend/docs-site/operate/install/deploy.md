@@ -185,7 +185,9 @@ Read [production.env.reference](../../../../deploy/production/production.env.ref
   api, `sslrootcert=` in the console's and the migrate job's URLs.
 - **The schema owner's URL** for the migrate job, `sslmode=verify-full`, in a file `database-url` in the migrate secrets
   directory, its password in a `pgpass` file beside it: the job reads it through `FIATLESS_MIGRATION_DATABASE_URL_FILE`,
-  since every account on the host reads a command line and `docker inspect` shows the environment.
+  since every account on the host reads a command line and `docker inspect` shows the environment. A file it cannot read
+  stops the job with `FIATLESS_MIGRATION_DATABASE_URL_FILE names a file fiatless cannot read (no such file or
+  directory): mount it into the container at that path, readable by the user fiatless runs as`.
 - **A TLS terminator** in front of the two loopback ports, which sets `X-Forwarded-Proto` to `https` on every request
   ([TLS proxy](../connect/tls-proxy.md)).
 - **A seed per network**, in the api's settings or a file its `NAME_FILE` setting names

@@ -24,6 +24,7 @@ for name in FIATLESS_ARCHIVE_URL FIATLESS_TRON_TRACE_NODE_URL; do
             exit 1
         fi
         value=$(cat -- "$file")
+        [ -n "$value" ] || { echo "fiatless-cli: ${name}_FILE names an empty file: write $name's value into it" >&2; exit 1; }
         export "$name=$value"
     fi
     if [ -n "$value" ]; then pass="$pass -e $name"; fi

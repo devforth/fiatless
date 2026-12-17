@@ -103,7 +103,7 @@ calls race.
 | Field | Type | Note |
 |---|---|---|
 | `url` | uri | Required. Must be `http` or `https`, with no credentials and no fragment; over `http` the event bodies cross the network in clear text. It must reach a public address, or a private one the install's operator allows: each delivery checks the address it connects to. A host that is not ASCII (write an internationalized name in its `xn--` form), a private address literal the operator does not allow, a port outside 1 to 65535, a `.` or `..` path segment or a malformed escape answers `400` naming `url` and why. |
-| `description` | string | Optional. Sent again with an active endpoint's URL, it sets the description; `""` clears it. |
+| `description` | string | Optional. Sent again with an active endpoint's URL, it sets the description; `""` clears it. Control, format (such as bidirectional or zero-width), line separator and replacement (U+FFFD) characters are refused. |
 | `events` | enum[] or null | Optional. One of `wallet.deposit_credited`, `wallet.deposit_credit_reversed`, `transaction.detected`, `transaction.confirmed`, `transaction.reverted`, `payout.needs_approval`, `payout.queued`, `payout.broadcast`, `payout.confirming`, `payout.confirmed`, `payout.failed`, `payout.reorg_detected`, `payout.reorg_resolved`. |
 
 ```sh
@@ -121,7 +121,7 @@ JSON
 | Status | Meaning |
 |---|---|
 | `200` | The URL's active endpoint, with what the body set; no secret. |
-| `201` | The endpoint is registered; the body carries its signing secret. |
+| `201` | The endpoint is registered; the body carries its signing secret. Headers: `Cache-Control`. |
 | `400` | A malformed value or query string, an unknown field or query parameter, a body member sent twice or matching a field only in another case, a bad cursor, or an `Idempotency-Key` header sent empty or twice. The codes are `invalid_request` and `idempotency_key_required`. |
 | `401` | No API key, or one the install does not know. The code is `authentication_required`. Headers: `WWW-Authenticate`. |
 | `403` | The key lacks the scope this call needs. The code is `permission_denied`. |
@@ -175,7 +175,7 @@ The install records which key made each change.
 
 | Field | Type | Note |
 |---|---|---|
-| `description` | string | Optional. The new description; `""` clears it. |
+| `description` | string | Optional. The new description; `""` clears it. Control, format (such as bidirectional or zero-width), line separator and replacement (U+FFFD) characters are refused. |
 | `events` | enum[] or null | Optional. One of `wallet.deposit_credited`, `wallet.deposit_credit_reversed`, `transaction.detected`, `transaction.confirmed`, `transaction.reverted`, `payout.needs_approval`, `payout.queued`, `payout.broadcast`, `payout.confirming`, `payout.confirmed`, `payout.failed`, `payout.reorg_detected`, `payout.reorg_resolved`. |
 
 ```sh
@@ -326,7 +326,7 @@ curl -sS -X POST "$FIATLESS_URL/api/v1/webhook-endpoints/$WEBHOOK_ENDPOINT_ID/ro
 
 | Status | Meaning |
 |---|---|
-| `200` | The endpoint with its new secret. |
+| `200` | The endpoint with its new secret. Headers: `Cache-Control`. |
 | `400` | A malformed value or query string, an unknown field or query parameter, a body member sent twice or matching a field only in another case, a bad cursor, or an `Idempotency-Key` header sent empty or twice. The codes are `invalid_request` and `idempotency_key_required`. |
 | `401` | No API key, or one the install does not know. The code is `authentication_required`. Headers: `WWW-Authenticate`. |
 | `403` | The key lacks the scope this call needs. The code is `permission_denied`. |

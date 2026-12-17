@@ -269,7 +269,7 @@ func askTronNode(ctx context.Context, node *url.URL, method string, body map[str
 	if err != nil {
 		return nil, err
 	}
-	endpoint := node.JoinPath("wallet", method).String()
+	endpoint := node.JoinPath("wallet", method).String() //nolint:gosec // G125: every caller names a java-tron method literal
 	answer, err := retried(ctx, func(ctx context.Context) (map[string]any, error) {
 		call, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(request))
 		if err != nil {

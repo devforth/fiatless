@@ -34,19 +34,7 @@ func TestEveryConcurrentPackageIsRaceTested(t *testing.T) {
 			if parseErr != nil {
 				return nil
 			}
-			spawns := 0
-			ast.Inspect(file, func(n ast.Node) bool {
-				switch n := n.(type) {
-				case *ast.GoStmt:
-					spawns++
-				case *ast.CallExpr:
-					// wg.Go and an errgroup's g.Go start a goroutine as a go statement does.
-					if selector, ok := n.Fun.(*ast.SelectorExpr); ok && selector.Sel.Name == "Go" && len(n.Args) == 1 {
-						spawns++
-					}
-				}
-				return true
-			})
+			spawns := goroutineSpawns(file)
 			if spawns == 0 {
 				return nil
 			}
@@ -89,6 +77,29 @@ func TestEveryConcurrentPackageIsRaceTested(t *testing.T) {
 			"-race step runs it, so it is unchecked for data races. Add it to a "+
 			"race job in .github/workflows/ci.yml, or say in a comment there why "+
 			"it does not belong.", pkg, concurrent[pkg])
+	}
+}
+
+// The counter alone: each way a test starts a goroutine counts once, and a budget test's goroutines do not.
+func TestTheRaceGuardCountsEveryGoroutineATestStarts(t *testing.T) {
+	// In two parts: budget-tests.sh refuses the call's text anywhere but a test's first statement.
+	const budget = "testutil." + "Budget(t)"
+	for source, want := range map[string]int{
+		`func TestA(t *testing.T) { go f() }`:                                                                       1,
+		`func TestA(t *testing.T) { var wg sync.WaitGroup; wg.Go(func() {}) }`:                                      1,
+		`func TestA(t *testing.T) { g, _ := errgroup.WithContext(t.Context()); g.Go(func() error { return nil }) }`: 1,
+		`func TestA(t *testing.T) { runner.Go() }`:                                                                  0,
+		"func TestA(t *testing.T) { " + budget + "; var wg sync.WaitGroup; wg.Go(func() {}); go f() }":              0,
+		`func TestA(t *testing.T) { plan.Budget(); go f() }`:                                                        1,
+		"func TestA(t *testing.T) { " + budget + " }\nfunc TestB(t *testing.T) { go f() }":                          1,
+	} {
+		file, err := parser.ParseFile(token.NewFileSet(), "probe_test.go", "package probe\n"+source, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := goroutineSpawns(file); got != want {
+			t.Errorf("%s: counted %d goroutines, want %d", source, got, want)
+		}
 	}
 }
 
@@ -139,6 +150,45 @@ func TestEveryRaceStepRunNamesATest(t *testing.T) {
 	if checked < 10 {
 		t.Fatalf("checked %d names in the race steps' -run patterns; the workflow parse stopped working", checked)
 	}
+}
+
+// The goroutines a test file starts. A test that calls testutil.Budget is left out: the race steps do not set
+// FIATLESS_BUDGET_TESTS, so listing its package would race none of its goroutines.
+func goroutineSpawns(file *ast.File) int {
+	spawns := 0
+	for _, decl := range file.Decls {
+		if function, ok := decl.(*ast.FuncDecl); ok && callsBudget(function) {
+			continue
+		}
+		ast.Inspect(decl, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.GoStmt:
+				spawns++
+			case *ast.CallExpr:
+				// wg.Go and an errgroup's g.Go start a goroutine as a go statement does.
+				if selector, ok := n.Fun.(*ast.SelectorExpr); ok && selector.Sel.Name == "Go" && len(n.Args) == 1 {
+					spawns++
+				}
+			}
+			return true
+		})
+	}
+	return spawns
+}
+
+func callsBudget(function *ast.FuncDecl) bool {
+	budget := false
+	ast.Inspect(function, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			if selector, ok := call.Fun.(*ast.SelectorExpr); ok && selector.Sel.Name == "Budget" {
+				if pkg, ok := selector.X.(*ast.Ident); ok && pkg.Name == "testutil" {
+					budget = true
+				}
+			}
+		}
+		return !budget
+	})
+	return budget
 }
 
 var raceRunPattern = regexp.MustCompile(`-run '\^\(?([A-Za-z0-9_|]+)\)?\$'`)

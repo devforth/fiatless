@@ -28,8 +28,11 @@ module="$(cd "$(dirname "$0")/../.." && pwd)"
 workdir="$(mktemp -d)"
 trap 'rm -rf "$workdir"' EXIT
 
-cp -r "$module" "$workdir/backend"
-cd "$workdir/backend"
+# At its place in the repository: internal/wallet's test reads the release contract there.
+mkdir -p "$workdir/application" "$workdir/scripts/release"
+cp -r "$module" "$workdir/application/backend"
+cp "$module/../../scripts/release/verify-production-contract.sh" "$workdir/scripts/release/"
+cd "$workdir/application/backend"
 
 packages=()
 while IFS=$'\t' read -r pkg _ _ _; do

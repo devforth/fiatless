@@ -366,8 +366,8 @@ func outboundBypasses(path string, source []byte) ([]string, bool, error) {
 				refuse(node, "%s.%s as a value escapes the check of the client it is handed", pkg, name)
 			case pkg == netHTTP && name == "DefaultClient":
 				refuse(node, "http.DefaultClient dials on http.DefaultTransport")
-			case pkg == netHTTP && name == "DefaultTransport" && path != "internal/httpclient/transport.go":
-				refuse(node, "http.DefaultTransport has no health check")
+			case pkg == netHTTP && name == "DefaultTransport":
+				refuse(node, "http.DefaultTransport has no health check, and a clone of it takes any TLS dialer set on it")
 			case slices.Contains(clientType[pkg], name) && !checkedPackage:
 				// A pointer type is no value unless something is converted to it.
 				if _, pointer := ancestor(1).(*ast.StarExpr); pointer {
@@ -534,7 +534,8 @@ import (
 		{code: `func probe() any { return &http.Client{Transport: httpclient.DefaultTransport} }`},
 		{code: `func probe(r *http.Request) any { w, _ := (&http.Client{Transport: httpclient.NewTransport()}).Do(r); return w }`},
 		{code: `func probe(c *http.Client) *http.Client { var t *http.Transport; _ = t; return c }`},
-		{code: `func probe() any { return http.DefaultTransport.(*http.Transport).Clone() }`, path: "internal/httpclient/transport.go"},
+		{code: `func probe() any { return http.DefaultTransport.(*http.Transport).Clone() }`, path: "internal/httpclient/transport.go",
+			refused: true},
 		{code: `func probe() any {
 			c := &http.Client{Transport: httpclient.DefaultTransport}
 			r, _ := gethrpc.DialOptions(context.Background(), "http://node", gethrpc.WithHTTPClient(c))
@@ -571,7 +572,7 @@ import (
 			return c
 		}`, path: "internal/grpcclient/keepalive.go"},
 		{code: `func probe() any { http := struct{ DefaultClient int }{}; return http.DefaultClient }`},
-		{code: `func probe() any { t := http.DefaultTransport.(*http.Transport).Clone(); t.HTTP2 = nil; return &net.Dialer{} }`,
+		{code: `func probe() any { t := &http.Transport{}; t.HTTP2 = nil; return &net.Dialer{} }`,
 			path: "internal/httpclient/transport.go"},
 		{source: "package testutil\n\nimport (\n\t\"net/http\"\n\t_ \"testing\"\n)\n\nvar client = &http.Client{}",
 			path: "internal/testutil/probe.go"},

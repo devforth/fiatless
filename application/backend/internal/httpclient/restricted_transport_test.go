@@ -51,16 +51,17 @@ func TestRestrictedTransportRejectsMixedPublicAndPrivateDNSBeforeDial(t *testing
 func TestRestrictedTransportResolvesAtEveryDial(t *testing.T) {
 	resolver := &staticResolver{addresses: []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}}
 	var dialCalls atomic.Int64
+	dialFailure := errors.New("deterministic test dial failure")
 	transport := NewRestrictedTransportWithOptions(RestrictedTransportOptions{
 		Resolver: resolver,
 		DialContext: func(context.Context, string, string) (net.Conn, error) {
 			dialCalls.Add(1)
-			return nil, errors.New("deterministic test dial failure")
+			return nil, dialFailure
 		},
 	})
 	for range 2 {
-		if _, err := transport.DialContext(context.Background(), "tcp", "public.example:443"); err == nil {
-			t.Fatal("deterministic dial failure returned nil")
+		if _, err := transport.DialContext(context.Background(), "tcp", "public.example:443"); !errors.Is(err, dialFailure) {
+			t.Fatalf("dial = %v, want the dialer's own failure", err)
 		}
 	}
 	if resolver.calls.Load() != 2 || dialCalls.Load() != 2 {

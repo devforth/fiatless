@@ -488,9 +488,59 @@ func (r *runner) applyDefinitions(ctx context.Context, definitions []Definition)
 		changed = true
 	}
 	slices.SortFunc(gone, func(a, b Definition) int { return applyOrder(b, a) })
-	// dependent_objects_still_exist: a view another view reads.
+	if gone, err = r.readersFirst(ctx, gone); err != nil {
+		return changed, err
+	}
+	// dependent_objects_still_exist: a view another view reads that the catalog did not name, or a shipped view reads.
 	dropped, err := r.settle(ctx, gone, "2BP01", "dropped", r.dropDefinition)
 	return changed || dropped, err
+}
+
+// Which public view reads which, from each view's rule.
+const viewReads = `
+SELECT DISTINCT reader.relname, read.relname
+  FROM pg_rewrite rule
+  JOIN pg_depend dependency ON dependency.classid = 'pg_rewrite'::regclass AND dependency.objid = rule.oid
+                           AND dependency.refclassid = 'pg_class'::regclass
+  JOIN pg_class reader ON reader.oid = rule.ev_class
+  JOIN pg_class read ON read.oid = dependency.refobjid
+ WHERE reader.relkind = 'v' AND read.relkind = 'v' AND read.oid <> reader.oid
+   AND reader.relnamespace = 'public'::regnamespace AND read.relnamespace = 'public'::regnamespace`
+
+// Each gone view after the gone views that read it, else in the order given: a view dropped while another reads it is
+// refused, which PostgreSQL logs as an ERROR.
+func (r *runner) readersFirst(ctx context.Context, gone []Definition) ([]Definition, error) {
+	if slices.IndexFunc(gone, func(d Definition) bool { return d.Kind == "views" }) < 0 {
+		return gone, nil
+	}
+	readers := map[string][]string{}
+	rows, _ := r.conn.Query(ctx, viewReads)
+	var reader, read string
+	if _, err := pgx.ForEachRow(rows, []any{&reader, &read}, func() error {
+		readers[read] = append(readers[read], reader)
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("read which views read which: %w", err)
+	}
+	ordered := make([]Definition, 0, len(gone))
+	placed := map[string]bool{}
+	var place func(Definition)
+	place = func(definition Definition) {
+		if placed[definition.Path] {
+			return
+		}
+		placed[definition.Path] = true
+		for _, other := range gone {
+			if definition.Kind == "views" && other.Kind == "views" && slices.Contains(readers[definition.Object], other.Object) {
+				place(other)
+			}
+		}
+		ordered = append(ordered, definition)
+	}
+	for _, definition := range gone {
+		place(definition)
+	}
+	return ordered, nil
 }
 
 // Runs step on each definition in its own transaction. One refused with code waits for the next pass, which runs

@@ -40,6 +40,9 @@ type FlowResponse struct {
 }
 
 func (h *Handler) BitcoinFlow(w http.ResponseWriter, r *http.Request) error {
+	if r.URL.RawQuery != "" {
+		return apperr.E(apperr.Invalid, "this call takes no query parameters", nil)
+	}
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil || id == uuid.Nil {
 		return apperr.E(apperr.Invalid, "a valid transaction id is required", nil)

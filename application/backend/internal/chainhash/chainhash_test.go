@@ -157,19 +157,19 @@ func TestAProtocolWithNoRuleIsRefused(t *testing.T) {
 
 func TestGarbageIsRefusedRatherThanStored(t *testing.T) {
 	for _, protocol := range Protocols {
-		for _, input := range []string{
-			"",
-			"   ",
-			"0x",
-			bareHex[:63],
-			bareHex + "a",
-			"0x" + bareHex[:63],
-			"zz" + bareHex[2:],
-			strings.Repeat("0", 64),
-			"0x" + strings.Repeat("0", 64),
+		notHex, zero := "value is not 32-byte hex", "is all zero"
+		if protocol == Solana {
+			// A signature's hex is 128 digits, which no input here has, and '0' is outside base58.
+			notHex = "value is neither 64-byte hex nor base58"
+			zero = notHex
+		}
+		for input, refusal := range map[string]string{
+			"": "empty transaction hash", "   ": "empty transaction hash", "0x": notHex, bareHex[:63]: notHex,
+			bareHex + "a": notHex, "0x" + bareHex[:63]: notHex, "zz" + bareHex[2:]: notHex,
+			strings.Repeat("0", 64): zero, "0x" + strings.Repeat("0", 64): zero,
 		} {
-			if _, err := Transaction(protocol, input); err == nil {
-				t.Fatalf("Transaction(%s, %q) was accepted", protocol, input)
+			if _, err := Transaction(protocol, input); err == nil || !strings.Contains(err.Error(), refusal) {
+				t.Fatalf("Transaction(%s, %q) answered %v, want %q", protocol, input, err, refusal)
 			}
 		}
 	}
@@ -178,12 +178,13 @@ func TestGarbageIsRefusedRatherThanStored(t *testing.T) {
 func TestTheZeroHashIsNeverStored(t *testing.T) {
 	zeros := strings.Repeat("0", 64)
 	for _, protocol := range Protocols {
-		if _, err := Block(protocol, zeros); err == nil {
-			t.Fatalf("Block(%s, zero) was accepted", protocol)
+		if _, err := Block(protocol, zeros); err == nil || !strings.HasSuffix(err.Error(), "is all zero") {
+			t.Fatalf("Block(%s, zero) answered %v, want the all-zero refusal", protocol, err)
 		}
 	}
-	if _, err := Transaction(Solana, strings.Repeat("0", 128)); err == nil {
-		t.Fatal("Transaction(solana, zero signature) was accepted")
+	if _, err := Transaction(Solana, strings.Repeat("0", 128)); err == nil ||
+		!strings.HasSuffix(err.Error(), "is all zero") {
+		t.Fatalf("Transaction(solana, zero signature) answered %v, want the all-zero refusal", err)
 	}
 }
 

@@ -163,8 +163,8 @@ func TestATronChannelRotatedByItsNodeFailsNoCallAndLeavesNoClientConnOpen(t *tes
 	}
 	accepted := counted.accepted.Load()
 	for range 5 {
-		if _, err := client.CanonicalNowBlock(t.Context()); err == nil {
-			t.Fatal("a call after Close was answered")
+		if _, err := client.CanonicalNowBlock(t.Context()); status.Code(err) != codes.Canceled {
+			t.Fatalf("a call after Close ended with %v, want Canceled: the client connection is closing", err)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -206,8 +206,8 @@ func TestATronNodeThatClosesEveryConnectionIsRedialledAtTheBackoff(t *testing.T)
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		err := call(ctx)
 		cancel()
-		if err == nil {
-			t.Fatal("a call to a node that closes every connection was answered")
+		if status.Code(err) != codes.Unavailable {
+			t.Fatalf("a call to a node that closes every connection ended with %v, want Unavailable", err)
 		}
 		time.Sleep(250 * time.Millisecond)
 	}

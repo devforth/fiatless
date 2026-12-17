@@ -681,6 +681,9 @@ func getByID[R, P any](
 	if _, err := principalFromRequest(r); err != nil {
 		return err
 	}
+	if err := refuseQuery(r); err != nil {
+		return err
+	}
 	id, err := pathID(r)
 	if err != nil {
 		return err
@@ -726,6 +729,14 @@ func listPage[R, P any](
 		responses = append(responses, respond(record))
 	}
 	return writeJSON(w, http.StatusOK, newPageEnvelope(responses, next))
+}
+
+// For a call that takes no query, cursor and limit included, as the spec's BadRequest promises.
+func refuseQuery(r *http.Request) error {
+	if r.URL.RawQuery != "" {
+		return apiError(http.StatusBadRequest, errorCodeInvalidRequest, "this call takes no query parameters", nil)
+	}
+	return nil
 }
 
 func pathID(r *http.Request) (uuid.UUID, error) {

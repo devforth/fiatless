@@ -314,7 +314,7 @@ wallet is ever consolidated.
 		}
 		fmt.Fprint(output, `
 The first Count sets each one's starting balance; after it, top-ups count by
-themselves. In the console, open Blockchains, then the network, and press
+themselves. In the console, open Networks, then the network, and press
 Start counting (or Count, where the funding shows as not counted) beside each
 of its assets. history-resume cannot help: this is how the network is.
 `)

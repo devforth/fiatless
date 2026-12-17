@@ -21,18 +21,19 @@ func TestNewEthereumAddressFromStringValidation(t *testing.T) {
 		}
 	}
 
-	bad := []string{
-		"hello",
-		"0x123",
-		"0x" + strings.Repeat("a", 39),
-		"0x" + strings.Repeat("a", 41),
-		"0xZZ58effd232b4033e47d90003d41ec34ecaeda94",
-		"",
-		flipFirstLetter(canonical), // mixed-case with a broken EIP-55 checksum
+	const shape, checksum = "invalid Ethereum address", "invalid Ethereum address checksum"
+	bad := map[string]string{
+		"hello":                        shape,
+		"0x123":                        shape,
+		"0x" + strings.Repeat("a", 39): shape,
+		"0x" + strings.Repeat("a", 41): shape,
+		"0xZZ58effd232b4033e47d90003d41ec34ecaeda94": shape,
+		"":                         shape,
+		flipFirstLetter(canonical): checksum, // mixed-case with a broken EIP-55 checksum
 	}
-	for _, s := range bad {
-		if _, err := NewEthereumAddressFromString(s); err == nil {
-			t.Errorf("expected %q to be rejected, but it was accepted", s)
+	for s, want := range bad {
+		if _, err := NewEthereumAddressFromString(s); err == nil || err.Error() != want {
+			t.Errorf("%q answered %v, want %q", s, err, want)
 		}
 	}
 }

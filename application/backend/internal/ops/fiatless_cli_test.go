@@ -120,9 +120,21 @@ func TestFiatlessCLIHandsTheCommandItsNodeURLByName(t *testing.T) {
 			}
 		}
 	}
+	empty, newline := filepath.Join(t.TempDir(), "empty"), filepath.Join(t.TempDir(), "newline")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(newline, []byte("\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for refusal, settings := range map[string][]string{
 		"are both set":     {ArchiveURLSetting + "=" + url, ArchiveURLSetting + "_FILE=" + file},
 		"node-url.missing": {ArchiveURLSetting + "_FILE=" + file + ".missing"},
+		// As the api's own _FILE settings: an empty file is refused, never passed on as no value.
+		ArchiveURLSetting + "_FILE names an empty file: write " + ArchiveURLSetting + "'s value into it": {
+			ArchiveURLSetting + "_FILE=" + empty},
+		TronTraceURLSetting + "_FILE names an empty file: write " + TronTraceURLSetting + "'s value into it": {
+			TronTraceURLSetting + "_FILE=" + newline},
 	} {
 		run := runFiatlessCLI(t, "true", append(settings, "FAKE_SETTING="+ArchiveURLSetting)...)
 		if run.err == nil || !strings.Contains(run.output, refusal) || strings.Contains(run.argv, "\nexec ") {

@@ -1247,6 +1247,116 @@ func newTestHandler(store Store) *Handler {
 	return NewHandler(store, testWebhookConfig)
 }
 
+// The spec's BadRequest promises 400 for an unknown query parameter: a single read takes none, cursor and limit
+// included, and refuses one before the store.
+func TestASingleReadRefusesAnyQuery(t *testing.T) {
+	id := uuid.MustParse("50000000-0000-0000-0000-000000000005")
+	for operation, read := range map[string]struct {
+		path    string
+		handler func(*Handler) apiHandler
+	}{
+		"getWallet":          {"/api/v1/wallets/", func(h *Handler) apiHandler { return h.GetWallet }},
+		"getTransaction":     {"/api/v1/transactions/", func(h *Handler) apiHandler { return h.GetTransaction }},
+		"getPayout":          {"/api/v1/payouts/", func(h *Handler) apiHandler { return h.GetWithdrawal }},
+		"getWebhookDelivery": {"/api/v1/webhook-deliveries/", func(h *Handler) apiHandler { return h.GetWebhookDelivery }},
+	} {
+		for _, query := range []string{"x=1", "limit=1", "cursor=x"} {
+			store := &fakePublicAPIStore{}
+			response := execute(t, read.handler(newTestHandler(store)),
+				withPublicAPIPrincipal(t, pathRequest(http.MethodGet, read.path+id.String()+"?"+query, id)))
+			body := response.Body.String()
+			assertCodedError(t, response, http.StatusBadRequest, "invalid_request", "public-api-test")
+			if !strings.Contains(body, `"message":"this call takes no query parameters"`) || len(store.calls) != 0 {
+				t.Fatalf("%s?%s = %s with store calls %v, want the no-query refusal before any read", operation, query,
+					body, store.calls)
+			}
+			assertMatchesSpec(t, operation, http.StatusBadRequest, []byte(body))
+		}
+	}
+}
+
+// The two answers that carry a signing secret are never stored by a cache on the way.
+func TestAnAnswerWithTheSigningSecretIsNotStored(t *testing.T) {
+	endpointID := uuid.MustParse("50000000-0000-0000-0000-000000000005")
+	store := &fakePublicAPIStore{webhookCreated: true, webhookEndpoint: repositories.WebhookEndpointRecord{
+		ID: endpointID, URL: "https://example.com/hooks", Status: "active", SecretVersion: 1,
+	}}
+	handler := newTestHandler(store)
+	for operation, response := range map[string]*httptest.ResponseRecorder{
+		"registerWebhookEndpoint": execute(t, handler.RegisterWebhookEndpoint, withPublicAPIPrincipal(t,
+			jsonRequest(http.MethodPost, "/api/v1/webhook-endpoints", `{"url":"https://example.com/hooks"}`, false))),
+		"rotateWebhookEndpointSecret": execute(t, handler.RotateWebhookEndpointSecret, withPublicAPIPrincipal(t,
+			pathRequest(http.MethodPost, "/api/v1/webhook-endpoints/"+endpointID.String()+"/rotate-secret", endpointID))),
+	} {
+		var answer struct{ Secret string }
+		if err := json.Unmarshal(response.Body.Bytes(), &answer); err != nil || answer.Secret == "" ||
+			response.Code/100 != 2 {
+			t.Fatalf("%s = %d %s, want an answer with the secret", operation, response.Code, response.Body)
+		}
+		if got := response.Header().Get("Cache-Control"); got != "no-store" {
+			t.Fatalf("%s answered its secret with Cache-Control %q, want no-store", operation, got)
+		}
+	}
+}
+
+// A description is shown as written: a character that reorders, hides or breaks it is refused before the store, as
+// external_id's are; padding is trimmed and "" still clears.
+func TestAWebhookDescriptionIsPlainText(t *testing.T) {
+	endpointID := uuid.MustParse("50000000-0000-0000-0000-000000000005")
+	send := func(t *testing.T, operation, body string) (*fakePublicAPIStore, *httptest.ResponseRecorder) {
+		t.Helper()
+		store := &fakePublicAPIStore{webhookEndpoint: repositories.WebhookEndpointRecord{
+			ID: endpointID, URL: "https://example.com/hooks", Status: "active", SecretVersion: 1,
+		}}
+		handler := newTestHandler(store)
+		if operation == "registerWebhookEndpoint" {
+			request := jsonRequest(http.MethodPost, "/api/v1/webhook-endpoints",
+				`{"url":"https://example.com/hooks",`+body[1:], false)
+			return store, execute(t, handler.RegisterWebhookEndpoint, withPublicAPIPrincipal(t, request))
+		}
+		request := jsonRequest(http.MethodPost, "/api/v1/webhook-endpoints/"+endpointID.String(), body, false)
+		request.SetPathValue("id", endpointID.String())
+		return store, execute(t, handler.UpdateWebhookEndpoint, withPublicAPIPrincipal(t, request))
+	}
+	described := func(description string) string {
+		body, err := json.Marshal(map[string]string{"description": description})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(body)
+	}
+	for _, operation := range []string{"registerWebhookEndpoint", "updateWebhookEndpoint"} {
+		for _, description := range []string{"a\u202eb", "a\nb", "a\u200bb", "a\u2028b", "a\ufffdb", strings.Repeat("é", 256)} {
+			store, response := send(t, operation, described(description))
+			assertFieldError(t, operation, response, http.StatusBadRequest, "invalid_request", "description")
+			if len(store.calls) != 0 {
+				t.Fatalf("%s with description %q reached the store: %v", operation, description, store.calls)
+			}
+		}
+		// Events are read first, as before: a body with both wrong names events.
+		store, response := send(t, operation, `{"events":"payout.failed","description":"a\nb"}`)
+		assertFieldError(t, operation, response, http.StatusBadRequest, "invalid_request", "events")
+		if len(store.calls) != 0 {
+			t.Fatalf("%s with both fields wrong reached the store: %v", operation, store.calls)
+		}
+		for sent, stored := range map[string]string{
+			" Order service ": "Order service", "": "", strings.Repeat("é", 255): strings.Repeat("é", 255),
+		} {
+			store, response := send(t, operation, described(sent))
+			if response.Code != http.StatusOK {
+				t.Fatalf("%s with description %q = %d %s, want 200", operation, sent, response.Code, response.Body)
+			}
+			got := store.webhookSettings
+			if operation == "registerWebhookEndpoint" {
+				got = []repositories.WebhookEndpointSettings{store.webhookParams[0].WebhookEndpointSettings}
+			}
+			if len(got) != 1 || got[0].Description == nil || *got[0].Description != stored {
+				t.Fatalf("%s with description %q handed the store %+v, want %q", operation, sent, got, stored)
+			}
+		}
+	}
+}
+
 var testWebhookConfig = config.WebhookConfig{
 	SigningKey: "d2Vlay13ZWJob29rLXNpZ25pbmcta2V5LWZvci10ZXN0cw",
 }

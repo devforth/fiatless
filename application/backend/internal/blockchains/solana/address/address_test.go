@@ -35,15 +35,15 @@ func TestBase58Vectors(t *testing.T) {
 		})
 	}
 
-	for _, v := range []struct{ name, input string }{
-		{"empty", ""},
-		{"characters outside the alphabet", "0OIl"},
-		{"31 bytes", "thX6LZfHDZZKUs92febYZhYRcXddmzfzF2NvTkPNE"},
-		{"33 bytes", "JNArUumxYJcSQpbuxuroRZtcSMVLcy5WbYGt14SRm1Fv"},
+	for _, v := range []struct{ name, input, refusal string }{
+		{"empty", "", "empty address"},
+		{"characters outside the alphabet", "0OIl", "invalid base58 address"},
+		{"31 bytes", "thX6LZfHDZZKUs92febYZhYRcXddmzfzF2NvTkPNE", "invalid address length: got 31, want 32"},
+		{"33 bytes", "JNArUumxYJcSQpbuxuroRZtcSMVLcy5WbYGt14SRm1Fv", "invalid address length: got 33, want 32"},
 	} {
 		t.Run(v.name, func(t *testing.T) {
-			if parsed, err := NewSolanaAddressFromBase58(v.input); err == nil {
-				t.Fatalf("%q was accepted as %s", v.input, parsed.Hex())
+			if parsed, err := NewSolanaAddressFromBase58(v.input); err == nil || err.Error() != v.refusal {
+				t.Fatalf("%q answered %v (%v), want %q", v.input, err, parsed, v.refusal)
 			}
 		})
 	}
