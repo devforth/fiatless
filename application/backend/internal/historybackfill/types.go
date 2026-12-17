@@ -128,10 +128,7 @@ const MaximumTaskOverhead = 5 * time.Minute
 func (c Config) ResolveTaskTimeout(configured time.Duration) (time.Duration, error) {
 	c = c.withDefaults()
 	if configured == 0 {
-		overhead := c.HeartbeatPeriod + c.ShutdownBudget
-		if overhead > MaximumTaskOverhead {
-			overhead = MaximumTaskOverhead
-		}
+		overhead := min(c.HeartbeatPeriod+c.ShutdownBudget, MaximumTaskOverhead)
 		if c.AttemptTimeout > math.MaxInt64-overhead {
 			return 0, errors.New("history backfill task timeout overflows")
 		}

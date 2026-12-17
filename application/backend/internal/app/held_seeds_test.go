@@ -25,19 +25,18 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/app/chains"
 	"github.com/devforth/fiatless/application/backend/internal/applog"
 	"github.com/devforth/fiatless/application/backend/internal/builtins"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	evmprovisioning "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/provisioning"
 	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
+	"github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/wallet"
 	evm_wallet "github.com/devforth/fiatless/application/backend/internal/wallets/evm"
 	"github.com/devforth/fiatless/application/backend/internal/wallets/tron"
-	"github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
-	"github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
-	"github.com/devforth/fiatless/application/backend/pkg/wallet"
 )
 
 // Every process warns once per seed it holds, testnet included, naming the network and the setting only; the seed
@@ -59,7 +58,7 @@ func TestATestnetProcessIsWarnedOnceAboutEachSeedItHolds(t *testing.T) {
 
 	type warning struct{ Level, Msg, Network, Setting string }
 	var warned []warning
-	for _, line := range strings.Split(output.read(), "\n") {
+	for line := range strings.SplitSeq(output.read(), "\n") {
 		var entry warning
 		if json.Unmarshal([]byte(line), &entry) == nil && strings.Contains(entry.Msg, "wallet seed phrase") {
 			warned = append(warned, warning{Level: entry.Level, Network: entry.Network, Setting: entry.Setting})
@@ -83,7 +82,7 @@ func TestATestnetProcessIsWarnedOnceAboutEachSeedItHolds(t *testing.T) {
 // No word of the seed: none of compositionMnemonic's is one the process says on its own.
 func requireSeedUnsaid(t *testing.T, log, seed string) {
 	t.Helper()
-	for _, word := range strings.Fields(seed) {
+	for word := range strings.FieldsSeq(seed) {
 		if regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(word) + `\b`).MatchString(log) {
 			t.Fatalf("the process log says %q, a word of the seed", word)
 		}
@@ -156,7 +155,7 @@ func ComposeMainnetHoldingSeeds(t *testing.T, seed, passphrase string, bound boo
 		`"admin:metrics","admin:chains","admin:sweep"]}]`, hex.EncodeToString(digest[:])))
 	// Mainnet refuses to start without one.
 	t.Setenv("WEBHOOK_SIGNING_KEY", strings.Repeat("A", 43))
-	// Local fake nodes: the shipped 10 reads a second only paces each start (pkg/httpclient tests the limiter).
+	// Local fake nodes: the shipped 10 reads a second only paces each start (internal/httpclient tests the limiter).
 	for _, setting := range []string{"ETHEREUM_RPS", "BSC_RPS", "TRON_RPS"} {
 		t.Setenv(setting, "1000")
 	}
@@ -224,18 +223,18 @@ func auditMainnetCustody(t *testing.T, admin *gorm.DB) {
 		id      uuid.UUID
 		profile string
 	}{
-		{1, constants.GetEthereumBlockchainID(models.EthereumMainnet), "ethereum-env"},
-		{56, constants.GetBSCBlockchainID(models.BSCMainnet), "bsc-env"},
+		{1, chainids.GetEthereumBlockchainID(models.EthereumMainnet), "ethereum-env"},
+		{56, chainids.GetBSCBlockchainID(models.BSCMainnet), "bsc-env"},
 	}
 	var audited []evmprovisioning.Network
 	for _, network := range evmNetworks {
 		main, err := evm_wallet.NewWalletManager(
-			generator, nil, network.id, utils.EthereumCoinType).GetMainWallet()
+			generator, nil, network.id, wallet.EthereumCoinType).GetMainWallet()
 		if err != nil {
 			t.Fatalf("derive the treasury of eip155:%d: %v", network.chainID, err)
 		}
-		bind(network.id, network.profile, utils.EthereumCoinType, main.GetAddress().String(),
-			generator.GetDerivationPath(utils.EthereumCoinType, 0, 0, 0))
+		bind(network.id, network.profile, wallet.EthereumCoinType, main.GetAddress().String(),
+			generator.GetDerivationPath(wallet.EthereumCoinType, 0, 0, 0))
 		audited = append(audited, evmprovisioning.Network{
 			BlockchainID: network.id, ChainID: network.chainID,
 			NativeDecimals: 18, RequiredConfirmations: 12,
@@ -250,7 +249,7 @@ func auditMainnetCustody(t *testing.T, admin *gorm.DB) {
 	if err != nil {
 		t.Fatalf("derive the Tron treasury: %v", err)
 	}
-	bind(constants.GetTronBlockchainID(models.TronMainnet), "local", utils.TronCoinType,
+	bind(chainids.GetTronBlockchainID(models.TronMainnet), "local", wallet.TronCoinType,
 		main.GetAddress().String(), manager.MainDerivationPath())
 }
 

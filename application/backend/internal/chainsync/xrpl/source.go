@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 )
 
 // Far above any ledger header's or server_info's JSON; one past it is a broken node or proxy.

@@ -103,7 +103,7 @@ func confirmTronTransactions(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
 	if err != nil {
 		t.Fatalf("compose the confirmation processor: %v", err)
 	}
-	for cycle := 0; cycle < 32; cycle++ {
+	for cycle := range 32 {
 		err := processor.ProcessNext(context.Background(), networkID, chaintron.Stream)
 		if errors.Is(err, confirmationworker.ErrNoTransaction) {
 			return
@@ -158,7 +158,7 @@ func blockEnvelope(observation chaintron.Observation, eventTime time.Time) scan.
 func walkTronHistory(t *testing.T, db *gorm.DB, networkID, assetID uuid.UUID, discovery Discovery, blocks BlockSource) {
 	t.Helper()
 	worker := newTronConvergenceWorker(t, db, networkID, assetID, discovery, blocks)
-	for cycle := 0; cycle < 8; cycle++ {
+	for cycle := range 8 {
 		if _, err := worker.RunOnce(context.Background()); err != nil {
 			t.Fatalf("history cycle %d: %v", cycle, err)
 		}

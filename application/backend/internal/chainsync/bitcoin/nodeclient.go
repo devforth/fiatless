@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 )
 
 // It honours ctx, so a cancelled scan stops before its lease expires, and returns raw bytes so no BTC amount

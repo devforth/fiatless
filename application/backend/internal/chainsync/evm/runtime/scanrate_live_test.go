@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/big"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -13,13 +14,13 @@ import (
 	"testing"
 	"time"
 
+	eth_client "github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/client"
 	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
 	evmruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeassets"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	eth_client "github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/client"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -41,8 +42,8 @@ func TestLiveScanRateAgainstARealNode(t *testing.T) {
 	}
 	defer free.Close()
 
-	report := scanRateReport{Config: cfg, StartedAt: time.Now().UTC()}
-	report.Probe = probeBlockReads(t, ctx, cfg, free)
+	report := scanRateReport{Config: cfg, StartedAt: time.Now().UTC(),
+		Probe: probeBlockReads(t, ctx, cfg, free)}
 
 	for report.Blocks < cfg.Blocks && len(report.Bursts) < cfg.MaxBursts {
 		burst := runScanBurst(t, ctx, cfg, free)
@@ -481,7 +482,7 @@ func percentileMS(values []time.Duration, quantile float64) float64 {
 		return 0
 	}
 	sorted := append([]time.Duration(nil), values...)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+	slices.Sort(sorted)
 	index := int(quantile * float64(len(sorted)-1))
 	return float64(sorted[index].Microseconds()) / 1000
 }
@@ -550,10 +551,10 @@ type statementTimer struct {
 	count int
 }
 
-func (s *statementTimer) LogMode(logger.LogLevel) logger.Interface      { return s }
-func (s *statementTimer) Info(context.Context, string, ...interface{})  {}
-func (s *statementTimer) Warn(context.Context, string, ...interface{})  {}
-func (s *statementTimer) Error(context.Context, string, ...interface{}) {}
+func (s *statementTimer) LogMode(logger.LogLevel) logger.Interface { return s }
+func (s *statementTimer) Info(context.Context, string, ...any)     {}
+func (s *statementTimer) Warn(context.Context, string, ...any)     {}
+func (s *statementTimer) Error(context.Context, string, ...any)    {}
 
 func (s *statementTimer) Trace(_ context.Context, begin time.Time, _ func() (string, int64), _ error) {
 	elapsed := time.Since(begin)

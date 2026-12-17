@@ -25,18 +25,18 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/devforth/fiatless/application/backend/internal/app/chains"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
-	"github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
+	"github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
 )
 
 const lateEVMChainID int64 = 80004
 
 // A chain whose node cannot answer at boot is composed again once it can, and the restart that follows runs it.
 func TestAChainLeftOutAtBootComposesOnceItsNodeAnswers(t *testing.T) {
-	bitcoin := constants.GetBitcoinBlockchainID(models.BitcoinSignet).String()
+	bitcoin := chainids.GetBitcoinBlockchainID(models.BitcoinSignet).String()
 	for _, test := range []struct {
 		name, reason string
 		node         func(*testing.T, http.Handler) (string, func())
@@ -166,7 +166,7 @@ func TestAChainThatNeverComposesNeverRestartsTheOthers(t *testing.T) {
 	if len(failures) != 1 || failures[0].Chain != "Bitcoin" || !strings.Contains(failures[0].Err.Error(), "provision") {
 		t.Fatalf("still waiting on %v, want Bitcoin's provisioning alone", failures)
 	}
-	bitcoin := constants.GetBitcoinBlockchainID(models.BitcoinSignet)
+	bitcoin := chainids.GetBitcoinBlockchainID(models.BitcoinSignet)
 	if checkpoints := countWhere(t, admin, "chain_sync_checkpoints", bitcoin); checkpoints != 0 {
 		t.Fatalf("the attempts on another network's node wrote %d checkpoints", checkpoints)
 	}
@@ -355,9 +355,9 @@ func TestANodeThatNeverAnswersAtBootLeavesOutOnlyItsChain(t *testing.T) {
 	if silent.calls.Load() <= asked {
 		t.Fatal("the retry never tried Tron again")
 	}
-	bitcoin := constants.GetBitcoinBlockchainID(models.BitcoinSignet)
+	bitcoin := chainids.GetBitcoinBlockchainID(models.BitcoinSignet)
 	requireScheduled(t, application, []string{"canonical-bitcoin-live-" + bitcoin.String()},
-		constants.GetTronBlockchainID(models.TronTestnetNile).String())
+		chainids.GetTronBlockchainID(models.TronTestnetNile).String())
 }
 
 // Wherever its node stops answering, a network costs one read's bound and is left out alone, at boot and in each

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/routes"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -69,7 +69,7 @@ func TestCreateCoinRoundTripsThroughGetAsASeededCoinWould(t *testing.T) {
 	if status != http.StatusCreated {
 		t.Fatalf("status = %d, body = %v", status, created)
 	}
-	wantID := constants.DeriveCoinID("usdx").String()
+	wantID := chainids.DeriveCoinID("usdx").String()
 	want := map[string]any{"id": wantID, "code": "usdx", "name": "USD X", "symbol": "USDX", "logo_url": "/static/usdx.svg"}
 	if !reflect.DeepEqual(created, want) {
 		t.Fatalf("created = %v, want %v", created, want)
@@ -178,7 +178,7 @@ func TestCreateCoinNormalisesTheCodeAndRefusesOtherShapes(t *testing.T) {
 	longest := strings.Repeat("a", 64)
 	for raw, want := range map[string]string{" ETH2 ": "eth2", "evm-137-native": "evm-137-native", "Us_dx": "us_dx", longest: longest} {
 		status, created := call(t, router, "POST", "/api/v1/coins", fmt.Sprintf(`{"code":%q,"name":"n","symbol":"S"}`, raw))
-		if status != http.StatusCreated || created["code"] != want || created["id"] != constants.DeriveCoinID(want).String() {
+		if status != http.StatusCreated || created["code"] != want || created["id"] != chainids.DeriveCoinID(want).String() {
 			t.Fatalf("code %q: status %d body %v, want code %q with its derived id", raw, status, created, want)
 		}
 	}
@@ -288,7 +288,7 @@ func TestCreateCoinRecordsTheKeyThatCreatedIt(t *testing.T) {
 	if status, _ := call(t, router, "POST", "/api/v1/coins", `{"code":"usdx","name":"Other","symbol":"OTHER"}`); status != http.StatusConflict {
 		t.Fatalf("a second usdx = %d, want 409", status)
 	}
-	if rows := audits(); len(rows) != 1 || rows[0] != "operator:console "+constants.DeriveCoinID("usdx").String() {
+	if rows := audits(); len(rows) != 1 || rows[0] != "operator:console "+chainids.DeriveCoinID("usdx").String() {
 		t.Fatalf("coin.create rows %q, want one naming operator:console and the coin", rows)
 	}
 }
@@ -304,7 +304,7 @@ func TestSetRateSourcesAnswersEachOutcome(t *testing.T) {
 			t.Fatalf("create: status %d body %v", status, created)
 		}
 	}
-	path := "/api/v1/coins/" + constants.DeriveCoinID("usdx").String() + "/rate-sources"
+	path := "/api/v1/coins/" + chainids.DeriveCoinID("usdx").String() + "/rate-sources"
 	status, set := call(t, router, "POST", path, `{"rate_sources":{"kraken":"USDXUSD","gemini":""},"reason":"listed on Kraken"}`)
 	if status != http.StatusOK || set["code"] != "usdx" ||
 		!reflect.DeepEqual(set["rate_sources"], map[string]any{"kraken": "USDXUSD"}) {
@@ -320,7 +320,7 @@ func TestSetRateSourcesAnswersEachOutcome(t *testing.T) {
 		{path, `{"rate_sources":{},"reason":"r","code":"x"}`, http.StatusBadRequest},
 		{path, `{"rate_sources":{"btse":"USDY-USD"},"reason":"r"}`, http.StatusConflict},
 		{"/api/v1/coins/not-a-uuid/rate-sources", `{"rate_sources":{},"reason":"r"}`, http.StatusBadRequest},
-		{"/api/v1/coins/" + constants.DeriveCoinID("nope").String() + "/rate-sources",
+		{"/api/v1/coins/" + chainids.DeriveCoinID("nope").String() + "/rate-sources",
 			`{"rate_sources":{},"reason":"r"}`, http.StatusNotFound},
 	} {
 		if status, body := call(t, router, "POST", tc.path, tc.body); status != tc.status {

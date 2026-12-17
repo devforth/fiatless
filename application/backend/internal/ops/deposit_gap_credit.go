@@ -228,8 +228,7 @@ func CreditDepositGap(
 			return err
 		}
 		posting, err := creditAdjustment(tx, gap.NetworkID, gap.ChainAssetID, delta, auditID, person, reason)
-		var frozen *CountRefusal
-		if errors.As(err, &frozen) {
+		if frozen, ok := errors.AsType[*CountRefusal](err); ok {
 			return &DepositGapRefusal{Code: DepositGapAccountFrozen, Message: frozen.Message}
 		}
 		if err != nil {

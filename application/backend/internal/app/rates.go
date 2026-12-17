@@ -7,9 +7,9 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/config"
 	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 	"github.com/devforth/fiatless/application/backend/internal/rates"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 )
 
 func buildRatesTasks(store *rates.Store, cfg config.RatesConfig) []tasks.Task {

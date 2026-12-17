@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"slices"
 	"strings"
@@ -12,17 +13,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
+	"github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/wallet"
 	"github.com/devforth/fiatless/application/backend/internal/wallets/tron"
-	"github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
-	"github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
-	"github.com/devforth/fiatless/application/backend/pkg/wallet"
 
 	"github.com/sethvargo/go-envconfig"
 	"google.golang.org/grpc"
@@ -237,9 +238,7 @@ func loadTronChain(
 		"TRON_WALLET_MNEMONIC": tronCompositionMnemonic,
 		"TRON_NODE_ADDRESS":    nodeAddress,
 	}
-	for name, value := range overrides {
-		environment[name] = value
-	}
+	maps.Copy(environment, overrides)
 	chain := &tronChain{}
 	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
 		Target: chain.Config(), Lookuper: envconfig.MapLookuper(environment),
@@ -264,7 +263,7 @@ func TestTronProvisionComposesItsCanonicalRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatalf("provision testnet Tron: %v", err)
 	}
-	networkID := constants.GetTronBlockchainID(models.TronTestnetNile)
+	networkID := chainids.GetTronBlockchainID(models.TronTestnetNile)
 	var identity models.ChainRuntimeIdentity
 	if err := db.First(&identity, "blockchain_id = ?", networkID).Error; err != nil {
 		t.Fatalf("load the provisioned Tron runtime identity: %v", err)
@@ -314,12 +313,12 @@ func TestATronSecretMistakeHaltsTronAndWritesNoSecondCustodyRoot(t *testing.T) {
 		t.Run(string(mode), func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
 			seedBuiltinBindingNetworks(t, db)
-			reference, network, kind := tronruntime.NileReference, constants.GetTronBlockchainID(models.TronTestnetNile),
+			reference, network, kind := tronruntime.NileReference, chainids.GetTronBlockchainID(models.TronTestnetNile),
 				models.TronTestnetNile
 			mnemonic := tronCompositionMnemonic
 			if mode == config.ModeMainnet {
 				reference, network, kind = tronruntime.MainnetReference,
-					constants.GetTronBlockchainID(models.TronMainnet), models.TronMainnet
+					chainids.GetTronBlockchainID(models.TronMainnet), models.TronMainnet
 			}
 			node := startTronNode(t, reference, false)
 			var started *tronChain

@@ -173,7 +173,8 @@ func TestLoadEVMRuntimeIdentityHonorsContextAndInputs(t *testing.T) {
 	if _, err := runtimeconfig.LoadEVMRuntimeIdentity(ctx, fixture.db, fixture.blockchainID); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled runtime identity load error = %v", err)
 	}
-	if _, err := runtimeconfig.LoadEVMRuntimeIdentity(nil, fixture.db, fixture.blockchainID); err == nil {
+	var noContext context.Context
+	if _, err := runtimeconfig.LoadEVMRuntimeIdentity(noContext, fixture.db, fixture.blockchainID); err == nil {
 		t.Fatal("nil-context runtime identity load unexpectedly succeeded")
 	}
 	if _, err := runtimeconfig.LoadEVMRuntimeIdentity(context.Background(), nil, fixture.blockchainID); err == nil {

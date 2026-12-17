@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/tron/client/credits"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/credits"
 
 	"github.com/go-co-op/gocron/v2"
 )

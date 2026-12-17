@@ -158,7 +158,7 @@ func (s *drainingScanner) include(tx *gorm.DB, block models.ChainBlock) error {
 		Source: models.ChainEventSourceNode, Provider: "drain",
 		Status: models.ChainEventStatusCanonical, Finality: models.ChainFinalityProvisional,
 		ObservedAt:      time.Now().UTC().Truncate(time.Microsecond),
-		ObservationMeta: []byte(fmt.Sprintf(`{"block_position":%d}`, block.Position)),
+		ObservationMeta: fmt.Appendf(nil, `{"block_position":%d}`, block.Position),
 		Transactions:    transactions,
 	})
 	if err != nil {

@@ -1,6 +1,8 @@
 package chains
 
 import (
+	"maps"
+
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
@@ -17,9 +19,7 @@ func CollectPayoutFeeEstimators(enabled []Chain) map[uuid.UUID]outbound.FeeEstim
 	estimators := make(map[uuid.UUID]outbound.FeeEstimator)
 	for _, chain := range enabled {
 		if provider, ok := chain.(PayoutFeeEstimatorProvider); ok {
-			for networkID, estimator := range provider.PayoutFeeEstimators() {
-				estimators[networkID] = estimator
-			}
+			maps.Copy(estimators, provider.PayoutFeeEstimators())
 		}
 	}
 	return estimators

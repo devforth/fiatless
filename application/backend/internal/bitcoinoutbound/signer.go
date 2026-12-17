@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/bitcoin/address"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/bitcoin/txsize"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/bitcoin/withdrawal"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/kernel"
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/bitcoin/address"
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/bitcoin/txsize"
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/bitcoin/withdrawal"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 
 	btcaddress "github.com/btcsuite/btcd/address/v2"
 	"github.com/btcsuite/btcd/btcec/v2"
@@ -37,7 +37,7 @@ type KeyResolver interface {
 func NewTreasurySigner(
 	key *btcec.PrivateKey,
 	treasury string,
-	network kernel.BitcoinNetwork,
+	network models.BitcoinNetwork,
 	addressType address.BitcoinAddressType,
 	params *chaincfg.Params,
 ) (*TreasurySigner, error) {
@@ -126,7 +126,7 @@ func (s *TreasurySigner) SignReserved(plan SigningPlan) (SignedTransaction, erro
 	}
 	return SignedTransaction{
 		Wire: wireBytes,
-		// Core's display form, bare lowercase hex: the spelling the scanner stores (pkg/chainhash).
+		// Core's display form, bare lowercase hex: the spelling the scanner stores (internal/chainhash).
 		TxID:     tx.TxHash().String(),
 		SHA256:   sha256.Sum256(wireBytes),
 		VSize:    txsize.TransactionVBytes(inputScripts, outputScripts),

@@ -9,13 +9,13 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/tron/client/credits"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/credits"
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc"
@@ -66,7 +66,7 @@ func readModes(t *testing.T, db *gorm.DB) []storedMode {
 	t.Helper()
 	var rows []storedMode
 	if err := db.Raw(`SELECT credits_per_second, reason FROM node_read_modes WHERE blockchain_id = ?`,
-		constants.GetTronBlockchainID(models.TronTestnetNile)).Scan(&rows).Error; err != nil {
+		chainids.GetTronBlockchainID(models.TronTestnetNile)).Scan(&rows).Error; err != nil {
 		t.Fatal(err)
 	}
 	return rows
@@ -75,7 +75,7 @@ func readModes(t *testing.T, db *gorm.DB) []storedMode {
 func storeCheap(t *testing.T, db *gorm.DB, limit int) {
 	t.Helper()
 	testutil.MustExec(t, db, `INSERT INTO node_read_modes (blockchain_id, credits_per_second, reason)
-		VALUES (?, ?, 'per_second_limit')`, constants.GetTronBlockchainID(models.TronTestnetNile), limit)
+		VALUES (?, ?, 'per_second_limit')`, chainids.GetTronBlockchainID(models.TronTestnetNile), limit)
 }
 
 func TestAPlanThatRefusesABlocksInfosForTheirCostStartsTronCheap(t *testing.T) {
@@ -240,7 +240,7 @@ func withPayoutTriggersOff(t *testing.T, db *gorm.DB, statement string, values .
 
 func seedPayoutBeingSent(t *testing.T, db *gorm.DB) {
 	t.Helper()
-	networkID := constants.GetTronBlockchainID(models.TronTestnetNile)
+	networkID := chainids.GetTronBlockchainID(models.TronTestnetNile)
 	var assetID uuid.UUID
 	if err := db.Raw(`SELECT id FROM chain_assets WHERE blockchain_id = ? AND standard = 'native'`, networkID).
 		Row().Scan(&assetID); err != nil {

@@ -181,9 +181,7 @@ func TestTwoWritersAtOnceKeepTheAccountsTotalExact(t *testing.T) {
 	f := newOutboundFixture(t)
 	var wait sync.WaitGroup
 	for writer := range 2 {
-		wait.Add(1)
-		go func() {
-			defer wait.Done()
+		wait.Go(func() {
 			runtime, err := gorm.Open(postgres.Open(testutil.PostgresRoleDSN(t, f.db, testutil.PostgresRuntimeRole)),
 				&gorm.Config{Logger: logger.Discard})
 			if err != nil {
@@ -211,7 +209,7 @@ func TestTwoWritersAtOnceKeepTheAccountsTotalExact(t *testing.T) {
 					return
 				}
 			}
-		}()
+		})
 	}
 	wait.Wait()
 	// One BTC the fixture posted, and fifty postings of 0.01.

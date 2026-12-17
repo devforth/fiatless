@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainhash"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -112,7 +112,7 @@ func TestASolanaBlockOfDustToCustomersCommitsAndConfirmsInsideItsLanes(t *testin
 	}
 	// Solana's own foreground budget, as its runtime gives the scanner: the protocol's largest dust block stays under it.
 	budget, refusal := (*chainsolana.RPCSource)(nil).ForegroundBudget()
-	scanner, err := scan.NewScanner[chainsolana.Observation](runtime, scan.Envelopes[chainsolana.Observation](node),
+	scanner, err := scan.NewScanner(runtime, scan.Envelopes(node),
 		decoder, writer, scan.Config{
 			Stream: chainsolana.Stream, BlockchainID: f.blockchainID, AllowlistRevision: 1, Owner: "solana-live",
 			Provider: "solana-rpc", LeaseDuration: solanaLease, MaxReorgDepth: 32, ReorgProjector: processor,

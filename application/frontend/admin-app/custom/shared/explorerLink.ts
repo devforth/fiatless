@@ -1,4 +1,4 @@
-// Every network stores a hash as its own explorers spell it (pkg/chainhash), so the stored hash goes in as it is.
+// Every network stores a hash as its own explorers spell it (internal/chainhash), so the stored hash goes in as it is.
 
 const PLACEHOLDER = "{{tx_id}}";
 // Hex, 0x-hex and base58 alike: no network spells a hash with anything else.

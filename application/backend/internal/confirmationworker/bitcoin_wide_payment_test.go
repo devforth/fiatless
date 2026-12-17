@@ -116,8 +116,8 @@ func TestABitcoinTransactionPayingTheMostCustomerOutputsCommitsAndConfirmsInside
 	if err != nil {
 		t.Fatal(err)
 	}
-	scanner, err := scan.NewScanner[chainbitcoin.Observation](runtime,
-		scan.Envelopes[chainbitcoin.Observation](node), decoder, writer, scan.Config{
+	scanner, err := scan.NewScanner(runtime,
+		scan.Envelopes(node), decoder, writer, scan.Config{
 			Stream: chainbitcoin.Stream, BlockchainID: blockchainID, AllowlistRevision: 1, Owner: "bitcoin-live",
 			Provider: "bitcoin-rpc", LeaseDuration: bitcoinLease, MaxReorgDepth: 5, ReorgProjector: processor,
 			AddressMode: canonical.AddressExact, ReadWithinLease: true,

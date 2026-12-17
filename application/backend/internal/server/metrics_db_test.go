@@ -338,7 +338,7 @@ func TestMetricsExportTheLaneSignals(t *testing.T) {
 
 func metricLine(t *testing.T, rendered, prefix string) string {
 	t.Helper()
-	for _, line := range strings.Split(rendered, "\n") {
+	for line := range strings.SplitSeq(rendered, "\n") {
 		if strings.HasPrefix(line, prefix) {
 			return line
 		}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -388,7 +389,7 @@ func (a *Adapter) importBlocks(
 	if len(positions) == 0 {
 		return nil, nil, nil
 	}
-	sort.Slice(positions, func(i, j int) bool { return positions[i] < positions[j] })
+	slices.Sort(positions)
 
 	var transactions []canonical.Transaction
 	var read []canonical.BlockReference

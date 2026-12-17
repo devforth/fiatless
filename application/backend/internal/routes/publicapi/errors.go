@@ -97,8 +97,7 @@ func adaptError(handler apiHandler) http.HandlerFunc {
 }
 
 func mapError(err error) *codedError {
-	var coded *codedError
-	if errors.As(err, &coded) {
+	if coded, ok := errors.AsType[*codedError](err); ok {
 		return coded
 	}
 	// Only a code the spec's ErrorCode lists; another reads as resource_conflict.
@@ -109,8 +108,7 @@ func mapError(err error) *codedError {
 		return apiError(http.StatusConflict, errorCode(conflict.Code), conflict.Message, err)
 	}
 	mapped := mapStoreError(err)
-	var named *repositories.FieldError
-	if errors.As(err, &named) {
+	if named, ok := errors.AsType[*repositories.FieldError](err); ok {
 		mapped.field, mapped.message = named.Field, named.Message
 	}
 	return mapped

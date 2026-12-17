@@ -74,7 +74,7 @@ func chargeSweepFee(t *testing.T, fixture preparationFixture, fee string) {
 		RequiredConfirmationCount: &required,
 		CurrentConfirmationCount:  &current, RemainingConfirmationCount: &remaining,
 		ProgressPercent: &progress, RequiredPosition: &position, ProcessedPosition: &position,
-		ConfirmationCalculatedAt: now, Fee: &amount, RawFee: stringPointer(amount.String()),
+		ConfirmationCalculatedAt: now, Fee: &amount, RawFee: new(amount.String()),
 		SenderAddress: &depositWallet, ConfirmedAt: &now,
 		Metadata: datatypes.JSON([]byte(`{}`)), CreatedAt: now, UpdatedAt: now,
 	}
@@ -207,7 +207,7 @@ func TestALedgerRefusalOfBytesNeverSentIsNamedThenParksAndTheyGoOut(t *testing.T
 			nodes := map[uuid.UUID]NodeRPC{fixture.blockchainID: node}
 			asRuntime(t, fixture.preparationFixture, nodes, func(worker *Worker) {
 				worker.retryDelay = time.Microsecond
-				for tick := 0; tick < 5; tick++ {
+				for tick := range 5 {
 					if err := worker.ReconcileNext(t.Context()); err != nil {
 						t.Fatalf("tick %d: %v", tick, err)
 					}

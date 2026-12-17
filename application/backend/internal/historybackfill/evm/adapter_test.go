@@ -17,8 +17,8 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
 	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
 	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 	"github.com/devforth/fiatless/application/backend/internal/models"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"

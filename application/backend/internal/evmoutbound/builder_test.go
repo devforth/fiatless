@@ -3,6 +3,7 @@ package evmoutbound
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"math/big"
@@ -10,8 +11,8 @@ import (
 	"sync"
 	"testing"
 
-	ethaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/address"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/wallet"
+	ethaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/address"
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/wallet"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -54,7 +55,7 @@ func TestBuildSignedTransactionNetworksAssetsAndFees(t *testing.T) {
 			contract: testContract, gasPrice: "3000000000",
 			request: Request{
 				ChainID: big.NewInt(56), Nonce: 0, Destination: testDestination,
-				AmountAtomic: new(big.Int).Set(amount), GasLimit: 65_000, AssetContract: stringPointer(testContract),
+				AmountAtomic: new(big.Int).Set(amount), GasLimit: 65_000, AssetContract: new(testContract),
 				LegacyFee: &LegacyFee{GasPrice: big.NewInt(3_000_000_000)},
 			},
 		},
@@ -171,9 +172,9 @@ func TestBuildSignedTransactionRejectsInvalidRequests(t *testing.T) {
 		{"zero gas price", func(r *Request) { r.LegacyFee.GasPrice.SetInt64(0) }, "gas price must be positive"},
 		{"negative gas price", func(r *Request) { r.LegacyFee.GasPrice.SetInt64(-1) }, "gas price must be positive"},
 		{"oversized gas price", func(r *Request) { r.LegacyFee.GasPrice.Set(tooLarge) }, "gas price exceeds 256 bits"},
-		{"empty asset contract", func(r *Request) { r.AssetContract = stringPointer("") }, "asset contract"},
-		{"noncanonical asset contract", func(r *Request) { r.AssetContract = stringPointer(common.HexToAddress(testContract).Hex()) }, "canonical lowercase"},
-		{"zero asset contract", func(r *Request) { r.AssetContract = stringPointer("0x0000000000000000000000000000000000000000") }, "zero address"},
+		{"empty asset contract", func(r *Request) { r.AssetContract = new("") }, "asset contract"},
+		{"noncanonical asset contract", func(r *Request) { r.AssetContract = new(common.HexToAddress(testContract).Hex()) }, "canonical lowercase"},
+		{"zero asset contract", func(r *Request) { r.AssetContract = new("0x0000000000000000000000000000000000000000") }, "zero address"},
 		{"missing priority fee", func(r *Request) {
 			r.LegacyFee = nil
 			r.EIP1559Fee = validDynamicFee()
@@ -240,7 +241,7 @@ func TestBuildSignedTransactionRejectsSignerAndWireTampering(t *testing.T) {
 		},
 		{
 			name:   "zero signer address",
-			signer: signerStub{address: addressPointer(common.Address{}), sign: first.SignTransaction},
+			signer: signerStub{address: new(common.Address{}), sign: first.SignTransaction},
 			want:   "invalid address",
 		},
 		{
@@ -316,16 +317,14 @@ func TestBuildSignedTransactionConcurrentDeterminism(t *testing.T) {
 	errors := make(chan error, workers)
 	var wait sync.WaitGroup
 	for range workers {
-		wait.Add(1)
-		go func() {
-			defer wait.Done()
+		wait.Go(func() {
 			result, buildErr := BuildSignedTransaction(signer, request)
 			if buildErr != nil {
 				errors <- buildErr
 				return
 			}
 			results <- result
-		}()
+		})
 	}
 	wait.Wait()
 	close(results)
@@ -372,10 +371,6 @@ func testWallet(t *testing.T, privateKeyHex string) *wallet.BaseEthereumWallet {
 	return wallet.NewBaseEthereumWallet(privateKey)
 }
 
-func stringPointer(value string) *string { return &value }
-
-func addressPointer(value common.Address) *ethaddress.EthereumAddress { return &value }
-
 func assertERC20TransferData(t *testing.T, data []byte, destination common.Address, amount *big.Int) {
 	t.Helper()
 	if len(data) != 68 {
@@ -385,5 +380,12 @@ func assertERC20TransferData(t *testing.T, data []byte, destination common.Addre
 	if !bytes.Equal(data[:4], selector) || !bytes.Equal(data[4+12:4+32], destination[:]) ||
 		new(big.Int).SetBytes(data[4+32:]).Cmp(amount) != 0 {
 		t.Fatalf("ERC-20 calldata = %x", data)
+	}
+}
+
+// Keccak-256 (Ethereum's pre-standard padding), not FIPS-202 SHA3-256, which would give 0xd2a6d...
+func TestGetFunctionSelectorIsKeccak256(t *testing.T) {
+	if got := hex.EncodeToString(GetFunctionSelector("transfer(address,uint256)")); got != "a9059cbb" {
+		t.Fatalf("selector = %s, want a9059cbb", got)
 	}
 }

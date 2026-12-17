@@ -2,6 +2,7 @@ package schemarules
 
 import (
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -135,12 +136,7 @@ func runtimeTableAccess(t *testing.T, db *gorm.DB) (readable, unreadable []strin
 }
 
 func containsName(names []string, want string) bool {
-	for _, name := range names {
-		if name == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(names, want)
 }
 
 // The exact SQLSTATE: "an error happened" also passes on a misspelled relation.

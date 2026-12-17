@@ -61,7 +61,7 @@ func TestANodeRefusingAReorgedSettledPayoutDoesNotFailTheLane(t *testing.T) {
 			failed := 0
 			asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: rpc}, func(worker *Worker) {
 				worker.retryDelay = time.Microsecond
-				for cycle := 0; cycle < 3; cycle++ {
+				for range 3 {
 					if err := worker.ReconcileNext(t.Context()); err != nil {
 						failed++
 					}
@@ -156,7 +156,7 @@ func TestAnEvictedPayoutGoesOutWhileAnotherNetworksNodeIsDown(t *testing.T) {
 	asRuntime(t, down, map[uuid.UUID]NodeRPC{down.blockchainID: downNode, up.blockchainID: upNode},
 		func(worker *Worker) {
 			worker.retryDelay = time.Microsecond
-			for tick := 0; tick < ticks; tick++ {
+			for range ticks {
 				if err := worker.ReconcileNext(t.Context()); err != nil {
 					failed++
 				}

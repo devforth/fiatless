@@ -8,8 +8,8 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
@@ -98,15 +98,15 @@ func TestAListingWhileRunningKeepsItsNetworkOpen(t *testing.T) {
 	}
 	store := publicAPIStore(t, db, []Chain{evm, tron})
 
-	sepolia := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
+	sepolia := chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
 	tokens := []listedToken{
 		{
-			name: "BSC USDC", networkID: constants.GetBSCBlockchainID(models.BSCTestnet),
+			name: "BSC USDC", networkID: chainids.GetBSCBlockchainID(models.BSCTestnet),
 			standard: models.AssetStandardEVMERC20, contract: "0x64544969ed7ebf5f083679233325356ebe738930",
 			coin: "usdc", decimals: 18, destination: "0x52908400098527886E0F7030069857D2E4169EE7", chain: evm,
 		},
 		{
-			name: "Tron USDT", networkID: constants.GetTronBlockchainID(models.TronTestnetNile),
+			name: "Tron USDT", networkID: chainids.GetTronBlockchainID(models.TronTestnetNile),
 			standard: models.AssetStandardTronTRC20, contract: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
 			coin: "usdt", decimals: 6, destination: "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7", chain: tron,
 		},

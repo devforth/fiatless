@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"reflect"
 
+	ethwallet "github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/wallet"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
-	ethwallet "github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/wallet"
-	"github.com/devforth/fiatless/application/backend/pkg/registry"
-	keywallet "github.com/devforth/fiatless/application/backend/pkg/wallet"
+	"github.com/devforth/fiatless/application/backend/internal/registry"
+	keywallet "github.com/devforth/fiatless/application/backend/internal/wallet"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"

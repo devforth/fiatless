@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
+	api "github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

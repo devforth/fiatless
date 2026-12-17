@@ -13,6 +13,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/bitcoin/txsize"
+	"github.com/devforth/fiatless/application/backend/internal/chainhash"
 	"github.com/devforth/fiatless/application/backend/internal/dbclock"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
@@ -20,8 +22,6 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/quarantine"
 	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 	"github.com/devforth/fiatless/application/backend/internal/withdrawaldestination"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/bitcoin/txsize"
-	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"

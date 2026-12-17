@@ -4,10 +4,9 @@ import (
 	"context"
 	"errors"
 
+	xrplwallet "github.com/devforth/fiatless/application/backend/internal/blockchains/xrpl/wallet"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
-	xrplwallet "github.com/devforth/fiatless/application/backend/pkg/blockchains/xrpl/wallet"
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
-	keywallet "github.com/devforth/fiatless/application/backend/pkg/wallet"
+	keywallet "github.com/devforth/fiatless/application/backend/internal/wallet"
 
 	"github.com/google/uuid"
 )
@@ -43,12 +42,12 @@ func (keys *DepositKeys) Signer(ctx context.Context, key outbound.DepositKey) (D
 		return DepositSigner{}, err
 	}
 	index, ok := key.Index(func(index uint32) string {
-		return keys.keyGenerator.GetDerivationPath(utils.XRPLCoinType, 0, 0, index)
+		return keys.keyGenerator.GetDerivationPath(keywallet.XRPLCoinType, 0, 0, index)
 	})
 	if !ok {
 		return DepositSigner{}, outbound.ErrDepositKeyMismatch
 	}
-	bip32Key, derivationErr := keys.keyGenerator.CreateBIP32Key(utils.XRPLCoinType, 0, 0, index)
+	bip32Key, derivationErr := keys.keyGenerator.CreateBIP32Key(keywallet.XRPLCoinType, 0, 0, index)
 	if err := ctx.Err(); err != nil {
 		return DepositSigner{}, err
 	}

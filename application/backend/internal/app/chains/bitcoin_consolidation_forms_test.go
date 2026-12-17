@@ -10,13 +10,13 @@ import (
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/bitcoinoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	chainbitcoin "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/bitcointest"
 	bitcoinruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 
 	btcaddress "github.com/btcsuite/btcd/address/v2"
 	"github.com/btcsuite/btcd/chaincfg/v2"
@@ -170,7 +170,7 @@ func provisionBitcoinSweepLane(t *testing.T, addressType, prefix string) bitcoin
 	// Contended start: a replica holds this form's root uncommitted, so this process must adopt it.
 	chain := configureBitcoinChain(t, bitcoinUnreachableNode, lanes)
 	treasury, derivationPath := deriveBitcoinTreasury(t, chain, config.ModeTestnet)
-	networkID := constants.GetBitcoinBlockchainID(chain.network())
+	networkID := chainids.GetBitcoinBlockchainID(chain.network())
 	winnerID, err := raceTheBitcoinCustodyRoot(t, db, networkID, treasury, derivationPath, func() error {
 		return initBitcoinChain(chain, db, config.ModeTestnet)
 	})
@@ -212,7 +212,7 @@ func provisionBitcoinSweepLane(t *testing.T, addressType, prefix string) bitcoin
 		db: db, chain: chain, node: node, treasury: treasury,
 		prevouts: map[wire.OutPoint]*wire.TxOut{},
 	}
-	for index := 0; index < bitcoinSweepDepositCount; index++ {
+	for index := range bitcoinSweepDepositCount {
 		wallet, err := createWallet(t.Context(), db, chain.manager.CreateWallet, uuid.New())
 		if err != nil {
 			t.Fatalf("allocate deposit wallet %d: %v", index, err)

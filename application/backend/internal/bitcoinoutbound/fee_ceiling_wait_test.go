@@ -103,7 +103,7 @@ func TestAConsolidationHeldByTheFeeCeilingWaitsWithoutFailingTheLane(t *testing.
 	if err := worker.OpenSweep(context.Background(), f.sweepNetwork(), f.sweepSettings()); err != nil {
 		t.Fatalf("open a sweep: %v", err)
 	}
-	for cycle := 0; cycle < 3; cycle++ {
+	for cycle := range 3 {
 		if err := worker.SweepNext(context.Background(), f.sweepSettings()); err != nil {
 			t.Fatalf("cycle %d over the ceiling = %v, want a wait", cycle, err)
 		}

@@ -11,11 +11,11 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/apiauth"
 	"github.com/devforth/fiatless/application/backend/internal/apperr"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/jsonresponse"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/routes"
 	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 	"github.com/devforth/fiatless/application/backend/internal/tokenmeta"
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -124,7 +124,7 @@ func (h *Handler) Describe(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return utils.RespondWithJSON(w, http.StatusOK, DescribeResponse{
+	return jsonresponse.RespondWithJSON(w, http.StatusOK, DescribeResponse{
 		BlockchainID: blockchainID, Standard: string(description.Standard),
 		Contract: description.Contract, Name: description.Name, Symbol: description.Symbol,
 		Decimals: description.Decimals, ChainAssetID: chainAssetID,
@@ -212,7 +212,7 @@ func (h *Handler) Admit(w http.ResponseWriter, r *http.Request) error {
 		token = description.Contract
 	}
 	if result.AlreadyAdmitted {
-		return utils.RespondWithJSON(w, http.StatusOK, AdmitResponse{
+		return jsonresponse.RespondWithJSON(w, http.StatusOK, AdmitResponse{
 			ChainAssetID: result.ChainAssetID, Revision: result.Revision,
 			AssetCount: result.AssetCount, AlreadyAdmitted: true, Status: statusAdmitted,
 			Message: fmt.Sprintf(
@@ -221,7 +221,7 @@ func (h *Handler) Admit(w http.ResponseWriter, r *http.Request) error {
 		})
 	}
 	// The checkpoint adopted the revision with the admission, so the scanner reloads before its next block.
-	return utils.RespondWithJSON(w, http.StatusAccepted, AdmitResponse{
+	return jsonresponse.RespondWithJSON(w, http.StatusAccepted, AdmitResponse{
 		ChainAssetID: result.ChainAssetID, Revision: result.Revision,
 		AssetCount: result.AssetCount, AlreadyAdmitted: false, Status: statusAdopted,
 		Message: fmt.Sprintf(
@@ -284,7 +284,7 @@ func (h *Handler) Enable(w http.ResponseWriter, r *http.Request) error {
 	case err != nil:
 		return apperr.E(apperr.Internal, "could not enable the asset", err)
 	}
-	return utils.RespondWithJSON(w, http.StatusOK, EnableResponse{
+	return jsonresponse.RespondWithJSON(w, http.StatusOK, EnableResponse{
 		ChainAssetID: result.ChainAssetID, VerifiedPosition: result.VerifiedPosition,
 		VerifiedBlockHash: result.VerifiedHash, AuditEventID: result.AuditEventID,
 	})

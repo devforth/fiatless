@@ -6,8 +6,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainhash"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -21,7 +21,7 @@ func TestAnOpenReorgCaseHoldsItsAddress(t *testing.T) {
 	f := newPlannerFixture(t, solanaPlannerSeed())
 	wallet, address := f.wallet(t, f.native)
 	f.credit(t, wallet, f.native, "25")
-	node := &plannerSolanaNode{fakeSolanaNode: fakeSolanaNode{reference: f.seed.reference},
+	node := &plannerSolanaNode{reference: f.seed.reference,
 		lamports: map[string]*big.Int{address: new(big.Int).Mul(big.NewInt(25), big.NewInt(1e9))},
 		tokens:   map[string]*big.Int{}}
 	sweep, intent, reorg := f.move(t, f.db, "sweep", f.native, wallet, nil), uuid.New(), uuid.New()

@@ -139,7 +139,7 @@ func TestRollupFeeCeilingPricesTheWidestTransferAtTheOracle(t *testing.T) {
 
 func TestTheRollupProbeFillerHasNoZeroByte(t *testing.T) {
 	t.Parallel()
-	for label := 0; label < 64; label++ {
+	for label := range 64 {
 		filler := incompressible(strings.Repeat("x", label), 68)
 		if len(filler) != 68 || filler[0] < 0x80 || bytes.IndexByte(filler, 0) >= 0 {
 			t.Fatalf("filler %d = %x, want 68 bytes, a high first byte and no zero byte", label, filler)

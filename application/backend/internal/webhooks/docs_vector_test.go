@@ -36,7 +36,7 @@ func verifyFiatlessSignature(secret string, headers http.Header, body []byte, no
 	mac.Write(body)
 	expected := base64.StdEncoding.EncodeToString(mac.Sum(nil))
 	matched := false
-	for _, entry := range strings.Fields(headers.Get("webhook-signature")) {
+	for entry := range strings.FieldsSeq(headers.Get("webhook-signature")) {
 		version, signature, _ := strings.Cut(entry, ",")
 		matched = matched || version == "v1" && hmac.Equal([]byte(signature), []byte(expected))
 	}

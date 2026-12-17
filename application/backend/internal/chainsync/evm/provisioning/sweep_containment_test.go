@@ -4,16 +4,16 @@ import (
 	"context"
 	"testing"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/provisioning"
 	chainprovisioning "github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 // An asset sweeps only on its policy row, which provisioning never writes.
 func TestSeedEVMCanonicalKeepsSweepingDisabled(t *testing.T) {
 	db := seededDB(t)
-	sepolia := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
+	sepolia := chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
 	networks := []provisioning.Network{{
 		BlockchainID: sepolia, ChainID: 11155111,
 		NativeDecimals: 18, RequiredConfirmations: 12,

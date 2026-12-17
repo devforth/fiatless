@@ -1,10 +1,10 @@
 package evm
 
 import (
+	eth_wallet "github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/wallet"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	wallet_types "github.com/devforth/fiatless/application/backend/internal/wallet"
 	"github.com/devforth/fiatless/application/backend/internal/wallets/core"
-	eth_wallet "github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/wallet"
-	wallet_types "github.com/devforth/fiatless/application/backend/pkg/wallet"
 
 	"github.com/google/uuid"
 )

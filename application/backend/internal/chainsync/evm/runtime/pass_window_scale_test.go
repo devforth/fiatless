@@ -91,7 +91,7 @@ func TestTheUntraceablePassReadTouchesItsWindowAloneBesideMillionsOfBlocks(t *te
 			 WHERE c.relname IN ('chain_blocks', 'chain_sync_checkpoints')`},
 		{"fresh statistics", `ANALYZE chain_blocks; ANALYZE chain_sync_checkpoints`},
 	} {
-		for _, statement := range strings.Split(state.sql, ";") {
+		for statement := range strings.SplitSeq(state.sql, ";") {
 			if strings.TrimSpace(statement) != "" {
 				testutil.MustExec(t, db, statement)
 			}

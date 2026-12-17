@@ -9,16 +9,16 @@ import (
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/app"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/server"
 )
 
 // The restore drill's risk: a database scanned before, started by a process that lost the settings that ran it.
 func TestReadinessNamesEachNetworkTheDatabaseScannedThatThisStartDoesNotRun(t *testing.T) {
-	bitcoin := "Bitcoin SIGNET (" + constants.GetBitcoinBlockchainID(models.BitcoinSignet).String() + ")"
-	sepolia := "Ethereum SEPOLIA (" + constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia).String() + ")"
-	dynamic := constants.DeriveBlockchainID(fmt.Sprintf("evm-%d", app.HealthyEVMChainID)).String()
+	bitcoin := "Bitcoin SIGNET (" + chainids.GetBitcoinBlockchainID(models.BitcoinSignet).String() + ")"
+	sepolia := "Ethereum SEPOLIA (" + chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia).String() + ")"
+	dynamic := chainids.DeriveBlockchainID(fmt.Sprintf("evm-%d", app.HealthyEVMChainID)).String()
 
 	t.Run("a restart with every setting it had is not degraded by them", func(t *testing.T) {
 		boot := app.StartedOnceWithThreeNetworks(t)

@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainhash"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
-	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
 
 	"github.com/google/uuid"
 )
@@ -235,7 +235,7 @@ func (d *Decoder) fee(
 	return &amount, &raw, nil
 }
 
-// Stored as Core spells it, bare lowercase hex (pkg/chainhash), transaction and block hashes alike.
+// Stored as Core spells it, bare lowercase hex (internal/chainhash), transaction and block hashes alike.
 func normalizeHash(label, value string) (string, error) {
 	if strings.TrimSpace(value) == "" {
 		return "", fmt.Errorf("%w: %s is empty", ErrInvalidObservation, label)

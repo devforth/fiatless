@@ -9,9 +9,9 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
@@ -50,7 +50,7 @@ func TestATronNodeWithoutConstantCallsIsRefusedOnEveryNetwork(t *testing.T) {
 			seedBuiltinBindingNetworks(t, db)
 			chain := loadTronChain(t, db, node.start(t, tronruntime.MainnetReference), nil, config.ModeMainnet)
 			t.Cleanup(func() { _ = chain.Close() })
-			seedSignerBinding(t, db, constants.GetTronBlockchainID(models.TronMainnet), chain)
+			seedSignerBinding(t, db, chainids.GetTronBlockchainID(models.TronMainnet), chain)
 			err := chain.Provision(context.Background())
 			if node.refused != "" {
 				if err == nil || !strings.Contains(err.Error(), node.refused) {

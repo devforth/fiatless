@@ -3,15 +3,15 @@ package solana
 import (
 	"testing"
 
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/kernel"
-	"github.com/devforth/fiatless/application/backend/pkg/wallet"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/wallet"
 )
 
 const testMnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
 
 func TestMainWalletDerivationGolden(t *testing.T) {
 	gen := wallet.NewSLIP10Ed25519KeyGenerator(testMnemonic, "")
-	m := NewWalletManager(gen, nil, kernel.SolanaMainnet)
+	m := NewWalletManager(gen, nil, models.SolanaMainnet)
 	mw, err := m.GetMainWallet()
 	if err != nil {
 		t.Fatalf("GetMainWallet: %v", err)

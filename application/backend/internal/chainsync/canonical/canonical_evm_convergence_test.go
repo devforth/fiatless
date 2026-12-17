@@ -119,13 +119,13 @@ func seedCanonicalEVMToken(t *testing.T, network canonicaltest.Network) (uuid.UU
 	}).Error; err != nil {
 		t.Fatalf("seed EVM convergence token coin: %v", err)
 	}
-	manifest := datatypes.JSON([]byte(fmt.Sprintf(
+	manifest := datatypes.JSON(fmt.Appendf(nil,
 		`[
 			{"asset_id":"%s","asset_key":"native","standard":"native","amount_model":"atomic_integer","decimals":18,"identity":{"kind":"native"}},
 			{"asset_id":"%s","asset_key":"evm:erc20:%s","standard":"evm_erc20","amount_model":"atomic_integer","decimals":6,"identity":{"contract_address":"%s"}}
 		]`,
 		network.AssetID, tokenID, contract, contract,
-	)))
+	))
 	if err := network.DB.Omit(clause.Associations).Create(&models.AssetAllowlistRevision{
 		BlockchainID: network.BlockchainID, Revision: 2, Manifest: manifest,
 		ContentHash: "sha256:" + uuid.NewString(), CreatedBy: "evm-convergence-test",
@@ -304,7 +304,7 @@ func TestHistoryAndLiveArriveConcurrentlyOnOneTransaction(t *testing.T) {
 		go func(batch canonical.Batch) {
 			<-start
 			var lastErr error
-			for attempt := 0; attempt < 5; attempt++ {
+			for range 5 {
 				if _, err := writer.Write(context.Background(), batch); err == nil {
 					done <- nil
 					return
@@ -316,7 +316,7 @@ func TestHistoryAndLiveArriveConcurrentlyOnOneTransaction(t *testing.T) {
 		}(batch)
 	}
 	close(start)
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		if err := <-done; err != nil {
 			t.Fatalf("a converging writer never succeeded: %v", err)
 		}

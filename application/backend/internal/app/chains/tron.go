@@ -19,32 +19,31 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/tron/client/credits"
+	tron_grpc "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/client/grpc"
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/tron/client/jsonrpc"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	tronsync "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
 	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/depositrecon"
 	depositreaders "github.com/devforth/fiatless/application/backend/internal/depositrecon/readers"
 	historytron "github.com/devforth/fiatless/application/backend/internal/historybackfill/tron"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	tronapi "github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/services/tronscan"
 	"github.com/devforth/fiatless/application/backend/internal/sweeps"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
 	"github.com/devforth/fiatless/application/backend/internal/tokenmeta"
 	trontokenmeta "github.com/devforth/fiatless/application/backend/internal/tokenmeta/tron"
 	"github.com/devforth/fiatless/application/backend/internal/treasuryreaders"
 	"github.com/devforth/fiatless/application/backend/internal/tronoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/wallet"
 	"github.com/devforth/fiatless/application/backend/internal/wallets/tron"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/credits"
-	tron_grpc "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/grpc"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/jsonrpc"
-	tronapi "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
-	"github.com/devforth/fiatless/application/backend/pkg/services/tronscan"
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
-	"github.com/devforth/fiatless/application/backend/pkg/wallet"
 	"gorm.io/gorm"
 )
 
@@ -140,7 +139,7 @@ func (c *tronChain) ApplyProcessMode(mode config.Mode) error {
 }
 
 func (c *tronChain) BlockchainIDs() []uuid.UUID {
-	return []uuid.UUID{constants.GetTronBlockchainID(c.network())}
+	return []uuid.UUID{chainids.GetTronBlockchainID(c.network())}
 }
 
 func (c *tronChain) Init(d Deps) (bool, error) {
@@ -213,7 +212,7 @@ func (c *tronChain) Provision(ctx context.Context) error {
 		return err
 	}
 	c.halt, err = treasuryHalt(ctx, c.deps.DB, tronruntime.Namespace+":"+c.canonicalReference(),
-		constants.GetTronBlockchainID(c.network()), signer, c.seed())
+		chainids.GetTronBlockchainID(c.network()), signer, c.seed())
 	if err != nil {
 		return err
 	}
@@ -232,7 +231,7 @@ func (c *tronChain) Provision(ctx context.Context) error {
 		cheap.Logs = c.logs
 	}
 	bundle, err := tronruntime.New(c.deps.DB, c.node, tronruntime.Network{
-		BlockchainID:     constants.GetTronBlockchainID(c.network()),
+		BlockchainID:     chainids.GetTronBlockchainID(c.network()),
 		Reference:        c.canonicalReference(),
 		Signer:           signer,
 		HistoryDiscovery: discovery,
@@ -428,7 +427,7 @@ func (c *tronChain) canonicalReference() string {
 }
 
 func (c *tronChain) DepositAddressSources() (map[uuid.UUID]repositories.DepositAddressSource, error) {
-	networkID := constants.GetTronBlockchainID(c.network())
+	networkID := chainids.GetTronBlockchainID(c.network())
 	return map[uuid.UUID]repositories.DepositAddressSource{networkID: {
 		AddressType: "tron_base58check",
 		Create: func(ctx context.Context, tx *gorm.DB, id uuid.UUID) (string, error) {
@@ -546,7 +545,7 @@ func (c *tronChain) signerBinding() (*provisioning.SignerBinding, error) {
 	return &provisioning.SignerBinding{
 		Profile:            localSignerProfile,
 		DerivationScheme:   "bip44",
-		CoinType:           utils.TronCoinType,
+		CoinType:           wallet.TronCoinType,
 		MainAddress:        mainWallet.GetAddress().String(),
 		MainDerivationPath: c.manager.MainDerivationPath(),
 		ChangeReason:       "initial Tron custody binding",
@@ -591,8 +590,7 @@ func (c *tronChain) tronscanNetworkGap(ctx context.Context, client *tronscan.Cli
 	hash := strings.ToLower(genesis.Hash)
 	if err != nil || !listed || len(hash) != 64 || strings.Trim(hash, "0123456789abcdef") != "" {
 		answer := "no genesis block"
-		var status *tronscan.StatusError
-		if errors.As(err, &status) {
+		if status, ok := errors.AsType[*tronscan.StatusError](err); ok {
 			answer = fmt.Sprintf("HTTP %d", status.Code)
 		} else if err != nil {
 			answer = "no answer"
@@ -615,7 +613,7 @@ func (c *tronChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabil
 	if c.bundle == nil {
 		return nil
 	}
-	networkID := constants.GetTronBlockchainID(c.network())
+	networkID := chainids.GetTronBlockchainID(c.network())
 	capabilities := make([]repositories.RuntimeAssetCapability, 0, 2)
 	for _, standard := range []models.AssetStandard{
 		models.AssetStandardNative,
@@ -647,7 +645,7 @@ func (c *tronChain) TokenDescribers() map[uuid.UUID]tokenmeta.Describer {
 		return nil
 	}
 	return map[uuid.UUID]tokenmeta.Describer{
-		constants.GetTronBlockchainID(c.network()): trontokenmeta.NewTRC20Describer(c.grpcClient.GetRawClient()),
+		chainids.GetTronBlockchainID(c.network()): trontokenmeta.NewTRC20Describer(c.grpcClient.GetRawClient()),
 	}
 }
 

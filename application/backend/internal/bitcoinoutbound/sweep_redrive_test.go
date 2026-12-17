@@ -167,7 +167,7 @@ func TestADroppedConsolidationIsSentAgainUntilTheChainHasIt(t *testing.T) {
 		}
 		fixture.rebroadcastDue(t, runID)
 		fixture.fundDeposit(t, 23, strings.Repeat("c4", 32), 0, 700_000)
-		for cycle := 0; cycle < 3; cycle++ {
+		for cycle := range 3 {
 			fixture.sweepCycles(t, worker, 1)
 			if err := worker.LinkSweeps(ctx, fixture.sweepSettings()); err != nil {
 				t.Fatalf("link cycle %d: %v", cycle, err)
@@ -245,7 +245,7 @@ func TestARefusedResendIsRepricedOnlyAboveTheRefusedRate(t *testing.T) {
 
 	fixture.rebroadcastDue(t, runID)
 	node.outcome, node.err = SendRejected, errors.New("mempool min fee not met")
-	for cycle := 0; cycle < 2; cycle++ {
+	for cycle := range 2 {
 		if err := worker.SweepNext(ctx, fixture.sweepSettings()); !errors.Is(err, ErrSweepNotSent) {
 			t.Fatalf("refused cycle %d = %v, want the refused resend", cycle, err)
 		}
@@ -739,7 +739,7 @@ func TestEveryStateAConsolidationCanStallInIsAlerted(t *testing.T) {
 	for _, group := range rules.Groups {
 		for _, rule := range group.Rules {
 			for _, match := range matcher.FindAllStringSubmatch(rule.Expr, -1) {
-				for _, status := range strings.Split(match[1], "|") {
+				for status := range strings.SplitSeq(match[1], "|") {
 					alerted[status] = true
 				}
 			}

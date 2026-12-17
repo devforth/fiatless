@@ -58,10 +58,10 @@ func newProvisionFixture(
 		t.Fatalf("seed provision network: %v", err)
 	}
 	if withRevision {
-		manifest := datatypes.JSON([]byte(fmt.Sprintf(
+		manifest := datatypes.JSON(fmt.Appendf(nil,
 			`[{"asset_id":%q,"asset_key":"native","standard":"native","amount_model":"atomic_integer","decimals":18,"identity":{"kind":"native"}}]`,
 			assetID.String(),
-		)))
+		))
 		revision := models.AssetAllowlistRevision{
 			BlockchainID: blockchainID, Revision: 1, Manifest: manifest,
 			ContentHash: "sha256:" + assetID.String(), CreatedBy: "provision-test",
@@ -295,7 +295,8 @@ func TestProvisionAllRejectsInvalidScannerSetsBeforeRPC(t *testing.T) {
 	if _, err := ProvisionAll(context.Background(), nil); !errors.Is(err, ErrInvalidConfiguration) {
 		t.Fatalf("nil scanner error = %v", err)
 	}
-	if _, err := ProvisionAll(nil, &Scanner[testObservation]{}); !errors.Is(err, ErrInvalidConfiguration) {
+	var noContext context.Context
+	if _, err := ProvisionAll(noContext, &Scanner[testObservation]{}); !errors.Is(err, ErrInvalidConfiguration) {
 		t.Fatalf("nil context error = %v", err)
 	}
 

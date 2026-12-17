@@ -19,10 +19,10 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
 	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	api "github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
+	core "github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
-	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 )
 
 // A Nile node at head 4 that, once hung, answers each call only when its gateway gives up.

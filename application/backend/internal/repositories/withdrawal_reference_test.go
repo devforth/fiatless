@@ -45,7 +45,7 @@ func countRows(t *testing.T, db *gorm.DB, query string, args ...any) int64 {
 func TestAPayoutReferenceAnswersARetryAfterItsKeyExpired(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	ctx := context.Background()
 
@@ -133,7 +133,7 @@ func TestAPayoutReferenceAnswersARetryAfterItsKeyExpired(t *testing.T) {
 func TestARetrySpellingTheDestinationAsFirstSentReplaysThePayout(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	ctx := context.Background()
 	upper := referencedPayout(fixture.AssetID, "order-upper")
@@ -168,7 +168,7 @@ func TestARetrySpellingTheDestinationAsFirstSentReplaysThePayout(t *testing.T) {
 func TestAReferenceOf255CharactersIsKept(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	ctx := context.Background()
 	for _, reference := range []string{strings.Repeat("é", 255), strings.Repeat("\U0001F4B8", 255)} {
@@ -200,7 +200,7 @@ func TestAReferenceOf255CharactersIsKept(t *testing.T) {
 func TestTheStoreRefusesAMalformedPayoutReference(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	for _, reference := range []string{"", " order-1", "order-1\t", strings.Repeat("r", 256), strings.Repeat("é", 256)} {
 		_, err := store.CreateQueuedWithdrawal(context.Background(), repositoriestest.ExternalClaim("payout-"+uuid.NewString()),
@@ -218,7 +218,7 @@ func TestTheStoreRefusesAMalformedPayoutReference(t *testing.T) {
 func TestTwoCreatesOfOneReferenceQueueOnePayout(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	ctx := context.Background()
 
 	holder := db.Begin()
@@ -268,7 +268,7 @@ func TestTwoCreatesOfOneReferenceQueueOnePayout(t *testing.T) {
 func TestTwoCreatesOfOneReferenceWithoutAKeyQueueOnePayout(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	ctx := context.Background()
 
 	holder := db.Begin()
@@ -335,7 +335,7 @@ func waitForTwoBlockedSessions(t *testing.T, db *gorm.DB) {
 func TestAPayoutReferenceIsUniqueAndFixed(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	created, err := store.CreateQueuedWithdrawal(context.Background(), repositoriestest.ExternalClaim("payout-"+uuid.NewString()),
 		referencedPayout(fixture.AssetID, "order-99"))

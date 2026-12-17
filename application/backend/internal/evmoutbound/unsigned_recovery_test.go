@@ -113,13 +113,10 @@ func TestRecoverExpiredUnsignedClaimIsReplicaSafe(t *testing.T) {
 	errs := make(chan error, 2)
 	var workers sync.WaitGroup
 	for _, store := range []*Store{fixture.store, second} {
-		store := store
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
+		workers.Go(func() {
 			<-start
 			errs <- store.recoverExpiredUnsignedClaimAllNetworks(t.Context(), "replica-unsigned-recovery")
-		}()
+		})
 	}
 	close(start)
 	workers.Wait()

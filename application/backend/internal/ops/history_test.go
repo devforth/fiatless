@@ -26,7 +26,7 @@ func TestHistoryStatusSeparatesTheStatesThatLookIdentical(t *testing.T) {
 	failed := seedHistoryOpsWallet(t, db, networkID, "failed")
 	completed := seedHistoryOpsWallet(t, db, networkID, "completed")
 	// A pending job that carries its last error waits to retry.
-	seedHistoryOpsJob(t, db, networkID, retrying, "pending", 1)
+	seedHistoryOpsJob(t, db, retrying, "pending", 1)
 
 	status, err := ReadHistoryStatus(context.Background(), db)
 	if err != nil {
@@ -70,14 +70,14 @@ func TestDeadCountsOnlyWalletsWhoseHistorySpentItsAttempts(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID := seedHistoryOpsNetwork(t, db)
 	resumed := seedHistoryOpsWallet(t, db, networkID, "completed")
-	seedHistoryOpsJob(t, db, networkID, resumed, "failed", 1)
-	seedHistoryOpsJob(t, db, networkID, resumed, "completed", 2)
+	seedHistoryOpsJob(t, db, resumed, "failed", 1)
+	seedHistoryOpsJob(t, db, resumed, "completed", 2)
 	stuck := seedHistoryOpsWallet(t, db, networkID, "failed")
-	seedHistoryOpsJob(t, db, networkID, stuck, "failed", 1)
+	seedHistoryOpsJob(t, db, stuck, "failed", 1)
 	testutil.MustExec(t, db, `UPDATE deposit_wallets SET history_sync_failure_code = 'history_backfill_attempts_exhausted'
 		WHERE id = ?`, stuck)
 	refused := seedHistoryOpsWallet(t, db, networkID, "failed")
-	seedHistoryOpsJob(t, db, networkID, refused, "failed", 1)
+	seedHistoryOpsJob(t, db, refused, "failed", 1)
 
 	status, err := ReadHistoryStatus(context.Background(), db)
 	if err != nil {
@@ -94,7 +94,7 @@ func TestResumingAFailedWalletIsAuditedAndReversesOnlyTheFailure(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID := seedHistoryOpsNetwork(t, db)
 	walletID := seedHistoryOpsWallet(t, db, networkID, "failed")
-	seedHistoryOpsJob(t, db, networkID, walletID, "failed", 1)
+	seedHistoryOpsJob(t, db, walletID, "failed", 1)
 
 	result, err := ResumeWalletHistory(context.Background(), db, ResumeHistoryRequest{
 		DepositWalletID: walletID, Operator: "operator", Reason: "archive node provisioned",
@@ -145,11 +145,11 @@ func TestResumingCancelsTheStaleGenerationsLiveJobs(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID := seedHistoryOpsNetwork(t, db)
 	walletID := seedHistoryOpsWallet(t, db, networkID, "failed")
-	seedHistoryOpsJob(t, db, networkID, walletID, "failed", 1)
-	seedHistoryOpsStreamJob(t, db, networkID, walletID, "sibling_stream", "pending", 1)
+	seedHistoryOpsJob(t, db, walletID, "failed", 1)
+	seedHistoryOpsStreamJob(t, db, walletID, "sibling_stream", "pending", 1)
 	// Another wallet's live job must survive.
 	otherID := seedHistoryOpsWallet(t, db, networkID, "pending")
-	seedHistoryOpsJob(t, db, networkID, otherID, "pending", 1)
+	seedHistoryOpsJob(t, db, otherID, "pending", 1)
 
 	result, err := ResumeWalletHistory(context.Background(), db, ResumeHistoryRequest{
 		DepositWalletID: walletID, Operator: "operator", Reason: "archive node provisioned",
@@ -344,14 +344,14 @@ func seedHistoryOpsWallet(
 
 // Job and asset snapshot in one transaction: a deferred trigger refuses a snapshot-less job at commit.
 func seedHistoryOpsJob(
-	t *testing.T, db *gorm.DB, networkID, walletID uuid.UUID, status string, generation int64,
+	t *testing.T, db *gorm.DB, walletID uuid.UUID, status string, generation int64,
 ) {
 	t.Helper()
-	seedHistoryOpsStreamJob(t, db, networkID, walletID, "test_stream", status, generation)
+	seedHistoryOpsStreamJob(t, db, walletID, "test_stream", status, generation)
 }
 
 func seedHistoryOpsStreamJob(
-	t *testing.T, db *gorm.DB, networkID, walletID uuid.UUID, stream, status string, generation int64,
+	t *testing.T, db *gorm.DB, walletID uuid.UUID, stream, status string, generation int64,
 ) {
 	t.Helper()
 	jobID := uuid.New()

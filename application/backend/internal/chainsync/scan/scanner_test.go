@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 	"os"
 	"strings"
 	"sync"
@@ -163,7 +163,7 @@ func newScannerFixtureWith(
 	if err := db.Omit(clause.Associations).Create(&blockchain).Error; err != nil {
 		t.Fatalf("seed live scanner network: %v", err)
 	}
-	manifest := datatypes.JSON([]byte(fmt.Sprintf(`[{"asset_id":%q,"asset_key":"native","standard":"native","amount_model":"atomic_integer","decimals":18,"identity":{"kind":"native"}}]`, assetID.String())))
+	manifest := datatypes.JSON(fmt.Appendf(nil, `[{"asset_id":%q,"asset_key":"native","standard":"native","amount_model":"atomic_integer","decimals":18,"identity":{"kind":"native"}}]`, assetID.String()))
 	revision := models.AssetAllowlistRevision{
 		BlockchainID: blockchainID, Revision: 1, Manifest: manifest,
 		ContentHash: "sha256:" + assetID.String(), CreatedBy: "evm-live-test",
@@ -236,7 +236,7 @@ func newScannerFixtureWith(
 		MaxReorgDepth: maxReorgDepth, ReorgProjector: projector,
 		AddressMode: canonical.AddressCaseInsensitive, PrefetchDepth: prefetchDepth,
 	}
-	scanner, err := NewScanner[testObservation](db, source, decoder, writer, config)
+	scanner, err := NewScanner(db, source, decoder, writer, config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1066,7 +1066,7 @@ func TestTwoSuccessiveRewindsExceedTheDepthClampTogether(t *testing.T) {
 	fixture.source.setBlock(emptyBlock(3, hash3, hash2))
 	fixture.source.setHeads(3, hash3)
 	// Drain to the head first: changing a block not yet reached is not a reorg.
-	for cycle := 0; cycle < 4; cycle++ {
+	for cycle := range 4 {
 		result, err := fixture.scanner.RunOnce(context.Background())
 		if err != nil {
 			t.Fatalf("initial scan cycle %d: %v", cycle, err)

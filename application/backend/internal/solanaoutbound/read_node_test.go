@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
+	solanaclient "github.com/devforth/fiatless/application/backend/internal/blockchains/solana/client"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	solanaclient "github.com/devforth/fiatless/application/backend/pkg/blockchains/solana/client"
 
 	"github.com/gagliardetto/solana-go"
 	"github.com/gagliardetto/solana-go/programs/token"
@@ -86,8 +86,7 @@ func TestTheSolanaSweepReadsWhatEveryTokenAccountOfTheWalletHolds(t *testing.T) 
 	// A node listing another owner's account is the node's fault, never the wallet's.
 	foreign := heldNode(t, tokenAccountsAnswer(owner, mint, 3, 25_000_000, true))
 	_, err = foreign.SPLBalanceHeld(context.Background(), owner.String(), mint.String())
-	var readErr *ReadError
-	if !errors.As(err, &readErr) {
+	if _, ok := errors.AsType[*ReadError](err); !ok {
 		t.Fatalf("a foreign account answered %v, want the node's read error", err)
 	}
 }

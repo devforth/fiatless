@@ -302,6 +302,11 @@ jobs:
           ./cmd/fiatless
           ./internal/app
           ./internal/app/chains
+          ./internal/blockchains/ethereum/utils/client
+          ./internal/blockchains/solana/client
+          ./internal/blockchains/tron/client/credits
+          ./internal/blockchains/tron/client/grpc
+          ./internal/blockchains/tron/client/jsonrpc
           ./internal/chainsync/bitcoin
           ./internal/chainsync/evm
           ./internal/chainsync/scan
@@ -311,23 +316,20 @@ jobs:
           ./internal/config
           ./internal/db
           ./internal/depositrecon
+          ./internal/depositrecon/readers
+          ./internal/grpcclient
           ./internal/historybackfill
           ./internal/historybackfill/tron
           ./internal/historybackfill/xrpl
+          ./internal/httpclient
           ./internal/migrate
           ./internal/ops
           ./internal/rates
           ./internal/routes/assets
           ./internal/routes/blockchains
+          ./internal/services/esplora
+          ./internal/treasuryreaders
           ./internal/wallets/core
-          ./pkg/blockchains/ethereum/utils/client
-          ./pkg/blockchains/solana/client
-          ./pkg/blockchains/tron/client/credits
-          ./pkg/blockchains/tron/client/grpc
-          ./pkg/blockchains/tron/client/jsonrpc
-          ./pkg/grpcclient
-          ./pkg/httpclient
-          ./pkg/services/esplora
 
   # The server's handlers and metrics scrape run beside the lanes' goroutines. Its tests start none themselves, so
   # TestEveryConcurrentPackageIsRaceTested cannot see it.

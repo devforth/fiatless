@@ -109,8 +109,8 @@ func (h *ConsoleDoorsHandler) ClearHalt(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		return err
 	}
-	cleared, err := ops.ClearHalt(r.Context(), h.db, ops.ClearHaltRequest{NetworkID: network, ConsoleDoor: ops.ConsoleDoor{
-		Operator: key, Reason: payload.Reason, ConsoleAuditEventID: payload.ConsoleAuditEventID}})
+	cleared, err := ops.ClearHalt(r.Context(), h.db, ops.ClearHaltRequest{NetworkID: network,
+		Operator: key, Reason: payload.Reason, ConsoleAuditEventID: payload.ConsoleAuditEventID})
 	return h.answer(w, r, cleared, err)
 }
 
@@ -151,8 +151,8 @@ func (h *ConsoleDoorsHandler) SetCapability(w http.ResponseWriter, r *http.Reque
 		return fieldError("enabled", "enabled is required", nil)
 	}
 	changed, err := ops.SetAssetCapability(r.Context(), h.db, ops.SetAssetCapabilityRequest{ChainAssetID: asset,
-		Capability: payload.Capability, Enabled: *payload.Enabled, ConsoleDoor: ops.ConsoleDoor{Operator: key,
-			Reason: payload.Reason, ConsoleAuditEventID: payload.ConsoleAuditEventID}})
+		Capability: payload.Capability, Enabled: *payload.Enabled, Operator: key,
+		Reason: payload.Reason, ConsoleAuditEventID: payload.ConsoleAuditEventID})
 	return h.answer(w, r, changed, err)
 }
 
@@ -178,8 +178,8 @@ func (h *ConsoleDoorsHandler) SetPayoutSends(w http.ResponseWriter, r *http.Requ
 		return fieldError("held", "held is required", nil)
 	}
 	sends, err := ops.SetPayoutSends(r.Context(), h.db, ops.PayoutSendHoldRequest{Held: *payload.Held,
-		ConsoleDoor: ops.ConsoleDoor{Operator: key, Reason: payload.Reason,
-			ConsoleAuditEventID: payload.ConsoleAuditEventID}})
+		Operator: key, Reason: payload.Reason,
+		ConsoleAuditEventID: payload.ConsoleAuditEventID})
 	return h.answer(w, r, sends, err)
 }
 
@@ -194,7 +194,7 @@ func (h *ConsoleDoorsHandler) ReleasePayout(w http.ResponseWriter, r *http.Reque
 		return err
 	}
 	released, err := ops.ReleaseRepeatedPayout(r.Context(), h.db, ops.ReleaseRepeatedPayoutRequest{WithdrawalID: id,
-		ConsoleDoor: ops.ConsoleDoor{Operator: key, Reason: payload.Reason,
-			ConsoleAuditEventID: payload.ConsoleAuditEventID}})
+		Operator: key, Reason: payload.Reason,
+		ConsoleAuditEventID: payload.ConsoleAuditEventID})
 	return h.answer(w, r, released, err)
 }

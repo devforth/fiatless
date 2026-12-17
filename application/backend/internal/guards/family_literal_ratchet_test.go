@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -24,7 +25,7 @@ var familyName = regexp.MustCompile(`^(?:evm|tron|bitcoin|solana|xrpl|ethereum)`
 // Shared, yet one family's by construction: the composition root, external services each serving one family,
 // generated code and test support.
 var familyOwnedDirs = []string{
-	"internal/app/chains", "internal/mainnetcorpus", "internal/testutil", "pkg/proto", "pkg/services",
+	"internal/app/chains", "internal/mainnetcorpus", "internal/testutil", "internal/proto", "internal/services",
 	"internal/chainsync/canonical/canonicaltest", "internal/repositories/repositoriestest",
 }
 
@@ -34,11 +35,12 @@ var familyOwnedDirs = []string{
 var (
 	sharedGoFamilyLiterals = map[string]int{
 		"internal/assets/identity.go":                   9,
+		"internal/builtins/chains.go":                   6,
+		"internal/chainhash/chainhash.go":               5,
 		"internal/confirmationworker/outbound_link.go":  1,
 		"internal/confirmationworker/outbound_reorg.go": 1,
 		"internal/confirmationworker/treasury.go":       3,
 		"internal/confirmationworker/unrequested.go":    1,
-		"internal/constants/chains.go":                  6,
 		"internal/depositrecon/recon.go":                6,
 		"internal/historybackfill/enrollment.go":        1,
 		"internal/ledger/wire.go":                       4, // the signers' wire widths by chain code: ledger.MaxTransferAtomic
@@ -62,7 +64,6 @@ var (
 		"internal/treasurycustody/payable.go":           5,
 		"internal/treasuryreaders/record.go":            1,
 		"internal/withdrawaldestination/destination.go": 13,
-		"pkg/chainhash/chainhash.go":                    5,
 	}
 
 	// Files named after one family inside a shared package: a family's own door, reader or model, reached by name
@@ -107,7 +108,7 @@ var (
 
 func countFamilyLiterals(text, comment string) int {
 	count := 0
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		if !strings.HasPrefix(strings.TrimSpace(line), comment) {
 			count += len(familyLiteral.FindAllString(line, -1))
 		}
@@ -141,7 +142,7 @@ func requireFamilyLiteralsPinned(t *testing.T, kind string, pinned, found map[st
 func TestEverySharedGoFileHoldsOnlyItsPinnedFamilyLiterals(t *testing.T) {
 	root := filepath.Dir(testutil.MigrationsDir(t))
 	found, familyFiles := map[string]int{}, map[string]int{}
-	for _, top := range []string{"cmd", "internal", "pkg"} {
+	for _, top := range []string{"cmd", "internal"} {
 		err := filepath.WalkDir(filepath.Join(root, top), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -152,10 +153,8 @@ func TestEverySharedGoFileHoldsOnlyItsPinnedFamilyLiterals(t *testing.T) {
 			}
 			relative = filepath.ToSlash(relative)
 			if entry.IsDir() {
-				for _, owned := range familyOwnedDirs {
-					if relative == owned {
-						return filepath.SkipDir
-					}
+				if slices.Contains(familyOwnedDirs, relative) {
+					return filepath.SkipDir
 				}
 				if familyName.MatchString(entry.Name()) {
 					return filepath.SkipDir
@@ -202,7 +201,7 @@ func TestEverySharedSQLFunctionHoldsOnlyItsPinnedFamilyLiterals(t *testing.T) {
 	found := map[string]int{}
 	for _, function := range functions {
 		owned := false
-		for _, word := range strings.Split(function.Name[:strings.Index(function.Name, "(")], "_") {
+		for word := range strings.SplitSeq(function.Name[:strings.Index(function.Name, "(")], "_") {
 			owned = owned || familyName.MatchString(word)
 		}
 		if count := countFamilyLiterals(function.Source, "--"); count > 0 && !owned {

@@ -8,10 +8,10 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/provisioning"
 	evmruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/registry"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/wallet"
 	evm_wallet "github.com/devforth/fiatless/application/backend/internal/wallets/evm"
-	"github.com/devforth/fiatless/application/backend/pkg/registry"
-	"github.com/devforth/fiatless/application/backend/pkg/wallet"
 
 	"github.com/google/uuid"
 )

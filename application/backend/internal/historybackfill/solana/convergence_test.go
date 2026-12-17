@@ -89,7 +89,7 @@ func TestLiveAndHistoryImportAnOverlapExactlyOnce(t *testing.T) {
 		},
 	}}
 	worker := newConvergenceWorker(t, db, networkID, assetID, discovery, blocks)
-	for cycle := 0; cycle < 4; cycle++ {
+	for cycle := range 4 {
 		if _, err := worker.RunOnce(ctx); err != nil {
 			t.Fatalf("history cycle %d: %v", cycle, err)
 		}
@@ -142,7 +142,7 @@ func TestADuplicatePageDeliversTheSameRowsOnce(t *testing.T) {
 		},
 	}}
 	worker := newConvergenceWorker(t, db, networkID, assetID, discovery, blocks)
-	for cycle := 0; cycle < 5; cycle++ {
+	for cycle := range 5 {
 		if _, err := worker.RunOnce(ctx); err != nil {
 			t.Fatalf("history cycle %d: %v", cycle, err)
 		}

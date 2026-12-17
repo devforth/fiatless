@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
-	btcaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/bitcoin/address"
+	btcaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/bitcoin/address"
 
 	"github.com/btcsuite/btcd/btcec/v2"
 )

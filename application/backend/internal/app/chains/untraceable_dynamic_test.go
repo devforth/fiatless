@@ -21,16 +21,16 @@ import (
 	"github.com/sethvargo/go-envconfig"
 	"gorm.io/gorm"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	"github.com/devforth/fiatless/application/backend/pkg/wallet"
+	"github.com/devforth/fiatless/application/backend/internal/wallet"
 )
 
 const untraceableDynamicPosition = 101
@@ -454,7 +454,7 @@ func TestReanchorNodesOpenADynamicNetworksNodeFromItsProfile(t *testing.T) {
 		}
 	})
 	t.Run("another family's network beside a dynamic one", func(t *testing.T) {
-		_, _, err := open(ctx, constants.GetTronBlockchainID(models.TronTestnetNile),
+		_, _, err := open(ctx, chainids.GetTronBlockchainID(models.TronTestnetNile),
 			strings.Replace(chain.url, "127.0.0.1", "localhost", 1))
 		if err == nil || !strings.Contains(err.Error(), "is not an EVM network a testnet process scans") {
 			t.Fatalf("error = %v, want the network refused, not the dynamic one's node opened", err)

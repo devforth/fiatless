@@ -55,7 +55,7 @@ func TestTheCutoverHeightItselfIsImported(t *testing.T) {
 
 	worker := newHistoryWorker(t, db, networkID, discovery, blocks)
 	ctx := context.Background()
-	for delivery := 0; delivery < 6; delivery++ {
+	for delivery := range 6 {
 		processed, err := worker.RunOnce(ctx)
 		if err != nil {
 			t.Fatalf("history delivery %d: %v", delivery, err)

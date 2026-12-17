@@ -19,7 +19,7 @@ func TestEVMInitUsesInjectedProcessMode(t *testing.T) {
 		name    string
 		envMode *string
 	}{
-		{name: "environment says testnet", envMode: modePtr("testnet")},
+		{name: "environment says testnet", envMode: new("testnet")},
 		{name: "environment is unset"},
 	}
 
@@ -49,8 +49,6 @@ func TestEVMInitRejectsUnvalidatedInjectedMode(t *testing.T) {
 		t.Fatal("EVM admitted an unvalidated injected process mode")
 	}
 }
-
-func modePtr(value string) *string { return &value }
 
 func setOptionalEnv(t *testing.T, key string, value *string) {
 	t.Helper()

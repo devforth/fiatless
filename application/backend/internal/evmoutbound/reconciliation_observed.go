@@ -44,7 +44,7 @@ func (s *Store) ResolveObservedReconciliation(
 
 		switch state.caseRow.Status {
 		case "resolved":
-			return verifyObservedReconciliationReplay(tx, lease, state)
+			return verifyObservedReconciliationReplay(lease, state)
 		case "running":
 			if !liveReconciliationRebroadcastLease(state.caseRow, lease) {
 				return ErrReconciliationLeaseLost
@@ -187,11 +187,7 @@ func resolveObservedReconciliationCase(
 	return requireObservedReconciliationRow(result, "resolve observed EVM reconciliation", true)
 }
 
-func verifyObservedReconciliationReplay(
-	tx *gorm.DB,
-	lease ReconciliationLease,
-	state observedReconciliationState,
-) error {
+func verifyObservedReconciliationReplay(lease ReconciliationLease, state observedReconciliationState) error {
 	caseRow, lifecycle := state.caseRow, state.lifecycle
 	if caseRow.Fence != lease.FencingToken || caseRow.Owner != nil || caseRow.NextAttemptAt != nil ||
 		caseRow.ResolutionCode == nil || *caseRow.ResolutionCode != observedReconciliationResolutionCode ||
@@ -208,9 +204,9 @@ func verifyObservedReconciliationReplay(
 }
 
 func deterministicObservedReconciliationUUID(kind string, caseID uuid.UUID, fence int64) uuid.UUID {
-	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf(
+	return uuid.NewSHA1(uuid.NameSpaceOID, fmt.Appendf(nil,
 		"fiatless:evm:observed-reconciliation:%s:%d:%s", caseID, fence, kind,
-	)))
+	))
 }
 
 func requireObservedReconciliationRow(result *gorm.DB, operation string, leaseLost bool) error {
@@ -232,8 +228,7 @@ func normalizeObservedReconciliationError(err error) error {
 		errors.Is(err, ErrReconciliationLeaseLost) {
 		return err
 	}
-	var databaseError *pgconn.PgError
-	if errors.As(err, &databaseError) {
+	if databaseError, ok := errors.AsType[*pgconn.PgError](err); ok {
 		switch databaseError.Code {
 		case "40001":
 			return ErrReconciliationLeaseLost

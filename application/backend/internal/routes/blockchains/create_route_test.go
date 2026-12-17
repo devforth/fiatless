@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/apperr"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -62,10 +62,10 @@ func postBlockchain(t *testing.T, h *Handler, body any) (int, map[string]any) {
 func aggregateRowCounts(t *testing.T, db *gorm.DB, chainID int64) map[string]int64 {
 	t.Helper()
 	code := fmt.Sprintf("evm-%d", chainID)
-	blockchainID := constants.DeriveBlockchainID(code)
+	blockchainID := chainids.DeriveBlockchainID(code)
 	ids := map[string]uuid.UUID{
-		"coins":       constants.DeriveCoinID(code + "-native"),
-		"chains":      constants.DeriveChainID(code),
+		"coins":       chainids.DeriveCoinID(code + "-native"),
+		"chains":      chainids.DeriveChainID(code),
 		"blockchains": blockchainID,
 	}
 	counts := make(map[string]int64, len(ids))
@@ -92,7 +92,7 @@ func TestCreateEVMChainRouteStagesTheAggregateTheRestartLoads(t *testing.T) {
 	if status != http.StatusAccepted {
 		t.Fatalf("status = %d, body = %v", status, body)
 	}
-	blockchainID := constants.DeriveBlockchainID("evm-137")
+	blockchainID := chainids.DeriveBlockchainID("evm-137")
 	if body["id"] != blockchainID.String() || body["status"] != "pending_restart" {
 		t.Fatalf("body = %v, want id %s and status pending_restart", body, blockchainID)
 	}
@@ -121,7 +121,7 @@ func TestCreateEVMChainRouteStagesTheAggregateTheRestartLoads(t *testing.T) {
 	}
 	staged := active[0]
 	if staged.Chain.Code != "evm-137" || !staged.Chain.IsActive ||
-		staged.Chain.NativeCoinID == nil || *staged.Chain.NativeCoinID != constants.DeriveCoinID("evm-137-native") ||
+		staged.Chain.NativeCoinID == nil || *staged.Chain.NativeCoinID != chainids.DeriveCoinID("evm-137-native") ||
 		staged.Chain.Symbol != "POL" || staged.Symbol != "POL" || staged.Name != "Polygon" {
 		t.Fatalf("staged chain parent = %+v", staged.Chain)
 	}

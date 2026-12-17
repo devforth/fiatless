@@ -40,8 +40,7 @@ const usedEVMTreasury = "0xdb3D8F08b815FA39900935C33A337Ac6BfbbcAbA"
 // An EVM treasury is used once it sent a transaction or held code, as of the floor it is judged at.
 func TestAnEVMTreasuryIsUsedOnceItSentOrHeldCodeAtItsFloor(t *testing.T) {
 	codeOf := func(err error) string {
-		var named *historybackfill.SafeError
-		if errors.As(err, &named) {
+		if named, ok := errors.AsType[*historybackfill.SafeError](err); ok {
 			return named.Code
 		}
 		return fmt.Sprint(err)

@@ -149,7 +149,7 @@ func boundaryJSON(t *testing.T, position int64) historybackfill.Boundary {
 
 func repeat(unit string, times int) string {
 	out := ""
-	for i := 0; i < times; i++ {
+	for range times {
 		out += unit
 	}
 	return out
@@ -388,7 +388,7 @@ func TestAMultiPageWalkIsMeasuredFromItsOffset(t *testing.T) {
 		t.Fatal("a full page ended the walk")
 	}
 	cursor := first.OpaqueCursor
-	for page := 0; page < 4; page++ {
+	for range 4 {
 		next, err := adapter.FetchPage(context.Background(), testJob(t, blockchainID, 1000, cursor))
 		if err != nil {
 			t.Fatalf("a complete three-row walk was refused: %v", err)

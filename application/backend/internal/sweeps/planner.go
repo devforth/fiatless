@@ -174,7 +174,7 @@ func (p *Planner) pass(ctx context.Context, networkID uuid.UUID, manual bool) (O
 	if due, err := p.due(ctx, networkID, manual); err != nil || !due {
 		return outcome, err
 	}
-	assets, err := p.assets(ctx, network, block)
+	assets, err := p.assets(ctx, network)
 	if err != nil {
 		return outcome, err
 	}
@@ -305,7 +305,7 @@ func (p *Planner) due(ctx context.Context, networkID uuid.UUID, manual bool) (bo
 
 // The network's sweepable assets with a policy, tokens before native: a token's top-up lands at an address
 // whose native sweep would otherwise have emptied it first, and a planned token sweep holds that address's native.
-func (p *Planner) assets(ctx context.Context, network plannedNetwork, block plannedBlock) ([]plannedAsset, error) {
+func (p *Planner) assets(ctx context.Context, network plannedNetwork) ([]plannedAsset, error) {
 	var assets []plannedAsset
 	if err := p.db.WithContext(ctx).Raw(`
 		SELECT asset.id, asset.asset_key, asset.standard, asset.decimals,

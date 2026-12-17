@@ -8,7 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/devforth/fiatless/application/backend/internal/applog"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
 	historybitcoin "github.com/devforth/fiatless/application/backend/internal/historybackfill/bitcoin"
 	historytron "github.com/devforth/fiatless/application/backend/internal/historybackfill/tron"
@@ -51,7 +51,7 @@ func (c *tronChain) treasuryFreshness() []TreasuryFreshnessProbe {
 		return nil
 	}
 	probe, err := historytron.NewFreshness(c.grpcClient, c.node)
-	return freshnessOf(c.Name(), constants.GetTronBlockchainID(c.network()), probe, err)
+	return freshnessOf(c.Name(), chainids.GetTronBlockchainID(c.network()), probe, err)
 }
 
 func (c *xrplChain) treasuryFreshness() []TreasuryFreshnessProbe {
@@ -59,7 +59,7 @@ func (c *xrplChain) treasuryFreshness() []TreasuryFreshnessProbe {
 		return nil
 	}
 	probe, err := c.freshness()
-	return freshnessOf(c.Name(), constants.GetXRPLBlockchainID(c.network()), probe, err)
+	return freshnessOf(c.Name(), chainids.GetXRPLBlockchainID(c.network()), probe, err)
 }
 
 func (c *solanaChain) treasuryFreshness() []TreasuryFreshnessProbe {
@@ -67,7 +67,7 @@ func (c *solanaChain) treasuryFreshness() []TreasuryFreshnessProbe {
 		return nil
 	}
 	probe, err := c.freshness()
-	return freshnessOf(c.Name(), constants.GetSolanaBlockchainID(c.network()), probe, err)
+	return freshnessOf(c.Name(), chainids.GetSolanaBlockchainID(c.network()), probe, err)
 }
 
 func (c *bitcoinChain) treasuryFreshness() []TreasuryFreshnessProbe {
@@ -75,7 +75,7 @@ func (c *bitcoinChain) treasuryFreshness() []TreasuryFreshnessProbe {
 		return nil
 	}
 	probe, err := historybitcoin.NewFreshness(c.esplora, c.readNode)
-	return freshnessOf(c.Name(), constants.GetBitcoinBlockchainID(c.network()), probe, err)
+	return freshnessOf(c.Name(), chainids.GetBitcoinBlockchainID(c.network()), probe, err)
 }
 
 func (c *evmChain) treasuryFreshness() []TreasuryFreshnessProbe {

@@ -19,6 +19,8 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/devforth/fiatless/application/backend/internal/applog"
+	eth_client "github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/client"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/provisioning"
 	evmruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtime"
@@ -26,23 +28,20 @@ import (
 	chainprovisioning "github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/depositrecon"
 	depositreaders "github.com/devforth/fiatless/application/backend/internal/depositrecon/readers"
 	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/registry"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/sweeps"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
 	"github.com/devforth/fiatless/application/backend/internal/tokenmeta"
 	evmtokenmeta "github.com/devforth/fiatless/application/backend/internal/tokenmeta/evm"
 	"github.com/devforth/fiatless/application/backend/internal/treasuryreaders"
+	"github.com/devforth/fiatless/application/backend/internal/wallet"
 	evm_wallet "github.com/devforth/fiatless/application/backend/internal/wallets/evm"
-	eth_client "github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/client"
-	"github.com/devforth/fiatless/application/backend/pkg/registry"
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
-	"github.com/devforth/fiatless/application/backend/pkg/wallet"
 )
 
 type evmConfig struct {
@@ -168,8 +167,8 @@ func (c *evmChain) ApplyProcessMode(mode config.Mode) error {
 
 func (c *evmChain) BlockchainIDs() []uuid.UUID {
 	return []uuid.UUID{
-		constants.GetEthereumBlockchainID(c.ethNetwork()),
-		constants.GetBSCBlockchainID(c.bscNetwork()),
+		chainids.GetEthereumBlockchainID(c.ethNetwork()),
+		chainids.GetBSCBlockchainID(c.bscNetwork()),
 	}
 }
 
@@ -259,11 +258,11 @@ func (c *evmChain) reportLeftOut(chainID int64, err error) {
 func (c *evmChain) networkID(chainID int64) uuid.UUID {
 	switch chainID {
 	case getEVMChainID(c.ethNetwork()):
-		return constants.GetEthereumBlockchainID(c.ethNetwork())
+		return chainids.GetEthereumBlockchainID(c.ethNetwork())
 	case getBSCChainID(c.bscNetwork()):
-		return constants.GetBSCBlockchainID(c.bscNetwork())
+		return chainids.GetBSCBlockchainID(c.bscNetwork())
 	}
-	return constants.DeriveBlockchainID(fmt.Sprintf("evm-%d", chainID))
+	return chainids.DeriveBlockchainID(fmt.Sprintf("evm-%d", chainID))
 }
 
 func (c *evmChain) Tasks() []tasks.Task {
@@ -517,11 +516,11 @@ func (c *evmChain) buildSweepLane(
 func (c *evmChain) sweepKeyMaterial(chainID int64) (string, string, uint32) {
 	switch chainID {
 	case getEVMChainID(models.EthereumMainnet), getEVMChainID(models.EthereumTestnetSepolia):
-		return c.cfg.EthereumMnemonic, c.cfg.EthereumPassphrase, utils.EthereumCoinType
+		return c.cfg.EthereumMnemonic, c.cfg.EthereumPassphrase, wallet.EthereumCoinType
 	case getBSCChainID(models.BSCMainnet), getBSCChainID(models.BSCTestnet):
-		return c.cfg.BSCMnemonic, c.cfg.BSCPassphrase, utils.EthereumCoinType
+		return c.cfg.BSCMnemonic, c.cfg.BSCPassphrase, wallet.EthereumCoinType
 	}
-	return "", "", utils.EthereumCoinType
+	return "", "", wallet.EthereumCoinType
 }
 
 func (c *evmChain) buildWithdrawalWorker(
@@ -794,7 +793,7 @@ func (c *evmChain) addEthereum(d Deps) error {
 	return c.addBuiltinEVM(d, builtinEVMSpec{
 		name:          "ethereum",
 		chainID:       getEVMChainID(network),
-		blockchainID:  constants.GetEthereumBlockchainID(network),
+		blockchainID:  chainids.GetEthereumBlockchainID(network),
 		nodeSetting:   "ETHEREUM_NODE_URL",
 		nodeURL:       c.cfg.EthereumNodeUrl,
 		rps:           c.cfg.EthereumRPS,
@@ -808,7 +807,7 @@ func (c *evmChain) addBSC(d Deps) error {
 	return c.addBuiltinEVM(d, builtinEVMSpec{
 		name:          "bsc",
 		chainID:       getBSCChainID(network),
-		blockchainID:  constants.GetBSCBlockchainID(network),
+		blockchainID:  chainids.GetBSCBlockchainID(network),
 		nodeSetting:   "BSC_NODE_URL",
 		nodeURL:       c.cfg.BSCNodeUrl,
 		rps:           c.cfg.BSCRPS,
@@ -853,7 +852,7 @@ func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
 			"and recreate the api with the new environment", spec.nodeSetting, err, spec.nodeSetting, spec.chainID)
 	}
 	generator := wallet.NewBIP44KeyGenerator(spec.seed.mnemonic, spec.seed.passphrase)
-	manager := evm_wallet.NewWalletManager(generator, d.Repos, spec.blockchainID, utils.EthereumCoinType)
+	manager := evm_wallet.NewWalletManager(generator, d.Repos, spec.blockchainID, wallet.EthereumCoinType)
 	mainWallet, err := manager.GetMainWallet()
 	if err != nil {
 		var bound string
@@ -871,7 +870,7 @@ func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
 			"see https://devforth.github.io/fiatless/operate/install/launch-checklist#seeds-and-keys", spec.name, err, spec.seed.setting, reviewed)
 	}
 	err = admitBuiltinEVMSignerBinding(d.Context, d.DB, spec.blockchainID, spec.signerProfile,
-		mainWallet.GetAddress().String(), generator.GetDerivationPath(utils.EthereumCoinType, 0, 0, 0))
+		mainWallet.GetAddress().String(), generator.GetDerivationPath(wallet.EthereumCoinType, 0, 0, 0))
 	from := fmt.Sprintf("admit %s signer binding from %s and %s", spec.name, spec.seed.setting,
 		spec.seed.passphraseSetting)
 	halted := c.halted(spec.chainID, err, from)
@@ -999,7 +998,7 @@ func (c *evmChain) openTokenReader(ctx context.Context, blockchainID uuid.UUID) 
 
 // The setting, URL, rate and chain ID of a built-in network's configured node.
 func (c *evmChain) builtinNode(blockchainID uuid.UUID) (string, string, float64, int64) {
-	if blockchainID == constants.GetBSCBlockchainID(c.bscNetwork()) {
+	if blockchainID == chainids.GetBSCBlockchainID(c.bscNetwork()) {
 		return "BSC_NODE_URL", c.cfg.BSCNodeUrl, c.cfg.BSCRPS, getBSCChainID(c.bscNetwork())
 	}
 	return "ETHEREUM_NODE_URL", c.cfg.EthereumNodeUrl, c.cfg.EthereumRPS, getEVMChainID(c.ethNetwork())

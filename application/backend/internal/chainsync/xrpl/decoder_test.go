@@ -53,14 +53,12 @@ func testDecoder(t *testing.T) (*Decoder, uuid.UUID) {
 	return decoder, nativeID
 }
 
-func drops(value string) *string { return &value }
-
 func accountRoot(account string, previous, final string) AffectedNode {
 	return AffectedNode{
 		EntryType:       EntryTypeAccountRoot,
 		Account:         account,
-		Balance:         drops(final),
-		PreviousBalance: drops(previous),
+		Balance:         new(final),
+		PreviousBalance: new(previous),
 	}
 }
 
@@ -283,7 +281,7 @@ func TestDecodeCreatedAccountRootCreditsWholeBalance(t *testing.T) {
 		AffectedNodes: []AffectedNode{
 			{
 				EntryType: EntryTypeAccountRoot, Created: true,
-				Account: recipientAddress, Balance: drops("10000000"),
+				Account: recipientAddress, Balance: new("10000000"),
 			},
 			accountRoot(senderAddress, "100000000", "89999988"),
 		},
@@ -366,10 +364,10 @@ func TestDecodeRejectsInconsistentObservations(t *testing.T) {
 		{"leading-zero fee", "leading zeros", func(o *Observation) { o.FeeDrops = "0012" }},
 		{"non-numeric fee", "base-10 integer", func(o *Observation) { o.FeeDrops = "1e3" }},
 		{"negative balance", "unsigned integer", func(o *Observation) {
-			o.AffectedNodes[0].Balance = drops("-1")
+			o.AffectedNodes[0].Balance = new("-1")
 		}},
 		{"balance beyond the supply", "total XRP supply", func(o *Observation) {
-			o.AffectedNodes[0].Balance = drops("100000000000000001")
+			o.AffectedNodes[0].Balance = new("100000000000000001")
 		}},
 		{"unparsable affected account", "classic address", func(o *Observation) {
 			o.AffectedNodes[0].Account = "rubbish"

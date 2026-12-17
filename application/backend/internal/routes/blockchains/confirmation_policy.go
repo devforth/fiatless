@@ -13,11 +13,11 @@ import (
 	bitcoinruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/dbclock"
+	"github.com/devforth/fiatless/application/backend/internal/jsonresponse"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/routes"
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -142,7 +142,7 @@ func (h *Handler) SetConfirmationPolicy(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		return err
 	}
-	return utils.RespondWithJSON(w, http.StatusOK, response)
+	return jsonresponse.RespondWithJSON(w, http.StatusOK, response)
 }
 
 // The Bitcoin runtime refuses to start on such a count: a reorg it follows would take back confirmed coins.

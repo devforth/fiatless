@@ -40,7 +40,7 @@ func TestAStartThatFailsIsLoggedAtError(t *testing.T) {
 	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
 		t.Fatalf("the start ended with %v, want exit code 1:\n%s%s", err, &stdout, &stderr)
 	}
-	for _, line := range strings.Split(stdout.String(), "\n") {
+	for line := range strings.SplitSeq(stdout.String(), "\n") {
 		var entry struct{ Level, Msg, Error string }
 		if json.Unmarshal([]byte(line), &entry) == nil && entry.Msg == "Failed to initialize services" {
 			if entry.Level != "ERROR" || !strings.Contains(entry.Error, "refused the password") {

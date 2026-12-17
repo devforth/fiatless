@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	fiatlessxrplwallet "github.com/devforth/fiatless/application/backend/internal/blockchains/xrpl/wallet"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
-	fiatlessxrplwallet "github.com/devforth/fiatless/application/backend/pkg/blockchains/xrpl/wallet"
-	keywallet "github.com/devforth/fiatless/application/backend/pkg/wallet"
+	keywallet "github.com/devforth/fiatless/application/backend/internal/wallet"
 
 	"github.com/google/uuid"
 )

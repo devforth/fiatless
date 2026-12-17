@@ -81,7 +81,7 @@ func windowRows(count int, newest int64) []windowRow {
 func walkWindowed(t *testing.T, index *windowedIndex, job historybackfill.Job, adapter *Adapter) error {
 	t.Helper()
 	ctx := context.Background()
-	for page := 0; page < 1000; page++ {
+	for range 1000 {
 		result, err := adapter.FetchPage(ctx, job)
 		if err != nil {
 			return err

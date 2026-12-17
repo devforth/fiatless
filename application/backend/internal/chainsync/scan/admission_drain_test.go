@@ -182,7 +182,7 @@ func admitBesideADrainingScanner(t *testing.T, read time.Duration) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		asset, err := assets.NewEVMERC20(fmt.Sprintf("0x%040x", 0xa77f00+i))
 		if err != nil {
 			t.Fatal(err)

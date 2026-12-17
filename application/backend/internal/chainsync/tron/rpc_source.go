@@ -13,13 +13,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/tron/client/credits"
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/tron/javaproto"
+	"github.com/devforth/fiatless/application/backend/internal/chainhash"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/credits"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/javaproto"
-	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
-	"github.com/devforth/fiatless/application/backend/pkg/grpcclient"
-	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
-	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
+	"github.com/devforth/fiatless/application/backend/internal/grpcclient"
+	api "github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
+	core "github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
@@ -117,7 +117,7 @@ func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
 func ParsePassUnreadable(value string) (map[string]string, error) {
 	passed := map[string]string{}
 	position := 0
-	for _, entry := range strings.Split(value, ",") {
+	for entry := range strings.SplitSeq(value, ",") {
 		if entry = strings.TrimSpace(entry); entry == "" {
 			continue
 		}
@@ -353,7 +353,7 @@ func blockHeaderOf(block *api.BlockExtention) (scan.BlockHeader, error) {
 	if len(raw.ParentHash) == 0 {
 		return scan.BlockHeader{}, errors.New("Tron block is missing its parent hash")
 	}
-	// Bare lowercase hex, as Tron spells it; pkg/chainhash and the DB CHECK share the rule.
+	// Bare lowercase hex, as Tron spells it; internal/chainhash and the DB CHECK share the rule.
 	blockHash, err := chainhash.Block(chainhash.Tron, hex.EncodeToString(block.Blockid))
 	if err != nil {
 		return scan.BlockHeader{}, fmt.Errorf("Tron block id: %w", err)

@@ -10,15 +10,15 @@ import (
 	"strings"
 	"time"
 
+	tronaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/address"
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/tron/client/credits"
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/tron/client/jsonrpc"
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/tron/javaproto"
+	"github.com/devforth/fiatless/application/backend/internal/chainhash"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
-	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/credits"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/jsonrpc"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/javaproto"
-	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
-	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
-	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
+	api "github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
+	core "github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 
 	"google.golang.org/protobuf/proto"
 )

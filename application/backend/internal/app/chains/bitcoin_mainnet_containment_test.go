@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -14,9 +15,9 @@ import (
 	"github.com/sethvargo/go-envconfig"
 	"gorm.io/gorm"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	bitcoinruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
@@ -139,9 +140,7 @@ func configureBitcoinChain(t *testing.T, nodeURL string, lanes map[string]string
 		// Every network refuses an empty one; a closed local port, never a public index.
 		"BITCOIN_HISTORY_INDEX_URL": "http://127.0.0.1:1",
 	}
-	for key, value := range lanes {
-		env[key] = value
-	}
+	maps.Copy(env, lanes)
 	chain := &bitcoinChain{}
 	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
 		Target: chain.Config(), Lookuper: envconfig.MapLookuper(env),
@@ -180,7 +179,7 @@ func initBitcoinChain(chain *bitcoinChain, db *gorm.DB, mode config.Mode) error 
 // The binding the chain's own seed derives, as its first start writes it.
 func seedBitcoinSignerBinding(t *testing.T, db *gorm.DB, chain *bitcoinChain) {
 	t.Helper()
-	seedSignerBinding(t, db, constants.GetBitcoinBlockchainID(models.BitcoinMainnet),
+	seedSignerBinding(t, db, chainids.GetBitcoinBlockchainID(models.BitcoinMainnet),
 		chain)
 }
 

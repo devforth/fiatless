@@ -89,7 +89,7 @@ func TestAPassQueuesEachFamilysRows(t *testing.T) {
 				node.tokens[tokenAddress] = units(9_000_000)
 				family = f.tronFamily(node)
 			case "solana":
-				node := &plannerSolanaNode{fakeSolanaNode: fakeSolanaNode{reference: seed.reference},
+				node := &plannerSolanaNode{reference: seed.reference,
 					lamports: map[string]*big.Int{nativeAddress: scale, dustAddress: units(1_000)},
 					tokens:   map[string]*big.Int{tokenAddress: units(9_000_000)}}
 				family, sourcePays = f.solanaFamily(node), false

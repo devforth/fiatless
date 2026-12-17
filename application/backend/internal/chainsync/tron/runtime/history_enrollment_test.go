@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
+	core "github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -69,7 +69,7 @@ func TestTheHistoryTaskEnrollsAPreCutoverWallet(t *testing.T) {
 	if task == nil {
 		t.Fatal("a provisioned runtime with a discovery source produced no history task")
 	}
-	for cycle := 0; cycle < 4; cycle++ {
+	for cycle := range 4 {
 		if err := task.Do(ctx); err != nil {
 			t.Fatalf("history cycle %d: %v", cycle, err)
 		}
@@ -112,7 +112,7 @@ func TestEnrollmentIsIdempotentAcrossRestarts(t *testing.T) {
 	seedTronHistoryCheckpoint(t, db, blockchainID)
 
 	task := bundle.HistoryTask()
-	for cycle := 0; cycle < 8; cycle++ {
+	for cycle := range 8 {
 		if err := task.Do(ctx); err != nil {
 			t.Fatalf("history cycle %d: %v", cycle, err)
 		}

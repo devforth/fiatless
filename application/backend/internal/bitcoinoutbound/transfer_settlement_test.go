@@ -54,7 +54,7 @@ func TestABitcoinPayoutSettlesOnlyOnAnOutputOfItsAmountToItsDestination(t *testi
 			}
 			f.observeSpend(t, prepared.TxID, outpoints)
 
-			for pass := 0; pass < 2; pass++ {
+			for pass := range 2 {
 				err := f.trySettleAsRuntime(t)
 				if !errors.Is(err, outbound.ErrSettlementRefused) ||
 					!strings.Contains(err.Error(), "Bitcoin principal settlement requires exact canonical paired transfer effects") {

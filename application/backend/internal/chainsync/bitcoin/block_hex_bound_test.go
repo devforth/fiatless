@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 
 	"github.com/btcsuite/btcd/wire/v2"
 	"github.com/google/uuid"

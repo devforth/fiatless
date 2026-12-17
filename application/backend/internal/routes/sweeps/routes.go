@@ -13,10 +13,10 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/apiauth"
 	"github.com/devforth/fiatless/application/backend/internal/apperr"
+	"github.com/devforth/fiatless/application/backend/internal/jsonresponse"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/routes"
 	sweeprules "github.com/devforth/fiatless/application/backend/internal/sweeps"
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -191,7 +191,7 @@ func (h *Handler) SweepNow(w http.ResponseWriter, r *http.Request) error {
 		slices.SortFunc(answer.Reasons, func(a, b SweepReason) int {
 			return cmp.Or(cmp.Compare(b.Count, a.Count), strings.Compare(a.Reason, b.Reason))
 		})
-		return utils.RespondWithJSON(w, http.StatusOK, answer)
+		return jsonresponse.RespondWithJSON(w, http.StatusOK, answer)
 	}
 	if err := opener.QueueSessionsNow(r.Context(), payload.NetworkID); err != nil {
 		return apperr.E(apperr.Internal, "could not open the network's sweep", err)
@@ -201,7 +201,7 @@ func (h *Handler) SweepNow(w http.ResponseWriter, r *http.Request) error {
 		return apperr.E(apperr.Internal, "could not read the network's open sweep", err)
 	}
 	answer.Queued = append(answer.Queued, open...)
-	return utils.RespondWithJSON(w, http.StatusOK, answer)
+	return jsonresponse.RespondWithJSON(w, http.StatusOK, answer)
 }
 
 // The network's newest sweeps, gas top-ups and Bitcoin consolidation runs, newest first; a pass that queued nothing
@@ -223,7 +223,7 @@ func (h *Handler) ListSweeps(w http.ResponseWriter, r *http.Request) error {
 	slices.SortFunc(sweeps, func(a, b ops.Sweep) int {
 		return cmp.Or(b.CreatedAt.Compare(a.CreatedAt), strings.Compare(b.ID.String(), a.ID.String()))
 	})
-	return utils.RespondWithJSON(w, http.StatusOK, SweepsResponse{
+	return jsonresponse.RespondWithJSON(w, http.StatusOK, SweepsResponse{
 		NetworkID: networkID, Sweeps: sweeps[:min(len(sweeps), listedSweeps)],
 	})
 }
@@ -258,7 +258,7 @@ func (h *Handler) ListAssets(w http.ResponseWriter, r *http.Request) error {
 	if skipped != "" {
 		laneReason = &skipped
 	}
-	return utils.RespondWithJSON(w, http.StatusOK, AssetsResponse{
+	return jsonresponse.RespondWithJSON(w, http.StatusOK, AssetsResponse{
 		NetworkID: networkID, LaneEnabled: laneEnabled, LaneReason: laneReason, AutoSweep: state.AutoSweep,
 		PayoutsNeedAutoSweep: PayoutsNeedAutoSweep(opener), IntervalMinutes: state.IntervalMinutes,
 		OpensNow: laneEnabled, LastSweepAt: state.LastSweepAt, Assets: assets,
@@ -317,7 +317,7 @@ func (h *Handler) SetNetworkSwitch(w http.ResponseWriter, r *http.Request) error
 	if needs == nil {
 		needs = []uuid.UUID{}
 	}
-	return utils.RespondWithJSON(w, http.StatusOK, NetworkSwitchResponse{
+	return jsonresponse.RespondWithJSON(w, http.StatusOK, NetworkSwitchResponse{
 		NetworkID: networkID, AutoSweep: switched.Enabled, IntervalMinutes: switched.IntervalMinutes,
 		NeedsMinimum: needs, AuditEventID: switched.AuditEventID,
 	})
@@ -371,7 +371,7 @@ func (h *Handler) SetAssetPolicy(w http.ResponseWriter, r *http.Request) error {
 		case err != nil:
 			return apperr.E(apperr.Internal, "could not remove the sweep policy", err)
 		}
-		return utils.RespondWithJSON(w, http.StatusOK, AssetPolicyResponse{
+		return jsonresponse.RespondWithJSON(w, http.StatusOK, AssetPolicyResponse{
 			ChainAssetID: chainAssetID, AuditEventID: auditID,
 		})
 	}
@@ -392,7 +392,7 @@ func (h *Handler) SetAssetPolicy(w http.ResponseWriter, r *http.Request) error {
 	case err != nil:
 		return apperr.E(apperr.Internal, "could not set the sweep policy", err)
 	}
-	return utils.RespondWithJSON(w, http.StatusOK, AssetPolicyResponse{
+	return jsonresponse.RespondWithJSON(w, http.StatusOK, AssetPolicyResponse{
 		ChainAssetID: chainAssetID, SweepEnabled: true,
 		MinimumSweepAmount: &policy.MinimumSweepAmount, RetainAmount: &policy.RetainAmount,
 		AuditEventID: policy.AuditEventID,

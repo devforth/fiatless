@@ -223,7 +223,7 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 		if prefetchDepth == 0 {
 			prefetchDepth = resolved.Schedule.LivePrefetchDepth
 		}
-		scanner, err := scan.NewScanner[chainevm.Observation](db, scan.Envelopes[chainevm.Observation](network.source), decoder, writer, scan.Config{
+		scanner, err := scan.NewScanner(db, scan.Envelopes(network.source), decoder, writer, scan.Config{
 			Stream:            chainevm.Stream,
 			BlockchainID:      network.configured.BlockchainID,
 			AllowlistRevision: network.snapshot.Assets.Revision,

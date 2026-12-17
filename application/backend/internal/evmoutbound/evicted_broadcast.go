@@ -256,8 +256,7 @@ func (w *Worker) recoverBroadcastPayout(ctx context.Context, network Network, pa
 	defer cancelSend()
 	providerHash, err := network.Node.SendRawTransaction(sendContext, payout.WireBytes)
 	// A JSON-RPC error is the node's answer about these bytes, not an outage: the next payout still goes out.
-	var refusal gethrpc.Error
-	if errors.As(err, &refusal) {
+	if refusal, ok := errors.AsType[gethrpc.Error](err); ok {
 		applog.L().Warn("the node refused an evicted EVM withdrawal's bytes",
 			"withdrawal_id", payout.WithdrawalID, "tx_hash", payout.TxHash,
 			"code", refusal.ErrorCode(), "reason", refusal.Error())

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	solanawallet "github.com/devforth/fiatless/application/backend/internal/blockchains/solana/wallet"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
-	solanawallet "github.com/devforth/fiatless/application/backend/pkg/blockchains/solana/wallet"
-	keywallet "github.com/devforth/fiatless/application/backend/pkg/wallet"
+	keywallet "github.com/devforth/fiatless/application/backend/internal/wallet"
 
 	"github.com/google/uuid"
 )
@@ -109,7 +109,7 @@ func TestSolanaDepositKeysNeverPrintTheirKeys(t *testing.T) {
 			fmt.Sprintf("%v", value), fmt.Sprintf("%+v", value), fmt.Sprintf("%#v", value), string(encoded),
 		} {
 			if strings.Contains(rendered, depositKeysTestMnemonic) || strings.Contains(rendered, fmt.Sprintf("%x", private.Seed())) ||
-				strings.Contains(rendered, fmt.Sprint([]byte(private))) {
+				strings.Contains(rendered, fmt.Sprintf("%v", []byte(private))) {
 				t.Fatalf("%T printed key material: %s", value, rendered)
 			}
 		}

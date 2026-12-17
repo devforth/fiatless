@@ -67,7 +67,7 @@ func TestAHundredCreatesNeverWaitOnTheFreshnessProbe(t *testing.T) {
 
 	store := repositoriestest.NewExternalStore(t, fixture.db, fixture.blockchainID)
 	started := time.Now()
-	for customer := 0; customer < 100; customer++ {
+	for customer := range 100 {
 		label := fmt.Sprintf("probe-burst-%d-%s", customer, uuid.NewString())
 		if created, err := store.CreateDepositWallet(context.Background(), repositoriestest.ExternalClaim(label),
 			repositoriestest.CreationParams(fixture.blockchainID, fixture.assetID, label)); err != nil || created.StatusCode != 201 {

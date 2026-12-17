@@ -8,8 +8,8 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
 	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/wallet"
 	"github.com/devforth/fiatless/application/backend/internal/wallets/walletmgr"
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
 )
 
 // Stored in chain_signer_bindings and compared at every startup: changing it is a custody change.
@@ -97,11 +97,11 @@ func (s seedSetting) held() HeldSeed {
 }
 
 func (s seedSetting) problem() error {
-	if err := utils.CheckMnemonic(s.mnemonic); err != nil {
+	if err := wallet.CheckMnemonic(s.mnemonic); err != nil {
 		return fmt.Errorf("%s %w; check the value in your secret manager and recreate the api with the new "+
 			"environment", s.setting, err)
 	}
-	if err := utils.CheckPassphrase(s.passphrase); err != nil {
+	if err := wallet.CheckPassphrase(s.passphrase); err != nil {
 		return fmt.Errorf("%s %w; check the value in your secret manager and recreate the api with the new "+
 			"environment", s.passphraseSetting, err)
 	}
@@ -119,7 +119,7 @@ func (s seedSetting) custodyRoot(err error) error {
 
 // Every network refuses a public seed, and one standard wallets would not restore.
 func (s seedSetting) refusal() error {
-	if utils.PublicMnemonic(s.mnemonic) {
+	if wallet.PublicMnemonic(s.mnemonic) {
 		return fmt.Errorf("%s is a public test phrase; generate a fresh seed offline and recreate the api with the new "+
 			"environment", s.setting)
 	}

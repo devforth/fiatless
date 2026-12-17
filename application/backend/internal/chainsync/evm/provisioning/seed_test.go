@@ -7,10 +7,10 @@ import (
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/builtins"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
 	chainprovisioning "github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -40,8 +40,8 @@ func seededDB(t *testing.T) *gorm.DB {
 
 func TestSeedEVMCanonicalSatisfiesRuntimeStartupLoaders(t *testing.T) {
 	db := seededDB(t)
-	sepolia := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
-	bscTestnet := constants.GetBSCBlockchainID(models.BSCTestnet)
+	sepolia := chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
+	bscTestnet := chainids.GetBSCBlockchainID(models.BSCTestnet)
 	networks := []provisioning.Network{
 		{BlockchainID: sepolia, ChainID: 11155111, NativeDecimals: 18, RequiredConfirmations: 12},
 		{BlockchainID: bscTestnet, ChainID: 97, NativeDecimals: 18, RequiredConfirmations: 15},
@@ -91,12 +91,12 @@ func TestSeedEVMCanonicalSatisfiesRuntimeStartupLoaders(t *testing.T) {
 
 func TestSeedEVMCanonicalIsIdempotent(t *testing.T) {
 	db := seededDB(t)
-	sepolia := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
+	sepolia := chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
 	networks := []provisioning.Network{
 		{BlockchainID: sepolia, ChainID: 11155111, NativeDecimals: 18, RequiredConfirmations: 12},
 	}
 
-	for attempt := 0; attempt < 3; attempt++ {
+	for attempt := range 3 {
 		if err := provisioning.SeedEVMCanonical(context.Background(), db, networks, "seed-test"); err != nil {
 			t.Fatalf("seed attempt %d: %v", attempt, err)
 		}

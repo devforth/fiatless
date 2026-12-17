@@ -14,11 +14,12 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/bitcoinoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
+	btc_address "github.com/devforth/fiatless/application/backend/internal/blockchains/bitcoin/address"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	bitcoinsync "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
 	bitcoinruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/depositrecon"
 	depositreaders "github.com/devforth/fiatless/application/backend/internal/depositrecon/readers"
 	historybitcoin "github.com/devforth/fiatless/application/backend/internal/historybackfill/bitcoin"
@@ -26,10 +27,8 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/wallet"
 	"github.com/devforth/fiatless/application/backend/internal/wallets/bitcoin"
-	btc_address "github.com/devforth/fiatless/application/backend/pkg/blockchains/bitcoin/address"
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
-	"github.com/devforth/fiatless/application/backend/pkg/wallet"
 	"gorm.io/gorm"
 )
 
@@ -83,7 +82,7 @@ func (c *bitcoinChain) ApplyProcessMode(mode config.Mode) error {
 }
 
 func (c *bitcoinChain) BlockchainIDs() []uuid.UUID {
-	return []uuid.UUID{constants.GetBitcoinBlockchainID(c.network())}
+	return []uuid.UUID{chainids.GetBitcoinBlockchainID(c.network())}
 }
 
 func (c *bitcoinChain) Init(d Deps) (bool, error) {
@@ -107,7 +106,7 @@ func (c *bitcoinChain) Init(d Deps) (bool, error) {
 	}
 	// Before the custody root: a seed or address type that derives another treasury must not write a second one.
 	c.halt, err = treasuryHalt(d.Context, d.DB, bitcoinruntime.Namespace+":"+c.canonicalReference(),
-		constants.GetBitcoinBlockchainID(c.network()), signer, c.seed())
+		chainids.GetBitcoinBlockchainID(c.network()), signer, c.seed())
 	if err != nil {
 		return false, err
 	}
@@ -138,7 +137,7 @@ func (c *bitcoinChain) DepositAddressSources() (map[uuid.UUID]repositories.Depos
 	if err != nil {
 		return nil, err
 	}
-	networkID := constants.GetBitcoinBlockchainID(c.network())
+	networkID := chainids.GetBitcoinBlockchainID(c.network())
 	return map[uuid.UUID]repositories.DepositAddressSource{networkID: {
 		AddressType: actualAddressType,
 		Create: func(ctx context.Context, tx *gorm.DB, id uuid.UUID) (string, error) {
@@ -253,7 +252,7 @@ func (c *bitcoinChain) Provision(ctx context.Context) error {
 		return err
 	}
 	bundle, err := bitcoinruntime.New(c.deps.DB, node, bitcoinruntime.Network{
-		BlockchainID:     constants.GetBitcoinBlockchainID(c.network()),
+		BlockchainID:     chainids.GetBitcoinBlockchainID(c.network()),
 		Reference:        c.canonicalReference(),
 		Signer:           signer,
 		HistoryDiscovery: discovery,
@@ -497,7 +496,7 @@ func (c *bitcoinChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapa
 	}
 	spendable := c.ingester != nil
 	return []repositories.RuntimeAssetCapability{{
-		NetworkID:         constants.GetBitcoinBlockchainID(c.network()),
+		NetworkID:         chainids.GetBitcoinBlockchainID(c.network()),
 		Standard:          models.AssetStandardNative,
 		DepositEnabled:    c.halt == nil,
 		WithdrawalEnabled: spendable && c.withdrawalWorker != nil,
@@ -593,7 +592,7 @@ func (c *bitcoinChain) signerBinding() (*provisioning.SignerBinding, error) {
 	return &provisioning.SignerBinding{
 		Profile:            localSignerProfile,
 		DerivationScheme:   scheme,
-		CoinType:           utils.BitcoinCoinType,
+		CoinType:           wallet.BitcoinCoinType,
 		MainAddress:        mainWallet.GetAddress().String(),
 		MainDerivationPath: c.manager.MainDerivationPath(),
 		ChangeReason:       "initial Bitcoin custody binding",

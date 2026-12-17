@@ -30,13 +30,11 @@ func TestPrepareReconciliationRebroadcastIsExactIdempotentAndReplicaSafe(t *test
 	results := make(chan prepareResult, 2)
 	var workers sync.WaitGroup
 	for range 2 {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
+		workers.Go(func() {
 			<-start
 			prepared, err := fixture.store.PrepareReconciliationRebroadcast(t.Context(), lease)
 			results <- prepareResult{prepared: prepared, err: err}
-		}()
+		})
 	}
 	close(start)
 	workers.Wait()

@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
-	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
-	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
+	tronaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/address"
+	api "github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
+	core "github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 )
 
 const readNodeTestAddress = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"

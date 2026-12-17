@@ -7,12 +7,12 @@ import (
 	"time"
 
 	assetidentity "github.com/devforth/fiatless/application/backend/internal/assets"
+	"github.com/devforth/fiatless/application/backend/internal/chainhash"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
 
 	solanago "github.com/gagliardetto/solana-go"
 	"github.com/google/uuid"

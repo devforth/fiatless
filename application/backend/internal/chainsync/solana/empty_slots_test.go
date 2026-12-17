@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
 )

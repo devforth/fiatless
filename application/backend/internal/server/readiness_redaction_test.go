@@ -56,8 +56,7 @@ func TestReadinessWithholdsTheDriverTextAndURLsARefusalQuotes(t *testing.T) {
 
 	// The driver's and the transport's own errors, as composition wraps them (sweep_policy_store.go wraps with %w).
 	statement := runtimeDB.Exec(`SELECT * FROM chain_sweep_policies_renamed`).Error
-	var refused *pgconn.PgError
-	if !errors.As(statement, &refused) {
+	if _, ok := errors.AsType[*pgconn.PgError](statement); !ok {
 		t.Fatalf("the statement failed with %v, not the driver's error", statement)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

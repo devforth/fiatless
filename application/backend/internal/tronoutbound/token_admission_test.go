@@ -6,10 +6,10 @@ import (
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/assets"
+	tronaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/address"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	tronruntimeassets "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtimeassets"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
-	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
 
 	"github.com/google/uuid"
 )

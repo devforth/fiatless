@@ -498,7 +498,7 @@ func TestTheJumpStopsAtUnconfirmedWork(t *testing.T) {
 		       remaining_confirmation_count = 0, progress_percent = 100,
 		       confirmed_at = now()
 		 WHERE blockchain_id = ? AND state = 'detected'`, f.blockchainID)
-	for cycle := 0; cycle < 2; cycle++ {
+	for range 2 {
 		if _, err := ingester.RunOnce(context.Background()); err != nil {
 			t.Fatalf("ingest after the barrier lifted: %v", err)
 		}

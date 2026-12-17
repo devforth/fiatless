@@ -304,7 +304,7 @@ func TestEveryWithdrawalsStatementDecidesItsKind(t *testing.T) {
 	root := filepath.Dir(testutil.MigrationsDir(t))
 	statements, outbox := map[string]int{}, map[string]int{}
 	texts, tables := map[[2]string][]string{}, map[[2]string][]string{}
-	for _, top := range []string{"cmd", "internal", "pkg"} {
+	for _, top := range []string{"cmd", "internal"} {
 		err := filepath.WalkDir(filepath.Join(root, top), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil || entry.IsDir() {
 				return err

@@ -9,8 +9,8 @@ import (
 
 	"google.golang.org/grpc"
 
-	tronapi "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
-	"github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
+	tronapi "github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
+	"github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 )
 
 // The configured node's two answers about one transaction; any other call panics.

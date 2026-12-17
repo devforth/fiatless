@@ -149,7 +149,7 @@ func realOperatorNames(t *testing.T) operatorNames {
 			flags := map[string]bool{}
 			text := command.Description
 			for _, flag := range command.Flags {
-				for _, word := range strings.Fields(flag.Flag) {
+				for word := range strings.FieldsSeq(flag.Flag) {
 					if strings.HasPrefix(word, "-") {
 						flags[word] = true
 					}
@@ -248,7 +248,7 @@ func (n operatorNames) check(page, raw string) []string {
 				report(line, "fiatless %s is no command (fiatless help lists them)", match[1])
 				continue
 			}
-			for _, word := range strings.Fields(match[2]) {
+			for word := range strings.FieldsSeq(match[2]) {
 				flag, _, _ := strings.Cut(word, "=")
 				if !strings.HasPrefix(flag, "-") || flag == "-" || flags[flag] || slices.Contains([]string{"-h", "-help", "--help"}, flag) {
 					continue

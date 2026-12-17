@@ -7,13 +7,12 @@ import (
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
-	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
-	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
+	api "github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
+	core "github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 )
 
 func readFailureReason(err error) string {
-	var named *scan.ReadFailure
-	if errors.As(err, &named) {
+	if named, ok := errors.AsType[*scan.ReadFailure](err); ok {
 		return named.Reason
 	}
 	return ""

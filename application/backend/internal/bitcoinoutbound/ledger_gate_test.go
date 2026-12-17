@@ -67,7 +67,7 @@ func (f *outboundFixture) asRuntime(t *testing.T, node Node, fees FeeSource, run
 
 func (f *outboundFixture) cycles(t *testing.T, worker *Worker, count int) {
 	t.Helper()
-	for cycle := 0; cycle < count; cycle++ {
+	for cycle := range count {
 		if err := worker.ProcessNext(context.Background()); err != nil {
 			t.Fatalf("cycle %d: %v", cycle, err)
 		}
@@ -132,7 +132,7 @@ func TestAFeeEstimateOutageSpendsNoAttempt(t *testing.T) {
 	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	fees := &stubFees{err: errors.New("estimatesmartfee: Insufficient data")}
 	f.asRuntime(t, &stubNode{outcome: SendAccepted}, fees, func(worker *Worker) {
-		for cycle := 0; cycle < 12; cycle++ {
+		for cycle := range 12 {
 			err := worker.ProcessNext(context.Background())
 			if err == nil || !strings.Contains(err.Error(), "Insufficient data") {
 				t.Fatalf("cycle %d = %v, want the node's error", cycle, err)
@@ -277,7 +277,7 @@ func TestABitcoinPayoutTheReservationGuardRefusesAfterItsClaimSpendsNoAttempt(t 
 	stop := testutil.FallBehindAtReservation(t, f.db)
 	node := &stubNode{outcome: SendAccepted}
 	f.asRuntime(t, node, &stubFees{rate: 10}, func(worker *Worker) {
-		for cycle := 0; cycle < 3; cycle++ {
+		for cycle := range 3 {
 			// The deferral reports the refusal; the row is what must say it waits.
 			_ = worker.ProcessNext(context.Background())
 			if got := f.outcome(t); got != "queued/0/-/canonical_checkpoint_unavailable/0/0/0" {

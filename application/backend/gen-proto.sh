@@ -1,5 +1,5 @@
 #!/bin/bash
-# Regenerates pkg/proto/tron from the proto/tron submodule.
+# Regenerates internal/proto/tron from the proto/tron submodule.
 #
 # proto/tron is tronprotocol/protocol, vendored as a git submodule and pinned
 # to a release tag, so nothing in it is edited here. After a fresh clone:
@@ -7,7 +7,7 @@
 # To move to a newer release:
 #   git -C proto/tron fetch --tags
 #   git -C proto/tron checkout 'GreatVoyage-vX.Y.Z(Name)'
-#   ./gen-proto.sh && git add proto/tron pkg/proto/tron
+#   ./gen-proto.sh && git add proto/tron internal/proto/tron
 # Then read the diff: a field number or type that changed is a wire change and
 # needs more than a rebuild.
 #
@@ -23,7 +23,7 @@
 # When go.mod's protobuf runtime moves, move protoc-gen-go with it, regenerate
 # and record the new versions here.
 #
-# Every core proto maps onto the one Go package pkg/proto/tron/core, and
+# Every core proto maps onto the one Go package internal/proto/tron/core, and
 # module=$MODULE places each output at its import path, so nothing is moved
 # or edited after generation.
 set -euo pipefail
@@ -35,8 +35,8 @@ if [ ! -f proto/tron/api/api.proto ]; then
 fi
 
 MODULE=github.com/devforth/fiatless/application/backend
-CORE=$MODULE/pkg/proto/tron/core
-API=$MODULE/pkg/proto/tron/api
+CORE=$MODULE/internal/proto/tron/core
+API=$MODULE/internal/proto/tron/api
 
 # Enumerated rather than globbed. Upstream also ships api/zksnark.proto and
 # core/TronInventoryItems.proto, which no proto here imports and no Go here

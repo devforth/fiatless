@@ -50,7 +50,7 @@ func TestARefusedEVMSettlementDoesNotHoldBackTheNextCandidate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for pass := 0; pass < 2; pass++ {
+		for range 2 {
 			result, err := store.ProcessNextCanonicalWithdrawalForNetworks(
 				t.Context(), "settlement-worker", []uuid.UUID{fixture.transaction.BlockchainID})
 			passes, results = append(passes, err), append(results, result)

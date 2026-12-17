@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/builtins"
 
 	"github.com/shopspring/decimal"
 )
@@ -337,7 +337,7 @@ func TestEveryProviderListIsTheFiveKeylessVenues(t *testing.T) {
 	if len(lists) != 3 {
 		t.Fatalf("read %d provider lists, want 3: %v", len(lists), lists)
 	}
-	for _, coin := range constants.Coins {
+	for _, coin := range builtins.Coins {
 		for provider := range coin.RateSources {
 			if !SupportedProvider(provider) {
 				t.Errorf("seed %s maps %s", coin.Code, provider)

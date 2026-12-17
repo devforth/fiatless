@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,7 +17,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	chainxrpl "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl"
 	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 )
 
 var sentinels = []historybackfill.Sentinel{
@@ -269,7 +269,7 @@ func (a *Adapter) importLedgers(
 	if len(positions) == 0 {
 		return nil, nil
 	}
-	sort.Slice(positions, func(i, j int) bool { return positions[i] < positions[j] })
+	slices.Sort(positions)
 
 	var transactions []canonical.Transaction
 	seen := make(map[int64]struct{}, len(positions))

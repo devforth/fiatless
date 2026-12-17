@@ -219,13 +219,11 @@ func TestStoreClaimConcurrentSingleOwnerAndImmutableInputs(t *testing.T) {
 	results := make(chan result, 2)
 	var workers sync.WaitGroup
 	for _, owner := range []string{"worker-a", "worker-b"} {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
+		workers.Go(func() {
 			<-start
 			execution, err := fixture.store.claimAllNetworks(t.Context(), owner, 2*time.Minute)
 			results <- result{execution: execution, err: err}
-		}()
+		})
 	}
 	close(start)
 	workers.Wait()
@@ -377,13 +375,11 @@ func TestStoreClaimSerializesDifferentWithdrawalsOnOneSignerLane(t *testing.T) {
 	results := make(chan result, 2)
 	var workers sync.WaitGroup
 	for _, owner := range []string{"lane-worker-a", "lane-worker-b"} {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
+		workers.Go(func() {
 			<-start
 			execution, err := fixture.store.claimAllNetworks(t.Context(), owner, 2*time.Minute)
 			results <- result{execution: execution, err: err}
-		}()
+		})
 	}
 	close(start)
 	workers.Wait()

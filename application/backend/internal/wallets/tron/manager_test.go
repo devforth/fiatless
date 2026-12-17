@@ -3,15 +3,15 @@ package tron
 import (
 	"testing"
 
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/kernel"
-	"github.com/devforth/fiatless/application/backend/pkg/wallet"
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/wallet"
 )
 
 const testMnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
 
 func TestMainWalletDerivationGolden(t *testing.T) {
 	gen := wallet.NewBIP44KeyGenerator(testMnemonic, "")
-	m := NewWalletManager(gen, nil, kernel.TronMainnet)
+	m := NewWalletManager(gen, nil, models.TronMainnet)
 	mw, err := m.GetMainWallet()
 	if err != nil {
 		t.Fatalf("GetMainWallet: %v", err)

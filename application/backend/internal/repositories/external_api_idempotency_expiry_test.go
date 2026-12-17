@@ -23,7 +23,7 @@ import (
 func TestExternalAPIIdempotencyReuseStartsAtDatabaseExpiry(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	key := "wallet-expiry-" + uuid.NewString()
 	firstClaim := repositoriestest.ExternalClaim(key)
@@ -129,7 +129,7 @@ func TestExternalAPIIdempotencyReuseStartsAtDatabaseExpiry(t *testing.T) {
 func TestExternalAPIIdempotencyExpiryReplacementRollsBackAtomically(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	key := "wallet-expiry-rollback-" + uuid.NewString()
 	firstClaim := repositoriestest.ExternalClaim(key)
@@ -200,7 +200,7 @@ func TestExternalAPIIdempotencyExpiryReplacementRollsBackAtomically(t *testing.T
 func TestExternalAPIIdempotencyExpiryConcurrentRuntimeReuse(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	ownerStore := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	key := "wallet-expiry-runtime-" + uuid.NewString()
 	firstClaim := repositoriestest.ExternalClaim(key)
@@ -253,15 +253,13 @@ func TestExternalAPIIdempotencyExpiryConcurrentRuntimeReuse(t *testing.T) {
 	errs := make(chan error, callers)
 	var wg sync.WaitGroup
 	for range callers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			response, err := runtimeStore.CreateDepositWallet(
 				context.Background(), secondClaim, secondParams,
 			)
 			responses <- response
 			errs <- err
-		}()
+		})
 	}
 	wg.Wait()
 	close(responses)

@@ -6,14 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 
+	solanaclient "github.com/devforth/fiatless/application/backend/internal/blockchains/solana/client"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan/scantest"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/solana/solanatest"
-	solanaclient "github.com/devforth/fiatless/application/backend/pkg/blockchains/solana/client"
 
 	solanago "github.com/gagliardetto/solana-go"
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
@@ -55,7 +55,7 @@ func (f *fakeRPC) GetBlocks(
 			slots = append(slots, slot)
 		}
 	}
-	sort.Slice(slots, func(i, j int) bool { return slots[i] < slots[j] })
+	slices.Sort(slots)
 	return slots, nil
 }
 
@@ -227,7 +227,7 @@ func TestAnAnswerTooLargeToReadIsNamedNotSkipped(t *testing.T) {
 		},
 		fetchErr: map[uint64]error{101: refused},
 	}
-	_, err := scantest.Collect[Observation](context.Background(), testSource(t, rpc), 101)
+	_, err := scantest.Collect(context.Background(), testSource(t, rpc), 101)
 	var named *scan.ReadFailure
 	if errors.Is(err, ErrSlotSkipped) || !errors.As(err, &named) || named.Reason != NodeResponseTooLarge ||
 		!strings.Contains(err.Error(), "SOLANA_NODE_URL") {
@@ -296,7 +296,7 @@ func TestBlockRefusesAPrunedParent(t *testing.T) {
 		slot:   100,
 		blocks: map[uint64]*solanarpc.GetBlockResult{100: pruned},
 	})
-	if _, err := scantest.Collect[Observation](context.Background(), source, 100); err == nil {
+	if _, err := scantest.Collect(context.Background(), source, 100); err == nil {
 		t.Fatal("a block whose parent was pruned was accepted")
 	}
 }
@@ -320,14 +320,14 @@ func TestABlockCarriesTheClusterBlockHeight(t *testing.T) {
 		4: testBlock(0x04, 0x03), 5: with, 6: testBlock(0x06, 0x05),
 	}}
 	source := testSource(t, rpc)
-	envelope, err := scantest.Collect[Observation](context.Background(), source, 5)
+	envelope, err := scantest.Collect(context.Background(), source, 5)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got, ok := envelope.Metadata["block_height"].(uint64); !ok || got != 42 {
 		t.Fatalf("block 5 metadata = %#v, want block_height 42", envelope.Metadata)
 	}
-	bare, err := scantest.Collect[Observation](context.Background(), source, 6)
+	bare, err := scantest.Collect(context.Background(), source, 6)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -383,7 +383,7 @@ func TestABlockWithAVersionOneTransactionIsRead(t *testing.T) {
 		newestTransactionVersion: 1,
 	})
 
-	envelope, err := scantest.Collect[Observation](context.Background(), source, 100)
+	envelope, err := scantest.Collect(context.Background(), source, 100)
 	if err != nil {
 		t.Fatalf("read a block carrying a v1 transaction: %v", err)
 	}

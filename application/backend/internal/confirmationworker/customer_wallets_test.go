@@ -394,7 +394,7 @@ func walletNets(t *testing.T, db *gorm.DB, transactionID uuid.UUID) []string {
 func TestOnlyMoneyFromOutsideNamesACustomer(t *testing.T) {
 	t.Parallel()
 	const outsider = "TWd4WrZ9wn84f5x1hZhL4DHvk738ns5jwb"
-	outside := func(lateLinkFixture) *string { return ptr(outsider) }
+	outside := func(lateLinkFixture) *string { return new(outsider) }
 	noSender := func(lateLinkFixture) *string { return nil }
 	treasury := func(f lateLinkFixture) string { return f.treasuryAddress }
 	lowerTreasury := func(f lateLinkFixture) string { return strings.ToLower(f.treasuryAddress) }
@@ -411,9 +411,9 @@ func TestOnlyMoneyFromOutsideNamesACustomer(t *testing.T) {
 		{name: "an outside payer", sender: outside, paid: true, total: "12.5"},
 		{name: "no sender, as on Bitcoin", sender: noSender, paid: true, total: "12.5"},
 		{name: "the treasury: a gas top-up or a payout",
-			sender: func(f lateLinkFixture) *string { return ptr(f.treasuryAddress) }, total: "12.5"},
+			sender: func(f lateLinkFixture) *string { return new(f.treasuryAddress) }, total: "12.5"},
 		{name: "the customer address itself",
-			sender: func(f lateLinkFixture) *string { return ptr(f.depositAddress) }, total: "12.5"},
+			sender: func(f lateLinkFixture) *string { return new(f.depositAddress) }, total: "12.5"},
 		{name: "no sender, and the customer address spends more than it receives", sender: noSender,
 			payer: func(f lateLinkFixture) string { return f.depositAddress }, paying: "20", total: "-7.5"},
 		{name: "no sender, and the customer address also pays in it", sender: noSender,
@@ -421,9 +421,9 @@ func TestOnlyMoneyFromOutsideNamesACustomer(t *testing.T) {
 		{name: "no sender, and the treasury pays in it: a Bitcoin payout into a customer address",
 			sender: noSender, payer: treasury, paying: "13", total: "12.5"},
 		{name: "the treasury in lower case, a different address on tron",
-			sender: func(f lateLinkFixture) *string { return ptr(strings.ToLower(f.treasuryAddress)) }, paid: true, total: "12.5"},
+			sender: func(f lateLinkFixture) *string { return new(strings.ToLower(f.treasuryAddress)) }, paid: true, total: "12.5"},
 		{name: "the treasury in lower case on eip155",
-			sender: func(f lateLinkFixture) *string { return ptr(strings.ToLower(f.treasuryAddress)) }, eip155: true, total: "12.5"},
+			sender: func(f lateLinkFixture) *string { return new(strings.ToLower(f.treasuryAddress)) }, eip155: true, total: "12.5"},
 		{name: "the treasury pays in lower case, a different address on tron",
 			sender: outside, payer: lowerTreasury, paying: "13", paid: true, total: "12.5"},
 		// An outsider signed it, and the treasury ends it with less of the asset: an issuer's forced transfer, say.
@@ -536,8 +536,6 @@ func TestOnlyMoneyFromOutsideNamesACustomer(t *testing.T) {
 		})
 	}
 }
-
-func ptr(value string) *string { return &value }
 
 type creditKey struct{ wallet, asset string }
 

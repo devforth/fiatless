@@ -7,13 +7,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"strings"
 	"time"
 
+	tronaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/address"
 	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
-	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
-	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
+	core "github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 
 	"github.com/ethereum/go-ethereum/crypto"
 	"google.golang.org/protobuf/proto"
@@ -88,9 +89,7 @@ func (s SignedTransaction) SHA256() [sha256.Size]byte { return s.digest }
 func (s SignedTransaction) Parameters() Parameters    { return s.parameters }
 func (s SignedTransaction) ProtocolIdentity() map[string]any {
 	copied := make(map[string]any, len(s.identity))
-	for key, value := range s.identity {
-		copied[key] = value
-	}
+	maps.Copy(copied, s.identity)
 	return copied
 }
 

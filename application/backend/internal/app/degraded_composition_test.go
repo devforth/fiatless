@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/app/chains"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	evmprovisioning "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
@@ -32,9 +32,9 @@ const (
 
 func evmNetworkID(chainID int64) uuid.UUID {
 	if chainID == sepoliaChainID {
-		return constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
+		return chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
 	}
-	return constants.DeriveBlockchainID(fmt.Sprintf("evm-%d", chainID))
+	return chainids.DeriveBlockchainID(fmt.Sprintf("evm-%d", chainID))
 }
 
 // Through app.New as the runtime role: one network's own misconfiguration leaves out that network alone.
@@ -121,7 +121,7 @@ func TestOneMisconfiguredEVMNetworkLeavesOnlyItselfOut(t *testing.T) {
 			requireScans(t, application, admin, fixture.heads[healthyEVMChainID], healthy)
 			requireScheduled(t, application,
 				[]string{"canonical-evm-live-" + healthy.String(),
-					"canonical-bitcoin-live-" + constants.GetBitcoinBlockchainID(models.BitcoinSignet).String()},
+					"canonical-bitcoin-live-" + chainids.GetBitcoinBlockchainID(models.BitcoinSignet).String()},
 				leftOut.String())
 		})
 	}
@@ -157,7 +157,7 @@ func TestAChainThatCannotInitializeLeavesOnlyItselfOut(t *testing.T) {
 			requireScans(t, application, admin, fixture.heads[healthyEVMChainID], evmNetworkID(healthyEVMChainID))
 			requireScheduled(t, application,
 				[]string{"canonical-evm-live-" + evmNetworkID(healthyEVMChainID).String()},
-				constants.GetBitcoinBlockchainID(models.BitcoinSignet).String())
+				chainids.GetBitcoinBlockchainID(models.BitcoinSignet).String())
 		})
 	}
 }
@@ -172,7 +172,7 @@ func TestAnUnreadableChainClaimsTheNetworkOfTheProcessMode(t *testing.T) {
 		}
 	}
 	_, failures, err := composeChains(context.Background(), chains.Deps{Mode: config.ModeMainnet}, []chains.Chain{bitcoin})
-	want := []uuid.UUID{constants.GetBitcoinBlockchainID(models.BitcoinMainnet)}
+	want := []uuid.UUID{chainids.GetBitcoinBlockchainID(models.BitcoinMainnet)}
 	if err != nil || len(failures) != 1 || !strings.Contains(failures[0].Err.Error(), "BITCOIN_HISTORY_INDEX_RPS is not a number") ||
 		!slices.Equal(failures[0].Networks, want) {
 		t.Fatalf("failures %v (error %v), want Bitcoin's read failure claiming %s", failures, err, want)

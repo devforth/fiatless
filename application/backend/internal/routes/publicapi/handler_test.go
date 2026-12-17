@@ -432,8 +432,8 @@ func TestPublicAPIReachesExactlyTheExpectedStoreCalls(t *testing.T) {
 				webhookCreated:    test.created,
 				webhookDelivery:   delivery,
 				webhookDeliveries: []repositories.WebhookDeliveryRecord{delivery},
-				webhookBody: []byte(fmt.Sprintf(`{"id":%q,"type":"payout.queued",`+
-					`"occurred_at":"2026-07-12T10:00:00Z","data":{}}`, resourceID)),
+				webhookBody: fmt.Appendf(nil, `{"id":%q,"type":"payout.queued",`+
+					`"occurred_at":"2026-07-12T10:00:00Z","data":{}}`, resourceID),
 			}
 			handler := newTestHandler(store)
 			handler.now = func() time.Time { return now }
@@ -645,7 +645,7 @@ func TestPublicAPITransactionConfirmationAndMoneyStayExact(t *testing.T) {
 		linked := repositories.ExternalTransactionRecord{
 			ID: transactionID, NetworkID: networkID, Network: "tron", TxHash: "linked",
 			State:                     models.ChainTransactionStateDetected,
-			RequiredConfirmationCount: publicAPIPtr(int64(19)), CurrentConfirmationCount: publicAPIPtr(int64(0)),
+			RequiredConfirmationCount: new(int64(19)), CurrentConfirmationCount: new(int64(0)),
 			CreatedAt: now, UpdatedAt: now,
 		}
 		store := &fakePublicAPIStore{withdrawal: &repositories.WithdrawalRecord{
@@ -1000,7 +1000,7 @@ func TestPublicAPIAssetAndWalletFiltersReachTheStore(t *testing.T) {
 	t.Run("native asset", func(t *testing.T) {
 		store := &fakePublicAPIStore{assets: []repositories.ExternalAssetRecord{{
 			ID: assetID, Code: "btc", Network: "bitcoin", NetworkID: networkID, AssetKey: "native",
-			Standard: models.AssetStandardNative, Decimals: publicAPIPtr(8), Identity: json.RawMessage(`{"kind":"native"}`),
+			Standard: models.AssetStandardNative, Decimals: new(8), Identity: json.RawMessage(`{"kind":"native"}`),
 			Name: "Bitcoin", Symbol: "BTC", State: models.ChainAssetStateActive, CreatedAt: now,
 		}}}
 		response := execute(t, newTestHandler(store).ListAssets,
@@ -1242,8 +1242,6 @@ func assertJSONNumber(t *testing.T, got any, want string) {
 		t.Fatalf("JSON number = %#v, want %s", got, want)
 	}
 }
-
-func publicAPIPtr[T any](value T) *T { return &value }
 
 func newTestHandler(store Store) *Handler {
 	return NewHandler(store, testWebhookConfig)

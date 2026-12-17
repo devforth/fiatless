@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/jsonrpc"
-	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
-	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/tron/client/jsonrpc"
+	api "github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
+	core "github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 
 	"google.golang.org/protobuf/proto"
 )

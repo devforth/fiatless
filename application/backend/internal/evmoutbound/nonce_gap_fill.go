@@ -249,8 +249,7 @@ func (w *Worker) sendNonceGapFill(ctx context.Context, network Network, fill non
 		return &nodeRequestError{"look up an EVM nonce gap fill", err}
 	}
 	hash, err := network.Node.SendRawTransaction(sendContext, fill.WireBytes)
-	var refusal gethrpc.Error
-	if errors.As(err, &refusal) {
+	if refusal, ok := errors.AsType[gethrpc.Error](err); ok {
 		applog.L().Warn("the node refused an EVM nonce gap fill", "fill_id", fill.ID, "tx_hash", *fill.TxHash,
 			"code", refusal.ErrorCode(), "reason", refusal.Error())
 		return nil

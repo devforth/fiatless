@@ -8,8 +8,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
@@ -75,7 +75,7 @@ func TestMainnetHoldsEveryNodeURLToOneTransportRule(t *testing.T) {
 
 func solanaID(mode config.Mode) uuid.UUID {
 	if mode == config.ModeMainnet {
-		return constants.GetSolanaBlockchainID(models.SolanaMainnet)
+		return chainids.GetSolanaBlockchainID(models.SolanaMainnet)
 	}
-	return constants.GetSolanaBlockchainID(models.SolanaDevnet)
+	return chainids.GetSolanaBlockchainID(models.SolanaDevnet)
 }

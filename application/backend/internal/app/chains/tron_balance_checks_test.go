@@ -5,10 +5,10 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/tron/client/credits"
 	"github.com/devforth/fiatless/application/backend/internal/depositrecon"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/credits"
 )
 
 // The customer addresses' balance checks draw on their own share of the credits; nothing else does.

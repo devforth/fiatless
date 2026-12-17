@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/apperr"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/reqctx"
@@ -121,7 +121,7 @@ func TestTheStagingDoorRecordsTheKeyThatStagedTheNetwork(t *testing.T) {
 	if status != http.StatusAccepted {
 		t.Fatalf("stage = %d %v", status, body)
 	}
-	id := constants.DeriveBlockchainID("evm-137")
+	id := chainids.DeriveBlockchainID("evm-137")
 	rows := doorAuditRows(t, db, "blockchain.stage", id.String())
 	if len(rows) != 1 || rows[0].ActorID != "operator:console" || rows[0].Before != "" ||
 		!strings.Contains(rows[0].After, `"code": "evm-137"`) || !strings.Contains(rows[0].After, body["config_digest"].(string)) {
@@ -132,7 +132,7 @@ func TestTheStagingDoorRecordsTheKeyThatStagedTheNetwork(t *testing.T) {
 		`{"name":"Other","symbol":"O","chain_id":138,"CHAIN_ID":137}`); status != http.StatusBadRequest {
 		t.Fatalf("an ambiguous staging body = %d, want 400", status)
 	}
-	if rows := doorAuditRows(t, db, "blockchain.stage", constants.DeriveBlockchainID("evm-138").String()); len(rows) != 0 {
+	if rows := doorAuditRows(t, db, "blockchain.stage", chainids.DeriveBlockchainID("evm-138").String()); len(rows) != 0 {
 		t.Fatalf("a refused staging left audit rows %+v", rows)
 	}
 }

@@ -90,7 +90,7 @@ func TestASolanaPayoutTheChainLeftUnclearSettlesOnlyAsRuled(t *testing.T) {
 	f.observeVerdict(t, txHash, fee, true, false)
 	testutil.RecordShortPayoutTransfer(t, f.db,
 		uuid.MustParse(f.scalar(t, `SELECT id::text FROM chain_transactions WHERE tx_hash = ?`, txHash)), "0")
-	for pass := 0; pass < 2; pass++ {
+	for pass := range 2 {
 		err := f.settleAsRuntime(t)
 		if !errors.Is(err, outbound.ErrSettlementRefused) ||
 			!strings.Contains(err.Error(), "Solana principal settlement requires exact canonical paired transfer effects") {

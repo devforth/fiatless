@@ -28,7 +28,7 @@ func bodyClaim(key, body string) repositories.IdempotencyClaim {
 func TestAKeyAReferenceReplayAnsweredRefusesAnotherBody(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	store := repositoriestest.NewExternalStore(t, testutil.RuntimeRoleDB(t, db), fixture.NetworkID)
 	ctx := context.Background()
 
@@ -69,7 +69,7 @@ func TestAKeyAReferenceReplayAnsweredRefusesAnotherBody(t *testing.T) {
 func TestTheIdempotencyMatrixOnThePerCallKey(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	store := repositoriestest.NewExternalStore(t, testutil.RuntimeRoleDB(t, db), fixture.NetworkID)
 	ctx := context.Background()
 	payout := func(key, externalID, by string) (repositories.StoredCommandResponse, error) {
@@ -105,7 +105,7 @@ func TestTheIdempotencyMatrixOnThePerCallKey(t *testing.T) {
 func TestTheKeyThatLostAReferenceRaceKeepsTheWinnersAnswer(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	ctx := context.Background()
 
 	holder := db.Begin()
@@ -152,7 +152,7 @@ func TestTheKeyThatLostAReferenceRaceKeepsTheWinnersAnswer(t *testing.T) {
 func TestAConsoleRetryAfterItsKeyExpiredReplaysThePayout(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	ctx := context.Background()
 	submission := uuid.NewString()

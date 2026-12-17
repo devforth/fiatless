@@ -58,7 +58,7 @@ func TestATokenSweepWaitsForItsGasTopUpToConfirm(t *testing.T) {
 				// A reorg takes the top-up's block: while its case is open the sweep it paid for waits.
 				reverseCanonicalOutbound(t, canonicalSettlementFixture{
 					broadcast:   broadcastFixture{db: f.db, store: f.store},
-					transaction: models.ChainTransaction{ID: landed, RequiredConfirmationCount: ptr(int64(1))},
+					transaction: models.ChainTransaction{ID: landed, RequiredConfirmationCount: new(int64(1))},
 				}, "evm-sweep-reorg")
 				var open int64
 				if err := f.db.Raw(`SELECT count(*) FROM outbound_canonical_reorg_cases
@@ -86,8 +86,6 @@ func TestATokenSweepWaitsForItsGasTopUpToConfirm(t *testing.T) {
 		})
 	}
 }
-
-func ptr[T any](value T) *T { return &value }
 
 // A restored database, or a customer's own native, can leave the deposit already holding what its top-up would bring:
 // the top-up's claim reads the deposit at the confirmed block, ends unsent as gas_already_there once the deposit holds

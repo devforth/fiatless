@@ -89,7 +89,7 @@ func (f *bulkFixture) payment(hash string, n int) Transaction {
 	sender := f.sender
 	transaction := Transaction{TxHash: hash, Block: BlockReference{ID: &blockID, Position: 100, Hash: f.blockHash},
 		SenderAddress: &sender}
-	for index := 0; index < n; index++ {
+	for index := range n {
 		key := fmt.Sprintf("evm:%s:log:%d", hash, index)
 		transaction.Events = append(transaction.Events, Event{EventKey: key, TxID: hash, EventKind: "transfer",
 			ObservationKey: "bulk:block:" + f.blockHash + ":" + key, EventTime: &f.eventTime, Effects: []Effect{
@@ -343,8 +343,8 @@ func TestAReincludedEventWhoseHeaderChangedIsSuperseded(t *testing.T) {
 // Only digests at the incoming block are fenced, and only one the incoming content converges with agrees or is
 // refreshed: a stored event that fails either takes the one-at-a-time path, which refuses it.
 func TestAStoredObservationAgreesOnlyWithADigestItsBlockConvergesWith(t *testing.T) {
-	batch := preparedBatch{Batch: Batch{BlockchainID: uuid.New(), Source: models.ChainEventSourceNode,
-		Provider: "bulk-test"}}
+	batch := preparedBatch{BlockchainID: uuid.New(), Source: models.ChainEventSourceNode,
+		Provider: "bulk-test"}
 	succeeded, sender, raw := true, "0x"+strings.Repeat("5e", 20), "2"
 	two, err := ledger.ExactAmountFromAtomic(big.NewInt(2), 18)
 	if err != nil {

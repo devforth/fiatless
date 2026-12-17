@@ -20,7 +20,7 @@ import (
 func TestExternalAPIRuntimeAssetCapabilitiesFailClosedForEveryStandard(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "ethereum", new(18), ledger.AmountModelAtomicInteger)
 	assets := seedRuntimeCapabilityStandards(t, db, fixture)
 
 	store, err := repositories.NewExternalAPIStore(
@@ -121,7 +121,7 @@ func TestExternalAPIRuntimeAssetCapabilitiesFailClosedForEveryStandard(t *testin
 func TestExternalAPIRuntimeDisablePreservesCompletedIdempotencyReplay(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "ethereum", new(18), ledger.AmountModelAtomicInteger)
 	runtime := []repositories.RuntimeAssetCapability{{
 		NetworkID: fixture.NetworkID, Standard: models.AssetStandardNative,
 		DepositEnabled: true, WithdrawalEnabled: true,
@@ -192,7 +192,7 @@ func TestExternalAPIRuntimeDisablePreservesCompletedIdempotencyReplay(t *testing
 func TestExternalAPITakesAnAssetALaterListingMoved(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "ethereum", new(18), ledger.AmountModelAtomicInteger)
 
 	if err := db.Exec(`
 		INSERT INTO asset_allowlist_revisions (
@@ -259,7 +259,7 @@ func seedRuntimeCapabilityStandards(
 		models.AssetStandardXRPLIssued,
 	} {
 		assetID := uuid.New()
-		decimals := durablePtr(6)
+		decimals := new(6)
 		amountModel := ledger.AmountModelAtomicInteger
 		identity := datatypes.JSON([]byte(`{"fixture":"runtime-capability"}`))
 		assetKey := "runtime-test:" + string(standard)
@@ -349,7 +349,7 @@ func approveXRPLIssuerForFixture(
 func TestThePublishedSweepCapabilityIsAssetExactNotStandardExact(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "ethereum", new(18), ledger.AmountModelAtomicInteger)
 
 	const policedKey = "runtime-test:policed-erc20"
 	const unpolicedKey = "runtime-test:unpoliced-erc20"
@@ -416,7 +416,7 @@ func seedSweepEnabledERC20(
 	if err := db.Omit(clause.Associations).Create(&models.CanonicalAsset{
 		ID: assetID, CoinID: fixture.CoinID, BlockchainID: fixture.NetworkID,
 		AssetKey: assetKey, Standard: models.AssetStandardEVMERC20,
-		AmountModel: ledger.AmountModelAtomicInteger, Decimals: durablePtr(6),
+		AmountModel: ledger.AmountModelAtomicInteger, Decimals: new(6),
 		Identity:           datatypes.JSON([]byte(`{"fixture":"asset-exact"}`)),
 		RegisteredRevision: 1,
 		State:              models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,

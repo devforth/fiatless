@@ -22,8 +22,9 @@ The production composition's api runs none: watch its `/livez` from your TLS ter
 ([What it guarantees](../install/deploy.md#guarantees)).
 
 The api logs one JSON object per line to its standard output, and a refusal at start as one plain line to its
-standard error; the console and the image's start write plain lines. An error names a node by its host, never by its
-URL, which may carry a key. The console's log holds its first password once ([Secrets](secrets.md#first-password)).
+standard error; the console and the image's start write plain lines. No line of the api passes 16 KiB, past which
+Docker splits a line into parts: a longer one is replaced by one with the message `log line cut`, its size in bytes and
+its start. An error names a node by its host, never by its URL, which may carry a key. The console's log holds its first password once ([Secrets](secrets.md#first-password)).
 
 ## A key for the scraper {#metrics-key}
 

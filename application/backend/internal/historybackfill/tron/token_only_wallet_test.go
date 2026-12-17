@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/devforth/fiatless/application/backend/internal/assets"
+	tronaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/address"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
@@ -20,7 +21,6 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
 )
 
 // A USDT-only wallet (assets [usdt], which createWallet accepts) must complete its history, or no sweep selects it.
@@ -49,7 +49,7 @@ func TestATokenOnlyTronWalletCompletesItsHistory(t *testing.T) {
 					Observations: []chaintron.Observation{usdt}},
 			}}
 			worker := newTronTokenWorker(t, db, networkID, nativeID, tokenID, discovery, blocks)
-			for cycle := 0; cycle < 4; cycle++ {
+			for cycle := range 4 {
 				if _, err := worker.RunOnce(context.Background()); err != nil {
 					t.Fatalf("history cycle %d: %v", cycle, err)
 				}

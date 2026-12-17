@@ -213,7 +213,7 @@ func compatibleEventContentHashes(
 			transaction := *incomingTransaction
 			transaction.Succeeded = outcome
 			transaction.Fee, transaction.RawFee = fee.fee, fee.rawFee
-			hash, err := eventContentHash(preparedBatch{Batch: Batch{BlockchainID: blockchainID}}, &transaction, incomingEvent)
+			hash, err := eventContentHash(preparedBatch{BlockchainID: blockchainID}, &transaction, incomingEvent)
 			if err != nil {
 				return nil, err
 			}
@@ -291,9 +291,7 @@ func storedEventContentHash(
 	transaction.Fee = storedTransaction.Fee
 	transaction.RawFee = storedTransaction.RawFee
 	transaction.Succeeded = storedTransaction.Succeeded
-	batch := preparedBatch{Batch: Batch{
-		BlockchainID: storedEvent.BlockchainID, AllowlistRevision: storedEvent.AllowlistRevision,
-	}}
+	batch := preparedBatch{BlockchainID: storedEvent.BlockchainID, AllowlistRevision: storedEvent.AllowlistRevision}
 	return eventContentHash(batch, &transaction, &event)
 }
 

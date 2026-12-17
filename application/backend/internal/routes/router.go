@@ -2,6 +2,7 @@ package routes
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -18,8 +19,8 @@ func NewRouter(middleware ...func(http.Handler) http.Handler) *Router {
 
 func (r *Router) Handle(pattern string, handler http.Handler) {
 	r.Patterns = append(r.Patterns, pattern)
-	for i := len(r.middleware) - 1; i >= 0; i-- {
-		handler = r.middleware[i](handler)
+	for _, v := range slices.Backward(r.middleware) {
+		handler = v(handler)
 	}
 	if strings.HasPrefix(pattern, http.MethodGet+" ") {
 		handler = rejectHead(handler)

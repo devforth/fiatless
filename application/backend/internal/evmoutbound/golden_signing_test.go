@@ -28,7 +28,7 @@ func TestTheSignedBytesStayTheGoldenVectors(t *testing.T) {
 		{
 			name: "legacy ERC-20 on chain 56",
 			request: Request{ChainID: big.NewInt(56), Destination: testDestination, AmountAtomic: amount,
-				GasLimit: 65_000, AssetContract: stringPointer(testContract), LegacyFee: legacy(3)},
+				GasLimit: 65_000, AssetContract: new(testContract), LegacyFee: legacy(3)},
 			wire: "f8a98084b2d05e0082fde894a0b86991c6218b36c1d19d4a2e9eb0ce3606eb4880b844a9059cbb00000000000000000000000052908400098527886e0f7030069857d2e4169ee7000000000000000000000000000000000000000000001a249b1f10a06c96aff28193a071b01e52bc260b03493bb3f9fcdfe3f43c408c640c5e483b176af549e04f1570a0230dc35d97336a14c52e29d2e3da40e9d18e1da9087550aa552a675da69a250a", hash: "0x4c8aef1a5c2029c1ade97be53ec0941f7e000c9064651e453fb945b5c9903d86",
 		},
 		{
@@ -40,7 +40,7 @@ func TestTheSignedBytesStayTheGoldenVectors(t *testing.T) {
 		{
 			name: "EIP-1559 ERC-20 on chain 11155111",
 			request: Request{ChainID: big.NewInt(11155111), Nonce: 300, Destination: testDestination,
-				AmountAtomic: amount, GasLimit: 90_000, AssetContract: stringPointer(testContract), EIP1559Fee: dynamic},
+				AmountAtomic: amount, GasLimit: 90_000, AssetContract: new(testContract), EIP1559Fee: dynamic},
 			wire: "02f8b483aa36a782012c830f42408402faf08083015f9094a0b86991c6218b36c1d19d4a2e9eb0ce3606eb4880b844a9059cbb00000000000000000000000052908400098527886e0f7030069857d2e4169ee7000000000000000000000000000000000000000000001a249b1f10a06c96aff2c001a0fef9ce63a23ac392a0ec8ef7188c0d2827e8418ae4b2bbc16581f9a4e31224aca02b6442871aab06cb403fdc3ff1fb078b6263d24ed930d5a09774558ceeca7c10", hash: "0x016f93f66ac5c0c6f234ff74990fb1330344bfd0de9c8d325d63a64eefdf4681",
 		},
 		{

@@ -13,9 +13,9 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/withdrawal"
 	"github.com/devforth/fiatless/application/backend/internal/dbclock"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/withdrawal"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -721,8 +721,7 @@ func normalizePreparationError(err error) error {
 	if errors.Is(err, ErrLeaseLost) || errors.Is(err, ErrSigningFailed) {
 		return err
 	}
-	var databaseError *pgconn.PgError
-	if errors.As(err, &databaseError) {
+	if databaseError, ok := errors.AsType[*pgconn.PgError](err); ok {
 		if databaseError.Code == "40001" {
 			return ErrLeaseLost
 		}

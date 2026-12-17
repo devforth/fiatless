@@ -131,8 +131,7 @@ func chainSettings(t *testing.T) []chainSetting {
 		for typ.Kind() == reflect.Pointer {
 			typ = typ.Elem()
 		}
-		for i := range typ.NumField() {
-			field := typ.Field(i)
+		for field := range typ.Fields() {
 			tag, tagged := field.Tag.Lookup("env")
 			key, options, _ := strings.Cut(tag, ",")
 			fieldType := field.Type
@@ -141,7 +140,7 @@ func chainSettings(t *testing.T) []chainSetting {
 			}
 			if fieldType.Kind() == reflect.Struct && fieldType.PkgPath() != "time" {
 				nested := prefix
-				for _, option := range strings.Split(options, ",") {
+				for option := range strings.SplitSeq(options, ",") {
 					if value, ok := strings.CutPrefix(strings.TrimSpace(option), "prefix="); ok {
 						nested += value
 					}

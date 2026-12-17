@@ -137,7 +137,7 @@ func (c *FakeEVMChain) Transfer(block uint64, token, from, to common.Address, am
 		Topics: []common.Hash{crypto.Keccak256Hash([]byte("Transfer(address,address,uint256)")),
 			common.BytesToHash(from.Bytes()), common.BytesToHash(to.Bytes())},
 		Data:   common.BigToHash(big.NewInt(amount)).Bytes(),
-		TxHash: crypto.Keccak256Hash([]byte(fmt.Sprintf("transfer %d %d", block, index))),
+		TxHash: crypto.Keccak256Hash(fmt.Appendf(nil, "transfer %d %d", block, index)),
 	})
 	c.deltas = append(c.deltas,
 		fakeDelta{block: block, token: token, account: from, amount: big.NewInt(-amount)},
@@ -328,7 +328,7 @@ func (c *FakeEVMChain) header(position uint64) *types.Header {
 		// A block with transactions has a root other than the empty one, as a node refuses to read otherwise.
 		transactions := types.EmptyTxsHash
 		if c.transactions[number] > 0 {
-			transactions = crypto.Keccak256Hash([]byte(fmt.Sprintf("transactions %d %d", number, c.transactions[number])))
+			transactions = crypto.Keccak256Hash(fmt.Appendf(nil, "transactions %d %d", number, c.transactions[number]))
 		}
 		c.headers = append(c.headers, &types.Header{
 			ParentHash: parent, UncleHash: types.EmptyUncleHash,
@@ -352,7 +352,7 @@ func (c *FakeEVMChain) block(position uint64, full bool) map[string]any {
 	}
 	transactions := []any{}
 	for index := range c.transactions[position] {
-		hash := crypto.Keccak256Hash([]byte(fmt.Sprintf("foreign %d %d", position, index)))
+		hash := crypto.Keccak256Hash(fmt.Appendf(nil, "foreign %d %d", position, index))
 		if !full {
 			transactions = append(transactions, hash)
 			continue

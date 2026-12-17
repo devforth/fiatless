@@ -27,18 +27,18 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/devforth/fiatless/application/backend/internal/app"
+	btcaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/bitcoin/address"
 	"github.com/devforth/fiatless/application/backend/internal/builtins"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	bitcoinruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/routes/publicapi"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	bipwallet "github.com/devforth/fiatless/application/backend/internal/wallet"
 	bitcoinwallets "github.com/devforth/fiatless/application/backend/internal/wallets/bitcoin"
-	btcaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/bitcoin/address"
-	bipwallet "github.com/devforth/fiatless/application/backend/pkg/wallet"
 )
 
 // Pages whose run blocks execute, relative to this package; the site's pages join the fixture here.
@@ -427,9 +427,7 @@ func TestDocsExampleComparison(t *testing.T) {
 	}
 	shown := func(key string, value any) map[string]any {
 		page := map[string]any{}
-		for name, sentValue := range sent {
-			page[name] = sentValue
-		}
+		maps.Copy(page, sent)
 		page["id"], page["created_at"], page["secret"] = "9d1c1c0e-2b7a-4b1e-8f3a-5a6b7c8d9e0f", "2026-09-24T10:00:00Z", "whsec_…"
 		if value == nil {
 			delete(page, key)
@@ -665,7 +663,7 @@ func startDocsInstall(t *testing.T) docsInstall {
 	t.Helper()
 	ctx := context.Background()
 	ownerDB := testutil.NewPostgresDB(t)
-	network := constants.GetBitcoinBlockchainID(models.BitcoinSignet)
+	network := chainids.GetBitcoinBlockchainID(models.BitcoinSignet)
 	// The production seeders with the Bitcoin runtime's provisioning values, so pages show a real install.
 	if err := builtins.Seed(ctx, repositories.NewRepositories(ownerDB)); err != nil {
 		t.Fatalf("seed the network catalog: %v", err)
@@ -861,7 +859,7 @@ func docsFormat(text string) string {
 
 func docsCapture(body any, path string) (string, error) {
 	value := body
-	for _, part := range strings.Split(path, ".") {
+	for part := range strings.SplitSeq(path, ".") {
 		switch node := value.(type) {
 		case map[string]any:
 			next, ok := node[part]

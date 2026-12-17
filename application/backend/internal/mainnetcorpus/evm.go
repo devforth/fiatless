@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/client"
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/client"
 )
 
 // What the corpus was recorded from; a replay never dials them. PublicNode answers no trace method, so traced

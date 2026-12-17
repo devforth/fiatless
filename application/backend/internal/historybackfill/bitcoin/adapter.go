@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,8 +16,8 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
-	"github.com/devforth/fiatless/application/backend/pkg/services/esplora"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/services/esplora"
 )
 
 // Prevouts need Bitcoin Core >= 25.0, unpruned over the scan range. An index 404 is a claim about
@@ -264,11 +264,8 @@ func (a *Adapter) consume(
 			next.FloorHeight = transaction.Height
 			next.FloorTxIDs = []string{transaction.TxID}
 		default:
-			for _, seen := range next.FloorTxIDs {
-				if seen == transaction.TxID {
-					duplicate = true
-					break
-				}
+			if slices.Contains(next.FloorTxIDs, transaction.TxID) {
+				duplicate = true
 			}
 			if !duplicate {
 				if len(next.FloorTxIDs) >= maximumFloorTxIDs {
@@ -336,7 +333,7 @@ func (a *Adapter) importHeights(
 	if len(heights) == 0 {
 		return nil, nil, nil
 	}
-	sort.Slice(heights, func(i, j int) bool { return heights[i] < heights[j] })
+	slices.Sort(heights)
 
 	var transactions []canonical.Transaction
 	var blocks []ImportedBlock

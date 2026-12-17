@@ -5,9 +5,9 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	bitcoinruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/depositrecon"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -24,7 +24,7 @@ func TestEveryFamilyComposesTheDepositReconciliation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("provision Ethereum: %v", err)
 		}
-		requireCustodyReader(t, chain, depositrecon.TaskName(constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)))
+		requireCustodyReader(t, chain, depositrecon.TaskName(chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia)))
 	})
 	t.Run("tron", func(t *testing.T) {
 		db := testutil.NewPostgresDB(t)
@@ -34,7 +34,7 @@ func TestEveryFamilyComposesTheDepositReconciliation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("provision Tron: %v", err)
 		}
-		requireCustodyReader(t, chain, depositrecon.TaskName(constants.GetTronBlockchainID(models.TronTestnetNile)))
+		requireCustodyReader(t, chain, depositrecon.TaskName(chainids.GetTronBlockchainID(models.TronTestnetNile)))
 	})
 	t.Run("bitcoin", func(t *testing.T) {
 		db := testutil.NewPostgresDB(t)
@@ -53,7 +53,7 @@ func TestEveryFamilyComposesTheDepositReconciliation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("provision Solana: %v", err)
 		}
-		requireCustodyReader(t, chain, depositrecon.TaskName(constants.GetSolanaBlockchainID(models.SolanaDevnet)))
+		requireCustodyReader(t, chain, depositrecon.TaskName(chainids.GetSolanaBlockchainID(models.SolanaDevnet)))
 	})
 	// Without a payout lane a read-only observer reads the treasury; either way the deposit wallets are read.
 	for _, outbound := range []string{"true", "false"} {
@@ -63,7 +63,7 @@ func TestEveryFamilyComposesTheDepositReconciliation(t *testing.T) {
 			var reads atomic.Int64
 			chain := provisionedXRPLChain(t, db, xrplReserveTestNode(t, &reads),
 				map[string]string{"XRPL_OUTBOUND_ENABLED": outbound})
-			requireCustodyReader(t, chain, depositrecon.TaskName(constants.GetXRPLBlockchainID(models.XRPLTestnet)))
+			requireCustodyReader(t, chain, depositrecon.TaskName(chainids.GetXRPLBlockchainID(models.XRPLTestnet)))
 		})
 	}
 }

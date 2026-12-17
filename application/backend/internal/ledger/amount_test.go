@@ -23,7 +23,6 @@ func TestParseExactAmountCanonicalizes(t *testing.T) {
 	}
 
 	for input, expected := range tests {
-		input, expected := input, expected
 		t.Run(input, func(t *testing.T) {
 			t.Parallel()
 			amount, err := ParseExactAmount(input)
@@ -41,7 +40,6 @@ func TestParseExactAmountRejectsInvalidValues(t *testing.T) {
 	t.Parallel()
 
 	for _, input := range []string{"", " 1", "1 ", ".1", "1.", "1.2.3", "NaN", "Inf", "1e9999"} {
-		input := input
 		t.Run(input, func(t *testing.T) {
 			t.Parallel()
 			if _, err := ParseExactAmount(input); err == nil {
@@ -213,7 +211,6 @@ func TestExactAmountArithmeticScalesEitherOperand(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		test := test
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			left, right := mustParseExactAmount(test.left), mustParseExactAmount(test.right)

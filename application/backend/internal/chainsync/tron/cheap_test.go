@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/tron/client/credits"
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/tron/client/jsonrpc"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/credits"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/jsonrpc"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
-	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
-	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
+	api "github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
+	core "github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 
 	"google.golang.org/protobuf/proto"
 )

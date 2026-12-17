@@ -14,8 +14,8 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/app"
 	"github.com/devforth/fiatless/application/backend/internal/app/chains"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/routes"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -88,7 +88,7 @@ func TestReadinessNamesANetworkTheDatabaseScannedThatNothingHereWatches(t *testi
 	t.Run("a dynamic EVM network pending restart is named only once it has a checkpoint", func(t *testing.T) {
 		ownerDB := testutil.NewPostgresDB(t)
 		// The console stages it under ids derived from its chain id; the restart provisions it.
-		staged := seedNetwork(t, ownerDB, "evm-80009", "EVM", constants.DeriveBlockchainID("evm-80009"))
+		staged := seedNetwork(t, ownerDB, "evm-80009", "EVM", chainids.DeriveBlockchainID("evm-80009"))
 		router, _ := readinessFixture(t, openRuntimeDatabase(t, ownerDB))
 		requireReady(t, router)
 

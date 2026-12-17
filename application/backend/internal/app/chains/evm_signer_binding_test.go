@@ -14,16 +14,15 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/builtins"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/wallet"
 	evm_wallet "github.com/devforth/fiatless/application/backend/internal/wallets/evm"
 	"github.com/devforth/fiatless/application/backend/internal/wallets/walletmgr"
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
-	"github.com/devforth/fiatless/application/backend/pkg/wallet"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -125,10 +124,10 @@ func TestMainnetRefusesAPlaintextBuiltinEVMNodeOnAPublicHost(t *testing.T) {
 	}{
 		{"ETHEREUM_NODE_URL", func(chain *evmChain) {
 			chain.cfg.EthereumMnemonic, chain.cfg.EthereumNodeUrl, chain.cfg.EthereumRPS = mainnetTestMnemonic, public, 1
-		}, (*evmChain).addEthereum, constants.GetEthereumBlockchainID(models.EthereumMainnet)},
+		}, (*evmChain).addEthereum, chainids.GetEthereumBlockchainID(models.EthereumMainnet)},
 		{"BSC_NODE_URL", func(chain *evmChain) {
 			chain.cfg.BSCMnemonic, chain.cfg.BSCNodeUrl, chain.cfg.BSCRPS = mainnetTestMnemonic, public, 1
-		}, (*evmChain).addBSC, constants.GetBSCBlockchainID(models.BSCMainnet)},
+		}, (*evmChain).addBSC, chainids.GetBSCBlockchainID(models.BSCMainnet)},
 	} {
 		chain := &evmChain{cfg: evmConfig{Mode: config.ModeMainnet}}
 		network.configure(chain)
@@ -174,7 +173,7 @@ func TestBuiltinWrongChainNodeFailsBeforeCustodyMutation(t *testing.T) {
 		refusal string
 	}{
 		{
-			name: "ethereum", blockchainID: constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia),
+			name: "ethereum", blockchainID: chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia),
 			configure: func(chain *evmChain) {
 				chain.cfg.EthereumMnemonic = dynamicTestMnemonic
 				chain.cfg.EthereumNodeUrl = server.URL
@@ -185,7 +184,7 @@ func TestBuiltinWrongChainNodeFailsBeforeCustodyMutation(t *testing.T) {
 				"11155111 and recreate the api with the new environment",
 		},
 		{
-			name: "bsc", blockchainID: constants.GetBSCBlockchainID(models.BSCTestnet),
+			name: "bsc", blockchainID: chainids.GetBSCBlockchainID(models.BSCTestnet),
 			configure: func(chain *evmChain) {
 				chain.cfg.BSCMnemonic = dynamicTestMnemonic
 				chain.cfg.BSCNodeUrl = server.URL
@@ -243,8 +242,8 @@ func TestBuiltinWrongChainNodeFailsBeforeCustodyMutation(t *testing.T) {
 // writes no custody root, while the other network binds its own treasury at its first start.
 func TestAnotherSeedsTreasuryHaltsOnlyItsNetwork(t *testing.T) {
 	t.Parallel()
-	ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
-	bsc := constants.GetBSCBlockchainID(models.BSCMainnet)
+	ethereum := chainids.GetEthereumBlockchainID(models.EthereumMainnet)
+	bsc := chainids.GetBSCBlockchainID(models.BSCMainnet)
 	for _, halted := range []struct {
 		id               uuid.UUID
 		chainID          int64
@@ -334,8 +333,8 @@ func TestBuiltinSignerBindingExactReplayUsesStableProfiles(t *testing.T) {
 		blockchainID uuid.UUID
 		profile      string
 	}{
-		{name: "ethereum", blockchainID: constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia), profile: ethereumEnvSignerProfile},
-		{name: "bsc", blockchainID: constants.GetBSCBlockchainID(models.BSCTestnet), profile: bscEnvSignerProfile},
+		{name: "ethereum", blockchainID: chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia), profile: ethereumEnvSignerProfile},
+		{name: "bsc", blockchainID: chainids.GetBSCBlockchainID(models.BSCTestnet), profile: bscEnvSignerProfile},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -353,7 +352,7 @@ func TestBuiltinSignerBindingExactReplayUsesStableProfiles(t *testing.T) {
 				t.Fatalf("load signer binding: %v", err)
 			}
 			if binding.SignerProfile != test.profile || binding.DerivationScheme != "bip44" ||
-				binding.CoinType != int64(utils.EthereumCoinType) || binding.MainAddress != address ||
+				binding.CoinType != int64(wallet.EthereumCoinType) || binding.MainAddress != address ||
 				binding.MainDerivationPath != path {
 				t.Fatalf("unexpected built-in signer binding: %+v", binding)
 			}
@@ -374,7 +373,7 @@ func TestTheFirstStartBindsTheBuiltinTreasuryItsSeedDerives(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
-	blockchainID := constants.GetEthereumBlockchainID(models.EthereumMainnet)
+	blockchainID := chainids.GetEthereumBlockchainID(models.EthereumMainnet)
 	address, path := deriveBuiltinBindingIdentity(t, blockchainID, "")
 
 	if err := admitBuiltinEVMSignerBinding(
@@ -417,12 +416,12 @@ func TestBuiltinSignerBindingRejectsCustodyDrift(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
 			seedBuiltinBindingNetworks(t, db)
-			blockchainID := constants.GetBSCBlockchainID(models.BSCMainnet)
+			blockchainID := chainids.GetBSCBlockchainID(models.BSCMainnet)
 			address, path := deriveBuiltinBindingIdentity(t, blockchainID, "")
 			now := time.Now().UTC()
 			binding := models.ChainSignerBinding{
 				BlockchainID: blockchainID, SignerProfile: bscEnvSignerProfile,
-				DerivationScheme: "bip44", CoinType: int64(utils.EthereumCoinType),
+				DerivationScheme: "bip44", CoinType: int64(wallet.EthereumCoinType),
 				MainAddress: address, MainDerivationPath: path,
 				ActivatedAt: now, CreatedBy: "test", ChangeReason: "drift test", CreatedAt: now,
 			}
@@ -459,7 +458,7 @@ func TestAPostLaunchSecretMistakeNamesItsSettingAndTheBoundTreasury(t *testing.T
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
-	ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
+	ethereum := chainids.GetEthereumBlockchainID(models.EthereumMainnet)
 	const reviewed = "reviewed-passphrase"
 	bound, path := deriveBuiltinBindingIdentity(t, ethereum, reviewed)
 	seedBuiltinEVMSignerBinding(t, db, ethereum, ethereumEnvSignerProfile, bound, path)
@@ -528,7 +527,7 @@ func TestBuiltinSignerBindingConcurrentAdmissionIsIdempotent(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
-	blockchainID := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
+	blockchainID := chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
 	address, path := deriveBuiltinBindingIdentity(t, blockchainID, "")
 
 	const workers = 4
@@ -584,18 +583,18 @@ func newBuiltinChainIDRPCServer(t *testing.T, chainID int64) *httptest.Server {
 func deriveBuiltinBindingIdentity(t *testing.T, blockchainID uuid.UUID, passphrase string) (string, string) {
 	t.Helper()
 	generator := wallet.NewBIP44KeyGenerator(builtinTestMnemonic(blockchainID), passphrase)
-	manager := evm_wallet.NewWalletManager(generator, nil, blockchainID, utils.EthereumCoinType)
+	manager := evm_wallet.NewWalletManager(generator, nil, blockchainID, wallet.EthereumCoinType)
 	mainWallet, err := manager.GetMainWallet()
 	if err != nil {
 		t.Fatalf("derive built-in signer identity: %v", err)
 	}
-	return mainWallet.GetAddress().String(), generator.GetDerivationPath(utils.EthereumCoinType, 0, 0, 0)
+	return mainWallet.GetAddress().String(), generator.GetDerivationPath(wallet.EthereumCoinType, 0, 0, 0)
 }
 
 // Mainnet refuses the published test phrases, so a mainnet network derives from mainnetTestMnemonic.
 func builtinTestMnemonic(blockchainID uuid.UUID) string {
-	if blockchainID == constants.GetEthereumBlockchainID(models.EthereumMainnet) ||
-		blockchainID == constants.GetBSCBlockchainID(models.BSCMainnet) {
+	if blockchainID == chainids.GetEthereumBlockchainID(models.EthereumMainnet) ||
+		blockchainID == chainids.GetBSCBlockchainID(models.BSCMainnet) {
 		return mainnetTestMnemonic
 	}
 	return dynamicTestMnemonic
@@ -719,9 +718,9 @@ func bindingFixture(blockchainID uuid.UUID, profile, address string) preparedDyn
 func seedDynamicBindingNetwork(t *testing.T, db *gorm.DB, chainID int64) uuid.UUID {
 	t.Helper()
 	code := "evm-" + strconv.FormatInt(chainID, 10)
-	coinID := constants.DeriveCoinID(code + "-native")
-	logicalID := constants.DeriveChainID(code)
-	blockchainID := constants.DeriveBlockchainID(code)
+	coinID := chainids.DeriveCoinID(code + "-native")
+	logicalID := chainids.DeriveChainID(code)
+	blockchainID := chainids.DeriveBlockchainID(code)
 	if err := db.Omit(clause.Associations).Create(&models.Coin{
 		ID: coinID, Code: code + "-native", Name: code, Symbol: "T",
 	}).Error; err != nil {

@@ -119,7 +119,6 @@ func TestConcurrentManagersBootstrapOneIdentityAndAllocateDistinctWallets(t *tes
 	start := make(chan struct{})
 	initErrors := make(chan error, 2)
 	for _, manager := range []*core.Manager[*derivedWallet]{managerA, managerB} {
-		manager := manager
 		go func() {
 			<-start
 			initErrors <- manager.Init()
@@ -155,7 +154,6 @@ func TestConcurrentManagersBootstrapOneIdentityAndAllocateDistinctWallets(t *tes
 	allocations := make(chan allocationResult, 2)
 	start = make(chan struct{})
 	for i, manager := range []*core.Manager[*derivedWallet]{managerA, managerB} {
-		i, manager := i, manager
 		go func() {
 			<-start
 			wallet, err := createWallet(db, manager, commandIDs[i])
@@ -262,7 +260,6 @@ func TestBlockchainScopedMetadataAndWalletLookupWithCollidingAddresses(t *testin
 			DerivationPath:  "m/bootstrap-test/2",
 		},
 	} {
-		wallet := wallet
 		if err := db.Omit(clause.Associations).Create(&wallet).Error; err != nil {
 			t.Fatalf("seed colliding wallet for metadata %s: %v", wallet.MetaID, err)
 		}

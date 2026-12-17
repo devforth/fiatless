@@ -9,11 +9,12 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/devforth/fiatless/application/backend/internal/applog"
+	solana_client "github.com/devforth/fiatless/application/backend/internal/blockchains/solana/client"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
 	solanaruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/solana/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/depositrecon"
 	depositreaders "github.com/devforth/fiatless/application/backend/internal/depositrecon/readers"
 	historysolana "github.com/devforth/fiatless/application/backend/internal/historybackfill/solana"
@@ -26,10 +27,8 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/tokenmeta"
 	solanatokenmeta "github.com/devforth/fiatless/application/backend/internal/tokenmeta/solana"
 	"github.com/devforth/fiatless/application/backend/internal/treasuryreaders"
+	"github.com/devforth/fiatless/application/backend/internal/wallet"
 	"github.com/devforth/fiatless/application/backend/internal/wallets/solana"
-	solana_client "github.com/devforth/fiatless/application/backend/pkg/blockchains/solana/client"
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
-	"github.com/devforth/fiatless/application/backend/pkg/wallet"
 	"gorm.io/gorm"
 )
 
@@ -98,7 +97,7 @@ func (c *solanaChain) Provision(ctx context.Context) error {
 	}
 	bundle, err := solanaruntime.New(
 		c.deps.DB, solana_client.NewRPC(c.nodeURL(), c.cfg.RPS), solanaruntime.Network{
-			BlockchainID:     constants.GetSolanaBlockchainID(c.network()),
+			BlockchainID:     chainids.GetSolanaBlockchainID(c.network()),
 			Reference:        c.canonicalReference(),
 			Signer:           signer,
 			HistoryDiscovery: discovery, HistoryBlocks: blocks, Freshness: freshness,
@@ -279,7 +278,7 @@ func (c *solanaChain) ApplyProcessMode(mode config.Mode) error {
 }
 
 func (c *solanaChain) BlockchainIDs() []uuid.UUID {
-	return []uuid.UUID{constants.GetSolanaBlockchainID(c.network())}
+	return []uuid.UUID{chainids.GetSolanaBlockchainID(c.network())}
 }
 
 func (c *solanaChain) Init(d Deps) (bool, error) {
@@ -302,7 +301,7 @@ func (c *solanaChain) Init(d Deps) (bool, error) {
 	}
 	// Before the custody root: a seed that derives another treasury must not write a second one.
 	c.halt, err = treasuryHalt(d.Context, d.DB, solanaruntime.Namespace+":"+c.canonicalReference(),
-		constants.GetSolanaBlockchainID(c.network()), signer, c.seed())
+		chainids.GetSolanaBlockchainID(c.network()), signer, c.seed())
 	if err != nil {
 		return false, err
 	}
@@ -315,7 +314,7 @@ func (c *solanaChain) Init(d Deps) (bool, error) {
 }
 
 func (c *solanaChain) DepositAddressSources() (map[uuid.UUID]repositories.DepositAddressSource, error) {
-	networkID := constants.GetSolanaBlockchainID(c.network())
+	networkID := chainids.GetSolanaBlockchainID(c.network())
 	return map[uuid.UUID]repositories.DepositAddressSource{networkID: {
 		AddressType: "solana_base58",
 		Create: func(ctx context.Context, tx *gorm.DB, id uuid.UUID) (string, error) {
@@ -381,7 +380,7 @@ func (c *solanaChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapab
 	if c.bundle == nil {
 		return nil
 	}
-	networkID := constants.GetSolanaBlockchainID(c.network())
+	networkID := chainids.GetSolanaBlockchainID(c.network())
 	return []repositories.RuntimeAssetCapability{
 		{
 			NetworkID:         networkID,
@@ -422,7 +421,7 @@ func (c *solanaChain) TokenDescribers() map[uuid.UUID]tokenmeta.Describer {
 		return nil
 	}
 	return map[uuid.UUID]tokenmeta.Describer{
-		constants.GetSolanaBlockchainID(c.network()): solanatokenmeta.NewSPLDescriber(
+		chainids.GetSolanaBlockchainID(c.network()): solanatokenmeta.NewSPLDescriber(
 			solana_client.NewRPC(c.nodeURL(), c.cfg.RPS)),
 	}
 }
@@ -461,7 +460,7 @@ func (c *solanaChain) signerBinding() (*provisioning.SignerBinding, error) {
 	return &provisioning.SignerBinding{
 		Profile:            localSignerProfile,
 		DerivationScheme:   "bip44",
-		CoinType:           utils.SolanaCoinType,
+		CoinType:           wallet.SolanaCoinType,
 		MainAddress:        mainWallet.GetAddress().String(),
 		MainDerivationPath: c.manager.MainDerivationPath(),
 		ChangeReason:       "initial Solana custody binding",

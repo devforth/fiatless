@@ -75,7 +75,7 @@ func canonicalTracePath(path string) (string, error) {
 	if path == "" || path != strings.TrimSpace(path) {
 		return "", errors.New("trace path is required")
 	}
-	for _, part := range strings.Split(path, "_") {
+	for part := range strings.SplitSeq(path, "_") {
 		if part == "" || (len(part) > 1 && part[0] == '0') {
 			return "", errors.New("trace path must contain canonical unsigned decimal indexes")
 		}

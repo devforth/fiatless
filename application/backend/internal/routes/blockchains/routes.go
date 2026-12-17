@@ -14,16 +14,16 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/apiauth"
 	"github.com/devforth/fiatless/application/backend/internal/apperr"
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/client"
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/evm/chainsource"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	evmprovisioning "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/jsonresponse"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/routes"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/client"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/evm/chainsource"
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
 
 	"gorm.io/datatypes"
 )
@@ -66,7 +66,7 @@ func (h *Handler) GetAvailableEVMChains(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		return apperr.E(apperr.Internal, "could not list available chains", err)
 	}
-	return utils.RespondWithJSON(w, http.StatusOK, GetAvailableEVMChainsResponse{Chains: chains})
+	return jsonresponse.RespondWithJSON(w, http.StatusOK, GetAvailableEVMChainsResponse{Chains: chains})
 }
 
 // Takes profile references, never secret values; the network loads only at the next restart.
@@ -111,7 +111,7 @@ func (h *Handler) CreateEVMChain(w http.ResponseWriter, r *http.Request) error {
 		}
 		return apperr.E(apperr.Internal, "Failed to stage dynamic EVM configuration", err)
 	}
-	return utils.RespondWithJSON(w, http.StatusAccepted, CreateEVMChainResponse{
+	return jsonresponse.RespondWithJSON(w, http.StatusAccepted, CreateEVMChainResponse{
 		ID: prepared.Blockchain.ID.String(), Status: "pending_restart", ConfigDigest: prepared.Digest,
 	})
 }
@@ -186,9 +186,9 @@ func prepareDynamicEVMCreate(
 
 	chainCode := fmt.Sprintf("evm-%d", req.ChainID)
 	nativeCoinCode := chainCode + "-native"
-	nativeCoinID := constants.DeriveCoinID(nativeCoinCode)
-	chainID := constants.DeriveChainID(chainCode)
-	blockchainID := constants.DeriveBlockchainID(chainCode)
+	nativeCoinID := chainids.DeriveCoinID(nativeCoinCode)
+	chainID := chainids.DeriveChainID(chainCode)
+	blockchainID := chainids.DeriveBlockchainID(chainCode)
 	coin := models.Coin{
 		ID: nativeCoinID, Code: nativeCoinCode, Name: req.NativeName,
 		Symbol: req.NativeSymbol,
@@ -202,9 +202,7 @@ func prepareDynamicEVMCreate(
 		Network: "EVM", ExplorerURL: explorerURL, Meta: &metadata,
 	}
 	return dynamicEVMCreate{
-		DynamicNetwork: evmprovisioning.DynamicNetwork{
-			Coin: coin, Chain: chain, Blockchain: blockchain, Fees: fees, Digest: digest,
-		},
+		Coin: coin, Chain: chain, Blockchain: blockchain, Fees: fees, Digest: digest,
 		node: resolved.Node,
 	}, nil
 }

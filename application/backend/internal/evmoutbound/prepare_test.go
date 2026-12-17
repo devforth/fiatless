@@ -108,11 +108,9 @@ func seedPreparationNetwork(t *testing.T, db *gorm.DB, reference string) prepara
 		t.Fatalf("create EVM preparation store: %v", err)
 	}
 	return preparationFixture{
-		storeFixture: storeFixture{
-			db: db, store: store, blockchainID: blockchainID,
-			nativeAssetID: nativeAssetID, tokenAssetID: tokenAssetID,
-			runtimeActive: now.Add(-time.Minute), signerActive: now.Add(-time.Minute),
-		},
+		db: db, store: store, blockchainID: blockchainID,
+		nativeAssetID: nativeAssetID, tokenAssetID: tokenAssetID,
+		runtimeActive: now.Add(-time.Minute), signerActive: now.Add(-time.Minute),
 		signerAddress: signerAddress,
 	}
 }

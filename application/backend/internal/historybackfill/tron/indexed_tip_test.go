@@ -147,7 +147,7 @@ func TestAWalletWithAFloorWaitsForTronscansTip(t *testing.T) {
 	job.HistoryFloorPosition = &floor
 
 	refusals := 0
-	for call := 0; call < 10; call++ {
+	for range 10 {
 		page, err := adapter.FetchPage(ctx, job)
 		if err != nil {
 			requireIndexBehindRefusal(t, page, err)
@@ -265,7 +265,7 @@ func TestAFlooredDepositWalletImportsWhatTronscanIndexedLate(t *testing.T) {
 	config.RetryBaseDelay, config.RetryMaximumDelay = time.Millisecond, time.Millisecond
 	worker := newTronWorker(t, db, networkID, assetID, index, blocks, loader, config)
 	var deposit models.DepositWallet
-	for cycle := 0; cycle < 50; cycle++ {
+	for cycle := range 50 {
 		if _, err := worker.RunOnce(context.Background()); err != nil {
 			t.Fatalf("history cycle %d: %v", cycle, err)
 		}

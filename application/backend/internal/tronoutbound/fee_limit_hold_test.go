@@ -157,13 +157,11 @@ func TestReplicasHoldingATokenAtOnceWriteOneRowAndNoPayout(t *testing.T) {
 	var wg sync.WaitGroup
 	errs := make([]error, 2)
 	for replica, payout := range []uuid.UUID{token.withdrawalID, locked} {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			errs[replica] = store.holdBackOverTheFeeLimit(ctx, Lease{
 				WithdrawalID: payout, BlockchainID: f.blockchainID, ChainAssetID: token.assetID,
 			})
-		}()
+		})
 	}
 	wg.Wait()
 	if errs[0] != nil || errs[1] != nil {

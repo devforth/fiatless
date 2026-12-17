@@ -294,15 +294,13 @@ func TestExistingWalletEnrollmentConcurrentReplicasCreateOneGeneration(t *testin
 	responses := make(chan response, 2)
 	var wg sync.WaitGroup
 	for range 2 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			<-start
 			result, err := enqueuer.EnqueueExistingWallets(
 				context.Background(), fixture.db, []uuid.UUID{fixture.blockchainID}, 1,
 			)
 			responses <- response{result: result, err: err}
-		}()
+		})
 	}
 	close(start)
 	wg.Wait()

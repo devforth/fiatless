@@ -3,6 +3,7 @@ package chains
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -15,10 +16,10 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/devforth/fiatless/application/backend/internal/assets"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	xrplassets "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl/runtimeassets"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
@@ -52,9 +53,7 @@ func loadXRPLChain(
 		"XRPL_NODE_URL":         nodeURL,
 		"XRPL_OUTBOUND_ENABLED": "true",
 	}
-	for name, value := range overrides {
-		environment[name] = value
-	}
+	maps.Copy(environment, overrides)
 	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
 		Target: chain.Config(), Lookuper: envconfig.MapLookuper(environment),
 	}); err != nil {
@@ -193,7 +192,7 @@ func TestPublicCapabilityIsAssetExactAndAListingNeedsNoRestart(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	nodeURL := xrplSweepTestNode(t)
-	networkID := constants.GetXRPLBlockchainID(models.XRPLTestnet)
+	networkID := chainids.GetXRPLBlockchainID(models.XRPLTestnet)
 
 	chain := provisionedXRPLChain(t, db, nodeURL, nil)
 	issuedCapability := capabilityFor(t, chain, models.AssetStandardXRPLIssued)
@@ -271,7 +270,7 @@ func TestAnAdmissionDuringStartupLetsTheStartupFinish(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
-	networkID := constants.GetXRPLBlockchainID(models.XRPLTestnet)
+	networkID := chainids.GetXRPLBlockchainID(models.XRPLTestnet)
 
 	// Admission needs a revision to supersede, so the race needs a deployment that already ran once.
 	provisionedXRPLChain(t, db, xrplSweepTestNode(t), nil)

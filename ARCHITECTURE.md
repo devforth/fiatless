@@ -25,12 +25,12 @@ chain.
 | Area | Packages |
 |---|---|
 | HTTP | `internal/server` (router, `/readyz`, `/metrics`), `internal/routes/publicapi` (the merchant API), the other `internal/routes/*` (the console's operator routes), `internal/apiauth`, `internal/apperr` |
-| Reading chains | `internal/chainsync/scan` (the chain-neutral live lane), `internal/chainsync/<family>` (each family's decoder and runtime), `internal/chainsync/canonical` (stores events and effects), `internal/chainsync/provisioning`, the node clients in `pkg/blockchains/*` and `pkg/services/*` |
+| Reading chains | `internal/chainsync/scan` (the chain-neutral live lane), `internal/chainsync/<family>` (each family's decoder and runtime), `internal/chainsync/canonical` (stores events and effects), `internal/chainsync/provisioning`, the node clients in `internal/blockchains/*` and `internal/services/*` |
 | History | `internal/historybackfill` and one package per family under it |
 | Confirmations and the ledger | `internal/confirmationworker`, `internal/confirmations`, `internal/ledger` |
 | Checks against the chain | `internal/depositrecon`, `internal/treasurycustody`, `internal/treasuryreaders` |
 | Payouts and sweeps | `internal/outbound` (the lane core), `internal/evmoutbound`, `internal/tronoutbound`, `internal/bitcoinoutbound`, `internal/solanaoutbound`, `internal/xrploutbound`, `internal/bitcoinutxo`, `internal/sweeps` (policies, pricing, the planner), `internal/withdrawaldestination`, `internal/quarantine` |
-| Keys | `internal/wallets/*`, `pkg/wallet`, `pkg/utils` (BIP-32, SLIP-0010) |
+| Keys | `internal/wallets/*`, `internal/wallet` (BIP-32, BIP-39, SLIP-0010) |
 | Webhooks | `internal/webhooks` (the outbox and signed deliveries), `internal/webhooks/destination` |
 | Operators | `internal/ops` |
 | Prices | `internal/rates` (USD reference prices, never a payment quote) |

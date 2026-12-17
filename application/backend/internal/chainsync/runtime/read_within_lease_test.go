@@ -66,7 +66,7 @@ func composeLeasedStub(
 	t *testing.T, source slowSource, drain time.Duration, prefetch int, lease time.Duration, slowerThanLease string,
 ) (*chainruntime.Bundle[stubObservation], *gorm.DB, uuid.UUID) {
 	t.Helper()
-	return composeSourced(t, scan.Envelopes[stubObservation](source), stubDecoder{}, drain, prefetch, lease,
+	return composeSourced(t, scan.Envelopes(source), stubDecoder{}, drain, prefetch, lease,
 		slowerThanLease)
 }
 

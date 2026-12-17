@@ -54,7 +54,7 @@ func asRuntime(
 
 func cycle(t *testing.T, worker *Worker, cycles int) {
 	t.Helper()
-	for index := 0; index < cycles; index++ {
+	for index := range cycles {
 		if err := worker.ProcessNext(t.Context()); err != nil {
 			t.Fatalf("cycle %d: %v", index, err)
 		}
@@ -433,7 +433,7 @@ func TestATreasuryTheEVMNodeCannotReadWaitsWithoutSpendingAnAttempt(t *testing.T
 		nativeErr: errors.New("429 Too Many Requests")}
 	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
 		// More cycles than max_attempts.
-		for index := 0; index < 12; index++ {
+		for index := range 12 {
 			err := worker.ProcessNext(t.Context())
 			if err == nil || !strings.Contains(err.Error(), "429 Too Many Requests") {
 				t.Fatalf("cycle %d = %v, want the node's error", index, err)
@@ -463,7 +463,7 @@ func TestATokenTheEVMNodeCannotReadHoldsBackOnlyItsOwnPayouts(t *testing.T) {
 	node := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000),
 		tokenErr: errors.New("execution reverted")}
 	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
-		for index := 0; index < 2; index++ {
+		for index := range 2 {
 			err := worker.ProcessNext(t.Context())
 			if err == nil || !strings.Contains(err.Error(), "execution reverted") {
 				t.Fatalf("cycle %d = %v, want the token read's error", index, err)

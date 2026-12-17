@@ -29,6 +29,9 @@ func modulePath(t *testing.T, backend string) string {
 			return strings.TrimSpace(module)
 		}
 	}
+	if err := lines.Err(); err != nil {
+		t.Fatal(err)
+	}
 	t.Fatal("go.mod declares no module")
 	return ""
 }
@@ -106,14 +109,13 @@ func TestEveryPackageCommentSaysWhatThePackageIs(t *testing.T) {
 	}
 }
 
-// A stale module path fails silently: depguard's rule matches nothing, every package weighs 30 s in the shards.
+// A stale module path fails silently: every package weighs 30 s in the shards.
 func TestEveryToolNamesTheModulePathGoModDeclares(t *testing.T) {
 	backend := filepath.Dir(testutil.MigrationsDir(t))
 	module := modulePath(t, backend)
 	for file, wants := range map[string][]string{
-		"gen-proto.sh": {"\nMODULE=" + module + "\n", "\nCORE=$MODULE/pkg/proto/tron/core\n",
-			"\nAPI=$MODULE/pkg/proto/tron/api\n", `--go_opt=module="$MODULE"`, `--go-grpc_opt=module="$MODULE"`},
-		".golangci.yml": {`- pkg: "` + module + `/internal/"`},
+		"gen-proto.sh": {"\nMODULE=" + module + "\n", "\nCORE=$MODULE/internal/proto/tron/core\n",
+			"\nAPI=$MODULE/internal/proto/tron/api\n", `--go_opt=module="$MODULE"`, `--go-grpc_opt=module="$MODULE"`},
 	} {
 		body, err := os.ReadFile(filepath.Join(backend, file))
 		if err != nil {
@@ -130,7 +132,7 @@ func TestEveryToolNamesTheModulePathGoModDeclares(t *testing.T) {
 		t.Fatal(err)
 	}
 	listed := 0
-	for _, line := range strings.Split(strings.TrimSpace(string(weights)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(string(weights)), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) != 2 || (fields[1] != module && !strings.HasPrefix(fields[1], module+"/")) {
 			t.Errorf("test-weights.txt line %q names no package of %s", line, module)
@@ -161,7 +163,7 @@ var (
 		`NewKeyFromMnemonic|NewKeyFromMasterKey|NewSlip10Master)\(`)
 )
 
-// HTTP handlers parse, call one step and answer: no route derives a key, and constants seeds nothing.
+// HTTP handlers parse, call one step and answer: no route derives a key, and chainids seeds nothing.
 func TestRoutesLeaveSQLAndKeysToTheStepsTheyCall(t *testing.T) {
 	backend := filepath.Dir(testutil.MigrationsDir(t))
 	module := modulePath(t, backend)
@@ -187,7 +189,7 @@ func TestRoutesLeaveSQLAndKeysToTheStepsTheyCall(t *testing.T) {
 				continue
 			}
 			found[relative] += len(databaseCall.FindAllString(line, -1))
-			if keyDerivation.MatchString(line) || strings.Contains(line, `"`+module+`/pkg/wallet"`) {
+			if keyDerivation.MatchString(line) || strings.Contains(line, `"`+module+`/internal/wallet"`) {
 				t.Errorf("%s:%d derives a key: custody checks belong in provisioning", relative, number+1)
 			}
 		}
@@ -219,9 +221,9 @@ func TestRoutesLeaveSQLAndKeysToTheStepsTheyCall(t *testing.T) {
 			"that runs its SQL:\n%s", strings.Join(drift, "\n"))
 	}
 
-	seeds, err := filepath.Glob(filepath.Join(backend, "internal", "constants", "*.go"))
+	seeds, err := filepath.Glob(filepath.Join(backend, "internal", "chainids", "*.go"))
 	if err != nil || len(seeds) < 3 {
-		t.Fatalf("read internal/constants: %d files, %v", len(seeds), err)
+		t.Fatalf("read internal/chainids: %d files, %v", len(seeds), err)
 	}
 	for _, path := range seeds {
 		body, err := os.ReadFile(path)
@@ -230,7 +232,7 @@ func TestRoutesLeaveSQLAndKeysToTheStepsTheyCall(t *testing.T) {
 		}
 		for _, database := range []string{`"gorm.io/gorm"`, `"` + module + `/internal/repositories"`} {
 			if !strings.HasSuffix(path, "_test.go") && strings.Contains(string(body), database) {
-				t.Errorf("internal/constants/%s imports %s: constants holds values, internal/builtins writes them",
+				t.Errorf("internal/chainids/%s imports %s: chainids holds values, internal/builtins writes them",
 					filepath.Base(path), database)
 			}
 		}

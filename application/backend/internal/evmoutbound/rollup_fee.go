@@ -97,7 +97,7 @@ func widestSignedTransfer(policy NetworkPolicy) ([]byte, error) {
 func incompressible(label string, size int) []byte {
 	out := make([]byte, 0, size+sha256.Size)
 	for block := 0; len(out) < size; block++ {
-		sum := sha256.Sum256([]byte(fmt.Sprintf("fiatless:rollup-fee-probe:%s:%d", label, block)))
+		sum := sha256.Sum256(fmt.Appendf(nil, "fiatless:rollup-fee-probe:%s:%d", label, block))
 		out = append(out, sum[:]...)
 	}
 	out = out[:size]

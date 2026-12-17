@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/wallet"
 	evmruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/wallet"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
@@ -144,7 +144,7 @@ func (n *evmForkNode) forkFrom(position, head uint64) {
 
 func drainTo(t *testing.T, db *gorm.DB, bundle *evmruntime.Bundle, blockchainID uuid.UUID, next int64) {
 	t.Helper()
-	for round := 0; round < 40; round++ {
+	for range 40 {
 		drainLiveAndConfirm(t, bundle.Tasks(), "evm", 1)
 		var cursor int64
 		if err := db.Raw(`SELECT next_position FROM chain_sync_checkpoints WHERE blockchain_id = ?
@@ -289,8 +289,8 @@ func seedConsumedNonceLane(t *testing.T) consumedNonceLane {
 		t.Fatal(err)
 	}
 	lane := consumedNonceLane{db: db, node: node, blockchainID: blockchainID, withdrawalID: withdrawalID,
-		signer: signer, payoutNode: &payoutForkNode{fork: node, treasury: treasury}, payoutHash: prepared.TxHash}
-	lane.payoutTx = new(types.Transaction)
+		signer: signer, payoutNode: &payoutForkNode{fork: node, treasury: treasury}, payoutHash: prepared.TxHash,
+		payoutTx: new(types.Transaction)}
 	if err := lane.payoutTx.UnmarshalBinary(prepared.SignedTransactionBytes()); err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +324,7 @@ func (lane consumedNonceLane) runLanes(t *testing.T, reorgDepth uint64, ticks in
 	t.Helper()
 	testutil.WithPostgresRole(t, lane.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		worker := payoutWorker(t, runtime, lane.blockchainID, lane.payoutNode, lane.signer, reorgDepth)
-		for tick := 0; tick < ticks; tick++ {
+		for tick := range ticks {
 			for name, run := range map[string]func(context.Context) error{
 				"reconcile": worker.ReconcileNext, "settle": worker.SettleNext, "recover": worker.RecoverExpired,
 			} {

@@ -197,7 +197,7 @@ func (b *Bundle[O]) Provision(ctx context.Context) error {
 	if named, ok := b.spec.Source.(foregroundBudgeted); ok {
 		budget, refusal = named.ForegroundBudget()
 	}
-	scanner, err := scan.NewScanner[O](b.db, headMarked[O]{b.spec.Source}, assets.Decoder, b.writer, scan.Config{
+	scanner, err := scan.NewScanner(b.db, headMarked[O]{b.spec.Source}, assets.Decoder, b.writer, scan.Config{
 		Stream:       b.spec.Stream,
 		BlockchainID: b.network.BlockchainID, AllowlistRevision: assets.Revision,
 		Owner: b.config.Owner, Provider: b.spec.Provider,

@@ -252,7 +252,6 @@ func TestChainBlocksRetainReorgCandidatesAndOneCanonicalPosition(t *testing.T) {
 			Status: models.ChainBlockStatusCanonical, Metadata: datatypes.JSON([]byte(`{}`)),
 		},
 	} {
-		block := block
 		if err := db.Omit(clause.Associations).Create(&block).Error; err != nil {
 			t.Fatalf("create reorg block %s: %v", *block.BlockHash, err)
 		}

@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainhash"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/solanaoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/devforth/fiatless/application/backend/internal/tronoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/xrploutbound"
-	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
@@ -375,8 +375,8 @@ type plannerEVMNode struct {
 }
 
 func newPlannerEVMNode(treasury string) *plannerEVMNode {
-	return &plannerEVMNode{fakeEVMNode: fakeEVMNode{chainID: 11155111, gasPrice: 20, nativeGas: 21_000,
-		tokenGas: 50_000, newHolderGas: 65_000}, native: map[common.Address]*big.Int{},
+	return &plannerEVMNode{chainID: 11155111, gasPrice: 20, nativeGas: 21_000,
+		tokenGas: 50_000, newHolderGas: 65_000, native: map[common.Address]*big.Int{},
 		tokens: map[common.Address]*big.Int{}, treasury: common.HexToAddress(treasury), code: map[common.Address]bool{}}
 }
 

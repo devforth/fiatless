@@ -22,7 +22,7 @@ import (
 func TestAWalletsNetworkAndReferenceReplayItsCreate(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "ethereum", new(18), ledger.AmountModelAtomicInteger)
 	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	ctx := context.Background()
 	create := func(external string, all bool, assets ...uuid.UUID) (repositories.StoredCommandResponse, error) {
@@ -104,7 +104,7 @@ func TestAWalletsNetworkAndReferenceReplayItsCreate(t *testing.T) {
 func TestACreateThatLostAReferenceRaceAnswersTheWinnersAddress(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	ctx := context.Background()
 	params := repositories.CreateDepositWalletParams{NetworkID: fixture.NetworkID, ExternalID: "order-race",
 		AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "key"}

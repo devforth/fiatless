@@ -7,8 +7,8 @@ import (
 	"encoding/hex"
 	"testing"
 
-	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
-	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
+	api "github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
+	core "github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 
 	"google.golang.org/protobuf/proto"
 )

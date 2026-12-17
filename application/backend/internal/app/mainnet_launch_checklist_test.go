@@ -22,9 +22,9 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/app"
 	"github.com/devforth/fiatless/application/backend/internal/app/chains"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	chainprovisioning "github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
@@ -32,10 +32,9 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/sweeps"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/devforth/fiatless/application/backend/internal/tokenmeta"
+	"github.com/devforth/fiatless/application/backend/internal/wallet"
 	evm_wallet "github.com/devforth/fiatless/application/backend/internal/wallets/evm"
 	"github.com/devforth/fiatless/application/backend/internal/wallets/tron"
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
-	"github.com/devforth/fiatless/application/backend/pkg/wallet"
 )
 
 const checklistAPIKey = "launch-checklist-api-key"
@@ -45,9 +44,9 @@ const checklistAPIKey = "launch-checklist-api-key"
 func TestTheMainnetLaunchChecklistBringsTheLaunchNetworksUp(t *testing.T) {
 	doc := readLaunchChecklist(t)
 	admin := testutil.NewPostgresDB(t)
-	ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
-	bsc := constants.GetBSCBlockchainID(models.BSCMainnet)
-	tronID := constants.GetTronBlockchainID(models.TronMainnet)
+	ethereum := chainids.GetEthereumBlockchainID(models.EthereumMainnet)
+	bsc := chainids.GetBSCBlockchainID(models.BSCMainnet)
+	tronID := chainids.GetTronBlockchainID(models.TronMainnet)
 	launch := []uuid.UUID{tronID, ethereum, bsc}
 
 	// What the mainnet contracts answered on 2026-10-13, so a wrong number in the table fails here.
@@ -212,7 +211,7 @@ func (doc launchChecklist) block(t *testing.T, number, language string) []string
 	t.Helper()
 	var lines []string
 	inside := false
-	for _, line := range strings.Split(doc.section(t, number), "\n") {
+	for line := range strings.SplitSeq(doc.section(t, number), "\n") {
 		switch trimmed := strings.TrimSpace(line); {
 		case !inside && trimmed == "```"+language:
 			inside = true
@@ -230,13 +229,13 @@ func (doc launchChecklist) block(t *testing.T, number, language string) []string
 func (doc launchChecklist) table(t *testing.T, number string) [][]string {
 	t.Helper()
 	var rows [][]string
-	for _, line := range strings.Split(doc.section(t, number), "\n") {
+	for line := range strings.SplitSeq(doc.section(t, number), "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "| ") || strings.HasPrefix(line, "| ---") || strings.HasPrefix(line, "| Network") {
 			continue
 		}
 		var cells []string
-		for _, cell := range strings.Split(strings.Trim(line, "|"), "|") {
+		for cell := range strings.SplitSeq(strings.Trim(line, "|"), "|") {
 			cells = append(cells, strings.Trim(strings.TrimSpace(cell), "`"))
 		}
 		rows = append(rows, cells)
@@ -388,7 +387,7 @@ func treasuries(t *testing.T, seeds map[uuid.UUID]string) map[uuid.UUID]string {
 	out := map[uuid.UUID]string{}
 	for network, seed := range seeds {
 		generator := wallet.NewBIP44KeyGenerator(seed, "")
-		if network == constants.GetTronBlockchainID(models.TronMainnet) {
+		if network == chainids.GetTronBlockchainID(models.TronMainnet) {
 			main, err := tron.NewWalletManager(generator, nil, models.TronMainnet).GetMainWallet()
 			if err != nil {
 				t.Fatal(err)
@@ -396,7 +395,7 @@ func treasuries(t *testing.T, seeds map[uuid.UUID]string) map[uuid.UUID]string {
 			out[network] = main.GetAddress().String()
 			continue
 		}
-		main, err := evm_wallet.NewWalletManager(generator, nil, network, utils.EthereumCoinType).GetMainWallet()
+		main, err := evm_wallet.NewWalletManager(generator, nil, network, wallet.EthereumCoinType).GetMainWallet()
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -59,10 +59,10 @@ func TestCanonicalWriterExactReplayPolicyAndNetworkOwnershipIsolation(t *testing
 		t.Fatalf("replay created canonical rows: %#v", replayResult)
 	}
 	revisionTwoTime := time.Now().UTC().Truncate(time.Microsecond)
-	revisionTwoManifest := datatypes.JSON([]byte(fmt.Sprintf(
+	revisionTwoManifest := datatypes.JSON(fmt.Appendf(nil,
 		`[{"asset_id":"%s","asset_key":"native","standard":"native","amount_model":"atomic_integer","decimals":18,"identity":{"kind":"native"}}]`,
 		primary.AssetID,
-	)))
+	))
 	if err := db.Omit(clause.Associations).Create(&models.AssetAllowlistRevision{
 		BlockchainID: primary.BlockchainID, Revision: 2, Manifest: revisionTwoManifest,
 		ContentHash: "sha256:" + uuid.NewString(), CreatedBy: "canonical-writer-test",

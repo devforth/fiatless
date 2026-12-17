@@ -216,7 +216,7 @@ func (f tronUnrequested) writePage(t *testing.T, customer string, page int, tran
 				BlockchainID: f.blockchainID, AllowlistRevision: 1, Source: models.ChainEventSourceIndexer,
 				Provider: "history:tronscan", Status: models.ChainEventStatusObserved,
 				Finality: models.ChainFinalityProvisional, ObservedAt: time.Now().UTC().Truncate(time.Microsecond),
-				ObservationMeta: []byte(fmt.Sprintf(`{"page":%d}`, page)), Transactions: []canonical.Transaction{transaction},
+				ObservationMeta: fmt.Appendf(nil, `{"page":%d}`, page), Transactions: []canonical.Transaction{transaction},
 			}})
 		}); err != nil {
 			t.Fatalf("write history page %d: %v", page, err)

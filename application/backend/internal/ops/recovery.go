@@ -525,10 +525,11 @@ var recoveryExpiryBlocks = map[string]int{"solana": 151 + 32, "xrpl": 21}
 // The behind arm's height rule (aliases runtime, checkpoint, tip, hold), code constants only. Ten slots a block bound
 // the read: unbounded, young statistics sorted every block; a skip rate past nine in ten only waits longer.
 func recoveryExpiryRead() string {
-	clause := "CASE COALESCE(runtime.namespace, '')"
+	var clause strings.Builder
+	clause.WriteString("CASE COALESCE(runtime.namespace, '')")
 	for _, namespace := range slices.Sorted(maps.Keys(recoveryExpiryBlocks)) {
 		blocks := recoveryExpiryBlocks[namespace]
-		clause += fmt.Sprintf(`
+		fmt.Fprintf(&clause, `
 	           WHEN '%s' THEN (
 	               SELECT count(*) FILTER (WHERE newest.block_time >= hold.opened_at + interval '%s')
 	                 FROM (SELECT block.block_time FROM chain_blocks AS block
@@ -537,7 +538,7 @@ func recoveryExpiryRead() string {
 	                        ORDER BY block.position DESC LIMIT %d) AS newest) = %d`,
 			namespace, recoveryReadMargin, 10*blocks, blocks, blocks)
 	}
-	return clause + " ELSE TRUE END"
+	return clause.String() + " ELSE TRUE END"
 }
 
 type recoveryNetwork struct {

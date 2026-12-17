@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
@@ -47,7 +47,7 @@ func TestTheXRPLSweepPaysThePayoutFee(t *testing.T) {
 func TestXRPLComposesTheConsolidationLaneAndItsSchedule(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	networkID := constants.GetXRPLBlockchainID(models.XRPLTestnet)
+	networkID := chainids.GetXRPLBlockchainID(models.XRPLTestnet)
 	seedHistoryNetwork(t, db, networkID, "xrpl-sweep", "XRPL Testnet",
 		models.BlockchainNetwork(models.XRPLTestnet), 6)
 	seedActiveDepositWallet(t, db, networkID, "xrpl_classic", xrplTestAddress)
@@ -234,7 +234,7 @@ func TestXRPLProvisionComposesTheConsolidationLane(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
-	networkID := constants.GetXRPLBlockchainID(models.XRPLTestnet)
+	networkID := chainids.GetXRPLBlockchainID(models.XRPLTestnet)
 
 	chain := &xrplChain{}
 	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{

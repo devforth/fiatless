@@ -5,8 +5,7 @@ import (
 	"errors"
 
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
-	keywallet "github.com/devforth/fiatless/application/backend/pkg/wallet"
+	keywallet "github.com/devforth/fiatless/application/backend/internal/wallet"
 
 	"github.com/google/uuid"
 )
@@ -41,12 +40,12 @@ func (keys *DepositKeys) Signer(ctx context.Context, key outbound.DepositKey) (D
 		return DepositSigner{}, err
 	}
 	index, ok := key.Index(func(index uint32) string {
-		return keys.keyGenerator.GetDerivationPath(utils.TronCoinType, 0, 0, index)
+		return keys.keyGenerator.GetDerivationPath(keywallet.TronCoinType, 0, 0, index)
 	})
 	if !ok {
 		return DepositSigner{}, outbound.ErrDepositKeyMismatch
 	}
-	privateKey, derivationErr := keys.keyGenerator.CreatePrivateKey(utils.TronCoinType, 0, 0, index)
+	privateKey, derivationErr := keys.keyGenerator.CreatePrivateKey(keywallet.TronCoinType, 0, 0, index)
 	if err := ctx.Err(); err != nil {
 		return DepositSigner{}, err
 	}

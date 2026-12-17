@@ -21,7 +21,7 @@ func TestMeasureTheReadsOfTenThousandWallets(t *testing.T) {
 	var perDay [2]int
 	var busiest, slowestCycle int
 	var took []time.Duration
-	for cycle := 0; cycle < 2*24*60; cycle++ {
+	for cycle := range 2 * 24 * 60 {
 		before := len(view.reads)
 		started := time.Now()
 		f.mustRun(t, view)

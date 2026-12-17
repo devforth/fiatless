@@ -17,10 +17,10 @@ import (
 	"testing"
 	"time"
 
+	solanaclient "github.com/devforth/fiatless/application/backend/internal/blockchains/solana/client"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan/scantest"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/solana/solanatest"
-	solanaclient "github.com/devforth/fiatless/application/backend/pkg/blockchains/solana/client"
 
 	solanago "github.com/gagliardetto/solana-go"
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
@@ -49,7 +49,7 @@ func TestRealTransactionsOfEveryVersionAreReadInTheValidatorsKeyOrder(t *testing
 		slot: sampleSlot, blocks: map[uint64]*solanarpc.GetBlockResult{sampleSlot: mainnetSample(t)},
 		newestTransactionVersion: 1,
 	})
-	envelope, err := scantest.Collect[Observation](context.Background(), source, sampleSlot)
+	envelope, err := scantest.Collect(context.Background(), source, sampleSlot)
 	if err != nil {
 		t.Fatalf("read the mainnet sample: %v", err)
 	}
@@ -138,7 +138,7 @@ func TestATransactionTheSourceCannotReadIsNamedWithItsBlock(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			block := blockWith(t, solanarpc.TransactionWithMeta{Transaction: test.rendering, Meta: strangerMeta()})
 			source := testSource(t, &fakeRPC{slot: 100, blocks: map[uint64]*solanarpc.GetBlockResult{100: block}})
-			_, err := scantest.Collect[Observation](context.Background(), source, 100)
+			_, err := scantest.Collect(context.Background(), source, 100)
 			var named *scan.ReadFailure
 			want := fmt.Sprintf("Solana slot 100 block %s transaction 1 %s: ", block.Blockhash, test.named)
 			if !errors.As(err, &named) || named.Reason != TransactionUnreadable ||
@@ -168,7 +168,7 @@ func TestAPassSkipsOnlyItsUnreadableTransactionInItsBlock(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		envelope, err := scantest.Collect[Observation](context.Background(), source, 100)
+		envelope, err := scantest.Collect(context.Background(), source, 100)
 		var signatures []string
 		for _, observation := range envelope.Observations {
 			signatures = append(signatures, observation.Signature)
@@ -288,7 +288,7 @@ func TestAConfigBitTheWireDecoderDoesNotKnowDoesNotStopTheChain(t *testing.T) {
 		fakeRPC: &fakeRPC{slot: 100, blocks: map[uint64]*solanarpc.GetBlockResult{100: block}},
 		wire:    map[uint64][][]byte{100: {wire}},
 	}
-	envelope, err := scantest.Collect[Observation](context.Background(), testSource(t, node), 100)
+	envelope, err := scantest.Collect(context.Background(), testSource(t, node), 100)
 	if err != nil {
 		t.Fatalf("a transaction the cluster executed stopped the chain: %v", err)
 	}
@@ -351,7 +351,7 @@ func readOverHTTP(t *testing.T, node *renderingNode) (scan.BlockEnvelope[Observa
 	defer server.Close()
 	source := testSource(t, solanaclient.NewRPC(server.URL, 0))
 	start := time.Now()
-	envelope, err := scantest.Collect[Observation](context.Background(), source, 100)
+	envelope, err := scantest.Collect(context.Background(), source, 100)
 	if err != nil {
 		t.Fatalf("read the block: %v", err)
 	}
@@ -430,7 +430,7 @@ func TestABlockAtTheResponseCapIsReadInsideTheRun(t *testing.T) {
 				return body
 			}
 			rendered := make([]string, 0, transactions)
-			for index := 0; index < transactions; index++ {
+			for index := range transactions {
 				keys := make([]solanago.PublicKey, keysEach)
 				for key := range keys {
 					keys[key] = solanago.PublicKey{0x80, byte(index), byte(index >> 8), byte(key)}

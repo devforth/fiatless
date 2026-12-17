@@ -18,11 +18,11 @@ import (
 	"testing"
 	"time"
 
+	solanaclient "github.com/devforth/fiatless/application/backend/internal/blockchains/solana/client"
 	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
 	solanaruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/solana/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	solanaclient "github.com/devforth/fiatless/application/backend/pkg/blockchains/solana/client"
 
 	solanago "github.com/gagliardetto/solana-go"
 	solanarpc "github.com/gagliardetto/solana-go/rpc"

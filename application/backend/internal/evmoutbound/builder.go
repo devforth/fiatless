@@ -8,7 +8,7 @@ import (
 	"math/big"
 	"strings"
 
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/withdrawal"
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/withdrawal"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -333,3 +333,7 @@ func verifySignedTransaction(
 }
 
 func canonicalAddress(address common.Address) string { return strings.ToLower(address.Hex()) }
+
+func GetFunctionSelector(signature string) []byte {
+	return crypto.Keccak256([]byte(signature))[:4]
+}

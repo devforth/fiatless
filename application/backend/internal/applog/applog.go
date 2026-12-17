@@ -1,6 +1,7 @@
 package applog
 
 import (
+	"bytes"
 	"io"
 	"log/slog"
 	"os"
@@ -14,14 +15,34 @@ var current atomic.Pointer[slog.Logger]
 
 // JSON lines on stdout on every network, the form log collection reads.
 func Init(level slog.Level) {
-	logger := slog.New(handler(os.Stdout, level))
+	logger := slog.New(handler(lineCap{os.Stdout}, level))
 	current.Store(logger)
-	// pkg/ cannot import internal/, so it logs through the slog default.
+	// main's log calls and any dependency logging through log or slog's default get the same lines and cuts.
 	slog.SetDefault(logger)
 }
 
 func handler(out io.Writer, level slog.Level) slog.Handler {
 	return slog.NewJSONHandler(out, &slog.HandlerOptions{Level: level, ReplaceAttr: escapeAttr})
+}
+
+// Docker's log copier splits a longer line, its newline counted, into partial entries many collectors never join.
+const maxLineBytes = 16 << 10
+
+// slog writes each record with one Write, so a line past the cap is replaced whole; nothing is kept between calls.
+type lineCap struct{ out io.Writer }
+
+func (c lineCap) Write(line []byte) (int, error) {
+	if len(line) <= maxLineBytes {
+		return c.out.Write(line)
+	}
+	// The head keeps the original's time, level and msg, which slog writes first; its value is cut like any other.
+	var cut bytes.Buffer
+	slog.New(handler(&cut, slog.LevelError)).Error("log line cut",
+		"bytes", len(line), "head", string(line[:maxValueBytes+1]))
+	if _, err := c.out.Write(cut.Bytes()); err != nil {
+		return 0, err
+	}
+	return len(line), nil
 }
 
 // Merchant paths and node error text reach docker logs: slog's JSON writes C1 controls and bidi overrides raw.

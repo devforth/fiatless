@@ -22,7 +22,7 @@ import (
 func TestAnAddressKeyCannotTakeAPayoutsIdempotencyKey(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	store := repositoriestest.NewExternalStore(t, testutil.RuntimeRoleDB(t, db), fixture.NetworkID)
 	ctx := context.Background()
 	claim := func(key, operation string) repositories.IdempotencyClaim {

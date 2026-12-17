@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"math"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/applog"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
 
 	"github.com/google/uuid"
@@ -255,7 +255,7 @@ func (r *Retention) Task(name string) tasks.Task {
 			if err != nil {
 				return err
 			}
-			slog.Info("pruned the network's blocks below its window", "blockchain_id", r.blockchainID,
+			applog.L().Info("pruned the network's blocks below its window", "blockchain_id", r.blockchainID,
 				"window", pruned.Window, "floor", pruned.Floor, "deleted", pruned.Deleted,
 				"referenced", pruned.Referenced, "held", pruned.Held, "more", pruned.More, "paused", pruned.Paused)
 			return nil

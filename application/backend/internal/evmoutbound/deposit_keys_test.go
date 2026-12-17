@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 	"testing"
 
+	ethwallet "github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/wallet"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
-	ethwallet "github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/wallet"
-	keywallet "github.com/devforth/fiatless/application/backend/pkg/wallet"
+	keywallet "github.com/devforth/fiatless/application/backend/internal/wallet"
 
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/google/uuid"
@@ -134,7 +135,8 @@ func TestAMalformedDepositKeyIsRefusedUnread(t *testing.T) {
 		})
 	}
 	f := newDepositKeysFixture(t)
-	if _, err := f.keys.Signer(nil, f.key); !errors.Is(err, outbound.ErrDepositKeyMismatch) {
+	var noContext context.Context
+	if _, err := f.keys.Signer(noContext, f.key); !errors.Is(err, outbound.ErrDepositKeyMismatch) {
 		t.Fatalf("Signer(nil) error = %v", err)
 	}
 }
@@ -190,7 +192,8 @@ func TestDepositKeysNeverPrintTheirKeys(t *testing.T) {
 		} {
 			// JSON spells an exported *ecdsa.PrivateKey's scalar in decimal, never in hex.
 			for _, secret := range []string{
-				f.manager.formatSecret, depositKeysTestMnemonic, privateKey, f.wallet.PrivateKey.D.String(),
+				f.manager.formatSecret, depositKeysTestMnemonic, privateKey,
+				new(big.Int).SetBytes(crypto.FromECDSA(f.wallet.PrivateKey)).String(),
 			} {
 				if strings.Contains(rendered, secret) {
 					t.Fatalf("%s of %T printed key material: %s", name, value, rendered)

@@ -79,13 +79,11 @@ func TestStoreClaimReconciliationConcurrentSingleOwnerAndDefensiveEvidence(t *te
 	results := make(chan claimResult, 2)
 	var workers sync.WaitGroup
 	for _, owner := range []string{"reconciler-a", "reconciler-b"} {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
+		workers.Go(func() {
 			<-start
 			lease, err := fixture.store.claimReconciliationAllNetworks(t.Context(), owner, 45*time.Second)
 			results <- claimResult{lease: lease, err: err}
-		}()
+		})
 	}
 	close(start)
 	workers.Wait()

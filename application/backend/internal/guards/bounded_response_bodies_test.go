@@ -23,13 +23,13 @@ func TestEveryProviderResponseBodyIsBounded(t *testing.T) {
 		t.Fatal("resolve this test file's path")
 	}
 	root := filepath.Dir(filepath.Dir(filepath.Dir(thisFile)))
-	for _, tree := range []string{"internal", "pkg"} {
+	for _, tree := range []string{"internal"} {
 		if info, err := os.Stat(filepath.Join(root, tree)); err != nil || !info.IsDir() {
 			t.Fatalf("%s is not the backend root: %s/%s is missing", root, root, tree)
 		}
 	}
 	var offenders []string
-	for _, tree := range []string{"internal", "pkg"} {
+	for _, tree := range []string{"internal"} {
 		err := filepath.WalkDir(filepath.Join(root, tree), func(path string, entry os.DirEntry, err error) error {
 			if err != nil {
 				return err

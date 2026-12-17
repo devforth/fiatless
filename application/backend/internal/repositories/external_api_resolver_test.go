@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/builtins"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
@@ -34,7 +34,7 @@ func seededCatalog(t *testing.T) *gorm.DB {
 func TestANetworkCodeNamesTheNetworkThisInstallRuns(t *testing.T) {
 	t.Parallel()
 	db := seededCatalog(t)
-	nile, bitcoin := uuid.MustParse(constants.TronNileBlockchainID), uuid.MustParse(constants.BitcoinSignetBlockchainID)
+	nile, bitcoin := uuid.MustParse(chainids.TronNileBlockchainID), uuid.MustParse(chainids.BitcoinSignetBlockchainID)
 	store, err := repositories.NewSQLExternalAPIStore(db, []uuid.UUID{nile, bitcoin}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -67,9 +67,9 @@ func TestANetworkCodeNamesTheNetworkThisInstallRuns(t *testing.T) {
 func TestAnAssetCodeNamesOneAssetOrIsRefusedWithItsCandidates(t *testing.T) {
 	t.Parallel()
 	db := seededCatalog(t)
-	bsc, nile := uuid.MustParse(constants.BSCTestnetBlockchainID), uuid.MustParse(constants.TronNileBlockchainID)
+	bsc, nile := uuid.MustParse(chainids.BSCTestnetBlockchainID), uuid.MustParse(chainids.TronNileBlockchainID)
 	// Not run here: its BNB must not make the code ambiguous.
-	bscMainnet := uuid.MustParse(constants.BSCMainnetBlockchainID)
+	bscMainnet := uuid.MustParse(chainids.BSCMainnetBlockchainID)
 	asset := seedCatalogAssets(t, db, map[string]catalogAsset{
 		"bsc native":  {bsc, "bnb", "native", models.AssetStandardNative, `{"kind":"native"}`},
 		"bsc mainnet": {bscMainnet, "bnb", "native", models.AssetStandardNative, `{"kind":"native"}`},
@@ -132,18 +132,18 @@ func TestAnAssetCodeNamesOneAssetOrIsRefusedWithItsCandidates(t *testing.T) {
 func TestTheNetworkCatalogNamesEachNetworkAsAMerchantReadsIt(t *testing.T) {
 	t.Parallel()
 	db := seededCatalog(t)
-	nile, sepolia := uuid.MustParse(constants.TronNileBlockchainID), uuid.MustParse(constants.EthereumSepoliaBlockchainID)
-	bsc, ethereum := uuid.MustParse(constants.BSCTestnetBlockchainID), uuid.MustParse(constants.EthereumMainnetBlockchainID)
-	signet := uuid.MustParse(constants.BitcoinSignetBlockchainID)
+	nile, sepolia := uuid.MustParse(chainids.TronNileBlockchainID), uuid.MustParse(chainids.EthereumSepoliaBlockchainID)
+	bsc, ethereum := uuid.MustParse(chainids.BSCTestnetBlockchainID), uuid.MustParse(chainids.EthereumMainnetBlockchainID)
+	signet := uuid.MustParse(chainids.BitcoinSignetBlockchainID)
 	// An EVM network the operator added: its environment is in meta, its name is its own.
-	amoy := constants.DeriveBlockchainID("evm-80002")
+	amoy := chainids.DeriveBlockchainID("evm-80002")
 	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, 'evm-80002-native', 'POL', 'POL')`,
-		constants.DeriveCoinID("evm-80002-native"))
+		chainids.DeriveCoinID("evm-80002-native"))
 	testutil.MustExec(t, db, `INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
-		VALUES (?, 'evm-80002', 'Polygon Amoy', 'AMOY', ?, true)`, constants.DeriveChainID("evm-80002"),
-		constants.DeriveCoinID("evm-80002-native"))
+		VALUES (?, 'evm-80002', 'Polygon Amoy', 'AMOY', ?, true)`, chainids.DeriveChainID("evm-80002"),
+		chainids.DeriveCoinID("evm-80002-native"))
 	testutil.MustExec(t, db, `INSERT INTO blockchains (id, chain_id, name, symbol, network, meta)
-		VALUES (?, ?, 'Polygon Amoy', 'AMOY', 'EVM', '{"environment": "testnet"}')`, amoy, constants.DeriveChainID("evm-80002"))
+		VALUES (?, ?, 'Polygon Amoy', 'AMOY', 'EVM', '{"environment": "testnet"}')`, amoy, chainids.DeriveChainID("evm-80002"))
 	for network, required := range map[uuid.UUID]int64{nile: 19, sepolia: 64, bsc: 3, ethereum: 64, amoy: 12} {
 		seedCountHead(t, db, network, required)
 	}
@@ -211,7 +211,7 @@ func seedCatalogAssets(t *testing.T, db *gorm.DB, assets map[string]catalogAsset
 		decimals := 6
 		ids[name] = uuid.New()
 		if err := db.Omit(clause.Associations).Create(&models.CanonicalAsset{
-			ID: ids[name], CoinID: constants.DeriveCoinID(asset.coin), BlockchainID: asset.network, AssetKey: asset.key,
+			ID: ids[name], CoinID: chainids.DeriveCoinID(asset.coin), BlockchainID: asset.network, AssetKey: asset.key,
 			Standard: asset.standard, AmountModel: ledger.AmountModelAtomicInteger, Decimals: &decimals,
 			Identity: datatypes.JSON(asset.identity), RegisteredRevision: 1,
 			State:            models.ChainAssetStateActive,
@@ -227,7 +227,7 @@ func seedCatalogAssets(t *testing.T, db *gorm.DB, assets map[string]catalogAsset
 func TestAnAssetListFindsACodeInAnyCaseAndRefusesOneNoCoinHas(t *testing.T) {
 	t.Parallel()
 	db := seededCatalog(t)
-	bsc, nile := uuid.MustParse(constants.BSCTestnetBlockchainID), uuid.MustParse(constants.TronNileBlockchainID)
+	bsc, nile := uuid.MustParse(chainids.BSCTestnetBlockchainID), uuid.MustParse(chainids.TronNileBlockchainID)
 	asset := seedCatalogAssets(t, db, map[string]catalogAsset{
 		"bsc native": {bsc, "bnb", "native", models.AssetStandardNative, `{"kind":"native"}`},
 		"bsc usdc": {bsc, "usdc", "evm:erc20:0x00000000000000000000000000000000000000c1", models.AssetStandardEVMERC20,

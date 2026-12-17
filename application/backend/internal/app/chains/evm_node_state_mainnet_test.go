@@ -13,9 +13,9 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	evmprovisioning "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
@@ -142,7 +142,7 @@ func TestMainnetEVMCertifiesAFreshWalletFromItsOwnNode(t *testing.T) {
 	ctx := context.Background()
 	owner := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, owner)
-	networkID := constants.GetEthereumBlockchainID(models.EthereumMainnet)
+	networkID := chainids.GetEthereumBlockchainID(models.EthereumMainnet)
 	address, path := deriveBuiltinBindingIdentity(t, networkID, "")
 	seedBuiltinEVMSignerBinding(t, owner, networkID, ethereumEnvSignerProfile, address, path)
 	if err := evmprovisioning.SeedEVMCanonical(ctx, owner, []evmprovisioning.Network{{

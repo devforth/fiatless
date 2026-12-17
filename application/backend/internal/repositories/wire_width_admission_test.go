@@ -45,7 +45,7 @@ func TestAPayoutPastItsChainsWireWidthIsRefusedAtRequestTime(t *testing.T) {
 	} {
 		t.Run(family.chain+"/"+family.standard, func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
-			fixture := testutil.SeedExternalAssetFixture(t, db, family.chain, durablePtr(family.decimals),
+			fixture := testutil.SeedExternalAssetFixture(t, db, family.chain, new(family.decimals),
 				ledger.AmountModelAtomicInteger)
 			asset := fixture.AssetID
 			if family.standard != "native" {
@@ -53,7 +53,7 @@ func TestAPayoutPastItsChainsWireWidthIsRefusedAtRequestTime(t *testing.T) {
 				if err := db.Omit(clause.Associations).Create(&models.CanonicalAsset{
 					ID: asset, CoinID: fixture.CoinID, BlockchainID: fixture.NetworkID,
 					AssetKey: "tron:trc20:TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", Standard: models.AssetStandard(family.standard),
-					AmountModel: ledger.AmountModelAtomicInteger, Decimals: durablePtr(family.decimals),
+					AmountModel: ledger.AmountModelAtomicInteger, Decimals: new(family.decimals),
 					Identity:           datatypes.JSON([]byte(`{"contract_address":"TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"}`)),
 					RegisteredRevision: 1,
 					State:              models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,

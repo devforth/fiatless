@@ -17,6 +17,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/bitcoinoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	bitcoinruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/runtime"
 	evmprovisioning "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
@@ -24,13 +25,12 @@ import (
 	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
 	xrplruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/solanaoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
+	"github.com/devforth/fiatless/application/backend/internal/wallet"
 )
 
 const admissionRevision = int64(1)
@@ -66,12 +66,12 @@ func adversarialAdmissionMatrix() []admissionChain {
 		{
 			name: "tron", chainCode: "tron",
 			network:   models.BlockchainNetwork(models.TronTestnetNile),
-			networkID: constants.GetTronBlockchainID(models.TronTestnetNile),
+			networkID: chainids.GetTronBlockchainID(models.TronTestnetNile),
 			decimals:  6, addressType: "tron_base58check",
 			// Tron addresses are network-independent, so one serves both networks.
 			destination:        "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
 			mainnetDestination: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
-			mainnetNetworkID:   constants.GetTronBlockchainID(models.TronMainnet),
+			mainnetNetworkID:   chainids.GetTronBlockchainID(models.TronMainnet),
 			provision: func(t *testing.T, db *gorm.DB) (composed, depositOnly, bare Chain) {
 				t.Helper()
 				node := startTronCompositionNode(t, tronruntime.NileReference)
@@ -89,7 +89,7 @@ func adversarialAdmissionMatrix() []admissionChain {
 				t.Helper()
 				node := startTronCompositionNode(t, tronruntime.MainnetReference)
 				chain := loadTronChain(t, db, node, nil, config.ModeMainnet)
-				seedSignerBinding(t, db, constants.GetTronBlockchainID(models.TronMainnet),
+				seedSignerBinding(t, db, chainids.GetTronBlockchainID(models.TronMainnet),
 					chain)
 				if err := chain.Provision(context.Background()); err != nil {
 					t.Fatalf("provision mainnet deposit-only Tron: %v", err)
@@ -100,12 +100,12 @@ func adversarialAdmissionMatrix() []admissionChain {
 		{
 			name: "solana", chainCode: "solana",
 			network:   models.BlockchainNetwork(models.SolanaDevnet),
-			networkID: constants.GetSolanaBlockchainID(models.SolanaDevnet),
+			networkID: chainids.GetSolanaBlockchainID(models.SolanaDevnet),
 			decimals:  9, addressType: "solana_base58",
 			// An ed25519 pubkey is the same on every cluster.
 			destination:        "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
 			mainnetDestination: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-			mainnetNetworkID:   constants.GetSolanaBlockchainID(models.SolanaMainnet),
+			mainnetNetworkID:   chainids.GetSolanaBlockchainID(models.SolanaMainnet),
 			composed: &solanaChain{
 				cfg: solanaConfig{Mode: testnet}, bundle: &solanaruntime.Bundle{},
 				withdrawalWorker: &solanaoutbound.Worker{},
@@ -126,7 +126,7 @@ func adversarialAdmissionMatrix() []admissionChain {
 			mainnet: func(t *testing.T, db *gorm.DB) Chain {
 				t.Helper()
 				chain := loadSolanaChain(t, db, solanaMainnetCompositionNode(t), nil, config.ModeMainnet)
-				seedSignerBinding(t, db, constants.GetSolanaBlockchainID(models.SolanaMainnet),
+				seedSignerBinding(t, db, chainids.GetSolanaBlockchainID(models.SolanaMainnet),
 					chain)
 				if err := chain.Provision(context.Background()); err != nil {
 					t.Fatalf("provision mainnet deposit-only Solana: %v", err)
@@ -137,12 +137,12 @@ func adversarialAdmissionMatrix() []admissionChain {
 		{
 			name: "xrpl", chainCode: "xrpl",
 			network:   models.BlockchainNetwork(models.XRPLTestnet),
-			networkID: constants.GetXRPLBlockchainID(models.XRPLTestnet),
+			networkID: chainids.GetXRPLBlockchainID(models.XRPLTestnet),
 			decimals:  6, addressType: "xrpl_classic",
 			// A classic address encodes an account id, not a network.
 			destination:        "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn",
 			mainnetDestination: "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn",
-			mainnetNetworkID:   constants.GetXRPLBlockchainID(models.XRPLMainnet),
+			mainnetNetworkID:   chainids.GetXRPLBlockchainID(models.XRPLMainnet),
 			provision: func(t *testing.T, db *gorm.DB) (composed, depositOnly, bare Chain) {
 				t.Helper()
 				// loadXRPLChain enables outbound by default, so only depositOnly needs an override.
@@ -158,7 +158,7 @@ func adversarialAdmissionMatrix() []admissionChain {
 				chain := &xrplChain{}
 				loadXRPLChain(t, chain, db, xrplMainnetCompositionNode(t),
 					map[string]string{"XRPL_OUTBOUND_ENABLED": "false"}, config.ModeMainnet)
-				seedSignerBinding(t, db, constants.GetXRPLBlockchainID(models.XRPLMainnet),
+				seedSignerBinding(t, db, chainids.GetXRPLBlockchainID(models.XRPLMainnet),
 					chain)
 				if err := chain.Provision(context.Background()); err != nil {
 					t.Fatalf("provision mainnet deposit-only XRPL: %v", err)
@@ -169,12 +169,12 @@ func adversarialAdmissionMatrix() []admissionChain {
 		{
 			name: "bitcoin", chainCode: "bitcoin",
 			network:   models.BlockchainNetwork(models.BitcoinSignet),
-			networkID: constants.GetBitcoinBlockchainID(models.BitcoinSignet),
+			networkID: chainids.GetBitcoinBlockchainID(models.BitcoinSignet),
 			decimals:  8, addressType: "p2tr",
 			// Bech32 carries a network prefix, so Bitcoin's two destinations differ.
 			destination:        "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx",
 			mainnetDestination: "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4",
-			mainnetNetworkID:   constants.GetBitcoinBlockchainID(models.BitcoinMainnet),
+			mainnetNetworkID:   chainids.GetBitcoinBlockchainID(models.BitcoinMainnet),
 			provision: func(t *testing.T, db *gorm.DB) (composed, depositOnly, bare Chain) {
 				t.Helper()
 				node := newBitcoinNodeServer(t, bitcoinruntime.SignetReference)
@@ -202,14 +202,14 @@ func adversarialAdmissionMatrix() []admissionChain {
 		{
 			name: "evm", chainCode: "ethereum",
 			network:   models.BlockchainNetwork(models.EthereumTestnetSepolia),
-			networkID: constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia),
+			networkID: chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia),
 			decimals:  18, addressType: "evm_hex",
 			destination:        "0x742d35Cc6634C0532925a3b844Bc454e4438f44e",
 			mainnetDestination: "0x742d35Cc6634C0532925a3b844Bc454e4438f44e",
-			mainnetNetworkID:   constants.GetEthereumBlockchainID(models.EthereumMainnet),
+			mainnetNetworkID:   chainids.GetEthereumBlockchainID(models.EthereumMainnet),
 			mainnet: func(t *testing.T, db *gorm.DB) Chain {
 				t.Helper()
-				networkID := constants.GetEthereumBlockchainID(models.EthereumMainnet)
+				networkID := chainids.GetEthereumBlockchainID(models.EthereumMainnet)
 				// The binding its first start would write, staged before loading as a reviewed install binds it.
 				address, path := deriveBuiltinBindingIdentity(t, networkID, "")
 				seedBuiltinEVMSignerBinding(t, db, networkID, ethereumEnvSignerProfile, address, path)
@@ -587,7 +587,7 @@ func seedBuiltinEVMSignerBinding(
 			change_reason, created_at
 		) VALUES (?, ?, 'bip44', ?, ?, ?, CURRENT_TIMESTAMP, 'test',
 			'mainnet EVM custody binding fixture', CURRENT_TIMESTAMP)
-	`, networkID, profile, int64(utils.EthereumCoinType),
+	`, networkID, profile, int64(wallet.EthereumCoinType),
 		mainAddress, mainPath).Error; err != nil {
 		t.Fatalf("seed the built-in EVM signer binding for %s: %v", networkID, err)
 	}

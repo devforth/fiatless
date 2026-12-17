@@ -159,7 +159,6 @@ func TestTheConsolesPayoutReadsWalkNoInternalMove(t *testing.T) {
 		{"Home's latest payouts", "api/overview.ts", "LATEST_PAYOUTS_SQL", []any{"{" + f.blockchainID.String() + "}"}},
 		{"money out", "api/networks.ts", "FLOW_SQL", []any{f.blockchainID, day(-3), day(1)}},
 	} {
-		read := read
 		testutil.WithPostgresRole(t, f.db, testutil.PostgresAdminRole, func(console *gorm.DB) {
 			if err := console.Transaction(func(tx *gorm.DB) error {
 				// An index or nothing: a sequential scan reads everything, which the planner may pick at this size.

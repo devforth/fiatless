@@ -11,19 +11,11 @@ linters:
   default: standard
   enable:
     - bodyclose
-    - depguard
     - errorlint
     - gosec
+    # The editor's modernize hints, so their count stays at zero.
+    - modernize
   settings:
-    depguard:
-      rules:
-        pkg-no-internal:
-          list-mode: lax
-          files:
-            - "pkg/**/*.go"
-          deny:
-            - pkg: "github.com/devforth/fiatless/application/backend/internal/"
-              desc: "pkg is the reusable layer; move app orchestration to internal or extract dependency-free types to pkg."
     errcheck:
       exclude-functions:
         # A deferred Rollback after the transaction ended answers that it already did, and one after a failure has
@@ -90,37 +82,21 @@ linters:
       - path: internal/routes/publicapi/errors\.go
         linters: [unused]
         text: "const errorCodePermissionDenied is unused"
-      # A test passes a nil context to prove a function refuses one.
-      - path: _test\.go
-        linters: [staticcheck]
-        text: "SA1012:"
-      # secp256k1 keys are no crypto/ecdsa curve, so D is the only accessor of their scalar.
-      - path: _test\.go
-        linters: [staticcheck]
-        text: "SA1019: \\(crypto/ecdsa.PrivateKey\\).D has been deprecated"
-      # The adapter's own defect, written on purpose: the test proves a page that panics is named, not fatal.
-      - path: internal/historybackfill/panicking_page_test\.go
-        linters: [staticcheck]
-        text: "SA5000:"
       # The test formats a key holder through fmt on purpose: a secret must not leak through %s or %v.
-      - path: internal/(outbound|solanaoutbound)/deposit_keys?_test\.go
+      - path: internal/outbound/deposit_key_test\.go
         linters: [staticcheck]
-        text: "(S1025|QF1010):"
+        text: "S1025:"
       # An identity check: the function hands back the very error value it was given, or the bare sentinel names that
       # nothing was read while a wrap of it names which wallet.
-      - path: (internal/depositrecon/recon(_test)?|internal/depositrecon/readers/readers_test|internal/historybackfill/classify_test|pkg/httpclient/endpoint_test)\.go
+      - path: (internal/depositrecon/recon(_test)?|internal/depositrecon/readers/readers_test|internal/historybackfill/classify_test|internal/httpclient/endpoint_test)\.go
         linters: [errorlint]
         text: "comparing with [!=]= will fail on wrapped errors"
       # anyLeaf is the walk of an error tree that errors.As would do: it unwraps each node itself.
       - path: internal/db/psql\.go
         linters: [errorlint]
         text: "type switch on error"
-      # Clearing the deprecated dial hooks, so no transport handed in dials around the restricted one.
-      - path: pkg/httpclient/restricted_transport\.go
-        linters: [staticcheck]
-        text: "SA1019: \\(net/http.Transport\\).Dial(TLS)? has been deprecated"
       # Do sends to the node URL the operator configured; a console-added network's URL passes the restricted dial.
-      - path: pkg/httpclient/endpoint\.go
+      - path: internal/httpclient/endpoint\.go
         linters: [gosec]
         text: "G704:"
       # Retry jitter: a lost lock race spreads its next try, and nothing secret is drawn.

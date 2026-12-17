@@ -1101,7 +1101,7 @@ func TestTheSchemaFailsNoPayoutAsExhaustedWhileARecoveryIsOpen(t *testing.T) {
 	}
 	for id, marked := range map[uuid.UUID]bool{spent: true, f.payout: false} {
 		var listed []string
-		for _, line := range strings.Split(status.String(), "\n") {
+		for line := range strings.SplitSeq(status.String(), "\n") {
 			if strings.Contains(line, "  "+id.String()+"  ") {
 				listed = append(listed, line)
 			}
@@ -2071,7 +2071,7 @@ func TestRecoveryStatusNamesWhomATransferWithNoOneRecipientPaid(t *testing.T) {
 		t.Fatal(err)
 	}
 	listed := ""
-	for _, line := range strings.Split(status.String(), "\n") {
+	for line := range strings.SplitSeq(status.String(), "\n") {
 		if strings.Contains(line, paidHash) && strings.Contains(line, " moved ") {
 			listed = line
 		}

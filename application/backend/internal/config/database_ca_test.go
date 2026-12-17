@@ -225,7 +225,7 @@ func TestTheConsoleTrustsADatabaseCAOnlyWhenItIsNamed(t *testing.T) {
 		if err != nil {
 			t.Fatalf("databaseCa.e2e.ts: %v\n%s", err, output)
 		}
-		for _, line := range strings.Split(string(output), "\n") {
+		for line := range strings.SplitSeq(string(output), "\n") {
 			if result, ok := strings.CutPrefix(line, "DATABASE_CA_RESULT "); ok {
 				t.Logf("%s: %s", query, result)
 				return result

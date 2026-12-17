@@ -17,29 +17,31 @@ var tableNameMethodPattern = regexp.MustCompile(
 // deadcode reports TableName() unreachable (gorm calls it by reflection); deleting one repoints the model.
 func TestGormTableNameResolvesToARealTable(t *testing.T) {
 	t.Parallel()
-	modelsDir := filepath.Join("..", "models")
-	entries, err := os.ReadDir(modelsDir)
-	if err != nil {
-		t.Fatalf("read %s: %v", modelsDir, err)
-	}
-
 	type binding struct {
 		receiver string
 		table    string
 		file     string
 	}
 	var bindings []binding
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
-			continue
-		}
-		path := filepath.Join(modelsDir, entry.Name())
-		source, err := os.ReadFile(path)
+	// The packages that declare table rows: the shared ones in models, one package's own beside it.
+	for _, dir := range []string{"models", "confirmationworker"} {
+		modelsDir := filepath.Join("..", dir)
+		entries, err := os.ReadDir(modelsDir)
 		if err != nil {
-			t.Fatalf("read %s: %v", path, err)
+			t.Fatalf("read %s: %v", modelsDir, err)
 		}
-		for _, match := range tableNameMethodPattern.FindAllStringSubmatch(string(source), -1) {
-			bindings = append(bindings, binding{receiver: match[1], table: match[2], file: entry.Name()})
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
+				continue
+			}
+			path := filepath.Join(modelsDir, entry.Name())
+			source, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("read %s: %v", path, err)
+			}
+			for _, match := range tableNameMethodPattern.FindAllStringSubmatch(string(source), -1) {
+				bindings = append(bindings, binding{receiver: match[1], table: match[2], file: dir + "/" + entry.Name()})
+			}
 		}
 	}
 	if len(bindings) == 0 {

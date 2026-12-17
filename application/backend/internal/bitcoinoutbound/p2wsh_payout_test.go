@@ -14,13 +14,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/bitcoin/txsize"
 	chainbitcoin "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/bitcointest"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/withdrawaldestination"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/bitcoin/txsize"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 
 	"github.com/btcsuite/btcd/chaincfg/v2"
 	"github.com/btcsuite/btcd/chainhash/v2"

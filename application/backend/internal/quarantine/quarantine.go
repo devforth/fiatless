@@ -153,8 +153,7 @@ func Filter(item, asset string, lanes ...string) string {
 
 // Code names a failure without quoting error text, which can carry addresses: a refusal by SQLSTATE and constraint.
 func Code(name string, err error) string {
-	var refusal *pgconn.PgError
-	if errors.As(err, &refusal) {
+	if refusal, ok := errors.AsType[*pgconn.PgError](err); ok {
 		name += " SQLSTATE " + refusal.Code
 		if refusal.ConstraintName != "" {
 			name += " " + refusal.ConstraintName
@@ -168,8 +167,7 @@ func Code(name string, err error) string {
 
 // Transient is back-pressure, never the item's fault: a cancelled or timed-out call, or a database that did not answer.
 func Transient(err error) bool {
-	var refusal *pgconn.PgError
-	if errors.As(err, &refusal) {
+	if refusal, ok := errors.AsType[*pgconn.PgError](err); ok {
 		// Connection, rollback (serialization, deadlock), resources, operator intervention, system, lock wait.
 		class := refusal.Code[:min(2, len(refusal.Code))]
 		return class == "08" || class == "40" || class == "53" || class == "57" || class == "58" ||

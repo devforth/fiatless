@@ -5,13 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
+	"slices"
 	"strings"
 	"testing"
 
+	tronwallet "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/wallet"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
-	tronwallet "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/wallet"
-	keywallet "github.com/devforth/fiatless/application/backend/pkg/wallet"
+	keywallet "github.com/devforth/fiatless/application/backend/internal/wallet"
 
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/google/uuid"
 )
 
@@ -85,7 +88,8 @@ func TestATronDepositKeyThatDerivesAnotherAddressIsRefused(t *testing.T) {
 	if _, err := keys.Signer(ctx, tronDepositKey(t, generator)); !errors.Is(err, context.Canceled) {
 		t.Fatalf("a cancelled context: Signer() error = %v", err)
 	}
-	if _, err := keys.Signer(nil, tronDepositKey(t, generator)); !errors.Is(err, outbound.ErrDepositKeyMismatch) {
+	var noContext context.Context
+	if _, err := keys.Signer(noContext, tronDepositKey(t, generator)); !errors.Is(err, outbound.ErrDepositKeyMismatch) {
 		t.Fatalf("no context: Signer() error = %v", err)
 	}
 	if keys, err := NewDepositKeys(nil); err == nil || keys != nil {
@@ -108,6 +112,10 @@ func TestTronDepositKeysNeverPrintTheirKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The scalar in decimal, as JSON spells it, and in hex with and without its leading zero bytes.
+	scalar := crypto.FromECDSA(private)
+	secrets := []string{depositKeysTestMnemonic, new(big.Int).SetBytes(scalar).String(),
+		fmt.Sprintf("%x", new(big.Int).SetBytes(scalar).Bytes()), fmt.Sprintf("%x", scalar)}
 	for _, value := range []any{keys, *keys, signer, &signer} {
 		encoded, err := json.Marshal(value)
 		if err != nil {
@@ -116,8 +124,7 @@ func TestTronDepositKeysNeverPrintTheirKeys(t *testing.T) {
 		for _, rendered := range []string{
 			fmt.Sprintf("%v", value), fmt.Sprintf("%+v", value), fmt.Sprintf("%#v", value), string(encoded),
 		} {
-			if strings.Contains(rendered, depositKeysTestMnemonic) || strings.Contains(rendered, private.D.String()) ||
-				strings.Contains(rendered, fmt.Sprintf("%x", private.D.Bytes())) {
+			if slices.ContainsFunc(secrets, func(secret string) bool { return strings.Contains(rendered, secret) }) {
 				t.Fatalf("%T printed key material: %s", value, rendered)
 			}
 		}

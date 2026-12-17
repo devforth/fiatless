@@ -19,7 +19,7 @@ import (
 func TestAWithdrawalOfAnAssetWhosePayoutsAreOffSaysSo(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	withdraw := func(store *repositories.SQLExternalAPIStore, asset uuid.UUID) error {
 		_, err := store.CreateQueuedWithdrawal(context.Background(), repositoriestest.ExternalClaim("payouts-off-"+uuid.NewString()),
 			repositories.CreateWithdrawalParams{

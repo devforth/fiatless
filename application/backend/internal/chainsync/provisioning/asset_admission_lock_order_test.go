@@ -89,7 +89,7 @@ func TestAdmissionsLandBesideBackToBackWalletActivations(t *testing.T) {
 		mu.Unlock()
 	}
 	for _, f := range []admissionFixture{one, two} {
-		for i := 0; i < 5; i++ {
+		for i := range 5 {
 			admissions.Add(1)
 			go func(f admissionFixture, contract string) {
 				defer admissions.Done()

@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 )
 
 // Ledger indexes only: decoding account_tx's tx_json here would be a second derivation of the same money.

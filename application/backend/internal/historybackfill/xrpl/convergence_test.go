@@ -91,7 +91,7 @@ func TestLiveAndHistoryImportTheSameLedgerExactlyOnce(t *testing.T) {
 		},
 	}}
 	worker := newXRPLConvergenceWorker(t, db, networkID, assetID, discovery, ledgers)
-	for cycle := 0; cycle < 4; cycle++ {
+	for cycle := range 4 {
 		if _, err := worker.RunOnce(ctx); err != nil {
 			t.Fatalf("history cycle %d: %v", cycle, err)
 		}

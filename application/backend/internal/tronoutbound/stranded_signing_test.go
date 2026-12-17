@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
+	api "github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/devforth/fiatless/application/backend/internal/withdrawalreaper"
-	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
 
 	"gorm.io/gorm"
 )

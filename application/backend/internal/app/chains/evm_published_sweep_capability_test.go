@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	eth_client "github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/client"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/provisioning"
 	evmruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/config"
@@ -19,11 +20,10 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
 	historyevm "github.com/devforth/fiatless/application/backend/internal/historybackfill/evm"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/registry"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	eth_client "github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/client"
-	"github.com/devforth/fiatless/application/backend/pkg/registry"
-	keywallet "github.com/devforth/fiatless/application/backend/pkg/wallet"
+	keywallet "github.com/devforth/fiatless/application/backend/internal/wallet"
 )
 
 const evmSkippedSweepChainID int64 = 999

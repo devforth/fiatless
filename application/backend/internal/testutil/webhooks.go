@@ -182,7 +182,8 @@ func recordWebhookObserved(eventType string, data map[string]any) error {
 		// Per directory: a test that records into its own leaves the suite's untouched.
 		if key := dir + "\n" + line; !webhookObservedSeen[key] {
 			webhookObservedSeen[key] = true
-			fresh.WriteString(line + "\n")
+			fresh.WriteString(line)
+			fresh.WriteString("\n")
 		}
 	}
 	if fresh.Len() == 0 {

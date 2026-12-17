@@ -2,9 +2,9 @@
 package xrploutbound
 
 import (
+	"github.com/devforth/fiatless/application/backend/internal/chainhash"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
-	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 
 	"bytes"
 	"context"
@@ -455,7 +455,8 @@ func (n *NodeRPC) call(ctx context.Context, method string, params map[string]any
 	return nil
 }
 
-// XRPL hashes are stored as rippled spells them, bare uppercase hex (pkg/chainhash); what is no hash stays as given.
+// XRPL hashes are stored as rippled spells them, bare uppercase hex (internal/chainhash); what is no hash stays as
+// given.
 func NormalizeHash(hash string) string {
 	if canonical, err := chainhash.Transaction(chainhash.XRPL, hash); err == nil {
 		return canonical

@@ -62,7 +62,7 @@ func TestARefusedBitcoinSettlementDoesNotHoldBackThePayoutsBehindIt(t *testing.T
 
 	var passes []error
 	f.asRuntime(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10}, func(worker *Worker) {
-		for pass := 0; pass < 2; pass++ {
+		for range 2 {
 			passes = append(passes, worker.SettleNext(context.Background()))
 		}
 	})

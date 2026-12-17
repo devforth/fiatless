@@ -17,9 +17,9 @@ import (
 func publishAndAdopt(t *testing.T, f scannerFixture, revision int64) {
 	t.Helper()
 	now := time.Now().UTC()
-	manifest := datatypes.JSON([]byte(fmt.Sprintf(
+	manifest := datatypes.JSON(fmt.Appendf(nil,
 		`[{"asset_id":%q,"asset_key":"native","standard":"native","amount_model":"atomic_integer","decimals":18,"identity":{"kind":"native"}}]`,
-		f.assetID.String())))
+		f.assetID.String()))
 	row := models.AssetAllowlistRevision{
 		BlockchainID: f.blockchainID, Revision: revision, Manifest: manifest,
 		ContentHash: fmt.Sprintf("sha256:%s:%d", f.assetID, revision), CreatedBy: "adoption-test",

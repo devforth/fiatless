@@ -14,9 +14,7 @@ func TestAPanickingPageSpendsAnAttempt(t *testing.T) {
 	key := testKey("00000000-0000-0000-0000-000000000001", "provider", "stream")
 	store := &fakeStore{}
 	adapter := &fakeAdapter{key: key, fetchFn: func(context.Context, Job) (Page, error) {
-		var block map[string]int
-		block["height"]++ // a nil map: the adapter's own defect
-		return Page{}, nil
+		panic("the adapter's own defect")
 	}}
 	worker := newTestWorker(t, store, testConfig(), adapter)
 	job := claimedJob(worker.Owner(), key)

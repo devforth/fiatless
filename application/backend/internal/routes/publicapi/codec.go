@@ -17,9 +17,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/devforth/fiatless/application/backend/internal/apiauth"
+	"github.com/devforth/fiatless/application/backend/internal/jsonresponse"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/routes"
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
 
 	"github.com/google/uuid"
 )
@@ -227,7 +227,7 @@ func newIdempotencyClaim(key, operation string, requestHash [sha256.Size]byte) r
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) error {
-	if err := utils.RespondWithJSON(w, status, payload); err != nil {
+	if err := jsonresponse.RespondWithJSON(w, status, payload); err != nil {
 		return fmt.Errorf("write public API response: %w", err)
 	}
 	return nil

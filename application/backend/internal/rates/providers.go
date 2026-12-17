@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 )
 
 type httpRateProvider struct {

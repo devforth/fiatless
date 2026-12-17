@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/builtins"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/db"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
@@ -69,7 +69,7 @@ func TestAReplicaThatFailsAChainDoesNotSilenceItForTheOthers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build replica A's public API store: %v", err)
 	}
-	networkID := constants.GetBitcoinBlockchainID(models.BitcoinSignet)
+	networkID := chainids.GetBitcoinBlockchainID(models.BitcoinSignet)
 	if _, err := createDepositWallet(store, networkID,
 		provisioning.DeriveCanonicalAssetID(networkID, "native"), "after-replica-b"); err != nil {
 		t.Fatalf("replica B's failed boot silenced Bitcoin for replica A: %v", err)
@@ -92,7 +92,7 @@ func TestAReplicaCannotLowerAFamilyAnotherIsRaising(t *testing.T) {
 		},
 		func() error {
 			return raising.Create(&models.ChainRuntimeIdentity{
-				BlockchainID: constants.GetBitcoinBlockchainID(models.BitcoinSignet),
+				BlockchainID: chainids.GetBitcoinBlockchainID(models.BitcoinSignet),
 				Namespace:    "bip122", Reference: signetGenesis, ActivatedAt: now,
 				CreatedBy: "replica-a", ChangeReason: "first provisioning",
 			}).Error
@@ -180,7 +180,7 @@ func TestTwoReplicasBootingOnAnEmptyDatabaseBothStart(t *testing.T) {
 	provisioningBitcoin := admin.Begin()
 	t.Cleanup(func() { provisioningBitcoin.Rollback() })
 	if err := provisioning.Seed(context.Background(), provisioningBitcoin, []provisioning.Network{{
-		BlockchainID: constants.GetBitcoinBlockchainID(models.BitcoinSignet), Namespace: "bip122",
+		BlockchainID: chainids.GetBitcoinBlockchainID(models.BitcoinSignet), Namespace: "bip122",
 		Reference: signetGenesis, NativeDecimals: 8, RequiredConfirmations: 6,
 		ProvisioningReason: "a replica that provisions first",
 	}}, "first-replica"); err != nil {
@@ -206,8 +206,8 @@ func TestTwoReplicasBootingOnAnEmptyDatabaseBothStart(t *testing.T) {
 	if err := admin.Raw(`SELECT count(*) FROM coins`).Scan(&coins).Error; err != nil {
 		t.Fatalf("count the seeded coins: %v", err)
 	}
-	if coins-staged != int64(len(constants.Coins)) {
-		t.Fatalf("the seed left %d coins, want %d", coins-staged, len(constants.Coins))
+	if coins-staged != int64(len(builtins.Coins)) {
+		t.Fatalf("the seed left %d coins, want %d", coins-staged, len(builtins.Coins))
 	}
 }
 

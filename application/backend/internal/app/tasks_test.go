@@ -76,8 +76,8 @@ func TestStartTasksPlansBeforeScheduling(t *testing.T) {
 		{
 			name: "validator failure",
 			chains: []chains.Chain{validatingTaskChain{
-				taskTestChain: taskTestChain{name: "canonical", tasks: func() []tasks.Task { return nil }},
-				validate:      func([]tasks.Task) error { return context.Canceled },
+				name: "canonical", tasks: func() []tasks.Task { return nil },
+				validate: func([]tasks.Task) error { return context.Canceled },
 			}},
 		},
 		{

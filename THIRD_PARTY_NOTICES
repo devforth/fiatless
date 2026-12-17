@@ -10,7 +10,7 @@ This file is information about where things come from, not legal advice.
 
 1. Files copied into this repository
 
-application/backend/pkg/proto/tron/
+application/backend/internal/proto/tron/
     Go code that protoc generated from TRON's protocol buffer definitions, github.com/tronprotocol/protocol, which
     the submodule application/backend/proto/tron pins at commit 8432beca98c52ba04c82aea0b48ae9f9f882c82a.
     Those definitions are licensed under the GNU Lesser General Public License, version 3 (LGPL-3.0), and the

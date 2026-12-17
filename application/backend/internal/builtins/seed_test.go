@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -23,7 +22,7 @@ func TestCoinSeedsProvideRateMetadataWithoutReplacingOperatorSettings(t *testing
 	if err := initCoins(ctx, repos); err != nil {
 		t.Fatal(err)
 	}
-	for _, seed := range constants.Coins {
+	for _, seed := range Coins {
 		coin, err := repos.Coin.GetCoin(ctx, &models.Coin{ID: seed.CoinID()})
 		if err != nil || coin.RateSources == nil {
 			t.Fatalf("seed %s: %#v, %v", seed.Code, coin, err)

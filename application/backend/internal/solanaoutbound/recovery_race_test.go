@@ -217,8 +217,7 @@ func TestBackToBackRecoveriesNeverReleaseAReSignInFlight(t *testing.T) {
 			pool.SetMaxIdleConns(8)
 			var warm sync.WaitGroup
 			for range 4 {
-				warm.Add(1)
-				go func() { defer warm.Done(); _ = f.db.Exec(`SELECT pg_sleep(0.02)`).Error }()
+				warm.Go(func() { ; _ = f.db.Exec(`SELECT pg_sleep(0.02)`).Error })
 			}
 			warm.Wait()
 
@@ -227,9 +226,7 @@ func TestBackToBackRecoveriesNeverReleaseAReSignInFlight(t *testing.T) {
 			var released atomic.Int64
 			var replicas sync.WaitGroup
 			for range 2 {
-				replicas.Add(1)
-				go func() {
-					defer replicas.Done()
+				replicas.Go(func() {
 					select {
 					case <-signer.signing:
 					case <-stop:
@@ -247,7 +244,7 @@ func TestBackToBackRecoveriesNeverReleaseAReSignInFlight(t *testing.T) {
 							return
 						}
 					}
-				}()
+				})
 			}
 			_, prepareErr := f.store.PrepareSignedTransaction(ctx, execution.Lease, signer, f.request(pastExpiry, 100_250))
 			time.Sleep(10 * time.Millisecond)

@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 
 	btchash "github.com/btcsuite/btcd/chainhash/v2"
 	"github.com/btcsuite/btcd/wire/v2"
@@ -67,7 +67,7 @@ func prevoutHeavyNode(t *testing.T, position uint64, inputs int, input func(int)
 			`"previousblockhash":"%064x","nTx":2,"tx":[{"txid":"%064x","vin":[{"coinbase":"03a01f0c",`+
 			`"sequence":4294967295}],"vout":[{"value":3.125,"n":0,"scriptPubKey":{"address":"bc1qminer",`+
 			`"type":"witness_v0_keyhash"}}]},{"txid":"%064x","vin":[`, hash, position, 0xb10b, 0xc0, 0xd0))
-		for index := 0; index < inputs; index++ {
+		for index := range inputs {
 			if index > 0 {
 				write(",")
 			}
@@ -114,7 +114,7 @@ func provenPrevoutHeavyNode(t *testing.T, position uint64, inputs int) (*NodeCli
 		}
 		write(`{"result":{` + headerFields(position, block.header) + `,"tx":[` + block.transactionAnswer(block.txs[0]) +
 			fmt.Sprintf(`,{"txid":%q,"vin":[`, heavy.TxHash()))
-		for index := 0; index < inputs; index++ {
+		for index := range inputs {
 			if index > 0 {
 				write(",")
 			}

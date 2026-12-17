@@ -164,9 +164,9 @@ func TestAnEVMClaimThatReadItsCandidateBeforeAHoldLeavesThePayoutQueued(t *testi
 		"payout sends": func(t *testing.T, fixture storeFixture) {
 			const reason = "dump before the deploy"
 			if _, err := ops.SetPayoutSends(context.Background(), fixture.db, ops.PayoutSendHoldRequest{Held: true,
-				ConsoleDoor: ops.ConsoleDoor{Operator: "operator:console", Reason: reason,
-					ConsoleAuditEventID: testutil.ConsoleAuditEvent(t, fixture.db, "admin_console.payouts.hold",
-						"payout_sends", "every network", map[string]any{"held": true, "reason": reason})}}); err != nil {
+				Operator: "operator:console", Reason: reason,
+				ConsoleAuditEventID: testutil.ConsoleAuditEvent(t, fixture.db, "admin_console.payouts.hold",
+					"payout_sends", "every network", map[string]any{"held": true, "reason": reason})}); err != nil {
 				t.Fatal(err)
 			}
 		},
@@ -221,7 +221,7 @@ func TestAnEVMClaimThatReadItsCandidateBeforeAHoldLeavesThePayoutQueued(t *testi
 // The console's Send anyway: its audit row first, as fiatless_admin writes it, then the door that reads it.
 func releaseDoor(t *testing.T, db *gorm.DB, withdrawal uuid.UUID, reason string) ops.ReleaseRepeatedPayoutRequest {
 	t.Helper()
-	return ops.ReleaseRepeatedPayoutRequest{WithdrawalID: withdrawal, ConsoleDoor: ops.ConsoleDoor{
+	return ops.ReleaseRepeatedPayoutRequest{WithdrawalID: withdrawal,
 		Operator: "operator:console", Reason: reason, ConsoleAuditEventID: testutil.ConsoleAuditEvent(t, db,
-			"admin_console.payouts.release_repeated", "withdrawal", withdrawal.String(), map[string]any{"reason": reason})}}
+			"admin_console.payouts.release_repeated", "withdrawal", withdrawal.String(), map[string]any{"reason": reason})}
 }

@@ -61,13 +61,10 @@ func TestRecoverExpiredPreparedAttemptIsReplicaSafe(t *testing.T) {
 	errs := make(chan error, 2)
 	var workers sync.WaitGroup
 	for _, store := range []*Store{fixture.store, second} {
-		store := store
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
+		workers.Go(func() {
 			<-start
 			errs <- store.recoverExpiredPreparedAttemptAllNetworks(t.Context(), "replica-recovery")
-		}()
+		})
 	}
 	close(start)
 	workers.Wait()

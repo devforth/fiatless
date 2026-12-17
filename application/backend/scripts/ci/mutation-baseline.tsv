@@ -10,12 +10,12 @@ internal/withdrawaldestination	4	0	measured 2026-09-22, not yet triaged
 internal/confirmations	2	0	confirmations.go:226 and :256 produce identical output at equality; `required == 0` is unreachable behind ErrRequiredConfirmations at :119
 internal/apiauth	2	0	auth.go:89:60 sorts map KEYS, so the comparator never sees equal values; :154:13 measured, not yet triaged
 internal/assets	0	0	
-pkg/wallet	0	0	
+internal/wallet	0	0	21 of 40 mutants are NOT COVERED
 internal/apperr	0	0	
-pkg/blockchains/tron/address	0	0	
-pkg/blockchains/solana/address	0	0	
-pkg/registry	0	0	
-pkg/blockchains/ethereum/utils/address	0	0	
-pkg/chainhash	0	0	12 of 24 mutants are NOT COVERED: the package's own tests reach half of it
-pkg/blockchains/bitcoin/txsize	0	0	20 of 24 mutants are NOT COVERED
-pkg/utils	0	0	13 of 13 mutants are NOT COVERED: no test in this package reaches any of them
+internal/blockchains/tron/address	0	0	
+internal/blockchains/solana/address	0	0	
+internal/registry	0	0	
+internal/blockchains/ethereum/utils/address	0	0	
+internal/chainhash	0	0	12 of 24 mutants are NOT COVERED: the package's own tests reach half of it
+internal/blockchains/bitcoin/txsize	0	0	20 of 24 mutants are NOT COVERED
+internal/jsonresponse	0	0	1 of 6 mutants is NOT COVERED

@@ -387,7 +387,7 @@ func TestARefusedWalletIsRetriedOnlyBehindEveryOtherDueWallet(t *testing.T) {
 	f.scanThrough(t, 6)
 	refused := f.addDepositWalletWithID(t, uuid.MustParse("00000000-0000-4000-8000-000000000001"),
 		"0x1111111111111111111111111111111111111111", "completed")
-	for i := 0; i < 11; i++ {
+	for i := range 11 {
 		f.addDepositWallet(t, fmt.Sprintf("0x%040x", 0x3000+i), "completed")
 	}
 	view := at(5, nil)

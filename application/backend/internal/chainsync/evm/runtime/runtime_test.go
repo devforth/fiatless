@@ -75,7 +75,7 @@ func newFakeNode(chainID int64, blockNumber uint64) *fakeNode {
 			TxHash:     types.EmptyTxsHash,
 			GasLimit:   30_000_000,
 			Time:       baseTime + position,
-			Extra:      []byte(fmt.Sprintf("fiatless-runtime-test-%d", position)),
+			Extra:      fmt.Appendf(nil, "fiatless-runtime-test-%d", position),
 		}
 		headers[strconv.FormatUint(position, 10)] = header
 		parentHash = header.Hash()

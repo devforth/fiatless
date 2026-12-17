@@ -36,8 +36,14 @@ func TestEveryConcurrentPackageIsRaceTested(t *testing.T) {
 			}
 			spawns := 0
 			ast.Inspect(file, func(n ast.Node) bool {
-				if _, isGo := n.(*ast.GoStmt); isGo {
+				switch n := n.(type) {
+				case *ast.GoStmt:
 					spawns++
+				case *ast.CallExpr:
+					// wg.Go and an errgroup's g.Go start a goroutine as a go statement does.
+					if selector, ok := n.Fun.(*ast.SelectorExpr); ok && selector.Sel.Name == "Go" && len(n.Args) == 1 {
+						spawns++
+					}
 				}
 				return true
 			})
@@ -99,7 +105,7 @@ func TestEveryRaceStepRunNamesATest(t *testing.T) {
 		t.Fatalf("read the CI workflow: %v", err)
 	}
 	checked := 0
-	for _, block := range strings.Split(string(body), "- name:") {
+	for block := range strings.SplitSeq(string(body), "- name:") {
 		run := raceRunPattern.FindStringSubmatch(block)
 		if run == nil || !strings.Contains(block, "-race") {
 			continue
@@ -122,7 +128,7 @@ func TestEveryRaceStepRunNamesATest(t *testing.T) {
 				}
 			}
 		}
-		for _, name := range strings.Split(run[1], "|") {
+		for name := range strings.SplitSeq(run[1], "|") {
 			checked++
 			if !declared[name] {
 				t.Errorf("a -race step's -run names %s, which no package the step lists declares, so it races "+
@@ -139,12 +145,12 @@ var raceRunPattern = regexp.MustCompile(`-run '\^\(?([A-Za-z0-9_|]+)\)?\$'`)
 
 // Race steps use YAML folded scalars, so packages appear as ordinary words. The ./ is load-bearing:
 // a race step's comment may name a package without racing it.
-var runPackage = regexp.MustCompile(`\./(?:internal|pkg|cmd)/[A-Za-z0-9._/-]+`)
+var runPackage = regexp.MustCompile(`\./(?:internal|cmd)/[A-Za-z0-9._/-]+`)
 
 // Splitting on "- name:" approximates steps; over-collecting is safe, as a path must appear in a -race step.
 func racedPackages(workflow string) map[string]bool {
 	packages := map[string]bool{}
-	for _, block := range strings.Split(workflow, "- name:") {
+	for block := range strings.SplitSeq(workflow, "- name:") {
 		if !strings.Contains(block, "-race") {
 			continue
 		}

@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/wallet"
 	evmruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtime"
 	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
 	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/wallet"
 
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -166,7 +166,7 @@ func (p evmPayoutReinclusion) reappear(t *testing.T, price int64) reinclusionOut
 	p.node.receipt.EffectiveGasPrice = big.NewInt(price)
 	p.node.mutex.Unlock()
 	var liveErrors []string
-	for round := 0; round < 4; round++ {
+	for range 4 {
 		for _, task := range p.bundle.Tasks() {
 			if strings.HasPrefix(task.Name, "canonical-evm-live") || strings.HasPrefix(task.Name, "canonical-evm-confirmation") {
 				if err := task.Do(t.Context()); err != nil {

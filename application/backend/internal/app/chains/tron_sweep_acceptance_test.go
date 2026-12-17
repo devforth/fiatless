@@ -15,15 +15,15 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
 
+	tronaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/address"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
 	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
+	"github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/devforth/fiatless/application/backend/internal/tronoutbound"
-	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
-	"github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
-	"github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 )
 
 const (
@@ -249,7 +249,7 @@ func TestTronDepositsReachTheTreasuryThroughItsComposedSchedule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("provision testnet Tron: %v", err)
 	}
-	network := constants.GetTronBlockchainID(models.TronTestnetNile)
+	network := chainids.GetTronBlockchainID(models.TronTestnetNile)
 	usdt := listWhileRunning(t, db, listedToken{name: "Tron USDT", networkID: network, coin: "usdt", decimals: 6,
 		standard: models.AssetStandardTronTRC20, contract: tronUSDT})
 	a := &sweepAcceptance{db: owner, node: node, chain: chain, network: network, store: publicAPIStore(t, db, []Chain{chain})}

@@ -166,7 +166,7 @@ func TestATokenRefusingTheTreasurySitsThePassOut(t *testing.T) {
 		f.credit(t, wallet, f.token, "9")
 		testutil.MustExec(t, f.db, `INSERT INTO treasury_transfer_refusals (blockchain_id, chain_asset_id)
 			VALUES (?, ?)`, f.network, f.token)
-		node := &plannerSolanaNode{fakeSolanaNode: fakeSolanaNode{reference: f.seed.reference},
+		node := &plannerSolanaNode{reference: f.seed.reference,
 			lamports: map[string]*big.Int{}, tokens: map[string]*big.Int{address: units(9_000_000)}}
 		outcome, err := f.planner(t, f.solanaFamily(node)).RunNow(context.Background(), f.network)
 		if err != nil || len(outcome.Queued) != 0 || outcome.Reasons[ReasonTreasuryRefuses] != 1 ||
@@ -432,7 +432,7 @@ func TestAShortFeePayerAnswersEveryWalletAndThePassAfterItsFundingPlans(t *testi
 	f.credit(t, wallet, f.native, "25")
 	// The rent-exempt minimum and two signatures at 5,000 lamports, one lamport short.
 	treasury := solanaoutbound.TreasuryBalance{Lamports: 890_880 + 10_000 - 1, RentExemptLamports: 890_880}
-	node := &plannerSolanaNode{fakeSolanaNode: fakeSolanaNode{reference: f.seed.reference},
+	node := &plannerSolanaNode{reference: f.seed.reference,
 		lamports: map[string]*big.Int{address: new(big.Int).Mul(big.NewInt(25), big.NewInt(1e9))},
 		tokens:   map[string]*big.Int{}, treasury: &treasury}
 	planner := f.planner(t, f.solanaFamily(node))
@@ -463,9 +463,9 @@ func TestNoRowIsQueuedThatTheLedgerCannotHold(t *testing.T) {
 	node.gasPrice = 1_000_000_000
 	node.tokens[common.HexToAddress(address)] = units(9_000_000)
 	planner := f.planner(t, f.evmFamily(node))
-	plan, err := f.evmFamily(node).Price(context.Background(), Candidate{Holding: Holding{Source: address,
+	plan, err := f.evmFamily(node).Price(context.Background(), Candidate{Source: address,
 		Treasury: f.seed.treasury, BlockHash: f.blockHash, BlockPosition: 1, Minimum: units(1_000_000),
-		Retain: units(0), Token: f.seed.token}, Confirmed: units(9_000_000)})
+		Retain: units(0), Token: f.seed.token, Confirmed: units(9_000_000)})
 	if fund := new(big.Int).Div(ether(1), big.NewInt(10_000)); err != nil || len(plan.Legs) != 2 ||
 		plan.MaxFee.Cmp(fund) > 0 || new(big.Int).Add(plan.MaxFee, plan.Legs[0].Value).Cmp(fund) <= 0 {
 		t.Fatalf("premise: the fees %s and top-up of %+v (%v) must straddle the fund", plan.MaxFee, plan.Legs, err)

@@ -10,7 +10,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/devforth/fiatless/application/backend/internal/assets"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
@@ -67,7 +67,7 @@ func TestThePublishedListingNeverAdvertisesAnXRPLIssuedDeposit(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	nodeURL := xrplSweepTestNode(t)
-	networkID := constants.GetXRPLBlockchainID(models.XRPLTestnet)
+	networkID := chainids.GetXRPLBlockchainID(models.XRPLTestnet)
 
 	running := provisionedXRPLChain(t, db, nodeURL, nil)
 

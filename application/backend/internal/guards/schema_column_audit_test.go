@@ -67,7 +67,7 @@ func TestNoTestInsertNamesAMissingColumn(t *testing.T) {
 			}
 			checked++
 			var unknown []string
-			for _, raw := range strings.Split(string(source[match[4]:match[5]]), ",") {
+			for raw := range strings.SplitSeq(string(source[match[4]:match[5]]), ",") {
 				name := strings.Trim(strings.TrimSpace(raw), `"`)
 				if name == "" || !bareColumnPattern.MatchString(name) {
 					continue

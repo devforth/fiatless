@@ -112,7 +112,7 @@ func (f *fixture) assertWaiting(t *testing.T, withdrawalID uuid.UUID) {
 func (f *fixture) waitsThenPays(t *testing.T, node *treasuryNode) {
 	t.Helper()
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		for cycle := 0; cycle < 3; cycle++ {
+		for range 3 {
 			if err := worker.ProcessNext(context.Background()); err != nil {
 				t.Fatalf("a payout waiting on the treasury failed the cycle: %v", err)
 			}
@@ -163,7 +163,7 @@ func TestAnotherPayoutsHoldsComeOffTheTreasuryHeadroom(t *testing.T) {
 	treasury.Lamports = 2*(payoutLamports+testFee) + treasuryKeeps - 1
 	node := &treasuryNode{treasury: treasury}
 	f.asRuntime(t, node, func(store *Store, worker *Worker) {
-		for cycle := 0; cycle < 2; cycle++ {
+		for cycle := range 2 {
 			if err := worker.ProcessNext(context.Background()); err != nil {
 				t.Fatalf("cycle %d: %v", cycle, err)
 			}
@@ -208,7 +208,7 @@ func TestAnIdleSolanaCycleAsksTheNodeNothing(t *testing.T) {
 		f.withdrawalID)
 	node := &treasuryNode{treasury: fundedTreasury}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		for cycle := 0; cycle < 3; cycle++ {
+		for cycle := range 3 {
 			if err := worker.ProcessNext(context.Background()); err != nil {
 				t.Fatalf("idle cycle %d reported %v", cycle, err)
 			}
@@ -243,7 +243,7 @@ func TestATreasuryTheSolanaNodeCannotReadWaitsWithoutSpendingAnAttempt(t *testin
 	node := &treasuryNode{treasury: fundedTreasury, readErr: errors.New("429 Too Many Requests")}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
 		// More cycles than max_attempts.
-		for cycle := 0; cycle < 12; cycle++ {
+		for cycle := range 12 {
 			err := worker.ProcessNext(context.Background())
 			if err == nil || !strings.Contains(err.Error(), "429 Too Many Requests") {
 				t.Fatalf("cycle %d = %v, want the node's error", cycle, err)
@@ -307,7 +307,7 @@ func TestASolanaReadUnansweredAfterTheClaimSpendsNoAttempt(t *testing.T) {
 			}
 			mustExec(t, f.db, `UPDATE withdrawals SET max_attempts = attempt_count + 1 WHERE id = ?`, f.withdrawalID)
 			f.asRuntime(t, test.node, func(_ *Store, worker *Worker) {
-				for cycle := 0; cycle < 12; cycle++ {
+				for cycle := range 12 {
 					err := worker.ProcessNext(context.Background())
 					if test.err == "" && err != nil || test.err != "" && (err == nil ||
 						!strings.Contains(err.Error(), test.err)) {

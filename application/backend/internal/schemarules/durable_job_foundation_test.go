@@ -14,10 +14,6 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-func durablePtr[T any](value T) *T {
-	return &value
-}
-
 func TestIdempotencyClaimConstraints(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
@@ -49,8 +45,8 @@ func TestIdempotencyClaimConstraints(t *testing.T) {
 
 	// A response is whole and a success, or there is none: a status without its body, or an error status, is refused.
 	for name, partial := range map[string]models.IdempotencyKey{
-		"a status without a body": {ResponseStatus: durablePtr(202), ResponseHeaders: datatypes.JSON([]byte(`{}`))},
-		"an error status": {ResponseStatus: durablePtr(500), ResponseHeaders: datatypes.JSON([]byte(`{}`)),
+		"a status without a body": {ResponseStatus: new(202), ResponseHeaders: datatypes.JSON([]byte(`{}`))},
+		"an error status": {ResponseStatus: new(500), ResponseHeaders: datatypes.JSON([]byte(`{}`)),
 			ResponseBody: datatypes.JSON([]byte(`{"error":"unexpected"}`))},
 	} {
 		partial.ID, partial.Key, partial.Operation = uuid.New(), "partial-response", "POST /api/v1/wallets"
@@ -124,7 +120,7 @@ func TestOutboxDedupAndAuditAppendOnly(t *testing.T) {
 		ID:        uuid.New(),
 		ActorType: models.AuditActorTypeAdminUser, ActorID: uuid.NewString(),
 		Action: "wallet.create", TargetType: "wallet", TargetID: event.AggregateID,
-		RequestID: &requestID, SourceIP: durablePtr("192.0.2.10"),
+		RequestID: &requestID, SourceIP: new("192.0.2.10"),
 		BeforeState: datatypes.JSON([]byte(`{}`)), AfterState: datatypes.JSON([]byte(`{"status":"pending"}`)),
 		Metadata: datatypes.JSON([]byte(`{"safe":true}`)), OccurredAt: now,
 	}

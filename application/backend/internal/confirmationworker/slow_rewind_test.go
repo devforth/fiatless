@@ -66,7 +66,7 @@ func TestARewindOfDepositsOnADatabaseAcrossANetworkFinishesInItsFirstRun(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	scanner, err := scan.NewScanner[chainevm.Observation](runtime, scan.Envelopes[chainevm.Observation](node), decoder,
+	scanner, err := scan.NewScanner(runtime, scan.Envelopes(node), decoder,
 		writer, scan.Config{
 			Stream: chainevm.Stream, BlockchainID: f.blockchainID, AllowlistRevision: 1, Owner: "slow-rewind",
 			Provider: "bsc-node", LeaseDuration: 2 * time.Second, CleanupTimeout: 500 * time.Millisecond,

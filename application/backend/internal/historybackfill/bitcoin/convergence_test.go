@@ -52,7 +52,7 @@ func TestHistoryLeavesABlockTheLiveScannerOwnsAlone(t *testing.T) {
 
 	worker := newHistoryWorker(t, db, networkID, discovery, blocks)
 	ctx := context.Background()
-	for delivery := 0; delivery < 5; delivery++ {
+	for delivery := range 5 {
 		processed, runErr := worker.RunOnce(ctx)
 		if runErr != nil {
 			t.Fatalf("history delivery %d: %v", delivery, runErr)
@@ -225,7 +225,7 @@ func TestLiveAndHistoryImportTheSameBitcoinTransactionExactlyOnce(t *testing.T) 
 		overlapPosition: envelope,
 	}}
 	worker := newHistoryWorker(t, db, networkID, discovery, blocks)
-	for delivery := 0; delivery < 5; delivery++ {
+	for delivery := range 5 {
 		processed, runErr := worker.RunOnce(ctx)
 		if runErr != nil {
 			t.Fatalf("history delivery %d: %v", delivery, runErr)
@@ -416,7 +416,7 @@ func drainBitcoinCoinIngester(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
 	if err != nil {
 		t.Fatalf("compose the coin ingester: %v", err)
 	}
-	for pass := 0; pass < 20; pass++ {
+	for pass := range 20 {
 		result, err := ingester.RunOnce(context.Background())
 		if err != nil {
 			t.Fatalf("coin ingestion pass %d: %v", pass, err)
@@ -530,7 +530,7 @@ func importBitcoinHistory(
 		position: envelope,
 	}}
 	worker := newHistoryWorker(t, db, networkID, discovery, blocks)
-	for delivery := 0; delivery < 5; delivery++ {
+	for delivery := range 5 {
 		processed, err := worker.RunOnce(context.Background())
 		if err != nil {
 			t.Fatalf("history delivery %d: %v", delivery, err)

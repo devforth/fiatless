@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
+	tronaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/address"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
 	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
-	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
 )
 
 func TestAStrangersMalformedObservationDoesNotFailTheWallet(t *testing.T) {

@@ -152,9 +152,7 @@ func TestLateMaterializationPostsOnceUnderConcurrentWorkers(t *testing.T) {
 			t.Fatal(err)
 		}
 		unlocked := index%2 == 1
-		done.Add(1)
-		go func() {
-			defer done.Done()
+		done.Go(func() {
 			start.Wait()
 			if !unlocked {
 				errs[index] = processor.ProcessNext(
@@ -169,7 +167,7 @@ func TestLateMaterializationPostsOnceUnderConcurrentWorkers(t *testing.T) {
 				return processor.materializeConfirmedEffects(
 					context.Background(), tx, &transaction, now)
 			})
-		}()
+		})
 	}
 	start.Done()
 	done.Wait()

@@ -93,16 +93,14 @@ func TestABitcoinPayoutThatLosesCoinRacesToAnotherReplicaKeepsItsAttempts(t *tes
 		entered, release := holdSigningAtTheIntent(t, runtimeA)
 		var wg sync.WaitGroup
 		var errA, errB error
-		wg.Add(1)
-		go func() { defer wg.Done(); errA = replicaA.ProcessNext(ctx) }()
+		wg.Go(func() { ; errA = replicaA.ProcessNext(ctx) })
 		select {
 		case <-entered:
 		case <-time.After(30 * time.Second):
 			t.Fatalf("round %d: replica A never reached its intent", round)
 		}
 		mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = clock_timestamp() WHERE id = ?`, payout)
-		wg.Add(1)
-		go func() { defer wg.Done(); errB = replicaB.ProcessNext(ctx) }()
+		wg.Go(func() { ; errB = replicaB.ProcessNext(ctx) })
 		// B claimed the payout and waits on the ledger account row A's signing holds.
 		f.waitFor(t, "replica B's claim", `SELECT status FROM withdrawals WHERE id = ?`, "signing", payout)
 		// This database's waits only: a suite sharing the server has its own.

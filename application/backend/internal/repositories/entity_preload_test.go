@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/builtins"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -23,7 +23,7 @@ func TestEntityReadsPreloadParents(t *testing.T) {
 	if err := builtins.Seed(ctx, repos); err != nil {
 		t.Fatalf("seed reference data: %v", err)
 	}
-	ethMainnet := uuid.MustParse(constants.EthereumMainnetBlockchainID)
+	ethMainnet := uuid.MustParse(chainids.EthereumMainnetBlockchainID)
 
 	bc, err := repos.Blockchain.GetBlockchainByID(ctx, ethMainnet)
 	if err != nil {

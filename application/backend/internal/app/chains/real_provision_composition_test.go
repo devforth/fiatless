@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -92,9 +93,7 @@ func loadSolanaChain(
 		"SOLANA_WALLET_MNEMONIC": solanaCompositionMnemonic,
 		"SOLANA_NODE_URL":        nodeURL,
 	}
-	for name, value := range overrides {
-		environment[name] = value
-	}
+	maps.Copy(environment, overrides)
 	chain := &solanaChain{}
 	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
 		Target: chain.Config(), Lookuper: envconfig.MapLookuper(environment),

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
@@ -17,7 +17,7 @@ import (
 // The binary hands reanchor the nodes its environment names; without that wiring every run is refused unread.
 func TestTheBinaryOpensTheNodesReanchorReads(t *testing.T) {
 	admin := testutil.NewPostgresDB(t)
-	sepolia := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
+	sepolia := chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
 	output, err := runFiatless(t, []string{runtimeDSN(t, admin), "MODE=testnet", "API_AUTH_KEYS_JSON=" + apiKeys()}, "",
 		"reanchor", "-network", sepolia.String(), "-anchor", "90", "-archive", "https://archive.example",
 		"-operator", "alice", "-reason", "receipts pruned past the outage")
@@ -29,7 +29,7 @@ func TestTheBinaryOpensTheNodesReanchorReads(t *testing.T) {
 // The process list shows every argument: a door's node URL and its key may come from a file instead.
 func TestTheDoorsReadTheirNodeURLFromAFileWhenTheFlagIsLeftOut(t *testing.T) {
 	admin := testutil.NewPostgresDB(t)
-	sepolia := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia).String()
+	sepolia := chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia).String()
 	// The Tron check asks its node first; the node's own refusal ends it at once.
 	tron := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"Error":"r30-refusal-from-the-node"}`)

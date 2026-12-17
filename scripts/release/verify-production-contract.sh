@@ -110,7 +110,7 @@ BANNED_LITERALS=(
 )
 
 # Public test seed phrases: anyone can derive their keys, and bots drain their addresses. Matched in any
-# case and spacing; pkg/utils/bip32.go lists the same phrases in the same order.
+# case and spacing; internal/wallet/bip32.go lists the same phrases in the same order.
 PUBLIC_PHRASES=(
     # BIP39's English test vectors (trezor/python-mnemonic and go-bip39 v1.1.0):
     'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
@@ -1286,8 +1286,8 @@ self_test() {
     rm -rf "$sandbox"
     printf 'ok   sandbox  an unmutated copy of the contract passes\n'
 
-    # The seed rule against BIP39's own vectors: every listed public phrase is a valid seed (pkg/utils checks each), and
-    # a 12-word one whose last checksum bit is flipped is not.
+    # The seed rule against BIP39's own vectors: every listed public phrase is a valid seed (internal/wallet checks each),
+    # and a 12-word one whose last checksum bit is flipped is not.
     local -a list words
     local -A number=()
     local vectors found want index phrase n=0

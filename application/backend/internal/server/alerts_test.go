@@ -250,7 +250,7 @@ func assertRunbookResolves(t *testing.T, alert, link string) {
 	if fragment == "" {
 		return
 	}
-	for _, line := range strings.Split(string(body), "\n") {
+	for line := range strings.SplitSeq(string(body), "\n") {
 		if !strings.HasPrefix(line, "#") {
 			continue
 		}
@@ -297,7 +297,7 @@ func assertLabelValuesArePossible(t *testing.T, db *gorm.DB, alert, metric strin
 	}
 	for _, matcher := range matchers {
 		label, value := matcher[1], matcher[2]
-		for _, alternative := range strings.Split(value, "|") {
+		for alternative := range strings.SplitSeq(value, "|") {
 			if !strings.Contains(definitions, "'"+alternative+"'") {
 				t.Errorf("%s matches %s{%s=%q}, but no CHECK on %s admits that value, "+
 					"so the rule can never fire.\nConstraints: %s",
@@ -344,7 +344,7 @@ func exportedMetricNames(t *testing.T, ownerDB *gorm.DB) map[string]struct{} {
 	for _, query := range metricsStateQueries {
 		names[query.metric] = struct{}{}
 	}
-	for _, line := range strings.Split(seededMetricsText(t, ownerDB), "\n") {
+	for line := range strings.SplitSeq(seededMetricsText(t, ownerDB), "\n") {
 		if !strings.HasPrefix(line, "# TYPE ") {
 			continue
 		}

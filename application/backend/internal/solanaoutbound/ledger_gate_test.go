@@ -147,7 +147,7 @@ func TestASOLPayoutTheLedgerCannotCoverFailsAtOnceBelowTheRentFloor(t *testing.T
 			treasury.Lamports = payoutLamports + testFee + treasuryKeeps - 1
 			node := &treasuryNode{treasury: treasury}
 			f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-				for cycle := 0; cycle < 2; cycle++ {
+				for cycle := range 2 {
 					if err := worker.ProcessNext(context.Background()); err != nil {
 						t.Fatalf("cycle %d: %v", cycle, err)
 					}
@@ -251,7 +251,7 @@ func TestASolanaPayoutTheReservationGuardRefusesAfterItsClaimSpendsNoAttempt(t *
 	stop := testutil.FallBehindAtReservation(t, f.db)
 	node := &treasuryNode{treasury: fundedTreasury}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		for cycle := 0; cycle < 3; cycle++ {
+		for cycle := range 3 {
 			// The deferral reports the refusal; the row is what must say it waits.
 			_ = worker.ProcessNext(context.Background())
 			if got := f.outcome(t, f.withdrawalID); got != "queued/0/-/canonical_checkpoint_unavailable/0/0" {
@@ -278,7 +278,7 @@ func TestAnSPLPayoutTheTreasuryTokenBalanceCannotCoverWaitsWithoutSpendingAnAtte
 	// 2.5 tokens at 6 decimals, one unit short.
 	node := &treasuryNode{treasury: fundedTreasury, tokens: 2_499_999, rent: destinationRentLamports}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		for cycle := 0; cycle < 3; cycle++ {
+		for cycle := range 3 {
 			if err := worker.ProcessNext(context.Background()); err != nil {
 				t.Fatalf("an SPL payout waiting on the treasury's tokens failed cycle %d: %v", cycle, err)
 			}

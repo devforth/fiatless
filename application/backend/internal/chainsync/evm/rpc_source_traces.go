@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -490,7 +490,7 @@ func callFrameTransfers(stream *httpclient.JSONStream, frames *traceCounter, pat
 		case "calls":
 			child := uint64(0)
 			return stream.Array(func() error {
-				childMoved, err := callFrameTransfers(stream, frames, append(path[:len(path):len(path)], child))
+				childMoved, err := callFrameTransfers(stream, frames, append(slices.Clip(path), child))
 				child++
 				moved = append(moved, childMoved...)
 				return err

@@ -128,7 +128,7 @@ func BuildSignedSweep(
 			"%w: the consolidation needs %d signatures, want 2", ErrInvalidSweep, required)
 	}
 	signatures := make([]solana.Signature, required)
-	for index := 0; index < required; index++ {
+	for index := range required {
 		account := transaction.Message.AccountKeys[index]
 		var signer SweepSigner
 		switch account {

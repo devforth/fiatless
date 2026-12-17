@@ -18,8 +18,6 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-func stringPtr(value string) *string { return &value }
-
 func TestCanonicalHistoryJobOwnershipAndImmutableAssetSnapshot(t *testing.T) {
 	t.Parallel()
 	fixture := testutil.NewCanonicalIngestFixture(t)
@@ -105,7 +103,7 @@ func TestCanonicalObservationAndConflictEvidenceAreFenced(t *testing.T) {
 	fixture := testutil.NewCanonicalIngestFixture(t)
 	event := models.ChainEvent{
 		ID: uuid.New(), BlockchainID: fixture.BlockchainID,
-		BlockPosition: int64Ptr(100), BlockHash: stringPtr("0xblock100"),
+		BlockPosition: new(int64(100)), BlockHash: new("0xblock100"),
 		EventKey: "evm:0xabc:native:root", TxID: "0xabc", EventKind: "native_transfer",
 		Source: models.ChainEventSourceIndexer, Status: models.ChainEventStatusObserved,
 		Finality: models.ChainFinalityProvisional, AllowlistRevision: 1,
@@ -168,5 +166,3 @@ func TestCanonicalObservationAndConflictEvidenceAreFenced(t *testing.T) {
 		t.Fatal("test digests unexpectedly equal")
 	}
 }
-
-func int64Ptr(value int64) *int64 { return &value }

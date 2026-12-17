@@ -661,9 +661,7 @@ func projectCanonicalReorgConcurrently(t *testing.T, fixture canonicalSettlement
 	errs := make(chan error, replicas)
 	var workers sync.WaitGroup
 	for replica := range replicas {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
+		workers.Go(func() {
 			processor, err := confirmationworker.NewProcessor(
 				fixture.broadcast.db, fmt.Sprintf("reorg-replay-%d", replica),
 			)
@@ -674,7 +672,7 @@ func projectCanonicalReorgConcurrently(t *testing.T, fixture canonicalSettlement
 				})
 			}
 			errs <- err
-		}()
+		})
 	}
 	workers.Wait()
 	close(errs)
@@ -989,8 +987,8 @@ func seedNativeCanonicalReorgFixture(t *testing.T, succeeded bool) canonicalSett
 		CurrentConfirmationCount:  &current, RemainingConfirmationCount: &remaining,
 		ProgressPercent: &progress, RequiredPosition: &position, ProcessedPosition: &processed,
 		ConfirmationCalculatedAt: now, ScannerStale: false,
-		Fee: &fee, RawFee: stringPointer(settlementFeeAtomic),
-		SenderAddress: stringPointer(preparation.signerAddress), RecipientAddress: &recipient,
+		Fee: &fee, RawFee: new(settlementFeeAtomic),
+		SenderAddress: new(preparation.signerAddress), RecipientAddress: &recipient,
 		ConfirmedAt: &now, Metadata: datatypes.JSON([]byte(`{"source":"node_receipt"}`)),
 		CreatedAt: now, UpdatedAt: now,
 	}

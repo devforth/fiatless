@@ -10,12 +10,12 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/tron/client/credits"
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/tron/client/jsonrpc"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
+	tronapi "github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/credits"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/jsonrpc"
-	tronapi "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
 )
 
 // Tron reads in full where the node's plan serves a block's transaction infos and cheaply where it
@@ -93,7 +93,7 @@ func (c *tronChain) refused(method string, refusal credits.Refusal) {
 		INSERT INTO node_read_modes (blockchain_id, credits_per_second, reason) VALUES (?, ?, ?)
 		ON CONFLICT (blockchain_id) DO UPDATE SET credits_per_second = EXCLUDED.credits_per_second,
 		       reason = EXCLUDED.reason`,
-		constants.GetTronBlockchainID(c.network()), limit, reason).Error; err != nil {
+		chainids.GetTronBlockchainID(c.network()), limit, reason).Error; err != nil {
 		applog.L().Error("record Tron's cheap mode", "error", err)
 		return
 	}
@@ -124,7 +124,7 @@ func (c *tronChain) readStoredMode(ctx context.Context) (*storedReadMode, error)
 	var rows []storedReadMode
 	if err := c.deps.DB.WithContext(ctx).Raw(`
 		SELECT credits_per_second, reason, check_requested_at FROM node_read_modes WHERE blockchain_id = ?`,
-		constants.GetTronBlockchainID(c.network())).Scan(&rows).Error; err != nil {
+		chainids.GetTronBlockchainID(c.network())).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("read Tron's read mode: %w", err)
 	}
 	if len(rows) == 0 {
@@ -138,7 +138,7 @@ func (c *tronChain) payoutBeingSent(ctx context.Context) (bool, error) {
 	var sending bool
 	err := c.deps.DB.WithContext(ctx).Raw(`
 		SELECT EXISTS (SELECT 1 FROM withdrawals WHERE blockchain_id = ? AND status IN ('signing', 'broadcast'))`,
-		constants.GetTronBlockchainID(c.network())).Row().Scan(&sending)
+		chainids.GetTronBlockchainID(c.network())).Row().Scan(&sending)
 	return sending, err
 }
 
@@ -170,7 +170,7 @@ func (c *tronChain) checkPlan(ctx context.Context) error {
 	}
 	c.pacer.SetPlan(false, 0)
 	if err := c.deps.DB.WithContext(ctx).Exec(`DELETE FROM node_read_modes WHERE blockchain_id = ?`,
-		constants.GetTronBlockchainID(c.network())).Error; err != nil {
+		chainids.GetTronBlockchainID(c.network())).Error; err != nil {
 		return err
 	}
 	c.recorded.Store(storedReadMode{})
@@ -237,7 +237,7 @@ func (c *tronChain) syncPlan(ctx context.Context) error {
 	claimed := c.deps.DB.WithContext(ctx).Exec(`
 		UPDATE node_read_modes SET check_requested_at = NULL, check_requested_by = NULL
 		 WHERE blockchain_id = ? AND check_requested_at = ?`,
-		constants.GetTronBlockchainID(c.network()), *stored.CheckRequestedAt)
+		chainids.GetTronBlockchainID(c.network()), *stored.CheckRequestedAt)
 	if claimed.Error != nil || claimed.RowsAffected != 1 {
 		return claimed.Error
 	}

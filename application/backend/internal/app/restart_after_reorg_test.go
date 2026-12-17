@@ -105,7 +105,7 @@ func TestARestartKeepsAHaltedEVMNetworkForClearHalt(t *testing.T) {
 	event := testutil.ConsoleAuditEvent(t, admin, "admin_console.scanners.clear_halt", "blockchain", network.String(),
 		map[string]any{"reason": reason})
 	if _, err := ops.ClearHalt(t.Context(), restarted.Repositories.DB, ops.ClearHaltRequest{NetworkID: network,
-		ConsoleDoor: ops.ConsoleDoor{Operator: "operator:console", Reason: reason, ConsoleAuditEventID: event}}); err != nil {
+		Operator: "operator:console", Reason: reason, ConsoleAuditEventID: event}); err != nil {
 		t.Fatalf("clear halt as the runtime role: %v", err)
 	}
 	if err := live.Do(t.Context()); err != nil {

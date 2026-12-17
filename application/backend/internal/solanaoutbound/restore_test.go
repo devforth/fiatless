@@ -95,7 +95,7 @@ func TestARestoredSolanaPayoutPaidOnItsLastAttemptIsMatchedNotFailed(t *testing.
 	if err := restored.store.lane.RequeueStrandedClaims(ctx, []uuid.UUID{f.blockchainID}); err != nil {
 		t.Fatalf("requeue the stranded last claim during the recovery: %v", err)
 	}
-	for cycle := 0; cycle < 2; cycle++ {
+	for cycle := range 2 {
 		if err := restored.recover(t, pastExpiry, pastExpiry); !errors.Is(err, ErrStillLive) {
 			t.Fatalf("RecoverExpired cycle %d during the recovery: %v, want nothing to recover", cycle, err)
 		}

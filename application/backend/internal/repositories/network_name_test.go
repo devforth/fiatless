@@ -6,7 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -17,15 +17,15 @@ import (
 func TestTheNetworkListNamesEachNetworkAsTheDoorsDo(t *testing.T) {
 	t.Parallel()
 	db := seededCatalog(t)
-	added := constants.DeriveBlockchainID("evm-80002")
+	added := chainids.DeriveBlockchainID("evm-80002")
 	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, 'evm-80002-native', 'POL', 'POL')`,
-		constants.DeriveCoinID("evm-80002-native"))
+		chainids.DeriveCoinID("evm-80002-native"))
 	testutil.MustExec(t, db, `INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
-		VALUES (?, 'evm-80002', 'Polygon Amoy', 'AMOY', ?, true)`, constants.DeriveChainID("evm-80002"),
-		constants.DeriveCoinID("evm-80002-native"))
+		VALUES (?, 'evm-80002', 'Polygon Amoy', 'AMOY', ?, true)`, chainids.DeriveChainID("evm-80002"),
+		chainids.DeriveCoinID("evm-80002-native"))
 	testutil.MustExec(t, db, `INSERT INTO blockchains (id, chain_id, name, symbol, network, meta)
 		VALUES (?, ?, 'Polygon Amoy', 'AMOY', 'EVM', '{"environment": "testnet"}')`, added,
-		constants.DeriveChainID("evm-80002"))
+		chainids.DeriveChainID("evm-80002"))
 	var networks []uuid.UUID
 	if err := db.Raw(`SELECT id FROM blockchains ORDER BY id`).Scan(&networks).Error; err != nil {
 		t.Fatal(err)

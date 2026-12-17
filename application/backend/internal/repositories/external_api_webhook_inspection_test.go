@@ -21,7 +21,7 @@ func TestWebhookEndpointQuotaIsSerialized(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	store := repositoriestest.NewExternalStore(t, db)
 
-	for index := 0; index < quota-1; index++ {
+	for index := range quota - 1 {
 		if _, _, err := store.RegisterWebhookEndpoint(
 			t.Context(), repositories.RegisterWebhookEndpointParams{
 				URL:          fmt.Sprintf("https://quota.example.com/seed/%d", index),

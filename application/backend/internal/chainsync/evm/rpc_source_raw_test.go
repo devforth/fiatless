@@ -227,7 +227,7 @@ func TestBlockReceiptsFallBackPerTransactionOnlyWhenTheMethodIsMissing(t *testin
 		rpc.errs["eth_getBlockReceipts "+fixture.block.Hash().Hex()] = methodMissing("eth_getBlockReceipts")
 		logger, records := recordingLogger()
 		source := sourceWith(t, rpc, fixture.chainID, logger)
-		for i := 0; i < 2; i++ {
+		for i := range 2 {
 			envelope, err := source.Block(context.Background(), 50)
 			if err != nil {
 				t.Fatalf("block %d: %v", i, err)
@@ -487,7 +487,7 @@ func TestHeadsAreReusedWithinTheMemoWindow(t *testing.T) {
 		t.Fatalf("window over the maximum: err = %v", err)
 	}
 	unmemoised := newRPCSourceFixture(t)
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		if _, err := unmemoised.source(t).Heads(context.Background()); err != nil {
 			t.Fatal(err)
 		}

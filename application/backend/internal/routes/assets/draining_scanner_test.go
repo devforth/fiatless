@@ -132,7 +132,7 @@ func listBesideADrainingScanner(
 	if err != nil {
 		t.Fatal(err)
 	}
-	scanner, err := scan.NewScanner(runtime, scan.Envelopes[noObservation](backlog{
+	scanner, err := scan.NewScanner(runtime, scan.Envelopes(backlog{
 		head: 5000, read: 400 * time.Millisecond, at: time.Now().UTC().Add(-time.Hour),
 	}), scan.Decoder[noObservation](emptyDecoder{}), writer, scan.Config{
 		Stream: family.stream, BlockchainID: networkID, AllowlistRevision: 1,

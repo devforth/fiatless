@@ -45,7 +45,7 @@ func TestBackPressureBetweenAClaimAndItsSigningSpendsNoAttempt(t *testing.T) {
 			want := "queued/0/" + test.code + "/0/0"
 			asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
 				worker.retryDelay = time.Microsecond
-				for tick := 0; tick < 12; tick++ {
+				for tick := range 12 {
 					// At the estimate's head read, after the claim: the pending nonce is read before it.
 					node.onHead = func() { testutil.MustExec(t, fixture.db, test.statement, fixture.blockchainID) }
 					if err := worker.ProcessNext(t.Context()); err != nil {
@@ -81,7 +81,7 @@ func TestTheReservationGuardRefusingAfterTheSendGateSpendsNoAttempt(t *testing.T
 	want := "queued/0/" + checkpointUnavailableCode + "/0/0"
 	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
 		worker.retryDelay = time.Microsecond
-		for tick := 0; tick < 12; tick++ {
+		for tick := range 12 {
 			if err := worker.ProcessNext(t.Context()); err != nil {
 				t.Fatalf("tick %d: %v", tick, err)
 			}

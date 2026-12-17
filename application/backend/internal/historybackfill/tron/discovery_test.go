@@ -14,7 +14,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
 	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
-	"github.com/devforth/fiatless/application/backend/pkg/services/tronscan"
+	"github.com/devforth/fiatless/application/backend/internal/services/tronscan"
 )
 
 type stubTronscan struct {

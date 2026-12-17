@@ -99,7 +99,7 @@ func requireOwnersResolvedByIndex(t *testing.T, wallets int, forceIndex bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	batch := preparedBatch{Batch: Batch{BlockchainID: blockchainID}, mode: AddressCaseInsensitive}
+	batch := preparedBatch{BlockchainID: blockchainID, mode: AddressCaseInsensitive}
 	session, statements := testutil.CaptureSQL(db)
 	owner, err := writer.resolveWallet(t.Context(), session, batch, Effect{Address: customer.Address, ChainAssetID: asset.ID})
 	if err != nil || owner == nil || owner.WalletID != customer.WalletID || len(*statements) != 1 {

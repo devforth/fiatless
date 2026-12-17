@@ -36,7 +36,7 @@ type approvalFixture struct {
 func seedApprovalFixture(t *testing.T) approvalFixture {
 	t.Helper()
 	f := approvalFixture{KindFixture: testutil.SeedKindFixture(t)}
-	paid := testutil.SeedExternalAssetFixture(t, f.DB, "ethereum", durablePtr(6), ledger.AmountModelAtomicInteger)
+	paid := testutil.SeedExternalAssetFixture(t, f.DB, "ethereum", new(6), ledger.AmountModelAtomicInteger)
 	f.asset, f.payoutNetwork = paid.AssetID, paid.NetworkID
 	f.store = repositoriestest.NewExternalStore(t, f.DB, paid.NetworkID).PriceWith(rates.FreshUSDPrices(rates.DefaultPolicy()))
 	priceAsset(t, f.DB, f.asset, "1")

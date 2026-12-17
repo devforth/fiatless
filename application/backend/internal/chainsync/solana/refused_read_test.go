@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"testing"
 
+	solanaclient "github.com/devforth/fiatless/application/backend/internal/blockchains/solana/client"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan/scantest"
-	solanaclient "github.com/devforth/fiatless/application/backend/pkg/blockchains/solana/client"
 
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
 	"github.com/gagliardetto/solana-go/rpc/jsonrpc"
@@ -42,7 +42,7 @@ func TestARefusedReadAsksTheNodeNothingMore(t *testing.T) {
 				},
 				fetchErr: map[uint64]error{101: refusal},
 			}}
-			_, err := scantest.Collect[Observation](context.Background(), testSource(t, rpc), 101)
+			_, err := scantest.Collect(context.Background(), testSource(t, rpc), 101)
 			if !solanaclient.Refused(err) || errors.Is(err, ErrSlotSkipped) || rpc.listed != 0 {
 				t.Fatalf("a refused read: %v after %d getBlocks; want the refusal and none", err, rpc.listed)
 			}

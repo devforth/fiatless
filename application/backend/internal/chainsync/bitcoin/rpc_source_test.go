@@ -13,7 +13,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/bitcointest"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan/scantest"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 
 	"github.com/google/uuid"
 )
@@ -150,7 +150,7 @@ func newTestSource(t *testing.T, rpc *fakeBitcoinRPC) *RPCSource {
 
 func TestSourceConvertsBTCDecimalsToExactSatoshis(t *testing.T) {
 	rpc := testRPC()
-	envelope, err := scantest.Collect[Observation](context.Background(), newTestSource(t, rpc), 800_000)
+	envelope, err := scantest.Collect(context.Background(), newTestSource(t, rpc), 800_000)
 	if err != nil {
 		t.Fatalf("read Bitcoin block: %v", err)
 	}
@@ -203,7 +203,7 @@ func TestSourceNormalizesEveryHashIdentically(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read Bitcoin header: %v", err)
 	}
-	envelope, err := scantest.Collect[Observation](context.Background(), source, 800_000)
+	envelope, err := scantest.Collect(context.Background(), source, 800_000)
 	if err != nil {
 		t.Fatalf("read Bitcoin block: %v", err)
 	}
@@ -308,7 +308,7 @@ func TestSourceRefusesBlocksItCannotFullyResolve(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			rpc := testRPC()
 			rpc.blocks[hash] = test.block
-			_, err := scantest.Collect[Observation](context.Background(), newTestSource(t, rpc), 800_000)
+			_, err := scantest.Collect(context.Background(), newTestSource(t, rpc), 800_000)
 			if err == nil {
 				t.Fatal("source committed a block it could not fully resolve")
 			}
@@ -330,7 +330,7 @@ func TestSourceReportsMissingPrevoutsAsAnOperationalFault(t *testing.T) {
 		hash, blockTimeUnix, parent, bareHash(0xc0), bech32Address,
 		bareHash(0xc1), bareHash(0xd0), p2shAddress)
 
-	_, err := scantest.Collect[Observation](context.Background(), newTestSource(t, rpc), 800_000)
+	_, err := scantest.Collect(context.Background(), newTestSource(t, rpc), 800_000)
 	if !errors.Is(err, ErrPrevoutUnavailable) {
 		t.Fatalf("error = %v, want ErrPrevoutUnavailable", err)
 	}

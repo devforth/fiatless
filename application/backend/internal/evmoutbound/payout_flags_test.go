@@ -76,7 +76,7 @@ func TestAnEVMWithdrawalThatStaysUnderpricedKeepsItsBudget(t *testing.T) {
 	signed := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes())
 	node := underpricedNode(signed, 1)
 	worker := recoveryWorker(t, fixture.store, fixture.blockchainID, node)
-	for tick := 0; tick < 25; tick++ {
+	for tick := range 25 {
 		if err := worker.ReconcileNext(t.Context()); err != nil {
 			t.Fatalf("tick %d: %v", tick, err)
 		}
@@ -149,7 +149,7 @@ func TestABroadcastEVMWithdrawalBelowTheBaseFeeIsFlaggedNotSent(t *testing.T) {
 			// Twice, as the runtime role: a second tick finds the flag and opens nothing.
 			asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
 				worker.retryDelay = time.Microsecond
-				for tick := 0; tick < 2; tick++ {
+				for tick := range 2 {
 					if err := worker.ReconcileNext(t.Context()); err != nil {
 						t.Fatalf("tick %d: %v", tick, err)
 					}
@@ -187,7 +187,7 @@ func TestAnEVMWithdrawalWhoseNonceWentElsewhereIsFlaggedNotReleased(t *testing.T
 	// Twice, as the runtime role: a second tick finds the flag and opens nothing.
 	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
 		worker.retryDelay = time.Microsecond
-		for tick := 0; tick < 2; tick++ {
+		for tick := range 2 {
 			if err := worker.ReconcileNext(t.Context()); err != nil {
 				t.Fatalf("tick %d: %v", tick, err)
 			}

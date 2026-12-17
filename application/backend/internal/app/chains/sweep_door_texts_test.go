@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/sweeps"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -20,7 +20,7 @@ const tronSweepTestReference = "0x2b6653dc"
 func TestTheNoPolicyWarningNamesBothDoorsAndNoRestart(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
-	blockchainID := constants.GetTronBlockchainID(models.TronMainnet)
+	blockchainID := chainids.GetTronBlockchainID(models.TronMainnet)
 	if err := provisioning.Seed(context.Background(), db, []provisioning.Network{{
 		BlockchainID: blockchainID, Namespace: "tron", Reference: tronSweepTestReference,
 		NativeDecimals: 6, RequiredConfirmations: 19,

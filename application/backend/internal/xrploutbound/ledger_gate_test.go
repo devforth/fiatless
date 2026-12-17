@@ -137,7 +137,7 @@ func TestAPayoutTheLedgerCannotCoverFailsAtOnceWhileTheReserveIsShort(t *testing
 			f.adjust(t, f.assetID, "debit", debit)
 			node := &reserveNode{balance: reserveBaseDrops + payoutDrops + testFeeDrops - 1}
 			f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-				for cycle := 0; cycle < 2; cycle++ {
+				for cycle := range 2 {
 					if err := worker.ProcessNext(context.Background()); err != nil {
 						t.Fatalf("cycle %d: %v", cycle, err)
 					}
@@ -161,7 +161,7 @@ func TestALedgerHoldingExactlyThePayoutAndItsFeeWaitsForTheTreasury(t *testing.T
 	f.adjust(t, f.assetID, "debit", "987.499988")
 	node := &reserveNode{balance: reserveBaseDrops + payoutDrops + testFeeDrops - 1}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		for cycle := 0; cycle < 2; cycle++ {
+		for cycle := range 2 {
 			if err := worker.ProcessNext(context.Background()); err != nil {
 				t.Fatalf("cycle %d: %v", cycle, err)
 			}
@@ -272,7 +272,7 @@ func TestAPayoutWhoseAccountIsFrozenWaitsUnclaimedAndPaysOnceItThaws(t *testing.
 	f.setFrozen(t, f.assetID, true)
 	node := &reserveNode{balance: 50_000_000}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		for cycle := 0; cycle < 2; cycle++ {
+		for cycle := range 2 {
 			if err := worker.ProcessNext(context.Background()); err != nil {
 				t.Fatalf("cycle %d: %v", cycle, err)
 			}
@@ -331,7 +331,7 @@ func TestAPayoutTheReservationGuardRefusesAfterItsClaimSpendsNoAttempt(t *testin
 	stop := testutil.FallBehindAtReservation(t, f.db)
 	node := &reserveNode{balance: 50_000_000}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		for cycle := 0; cycle < 3; cycle++ {
+		for cycle := range 3 {
 			// The deferral reports the refusal; the row is what must say it waits.
 			_ = worker.ProcessNext(context.Background())
 			if got := f.outcome(t, f.withdrawalID); got != "queued/0/-/canonical_checkpoint_unavailable/0/0" {
@@ -395,7 +395,7 @@ func TestAnUnfundedTreasuryStillFailsAPayoutTheLedgerCannotCover(t *testing.T) {
 	node := &reserveNode{readErr: fmt.Errorf(
 		"%w: XRPL account_info failed: actNotFound (Account not found.)", ErrAccountNotFound)}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		for cycle := 0; cycle < 3; cycle++ {
+		for cycle := range 3 {
 			if err := worker.ProcessNext(context.Background()); err != nil {
 				t.Fatalf("cycle %d: %v", cycle, err)
 			}
@@ -422,7 +422,7 @@ func TestAnIssuedPayoutTheTreasuryLineCannotCoverWaitsWithoutSpendingAnAttempt(t
 		},
 	}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		for cycle := 0; cycle < 3; cycle++ {
+		for cycle := range 3 {
 			if err := worker.ProcessNext(context.Background()); err != nil {
 				t.Fatalf("an issued payout waiting on the treasury's line failed cycle %d: %v", cycle, err)
 			}
@@ -526,7 +526,7 @@ func TestAnIssuedPayoutWhoseXRPAccountIsFrozenWaitsUnclaimed(t *testing.T) {
 		},
 	}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		for cycle := 0; cycle < 2; cycle++ {
+		for cycle := range 2 {
 			if err := worker.ProcessNext(context.Background()); err != nil {
 				t.Fatalf("cycle %d: %v", cycle, err)
 			}
@@ -558,7 +558,7 @@ func TestAnIssuedPayoutTheXRPLedgerCannotCoverFailsAtOnce(t *testing.T) {
 		},
 	}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		for cycle := 0; cycle < 2; cycle++ {
+		for cycle := range 2 {
 			if err := worker.ProcessNext(context.Background()); err != nil {
 				t.Fatalf("cycle %d: %v", cycle, err)
 			}

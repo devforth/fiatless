@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"math/big"
 	"reflect"
 	"strings"
@@ -26,9 +27,7 @@ func opStackReceiptJSON(t *testing.T, receipt *types.Receipt, rollup map[string]
 	if err := json.Unmarshal(encoded, &answer); err != nil {
 		t.Fatal(err)
 	}
-	for field, value := range rollup {
-		answer[field] = value
-	}
+	maps.Copy(answer, rollup)
 	return answer
 }
 

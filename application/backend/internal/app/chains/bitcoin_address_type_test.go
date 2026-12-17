@@ -4,13 +4,15 @@ import (
 	"strings"
 	"testing"
 
+	btc_address "github.com/devforth/fiatless/application/backend/internal/blockchains/bitcoin/address"
+	btc_wallet "github.com/devforth/fiatless/application/backend/internal/blockchains/bitcoin/wallet"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	btc_address "github.com/devforth/fiatless/application/backend/pkg/blockchains/bitcoin/address"
-	btc_wallet "github.com/devforth/fiatless/application/backend/pkg/blockchains/bitcoin/wallet"
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
+	"github.com/devforth/fiatless/application/backend/internal/wallet"
+
+	"github.com/ethereum/go-ethereum/crypto"
 )
 
 const bitcoinAddressTypeTestMnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
@@ -53,8 +55,8 @@ func TestBitcoinRefusesP2SHAsItsOwnAddressTypeAtStart(t *testing.T) {
 	var written int64
 	if err := db.Raw(`SELECT (SELECT count(*) FROM wallet_meta WHERE blockchain_id = ?) +
 		(SELECT count(*) FROM chain_signer_bindings WHERE blockchain_id = ?)`,
-		constants.GetBitcoinBlockchainID(models.BitcoinSignet),
-		constants.GetBitcoinBlockchainID(models.BitcoinSignet)).Scan(&written).Error; err != nil || written != 0 {
+		chainids.GetBitcoinBlockchainID(models.BitcoinSignet),
+		chainids.GetBitcoinBlockchainID(models.BitcoinSignet)).Scan(&written).Error; err != nil || written != 0 {
 		t.Fatalf("a refused start wrote %d custody rows (%v)", written, err)
 	}
 }
@@ -105,7 +107,7 @@ func TestBitcoinDerivationSchemeMatchesItsGenerator(t *testing.T) {
 			t.Fatalf("%q must be derived under %s, got %s", configured, wantScheme, scheme)
 		}
 		wantPurpose := "m/" + strings.TrimPrefix(scheme, "bip") + "'/"
-		path := generator.GetDerivationPath(utils.BitcoinCoinType, 0, 0, 0)
+		path := generator.GetDerivationPath(wallet.BitcoinCoinType, 0, 0, 0)
 		if !strings.HasPrefix(path, wantPurpose) {
 			t.Fatalf("%q records scheme %q but derives at %q", configured, scheme, path)
 		}
@@ -122,11 +124,11 @@ func TestEachBitcoinSchemeDerivesADistinctKey(t *testing.T) {
 			t.Fatalf("parse %q: %v", configured, err)
 		}
 		scheme, generator := bitcoinKeyScheme(addressType, bitcoinAddressTypeTestMnemonic, "")
-		key, err := generator.CreatePrivateKey(utils.BitcoinCoinType, 0, 0, 0)
+		key, err := generator.CreatePrivateKey(wallet.BitcoinCoinType, 0, 0, 0)
 		if err != nil {
 			t.Fatalf("derive under %s: %v", scheme, err)
 		}
-		fingerprint := key.D.String()
+		fingerprint := string(crypto.FromECDSA(key))
 		if other, clash := seen[fingerprint]; clash {
 			t.Fatalf("%s and %s derive the SAME key at index 0: one of the two "+
 				"purpose constants is wrong", scheme, other)
@@ -147,7 +149,7 @@ func TestEachOwnTypeDerivesItsStandardsPublishedAddress(t *testing.T) {
 			t.Fatalf("parse %q: %v", configured, err)
 		}
 		scheme, generator := bitcoinKeyScheme(addressType, bitcoinAddressTypeTestMnemonic, "")
-		key, err := generator.CreatePrivateKey(utils.BitcoinCoinType, 0, 0, 0)
+		key, err := generator.CreatePrivateKey(wallet.BitcoinCoinType, 0, 0, 0)
 		if err != nil {
 			t.Fatalf("derive the %s vector key: %v", scheme, err)
 		}

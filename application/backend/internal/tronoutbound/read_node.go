@@ -9,10 +9,10 @@ import (
 	"regexp"
 	"strings"
 
-	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
-	trongrpc "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/grpc"
-	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
-	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
+	tronaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/address"
+	trongrpc "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/client/grpc"
+	api "github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
+	core "github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 )
 
 // Read-only on purpose: NodeRPC can broadcast, and a balance read or a fee quote must be unable to send. The payout

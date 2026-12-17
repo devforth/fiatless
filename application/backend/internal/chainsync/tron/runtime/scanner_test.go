@@ -6,13 +6,13 @@ import (
 	"testing"
 	"time"
 
+	tronaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/address"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
@@ -58,7 +58,7 @@ func (s *tronTestSource) setBlock(block scan.BlockEnvelope[tron.Observation]) {
 	s.headers[block.Position] = block.Header()
 }
 
-// Bare lowercase hex, the spelling Tron itself uses and pkg/chainhash stores.
+// Bare lowercase hex, the spelling Tron itself uses and internal/chainhash stores.
 func tronTestHash(seed int) string { return fmt.Sprintf("%064x", seed) }
 
 func tronTestAddress(seed byte) string {
@@ -156,7 +156,7 @@ func newTronScannerFixture(t *testing.T) tronScannerFixture {
 	})
 	source.setHeads(1, anchorHash)
 
-	scanner, err := scan.NewScanner[tron.Observation](db, scan.Envelopes[tron.Observation](source), decoder, writer, scan.Config{
+	scanner, err := scan.NewScanner(db, scan.Envelopes(source), decoder, writer, scan.Config{
 		Stream:       tron.Stream,
 		BlockchainID: blockchainID, AllowlistRevision: 1,
 		Owner: "tron-scanner", Provider: "tron-grpc",

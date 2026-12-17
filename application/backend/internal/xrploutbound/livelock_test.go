@@ -106,7 +106,7 @@ func (f *fixture) attemptsOf(t *testing.T, withdrawalID uuid.UUID) string {
 
 func (f *fixture) signAndSendQueued(t *testing.T, worker *Worker) {
 	t.Helper()
-	for pass := 0; pass < 4; pass++ {
+	for range 4 {
 		if f.scalar(t, `
 			SELECT count(*)::text FROM withdrawals AS candidate
 			 WHERE blockchain_id = ? AND status = 'queued'
@@ -182,8 +182,8 @@ func TestADeadNeighbourDoesNotPushTheSequenceUpForever(t *testing.T) {
 	a := f.withdrawalID
 	b := f.seedWithdrawal(t)
 	signer := &sequencingSigner{
-		fakeSigner: fakeSigner{address: treasuryAddress},
-		signed:     map[string]signedFields{},
+		address: treasuryAddress,
+		signed:  map[string]signedFields{},
 	}
 	node := &simulatedNode{
 		t: t, f: f, signer: signer, sequence: 10, validated: 1000, fee: 12,

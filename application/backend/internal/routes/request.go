@@ -157,8 +157,7 @@ func jsonFields(target reflect.Type) map[string]reflect.Type {
 		return nil
 	}
 	fields := map[string]reflect.Type{}
-	for index := range target.NumField() {
-		field := target.Field(index)
+	for field := range target.Fields() {
 		tag := field.Tag.Get("json")
 		if tag == "-" {
 			continue

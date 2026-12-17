@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -78,8 +78,7 @@ func Classify(ctx context.Context, prefix string, err error, sentinels ...Sentin
 	if abandoned := AbandonedRead(ctx, err); abandoned != nil {
 		return abandoned
 	}
-	var safe *SafeError
-	if errors.As(err, &safe) {
+	if _, ok := errors.AsType[*SafeError](err); ok {
 		return err
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

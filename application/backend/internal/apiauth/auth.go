@@ -10,7 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -74,7 +74,7 @@ func (p Principal) Scopes() []Scope {
 	for scope := range p.scopes {
 		scopes = append(scopes, scope)
 	}
-	sort.Slice(scopes, func(i, j int) bool { return scopes[i] < scopes[j] })
+	slices.Sort(scopes)
 	return scopes
 }
 

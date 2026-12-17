@@ -44,7 +44,7 @@ func TestAMintTheNodeDoesNotAnswerHoldsOnlyItsOwnPayouts(t *testing.T) {
 		return string(*record.WaitingReason)
 	}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		for cycle := 0; cycle < 4; cycle++ {
+		for cycle := range 4 {
 			if err := worker.ProcessNext(context.Background()); err != nil {
 				t.Fatalf("cycle %d with one mint unread: %v", cycle, err)
 			}

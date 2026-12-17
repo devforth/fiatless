@@ -36,7 +36,7 @@ func TestTheAIClientsWarningIsTheSameOnThePageAndInTheDocs(t *testing.T) {
 		t.Fatal("ai-clients.md has no full-access warning section")
 	}
 	var shown []string
-	for _, line := range strings.Split(string(section[1]), "\n") {
+	for line := range strings.SplitSeq(string(section[1]), "\n") {
 		if item, ok := strings.CutPrefix(line, "- "); ok {
 			shown = append(shown, item)
 		}

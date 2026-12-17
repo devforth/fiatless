@@ -58,7 +58,7 @@ func VerifyPersistedSweep(evidence PersistedSweepEvidence) (VerifiedSweep, error
 		return VerifiedSweep{}, fmt.Errorf(
 			"%w: the persisted message does not re-serialise: %v", ErrInvalidSweep, err)
 	}
-	for index := 0; index < required; index++ {
+	for index := range required {
 		account := transaction.Message.AccountKeys[index]
 		if !transaction.Signatures[index].Verify(account, message) {
 			return VerifiedSweep{}, fmt.Errorf(

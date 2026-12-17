@@ -135,7 +135,7 @@ func classifySendError(err error) (SendOutcome, string, error) {
 	}
 }
 
-// Core answers bare hex, the spelling bitcoin_transaction_intents stores (pkg/chainhash).
+// Core answers bare hex, the spelling bitcoin_transaction_intents stores (internal/chainhash).
 func normalizeNodeTxID(txID string) string {
 	return strings.ToLower(strings.TrimSpace(txID))
 }

@@ -22,7 +22,7 @@ import (
 	"github.com/gagliardetto/solana-go/programs/system"
 	"github.com/gagliardetto/solana-go/programs/token"
 
-	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
@@ -368,7 +368,7 @@ func TestSolanaDepositsReachTheTreasuryThroughItsComposedSchedule(t *testing.T) 
 	if err != nil {
 		t.Fatalf("provision testnet Solana: %v", err)
 	}
-	network := constants.GetSolanaBlockchainID(models.SolanaDevnet)
+	network := chainids.GetSolanaBlockchainID(models.SolanaDevnet)
 	listWhileRunning(t, db, listedToken{name: "Solana USDC", networkID: network, coin: "usdc", decimals: 6,
 		standard: models.AssetStandardSolanaSPL, contract: splListingMint, tokenProgram: solana.TokenProgramID.String()})
 	a := &sweepAcceptance{db: owner, node: node, chain: chain, network: network, store: publicAPIStore(t, db, []Chain{chain})}

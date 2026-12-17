@@ -12,8 +12,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
-	keywallet "github.com/devforth/fiatless/application/backend/pkg/wallet"
+	keywallet "github.com/devforth/fiatless/application/backend/internal/wallet"
 
 	bin "github.com/gagliardetto/binary"
 	solanago "github.com/gagliardetto/solana-go"
@@ -87,7 +86,7 @@ type sweepFixture struct {
 
 func seedKey(t *testing.T, generator *keywallet.SLIP10Ed25519KeyGenerator, index uint32) *KeySigner {
 	t.Helper()
-	private, err := generator.CreateEd25519PrivateKey(utils.SolanaCoinType, 0, 0, index)
+	private, err := generator.CreateEd25519PrivateKey(keywallet.SolanaCoinType, 0, 0, index)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +103,7 @@ func newSweepFixture(t *testing.T) *sweepFixture {
 	generator := keywallet.NewSLIP10Ed25519KeyGenerator(depositKeysTestMnemonic, "")
 	s := &sweepFixture{
 		generator: generator, treasury: seedKey(t, generator, 0), deposit: seedKey(t, generator, 7),
-		wallet: uuid.New(), node: &sweepNode{treasuryNode: treasuryNode{treasury: fundedTreasury}},
+		wallet: uuid.New(), node: &sweepNode{treasury: fundedTreasury},
 	}
 	s.fixture = newNetworkFixtureFor(t, s.treasury.Address())
 	s.token = s.listSPL(t, 1)[0]
@@ -119,7 +118,7 @@ func newSweepFixture(t *testing.T) *sweepFixture {
 	mustExec(t, s.db, `
 		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		VALUES (?, ?, ?, 7, ?, now(), now())`,
-		s.wallet, s.deposit.Address(), meta, generator.GetDerivationPath(utils.SolanaCoinType, 0, 0, 7))
+		s.wallet, s.deposit.Address(), meta, generator.GetDerivationPath(keywallet.SolanaCoinType, 0, 0, 7))
 	mustExec(t, s.db, `
 		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id,
 		       actual_address_type, address, status, history_sync_status, requested_by)
@@ -461,7 +460,7 @@ func TestTheNodesDryRunDecidesASolanaSweepWithoutTouchingTheTreasurysRefusals(t 
 func TestADepositKeyThatDerivesAnotherAddressSetsItsAssetAside(t *testing.T) {
 	s := newSweepFixture(t)
 	mustExec(t, s.db, `UPDATE wallets SET derivation_path = ? WHERE id = ?`,
-		s.generator.GetDerivationPath(utils.SolanaCoinType, 0, 0, 8), s.wallet)
+		s.generator.GetDerivationPath(keywallet.SolanaCoinType, 0, 0, 8), s.wallet)
 	id := s.sweep(t, s.token.assetID, "25", sweepFee+destinationRentLamports)
 	s.run(t, 1)
 	if got := s.state(t, id); got != "failed/1/"+depositKeyMismatchCode+"/0/1" {

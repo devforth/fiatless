@@ -5,13 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
+	"maps"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/applog"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
 	"github.com/devforth/fiatless/application/backend/internal/dbclock"
 	"github.com/devforth/fiatless/application/backend/internal/models"
@@ -181,10 +183,7 @@ func NewScanner[O any](db *gorm.DB, source Source[O], decoder Decoder[O], writer
 	config.Provider = strings.TrimSpace(config.Provider)
 	config.Stream = strings.TrimSpace(config.Stream)
 	if config.CleanupTimeout == 0 && config.LeaseDuration > 0 {
-		config.CleanupTimeout = config.LeaseDuration / 4
-		if config.CleanupTimeout > maximumDefaultCleanupTimeout {
-			config.CleanupTimeout = maximumDefaultCleanupTimeout
-		}
+		config.CleanupTimeout = min(config.LeaseDuration/4, maximumDefaultCleanupTimeout)
 	}
 	if db == nil || source == nil || decoder == nil || writer == nil || config.BlockchainID == uuid.Nil ||
 		config.Stream == "" || len(config.Stream) > 100 ||
@@ -314,7 +313,7 @@ func (s *Scanner[O]) adopt(ctx context.Context, revision int64) error {
 	s.mu.Lock()
 	s.decoder, s.revision = decoder, revision
 	s.mu.Unlock()
-	slog.Info("canonical scanner adopted allowlist revision",
+	applog.L().Info("canonical scanner adopted allowlist revision",
 		"stream", s.config.Stream, "blockchain_id", s.config.BlockchainID,
 		"from_revision", pinned, "revision", revision)
 	return nil
@@ -668,10 +667,7 @@ func (s *Scanner[O]) commitSkippedPosition(
 		return Result{}, s.halt(ctx, lease, heads, "skip_without_anchor",
 			errors.New("cannot skip a position before any block anchors the checkpoint"))
 	}
-	lag := int64(heads.Observed.Position) - position //nolint:gosec // G115: validateHeads held it to MaxInt64
-	if lag < 0 {
-		lag = 0
-	}
+	lag := max(int64(heads.Observed.Position)-position, 0) //nolint:gosec // G115: validateHeads held it to MaxInt64
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockLease(tx, lease, advanceLock); err != nil {
 			return err
@@ -1030,8 +1026,7 @@ func (s *Scanner[O]) rewind(
 		// Continuity is checked by parent hash, not position: skipped slots look discontinuous.
 		olderHash := ancestor.BlockHash
 		olderPosition := ancestor.Position
-		for index := len(blocks) - 1; index >= 0; index-- {
-			block := blocks[index]
+		for _, block := range slices.Backward(blocks) {
 			if block.BlockHash == nil || block.ParentHash == nil ||
 				*block.ParentHash != olderHash || block.Position <= olderPosition {
 				return &fatalReorgError{reason: "canonical_reorg_range_discontinuous"}
@@ -1343,9 +1338,7 @@ func ensureCanonicalBlock(
 	}
 	// Chain metadata (Solana's block height) rides along; the stream wins a key collision.
 	fields := make(map[string]any, len(anchor.Metadata)+2)
-	for key, value := range anchor.Metadata {
-		fields[key] = value
-	}
+	maps.Copy(fields, anchor.Metadata)
 	fields["stream"] = stream
 	if bootstrap {
 		fields["bootstrap_anchor"] = true

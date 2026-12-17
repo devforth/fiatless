@@ -624,12 +624,10 @@ func TestCollectorCoordinatesConcurrentReplicas(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
+		workers.Go(func() {
 			<-start
 			outcomes <- replica.Collect(context.Background(), []Provider{provider}, DefaultPolicy())
-		}()
+		})
 	}
 	close(start)
 	workers.Wait()

@@ -291,9 +291,10 @@ func TestProvidersFetchNewCoinsFromSuppliedRegistry(t *testing.T) {
 				}
 			})}
 			provider := Provider(NewKrakenProvider(client))
-			if test.name == "bitfinex" {
+			switch test.name {
+			case "bitfinex":
 				provider = NewBitfinexProvider(client)
-			} else if test.name == "btse" {
+			case "btse":
 				provider = NewBTSEProvider(client)
 			}
 			observations, err := provider.Fetch(context.Background(), test.assets)
@@ -340,10 +341,11 @@ func TestProvidersIsolateMappingErrors(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			instrument := "XLTCZUSD"
 			body := fmt.Sprintf(`{"error":[],"result":{"XLTCZUSD":[["123.456","1",%d]]}}`, stamp)
-			if name == "bitfinex" {
+			switch name {
+			case "bitfinex":
 				instrument = "tLTCUSD"
 				body = fmt.Sprintf(`[[1,%d,1,123.456]]`, stamp*1000)
-			} else if name == "btse" {
+			case "btse":
 				instrument = "LTC-USD"
 				body = btseTrade("LTC-USD", stamp*1000, "123.456")
 			}
@@ -353,9 +355,10 @@ func TestProvidersIsolateMappingErrors(t *testing.T) {
 				return providerResponse(body), nil
 			})}
 			provider := Provider(NewKrakenProvider(client))
-			if name == "bitfinex" {
+			switch name {
+			case "bitfinex":
 				provider = NewBitfinexProvider(client)
-			} else if name == "btse" {
+			case "btse":
 				provider = NewBTSEProvider(client)
 			}
 			fixtures := providerTestAssets(name)

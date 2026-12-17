@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -14,10 +15,10 @@ import (
 	"sync/atomic"
 	"testing"
 
+	ethclient "github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/client"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	ethclient "github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/client"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -40,9 +41,7 @@ func editedBlock50(t *testing.T, fixture rpcSourceFixture, edit func(header *typ
 	if err := json.Unmarshal(encoded, &fields); err != nil {
 		t.Fatal(err)
 	}
-	for key, value := range fields {
-		block[key] = value
-	}
+	maps.Copy(block, fields)
 	block["hash"] = header.Hash()
 	return block
 }
@@ -197,18 +196,18 @@ func receiptBlock(gasLimit uint64, transactions int) blockRead {
 // it the read is a named wait. A read ahead keeps its own share and is not named for it.
 func TestReceiptsReadOneAtATimeShareTheBlocksBudget(t *testing.T) {
 	source, _ := receiptNode(t, 1<<20)
-	if receipts, _, err := source.blockReceipts(t.Context(), 50, receiptBlock(60_000_000, receiptWorkers)); err != nil ||
+	if receipts, _, err := source.blockReceipts(t.Context(), receiptBlock(60_000_000, receiptWorkers)); err != nil ||
 		len(receipts) != receiptWorkers {
 		t.Fatalf("%d MiB of receipts at a 60M gas limit = %d receipts, %v; want them read", receiptWorkers,
 			len(receipts), err)
 	}
-	_, _, err := source.blockReceipts(t.Context(), 50, receiptBlock(0, receiptWorkers))
+	_, _, err := source.blockReceipts(t.Context(), receiptBlock(0, receiptWorkers))
 	requireReadFailure(t, err, NodeResponseTooLarge)
 	if !errors.Is(err, httpclient.ErrOverReadBudget) || !strings.Contains(err.Error(), "bytes a block of gas limit 0 holds") {
 		t.Fatalf("%d MiB of receipts at gas limit 0 = %v, want them past its budget", receiptWorkers, err)
 	}
 	ahead := httpclient.WithReadBudget(t.Context(), 2<<20)
-	if _, _, err = source.blockReceipts(ahead, 50, receiptBlock(60_000_000, receiptWorkers)); !errors.Is(err,
+	if _, _, err = source.blockReceipts(ahead, receiptBlock(60_000_000, receiptWorkers)); !errors.Is(err,
 		httpclient.ErrOverReadBudget) || errors.As(err, new(*scan.ReadFailure)) {
 		t.Fatalf("a read ahead past its share = %v, want it over that share and unnamed", err)
 	}
@@ -222,7 +221,7 @@ func TestConcurrentReceiptAnswersShareOneBudgetWithBoundedHeap(t *testing.T) {
 	source, sent := receiptNode(t, perAnswer)
 	block := receiptBlock(30_000_000, receiptWorkers)
 	var err error
-	grew := liveHeapGrowth(func() { _, _, err = source.blockReceipts(context.Background(), 50, block) })
+	grew := liveHeapGrowth(func() { _, _, err = source.blockReceipts(context.Background(), block) })
 	budget := receiptsBudget(block.gasLimit)
 	t.Logf("%d receipt answers of %d MiB, budget %d MiB: %d MiB sent, live heap +%d MiB, %v", receiptWorkers,
 		perAnswer>>20, budget>>20, sent.Load()>>20, grew>>20, err)

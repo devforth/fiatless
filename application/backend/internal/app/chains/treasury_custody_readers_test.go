@@ -19,20 +19,20 @@ import (
 	"testing"
 	"time"
 
+	tronaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/address"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	evmruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtime"
 	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
+	"github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
+	"github.com/devforth/fiatless/application/backend/internal/registry"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/devforth/fiatless/application/backend/internal/treasuryreaders"
 	"github.com/devforth/fiatless/application/backend/internal/xrploutbound"
-	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
-	"github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
-	"github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
-	"github.com/devforth/fiatless/application/backend/pkg/registry"
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc"
@@ -182,8 +182,8 @@ func TestTheComposedEVMReaderRecordsEachNetworksTreasury(t *testing.T) {
 		t.Fatalf("provision Ethereum and BSC: %v", err)
 	}
 	for networkID, chainID := range map[uuid.UUID]int64{
-		constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia): evmSepoliaChainID,
-		constants.GetBSCBlockchainID(models.BSCTestnet):                  evmBSCTestnetChainID,
+		chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia): evmSepoliaChainID,
+		chainids.GetBSCBlockchainID(models.BSCTestnet):                  evmBSCTestnetChainID,
 	} {
 		reader := requireCustodyReader(t, chain, treasuryreaders.EVMTaskName(networkID))
 		if err := reader.Do(context.Background()); err != nil {
@@ -228,7 +228,7 @@ func TestTheComposedSolanaReaderRecordsTheTreasury(t *testing.T) {
 	if err != nil {
 		t.Fatalf("provision testnet Solana: %v", err)
 	}
-	networkID := constants.GetSolanaBlockchainID(models.SolanaDevnet)
+	networkID := chainids.GetSolanaBlockchainID(models.SolanaDevnet)
 	reader := requireCustodyReader(t, chain, treasuryreaders.SolanaTaskName(networkID))
 	if err := reader.Do(context.Background()); err != nil {
 		t.Fatalf("read the Solana treasury: %v", err)
@@ -261,7 +261,7 @@ func TestTheComposedXRPLObserverRecordsTheTreasury(t *testing.T) {
 	if err := observer.Do(context.Background()); err != nil {
 		t.Fatalf("read the XRPL treasury: %v", err)
 	}
-	networkID := constants.GetXRPLBlockchainID(models.XRPLTestnet)
+	networkID := chainids.GetXRPLBlockchainID(models.XRPLTestnet)
 	if reading := nativeCustody(t, db, networkID); reading.Position != xrplSweepTestHead ||
 		reading.BlockHash != nil || reading.Balance != "25" {
 		t.Fatalf("custody = %+v, want 25 at ledger %d", reading, xrplSweepTestHead)
@@ -419,7 +419,7 @@ func readComposedTron(t *testing.T, pooled int64, history bool) (*gorm.DB, uuid.
 	if err != nil {
 		t.Fatalf("provision testnet Tron: %v", err)
 	}
-	networkID := constants.GetTronBlockchainID(models.TronTestnetNile)
+	networkID := chainids.GetTronBlockchainID(models.TronTestnetNile)
 	reader := requireCustodyReader(t, chain, treasuryreaders.TronTaskName(networkID))
 	live, ok := taskNamed(chain.Tasks(), "canonical-tron-live-"+networkID.String())
 	if !ok {

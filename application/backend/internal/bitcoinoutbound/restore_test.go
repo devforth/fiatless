@@ -155,7 +155,7 @@ func TestARestoredBitcoinPayoutSettlesOnTheTransferThatPaidItAndIsNeverSentAgain
 				}); err != nil {
 					t.Fatal(err)
 				}
-				node := &mempoolNode{stubNode: stubNode{outcome: SendAccepted}}
+				node := &mempoolNode{outcome: SendAccepted}
 				if inFlight {
 					node.spenders = map[string]string{coinTxID + ":0": prepared.TxID}
 				}
@@ -484,7 +484,7 @@ func TestRecoveryStatusNamesAConsolidationTheOldInstanceSentAfterThePoint(t *tes
 			}
 			restored.treasuryWalked(t)
 			restored.pastTheRecoveryWindow(t)
-			if err := restored.worker(t, &mempoolNode{stubNode: stubNode{outcome: SendAccepted}},
+			if err := restored.worker(t, &mempoolNode{outcome: SendAccepted},
 				&stubFees{rate: 10}).ProcessNext(ctx); err != nil {
 				t.Fatalf("the payout lane's reading: %v", err)
 			}
@@ -795,7 +795,7 @@ func TestTheRecoveryMempoolReadingLeavesTheCycleItsTime(t *testing.T) {
 	budget := mempoolReadingBudget
 	mempoolReadingBudget = 300 * time.Millisecond
 	t.Cleanup(func() { mempoolReadingBudget = budget })
-	node := &stalledNode{stubNode: stubNode{outcome: SendAccepted}}
+	node := &stalledNode{outcome: SendAccepted}
 	worker := f.worker(t, node, &stubFees{rate: 10})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

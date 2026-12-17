@@ -34,7 +34,7 @@ func VerifyWebhookSignature(secret string, headers http.Header, receivedAt time.
 	mac.Write([]byte(id + "." + stamp + "."))
 	mac.Write(body)
 	expected, matched := mac.Sum(nil), false
-	for _, entry := range strings.Fields(signatures) {
+	for entry := range strings.FieldsSeq(signatures) {
 		version, value, _ := strings.Cut(entry, ",")
 		provided, err := base64.StdEncoding.DecodeString(value)
 		matched = matched || version == "v1" && err == nil && hmac.Equal(provided, expected)

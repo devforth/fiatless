@@ -60,7 +60,7 @@ func (n *stillLedgerNode) Submit(_ context.Context, blob string) (SendOutcome, s
 func TestASigningInALedgerThatHasNotMovedWaitsUncharged(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	signer := &sequencingSigner{fakeSigner: fakeSigner{address: treasuryAddress}, signed: map[string]signedFields{}}
+	signer := &sequencingSigner{address: treasuryAddress, signed: map[string]signedFields{}}
 	node := &stillLedgerNode{t: t, f: f, signer: signer, sequence: 10, validated: 1000, refuseNext: true}
 	worker, err := NewWorker(f.store, node, signer, WorkerConfig{
 		Owner: "xrpl-worker", ProviderID: "rippled", NetworkIDs: []uuid.UUID{f.blockchainID},
@@ -118,7 +118,7 @@ func (f *fixture) cutAtTheSequenceLock(t *testing.T) {
 // A cycle its deadline cut before signing finished signed nothing: the claim goes back with its attempt refunded.
 func TestACutXRPLSigningSpendsNoAttempt(t *testing.T) {
 	f := newFixture(t)
-	signer := &sequencingSigner{fakeSigner: fakeSigner{address: treasuryAddress}, signed: map[string]signedFields{}}
+	signer := &sequencingSigner{address: treasuryAddress, signed: map[string]signedFields{}}
 	node := &stillLedgerNode{t: t, f: f, signer: signer, sequence: 10, validated: 1000}
 	worker, err := NewWorker(f.store, node, signer, WorkerConfig{
 		Owner: "xrpl-worker", ProviderID: "rippled", NetworkIDs: []uuid.UUID{f.blockchainID},

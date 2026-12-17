@@ -14,16 +14,16 @@ import (
 	"google.golang.org/protobuf/types/known/anypb"
 	"gorm.io/gorm/clause"
 
+	tronaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/address"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
+	"github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/devforth/fiatless/application/backend/internal/xrploutbound"
-	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
-	"github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
-	"github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 	"gorm.io/gorm"
 )
 
@@ -35,7 +35,7 @@ func TestAHaltedNetworkKeepsCreditingTheAddressesItKnows(t *testing.T) {
 	ctx := context.Background()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
-	network := constants.GetTronBlockchainID(models.TronTestnetNile)
+	network := chainids.GetTronBlockchainID(models.TronTestnetNile)
 	start := func(passphrase, node string) *tronChain {
 		t.Helper()
 		chain, err := provisionTronChain(t, db, node, map[string]string{
@@ -170,7 +170,7 @@ func TestAHaltedXRPLNetworkObservesTheBoundTreasury(t *testing.T) {
 	if err := bound.Provision(ctx); err != nil {
 		t.Fatalf("the first start: %v", err)
 	}
-	networkID := constants.GetXRPLBlockchainID(models.XRPLTestnet)
+	networkID := chainids.GetXRPLBlockchainID(models.XRPLTestnet)
 	treasury := bound.reserveTreasury(t, db, networkID)
 
 	halted := &xrplChain{}

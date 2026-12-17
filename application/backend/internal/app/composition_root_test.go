@@ -87,7 +87,7 @@ func composeEnvironment(t *testing.T, nodeURL string) *gorm.DB {
 	t.Setenv("MODE", string(config.ModeTestnet))
 	t.Setenv("API_AUTH_KEYS_JSON", compositionTestAPIKeys())
 	t.Setenv("WEBHOOK_SIGNING_KEY", strings.Repeat("A", 43))
-	// Local fake nodes: the shipped 10 reads a second only paces each start (pkg/httpclient tests the limiter).
+	// Local fake nodes: the shipped 10 reads a second only paces each start (internal/httpclient tests the limiter).
 	for _, setting := range []string{"ETHEREUM_RPS", "BSC_RPS", "TRON_RPS"} {
 		t.Setenv(setting, "1000")
 	}

@@ -8,8 +8,8 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/apperr"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
+	"github.com/devforth/fiatless/application/backend/internal/jsonresponse"
 	"github.com/devforth/fiatless/application/backend/internal/routes"
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -68,7 +68,7 @@ func (h *Handler) BitcoinFlow(w http.ResponseWriter, r *http.Request) error {
 		Supported: record.Namespace == "bip122", Status: "unavailable",
 		TxHash: record.TxHash, BlockchainID: record.BlockchainID,
 		Source: "bitcoin-core", ObservedAt: time.Now().UTC(),
-		TransactionFlow: bitcoin.TransactionFlow{Inputs: []bitcoin.TransactionInput{}, Outputs: []bitcoin.TransactionOutput{}},
+		Inputs: []bitcoin.TransactionInput{}, Outputs: []bitcoin.TransactionOutput{},
 	}
 	reader := h.readers[record.BlockchainID]
 	switch {
@@ -91,5 +91,5 @@ func (h *Handler) BitcoinFlow(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	return utils.RespondWithJSON(w, http.StatusOK, response)
+	return jsonresponse.RespondWithJSON(w, http.StatusOK, response)
 }

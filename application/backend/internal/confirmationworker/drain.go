@@ -65,8 +65,7 @@ func Drain(
 
 		err := runner.ProcessNext(ctx, blockchainID, checkpointStream, parked...)
 		if err != nil {
-			var failure *TransactionError
-			if errors.As(err, &failure) {
+			if failure, ok := errors.AsType[*TransactionError](err); ok {
 				parked = append(parked, failure.TransactionID)
 				failures = errors.Join(failures, err)
 				continue

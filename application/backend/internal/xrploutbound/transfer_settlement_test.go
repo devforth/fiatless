@@ -100,7 +100,7 @@ func TestAnXRPPayoutTheChainLeftUnclearFailsOnlyAsRuled(t *testing.T) {
 		t.Fatalf("broadcast: %v", err)
 	}
 	f.observeInclusion(t, prepared.TxHash, prepared.FeeDrops)
-	for pass := 0; pass < 2; pass++ {
+	for pass := range 2 {
 		err := f.settleAsRuntime(t)
 		if !errors.Is(err, outbound.ErrSettlementRefused) ||
 			!strings.Contains(err.Error(), "XRPL principal settlement requires exact canonical paired transfer effects") {

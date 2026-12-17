@@ -103,7 +103,7 @@ func TestARemovedPolicyIsNeverWrittenBackByTheDefault(t *testing.T) {
 		tokenID).Scan(&stopped).Error; err != nil || stopped != "treasury@example.com: stop consolidating" {
 		t.Fatalf("the stopped row says %q (%v), want who stopped it and why", stopped, err)
 	}
-	for tick := 0; tick < 2; tick++ {
+	for tick := range 2 {
 		if written := reconcile(t, db, blockchainID); written != 0 {
 			t.Fatalf("tick %d wrote %d defaults over a person's removal", tick, written)
 		}
@@ -196,7 +196,7 @@ func TestTheSweepSwitchKeepsEveryPolicyAndTurningItOnWritesTheDefaults(t *testin
 	nativeID := nativeAssetID(t, db, blockchainID)
 	setPolicy(t, db, nativeID, "10")
 
-	for round := 0; round < 2; round++ {
+	for round := range 2 {
 		off, err := switchTo(db, blockchainID, false, "fee spike")
 		if err != nil || off.Enabled || off.AuditEventID == uuid.Nil || len(off.NeedsMinimum) != 0 {
 			t.Fatalf("turn off (round %d): %+v %v", round, off, err)

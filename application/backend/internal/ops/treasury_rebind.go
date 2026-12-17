@@ -237,8 +237,7 @@ func StartNetworkOver(
 
 // A refusal the database named, a writer it waited for too long, or the failure as it is.
 func databaseRefusal(step string, err error) error {
-	var refused *pgconn.PgError
-	if errors.As(err, &refused) {
+	if refused, ok := errors.AsType[*pgconn.PgError](err); ok {
 		if refusal, ok := rebindRefusals[refused.ConstraintName]; ok {
 			return &refusal
 		}

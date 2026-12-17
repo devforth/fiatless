@@ -13,15 +13,15 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/applog"
+	eth_client "github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/client"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/dbclock"
 	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/wallet"
 	evm_wallet "github.com/devforth/fiatless/application/backend/internal/wallets/evm"
-	eth_client "github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/client"
-	"github.com/devforth/fiatless/application/backend/pkg/wallet"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -454,15 +454,15 @@ func validateDynamicIdentity(blockchain *models.Blockchain, chainID int64) error
 		return fmt.Errorf("dynamic EVM chain ID %d is reserved for a built-in Ethereum or BSC network", chainID)
 	}
 	code := fmt.Sprintf("evm-%d", chainID)
-	if blockchain.ID != constants.DeriveBlockchainID(code) {
+	if blockchain.ID != chainids.DeriveBlockchainID(code) {
 		return fmt.Errorf("dynamic EVM blockchain %s does not match chain_id %d", blockchain.ID, chainID)
 	}
-	wantChainID := constants.DeriveChainID(code)
+	wantChainID := chainids.DeriveChainID(code)
 	if blockchain.ChainID != wantChainID || blockchain.Chain.ID != wantChainID ||
 		blockchain.Chain.Code != code || !blockchain.Chain.IsActive {
 		return fmt.Errorf("dynamic EVM blockchain %s has an inconsistent active chain parent", blockchain.ID)
 	}
-	wantCoinID := constants.DeriveCoinID(code + "-native")
+	wantCoinID := chainids.DeriveCoinID(code + "-native")
 	if blockchain.Chain.NativeCoinID == nil || *blockchain.Chain.NativeCoinID != wantCoinID {
 		return fmt.Errorf("dynamic EVM blockchain %s has an inconsistent native coin binding", blockchain.ID)
 	}

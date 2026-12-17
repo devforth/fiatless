@@ -24,7 +24,7 @@ import (
 func TestAWalletIsRefusedWhileARecoveryIsOpenAndCreatedOnceItIsAccepted(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	asset := testutil.SeedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
+	asset := testutil.SeedExternalAssetFixture(t, db, "ethereum", new(18), ledger.AmountModelAtomicInteger)
 	seedCountHead(t, db, asset.NetworkID, 12)
 	store := repositoriestest.NewExternalStore(t, db, asset.NetworkID)
 	accept := testutil.OpenRecoveryHold(t, db)
@@ -60,7 +60,7 @@ func TestAWalletIsRefusedWhileARecoveryIsOpenAndCreatedOnceItIsAccepted(t *testi
 func TestAHaltedNetworkIssuesNoAddressUntilItStartsOver(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	asset := testutil.SeedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
+	asset := testutil.SeedExternalAssetFixture(t, db, "ethereum", new(18), ledger.AmountModelAtomicInteger)
 	seedCountHead(t, db, asset.NetworkID, 12)
 	store := repositoriestest.NewExternalStore(t, db, asset.NetworkID)
 	create := func(customer string) (repositories.StoredCommandResponse, error) {
@@ -111,7 +111,7 @@ func TestAHaltedNetworkIssuesNoAddressUntilItStartsOver(t *testing.T) {
 func TestAnAddressIsAnsweredOnlyOnceItsWalletCommitted(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	asset := testutil.SeedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
+	asset := testutil.SeedExternalAssetFixture(t, db, "ethereum", new(18), ledger.AmountModelAtomicInteger)
 	seedCountHead(t, db, asset.NetworkID, 12)
 	issue := testutil.DepositAddresses(asset.NetworkID, "committed-")
 	var address string
@@ -165,7 +165,7 @@ func TestAnAddressIsAnsweredOnlyOnceItsWalletCommitted(t *testing.T) {
 func TestCreatingAWalletNeverWaitsForTheScannerCheckpoint(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	asset := testutil.SeedExternalAssetFixture(t, db, "ethereum", durablePtr(18), ledger.AmountModelAtomicInteger)
+	asset := testutil.SeedExternalAssetFixture(t, db, "ethereum", new(18), ledger.AmountModelAtomicInteger)
 	seedCountHead(t, db, asset.NetworkID, 12)
 	now, hash, position := time.Now().UTC(), "0xblock100", int64(100)
 	checkpointID := uuid.New()

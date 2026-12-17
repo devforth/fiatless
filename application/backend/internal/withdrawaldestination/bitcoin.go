@@ -9,10 +9,10 @@ import (
 	"github.com/btcsuite/btcd/chaincfg/v2"
 	"github.com/btcsuite/btcd/txscript/v2"
 
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/kernel"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
-func validateBitcoin(input string, network kernel.BitcoinNetwork) (string, AddressType, []byte, error) {
+func validateBitcoin(input string, network models.BitcoinNetwork) (string, AddressType, []byte, error) {
 	params := bitcoinParams(network)
 	decoded, err := btcaddress.DecodeAddress(input, params)
 	var unreadVersion btcaddress.UnsupportedWitnessVerError
@@ -70,15 +70,15 @@ func witnessProgram(input string) (byte, int, bool) {
 	return data[0], len(program), err == nil
 }
 
-func bitcoinParams(network kernel.BitcoinNetwork) *chaincfg.Params {
-	if network == kernel.BitcoinSignet {
+func bitcoinParams(network models.BitcoinNetwork) *chaincfg.Params {
+	if network == models.BitcoinSignet {
 		return &chaincfg.SigNetParams
 	}
 	return &chaincfg.MainNetParams
 }
 
-func alternateBitcoinParams(network kernel.BitcoinNetwork) *chaincfg.Params {
-	if network == kernel.BitcoinMainnet {
+func alternateBitcoinParams(network models.BitcoinNetwork) *chaincfg.Params {
+	if network == models.BitcoinMainnet {
 		return &chaincfg.SigNetParams
 	}
 	return &chaincfg.MainNetParams

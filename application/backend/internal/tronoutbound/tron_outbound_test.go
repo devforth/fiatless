@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
+	"github.com/devforth/fiatless/application/backend/internal/chainhash"
 
+	tronaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/address"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/devforth/fiatless/application/backend/internal/tronoutbound"
-	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
 
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/google/uuid"

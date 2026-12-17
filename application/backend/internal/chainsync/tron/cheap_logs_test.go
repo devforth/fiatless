@@ -16,10 +16,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/tron/client/jsonrpc"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/jsonrpc"
-	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
-	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
+	api "github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
+	core "github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 )
 
 const (
@@ -152,8 +152,7 @@ func creditsCustomer(t *testing.T, envelope scan.BlockEnvelope[Observation]) boo
 }
 
 func refusedAs(err error) string {
-	var failure *scan.ReadFailure
-	if errors.As(err, &failure) {
+	if failure, ok := errors.AsType[*scan.ReadFailure](err); ok {
 		return failure.Reason
 	}
 	return ""

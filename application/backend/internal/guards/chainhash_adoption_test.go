@@ -4,14 +4,14 @@ import (
 	"regexp"
 	"testing"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainhash"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
 
 	"gorm.io/gorm"
 )
 
-// The CHECKs that pin Bitcoin's hash spelling, each to pkg/chainhash's pattern for it: every family stores its own. What
-// every family signs is signed_transaction_intents' to pin, one arm a protocol, read below.
+// The CHECKs that pin Bitcoin's hash spelling, each to internal/chainhash's pattern for it: every family stores its
+// own. What every family signs is signed_transaction_intents' to pin, one arm a protocol, read below.
 var chainhashPins = []struct {
 	protocol   chainhash.Protocol
 	constraint string
@@ -29,7 +29,7 @@ func TestChainhashAdoptionIsExactlyWhatTheSchemaEnforces(t *testing.T) {
 	for _, pin := range chainhashPins {
 		declared, ok := chainhash.TransactionPattern(pin.protocol)
 		if !ok {
-			t.Fatalf("pkg/chainhash no longer declares a pattern for %s", pin.protocol)
+			t.Fatalf("internal/chainhash no longer declares a pattern for %s", pin.protocol)
 		}
 		if enforced := constraintRegexes(t, db, pin.constraint); len(enforced) != 1 || enforced[0] != declared {
 			t.Errorf("%s enforces %v, want chainhash's %s spelling %q alone", pin.constraint, enforced, pin.protocol,

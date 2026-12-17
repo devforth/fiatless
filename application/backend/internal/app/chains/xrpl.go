@@ -11,24 +11,23 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	chainxrpl "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl"
 	xrplruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/depositrecon"
 	depositreaders "github.com/devforth/fiatless/application/backend/internal/depositrecon/readers"
 	historyxrpl "github.com/devforth/fiatless/application/backend/internal/historybackfill/xrpl"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/sweeps"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/wallet"
 	"github.com/devforth/fiatless/application/backend/internal/wallets/xrpl"
 	"github.com/devforth/fiatless/application/backend/internal/xrploutbound"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
-	"github.com/devforth/fiatless/application/backend/pkg/wallet"
 	"gorm.io/gorm"
 )
 
@@ -98,7 +97,7 @@ func (c *xrplChain) Provision(ctx context.Context) error {
 		// Rate-limited: an unlimited scanner against a shared public node gets the deployment banned.
 		Client: xrplReadClient(c.cfg.RPS, xrplNodeTimeout),
 	}, xrplruntime.Network{
-		BlockchainID:     constants.GetXRPLBlockchainID(c.network()),
+		BlockchainID:     chainids.GetXRPLBlockchainID(c.network()),
 		Reference:        c.canonicalReference(),
 		Signer:           signer,
 		HistoryDiscovery: discovery, HistoryLedgers: ledgers, Freshness: freshness,
@@ -369,7 +368,7 @@ func (c *xrplChain) ApplyProcessMode(mode config.Mode) error {
 }
 
 func (c *xrplChain) BlockchainIDs() []uuid.UUID {
-	return []uuid.UUID{constants.GetXRPLBlockchainID(c.network())}
+	return []uuid.UUID{chainids.GetXRPLBlockchainID(c.network())}
 }
 
 func (c *xrplChain) Init(d Deps) (bool, error) {
@@ -397,7 +396,7 @@ func (c *xrplChain) Init(d Deps) (bool, error) {
 	}
 	// Before the custody root: a seed that derives another treasury must not write a second one.
 	c.halt, err = treasuryHalt(d.Context, d.DB, xrplruntime.Namespace+":"+c.canonicalReference(),
-		constants.GetXRPLBlockchainID(c.network()), signer, c.seed())
+		chainids.GetXRPLBlockchainID(c.network()), signer, c.seed())
 	if err != nil {
 		return false, err
 	}
@@ -410,7 +409,7 @@ func (c *xrplChain) Init(d Deps) (bool, error) {
 }
 
 func (c *xrplChain) DepositAddressSources() (map[uuid.UUID]repositories.DepositAddressSource, error) {
-	networkID := constants.GetXRPLBlockchainID(c.network())
+	networkID := chainids.GetXRPLBlockchainID(c.network())
 	return map[uuid.UUID]repositories.DepositAddressSource{networkID: {
 		AddressType: "xrpl_classic",
 		Create: func(ctx context.Context, tx *gorm.DB, id uuid.UUID) (string, error) {
@@ -456,7 +455,7 @@ func (c *xrplChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabil
 	if c.bundle == nil {
 		return nil
 	}
-	networkID := constants.GetXRPLBlockchainID(c.network())
+	networkID := chainids.GetXRPLBlockchainID(c.network())
 	return []repositories.RuntimeAssetCapability{
 		{
 			NetworkID:         networkID,
@@ -511,7 +510,7 @@ func (c *xrplChain) signerBinding() (*provisioning.SignerBinding, error) {
 	return &provisioning.SignerBinding{
 		Profile:            localSignerProfile,
 		DerivationScheme:   "bip44",
-		CoinType:           utils.XRPLCoinType,
+		CoinType:           wallet.XRPLCoinType,
 		MainAddress:        mainWallet.GetAddress().String(),
 		MainDerivationPath: c.manager.MainDerivationPath(),
 		ChangeReason:       "initial XRPL custody binding",

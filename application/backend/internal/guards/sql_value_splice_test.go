@@ -27,7 +27,7 @@ func TestNoValueIsQuotedIntoSQLByAJoin(t *testing.T) {
 		}
 	}
 	var offenders []string
-	for _, tree := range []string{"internal", "pkg"} {
+	for _, tree := range []string{"internal"} {
 		err := filepath.WalkDir(filepath.Join(root, tree), func(path string, entry os.DirEntry, err error) error {
 			if err != nil {
 				return err

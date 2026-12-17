@@ -19,7 +19,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	chainxrpl "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl"
 	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 )
 
 // A rippled whose account_tx entries each carry meta of the given JSON; it answers at least floor entries,

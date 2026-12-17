@@ -113,7 +113,7 @@ func TestProvisionedCheckpointBoundaryIsImmediatelyHistoryAdapterValid(t *testin
 			BlockTime: now.Add(-time.Minute),
 		},
 	}
-	scanner, err := scan.NewScanner[evm.Observation](db, scan.Envelopes[evm.Observation](source), decoder, writer, scan.Config{
+	scanner, err := scan.NewScanner(db, scan.Envelopes(source), decoder, writer, scan.Config{
 		Stream:       evm.Stream,
 		BlockchainID: blockchainID, AllowlistRevision: 1,
 		Owner: "boundary-test", Provider: "boundary-rpc",

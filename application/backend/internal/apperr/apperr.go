@@ -7,8 +7,8 @@ import (
 	"net/http"
 
 	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/jsonresponse"
 	"github.com/devforth/fiatless/application/backend/internal/reqctx"
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
 )
 
 type Kind int
@@ -102,7 +102,7 @@ type Detail struct {
 }
 
 func WriteError(w http.ResponseWriter, r *http.Request, status int, detail Detail) {
-	_ = utils.RespondWithJSON(w, status, Envelope{Error: detail, RequestID: reqctx.RequestID(r.Context())})
+	_ = jsonresponse.RespondWithJSON(w, status, Envelope{Error: detail, RequestID: reqctx.RequestID(r.Context())})
 }
 
 type APIHandler func(http.ResponseWriter, *http.Request) error
@@ -131,8 +131,7 @@ func Wrap(h APIHandler) http.HandlerFunc {
 		}
 
 		kind, public, field := Internal, "internal error", ""
-		var appErr *Error
-		if errors.As(err, &appErr) {
+		if appErr, ok := errors.AsType[*Error](err); ok {
 			kind, public, field = appErr.Kind, appErr.Public, appErr.Field
 		}
 

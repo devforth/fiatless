@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainhash"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
 	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"
@@ -33,7 +33,8 @@ type forkingNode[O any] struct {
 	payload []O
 	stamp   func(O, string, uint64) O
 	prefix  string
-	// When set, block hashes take this family's spelling (pkg/chainhash), as its source writes them, not prefix + hex.
+	// When set, block hashes take this family's spelling (internal/chainhash), as its source writes them, not prefix +
+	// hex.
 	protocol chainhash.Protocol
 	started  time.Time
 }
@@ -144,7 +145,7 @@ func bscScannerOn(t *testing.T, runtime *gorm.DB, f evmCustomers, node scan.Enve
 	if err != nil {
 		t.Fatal(err)
 	}
-	scanner, err := scan.NewScanner[chainevm.Observation](runtime, scan.Envelopes[chainevm.Observation](node), decoder, writer, scan.Config{
+	scanner, err := scan.NewScanner(runtime, scan.Envelopes(node), decoder, writer, scan.Config{
 		Stream: chainevm.Stream, BlockchainID: f.blockchainID, AllowlistRevision: 1, Owner: "bsc-live",
 		Provider: "bsc-node", LeaseDuration: runtimeconfig.DefaultScannerLeaseDuration,
 		CleanupTimeout: runtimeconfig.DefaultScannerCleanupTimeout, MaxReorgDepth: 64, ReorgProjector: processor,
@@ -328,7 +329,7 @@ func honestFullBlock(t *testing.T) (evmCustomers, []chainevm.Observation) {
 	mustExec(t, f.db, `ANALYZE`)
 
 	var traffic []chainevm.Observation
-	for index := 0; index < 2600; index++ {
+	for index := range 2600 {
 		observation := chainevm.Observation{TxHash: fmt.Sprintf("0x%064x", 0xf0000+index), TransactionIndex: uint64(index),
 			From: fmt.Sprintf("0x%040x", 0x5000+index%300), ValueAtomic: "0", FeeAtomic: "21000000000000", Input: "0x",
 			Succeeded: true}
@@ -382,7 +383,7 @@ func writeTronMultiSend(t *testing.T, f tronUnrequested, topics []string) string
 		t.Fatal(err)
 	}
 	const lease = 90 * time.Second
-	scanner, err := scan.NewScanner[chaintron.Observation](runtime, scan.Envelopes[chaintron.Observation](node), f.decoder, writer, scan.Config{
+	scanner, err := scan.NewScanner(runtime, scan.Envelopes(node), f.decoder, writer, scan.Config{
 		Stream: chaintron.Stream, BlockchainID: f.blockchainID, AllowlistRevision: 1, Owner: "tron-live",
 		Provider: "tron-grpc", LeaseDuration: lease, MaxReorgDepth: 64, ReorgProjector: processor,
 	})

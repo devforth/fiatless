@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
+	solanaclient "github.com/devforth/fiatless/application/backend/internal/blockchains/solana/client"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	solanaclient "github.com/devforth/fiatless/application/backend/pkg/blockchains/solana/client"
 
 	solanago "github.com/gagliardetto/solana-go"
 	"github.com/google/uuid"
@@ -36,7 +36,7 @@ const (
 )
 
 func testKey(seed string, index int) solanago.PublicKey {
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s-%d", seed, index)))
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s-%d", seed, index))
 	return solanago.PublicKeyFromBytes(sum[:])
 }
 
@@ -44,7 +44,9 @@ func testKey(seed string, index int) solanago.PublicKey {
 func amplifiedTransaction() string {
 	var b strings.Builder
 	balances := strings.TrimSuffix(strings.Repeat("2039280,", maxAccounts), ",")
-	b.WriteString(`{"meta":{"err":null,"fee":5000,"postBalances":[` + balances + `],"postTokenBalances":[`)
+	b.WriteString(`{"meta":{"err":null,"fee":5000,"postBalances":[`)
+	b.WriteString(balances)
+	b.WriteString(`],"postTokenBalances":[`)
 	tokenBalances := func() {
 		for index := 2; index < maxAccounts; index++ {
 			if index > 2 {
@@ -57,11 +59,12 @@ func amplifiedTransaction() string {
 	}
 	tokenBalances()
 	// The payer's balance falls by the fee alone, so the fee is all the decoder emits.
-	b.WriteString(`],"preBalances":[2044280,` + strings.TrimSuffix(strings.Repeat("2039280,", maxAccounts-1), ",") +
-		`],"preTokenBalances":[`)
+	b.WriteString(`],"preBalances":[2044280,`)
+	b.WriteString(strings.TrimSuffix(strings.Repeat("2039280,", maxAccounts-1), ","))
+	b.WriteString(`],"preTokenBalances":[`)
 	tokenBalances()
 	b.WriteString(`],"status":{"Ok":null},"computeUnitsConsumed":300},"transaction":{"accountKeys":[`)
-	for index := 0; index < maxAccounts; index++ {
+	for index := range maxAccounts {
 		if index > 0 {
 			b.WriteByte(',')
 		}
@@ -73,7 +76,9 @@ func amplifiedTransaction() string {
 			testKey("account", index), index == 0, source, index == 0)
 	}
 	signature := solanago.SignatureFromBytes(append(testKey("signature", 0).Bytes(), testKey("signature", 1).Bytes()...))
-	b.WriteString(`],"signatures":["` + signature.String() + `"]},"version":1}`)
+	b.WriteString(`],"signatures":["`)
+	b.WriteString(signature.String())
+	b.WriteString(`"]},"version":1}`)
 	return b.String()
 }
 
@@ -90,7 +95,7 @@ func amplifiedNode(t *testing.T, count int) (*httptest.Server, *atomic.Int64) {
 		}
 		write([]byte(`{"jsonrpc":"2.0","result":{"previousBlockhash":"` + solanago.Hash(testKey("parent", 0)).String() +
 			`","blockhash":"` + solanago.Hash(testKey("block", 0)).String() + `","parentSlot":99,"transactions":[`))
-		for index := 0; index < count; index++ {
+		for index := range count {
 			if index > 0 {
 				write([]byte{','})
 			}

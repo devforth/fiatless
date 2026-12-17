@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainhash"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

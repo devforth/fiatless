@@ -10,12 +10,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/client"
 	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/client"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"
@@ -102,7 +102,7 @@ func TestEVMBlocksCreditWhatTheChainMoved(t *testing.T) {
 						envelopes[transfer.Block] = envelope
 					}
 					// State first: recording, the node keeps it for only the newest blocks.
-					moved := stateMoved(t, chain, node, transfer, envelope)
+					moved := stateMoved(t, node, transfer, envelope)
 					var subject *chainevm.Observation
 					var decoded scan.DecodedTransaction
 					blockID := uuid.New()
@@ -191,8 +191,7 @@ func TestEVMPublicNodeCannotScanMainnet(t *testing.T) {
 				!strings.Contains(err.Error(), "debug_traceBlockByNumber") || !strings.Contains(err.Error(), "trace_block") {
 				t.Fatalf("a mainnet read of block %d: %v, want a failure naming both trace methods", transfers[0].Block, err)
 			}
-			var failure *scan.ReadFailure
-			if errors.As(err, &failure) {
+			if failure, ok := errors.AsType[*scan.ReadFailure](err); ok {
 				t.Logf("block %d halts as %s", transfers[0].Block, failure.Reason)
 			}
 			t.Logf("block %d: %v", transfers[0].Block, err)
@@ -288,7 +287,7 @@ type stateDeltas struct {
 }
 
 func stateMoved(
-	t *testing.T, chain string, node *client.EthereumClient, transfer evmTransfer,
+	t *testing.T, node *client.EthereumClient, transfer evmTransfer,
 	envelope scan.BlockEnvelope[chainevm.Observation],
 ) stateDeltas {
 	t.Helper()

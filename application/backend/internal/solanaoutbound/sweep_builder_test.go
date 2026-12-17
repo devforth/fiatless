@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
+	"github.com/devforth/fiatless/application/backend/internal/chainhash"
 
 	bin "github.com/gagliardetto/binary"
 	solanago "github.com/gagliardetto/solana-go"

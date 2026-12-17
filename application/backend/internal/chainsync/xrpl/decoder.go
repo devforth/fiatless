@@ -13,11 +13,11 @@ import (
 	"sort"
 	"strings"
 
+	xrpladdress "github.com/devforth/fiatless/application/backend/internal/blockchains/xrpl/address"
+	"github.com/devforth/fiatless/application/backend/internal/chainhash"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
-	xrpladdress "github.com/devforth/fiatless/application/backend/pkg/blockchains/xrpl/address"
-	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
 
 	"github.com/google/uuid"
 )
@@ -546,7 +546,7 @@ func canonicalIssuedCurrency(value string) (string, error) {
 // Must match assets.NewXRPLIssued.
 const standardCurrencyCharacters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789?!@#$%^&*<>(){}[]|"
 
-// Stored as rippled spells it, bare uppercase hex (pkg/chainhash), transaction and ledger hashes alike.
+// Stored as rippled spells it, bare uppercase hex (internal/chainhash), transaction and ledger hashes alike.
 func normalizeHash(label, value string) (string, error) {
 	hash, err := chainhash.Transaction(chainhash.XRPL, value)
 	if err != nil {

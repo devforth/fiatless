@@ -154,7 +154,7 @@ func consumeBalanceReservation(
 		State: models.ChainTransactionStateConfirmed, Succeeded: &succeeded, SenderAddress: &sender,
 		EffectivePolicyID: policyID, EffectivePolicyVersion: 1,
 		RequiredConfirmationCount: &required, CurrentConfirmationCount: &required,
-		RemainingConfirmationCount: externalPtr(int64(0)), ProgressPercent: &progress,
+		RemainingConfirmationCount: new(int64(0)), ProgressPercent: &progress,
 		RequiredPosition: &inclusion, ProcessedPosition: &inclusion,
 		ConfirmationCalculatedAt: now, ScannerStale: false,
 		ConfirmedAt: &now, Metadata: datatypes.JSON([]byte(`{}`)),
@@ -245,14 +245,10 @@ func consumeBalanceReservation(
 	}
 }
 
-func externalPtr[T any](value T) *T { return &value }
-
-func durablePtr[T any](value T) *T { return &value }
-
 func TestExternalAPIWalletIdempotencyConcurrency(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	claim := repositoriestest.ExternalClaim("wallet-concurrent-" + uuid.NewString())
 	params := repositories.CreateDepositWalletParams{
@@ -264,13 +260,11 @@ func TestExternalAPIWalletIdempotencyConcurrency(t *testing.T) {
 	errs := make(chan error, callers)
 	var wg sync.WaitGroup
 	for range callers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			response, err := store.CreateDepositWallet(context.Background(), claim, params)
 			responses <- response
 			errs <- err
-		}()
+		})
 	}
 	wg.Wait()
 	close(responses)
@@ -426,7 +420,7 @@ func TestExternalAPILedgerBalancesUseTheExactLedgerAndOnlyActiveHolds(t *testing
 			token.Confirmed.String(), token.Held.String(), token.Available.String())
 	}
 
-	otherNetwork := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	otherNetwork := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	emptyRecords, err := store.GetLedgerBalances(
 		context.Background(), otherNetwork.NetworkID,
 	)
@@ -444,7 +438,7 @@ func TestExternalAPILedgerBalancesUseTheExactLedgerAndOnlyActiveHolds(t *testing
 func TestExternalAPIWithdrawalDerivesNetworkAndPreservesExactAmount(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	amount := testutil.MustParseExactAmount("1.23000000")
 	claim := repositoriestest.ExternalClaim("withdrawal-" + uuid.NewString())
@@ -494,7 +488,7 @@ func TestExternalAPIWithdrawalDerivesNetworkAndPreservesExactAmount(t *testing.T
 func TestExternalAPIInvalidDestinationCreatesNoDurableCommandArtifacts(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 
 	tables := []string{"withdrawals", "idempotency_keys", "outbox_events"}
@@ -534,7 +528,7 @@ func TestExternalAPIInvalidDestinationCreatesNoDurableCommandArtifacts(t *testin
 func TestExternalAPIFailureProjectionUsesOnlySafeStructuredFields(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	rawError := "rpc response contained secret provider credentials"
@@ -568,7 +562,7 @@ func TestExternalAPIFailureProjectionUsesOnlySafeStructuredFields(t *testing.T) 
 func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 
 	guardWalletID := testutil.SeedDepositWallet(t, db, fixture.NetworkID, "guard-wallet")
@@ -597,7 +591,7 @@ func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatalf("reactivate asset: %v", err)
 	}
-	otherNetwork := testutil.SeedExternalAssetFixture(t, db, "tron", durablePtr(6), ledger.AmountModelAtomicInteger)
+	otherNetwork := testutil.SeedExternalAssetFixture(t, db, "tron", new(6), ledger.AmountModelAtomicInteger)
 	crossChainRequested := requested
 	crossChainRequested.BlockchainID = otherNetwork.NetworkID
 	crossChainRequested.ChainAssetID = otherNetwork.AssetID
@@ -641,7 +635,7 @@ func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 		Amount:          testutil.MustParseExactAmount("1"),
 		DestinationType: models.WithdrawalDestinationAddress, DestinationAddress: "bc1pguard",
 		FeePolicy: models.WithdrawalFeePolicyNormal, Status: models.WithdrawalStatusConfirming,
-		ChainTransactionID: &chainTransaction.ID, TxHash: durablePtr(chainTransaction.TxHash),
+		ChainTransactionID: &chainTransaction.ID, TxHash: new(chainTransaction.TxHash),
 		MaxAttempts: 10, RequestedBy: "guard-test", BroadcastAt: &broadcastAt,
 		CreatedAt: now, UpdatedAt: now,
 	}
@@ -651,7 +645,7 @@ func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 
 	wrongHash := valid
 	wrongHash.ID = uuid.New()
-	wrongHash.TxHash = durablePtr("different-chain-hash")
+	wrongHash.TxHash = new("different-chain-hash")
 	if err := db.Omit(clause.Associations).Create(&wrongHash).Error; err == nil {
 		t.Fatal("withdrawal linked to a different transaction hash unexpectedly succeeded")
 	}
@@ -660,7 +654,7 @@ func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
 func TestExternalAPIStablePaginationAndLedgerTransactionReads(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 
 	policyID := uuid.New()
@@ -711,7 +705,7 @@ func TestExternalAPIStablePaginationAndLedgerTransactionReads(t *testing.T) {
 func TestExternalAPITransactionRolesAreAdditiveAndDuplicateFree(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "evm-roles", durablePtr(18), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "evm-roles", new(18), ledger.AmountModelAtomicInteger)
 	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 
 	policyID := uuid.New()
@@ -803,8 +797,8 @@ func TestExternalAPITransactionRolesAreAdditiveAndDuplicateFree(t *testing.T) {
 func TestExternalAPIEnabledNetworkBoundaryFailsClosed(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	enabled := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
-	disabled := testutil.SeedExternalAssetFixture(t, db, "tron", durablePtr(6), ledger.AmountModelAtomicInteger)
+	enabled := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
+	disabled := testutil.SeedExternalAssetFixture(t, db, "tron", new(6), ledger.AmountModelAtomicInteger)
 	seedCountHead(t, db, enabled.NetworkID, 6)
 	seedCountHead(t, db, disabled.NetworkID, 19)
 	allEnabledStore := repositoriestest.NewExternalStore(t, db, enabled.NetworkID, disabled.NetworkID)
@@ -918,7 +912,7 @@ func TestExternalAPIEnabledNetworkBoundaryFailsClosed(t *testing.T) {
 func TestExternalAPIDepositWalletUsesOnlyRuntimeAddressCapability(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	seedCountHead(t, db, fixture.NetworkID, 6)
 	for _, configured := range []string{"bech32", "p2tr"} {
 		t.Run(configured, func(t *testing.T) {

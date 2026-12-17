@@ -66,7 +66,7 @@ func (f *outboundFixture) drainConfirmations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for pass := 0; pass < 50; pass++ {
+	for pass := range 50 {
 		err := processor.ProcessNext(context.Background(), f.blockchainID, chainbitcoin.Stream)
 		if errors.Is(err, confirmationworker.ErrNoTransaction) {
 			return

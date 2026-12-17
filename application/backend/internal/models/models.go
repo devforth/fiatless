@@ -3,36 +3,34 @@ package models
 import (
 	"time"
 
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/kernel"
-
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
 )
 
-// Aliases: the types live in kernel so pkg/ can use them without importing internal/.
+type BlockchainNetwork string
+
 type (
-	BlockchainNetwork = kernel.BlockchainNetwork
-	EthereumNetwork   = kernel.EthereumNetwork
-	TronNetwork       = kernel.TronNetwork
-	BSCNetwork        = kernel.BSCNetwork
-	BitcoinNetwork    = kernel.BitcoinNetwork
-	SolanaNetwork     = kernel.SolanaNetwork
-	XRPLNetwork       = kernel.XRPLNetwork
+	EthereumNetwork BlockchainNetwork
+	TronNetwork     BlockchainNetwork
+	BSCNetwork      BlockchainNetwork
+	BitcoinNetwork  BlockchainNetwork
+	SolanaNetwork   BlockchainNetwork
+	XRPLNetwork     BlockchainNetwork
 )
 
 const (
-	TronTestnetNile        = kernel.TronTestnetNile
-	EthereumTestnetSepolia = kernel.EthereumTestnetSepolia
-	BSCTestnet             = kernel.BSCTestnet
-	TronMainnet            = kernel.TronMainnet
-	EthereumMainnet        = kernel.EthereumMainnet
-	BSCMainnet             = kernel.BSCMainnet
-	BitcoinSignet          = kernel.BitcoinSignet
-	BitcoinMainnet         = kernel.BitcoinMainnet
-	SolanaDevnet           = kernel.SolanaDevnet
-	SolanaMainnet          = kernel.SolanaMainnet
-	XRPLTestnet            = kernel.XRPLTestnet
-	XRPLMainnet            = kernel.XRPLMainnet
+	TronTestnetNile        TronNetwork     = "NILE"
+	EthereumTestnetSepolia EthereumNetwork = "SEPOLIA"
+	BSCTestnet             BSCNetwork      = "TESTNET"
+	TronMainnet            TronNetwork     = "MAINNET"
+	EthereumMainnet        EthereumNetwork = "MAINNET"
+	BSCMainnet             BSCNetwork      = "MAINNET"
+	BitcoinSignet          BitcoinNetwork  = "SIGNET"
+	BitcoinMainnet         BitcoinNetwork  = "MAINNET"
+	SolanaDevnet           SolanaNetwork   = "DEVNET"
+	SolanaMainnet          SolanaNetwork   = "MAINNET"
+	XRPLTestnet            XRPLNetwork     = "TESTNET"
+	XRPLMainnet            XRPLNetwork     = "MAINNET"
 )
 
 // Coin is the cross-chain asset (e.g. USDT); external systems key on Coin.ID.

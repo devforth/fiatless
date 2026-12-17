@@ -18,12 +18,11 @@ type slogLogger struct {
 }
 
 func Logger() gormlogger.Interface {
-	return slogLogger{Config: gormlogger.Config{
+	return slogLogger{
 		SlowThreshold:             200 * time.Millisecond,
 		LogLevel:                  gormlogger.Warn,
 		IgnoreRecordNotFoundError: true,
-		ParameterizedQueries:      true,
-	}}
+	}
 }
 
 func (l slogLogger) LogMode(level gormlogger.LogLevel) gormlogger.Interface {
@@ -75,8 +74,5 @@ func (l slogLogger) Trace(ctx context.Context, begin time.Time, fc func() (strin
 
 // GORM calls this before logging a statement; returning no params keeps the placeholders.
 func (l slogLogger) ParamsFilter(_ context.Context, sql string, params ...any) (string, []any) {
-	if l.ParameterizedQueries {
-		return sql, nil
-	}
-	return sql, params
+	return sql, nil
 }

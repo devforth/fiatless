@@ -96,7 +96,7 @@ func TestANativePayoutTheReserveCannotFundWaitsWithoutSpendingAnAttempt(t *testi
 	f := newFixture(t)
 	node := &reserveNode{balance: reserveBaseDrops + payoutDrops + testFeeDrops - 1}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		for cycle := 0; cycle < 3; cycle++ {
+		for range 3 {
 			if err := worker.ProcessNext(context.Background()); err != nil {
 				t.Fatalf("a payout waiting on the reserve failed the cycle: %v", err)
 			}
@@ -130,7 +130,7 @@ func TestAnotherPayoutsHoldsComeOffTheReserveHeadroom(t *testing.T) {
 	second := f.seedWithdrawal(t)
 	node := &reserveNode{balance: reserveBaseDrops + 2*(payoutDrops+testFeeDrops) - 1}
 	f.asRuntime(t, node, func(store *Store, worker *Worker) {
-		for cycle := 0; cycle < 2; cycle++ {
+		for cycle := range 2 {
 			if err := worker.ProcessNext(context.Background()); err != nil {
 				t.Fatalf("cycle %d: %v", cycle, err)
 			}
@@ -196,7 +196,7 @@ func TestAnIdleLaneKeepsTheTreasuryReserveObserved(t *testing.T) {
 	f.idle(t)
 	node := &reserveNode{balance: 50_000_000}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		for cycle := 0; cycle < 3; cycle++ {
+		for cycle := range 3 {
 			if err := worker.ProcessNext(context.Background()); err != nil {
 				t.Fatalf("idle cycle %d: %v", cycle, err)
 			}
@@ -232,7 +232,7 @@ func TestATreasuryTheNodeCannotReadWaitsWithoutSpendingAnAttempt(t *testing.T) {
 	node := &reserveNode{balance: reserveBaseDrops + payoutDrops + testFeeDrops}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
 		// More cycles than max_attempts, failing account_info and server_state in turn.
-		for cycle := 0; cycle < 12; cycle++ {
+		for cycle := range 12 {
 			node.readErr, node.reserveErr = errors.New("slowDown"), nil
 			if cycle%2 == 1 {
 				node.readErr, node.reserveErr = nil, errors.New("slowDown")
@@ -269,7 +269,7 @@ func TestAnUnfundedTreasuryWaitsForFundsWithoutSpendingAnAttempt(t *testing.T) {
 	node := &reserveNode{readErr: fmt.Errorf(
 		"%w: XRPL account_info failed: actNotFound (Account not found.)", ErrAccountNotFound)}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		for cycle := 0; cycle < 3; cycle++ {
+		for cycle := range 3 {
 			if err := worker.ProcessNext(context.Background()); err != nil {
 				t.Fatalf("an unfunded treasury failed cycle %d: %v", cycle, err)
 			}
@@ -351,7 +351,7 @@ func TestTwoRejectedPayoutsDoNotHoldEachOtherBackForever(t *testing.T) {
 		f.ingestThrough(t, closedAfter(1020))
 		// The node has read the ledgers that closed the windows: before them it cannot say whether a send applied.
 		node.ledger = uint32(closedAfter(1020)) - 900
-		for cycle := 0; cycle < 2; cycle++ {
+		for cycle := range 2 {
 			if err := worker.ProcessNext(context.Background()); err != nil {
 				t.Fatalf("closed windows, cycle %d: %v", cycle, err)
 			}
@@ -385,7 +385,7 @@ func TestAnIssuedPayoutThatCannotFundItsFeeWaitsWithoutSpendingAnAttempt(t *test
 		},
 	}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		for cycle := 0; cycle < 3; cycle++ {
+		for cycle := range 3 {
 			if err := worker.ProcessNext(context.Background()); err != nil {
 				t.Fatalf("an issued payout waiting on the reserve failed cycle %d: %v", cycle, err)
 			}

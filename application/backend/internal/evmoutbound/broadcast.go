@@ -52,7 +52,7 @@ func (s *Store) AcceptBroadcast(
 
 		switch state.AttemptStatus {
 		case "accepted":
-			return acceptedBroadcastReplay(tx, prepared, state)
+			return acceptedBroadcastReplay(state)
 		case "started":
 			if !state.readyForInitialTransition() {
 				return ErrBroadcastConflict
@@ -657,11 +657,7 @@ func appendBroadcastReconciliationCase(
 	return nil
 }
 
-func acceptedBroadcastReplay(
-	tx *gorm.DB,
-	prepared PreparedSignedAttempt,
-	state broadcastTransitionState,
-) error {
+func acceptedBroadcastReplay(state broadcastTransitionState) error {
 	if state.AttemptReconciliationID != nil || state.AttemptProviderRef == nil ||
 		*state.AttemptProviderRef != state.IntentTxHash || state.AttemptSafeErrorCode != nil ||
 		state.AttemptCompletedAt == nil ||

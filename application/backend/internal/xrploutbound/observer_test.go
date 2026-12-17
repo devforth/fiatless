@@ -26,7 +26,7 @@ func TestTheReserveObserverReadsOnlyAMissingOrStaleReading(t *testing.T) {
 			t.Fatalf("build the observer: %v", err)
 		}
 		// The fixture's payout is due: that is the payout lane's reason to read, not this one's.
-		for cycle := 0; cycle < 3; cycle++ {
+		for cycle := range 3 {
 			if err := observer.Refresh(context.Background()); err != nil {
 				t.Fatalf("cycle %d: %v", cycle, err)
 			}

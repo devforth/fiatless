@@ -7,7 +7,7 @@ import (
 	"sort"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
+	"github.com/devforth/fiatless/application/backend/internal/wallet"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -32,7 +32,7 @@ func admitBuiltinEVMSignerBinding(
 	return admitDynamicSignerBindings(ctx, db, []preparedDynamicEVM{{
 		runtime: dynamicEVMRuntime{
 			blockchainID: blockchainID,
-			slip44:       utils.EthereumCoinType,
+			slip44:       wallet.EthereumCoinType,
 			signer:       resolvedDynamicSigner{id: signerProfile},
 		},
 		mainAddress:        mainAddress,

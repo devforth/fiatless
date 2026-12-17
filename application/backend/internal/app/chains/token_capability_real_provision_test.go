@@ -3,8 +3,8 @@ package chains
 import (
 	"testing"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -14,7 +14,7 @@ import (
 
 func TestSolanaProvisionPublishesItsTokenCapabilityHonestly(t *testing.T) {
 	t.Parallel()
-	networkID := constants.GetSolanaBlockchainID(models.SolanaDevnet)
+	networkID := chainids.GetSolanaBlockchainID(models.SolanaDevnet)
 
 	t.Run("no outbound lane advertises no withdrawal", func(t *testing.T) {
 		db := testutil.NewPostgresDB(t)
@@ -79,7 +79,7 @@ func TestSolanaProvisionPublishesItsTokenCapabilityHonestly(t *testing.T) {
 
 func TestTronProvisionPublishesItsTokenCapabilityHonestly(t *testing.T) {
 	t.Parallel()
-	networkID := constants.GetTronBlockchainID(models.TronTestnetNile)
+	networkID := chainids.GetTronBlockchainID(models.TronTestnetNile)
 
 	t.Run("no outbound lane advertises no withdrawal", func(t *testing.T) {
 		db := testutil.NewPostgresDB(t)

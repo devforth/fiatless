@@ -74,12 +74,10 @@ func TestResolveObservedReconciliationConcurrentReplicasCreateOneOutcome(t *test
 	errs := make(chan error, 2)
 	var workers sync.WaitGroup
 	for range 2 {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
+		workers.Go(func() {
 			<-start
 			errs <- fixture.store.ResolveObservedReconciliation(t.Context(), lease)
-		}()
+		})
 	}
 	close(start)
 	workers.Wait()

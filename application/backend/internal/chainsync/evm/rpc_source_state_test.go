@@ -214,7 +214,7 @@ func TestANodeWithoutTraceMethodsIsAskedAgainEveryCycleWhereTracesAreRequired(t 
 	if !source.TracesUnavailable() {
 		t.Fatal("a node answering neither method is not reported")
 	}
-	for attempt := 0; attempt < 2; attempt++ {
+	for range 2 {
 		_, err := source.Block(context.Background(), 50)
 		requireReadFailure(t, err, NodeNoTraceMethod)
 	}
@@ -224,7 +224,7 @@ func TestANodeWithoutTraceMethodsIsAskedAgainEveryCycleWhereTracesAreRequired(t 
 
 	callTracer, _, want := syntheticTraces(fixture)
 	rpc.set(t, "debug_traceBlockByNumber 0x32", callTracer)
-	for attempt := 0; attempt < 2; attempt++ {
+	for range 2 {
 		envelope, err := source.Block(context.Background(), 50)
 		if err != nil || !reflect.DeepEqual(envelope.Observations[0].InternalTransfers, want) {
 			t.Fatalf("once the node traces: %#v, %v", envelope.Observations, err)
@@ -244,7 +244,7 @@ func TestANetworkThatRequiresTracesNeverReadsABlockWithoutThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for attempt := 0; attempt < 2; attempt++ {
+	for range 2 {
 		_, err := source.Block(context.Background(), 50)
 		requireReadFailure(t, err, NodeNoTraceMethod)
 	}

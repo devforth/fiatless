@@ -282,12 +282,12 @@ func TestAnUnattributableInputDoesNotHaltTheScanner(t *testing.T) {
 	decoder, _ := testDecoder(t)
 	observation := Observation{
 		TxID: bareHash(31), BlockHash: bareHash(2), BlockNumber: 800_009,
+		Inputs: []Input{
+			{PrevTxID: bareHash(21), PrevVout: 0, Address: "", ValueSat: 10_000},
+			{PrevTxID: bareHash(22), PrevVout: 1, Address: p2pkhAddress, ValueSat: 10_000},
+		},
+		Outputs: []Output{{Index: 0, Address: p2shAddress, ValueSat: 19_000}},
 	}
-	observation.Inputs = []Input{
-		{PrevTxID: bareHash(21), PrevVout: 0, Address: "", ValueSat: 10_000},
-		{PrevTxID: bareHash(22), PrevVout: 1, Address: p2pkhAddress, ValueSat: 10_000},
-	}
-	observation.Outputs = []Output{{Index: 0, Address: p2shAddress, ValueSat: 19_000}}
 
 	decoded, err := decoder.Decode(observation)
 	if err != nil {

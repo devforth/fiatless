@@ -203,7 +203,6 @@ func TestRuntimePrivilegeComplementIsExactForEveryVerb(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
 	for _, privilege := range []string{"SELECT", "INSERT", "UPDATE", "DELETE"} {
-		privilege := privilege
 		t.Run(privilege, func(t *testing.T) {
 			var withheld []string
 			if err := db.Raw(`

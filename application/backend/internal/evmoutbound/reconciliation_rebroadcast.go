@@ -269,7 +269,7 @@ func (s *Store) AcceptReconciliationRebroadcast(
 
 		switch state.attempt.Status {
 		case "accepted":
-			return verifyAcceptedReconciliationRebroadcastReplay(tx, prepared, state)
+			return verifyAcceptedReconciliationRebroadcastReplay(prepared, state)
 		case "started":
 			if !livePreparedReconciliationRebroadcastLease(state.caseRow, prepared) {
 				return ErrReconciliationLeaseLost
@@ -914,7 +914,6 @@ func finishAmbiguousReconciliationCase(
 }
 
 func verifyAcceptedReconciliationRebroadcastReplay(
-	tx *gorm.DB,
 	prepared PreparedReconciliationRebroadcast,
 	state reconciliationRebroadcastTransition,
 ) error {
@@ -1120,9 +1119,10 @@ func preparedReconciliationRebroadcast(
 ) PreparedReconciliationRebroadcast {
 	var principal, fee reconciliationRebroadcastHoldRow
 	for _, hold := range holds {
-		if hold.Purpose == "principal" {
+		switch hold.Purpose {
+		case "principal":
 			principal = hold
-		} else if hold.Purpose == "network_fee" {
+		case "network_fee":
 			fee = hold
 		}
 	}
@@ -1166,9 +1166,9 @@ func validPreparedReconciliationRebroadcast(prepared PreparedReconciliationRebro
 }
 
 func deterministicReconciliationRebroadcastUUID(kind string, caseID uuid.UUID, fence int64) uuid.UUID {
-	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf(
+	return uuid.NewSHA1(uuid.NameSpaceOID, fmt.Appendf(nil,
 		"fiatless:evm:reconciliation-rebroadcast:%s:%d:%s", caseID, fence, kind,
-	)))
+	))
 }
 
 func requireReconciliationRebroadcastRow(result *gorm.DB, operation string, leaseLost bool) error {
@@ -1190,8 +1190,7 @@ func normalizeReconciliationRebroadcastError(err error) error {
 		errors.Is(err, ErrReconciliationLeaseLost) {
 		return err
 	}
-	var databaseError *pgconn.PgError
-	if errors.As(err, &databaseError) {
+	if databaseError, ok := errors.AsType[*pgconn.PgError](err); ok {
 		switch databaseError.Code {
 		case "40001":
 			return ErrReconciliationLeaseLost

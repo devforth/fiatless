@@ -4,15 +4,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/devforth/fiatless/application/backend/internal/constants"
+	ethwallet "github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/wallet"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
 	internalmodels "github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	keywallet "github.com/devforth/fiatless/application/backend/internal/wallet"
 	evmwalletmanager "github.com/devforth/fiatless/application/backend/internal/wallets/evm"
-	ethwallet "github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/wallet"
-	keywallet "github.com/devforth/fiatless/application/backend/pkg/wallet"
 
 	"github.com/google/uuid"
 )
@@ -24,7 +24,7 @@ func TestTheDepositKeysResolveARealManagersWallet(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
-	blockchainID := constants.GetEthereumBlockchainID(internalmodels.EthereumTestnetSepolia)
+	blockchainID := chainids.GetEthereumBlockchainID(internalmodels.EthereumTestnetSepolia)
 	generator := keywallet.NewBIP44KeyGenerator(evmSweepResolverTestMnemonic, "")
 	manager := evmwalletmanager.NewWalletManager(generator, repositories.NewRepositories(db), blockchainID, 60)
 	if err := manager.Init(); err != nil {

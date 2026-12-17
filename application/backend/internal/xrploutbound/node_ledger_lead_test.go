@@ -111,7 +111,7 @@ func (n *leadingNode) TrustLine(context.Context, string, string, string) (TrustL
 func TestAPayoutWaitsUnchargedWhileItsNodeIsFarPastTheScanner(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	node := &leadingNode{reserveNode: reserveNode{balance: 50_000_000}, validated: 4_000_000_000}
+	node := &leadingNode{balance: 50_000_000, validated: 4_000_000_000}
 	recorded := func() string {
 		return f.scalar(t, `SELECT (SELECT COALESCE(max(observed_ledger), 0) FROM xrpl_account_reserves
 		         WHERE blockchain_id = ?) || '/' ||
@@ -119,7 +119,7 @@ func TestAPayoutWaitsUnchargedWhileItsNodeIsFarPastTheScanner(t *testing.T) {
 			f.blockchainID, f.blockchainID)
 	}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		for cycle := 0; cycle < 3; cycle++ {
+		for cycle := range 3 {
 			if err := worker.ProcessNext(context.Background()); err != nil {
 				t.Fatalf("cycle %d failed: %v", cycle, err)
 			}
@@ -161,7 +161,7 @@ func (n *rewindingNode) Simulate(context.Context, map[string]any) (string, error
 func TestAScannerThatMovesBackUnderASigningSpendsNoAttempt(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	node := &rewindingNode{leadingNode: leadingNode{reserveNode: reserveNode{balance: 50_000_000}, validated: 1000},
+	node := &rewindingNode{balance: 50_000_000, validated: 1000,
 		rewind: func() { f.ingestThrough(t, 900) }}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
 		if err := worker.ProcessNext(context.Background()); err != nil {

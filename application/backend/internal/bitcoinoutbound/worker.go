@@ -11,10 +11,10 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/applog"
 	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/bitcoin/txsize"
 	chainbitcoin "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/bitcoin/txsize"
 
 	"github.com/google/uuid"
 )

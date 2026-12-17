@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 
 	"gorm.io/datatypes"
@@ -90,9 +90,9 @@ func stageDynamicEVMNetwork(t *testing.T, db *gorm.DB, chainID int64) {
 func stageDynamicEVMNetworkWith(t *testing.T, db *gorm.DB, meta runtimeconfig.DynamicEVMMetaV1) {
 	t.Helper()
 	code := fmt.Sprintf("evm-%d", meta.ChainID)
-	coinID := constants.DeriveCoinID(code + "-native")
-	chainRowID := constants.DeriveChainID(code)
-	blockchainID := constants.DeriveBlockchainID(code)
+	coinID := chainids.DeriveCoinID(code + "-native")
+	chainRowID := chainids.DeriveChainID(code)
+	blockchainID := chainids.DeriveBlockchainID(code)
 	encoded, err := json.Marshal(meta)
 	if err != nil {
 		t.Fatal(err)

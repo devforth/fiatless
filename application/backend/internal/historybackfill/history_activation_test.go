@@ -185,7 +185,7 @@ func TestAHundredNewWalletsEnrollInOnePassWithinItsBudget(t *testing.T) {
 	testutil.MustExec(t, fixture.db, `UPDATE wallet_meta SET last_index = 1 WHERE blockchain_id = ?`, fixture.blockchainID)
 	store := repositoriestest.NewExternalStore(t, fixture.db, fixture.blockchainID)
 	started := time.Now()
-	for customer := 0; customer < 100; customer++ {
+	for customer := range 100 {
 		label := fmt.Sprintf("burst-%d-%s", customer, uuid.NewString())
 		if created, err := store.CreateDepositWallet(context.Background(), repositoriestest.ExternalClaim(label),
 			repositoriestest.CreationParams(fixture.blockchainID, fixture.assetID, label)); err != nil || created.StatusCode != 201 {

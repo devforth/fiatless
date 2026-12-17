@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	tronaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/address"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
@@ -16,7 +17,6 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -170,7 +170,7 @@ func (f tronUnrequested) tokenTransfer(fromTopic, toTopic string, atomic int64) 
 
 func (f tronUnrequested) drain(t *testing.T, position int64) {
 	t.Helper()
-	fixture := unrequestedFixture{evmCustomers: evmCustomers{db: f.db, blockchainID: f.blockchainID}}
+	fixture := unrequestedFixture{db: f.db, blockchainID: f.blockchainID}
 	fixture.drainStream(t, lateLinkStream, fixture.block(t, position))
 }
 
@@ -248,7 +248,7 @@ func TestATronAddressPaidAnAssetItDidNotRequestOpensAnIncident(t *testing.T) {
 func TestATronTokenPaidDuringItsListingWindowIsRaisedOnceEnabled(t *testing.T) {
 	t.Parallel()
 	f := seedTronUnrequested(t)
-	fixture := unrequestedFixture{evmCustomers: evmCustomers{db: f.db, blockchainID: f.blockchainID}}
+	fixture := unrequestedFixture{db: f.db, blockchainID: f.blockchainID}
 	fixture.admit(t, f.token)
 	f.confirm(t, 100, f.stranger, f.tokenTransfer(f.strangerTopic, f.topics["t2"], 7_500_000))
 	fixture.raise(t)
@@ -364,7 +364,7 @@ func TestAcceptingAnUnrequestedNativeArrivalLeavesOurOwnTransfersOut(t *testing.
 func TestATronDismissalStopsCountingOnceAReorgTakesWhatItCovered(t *testing.T) {
 	t.Parallel()
 	f := seedTronUnrequested(t)
-	fixture := unrequestedFixture{evmCustomers: evmCustomers{db: f.db, blockchainID: f.blockchainID}}
+	fixture := unrequestedFixture{db: f.db, blockchainID: f.blockchainID}
 	dismissed := f.confirm(t, 100, f.stranger, f.tokenTransfer(f.strangerTopic, f.topics["t2"], 10_000_000))
 	if resolved, decided, err := f.resolve(t, "t2", ops.ArrivalDismiss); err != nil || !decided || resolved.Amount != "10" {
 		t.Fatalf("dismiss = %+v, decided %t, %v", resolved, decided, err)

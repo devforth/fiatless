@@ -16,6 +16,7 @@ import (
 	"time"
 
 	assetidentity "github.com/devforth/fiatless/application/backend/internal/assets"
+	tronaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/address"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
 	"github.com/devforth/fiatless/application/backend/internal/models"
@@ -23,7 +24,6 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/devforth/fiatless/application/backend/internal/tronoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/xrploutbound"
-	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
 
 	xrpl_wallet "github.com/Peersyst/xrpl-go/xrpl/wallet"
 	"github.com/btcsuite/btcd/address/v2/base58"

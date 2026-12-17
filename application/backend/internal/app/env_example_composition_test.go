@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -15,8 +16,8 @@ import (
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/app/chains"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
@@ -132,12 +133,8 @@ func TestShippedEnvExampleComposesTheDeploymentItDescribes(t *testing.T) {
 	}
 
 	supplied := map[string]string{"ETHEREUM_WALLET_MNEMONIC": mnemonic}
-	for name, value := range operatorSupplied {
-		supplied[name] = value
-	}
-	for name, value := range fakedInfrastructure {
-		supplied[name] = value
-	}
+	maps.Copy(supplied, operatorSupplied)
+	maps.Copy(supplied, fakedInfrastructure)
 	installEnvExample(t, shipped, supplied)
 
 	cfg, err := config.LoadConfig()
@@ -188,7 +185,7 @@ func TestShippedEnvExampleComposesTheDeploymentItDescribes(t *testing.T) {
 			t.Fatalf("task %q composed with no timeout", scheduled.Name)
 		}
 	}
-	ethereum := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
+	ethereum := chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
 	if _, ok := application.DepositAddresses[ethereum]; !ok {
 		t.Fatalf("the composed deployment cannot create a deposit wallet on the "+
 			"network MODE=%s selects for the mnemonic that enabled it; address "+

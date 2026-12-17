@@ -56,10 +56,10 @@ func NewNetwork(t *testing.T, db *gorm.DB, prefix string) Network {
 		t.Fatalf("seed canonical writer blockchain: %v", err)
 	}
 	assetID := uuid.New()
-	manifest := datatypes.JSON([]byte(fmt.Sprintf(
+	manifest := datatypes.JSON(fmt.Appendf(nil,
 		`[{"asset_id":"%s","asset_key":"native","standard":"native","amount_model":"atomic_integer","decimals":18,"identity":{"kind":"native"}}]`,
 		assetID,
-	)))
+	))
 	if err := db.Omit(clause.Associations).Create(&models.AssetAllowlistRevision{
 		BlockchainID: blockchainID, Revision: 1, Manifest: manifest,
 		ContentHash: "sha256:" + uuid.NewString(), CreatedBy: "canonical-writer-test",

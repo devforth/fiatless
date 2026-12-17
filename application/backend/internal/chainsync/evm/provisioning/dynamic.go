@@ -12,7 +12,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
-	"github.com/devforth/fiatless/application/backend/pkg/wallet"
+	"github.com/devforth/fiatless/application/backend/internal/wallet"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

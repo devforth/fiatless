@@ -6,9 +6,9 @@ import (
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
-	btcaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/bitcoin/address"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/kernel"
-	spelling "github.com/devforth/fiatless/application/backend/pkg/chainhash"
+	btcaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/bitcoin/address"
+	spelling "github.com/devforth/fiatless/application/backend/internal/chainhash"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 
 	btcaddr "github.com/btcsuite/btcd/address/v2"
 	"github.com/btcsuite/btcd/btcec/v2"
@@ -49,7 +49,7 @@ func taprootAddress(t *testing.T, key *btcec.PrivateKey) (string, []byte) {
 func testSigner(t *testing.T, key *btcec.PrivateKey, treasury string) *TreasurySigner {
 	t.Helper()
 	signer, err := NewTreasurySigner(
-		key, treasury, kernel.BitcoinSignet, btcaddress.P2TR, &chaincfg.SigNetParams)
+		key, treasury, models.BitcoinSignet, btcaddress.P2TR, &chaincfg.SigNetParams)
 	if err != nil {
 		t.Fatalf("build the treasury signer: %v", err)
 	}
@@ -243,8 +243,7 @@ func verifyEveryInput(t *testing.T, wireBytes []byte, coins []bitcoinutxo.Candid
 			t.Fatalf("script engine for input %d: %v", idx, err)
 		}
 		if err := engine.Execute(); err != nil {
-			var scriptErr txscript.Error
-			if errors.As(err, &scriptErr) {
+			if scriptErr, ok := errors.AsType[txscript.Error](err); ok {
 				t.Fatalf("input %d does not unlock its output: %s %v",
 					idx, scriptErr.ErrorCode, err)
 			}
@@ -257,7 +256,7 @@ func ownedAddress(
 	t *testing.T, key *btcec.PrivateKey, form btcaddress.BitcoinAddressType,
 ) (string, []byte) {
 	t.Helper()
-	addr, err := btcaddress.NewBitcoinAddressFromPrivateKey(key, form, kernel.BitcoinSignet)
+	addr, err := btcaddress.NewBitcoinAddressFromPrivateKey(key, form, models.BitcoinSignet)
 	if err != nil {
 		t.Fatalf("derive a %v address: %v", form, err)
 	}
@@ -282,7 +281,7 @@ func TestTheFeeEstimateCoversWhatWasBuiltForEveryOwnedForm(t *testing.T) {
 		t.Run(form.name, func(t *testing.T) {
 			treasuryKey := testKey(1)
 			treasury, treasuryScript := taprootAddress(t, treasuryKey)
-			base, err := NewTreasurySigner(treasuryKey, treasury, kernel.BitcoinSignet,
+			base, err := NewTreasurySigner(treasuryKey, treasury, models.BitcoinSignet,
 				btcaddress.P2TR, &chaincfg.SigNetParams)
 			if err != nil {
 				t.Fatalf("build the treasury signer: %v", err)

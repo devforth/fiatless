@@ -198,8 +198,8 @@ func TestClearHaltTakesThePersonFromTheConsolesOwnRow(t *testing.T) {
 	checkpointID, blockchainID := haltedCheckpoint(t, db)
 	reason := map[string]any{"reason": clearHaltReason}
 	door := func(event uuid.UUID) ClearHaltRequest {
-		return ClearHaltRequest{NetworkID: blockchainID, ConsoleDoor: ConsoleDoor{Operator: "operator:console",
-			Reason: clearHaltReason, ConsoleAuditEventID: event}}
+		return ClearHaltRequest{NetworkID: blockchainID, Operator: "operator:console",
+			Reason: clearHaltReason, ConsoleAuditEventID: event}
 	}
 	for name, tc := range map[string]struct {
 		request ClearHaltRequest

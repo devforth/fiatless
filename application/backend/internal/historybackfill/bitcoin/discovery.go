@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
-	"github.com/devforth/fiatless/application/backend/pkg/services/esplora"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/services/esplora"
 )
 
 // A shorter page means the walk is done.

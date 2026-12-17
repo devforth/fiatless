@@ -161,8 +161,7 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 }
 
 func commitPageFailure(err error) *SafeError {
-	var rollbackFailure *pageRollbackHandlerError
-	if errors.As(err, &rollbackFailure) {
+	if _, ok := errors.AsType[*pageRollbackHandlerError](err); ok {
 		return &SafeError{
 			Code:          "history_page_rollback_evidence_failed",
 			PublicMessage: "Wallet history synchronization could not preserve conflict evidence and will be retried.",
@@ -171,8 +170,7 @@ func commitPageFailure(err error) *SafeError {
 		}
 	}
 	// A page writer's own refusal already names its code and whether it spends an attempt.
-	var refused *SafeError
-	if errors.As(err, &refused) {
+	if refused, ok := errors.AsType[*SafeError](err); ok {
 		return refused
 	}
 	if errors.Is(err, canonical.ErrContentConflict) {
@@ -203,8 +201,7 @@ func commitPageFailure(err error) *SafeError {
 
 // safeCommitDiagnostic never quotes error text: it could leak a connection string.
 func safeCommitDiagnostic(err error) string {
-	var databaseError *pgconn.PgError
-	if errors.As(err, &databaseError) {
+	if databaseError, ok := errors.AsType[*pgconn.PgError](err); ok {
 		diagnostic := "sqlstate " + databaseError.Code
 		if databaseError.ConstraintName != "" {
 			diagnostic += " constraint " + databaseError.ConstraintName

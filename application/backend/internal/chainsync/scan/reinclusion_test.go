@@ -70,7 +70,7 @@ func TestAReinclusionAtAnotherFeeKeepsTheChainScanning(t *testing.T) {
 	fixture.source.setHeads(3, hash3)
 
 	var outcomes []Outcome
-	for step := 0; step < 3; step++ {
+	for step := range 3 {
 		result, err := fixture.scanner.RunOnce(context.Background())
 		if err != nil {
 			t.Fatalf("step %d after the reorg: %v", step, err)
@@ -136,7 +136,7 @@ func TestAChainHaltedOnAReinclusionAtAnotherFeeResumesOnceCleared(t *testing.T) 
 	block3.Observations[0].FeeAtomic = "26250000000000"
 	fixture.source.setBlock(block3)
 	fixture.source.setHeads(3, hash3)
-	for step := 0; step < 2; step++ {
+	for step := range 2 {
 		if _, err := fixture.scanner.RunOnce(context.Background()); err != nil {
 			t.Fatalf("rewind and block 2', step %d: %v", step, err)
 		}
@@ -191,7 +191,7 @@ func TestTheSameBlockServedWithAnotherFeeStillHalts(t *testing.T) {
 			// Away to an empty 2'...
 			fixture.source.setBlock(emptyBlock(2, new2, hash1))
 			fixture.source.setHeads(2, new2)
-			for step := 0; step < 2; step++ {
+			for step := range 2 {
 				if _, err := fixture.scanner.RunOnce(context.Background()); err != nil {
 					t.Fatalf("reorg away, step %d: %v", step, err)
 				}

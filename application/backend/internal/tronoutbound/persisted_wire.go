@@ -7,13 +7,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
+	"github.com/devforth/fiatless/application/backend/internal/chainhash"
 	"math/big"
 	"time"
 
-	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/javaproto"
-	"github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
+	tronaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/address"
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/tron/javaproto"
+	"github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 
 	"google.golang.org/protobuf/proto"
 )
@@ -262,7 +262,7 @@ func identityValueString(value any) string {
 	return fmt.Sprintf("%v", value)
 }
 
-// Bare lowercase hex, as Tron spells it; pkg/chainhash also backs the database CHECK's regex.
+// Bare lowercase hex, as Tron spells it; internal/chainhash also backs the database CHECK's regex.
 func tronHash(raw []byte) string {
 	normalized, err := chainhash.Transaction(chainhash.Tron, hex.EncodeToString(raw))
 	if err != nil {

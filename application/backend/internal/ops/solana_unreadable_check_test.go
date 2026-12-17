@@ -17,12 +17,12 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	solanaclient "github.com/devforth/fiatless/application/backend/internal/blockchains/solana/client"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	solanaruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/solana/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/devforth/fiatless/application/backend/internal/tokenmeta"
 	solanatokenmeta "github.com/devforth/fiatless/application/backend/internal/tokenmeta/solana"
-	solanaclient "github.com/devforth/fiatless/application/backend/pkg/blockchains/solana/client"
 )
 
 // Mainnet slot 467234496, recorded from the public RPC: a USDC transfer whose recipient's owner appears only in the

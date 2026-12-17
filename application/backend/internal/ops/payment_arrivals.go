@@ -593,11 +593,10 @@ func lockPaymentIncidents(
 	}
 	targets := make(map[uuid.UUID]paymentTarget, len(rows))
 	for _, row := range rows {
-		targets[row.IncidentID] = paymentTarget{Requested: row.Requested, arrivalTarget: arrivalTarget{
+		targets[row.IncidentID] = paymentTarget{Requested: row.Requested,
 			NetworkID: seen.NetworkID, DepositWalletID: row.DepositWalletID, ChainAssetID: seen.ChainAssetID,
 			WalletID: row.WalletID, ExternalID: row.ExternalID, Stored: row.Stored, Floor: row.Floor,
-			History: row.History, Symbol: seen.Symbol,
-		}}
+			History: row.History, Symbol: seen.Symbol}
 	}
 	return targets, nil
 }

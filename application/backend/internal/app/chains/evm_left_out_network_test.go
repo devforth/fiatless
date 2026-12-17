@@ -7,8 +7,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
@@ -20,11 +20,11 @@ func TestALeftOutEVMNetworkClaimsItsOwnNetwork(t *testing.T) {
 		chainID int64
 		want    uuid.UUID
 	}{
-		{config.ModeTestnet, 11155111, constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)},
-		{config.ModeTestnet, 97, constants.GetBSCBlockchainID(models.BSCTestnet)},
-		{config.ModeMainnet, 1, constants.GetEthereumBlockchainID(models.EthereumMainnet)},
-		{config.ModeMainnet, 56, constants.GetBSCBlockchainID(models.BSCMainnet)},
-		{config.ModeTestnet, 80002, constants.DeriveBlockchainID("evm-80002")},
+		{config.ModeTestnet, 11155111, chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia)},
+		{config.ModeTestnet, 97, chainids.GetBSCBlockchainID(models.BSCTestnet)},
+		{config.ModeMainnet, 1, chainids.GetEthereumBlockchainID(models.EthereumMainnet)},
+		{config.ModeMainnet, 56, chainids.GetBSCBlockchainID(models.BSCMainnet)},
+		{config.ModeTestnet, 80002, chainids.DeriveBlockchainID("evm-80002")},
 	} {
 		chain := &evmChain{cfg: evmConfig{Mode: test.mode}}
 		chain.reportLeftOut(test.chainID, errors.New("node refused"))

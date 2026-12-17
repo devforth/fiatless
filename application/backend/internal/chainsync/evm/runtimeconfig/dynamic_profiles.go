@@ -15,7 +15,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 )
 
 const DynamicEVMSchemaVersion = 1
@@ -270,8 +270,7 @@ func ValidateDynamicServiceURL(raw, environment string, allowPrivate bool) error
 // Never json's text: it quotes the value's characters, and a value pasted here by mistake may be a key.
 func catalogRefusal(setting, profiles string, err error) error {
 	fault := "is not a JSON array of " + profiles + " profiles with only their known fields"
-	var syntax *json.SyntaxError
-	if errors.As(err, &syntax) {
+	if syntax, ok := errors.AsType[*json.SyntaxError](err); ok {
 		fault = fmt.Sprintf("is not valid JSON (it breaks at byte %d)", syntax.Offset)
 	}
 	return fmt.Errorf("%s %s: correct it and recreate the api with the new environment", setting, fault)

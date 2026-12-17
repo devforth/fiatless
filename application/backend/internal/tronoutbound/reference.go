@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainhash"
 	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
 	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
-	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"

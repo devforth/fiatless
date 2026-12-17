@@ -373,7 +373,7 @@ func runPassUntraceable(
 		return fmt.Errorf("-network must be a network uuid: %w", err)
 	}
 	var hashes []string
-	for _, hash := range strings.Split(*untraced, ",") {
+	for hash := range strings.SplitSeq(*untraced, ",") {
 		if hash = strings.TrimSpace(hash); hash != "" {
 			hashes = append(hashes, hash)
 		}

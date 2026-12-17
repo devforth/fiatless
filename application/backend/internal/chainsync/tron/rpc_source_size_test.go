@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
-	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
-	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
+	api "github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
+	core "github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"

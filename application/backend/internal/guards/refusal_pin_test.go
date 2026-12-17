@@ -216,7 +216,7 @@ func readRefusalBudget(t *testing.T, path string) map[string]bool {
 		t.Fatalf("read %s: %v", refusalBudgetFile, err)
 	}
 	budget := map[string]bool{}
-	for _, line := range strings.Split(string(raw), "\n") {
+	for line := range strings.SplitSeq(string(raw), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue

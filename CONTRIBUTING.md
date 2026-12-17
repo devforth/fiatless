@@ -83,7 +83,7 @@ one is stale; regenerate it and commit the result.
 | `application/backend/api/operator.json` | `go test ./internal/ops -run '^TestOperatorReferenceMatchesTheCode$' -update` |
 | The docs site's `api/`, `webhooks/events/`, `operate/reference/{alerts,cli,http,settings}.md` and `openapi.yaml` | `npm run gen` in `application/frontend/docs-site`, after a change to `application/backend/api/*`, `application/deploy/alert-rules.yml` or `application/deploy/production/production.env.reference` |
 | `application/frontend/docs-site/operate/reference/metrics.md` | `go test ./internal/server -run '^TestTheMetricsPageListsEveryMetric$' -update` |
-| `application/backend/pkg/proto/tron` | `make proto`, from the submodule `application/backend/proto/tron` |
+| `application/backend/internal/proto/tron` | `make proto`, from the submodule `application/backend/proto/tron` |
 
 Every 2xx answer of every operation in `fiatless-v1.yaml` and `fiatless-operator.yaml`, and every event in
 `fiatless-v1-webhooks.yaml`, carries an example its schema takes, taken from a real answer with its random ids

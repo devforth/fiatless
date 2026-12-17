@@ -15,15 +15,14 @@ import (
 	"github.com/tyler-smith/go-bip39"
 	"gorm.io/gorm"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/registry"
 	"github.com/devforth/fiatless/application/backend/internal/routes/blockchains"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/wallet"
 	evm_wallet "github.com/devforth/fiatless/application/backend/internal/wallets/evm"
-	"github.com/devforth/fiatless/application/backend/pkg/registry"
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
-	"github.com/devforth/fiatless/application/backend/pkg/wallet"
 )
 
 // One seeding rule in both modes: Ethereum at 64, BSC at 12 and a console-added network at 12 unless set, each setting
@@ -62,7 +61,7 @@ func TestEveryEVMNetworkSeedsItsDocumentedDepthInBothModes(t *testing.T) {
 				chain.cfg.Mode = mode
 				for _, chainID := range []int64{ethereum, bsc, dynamic} {
 					if err := chain.registry.RegisterEVMManager(chainID, evm_wallet.NewWalletManager(
-						wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), nil, uuid.New(), utils.EthereumCoinType,
+						wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), nil, uuid.New(), wallet.EthereumCoinType,
 					)); err != nil {
 						t.Fatal(err)
 					}
@@ -84,10 +83,10 @@ func TestEveryEVMNetworkSeedsItsDocumentedDepthInBothModes(t *testing.T) {
 func TestABuiltinEVMNetworkSeedsItsFirstPolicyAtItsSetting(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []config.Mode{config.ModeMainnet, config.ModeTestnet} {
-		ethereum, bsc := constants.GetEthereumBlockchainID(models.EthereumMainnet), constants.GetBSCBlockchainID(models.BSCMainnet)
+		ethereum, bsc := chainids.GetEthereumBlockchainID(models.EthereumMainnet), chainids.GetBSCBlockchainID(models.BSCMainnet)
 		ethereumChain, bscChain := int64(1), int64(56)
 		if mode == config.ModeTestnet {
-			ethereum, bsc = constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia), constants.GetBSCBlockchainID(models.BSCTestnet)
+			ethereum, bsc = chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia), chainids.GetBSCBlockchainID(models.BSCTestnet)
 			ethereumChain, bscChain = evmSepoliaChainID, 97
 		}
 		for _, scenario := range []struct {
@@ -173,7 +172,7 @@ func TestABuiltinEVMNetworkSeedsItsFirstPolicyAtItsSetting(t *testing.T) {
 
 // Once written the stored policy governs: a setting changed afterwards seeds nothing and is not compared with it.
 func TestAChangedSettingLeavesTheStoredPolicyAlone(t *testing.T) {
-	ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
+	ethereum := chainids.GetEthereumBlockchainID(models.EthereumMainnet)
 	owner := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, owner)
 	mnemonic := freshTestMnemonic(t)
@@ -229,11 +228,11 @@ func freshTestMnemonic(t *testing.T) string {
 func seedTreasuryOf(t *testing.T, mnemonic string, networkID uuid.UUID) (string, string) {
 	t.Helper()
 	generator := wallet.NewBIP44KeyGenerator(mnemonic, "")
-	main, err := evm_wallet.NewWalletManager(generator, nil, networkID, utils.EthereumCoinType).GetMainWallet()
+	main, err := evm_wallet.NewWalletManager(generator, nil, networkID, wallet.EthereumCoinType).GetMainWallet()
 	if err != nil {
 		t.Fatalf("derive the treasury of %s: %v", networkID, err)
 	}
-	return main.GetAddress().String(), generator.GetDerivationPath(utils.EthereumCoinType, 0, 0, 0)
+	return main.GetAddress().String(), generator.GetDerivationPath(wallet.EthereumCoinType, 0, 0, 0)
 }
 
 func leftOutFailure(chain *evmChain, networkID uuid.UUID) error {

@@ -24,14 +24,14 @@ func TestTheHealthyRuleAcceptsALagOnlyInsideTheConfirmationCount(t *testing.T) {
 		policy  func(t *testing.T, fixture spendGateFixture)
 		healthy bool
 	}{
-		{name: "a block short of the count", lag: lagOf(testutil.DrainRequired - 1), healthy: true},
-		{name: "as many blocks as the count", lag: lagOf(testutil.DrainRequired)},
+		{name: "a block short of the count", lag: new(int64(testutil.DrainRequired - 1)), healthy: true},
+		{name: "as many blocks as the count", lag: new(int64(testutil.DrainRequired))},
 		{name: "a NULL lag", lag: nil},
-		{name: "fenced for a reorg", lag: lagOf(0),
+		{name: "fenced for a reorg", lag: new(int64(0)),
 			set: `scanner_stale = true, last_error = 'reorg_projection_pending'`},
-		{name: "stale", lag: lagOf(0), set: `scanner_stale = true`},
-		{name: "halted", lag: lagOf(0), set: `halted_at = now(), halt_reason = 'test halt'`},
-		{name: "a failed step", lag: lagOf(0), set: `last_error = 'read_block_failed'`},
+		{name: "stale", lag: new(int64(0)), set: `scanner_stale = true`},
+		{name: "halted", lag: new(int64(0)), set: `halted_at = now(), halt_reason = 'test halt'`},
+		{name: "a failed step", lag: new(int64(0)), set: `last_error = 'read_block_failed'`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -126,8 +126,6 @@ func TestTheRuntimeRoleCanAskTheLagRule(t *testing.T) {
 		}
 	})
 }
-
-func lagOf(lag int64) *int64 { return &lag }
 
 // An EVM network's confirmed position is its policy's count below the scanner's next block, and none while it is unwell.
 func TestTheConfirmedEVMPositionIsTheCountBelowTheScanner(t *testing.T) {

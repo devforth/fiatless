@@ -92,7 +92,7 @@ func scrapedMetrics(scrape string) map[string]*pageMetric {
 			state.labels["kind"] = true
 		}
 	}
-	for _, line := range strings.Split(scrape, "\n") {
+	for line := range strings.SplitSeq(scrape, "\n") {
 		if match := metricHelp.FindStringSubmatch(line); match != nil {
 			entry(match[1]).help = strings.NewReplacer(`\n`, " ", `\\`, `\`).Replace(match[2])
 		} else if match := metricType.FindStringSubmatch(line); match != nil {

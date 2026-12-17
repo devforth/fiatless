@@ -197,7 +197,7 @@ func TestAPayoutWhoseLedgerWasReadWithoutItIsHeldNotPaidAgain(t *testing.T) {
 			}
 			mustExec(t, f.db, `UPDATE withdrawals SET max_attempts = ?, updated_at = clock_timestamp()
 				WHERE blockchain_id = ?`, c.maxAttempts, f.blockchainID)
-			signer := &sequencingSigner{fakeSigner: fakeSigner{address: treasuryAddress}, signed: map[string]signedFields{}}
+			signer := &sequencingSigner{address: treasuryAddress, signed: map[string]signedFields{}}
 			node := &unseenLandingNode{unseen: c.unseen, simulatedNode: &simulatedNode{
 				t: t, f: f, signer: signer, sequence: 10, validated: 1000, fee: 12,
 			}}

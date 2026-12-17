@@ -75,7 +75,7 @@ func TestAFailedPayoutReincludedUnclearSettlesOnlyAsRuled(t *testing.T) {
 			testutil.MoveCheckpoint(t, f.db, f.blockchainID, chaintron.Stream, 70)
 			_, required, _ := confirmationPolicyHead(t, f.db, f.blockchainID)
 			testutil.BuryCheckpointBlock(t, f.db, f.blockchainID, chaintron.Stream, int64(required))
-			for pass := 0; pass < 2; pass++ {
+			for pass := range 2 {
 				_, err := drainAsRuntime(t, f.db, f.blockchainID, chaintron.Stream)
 				var parked *TransactionError
 				if !errors.As(err, &parked) || parked.TransactionID != f.transactionID || !strings.Contains(err.Error(),

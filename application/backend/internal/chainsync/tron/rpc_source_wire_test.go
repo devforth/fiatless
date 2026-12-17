@@ -3,7 +3,7 @@ package tron
 import (
 	"testing"
 
-	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
+	core "github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"

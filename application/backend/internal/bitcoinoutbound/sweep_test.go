@@ -574,7 +574,7 @@ func (f *outboundFixture) moreDepositCoins(t *testing.T, address string, count i
 func (f *outboundFixture) sweepCycles(t *testing.T, worker *Worker, cycles int) {
 	t.Helper()
 	settings := f.sweepSettings()
-	for cycle := 0; cycle < cycles; cycle++ {
+	for cycle := range cycles {
 		if err := worker.OpenSweep(context.Background(), f.sweepNetwork(), settings); err != nil {
 			t.Fatalf("open cycle %d: %v", cycle, err)
 		}

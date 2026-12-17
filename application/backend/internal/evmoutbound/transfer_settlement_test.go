@@ -106,7 +106,7 @@ func TestAnERC20PayoutTheChainLeftUnclearSettlesOnlyAsRuled(t *testing.T) {
 			fixture := seedCanonicalSettlementFixture(
 				t, models.ChainTransactionStateConfirmed, true, false, true, testSignerAddress)
 			testutil.RecordShortPayoutTransfer(t, fixture.broadcast.db, fixture.transaction.ID, "0")
-			for pass := 0; pass < 2; pass++ {
+			for pass := range 2 {
 				_, err := settleAsRuntime(t, fixture)
 				if !errors.Is(err, outbound.ErrSettlementRefused) ||
 					!strings.Contains(err.Error(), "EVM principal settlement requires exact canonical paired transfer effects") {

@@ -15,10 +15,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	solanaclient "github.com/devforth/fiatless/application/backend/internal/blockchains/solana/client"
+	"github.com/devforth/fiatless/application/backend/internal/chainhash"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
-	solanaclient "github.com/devforth/fiatless/application/backend/pkg/blockchains/solana/client"
-	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 
 	solanago "github.com/gagliardetto/solana-go"
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
@@ -212,7 +212,7 @@ func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
 func ParsePassUnreadable(value string) (map[string]string, error) {
 	passed := map[string]string{}
 	position := 0
-	for _, entry := range strings.Split(value, ",") {
+	for entry := range strings.SplitSeq(value, ",") {
 		if entry = strings.TrimSpace(entry); entry == "" {
 			continue
 		}
@@ -269,8 +269,7 @@ func (s *RPCSource) Block(
 	done := s.empty.reads(position)
 	header, err := s.streamBlock(ctx, position, visit)
 	done()
-	var read settled
-	if errors.As(err, &read) {
+	if read, ok := errors.AsType[settled](err); ok {
 		return scan.BlockHeader{}, read.err
 	}
 	if err == nil {

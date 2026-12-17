@@ -121,7 +121,7 @@ func TestAnXRPLPayoutWhoseIssuerCannotBeReadIsFailedFromTheConsoleOnceOverdue(t 
 		if err != nil {
 			t.Fatal(err)
 		}
-		for cycle := 0; cycle < 3*quarantine.Threshold; cycle++ {
+		for cycle := range 3 * quarantine.Threshold {
 			if err := worker.ProcessNext(context.Background()); err == nil ||
 				!strings.Contains(err.Error(), "actNotFound") {
 				t.Fatalf("cycle %d = %v, want the issuer unreadable", cycle, err)

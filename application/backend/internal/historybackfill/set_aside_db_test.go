@@ -106,7 +106,7 @@ func claimKeepsFailing(t *testing.T, refuse func(t *testing.T, db *gorm.DB, wall
 	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		store := historyStore(t, runtime)
 		refused, completed := 0, 0
-		for claim := 0; claim < 20; claim++ {
+		for claim := range 20 {
 			job, err := store.Claim(ctx, "history-1", keys, time.Minute)
 			if errors.Is(err, historybackfill.ErrNoJob) {
 				break

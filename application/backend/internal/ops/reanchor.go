@@ -24,9 +24,9 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	eth_client "github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/client"
 	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
-	eth_client "github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/client"
 )
 
 // What the door reads from a node.
@@ -670,8 +670,7 @@ func nodeAnswer(err error) string {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return fmt.Sprintf("the node did not answer within %s", reanchorCallTimeout)
 	}
-	var rpcErr gethrpc.Error
-	if errors.As(err, &rpcErr) {
+	if rpcErr, ok := errors.AsType[gethrpc.Error](err); ok {
 		return fmt.Sprintf("the node answered %d %q", rpcErr.ErrorCode(), truncate(rpcErr.Error(), 300))
 	}
 	var status interface{ HTTPStatusCode() int }

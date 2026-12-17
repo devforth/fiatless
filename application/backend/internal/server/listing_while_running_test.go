@@ -26,11 +26,11 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/app"
 	"github.com/devforth/fiatless/application/backend/internal/builtins"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
 	evmruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
 	historyevm "github.com/devforth/fiatless/application/backend/internal/historybackfill/evm"
@@ -39,9 +39,8 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/routes/publicapi"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/wallet"
 	evmwallet "github.com/devforth/fiatless/application/backend/internal/wallets/evm"
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
-	"github.com/devforth/fiatless/application/backend/pkg/wallet"
 )
 
 const (
@@ -410,11 +409,11 @@ func TestAListedTokenIsPaidAndCreditedWithoutARestart(t *testing.T) {
 	if err := builtins.Seed(ctx, repositories.NewRepositories(owner)); err != nil {
 		t.Fatalf("seed built-in networks: %v", err)
 	}
-	network := constants.GetBSCBlockchainID(models.BSCMainnet)
+	network := chainids.GetBSCBlockchainID(models.BSCMainnet)
 	native := provisioning.DeriveCanonicalAssetID(network, "native")
 
 	generator := wallet.NewBIP44KeyGenerator(listingMnemonic, "")
-	manager := evmwallet.NewWalletManager(generator, repositories.NewRepositories(db), network, utils.EthereumCoinType)
+	manager := evmwallet.NewWalletManager(generator, repositories.NewRepositories(db), network, wallet.EthereumCoinType)
 	treasury, err := manager.GetMainWallet()
 	if err != nil {
 		t.Fatal(err)
@@ -423,7 +422,7 @@ func TestAListedTokenIsPaidAndCreditedWithoutARestart(t *testing.T) {
 		BlockchainID: network, Namespace: "eip155", Reference: "56", NativeDecimals: 18, RequiredConfirmations: 2,
 		ProvisioningReason: "listing while running", VerificationSource: "test",
 		Signer: &provisioning.SignerBinding{
-			Profile: "local", DerivationScheme: "bip44", CoinType: utils.EthereumCoinType,
+			Profile: "local", DerivationScheme: "bip44", CoinType: wallet.EthereumCoinType,
 			MainAddress: treasury.GetAddress().String(), MainDerivationPath: manager.MainDerivationPath(),
 			ChangeReason: "listing while running",
 		},
@@ -591,7 +590,7 @@ func TestAListedTokenIsPaidAndCreditedWithoutARestart(t *testing.T) {
 	}
 
 	// One payout in flight per treasury: each is sent, mined, confirmed and settled before the next.
-	for round := 0; round < 3; round++ {
+	for round := range 3 {
 		if err := lane.ProcessNext(ctx); err != nil {
 			t.Fatalf("payout round %d: %v", round, err)
 		}

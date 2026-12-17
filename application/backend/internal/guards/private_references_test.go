@@ -66,7 +66,7 @@ func citations(t *testing.T, root string, paths ...string) (found []string, read
 	if err != nil {
 		t.Fatalf("git ls-files, which needs git and a checkout: %v", err)
 	}
-	for _, path := range strings.Split(strings.TrimSuffix(string(listed), "\x00"), "\x00") {
+	for path := range strings.SplitSeq(strings.TrimSuffix(string(listed), "\x00"), "\x00") {
 		if path == "" || strings.HasSuffix(path, ".gz") {
 			continue
 		}

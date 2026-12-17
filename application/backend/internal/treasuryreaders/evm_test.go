@@ -61,8 +61,6 @@ func wei(value string) *big.Int {
 	return amount
 }
 
-func position(value int64) *int64 { return &value }
-
 func (f *fixture) evmNodeAt(position int64) *evmNode {
 	return &evmNode{
 		canonical: common.HexToHash(f.family.hash(position)),
@@ -80,7 +78,7 @@ func (f *fixture) readEVM(t *testing.T, node *evmNode) error {
 
 func TestEVMReadsAtTheScannersNewestFinalizedBlock(t *testing.T) {
 	f := seedNetwork(t, evmFamily)
-	f.scanThrough(t, 100, position(90))
+	f.scanThrough(t, 100, new(int64(90)))
 	// A block the scanner saw at 90 and then dropped: only the canonical one is read at.
 	f.block(t, 90, "0x"+common.Bytes2Hex(make([]byte, 31))+"99", "orphaned")
 	node := f.evmNodeAt(90)
@@ -102,7 +100,7 @@ func TestEVMReadsAtTheScannersNewestFinalizedBlock(t *testing.T) {
 // The scanner behind the node's finality: its own newest block is the finalized one it holds.
 func TestEVMReadsAtTheScannerWhenFinalityIsAheadOfIt(t *testing.T) {
 	f := seedNetwork(t, evmFamily)
-	f.scanThrough(t, 80, position(90))
+	f.scanThrough(t, 80, new(int64(90)))
 	if err := f.readEVM(t, f.evmNodeAt(80)); err != nil {
 		t.Fatalf("read the EVM treasury: %v", err)
 	}
@@ -125,7 +123,7 @@ func TestEVMReadsNothingWithoutAFinalizedBlock(t *testing.T) {
 // Only assets an operator enabled are read, and a token the reader cannot name is left alone.
 func TestEVMReadsOnlyActiveTokensItCanName(t *testing.T) {
 	f := seedNetwork(t, evmFamily)
-	f.scanThrough(t, 100, position(90))
+	f.scanThrough(t, 100, new(int64(90)))
 	pendingContract := "0x94a9D9AC8a22534E3FaCa9F4e7F2E2cf85d5E4C8"
 	pending := f.addToken(t, `{"contract_address":"`+pendingContract+`"}`, "pending_validation")
 	nameless := f.addToken(t, `{}`, "active")
@@ -146,7 +144,7 @@ func TestEVMReadsOnlyActiveTokensItCanName(t *testing.T) {
 // One token the node cannot read records nothing for it and keeps nothing else from being read.
 func TestEVMRecordsNothingANodeFailedToRead(t *testing.T) {
 	f := seedNetwork(t, evmFamily)
-	f.scanThrough(t, 100, position(90))
+	f.scanThrough(t, 100, new(int64(90)))
 	node := f.evmNodeAt(90)
 	node.tokenErr = errors.New("execution reverted")
 	err := f.readEVM(t, node)
@@ -157,7 +155,7 @@ func TestEVMRecordsNothingANodeFailedToRead(t *testing.T) {
 	f.requireNoCustody(t, f.token)
 
 	// A block the node says left its chain is not read at all.
-	f.scanThrough(t, 110, position(100))
+	f.scanThrough(t, 110, new(int64(100)))
 	node = f.evmNodeAt(90)
 	if err := f.readEVM(t, node); !errors.Is(err, errNotCanonical) {
 		t.Fatalf("read at a block off the node's chain = %v, want %v", err, errNotCanonical)
@@ -171,7 +169,7 @@ func TestEVMRecordsNothingANodeFailedToRead(t *testing.T) {
 func TestAHeldBalanceKeepsItsReadingsPosition(t *testing.T) {
 	f := seedNetwork(t, evmFamily)
 	treasury, deposit := strings.ToLower(evmFamily.treasury), strings.ToLower(evmFamily.ours)
-	f.scanThrough(t, 100, position(90))
+	f.scanThrough(t, 100, new(int64(90)))
 	f.movement(t, 90, f.native, treasury, "1")
 	if err := f.readEVM(t, f.evmNodeAt(90)); err != nil {
 		t.Fatal(err)
@@ -188,7 +186,7 @@ func TestAHeldBalanceKeepsItsReadingsPosition(t *testing.T) {
 
 	// The movement at the held block is in the held reading, the one past the new block is in neither, and a
 	// stranger's is not ours.
-	f.scanThrough(t, 110, position(100))
+	f.scanThrough(t, 110, new(int64(100)))
 	f.movement(t, 101, f.native, treasury, "1")
 	f.movement(t, 95, f.native, "0x3333333333333333333333333333333333333333", "1")
 	if err := f.readEVM(t, f.evmNodeAt(100)); err != nil {
@@ -215,7 +213,7 @@ func TestAHeldBalanceKeepsItsReadingsPosition(t *testing.T) {
 	f.requireCustody(t, f.token, 100, f.family.hash(100), "12.345678")
 
 	// So does a movement at the treasury: the one at 101 now lies after the held reading.
-	f.scanThrough(t, 120, position(110))
+	f.scanThrough(t, 120, new(int64(110)))
 	later := f.evmNodeAt(110)
 	later.native = moved.native
 	if err := f.readEVM(t, later); err != nil {
@@ -228,7 +226,7 @@ func TestAHeldBalanceKeepsItsReadingsPosition(t *testing.T) {
 // A reading a Count pinned waits for a new one, as the overview's awaiting_new_reading expects.
 func TestAPinnedReadingIsNotHeld(t *testing.T) {
 	f := seedNetwork(t, evmFamily)
-	f.scanThrough(t, 100, position(90))
+	f.scanThrough(t, 100, new(int64(90)))
 	if err := f.readEVM(t, f.evmNodeAt(90)); err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +244,7 @@ func TestAPinnedReadingIsNotHeld(t *testing.T) {
 		t.Fatalf("count the treasury at 90: %v", err)
 	}
 
-	f.scanThrough(t, 110, position(100))
+	f.scanThrough(t, 110, new(int64(100)))
 	if err := f.readEVM(t, f.evmNodeAt(100)); err != nil {
 		t.Fatal(err)
 	}
@@ -257,14 +255,14 @@ func TestAPinnedReadingIsNotHeld(t *testing.T) {
 // An orphaned reading's block is gone: the same balance moves it to one that is not.
 func TestAnOrphanedReadingMovesOn(t *testing.T) {
 	f := seedNetwork(t, evmFamily)
-	f.scanThrough(t, 100, position(90))
+	f.scanThrough(t, 100, new(int64(90)))
 	if err := f.readEVM(t, f.evmNodeAt(90)); err != nil {
 		t.Fatal(err)
 	}
 	testutil.MustExec(t, f.db, `
 		UPDATE treasury_custody SET evaluated_at = clock_timestamp(), unsettled_reason = 'reading_orphaned'
 		 WHERE chain_asset_id = ?`, f.token)
-	f.scanThrough(t, 110, position(100))
+	f.scanThrough(t, 110, new(int64(100)))
 	if err := f.readEVM(t, f.evmNodeAt(100)); err != nil {
 		t.Fatal(err)
 	}

@@ -7,7 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
@@ -44,7 +44,7 @@ func StartedOnceWithThreeNetworks(t *testing.T) (boot func() *App) {
 		closeChain(chain)
 	}
 	for _, network := range []uuid.UUID{
-		constants.GetBitcoinBlockchainID(models.BitcoinSignet), evmNetworkID(sepoliaChainID), evmNetworkID(healthyEVMChainID),
+		chainids.GetBitcoinBlockchainID(models.BitcoinSignet), evmNetworkID(sepoliaChainID), evmNetworkID(healthyEVMChainID),
 	} {
 		if countWhere(t, admin, "chain_sync_checkpoints", network) == 0 {
 			t.Fatalf("the first start left network %s no scanner checkpoint", network)

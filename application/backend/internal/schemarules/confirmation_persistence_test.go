@@ -250,8 +250,8 @@ func TestConfirmationPersistenceRejectsDedupCrossChainAndContradictions(t *testi
 	}
 	crossBlock := testutil.NewDetectedCountTransaction(chainA, policyA, 1, 19, "cross-block")
 	crossBlock.InclusionBlockID = &chainBBlockID
-	crossBlock.InclusionPosition = confirmationPersistencePtr(int64(10))
-	crossBlock.RequiredPosition = confirmationPersistencePtr(int64(28))
+	crossBlock.InclusionPosition = new(int64(10))
+	crossBlock.RequiredPosition = new(int64(28))
 	if err := db.Omit(clause.Associations).Create(&crossBlock).Error; err == nil ||
 		!strings.Contains(err.Error(), "does not belong") {
 		t.Fatalf("cross-chain inclusion block error = %v, want same-chain rejection", err)
@@ -274,12 +274,12 @@ func TestConfirmationPersistenceRejectsDedupCrossChainAndContradictions(t *testi
 	hashMismatch := testutil.NewDetectedCountTransaction(chainA, policyA, 1, 19, "hash-mismatch")
 	hashMismatch.State = models.ChainTransactionStateConfirming
 	hashMismatch.InclusionBlockID = &chainABlockID
-	hashMismatch.InclusionPosition = confirmationPersistencePtr(int64(11))
+	hashMismatch.InclusionPosition = new(int64(11))
 	hashMismatch.InclusionBlockHash = &wrongHash
-	hashMismatch.RequiredPosition = confirmationPersistencePtr(int64(29))
-	hashMismatch.CurrentConfirmationCount = confirmationPersistencePtr(int64(1))
-	hashMismatch.RemainingConfirmationCount = confirmationPersistencePtr(int64(18))
-	hashMismatch.ProgressPercent = confirmationPersistencePtr(int16(5))
+	hashMismatch.RequiredPosition = new(int64(29))
+	hashMismatch.CurrentConfirmationCount = new(int64(1))
+	hashMismatch.RemainingConfirmationCount = new(int64(18))
+	hashMismatch.ProgressPercent = new(int16(5))
 	if err := db.Omit(clause.Associations).Create(&hashMismatch).Error; err == nil ||
 		!strings.Contains(err.Error(), "position/hash differs") {
 		t.Fatalf("inclusion hash mismatch error = %v, want canonical hash rejection", err)
@@ -301,12 +301,12 @@ func TestConfirmationPersistenceRejectsDedupCrossChainAndContradictions(t *testi
 	nonCanonical := testutil.NewDetectedCountTransaction(chainA, policyA, 1, 19, "non-canonical-inclusion")
 	nonCanonical.State = models.ChainTransactionStateConfirming
 	nonCanonical.InclusionBlockID = &observedBlockID
-	nonCanonical.InclusionPosition = confirmationPersistencePtr(int64(12))
+	nonCanonical.InclusionPosition = new(int64(12))
 	nonCanonical.InclusionBlockHash = &observedHash
-	nonCanonical.RequiredPosition = confirmationPersistencePtr(int64(30))
-	nonCanonical.CurrentConfirmationCount = confirmationPersistencePtr(int64(1))
-	nonCanonical.RemainingConfirmationCount = confirmationPersistencePtr(int64(18))
-	nonCanonical.ProgressPercent = confirmationPersistencePtr(int16(5))
+	nonCanonical.RequiredPosition = new(int64(30))
+	nonCanonical.CurrentConfirmationCount = new(int64(1))
+	nonCanonical.RemainingConfirmationCount = new(int64(18))
+	nonCanonical.ProgressPercent = new(int16(5))
 	if err := db.Omit(clause.Associations).Create(&nonCanonical).Error; err == nil ||
 		!strings.Contains(err.Error(), "canonical inclusion block") {
 		t.Fatalf("non-canonical inclusion error = %v, want canonical block rejection", err)
@@ -315,12 +315,12 @@ func TestConfirmationPersistenceRejectsDedupCrossChainAndContradictions(t *testi
 	linked := testutil.NewDetectedCountTransaction(chainA, policyA, 1, 19, "canonical-link-before-reorg")
 	linked.State = models.ChainTransactionStateConfirming
 	linked.InclusionBlockID = &chainABlockID
-	linked.InclusionPosition = confirmationPersistencePtr(int64(11))
+	linked.InclusionPosition = new(int64(11))
 	linked.InclusionBlockHash = &chainABlockHash
-	linked.RequiredPosition = confirmationPersistencePtr(int64(29))
-	linked.CurrentConfirmationCount = confirmationPersistencePtr(int64(1))
-	linked.RemainingConfirmationCount = confirmationPersistencePtr(int64(18))
-	linked.ProgressPercent = confirmationPersistencePtr(int16(5))
+	linked.RequiredPosition = new(int64(29))
+	linked.CurrentConfirmationCount = new(int64(1))
+	linked.RemainingConfirmationCount = new(int64(18))
+	linked.ProgressPercent = new(int16(5))
 	if err := db.Omit(clause.Associations).Create(&linked).Error; err != nil {
 		t.Fatalf("create canonical linked confirmation: %v", err)
 	}
@@ -378,24 +378,24 @@ func TestConfirmationPersistenceRejectsDedupCrossChainAndContradictions(t *testi
 
 	invalidConfirmed := testutil.NewDetectedCountTransaction(chainA, policyA, 1, 19, "confirmed-without-timestamp")
 	invalidConfirmed.State = models.ChainTransactionStateConfirmed
-	invalidConfirmed.CurrentConfirmationCount = confirmationPersistencePtr(int64(19))
-	invalidConfirmed.RemainingConfirmationCount = confirmationPersistencePtr(int64(0))
-	invalidConfirmed.ProgressPercent = confirmationPersistencePtr(int16(100))
-	invalidConfirmed.InclusionPosition = confirmationPersistencePtr(int64(100))
-	invalidConfirmed.RequiredPosition = confirmationPersistencePtr(int64(118))
+	invalidConfirmed.CurrentConfirmationCount = new(int64(19))
+	invalidConfirmed.RemainingConfirmationCount = new(int64(0))
+	invalidConfirmed.ProgressPercent = new(int16(100))
+	invalidConfirmed.InclusionPosition = new(int64(100))
+	invalidConfirmed.RequiredPosition = new(int64(118))
 	if err := db.Omit(clause.Associations).Create(&invalidConfirmed).Error; err == nil {
 		t.Fatal("confirmed state without confirmed_at unexpectedly succeeded")
 	}
 
 	invalidProgress := testutil.NewDetectedCountTransaction(chainA, policyA, 1, 19, "invalid-progress")
-	invalidProgress.RemainingConfirmationCount = confirmationPersistencePtr(int64(18))
+	invalidProgress.RemainingConfirmationCount = new(int64(18))
 	if err := db.Omit(clause.Associations).Create(&invalidProgress).Error; err == nil {
 		t.Fatal("contradictory count progress unexpectedly succeeded")
 	}
 
 	invalidReverted := testutil.NewDetectedCountTransaction(chainA, policyA, 1, 19, "reverted-with-inclusion")
 	invalidReverted.State = models.ChainTransactionStateReverted
-	invalidReverted.InclusionPosition = confirmationPersistencePtr(int64(11))
+	invalidReverted.InclusionPosition = new(int64(11))
 	invalidReverted.InclusionBlockHash = &chainABlockHash
 	invalidReverted.RevertedAt = &invalidReverted.CreatedAt
 	invalidReverted.Metadata = datatypes.JSON([]byte(`{"former_inclusion":{"position":11,"hash":"chain-a-canonical-block"}}`))
@@ -417,7 +417,7 @@ func TestConfirmationPersistenceRejectsDedupCrossChainAndContradictions(t *testi
 	}
 
 	// A policy is its count: none, or none above zero, confirms nothing.
-	for _, count := range []*int64{nil, confirmationPersistencePtr(int64(0))} {
+	for _, count := range []*int64{nil, new(int64(0))} {
 		countless := models.ConfirmationPolicy{
 			ID: uuid.New(), BlockchainID: chainA, Version: 1, RequiredConfirmationCount: count,
 			CreatedBy: "invalid-policy-test", ChangeReason: "a policy needs a positive count",
@@ -454,8 +454,4 @@ func TestConfirmationPersistenceRejectsDedupCrossChainAndContradictions(t *testi
 	if err := db.Omit(clause.Associations).Create(&pastActivationPolicy).Error; err == nil {
 		t.Fatal("policy activation before policy creation unexpectedly succeeded")
 	}
-}
-
-func confirmationPersistencePtr[T any](value T) *T {
-	return &value
 }

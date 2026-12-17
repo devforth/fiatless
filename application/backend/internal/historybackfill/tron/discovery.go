@@ -8,8 +8,8 @@ import (
 	"strings"
 
 	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
-	"github.com/devforth/fiatless/application/backend/pkg/services/tronscan"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/services/tronscan"
 )
 
 type TronscanClient interface {

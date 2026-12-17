@@ -7,14 +7,14 @@ import (
 	"testing"
 	"time"
 
+	btcwallet "github.com/devforth/fiatless/application/backend/internal/blockchains/bitcoin/wallet"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/wallet"
 	"github.com/devforth/fiatless/application/backend/internal/wallets/walletmgr"
-	btcwallet "github.com/devforth/fiatless/application/backend/pkg/blockchains/bitcoin/wallet"
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -27,7 +27,7 @@ func TestTheBitcoinTreasuryHasOneOwnerUnderReplicasAndRestarts(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 
-	networkID := constants.GetBitcoinBlockchainID(models.BitcoinSignet)
+	networkID := chainids.GetBitcoinBlockchainID(models.BitcoinSignet)
 
 	probe := configureBitcoinChain(t, bitcoinUnreachableNode,
 		map[string]string{"BITCOIN_WALLET_ADDRESS_TYPE": "p2wpkh"})
@@ -87,7 +87,7 @@ func TestABitcoinReplicaOfAnotherFormRefusesToAdoptTheRootItLost(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
-	networkID := constants.GetBitcoinBlockchainID(models.BitcoinSignet)
+	networkID := chainids.GetBitcoinBlockchainID(models.BitcoinSignet)
 
 	winnerChain := configureBitcoinChain(t, bitcoinUnreachableNode,
 		map[string]string{"BITCOIN_WALLET_ADDRESS_TYPE": "p2wpkh"})
@@ -230,13 +230,13 @@ func deriveBitcoinTreasury(
 		t.Fatal(err)
 	}
 	_, keyGen := bitcoinKeyScheme(addressType, chain.cfg.Mnemonic, chain.cfg.Passphrase)
-	treasuryKey, err := keyGen.CreatePrivateKey(utils.BitcoinCoinType, 0, 0, 0)
+	treasuryKey, err := keyGen.CreatePrivateKey(wallet.BitcoinCoinType, 0, 0, 0)
 	if err != nil {
 		t.Fatalf("derive the treasury key: %v", err)
 	}
 	return btcwallet.NewBitcoinWallet(
 			treasuryKey, chain.network(), addressType).GetAddress().String(),
-		keyGen.GetDerivationPath(utils.BitcoinCoinType, 0, 0, 0)
+		keyGen.GetDerivationPath(wallet.BitcoinCoinType, 0, 0, 0)
 }
 
 // Holds the winner's row uncommitted so the loser really blocks: racing goroutines never collide.

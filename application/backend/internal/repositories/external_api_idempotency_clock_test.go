@@ -18,7 +18,7 @@ import (
 func TestANewAddressAndPayoutAreStampedByTheDatabaseClock(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	outer := testutil.RuntimeRoleDB(t, db).Begin()
 	defer outer.Rollback()
 	var started time.Time
@@ -99,7 +99,7 @@ func TestANewAddressAndPayoutAreStampedByTheDatabaseClock(t *testing.T) {
 func TestExternalAPIIdempotencyExpiryIsStampedByTheDatabaseClock(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 
 	for name, skew := range map[string]time.Duration{

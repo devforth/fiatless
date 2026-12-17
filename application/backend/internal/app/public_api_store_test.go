@@ -11,9 +11,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/devforth/fiatless/application/backend/internal/app/chains"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -23,7 +23,7 @@ import (
 const signetGenesis = "00000008819873e925422c1ff0f99f7c"
 
 func TestComposedApplicationServesItsOwnPublicAPIStore(t *testing.T) {
-	networkID := constants.GetBitcoinBlockchainID(models.BitcoinSignet)
+	networkID := chainids.GetBitcoinBlockchainID(models.BitcoinSignet)
 	assetID := provisioning.DeriveCanonicalAssetID(networkID, "native")
 
 	t.Run("every replica creates deposit addresses", func(t *testing.T) {

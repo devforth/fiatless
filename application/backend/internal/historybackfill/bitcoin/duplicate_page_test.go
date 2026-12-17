@@ -52,7 +52,7 @@ func TestADuplicatePageDeliversTheSameRowsOnce(t *testing.T) {
 	}
 
 	worker := newHistoryWorker(t, db, networkID, discovery, blocks)
-	for delivery := 0; delivery < 8; delivery++ {
+	for delivery := range 8 {
 		processed, err := worker.RunOnce(ctx)
 		if err != nil {
 			t.Fatalf("history delivery %d: %v", delivery, err)

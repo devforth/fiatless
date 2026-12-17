@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
@@ -119,7 +119,7 @@ func provisionedXRPLChainWithNativePolicy(
 		ID uuid.UUID `gorm:"column:id"`
 	}
 	if err := db.Raw(`SELECT id FROM chain_assets WHERE blockchain_id = ? AND standard = 'native'`,
-		constants.GetXRPLBlockchainID(models.XRPLTestnet)).Scan(&native).Error; err != nil {
+		chainids.GetXRPLBlockchainID(models.XRPLTestnet)).Scan(&native).Error; err != nil {
 		t.Fatalf("find the XRP asset: %v", err)
 	}
 	if _, err := ops.SetSweepPolicy(context.Background(), db, ops.SetSweepPolicyRequest{
@@ -136,7 +136,7 @@ func TestAComposedLaneWithNoPolicyYetStillStarts(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
-	networkID := constants.GetXRPLBlockchainID(models.XRPLTestnet)
+	networkID := chainids.GetXRPLBlockchainID(models.XRPLTestnet)
 	provisionedXRPLChain(t, db, xrplSweepTestNode(t), nil)
 	var native uuid.UUID
 	if err := db.Raw(`SELECT id FROM chain_assets WHERE blockchain_id = ? AND standard = 'native'`, networkID).

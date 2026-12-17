@@ -1,2 +1,3 @@
-// Package builtins seeds the coins, chains and networks a database starts with; a row already there is never updated.
+// Package builtins holds the coins and chains a database starts with and seeds them, with their networks; a row
+// already there is never updated.
 package builtins

@@ -7,10 +7,10 @@ import (
 
 // Discovery types must have nowhere to carry money: the node supplies what a block contains.
 func TestDiscoveryCarriesNoMoneyValue(t *testing.T) {
-	assertOnlyPositionAndPagingFields(t, reflect.TypeOf(DiscoveryPage{}), map[string]bool{
+	assertOnlyPositionAndPagingFields(t, reflect.TypeFor[DiscoveryPage](), map[string]bool{
 		"Transactions": true, "Exhausted": true,
 	})
-	assertOnlyPositionAndPagingFields(t, reflect.TypeOf(DiscoveredTransaction{}), map[string]bool{
+	assertOnlyPositionAndPagingFields(t, reflect.TypeFor[DiscoveredTransaction](), map[string]bool{
 		"TxID": true, "Height": true, "Confirmed": true,
 	})
 }
@@ -19,8 +19,8 @@ func assertOnlyPositionAndPagingFields(
 	t *testing.T, discovered reflect.Type, allowed map[string]bool,
 ) {
 	t.Helper()
-	for index := 0; index < discovered.NumField(); index++ {
-		name := discovered.Field(index).Name
+	for field := range discovered.Fields() {
+		name := field.Name
 		if !allowed[name] {
 			t.Errorf("%s grew a field %q. Discovery answers WHICH transactions exist; "+
 				"the node answers what they contain. A field here that carries an "+

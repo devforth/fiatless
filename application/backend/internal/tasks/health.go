@@ -39,14 +39,8 @@ func recordTaskStarted(ctx context.Context, db *gorm.DB, task Task) {
 	if db == nil || !recordsHealth(task) {
 		return
 	}
-	cycle := int(task.CycleDelay.Seconds())
-	if cycle < 1 {
-		cycle = 1
-	}
-	timeout := int(task.Timeout.Seconds())
-	if timeout < 1 {
-		timeout = 1
-	}
+	cycle := max(int(task.CycleDelay.Seconds()), 1)
+	timeout := max(int(task.Timeout.Seconds()), 1)
 	// statement_timestamp(), not clock_timestamp(): the latter moves mid-statement and trips ck_task_health_clock.
 	err := db.WithContext(ctx).Exec(`
 		INSERT INTO task_health (

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	solanaaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/solana/address"
-	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
+	solanaaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/solana/address"
+	"github.com/devforth/fiatless/application/backend/internal/chainhash"
 
 	btcbase58 "github.com/btcsuite/btcd/address/v2/base58"
 	solanago "github.com/gagliardetto/solana-go"
@@ -70,7 +70,7 @@ func TestTheDecodersBase58AgreesWithBtcdOnEveryInput(t *testing.T) {
 			t.Fatalf("text %q: got %q, %v; btcd %q, accepted %v", text, got, err, want, accepted)
 		}
 	}
-	// The source spells block hashes with solana-go and the outbound lanes signatures, ingestion with pkg/chainhash.
+	// The source spells block hashes with solana-go and the outbound lanes signatures, ingestion with internal/chainhash.
 	for range 100_000 {
 		var hash solanago.Hash
 		var signature solanago.Signature

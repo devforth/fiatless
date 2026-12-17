@@ -17,6 +17,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	bitcoinruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/runtime"
 	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
 	solanaruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/solana/runtime"
@@ -24,7 +25,6 @@ import (
 	chainxrpl "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl"
 	xrplruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
@@ -53,7 +53,7 @@ func TestAWalletWithNoCreationFloorIsNeverCertified(t *testing.T) {
 
 			ctx := context.Background()
 			// A refusing family returns its refusal from the cycle that persisted it; that is the result.
-			for cycle := 0; cycle < 4; cycle++ {
+			for cycle := range 4 {
 				err := task(ctx)
 				if err != nil && testCase.refusalCode == "" {
 					t.Fatalf("history cycle %d: %v", cycle, err)
@@ -91,7 +91,7 @@ func TestAWalletWithNoCreationFloorIsNeverCertified(t *testing.T) {
 			}
 
 			// Enrollment keeps no in-memory memo, so rerunning the closure is a restart.
-			for cycle := 0; cycle < 2; cycle++ {
+			for cycle := range 2 {
 				if err := task(ctx); err != nil {
 					t.Fatalf("post-restart history cycle %d: %v", cycle, err)
 				}
@@ -126,7 +126,7 @@ func TestResumingAFailedWalletReachesTheSameComposedLane(t *testing.T) {
 			ctx := context.Background()
 
 			breakProvider()
-			for cycle := 0; cycle < 12; cycle++ {
+			for range 12 {
 				// The failing cycle returns the failure it persisted; ignoring it is deliberate.
 				_ = task(ctx)
 			}
@@ -178,7 +178,7 @@ func TestResumingAFailedWalletReachesTheSameComposedLane(t *testing.T) {
 			}); err != nil {
 				t.Fatalf("fiatless history-resume: %v", err)
 			}
-			for cycle := 0; cycle < 12; cycle++ {
+			for cycle := range 12 {
 				if err := task(ctx); err != nil {
 					t.Fatalf("history cycle %d after resume: %v", cycle, err)
 				}
@@ -240,7 +240,7 @@ func TestAFailedStreamNeverMarksAWalletSynchronized(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	ctx := context.Background()
-	networkID := constants.GetSolanaBlockchainID(models.SolanaDevnet)
+	networkID := chainids.GetSolanaBlockchainID(models.SolanaDevnet)
 	seedHistoryNetwork(t, db, networkID, "solana-streams", "Solana Devnet",
 		models.BlockchainNetwork(models.SolanaDevnet), 9)
 	walletID := seedActiveDepositWallet(t, db, networkID, "solana_base58", solanaTestAddress)
@@ -358,7 +358,7 @@ func composedSolanaHistoryOnNode(
 	t *testing.T, db *gorm.DB,
 ) (func(context.Context) error, uuid.UUID, *atomic.Int64) {
 	t.Helper()
-	networkID := constants.GetSolanaBlockchainID(models.SolanaDevnet)
+	networkID := chainids.GetSolanaBlockchainID(models.SolanaDevnet)
 	seedHistoryNetwork(t, db, networkID, "solana-history", "Solana Devnet",
 		models.BlockchainNetwork(models.SolanaDevnet), 9)
 	walletID := seedActiveDepositWallet(t, db, networkID, "solana_base58", solanaTestAddress)
@@ -424,7 +424,7 @@ func composedXRPLHistoryNarrowing(
 	t *testing.T, db *gorm.DB,
 ) (func(context.Context) error, uuid.UUID, *atomic.Bool) {
 	t.Helper()
-	networkID := constants.GetXRPLBlockchainID(models.XRPLTestnet)
+	networkID := chainids.GetXRPLBlockchainID(models.XRPLTestnet)
 	seedHistoryNetwork(t, db, networkID, "xrpl-history", "XRPL Testnet",
 		models.BlockchainNetwork(models.XRPLTestnet), 6)
 	walletID := seedActiveDepositWallet(t, db, networkID, "xrpl_classic", xrplTestAddress)
@@ -674,7 +674,7 @@ func composedBitcoinHistoryCounting(
 		t.Fatal("the composed Bitcoin lane produced no history task")
 	}
 	// After Provision, so the wallet's asset is the one provisioning created.
-	networkID := constants.GetBitcoinBlockchainID(models.BitcoinSignet)
+	networkID := chainids.GetBitcoinBlockchainID(models.BitcoinSignet)
 	walletID := seedActiveDepositWallet(
 		t, db, networkID, "bitcoin_p2wpkh", bitcoinHistoryTestAddress)
 	return task.Do, walletID
@@ -739,7 +739,7 @@ func TestAnIncompleteBitcoinIndexNeverMarksAWalletSynchronized(t *testing.T) {
 	task, walletID := composedBitcoinHistoryClaiming(t, db, 1)
 
 	ctx := context.Background()
-	for cycle := 0; cycle < 4; cycle++ {
+	for range 4 {
 		// The refusal is the point; a cycle that fails is the lane working.
 		_ = task(ctx)
 	}
@@ -785,7 +785,7 @@ func composedEVMHistoryOnStateNode(
 	if task == nil {
 		t.Fatal("the composed EVM schedule carries no history task")
 	}
-	networkID := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
+	networkID := chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
 	walletID := seedActiveDepositWallet(
 		t, db, networkID, "evm_hex", "0x000000000000000000000000000000000000dEaD")
 	return task, walletID, node
@@ -831,7 +831,7 @@ func composedTronHistoryClaiming(
 	if task == nil {
 		t.Fatal("the composed Tron lane produced no history task")
 	}
-	networkID := constants.GetTronBlockchainID(models.TronTestnetNile)
+	networkID := chainids.GetTronBlockchainID(models.TronTestnetNile)
 	walletID := seedActiveDepositWallet(
 		t, db, networkID, "tron_base58", tronHistoryTestAddress)
 	return task.Do, walletID, claimedTotal
@@ -845,7 +845,7 @@ func TestAnImportedSolanaWalletIsRefused(t *testing.T) {
 
 	ctx := context.Background()
 	var lastErr error
-	for cycle := 0; cycle < 4; cycle++ {
+	for range 4 {
 		lastErr = task(ctx)
 	}
 

@@ -12,8 +12,8 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/services/tronscan"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	"github.com/devforth/fiatless/application/backend/pkg/services/tronscan"
 )
 
 // A Tronscan that answers 404 or 400 is a wrong TRONSCAN_BASE_URL, which no wait mends: each read spends an attempt and

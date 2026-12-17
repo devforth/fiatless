@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 	"github.com/devforth/fiatless/application/backend/internal/models"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 )
 
 // One transaction in rippled's two API layouts: v1 inline with metaData, v2 tx_json with meta.
@@ -225,11 +225,11 @@ func observationsOf(header scan.BlockHeader, entries []json.RawMessage) ([]Obser
 
 func ledgerAnswer(header scan.BlockHeader, entries []json.RawMessage) []byte {
 	transactions, _ := json.Marshal(entries)
-	return []byte(fmt.Sprintf(`{"result":{"ledger":{"close_time":%d,"closed":true,"ledger_hash":%q,`+
+	return fmt.Appendf(nil, `{"result":{"ledger":{"close_time":%d,"closed":true,"ledger_hash":%q,`+
 		`"ledger_index":"%d","parent_hash":%q,"transaction_hash":%q,"transactions":%s},"ledger_hash":%q,`+
 		`"ledger_index":%d,"status":"success","validated":true}}`,
 		header.BlockTime.Unix()-rippleEpochOffset, header.Hash, header.Position, header.ParentHash,
-		transactionTree(len(entries)), transactions, header.Hash, header.Position))
+		transactionTree(len(entries)), transactions, header.Hash, header.Position)
 }
 
 // The transaction_hash a ledger of count transactions carries: zero only for none.

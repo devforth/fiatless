@@ -15,13 +15,13 @@ import (
 	"testing"
 	"time"
 
+	eth_client "github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/client"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/registry"
+	"github.com/devforth/fiatless/application/backend/internal/wallet"
 	evm_wallet "github.com/devforth/fiatless/application/backend/internal/wallets/evm"
-	eth_client "github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/client"
-	"github.com/devforth/fiatless/application/backend/pkg/registry"
-	"github.com/devforth/fiatless/application/backend/pkg/wallet"
 
 	"github.com/google/uuid"
 	"github.com/sethvargo/go-envconfig"
@@ -70,8 +70,8 @@ func prefetchKnobNetworks(t *testing.T, ethereumDepth, bscDepth string) (*evmCha
 	chain.dynamicRuntime = map[int64]dynamicEVMRuntime{knobDynamicChainID: {provider: "approved-rpc", prefetchDepth: 16}}
 	chain.canonicalRPC = map[int64]*eth_client.EthereumClient{evmSepoliaChainID: node, 97: node, knobDynamicChainID: node}
 	for chainID, blockchainID := range map[int64]uuid.UUID{
-		evmSepoliaChainID: constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia),
-		97:                constants.GetBSCBlockchainID(models.BSCTestnet), knobDynamicChainID: uuid.New(),
+		evmSepoliaChainID: chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia),
+		97:                chainids.GetBSCBlockchainID(models.BSCTestnet), knobDynamicChainID: uuid.New(),
 	} {
 		if err := chain.registry.RegisterEVMManager(chainID, evm_wallet.NewWalletManager(
 			wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), nil, blockchainID, 60,
@@ -117,7 +117,7 @@ func TestAMainnetEVMNetworkRequiresTraces(t *testing.T) {
 		canonicalRPC: map[int64]*eth_client.EthereumClient{56: node},
 	}
 	if err := chain.registry.RegisterEVMManager(56, evm_wallet.NewWalletManager(
-		wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), nil, constants.GetBSCBlockchainID(models.BSCMainnet), 60,
+		wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), nil, chainids.GetBSCBlockchainID(models.BSCMainnet), 60,
 	)); err != nil {
 		t.Fatal(err)
 	}

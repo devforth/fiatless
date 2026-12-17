@@ -303,7 +303,7 @@ func (s *RPCSource) Block(ctx context.Context, position uint64) (scan.BlockEnvel
 	if err != nil {
 		return scan.BlockEnvelope[Observation]{}, fmt.Errorf("read EVM block %d: %w", position, namedHistoryError(err))
 	}
-	receipts, rollup, err := s.blockReceipts(ctx, position, block)
+	receipts, rollup, err := s.blockReceipts(ctx, block)
 	if err != nil {
 		return scan.BlockEnvelope[Observation]{}, fmt.Errorf("read EVM block %d receipts: %w", position, namedHistoryError(err))
 	}

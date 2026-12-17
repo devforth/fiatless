@@ -163,7 +163,7 @@ func TestEveryFlagIsInTheUsageText(t *testing.T) {
 		_ = Run(context.Background(), nil, Dependencies{}, &out, []string{command, "-h"})
 
 		found := 0
-		for _, line := range strings.Split(out.String(), "\n") {
+		for line := range strings.SplitSeq(out.String(), "\n") {
 			// PrintDefaults writes "  -name type" for a flag and indents its description with a tab.
 			if !strings.HasPrefix(line, "  -") {
 				continue

@@ -80,7 +80,7 @@ func TestAPreCutoverWalletReachesItsExactOutpoints(t *testing.T) {
 	advanceUTXOCursor(t, db, networkID, boundaryPosition+1)
 
 	worker := newHistoryWorker(t, db, networkID, discovery, blocks)
-	for delivery := 0; delivery < 5; delivery++ {
+	for delivery := range 5 {
 		processed, runErr := worker.RunOnce(ctx)
 		if runErr != nil {
 			t.Fatalf("history delivery %d: %v", delivery, runErr)
@@ -169,7 +169,7 @@ func TestRestartingTheLaneChangesNothing(t *testing.T) {
 	run := func() {
 		discovery := &stubDiscovery{claimed: 2, tip: 2000, pages: []DiscoveryPage{page}}
 		worker := newHistoryWorker(t, db, networkID, discovery, blocks)
-		for delivery := 0; delivery < 5; delivery++ {
+		for range 5 {
 			processed, runErr := worker.RunOnce(ctx)
 			if runErr != nil {
 				t.Fatalf("history delivery: %v", runErr)
@@ -305,7 +305,7 @@ func drainUTXOLane(
 		Replay int64 `gorm:"column:replay_position"`
 	}
 	previous := positions{Next: -1, Replay: -1}
-	for cycle := 0; cycle < 20; cycle++ {
+	for cycle := range 20 {
 		if _, err := ingester.RunOnce(context.Background()); err != nil {
 			t.Fatalf("UTXO ingest cycle %d: %v", cycle, err)
 		}

@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/wallet"
 	evmruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
 	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
 	historyevm "github.com/devforth/fiatless/application/backend/internal/historybackfill/evm"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/wallet"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -387,7 +387,7 @@ func (n *evmForkNode) build(from, to uint64, parent common.Hash, salt uint64) {
 			Number:     new(big.Int).SetUint64(position),
 			GasLimit:   30_000_000,
 			Time:       baseTime + position,
-			Extra:      []byte(fmt.Sprintf("fiatless-evm-reorg-%d-%d", salt, position)),
+			Extra:      fmt.Appendf(nil, "fiatless-evm-reorg-%d-%d", salt, position),
 		}
 		n.headers[position] = header
 		n.blocks[position] = types.NewBlockWithHeader(header)

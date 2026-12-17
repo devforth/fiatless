@@ -131,13 +131,11 @@ func TestProcessNextCanonicalWithdrawalConcurrentSingleSettlement(t *testing.T) 
 	errs := make(chan error, 2)
 	var workers sync.WaitGroup
 	for _, worker := range []string{"settlement-a", "settlement-b"} {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
+		workers.Go(func() {
 			<-start
 			_, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), worker)
 			errs <- err
-		}()
+		})
 	}
 	close(start)
 	workers.Wait()
@@ -238,7 +236,7 @@ func seedCanonicalSettlementFixtureFrom(
 		CurrentConfirmationCount:  &current, RemainingConfirmationCount: &remaining,
 		ProgressPercent: &progress, RequiredPosition: &position, ProcessedPosition: &processed,
 		ConfirmationCalculatedAt: now, ScannerStale: false,
-		Fee: &fee, RawFee: stringPointer(feeAtomic), SenderAddress: stringPointer(sender),
+		Fee: &fee, RawFee: new(feeAtomic), SenderAddress: new(sender),
 		RecipientAddress: &recipient, ConfirmedAt: confirmedAt,
 		Metadata: datatypes.JSON([]byte(`{"source":"node_receipt"}`)), CreatedAt: now, UpdatedAt: now,
 	}

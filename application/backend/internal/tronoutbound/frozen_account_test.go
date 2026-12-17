@@ -113,7 +113,7 @@ func TestATronPayoutTheReservationGuardRefusesAfterItsClaimSpendsNoAttempt(t *te
 	stop := testutil.FallBehindAtReservation(t, f.db)
 	node := &treasuryNode{trx: plentySun}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		for cycle := 0; cycle < 3; cycle++ {
+		for cycle := range 3 {
 			// The deferral reports the refusal; the row is what must say it waits.
 			_ = worker.ProcessNext(context.Background())
 			if got := f.text(t, payoutRow, f.withdrawalID); got != "queued/0/-/canonical_checkpoint_unavailable/0" {

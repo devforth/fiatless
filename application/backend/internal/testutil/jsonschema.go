@@ -65,7 +65,7 @@ func (d OpenAPIDocument) pointer(ref any) (map[string]any, error) {
 		return nil, fmt.Errorf("only local $refs are supported, got %v", ref)
 	}
 	var current any = d.Root
-	for _, part := range strings.Split(strings.TrimPrefix(text, "#/"), "/") {
+	for part := range strings.SplitSeq(strings.TrimPrefix(text, "#/"), "/") {
 		part = strings.ReplaceAll(strings.ReplaceAll(part, "~1", "/"), "~0", "~")
 		object, ok := current.(map[string]any)
 		if !ok {

@@ -200,7 +200,7 @@ func TestAConsolidationMaterialisesItsDebitsAndOneTreasuryCredit(t *testing.T) {
 	assertConsolidationPostings(t, fixture, txid, coins, treasurySat, feeSat)
 
 	// Two passes: the branch must also stop re-claiming the transaction, or the worker starves.
-	for pass := 0; pass < 2; pass++ {
+	for pass := range 2 {
 		if err := processor.ProcessNext(
 			context.Background(), fixture.blockchainID, chainbitcoin.Stream,
 		); err != nil && !errors.Is(err, confirmationworker.ErrNoTransaction) {

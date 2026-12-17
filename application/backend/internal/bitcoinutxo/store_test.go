@@ -201,7 +201,7 @@ func TestTwoConcurrentReservationsNeverShareACoin(t *testing.T) {
 	}
 	outcomes := make([]outcome, 2)
 	var waitGroup sync.WaitGroup
-	for worker := 0; worker < 2; worker++ {
+	for worker := range 2 {
 		waitGroup.Add(1)
 		go func(index int) {
 			defer waitGroup.Done()

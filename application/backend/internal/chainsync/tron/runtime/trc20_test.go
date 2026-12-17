@@ -16,8 +16,8 @@ import (
 	tronassets "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtimeassets"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	core "github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
@@ -290,7 +290,7 @@ func TestRuntimeRefusesAnUnsupportedAssetStandard(t *testing.T) {
 
 func topicOf(t *testing.T, base58 string) string {
 	t.Helper()
-	for seed := 0; seed < 256; seed++ {
+	for seed := range 256 {
 		raw := make([]byte, 21)
 		raw[0] = 0x41
 		raw[20] = byte(seed)

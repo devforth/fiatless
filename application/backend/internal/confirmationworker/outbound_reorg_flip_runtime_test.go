@@ -67,7 +67,7 @@ func (p evmPayoutReinclusion) drain(t *testing.T, rounds int, prefixes ...string
 	t.Helper()
 	seen := map[string]bool{}
 	var failures []string
-	for round := 0; round < rounds; round++ {
+	for range rounds {
 		for _, task := range p.bundle.Tasks() {
 			for _, prefix := range prefixes {
 				if !strings.HasPrefix(task.Name, prefix) {

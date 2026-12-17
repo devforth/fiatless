@@ -109,9 +109,10 @@ func TestAnUpgradeStartsEachSeedsNetworksFromItsHighestCounter(t *testing.T) {
 		if err := db.Transaction(func(tx *gorm.DB) error {
 			var err error
 			treasury := shared
-			if issue.network == base {
+			switch issue.network {
+			case base:
 				treasury = "0x2D23690a2960674D90E421DC123ed6FF022d5102"
-			} else if issue.network == tron {
+			case tron:
 				treasury = "TEYN11aTrR9Vyuzzxra8fJbxotkGUFmq9o"
 			}
 			index, err = repositories.NewSQLWalletMetaRepository(tx).IncrementLastIndex(context.Background(),

@@ -362,10 +362,10 @@ func freezeOutboundCanonicalReorgAccounts(
 		}
 	}
 	for _, reservation := range reservations {
-		fence := models.OutboundCanonicalReorgAccountFence{
+		fence := OutboundCanonicalReorgAccountFence{
 			CaseID: reorgCase.ID, LedgerAccountID: reservation.LedgerAccountID,
 			BlockchainID: reservation.BlockchainID, ChainAssetID: reservation.ChainAssetID,
-			Purpose: models.OutboundCanonicalReorgAccountPurpose(reservation.Purpose), CreatedAt: now,
+			Purpose: OutboundCanonicalReorgAccountPurpose(reservation.Purpose), CreatedAt: now,
 		}
 		if err := tx.Omit(clause.Associations).Create(&fence).Error; err != nil {
 			return fmt.Errorf("insert outbound canonical reorg account fence: %w", err)
@@ -422,9 +422,9 @@ func reverseOutboundCanonicalSettlementTips(
 		default:
 			return errors.New("outbound canonical settlement chain is not currently debited")
 		}
-		link := models.OutboundCanonicalReorgPostingLink{
+		link := OutboundCanonicalReorgPostingLink{
 			CaseID: reorgCase.ID, PostingID: reversal.ID,
-			Role: models.OutboundCanonicalReorgPostingRoleOrphanReversal, CreatedAt: now,
+			Role: OutboundCanonicalReorgPostingRoleOrphanReversal, CreatedAt: now,
 		}
 		if err := tx.Omit(clause.Associations).Create(&link).Error; err != nil {
 			return fmt.Errorf("link outbound canonical orphan reversal: %w", err)
@@ -694,9 +694,9 @@ func redebitOutboundCanonicalReorgPostings(
 		if err := tx.Omit(clause.Associations).Create(&redebit).Error; err != nil {
 			return fmt.Errorf("insert outbound canonical reappearance re-debit: %w", err)
 		}
-		link := models.OutboundCanonicalReorgPostingLink{
+		link := OutboundCanonicalReorgPostingLink{
 			CaseID: reorgCase.ID, PostingID: redebit.ID,
-			Role: models.OutboundCanonicalReorgPostingRoleReappearanceRedebit, CreatedAt: now,
+			Role: OutboundCanonicalReorgPostingRoleReappearanceRedebit, CreatedAt: now,
 		}
 		if err := tx.Omit(clause.Associations).Create(&link).Error; err != nil {
 			return fmt.Errorf("link outbound canonical reappearance re-debit: %w", err)

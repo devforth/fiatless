@@ -255,7 +255,7 @@ func newRaceLane(t *testing.T, confirmations int64) *raceLane {
 	if err != nil {
 		t.Fatal(err)
 	}
-	scanner, err := scan.NewScanner[chaintron.Observation](runtime, scan.Envelopes[chaintron.Observation](node), decoder, writer, scan.Config{
+	scanner, err := scan.NewScanner(runtime, scan.Envelopes(node), decoder, writer, scan.Config{
 		Stream: chaintron.Stream, BlockchainID: networkID, AllowlistRevision: 1,
 		Owner: "history-race-scanner", Provider: "tron-node", LeaseDuration: time.Minute,
 		MaxReorgDepth: 5, ReorgProjector: processor, AddressMode: canonical.AddressExact,
@@ -284,7 +284,7 @@ func (l *raceLane) next(t *testing.T) int64 {
 func (l *raceLane) scanTo(t *testing.T, next int64) []scan.Outcome {
 	t.Helper()
 	var outcomes []scan.Outcome
-	for step := 0; step < 20; step++ {
+	for step := range 20 {
 		if l.next(t) == next {
 			return outcomes
 		}

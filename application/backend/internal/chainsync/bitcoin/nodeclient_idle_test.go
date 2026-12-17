@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 )
 
 // Core's -rpcservertimeout default; Core closes idle keep-alive connections after it.

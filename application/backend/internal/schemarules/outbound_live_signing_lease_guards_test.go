@@ -354,10 +354,10 @@ func newOutboundLeaseGuardSignedIntent(
 		BlockchainID: withdrawal.BlockchainID,
 		ChainAssetID: withdrawal.ChainAssetID, SigningGeneration: 1,
 		WithdrawalFencingToken: fence, Protocol: OutboundProtocolEVM,
-		ProtocolIdentity: datatypes.JSON([]byte(fmt.Sprintf(
+		ProtocolIdentity: datatypes.JSON(fmt.Appendf(nil,
 			`{"nonce":%q,"from_address":%q}`,
 			allocation.Nonce.String(), allocation.Address,
-		))),
+		)),
 		EVMNonceAllocationID:   &allocation.ID,
 		TxHash:                 "0x" + strings.Repeat(string(hashDigit), 64),
 		SignedTransactionBytes: signedBytes, SignedTransactionSHA256: digest[:],

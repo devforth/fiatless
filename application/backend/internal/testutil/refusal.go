@@ -97,16 +97,14 @@ func recordRefusalError(err error) {
 }
 
 func PostgresCode(err error) string {
-	var postgresError *pgconn.PgError
-	if errors.As(err, &postgresError) {
+	if postgresError, ok := errors.AsType[*pgconn.PgError](err); ok {
 		return postgresError.Code
 	}
 	return ""
 }
 
 func PostgresConstraint(err error) string {
-	var postgresError *pgconn.PgError
-	if errors.As(err, &postgresError) {
+	if postgresError, ok := errors.AsType[*pgconn.PgError](err); ok {
 		return postgresError.ConstraintName
 	}
 	return ""

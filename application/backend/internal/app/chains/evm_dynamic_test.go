@@ -6,12 +6,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/registry"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	"github.com/devforth/fiatless/application/backend/pkg/registry"
 
 	"gorm.io/datatypes"
 )
@@ -247,10 +247,10 @@ func dynamicTestBlockchain(t *testing.T, chainID int64, meta any) *models.Blockc
 	}
 	metadata := datatypes.JSON(raw)
 	code := "evm-" + fmt.Sprint(chainID)
-	chainUUID := constants.DeriveChainID(code)
-	coinUUID := constants.DeriveCoinID(code + "-native")
+	chainUUID := chainids.DeriveChainID(code)
+	coinUUID := chainids.DeriveCoinID(code + "-native")
 	return &models.Blockchain{
-		ID: constants.DeriveBlockchainID(code), ChainID: chainUUID,
+		ID: chainids.DeriveBlockchainID(code), ChainID: chainUUID,
 		Network: "EVM", Meta: &metadata,
 		Chain: models.Chain{
 			ID: chainUUID, Code: code, IsActive: true, NativeCoinID: &coinUUID,

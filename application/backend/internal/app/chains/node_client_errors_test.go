@@ -9,16 +9,16 @@ import (
 	"sync/atomic"
 	"testing"
 
+	eth_client "github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/client"
+	solana_client "github.com/devforth/fiatless/application/backend/internal/blockchains/solana/client"
 	bitcoinsync "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
 	chainxrpl "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl"
 	historybitcoin "github.com/devforth/fiatless/application/backend/internal/historybackfill/bitcoin"
 	historyxrpl "github.com/devforth/fiatless/application/backend/internal/historybackfill/xrpl"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/services/esplora"
+	"github.com/devforth/fiatless/application/backend/internal/services/tronscan"
 	"github.com/devforth/fiatless/application/backend/internal/xrploutbound"
-	eth_client "github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/client"
-	solana_client "github.com/devforth/fiatless/application/backend/pkg/blockchains/solana/client"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
-	"github.com/devforth/fiatless/application/backend/pkg/services/esplora"
-	"github.com/devforth/fiatless/application/backend/pkg/services/tronscan"
 )
 
 // Every node, index and explorer client, built as composition builds it, on a URL whose path carries a provider

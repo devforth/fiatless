@@ -9,9 +9,9 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -39,7 +39,7 @@ func TestAScannerWedgedPastItsNodesRetentionResumesFromTheReanchorDoorsAnchor(t 
 	ctx := context.Background()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
-	network := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
+	network := chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
 	chain := testutil.NewFakeEVMChain(t, evmSepoliaChainID, 20)
 	composed := loadEVMChain(t, db, chain.PrunedURL(), nil, config.ModeTestnet)
 	if err := composed.Provision(ctx); err != nil {
@@ -94,10 +94,10 @@ func TestAScannerWedgedPastItsNodesRetentionResumesFromTheReanchorDoorsAnchor(t 
 }
 
 func TestReanchorNodesRefuseWhatTheScannerWouldNotRead(t *testing.T) {
-	sepolia := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
+	sepolia := chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
 	t.Run("a network that is not an EVM network", func(t *testing.T) {
 		_, _, err := ReanchorNodes(&config.Config{Mode: config.ModeTestnet}, testutil.NewPostgresDB(t))(
-			context.Background(), constants.GetTronBlockchainID(models.TronTestnetNile), "http://127.0.0.1:1")
+			context.Background(), chainids.GetTronBlockchainID(models.TronTestnetNile), "http://127.0.0.1:1")
 		if err == nil || !strings.Contains(err.Error(), "is not an EVM network a testnet process scans") ||
 			!strings.Contains(err.Error(), "ETHEREUM_NODE_URL") || !strings.Contains(err.Error(), "BSC_NODE_URL") ||
 			!strings.Contains(err.Error(), "added from the console (its node profile)") {
@@ -132,7 +132,7 @@ func TestReanchorNodesRefuseWhatTheScannerWouldNotRead(t *testing.T) {
 	t.Run("a mainnet archive over plain http", func(t *testing.T) {
 		t.Setenv("ETHEREUM_NODE_URL", testutil.NewFakeEVMChain(t, 1, 5).PrunedURL())
 		_, _, err := ReanchorNodes(&config.Config{Mode: config.ModeMainnet}, nil)(context.Background(),
-			constants.GetEthereumBlockchainID(models.EthereumMainnet), "http://archive.example.com/v1/key")
+			chainids.GetEthereumBlockchainID(models.EthereumMainnet), "http://archive.example.com/v1/key")
 		if err == nil || !strings.Contains(err.Error(), "mainnet -archive or FIATLESS_ARCHIVE_URL must be an https:// URL") ||
 			strings.Contains(err.Error(), "/v1/key") {
 			t.Fatalf("error = %v, want plain http refused without the URL", err)

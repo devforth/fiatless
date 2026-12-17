@@ -132,7 +132,7 @@ func TestAPayoutLiveBelowADeadSigningResignsItsLiveSequence(t *testing.T) {
 	f := newFixture(t)
 	a := f.withdrawalID
 	b := f.seedWithdrawal(t)
-	signer := &sequencingSigner{fakeSigner: fakeSigner{address: treasuryAddress}, signed: map[string]signedFields{}}
+	signer := &sequencingSigner{address: treasuryAddress, signed: map[string]signedFields{}}
 	node := &scriptedNode{t: t, f: f, signer: signer, sequence: 10, validated: 1000,
 		answers: []string{"drop", "tefINTERNAL", "tefMAX_LEDGER"}}
 	worker, err := NewWorker(f.store, node, signer, WorkerConfig{

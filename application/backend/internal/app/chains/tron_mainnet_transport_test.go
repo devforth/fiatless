@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
@@ -207,9 +207,9 @@ func TestTronConfirmationDepthsAreReadAsPlainDecimals(t *testing.T) {
 			t.Run(string(mode)+" "+scenario.name, func(t *testing.T) {
 				db := testutil.NewPostgresDB(t)
 				seedBuiltinBindingNetworks(t, db)
-				reference, network := tronruntime.NileReference, constants.GetTronBlockchainID(models.TronTestnetNile)
+				reference, network := tronruntime.NileReference, chainids.GetTronBlockchainID(models.TronTestnetNile)
 				if mode == config.ModeMainnet {
-					reference, network = tronruntime.MainnetReference, constants.GetTronBlockchainID(models.TronMainnet)
+					reference, network = tronruntime.MainnetReference, chainids.GetTronBlockchainID(models.TronMainnet)
 				}
 				var settings map[string]string
 				if scenario.depth != "" {
@@ -248,9 +248,9 @@ func TestAChangedTronDepthLeavesTheStoredPolicyAlone(t *testing.T) {
 	for _, mode := range []config.Mode{config.ModeMainnet, config.ModeTestnet} {
 		db := testutil.NewPostgresDB(t)
 		seedBuiltinBindingNetworks(t, db)
-		reference, network := tronruntime.NileReference, constants.GetTronBlockchainID(models.TronTestnetNile)
+		reference, network := tronruntime.NileReference, chainids.GetTronBlockchainID(models.TronTestnetNile)
 		if mode == config.ModeMainnet {
-			reference, network = tronruntime.MainnetReference, constants.GetTronBlockchainID(models.TronMainnet)
+			reference, network = tronruntime.MainnetReference, chainids.GetTronBlockchainID(models.TronMainnet)
 		}
 		node := startTronNode(t, reference, false)
 		start := func(depth string) string {

@@ -12,15 +12,15 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/bitcoinoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
+	btcaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/bitcoin/address"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/bitcointest"
 	bitcoinruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	btcaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/bitcoin/address"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/kernel"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 
 	"github.com/btcsuite/btcd/chaincfg/v2"
 	"github.com/google/uuid"
@@ -227,7 +227,7 @@ func seedTwoBitcoinVersions(t *testing.T) versionsLane {
 		t.Fatal(err)
 	}
 	signer, err := bitcoinoutbound.NewTreasurySigner(
-		key, treasury, kernel.BitcoinSignet, btcaddress.P2TR, &chaincfg.SigNetParams)
+		key, treasury, models.BitcoinSignet, btcaddress.P2TR, &chaincfg.SigNetParams)
 	if err != nil {
 		t.Fatal(err)
 	}

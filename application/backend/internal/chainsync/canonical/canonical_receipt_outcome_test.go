@@ -19,8 +19,8 @@ func TestCanonicalWriterPersistsNullableReceiptOutcome(t *testing.T) {
 		suffix  string
 		outcome *bool
 	}{
-		{name: "success", suffix: "a1", outcome: boolPointer(true)},
-		{name: "failure", suffix: "b2", outcome: boolPointer(false)},
+		{name: "success", suffix: "a1", outcome: new(true)},
+		{name: "failure", suffix: "b2", outcome: new(false)},
 		{name: "no receipt evidence", suffix: "c3", outcome: nil},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -75,7 +75,7 @@ func TestCanonicalWriterRejectsConflictingReceiptOutcome(t *testing.T) {
 	}
 
 	conflicting := network.TransferBatch(t, "d4", 2, from, to, "2")
-	conflicting.Transactions[0].Succeeded = boolPointer(false)
+	conflicting.Transactions[0].Succeeded = new(false)
 	_, err = writer.Write(context.Background(), conflicting)
 	var conflict *canonical.ContentConflictError
 	if !errors.As(err, &conflict) || !errors.Is(err, canonical.ErrContentConflict) ||
@@ -121,7 +121,7 @@ func TestCanonicalWriterEnrichesUnknownReceiptOutcomeWithoutErasure(t *testing.T
 	if _, err := writer.Write(context.Background(), live); err != nil {
 		t.Fatalf("enrich outcome from receipt-proven live observation: %v", err)
 	}
-	assertPersistedReceiptOutcome(t, network, live.Transactions[0].TxHash, boolPointer(true))
+	assertPersistedReceiptOutcome(t, network, live.Transactions[0].TxHash, new(true))
 	var observations []models.ChainEventObservation
 	if err := db.Where("chain_event_id = (?)",
 		db.Model(&models.ChainEvent{}).Select("id").
@@ -136,7 +136,7 @@ func TestCanonicalWriterEnrichesUnknownReceiptOutcomeWithoutErasure(t *testing.T
 	if _, err := writer.Write(context.Background(), history); err != nil {
 		t.Fatalf("known outcome rejected later unknown observation: %v", err)
 	}
-	assertPersistedReceiptOutcome(t, network, live.Transactions[0].TxHash, boolPointer(true))
+	assertPersistedReceiptOutcome(t, network, live.Transactions[0].TxHash, new(true))
 }
 
 func TestCanonicalWriterPreservesEVMReceiptOutcomeAcrossHistoryLiveConvergence(t *testing.T) {
@@ -178,8 +178,6 @@ func TestCanonicalWriterPreservesEVMReceiptOutcomeAcrossHistoryLiveConvergence(t
 		})
 	}
 }
-
-func boolPointer(value bool) *bool { return &value }
 
 func optionalBoolEqual(left, right *bool) bool {
 	if left == nil || right == nil {

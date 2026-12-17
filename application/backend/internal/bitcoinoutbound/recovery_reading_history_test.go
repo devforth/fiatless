@@ -143,7 +143,7 @@ func TestTheRecoveryMempoolReadingWaitsForTheHistoryTheIngesterOwes(t *testing.T
 			f.historyPage(t, history, 3, 900_000)
 			f.pastTheRecoveryWindow(t)
 			// The old database spent the history's coin in a transaction still in the mempool.
-			node := &mempoolNode{stubNode: stubNode{outcome: SendAccepted},
+			node := &mempoolNode{outcome: SendAccepted,
 				spenders: map[string]string{history + ":0": stranger}}
 			if replayFirst {
 				f.ingest(t)

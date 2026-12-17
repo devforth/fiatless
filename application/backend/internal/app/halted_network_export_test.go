@@ -3,8 +3,8 @@ package app
 import (
 	"testing"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
@@ -21,7 +21,7 @@ func StartedOnceThenHaltedByANodeReset(t *testing.T) (boot func() *App) {
 	for _, chain := range first.Chains {
 		closeChain(chain)
 	}
-	network := constants.GetBitcoinBlockchainID(models.BitcoinSignet)
+	network := chainids.GetBitcoinBlockchainID(models.BitcoinSignet)
 	testutil.MustExec(t, admin, `
 		UPDATE chain_sync_checkpoints
 		   SET observed_position = 1, observed_hash = repeat('d', 64), safe_position = NULL, safe_hash = NULL,

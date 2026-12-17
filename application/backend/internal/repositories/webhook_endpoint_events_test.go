@@ -65,7 +65,7 @@ func TestAnEndpointChoosesItsEventsAndItsURLAgainSetsWhatItSends(t *testing.T) {
 	} {
 		_, _, err := store.RegisterWebhookEndpoint(t.Context(), repositories.RegisterWebhookEndpointParams{
 			URL: "https://merchant.example.com/" + strings.ReplaceAll(name, " ", "-"), RegisteredBy: "events-test",
-			WebhookEndpointSettings: repositories.WebhookEndpointSettings{Events: &refused.events}})
+			Events: &refused.events})
 		var field *repositories.FieldError
 		if !errors.As(err, &field) || field.Field != refused.field || !errors.Is(err, repositories.ErrExternalAPIInvalid) {
 			t.Errorf("%s: error %v, want a refusal naming %s", name, err, refused.field)
@@ -83,7 +83,7 @@ func TestTheUpdateCallChangesOnlyWhatItSends(t *testing.T) {
 	store := repositoriestest.NewExternalStore(t, db)
 	created, _, err := store.RegisterWebhookEndpoint(t.Context(), repositories.RegisterWebhookEndpointParams{
 		URL: "https://merchant.example.com/update", RegisteredBy: "events-test",
-		WebhookEndpointSettings: repositories.WebhookEndpointSettings{Description: new("before")}})
+		Description: new("before")})
 	if err != nil {
 		t.Fatal(err)
 	}

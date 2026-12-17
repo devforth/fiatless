@@ -10,10 +10,10 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainhash"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
-	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
 
 	solanago "github.com/gagliardetto/solana-go"
 	"github.com/google/uuid"
@@ -477,7 +477,7 @@ func NormalizeAddress(value string) (string, error) {
 	return parsed.String(), nil
 }
 
-// Stored as Solana spells it, base58 (pkg/chainhash); 0x-hex input is read too.
+// Stored as Solana spells it, base58 (internal/chainhash); 0x-hex input is read too.
 func normalizeHash(label, value string, spell func(chainhash.Protocol, string) (string, error)) (string, error) {
 	if strings.TrimSpace(value) == "" {
 		return "", observationError(label + " is empty")

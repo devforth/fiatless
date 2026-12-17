@@ -194,7 +194,7 @@ func (f *outboundFixture) drainAsRuntime(t *testing.T, runtime *gorm.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for round := 0; round < 3; round++ {
+	for range 3 {
 		for pass := 0; ; pass++ {
 			err := processor.ProcessNext(ctx, f.blockchainID, chainbitcoin.Stream)
 			if errors.Is(err, confirmationworker.ErrNoTransaction) {
@@ -204,7 +204,7 @@ func (f *outboundFixture) drainAsRuntime(t *testing.T, runtime *gorm.DB) {
 				t.Fatalf("confirmation pass %d: %v", pass, err)
 			}
 		}
-		for pass := 0; pass < 5; pass++ {
+		for range 5 {
 			if _, err := ingester.RunOnce(ctx); err != nil {
 				t.Fatalf("ingest: %v", err)
 			}

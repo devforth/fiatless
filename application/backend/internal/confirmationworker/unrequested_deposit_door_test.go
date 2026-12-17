@@ -17,9 +17,9 @@ import (
 func turnDepositsOn(t *testing.T, db *gorm.DB, asset uuid.UUID, reason string) (ops.AssetCapabilities, error) {
 	t.Helper()
 	request := ops.SetAssetCapabilityRequest{ChainAssetID: asset, Capability: ops.CapabilityDeposit, Enabled: true,
-		ConsoleDoor: ops.ConsoleDoor{Operator: "operator:console", Reason: reason,
-			ConsoleAuditEventID: testutil.ConsoleAuditEvent(t, db, "admin_console.assets.capability", "chain_asset",
-				asset.String(), map[string]any{"capability": ops.CapabilityDeposit, "enabled": true, "reason": reason})}}
+		Operator: "operator:console", Reason: reason,
+		ConsoleAuditEventID: testutil.ConsoleAuditEvent(t, db, "admin_console.assets.capability", "chain_asset",
+			asset.String(), map[string]any{"capability": ops.CapabilityDeposit, "enabled": true, "reason": reason})}
 	var (
 		result ops.AssetCapabilities
 		err    error

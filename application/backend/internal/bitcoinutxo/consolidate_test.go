@@ -7,7 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/bitcoin/txsize"
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/bitcoin/txsize"
 )
 
 func coin(seed byte, sats int64) Candidate {

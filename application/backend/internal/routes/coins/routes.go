@@ -11,14 +11,14 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/apiauth"
 	"github.com/devforth/fiatless/application/backend/internal/apperr"
 	"github.com/devforth/fiatless/application/backend/internal/applog"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
+	"github.com/devforth/fiatless/application/backend/internal/jsonresponse"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/rates"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/reqctx"
 	"github.com/devforth/fiatless/application/backend/internal/routes"
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
@@ -71,7 +71,7 @@ func (h *Handler) SetRateSources(w http.ResponseWriter, r *http.Request) error {
 	}
 	applog.L().Info("coin price sources set", "code", set.Code, "coin_id", set.ID.String(),
 		"audit_event_id", set.AuditEventID.String(), "request_id", reqctx.RequestID(r.Context()))
-	return utils.RespondWithJSON(w, http.StatusOK, set)
+	return jsonresponse.RespondWithJSON(w, http.StatusOK, set)
 }
 
 // Code seeds the coin id, so it has the seeds' shape; a logo must be what custom/shared/chainLogo.ts renders.
@@ -113,7 +113,7 @@ func (h *Handler) CreateCoin(w http.ResponseWriter, r *http.Request) error {
 	}
 	applog.L().Info("coin created",
 		"code", coin.Code, "coin_id", coin.ID.String(), "request_id", reqctx.RequestID(r.Context()))
-	return utils.RespondWithJSON(w, http.StatusCreated, toCoinResponse(coin))
+	return jsonresponse.RespondWithJSON(w, http.StatusCreated, toCoinResponse(coin))
 }
 
 // Every message returned here is safe to send to the client.
@@ -147,7 +147,7 @@ func prepareCoin(req CreateCoinRequestBody) (models.Coin, error) {
 	}
 	rateSources := datatypes.JSON(encoded)
 	return models.Coin{
-		ID: constants.DeriveCoinID(code), Code: code, Name: name, Symbol: symbol,
+		ID: chainids.DeriveCoinID(code), Code: code, Name: name, Symbol: symbol,
 		LogoURL: req.LogoURL, RateSources: &rateSources,
 	}, nil
 }
@@ -173,5 +173,5 @@ func (h *Handler) GetCoins(w http.ResponseWriter, r *http.Request) error {
 	for _, c := range coins {
 		response.Data = append(response.Data, toCoinResponse(c))
 	}
-	return utils.RespondWithJSON(w, http.StatusOK, response)
+	return jsonresponse.RespondWithJSON(w, http.StatusOK, response)
 }

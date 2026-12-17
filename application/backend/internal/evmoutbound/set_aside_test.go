@@ -83,7 +83,7 @@ func TestAReconciliationCaseWhoseClaimKeepsFailingIsSetAsideAndTheOthersAreClaim
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		store := runtimeStore(t, runtime)
 		refused := 0
-		for claim := 0; claim < 20; claim++ {
+		for claim := range 20 {
 			lease, err := store.ClaimReconciliationForNetworks(t.Context(), "reconciler", time.Minute, networks)
 			if errors.Is(err, ErrNoReconciliationWork) {
 				break
@@ -205,7 +205,7 @@ func TestALandedPayoutWhoseAdoptionKeepsFailingIsSetAsideAndTheOthersAreAdopted(
 	adopted := map[uuid.UUID]bool{}
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		refused := 0
-		for round := 0; round < 20; round++ {
+		for range 20 {
 			withdrawalID, err := runtimeStore(t, runtime).AdoptLandedWithdrawal(t.Context(), "adopter", time.Minute,
 				networks)
 			if errors.Is(err, ErrNothingLanded) {
@@ -265,7 +265,7 @@ func TestAnEVMPayoutItsLaneCannotLoadIsSetAsideAndTheOthersAreClaimed(t *testing
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		store := runtimeStore(t, runtime)
 		refused := 0
-		for claim := 0; claim < 20; claim++ {
+		for claim := range 20 {
 			execution, err := store.claimAllNetworks(t.Context(), "evm-worker", time.Minute)
 			if errors.Is(err, ErrNoWithdrawal) {
 				break

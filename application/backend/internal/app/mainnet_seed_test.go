@@ -28,14 +28,13 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/app"
 	"github.com/devforth/fiatless/application/backend/internal/app/chains"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/server"
+	"github.com/devforth/fiatless/application/backend/internal/wallet"
 	evm_wallet "github.com/devforth/fiatless/application/backend/internal/wallets/evm"
 	"github.com/devforth/fiatless/application/backend/internal/wallets/tron"
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
-	"github.com/devforth/fiatless/application/backend/pkg/wallet"
 )
 
 // Everything a mainnet process holding a known seed and passphrase can say: its log, errors, readiness,
@@ -81,9 +80,9 @@ func TestAMainnetProcessNeverShowsItsSeed(t *testing.T) {
 		outputs[method+" "+path] = headers.String() + response.Body.String()
 		return response.Code, response.Body.String()
 	}
-	ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet).String()
+	ethereum := chainids.GetEthereumBlockchainID(models.EthereumMainnet).String()
 	native := provisioning.DeriveCanonicalAssetID(
-		constants.GetEthereumBlockchainID(models.EthereumMainnet), "native").String()
+		chainids.GetEthereumBlockchainID(models.EthereumMainnet), "native").String()
 	for _, path := range []string{
 		"/livez", "/readyz", "/api/v1/admin/metrics", "/api/v1/networks", "/api/v1/assets",
 		"/api/v1/balances?network=" + ethereum, "/api/v1/wallets", "/api/v1/transactions",
@@ -130,7 +129,7 @@ func TestAMainnetProcessNeverShowsItsSeed(t *testing.T) {
 
 	// One startup warning per network whose seed this process holds, naming the setting.
 	warned := map[string]int{}
-	for _, line := range strings.Split(processLog(), "\n") {
+	for line := range strings.SplitSeq(processLog(), "\n") {
 		var entry struct{ Level, Msg, Network, Setting string }
 		if json.Unmarshal([]byte(line), &entry) == nil && entry.Level == "WARN" &&
 			strings.Contains(entry.Msg, "wallet seed phrase") {
@@ -174,15 +173,15 @@ func TestAMistypedSeedIsRefusedWithoutEchoingIt(t *testing.T) {
 // The first start binds the treasuries this process derives; a later passphrase that derives others halts Ethereum,
 // BSC and Tron, and readiness stays ready naming both treasuries of each. Neither says what derives them.
 func TestATreasuryHaltNamesNoSecret(t *testing.T) {
-	ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
-	bsc := constants.GetBSCBlockchainID(models.BSCMainnet)
-	tronNetwork := constants.GetTronBlockchainID(models.TronMainnet)
+	ethereum := chainids.GetEthereumBlockchainID(models.EthereumMainnet)
+	bsc := chainids.GetBSCBlockchainID(models.BSCMainnet)
+	tronNetwork := chainids.GetTronBlockchainID(models.TronMainnet)
 	treasuries := func(passphrase string) map[uuid.UUID]string {
 		t.Helper()
 		generator := wallet.NewBIP44KeyGenerator(app.LeakCheckSeed, passphrase)
 		out := map[uuid.UUID]string{}
 		for _, network := range []uuid.UUID{ethereum, bsc} {
-			main, err := evm_wallet.NewWalletManager(generator, nil, network, utils.EthereumCoinType).GetMainWallet()
+			main, err := evm_wallet.NewWalletManager(generator, nil, network, wallet.EthereumCoinType).GetMainWallet()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -246,7 +245,7 @@ func TestATreasuryHaltNamesNoSecret(t *testing.T) {
 			generator := wallet.NewBIP44KeyGenerator(app.LeakCheckSeed, scenario.passphrase)
 			// What a key, the seed or a hash of it would look like; a word or character count of the seed.
 			secrets := []string{scenario.passphrase, hex.EncodeToString(bip39.NewSeed(app.LeakCheckSeed, scenario.passphrase))}
-			for _, coin := range []uint32{utils.EthereumCoinType, utils.TronCoinType} {
+			for _, coin := range []uint32{wallet.EthereumCoinType, wallet.TronCoinType} {
 				key, err := generator.CreatePrivateKey(coin, 0, 0, 0)
 				if err != nil {
 					t.Fatal(err)
@@ -271,8 +270,8 @@ func TestATreasuryHaltNamesNoSecret(t *testing.T) {
 // a misspelled seed is refused, naming the settings, the bound and derived treasuries and the next step, and never
 // what derives them, on Ethereum and on Tron.
 func TestAPostLaunchSecretMistakeIsNamedWithoutLeaking(t *testing.T) {
-	ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
-	tronNetwork := constants.GetTronBlockchainID(models.TronMainnet)
+	ethereum := chainids.GetEthereumBlockchainID(models.EthereumMainnet)
+	tronNetwork := chainids.GetTronBlockchainID(models.TronMainnet)
 	last := app.LeakCheckSeed[strings.LastIndex(app.LeakCheckSeed, " ")+1:]
 	mistyped := strings.TrimSuffix(app.LeakCheckSeed, last) + last[:len(last)-1]
 	seedRule := " is not a BIP39 seed phrase: it must be 12, 15, 18, 21 or 24 lower-case words from the BIP39 " +
@@ -328,7 +327,7 @@ func TestAPostLaunchSecretMistakeIsNamedWithoutLeaking(t *testing.T) {
 			}
 			treasuries := func(passphrase string) map[uuid.UUID]string {
 				generator := wallet.NewBIP44KeyGenerator(app.LeakCheckSeed, passphrase)
-				evm, err := evm_wallet.NewWalletManager(generator, nil, ethereum, utils.EthereumCoinType).GetMainWallet()
+				evm, err := evm_wallet.NewWalletManager(generator, nil, ethereum, wallet.EthereumCoinType).GetMainWallet()
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -363,7 +362,7 @@ func TestAPostLaunchSecretMistakeIsNamedWithoutLeaking(t *testing.T) {
 					continue
 				}
 				secrets = append(secrets, hex.EncodeToString(seed))
-				for _, coin := range []uint32{utils.EthereumCoinType, utils.TronCoinType} {
+				for _, coin := range []uint32{wallet.EthereumCoinType, wallet.TronCoinType} {
 					key, err := wallet.NewBIP44KeyGenerator(combination[0], combination[1]).CreatePrivateKey(coin, 0, 0, 0)
 					if err != nil {
 						t.Fatal(err)
@@ -467,7 +466,7 @@ func derivedSecrets(t *testing.T, mnemonic, passphrase string) (map[string]strin
 		if err != nil {
 			t.Fatal(err)
 		}
-		for index := uint32(0); index < 64; index++ {
+		for index := range uint32(64) {
 			key, err := external.Derive(index)
 			if err != nil {
 				t.Fatal(err)
@@ -478,7 +477,7 @@ func derivedSecrets(t *testing.T, mnemonic, passphrase string) (map[string]strin
 			}
 			add(fmt.Sprintf("private key of coin %d index %d", coin, index), private.Serialize())
 			if coin == 60 && index == 0 {
-				signer, err := utils.NewECDSAKeyFromBip32Key(key)
+				signer, err := wallet.NewECDSAKeyFromBip32Key(key)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -531,7 +530,10 @@ func everyRow(t *testing.T, owner *gorm.DB) string {
 		if err := owner.Raw(`SELECT row_to_json(r)::text FROM ` + table + ` AS r`).Scan(&rows).Error; err != nil {
 			t.Fatalf("read %s: %v", table, err)
 		}
-		dump.WriteString(table + "\n" + strings.Join(rows, "\n") + "\n")
+		dump.WriteString(table)
+		dump.WriteString("\n")
+		dump.WriteString(strings.Join(rows, "\n"))
+		dump.WriteString("\n")
 	}
 	return dump.String()
 }

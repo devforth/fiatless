@@ -95,7 +95,7 @@ func TestOnlyABlockReadCutAtTheLeaseIsNamedSlowerThanIt(t *testing.T) {
 	const reason = "stub_node_slower_than_lease"
 	t.Run("a head read cut at the run", func(t *testing.T) {
 		armed := new(atomic.Bool)
-		bundle, db, blockchainID := composeSourced(t, scan.Envelopes[stubObservation](waitingHeadSource{armed: armed}),
+		bundle, db, blockchainID := composeSourced(t, scan.Envelopes(waitingHeadSource{armed: armed}),
 			stubDecoder{}, 500*time.Millisecond, 0, 2*time.Second, reason)
 		armed.Store(true)
 		lastError, err := cutRun(t, bundle, db, blockchainID)

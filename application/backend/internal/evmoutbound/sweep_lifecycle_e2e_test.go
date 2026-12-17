@@ -8,14 +8,14 @@ import (
 	"testing"
 	"time"
 
+	ethwallet "github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/wallet"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
 	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	ethwallet "github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/wallet"
-	keywallet "github.com/devforth/fiatless/application/backend/pkg/wallet"
+	keywallet "github.com/devforth/fiatless/application/backend/internal/wallet"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -57,7 +57,7 @@ func TestANativeSweepFromItsLaneThroughTheScannerToSettlement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	scanner, err := scan.NewScanner[chainevm.Observation](f.db, scan.Envelopes[chainevm.Observation](source2), decoder,
+	scanner, err := scan.NewScanner(f.db, scan.Envelopes(source2), decoder,
 		writer, scan.Config{
 			Stream: chainevm.Stream, BlockchainID: f.blockchainID, AllowlistRevision: outboundLifecycleRevision,
 			Owner: "sweep-lifecycle-scanner", Provider: "test:node-rpc", LeaseDuration: time.Minute, MaxReorgDepth: 8,

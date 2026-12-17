@@ -18,7 +18,7 @@ import (
 func TestABitcoinPayoutBelowItsDestinationsDustLimitIsRefusedAtCreation(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	create := func(destination string, sats int) error {
 		_, err := store.CreateQueuedWithdrawal(context.Background(), repositoriestest.ExternalClaim("dust-"+uuid.NewString()),

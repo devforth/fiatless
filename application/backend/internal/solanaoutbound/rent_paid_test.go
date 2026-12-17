@@ -73,7 +73,7 @@ func TestTwoTokenPayoutsToOneNewOwnerPostItsRentOnce(t *testing.T) {
 	second := f.seedWithdrawalOf(t, f.assetID, destinationPubkey, "1", "wallet_owner")
 	node := &treasuryNode{treasury: fundedTreasury, rent: destinationRentLamports, tokens: 1_000_000_000}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		for cycle := 0; cycle < 2; cycle++ {
+		for cycle := range 2 {
 			if err := worker.ProcessNext(context.Background()); err != nil {
 				t.Fatalf("payout cycle %d: %v", cycle+1, err)
 			}
@@ -89,7 +89,7 @@ func TestTwoTokenPayoutsToOneNewOwnerPostItsRentOnce(t *testing.T) {
 
 	f.landAt(t, hashOf(first), 600_001, true)
 	f.landAt(t, hashOf(second), 600_002, false)
-	for round := 0; round < 2; round++ {
+	for round := range 2 {
 		if err := f.settleAsRuntime(t); err != nil {
 			t.Fatalf("settle round %d: %v", round+1, err)
 		}

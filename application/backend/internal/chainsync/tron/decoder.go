@@ -10,11 +10,11 @@ import (
 	"strconv"
 	"strings"
 
+	tronaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/address"
+	"github.com/devforth/fiatless/application/backend/internal/chainhash"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
-	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
-	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
 
 	"github.com/google/uuid"
 )
@@ -602,7 +602,7 @@ func parseHexAtomic(field, value string) (*big.Int, error) {
 	return new(big.Int).SetBytes(raw), nil
 }
 
-// Tron hashes are stored bare lowercase hex (pkg/chainhash, as the DB CHECK); 0x input is accepted.
+// Tron hashes are stored bare lowercase hex (internal/chainhash, as the DB CHECK); 0x input is accepted.
 func normalizeTransactionHash(field, value string) (string, error) {
 	normalized, err := chainhash.Transaction(chainhash.Tron, value)
 	if err != nil {

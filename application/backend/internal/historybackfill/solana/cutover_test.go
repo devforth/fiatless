@@ -53,7 +53,7 @@ func TestTheCutoverSlotItselfIsImported(t *testing.T) {
 	}}
 
 	worker := newConvergenceWorker(t, db, networkID, assetID, discovery, blocks)
-	for cycle := 0; cycle < 6; cycle++ {
+	for cycle := range 6 {
 		if _, err := worker.RunOnce(ctx); err != nil {
 			t.Fatalf("history cycle %d: %v", cycle, err)
 		}

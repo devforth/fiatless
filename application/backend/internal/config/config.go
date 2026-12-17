@@ -157,8 +157,7 @@ func verifiedDatabaseTLS(host string, port uint16, config *tls.Config) bool {
 func checkDatabaseCA(path string) error {
 	bundle, err := os.ReadFile(path)
 	if err != nil {
-		var file *fs.PathError
-		if errors.As(err, &file) {
+		if file, ok := errors.AsType[*fs.PathError](err); ok {
 			err = file.Err
 		}
 		return fmt.Errorf("DATABASE_SSLROOTCERT names a file the api cannot read (%v): mount your database's CA "+
@@ -212,8 +211,7 @@ func ReadSecretFiles() error {
 		}
 		raw, refused, err := readSecretFile(path)
 		if err != nil {
-			var file *fs.PathError
-			if errors.As(err, &file) {
+			if file, ok := errors.AsType[*fs.PathError](err); ok {
 				err = file.Err
 			}
 			return fmt.Errorf("%s names a file fiatless cannot read (%v): mount it into the container at that "+

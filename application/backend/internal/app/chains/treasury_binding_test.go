@@ -7,17 +7,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
+	"github.com/devforth/fiatless/application/backend/internal/wallet"
 )
 
 // A hand-typed EVM address that fails EIP-55 is no other seed's treasury: the drift text's next step does not exist.
 func TestABuiltinBindingThatFailsItsChecksumIsRefusedAsMistyped(t *testing.T) {
 	t.Parallel()
-	ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
+	ethereum := chainids.GetEthereumBlockchainID(models.EthereumMainnet)
 	address, path := deriveBuiltinBindingIdentity(t, ethereum, "")
 	digit := byte('1')
 	if address[2] == digit {
@@ -36,7 +36,7 @@ func TestABuiltinBindingThatFailsItsChecksumIsRefusedAsMistyped(t *testing.T) {
 			now := time.Now().UTC()
 			if err := db.Create(&models.ChainSignerBinding{
 				BlockchainID: ethereum, SignerProfile: ethereumEnvSignerProfile, DerivationScheme: "bip44",
-				CoinType: int64(utils.EthereumCoinType), MainAddress: stored, MainDerivationPath: path,
+				CoinType: int64(wallet.EthereumCoinType), MainAddress: stored, MainDerivationPath: path,
 				ActivatedAt: now, CreatedBy: "operator typed it", ChangeReason: "mainnet launch treasury", CreatedAt: now,
 			}).Error; err != nil {
 				t.Fatalf("store the hand-typed binding: %v", err)

@@ -237,7 +237,7 @@ func TestARepeatedStatusEmitsOneEvent(t *testing.T) {
 	fixture := testutil.SeedOutboundAssetFixture(t, db)
 	withdrawalID := testutil.SeedExhaustibleWithdrawal(t, db, fixture, 0, 10)
 
-	for attempt := 0; attempt < 3; attempt++ {
+	for range 3 {
 		if err := db.Exec(`
 			UPDATE withdrawals
 			   SET status = 'signing', lease_owner = 'lifecycle-test',

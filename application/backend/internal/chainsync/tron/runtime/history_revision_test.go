@@ -15,8 +15,8 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	core "github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 )
 
 // An in-process listing adopts revision 2 before the live scanner reloads its decoder. A history job frozen at 2

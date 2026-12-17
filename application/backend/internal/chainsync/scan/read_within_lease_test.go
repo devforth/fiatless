@@ -28,7 +28,7 @@ func readWithinLease(t *testing.T, fixture scannerFixture, within bool) *Scanner
 	t.Helper()
 	config := fixture.config
 	config.ReadWithinLease = within
-	scanner, err := NewScanner[testObservation](fixture.db, fixture.source, fixture.decoder, fixture.writer, config)
+	scanner, err := NewScanner(fixture.db, fixture.source, fixture.decoder, fixture.writer, config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestAReadInsideTheLeaseStopsAtTheLeaseOrAShutdown(t *testing.T) {
 	slowRead(fixture, 2, time.Hour)
 	config := fixture.config
 	config.ReadWithinLease, config.LeaseDuration, config.CleanupTimeout = true, 600*time.Millisecond, 100*time.Millisecond
-	scanner, err := NewScanner[testObservation](fixture.db, fixture.source, fixture.decoder, fixture.writer, config)
+	scanner, err := NewScanner(fixture.db, fixture.source, fixture.decoder, fixture.writer, config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestAShutdownAfterTheRunsDeadlineStopsAReadInsideTheLease(t *testing.T) {
 	slowRead(fixture, 2, time.Hour)
 	config := fixture.config
 	config.ReadWithinLease, config.LeaseDuration, config.CleanupTimeout = true, 3*time.Second, 100*time.Millisecond
-	scanner, err := NewScanner[testObservation](fixture.db, fixture.source, fixture.decoder, fixture.writer, config)
+	scanner, err := NewScanner(fixture.db, fixture.source, fixture.decoder, fixture.writer, config)
 	if err != nil {
 		t.Fatal(err)
 	}

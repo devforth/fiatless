@@ -16,7 +16,7 @@ import (
 
 	binarycodec "github.com/Peersyst/xrpl-go/binary-codec"
 
-	"github.com/devforth/fiatless/application/backend/internal/constants"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/devforth/fiatless/application/backend/internal/xrploutbound"
@@ -227,7 +227,7 @@ func TestAnXRPLDepositReachesTheTreasuryThroughItsComposedSchedule(t *testing.T)
 	db := runtimeRoleDB(t, owner)
 	node := newXRPLLedgerNode(t)
 	chain := provisionedXRPLChain(t, db, node.url, map[string]string{"XRPL_RPS": "1000"})
-	network := constants.GetXRPLBlockchainID(models.XRPLTestnet)
+	network := chainids.GetXRPLBlockchainID(models.XRPLTestnet)
 	a := &sweepAcceptance{db: owner, node: node, chain: chain, network: network, store: publicAPIStore(t, db, []Chain{chain})}
 	treasury := chain.reserveTreasury(t, owner, network)
 

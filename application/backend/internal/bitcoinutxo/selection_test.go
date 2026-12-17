@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/bitcoin/txsize"
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/bitcoin/txsize"
 
 	"github.com/google/uuid"
 )
@@ -34,7 +34,7 @@ func candidate(amountSat int64, vout uint32) Candidate {
 
 func repeat(unit string, times int) string {
 	var out bytes.Buffer
-	for i := 0; i < times; i++ {
+	for range times {
 		out.WriteString(unit)
 	}
 	return out.String()
@@ -183,7 +183,7 @@ func TestAZeroFeeRateIsRefused(t *testing.T) {
 
 func TestTooManyInputsIsRefusedRatherThanBuilt(t *testing.T) {
 	candidates := make([]Candidate, 0, maxSelectedInputs+10)
-	for i := 0; i < maxSelectedInputs+10; i++ {
+	for i := range maxSelectedInputs + 10 {
 		candidates = append(candidates, candidate(1_000, uint32(i)))
 	}
 	_, err := Select(baseRequest(candidates, 10_000_000, 10))

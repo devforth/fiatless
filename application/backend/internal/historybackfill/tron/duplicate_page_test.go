@@ -46,7 +46,7 @@ func TestADuplicatePageDeliversTheSameRowsOnce(t *testing.T) {
 	}}
 
 	worker := newTronPagedWorker(t, db, networkID, assetID, discovery, blocks, 1)
-	for cycle := 0; cycle < 8; cycle++ {
+	for cycle := range 8 {
 		if _, err := worker.RunOnce(ctx); err != nil {
 			t.Fatalf("history cycle %d: %v", cycle, err)
 		}

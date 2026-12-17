@@ -7,10 +7,10 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
 	"github.com/devforth/fiatless/application/backend/internal/webhooks"
 	"github.com/devforth/fiatless/application/backend/internal/webhooks/destination"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
 
 	"gorm.io/gorm"
 )

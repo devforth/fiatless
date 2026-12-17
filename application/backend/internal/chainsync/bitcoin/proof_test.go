@@ -20,7 +20,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/bitcointest"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 
 	btcaddress "github.com/btcsuite/btcd/address/v2"
 	"github.com/btcsuite/btcd/chaincfg/v2"
@@ -586,7 +586,7 @@ func TestNoProductionCodeReadsBlocksWithoutProof(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		for _, line := range strings.Split(string(body), "\n") {
+		for line := range strings.SplitSeq(string(body), "\n") {
 			if setsWithoutProof.MatchString(line) && !strings.Contains(line, "network.TestBlocksWithoutProof") {
 				t.Errorf("%s reads blocks without proof: %s", path, strings.TrimSpace(line))
 			}

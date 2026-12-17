@@ -203,8 +203,7 @@ func (w *Worker) processFundable(ctx context.Context, account AccountState, unfu
 			return w.store.FailUnsignedClaim(ctx, execution.Lease,
 				"insufficient_balance", "insufficient confirmed balance for the payout")
 		}
-		var refused treasuryLineRefused
-		if errors.As(err, &refused) {
+		if refused, ok := errors.AsType[treasuryLineRefused](err); ok {
 			return w.store.FailUnsignedClaim(ctx, execution.Lease, string(refused), refused.Error())
 		}
 		if outbound.IsCheckpointUnavailable(err) {

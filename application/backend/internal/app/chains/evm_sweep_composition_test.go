@@ -2,24 +2,24 @@ package chains
 
 import (
 	"context"
-	"github.com/devforth/fiatless/application/backend/pkg/wallet"
+	"github.com/devforth/fiatless/application/backend/internal/wallet"
 	"math/big"
 	"strings"
 	"testing"
 
+	eth_client "github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/client"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/provisioning"
 	chainprovisioning "github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/registry"
 	"github.com/devforth/fiatless/application/backend/internal/sweeps"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	eth_client "github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/client"
-	"github.com/devforth/fiatless/application/backend/pkg/registry"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -316,8 +316,8 @@ func TestAnEVMChainWhoseEveryFeePolicyIsBrokenStillTakesDeposits(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
-	sepolia := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
-	bsc := constants.GetBSCBlockchainID(models.BSCTestnet)
+	sepolia := chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
+	bsc := chainids.GetBSCBlockchainID(models.BSCTestnet)
 	valid, _ := evmoutbound.DefaultPolicy(evmSepoliaChainID)
 	if _, err := evmoutbound.WritePolicyRevision(db, sepolia, 0, valid, "test", "the first revision"); err != nil {
 		t.Fatalf("write Sepolia's first revision: %v", err)

@@ -63,8 +63,8 @@ func TestEveryDoorKeepsTheSharedReasonRule(t *testing.T) {
 	id := uuid.New()
 	doors := map[string]func(operator, reason string) error{
 		"clear halt": func(operator, reason string) error {
-			_, err := ClearHalt(ctx, db, ClearHaltRequest{NetworkID: id, ConsoleDoor: ConsoleDoor{Operator: operator,
-				Reason: reason, ConsoleAuditEventID: id}})
+			_, err := ClearHalt(ctx, db, ClearHaltRequest{NetworkID: id, Operator: operator,
+				Reason: reason, ConsoleAuditEventID: id})
 			return err
 		},
 		"resolve case": func(operator, reason string) error {
@@ -140,13 +140,13 @@ func TestEveryDoorKeepsTheSharedReasonRule(t *testing.T) {
 		},
 		"asset capability": func(operator, reason string) error {
 			_, err := SetAssetCapability(ctx, db, SetAssetCapabilityRequest{ChainAssetID: id,
-				Capability: CapabilityDeposit, Enabled: true, ConsoleDoor: ConsoleDoor{Operator: operator, Reason: reason,
-					ConsoleAuditEventID: id}})
+				Capability: CapabilityDeposit, Enabled: true, Operator: operator, Reason: reason,
+				ConsoleAuditEventID: id})
 			return err
 		},
 		"release a repeated payout": func(operator, reason string) error {
 			_, err := ReleaseRepeatedPayout(ctx, db, ReleaseRepeatedPayoutRequest{WithdrawalID: id,
-				ConsoleDoor: ConsoleDoor{Operator: operator, Reason: reason, ConsoleAuditEventID: id}})
+				Operator: operator, Reason: reason, ConsoleAuditEventID: id})
 			return err
 		},
 		"set sweep policy": func(operator, reason string) error {
@@ -214,8 +214,8 @@ func TestEveryDoorKeepsTheSharedReasonRule(t *testing.T) {
 		},
 		// Holding shares the rule and the function.
 		"release payout sends": func(operator, reason string) error {
-			_, err := SetPayoutSends(ctx, db, PayoutSendHoldRequest{ConsoleDoor: ConsoleDoor{Operator: operator,
-				Reason: reason, ConsoleAuditEventID: id}})
+			_, err := SetPayoutSends(ctx, db, PayoutSendHoldRequest{Operator: operator,
+				Reason: reason, ConsoleAuditEventID: id})
 			return err
 		},
 		// Its rule sits in the terminal's runner, its only way in.

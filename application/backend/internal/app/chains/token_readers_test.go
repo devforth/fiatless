@@ -12,10 +12,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	solanaruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/solana/runtime"
 	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/tokenmeta"
 )
@@ -76,8 +76,8 @@ func TestTheCLIReadsATokenThroughTheNodeOfTheNetworkItLists(t *testing.T) {
 	t.Setenv("ETHEREUM_NODE_URL", erc20Node(t, 11155111, 6))
 	t.Setenv("BSC_NODE_URL", erc20Node(t, 97, 18))
 	for network, want := range map[uuid.UUID]int{
-		constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia): 6,
-		constants.GetBSCBlockchainID(models.BSCTestnet):                  18,
+		chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia): 6,
+		chainids.GetBSCBlockchainID(models.BSCTestnet):                  18,
 	} {
 		if got, err := readDecimals(t, network); err != nil || got != want {
 			t.Fatalf("decimals read for %s = %d (%v), want %d", network, got, err, want)
@@ -100,9 +100,9 @@ func TestTheCLIRefusesANodeThatServesAnotherNetwork(t *testing.T) {
 	t.Setenv("TRON_NODE_ADDRESS", startTronCompositionNode(t, tronruntime.MainnetReference))
 	t.Setenv("SOLANA_NODE_URL", solanaMainnetCompositionNode(t))
 	for network, want := range map[uuid.UUID]string{
-		constants.GetBSCBlockchainID(models.BSCTestnet):       "BSC_NODE_URL: EVM RPC chain ID 56 differs from configured 97",
-		constants.GetTronBlockchainID(models.TronTestnetNile): tronruntime.ErrNetworkMismatch.Error(),
-		constants.GetSolanaBlockchainID(models.SolanaDevnet):  solanaruntime.ErrNetworkMismatch.Error(),
+		chainids.GetBSCBlockchainID(models.BSCTestnet):       "BSC_NODE_URL: EVM RPC chain ID 56 differs from configured 97",
+		chainids.GetTronBlockchainID(models.TronTestnetNile): tronruntime.ErrNetworkMismatch.Error(),
+		chainids.GetSolanaBlockchainID(models.SolanaDevnet):  solanaruntime.ErrNetworkMismatch.Error(),
 	} {
 		if err := openReader(t, network); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("reader of %s over a node on another network: %v, want %q", network, err, want)
@@ -112,7 +112,7 @@ func TestTheCLIRefusesANodeThatServesAnotherNetwork(t *testing.T) {
 
 func TestTheCLIHasNoTokenReaderForANetworkItCannotRead(t *testing.T) {
 	t.Parallel()
-	for _, network := range []uuid.UUID{constants.GetXRPLBlockchainID(models.XRPLTestnet), uuid.New()} {
+	for _, network := range []uuid.UUID{chainids.GetXRPLBlockchainID(models.XRPLTestnet), uuid.New()} {
 		if err := openReader(t, network); !errors.Is(err, ErrNoTokenReader) || !strings.Contains(err.Error(), network.String()) {
 			t.Errorf("reader of %s: %v, want ErrNoTokenReader naming it", network, err)
 		}

@@ -7,9 +7,9 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	xrplruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
@@ -79,7 +79,7 @@ func TestADepositOnlyXRPLNetworkKeepsItsTreasuryReadingFresh(t *testing.T) {
 	if !ok {
 		t.Fatalf("a deposit-only XRPL network schedules no %s", xrploutbound.ReserveObserverTaskName)
 	}
-	for cycle := 0; cycle < 3; cycle++ {
+	for cycle := range 3 {
 		if err := observer.Do(context.Background()); err != nil {
 			t.Fatalf("observer cycle %d: %v", cycle, err)
 		}
@@ -88,7 +88,7 @@ func TestADepositOnlyXRPLNetworkKeepsItsTreasuryReadingFresh(t *testing.T) {
 		t.Fatalf("three cycles read the treasury %d times, want once while the reading is fresh", got)
 	}
 
-	networkID := constants.GetXRPLBlockchainID(models.XRPLTestnet)
+	networkID := chainids.GetXRPLBlockchainID(models.XRPLTestnet)
 	treasury := chain.reserveTreasury(t, db, networkID)
 	var reading string
 	if err := db.Raw(`
@@ -134,7 +134,7 @@ func TestAnIdleXRPLPayoutLaneReadsTheTreasuryOnce(t *testing.T) {
 	if !ok {
 		t.Fatal("the payout lane schedules no broadcast loop")
 	}
-	for cycle := 0; cycle < 3; cycle++ {
+	for cycle := range 3 {
 		if err := broadcast.Do(context.Background()); err != nil {
 			t.Fatalf("idle cycle %d: %v", cycle, err)
 		}

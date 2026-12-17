@@ -3,6 +3,7 @@ package runtime_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"math/big"
 	"strings"
 	"sync"
@@ -41,9 +42,7 @@ func (n *blockLogNode) positions() map[uint64]int {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	copied := make(map[uint64]int, len(n.requested))
-	for position, count := range n.requested {
-		copied[position] = count
-	}
+	maps.Copy(copied, n.requested)
 	return copied
 }
 

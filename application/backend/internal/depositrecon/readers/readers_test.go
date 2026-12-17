@@ -37,11 +37,9 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func decimals(places uint32) *uint32 { return &places }
-
 var (
-	nativeAsset = depositrecon.Asset{ID: uuid.New(), Native: true, Decimals: decimals(18)}
-	evmToken    = depositrecon.Asset{ID: uuid.New(), Decimals: decimals(6),
+	nativeAsset = depositrecon.Asset{ID: uuid.New(), Native: true, Decimals: new(uint32(18))}
+	evmToken    = depositrecon.Asset{ID: uuid.New(), Decimals: new(uint32(6)),
 		Identity: map[string]string{"contract_address": "0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0"}}
 	first  = depositrecon.Wallet{DepositWalletID: uuid.New(), Address: "0x2D23690a2960674D90E421DC123ed6FF022d5102"}
 	second = depositrecon.Wallet{DepositWalletID: uuid.New(), Address: "0x1111111111111111111111111111111111111111"}
@@ -223,8 +221,8 @@ func (n *tronNode) TRC20Balance(_ context.Context, contract, holder string) (*bi
 
 var (
 	tronWallet = depositrecon.Wallet{DepositWalletID: uuid.New(), Address: "TLyqzVGLV1srkB7dToTAEqgDSfPtXRJZYH"}
-	trx        = depositrecon.Asset{ID: uuid.New(), Native: true, Decimals: decimals(6)}
-	usdt       = depositrecon.Asset{ID: uuid.New(), Decimals: decimals(6),
+	trx        = depositrecon.Asset{ID: uuid.New(), Native: true, Decimals: new(uint32(6))}
+	usdt       = depositrecon.Asset{ID: uuid.New(), Decimals: new(uint32(6)),
 		Identity: map[string]string{"contract_address": "TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf"}}
 )
 
@@ -340,7 +338,7 @@ func (e *esplora) ConfirmedBalance(_ context.Context, address string) (int64, er
 // Esplora answers at its own tip, which the answer does not name: a block either side of the tips read.
 func TestBitcoinReadsTheConfirmedBalanceAcrossTheTipsAroundIt(t *testing.T) {
 	wallet := depositrecon.Wallet{DepositWalletID: uuid.New(), Address: "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"}
-	btc := depositrecon.Asset{ID: uuid.New(), Native: true, Decimals: decimals(8)}
+	btc := depositrecon.Asset{ID: uuid.New(), Native: true, Decimals: new(uint32(8))}
 	readings, err := read(t, Bitcoin(&esplora{tips: []int64{800, 801}, sats: map[string]int64{wallet.Address: 150_000}}),
 		withAssets(wallet, btc))
 	if err != nil {
@@ -362,7 +360,7 @@ func (n *solanaNode) GetBalance(
 	if commitment != rpc.CommitmentFinalized {
 		return nil, errors.New("read below finalized")
 	}
-	return &rpc.GetBalanceResult{RPCContext: rpc.RPCContext{Context: rpc.Context{Slot: n.slot}}, Value: n.lamports}, nil
+	return &rpc.GetBalanceResult{Context: rpc.Context{Slot: n.slot}, Value: n.lamports}, nil
 }
 
 func (n *solanaNode) GetTokenAccountsByOwner(
@@ -371,14 +369,14 @@ func (n *solanaNode) GetTokenAccountsByOwner(
 	if opts == nil || opts.Commitment != rpc.CommitmentFinalized {
 		return nil, errors.New("read below finalized")
 	}
-	return &rpc.GetTokenAccountsResult{RPCContext: rpc.RPCContext{Context: rpc.Context{Slot: n.slot + 1}}}, nil
+	return &rpc.GetTokenAccountsResult{Context: rpc.Context{Slot: n.slot + 1}}, nil
 }
 
 // Each answer at its own rooted slot; a token the owner holds no account for is zero.
 func TestSolanaReadsEachBalanceAtItsRootedSlot(t *testing.T) {
 	wallet := depositrecon.Wallet{DepositWalletID: uuid.New(), Address: "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T"}
-	sol := depositrecon.Asset{ID: uuid.New(), Native: true, Decimals: decimals(9)}
-	spl := depositrecon.Asset{ID: uuid.New(), Decimals: decimals(6),
+	sol := depositrecon.Asset{ID: uuid.New(), Native: true, Decimals: new(uint32(9))}
+	spl := depositrecon.Asset{ID: uuid.New(), Decimals: new(uint32(6)),
 		Identity: map[string]string{"mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"}}
 	broken := depositrecon.Wallet{DepositWalletID: uuid.New(), Address: "not-an-address"}
 	readings, err := read(t, Solana(&solanaNode{slot: 5000, lamports: 2_500_000_000}),
@@ -425,7 +423,7 @@ func (n *xrplNode) TrustLine(_ context.Context, address, _, _ string) (xrploutbo
 // At the validated ledger each answer names; a line owed to the issuer or never opened holds none of the currency,
 // and an account the ledger never funded holds nothing between the validated ledgers read around the cycle.
 func TestXRPLReadsAtTheValidatedLedgerAndAnUnfundedAccountAsEmpty(t *testing.T) {
-	xrp := depositrecon.Asset{ID: uuid.New(), Native: true, Decimals: decimals(6)}
+	xrp := depositrecon.Asset{ID: uuid.New(), Native: true, Decimals: new(uint32(6))}
 	rlusd := depositrecon.Asset{ID: uuid.New(), Identity: map[string]string{
 		"currency": "524C555344000000000000000000000000000000", "issuer": "rQhWct2fv4Vc4KRjRgMrxa8xPN9Zx9iLKV"}}
 	funded := depositrecon.Wallet{DepositWalletID: uuid.New(), Address: "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"}

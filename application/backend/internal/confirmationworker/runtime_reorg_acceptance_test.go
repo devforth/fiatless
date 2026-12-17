@@ -14,18 +14,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainhash"
 	solanaruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/solana/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/solana/solanatest"
 	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
 	chainxrpl "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl"
 	xrplruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
+	api "github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
+	core "github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
-	"github.com/devforth/fiatless/application/backend/pkg/chainhash"
-	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
-	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 
-	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
+	tronaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/address"
 
 	solanago "github.com/gagliardetto/solana-go"
 	"github.com/gagliardetto/solana-go/programs/system"
@@ -859,7 +859,7 @@ func assertReconfirmed(t *testing.T, db *gorm.DB, transactionID uuid.UUID) {
 
 func drainLiveAndConfirm(t *testing.T, scheduled []tasks.Task, family string, rounds int) {
 	t.Helper()
-	for round := 0; round < rounds; round++ {
+	for range rounds {
 		runLiveTask(t, scheduled, "canonical-"+family+"-live")
 		runLiveTask(t, scheduled, "canonical-"+family+"-confirmation")
 	}

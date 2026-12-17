@@ -3,8 +3,7 @@ package evm
 import (
 	"testing"
 
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
-	"github.com/devforth/fiatless/application/backend/pkg/wallet"
+	"github.com/devforth/fiatless/application/backend/internal/wallet"
 
 	"github.com/google/uuid"
 )
@@ -13,7 +12,7 @@ const testMnemonic = "abandon abandon abandon abandon abandon abandon abandon ab
 
 func TestMainWalletDerivationGolden(t *testing.T) {
 	gen := wallet.NewBIP44KeyGenerator(testMnemonic, "")
-	m := NewWalletManager(gen, nil, uuid.Nil, utils.EthereumCoinType)
+	m := NewWalletManager(gen, nil, uuid.Nil, wallet.EthereumCoinType)
 	mw, err := m.GetMainWallet()
 	if err != nil {
 		t.Fatalf("GetMainWallet: %v", err)

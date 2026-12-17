@@ -142,16 +142,13 @@ func TestOutboundReservationsSerializeConcurrentSpend(t *testing.T) {
 	errs := make(chan error, len(withdrawals))
 	var wg sync.WaitGroup
 	for i := range withdrawals {
-		i := i
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			reservation := testutil.NewOutboundReservation(
 				account, withdrawals[i], models.WithdrawalReservationPurposePrincipal,
 				"60", fences[i], owner,
 			)
 			errs <- db.Omit(clause.Associations).Create(&reservation).Error
-		}()
+		})
 	}
 	wg.Wait()
 	close(errs)
@@ -208,10 +205,7 @@ func TestOutboundNonceSigningAndAmbiguousBroadcastReconciliation(t *testing.T) {
 	errs := make(chan error, len(allocations))
 	var wg sync.WaitGroup
 	for i := range allocations {
-		i := i
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			allocation := EVMNonceAllocation{
 				ID: uuid.New(), NonceStateID: nonceState.ID,
 				BlockchainID: fixture.BlockchainID, Address: nonceState.Address,
@@ -225,7 +219,7 @@ func TestOutboundNonceSigningAndAmbiguousBroadcastReconciliation(t *testing.T) {
 				allocations[i] = allocation
 			}
 			errs <- err
-		}()
+		})
 	}
 	wg.Wait()
 	close(errs)
@@ -280,10 +274,10 @@ func TestOutboundNonceSigningAndAmbiguousBroadcastReconciliation(t *testing.T) {
 		BlockchainID: fixture.BlockchainID,
 		ChainAssetID: fixture.TokenAssetID, SigningGeneration: 2,
 		WithdrawalFencingToken: withdrawalFence + 1, Protocol: OutboundProtocolEVM,
-		ProtocolIdentity: datatypes.JSON([]byte(fmt.Sprintf(
+		ProtocolIdentity: datatypes.JSON(fmt.Appendf(nil,
 			`{"nonce":%q,"from_address":%q}`,
 			allocation.Nonce.String(), allocation.Address,
-		))),
+		)),
 		EVMNonceAllocationID: &allocation.ID, TxHash: "0x" + strings.Repeat("b", 64),
 		SignedTransactionBytes: signedBytes, SignedTransactionSHA256: digest[:],
 		SignerKeyReference: "kms://test/treasury",
@@ -347,7 +341,7 @@ func TestOutboundNonceSigningAndAmbiguousBroadcastReconciliation(t *testing.T) {
 		SignedTransactionIntentID: intent.ID, BroadcastAttemptID: &attempt.ID,
 		Generation: 1, ReasonCode: "ambiguous_broadcast",
 		Status:      OutboundReconciliationStatusPending,
-		MaxAttempts: 20, NextAttemptAt: outboundTimePtr(time.Now().UTC()),
+		MaxAttempts: 20, NextAttemptAt: new(time.Now().UTC()),
 		SafeContext: datatypes.JSON([]byte(`{"tx_hash_known":true}`)), CreatedBy: owner,
 	}
 	if err := db.Omit(clause.Associations).Create(&reconciliation).Error; err != nil {
@@ -438,5 +432,3 @@ func TestOutboundNonceSigningAndAmbiguousBroadcastReconciliation(t *testing.T) {
 		t.Fatalf("terminal reconciliation mutation error = %v, want immutable rejection", err)
 	}
 }
-
-func outboundTimePtr(value time.Time) *time.Time { return &value }

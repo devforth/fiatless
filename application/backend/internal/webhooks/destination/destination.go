@@ -13,7 +13,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 )
 
 // Prefilled when the block first goes off; its ranges hold fd00:ec2::254, fd00:ec2::23 and 100.100.100.200, which they

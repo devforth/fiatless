@@ -55,7 +55,7 @@ func (f *outboundFixture) resendCycles(t *testing.T, node Node, rate int64, cycl
 	t.Helper()
 	var failures []error
 	f.asRuntime(t, node, &stubFees{rate: rate}, func(worker *Worker) {
-		for cycle := 0; cycle < cycles; cycle++ {
+		for range cycles {
 			f.retryDue(t)
 			if err := worker.ProcessNext(context.Background()); err != nil {
 				failures = append(failures, err)

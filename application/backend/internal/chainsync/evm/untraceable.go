@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -107,7 +107,7 @@ func (s *RPCSource) TraceEachTransaction(
 			return nil, nil, fmt.Errorf("EVM block %d follows %s, not block %d %s: the node changed chains while the "+
 				"run was read", at, canonicalHash(block.parentHash), at-1, canonicalHash(reads[offset-1].block.hash))
 		}
-		receipts, rollup, err := s.blockReceipts(ctx, at, block)
+		receipts, rollup, err := s.blockReceipts(ctx, block)
 		if err != nil {
 			return nil, nil, fmt.Errorf("read EVM block %d receipts: %w", at, namedHistoryError(err))
 		}

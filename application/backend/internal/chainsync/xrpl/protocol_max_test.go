@@ -48,7 +48,7 @@ func oversizeTransaction(index int) string {
 		`"TransactionType":"OfferCreate"},"meta":{"TransactionIndex":%d,"TransactionResult":"tesSUCCESS",`+
 		`"AffectedNodes":[`, hash, numberedAddress(0), index, numberedAddress(1), index)
 	indexes := strings.TrimSuffix(strings.Repeat(`"`+strings.Repeat("A", 64)+`",`, 32), ",")
-	for node := 0; node < maxAffectedNodes; node++ {
+	for node := range maxAffectedNodes {
 		if node > 0 {
 			b.WriteByte(',')
 		}
@@ -98,10 +98,10 @@ func oversizeLedgerNode(t *testing.T, position uint64, count int) (*httptest.Ser
 			written, _ := w.Write(part)
 			served.Add(int64(written))
 		}
-		write([]byte(fmt.Sprintf(`{"result":{"ledger":{"close_time":800000000,"closed":true,"ledger_hash":%q,`+
+		write(fmt.Appendf(nil, `{"result":{"ledger":{"close_time":800000000,"closed":true,"ledger_hash":%q,`+
 			`"ledger_index":"%d","parent_hash":%q,"transaction_hash":%q,"transactions":[`, hash, position,
-			fmt.Sprintf("%064X", 0xabb), strings.Repeat("AB", 32))))
-		for index := 0; index < count; index++ {
+			fmt.Sprintf("%064X", 0xabb), strings.Repeat("AB", 32)))
+		for index := range count {
 			if index > 0 {
 				write([]byte{','})
 			}
@@ -110,11 +110,11 @@ func oversizeLedgerNode(t *testing.T, position uint64, count int) (*httptest.Ser
 			write(body.body[:body.hashAt])
 			write([]byte(fmt.Sprintf("%064X", index+1)))
 			write(body.body[body.hashAt+64 : body.indexAt])
-			write([]byte(fmt.Sprintf(`"TransactionIndex":%d,`, index)))
+			write(fmt.Appendf(nil, `"TransactionIndex":%d,`, index))
 			write(body.body[body.indexTo:])
 		}
-		write([]byte(fmt.Sprintf(`]},"ledger_hash":%q,"ledger_index":%d,"status":"success","validated":true}}`,
-			hash, position)))
+		write(fmt.Appendf(nil, `]},"ledger_hash":%q,"ledger_index":%d,"status":"success","validated":true}}`,
+			hash, position))
 	}))
 	t.Cleanup(node.Close)
 	return node, served

@@ -9,11 +9,11 @@ import (
 	"slices"
 	"strings"
 
+	tronaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/address"
+	trongrpc "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/client/grpc"
 	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
-	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
-	trongrpc "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/grpc"
-	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
-	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
+	api "github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
+	core "github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 
 	"github.com/ethereum/go-ethereum/common"
 	"google.golang.org/protobuf/proto"

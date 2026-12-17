@@ -19,7 +19,7 @@ import (
 	gethrpc "github.com/ethereum/go-ethereum/rpc"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 )
 
 // A wider fan-out trips hosted rate limits sooner than it saves time.
@@ -231,13 +231,13 @@ func receiptsBudget(gasLimit uint64) int64 {
 // Falls back to per-transaction receipts only when the method is missing or refused, not failing. A read ahead keeps
 // its own share; a step's read holds the block's receipts to the budget its gas limit gives.
 func (s *RPCSource) blockReceipts(
-	ctx context.Context, position uint64, block blockRead,
+	ctx context.Context, block blockRead,
 ) ([]*types.Receipt, []rollupReceiptFields, error) {
 	if httpclient.ReadBudgetOf(ctx) != nil {
-		return s.budgetedReceipts(ctx, position, block)
+		return s.budgetedReceipts(ctx, block)
 	}
 	budget := receiptsBudget(block.gasLimit)
-	receipts, rollup, err := s.budgetedReceipts(httpclient.WithReadBudget(ctx, budget), position, block)
+	receipts, rollup, err := s.budgetedReceipts(httpclient.WithReadBudget(ctx, budget), block)
 	if errors.Is(err, httpclient.ErrOverReadBudget) {
 		return nil, nil, &scan.ReadFailure{Reason: NodeResponseTooLarge, Err: fmt.Errorf(
 			"the receipts of %d transactions passed the %d bytes a block of gas limit %d holds: %w",
@@ -247,11 +247,11 @@ func (s *RPCSource) blockReceipts(
 }
 
 func (s *RPCSource) budgetedReceipts(
-	ctx context.Context, position uint64, block blockRead,
+	ctx context.Context, block blockRead,
 ) ([]*types.Receipt, []rollupReceiptFields, error) {
 	raw, ok := s.rpc.(RawRPC)
 	if ok && !s.blockReceiptsDisabled() {
-		receipts, rollup, err := s.readBlockReceipts(ctx, raw, position, block)
+		receipts, rollup, err := s.readBlockReceipts(ctx, raw, block)
 		if err == nil {
 			return receipts, rollup, nil
 		}
@@ -267,7 +267,7 @@ func (s *RPCSource) budgetedReceipts(
 }
 
 func (s *RPCSource) readBlockReceipts(
-	ctx context.Context, raw RawRPC, position uint64, block blockRead,
+	ctx context.Context, raw RawRPC, block blockRead,
 ) ([]*types.Receipt, []rollupReceiptFields, error) {
 	var payload json.RawMessage
 	// By hash, never number: a load-balanced provider can pair one fork's block with another's receipts.
@@ -470,15 +470,13 @@ func answerOf(err error, method string) methodAnswer {
 	if err == nil || missingState(err) {
 		return answerFailed
 	}
-	var rpcErr gethrpc.Error
-	if errors.As(err, &rpcErr) {
+	if rpcErr, ok := errors.AsType[gethrpc.Error](err); ok {
 		if rpcErr.ErrorCode() == -32601 {
 			return answerMissing
 		}
 		return messageAnswer(rpcErr.Error(), method)
 	}
-	var httpErr gethrpc.HTTPError
-	if errors.As(err, &httpErr) {
+	if httpErr, ok := errors.AsType[gethrpc.HTTPError](err); ok {
 		if httpErr.StatusCode == http.StatusBadRequest {
 			return messageAnswer(string(httpErr.Body), method)
 		}
@@ -488,8 +486,7 @@ func answerOf(err error, method string) methodAnswer {
 	if errors.As(err, &status) {
 		return statusAnswer(status.HTTPStatusCode())
 	}
-	var message *resultMessageError
-	if errors.As(err, &message) {
+	if message, ok := errors.AsType[*resultMessageError](err); ok {
 		return messageAnswer(message.message, method)
 	}
 	return answerFailed

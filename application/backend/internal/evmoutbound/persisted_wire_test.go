@@ -55,12 +55,12 @@ func TestVerifyPersistedSignedTransactionAssetsAndFeeModes(t *testing.T) {
 
 	tokenLegacy := validLegacyRequest()
 	tokenLegacy.ChainID.SetInt64(56)
-	tokenLegacy.AssetContract = stringPointer(testContract)
+	tokenLegacy.AssetContract = new(testContract)
 	tokenLegacy.GasLimit = 65_000
 
 	tokenDynamic := validLegacyRequest()
 	tokenDynamic.ChainID.SetInt64(137)
-	tokenDynamic.AssetContract = stringPointer(testContract)
+	tokenDynamic.AssetContract = new(testContract)
 	tokenDynamic.GasLimit = 65_000
 	tokenDynamic.LegacyFee = nil
 	tokenDynamic.EIP1559Fee = validDynamicFee()

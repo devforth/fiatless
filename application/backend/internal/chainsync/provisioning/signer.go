@@ -11,10 +11,10 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	tronaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/address"
 	"github.com/devforth/fiatless/application/backend/internal/dbclock"
 	"github.com/devforth/fiatless/application/backend/internal/models"
-	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
+	"github.com/devforth/fiatless/application/backend/internal/wallet"
 )
 
 // Immutable by trigger: the first start writes it from the seed, and a later seed that derives another treasury
@@ -204,7 +204,7 @@ func verifySignerBinding(
 			stored.MainDerivationPath, configured.MainDerivationPath))
 	}
 	if len(drift) > 0 {
-		if stored.CoinType == int64(utils.TronCoinType) {
+		if stored.CoinType == int64(wallet.TronCoinType) {
 			if err := CheckTronAddress(stored.MainAddress); err != nil {
 				return MistypedBinding(blockchainID, err)
 			}

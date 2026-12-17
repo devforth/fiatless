@@ -38,7 +38,7 @@ func TestTheRolesKeepOnlyTheirAdministrationGuard(t *testing.T) {
 func runConsoleScript(t *testing.T, db *gorm.DB, script, marker string, env ...string) string {
 	t.Helper()
 	fields := map[string]string{}
-	for _, part := range strings.Fields(testutil.PostgresRoleDSN(t, db, testutil.PostgresAdminRole)) {
+	for part := range strings.FieldsSeq(testutil.PostgresRoleDSN(t, db, testutil.PostgresAdminRole)) {
 		key, value, _ := strings.Cut(part, "=")
 		fields[key] = value
 	}
@@ -61,7 +61,7 @@ func runConsoleScript(t *testing.T, db *gorm.DB, script, marker string, env ...s
 	if err != nil {
 		t.Fatalf("%s: %v\n%s", script, err, output)
 	}
-	for _, line := range strings.Split(string(output), "\n") {
+	for line := range strings.SplitSeq(string(output), "\n") {
 		if rest, ok := strings.CutPrefix(line, marker+" "); ok {
 			t.Logf("%s: %s", script, rest)
 			return rest

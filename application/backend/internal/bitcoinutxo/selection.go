@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/bitcoin/txsize"
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/bitcoin/txsize"
 
 	"github.com/google/uuid"
 )

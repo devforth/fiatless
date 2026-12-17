@@ -144,7 +144,7 @@ func TestARefusedSettlementDoesNotHoldBackThePayoutsBehindIt(t *testing.T) {
 
 			var passes []error
 			f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-				for pass := 0; pass < 2; pass++ {
+				for range 2 {
 					passes = append(passes, worker.SettleNext(context.Background()))
 				}
 			})

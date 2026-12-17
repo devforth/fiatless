@@ -16,7 +16,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
-	"github.com/devforth/fiatless/application/backend/pkg/services/esplora"
+	"github.com/devforth/fiatless/application/backend/internal/services/esplora"
 )
 
 // Real signet addresses: the UTXO lane decodes them to derive locking scripts.
@@ -486,8 +486,7 @@ func TestTheIndexNeverSuppliesTheContents(t *testing.T) {
 	if err == nil {
 		t.Fatal("a block the node could not serve was imported anyway")
 	}
-	var safe *historybackfill.SafeError
-	if !errors.As(err, &safe) {
+	if _, ok := errors.AsType[*historybackfill.SafeError](err); !ok {
 		t.Fatalf("error %v is not a classified failure", err)
 	}
 }

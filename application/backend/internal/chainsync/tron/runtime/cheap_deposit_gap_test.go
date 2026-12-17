@@ -7,16 +7,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/tron/client/jsonrpc"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
 	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/depositrecon"
+	api "github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
+	core "github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/jsonrpc"
-	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
-	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
@@ -118,7 +118,7 @@ func contractPaysChain(t *testing.T, customer string) *contractPaysNode {
 
 func tronHexOf(t *testing.T, base58 string) string {
 	t.Helper()
-	for seed := 0; seed < 256; seed++ {
+	for seed := range 256 {
 		raw := addressBytes(byte(seed))
 		if candidate, err := tron.NormalizeAddress(hex.EncodeToString(raw)); err == nil && candidate == base58 {
 			return hex.EncodeToString(raw)
@@ -175,7 +175,7 @@ func newGapNetwork(t *testing.T, node *contractPaysNode, customer string, cheap 
 	if err != nil {
 		t.Fatal(err)
 	}
-	scanner, err := scan.NewScanner[tron.Observation](db, scan.Envelopes[tron.Observation](source), decoder, writer,
+	scanner, err := scan.NewScanner(db, scan.Envelopes(source), decoder, writer,
 		scan.Config{Stream: tron.Stream, BlockchainID: network, AllowlistRevision: 1, Owner: "cheap-gap-test",
 			Provider: "tron-grpc", LeaseDuration: time.Minute, MaxReorgDepth: 6})
 	if err != nil {
@@ -213,7 +213,7 @@ func (n gapNetwork) credited(t *testing.T, address string) string {
 }
 
 // The chain's balance of the customer address, as the deposit reconciliation's reader would read it at position.
-func chainHolds(network gapNetwork, position int64) depositrecon.Reader {
+func chainHolds(position int64) depositrecon.Reader {
 	return func(_ context.Context, wallets []depositrecon.Wallet) ([]depositrecon.Reading, error) {
 		var readings []depositrecon.Reading
 		for _, wallet := range wallets {
@@ -254,11 +254,11 @@ func TestContractSentTRXInCheapModeOpensADepositGapThatStays(t *testing.T) {
 		t.Fatalf("cheap reads credited %s from a call no watched address is party to", got)
 	}
 	ctx := context.Background()
-	if err := depositrecon.Run(ctx, cheap.db, cheap.network, chainHolds(cheap, 102)); err != nil {
+	if err := depositrecon.Run(ctx, cheap.db, cheap.network, chainHolds(102)); err != nil {
 		t.Fatal(err)
 	}
 	testutil.MustExec(t, cheap.db, `UPDATE deposit_balance_readings SET read_at = read_at - interval '2 minutes'`)
-	if err := depositrecon.Run(ctx, cheap.db, cheap.network, chainHolds(cheap, 103)); err != nil {
+	if err := depositrecon.Run(ctx, cheap.db, cheap.network, chainHolds(103)); err != nil {
 		t.Fatal(err)
 	}
 	if gaps := cheap.openGaps(t); len(gaps) != 1 || gaps[0] != depositrecon.KindDepositGap+" open" {
@@ -268,7 +268,7 @@ func TestContractSentTRXInCheapModeOpensADepositGapThatStays(t *testing.T) {
 	cheap.scanTo(t, 106)
 	for _, position := range []int64{105, 106} {
 		testutil.MustExec(t, cheap.db, `UPDATE deposit_balance_readings SET read_at = read_at - interval '25 hours'`)
-		if err := depositrecon.Run(ctx, cheap.db, cheap.network, chainHolds(cheap, position)); err != nil {
+		if err := depositrecon.Run(ctx, cheap.db, cheap.network, chainHolds(position)); err != nil {
 			t.Fatal(err)
 		}
 	}

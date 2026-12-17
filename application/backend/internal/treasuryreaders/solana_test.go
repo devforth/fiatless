@@ -33,7 +33,7 @@ func (n *solanaNode) GetBalance(
 	if n.balanceErr != nil {
 		return nil, n.balanceErr
 	}
-	return &rpc.GetBalanceResult{RPCContext: rpc.RPCContext{Context: rpc.Context{Slot: n.slot}}, Value: n.lamports}, nil
+	return &rpc.GetBalanceResult{Context: rpc.Context{Slot: n.slot}, Value: n.lamports}, nil
 }
 
 func (n *solanaNode) GetTokenAccountsByOwner(
@@ -47,7 +47,7 @@ func (n *solanaNode) GetTokenAccountsByOwner(
 		return nil, errors.New("not the treasury's mint")
 	}
 	return &rpc.GetTokenAccountsResult{
-		RPCContext: rpc.RPCContext{Context: rpc.Context{Slot: n.tokenSlot}}, Value: n.accounts,
+		Context: rpc.Context{Slot: n.tokenSlot}, Value: n.accounts,
 	}, nil
 }
 

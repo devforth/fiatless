@@ -3,6 +3,7 @@ package chains
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -12,9 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -155,9 +156,7 @@ func loadEVMChain(
 	if mode == config.ModeMainnet {
 		environment["ETHEREUM_WALLET_MNEMONIC"] = mainnetTestMnemonic
 	}
-	for name, value := range overrides {
-		environment[name] = value
-	}
+	maps.Copy(environment, overrides)
 	chain := &evmChain{}
 	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
 		Target: chain.Config(), Lookuper: envconfig.MapLookuper(environment),
@@ -183,7 +182,7 @@ func TestEVMProvisionComposesItsCanonicalRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatalf("provision testnet EVM: %v", err)
 	}
-	networkID := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
+	networkID := chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
 	var identity models.ChainRuntimeIdentity
 	if err := db.First(&identity, "blockchain_id = ?", networkID).Error; err != nil {
 		t.Fatalf("load the provisioned EVM runtime identity: %v", err)
@@ -220,8 +219,8 @@ func TestEVMProvisionComposesEveryConfiguredNetwork(t *testing.T) {
 	}
 
 	networks := map[uuid.UUID]int64{
-		constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia): evmSepoliaChainID,
-		constants.GetBSCBlockchainID(models.BSCTestnet):                  evmBSCTestnetChainID,
+		chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia): evmSepoliaChainID,
+		chainids.GetBSCBlockchainID(models.BSCTestnet):                  evmBSCTestnetChainID,
 	}
 	for networkID, chainID := range networks {
 		var identity models.ChainRuntimeIdentity
@@ -237,8 +236,8 @@ func TestEVMProvisionComposesEveryConfiguredNetwork(t *testing.T) {
 	}
 
 	profiles := map[uuid.UUID]string{
-		constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia): ethereumEnvSignerProfile,
-		constants.GetBSCBlockchainID(models.BSCTestnet):                  bscEnvSignerProfile,
+		chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia): ethereumEnvSignerProfile,
+		chainids.GetBSCBlockchainID(models.BSCTestnet):                  bscEnvSignerProfile,
 	}
 	for networkID, profile := range profiles {
 		var bindings []models.ChainSignerBinding
@@ -277,7 +276,7 @@ func TestEVMProvisionPublishesItsERC20CapabilityHonestly(t *testing.T) {
 		t.Fatalf("provision testnet EVM: %v", err)
 	}
 
-	networkID := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
+	networkID := chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
 	native := capabilityFor(t, chain, models.AssetStandardNative)
 	erc20 := capabilityFor(t, chain, models.AssetStandardEVMERC20)
 	requireCapabilityNetwork(t, networkID, native, erc20)

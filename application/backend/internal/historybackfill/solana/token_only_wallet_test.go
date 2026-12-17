@@ -25,7 +25,7 @@ func TestATokenOnlySolanaWalletCompletesItsHistory(t *testing.T) {
 	walletID := enqueueSolanaTokenHistory(t, db, networkID, tokenID)
 
 	worker := newHistoryWorker(t, db, networkID)
-	for cycle := 0; cycle < 3; cycle++ {
+	for cycle := range 3 {
 		if _, err := worker.RunOnce(context.Background()); err != nil {
 			t.Fatalf("history cycle %d: %v", cycle, err)
 		}

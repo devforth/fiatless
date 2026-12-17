@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -15,17 +16,17 @@ import (
 	"testing"
 	"time"
 
+	eth_client "github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/client"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/registry"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/wallet"
 	evm_wallet "github.com/devforth/fiatless/application/backend/internal/wallets/evm"
-	eth_client "github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/client"
-	"github.com/devforth/fiatless/application/backend/pkg/registry"
-	"github.com/devforth/fiatless/application/backend/pkg/wallet"
 
 	"github.com/google/uuid"
 	"github.com/sethvargo/go-envconfig"
@@ -128,9 +129,9 @@ func TestCanonicalNetworksLeaveOutOnlyTheNetworkThatCannotCompose(t *testing.T) 
 		builtinChainIDs: map[int64]bool{evmSepoliaChainID: true, 97: true},
 		canonicalRPC:    map[int64]*eth_client.EthereumClient{evmSepoliaChainID: node, isolatedHealthyChainID: node},
 	}
-	sepolia, healthy := constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia), uuid.New()
+	sepolia, healthy := chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia), uuid.New()
 	for chainID, blockchainID := range map[int64]uuid.UUID{
-		evmSepoliaChainID: sepolia, 97: constants.GetBSCBlockchainID(models.BSCTestnet),
+		evmSepoliaChainID: sepolia, 97: chainids.GetBSCBlockchainID(models.BSCTestnet),
 		isolatedHealthyChainID: healthy,
 	} {
 		if err := chain.registry.RegisterEVMManager(chainID, evm_wallet.NewWalletManager(
@@ -189,7 +190,7 @@ func TestARefusedDynamicRowNeverRemovesTheNetworkItClaims(t *testing.T) {
 		deps:     Deps{DynamicEVMProfiles: dynamicTestProfileCatalog(t, runtimeconfig.DynamicEnvironmentMainnet, 137)},
 		registry: registry.NewRegistry(),
 	}
-	ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
+	ethereum := chainids.GetEthereumBlockchainID(models.EthereumMainnet)
 	if err := chain.registry.RegisterEVMManager(1, evm_wallet.NewWalletManager(
 		wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), nil, ethereum, 60,
 	)); err != nil {
@@ -243,9 +244,7 @@ func newIsolatedEVMNetworks(t *testing.T) *isolatedEVMNetworks {
 func (n *isolatedEVMNetworks) boot(t *testing.T, overrides map[string]string) *evmChain {
 	t.Helper()
 	environment := map[string]string{"EVM_OUTBOUND_ENABLED": "true"}
-	for name, value := range overrides {
-		environment[name] = value
-	}
+	maps.Copy(environment, overrides)
 	chain := &evmChain{}
 	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
 		Target: chain.Config(), Lookuper: envconfig.MapLookuper(environment),

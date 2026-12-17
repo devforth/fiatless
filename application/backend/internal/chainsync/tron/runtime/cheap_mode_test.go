@@ -15,16 +15,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/tron/client/jsonrpc"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
 	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	api "github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
+	core "github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	"github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/jsonrpc"
-	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
-	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
@@ -290,7 +290,7 @@ func newRecordedNetwork(t *testing.T, node *recordedNode, cheap *tron.CheapReads
 	if err != nil {
 		t.Fatal(err)
 	}
-	scanner, err := scan.NewScanner[tron.Observation](db, scan.Envelopes[tron.Observation](source), decoder, writer,
+	scanner, err := scan.NewScanner(db, scan.Envelopes(source), decoder, writer,
 		scan.Config{Stream: tron.Stream, BlockchainID: recordedBlockchain, AllowlistRevision: 1,
 			Owner: "tron-cheap-mode-test", Provider: "tron-grpc", LeaseDuration: time.Minute,
 			MaxReorgDepth: recordedLast - recordedFirst + 1, PrefetchDepth: 4})

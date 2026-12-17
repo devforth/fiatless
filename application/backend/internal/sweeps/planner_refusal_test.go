@@ -37,7 +37,7 @@ func (f *plannerFixture) orderedWallets(t *testing.T, count int, assets ...uuid.
 // A Solana node showing each wallet's credited deposit of 9 of the token.
 func (f *plannerFixture) splDeposits(t *testing.T, wallets []uuid.UUID, addresses []string) *plannerSolanaNode {
 	t.Helper()
-	node := &plannerSolanaNode{fakeSolanaNode: fakeSolanaNode{reference: f.seed.reference},
+	node := &plannerSolanaNode{reference: f.seed.reference,
 		lamports: map[string]*big.Int{}, tokens: map[string]*big.Int{}, frozen: map[string]bool{}}
 	for i, wallet := range wallets {
 		f.credit(t, wallet, f.token, "9")

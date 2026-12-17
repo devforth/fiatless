@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
+	"github.com/devforth/fiatless/application/backend/internal/services/tronscan"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	"github.com/devforth/fiatless/application/backend/pkg/services/tronscan"
 )
 
 // The transport returns either the cancellation or a body cut short by it, by race; both must reach

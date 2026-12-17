@@ -60,7 +60,7 @@ func TestATransientBaseFeeSpikeNeverStrandsAnAmbiguousPayout(t *testing.T) {
 	asRuntime(t, fixture.preparationFixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node},
 		func(worker *Worker) {
 			worker.retryDelay = time.Microsecond
-			for tick := 0; tick < 25; tick++ {
+			for tick := range 25 {
 				if err := worker.ReconcileNext(t.Context()); err != nil {
 					t.Fatalf("spike tick %d: %v", tick, err)
 				}
@@ -107,7 +107,7 @@ func TestAFeeSpikeOnTheLastAttemptStillSpendsNothing(t *testing.T) {
 	signed := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes())
 	node := underpricedNode(signed, 1)
 	worker := recoveryWorker(t, fixture.store, fixture.blockchainID, node)
-	for tick := 0; tick < 3; tick++ {
+	for tick := range 3 {
 		if err := worker.ReconcileNext(t.Context()); err != nil {
 			t.Fatalf("spike tick %d: %v", tick, err)
 		}
@@ -267,7 +267,7 @@ func TestANodeOutageLongerThanTheBudgetSpendsNoReconciliationAttempt(t *testing.
 			asRuntime(t, fixture.preparationFixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node},
 				func(worker *Worker) {
 					worker.retryDelay = time.Microsecond
-					for tick := 0; tick < 25; tick++ {
+					for tick := range 25 {
 						if err := worker.ReconcileNext(t.Context()); err != nil {
 							t.Fatalf("outage tick %d: %v", tick, err)
 						}
@@ -308,7 +308,7 @@ func TestAPayoutEscalatedOnInvalidEvidenceIsNotSentAgain(t *testing.T) {
 	node.header = underCap(signed)
 	asRuntime(t, fixture.preparationFixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node},
 		func(worker *Worker) {
-			for tick := 0; tick < 2; tick++ {
+			for tick := range 2 {
 				if err := worker.ReconcileNext(t.Context()); err != nil {
 					t.Fatalf("reconcile tick %d: %v", tick, err)
 				}

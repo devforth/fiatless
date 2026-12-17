@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
+	trongrpc "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/client/grpc"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
-	trongrpc "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/client/grpc"
-	"github.com/devforth/fiatless/application/backend/pkg/grpcclient"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
-	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
+	"github.com/devforth/fiatless/application/backend/internal/grpcclient"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
+	api "github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/encoding/protowire"
@@ -127,7 +127,7 @@ func TestATransactionInfoAtTheCeilingIsReadOnceAndNeverPrefetched(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	streamed := scan.Envelopes[Observation](source)
+	streamed := scan.Envelopes(source)
 
 	var logs int
 	started := time.Now()

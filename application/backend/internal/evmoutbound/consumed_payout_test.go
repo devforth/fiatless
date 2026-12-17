@@ -145,7 +145,7 @@ func reconcilePayouts(t *testing.T, fixture preparationFixture, node NodeRPC, ti
 	t.Helper()
 	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
 		worker.retryDelay = time.Microsecond
-		for tick := 0; tick < ticks; tick++ {
+		for tick := range ticks {
 			if err := worker.ReconcileNext(t.Context()); err != nil {
 				t.Fatalf("reconcile tick %d: %v", tick, err)
 			}

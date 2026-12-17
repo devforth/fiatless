@@ -45,7 +45,7 @@ func TestAReusedAddressAcceptsOnlyTheTRXItStillHolds(t *testing.T) {
 		950: {Position: 950, Hash: usdt.BlockHash, BlockTime: now, Observations: []chaintron.Observation{usdt}},
 	}}
 	worker := newTronTokenWorker(t, db, networkID, nativeID, tokenID, discovery, blocks)
-	for cycle := 0; cycle < 6; cycle++ {
+	for cycle := range 6 {
 		if _, err := worker.RunOnce(context.Background()); err != nil {
 			t.Fatalf("history cycle %d: %v", cycle, err)
 		}

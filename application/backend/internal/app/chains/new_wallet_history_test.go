@@ -8,8 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -67,7 +67,7 @@ func TestCreatingAWalletQueuesAndCompletesItsHistory(t *testing.T) {
 				}
 			}
 			ctx := context.Background()
-			for cycle := 0; cycle < 4; cycle++ {
+			for cycle := range 4 {
 				if err := chain.history(ctx); err != nil {
 					t.Fatalf("history cycle %d: %v", cycle, err)
 				}
@@ -103,7 +103,7 @@ func composedBitcoinChain(t *testing.T, db *gorm.DB) composedChain {
 	t.Helper()
 	chain := provisionedBitcoinChainWithIndex(t, db, 0)
 	return composedChain{
-		networkID: constants.GetBitcoinBlockchainID(models.BitcoinSignet),
+		networkID: chainids.GetBitcoinBlockchainID(models.BitcoinSignet),
 		module:    chain, history: chain.bundle.HistoryTask().Do,
 	}
 }
@@ -123,7 +123,7 @@ func composedXRPLChain(t *testing.T, db *gorm.DB) composedChain {
 	seedBuiltinBindingNetworks(t, db)
 	chain := provisionedXRPLChain(t, db, xrplSweepTestNode(t), nil)
 	return composedChain{
-		networkID: constants.GetXRPLBlockchainID(models.XRPLTestnet),
+		networkID: chainids.GetXRPLBlockchainID(models.XRPLTestnet),
 		module:    chain, history: chain.bundle.HistoryTask().Do,
 	}
 }
@@ -148,7 +148,7 @@ func composedEVMChain(t *testing.T, db *gorm.DB) composedChain {
 		t.Fatal("the composed EVM schedule carries no history task")
 	}
 	return composedChain{
-		networkID: constants.GetEthereumBlockchainID(models.EthereumTestnetSepolia),
+		networkID: chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia),
 		module:    chain, history: history,
 	}
 }
@@ -162,7 +162,7 @@ func composedTronChain(t *testing.T, db *gorm.DB) composedChain {
 		t.Fatalf("provision testnet Tron: %v", err)
 	}
 	return composedChain{
-		networkID: constants.GetTronBlockchainID(models.TronTestnetNile),
+		networkID: chainids.GetTronBlockchainID(models.TronTestnetNile),
 		module:    chain, history: chain.bundle.HistoryTask().Do,
 	}
 }

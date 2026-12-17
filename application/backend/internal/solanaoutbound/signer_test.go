@@ -132,9 +132,7 @@ func TestBlockhashCaseIsSignificant(t *testing.T) {
 	if folded == original {
 		t.Fatal("the fixture blockhash has no uppercase; the test proves nothing")
 	}
-	plan := TransferPlan{From: signer.Address(), To: destination, Amount: 1_000}
-
-	plan.Blockhash = original
+	plan := TransferPlan{From: signer.Address(), To: destination, Amount: 1_000, Blockhash: original}
 	_, first, err := signer.Sign(plan)
 	if err != nil {
 		t.Fatalf("sign with the original: %v", err)

@@ -507,7 +507,7 @@ func (n *moneyNetwork) history(t *testing.T, size int) {
 
 // The rendered value of one series, labels in rendered (sorted) order; false when the series is absent.
 func gaugeValue(rendered, series string) (float64, bool) {
-	for _, line := range strings.Split(rendered, "\n") {
+	for line := range strings.SplitSeq(rendered, "\n") {
 		if value, ok := strings.CutPrefix(line, series+" "); ok {
 			parsed, err := strconv.ParseFloat(value, 64)
 			return parsed, err == nil

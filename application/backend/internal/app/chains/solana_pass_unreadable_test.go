@@ -58,7 +58,7 @@ func TestTheSolanaHistorySourceTakesTheLiveScannersPass(t *testing.T) {
 		if err != nil {
 			return scan.BlockEnvelope[chainsolana.Observation]{}, err
 		}
-		return scantest.Collect[chainsolana.Observation](context.Background(), blocks, 100)
+		return scantest.Collect(context.Background(), blocks, 100)
 	}
 
 	var named *scan.ReadFailure

@@ -790,8 +790,7 @@ func (s *serverErrors) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.T
 }
 
 func (s *serverErrors) TraceQueryEnd(_ context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
-	var refused *pgconn.PgError
-	if errors.As(data.Err, &refused) {
+	if refused, ok := errors.AsType[*pgconn.PgError](data.Err); ok {
 		*s = append(*s, refused.Code+" "+refused.Message)
 	}
 }
@@ -857,7 +856,6 @@ func TestTwoRunsAtOnceApplyEachMigrationOnce(t *testing.T) {
 	var wg sync.WaitGroup
 	wg.Add(2)
 	for i := range 2 {
-		// A go statement, which TestEveryConcurrentPackageIsRaceTested sees and wg.Go is not.
 		go func() {
 			defer wg.Done()
 			outputs[i], errs[i] = migrateOn(t, dsn, slow)

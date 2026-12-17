@@ -190,7 +190,7 @@ func TestAScheduledOpenWaitsWhileAutoSweepIsOffAndSweepNowDoesNot(t *testing.T) 
 	mustExec(t, fixture.db, `DELETE FROM bitcoin_sweep_runs WHERE blockchain_id = ?`, fixture.blockchainID)
 
 	fixture.setAutoSweep(t, false)
-	for tick := 0; tick < 2; tick++ {
+	for tick := range 2 {
 		if err := worker.OpenSweep(ctx, fixture.sweepNetwork(), fixture.sweepSettings()); err != nil {
 			t.Fatalf("scheduled open %d while off: %v", tick, err)
 		}
@@ -316,7 +316,7 @@ func TestSweepNowRacingTheScheduledOpenLeavesOneRunThatSpendsEachCoinOnce(t *tes
 	if got := fixture.runsInFlight(t); got != "1" {
 		t.Fatalf("%s runs in flight, want the scheduled one alone", got)
 	}
-	for run := 0; run < 2; run++ {
+	for run := range 2 {
 		if err := worker.SweepNext(ctx, fixture.sweepSettings()); err != nil {
 			t.Fatalf("sweep %d: %v", run, err)
 		}

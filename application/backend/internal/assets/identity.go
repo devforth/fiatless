@@ -9,9 +9,9 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 
-	solanaaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/solana/address"
-	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
-	xrpladdress "github.com/devforth/fiatless/application/backend/pkg/blockchains/xrpl/address"
+	solanaaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/solana/address"
+	tronaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/address"
+	xrpladdress "github.com/devforth/fiatless/application/backend/internal/blockchains/xrpl/address"
 )
 
 type AssetKey string

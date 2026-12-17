@@ -30,8 +30,8 @@ func seedWalkedTreasury(t *testing.T, fixture *enrollmentFixture, walkedAt int64
 	contract := "0x" + strings.Repeat("7a", 20)
 	mustCreate(t, fixture.db, &models.AssetAllowlistRevision{
 		BlockchainID: fixture.blockchainID, Revision: 3,
-		Manifest: datatypes.JSON([]byte(fmt.Sprintf(
-			`[{"asset_id":%q},{"asset_id":%q}]`, fixture.assetID, tokenID))),
+		Manifest: datatypes.JSON(fmt.Appendf(nil,
+			`[{"asset_id":%q},{"asset_id":%q}]`, fixture.assetID, tokenID)),
 		ContentHash: fmt.Sprintf("sha256:enroll-%s-3", fixture.blockchainID),
 		CreatedBy:   "enrollment-test", ActivatedAt: now,
 	})

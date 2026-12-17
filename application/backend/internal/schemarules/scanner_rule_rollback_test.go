@@ -18,7 +18,7 @@ func TestTheLanesHealthyCheckpointIsTheLiveRulesHealthTest(t *testing.T) {
 	}
 	clauses := func(text string) map[string]bool {
 		found := map[string]bool{}
-		for _, line := range strings.Split(text, "\n") {
+		for line := range strings.SplitSeq(text, "\n") {
 			clause := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(line), "AND "), ")")
 			// The network and its lane are the rule's own, not the health test's.
 			if strings.Contains(clause, "checkpoint.") && !strings.Contains(clause, "typed_checkpoint") &&

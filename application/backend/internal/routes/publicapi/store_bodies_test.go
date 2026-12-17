@@ -11,10 +11,10 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/builtins"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
 	bitcoinruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/quarantine"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
@@ -29,7 +29,7 @@ import (
 func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 	ctx := context.Background()
 	owner := testutil.NewPostgresDB(t)
-	network := constants.GetBitcoinBlockchainID(models.BitcoinSignet)
+	network := chainids.GetBitcoinBlockchainID(models.BitcoinSignet)
 	if err := builtins.Seed(ctx, repositories.NewRepositories(owner)); err != nil {
 		t.Fatalf("seed the network catalog: %v", err)
 	}

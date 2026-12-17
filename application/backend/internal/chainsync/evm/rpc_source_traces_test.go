@@ -14,7 +14,7 @@ import (
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -207,7 +207,7 @@ func TestTraceProbeFallsBackToParityThenSaysSoOnce(t *testing.T) {
 		fixture, rpc, source, records := newSource(t)
 		_, parity, want := syntheticTraces(fixture)
 		rpc.set(t, "trace_block 0x32", parity)
-		for i := 0; i < 2; i++ {
+		for i := range 2 {
 			if got := read(t, source); !reflect.DeepEqual(got, want) {
 				t.Fatalf("block %d transfers = %#v, want %#v", i, got, want)
 			}
@@ -219,7 +219,7 @@ func TestTraceProbeFallsBackToParityThenSaysSoOnce(t *testing.T) {
 
 	t.Run("a node with neither is read without traces and says so once", func(t *testing.T) {
 		_, rpc, source, records := newSource(t)
-		for i := 0; i < 2; i++ {
+		for i := range 2 {
 			if got := read(t, source); got != nil {
 				t.Fatalf("block %d transfers = %#v, want none", i, got)
 			}

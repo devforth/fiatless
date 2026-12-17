@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/devforth/fiatless/application/backend/pkg/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 )
 
 // Each prefetched block is a rate-limited request, and a block fetched before a reorg deepens it.

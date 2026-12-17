@@ -12,12 +12,12 @@ import (
 
 	"github.com/google/uuid"
 
+	solanaclient "github.com/devforth/fiatless/application/backend/internal/blockchains/solana/client"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
 	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
 	"github.com/devforth/fiatless/application/backend/internal/solanaoutbound"
-	solanaclient "github.com/devforth/fiatless/application/backend/pkg/blockchains/solana/client"
 )
 
 // A skipped slot is retryable: another backend behind the same URL may still hold it.
@@ -353,7 +353,7 @@ func (a *Adapter) importSlots(
 	if len(slots) == 0 {
 		return nil, nil
 	}
-	sort.Slice(slots, func(i, j int) bool { return slots[i] < slots[j] })
+	slices.Sort(slots)
 
 	var transactions []canonical.Transaction
 	seenSlot := make(map[int64]struct{}, len(slots))

@@ -1265,7 +1265,7 @@ func TestTheTreasuryBranchRunsAsTheRuntimeRole(t *testing.T) {
 			t.Fatal(err)
 		}
 		// The first pass confirms the spend before the gate exists; the catch-up takes it as backlog.
-		for pass := 0; pass < 10; pass++ {
+		for pass := range 10 {
 			err := processor.ProcessNext(context.Background(), f.blockchainID, f.stream)
 			if errors.Is(err, ErrNoTransaction) {
 				break

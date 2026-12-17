@@ -94,7 +94,7 @@ func TestAShortfallNoWalletOfOursCanNameSettlesOnlyAsRuled(t *testing.T) {
 	f.park(t, f.withdrawalID)
 	f.recordCustody(t, token)
 	f.landTokenPayoutCrediting(t, token, "7.4")
-	for pass := 0; pass < 2; pass++ {
+	for pass := range 2 {
 		if err := f.trySettle(t); !errors.Is(err, outbound.ErrSettlementRefused) ||
 			!errors.Is(err, outbound.ErrShortfallUnnamed) {
 			t.Fatalf("pass %d = %v, want the unnamed shortfall refused", pass, err)

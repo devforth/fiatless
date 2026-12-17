@@ -77,7 +77,7 @@ func docsLinkProblem(link string) string {
 		return ""
 	}
 	fenced := false
-	for _, line := range strings.Split(string(body), "\n") {
+	for line := range strings.SplitSeq(string(body), "\n") {
 		if strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") {
 			fenced = !fenced
 		}

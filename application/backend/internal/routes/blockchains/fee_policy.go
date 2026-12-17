@@ -12,10 +12,10 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/apperr"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
 	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/jsonresponse"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/routes"
-	"github.com/devforth/fiatless/application/backend/pkg/utils"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -134,7 +134,7 @@ func (h *FeePolicyHandler) SetFeePolicy(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		return err
 	}
-	return utils.RespondWithJSON(w, http.StatusOK, response)
+	return jsonresponse.RespondWithJSON(w, http.StatusOK, response)
 }
 
 // The ceilings as given; each estimation field as given, else the current revision's, else the default.

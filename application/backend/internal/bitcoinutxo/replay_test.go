@@ -14,7 +14,7 @@ import (
 func (f *ingestFixture) drain(t *testing.T, ingester *Ingester) {
 	t.Helper()
 	previous := cursorPositions{Next: -1, Replay: -1}
-	for cycle := 0; cycle < 20; cycle++ {
+	for cycle := range 20 {
 		if _, err := ingester.RunOnce(context.Background()); err != nil {
 			t.Fatalf("ingest cycle %d: %v", cycle, err)
 		}
@@ -221,7 +221,7 @@ func TestReplayIsIdempotent(t *testing.T) {
 	f.drain(t, ingester)
 
 	before := f.coins(t)
-	for repeat := 0; repeat < 3; repeat++ {
+	for repeat := range 3 {
 		if err := ReplayFrom(f.db, f.blockchainID, 0); err != nil {
 			t.Fatalf("register replay %d: %v", repeat, err)
 		}

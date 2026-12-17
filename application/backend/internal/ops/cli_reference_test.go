@@ -265,7 +265,7 @@ func walkSettings(t reflect.Type, prefix string, at []int, out map[string][]int)
 		index := append(slices.Clone(at), i)
 		name, options, _ := strings.Cut(field.Tag.Get("env"), ",")
 		inner := ""
-		for _, option := range strings.Split(options, ",") {
+		for option := range strings.SplitSeq(options, ",") {
 			if rest, ok := strings.CutPrefix(strings.TrimSpace(option), "prefix="); ok {
 				inner = rest
 			}
@@ -285,7 +285,7 @@ func settingText(value reflect.Value) string {
 		}
 		value = value.Elem()
 	}
-	if duration, ok := value.Interface().(time.Duration); ok {
+	if duration, ok := reflect.TypeAssert[time.Duration](value); ok {
 		return duration.String()
 	}
 	switch value.Kind() {

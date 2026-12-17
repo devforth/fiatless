@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
+	ethwallet "github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/wallet"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
 	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	ethwallet "github.com/devforth/fiatless/application/backend/pkg/blockchains/ethereum/utils/wallet"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -280,7 +280,7 @@ func (f *drainFixture) canonicalScanner(t *testing.T) *scan.Scanner[chainevm.Obs
 
 func (f *drainFixture) canonicalScannerOver(t *testing.T, source *drainSource) *scan.Scanner[chainevm.Observation] {
 	t.Helper()
-	scanner, err := scan.NewScanner[chainevm.Observation](f.db, scan.Envelopes[chainevm.Observation](source),
+	scanner, err := scan.NewScanner(f.db, scan.Envelopes(source),
 		f.scanner.decoder, f.scanner.writer, scan.Config{
 			Stream: chainevm.Stream, BlockchainID: f.asset.BlockchainID, AllowlistRevision: drainRevision,
 			Owner: "drain-canonical-scanner", Provider: "drain", LeaseDuration: time.Minute, MaxReorgDepth: 64,

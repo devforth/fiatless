@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
+	tronaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/address"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	api "github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
+	core "github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/devforth/fiatless/application/backend/internal/withdrawalreaper"
-	tronaddress "github.com/devforth/fiatless/application/backend/pkg/blockchains/tron/address"
-	api "github.com/devforth/fiatless/application/backend/pkg/proto/tron/api"
-	core "github.com/devforth/fiatless/application/backend/pkg/proto/tron/core"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
@@ -143,7 +143,7 @@ func (f adoptionFixture) asRuntime(t *testing.T, node Node, run func(store *Stor
 
 func (f adoptionFixture) cycle(t *testing.T, worker *Worker, cycles int) {
 	t.Helper()
-	for index := 0; index < cycles; index++ {
+	for index := range cycles {
 		if err := worker.ProcessNext(context.Background()); err != nil {
 			t.Fatalf("cycle %d: %v", index, err)
 		}
@@ -418,7 +418,7 @@ func TestATreasuryTheTronNodeCannotReadWaitsWithoutSpendingAnAttempt(t *testing.
 		readErr: errors.New("rpc error: code = Unavailable")}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
 		// More cycles than max_attempts.
-		for cycle := 0; cycle < 12; cycle++ {
+		for cycle := range 12 {
 			err := worker.ProcessNext(context.Background())
 			if err == nil || !strings.Contains(err.Error(), "code = Unavailable") {
 				t.Fatalf("cycle %d = %v, want the node's error", cycle, err)
@@ -446,7 +446,7 @@ func TestATokenTheTronNodeCannotReadHoldsBackOnlyItsOwnPayouts(t *testing.T) {
 	node := &treasuryNode{trx: plentySun, tokens: plentySun,
 		tokenErr: errors.New("Tron constant call failed: REVERT opcode executed")}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		for cycle := 0; cycle < 2; cycle++ {
+		for cycle := range 2 {
 			err := worker.ProcessNext(context.Background())
 			if err == nil || !strings.Contains(err.Error(), "REVERT opcode executed") {
 				t.Fatalf("cycle %d = %v, want the token read's error", cycle, err)
@@ -547,7 +547,7 @@ func TestAPayoutWhoseGateRacedAnotherReplicaIsReleasedByTheFence(t *testing.T) {
 	f := newAdoptionFixture(t)
 	second := f.seedPayout(t, f.assetID, "2.5")
 	const oneFits = nativePayoutSun + treasuryMaximumFeeSun
-	node := &racingNode{treasuryNode: treasuryNode{trx: 2*oneFits - 1}}
+	node := &racingNode{trx: 2*oneFits - 1}
 	replicaNode := &treasuryNode{trx: 2*oneFits - 1}
 	var err error
 	f.asRuntime(t, node, func(store *Store, worker *Worker) {
@@ -605,7 +605,7 @@ func TestTenLostTreasuryRacesSpendNoAttempt(t *testing.T) {
 		if err != nil || replicaA.Lease.WithdrawalID != competitor {
 			t.Fatalf("round %d: replica A claimed %+v, %v; want the competitor", round, replicaA, err)
 		}
-		node := &racingNode{treasuryNode: treasuryNode{trx: reading}}
+		node := &racingNode{trx: reading}
 		node.race = func() {
 			if _, err := store.PrepareSignedTransaction(ctx, replicaA.Lease, f.signer, SigningRequest{
 				Reference: ReferenceBlock{Number: 7, ID: make([]byte, 32)}, ExpirationAfter: time.Minute,

@@ -112,7 +112,7 @@ func (h *Handler) Register(router *routes.Router) {
 }
 
 func (h *Handler) ListNetworks(w http.ResponseWriter, r *http.Request) error {
-	return listPage(h, w, r,
+	return listPage(w, r,
 		func(ctx context.Context, cursor *repositories.PageCursor, limit int) ([]repositories.ExternalNetworkRecord, error) {
 			return h.store.ListNetworks(ctx, repositories.NetworkListQuery{Cursor: cursor, Limit: limit})
 		},
@@ -696,7 +696,6 @@ func getByID[R, P any](
 }
 
 func listPage[R, P any](
-	h *Handler,
 	w http.ResponseWriter,
 	r *http.Request,
 	load func(ctx context.Context, cursor *repositories.PageCursor, limit int) ([]R, error),

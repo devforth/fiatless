@@ -165,7 +165,7 @@ func TestCanonicalEVMOutboundLifecycleFromAuthenticatedCommandThroughSettlement(
 	if err != nil {
 		t.Fatalf("construct outbound lifecycle canonical writer: %v", err)
 	}
-	scanner, err := scan.NewScanner[chainevm.Observation](fixture.db, scan.Envelopes[chainevm.Observation](source), decoder, writer, scan.Config{
+	scanner, err := scan.NewScanner(fixture.db, scan.Envelopes(source), decoder, writer, scan.Config{
 		Stream:       chainevm.Stream,
 		BlockchainID: fixture.blockchainID, AllowlistRevision: outboundLifecycleRevision,
 		Owner: "outbound-lifecycle-scanner", Provider: "test:node-rpc",
@@ -241,10 +241,10 @@ func seedOutboundLifecycleFixture(t *testing.T) preparationFixture {
 		Symbol: "OLETH", Network: models.BlockchainNetwork("EVM"),
 	})
 	nativeAssetID := uuid.New()
-	manifest := datatypes.JSON([]byte(fmt.Sprintf(
+	manifest := datatypes.JSON(fmt.Appendf(nil,
 		`[{"asset_id":"%s","asset_key":"native","standard":"native","amount_model":"atomic_integer","decimals":18,"identity":{"kind":"native"}}]`,
 		nativeAssetID,
-	)))
+	))
 	createModel(t, db, &models.AssetAllowlistRevision{
 		BlockchainID: blockchainID, Revision: outboundLifecycleRevision,
 		Manifest: manifest, ContentHash: "sha256:outbound-lifecycle-" + blockchainID.String(),
@@ -274,7 +274,7 @@ func seedOutboundLifecycleFixture(t *testing.T) preparationFixture {
 	policyID := uuid.New()
 	createModel(t, db, &models.ConfirmationPolicy{
 		ID: policyID, BlockchainID: blockchainID, Version: 1,
-		RequiredConfirmationCount: outboundLifecycleInt64(outboundLifecycleRequired),
+		RequiredConfirmationCount: new(outboundLifecycleRequired),
 		CreatedBy:                 "outbound-lifecycle-test", ChangeReason: "deterministic two-block test policy",
 		ActivatedAt: now.Add(-time.Minute), CreatedAt: createdAt,
 	})
@@ -287,10 +287,8 @@ func seedOutboundLifecycleFixture(t *testing.T) preparationFixture {
 		t.Fatalf("construct outbound lifecycle store: %v", err)
 	}
 	return preparationFixture{
-		storeFixture: storeFixture{
-			db: db, store: store, blockchainID: blockchainID, nativeAssetID: nativeAssetID,
-			runtimeActive: now.Add(-time.Minute), signerActive: now.Add(-time.Minute),
-		},
+		db: db, store: store, blockchainID: blockchainID, nativeAssetID: nativeAssetID,
+		runtimeActive: now.Add(-time.Minute), signerActive: now.Add(-time.Minute),
 		signerAddress: signerAddress,
 	}
 }
@@ -538,5 +536,3 @@ func assertOutboundLifecycleReplay(
 		t.Fatal("the confirmed EVM withdrawal event does not carry its amount and asset")
 	}
 }
-
-func outboundLifecycleInt64(value int64) *int64 { return &value }

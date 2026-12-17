@@ -9,10 +9,10 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	evmprovisioning "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/provisioning"
 	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
@@ -26,8 +26,8 @@ func TestMainnetComposesTheLaunchMoneyLanes(t *testing.T) {
 	t.Run("ethereum and bsc", func(t *testing.T) {
 		owner := testutil.NewPostgresDB(t)
 		seedBuiltinBindingNetworks(t, owner)
-		ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
-		bsc := constants.GetBSCBlockchainID(models.BSCMainnet)
+		ethereum := chainids.GetEthereumBlockchainID(models.EthereumMainnet)
+		bsc := chainids.GetBSCBlockchainID(models.BSCMainnet)
 		chainIDs := map[uuid.UUID]int64{ethereum: 1, bsc: 56}
 		auditMainnetEVM(t, owner, chainIDs)
 		for networkID := range chainIDs {
@@ -58,7 +58,7 @@ func TestMainnetComposesTheLaunchMoneyLanes(t *testing.T) {
 	t.Run("ethereum sweeps with no setting", func(t *testing.T) {
 		owner := testutil.NewPostgresDB(t)
 		seedBuiltinBindingNetworks(t, owner)
-		ethereum := constants.GetEthereumBlockchainID(models.EthereumMainnet)
+		ethereum := chainids.GetEthereumBlockchainID(models.EthereumMainnet)
 		auditMainnetEVM(t, owner, map[uuid.UUID]int64{ethereum: 1})
 		chain := loadEVMChain(t, runtimeRoleDB(t, owner), evmCompositionNodeFor(t, 1), map[string]string{
 			"EVM_OUTBOUND_ENABLED": "true",
@@ -76,7 +76,7 @@ func TestMainnetComposesTheLaunchMoneyLanes(t *testing.T) {
 		owner := testutil.NewPostgresDB(t)
 		seedBuiltinBindingNetworks(t, owner)
 		db := runtimeRoleDB(t, owner)
-		networkID := constants.GetTronBlockchainID(models.TronMainnet)
+		networkID := chainids.GetTronBlockchainID(models.TronMainnet)
 		node := startTronCompositionNode(t, tronruntime.MainnetReference)
 		environment := map[string]string{
 			"TRON_SOLIDITY_NODE_ADDRESS": node,

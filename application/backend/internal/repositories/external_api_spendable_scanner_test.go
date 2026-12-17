@@ -3,6 +3,7 @@ package repositories_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -145,7 +146,7 @@ func TestABalanceIsSpendableExactlyWhenItsScannerAdmitsAPayout(t *testing.T) {
 
 	requireAdmits(t, nil)
 	// Each state the scanner writes, and a scanner as many blocks behind as the confirmation count.
-	states := append(testutil.UnhealthyCheckpoints[:len(testutil.UnhealthyCheckpoints):len(testutil.UnhealthyCheckpoints)],
+	states := append(slices.Clip(testutil.UnhealthyCheckpoints),
 		struct{ Name, Set string }{"behind by the confirmation count", `scanner_lag = 1`})
 	for _, network := range networks {
 		for _, state := range states {

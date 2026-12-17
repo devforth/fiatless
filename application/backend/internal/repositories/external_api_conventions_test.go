@@ -24,7 +24,7 @@ func requireFieldError(t *testing.T, what string, err error, field string, class
 // A filter naming nothing is the caller's mistake: refused with the field named, never read as an empty page.
 func TestAnUnknownFilterIsRefusedNamingItsField(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	ctx := context.Background()
 	unknown := uuid.New()
@@ -72,7 +72,7 @@ func TestAnUnknownFilterIsRefusedNamingItsField(t *testing.T) {
 // The create calls name what they could not use: the network a wallet asks for, the asset a payout pays.
 func TestACreateNamesTheReferenceItCannotUse(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	ctx := context.Background()
 
@@ -96,7 +96,7 @@ func TestACreateNamesTheReferenceItCannotUse(t *testing.T) {
 // No value is null, never an empty string.
 func TestAnEmptyExplorerOrLogoIsNull(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", durablePtr(8), ledger.AmountModelAtomicInteger)
+	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	seedCountHead(t, db, fixture.NetworkID, 6)
 	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	ctx := context.Background()

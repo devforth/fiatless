@@ -20,7 +20,6 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
 	"github.com/devforth/fiatless/application/backend/internal/config"
 	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
-	"github.com/devforth/fiatless/application/backend/internal/constants"
 	"github.com/devforth/fiatless/application/backend/internal/db"
 	"github.com/devforth/fiatless/application/backend/internal/migrate"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
@@ -234,8 +233,7 @@ func composeChains(
 		if reporter, ok := chain.(chains.NetworkFailureReporter); ok {
 			for _, err := range reporter.NetworkFailures() {
 				failure := ChainFailure{Chain: chain.Name(), Err: err}
-				var leftOut *chains.NetworkLeftOut
-				if errors.As(err, &leftOut) {
+				if leftOut, ok := errors.AsType[*chains.NetworkLeftOut](err); ok {
 					failure.Networks = []uuid.UUID{leftOut.Network}
 				}
 				failures = append(failures, failure)
@@ -333,8 +331,8 @@ const composedChainsLock = "fiatless:chains.is_active"
 // seeded family nothing ever provisioned (a staged dynamic chain stays the operator's).
 func markComposedChains(ctx context.Context, database *gorm.DB, enabled []chains.Chain) error {
 	composed := chains.EnabledBlockchainIDs(enabled)
-	seeded := make([]uuid.UUID, 0, len(constants.Chains))
-	for _, family := range constants.Chains {
+	seeded := make([]uuid.UUID, 0, len(builtins.Chains))
+	for _, family := range builtins.Chains {
 		seeded = append(seeded, family.ChainID())
 	}
 	err := database.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
