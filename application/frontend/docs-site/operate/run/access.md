@@ -110,8 +110,9 @@ customers). Under Roles you can make others, ticking what each may do. The doors
 install each need their own permission, such as `custom:blockchains.configure` (networks and tokens),
 `custom:withdrawals.approve` (approving payouts), `custom:payout_limits.configure` (the payout limits),
 `custom:treasury.rebind` (starting a network over) and `custom:sessions.manage` (signing accounts out). Roles shows
-what each role holds. Every change of a role, an account or a door is in the Audit log with the person and the
-reason.
+what each role holds. A seeded role you delete (only one no account holds can be) comes back at the next console start
+with its seed permissions; to retire one, empty it. Every change of a role, an account or a door is in the Audit log
+with the person and the reason.
 
 A list of linked records to choose from, a filter's or a form's, shows them only to a role that may list them.
 Networks, coins and chain families also show to a role that holds `custom:reference.read`. So a role that invites or
