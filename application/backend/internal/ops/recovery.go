@@ -479,6 +479,8 @@ var recoveryNetworksSQL = `
 	       COALESCE(string_agg(checkpoint.stream, ', ' ORDER BY checkpoint.stream) FILTER (WHERE NOT COALESCE((` +
 	sqlfrag.HealthyCheckpoint + `
 	           AND tip.block_time >= hold.opened_at + interval '` + recoveryReadMargin + `'
+	           -- By the database clock too: the block times a node names may run ahead of it.
+	           AND clock_timestamp() >= hold.opened_at + interval '` + recoveryReadMargin + `'
 	           AND ` + recoveryExpiryRead() + `), FALSE)), '') AS behind,
 	       EXISTS (SELECT 1 FROM recovery_send_readings AS reading
 	                WHERE reading.hold_id = hold.id AND reading.blockchain_id = blockchain.id) AS read,

@@ -241,8 +241,8 @@ func (s *RPCSource) observeInfos(
 		}
 		if stampedElsewhere(info, header) {
 			return scan.BlockEnvelope[Observation]{}, fmt.Errorf("Tron block %d %s is stamped %d and its info for "+
-				"transaction %s %d: the node answers from another fork; the scanner reads the block again",
-				header.Position, header.Hash, header.BlockTime.UnixMilli(), id, info.GetBlockTimeStamp())
+				"transaction %s %d: %w; the scanner reads the block again",
+				header.Position, header.Hash, header.BlockTime.UnixMilli(), id, info.GetBlockTimeStamp(), ErrAnotherFork)
 		}
 		byTxID[id] = info
 	}

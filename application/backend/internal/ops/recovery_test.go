@@ -231,6 +231,7 @@ func (f *recoveryFixture) scanned(t *testing.T) {
 // as many such blocks as recoveryExpiryBlocks counts.
 func (f *recoveryFixture) scannedThrough(t *testing.T, after string) {
 	t.Helper()
+	testutil.RecoveryPastItsMargin(t, f.db)
 	for namespace, blocks := range recoveryExpiryBlocks {
 		var tips []struct {
 			BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
@@ -1372,13 +1373,17 @@ func TestFailPayoutWaitsUntilTheRecoveryShowsTheOldDatabaseDidNotPayIt(t *testin
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.scalar(t, `
-		SELECT (earlier.completed_at < hold.restored_through AND hold.restored_through <= later.completed_at
-		        AND later.completed_at < hold.opened_at)::text
-		  FROM recovery_holds AS hold, withdrawals AS earlier, withdrawals AS later
-		 WHERE earlier.id = ? AND later.id = ?`, earlier, between); got != "true" {
-		t.Fatalf("premise: one payout failed before the recovery's reach, one inside it before it opened: %s", got)
+	premise := func() {
+		t.Helper()
+		if got := f.scalar(t, `
+			SELECT (earlier.completed_at < hold.restored_through AND hold.restored_through <= later.completed_at
+			        AND later.completed_at < hold.opened_at)::text
+			  FROM recovery_holds AS hold, withdrawals AS earlier, withdrawals AS later
+			 WHERE earlier.id = ? AND later.id = ?`, earlier, between); got != "true" {
+			t.Fatalf("premise: one payout failed before the recovery's reach, one inside it before it opened: %s", got)
+		}
 	}
+	premise()
 	refusedFailPayout(t, fail(unpaid), FailPayoutRecoveryUnsettled,
 		"the scanner of reconciliation resolution test (live:tron:canonical:v1) has not yet read")
 	// What the old database sent after the point: a send by hand first, then the payment of a restored payout.
@@ -1388,6 +1393,14 @@ func TestFailPayoutWaitsUntilTheRecoveryShowsTheOldDatabaseDidNotPayIt(t *testin
 	f.landed(t, betweenHash, recoveryDestination, "6", 1100000, 0)
 	matchIt := "recovery-match-payout -withdrawal " + paid.String() + " -tx " + paidHash
 	refusedFailPayout(t, fail(paid), FailPayoutPaidAfterThePoint, matchIt)
+	// Opened past its first minutes by the database clock, what failed around it moving with it.
+	testutil.MustExec(t, f.db, `UPDATE recovery_holds SET opened_at = opened_at - interval '`+recoveryReadMargin+
+		` 1 second', restored_through = restored_through - interval '`+recoveryReadMargin+` 1 second'`)
+	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `UPDATE withdrawals SET completed_at = completed_at - interval '`+recoveryReadMargin+
+			` 1 second' WHERE id IN (?, ?)`, earlier, between)
+	})
+	premise()
 	f.scanned(t)
 	refusedFailPayout(t, fail(paid), FailPayoutPaidAfterThePoint, matchIt)
 	refusedFailPayout(t, fail(unpaid), FailPayoutRecoveryUnsettled, otherHash, "decide it as recovery-status lists it")
@@ -1870,6 +1883,43 @@ func TestATronAcceptWaitsOnlyThePayoutsMargin(t *testing.T) {
 		return hold, err
 	}); err != nil {
 		t.Fatalf("the Tron accept once its scanner read the first 5 minutes, its family on: %v", err)
+	}
+}
+
+// A node whose block times run ahead names the recovery's first minutes read early: the accept waits for them by the
+// database clock too, naming the scanner it waits on.
+func TestTheAcceptWaitsTheFirstMinutesByTheDatabaseClockToo(t *testing.T) {
+	f := newRecoveryFixture(t)
+	ctx := context.Background()
+	if _, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
+		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SetRecoveryIndexFloor(ctx, f.db, SetRecoveryIndexFloorRequest{
+		BlockchainID: f.network, Index: 3, Operator: "alice", Reason: "nothing issued after the point"}); err != nil {
+		t.Fatal(err)
+	}
+	testutil.MustExec(t, f.db, `
+		UPDATE chain_blocks SET block_time = (SELECT opened_at FROM recovery_holds WHERE accepted_at IS NULL)
+		                                     + interval '10 minutes'
+		 WHERE id IN (SELECT last_block_id FROM chain_sync_checkpoints)`)
+	testutil.MustExec(t, f.db, `
+		UPDATE chain_sync_checkpoints SET last_successful_scan_at = clock_timestamp(),
+		       node_heads_observed_at = clock_timestamp()`)
+	accept := func() error {
+		_, err := asRuntime(t, f.db, func(runtime *gorm.DB) (RecoveryHold, error) {
+			hold, _, err := AcceptRecovery(ctx, runtime, AcceptRecoveryRequest{Operator: "alice", Reason: "read"})
+			return hold, err
+		})
+		return err
+	}
+	if refusal := requireRecoveryRefusal(t, accept(), RecoveryNotSettled); !strings.Contains(refusal.Message,
+		"(live:tron:canonical:v1) has not yet read the blocks of the first 5 minutes") {
+		t.Fatalf("the accept at once after the opening names no scanner behind: %s", refusal.Message)
+	}
+	f.scanned(t)
+	if err := accept(); err != nil {
+		t.Fatalf("the accept once the first minutes passed by the database clock: %v", err)
 	}
 }
 

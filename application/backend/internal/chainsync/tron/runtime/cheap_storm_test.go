@@ -274,8 +274,6 @@ func TestACheapBlockPastWhatOneReadHoldsIsReadOverReadsThatEachAdvance(t *testin
 type virtualClock struct{ now, deadline time.Time }
 
 func (c *virtualClock) wait(_ context.Context, d time.Duration) error {
-	// A real timer fires late: on time to the nanosecond, the pacer's day can land a hair under a call's cost.
-	d += 100 * time.Microsecond
 	if !c.deadline.IsZero() && c.now.Add(d).After(c.deadline) {
 		c.now = c.deadline
 		return context.DeadlineExceeded

@@ -139,6 +139,19 @@ recreate the `api`; otherwise wait the outage out.
 usually the node at `TRON_NODE_ADDRESS`:
 that spends attempts, and a wallet whose node cannot serve its range ends
 `failed` for a decision.
+Where the live scanner waits on a Tron node, a history read waits too and
+spends no attempt, under the scanner's reason with `history_` in front:
+`history_tron_node_logs_behind`, `history_tron_node_logs_unmatched`,
+`history_tron_node_logs_too_many` and `history_tron_node_logs_unconfigured`
+on a plan that serves only cheap reads
+([Small plans](../connect/tron.md#small-plans)), and
+`history_tron_node_plan_limited` as the plan turns cheap. So does
+`history_tron_another_fork`, a node answering a transaction's outcome from
+another block at its height. Most clear by themselves; a block of more than
+10,000 transfers of listed tokens, or a provider that refuses
+`eth_getBlockByNumber`, waits until the plan or the provider changes, and a
+missing JSON-RPC address until `TRON_NODE_HTTP_URL` is set and the `api`
+recreated.
 
 `history_block_not_canonical` is a history page that read a block the live
 scanner does not hold: a block a reorg replaced, or a height the scanner has

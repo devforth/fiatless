@@ -17,6 +17,7 @@ import (
 // A block the scanner read, holding nothing of ours, mined this long after the recovery opened.
 func (f *outboundFixture) quietBlock(t *testing.T, position int64, afterOpening string) {
 	t.Helper()
+	testutil.RecoveryPastItsMargin(t, f.db)
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
 		SELECT ?, ?, ?, ?, ?, hold.opened_at + ?::interval, 'canonical' FROM recovery_holds AS hold WHERE hold.accepted_at IS NULL`,
@@ -104,6 +105,37 @@ func TestTheRecoveryMempoolReadingRunsOnAQuietNetwork(t *testing.T) {
 				t.Fatalf("recovery-status still waits for the reading:\n%s", status)
 			}
 		})
+	}
+}
+
+// A miner may stamp a block ahead of the database clock: one stamped past the recovery's first minutes a moment after
+// the opening makes the reading due only once the database clock has passed them too.
+func TestTheRecoveryMempoolReadingWaitsTheFirstMinutesByTheDatabaseClockToo(t *testing.T) {
+	f := newOutboundFixture(t)
+	f.treasuryCoins(t, 3)
+	f.treasuryWalk(t, "completed")
+	if _, err := ops.BeginRecovery(context.Background(), f.db, ops.BeginRecoveryRequest{
+		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
+		t.Fatal(err)
+	}
+	f.ingest(t)
+	mustExec(t, f.db, `UPDATE chain_blocks SET block_time = now() - interval '1 hour' WHERE blockchain_id = ?`,
+		f.blockchainID)
+	mustExec(t, f.db, `
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		SELECT ?, ?, 6, ?, ?, hold.opened_at + interval '10 minutes', 'canonical'
+		  FROM recovery_holds AS hold WHERE hold.accepted_at IS NULL`,
+		uuid.New(), f.blockchainID, fmt.Sprintf("%062x%02x", 0xb7, 6), strings.Repeat("b8", 32))
+	node := &mempoolNode{}
+	if spender, err := f.readAsRuntime(t, node, nil); err != nil || spender != "" || node.asked != 0 ||
+		f.readings(t) != "0" {
+		t.Fatalf("a block stamped ten minutes past an opening just made: %q (%v) after %d coins, %s readings", spender,
+			err, node.asked, f.readings(t))
+	}
+	testutil.RecoveryPastItsMargin(t, f.db)
+	if spender, err := f.readAsRuntime(t, node, nil); err != nil || spender != "" || f.readings(t) != "1" {
+		t.Fatalf("past the first minutes by the database clock too: %q (%v) after %d coins, %s readings", spender, err,
+			node.asked, f.readings(t))
 	}
 }
 

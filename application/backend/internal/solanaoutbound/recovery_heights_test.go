@@ -16,6 +16,7 @@ import (
 // as a cluster that makes blocks again does; the newest is its checkpoint's tip.
 func (f *fixture) scannedAfterTheMargin(t *testing.T, blocks int) {
 	t.Helper()
+	testutil.RecoveryPastItsMargin(t, f.db)
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status,
 		                          metadata)

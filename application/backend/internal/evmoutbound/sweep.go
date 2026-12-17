@@ -33,9 +33,7 @@ const (
 )
 
 // The ledger's native account can still hold the sweep's fee ceiling: else it waits unclaimed.
-var sweepFeeHoldable = ` AND COALESCE((SELECT holdable.atomic FROM (` +
-	sqlfrag.NativeHoldable("account.blockchain_id = withdrawal.blockchain_id") +
-	`) AS holdable), 0) >= withdrawal.max_fee_atomic`
+var sweepFeeHoldable = ` AND ` + sqlfrag.NativeHoldableOf("withdrawal.blockchain_id") + ` >= withdrawal.max_fee_atomic`
 
 // A due sweep, with what its source is read at: the canonical confirmed block, and the source's nonce state.
 type dueSweep struct {

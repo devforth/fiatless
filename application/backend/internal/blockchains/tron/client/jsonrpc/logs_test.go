@@ -131,6 +131,37 @@ func TestAnAnswerListingMoreLogsThanJavaTronIsRefusedBeforeItDecodes(t *testing.
 	}
 }
 
+// A TVM log carries at most four topics: a log listing a fifth is refused before the rest decode, and null is none.
+func TestALogListingMoreTopicsThanTheTVMEmitsIsRefused(t *testing.T) {
+	topic := `"` + transferTopic + `"`
+	for _, test := range []struct {
+		name, topics string
+		decoded      int
+	}{
+		{"four topics", "[" + strings.Repeat(topic+",", 3) + topic + "]", 4},
+		{"no topics", "null", 0},
+		{"five topics", "[" + strings.Repeat(topic+",", 4) + topic + "]", -1},
+		{"a million empty topics", "[" + strings.Repeat(`"",`, 1<<20) + `""]`, -1},
+	} {
+		body := `{"jsonrpc":"2.0","id":1,"result":[{"address":"0xa614f803b6fd780986a42c78ec9c7f77e6ded13c","topics":` +
+			test.topics + `,"blockNumber":"0x1"}]}`
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(body))
+		}))
+		logs, err := NewClient(server.URL, "", "", nil).Logs(context.Background(), 1, 1, nil, transferTopic)
+		server.Close()
+		if test.decoded < 0 {
+			if err == nil || !errors.Is(err, httpclient.ErrTooManyRows) || logs != nil {
+				t.Errorf("%s read as %d logs, %v", test.name, len(logs), err)
+			}
+			continue
+		}
+		if err != nil || len(logs) != 1 || len(logs[0].Topics) != test.decoded {
+			t.Errorf("%s read as %+v, %v", test.name, logs, err)
+		}
+	}
+}
+
 // A gzip answer would be inflated before any ceiling: the client asks for none, so one sent anyway is not JSON-RPC.
 func TestTheClientAsksForAnAnswerUncompressed(t *testing.T) {
 	plain := []byte(`{"jsonrpc":"2.0","id":1,"result":[` + strings.TrimSuffix(strings.Repeat("{},", 1<<20/3), ",") + `]}`)
@@ -236,6 +267,56 @@ func TestARefusalAnsweredWithStatus200ReachesThePacer(t *testing.T) {
 			t.Errorf("the call after the refusal was not held: %v", held)
 		}
 		cancel()
+	}
+}
+
+// A provider's page or message may echo the node's URL and the key in it: a refusal names what the pacer reads, in its
+// own words, and nothing of the node's.
+func TestARefusalNeverEchoesTheNodesWords(t *testing.T) {
+	words := "SECRETKEY: The user exceeds the frequency limit(500), and the query server is suspended for 30 s"
+	for _, test := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"a 429", http.StatusTooManyRequests, words + " /jsonrpc/SECRETKEY"},
+		{"a 200 refusal", http.StatusOK, `{"Error":"` + words + `"}`},
+		{"a JSON-RPC error", http.StatusOK, `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"` + words +
+			`","data":"SECRETKEY daily"}}`},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(test.status)
+			_, _ = w.Write([]byte(test.body))
+		}))
+		_, err := NewClient(server.URL, "", "", nil).Head(context.Background())
+		server.Close()
+		refusal, ok := credits.ParseRefusal(err)
+		if err == nil || strings.Contains(err.Error(), "SECRETKEY") || !ok ||
+			refusal != (credits.Refusal{Limit: 500, Suspended: 30 * time.Second}) {
+			t.Errorf("%s read as %v (%+v)", test.name, err, refusal)
+		}
+	}
+	// Only as much is read as always was: a limit or a spent day past the cut is never believed.
+	filler := strings.Repeat("x", 1024)
+	for _, test := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"a 503 page", http.StatusServiceUnavailable, filler + " daily"},
+		{"a 200 refusal", http.StatusOK, `{"Error":"` + filler[:512] + ` daily"}`},
+		{"a JSON-RPC error", http.StatusOK, `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"` + filler[:512] +
+			` frequency limit(300)"}}`},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(test.status)
+			_, _ = w.Write([]byte(test.body))
+		}))
+		_, err := NewClient(server.URL, "", "", nil).Head(context.Background())
+		server.Close()
+		if refusal, ok := credits.ParseRefusal(err); err == nil || ok {
+			t.Errorf("%s past the cut read as %v (%+v)", test.name, err, refusal)
+		}
 	}
 }
 

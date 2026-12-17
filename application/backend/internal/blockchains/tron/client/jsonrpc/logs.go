@@ -20,6 +20,8 @@ const (
 	// java-tron answers at most 10,000 logs (LogBlockQuery.MAX_RESULT), each well under a kilobyte.
 	maxLogs          = 10_000
 	maxResponseBytes = 32 << 20
+	// A TVM log carries at most four topics (LOG0 to LOG4).
+	maxTopics = 4
 	// java-tron's code for a query matching more than maxLogs (JsonRpcTooManyResultException).
 	tooManyResultsCode = -32005
 )
@@ -34,13 +36,27 @@ var ErrNoResult = errors.New("answered no result")
 
 type Log struct {
 	// 20 bytes, 0x-prefixed, as java-tron spells a log's emitter.
-	Address         string   `json:"address"`
-	Topics          []string `json:"topics"`
-	Data            string   `json:"data"`
-	BlockNumber     string   `json:"blockNumber"`
-	BlockHash       string   `json:"blockHash"`
-	TransactionHash string   `json:"transactionHash"`
-	Removed         bool     `json:"removed"`
+	Address         string    `json:"address"`
+	Topics          topicList `json:"topics"`
+	Data            string    `json:"data"`
+	BlockNumber     string    `json:"blockNumber"`
+	BlockHash       string    `json:"blockHash"`
+	TransactionHash string    `json:"transactionHash"`
+	Removed         bool      `json:"removed"`
+}
+
+// Refused past maxTopics before the rest decode: one row of empty topics would otherwise decode into gigabytes.
+type topicList []string
+
+func (list *topicList) UnmarshalJSON(data []byte) error {
+	// As a plain slice decodes null.
+	if string(data) == "null" {
+		*list = nil
+		return nil
+	}
+	topics, err := httpclient.DecodeRows[string](data, maxTopics)
+	*list = topics
+	return err
 }
 
 // Number is the log's block number; an answer that spells none is refused by its reader.
@@ -152,8 +168,7 @@ func (c *Client) post(ctx context.Context, method string, body []byte) (json.Raw
 		return nil, fmt.Errorf("Tron JSON-RPC %s: %w", method, err)
 	}
 	if response.StatusCode != http.StatusOK {
-		// The refusal's own words name the plan's limit; a key never rides in the body.
-		return nil, fmt.Errorf("Tron JSON-RPC %s: HTTP %d: %.1024s", method, response.StatusCode, raw)
+		return nil, fmt.Errorf("Tron JSON-RPC %s: HTTP %d%s", method, response.StatusCode, refusal(1024, raw))
 	}
 	var answer struct {
 		Result json.RawMessage `json:"result"`
@@ -170,16 +185,26 @@ func (c *Client) post(ctx context.Context, method string, body []byte) (json.Raw
 			if json.Unmarshal(answer.Error, &words) != nil {
 				return nil, fmt.Errorf("Tron JSON-RPC %s answered no JSON-RPC reply: %w", method, err)
 			}
-			return nil, fmt.Errorf("Tron JSON-RPC %s: %.512s", method, words)
+			return nil, fmt.Errorf("Tron JSON-RPC %s: refused%s", method, refusal(512, words))
 		}
 		if refused.Code == tooManyResultsCode {
-			return nil, fmt.Errorf("Tron JSON-RPC %s: %w: %d %.512s", method, ErrTooManyResults, refused.Code,
-				refused.Message)
+			return nil, fmt.Errorf("Tron JSON-RPC %s: %w: %d%s", method, ErrTooManyResults, refused.Code,
+				refusal(512, refused.Message))
 		}
-		return nil, fmt.Errorf("Tron JSON-RPC %s: %d %.512s", method, refused.Code, refused.Message)
+		return nil, fmt.Errorf("Tron JSON-RPC %s: %d%s", method, refused.Code, refusal(512, refused.Message))
 	}
 	if len(answer.Result) == 0 || string(answer.Result) == "null" {
 		return nil, fmt.Errorf("Tron JSON-RPC %s %w", method, ErrNoResult)
 	}
 	return answer.Result, nil
+}
+
+// What the pacer reads in a refusal's first runes, in its own words: a provider's page or message may echo the node's
+// URL and the key in it.
+func refusal(runes int, words any) string {
+	read, _ := credits.ParseRefusal(fmt.Errorf("%.*s", runes, words))
+	if said := read.Words(); said != "" {
+		return ": " + said
+	}
+	return ""
 }

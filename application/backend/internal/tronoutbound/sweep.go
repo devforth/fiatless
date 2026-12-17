@@ -53,9 +53,7 @@ func NewSweepWorker(store *Store, node Node, keys *DepositKeys, config WorkerCon
 // until the ledger's native account can hold its fee: unclaimed, so neither wait spends an attempt.
 var sweepClaimable = `
 	AND ` + outbound.ToppedUp("candidate") + `
-	AND candidate.max_fee_atomic <= COALESCE((
-	     SELECT sum(holdable.atomic) FROM (` +
-	sqlfrag.NativeHoldable("account.blockchain_id = candidate.blockchain_id") + `) AS holdable), 0)`
+	AND candidate.max_fee_atomic <= ` + sqlfrag.NativeHoldableOf("candidate.blockchain_id")
 
 func (w *SweepWorker) ProcessNext(ctx context.Context) error {
 	if w == nil || ctx == nil {

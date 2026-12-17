@@ -95,7 +95,8 @@ func (p feePayer) heldBackReason() string {
 	         WHEN %d::numeric - %d - %d - %s - %s < 0 THEN '%s'
 	       END`,
 		candidateAssetIn(p.unusable), treasuryAccountBlockCode, candidateAssetIn(p.unread), nodeNotReadyCode,
-		p.Lamports, p.RentExemptLamports, p.fee, rent, HeldLamports("candidate.blockchain_id"), treasuryHeldBackCode)
+		p.Lamports, p.RentExemptLamports, p.fee, rent, "(1000000000 * "+solHolds.Held("candidate.blockchain_id")+")",
+		treasuryHeldBackCode)
 }
 
 type DepositKeyResolver interface {

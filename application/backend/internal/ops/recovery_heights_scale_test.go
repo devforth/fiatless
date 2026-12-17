@@ -45,6 +45,11 @@ func TestTheSolanaHeightRuleReadsOnlyTheNewestBlocksOnAnyStatistics(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	testutil.RecoveryPastItsMargin(t, db)
+	if err := db.Raw(`SELECT opened_at FROM recovery_holds WHERE id = ?`, begun.Hold.ID).Row().
+		Scan(&begun.Hold.OpenedAt); err != nil {
+		t.Fatal(err)
+	}
 	// Statistics from before the blocks: the fixture analyzed, nothing since.
 	testutil.MustExec(t, db, `ANALYZE`)
 	testutil.MustExec(t, db, `ALTER TABLE chain_blocks SET (autovacuum_enabled = false)`)

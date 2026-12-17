@@ -390,7 +390,9 @@ statistics as the schema owner
    one address at an index and keep one counter, so a floor on one is the
    floor of each, and `n` is the highest index any of them handed out.
 4. **`recovery-accept`.** It refuses, naming what is left, until every scanner
-   has read the blocks of the first 5 minutes after the recovery opened, past
+   has read the blocks of the first 5 minutes after the recovery opened, and
+   the database's clock has passed them too (a node's block times may run
+   ahead of it), past
    a Tron payout's validity window of 60 seconds: every scanner of a chain
    family that is on, and of a network that holds a payout not yet final
    whatever its family's state, where at least one must run. A Solana

@@ -137,7 +137,7 @@ func TestAnInfoStampedByAnotherBlockAtItsHeightIsRefused(t *testing.T) {
 		}},
 	} {
 		read.node.infos[7] = []*core.TransactionInfo{theirs}
-		if _, err := read.block(); err == nil || !strings.Contains(err.Error(), "another fork") {
+		if _, err := read.block(); !errors.Is(err, ErrAnotherFork) {
 			t.Fatalf("%s of the other block's info = %v", name, err)
 		}
 		for _, info := range []*core.TransactionInfo{own, successInfo(0x31, 266_000)} {

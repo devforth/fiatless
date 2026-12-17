@@ -6,8 +6,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -127,6 +129,21 @@ func ParseRefusal(err error) (Refusal, bool) {
 	}
 	refusal.Daily = dailyPattern.MatchString(text)
 	return refusal, refusal.Limit > 0 || refusal.Daily
+}
+
+// Words writes r as ParseRefusal reads it back, so a refusal is passed on without the provider's own text.
+func (r Refusal) Words() string {
+	var words []string
+	if r.Limit > 0 {
+		words = append(words, fmt.Sprintf("frequency limit(%d)", r.Limit))
+	}
+	if r.Daily {
+		words = append(words, "daily")
+	}
+	if r.Suspended > 0 {
+		words = append(words, fmt.Sprintf("suspended for %d s", r.Suspended/time.Second))
+	}
+	return strings.Join(words, ", ")
 }
 
 // Settles the plan: true when the refusal of a call costing cost shows the plan cannot serve it. A limit at or above
@@ -290,7 +307,8 @@ func (p *Pacer) delayLocked(now time.Time, cost, leave int, probe, reserve, chec
 			rate = depositRate
 		}
 		if need := float64(cost + leave); *tokens < need {
-			return time.Duration((need - *tokens) / rate * float64(time.Second))
+			// Rounded up: a wait truncated to 0 ns would send the call untaken and uncounted.
+			return time.Duration(math.Ceil((need - *tokens) / rate * float64(time.Second)))
 		}
 		*tokens -= float64(cost)
 	}

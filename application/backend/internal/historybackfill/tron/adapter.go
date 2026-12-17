@@ -383,6 +383,17 @@ func advanceCursor(state cursor, page DiscoveryPage, contracts, pageSize int) (c
 	return state, state.AssetIndex >= contracts, nil
 }
 
+// The live scanner's named waits a history read can reach, by the code it waits under: each clears without the job, so
+// none spends an attempt.
+var nodeWaits = map[string]string{
+	chaintron.ContractUnreadable:   "history_tron_contract_unreadable",
+	chaintron.NodePlanLimited:      "history_tron_node_plan_limited",
+	chaintron.NodeLogsUnconfigured: "history_tron_node_logs_unconfigured",
+	chaintron.NodeLogsUnmatched:    "history_tron_node_logs_unmatched",
+	chaintron.NodeLogsBehind:       "history_tron_node_logs_behind",
+	chaintron.NodeLogsTooMany:      "history_tron_node_logs_too_many",
+}
+
 func (a *Adapter) importBlocks(
 	ctx context.Context, job historybackfill.Job, positions []int64,
 ) ([]canonical.Transaction, []canonical.BlockReference, error) {
@@ -406,9 +417,12 @@ func (a *Adapter) importBlocks(
 
 		envelope, err := a.blocks.Block(ctx, uint64(position)) //nolint:gosec // G115: the page kept positions >= 0
 		var unreadable *scan.ReadFailure
-		if errors.As(err, &unreadable) && unreadable.Reason == chaintron.ContractUnreadable {
+		if errors.As(err, &unreadable) && nodeWaits[unreadable.Reason] != "" {
 			// Waits as the live scanner does: spent attempts would leave the job failed after the operator's pass.
-			return nil, nil, historybackfill.BackPressure("history_tron_contract_unreadable", err)
+			return nil, nil, historybackfill.BackPressure(nodeWaits[unreadable.Reason], err)
+		}
+		if errors.Is(err, chaintron.ErrAnotherFork) {
+			return nil, nil, historybackfill.BackPressure("history_tron_another_fork", err)
 		}
 		if errors.As(err, &unreadable) && unreadable.Reason == chaintron.NodeResponseTooLarge {
 			// The same block is read again on every attempt, so none would pass.

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
+
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -28,6 +30,21 @@ func OpenRecoveryHold(t *testing.T, db *gorm.DB) (accept func()) {
 			accepted, hold.String())
 		MustExec(t, db, `UPDATE recovery_holds SET accepted_at = clock_timestamp() WHERE id = ?`, hold)
 	}
+}
+
+// RecoveryPastItsMargin moves the open recovery's opening back past its first minutes by the database clock, which the
+// accept waits for as well as the blocks; every block moves with it, so none made before it counts as made after.
+func RecoveryPastItsMargin(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	MustExec(t, db, `
+		WITH shift AS MATERIALIZED (
+		     SELECT hold.opened_at - (clock_timestamp() - interval '`+sqlfrag.RecoveryReadMargin+`' - interval '1 second')
+		            AS back
+		       FROM recovery_holds AS hold WHERE hold.accepted_at IS NULL),
+		opening AS (UPDATE recovery_holds AS hold SET opened_at = hold.opened_at - shift.back FROM shift
+		             WHERE hold.accepted_at IS NULL AND shift.back > interval '0')
+		UPDATE chain_blocks AS block SET block_time = block.block_time - shift.back FROM shift
+		 WHERE shift.back > interval '0'`)
 }
 
 // Dump copies db as it stands, as a dump taken now would; restore builds a new database from that copy, as restoring

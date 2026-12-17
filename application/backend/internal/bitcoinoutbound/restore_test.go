@@ -77,6 +77,7 @@ func (f *outboundFixture) runtime(t *testing.T, door func(*gorm.DB) error) error
 // The recovery's first minutes are behind the scanner and the UTXO ingester: every block was made after them.
 func (f *outboundFixture) pastTheRecoveryWindow(t *testing.T) {
 	t.Helper()
+	testutil.RecoveryPastItsMargin(t, f.db)
 	mustExec(t, f.db, `UPDATE chain_blocks SET block_time = (SELECT opened_at FROM recovery_holds WHERE accepted_at IS NULL)
 		+ interval '5 minutes 1 second' WHERE blockchain_id = ?`, f.blockchainID)
 	mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET last_successful_scan_at = clock_timestamp(),

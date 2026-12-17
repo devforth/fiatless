@@ -17,6 +17,7 @@ import (
 // does; the newest is its checkpoint's tip.
 func (f *fixture) scannedAfterTheMargin(t *testing.T, ledgers int) {
 	t.Helper()
+	testutil.RecoveryPastItsMargin(t, f.db)
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
 		SELECT gen_random_uuid(), tip.blockchain_id, tip.position + step,

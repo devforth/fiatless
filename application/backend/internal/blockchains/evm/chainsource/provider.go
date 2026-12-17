@@ -2,7 +2,6 @@ package chainsource
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -12,7 +11,43 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 )
 
-const maxCatalogResponseBytes = 32 << 20
+// chainid.network lists about 3,000 networks in 1.3 MB, of at most tens of RPCs and explorers each: past these an answer
+// is refused before the rest decode, since a body of empty values decodes into some forty times its size.
+const (
+	maxCatalogResponseBytes = 8 << 20
+	maxCatalogChains        = 20_000
+	maxCatalogEntries       = 1_000
+)
+
+// A network's list, refused past maxCatalogEntries before the rest decode.
+type catalogList[T any] []T
+
+func (list *catalogList[T]) UnmarshalJSON(data []byte) error {
+	// As a plain slice decodes null.
+	if string(data) == "null" {
+		*list = nil
+		return nil
+	}
+	rows, err := httpclient.DecodeRows[T](data, maxCatalogEntries)
+	*list = rows
+	return err
+}
+
+type catalogChain struct {
+	Name           string `json:"name"`
+	Chain          string `json:"chain"`
+	ChainID        int64  `json:"chainId"`
+	NativeCurrency struct {
+		Name     string `json:"name"`
+		Symbol   string `json:"symbol"`
+		Decimals int    `json:"decimals"`
+	} `json:"nativeCurrency"`
+	Slip44    uint32              `json:"slip44"`
+	RPC       catalogList[string] `json:"rpc"`
+	Explorers catalogList[struct {
+		URL string `json:"url"`
+	}] `json:"explorers"`
+}
 
 type EVMRPC struct {
 	URL       string   `json:"url"`
@@ -36,13 +71,14 @@ type EVMChain struct {
 }
 
 type ChainIDNetworkProvider struct {
+	url        string
 	cache      []EVMChain
 	lastUpdate time.Time
 	mu         sync.RWMutex
 }
 
 func NewChainIDNetworkProvider() *ChainIDNetworkProvider {
-	return &ChainIDNetworkProvider{}
+	return &ChainIDNetworkProvider{url: "https://chainid.network/chains.json"}
 }
 
 func (p *ChainIDNetworkProvider) GetAvailableChains(ctx context.Context) ([]EVMChain, error) {
@@ -60,7 +96,7 @@ func (p *ChainIDNetworkProvider) GetAvailableChains(ctx context.Context) ([]EVMC
 		return p.cache, nil
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://chainid.network/chains.json", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.url, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -80,23 +116,8 @@ func (p *ChainIDNetworkProvider) GetAvailableChains(ctx context.Context) ([]EVMC
 		return nil, err
 	}
 
-	var rawChains []struct {
-		Name           string `json:"name"`
-		Chain          string `json:"chain"`
-		ChainID        int64  `json:"chainId"`
-		NativeCurrency struct {
-			Name     string `json:"name"`
-			Symbol   string `json:"symbol"`
-			Decimals int    `json:"decimals"`
-		} `json:"nativeCurrency"`
-		Slip44    uint32   `json:"slip44"`
-		RPC       []string `json:"rpc"`
-		Explorers []struct {
-			URL string `json:"url"`
-		} `json:"explorers"`
-	}
-
-	if err := json.Unmarshal(bodyBytes, &rawChains); err != nil {
+	rawChains, err := httpclient.DecodeRows[catalogChain](bodyBytes, maxCatalogChains)
+	if err != nil {
 		return nil, err
 	}
 

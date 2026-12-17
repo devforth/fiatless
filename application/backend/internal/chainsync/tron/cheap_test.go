@@ -147,7 +147,7 @@ func TestAnInfoFromAnotherBlockIsRefused(t *testing.T) {
 		infos:  map[int64][]*core.TransactionInfo{9: {successInfo(0x31, 0)}},
 	}}
 	_, err := cheapSource(t, rpc, 0x22).History().Block(context.Background(), 7)
-	if err == nil || !strings.Contains(err.Error(), "another fork") {
+	if !errors.Is(err, ErrAnotherFork) {
 		t.Fatalf("an info from block 9 for block 7 read as %v", err)
 	}
 	// One the node never executed is an info it does not keep, named at the head.

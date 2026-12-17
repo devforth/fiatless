@@ -112,3 +112,56 @@ func TestTheEVMGateReadsTheHoldsOncePerStatementWhateverTheQueue(t *testing.T) {
 		t.Fatalf("200 more payouts read %d more holds: the gate reads every hold for each payout it walks", grown)
 	}
 }
+
+// count more sweeps like template, due now, each from an address of its own. Written with the guards off.
+func sweepsLike(t *testing.T, db *gorm.DB, template uuid.UUID, count int) {
+	t.Helper()
+	testutil.WithTriggersDisabled(t, db, "withdrawals", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			INSERT INTO withdrawals (
+				id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address, max_fee_atomic, amount,
+				destination_type, destination_address, fee_policy, status, next_attempt_at, max_attempts, requested_by)
+			SELECT gen_random_uuid(), blockchain_id, chain_asset_id, kind, source_wallet_id,
+			       '0x' || substr(encode(sha256(gen_random_uuid()::text::bytea), 'hex'), 1, 40), max_fee_atomic,
+			       amount, destination_type, destination_address, fee_policy, status, next_attempt_at, max_attempts,
+			       requested_by
+			  FROM withdrawals, generate_series(1, ?) WHERE id = ?`, count, template)
+	})
+}
+
+// The sweep gate reads the ledger's holds once per statement, not once per sweep it walks: the due read behind 220
+// sweeps whose fee the ledger cannot hold reads no more holds than behind 20.
+func TestTheEVMSweepGateReadsTheHoldsOncePerStatementWhateverTheQueue(t *testing.T) {
+	t.Parallel()
+	const holders, small, large = 50, 20, 220
+	f := seedSweepFixture(t)
+	// The fixture funds five ether: no ceiling of six is held.
+	template := f.sweep(t, f.db, f.source(t, 70), f.nativeAssetID, "1", ether("6").String(), nil)
+	sweepsLike(t, f.db, template, small-1)
+	copiesOf(t, f.db, createPreparationWithdrawal(t, f.preparationFixture, f.nativeAssetID, "1.0"), holders,
+		"0.000001")
+	reads := func(queued int) int64 {
+		var read int64
+		_ = f.db.Transaction(func(tx *gorm.DB) error {
+			store, err := NewStore(tx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := holdReads(t, tx)
+			due, err := store.dueSweeps(context.Background(), []uuid.UUID{f.blockchainID}, testReorgDepth)
+			if err != nil || len(due) != 0 {
+				t.Fatalf("behind %d sweeps the ledger cannot hold the fee of, %d due (%v), want none", queued,
+					len(due), err)
+			}
+			read = holdReads(t, tx) - before
+			return errors.New("rolled back")
+		})
+		t.Logf("the due read behind %d sweeps read %d holds", queued, read)
+		return read
+	}
+	behindSmall := reads(small)
+	sweepsLike(t, f.db, template, large-small)
+	if grown := reads(large) - behindSmall; grown >= (large-small)*holders {
+		t.Fatalf("200 more sweeps read %d more holds: the gate reads every hold for each sweep it walks", grown)
+	}
+}

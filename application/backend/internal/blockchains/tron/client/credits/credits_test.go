@@ -96,6 +96,31 @@ func TestANamedSuspensionIsHeldAtMostMaxSuspension(t *testing.T) {
 	}
 }
 
+// A refusal's words read back as the same refusal, so a client can pass on what the pacer reads without the provider's
+// own text.
+func TestARefusalsWordsReadBackAsTheRefusal(t *testing.T) {
+	for _, text := range []string{
+		"frequency limit(500), and the query server is suspended for 30 s",
+		"request credit rate exceeded the allowed_credit(300 credits/s), and the query server is suspended for 5 s",
+		"frequency limit(00500)",
+		"frequency limit(99999999999999999999)",
+		"the daily limit is spent, suspended for 99999999 s",
+		"Daily quota",
+		"suspended for 30 s",
+		"suspended for 0 s, frequency limit(0)",
+		"connection refused",
+	} {
+		want, wantOK := ParseRefusal(errors.New(text))
+		got, ok := ParseRefusal(errors.New(want.Words()))
+		if got != want || ok != wantOK {
+			t.Errorf("%q read %+v (%t), its words %q read %+v (%t)", text, want, wantOK, want.Words(), got, ok)
+		}
+	}
+	if words := (Refusal{}).Words(); words != "" {
+		t.Errorf("no refusal reads as %q", words)
+	}
+}
+
 type fakeClock struct{ now time.Time }
 
 func pacerAt(t *testing.T) (*Pacer, *fakeClock, *[]time.Duration) {
@@ -200,6 +225,32 @@ func TestPayoutsReadOnAfterDepositsSpentTheirDay(t *testing.T) {
 	// At the deposit side's rate, 255 credits take about 8.8 s of the day to come back.
 	if waited := clock.now.Sub(before); waited < 5*time.Second {
 		t.Fatalf("a deposit read went out %s after the deposit side spent its burst", waited)
+	}
+}
+
+// On a clock that wakes exactly when asked, every call waits for its credits and takes them: a wait truncated to 0 ns
+// would send a call untaken and uncounted, and every call after it free.
+func TestACallWokenExactlyOnTimeTakesItsCredits(t *testing.T) {
+	for _, held := range []float64{0, 0.5, 1, 77.7, 254.9999} {
+		pacer, clock, _ := pacerAt(t)
+		pacer.SetPlan(true, 500)
+		pacer.dayTokens, pacer.dayAt = held, clock.now
+		start := clock.now
+		const calls = 20
+		for call := range calls {
+			if err := pacer.Wait(context.Background(), LogsMethod); err != nil {
+				t.Fatal(err)
+			}
+			if sent := pacer.sent; len(sent) == 0 || !sent[len(sent)-1].at.Equal(clock.now) {
+				t.Fatalf("holding %v credits, call %d went out uncounted", held, call+1)
+			}
+		}
+		// The day refills at the deposit side's rate, the balance checks' share being full.
+		least := time.Duration((float64(calls*Cost(LogsMethod)) - held - 1) / depositRate * float64(time.Second))
+		if took := clock.now.Sub(start); took < least {
+			t.Fatalf("holding %v credits, %d calls of %d went out in %s, the day refills them in %s", held, calls,
+				Cost(LogsMethod), took, least)
+		}
 	}
 }
 

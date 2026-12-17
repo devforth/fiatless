@@ -428,13 +428,16 @@ func (s *RPCSource) infoByID(
 	}
 	if info.GetBlockNumber() != int64(header.Position) || stampedElsewhere(info, header) { //nolint:gosec // G115: cheapRange kept the range within int64
 		return nil, fmt.Errorf("Tron node placed transaction %s in block %d stamped %d, and the range read lists it in "+
-			"block %d stamped %d: the node answers from another fork; the scanner reads the block again", txID,
-			info.GetBlockNumber(), info.GetBlockTimeStamp(), header.Position, header.BlockTime.UnixMilli())
+			"block %d stamped %d: %w; the scanner reads the block again", txID,
+			info.GetBlockNumber(), info.GetBlockTimeStamp(), header.Position, header.BlockTime.UnixMilli(), ErrAnotherFork)
 	}
 	trim(info)
 	s.keepInfo(header.Hash, txID, info)
 	return info, nil
 }
+
+// An info from another block at the read block's height: the block is read again.
+var ErrAnotherFork = errors.New("the node answers from another fork")
 
 // java-tron stamps an info with its block's time, which two blocks of one height never share.
 func stampedElsewhere(info *core.TransactionInfo, header scan.BlockHeader) bool {

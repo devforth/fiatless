@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -107,6 +108,70 @@ func TestTheSolanaGateReadsTheHoldsOncePerStatementWhateverTheQueue(t *testing.T
 	f.copies(t, f.withdrawalID, large-small, "")
 	if grown := reads(large) - behindSmall; grown >= (large-small)*holders {
 		t.Fatalf("200 more payouts read %d more holds: the gate reads every hold for each payout it walks", grown)
+	}
+}
+
+// The sweep gate reads the sends' holds once per statement, not once per sweep it walks: the claim and the mark naming
+// why the sweeps wait read no more holds behind 220 sweeps the treasury cannot carry than behind 20.
+func TestTheSolanaSweepGateReadsTheHoldsOncePerStatementWhateverTheQueue(t *testing.T) {
+	t.Parallel()
+	const holders, small, large = 50, 20, 220
+	s := newSweepFixture(t)
+	template := s.sweep(t, s.nativeAssetID, "1", sweepFee)
+	sweepsLike := func(count int) {
+		testutil.WithTriggersDisabled(t, s.db, "withdrawals", func(tx *gorm.DB) {
+			mustExec(t, tx, `
+				INSERT INTO withdrawals (
+					id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address, max_fee_atomic, amount,
+					destination_type, destination_address, fee_policy, status, max_attempts, next_attempt_at,
+					requested_by, created_at, updated_at)
+				SELECT gen_random_uuid(), blockchain_id, chain_asset_id, kind, source_wallet_id,
+				       encode(sha256(gen_random_uuid()::text::bytea), 'hex'), max_fee_atomic, amount, destination_type,
+				       destination_address, fee_policy, status, max_attempts, next_attempt_at, requested_by,
+				       clock_timestamp(), clock_timestamp()
+				  FROM withdrawals, generate_series(1, ?) WHERE id = ?`, count, template)
+		})
+	}
+	sweepsLike(small - 1)
+	s.copies(t, s.seedWithdrawal(t, s.nativeAssetID, destinationPubkey), holders, "0.000001")
+	mustExec(t, s.db, `UPDATE chain_sync_checkpoints SET last_successful_scan_at = clock_timestamp()
+		 WHERE blockchain_id = ?`, s.blockchainID)
+	networks := []uuid.UUID{s.blockchainID}
+	// A treasury holding nothing carries no sweep.
+	payer := feePayer{fee: sweepFee, rent: map[uuid.UUID]int64{}}
+	reads := func(queued int) int64 {
+		var read int64
+		// Rolled back, so each queue is marked from scratch.
+		_ = s.db.Transaction(func(tx *gorm.DB) error {
+			store, err := NewStore(tx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := holdReads(t, tx)
+			if _, err := store.claimSweep(context.Background(), WorkerConfig{
+				Owner: SweepOwner, NetworkIDs: networks, LeaseDuration: time.Minute,
+			}, payer); !errors.Is(err, ErrNoWork) {
+				t.Fatalf("the claim behind %d sweeps the treasury cannot carry = %v, want no work", queued, err)
+			}
+			if err := store.markWaiting(context.Background(), networks, payer.heldBackReason(),
+				outbound.ClaimedKinds("candidate", true)); err != nil {
+				t.Fatalf("mark the sweeps waiting: %v", err)
+			}
+			read = holdReads(t, tx) - before
+			var marked int
+			if err := tx.Raw(`SELECT count(*) FROM withdrawals WHERE kind = 'sweep' AND last_error = ?`,
+				treasuryHeldBackCode).Scan(&marked).Error; err != nil || marked != queued {
+				t.Fatalf("%d of %d sweeps named as waiting on the treasury (%v)", marked, queued, err)
+			}
+			return errors.New("rolled back")
+		})
+		t.Logf("the claim and the mark behind %d sweeps read %d holds", queued, read)
+		return read
+	}
+	behindSmall := reads(small)
+	sweepsLike(large - small)
+	if grown := reads(large) - behindSmall; grown >= (large-small)*holders {
+		t.Fatalf("200 more sweeps read %d more holds: the gate reads every hold for each sweep it walks", grown)
 	}
 }
 

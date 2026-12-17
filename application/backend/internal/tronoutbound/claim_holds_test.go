@@ -116,6 +116,65 @@ func TestTheTronGateReadsTheHoldsOncePerStatementWhateverTheQueue(t *testing.T) 
 	}
 }
 
+// count more sweeps like template, due now, each from an address of its own. Written with the guards off.
+func (f sweepFixture) sweepsLike(t *testing.T, template uuid.UUID, count int) {
+	t.Helper()
+	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
+		mustExec(t, tx, `
+			INSERT INTO withdrawals (
+				id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address, max_fee_atomic, amount,
+				destination_type, destination_address, fee_policy, status, next_attempt_at, max_attempts, requested_by,
+				created_at, updated_at)
+			SELECT gen_random_uuid(), blockchain_id, chain_asset_id, kind, source_wallet_id,
+			       'T' || substr(encode(sha256(gen_random_uuid()::text::bytea), 'hex'), 1, 33), max_fee_atomic, amount,
+			       destination_type, destination_address, fee_policy, status, next_attempt_at, max_attempts,
+			       requested_by, clock_timestamp(), clock_timestamp()
+			  FROM withdrawals, generate_series(1, ?) WHERE id = ?`, count, template)
+	})
+}
+
+// The sweep gate reads the ledger's holds once per statement, not once per sweep it walks: a claim behind 220 sweeps
+// whose fee the ledger cannot hold reads no more holds than behind 20.
+func TestTheTronSweepGateReadsTheHoldsOncePerStatementWhateverTheQueue(t *testing.T) {
+	t.Parallel()
+	const holders, small, large = 50, 20, 220
+	f := newSweepFixture(t)
+	wallet, deposit := f.depositWallet(t, 8)
+	template := f.sweep(t, f.db, sweepRow{asset: f.assetID, wallet: wallet, address: deposit, amount: "4.68",
+		maxFee: nativeSweepCapSun})
+	f.setLedger(t, f.assetID, "0.319999")
+	f.sweepsLike(t, template, small-1)
+	f.inFlight(t, f.withdrawalID, holders)
+	reads := func(queued int) int64 {
+		var read int64
+		_ = f.db.Transaction(func(tx *gorm.DB) error {
+			store, err := NewStore(tx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			worker := f.sweepWorker(t, store, &sweepNode{}, agreeingTronscan{}, ExpirationWindow)
+			before := holdReads(t, tx)
+			if err := worker.ProcessNext(context.Background()); err != nil {
+				t.Fatalf("a sweep cycle behind %d sweeps: %v", queued, err)
+			}
+			read = holdReads(t, tx) - before
+			var claimed int
+			if err := tx.Raw(`SELECT count(*) FROM withdrawals WHERE kind = 'sweep' AND status <> 'queued'`).
+				Scan(&claimed).Error; err != nil || claimed != 0 {
+				t.Fatalf("%d of %d sweeps claimed (%v), want none", claimed, queued, err)
+			}
+			return errors.New("rolled back")
+		})
+		t.Logf("the claim behind %d sweeps read %d holds", queued, read)
+		return read
+	}
+	behindSmall := reads(small)
+	f.sweepsLike(t, template, large-small)
+	if grown := reads(large) - behindSmall; grown >= (large-small)*holders {
+		t.Fatalf("200 more sweeps read %d more holds: the gate reads every hold for each sweep it walks", grown)
+	}
+}
+
 // An active hold of amount for purpose on the asset's account, written with the hold guard off.
 func (f adoptionFixture) hold(t *testing.T, withdrawalID, assetID uuid.UUID, purpose, amount string) {
 	t.Helper()

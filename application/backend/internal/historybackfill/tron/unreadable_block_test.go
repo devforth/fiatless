@@ -3,6 +3,7 @@ package tron
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
@@ -28,5 +29,28 @@ func TestAnUnreadableBlockWaitsWithoutSpendingAnAttempt(t *testing.T) {
 	if _, err := adapter.FetchPage(context.Background(), testJob(t, blockchainID, 1000, nil)); errors.As(err, &safe) &&
 		safe.BackPressure {
 		t.Fatalf("an ordinary read failure waited without spending an attempt: %v", err)
+	}
+}
+
+// The live scanner's waits on a cheap plan's reads, a plan's refusal and an answer from another fork clear by
+// themselves: a history read reaching one waits by name, spending no attempt.
+func TestANodeWaitOfTheLiveScannerSpendsNoHistoryAttempt(t *testing.T) {
+	for code, err := range map[string]error{
+		"history_tron_node_logs_behind":       &scan.ReadFailure{Reason: chaintron.NodeLogsBehind, Err: errors.New("behind")},
+		"history_tron_node_logs_unmatched":    &scan.ReadFailure{Reason: chaintron.NodeLogsUnmatched, Err: errors.New("fork")},
+		"history_tron_node_logs_too_many":     &scan.ReadFailure{Reason: chaintron.NodeLogsTooMany, Err: errors.New("many")},
+		"history_tron_node_logs_unconfigured": &scan.ReadFailure{Reason: chaintron.NodeLogsUnconfigured, Err: errors.New("no url")},
+		"history_tron_node_plan_limited":      &scan.ReadFailure{Reason: chaintron.NodePlanLimited, Err: errors.New("plan")},
+		"history_tron_another_fork": fmt.Errorf("Tron block 900 is stamped 1 and its info for transaction 31 2: %w",
+			chaintron.ErrAnotherFork),
+	} {
+		discovery := &stubDiscovery{trx: map[int][]int64{0: {900}}}
+		adapter, blockchainID := newTestAdapter(t, discovery, &stubBlocks{err: err}, nil)
+		page, fetchErr := adapter.FetchPage(context.Background(), testJob(t, blockchainID, 1000, nil))
+		var safe *historybackfill.SafeError
+		if !errors.As(fetchErr, &safe) || safe.Code != code || !safe.BackPressure || !errors.Is(fetchErr, err) ||
+			page.Done {
+			t.Errorf("page %+v, err %v: want back-pressure %s", page, fetchErr, code)
+		}
 	}
 }

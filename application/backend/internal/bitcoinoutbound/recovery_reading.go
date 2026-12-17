@@ -111,6 +111,8 @@ const recoveryReadingState = `
 	        ORDER BY block.position DESC LIMIT 1) AS scanned
 	 WHERE hold.accepted_at IS NULL
 	   AND scanned.block_time >= hold.opened_at + interval '` + sqlfrag.RecoveryReadMargin + `'
+	   -- By the database clock too: the time a miner stamps may run ahead of it.
+	   AND clock_timestamp() >= hold.opened_at + interval '` + sqlfrag.RecoveryReadMargin + `'
 	   AND NOT EXISTS (
 	       SELECT 1 FROM unnest(ARRAY['detected', 'confirming', 'confirmed']) AS live (state)
 	        CROSS JOIN LATERAL (
