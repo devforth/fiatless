@@ -45,6 +45,23 @@ updates:
         patterns: ["*"]
         update-types: [minor, patch]
 
+  # semantic-release and the plugins release.yml runs.
+  - package-ecosystem: npm
+    directory: /.github/release
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      release-minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      # The plugins and the preset change their formats together with semantic-release's major, so a major moves them
+      # all at once, by hand.
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

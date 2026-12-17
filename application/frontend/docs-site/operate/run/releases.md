@@ -19,7 +19,8 @@ Each release's entry names:
 - **what to do**: before the deploy, after it, and to roll it back. Rolling back past a release that adds migrations
   needs its pre-upgrade dump ([Rollback](../install/deploy.md#rollback)).
 
-Until releases carry version numbers, a release is named by its commit and the schema version it brings.
+A release is named by its version, `vMAJOR.MINOR.PATCH` (a pre-release adds `-rc.N`), its image's tag is that version
+without the `v`, and its entry names the schema version it brings.
 
 ## The first release {#first-release}
 

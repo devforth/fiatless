@@ -1,14 +1,22 @@
 name: Release
 
-# A version tag vMAJOR.MINOR.PATCH publishes the one image on Docker Hub, for linux/amd64 and linux/arm64, each built and
-# started on a runner of its own platform, under the version and, unless the tag names a pre-release, latest; each
-# platform carries its SBOM and provenance, and the published index is attested by this workflow (gh attestation verify).
-# Nothing is published unless every check of the tag's commit passes: CI, Security and Budget. Run by hand, it builds
-# and checks the same and publishes nothing. Publishing needs the repository variable DOCKERHUB_NAMESPACE and the
-# secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN; a tag pushed without them fails at once.
+# A push to main or rc releases when its commits since the last release hold a feat, fix or perf (.releaserc.json);
+# rc's versions are pre-releases, 1.0.0-rc.1 first. A dry run of semantic-release decides it first: a push with nothing
+# to release, or one made before the repository variable DOCKERHUB_NAMESPACE and the release environment's secrets
+# DOCKERHUB_USERNAME and DOCKERHUB_TOKEN are set, runs nothing else and stays green. A release passes CI, Security and
+# Budget on its commit; the image is built for linux/amd64 and linux/arm64, each started and scanned on a runner of its
+# own platform and pushed by digest with its SBOM and provenance; semantic-release tags the commit vMAJOR.MINOR.PATCH and
+# writes its GitHub release; then the image is published under the version and, for the highest release that is no
+# pre-release, latest, and the published index is attested (gh attestation verify). Run by hand, it builds and checks
+# the same and publishes nothing.
+#
+# A run that fails is repaired by re-running it, its failed jobs or all of them: a tag is made once and never moved, a
+# tag with no image on Docker Hub yet is built and published again, and a version on Docker Hub is never moved, so a
+# tag and its image always name the same commit. A run whose branch moved on before its tag tags nothing, and the next
+# run releases its commits.
 on:
   push:
-    tags: ["v*"]
+    branches: [main, rc]
   workflow_dispatch:
 
 permissions:
@@ -20,63 +28,120 @@ concurrency:
 
 jobs:
   plan:
-    name: What this run publishes
+    name: What this run releases
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
+    permissions:
+      # semantic-release checks it may push the tag, in a dry run too.
+      contents: write
     outputs:
-      version: ${{ steps.plan.outputs.version }}
-      publish: ${{ steps.plan.outputs.publish }}
+      tag: ${{ steps.plan.outputs.tag }}
     steps:
-      - name: Name the release, or refuse a tag that cannot publish
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Every commit and tag since the last release.
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: application/frontend/admin-app/.nvmrc
+
+      - name: Install semantic-release
+        run: npm ci --prefix .github/release
+
+      # .github/release/version.mjs names the release's tag in this step's outputs; nothing to release names none.
+      - name: Find the release
         id: plan
         env:
+          GITHUB_TOKEN: ${{ github.token }}
+          NAMESPACE: ${{ vars.DOCKERHUB_NAMESPACE }}
+        run: |
+          set -euo pipefail
+          if [[ $GITHUB_EVENT_NAME != push ]]; then
+            echo "A dry run: the image is built and checked on both platforms, and nothing is published." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          .github/release/node_modules/.bin/semantic-release --dry-run
+          grep -q '^tag=' "$GITHUB_OUTPUT" && exit 0
+          # A re-run of a release that was tagged but never reached Docker Hub publishes it under its tag. Only a tag
+          # semantic-release made carries its note (the dry run fetched them): a tag made by hand publishes nothing.
+          tag=$(git tag --points-at HEAD --list 'v*' | head -n 1)
+          status=
+          if [[ -n $tag ]] && git notes --ref "semantic-release-$tag" show "$tag" > /dev/null 2>&1; then
+            status=$(curl -sS -o /dev/null -w '%{http_code}' \
+              "https://hub.docker.com/v2/namespaces/$NAMESPACE/repositories/fiatless/tags/${tag#v}")
+          fi
+          case $status in
+            404)
+              echo "tag=$tag" >> "$GITHUB_OUTPUT"
+              echo "$tag is tagged and not on Docker Hub: this run publishes it." >> "$GITHUB_STEP_SUMMARY" ;;
+            "" | 200) echo "Nothing to release: no feat, fix or perf commit since the last release." >> "$GITHUB_STEP_SUMMARY" ;;
+            *) echo "::error::Docker Hub answered $status for $tag"; exit 1 ;;
+          esac
+
+  gate:
+    name: Docker Hub
+    needs: plan
+    if: needs.plan.outputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: release
+      deployment: false
+    outputs:
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - name: Release only once Docker Hub's namespace and secrets are set
+        id: check
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
           NAMESPACE: ${{ vars.DOCKERHUB_NAMESPACE }}
           USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           set -euo pipefail
-          if [[ $GITHUB_EVENT_NAME != push ]]; then
+          missing=()
+          [[ -n $NAMESPACE ]] || missing+=("the repository variable DOCKERHUB_NAMESPACE")
+          [[ -n $USERNAME ]] || missing+=("the release environment's secret DOCKERHUB_USERNAME")
+          [[ -n $TOKEN ]] || missing+=("the release environment's secret DOCKERHUB_TOKEN")
+          if [[ ${#missing[@]} -gt 0 ]]; then
+            printf -v list '%s, ' "${missing[@]}"
+            echo "$TAG is not released, and nothing is built or tagged: set ${list%, }, then re-run this workflow." >> "$GITHUB_STEP_SUMMARY"
             echo "publish=false" >> "$GITHUB_OUTPUT"
-            echo "A dry run: the image is built and checked on both platforms, and nothing is published." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
-          if ! [[ $GITHUB_REF_NAME =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
-            echo "::error::$GITHUB_REF_NAME is no version tag: a release is vMAJOR.MINOR.PATCH, or with -pre-release after it"
-            exit 1
-          fi
-          missing=
-          [[ -n $NAMESPACE ]] || missing+=" DOCKERHUB_NAMESPACE (a repository variable)"
-          [[ -n $USERNAME ]] || missing+=" DOCKERHUB_USERNAME (a secret)"
-          [[ -n $TOKEN ]] || missing+=" DOCKERHUB_TOKEN (a secret)"
-          if [[ -n $missing ]]; then
-            echo "::error::A release publishes on Docker Hub, and these are not set:$missing. Set them, then re-run this workflow."
-            exit 1
-          fi
-          echo "version=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
-          echo "publish=true" >> "$GITHUB_OUTPUT"
 
   ci:
     name: CI
-    needs: plan
+    needs: [plan, gate]
+    if: ${{ !failure() && !cancelled() && (github.event_name == 'workflow_dispatch' || needs.gate.outputs.publish == 'true') }}
     uses: ./.github/workflows/ci.yml
 
   security:
     name: Security
-    needs: plan
+    needs: [plan, gate]
+    if: ${{ !failure() && !cancelled() && (github.event_name == 'workflow_dispatch' || needs.gate.outputs.publish == 'true') }}
     uses: ./.github/workflows/security.yml
 
   budget:
     name: Budget
-    needs: plan
+    needs: [plan, gate]
+    if: ${{ !failure() && !cancelled() && (github.event_name == 'workflow_dispatch' || needs.gate.outputs.publish == 'true') }}
     uses: ./.github/workflows/budget.yml
 
+  # Run by hand: the release build's checks, with no Docker Hub secret.
   build:
     name: The image on ${{ matrix.platform }}
     needs: [plan, ci, security, budget]
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.runner }}
     # A cold build of both console SPAs and the api, the image started as its quick start runs it, and the scan.
     timeout-minutes: 75
-    strategy:
+    strategy: &platforms
       fail-fast: true
       matrix:
         include:
@@ -86,28 +151,31 @@ jobs:
             runner: ubuntu-24.04-arm
     env:
       PLATFORM: ${{ matrix.platform }}
-      VERSION: ${{ needs.plan.outputs.version }}
-      REPOSITORY: docker.io/${{ vars.DOCKERHUB_NAMESPACE }}/fiatless
+      VERSION: ${{ needs.plan.outputs.tag }}
     steps:
-      - name: Check out repository
+      - &checkout
+        name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       # Attestations need a BuildKit of its own; by digest, as it runs the build.
-      - name: Start the builder
+      - &builder
+        name: Start the builder
         env:
           BUILDKIT_IMAGE: ${{ vars.BUILDKIT_IMAGE || 'moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c' }}
         run: docker buildx create --use --name release --driver docker-container --driver-opt "image=$BUILDKIT_IMAGE"
 
-      - name: Build the image
+      - &build-image
+        name: Build the image
         run: |
           docker buildx build --progress=plain --platform "$PLATFORM" --target omnibus \
             --file application/deploy/Dockerfile --build-arg FIATLESS_VERSION="$VERSION" \
             --build-arg FIATLESS_COMMIT="$GITHUB_SHA" --load --tag fiatless:release .
 
       # A dry run names no version: its binary says dev, as any build without one does.
-      - name: The image names its release and commit
+      - &names-release
+        name: The image names its release and commit
         run: |
           set -euo pipefail
           named=$(docker run --rm --network none fiatless:release version)
@@ -115,11 +183,13 @@ jobs:
           console=$(docker run --rm --network none --entrypoint printenv fiatless:release FIATLESS_VERSION)
           [[ $console == "$VERSION" ]] || { echo "::error::the console's FIATLESS_VERSION is $console"; exit 1; }
 
-      - name: Start the image offline on fresh volumes, as its quick start runs it
+      - &offline-start
+        name: Start the image offline on fresh volumes, as its quick start runs it
         run: .github/ci/omnibus-start.sh fiatless:release
 
       # security.yml gates the image CI builds; this is the image this platform publishes.
-      - name: Scan the image for vulnerabilities
+      - &scan
+        name: Scan the image for vulnerabilities
         env:
           # By digest: this container gets the Docker socket.
           TRIVY_IMAGE: ${{ vars.TRIVY_IMAGE || 'ghcr.io/aquasecurity/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb' }}
@@ -130,17 +200,38 @@ jobs:
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
             image --scanners vuln --severity CRITICAL --exit-code 1 --quiet fiatless:release
 
+  # The same build and checks, then this platform's image pushed by digest: no version names it until its tag exists.
+  release-build:
+    name: The release image on ${{ matrix.platform }}
+    needs: [plan, gate, ci, security, budget]
+    if: needs.gate.outputs.publish == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    environment:
+      name: release
+      deployment: false
+    strategy: *platforms
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      VERSION: ${{ needs.plan.outputs.tag }}
+      REPOSITORY: docker.io/${{ vars.DOCKERHUB_NAMESPACE }}/fiatless
+    steps:
+      - *checkout
+      - *builder
+      - *build-image
+      - *names-release
+      - *offline-start
+      - *scan
+
       - name: Sign in to Docker Hub
-        if: needs.plan.outputs.publish == 'true'
         env:
           USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: docker login docker.io --username "$USERNAME" --password-stdin <<<"$TOKEN"
 
-      # The same build from the builder's cache, pushed by digest with its SBOM and its build's provenance; the next
+      # The same build from the builder's cache, pushed by digest with its SBOM and its build's provenance; the publish
       # job names both platforms' digests as one image under the release's tags.
       - name: Publish this platform's image by digest
-        if: needs.plan.outputs.publish == 'true'
         env:
           SBOM_SCANNER_IMAGE: ${{ vars.SBOM_SCANNER_IMAGE || 'docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430' }}
         run: |
@@ -157,7 +248,6 @@ jobs:
           touch "$RUNNER_TEMP/digests/${digest#sha256:}"
 
       - name: Keep this platform's digest
-        if: needs.plan.outputs.publish == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: digest-${{ strategy.job-index }}
@@ -167,12 +257,64 @@ jobs:
           overwrite: true
           retention-days: 1
 
+  # The tag and the GitHub release, only once both platforms' images are pushed; no Docker Hub secret here.
+  tag:
+    name: Tag the release
+    needs: [plan, release-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # The tag and the GitHub release.
+      contents: write
+    outputs:
+      tagged: ${{ steps.tag.outputs.tagged }}
+      latest: ${{ steps.tag.outputs.latest }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: application/frontend/admin-app/.nvmrc
+
+      - name: Install semantic-release
+        run: npm ci --prefix .github/release
+
+      # version.mjs refuses to tag any version but the one this run built. With nothing new since the tag (a re-run)
+      # or with the branch moved on, semantic-release tags nothing and ends green.
+      - name: Tag the commit and write its GitHub release
+        id: tag
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          .github/release/node_modules/.bin/semantic-release
+          tagged=$(git rev-parse -q --verify "refs/tags/$RELEASE_TAG^{commit}" || true)
+          case $tagged in
+            "$GITHUB_SHA") echo "tagged=true" >> "$GITHUB_OUTPUT" ;;
+            "")
+              echo "$RELEASE_TAG is not tagged: $GITHUB_REF_NAME moved past this commit, and its next run releases it." >> "$GITHUB_STEP_SUMMARY"
+              exit 0 ;;
+            *) echo "::error::$RELEASE_TAG names $tagged, not this run's commit $GITHUB_SHA"; exit 1 ;;
+          esac
+          # latest names the highest release, so a re-run of an older one leaves it.
+          highest=$(git tag --list 'v*' | awk '!/-/' | sort -V | tail -n 1)
+          [[ $highest != "$RELEASE_TAG" ]] || echo "latest=true" >> "$GITHUB_OUTPUT"
+          gh release view "$RELEASE_TAG" --json tagName > /dev/null ||
+            echo "::warning::$RELEASE_TAG has no GitHub release: write it by hand (gh release create $RELEASE_TAG --verify-tag)"
+
   publish:
     name: Publish the release
-    needs: [plan, build]
-    if: needs.plan.outputs.publish == 'true'
+    needs: [plan, tag]
+    if: needs.tag.outputs.tagged == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    environment: release
     permissions:
       contents: read
       # The attestation's signing certificate, the attestation itself and the image's storage record.
@@ -180,7 +322,9 @@ jobs:
       attestations: write
       artifact-metadata: write
     env:
-      VERSION: ${{ needs.plan.outputs.version }}
+      VERSION: ${{ needs.plan.outputs.tag }}
+      LATEST: ${{ needs.tag.outputs.latest }}
+      NAMESPACE: ${{ vars.DOCKERHUB_NAMESPACE }}
       REPOSITORY: docker.io/${{ vars.DOCKERHUB_NAMESPACE }}/fiatless
     steps:
       - name: Gather both platforms' digests
@@ -196,24 +340,33 @@ jobs:
           TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: docker login docker.io --username "$USERNAME" --password-stdin <<<"$TOKEN"
 
-      # One image for both platforms under the version without its v; latest too, unless the tag names a pre-release.
+      # One image for both platforms under the version without its v; a version Docker Hub already holds is never
+      # moved, so a re-run keeps what an earlier attempt published. latest follows the highest release.
       - name: Tag both platforms as one image
         id: index
         run: |
           set -euo pipefail
-          sources=()
-          for digest in "$RUNNER_TEMP"/digests/*; do sources+=("$REPOSITORY@sha256:${digest##*/}"); done
-          [[ ${#sources[@]} == 2 ]] || { echo "::error::want both platforms' digests, have ${#sources[@]}"; exit 1; }
-          tags=(--tag "$REPOSITORY:${VERSION#v}")
-          [[ $VERSION == *-* ]] || tags+=(--tag "$REPOSITORY:latest")
-          docker buildx imagetools create "${tags[@]}" "${sources[@]}"
-          digest=$(docker buildx imagetools inspect "$REPOSITORY:${VERSION#v}" --format '{{json .Manifest}}' | jq -r .digest)
+          image=$REPOSITORY:${VERSION#v}
+          # Docker Hub's API answers 404 for a tag the public repository does not hold.
+          status=$(curl -sS -o /dev/null -w '%{http_code}' \
+            "https://hub.docker.com/v2/namespaces/$NAMESPACE/repositories/fiatless/tags/${VERSION#v}")
+          case $status in
+            404)
+              sources=()
+              for digest in "$RUNNER_TEMP"/digests/*; do sources+=("$REPOSITORY@sha256:${digest##*/}"); done
+              [[ ${#sources[@]} == 2 ]] || { echo "::error::want both platforms' digests, have ${#sources[@]}"; exit 1; }
+              docker buildx imagetools create --tag "$image" "${sources[@]}" ;;
+            200) echo "$image was published before this attempt, and stays as it is." >> "$GITHUB_STEP_SUMMARY" ;;
+            *) echo "::error::Docker Hub answered $status for $image"; exit 1 ;;
+          esac
+          digest=$(docker buildx imagetools inspect "$image" --format '{{json .Manifest}}' | jq -r .digest)
           [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::the published image has no digest: $digest"; exit 1; }
+          [[ $LATEST != true ]] || docker buildx imagetools create --tag "$REPOSITORY:latest" "$REPOSITORY@$digest"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           {
-            echo "### Published $REPOSITORY:${VERSION#v}"
+            echo "### Published $image"
             echo
-            echo "Deploy it by digest: \`$REPOSITORY:${VERSION#v}@$digest\`"
+            echo "Deploy it by digest: \`$image@$digest\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Attest the published image's provenance

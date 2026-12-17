@@ -204,10 +204,10 @@ These tests and scripts hold rules no single package can. Each fails with what t
 | `internal/guards/chainhash_adoption_test.go` | Each family's hash spelling, in Go and in the schema | Spell a new hash column as its family does |
 | `internal/guards/sql_value_splice_test.go`, `bounded_response_bodies_test.go` | No value is joined into SQL text; every response a node or provider sends is read with a bound | Bind values; read bodies through the bounded helpers |
 | `internal/guards/package_layout_test.go` | Each package's comment opens with its name; a route parses, calls one step and answers, with no new SQL and no key derivation; every tool names the module path `go.mod` declares | Write the package comment; move the query or the key into the `ops` or provisioning step; change the module path everywhere at once |
-| `internal/guards/race_manifest_test.go`, `ci_workflows_test.go` | Every concurrent package runs in a CI race step, and each test a race step's `-run` names is in a package the step runs; the advisory scans stay in `security.yml` | Add the package to a race step in `ci.yml`; rename or move a raced test there too |
+| `internal/guards/race_manifest_test.go`, `ci_workflows_test.go` | Every concurrent package runs in a CI race step, and each test a race step's `-run` names is in a package the step runs; the advisory scans stay in `security.yml`; in `release.yml` only jobs of the `release` environment read Docker Hub's secrets, and the tag comes before the version on Docker Hub | Add the package to a race step in `ci.yml`; rename or move a raced test there too; keep the release's order and environment ([Releases](#releases)) |
 | `internal/guards/console_*_test.go`, `sweep_code_words_test.go` | The console's SQL plans as its role and names real columns; every sweep code has the console's words | Change the console's query or words with the schema |
 | `internal/guards/operator_docs_test.go`, `operator_docs_audience_test.go`, `release_notes_test.go` | The operator pages name real settings, commands and schema names, speak to operators, and the releases page names every migration; no tracked file names the old internal rollout | Fix the page, or add another program's name to its `external:` list; name the launch networks or the release |
-| `internal/guards/docs_links_test.go`, `private_references_test.go` | Every docs site link in the code, the console and the deploy files opens a page and its section, and none names a repository doc the site replaced; no file cites a review round, a reviewer, the test bench or a path on someone's machine | Fix the link or its anchor; keep the rule a comment states and drop the reference |
+| `internal/guards/docs_links_test.go`, `private_references_test.go` | Every docs site link in the code, the console, the deploy files and the release config opens a page and its section, and none names a repository doc the site replaced; no file cites a review round, a reviewer, the test bench or a path on someone's machine | Fix the link or its anchor; keep the rule a comment states and drop the reference |
 | `internal/guards/gitignore_test.go` | Git ignores every file the docs have you fill with seeds: `.env`, the local stack's and each quick start's `--env-file` | Cover a new seed file in `.gitignore` |
 | The generated files above | The committed contracts and pages match the code | Regenerate and commit |
 | `TestDocsExamples`, and `TestEveryDocumentedWebhookWasEmitted` under `-tags docscoverage` after a full run with `FIATLESS_WEBHOOK_OBSERVED` | Every example is a real answer its schema takes; every documented event is emitted by some test | Capture the example; test the event |
@@ -229,13 +229,16 @@ These tests and scripts hold rules no single package can. Each fails with what t
 - `.github/workflows/dependency-review.yml` runs on every pull request and fails only when the pull request itself
   adds a runtime dependency with a high or critical advisory.
 - `.github/workflows/budget.yml` runs the budget tests nightly, by hand and from a release.
-- `.github/workflows/release.yml` is the release gate. It runs on a version tag `vMAJOR.MINOR.PATCH` and by hand:
-  every job of `ci.yml`, `security.yml` and `budget.yml`, then the image built for linux/amd64 and linux/arm64, each
-  started and scanned on a runner of its own platform; a tag publishes it on Docker Hub with each platform's SBOM and
-  provenance and an attestation of the index, a run by hand publishes nothing. What an operator checks before real
-  money is the docs' [launch checklist](application/frontend/docs-site/operate/install/launch-checklist.md).
+- `.github/workflows/release.yml` runs on every push to `main` and `rc` and by hand, and releases as
+  [Releases](#releases) says: every job of `ci.yml`, `security.yml` and `budget.yml`, then the image built for
+  linux/amd64 and linux/arm64, each started and scanned on a runner of its own platform, published on Docker Hub with
+  each platform's SBOM and provenance and an attestation of the index. A push with nothing to release runs nothing
+  else, and a run by hand builds and checks the same and publishes nothing. What an operator checks before real money
+  is the docs' [launch checklist](application/frontend/docs-site/operate/install/launch-checklist.md).
 - Dependabot security updates, CodeQL's default setup, secret scanning with push protection and private vulnerability
   reporting are repository settings, not files here. A CodeQL workflow file would conflict with the default setup.
+  `.github/secret_scanning.yml` names the only files push protection skips: those that hold the example webhook
+  secrets.
 
 GitHub mails a failed scheduled run of `security.yml` only to the person who last changed its `cron` line (at first,
 whoever added the workflow), and a failed push run to whoever pushed. Whoever answers for security makes that edit, so
@@ -249,5 +252,37 @@ it back on gets the mails from then on.
    `make docs` for those parts, and `make test-budget` on a quiet host for code a budget test measures.
 3. Write each commit message as one line in the Conventional Commits form, `type(scope): what changes`, in lower case
    with no period: `fix(payouts): a payout held for approval reserves nothing`. Types: feat, fix, perf, refactor, test,
-   docs, build, ci, chore.
+   docs, build, ci, chore. The type decides the release ([Releases](#releases)): feat, fix and perf release, the others
+   do not. After v1 a breaking change is written `type!:`, as in `feat(api)!: a payout names its network by code`: a
+   one-line commit carries no `BREAKING CHANGE:` footer, so the `!` alone makes it a major version.
 4. Open a pull request. Every job of `ci.yml` must pass before it merges.
+
+## Releases
+
+A push to `main` releases when its commits since the last release hold a feat (a minor version), a fix or a perf (a
+patch version), or any `type!:` (a major version); docs, chore, test, refactor, build and ci commits release nothing.
+A push to `rc` releases a pre-release on the same rules, `1.0.0-rc.1` first. semantic-release decides it from
+`.releaserc.json`, at the versions `.github/release/package-lock.json` pins, and commits nothing back. For a release,
+`.github/workflows/release.yml` runs, in this order:
+
+1. a dry run of semantic-release, which names the version, or ends the run green when nothing is to release;
+2. CI, Security and Budget on the commit;
+3. the image for each platform, built, started and scanned, and pushed to Docker Hub by digest: no version names it
+   yet;
+4. semantic-release, which tags the commit `vMAJOR.MINOR.PATCH` and writes its GitHub release, and tags only the
+   version the run built;
+5. the image named by the version without its `v`, and by `latest` when it is the highest release that is no
+   pre-release, then attested.
+
+A tag is never moved or deleted (a repository rule), and a version on Docker Hub is never moved, so a tag and its
+image always name the same commit and a later push cannot take a version that is published. A failed run is repaired
+by re-running it, its failed jobs or all of them: it keeps the tag and the image an earlier attempt made and does only
+the rest, and a tag semantic-release made with no image yet is built and published again; a tag made by hand never is.
+A tag left without its GitHub release gets a warning in the run; write that release by hand:
+`gh release create <tag> --verify-tag`. When the branch moves on before a run tags, that run tags nothing and the
+next run releases its commits.
+
+Publishing needs Docker Hub's namespace in the repository variable `DOCKERHUB_NAMESPACE`, and its user and token in
+the secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` of the `release` environment, which admits `main` and `rc`
+alone; the jobs that read them never run semantic-release or its npm packages. A release due before they are set
+ends after its plan, green, with nothing built or tagged.

@@ -1,6 +1,7 @@
 package guards
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -215,5 +216,110 @@ func TestCIRunsItsToolImagesPinnedAndOffline(t *testing.T) {
 			t.Errorf("ci.yml's %s job has no gating step that runs %q from %s by digest with --network none",
 				tool.job, tool.commands, tool.image)
 		}
+	}
+}
+
+// release.yml's jobs as plain values, every alias expanded, and the rest of the workflow beside them.
+func releaseWorkflow(t *testing.T) (jobs map[string]map[string]any, rest map[string]any) {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join(repositoryRoot, ".github", "workflows", "release.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := yaml.Unmarshal(body, &rest); err != nil {
+		t.Fatalf("parse release.yml: %v", err)
+	}
+	listed, _ := rest["jobs"].(map[string]any)
+	delete(rest, "jobs")
+	jobs = map[string]map[string]any{}
+	for id, job := range listed {
+		jobs[id], _ = job.(map[string]any)
+	}
+	if len(jobs) < 5 {
+		t.Fatalf("release.yml holds %d jobs: the parse stopped seeing them", len(jobs))
+	}
+	return jobs, rest
+}
+
+// Every string a value holds, keys and all.
+func textOf(t *testing.T, value any) string {
+	t.Helper()
+	text, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(text)
+}
+
+// Docker Hub's secrets live in the release environment, which admits main and rc alone. A job that reads one declares
+// it, and none runs semantic-release, whose npm packages could read every secret their job holds.
+func TestReleaseJobsReadDockerHubSecretsOnlyInTheReleaseEnvironment(t *testing.T) {
+	jobs, rest := releaseWorkflow(t)
+	if strings.Contains(textOf(t, rest), "secrets.DOCKERHUB_") {
+		t.Error("release.yml reads a Docker Hub secret outside its jobs, so every job holds it")
+	}
+	readers := 0
+	for _, id := range slices.Sorted(maps.Keys(jobs)) {
+		job := jobs[id]
+		text := textOf(t, job)
+		if !strings.Contains(text, "secrets.DOCKERHUB_") {
+			continue
+		}
+		readers++
+		environment, _ := job["environment"].(string)
+		if named, ok := job["environment"].(map[string]any); ok {
+			environment, _ = named["name"].(string)
+		}
+		if environment != "release" {
+			t.Errorf("release.yml job %s reads a Docker Hub secret in environment %q, want release", id, environment)
+		}
+		if strings.Contains(text, "semantic-release") {
+			t.Errorf("release.yml job %s runs semantic-release beside Docker Hub's secrets", id)
+		}
+	}
+	// The secrets check, the platforms' pushes and the publish.
+	if readers < 3 {
+		t.Fatalf("found %d release.yml jobs that read Docker Hub's secrets: the parse lost them", readers)
+	}
+}
+
+// The tag comes first: semantic-release tags only once every platform's image is pushed by digest, and a version names
+// the image only once its tag exists, so a later push can never take a version its image already holds.
+func TestTheReleaseTagsBeforeAVersionNamesTheImage(t *testing.T) {
+	jobs, _ := releaseWorkflow(t)
+	needs := func(id string) []string {
+		switch listed := jobs[id]["needs"].(type) {
+		case string:
+			return []string{listed}
+		case []any:
+			var names []string
+			for _, name := range listed {
+				names = append(names, fmt.Sprint(name))
+			}
+			return names
+		}
+		return nil
+	}
+	var tagger, publishers, pushers []string
+	for _, id := range slices.Sorted(maps.Keys(jobs)) {
+		text := textOf(t, jobs[id])
+		switch {
+		case strings.Contains(text, "semantic-release") && !strings.Contains(text, "--dry-run"):
+			tagger = append(tagger, id)
+		case strings.Contains(text, "imagetools create"):
+			publishers = append(publishers, id)
+		case strings.Contains(text, "push=true"):
+			pushers = append(pushers, id)
+		}
+	}
+	if len(tagger) != 1 || len(publishers) != 1 || len(pushers) != 1 {
+		t.Fatalf("release.yml tags in %v, names versions in %v and pushes digests in %v: want one job each",
+			tagger, publishers, pushers)
+	}
+	if !slices.Contains(needs(publishers[0]), tagger[0]) {
+		t.Errorf("release.yml job %s names the version without needing %s, which tags it", publishers[0], tagger[0])
+	}
+	if !slices.Contains(needs(tagger[0]), pushers[0]) {
+		t.Errorf("release.yml job %s tags before %s pushes the images", tagger[0], pushers[0])
 	}
 }

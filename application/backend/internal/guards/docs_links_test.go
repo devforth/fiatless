@@ -23,7 +23,7 @@ var (
 func TestEveryDocsLinkOpensASectionOfTheSite(t *testing.T) {
 	links := 0
 	for _, root := range []string{"application/backend", "application/frontend/admin-app", "application/deploy", "scripts",
-		".github", ".env.example"} {
+		".github", ".env.example", ".releaserc.json"} {
 		err := filepath.WalkDir(filepath.Join(repositoryRoot, root), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
