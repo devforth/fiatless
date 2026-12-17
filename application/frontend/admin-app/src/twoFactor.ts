@@ -70,7 +70,7 @@ export const ENROL_SQL = `WITH enrolled AS (
   RETURNING id, email, role)
 INSERT INTO public.audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, request_id, source_ip, user_agent)
 SELECT $5::uuid, 'admin_user', enrolled.email, 'admin_console.admin_users.twofa_enrolled', 'admin_user', enrolled.id::text,
-       jsonb_build_object('actor_role', enrolled.role), $6::text, $7::inet, $8::text
+       jsonb_build_object('actor_role', enrolled.role, 'actor_account_id', enrolled.id), $6::text, $7::inet, $8::text
   FROM enrolled RETURNING target_id`;
 
 export const SIGN_IN_AGAIN = "This sign-in has ended. Sign in again.";

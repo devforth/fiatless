@@ -555,9 +555,10 @@ func TestDatabaseRoleBoundaryLetsTheConsoleEnrolOnlyIntoAnEmptySlot(t *testing.T
 		if err := db.Raw(`SELECT coalesce(twofa_secret, '-') || '/' || coalesce(twofa_last_step::text, '-') || '/' ||
 			(SELECT count(*) FROM audit_events WHERE target_id = ?::text AND action = 'admin_console.admin_users.twofa_enrolled'
 			    AND actor_type = 'admin_user' AND actor_id = ?::text || '@example.com'
-			    AND metadata = '{"actor_role": "security_admin"}' AND occurred_at IS NOT NULL
+			    AND metadata = jsonb_build_object('actor_role', 'security_admin', 'actor_account_id', ?::text)
+			    AND occurred_at IS NOT NULL
 			    AND request_id = 'enrol-request' AND source_ip = '203.0.113.7' AND user_agent = 'probe-agent')
-			FROM admin_users WHERE id = ?`, id, id, id).Scan(&got).Error; err != nil {
+			FROM admin_users WHERE id = ?`, id, id, id, id).Scan(&got).Error; err != nil {
 			t.Fatal(err)
 		}
 		return got
@@ -629,9 +630,10 @@ func TestDatabaseRoleBoundaryLetsTheConsoleReplaceOnlyAFirstPassword(t *testing.
 		if err := db.Raw(`SELECT password_hash || '/' || password_change_required::text || '/' ||
 			(SELECT count(*) FROM audit_events WHERE target_id = ?::text
 			    AND action = 'admin_console.admin_users.first_password_set' AND actor_type = 'admin_user'
-			    AND actor_id = ?::text || '@example.com' AND metadata = '{"actor_role": "security_admin"}'
+			    AND actor_id = ?::text || '@example.com'
+			    AND metadata = jsonb_build_object('actor_role', 'security_admin', 'actor_account_id', ?::text)
 			    AND request_id = 'first-request' AND source_ip = '198.51.100.4' AND user_agent = 'probe-agent')
-			FROM admin_users WHERE id = ?`, id, id, id).Scan(&got).Error; err != nil {
+			FROM admin_users WHERE id = ?`, id, id, id, id).Scan(&got).Error; err != nil {
 			t.Fatal(err)
 		}
 		return got

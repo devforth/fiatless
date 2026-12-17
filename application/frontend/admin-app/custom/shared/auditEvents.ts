@@ -214,6 +214,8 @@ const LABELS: Record<string, string> = {
   "admin_console.admin_users.twofa_locked": "Locked sign-in",
   "admin_console.admin_users.login_throttled": "Held back sign-ins",
   "admin_console.admin_users.twofa_enrolled": "Set up 2FA",
+  "admin_console.admin_users.sign_in": "Signed in",
+  "admin_console.admin_users.bootstrap_created": "Created the first account",
   "admin_console.admin_users.revoke_session": "Ended a session",
   "admin_console.admin_users.revoke_other_sessions": "Ended sessions",
   "admin_console.admin_roles.create": "Created a role",

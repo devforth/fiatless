@@ -181,6 +181,7 @@ test("every call is recorded as its account first, naming the connection, the to
     action_id: null,
     record_count: null,
     actor_role: "operator",
+    actor_account_id: "a0b1c2d3-0000-4000-8000-000000000001",
   });
 });
 

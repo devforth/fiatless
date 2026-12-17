@@ -129,7 +129,8 @@ func TestTheConsoleSumsTheQueueOfAnAssetThatWaitsForTreasuryFunds(t *testing.T) 
 
 // The seeded roles as the console's start writes them, each signed in over real HTTP: the observer is refused, the
 // merchant and the operator get the treasury's address from a POST, and each address shown leaves exactly one audit
-// row. A GET with the same coin lists only: a link or a chart sends one with the viewer's session and no click.
+// row, as each sign-in does. A GET with the same coin lists only: a link or a chart sends one with the viewer's session
+// and no click.
 func TestTheReceiveDoorAnswersEachSeededRoleOverHTTP(t *testing.T) {
 	consoleNodeBin(t)
 	treasury := "tb1qreceiveprobetreasury0000000000000000000"
@@ -151,7 +152,11 @@ func TestTheReceiveDoorAnswersEachSeededRoleOverHTTP(t *testing.T) {
 		}
 		Observer, Merchant, Operator answers
 		Audits                       []map[string]any
-		BackendCalls                 []string
+		SignIns                      []struct {
+			ActorID string `json:"actor_id"`
+			Own     bool
+		}
+		BackendCalls []string
 	}
 	output := runConsoleScript(t, f.db, "receive.e2e.ts", "PROBE_RESULT", "PROBE_NETWORK_ID="+f.blockchainID.String(),
 		"PROBE_ASSET_ID="+f.assetID.String(), "PROBE_COIN_ID="+coinID.String())
@@ -188,6 +193,16 @@ func TestTheReceiveDoorAnswersEachSeededRoleOverHTTP(t *testing.T) {
 	}
 	if !slices.Equal(actors, []string{"merchant@example.com", "operator@example.com"}) {
 		t.Errorf("the reveals' audit rows name %v, want one each for the merchant and the operator", actors)
+	}
+	var signedIn []string
+	for _, row := range result.SignIns {
+		if !row.Own {
+			t.Errorf("%s's sign-in row names another account's id", row.ActorID)
+		}
+		signedIn = append(signedIn, row.ActorID)
+	}
+	if want := []string{"observer@example.com", "merchant@example.com", "operator@example.com"}; !slices.Equal(signedIn, want) {
+		t.Errorf("the sign-ins' audit rows name %v, want %v", signedIn, want)
 	}
 	// The backend says only which assets run here; their names and states are the console's own reads.
 	if len(result.BackendCalls) == 0 {

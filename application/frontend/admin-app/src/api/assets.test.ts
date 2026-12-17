@@ -313,7 +313,11 @@ test("admitting a token is audited against the network, then forwarded to it wit
   assert.equal(h.rows[0].target_type, "blockchain");
   assert.equal(h.rows[0].target_id, NETWORK);
   assert.deepEqual(h.rows[0].after_state, admitBody);
-  assert.deepEqual(h.rows[0].metadata, { submitted_fields: Object.keys(admitBody), actor_role: "operator" });
+  assert.deepEqual(h.rows[0].metadata, {
+    submitted_fields: Object.keys(admitBody),
+    actor_role: "operator",
+    actor_account_id: "9f6c1d20-0000-4000-8000-000000000001",
+  });
   assert.ok(h.fetched[0].url.endsWith(`/api/v1/networks/${NETWORK}/assets`), h.fetched[0].url);
   assert.equal(h.fetched[0].method, "POST");
   assert.deepEqual(JSON.parse(h.fetched[0].body ?? "{}"), admitBody);

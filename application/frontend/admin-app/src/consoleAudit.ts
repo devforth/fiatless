@@ -102,6 +102,7 @@ export function buildConsoleAuditRow(entry: ConsoleAuditEntry, id: string = rand
   ) {
     throw new Error("A console audit row requires a target type and id.");
   }
+  const accountId = entry.adminUser?.dbUser?.id;
   return {
     id,
     actor_type: "admin_user",
@@ -114,6 +115,8 @@ export function buildConsoleAuditRow(entry: ConsoleAuditEntry, id: string = rand
     metadata: {
       ...(entry.metadata ?? {}),
       actor_role: entry.adminUser?.dbUser?.role ?? null,
+      // The account's id, which a rename cannot change: actor_id is its e-mail.
+      ...(accountId ? { actor_account_id: String(accountId) } : {}),
     },
     ...auditSource(),
   };

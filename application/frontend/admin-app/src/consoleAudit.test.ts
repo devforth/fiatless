@@ -53,10 +53,28 @@ test("a console audit row names the human, not the service key", () => {
   assert.equal(row.target_id, "abc");
   assert.deepEqual(row.after_state, { email: "new@example.com", role: "observer" });
   assert.equal(row.before_state, null);
-  assert.deepEqual(row.metadata, { actor_role: "operator" });
+  assert.deepEqual(row.metadata, { actor_role: "operator", actor_account_id: humanSession.dbUser.id });
 
   // The database stamps the time: a skewed container clock would reorder the trail.
   assert.ok(!("occurred_at" in row), "the console must not stamp occurred_at");
+});
+
+// An account that may edit accounts could rename itself to look like another, act, and rename back.
+test("a person's row names the account by its id too, which a rename cannot change; the console's own rows name none", () => {
+  const entry = { action: "admin_users.edit", targetType: "admin_user", targetId: "abc" };
+  for (const email of ["ops@example.com", "owner@example.com"]) {
+    const row = buildConsoleAuditRow({
+      ...entry,
+      adminUser: { ...humanSession, dbUser: { ...humanSession.dbUser, email } },
+    });
+    assert.equal(row.actor_id, email);
+    assert.equal((row.metadata as Record<string, unknown>).actor_account_id, humanSession.dbUser.id);
+  }
+  // Recorded beside what the door wrote, never left to it.
+  const claimed = buildConsoleAuditRow({ ...entry, adminUser: humanSession, metadata: { actor_account_id: "forged" } });
+  assert.equal((claimed.metadata as Record<string, unknown>).actor_account_id, humanSession.dbUser.id);
+  const startup = buildConsoleAuditRow({ ...entry, adminUser: { pk: "console-startup" } });
+  assert.deepEqual(startup.metadata, { actor_role: null });
 });
 
 test("an already-namespaced action is not double-prefixed", () => {

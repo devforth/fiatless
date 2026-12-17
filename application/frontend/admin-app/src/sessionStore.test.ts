@@ -369,6 +369,8 @@ test("anyone may revoke their own session; another user's need custom:sessions.m
   const operator = live.session("operator");
   const admin = live.session("security_admin");
   for (const who of [target, operator, admin]) await live.signIn(who);
+  // Each sign-in writes its own row (loginLimit.ts): only the door's count here.
+  live.table.log.length = 0;
 
   const refused = { status: 403, output: { error: "Not allowed to manage sessions of this user" } };
   for (const userPk of [target.pk, ...SPELLINGS.map((spell) => spell(target.pk))]) {
@@ -412,6 +414,7 @@ test("the sessions door refuses an account that outranks its holder, unlisted an
   const peer = live.session("helpdesk");
   for (const who of [helpdesk, owner, operator, peer]) await live.signIn(who);
   live.table.log.length = 0;
+  live.audits.length = 0;
 
   for (const [target, beyond] of [
     [owner, "\\*"],
@@ -458,6 +461,9 @@ test("each revoke is audited before it runs, and refused when the audit row cann
   const target = live.session("operator");
   const admin = live.session("security_admin");
   for (const who of [target, admin]) await live.signIn(who);
+  // Each sign-in writes its own row (loginLimit.ts): only the door's count here.
+  live.table.log.length = 0;
+  live.audits.length = 0;
 
   live.state.auditFails = true;
   assert.deepEqual(
@@ -494,14 +500,14 @@ test("each revoke is audited before it runs, and refused when the audit row cann
         admin.username,
         "admin_user",
         target.pk,
-        { session_id: target.sessionId, actor_role: "security_admin" },
+        { session_id: target.sessionId, actor_role: "security_admin", actor_account_id: admin.pk },
       ],
       [
         "admin_console.admin_users.revoke_other_sessions",
         admin.username,
         "admin_user",
         admin.pk,
-        { actor_role: "security_admin" },
+        { actor_role: "security_admin", actor_account_id: admin.pk },
       ],
     ],
   );

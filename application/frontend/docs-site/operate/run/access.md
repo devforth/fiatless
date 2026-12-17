@@ -112,7 +112,10 @@ install each need their own permission, such as `custom:blockchains.configure` (
 `custom:treasury.rebind` (starting a network over) and `custom:sessions.manage` (signing accounts out). Roles shows
 what each role holds. A seeded role you delete (only one no account holds can be) comes back at the next console start
 with its seed permissions; to retire one, empty it. Every change of a role, an account or a door is in the Audit log
-with the person and the reason.
+with the person and the reason. So is each completed sign-in, password and code, as **Signed in** with its address and
+browser, and the account the console makes at its first start, as **Created the first account**. The log names a person
+by e-mail and, in the row's details, by the account's id, which a new e-mail does not change. The console keeps every
+e-mail in lower case, so a sign-in ignores case.
 
 A list of linked records to choose from, a filter's or a form's, shows them only to a role that may list them.
 Networks, coins and chain families also show to a role that holds `custom:reference.read`. So a role that invites or

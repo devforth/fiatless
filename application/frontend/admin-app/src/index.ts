@@ -35,7 +35,7 @@ import { CONSOLE_STYLES } from "./theme.js";
 import { useBackend } from "./api/fiatless.js";
 import { initConsoleApi } from "./api/routes.js";
 import { sameOriginWrites } from "./api/route.js";
-import { auditSources } from "./consoleAudit.js";
+import { auditSources, guardWithAudit } from "./consoleAudit.js";
 import { registerAssistantHomeTool } from "./api/assistantHome.js";
 import { initLiveUpdates, liveTopicAuth, type LiveRelay } from "./api/live.js";
 import { randomBytes } from "node:crypto";
@@ -471,6 +471,7 @@ async function startAdminApp(): Promise<void> {
           console.log("The first console password expired unused: its account is made again with a new one.");
         return dropped;
       },
+      audit: (entry) => guardWithAudit(auditEvents(), entry),
     },
     environment: process.env,
     hashPassword: AdminForth.Utils.generatePasswordHash,

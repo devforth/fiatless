@@ -1,3 +1,7 @@
+import { randomUUID } from "node:crypto";
+import type { ConsoleAuditEntry } from "./consoleAudit.js";
+import { CONSOLE_STARTUP_ACTOR } from "./seedRoles.js";
+
 const BOOTSTRAP_EMAIL_ENV = "ADMINFORTH_BOOTSTRAP_EMAIL";
 const BOOTSTRAP_PASSWORD_ENV = "ADMINFORTH_BOOTSTRAP_PASSWORD";
 
@@ -31,6 +35,7 @@ export interface AdminBootstrapEnvironment {
 }
 
 export interface AdminBootstrapRecord {
+  id: string;
   email: string;
   password_hash: string;
   role: string;
@@ -48,6 +53,8 @@ export interface AdminBootstrapUsers {
   }>;
   /** Removes the only account if its printed password expired unused (DROP_EXPIRED_FIRST_SQL); true when it did. */
   dropExpiredFirst?(): Promise<boolean>;
+  /** The account's audit row, written before it is created: a failed record stops it. */
+  audit(entry: ConsoleAuditEntry): Promise<{ ok: boolean; error?: string }>;
 }
 
 export const FIRST_PASSWORD_HOURS = 24;
@@ -88,7 +95,8 @@ function requireBootstrapCredentials(
   generatePassword: (() => string) | undefined,
   canReveal: boolean,
 ): { email: string; password: string; generated: boolean } {
-  const configuredEmail = environment[BOOTSTRAP_EMAIL_ENV]?.trim();
+  // As the e-mail column stores it (resources/adminuser.ts), so the log and the audit row name the stored account.
+  const configuredEmail = environment[BOOTSTRAP_EMAIL_ENV]?.trim().toLowerCase();
   const configuredPassword = environment[BOOTSTRAP_PASSWORD_ENV];
 
   const mayGenerate =
@@ -178,17 +186,30 @@ export async function bootstrapAdminUser({
     throw new Error("AdminForth password hashing returned an empty result.");
   }
 
-  // Shown before the account exists: an account whose only password was never shown has no door back.
-  if (generated) revealPassword!(describeGeneratedCredential(email, password));
-
-  const creation = await users.create({
+  const record: AdminBootstrapRecord = {
+    id: randomUUID(),
     email,
     password_hash: passwordHash,
     // security_admin holds *, so the first account reaches every door, including ones added later.
     role: "security_admin",
     password_change_required: true,
     first_password_expires_at: generated ? new Date(Date.now() + FIRST_PASSWORD_HOURS * 3_600_000).toISOString() : null,
+  };
+  // Evidence first, as for an account made under Users: a start that cannot record it makes none.
+  const audited = await users.audit({
+    adminUser: { pk: CONSOLE_STARTUP_ACTOR },
+    action: "admin_users.bootstrap_created",
+    targetType: "admin_user",
+    targetId: record.id,
+    after: { email, role: record.role },
+    // The expired first account this start removed has no row of its own.
+    metadata: { replaced_expired_first_account: userCount === 1 },
   });
+
+  // Shown before the account exists: an account whose only password was never shown has no door back.
+  if (audited.ok && generated) revealPassword!(describeGeneratedCredential(email, password));
+
+  const creation = audited.ok ? await users.create(record) : audited;
   if (!creation?.ok) {
     throw new Error(
       `Failed to create the bootstrap AdminForth security admin${creation?.error ? `: ${creation.error}` : "."}`,

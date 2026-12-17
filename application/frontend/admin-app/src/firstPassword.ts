@@ -41,7 +41,7 @@ export const FIRST_PASSWORD_SQL = `WITH changed AS (
   RETURNING id, email, role)
 INSERT INTO public.audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, request_id, source_ip, user_agent)
 SELECT $4::uuid, 'admin_user', changed.email, 'admin_console.admin_users.first_password_set', 'admin_user', changed.id::text,
-       jsonb_build_object('actor_role', changed.role), $5::text, $6::inet, $7::text
+       jsonb_build_object('actor_role', changed.role, 'actor_account_id', changed.id), $5::text, $6::inet, $7::text
   FROM changed RETURNING target_id`;
 
 /** Why a new password is refused, or null. */

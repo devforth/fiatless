@@ -136,7 +136,11 @@ export function hostOf(url: string): string {
 /** The endpoint the console registers. */
 export type EndpointCommand = { url: string; description: string; events: string[] | null };
 
-/** The trust boundary: a URL, a description the backend takes, and a non-empty list of distinct event types or null. */
+/**
+ * The trust boundary: a URL, a description of at most 255 characters once trimmed, and a non-empty list of distinct
+ * event types or null. The backend also refuses a description holding a control, format, line or paragraph separator,
+ * or replacement character.
+ */
 export function parseEndpointCommand(
   body: unknown,
 ): { ok: true; value: EndpointCommand } | { ok: false; error: string } {

@@ -116,6 +116,13 @@ result.audits = (
     WHERE action = 'admin_console.treasury.receive' ORDER BY occurred_at, id`,
   )
 ).rows;
+// Each sign-in above, as its account, through the console's own database login.
+result.signIns = (
+  await sql.query(
+    `SELECT actor_id, metadata->>'actor_account_id' = target_id AS own FROM public.audit_events
+    WHERE action = 'admin_console.admin_users.sign_in' ORDER BY occurred_at, id`,
+  )
+).rows;
 result.backendCalls = backendCalls;
 
 console.log("PROBE_RESULT " + JSON.stringify(result));

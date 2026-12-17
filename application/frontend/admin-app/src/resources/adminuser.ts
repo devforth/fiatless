@@ -114,6 +114,8 @@ export default {
       isUnique: true,
       type: AdminForthDataTypes.STRING,
       maxLength: 255, // ck_admin_users_email_length
+      // On every write and before the sign-in lookup: no two accounts differ by case, and a sign-in ignores it.
+      normalize: (value: unknown) => (typeof value === "string" ? value.trim().toLowerCase() : value),
       validation: [
         {
           regExp: "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$",

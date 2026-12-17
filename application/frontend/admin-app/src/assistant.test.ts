@@ -416,6 +416,7 @@ test("a turn is audited before the model runs, with no message text", async () =
     page: "/resource/withdrawals/show/7",
     message_chars: message.length,
     actor_role: "operator",
+    actor_account_id: "a0b1c2d3-0000-4000-8000-000000000001",
   });
   assert.ok(!JSON.stringify(rows).includes("TSECRETADDRESS"));
 
@@ -427,7 +428,13 @@ test("a turn is audited before the model runs, with no message text", async () =
       currentPage: { path: "/x?filter=TSECRETADDRESS" },
     }),
   );
-  assert.deepEqual(rows[1].metadata, { mode: null, page: null, message_chars: 0, actor_role: "operator" });
+  assert.deepEqual(rows[1].metadata, {
+    mode: null,
+    page: null,
+    message_chars: 0,
+    actor_role: "operator",
+    actor_account_id: "a0b1c2d3-0000-4000-8000-000000000001",
+  });
 });
 
 test("the model gets the page's path, never its query string", async () => {
@@ -558,7 +565,13 @@ test("a steer is a question: audited without its text before it reaches the runn
   assert.equal(rows.length, 1);
   assert.equal(rows[0].action, `admin_console.${ASK_ACTION}`);
   assert.equal(rows[0].target_id, SESSION);
-  assert.deepEqual(rows[0].metadata, { mode: null, page: null, message_chars: message.length, actor_role: "operator" });
+  assert.deepEqual(rows[0].metadata, {
+    mode: null,
+    page: null,
+    message_chars: message.length,
+    actor_role: "operator",
+    actor_account_id: "a0b1c2d3-0000-4000-8000-000000000001",
+  });
   assert.ok(!JSON.stringify(rows).includes("TSECRETADDRESS"));
   assert.equal((await hook(steer({ message }))).allowed, false, "a steer without a conversation id");
   const over = harness({ turns: DAILY_TURN_CAP });
@@ -636,6 +649,7 @@ test("each read is audited with field names, never values", async () => {
     rows: 2,
     refused: false,
     actor_role: "operator",
+    actor_account_id: "a0b1c2d3-0000-4000-8000-000000000001",
   });
   assert.ok(!JSON.stringify(rows).includes("SECRET-VALUE"));
 

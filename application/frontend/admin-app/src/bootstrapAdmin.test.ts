@@ -12,6 +12,8 @@ import {
   type AdminBootstrapRecord,
   type AdminBootstrapUsers,
 } from "./bootstrapAdmin.js";
+import { AUDIT_UNWRITTEN, buildConsoleAuditRow, type ConsoleAuditEntry } from "./consoleAudit.js";
+import { CONSOLE_STARTUP_ACTOR } from "./seedRoles.js";
 
 // count() answers how many accounts exist now, so one fixture across two calls is a restart.
 function usersFixture(
@@ -20,12 +22,15 @@ function usersFixture(
 ): {
   users: AdminBootstrapUsers;
   records: AdminBootstrapRecord[];
+  audits: ConsoleAuditEntry[];
   countCalls: () => number;
 } {
   const records: AdminBootstrapRecord[] = [];
+  const audits: ConsoleAuditEntry[] = [];
   let countCalls = 0;
   return {
     records,
+    audits,
     countCalls: () => countCalls,
     users: {
       async count() {
@@ -35,6 +40,11 @@ function usersFixture(
       async create(record) {
         order.push("create");
         records.push(record);
+        return { ok: true };
+      },
+      async audit(entry) {
+        order.push("audit");
+        audits.push(entry);
         return { ok: true };
       },
     },
@@ -154,8 +164,10 @@ test("explicit strong values create exactly one security admin with the injected
   assert.deepEqual(result, { status: "created", email: "security@example.com", generated: false });
   assert.deepEqual(seenPasswords, [password]);
   // A password from the environment sits in a file; it too only sets the account's own.
+  assert.match(fixture.records[0]?.id ?? "", /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   assert.deepEqual(fixture.records, [
     {
+      id: fixture.records[0].id,
       email: "security@example.com",
       password_hash: "injected-password-hash",
       role: "security_admin",
@@ -185,7 +197,7 @@ test("an unconfigured first start mints a password and shows it once in the log,
   const after = Date.now();
 
   assert.deepEqual(result, { status: "created", email: DEFAULT_BOOTSTRAP_EMAIL, generated: true });
-  assert.deepEqual(order, ["reveal", "create"], "the account existed before its password was shown");
+  assert.deepEqual(order, ["audit", "reveal", "create"], "the account existed before its password was shown");
   assert.equal(fixture.records.length, 1);
   assert.equal(fixture.records[0].email, DEFAULT_BOOTSTRAP_EMAIL);
   assert.equal(fixture.records[0].role, "security_admin");
@@ -248,6 +260,7 @@ test("a printed password that expired unused is printed anew at the next start; 
   ] as const) {
     const records: AdminBootstrapRecord[] = [];
     const asked: string[] = [];
+    const audits: ConsoleAuditEntry[] = [];
     const shown = log();
     const result = await bootstrapAdminUser({
       users: {
@@ -259,6 +272,10 @@ test("a printed password that expired unused is printed anew at the next start; 
         dropExpiredFirst: async () => {
           asked.push("drop");
           return dropped;
+        },
+        audit: async (entry) => {
+          audits.push(entry);
+          return { ok: true };
         },
       },
       environment: {},
@@ -275,7 +292,12 @@ test("a printed password that expired unused is printed anew at the next start; 
     if (printed) {
       assert.equal(records[0].password_hash, `hashed:${shown.lines[0].match(/password: ([0-9a-f]{48})/)![1]}`);
       assert.ok(Date.parse(String(records[0].first_password_expires_at)) > Date.now());
-    }
+      // The removed account has no row of its own: the new one's says it replaced it.
+      assert.deepEqual(
+        audits.map((entry) => entry.metadata),
+        [{ replaced_expired_first_account: true }],
+      );
+    } else assert.deepEqual(audits, [], label);
   }
 });
 
@@ -284,7 +306,8 @@ test("the email alone is the operator's: the minted password goes with it", asyn
   const shown = log();
   const result = await bootstrapAdminUser({
     users: fixture.users,
-    environment: { ADMINFORTH_BOOTSTRAP_EMAIL: " owner@example.com " },
+    // In lower case, as the e-mail column keeps it: the log and the audit row name the stored account.
+    environment: { ADMINFORTH_BOOTSTRAP_EMAIL: " Owner@Example.com " },
     async hashPassword(password) {
       return `hashed:${password}`;
     },
@@ -293,6 +316,49 @@ test("the email alone is the operator's: the minted password goes with it", asyn
   });
   assert.deepEqual(result, { status: "created", email: "owner@example.com", generated: true });
   assert.match(shown.lines[0], /email: {4}owner@example\.com\n/);
+  assert.equal(fixture.records[0].email, "owner@example.com");
+  assert.deepEqual(fixture.audits[0].after, { email: "owner@example.com", role: "security_admin" });
+});
+
+// The first account is a security admin: its making is recorded like any account's.
+test("the first account's audit row is the console's, written before the account exists, and names it", async () => {
+  const order: string[] = [];
+  const fixture = usersFixture(0, order);
+  const shown = log(order);
+  await bootstrapAdminUser({
+    users: fixture.users,
+    environment: {},
+    hashPassword: async (password) => `hashed:${password}`,
+    generatePassword: minted,
+    revealPassword: shown.revealPassword,
+  });
+  assert.deepEqual(order, ["audit", "reveal", "create"]);
+  const [record] = fixture.records;
+  const row = buildConsoleAuditRow(fixture.audits[0]);
+  assert.deepEqual(
+    [row.actor_type, row.actor_id, row.action, row.target_type, row.target_id],
+    ["admin_user", CONSOLE_STARTUP_ACTOR, "admin_console.admin_users.bootstrap_created", "admin_user", record.id],
+  );
+  assert.deepEqual(row.after_state, { email: DEFAULT_BOOTSTRAP_EMAIL, role: "security_admin" });
+  assert.deepEqual(row.metadata, { replaced_expired_first_account: false, actor_role: null });
+  assert.ok(!JSON.stringify(row).includes(record.password_hash.replace(/^hashed:/, "")), "the row holds the password");
+});
+
+test("a first account whose audit row cannot be written is not made, its password is never shown, and the start stops", async () => {
+  const fixture = usersFixture(0);
+  const shown = log();
+  await assert.rejects(
+    bootstrapAdminUser({
+      users: { ...fixture.users, audit: async () => ({ ok: false, error: AUDIT_UNWRITTEN }) },
+      environment: {},
+      hashPassword: async (password) => `hashed:${password}`,
+      generatePassword: minted,
+      revealPassword: shown.revealPassword,
+    }),
+    /^Error: Failed to create the bootstrap AdminForth security admin: This change could not be recorded/,
+  );
+  assert.deepEqual(fixture.records, []);
+  assert.deepEqual(shown.lines, []);
 });
 
 test("a first account that cannot be created after its password was shown stops the start", async () => {
@@ -302,6 +368,7 @@ test("a first account that cannot be created after its password was shown stops 
       users: {
         count: async () => 0,
         create: async () => ({ ok: false, error: "duplicate key value violates unique constraint" }),
+        audit: async () => ({ ok: true }),
       },
       environment: {},
       hashPassword: async (password) => `hashed:${password}`,
@@ -331,7 +398,7 @@ test("every generated credential satisfies the strength rules it must pass", asy
   }
 });
 
-test("one rule on every network: the bootstrap knows no mode, and the console prints a minted password to stdout", () => {
+test("one rule on every network: the bootstrap knows no mode, the console prints a minted password to stdout and audits the account", () => {
   assert.doesNotMatch(
     readFileSync(new URL("./bootstrapAdmin.ts", import.meta.url), "utf8"),
     /mainnet|testnet|\bmode\b/i,
@@ -342,5 +409,7 @@ test("one rule on every network: the bootstrap knows no mode, and the console pr
     index.indexOf("});", index.indexOf("await bootstrapAdminUser({")),
   );
   assert.match(call, /revealPassword: \(text\) => console\.log\(text\),/);
+  // The first account's row goes to the audit trail as every door's does.
+  assert.match(call, /audit: \(entry\) => guardWithAudit\(auditEvents\(\), entry\),/);
   assert.doesNotMatch(call, /\bmode\b|writeFile|homedir/);
 });

@@ -163,7 +163,11 @@ for (const mode of ["testnet", "mainnet"])
     const kept = Object.fromEntries(AUDITED_BLOCKCHAIN_FIELDS.map((field) => [field, payload[field]]));
     assert.deepEqual(row.after_state, kept);
     assert.ok(!("explorer_url" in (row.after_state as object)));
-    assert.deepEqual(row.metadata, { submitted_fields: Object.keys(payload), actor_role: "operator" });
+    assert.deepEqual(row.metadata, {
+      submitted_fields: Object.keys(payload),
+      actor_role: "operator",
+      actor_account_id: "9f6c1d20-0000-4000-8000-000000000001",
+    });
 
     const refusal = {
       code: "invalid_request",

@@ -217,7 +217,15 @@ export function loginLimitHooks(limit: LoginLimit) {
   };
 
   // Sessions start only after the code (twoFactor.ts), so this browser completed a full sign-in.
-  const afterSessionCreated: AfterSessionCreatedFunction = async ({ username, adminforth, extra }) => {
+  const afterSessionCreated: AfterSessionCreatedFunction = async ({ pk, username, adminforth, extra }) => {
+    // Best effort, as the held-back row: a sign-in changes nothing, and must still work to see why the trail is not.
+    const recorded = await guardWithAudit(adminforth.resource("audit_events") as unknown as ConsoleAuditSink, {
+      adminUser: { pk, dbUser: { id: pk, email: username } },
+      action: "admin_users.sign_in",
+      targetType: "admin_user",
+      targetId: pk ?? "",
+    });
+    if (!recorded.ok) console.error(`a sign-in of ${pk} was not audited`);
     if (!extra?.response) return;
     const value = adminforth.auth.issueJWT({ account: username, id: randomUUID() }, DEVICE_COOKIE, DEVICE_FOR / 1000);
     adminforth.auth.setCustomCookie({

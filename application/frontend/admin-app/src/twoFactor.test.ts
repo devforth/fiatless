@@ -49,6 +49,7 @@ import {
   firstPasswordExpired,
 } from "./firstPassword.js";
 import { DEVICE_COOKIE, DEVICE_FOR, LOGIN_LIMIT_ACTOR } from "./loginLimit.js";
+import { auditSources } from "./consoleAudit.js";
 import { initLiveUpdates } from "./api/live.js";
 import { TOPIC_DEBOUNCE_MS } from "../custom/shared/liveTopics.js";
 
@@ -164,7 +165,7 @@ const sessionClient = {
         action: "admin_console.admin_users.twofa_enrolled",
         target_type: "admin_user",
         target_id: String(account.id),
-        metadata: { actor_role: account.role },
+        metadata: { actor_role: account.role, actor_account_id: String(account.id) },
       });
       return { rows: [{ target_id: String(account.id) }] };
     }
@@ -192,7 +193,7 @@ const sessionClient = {
         action: "admin_console.admin_users.first_password_set",
         target_type: "admin_user",
         target_id: String(account.id),
-        metadata: { actor_role: account.role },
+        metadata: { actor_role: account.role, actor_account_id: String(account.id) },
         request_id: requestId,
       });
       return { rows: [{ target_id: String(account.id) }] };
@@ -530,6 +531,7 @@ test("the bootstrap security admin sets its own password at its first sign-in, t
         created.push(record as unknown as Row);
         return { ok: true };
       },
+      audit: async () => ({ ok: true }),
     },
     environment: { ADMINFORTH_BOOTSTRAP_EMAIL: "owner@example.com", ADMINFORTH_BOOTSTRAP_PASSWORD: password },
     hashPassword: AdminForth.Utils.generatePasswordHash,
@@ -646,6 +648,58 @@ test("the second step answers only after the session is recorded, with the reque
   } finally {
     config.auth.afterSessionCreated.splice(config.auth.afterSessionCreated.indexOf(hook));
   }
+});
+
+// An account that only looks around, a stolen one included, leaves a trace too.
+test("a completed sign-in writes one Signed in row as its account, by e-mail and id; a password or a refused code writes none", async (t) => {
+  const { AUTH, DEVICE } = await harness();
+  const user = await account("operator");
+  const signIns = () =>
+    rowsOf("audit_events").filter(
+      (event) => event.action === "admin_console.admin_users.sign_in" && event.target_id === user.id,
+    );
+  const { jar } = await secondStep(user);
+  assert.equal((await call(CONFIRM_LOGIN_PATH, { body: { code: wrongCode(user.secret!) }, jar })).status, 403);
+  assert.equal(signIns().length, 0, "a password, or a refused code, was audited as a sign-in");
+  // Through auditSources, as index.ts mounts it before every route: the row names the request's address and browser.
+  const passed = await new Promise<Reply>((resolve, reject) =>
+    auditSources()(
+      { headers: { "user-agent": "sign-in-test" }, socket: { remoteAddress: "203.0.113.5" } } as never,
+      { setHeader() {} } as never,
+      () => void call(CONFIRM_LOGIN_PATH, { body: { code: totp(user.secret!) }, jar }).then(resolve, reject),
+    ),
+  );
+  assert.equal(passed.body.allowedLogin, true, JSON.stringify(passed.body));
+  assert.deepEqual(
+    signIns().map((event) => [event.actor_type, event.actor_id, event.target_type, event.metadata]),
+    [["admin_user", user.email, "admin_user", { actor_role: null, actor_account_id: user.id }]],
+  );
+  assert.deepEqual(
+    signIns().map((event) => [event.source_ip, event.user_agent, typeof event.request_id]),
+    [["203.0.113.5", "sign-in-test", "string"]],
+  );
+  const { sessionId } = payloadOf(passed.cookies.get(AUTH)!);
+  assert.ok(!JSON.stringify(signIns()).includes(sessionId), "the row names the session");
+
+  // A trail that refuses the row ends no sign-in: whoever signs in next must be able to see why.
+  const logged = t.mock.method(console, "error", () => {});
+  refusingWrites.add("audit_events");
+  try {
+    const next = await secondStep(user);
+    const again = await call(CONFIRM_LOGIN_PATH, {
+      body: { code: totp(user.secret!, Date.now() + 30_000) },
+      jar: next.jar,
+    });
+    assert.equal(again.body.allowedLogin, true, JSON.stringify(again.body));
+    assert.ok(again.cookies.get(AUTH) && again.cookies.get(DEVICE), "a refused audit row ended the sign-in");
+  } finally {
+    refusingWrites.delete("audit_events");
+  }
+  assert.equal(signIns().length, 1);
+  assert.ok(
+    logged.mock.calls.some((call) => String(call.arguments[0]) === `a sign-in of ${user.id} was not audited`),
+    "the unaudited sign-in left no log line",
+  );
 });
 
 // Step-up (/verify) and the passkey routes (registrationOptions, deletePasskey) check codes outside the per-account limit,
@@ -972,11 +1026,13 @@ test("passwords: a name holding a control character gets the wrong-password answ
   const nobody = `nobody-${randomUUID().slice(0, 8)}@example.com`;
   const checked = t.mock.method(AdminForth.Utils, "verifyPassword");
   let at = 0;
+  // Inside the name: the e-mail column trims padding before the check (resources/adminuser.ts).
+  const holding = (name: string, control: string) => name.replace("@", `${control}@`);
   for (const control of ["\u0000", "\u001b[2K", "\n", "\u007f", "\u009b"]) {
-    const known = await login(`${user.email}${control}`, PASSWORD, `8.8.7.${(at += 1)}`);
+    const known = await login(holding(user.email, control), PASSWORD, `8.8.7.${(at += 1)}`);
     assert.deepEqual(known, [401, { error: "Invalid username or password" }], JSON.stringify(control));
     assert.deepEqual(
-      await login(`${nobody}${control}`, PASSWORD, `8.8.7.${(at += 1)}`),
+      await login(holding(nobody, control), PASSWORD, `8.8.7.${(at += 1)}`),
       known,
       JSON.stringify(control),
     );
@@ -1916,7 +1972,7 @@ test("an enrolment begun before the owner enrolled is refused, and a new passwor
   assert.equal(row(peer.id)[TWO_FACTOR_SECRET], own.newSecret);
   assert.deepEqual(
     enrolments(peer.id).map((event) => [event.actor_type, event.actor_id, event.metadata]),
-    [["admin_user", peer.email, { actor_role: "operator" }]],
+    [["admin_user", peer.email, { actor_role: "operator", actor_account_id: peer.id }]],
   );
   assert.ok(!JSON.stringify(enrolments(peer.id)).includes(own.newSecret), "the audit row carries the secret");
 
@@ -1994,7 +2050,14 @@ test("the first password opens no session and starts no second step: it only lea
     rowsOf("audit_events")
       .filter((event) => event.target_id === first.id)
       .map((event) => [event.action, event.actor_type, event.actor_id, event.metadata]),
-    [["admin_console.admin_users.first_password_set", "admin_user", first.email, { actor_role: "security_admin" }]],
+    [
+      [
+        "admin_console.admin_users.first_password_set",
+        "admin_user",
+        first.email,
+        { actor_role: "security_admin", actor_account_id: first.id },
+      ],
+    ],
   );
   assert.ok(!JSON.stringify(rowsOf("audit_events")).includes(OWN_PASSWORD), "the audit row carries the password");
   // The same sign-in sets no second password.
@@ -2097,6 +2160,64 @@ test("an account made under Users sets its own password at its first sign-in, an
       .redirectTo,
     SET_PASSWORD_PAGE,
   );
+});
+
+// An account named Owner@ beside owner@ would read as the owner in the audit log.
+test("an e-mail is kept in lower case on every write, so no two accounts differ by case, and a sign-in ignores case", async () => {
+  const { admin } = await harness();
+  const jar = await sessionOf(await account("security_admin"));
+  const local = `case-${randomUUID().slice(0, 8)}`;
+  const email = `${local}@example.com`;
+  const create = (typed: string) =>
+    call("/create_record", {
+      jar,
+      body: {
+        resourceId: "admin_users",
+        requiredColumnsToSkip: [],
+        record: { email: typed, role: "observer", password: PASSWORD },
+      },
+    });
+  const made = await create(` ${local.toUpperCase()}@Example.COM `);
+  assert.equal(made.body.ok, true, JSON.stringify(made.body));
+  const named = () => rowsOf("admin_users").filter((candidate) => String(candidate.email).toLowerCase() === email);
+  assert.deepEqual(
+    named().map((candidate) => candidate.email),
+    [email],
+  );
+  const [created] = named();
+  assert.deepEqual(
+    rowsOf("audit_events")
+      .filter((event) => event.action === "admin_console.admin_users.create" && event.target_id === created.id)
+      .map((event) => (event.after_state as Row).email),
+    [email],
+  );
+  assert.notEqual((await create(`${local}@EXAMPLE.com`)).body.ok, true, "a case twin was created");
+  const other = await account("observer");
+  const twin = await call("/update_record", {
+    jar,
+    body: { resourceId: "admin_users", recordId: other.id, record: { email: email.toUpperCase() } },
+  });
+  assert.notEqual(twin.body.ok, true, "an account was renamed into a case twin");
+  assert.equal(named().length, 1);
+  const renamed = await call("/update_record", {
+    jar,
+    body: { resourceId: "admin_users", recordId: other.id, record: { email: `Renamed-${local}@Example.com` } },
+  });
+  assert.equal(renamed.body.ok, true, JSON.stringify(renamed.body));
+  assert.equal(row(other.id).email, `renamed-${local}@example.com`);
+
+  // The first account is made through the data API, not a form.
+  const first = randomUUID();
+  await admin
+    .resource("admin_users")
+    .create({ id: first, email: ` First-${local}@Example.com`, role: "security_admin" } as never);
+  assert.equal(row(first).email, `first-${local}@example.com`);
+
+  for (const typed of [email, email.toUpperCase(), ` ${local}@Example.Com `]) {
+    const signIn = await call("/login", { body: { username: typed, password: PASSWORD, rememberMe: false } });
+    assert.equal(signIn.status, 200, `${typed}: ${JSON.stringify(signIn.body)}`);
+    assert.equal(signIn.body.redirectTo, SET_PASSWORD_PAGE, typed);
+  }
 });
 
 // AdminForth checks list on a dropdown's source alone and reads its target past the target's list hooks.

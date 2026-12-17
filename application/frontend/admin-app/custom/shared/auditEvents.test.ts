@@ -122,6 +122,8 @@ test("every action a writer records falls in exactly one filter group", () => {
     "admin_console.admin_users.twofa_locked",
     "admin_console.admin_users.twofa_enrolled",
     "admin_console.admin_users.login_throttled",
+    "admin_console.admin_users.sign_in",
+    "admin_console.admin_users.bootstrap_created",
     "admin_console.admin_users.revoke_session",
     "admin_console.admin_users.revoke_other_sessions",
     "admin_console.admin_roles.create",
@@ -219,6 +221,8 @@ test("an event reads as a short past-tense action, never its raw code", () => {
   assert.equal(actionLabel("admin_console.admin_users.twofa_locked"), "Locked sign-in");
   assert.equal(actionLabel("admin_console.admin_users.login_throttled"), "Held back sign-ins");
   assert.equal(actionLabel("admin_console.admin_users.twofa_reset"), "Reset 2FA");
+  assert.equal(actionLabel("admin_console.admin_users.sign_in"), "Signed in");
+  assert.equal(actionLabel("admin_console.admin_users.bootstrap_created"), "Created the first account");
   assert.equal(actionLabel("withdrawal.canonical_reorg_detected"), "Opened a reorg case");
   assert.equal(actionLabel("deposit_gap.superseded"), "Superseded a gap credit");
   assert.equal(actionLabel("outbound_reconciliation_case.confirmed"), "Resolved a payout case");
@@ -256,6 +260,22 @@ test("audit sentences follow the labels and never print the raw action code", ()
   assert.equal(
     auditSentence({ actor_type: "admin_user", action: "admin_console.admin_users.login_throttled" }),
     "The console held back sign-ins after too many wrong passwords.",
+  );
+  assert.equal(
+    auditSentence({
+      actor_type: "admin_user",
+      actor_id: "olena@example.com",
+      action: "admin_console.admin_users.sign_in",
+    }),
+    "An operator signed in.",
+  );
+  assert.equal(
+    auditSentence({
+      actor_type: "admin_user",
+      actor_id: "console-startup",
+      action: "admin_console.admin_users.bootstrap_created",
+    }),
+    "Automation created the first account.",
   );
   assert.equal(auditSentence({ actor_type: "worker", action: "future.action" }), "A worker recorded an event.");
   assert.equal(auditSentence({ actor_type: "system" }), "Automation recorded an event.");
