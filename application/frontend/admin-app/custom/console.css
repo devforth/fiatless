@@ -2475,6 +2475,11 @@ html.dark .af-login-popup {
   box-shadow: none;
 }
 
+/* The 2FA setup's "open in authenticator app" link: a 44 px target (the vendor's is 40). */
+.af-login-popup a[href^="otpauth:"] {
+  min-height: 44px;
+}
+
 /* Buttons: 44 high, radius 8, 14/600; the primary carries the shell colour on blue (white on it is 2.6:1). */
 html.dark .afcl-button[class],
 html.dark .af-add-new-button,
