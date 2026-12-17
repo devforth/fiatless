@@ -93,7 +93,8 @@ func (c *Client) Head(ctx context.Context) (uint64, error) {
 	}
 	head, err := strconv.ParseUint(strings.TrimPrefix(number, "0x"), 16, 64)
 	if err != nil {
-		return 0, fmt.Errorf("Tron JSON-RPC eth_blockNumber answered %.32q: %w", number, err)
+		// Its reason alone: a NumError quotes the whole answer, which a provider's page may fill with the request's URL.
+		return 0, fmt.Errorf("Tron JSON-RPC eth_blockNumber answered no hex block number: %w", errors.Unwrap(err))
 	}
 	return head, nil
 }

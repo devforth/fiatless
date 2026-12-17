@@ -33,7 +33,8 @@ func OpenRecoveryHold(t *testing.T, db *gorm.DB) (accept func()) {
 }
 
 // RecoveryPastItsMargin moves the open recovery's opening back past its first minutes by the database clock, which the
-// accept waits for as well as the blocks; every block moves with it, so none made before it counts as made after.
+// accept waits for as well as the blocks; every block moves with it, so none made before it counts as made after, and
+// each counts as stored when it was made.
 func RecoveryPastItsMargin(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	MustExec(t, db, `
@@ -43,7 +44,8 @@ func RecoveryPastItsMargin(t *testing.T, db *gorm.DB) {
 		       FROM recovery_holds AS hold WHERE hold.accepted_at IS NULL),
 		opening AS (UPDATE recovery_holds AS hold SET opened_at = hold.opened_at - shift.back FROM shift
 		             WHERE hold.accepted_at IS NULL AND shift.back > interval '0')
-		UPDATE chain_blocks AS block SET block_time = block.block_time - shift.back FROM shift
+		UPDATE chain_blocks AS block SET block_time = block.block_time - shift.back,
+		       created_at = block.block_time - shift.back FROM shift
 		 WHERE shift.back > interval '0'`)
 }
 

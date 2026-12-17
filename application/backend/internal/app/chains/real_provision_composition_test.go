@@ -203,7 +203,7 @@ func TestSolanaRefusesANodeOnAnotherCluster(t *testing.T) {
 	}
 }
 
-// Pins zero values nobody should flip by accident; update it consciously when either path lands.
+// Token-2022 stays absent until a decoder accounts for its extensions; SPL deposits are published.
 func TestSolanaPublishesNoCapabilityItHasNoPathFor(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
@@ -220,10 +220,9 @@ func TestSolanaPublishesNoCapabilityItHasNoPathFor(t *testing.T) {
 	}
 
 	spl := capabilityFor(t, chain, models.AssetStandardSolanaSPL)
-	if spl.DepositEnabled {
-		t.Error("Solana advertised an SPL deposit. No ATA is created for a deposit " +
-			"wallet, so the address is guaranteed to reject the payment. Publish this " +
-			"only once activation exists.")
+	if !spl.DepositEnabled {
+		t.Error("Solana advertised no SPL deposit, though the payer's wallet opens the deposit address's token " +
+			"account as it pays")
 	}
 
 	for _, capability := range chain.PublicAssetCapabilities() {

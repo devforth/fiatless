@@ -54,7 +54,7 @@ func TestTheScannersOwnCallTakesATokenAheadOfThePrefetches(t *testing.T) {
 	}
 }
 
-// The Tron node's one client carries the scanner and the sweep bursts: a scanner call waits behind one burst call.
+// The Tron node's one client carries the scanner and its prefetch: a scanner call waits behind one prefetch call.
 func TestAForegroundCallQueuesBehindAtMostOneBackgroundCall(t *testing.T) {
 	var mu sync.Mutex
 	var order []string

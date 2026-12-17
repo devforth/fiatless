@@ -87,7 +87,12 @@ func NewVerifier(raw string) (*Verifier, error) {
 	dec.DisallowUnknownFields()
 	var configs []KeyConfig
 	if err := dec.Decode(&configs); err != nil {
-		return nil, fmt.Errorf("decode API auth key set: %w", err)
+		hint := ""
+		// docker run --env-file and a _FILE file keep the quotes a shell would strip, as the image's start says.
+		if trimmed := strings.TrimSpace(raw); strings.HasPrefix(trimmed, `"`) || strings.HasPrefix(trimmed, "'") {
+			hint = ": write the array bare, since an env file keeps the quotes a shell strips"
+		}
+		return nil, fmt.Errorf("decode API auth key set: %w%s", err, hint)
 	}
 	if err := ensureJSONEOF(dec); err != nil {
 		return nil, err

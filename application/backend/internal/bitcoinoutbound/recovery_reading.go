@@ -123,7 +123,9 @@ const recoveryReadingState = `
 	        WHERE unread.inclusion_position <= (
 	              SELECT block.position FROM chain_blocks AS block
 	               WHERE block.blockchain_id = cursor.blockchain_id AND block.status = 'canonical'
-	                 AND block.block_time < hold.opened_at + interval '` + sqlfrag.RecoveryReadMargin + `'
+	                 -- Or stored by then on the database clock: a miner may stamp a block up to 2 hours ahead.
+	                 AND (block.block_time < hold.opened_at + interval '` + sqlfrag.RecoveryReadMargin + `'
+	                      OR block.created_at < hold.opened_at + interval '` + sqlfrag.RecoveryReadMargin + `')
 	               ORDER BY block.position DESC LIMIT 1))
 	   AND NOT EXISTS (SELECT 1 FROM recovery_send_readings AS reading
 	                    WHERE reading.hold_id = hold.id AND reading.blockchain_id = signer.blockchain_id)`

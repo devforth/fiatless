@@ -57,8 +57,12 @@ var ErrTooManyRows = errors.New("response lists more rows than were asked for")
 // gigabytes once decoded.
 func DecodeRows[T any](raw []byte, limit int) ([]T, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
-	if token, err := decoder.Token(); err != nil || token != json.Delim('[') {
-		return nil, fmt.Errorf("want a JSON array, got %v (%v)", token, err)
+	token, err := decoder.Token()
+	if err != nil {
+		return nil, fmt.Errorf("want a JSON array: %w", err)
+	}
+	if token != json.Delim('[') {
+		return nil, fmt.Errorf("want a JSON array, got %s", jsonKind(token))
 	}
 	var rows []T
 	for decoder.More() {
@@ -75,4 +79,19 @@ func DecodeRows[T any](raw []byte, limit int) ([]T, error) {
 		return nil, err
 	}
 	return rows, nil
+}
+
+// The kind alone: a provider's string, such as an error page that echoes the request's URL, reaches last_error.
+func jsonKind(token json.Token) string {
+	switch token.(type) {
+	case json.Delim:
+		return "an object"
+	case string:
+		return "a string"
+	case float64, json.Number:
+		return "a number"
+	case bool:
+		return "a boolean"
+	}
+	return "null"
 }

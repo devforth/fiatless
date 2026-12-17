@@ -71,6 +71,7 @@ Every part reads its settings once, when it starts. After a change, start a new 
   ```sh
   docker rm -f fiatless
   docker run -d --name fiatless --user 0 --restart unless-stopped --stop-timeout 60 \
+    --log-driver local --log-opt max-size=20m --log-opt max-file=5 \
     -p 127.0.0.1:3500:3500 -p 127.0.0.1:8080:8080 \
     -v fiatless-data:/var/lib/fiatless --env-file fiatless.env <image>
   ```

@@ -354,7 +354,7 @@ func TestTheAdversarialAdmissionMatrixOnMainnet(t *testing.T) {
 						chain.name, capability)
 				}
 			}
-			// Native only: SPL and XRPL issued deposits correctly say no on every mode.
+			// Native only: XRPL issued deposits correctly say no on every mode.
 			if !nativeDeposits {
 				t.Fatalf("mainnet %s stopped admitting native deposits, so the "+
 					"admission above cannot have come from its capability", chain.name)
@@ -390,29 +390,34 @@ func TestBitcoinCapabilitiesFollowTheUTXOIngester(t *testing.T) {
 // Scope: injected bundle and worker, so this checks only the mapping; the matrix covers real composition.
 func TestSolanaAdvertisesSPLExactlyAsFarAsTheLaneReaches(t *testing.T) {
 	t.Parallel()
-	chain := &solanaChain{
-		cfg: solanaConfig{Mode: config.ModeTestnet}, bundle: &solanaruntime.Bundle{},
-		withdrawalWorker: &solanaoutbound.Worker{},
-	}
-	found := false
-	for _, capability := range chain.PublicAssetCapabilities() {
-		if capability.Standard == models.AssetStandardSolanaToken2022 {
-			t.Fatal("Solana advertised Token-2022 before its profile was complete")
+	for _, halted := range []bool{false, true} {
+		chain := &solanaChain{
+			cfg: solanaConfig{Mode: config.ModeTestnet}, bundle: &solanaruntime.Bundle{},
+			withdrawalWorker: &solanaoutbound.Worker{},
 		}
-		if capability.Standard != models.AssetStandardSolanaSPL {
-			continue
+		if halted {
+			chain.halt = &provisioning.TreasuryHalt{}
 		}
-		found = true
-		if capability.DepositEnabled {
-			t.Fatal("Solana advertised an SPL deposit with no associated-token-account " +
-				"activation path; every payment to that address would be rejected")
+		found := false
+		for _, capability := range chain.PublicAssetCapabilities() {
+			if capability.Standard == models.AssetStandardSolanaToken2022 {
+				t.Fatal("Solana advertised Token-2022 before its profile was complete")
+			}
+			if capability.Standard != models.AssetStandardSolanaSPL {
+				continue
+			}
+			found = true
+			// A halted treasury takes no deposit of any asset.
+			if capability.DepositEnabled == halted {
+				t.Fatalf("halted=%t: SPL deposit=%t, want %t", halted, capability.DepositEnabled, !halted)
+			}
+			if !capability.WithdrawalEnabled {
+				t.Fatalf("SPL capability = %#v, want withdrawal with a composed worker", capability)
+			}
 		}
-		if !capability.WithdrawalEnabled {
-			t.Fatalf("SPL capability = %#v, want withdrawal with a composed worker", capability)
+		if !found {
+			t.Fatal("Solana advertised no SPL capability; every SPL withdrawal would be refused")
 		}
-	}
-	if !found {
-		t.Fatal("Solana advertised no SPL capability; every SPL withdrawal would be refused")
 	}
 }
 

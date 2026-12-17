@@ -400,8 +400,9 @@ statistics as the schema owner
    whatever its family's state, where at least one must run. A Solana
    blockhash lives 150 blocks and an XRPL send 20 ledgers, counted in height,
    not time, so a Solana scanner must also hold 151 blocks, and an XRPL
-   scanner 21 ledgers, made after those 5 minutes: a network that halted keeps
-   the recovery open until it has made them, however late its clock is. A
+   scanner 21 ledgers, made after those 5 minutes and stored by the database
+   after them by its own clock: a network that halted keeps the recovery open
+   until it has made them, however late its clock is. A
    Tron sweep or gas top-up signs for the same 60 seconds as a payout, so Tron
    waits for nothing more. Every count starts at the
    opening by the database server's clock: keep it synchronized (NTP), since
@@ -464,8 +465,10 @@ statistics as the schema owner
    not yet sent, the Bitcoin payout lane (`BITCOIN_OUTBOUND_ENABLED` on) must
    have asked its node, once its scanner has read past the recovery's first 5
    minutes and the UTXO ingester holds every transaction of the network's
-   addresses mined before then, whether a mempool transaction spends any of the
-   treasury's coins, and found none that the restored database did not sign. A
+   addresses mined before then (a block the database stored before then
+   counts, whatever time its miner stamped), whether a mempool transaction
+   spends any of the treasury's coins, and found none that the restored
+   database did not sign. A
    quiet network, where nothing of the install's was mined meanwhile, needs no
    ingester run: the reading runs once the scanner is past those minutes. One
    that stays unread with the scanner past them waits on a transaction of the

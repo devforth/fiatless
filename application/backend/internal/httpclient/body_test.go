@@ -52,6 +52,23 @@ func TestRowsPastTheLimitAreRefusedBeforeTheyAreDecoded(t *testing.T) {
 	}
 }
 
+// What came instead of an array is named by its kind, never its text: a provider's page may echo the request's URL.
+func TestANonArrayIsNamedByItsKindAlone(t *testing.T) {
+	for body, kind := range map[string]string{
+		`"Cannot POST /jsonrpc/SECRETKEY"`: "a string", `{"SECRETKEY":1}`: "an object", `12345`: "a number",
+		`true`: "a boolean", `null`: "null",
+	} {
+		_, err := DecodeRows[struct{ N int }]([]byte(body), 2)
+		if err == nil || !strings.HasSuffix(err.Error(), "want a JSON array, got "+kind) ||
+			strings.Contains(err.Error(), "SECRETKEY") {
+			t.Errorf("%s read as %v, want %s named alone", body, err, kind)
+		}
+	}
+	if rows, err := DecodeRows[struct{ N int }](nil, 2); err == nil {
+		t.Errorf("an empty answer read as %v", rows)
+	}
+}
+
 // The class: io.LimitReader on a response body cuts a valid answer into malformed JSON, as XRPL history's
 // account_tx page was (round 22b), and every client that did it read the cut as a provider outage.
 func TestNoResponseBodyIsCutAtALimit(t *testing.T) {

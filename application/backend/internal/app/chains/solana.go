@@ -395,8 +395,8 @@ func (c *solanaChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapab
 			Standard:       models.AssetStandardSolanaSPL,
 			SweepEnabled:   c.sweepWorker != nil,
 			SweepAssetKeys: c.sweepAssetKeys,
-			// No SPL deposit: nothing creates the rent-funded token account a deposit wallet needs to receive a mint.
-			DepositEnabled:    false,
+			// The payer's wallet opens the deposit address's token account for the mint, as it pays.
+			DepositEnabled:    c.halt == nil,
 			WithdrawalEnabled: c.withdrawalWorker != nil,
 		},
 	}

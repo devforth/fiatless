@@ -21,6 +21,7 @@ Fiatless ships as one image. With a seed and a node it runs a test network; ever
 
    ```sh
    docker run -d --name fiatless --user 0 --restart unless-stopped --stop-timeout 60 \
+     --log-driver local --log-opt max-size=20m --log-opt max-file=5 \
      -p 127.0.0.1:3500:3500 -p 127.0.0.1:8080:8080 \
      -v fiatless-data:/var/lib/fiatless --env-file fiatless.env <image>
    ```

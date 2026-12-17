@@ -38,6 +38,28 @@ func (w slowWriter) PersistConflict(ctx context.Context, conflict *canonical.Con
 	return w.base.PersistConflict(ctx, conflict)
 }
 
+// A recovery compares when a block was stored with its opening, both on the database's clock: the application's clock,
+// here a day ahead, stamps nothing.
+func TestTheDatabaseClockStampsWhenABlockWasStored(t *testing.T) {
+	fixture := newScannerFixture(t, 8, nil)
+	ahead := fixture.db.Session(&gorm.Session{NowFunc: func() time.Time { return time.Now().Add(24 * time.Hour) }})
+	var stored bool
+	if err := ahead.Transaction(func(tx *gorm.DB) error {
+		block, err := ensureCanonicalBlock(tx, fixture.blockchainID, testStream, BlockHeader{
+			Position: 50, Hash: testHash(50), ParentHash: testHash(49), BlockTime: time.Now()}, false)
+		if err != nil {
+			return err
+		}
+		return tx.Raw(`SELECT created_at BETWEEN clock_timestamp() - interval '1 minute' AND clock_timestamp()
+			AND updated_at = created_at FROM chain_blocks WHERE id = ?`, block.ID).Scan(&stored).Error
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !stored {
+		t.Fatal("a block was stamped stored by the application's clock, a day ahead of the database's")
+	}
+}
+
 func TestABlockSlowerToWriteThanTheRunStillCommits(t *testing.T) {
 	fixture := newScannerFixture(t, 8, nil)
 	hash2 := testHash(2)

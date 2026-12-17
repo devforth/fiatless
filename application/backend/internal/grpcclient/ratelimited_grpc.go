@@ -13,7 +13,7 @@ import (
 type RateLimitedInterceptor struct {
 	limiter *rate.Limiter
 	mu      sync.RWMutex
-	// Held while one background call (a prefetch, a sweep burst's) waits: a foreground call waits behind at most one.
+	// Held while one background call (a prefetch) waits: a foreground call waits behind at most one.
 	background sync.Mutex
 }
 

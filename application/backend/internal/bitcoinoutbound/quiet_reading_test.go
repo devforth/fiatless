@@ -139,6 +139,61 @@ func TestTheRecoveryMempoolReadingWaitsTheFirstMinutesByTheDatabaseClockToo(t *t
 	}
 }
 
+// A miner may stamp a block up to two hours ahead: one the database stored inside the recovery's first minutes was mined
+// in them whatever its stamp, so the reading waits until the coin set holds what of ours it carries. Before, the stamp
+// alone left it past the cut-off, and a change coin the old database spent again could go unread.
+func TestTheRecoveryReadingWaitsForABlockTheDatabaseStoredInTheFirstMinutesWhateverItsStamp(t *testing.T) {
+	f := newOutboundFixture(t)
+	f.treasuryCoins(t, 3)
+	f.treasuryWalk(t, "completed")
+	if _, err := ops.BeginRecovery(context.Background(), f.db, ops.BeginRecoveryRequest{
+		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
+		t.Fatal(err)
+	}
+	f.ingest(t)
+	mustExec(t, f.db, `UPDATE chain_blocks SET block_time = now() - interval '1 hour' WHERE blockchain_id = ?`,
+		f.blockchainID)
+	testutil.RecoveryPastItsMargin(t, f.db)
+	block := func(position int64, stamped, stored string) {
+		t.Helper()
+		mustExec(t, f.db, `
+			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status, created_at)
+			SELECT ?, ?, ?, ?, ?, hold.opened_at + ?::interval, 'canonical', hold.opened_at + ?::interval
+			  FROM recovery_holds AS hold WHERE hold.accepted_at IS NULL`,
+			uuid.New(), f.blockchainID, position, fmt.Sprintf("%062x%02x", 0xb7, position), strings.Repeat("b8", 32),
+			stamped, stored)
+	}
+	block(6, "1 hour", "1 minute")
+	block(7, "1 hour 10 minutes", "6 minutes")
+	ours := uuid.New()
+	mustExec(t, f.db, `
+		INSERT INTO chain_transactions (
+			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state,
+			effective_policy_id, effective_policy_version, required_confirmation_count,
+			current_confirmation_count, remaining_confirmation_count, progress_percent,
+			confirmation_calculated_at, scanner_stale)
+		SELECT ?, model.blockchain_id, ?, block.id, block.position, block.block_hash, 'detected',
+		       model.effective_policy_id, model.effective_policy_version, 1, 0, 1, 0, now(), false
+		  FROM chain_transactions AS model
+		  JOIN chain_blocks AS block ON block.blockchain_id = model.blockchain_id AND block.position = 6
+		 WHERE model.id = ?`, ours, strings.Repeat("c9", 32), f.chainTxID)
+	node := &mempoolNode{}
+	if spender, err := f.readAsRuntime(t, node, nil); err != nil || spender != "" || node.asked != 0 ||
+		f.readings(t) != "0" {
+		t.Fatalf("with ours in a block stored in the first minutes and stamped past them, not in the coin set: %q (%v) "+
+			"after %d coins, %s readings", spender, err, node.asked, f.readings(t))
+	}
+	mustExec(t, f.db, `
+		UPDATE chain_transactions SET state = 'confirmed', current_confirmation_count = 1,
+		       remaining_confirmation_count = 0, progress_percent = 100, confirmed_at = now()
+		 WHERE id = ?`, ours)
+	f.ingest(t)
+	if spender, err := f.readAsRuntime(t, node, nil); err != nil || spender != "" || f.readings(t) != "1" {
+		t.Fatalf("once the coin set holds it: %q (%v) after %d coins, %s readings", spender, err, node.asked,
+			f.readings(t))
+	}
+}
+
 // The transaction's reads of chain_transactions so far.
 func transactionReads(t *testing.T, tx *gorm.DB) int64 {
 	t.Helper()

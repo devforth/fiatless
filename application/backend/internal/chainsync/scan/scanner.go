@@ -1354,7 +1354,8 @@ func ensureCanonicalBlock(
 		BlockHash: &hash, ParentHash: &parent, BlockTime: &blockTime,
 		Status: models.ChainBlockStatusCanonical, Metadata: metadata,
 	}
-	if err := tx.Omit(clause.Associations).Create(&record).Error; err != nil {
+	// Stamped by the database's clock: a recovery compares when a block was stored with its opening.
+	if err := tx.Omit(clause.Associations, "CreatedAt", "UpdatedAt").Create(&record).Error; err != nil {
 		return models.ChainBlock{}, fmt.Errorf("insert canonical block %d: %w", position, err)
 	}
 	return record, nil

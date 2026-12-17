@@ -107,7 +107,7 @@ type EVMNetwork struct {
 }
 
 func (network EVMNetwork) identify(ctx context.Context, node NativePlanningRPC, rpc func(error) error, wrong error) error {
-	return OnceABurst(ctx, network.BlockchainID, func() error {
+	return oncePerPass(ctx, network.BlockchainID, func() error {
 		chainID, err := node.ChainID(ctx)
 		if err != nil {
 			return rpc(err)
@@ -438,7 +438,7 @@ type ERC20BalanceRPC interface {
 func identifyBalanceNode(
 	ctx context.Context, network uuid.UUID, chainID int64, node EVMBalanceRPC, rpc func(error) error, wrong error,
 ) error {
-	return OnceABurst(ctx, network, func() error {
+	return oncePerPass(ctx, network, func() error {
 		observed, err := node.ChainID(ctx)
 		if err != nil {
 			return rpc(err)

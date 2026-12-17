@@ -19,6 +19,7 @@ Fiatless ships as one image. It runs in either of two layouts:
 
 ```sh
 docker run -d --name fiatless --user 0 --restart unless-stopped --stop-timeout 60 \
+  --log-driver local --log-opt max-size=20m --log-opt max-file=5 \
   -p 127.0.0.1:3500:3500 -p 127.0.0.1:8080:8080 \
   -v fiatless-data:/var/lib/fiatless --env-file fiatless.env <image>
 ```
@@ -32,6 +33,7 @@ testnet it needs only your seeds and node URLs. Each option is there for a reaso
 | `--user 0` | The image starts PostgreSQL, the api and the console each as a user of its own, which only root can arrange; none of them runs as root, and the image refuses to start without it. |
 | `--restart unless-stopped` | The container starts the console again itself, and the api when it exits to compose a network; any other exit of the api or PostgreSQL ends the container: Docker starts it again. |
 | `--stop-timeout 60` | `docker stop` waits 10 seconds by default; the api drains for up to 27 and PostgreSQL then stops cleanly. Cut short, the data stays safe and the next start replays its log. |
+| `--log-driver local --log-opt ...` | Docker keeps a container's log without bound by default, on the disk the database uses. These keep at most five files of 20 MB, compressed as they rotate; `docker logs` reads them all. |
 | `-p 127.0.0.1:...` | Loopback only: the console on 3500, the API on 8080, both plain HTTP. Reach them through a TLS terminator ([TLS proxy](../connect/tls-proxy.md)). |
 | `-v fiatless-data:/var/lib/fiatless` | The database and the secrets the image generated. Without a volume it refuses to start; two containers on one volume are refused too. |
 | `--env-file` | Your settings. Never pass a secret with `-e`: the host's process list and your shell history keep it. |
@@ -133,6 +135,14 @@ the translation.
    `${VAR:?message}` input, but the migrate job's `FIATLESS_MIGRATION_DATABASE_URL_FILE`, the path of its URL in its
    secrets directory, and no URL in it carries a password. No file the release contract reads holds a seed
    phrase, comments included.
+
+### Logs {#logs}
+
+compose.yml names no log driver, so each container's log is kept as your Docker daemon says: by default without
+bound. Set a limit in Docker's daemon settings, such as `"log-driver": "local"` in `/etc/docker/daemon.json`, which
+keeps 100 MB a container and applies to containers created after Docker restarts, or ship the logs to your collector.
+A run that goes well writes no line, so the api's volume is its failures, contention, pauses and slow database
+statements: a few MiB to a few tens of MiB a day.
 
 ### The host's uids {#host-uids}
 

@@ -187,12 +187,15 @@ payment to a customer never matches and would be skipped uncredited.
      transaction in another block than the one the scanner names: point
      `-node` at a node that gives all three for that block.
 3. No tracked address: record its output and the node's three answers in the
-   incident:
+   incident, with the node's HTTP API URL pasted at `read`, so no command line
+   shows a key in it (curl 8.3 or later):
 
    ```sh
-   curl -s -X POST <node HTTP API>/wallet/gettransactionbyid -d '{"value":"<transaction id>","visible":true}'
-   curl -s -X POST <node HTTP API>/wallet/gettransactioninfobyid -d '{"value":"<transaction id>","visible":true}'
-   curl -s -X POST <node HTTP API>/wallet/getblockbalance -d '{"hash":"<block hash>","number":<block number>,"visible":true}'
+   read -rs NODE_URL && export NODE_URL
+   curl -s -X POST --variable %NODE_URL --expand-url '{{NODE_URL}}/wallet/gettransactionbyid' -d '{"value":"<transaction id>","visible":true}'
+   curl -s -X POST --variable %NODE_URL --expand-url '{{NODE_URL}}/wallet/gettransactioninfobyid' -d '{"value":"<transaction id>","visible":true}'
+   curl -s -X POST --variable %NODE_URL --expand-url '{{NODE_URL}}/wallet/getblockbalance' -d '{"hash":"<block hash>","number":<block number>,"visible":true}'
+   unset NODE_URL
    ```
 
    Then set `TRON_CANONICAL_PASS_UNREADABLE=<transaction id>@<block hash>`
@@ -261,11 +264,14 @@ spending no attempt.
    - an account key or a token balance's owner is no address it can compare,
      or the node holds the transaction in another block than the one named.
 4. No tracked address: record its output and the node's two answers in the
-   incident:
+   incident, with `SOLANA_NODE_URL` pasted at `read`, so no command line shows
+   a key in it (curl 8.3 or later):
 
    ```sh
-   curl -s <SOLANA_NODE_URL> -X POST -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getTransaction","params":["<signature>",{"encoding":"jsonParsed","commitment":"finalized","maxSupportedTransactionVersion":1}]}'
-   curl -s <SOLANA_NODE_URL> -X POST -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getBlock","params":[<slot>,{"commitment":"finalized","transactionDetails":"signatures","maxSupportedTransactionVersion":1,"rewards":false}]}'
+   read -rs NODE_URL && export NODE_URL
+   curl -s --variable %NODE_URL --expand-url '{{NODE_URL}}' -X POST -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getTransaction","params":["<signature>",{"encoding":"jsonParsed","commitment":"finalized","maxSupportedTransactionVersion":1}]}'
+   curl -s --variable %NODE_URL --expand-url '{{NODE_URL}}' -X POST -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getBlock","params":[<slot>,{"commitment":"finalized","transactionDetails":"signatures","maxSupportedTransactionVersion":1,"rewards":false}]}'
+   unset NODE_URL
    ```
 
    Then set `SOLANA_CANONICAL_PASS_UNREADABLE=<signature>@<block hash>` (base58

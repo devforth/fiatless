@@ -112,7 +112,7 @@ func TestThePublishedListingNeverAdvertisesAnXRPLIssuedDeposit(t *testing.T) {
 const splListingMint = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
 
 // Scope: the chain module is a struct literal (no Solana RPC fake here); only the published value is proved.
-func TestThePublishedListingNeverAdvertisesASolanaSPLDeposit(t *testing.T) {
+func TestThePublishedListingAdvertisesASolanaSPLDeposit(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 
@@ -142,14 +142,9 @@ func TestThePublishedListingNeverAdvertisesASolanaSPLDeposit(t *testing.T) {
 	if !listed {
 		t.Fatal("the enabled SPL asset is missing from the public listing")
 	}
-	if spl.DepositEnabled {
-		t.Fatal("GET /api/v1/assets advertised an SPL deposit; the merchant would be " +
-			"handed an owner address with no associated token account for the mint, " +
-			"and the cluster rejects every transfer to it")
-	}
-	if !spl.WithdrawEnabled {
-		t.Fatal("the published SPL capability offers no withdrawal either, so the " +
-			"deposit assertion above proves nothing about the token account")
+	if !spl.DepositEnabled || !spl.WithdrawEnabled {
+		t.Fatalf("GET /api/v1/assets publishes the enabled SPL asset with deposit=%t payout=%t, want both: the "+
+			"payer's wallet opens the address's token account", spl.DepositEnabled, spl.WithdrawEnabled)
 	}
 	if _, advertised := published[models.AssetStandardSolanaToken2022]; advertised {
 		t.Fatal("Token-2022 appears in the public listing before its profile was complete")

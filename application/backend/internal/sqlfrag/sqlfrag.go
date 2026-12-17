@@ -281,10 +281,12 @@ func NativeHoldable(filter string) string {
 }
 
 // NativeHoldable at the network (SQL), every network's read once per statement (uncorrelated, an InitPlan): correlated,
-// a sweep claim read every hold of the network for each sweep it walked.
+// a sweep claim read every hold of the network for each sweep it walked. Summed per network: jsonb_object_agg keeps
+// one value of a repeated key.
 func NativeHoldableOf(network string) string {
-	return `COALESCE(((SELECT jsonb_object_agg(holdable.blockchain_id::text, holdable.atomic) FROM (` +
-		NativeHoldable("TRUE") + `) AS holdable) ->> (` + network + `)::text)::numeric, 0)`
+	return `COALESCE(((SELECT jsonb_object_agg(holdable.blockchain_id::text, holdable.atomic) FROM (
+		SELECT native.blockchain_id, sum(native.atomic) AS atomic FROM (` + NativeHoldable("TRUE") + `) AS native
+		 GROUP BY native.blockchain_id) AS holdable) ->> (` + network + `)::text)::numeric, 0)`
 }
 
 // Per network with queued sweeps, how many wait on a fee ceiling the ledger cannot hold (the native-funds gauge), as

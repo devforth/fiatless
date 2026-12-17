@@ -42,6 +42,30 @@ func TestNewVerifierValidation(t *testing.T) {
 	}
 }
 
+func TestAKeyIDTakesAtMost128Bytes(t *testing.T) {
+	for length, accepted := range map[int]bool{128: true, 129: false} {
+		_, err := NewVerifier(validConfig(strings.Repeat("a", length), digestHex("one"), ScopeLedgerRead))
+		if (err == nil) != accepted || err != nil && !strings.Contains(err.Error(), "at most 128 bytes") {
+			t.Errorf("an id of %d bytes: %v, want accepted %t", length, err, accepted)
+		}
+	}
+}
+
+// An env file keeps the quotes a shell strips: a quoted key set is refused naming them, any other malformed one is not.
+func TestAQuotedKeySetIsRefusedNamingTheQuotes(t *testing.T) {
+	const hint = "write the array bare, since an env file keeps the quotes a shell strips"
+	array := validConfig("one", digestHex("one"), ScopeLedgerRead)
+	for raw, quoted := range map[string]bool{
+		"'" + array + "'": true, `"` + array + `"`: true, " \t'" + array + "'\n": true,
+		"[": false, `{"id":"one"}`: false, array + "'": false,
+	} {
+		_, err := NewVerifier(raw)
+		if err == nil || strings.Contains(err.Error(), hint) != quoted {
+			t.Errorf("NewVerifier(%q) = %v, want the quotes named: %t", raw, err, quoted)
+		}
+	}
+}
+
 func TestVerifierAuthenticatesAndKeepsScopesIsolated(t *testing.T) {
 	raw := `[` +
 		strings.Trim(validConfig("reader", digestHex("read-secret"), ScopeLedgerRead), "[]") + `,` +

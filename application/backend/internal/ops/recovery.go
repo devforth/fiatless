@@ -525,20 +525,23 @@ var recoveryNetworksSQL = `
 var recoveryExpiryBlocks = map[string]int{"solana": 151 + 32, "xrpl": 21}
 
 // The behind arm's height rule (aliases runtime, checkpoint, tip, hold), code constants only. Ten slots a block bound
-// the read: unbounded, young statistics sorted every block; a skip rate past nine in ten only waits longer.
+// the read: unbounded, young statistics sorted every block; a skip rate past nine in ten only waits longer. A block
+// counts once both its time and the database's clock when it stored the block are past the margin: a node's times may
+// run ahead.
 func recoveryExpiryRead() string {
 	var clause strings.Builder
 	clause.WriteString("CASE COALESCE(runtime.namespace, '')")
 	for _, namespace := range slices.Sorted(maps.Keys(recoveryExpiryBlocks)) {
 		blocks := recoveryExpiryBlocks[namespace]
 		fmt.Fprintf(&clause, `
-	           WHEN '%s' THEN (
-	               SELECT count(*) FILTER (WHERE newest.block_time >= hold.opened_at + interval '%s')
-	                 FROM (SELECT block.block_time FROM chain_blocks AS block
+	           WHEN '%[1]s' THEN (
+	               SELECT count(*) FILTER (WHERE newest.block_time >= hold.opened_at + interval '%[2]s'
+	                                         AND newest.created_at >= hold.opened_at + interval '%[2]s')
+	                 FROM (SELECT block.block_time, block.created_at FROM chain_blocks AS block
 	                        WHERE block.blockchain_id = checkpoint.blockchain_id AND block.status = 'canonical'
-	                          AND block.position <= tip.position AND block.position > tip.position - %d
-	                        ORDER BY block.position DESC LIMIT %d) AS newest) = %d`,
-			namespace, recoveryReadMargin, 10*blocks, blocks, blocks)
+	                          AND block.position <= tip.position AND block.position > tip.position - %[3]d
+	                        ORDER BY block.position DESC LIMIT %[4]d) AS newest) = %[4]d`,
+			namespace, recoveryReadMargin, 10*blocks, blocks)
 	}
 	return clause.String() + " ELSE TRUE END"
 }

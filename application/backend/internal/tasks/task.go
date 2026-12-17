@@ -117,7 +117,8 @@ func runOnce(parent context.Context, heartbeats *gorm.DB, task Task) (succeeded 
 		}
 	}()
 
-	logger.Info("task starting")
+	// DEBUG, which the api never prints: the heartbeat row records each run, and these lines were most of the log.
+	logger.Debug("task starting")
 	recordTaskStarted(ctx, heartbeats, task)
 	if err := task.Do(ctx); err != nil {
 		if errors.Is(err, ErrContended) {
@@ -145,7 +146,7 @@ func runOnce(parent context.Context, heartbeats *gorm.DB, task Task) (succeeded 
 		recordTaskFinished(ctx, heartbeats, task, err)
 		return false
 	}
-	logger.Info("task completed")
+	logger.Debug("task completed")
 	recordTaskFinished(ctx, heartbeats, task, nil)
 	return true
 }

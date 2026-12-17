@@ -66,7 +66,7 @@ func TestARefusedSolanaHistoryAssetFailsAtOnceAndNamesTheAsset(t *testing.T) {
 	}
 }
 
-// No runtime offers an SPL deposit yet (no token account is created for one); this seeds one as POST would write it.
+// Seeds a wallet that names only the token, as POST /wallets writes one.
 func enqueueSolanaTokenHistory(t *testing.T, db *gorm.DB, networkID, tokenID uuid.UUID) uuid.UUID {
 	t.Helper()
 	walletID := seedDepositWallet(t, db, networkID, tokenID)

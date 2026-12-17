@@ -201,16 +201,19 @@ func TestTheNodesHeadIsTheBlockNumberItAnswers(t *testing.T) {
 	if params, ok := asked["params"].([]any); asked["method"] != "eth_blockNumber" || !ok || len(params) != 0 {
 		t.Fatalf("asked %v", asked)
 	}
+	// A string that is no number is named by why alone: a provider's page may echo the request's URL.
 	for result, refusal := range map[string]string{
-		`5`: "answered no block number", `[]`: "answered no block number", `"0x"`: `answered "0x"`,
-		`"0xzz"`: `answered "0xzz"`, `"0x10000000000000000"`: `answered "0x10000000000000000"`,
-		`null`: ErrNoResult.Error(),
+		`5`: "answered no block number", `[]`: "answered no block number",
+		`"0x"`: "answered no hex block number: invalid syntax", `"0xzz"`: "answered no hex block number: invalid syntax",
+		`"0x10000000000000000"`:            "answered no hex block number: value out of range",
+		`"Cannot POST /jsonrpc/SECRETKEY"`: "answered no hex block number: invalid syntax",
+		`null`:                             ErrNoResult.Error(),
 	} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":` + result + `}`))
 		}))
 		if head, err := NewClient(server.URL, "", "", nil).Head(context.Background()); err == nil ||
-			!strings.Contains(err.Error(), refusal) {
+			!strings.Contains(err.Error(), refusal) || strings.Contains(err.Error(), "SECRETKEY") {
 			t.Errorf("a head answered as %s read as %d, %v; want %q", result, head, err, refusal)
 		}
 		server.Close()
