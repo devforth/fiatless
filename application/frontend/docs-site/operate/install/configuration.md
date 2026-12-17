@@ -97,6 +97,6 @@ A setting written wrong stops the part that reads it, or leaves out only the net
 - **The whole api stops** on what every network needs: `MODE`, the database connection, `API_AUTH_KEYS_JSON`,
   `WEBHOOK_SIGNING_KEY`, a placeholder. The log names the setting.
 - **One network is left out** on what only it needs: its seed, its node, its depth, its rate. The other networks
-  start, and `/readyz` answers `degraded`, its `chains` check naming the network, the setting and why
-  ([A network left out](deploy.md#a-network-left-out)).
+  start, and `/readyz` answers `degraded`, its `chains` check naming the network, the setting and why to a key that
+  holds `admin:metrics` ([A network left out](deploy.md#a-network-left-out)).
 - **The console stops** on its own settings: `DATABASE_URL`, `ADMINFORTH_SECRET`, a weak first password.

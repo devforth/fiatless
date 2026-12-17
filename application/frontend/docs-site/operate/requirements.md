@@ -31,7 +31,8 @@ point-in-time recovery ([Database](connect/database.md)).
 
 A network runs once its seed is set: a fresh seed of its own, generated offline ([Custody](security/custody.md)), and
 a node that answers what the scanner needs ([Nodes](connect/nodes.md)). A seed without a node, or a node on another
-network, leaves that network out at start, named in `/readyz`, while the others run.
+network, leaves that network out at start, named in `/readyz` to a key that holds `admin:metrics`, while the others
+run.
 
 ## Costs {#costs}
 

@@ -10,9 +10,12 @@ Give a customer an address, take a payment on it, and send a payout. Each step e
 | `$FIATLESS_KEY` | An API key with `ledger:read`, `wallets:write`, `payouts:write` and `webhooks:manage` |
 | `$WEBHOOK_URL` | An https URL on your server that answers `2xx`; plain http works too, with events sent in clear text |
 
+Step 6 needs payouts on for the network's chain family, a switch the install's operator turns on
+([The switches](./operate/run/money-lanes.md#switches)); an install started with no settings has them off.
+
 ## 1. Pick a network and an asset
 
-List the networks, then one network's assets. Pick one whose `capabilities` allow `deposit`. A request names a network by its `code`, which stays the same when you move from a testnet install to a mainnet one.
+List the networks, then one network's assets. Pick one whose `capabilities` allow `deposit` and `payout`. A request names a network by its `code`, which stays the same when you move from a testnet install to a mainnet one.
 
 <!-- run: listNetworks 200 NETWORK=data.0.code -->
 ```sh
@@ -206,7 +209,7 @@ curl -sS "$FIATLESS_URL/api/v1/balances?network=$NETWORK" \
 
 ## 6. Send a payout
 
-Payouts leave from the treasury. Name the network and the asset by their codes, as for an address. A payout the treasury cannot fund yet waits in `queued`: see [When money is short](./payouts.md#when-money-is-short).
+Payouts leave from the treasury. Name the network and the asset by their codes, as for an address. A payout the treasury cannot fund yet waits in `queued`: see [When money is short](./payouts.md#when-money-is-short). An asset whose `capabilities` do not allow `payout`, as while its family's payout switch is off, answers `422` with `asset_unavailable`.
 
 <!-- run: createPayout 202 -->
 ```sh

@@ -59,7 +59,8 @@ answers `starting` or `degraded`. `starting` lasts until every scheduled lane
 records its first outcome, and the lanes start at once, so five minutes of it
 is not a rollout.
 
-1. `GET /readyz` on that replica. The body names the check that decided; follow
+1. `GET /readyz` on that replica with a key that holds `admin:metrics`: the
+   body names the check that decided; follow
    [Before anything else](index.md#before-anything-else).
 2. A `chains` failure names a network left out at startup, or a network the
    database scanned before that this replica does not run (`scanned before but

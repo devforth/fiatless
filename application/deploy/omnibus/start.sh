@@ -61,6 +61,24 @@ setting() {
 hex() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
 base64url() { head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n'; }
 
+# only <NAME=value>... -- <command...>: execs the command, in a subshell or the background, with those settings alone in
+# its environment, not on env -i's command line, which every process reads; env -u drops what bash cannot unset too.
+only() {
+    local entry
+    local -A kept=()
+    local -a drop=()
+    while [[ $1 != -- ]]; do
+        kept[${1%%=*}]=1
+        export "$1"
+        shift
+    done
+    shift
+    while IFS= read -r -d '' entry; do
+        [[ -n ${kept[${entry%%=*}]:-} ]] || drop+=(-u "${entry%%=*}")
+    done < <(env -0)
+    exec env "${drop[@]}" "$@"
+}
+
 # own <file> <user>: that user's alone, to read.
 own() {
     chmod 0400 "$1"
@@ -160,21 +178,21 @@ start_database() {
 # Its roles and database, each run: the role passwords are the volume's. The api reads its own; this script reads the
 # schema owner's and the console's, and passes each on.
 bootstrap_roles() {
-    env -i PATH="$PATH" PGHOST="$run" PGUSER=postgres PGDATABASE=postgres POSTGRES_DB=fiatless \
+    (only PATH="$PATH" PGHOST="$run" PGUSER=postgres PGDATABASE=postgres POSTGRES_DB=fiatless \
         PGPASSWORD="$(<"$(secret postgres-password hex postgres)")" FIATLESS_ALLOW_LOCAL_ROLE_BOOTSTRAP=true \
         FIATLESS_SCHEMA_OWNER_PASSWORD="$(<"$(secret schema-owner-password hex root)")" \
         FIATLESS_RUNTIME_PASSWORD="$(<"$(secret runtime-password hex fiatless)")" \
         FIATLESS_ADMIN_PASSWORD="$(<"$(secret admin-password hex root)")" \
-        setsid su-exec postgres sh /usr/local/lib/fiatless/bootstrap-db-roles.sh >/dev/null
+        -- setsid su-exec postgres sh /usr/local/lib/fiatless/bootstrap-db-roles.sh) >/dev/null
 }
 
 migrate() {
     if embedded; then
-        env -i PATH="$PATH" PGPASSWORD="$(<"$(secret schema-owner-password hex root)")" setsid su-exec fiatless \
-            /app/fiatless migrate -database "host=$run dbname=fiatless user=fiatless_schema_owner" up
+        (only PATH="$PATH" PGPASSWORD="$(<"$(secret schema-owner-password hex root)")" -- setsid su-exec fiatless \
+            /app/fiatless migrate -database "host=$run dbname=fiatless user=fiatless_schema_owner" up)
     else
-        env -i PATH="$PATH" setsid su-exec fiatless /app/fiatless migrate \
-            -database "$(setting FIATLESS_MIGRATION_DATABASE_URL)" up
+        (only PATH="$PATH" FIATLESS_MIGRATION_DATABASE_URL="$(setting FIATLESS_MIGRATION_DATABASE_URL)" -- \
+            setsid su-exec fiatless /app/fiatless migrate up)
     fi
 }
 
@@ -219,7 +237,7 @@ start_console() {
     unset_setting FIATLESS_API_KEY && settings+=("FIATLESS_API_KEY_FILE=$(secret console-api-key hex fiatless-console)")
     # The SPA's working copy, which the console writes at start; the directory alone, so root follows nothing in it.
     chown fiatless-console:fiatless-console /code/.adminforth
-    setsid su-exec fiatless-console env -i "${settings[@]}" /usr/local/bin/admin-start &
+    only "${settings[@]}" -- setsid su-exec fiatless-console /usr/local/bin/admin-start &
     console_pid=$!
     console_started=$SECONDS
 }

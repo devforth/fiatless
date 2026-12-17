@@ -1,10 +1,8 @@
 .git
-.env
-.env.*
+**/.env
+**/.env.*
+**/*.env
 application/deploy/local
 application/frontend/admin-app/node_modules
-application/frontend/admin-app/.env
-application/frontend/admin-app/.env.local
-application/frontend/admin-app/.env.prod
 application/frontend/admin-app/.adminforth
 application/frontend/admin-app/.spa

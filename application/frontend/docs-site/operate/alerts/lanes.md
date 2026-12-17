@@ -96,7 +96,7 @@ connections fail too: compare a request to an HTTP node from inside the api
 container with one from the host:
 
 ```
-docker run --rm --network container:<api container> --entrypoint wget <image> -q -T 10 -O /dev/null https://<node host>[:<port>]/
+docker run --rm --network container:<api container> --entrypoint wget <image> -q -T 10 -O /dev/null <scheme>://<node host>[:<port>]/
 ```
 
 It runs in a new container on the api's network, without its settings: an

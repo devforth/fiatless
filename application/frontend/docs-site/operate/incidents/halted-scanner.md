@@ -40,7 +40,7 @@ halted.
   restarted scanner exactly as by a running one, and only a reorg deeper than
   the configured depth halts it. A network halted because its node no longer
   holds its chain starts halted too, and `/readyz` names the halt under
-  `money_lanes`.
+  `money_lanes` to a key that holds `admin:metrics`.
 
 ## 1. Find the halt {#find-the-halt}
 

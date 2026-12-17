@@ -27,7 +27,8 @@ At a start, a network's seed, passphrase or Bitcoin address type derived another
 treasury than the one bound at its first start. That network alone is halted:
 it keeps scanning and crediting the customer addresses it issued, issues no new
 one, and pays and sweeps nothing. Every other network runs, and `/readyz` stays
-`ready` while its `money_lanes` check names the network. The console shows a
+`ready` while its `money_lanes` check names the network to an `admin:metrics`
+key ([Before anything else](index.md#before-anything-else)). The console shows a
 red banner on Home and on the network's page with the bound treasury and the
 one this seed derives.
 

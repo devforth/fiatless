@@ -53,8 +53,13 @@ GET /readyz
 
 Unauthenticated, `200` when the replica is serving. It returns JSON with one
 entry per check (`database`, `schema`, `chains`, `tasks`, `money_lanes`) and a
-status of `ready`, `starting` or `degraded`. Both un-ready answers are `503`,
-and the body names the check that decided.
+status of `ready`, `starting` or `degraded`. Both un-ready answers are `503`.
+Without a key each check gives its name and status alone; its detail, which
+names what decided and every network, setting or lane these pages say a check
+names, needs an API key that holds `admin:metrics`, sent from a file only you
+may read, since every account on the host reads a command line:
+`curl -H @<file> .../readyz`, the file holding the line
+`Authorization: Bearer <key>` ([Monitoring](../connect/monitoring.md#metrics-key)).
 
 * `starting` — a lane has not completed its first cycle yet. Nothing is wrong;
   this is a rollout. Do not page.

@@ -1,2 +1,5 @@
-# Env files hold seeds and keys (.env, the quick start's fiatless.env); each app's .gitignore holds its build outputs.
+# Env files hold seeds and keys (.env, .env.local, the quick start's fiatless.env); each app's .gitignore holds its build
+# outputs. Their templates are tracked.
 *.env
+.env.*
+!*.example

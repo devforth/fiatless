@@ -39,7 +39,7 @@ COPY application/frontend/admin-app/tsconfig.json ./
 # transformer tsx runs on the fly, writes each source's JavaScript beside it. Then the SPA of each plugin set, without
 # and with the assistant, so a start installs and builds nothing; each keeps the tree it was built from for CI's audit.
 RUN --mount=type=cache,target=/root/.npm find . -path ./node_modules -prune -o \
-        \( -name '*.test.ts' -o -name '*.e2e.ts' \) -exec rm -- {} + \
+        \( -name '*.test.*' -o -name '*.e2e.*' \) -exec rm -- {} + \
     && find . -path ./node_modules -prune -o -name '*.ts' ! -name '*.d.ts' -print | xargs node_modules/.bin/esbuild \
         --outdir=. --outbase=. --format=esm --platform=node --target=node26 --log-level=warning \
     && npm run bundle \

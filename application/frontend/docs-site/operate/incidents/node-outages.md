@@ -17,7 +17,8 @@ While a network's node does not answer, or cannot serve the next block:
   spending no attempt, and resume by themselves once it is back inside them;
 - every other network runs as before.
 
-`/readyz` names the wait under `money_lanes`, the lane's `task_health.last_error` names the call, and the
+`/readyz` names the wait under `money_lanes` (to a key that holds `admin:metrics`, as everything this page says it
+names), the lane's `task_health.last_error` names the call, and the
 checkpoint's `last_error` names the wait. [ScannerStreamStalled](../alerts/scanners.md#scannerstreamstalled) pages when
 a scanner has completed no step for 15 minutes, [ScannerBehindHead](../alerts/scanners.md#scannerbehindhead) says what
 each wait means, and [LaneFailingEveryCycle](../alerts/lanes.md#lanefailingeverycycle) pages for the lane.

@@ -167,8 +167,9 @@ verdict in `sweep_verdicts` when it queues nothing. Causes, cheapest first:
    asset has no sweep policy (the built-in assets get a default one; the
    network page sets another, and the next pass reads it with no restart), or
    no planner runs: its `-sweep-planner` task is missing from
-   `task_health`, and `/readyz` names the network after `sweeping nothing on
-   these networks` with why (the network page says it too). A network with an
+   `task_health`, and `/readyz`, read with an `admin:metrics` key, names the
+   network after `sweeping nothing on these networks` with why (the network
+   page says it too). A network with an
    Auto sweep interval is planned at most that often.
 3. The planner looked and queued nothing. **Sweep now** on the network page
    (`POST /api/v1/sweeps/sessions`) runs a pass past the switch and the
@@ -291,9 +292,12 @@ verdict in `sweep_verdicts` when it queues nothing. Causes, cheapest first:
     `-sweep-withdrawal-` and `-sweep-planner` tasks succeed in `task_health` and
     the backlog below grows. Each address holds one live sweep at a time, and a
     pass reads the node once or more for every wallet it plans, so the node's
-    rate sets the pace: a provider plan with a higher rate, and `*_RPS` raised to
+    rate bounds a pass: a provider plan with a higher rate, and `*_RPS` raised to
     it (per replica: each replica's client has its own limiter), lets each pass
-    take more. Payouts spend the treasury only, so while the backlog drains, fund
+    plan more. The sweep lane sends and settles one sweep a run whatever the
+    rate, so past its ceiling no setting helps
+    ([How fast the lanes go](../run/money-lanes.md#lane-pace)). Payouts spend
+    the treasury only, so while the backlog drains, fund
     the treasury from outside and press **Count** for it on the console's Home
     page (door `treasury.count`) if payouts wait as
     `treasury_funds_insufficient`.

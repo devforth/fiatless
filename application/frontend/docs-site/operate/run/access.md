@@ -19,9 +19,15 @@ openssl rand -hex 32
 printf %s '<the key>' | sha256sum
 ```
 
+Write the array bare: as below in the one image's `--env-file` or the composition's settings file, and alone in the file
+its `_FILE` form names.
+
 ```sh
-API_AUTH_KEYS_JSON='[{"id":"shop-backend","sha256":"<digest>","scopes":["ledger:read","wallets:write","payouts:write","webhooks:manage"]}]'
+API_AUTH_KEYS_JSON=[{"id":"shop-backend","sha256":"<digest>","scopes":["ledger:read","wallets:write","payouts:write","webhooks:manage"]}]
 ```
+
+`docker run --env-file` and a `_FILE` file keep quotes, so a quoted array stops the api at start. Quote it only on a
+shell's command line, which strips them: `-e API_AUTH_KEYS_JSON='[...]'`.
 
 | Scope | Opens |
 |---|---|

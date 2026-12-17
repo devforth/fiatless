@@ -172,7 +172,9 @@ The service or tool restores a database. What Fiatless needs around it:
    logs in and reads. Restore single-threaded: `chain_blocks`
    holds nearly all the rows, so `pg_restore -j` is slower, not faster.
 3. **The schema check.** `/readyz`'s `schema` check compares the database's
-   migration version with the one the image expects. A recovery point from
+   migration version with the one the image expects; its detail, as every
+   check's, needs a key that holds `admin:metrics`
+   ([Before anything else](../alerts/index.md#before-anything-else)). A recovery point from
    before a deploy's migration answers 503 `database schema is at version <N>,
    behind the version <M> this binary expects`: run `fiatless migrate` as the
    deploy does ([Deploy steps](../install/deploy.md#deploy-steps)), or start the image that ran at

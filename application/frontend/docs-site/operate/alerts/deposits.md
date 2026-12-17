@@ -198,7 +198,7 @@ SELECT task_name, state, last_success_at, left(last_error, 400)
   FROM task_health WHERE task_name LIKE 'deposit-reconciliation-%';
 ```
 
-A network left out at startup (`/readyz` names it) keeps its addresses due
+A network left out at startup (`/readyz` names it to an `admin:metrics` key) keeps its addresses due
 while nothing reads them. A task whose runs fail raises
 [LaneFailingEveryCycle](lanes.md#lanefailingeverycycle) as well. One that
 succeeds while this alert fires reads too little for its addresses: a node

@@ -23,7 +23,8 @@ default:
 | XRPL | Validated ledger | none | A validated ledger is final |
 
 Write an EVM or Tron setting in plain decimal digits, from 1 to 1000 (10000 on Tron). A value written any other way
-(`012`, `0x40`, `+64`) or out of range leaves that network out at start, and `/readyz` names the setting. A setting
+(`012`, `0x40`, `+64`) or out of range leaves that network out at start, and `/readyz` names the setting to an
+`admin:metrics` key. A setting
 only seeds the network's first policy: once written, the stored policy governs and the setting changes nothing.
 
 Any count from 1 up is accepted. A count below a chain's finality (Ethereum 64, BSC 3, Tron 19) lets a reorg take

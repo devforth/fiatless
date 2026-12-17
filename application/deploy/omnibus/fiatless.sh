@@ -35,7 +35,9 @@ if [[ -s $secrets/console-api-key.sha256 ]] && unset_setting FIATLESS_API_KEY; t
         let keys = [];
         try { keys = process.env.KEYS.trim() === "" ? [] : JSON.parse(process.env.KEYS); } catch { keys = null; }
         if (!Array.isArray(keys)) {
-            console.error("API_AUTH_KEYS_JSON is not a JSON array of keys, so the console key cannot join it");
+            const quoted = /^\s*["\x27]/.test(process.env.KEYS);
+            console.error("API_AUTH_KEYS_JSON is not a JSON array of keys, so the console key cannot join it" +
+                (quoted ? ": write the array bare, since an env file keeps the quotes a shell strips" : ""));
             process.exit(1);
         }
         keys.push({ id: "fiatless-console", sha256: process.env.DIGEST,

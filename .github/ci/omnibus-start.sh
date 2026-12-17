@@ -10,9 +10,10 @@
 #   4. on mainnet, which takes the same defaults and reaches its embedded database over the socket without TLS too, a
 #      network left out leaves /readyz degraded and the container healthy: the health check asks /livez; the console
 #      holds no seed, and the api not the console's session secret; the first start's TZ is the cluster's time zone;
+#      no seed, password or key is on a command line env, setsid or su-exec ran;
 #   5. an api that exits 75 to compose a network it left out is started again, and any other exit of the api ends the
 #      container;
-#   6. DATABASE_URL set starts no embedded server;
+#   6. DATABASE_URL set starts no embedded server, and migrate reads its URL from its environment, not a command line;
 #   7. application/deploy/fiatless-cli runs a command in the running container, and beside a stopped one's volume;
 #   8. PostgreSQL, the api and the console each run as a user of their own, after a restart too: the console reads
 #      neither the api's environment nor its secrets, each generated secret is its one reader's alone, not even the
@@ -120,12 +121,44 @@ $(docker exec "$run-$1" ls -l /var/lib/fiatless/secrets)"
         fail "the api's user cannot read its own secrets"
 }
 
+# Stand-ins for env, setsid and su-exec, ahead of them on PATH: each records its command line, which every process and
+# every account on the host reads, then runs the program.
+cat >"$work/argv" <<'EOF'
+#!/bin/sh
+(umask 0 && printf '%s %s\n' "${0##*/}" "$*" >>/tmp/ci-argv)
+for dir in /usr/bin /sbin /bin; do [ -x "$dir/${0##*/}" ] && exec "$dir/${0##*/}" "$@"; done
+exit 127
+EOF
+chmod 0755 "$work/argv"
+recorded=(-v "$work/argv:/usr/local/sbin/env:ro" -v "$work/argv:/usr/local/sbin/setsid:ro"
+    -v "$work/argv:/usr/local/sbin/su-exec:ro")
+# argv_holds_none <name> <value>...: the command lines the stand-ins recorded in that container hold none of the values.
+argv_holds_none() {
+    local name=$1 lines value
+    shift
+    lines=$(docker cp "$run-$name:/tmp/ci-argv" - | tar -xO)
+    [[ $lines == *su-exec* ]] || fail "the $name container recorded no command line: the stand-ins did not run"
+    for value; do
+        [[ -z $value || $lines != *"$value"* ]] ||
+            fail "a secret is on a command line of $(grep -F -- "$value" <<<"$lines" | cut -d' ' -f1 | sort -u | xargs)"
+    done
+}
+
 shipped=$(docker run --rm --network none --entrypoint sh "$image" -c 'cd /code && ls -d node_modules/tsx \
     node_modules/esbuild node_modules/@esbuild node_modules/@redocly node_modules/typescript 2>/dev/null
-    find . -path ./node_modules -prune -o \( -name "*.test.ts" -o -name "*.e2e.ts" \) -print') || true
+    find . -path ./node_modules -prune -o \( -name "*.test.*" -o -name "*.e2e.*" \) -print') || true
 [[ -z $shipped ]] || fail "the image ships what only development needs:
 $shipped"
 echo "ok   the console ships no test and no development tool"
+
+# The console's key joins API_AUTH_KEYS_JSON, which an env file holds with the quotes a shell would strip.
+mkdir "$work/keys"
+printf 'digest' >"$work/keys/console-api-key.sha256"
+refusal=$(docker run --rm --network none --user 0 -v "$work/keys:/var/lib/fiatless/secrets:ro" \
+    -e "API_AUTH_KEYS_JSON='[]'" --entrypoint /usr/local/bin/fiatless "$image" version 2>&1) &&
+    fail "a quoted API_AUTH_KEYS_JSON was taken: $refusal"
+[[ $refusal == *'an env file keeps the quotes'* ]] || fail "the refusal of a quoted API_AUTH_KEYS_JSON names no quotes: $refusal"
+echo "ok   a quoted API_AUTH_KEYS_JSON is refused, naming the quotes an env file keeps"
 
 start fresh fresh
 status=$(settle fresh)
@@ -298,10 +331,15 @@ docker restart -t 60 "$run-fresh" >/dev/null
 [[ -n $owner && $(logs fresh) != *"$owner"* ]] || fail "the start read a secret through PostgreSQL's link into its log"
 echo "ok   a link PostgreSQL leaves in its directory is not read as root"
 
-start leftout leftout -e MODE=mainnet -e TRON_WALLET_MNEMONIC=fiatless-ci-not-a-seed \
-    -e "ADMINFORTH_SECRET=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')" -e TZ=Europe/Paris
+session=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+# TRON.WALLET_MNEMONIC is a name bash takes as no variable and still passes on.
+start leftout leftout -e MODE=mainnet -e TRON_WALLET_MNEMONIC=fiatless-ci-not-a-seed -e "ADMINFORTH_SECRET=$session" \
+    -e TZ=Europe/Paris -e TRON.WALLET_MNEMONIC=fiatless-ci-not-a-seed "${recorded[@]}"
 [[ $(settle leftout) == healthy ]] || fail "a network left out on mainnet made the container $(state leftout), want healthy:
 $(logs leftout | tail -n 40)"
+mapfile -t generated < <(docker exec "$run-leftout" sh -c 'for file in /var/lib/fiatless/secrets/*; do cat "$file"; echo; done')
+argv_holds_none leftout "$session" fiatless-ci-not-a-seed "${generated[@]}"
+echo "ok   no seed, password or key is on a command line the start ran"
 [[ $(readyz leftout) == *' 503 '* ]] || fail "a network left out, yet /readyz answers: $(readyz leftout)"
 echo "ok   mainnet with a network left out: /readyz degraded, the container healthy"
 zone=$(docker exec "$run-leftout" sh -c 'PGPASSWORD=$(cat /var/lib/fiatless/secrets/postgres-password) \
@@ -353,10 +391,16 @@ done
     fail "a console that keeps exiting took the api down: $(state crashloop) $(readyz crashloop)"
 echo "ok   a console that keeps exiting waits 1 s, doubling to a minute, and the api keeps answering"
 
-start external external -e 'DATABASE_URL=postgres://fiatless_admin@db.invalid/fiatless?sslmode=verify-full' \
-    -e 'DATABASE_DSN=postgres://fiatless_runtime@db.invalid/fiatless?sslmode=verify-full' \
-    -e 'FIATLESS_MIGRATION_DATABASE_URL=postgres://fiatless_schema_owner@db.invalid/fiatless?sslmode=verify-full'
+password=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+start external external -e "DATABASE_URL=postgres://fiatless_admin:$password@db.invalid/fiatless?sslmode=verify-full" \
+    -e "DATABASE_DSN=postgres://fiatless_runtime:$password@db.invalid/fiatless?sslmode=verify-full" \
+    -e "FIATLESS_MIGRATION_DATABASE_URL=postgres://fiatless_schema_owner:$password@db.invalid/fiatless?sslmode=verify-full" \
+    "${recorded[@]}"
 [[ $(settle external) == exited:* ]] || fail "a start on an unreachable database of its own did not end"
+[[ $(logs external) == *"FIATLESS_MIGRATION_DATABASE_URL's host does not resolve"* ]] ||
+    fail "migrate did not read the schema owner's URL from its environment: $(logs external | tail -n 5)"
+argv_holds_none external "$password"
+echo "ok   migrate reads its own database's URL from its environment, on no command line"
 held=$(docker run --rm --network none --user 0 --entrypoint ls -v "$run-external:/var/lib/fiatless" "$image" \
     -A /var/lib/fiatless)
 [[ $held != *postgres* && $(logs external) != *'listening on Unix socket'* ]] ||

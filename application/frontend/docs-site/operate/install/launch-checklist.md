@@ -11,7 +11,9 @@ deposits, payouts and sweeping. Bitcoin, XRPL and Solana pay out and sweep the s
 here, and [Decisions](#decisions) says what to weigh before you add them.
 
 On a new database, sections 1 to 7 in order bring the three networks up. Each item says what to set, what checks it,
-and what happens if it is missed. Run it on testnet first ([Testnet](testnet.md)): the code is the same.
+and what happens if it is missed. Run it on testnet first ([Testnet](testnet.md)): the code is the same. Read
+`/readyz` with a key that holds `admin:metrics` ([Reading a start](deploy.md#reading-a-start)): without one its checks
+name no network, setting or lane.
 
 Nothing here replaces your own release gates, each recorded with its date, environment, person, reviewer and result:
 
@@ -86,7 +88,8 @@ and BSC. The first start binds it (section 4), and payouts draw on it.
 **Keys.**
 
 - Mint every API key fresh and store only its digest in `API_AUTH_KEYS_JSON` ([API keys](../run/access.md#api-keys)).
-  Never reuse the demo stack's key: the release contract refuses it on every production surface.
+  Never reuse the demo stack's key: the release contract refuses it on every production surface. One key holds
+  `admin:metrics` alone, for the scraper and for reading `/readyz` ([Monitoring](../connect/monitoring.md#metrics-key)).
 - `WEBHOOK_SIGNING_KEY`: every webhook endpoint's secret derives from it, so changing it breaks every receiver's
   signature check at once. The one image generates it on its first start and keeps it on its volume; under the
   production composition generate it once (`openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'`), and every
@@ -159,7 +162,7 @@ follows a redirect, so set the URL the server answers at itself.
    | BSC | `m/44'/60'/0'/0/0` |
 
    Then, with two people present, compare that address character by character with the treasury the console shows for
-   the network (on **Receive**, or under Treasury on the network's page): on Ethereum and BSC in its EIP-55 mixed case,
+   the network on **Receive**: on Ethereum and BSC in its EIP-55 mixed case,
    on Tron in Base58. When they match, that treasury may be funded. When they differ, the api holds another seed or
    passphrase than the one you reviewed, and the first start bound a treasury that is not your backup's. Send nothing
    to it: correct the secret, start again on a new database, and check again
@@ -221,7 +224,7 @@ and is audited. After it, top-ups count by themselves. If the Tron page offers e
 
 Before you take traffic, all of these must hold:
 
-- `/readyz` answers `ready`, and its `chains` check names no network.
+- `/readyz`, read with the `admin:metrics` key, answers `ready`, and its `chains` check names no network.
 - Its `money_lanes` check begins `enabled: EVM (Ethereum/BSC), Tron` and names no network after
   `sweeping nothing on these networks`: a network whose sweep lane could not start is named there with why, while the
   check stays `ok`; fix each and recreate the api. A first start that composed nothing also answers `ready`, saying

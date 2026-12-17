@@ -41,3 +41,25 @@ func TestGitIgnoresEverySeedFileTheDocsWrite(t *testing.T) {
 		}
 	}
 }
+
+// Any env file a developer writes stays out of git; the templates beside them stay in.
+func TestGitIgnoresEnvFilesButNotTheirTemplates(t *testing.T) {
+	for path, ignored := range map[string]bool{
+		".env.local":                          true,
+		".env.mainnet":                        true,
+		"application/deploy/local/.env.local": true,
+		".env.example":                        false,
+		"application/frontend/admin-app/.env.local.example": false,
+	} {
+		err := exec.Command("git", "-C", repositoryRoot, "check-ignore", "--no-index", "-q", path).Run()
+		var exit *exec.ExitError
+		switch {
+		case err == nil && !ignored:
+			t.Errorf(".gitignore covers the template %s, so a new one would never be committed", path)
+		case errors.As(err, &exit) && exit.ExitCode() == 1 && ignored:
+			t.Errorf("%s holds seeds and keys, and git add would stage it: cover it in .gitignore", path)
+		case err != nil && !errors.As(err, &exit):
+			t.Fatalf("git check-ignore %s, which needs git and a checkout: %v", path, err)
+		}
+	}
+}

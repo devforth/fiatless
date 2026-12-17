@@ -248,10 +248,12 @@ waiting on its node takes `/readyz` to 503 while the API still serves every merc
 readiness drops the whole API for it.
 
 Read the console's start log too. Each start creates a missing seeded role (`merchant`, `observer`, `operator`) with
-its seed permissions; nothing else. `Could not seed the <role> role: it was created in the Roles editor` means somebody
-re-created that role in the console carrying the seeded description. It grants nothing and is reported on every start
-until you act: find its `admin_console.admin_roles.create` row in the Audit log and every account that holds the
-role, deal with them, then open the role under Roles and save it. The save retires the description and is audited.
+its seed permissions, and never changes one that exists, edited or emptied. So a seeded role you delete (only a role
+no account holds can be) comes back at the next start with its seed permissions, `custom:withdrawals.create` among
+them for `operator` and `merchant`: to retire one, empty it under Roles instead.
+`Could not seed the <role> role: <reason>` means a start could not create a missing one: its permissions failed the
+check, or its audit row or the role could not be written. The console runs without that role, and the next start
+tries again.
 
 ## Run a command {#commands}
 
@@ -421,18 +423,23 @@ schema's version, it applies its own functions, views and triggers again, each f
 is missing in between; where the schema is newer than its migrations, it applies nothing
 (`the schema is at version <N>, newer than this binary's <M>: nothing applied`).
 
-Roll `compose.yml` back with the image: each release's composition is written for its own image, and a newer one can
-run an older image in a shape that image does not know, without a word. Run the previous image with the
-`compose.yml` it shipped with, or keep the new one and roll forward.
+Roll the composition back with the image: each release's `compose.yml` and release contract are written for its own
+image and inputs, and a newer one can run or refuse an older image in a shape that image does not know. Check out
+the previous release's tag, `application/deploy/production` and `scripts/release` together, and set
+`FIATLESS_IMAGE` in `operator.env` to the previous digest; if the newer release's notes named an input change, go
+back to the settings files and secrets directories you kept from the previous release too. Then run the deploy steps
+0 to 4 from that checkout, step 4 recreating both:
 
 ```sh
-FIATLESS_IMAGE=<previous digest> \
-  docker compose --env-file /path/to/operator.env -f compose.yml up -d api admin
+docker compose --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api admin
 ```
 
+A `FIATLESS_IMAGE` set only in the shell lasts one command: the next recreate from `operator.env`, as
+[Applying a change](configuration.md#apply-a-change) runs it, brings the newer image back to the api alone.
+
 In the one image, remove the container and run the previous image on the same volume. Keep the previous digest
-written down before you deploy: a rollback that starts with "which image were we running?" has already lost its
-window.
+written down before you deploy, with that release's inputs: a rollback that starts with "which image were we
+running?" has already lost its window.
 
 That works while the releases between share the schema. An image older than the schema keeps running but answers
 `/readyz` 503 for as long as it runs (`database schema is at version <N>, ahead of the version <M> this binary

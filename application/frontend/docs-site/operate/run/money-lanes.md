@@ -81,7 +81,7 @@ ceiling in one chain's units blocks or overspends on another. Review and change 
 limits**, Change); a change applies at the next start of the api. The operator API's
 `POST /api/v1/networks/{network_id}/fee-policy` (`admin:chains`) also takes the estimation's five basis-point
 settings. Each change is a new revision; none is edited. A network without valid limits keeps crediting deposits and
-pays and sweeps nothing: its page says Not set, and `/readyz` names it under `money_lanes`.
+pays and sweeps nothing: its page says Not set, and `/readyz` names it under `money_lanes` to an `admin:metrics` key.
 
 A payout whose gas passes the gas limit fails. One priced past either fee limit waits until the fee falls. Every
 payout waits until the treasury holds the most one payout may spend besides it.
@@ -168,6 +168,27 @@ reads `needs_count`, and the network's page offers **Count…** beside an asset 
 **Start counting…** where nothing is uncounted. A Count asks you to type the amount back and give a reason, on every
 deployment, and is audited; after it, top-ups count by themselves. Count each treasury asset once you have funded it,
 and wherever a network's page offers either button.
+
+## How fast the lanes go {#lane-pace}
+
+Each lane runs on a fixed tick, whatever a `*_RPS` setting allows: a run sends at most one transaction, and a
+settlement run settles at most one. On each api replica:
+
+| Family | A lane sends at most | Its settlement settles at most |
+|---|---|---|
+| Tron, Solana, XRPL | One every 5 seconds, about 17,280 a day | One every 15 seconds, about 5,760 a day |
+| EVM, every network together | One every 10 seconds, about 8,640 a day | One every 30 seconds, about 2,880 a day |
+| Bitcoin payouts | One every 10 seconds, about 8,640 a day | One every 30 seconds, about 2,880 a day |
+
+Payouts and sweeps are separate lanes, each with these ceilings, and either lane's settlement settles both kinds;
+Bitcoin's sweeps are its consolidation runs ([BitcoinConsolidationStalled](../alerts/sweeps.md#bitcoinconsolidationstalled)).
+Settlement is the lower ceiling: under a load past it, Tron, Solana and XRPL payouts still go out on time but reach
+`payout.confirmed` later and later, and on EVM the address rule below slows the sends with it.
+
+Every replica runs every lane, so the ceilings add up across replicas, but for one: EVM sends one transaction at a time
+from each address, the next only once the last has its confirmations and has settled. On Ethereum, at its default 64
+confirmations, about 13 minutes, the treasury sends about 100 transactions a day, payouts and its token sweeps' gas
+top-ups together, however many replicas run.
 
 ## Payouts that may have reached the network {#signed-payouts}
 

@@ -37,7 +37,8 @@ Fiatless ships as one image. With a seed and a node it runs a test network; ever
    ```
 
    The password signs in once, to set your own; the next sign-in sets up an authenticator app. The API answers at
-   `http://127.0.0.1:8080`, and its `/readyz` says whether every network you configured runs.
+   `http://127.0.0.1:8080`, and its `/readyz` answers `ready` once every network you configured runs; which one did
+   not, and why, it tells a key that holds `admin:metrics` ([Reading a start](install/deploy.md#reading-a-start)).
 
 Then follow the [API quickstart](../quickstart.md): create an address, take a payment, send a payout.
 

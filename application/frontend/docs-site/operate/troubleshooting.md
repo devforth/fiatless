@@ -10,8 +10,9 @@ and `task_health` answer most of these.
 
 ## A network is left out at start {#left-out}
 
-`/readyz` answers `degraded` and its `chains` check names the network and why; the log's `chain did not compose` line
-holds the full text. The usual causes:
+`/readyz` answers `degraded`, and its `chains` check names the network and why to a key that holds `admin:metrics`
+([Before anything else](alerts/index.md#before-anything-else)); the log's `chain did not compose` line holds the full
+text. The usual causes:
 
 - its node setting is empty, or its node serves another network ([What start checks](connect/nodes.md#start-checks));
 - its node's plan lacks something the network needs, named in one plain line ([Nodes](connect/nodes.md));
@@ -37,7 +38,7 @@ Every setting is read once, at start.
 
 ## A network is halted {#halted}
 
-Its page shows a red banner, or `/readyz` names a halt under `money_lanes`. Two kinds:
+Its page shows a red banner, or `/readyz` names a halt under `money_lanes` to an `admin:metrics` key. Two kinds:
 
 - the scanner stopped on something it must not guess about: [Halted scanner](incidents/halted-scanner.md);
 - the seed derives another treasury than the bound one:
@@ -106,7 +107,8 @@ that merchant's. Run an install per merchant.
 
 **Can the api run as several replicas?** Yes. Each lane takes a lease, so replicas share the work and no step runs
 twice; scrape each replica on its own ([ReplicaNotReady](alerts/readiness.md#replicanotready)), and run one database for
-all of them.
+all of them. Not on a Tron plan read cheaply: each replica paces the account's credits on its own, so run one
+([Small plans](connect/tron.md#small-plans)).
 
 **Will a free public node do?** For a test network, while you try it. Never on mainnet: such nodes are rate-limited,
 often pruned and untraced, and run by someone you have no agreement with ([Nodes](connect/nodes.md#trust-model)).

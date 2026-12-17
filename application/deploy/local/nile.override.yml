@@ -91,7 +91,7 @@ services:
   # never getrawtransaction, so the address index it does need comes from an
   # Esplora instance instead (BITCOIN_HISTORY_INDEX_URL).
   bitcoind:
-    image: bitcoin/bitcoin:29.0
+    image: bitcoin/bitcoin:29.0@sha256:a6aa8a9e349b4108d13c558dbe43064057bd7b6474b858966884f9cb95b7ed78
     restart: unless-stopped
     command:
       - -signet

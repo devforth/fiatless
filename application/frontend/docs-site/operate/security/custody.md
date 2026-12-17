@@ -34,7 +34,8 @@ Every network refuses, at every start:
 - a passphrase that is not in Unicode NFKD, has spaces around it, or holds a character a paper backup cannot show
   (a control character, an invisible one, a blank Braille cell).
 
-Such a network is left out at start: the log and `/readyz` name the setting, never its words. A standard
+Such a network is left out at start: the log and `/readyz` (its detail, which an `admin:metrics` key reads) name the
+setting, never its words. A standard
 BIP39 wallet reads every seed these rules let through as the same seed.
 
 ### Make a seed {#make-a-seed}
@@ -92,7 +93,8 @@ bound one halts that network, and only that network:
 - it keeps scanning and crediting the customer addresses it handed out before;
 - it issues no new customer address, pays nothing and sweeps nothing, and the merchant API refuses new addresses and
   payouts on it; payouts queued before wait until the seed returns;
-- every other network runs as before, and `/readyz` stays `ready`, its `money_lanes` check naming the network.
+- every other network runs as before, and `/readyz` stays `ready`, its `money_lanes` check naming the network to an
+  `admin:metrics` key.
 
 The console shows a red banner on Home and on the network's page with the bound treasury and the one this seed
 derives, and [TreasuryBindingHalted](../alerts/recovery.md#treasurybindinghalted) pages after five minutes. The log
