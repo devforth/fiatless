@@ -33,7 +33,7 @@ Whether a payout waits for a person before its lane may send it. Set it on the c
 
 | Mode | What waits |
 |---|---|
-| Auto within limits | A payout that would pass a limit below, or whose asset has no fresh USD price. The shipped mode. |
+| Auto within limits | A payout that would pass a limit below, whose asset has no fresh USD price, or whose coin's price sources changed in the last 24 hours or price is more than 25% below the highest its payouts had in that time. The shipped mode. |
 | All manual | Every payout. |
 | Off | Nothing. |
 
@@ -44,25 +44,26 @@ payouts that went out without approval. Sweeps and gas top-ups never count.
 |---|---|
 | One destination address over the last 24 hours | 5,000 USD |
 | The install over the last hour | 10,000 USD and 60 payouts |
-| The install since 00:00 UTC | 25,000 USD and 500 payouts |
+| The install over the last 24 hours | 25,000 USD and 500 payouts |
 
 Each create under Auto takes one lock for the whole install, so payouts that arrive together are counted one after
 another: five payouts of 4,000 USD under the 10,000 USD hour send two and hold three.
 
-A held payout shows **To approve** on the Payouts page and in the Payouts badge, and its page says which limit held
-it. **Approve** sends it like any other payout; **Reject** fails it with `rejected_by_operator`. Nothing is reserved
-or sent while it waits, and the merchant hears `payout.needs_approval`, then `payout.queued` or `payout.failed`. Both
-doors need the `custom:withdrawals.approve` permission and the page needs `custom:payout_limits.configure`; only
-security_admin holds them until a role is granted them. Every change is in the audit log with the person and the
+A held payout shows **To approve** on the Payouts page and in the Payouts badge, and its page says which limit held it.
+**Approve** sends it like any other payout; **Reject** fails it with `rejected_by_operator`. Nothing is reserved or sent
+while it waits, and the merchant hears `payout.needs_approval`, then `payout.queued` or `payout.failed`. Both doors need
+the `custom:withdrawals.approve` permission and the page needs `custom:payout_limits.configure`; only security_admin
+holds them until a role is granted them. Each approval, rejection and save asks for a code from your authenticator app
+([A code for each change](access.md#a-code-for-each-change)). Every change is in the audit log with the person and the
 reason. While a restored database's recovery is open, no payout is approved or rejected.
 
 USD prices come from the rate collector (`RATES_ENABLED`, see [Rates](../connect/rates.md)). With it off no price is
 fresh, so under Auto every payout waits for approval; Home says so. A coin with no price sources, such as a test token,
 always waits under Auto.
 
-The alerts below the limits are under [Payouts](../alerts/payouts.md#payoutsnearthedailylimit): today's payouts past
-85% of the daily limit, more than 40 payouts in an hour, more than 200 destinations in a day, approvals past ten
-times the daily limit, and one person approving 5 or more payouts in 10 minutes.
+The alerts below the limits are under [Payouts](../alerts/payouts.md#payoutsnearthedailylimit): the last 24 hours'
+payouts past 85% of the daily limit, more than 40 payouts in an hour, more than 200 destinations in a day, approvals
+past ten times the daily limit, and one person approving 5 or more payouts in 10 minutes.
 
 The operator API: `GET` and `POST /api/v1/admin/payout-approval`, `POST /api/v1/admin/payouts/{id}/approve` and
 `/reject`, each under `admin:chains`.
@@ -73,15 +74,17 @@ Each payout and each sweep pays its network's fee within limits you set. Nothing
 above a limit waits, unsigned and uncharged, until the fee falls or the limit is raised
 ([PayoutsOverTheFeeLimit](../alerts/payouts.md#payoutsoverthefeelimit)).
 
-**EVM networks** pay within each network's fee limits: the most gas one transfer may sign, the most a gas unit may
-cost and the most one payout may spend. Ethereum and Sepolia start at 200,000 gas, 50 gwei and 0.005 ETH; BSC and its
-testnet at 200,000 gas, 5 gwei and 0.001 BNB. A USDT or USDC payout signed about 86,000 gas at most (measured
-2026-11-12). A network added from the console starts at the limits it was added with: there is no default, because a
-ceiling in one chain's units blocks or overspends on another. Review and change them on the network's page (**Fee
-limits**, Change); a change applies at the next start of the api. The operator API's
-`POST /api/v1/networks/{network_id}/fee-policy` (`admin:chains`) also takes the estimation's five basis-point
-settings. Each change is a new revision; none is edited. A network without valid limits keeps crediting deposits and
-pays and sweeps nothing: its page says Not set, and `/readyz` names it under `money_lanes` to an `admin:metrics` key.
+**EVM networks** pay within each network's fee limits: the most gas one transfer may sign, the most a gas unit may cost
+and the most one payout may spend. Ethereum and Sepolia start at 200,000 gas, 50 gwei and 0.005 ETH; BSC and its testnet
+at 200,000 gas, 5 gwei and 0.001 BNB. A USDT or USDC payout signed about 86,000 gas at most (measured 2026-11-12). A
+network added from the console starts at the limits it was added with: there is no default, because a ceiling in one
+chain's units blocks or overspends on another. Review and change them on the network's page (**Fee limits**, Change); a
+change applies at the next start of the api. Saving asks for a code from your authenticator app. The backend's
+fee-policy route takes a change only with the console's audit row of it; the estimation's five basis-point settings have
+no field on the page and go through the console's own route, `POST /admin/api/networks/{network_id}/fee-policy`, signed
+in with `custom:fee_policy.configure` and a code in its `X-Step-Up` header (`{"mode":"totp","result":"<code>"}`). Each
+change is a new revision; none is edited. A network without valid limits keeps crediting deposits and pays and sweeps
+nothing: its page says Not set, and `/readyz` names it under `money_lanes` to an `admin:metrics` key.
 
 A payout whose gas passes the gas limit fails. One priced past either fee limit waits until the fee falls. Every
 payout waits until the treasury holds the most one payout may spend besides it.
@@ -90,7 +93,7 @@ On an OP-stack network (Base, Optimism and the like) a transfer also pays an L1 
 signing, so no hold can bound it. Each payout and sweep holds it inside its most-it-may-spend; one the chain charged
 past its hold still settles, at the fee charged, and opens a treasury incident of kind `fee_hold_overrun` on Home with
 the excess. Acknowledge it once reviewed. Overruns that recur mean the headroom is too thin: raise the network's
-`base_fee_headroom_bps` through the fee-policy route.
+`base_fee_headroom_bps` through the console's fee-policy route.
 
 **Tron** signs each TRC-20 payout with a fee limit of what its transfer can burn at today's energy price: the dearer
 of its own simulation and a transfer into a new holder, at the energy factor the token can reach before the payout

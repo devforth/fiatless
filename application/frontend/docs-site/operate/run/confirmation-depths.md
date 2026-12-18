@@ -35,12 +35,13 @@ whose blocks come faster than a second, such as Base, needs at least 64 so its s
 
 ## Changing a depth {#rotate-a-policy}
 
-On any deployment, open the network's page (Networks, then the network) and change its confirmation policy: give the
-new count, 1 to 1000, and a reason. It takes `custom:confirmation_policy.configure`, which `security_admin` holds, and
-is audited. The change writes the network's next policy version and moves the network to it in one transaction; a
-running scanner applies it from its next block, with no restart. Transactions already detected keep the count they
-were detected under, and later detections take the new one. The operator API's
-`POST /api/v1/networks/{network_id}/confirmation-policy` (`admin:chains`) does the same.
+On any deployment, open the network's page (Networks, then the network) and change its confirmation policy: give the new
+count, 1 to 1000, and a reason. It takes `custom:confirmation_policy.configure`, which `security_admin` holds, and is
+audited; saving asks for a code from your authenticator app. The change writes the network's next policy version and
+moves the network to it in one transaction; a running scanner applies it from its next block, with no restart.
+Transactions already detected keep the count they were detected under, and later detections take the new one. The
+operator API's `POST /api/v1/networks/{network_id}/confirmation-policy` (`admin:chains`) takes a change only with the
+console's audit row of it, so a key alone cannot change a depth.
 
 A policy version never changes and is never deleted. To undo a change, change the count back: that writes the next
 version too. Never edit a policy row by hand.

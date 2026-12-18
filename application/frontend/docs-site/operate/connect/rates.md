@@ -73,12 +73,13 @@ collector suspends that source for that coin and keeps the evidence: the price, 
 were and the distance. A suspended source is still asked and its prices still shown, but it counts toward nothing.
 Two disagreeing sources suspend nothing: with no third there is no telling which is wrong, and the coin is disputed.
 
-A source the collector suspended comes back by itself once its price has stayed within half the allowed deviation of
-its peers for 30 minutes, recorded in the audit log as `rate_source.recover`. One a person suspended stays until a
-person lifts it. On the console's **Prices** page each source of each coin is **Counting**, **Silent** (a market is
-mapped but nothing recent came from it, often the first sign a provider broke), **Excluded** (suspended) or **No
-market**. With the `custom:rate_sources.configure` permission you can exclude a source, giving a reason, or let an
-excluded one count again. Through the API it is `POST /api/v1/admin/rates/sources` under the `admin:chains` scope.
+A source the collector suspended comes back by itself once its price has stayed within half the allowed deviation of its
+peers for 30 minutes, recorded in the audit log as `rate_source.recover`. One a person suspended stays until a person
+lifts it. On the console's **Prices** page each source of each coin is **Counting**, **Silent** (a market is mapped but
+nothing recent came from it, often the first sign a provider broke), **Excluded** (suspended) or **No market**. With the
+`custom:rate_sources.configure` permission you can exclude a source, giving a reason, or let an excluded one count
+again. Either switch asks for a code from your authenticator app. The API route, `POST /api/v1/admin/rates/sources`
+(`admin:chains`), takes a switch only with the console's audit row of it, so a key alone cannot make one.
 
 ## A coin's price sources {#price-sources}
 
@@ -96,10 +97,13 @@ Price sources, select **Edit price sources**, change the markets, give a reason 
 - The next price poll asks the new markets; no restart is needed.
 - Only the price sources change. The coin's code, name, symbol and its networks stay as they are.
 
-Map only a direct USD market: the collector never takes a USDT pair for USD, and never assumes a stablecoin is worth
-one dollar. The change is recorded in the audit log with your name, the reason, and the mappings before and after. It
-needs the `custom:coins.price_sources` permission, which the seeded operator role holds. Through the API it is
-`POST /api/v1/coins/{id}/rate-sources` under the `admin:chains` scope.
+Map only a direct USD market: the collector never takes a USDT pair for USD, and never assumes a stablecoin is worth one
+dollar. The change is recorded in the audit log with your name, the reason, and the mappings before and after. Saving
+asks for a code from your authenticator app. Under the shipped approval mode the coin's payouts then wait for approval
+for 24 hours, and SecurityControlChanged pages. It needs the `custom:coins.price_sources` permission, which only
+security_admin holds until a role is granted it; so does creating a coin with price sources. The API route,
+`POST /api/v1/coins/{id}/rate-sources` (`admin:chains`), takes a change only with the console's audit row of it, so a
+key alone cannot change a price source.
 
 ## On a test network {#testnet}
 

@@ -104,6 +104,9 @@ the verification point, so the token always carries the real chain position it w
 It refuses a token that was never added, one already active, one that is quarantined or rejected (adding it again
 changes nothing), and a network that is halted or has scanned nothing yet.
 
+A second active token of one coin on a network, such as a second USDT, is refused until you tick **Beside the active**
+for it: a deposit of either reaches merchants as that coin.
+
 Adding already reads the token, so a payment of it to a customer address that did not request it, made while you were
 verifying, is recorded and credited to nobody. Within a minute of enabling, the deposit reconciliation raises each
 such address as an `UnrequestedArrivalsOpen` case; decide it in Cases (Arrivals).
@@ -134,9 +137,10 @@ deposits and payouts are switched, and on its coin's page; its listing and enabl
 
 ## From the operator API {#operator-api}
 
-The console runs these three operator routes, each under `admin:chains` and each audited, and a script can too
-([HTTP reference](../reference/http.md)). **Decimals come from the contract**: the route asks the token itself and
-refuses a request that disagrees.
+The console runs these three operator routes, each under `admin:chains` and each audited. A script can describe a token;
+adding and enabling take the console's audit row of the change (`console_audit_event_id`), so a key alone cannot list or
+enable one ([HTTP reference](../reference/http.md)). **Decimals come from the contract**: the route asks the token
+itself and refuses a request that disagrees.
 
 1. **Describe.** `GET /api/v1/networks/{network_id}/assets/describe?contract=<address>` answers the token's decimals,
    symbol and name, the normalised contract, the asset id adding it would give, and whether this install already
@@ -149,8 +153,9 @@ refuses a request that disagrees.
    for the five seconds answers 409 `scanner_busy`, a halted network 409 `checkpoint_halted`.
 3. **Enable.** `POST /api/v1/networks/{network_id}/assets/{asset_id}/enable` with `deposit`, `withdraw`,
    `verification_source` and `reason`, at least one capability on. 409 `checkpoint_unusable` means the network has
-   scanned nothing yet or is halted; a token never added is 404, one already active 409 `already_active`, a
-   quarantined or rejected one 409 `asset_not_pending`.
+   scanned nothing yet or is halted; a token never added is 404, one already active 409 `already_active`, a quarantined
+   or rejected one 409 `asset_not_pending`. `confirm_same_coin: true` enables a token beside an active one of its coin;
+   without it that answers 409 `coin_already_active`.
 
 Every refusal answers the API's error envelope: a stable `error.code` and a sentence, `error.message`, saying what to
 do.

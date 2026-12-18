@@ -1194,7 +1194,7 @@ Cases, the consumed-nonce door, and **Fail payout…**.
 
 ## PayoutsNearTheDailyLimit {#payoutsnearthedailylimit}
 
-Today's payouts (since 00:00 UTC) that left without approval passed 85% of the
+The payouts of the last 24 hours that left without approval passed 85% of the
 install's daily USD limit. Nothing is held yet: under **Auto within limits** the
 payout that would pass the limit waits for approval, and the alert warns before
 that happens. A merchant's payouts alone count, at the USD rate each was created
@@ -1205,7 +1205,7 @@ already waited for approval.
 SELECT date_trunc('hour', created_at) AS hour, count(*), sum(usd_value)
   FROM withdrawals
  WHERE kind = 'payout' AND approval_reason IS NULL
-   AND created_at >= date_trunc('day', clock_timestamp(), 'UTC')
+   AND created_at > clock_timestamp() - interval '24 hours'
  GROUP BY 1 ORDER BY 1;
 ```
 

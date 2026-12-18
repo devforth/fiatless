@@ -147,6 +147,14 @@ Managing this account's sessions needs permissions your own role does not hold: 
 
 A role that does not exist is refused too. Ask an account that holds what the refusal names.
 
+### A code for each change {#a-code-for-each-change}
+
+Some changes ask for a code from your authenticator app even when you are signed in: approving or rejecting a payout,
+the payout approval mode and limits, a coin's price sources and a price source's switch, a network's confirmations and
+fee limits, and changes to accounts, roles, two-factor sign-in and AI clients' access. A code works once. After one,
+the same browser asks for none for five minutes ([From a private address](#a-code-for-each-change-private-address)).
+An AI client cannot give a code, so it cannot make these changes.
+
 ### Signing an account out {#signing-an-account-out}
 
 A new password set under Users ends every session the account had, and every connection of its
@@ -367,6 +375,12 @@ made-up addresses, or spend another address's tries and hold that address back. 
 address, such as a list, or that is private reads as the connection's own address. A private address, such as
 Docker's bridge, or one longer than 64 characters reads as no address, and all such clients share one count, except
 browsers that signed in.
+
+### From a private address {#a-code-for-each-change-private-address}
+
+The five minutes are kept for the address the console sees. A browser on a private address, such as a VPN or an
+office network with no proxy that forwards the address, gets no five minutes: each change takes its own code, and a
+code works once, so wait for the next one.
 
 ### A reset that ended no sessions {#a-reset-that-ended-no-sessions}
 
