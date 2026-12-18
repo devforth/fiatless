@@ -82,6 +82,8 @@ test("rates use the authorized console proxy and preserve exact prices and backe
           return candidate;
         },
       },
+      // A money door asks for a fresh second factor: this plugin takes the request as confirmed.
+      getPluginByClassName: () => ({ verify: async () => ({ ok: true }) }),
     } as never,
   );
   assert.ok(handler, "rates route was not registered");
@@ -413,6 +415,8 @@ test("changing a source is audited under the console prefix before the backend i
           return candidate;
         },
       },
+      // A money door asks for a fresh second factor: this plugin takes the request as confirmed.
+      getPluginByClassName: () => ({ verify: async () => ({ ok: true }) }),
       resource(id: string) {
         assert.equal(id, "audit_events");
         return {
@@ -439,11 +443,13 @@ test("changing a source is audited under the console prefix before the backend i
     assert.equal(options?.method, "POST");
     assert.equal(new Headers(options?.headers).get("Authorization"), "Bearer rates-source-test-key");
     // The backend's code field: the console's own command keeps coin_code.
+    // And the row the door wrote first, which names the person.
     assert.deepEqual(JSON.parse(String(options?.body)), {
       code: body.coin_code,
       provider: body.provider,
       enabled: body.enabled,
       reason: body.reason,
+      console_audit_event_id: written.at(-1)?.id,
     });
     return new Response(JSON.stringify(confirmed), { status: 200, headers: { "content-type": "application/json" } });
   });

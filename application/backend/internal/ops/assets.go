@@ -51,6 +51,23 @@ type AdmitAssetRequest struct {
 	Coin      string
 	Operator  string
 	Reason    string
+	ConsoleBound
+}
+
+// What an HTTP door checked: the console's row and the person it names, kept on the change's audit row.
+type ConsoleBound struct {
+	Person              string
+	ConsoleAuditEventID uuid.UUID
+}
+
+// The change's audit row names the person, with the key and the console's row beside it, when a door checked one.
+func (bound ConsoleBound) on(entry auditEntry) auditEntry {
+	if bound.ConsoleAuditEventID != uuid.Nil {
+		entry.Metadata["api_key"], entry.Metadata["console_audit_event_id"] = entry.Operator,
+			bound.ConsoleAuditEventID.String()
+		entry.Operator = bound.Person
+	}
+	return entry
 }
 
 type ApproveXRPLIssuerRequest struct {
@@ -179,7 +196,7 @@ func AdmitAsset(ctx context.Context, db *gorm.DB, request AdmitAssetRequest) (pr
 	}
 
 	// Outside the admission transaction: other replicas may already have adopted the revision.
-	if err := recordAudit(ctx, db, auditEntry{
+	if err := recordAudit(ctx, db, request.on(auditEntry{
 		Operator:   request.Operator,
 		Action:     "chain_asset.admit",
 		TargetType: "chain_asset",
@@ -192,7 +209,7 @@ func AdmitAsset(ctx context.Context, db *gorm.DB, request AdmitAssetRequest) (pr
 			"reason": request.Reason, "blockchain_id": request.BlockchainID.String(),
 			"standard": string(request.Standard), "identity": asset.Key().String(),
 		},
-	}); err != nil {
+	})); err != nil {
 		return result, fmt.Errorf("asset admitted as revision %d but audit failed: %w", result.Revision, err)
 	}
 	return result, nil
@@ -206,7 +223,13 @@ type EnableAssetRequest struct {
 	Operator           string
 	Reason             string
 	VerificationSource string
+	// A person said this asset goes live beside another active asset of its coin on the network.
+	SameCoinConfirmed bool
+	ConsoleBound
 }
+
+// Another asset of the coin is active on the network: a deposit of either is the coin's to a merchant.
+var ErrSameCoinActive = errors.New("another asset of this coin is active on the network")
 
 type EnableAssetResult struct {
 	ChainAssetID     uuid.UUID
@@ -268,10 +291,27 @@ func EnableAsset(ctx context.Context, db *gorm.DB, request EnableAssetRequest) (
 				"asset %s is %s; %w (no command returns a quarantined or rejected asset to pending)",
 				request.ChainAssetID, current.State, ErrAssetNotPending)
 		}
-
 		position, hash, err := verificationPoint(tx, request.BlockchainID)
 		if err != nil {
 			return err
+		}
+		// One enable of the coin's assets on the network at a time, so two cannot both find none active.
+		var active []string
+		if err := tx.Exec(`
+			SELECT pg_advisory_xact_lock(hashtextextended(
+			           'fiatless:coin-assets:' || asset.blockchain_id::text || ':' || asset.coin_id::text, 0))
+			  FROM chain_assets AS asset WHERE asset.id = ?`, request.ChainAssetID).Error; err != nil {
+			return fmt.Errorf("serialize the coin's assets: %w", err)
+		}
+		if err := tx.Raw(`
+			SELECT other.id::text FROM chain_assets AS asset
+			  JOIN chain_assets AS other ON other.blockchain_id = asset.blockchain_id AND other.coin_id = asset.coin_id
+			   AND other.id <> asset.id AND other.state = 'active'
+			 WHERE asset.id = ? ORDER BY other.id LIMIT 1`, request.ChainAssetID).Scan(&active).Error; err != nil {
+			return fmt.Errorf("read the coin's active assets: %w", err)
+		}
+		if len(active) > 0 && !request.SameCoinConfirmed {
+			return fmt.Errorf("%w: asset %s; say so to enable this one beside it", ErrSameCoinActive, active[0])
 		}
 
 		verification, err := json.Marshal(map[string]any{
@@ -299,7 +339,7 @@ func EnableAsset(ctx context.Context, db *gorm.DB, request EnableAssetRequest) (
 			return fmt.Errorf("%w: %s", ErrAssetAlreadyActive, request.ChainAssetID)
 		}
 
-		auditID, err := recordAuditTx(tx, auditEntry{
+		auditID, err := recordAuditTx(tx, request.on(auditEntry{
 			Operator:   request.Operator,
 			Action:     "chain_asset.enable",
 			TargetType: "chain_asset",
@@ -308,13 +348,13 @@ func EnableAsset(ctx context.Context, db *gorm.DB, request EnableAssetRequest) (
 			After: map[string]any{
 				"state": "active", "deposit_enabled": request.Deposit,
 				"withdraw_enabled": request.Withdraw, "verified_position": position,
-				"verified_block_hash": nullableString(hash),
+				"verified_block_hash": nullableString(hash), "beside_active_asset": len(active) > 0,
 			},
 			Metadata: map[string]any{
 				"reason": request.Reason, "verification_source": request.VerificationSource,
 				"blockchain_id": request.BlockchainID.String(),
 			},
-		})
+		}))
 		if err != nil {
 			return err
 		}
@@ -399,7 +439,7 @@ func SetAssetCapability(
 			return fmt.Errorf("%w: asset %s", ErrConsoleDoorNotFound, request.ChainAssetID)
 		}
 		after := map[string]any{"capability": request.Capability, "enabled": request.Enabled, "reason": door.Reason}
-		person, err := consoleDoorActor(tx, capabilityConsoleAction, request.ChainAssetID.String(), door, after,
+		person, err := ConsoleDoorActor(tx, capabilityConsoleAction, request.ChainAssetID.String(), door, after,
 			"chain_asset.capability")
 		if err != nil {
 			return err

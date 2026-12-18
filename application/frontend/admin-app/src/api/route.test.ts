@@ -7,6 +7,7 @@ import express from "express";
 import { auditSources } from "../consoleAudit.js";
 import { BACKEND_TIMEOUT_MS, callFiatless, useBackend } from "./fiatless.js";
 import { CONSOLE_API_BASE, refused, route, sameOriginWrites, type RouteHandler } from "./route.js";
+import { STEP_UP_PROMPT, STEP_UP_REQUIRED } from "../../custom/shared/stepUp.js";
 
 type Row = Record<string, unknown>;
 const session = (permissions: string[]) => ({
@@ -54,6 +55,53 @@ function harness(audit: { ok: boolean; error?: string } = { ok: true }) {
   };
   return { app: app as never, admin: admin as never, routes, order, rows, call };
 }
+
+// A money door asks the two-factor plugin for a fresh code once the request reads: refused, it answers 428 with the
+// plugin's words and records and does nothing; a door that is not one, or a request its rule exempts, is never asked.
+test("a step-up door answers 428 before anything is recorded, and goes on once the code is taken", async () => {
+  const asked: unknown[] = [];
+  let verdict: { ok?: true; error?: string; code?: string } = { error: "Confirmation result is required" };
+  const h = harness();
+  (h.admin as { getPluginByClassName?: unknown }).getPluginByClassName = (name: string) => {
+    assert.equal(name, "TwoFactorsAuthPlugin");
+    return { verify: async (confirmation: unknown) => (asked.push(confirmation), verdict) };
+  };
+  const ran: string[] = [];
+  for (const [path, stepUp] of [
+    ["/money", true],
+    ["/sometimes", (value: { money: boolean }) => value.money],
+    ["/plain", false],
+  ] as const) {
+    route<{ money: boolean }>(h.app, h.admin, {
+      method: "post",
+      path,
+      key: "custom:things.do",
+      parse: (req) => ({ ok: true, value: { money: Boolean((req.body as { money?: unknown }).money) } }),
+      stepUp,
+      audit: () => ({ action: "things.do", targetType: "thing", targetId: path }),
+      handle: ({ res }) => void (ran.push(path), res.json({ ok: true })),
+    });
+  }
+  const as = session(["custom:things.do"]);
+  const refused = await h.call(`POST ${CONSOLE_API_BASE}/money`, { adminUser: as, headers: {} });
+  assert.equal(refused.status, 428);
+  assert.deepEqual(refused.body, { error: STEP_UP_PROMPT, code: STEP_UP_REQUIRED });
+  assert.deepEqual([h.order, ran], [[], []], "a refused change was recorded or run");
+  assert.equal(
+    (await h.call(`POST ${CONSOLE_API_BASE}/sometimes`, { adminUser: as, body: { money: true } })).status,
+    428,
+  );
+  assert.equal(asked.length, 2);
+
+  for (const path of ["/plain", "/sometimes"]) {
+    assert.equal((await h.call(`POST ${CONSOLE_API_BASE}${path}`, { adminUser: as })).status, 200);
+  }
+  assert.equal(asked.length, 2, "a door that needs no code asked for one");
+  verdict = { ok: true };
+  assert.equal((await h.call(`POST ${CONSOLE_API_BASE}/money`, { adminUser: as, headers: {} })).status, 200);
+  assert.deepEqual(ran, ["/plain", "/sometimes", "/money"]);
+  assert.deepEqual(h.order, ["audit", "audit", "audit"]);
+});
 
 test("a route without a key does not compile, and an empty key does not register", () => {
   const h = harness();

@@ -7,11 +7,10 @@ import (
 
 // The payout approval alerts' inputs (application/deploy/alert-rules.yml): a merchant's payouts alone, never a
 // sweep or a gas top-up. "Without approval" is a payout the approval never held (approval_reason IS NULL). now() bounds
-// the read by idx_withdrawals_listing: the day's payouts, never every payout.
+// the read by idx_withdrawals_listing: the day's payouts, never every payout. The USD sum spans the daily limit's own
+// window, the last 24 hours.
 const payoutApprovalMetricsSQL = `
-	SELECT COALESCE(sum(payout.usd_value) FILTER (
-	           WHERE payout.approval_reason IS NULL AND payout.created_at >= date_trunc('day', now(), 'UTC')), 0)
-	           AS auto_usd_today,
+	SELECT COALESCE(sum(payout.usd_value) FILTER (WHERE payout.approval_reason IS NULL), 0) AS auto_usd_24h,
 	       count(*) FILTER (WHERE payout.approval_reason IS NULL AND payout.created_at > now() - interval '1 hour')
 	           AS auto_last_hour,
 	       count(DISTINCT payout.destination_address) FILTER (
@@ -37,9 +36,54 @@ const payoutsAwaitingApprovalSQL = `
 	  FROM withdrawals AS payout
 	 WHERE payout.kind = 'payout' AND payout.status = 'needs_approval'`
 
+// The audit actions that change what holds money back: the approval and its limits, price sources, webhook endpoints,
+// accounts and roles, an AI client's access, and confirmation and fee policy. A first start's account and seeded roles
+// are not changes.
+var securityChangeActions = []string{
+	"payout_approval.configured",
+	"coin.create", "coin.rate_sources", "rate_source.configure",
+	"webhook_endpoint.register", "webhook_endpoint.update", "webhook_endpoint.disable", "webhook_endpoint.rotate_secret",
+	"admin_console.admin_users.create", "admin_console.admin_users.edit", "admin_console.admin_users.delete",
+	"admin_console.admin_users.twofa_reset",
+	"admin_console.admin_roles.create", "admin_console.admin_roles.edit", "admin_console.admin_roles.delete",
+	"admin_console.mcp_connections.access",
+	"confirmation_policy.configure", "fee_policy.configure",
+}
+
+// The last hour's rows alone, by idx_audit_events_time: one a long transaction committed late still counts.
+const securityChangesSQL = `
+	SELECT audit.action, count(*) AS changes FROM audit_events AS audit
+	 WHERE audit.occurred_at > clock_timestamp() - interval '1 hour' AND audit.action IN ?
+	 GROUP BY audit.action`
+
+func (c *metricsCollector) collectSecurityChanges(ctx context.Context) ([]metricsSample, error) {
+	var rows []struct {
+		Action  string  `gorm:"column:action"`
+		Changes float64 `gorm:"column:changes"`
+	}
+	if err := c.db.WithContext(ctx).Raw(securityChangesSQL, securityChangeActions).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("read the last hour's security changes: %w", err)
+	}
+	changes := make(map[string]float64, len(rows))
+	for _, row := range rows {
+		changes[row.Action] = row.Changes
+	}
+	samples := make([]metricsSample, 0, len(securityChangeActions))
+	for _, action := range securityChangeActions {
+		samples = append(samples, metricsSample{
+			name: "fiatless_security_changes_last_hour", kind: "gauge", value: changes[action],
+			labels: map[string]string{"action": action},
+			help: "Audit events of this action in the last hour: a change to the payout approval or its limits, a " +
+				"price source, a webhook endpoint, an account or role, an AI client's access, or a confirmation or " +
+				"fee policy.",
+		})
+	}
+	return samples, nil
+}
+
 func (c *metricsCollector) collectPayoutApproval(ctx context.Context) ([]metricsSample, error) {
 	var sent struct {
-		AutoUSDToday      float64 `gorm:"column:auto_usd_today"`
+		AutoUSD24h        float64 `gorm:"column:auto_usd_24h"`
 		AutoLastHour      float64 `gorm:"column:auto_last_hour"`
 		DestinationsToday float64 `gorm:"column:destinations_today"`
 	}
@@ -66,8 +110,8 @@ func (c *metricsCollector) collectPayoutApproval(ctx context.Context) ([]metrics
 		return nil, fmt.Errorf("read the payouts waiting for approval: %w", err)
 	}
 	return []metricsSample{{
-		name: "fiatless_payouts_without_approval_usd_today", kind: "gauge", value: sent.AutoUSDToday,
-		help: "USD of the payouts created since 00:00 UTC that the approval never held, at the rates they were " +
+		name: "fiatless_payouts_without_approval_usd_24h", kind: "gauge", value: sent.AutoUSD24h,
+		help: "USD of the payouts created in the last 24 hours that the approval never held, at the rates they were " +
 			"created with; a payout with no fresh rate counts nothing.",
 	}, {
 		name: "fiatless_payouts_without_approval_last_hour", kind: "gauge", value: sent.AutoLastHour,
@@ -83,7 +127,7 @@ func (c *metricsCollector) collectPayoutApproval(ctx context.Context) ([]metrics
 		help: "The most payouts one console user approved in the last 10 minutes.",
 	}, {
 		name: "fiatless_payout_daily_limit_usd", kind: "gauge", value: dayLimit,
-		help: "The install's daily payout limit in USD: what a day's payouts may total without approval under Auto.",
+		help: "The install's daily payout limit in USD: what 24 hours' payouts may total without approval under Auto.",
 	}, {
 		name: "fiatless_payouts_awaiting_approval", kind: "gauge", value: awaiting.Waiting,
 		help: "Payouts waiting for an operator's approval.",

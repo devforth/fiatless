@@ -76,7 +76,7 @@ func TestThePublishedListingNeverAdvertisesAnXRPLIssuedDeposit(t *testing.T) {
 		BlockchainID: networkID, ChainAssetID: admitted.ChainAssetID,
 		Deposit: true, Withdraw: true,
 		Operator: "published-listing-test", Reason: "fixture",
-		VerificationSource: "test",
+		VerificationSource: "test", SameCoinConfirmed: true,
 	}); err != nil {
 		t.Fatalf("enable the admitted issued currency: %v", err)
 	}

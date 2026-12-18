@@ -16,7 +16,6 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/jsonresponse"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
-	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/routes"
 
 	"github.com/google/uuid"
@@ -30,10 +29,17 @@ const (
 	MaxRequiredConfirmations = 1000
 )
 
+// The count decides when deposits are final, so a person decides it: the console's audit row records it as sent.
 type SetConfirmationPolicyRequest struct {
-	RequiredConfirmationCount int64  `json:"required_confirmation_count"`
-	ChangeReason              string `json:"change_reason"`
+	RequiredConfirmationCount int64     `json:"required_confirmation_count"`
+	ChangeReason              string    `json:"change_reason"`
+	ConsoleAuditEventID       uuid.UUID `json:"console_audit_event_id"`
 }
+
+const (
+	confirmationPolicyAction        = "confirmation_policy.configure"
+	confirmationPolicyConsoleAction = "admin_console.confirmation_policy.configure"
+)
 
 type SetConfirmationPolicyResponse struct {
 	BlockchainID              uuid.UUID `json:"network_id"`
@@ -72,9 +78,19 @@ func (h *Handler) SetConfirmationPolicy(w http.ResponseWriter, r *http.Request) 
 			"required_confirmation_count must be between %d and %d",
 			MinRequiredConfirmations, MaxRequiredConfirmations), nil)
 	}
+	if request.ConsoleAuditEventID == uuid.Nil {
+		return apperr.E(apperr.Invalid, "console_audit_event_id is required", nil)
+	}
+	door := ops.ConsoleDoor{Operator: operator, Reason: reason, ConsoleAuditEventID: request.ConsoleAuditEventID}
 
 	var response SetConfirmationPolicyResponse
 	err = h.repos.DB.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
+		person, err := ops.ConsoleDoorActor(tx, confirmationPolicyConsoleAction, blockchainID.String(), door,
+			map[string]any{"required_confirmation_count": request.RequiredConfirmationCount,
+				"change_reason": request.ChangeReason}, confirmationPolicyAction)
+		if err != nil {
+			return apperr.E(apperr.Invalid, err.Error(), err)
+		}
 		var head models.ConfirmationPolicyHead
 		if err := tx.Where("blockchain_id = ?", blockchainID).
 			Clauses(clause.Locking{Strength: "UPDATE"}).First(&head).Error; err != nil {
@@ -123,7 +139,7 @@ func (h *Handler) SetConfirmationPolicy(w http.ResponseWriter, r *http.Request) 
 			Updates(map[string]any{"policy_id": policyID, "policy_version": version}).Error; err != nil {
 			return apperr.E(apperr.Internal, "could not activate the new confirmation policy", err)
 		}
-		if err := repositories.RecordOperatorAudit(tx, operator, "confirmation_policy.configure", "blockchain",
+		if _, err := ops.RecordConsoleDoorAudit(tx, door, person, confirmationPolicyAction, "blockchain",
 			blockchainID.String(),
 			map[string]any{"version": current.Version, "required_confirmation_count": previous},
 			map[string]any{"version": version, "required_confirmation_count": required, "change_reason": reason},

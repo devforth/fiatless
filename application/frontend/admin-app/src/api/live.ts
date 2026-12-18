@@ -164,6 +164,8 @@ export function liveTopicAuth(
     const account = (await accountOf(String((adminUser as { pk?: unknown }).pk))) as { role?: unknown } | null;
     if (!hasFactorOnRecord(account)) return false;
     if (topic.startsWith(SHOW_PAGE_PREFIX)) return true;
+    // The two-factor dialog a write of this account's asks in (src/stepUp.ts): its own topics only.
+    if (topic.startsWith(`/user2fa/${String((adminUser as { pk?: unknown }).pk)}/`)) return true;
     const live = liveTopicOf(topic);
     if (live === null) return false;
     const granted = new Set(await permissionsForRole(storeFor(), account?.role));

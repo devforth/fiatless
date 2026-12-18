@@ -100,6 +100,9 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 
 var apiRoutePolicies = mustBuildRoutePolicies(apiRoutePolicyDefinitions)
 
+// The only patterns served with no key, matched exactly: any other route without a policy fails closed, wherever mounted.
+var publicRoutePatterns = map[string]bool{"GET /livez": true, "GET /readyz": true, "GET /static/": true}
+
 func mustBuildRoutePolicies(definitions []routePolicyDefinition) map[routePolicyKey][]apiauth.Scope {
 	policies := make(map[routePolicyKey][]apiauth.Scope, len(definitions))
 	for _, definition := range definitions {

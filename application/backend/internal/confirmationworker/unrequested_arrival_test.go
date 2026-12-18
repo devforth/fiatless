@@ -250,7 +250,7 @@ func (f unrequestedFixture) enable(t *testing.T, asset uuid.UUID) {
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		if _, err := ops.EnableAsset(t.Context(), runtime, ops.EnableAssetRequest{
 			ChainAssetID: asset, BlockchainID: f.blockchainID, Deposit: true, Withdraw: true,
-			Operator: "operator:alice", Reason: "listing", VerificationSource: "explorer",
+			Operator: "operator:alice", Reason: "listing", VerificationSource: "explorer", SameCoinConfirmed: true,
 		}); err != nil {
 			t.Fatalf("EnableAsset: %v", err)
 		}

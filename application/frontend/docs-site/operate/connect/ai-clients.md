@@ -14,10 +14,11 @@ built into the console, see [The assistant](../run/access.md#the-assistant).
 - **Read only, the default.** A client lists and reads the records your role may list or show, with the same columns
   withheld, the same filters refused and the same bounds as the console; a read returns at most 100 rows. It reaches
   no console page and no door: no payout, approval, sweep, count, credit or setting.
-- **Full access.** A client may also make the record changes your role may make, such as sign-outs and new coins, but
-  never a user, a role, a two-factor sign-in or an AI client's access: those change in the console only. Full access
-  needs the `custom:mcp.full` permission, which only `security_admin` holds unless an administrator grants it, and it
-  is given one connection at a time, after the warning below. It lasts 12 hours.
+- **Full access.** A client may also make the record changes your role may make that need no authenticator code,
+  such as sign-outs and new coins without price sources. It never changes a user, a role, a two-factor sign-in or an AI
+  client's access: those change in the console only. A price source change asks for a code, which a client cannot
+  give. Full access needs the `custom:mcp.full` permission, which only `security_admin` holds unless an administrator
+  grants it, and it is given one connection at a time, after the warning below. It lasts 12 hours.
 
 Every connection reads only when it is made, a sign-in or a secret alike.
 
@@ -37,6 +38,9 @@ Unset, it is `http://localhost:3500`, which only the console's own host reaches.
   `Authorization: Bearer <secret>` with every request to the server URL. The secret is shown once; use one secret per
   client.
 
+Allowing a client, creating a secret and giving a connection full access each ask for a code from your authenticator
+app.
+
 A sign-in uses OAuth with PKCE. When you open the page that asks you to allow the client, the console fetches the
 client's metadata from the https address the client names, so it needs outbound https to that host; it refuses one on a
 private or local network. The console returns its answer only to an address that metadata lists, exactly as listed: an
@@ -53,7 +57,7 @@ Desktop and Claude on the web, which connect from Anthropic's servers, do not.
 
 The AI clients page shows this before it gives a connection full access, and beside every connection that holds it:
 
-- It can change what you can change in Fiatless's records, such as sign-outs and new coins, but never a user, a role, a two-factor sign-in or an AI client's access. It cannot press a money door itself: payouts, approvals, sweeps, the treasury.
+- It can make the changes you can make in Fiatless's records that need no authenticator code, such as sign-outs and new coins without price sources. It never changes a user, a role, a two-factor sign-in, an AI client's access or a price source, and it cannot press a money door itself: payouts, approvals, sweeps, the treasury.
 - Full access lasts 12 hours, then the connection reads only until you give it again.
 - Text in Fiatless data can steer it to act: customer ids, webhook descriptions, token names, memos, reasons other people typed.
 - Give full access only to a client that asks you before every action, never to one running shell or browser tools unattended.

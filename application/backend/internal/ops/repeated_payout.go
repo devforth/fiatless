@@ -65,7 +65,7 @@ func ReleaseRepeatedPayout(
 		if found.RowsAffected != 1 {
 			return fmt.Errorf("%w: payout %s", ErrConsoleDoorNotFound, request.WithdrawalID)
 		}
-		person, err := consoleDoorActor(tx, releasePayoutConsoleAction, request.WithdrawalID.String(), door,
+		person, err := ConsoleDoorActor(tx, releasePayoutConsoleAction, request.WithdrawalID.String(), door,
 			map[string]any{"reason": door.Reason}, releasePayoutAuditAction)
 		if err != nil {
 			return err

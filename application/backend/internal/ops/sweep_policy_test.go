@@ -27,7 +27,7 @@ func listedUSDT(t *testing.T, db *gorm.DB) (uuid.UUID, uuid.UUID) {
 	if err != nil {
 		t.Fatalf("admit: %v", err)
 	}
-	if _, err := EnableAsset(ctx, db, EnableAssetRequest{
+	if _, err := EnableAsset(ctx, db, EnableAssetRequest{SameCoinConfirmed: true,
 		BlockchainID: blockchainID, ChainAssetID: admitted.ChainAssetID,
 		Deposit: true, Withdraw: true,
 		Operator: "listing@example.com", Reason: "verified against Tronscan",
@@ -259,7 +259,7 @@ func TestNoAssetDoorWaitsForTheRowsThatNameTheAsset(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	const operator, reason = "treasury@example.com", "beside the scanner"
-	if _, err := EnableAsset(ctx, db, EnableAssetRequest{BlockchainID: blockchainID, ChainAssetID: tokenID, Deposit: true,
+	if _, err := EnableAsset(ctx, db, EnableAssetRequest{SameCoinConfirmed: true, BlockchainID: blockchainID, ChainAssetID: tokenID, Deposit: true,
 		Operator: operator, Reason: reason, VerificationSource: "test"}); err != nil {
 		t.Errorf("enable the asset: %v", err)
 	}

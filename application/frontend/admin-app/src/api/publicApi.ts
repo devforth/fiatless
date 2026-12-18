@@ -467,8 +467,15 @@ export function createPayoutRequest(submission: WithdrawalSubmission) {
 }
 
 /** The checked command's four fields, as SetRateSourceStateRequest names them. */
-export function rateSourceRequest(command: Body) {
-  return { code: command.coin_code, provider: command.provider, enabled: command.enabled, reason: command.reason };
+/** The backend takes the person from the audit row the door wrote first, and refuses a switch the row does not record. */
+export function rateSourceRequest(command: Body, consoleAuditEventId: string) {
+  return {
+    code: command.coin_code,
+    provider: command.provider,
+    enabled: command.enabled,
+    reason: command.reason,
+    console_audit_event_id: consoleAuditEventId,
+  };
 }
 
 /** Exactly the backend's request: nothing the browser sent rides along. The asset names its network. */
@@ -567,7 +574,8 @@ export const rates = () => call("listRates");
 
 export const ownKey = () => call("getKey");
 
-export const setRateSourceState = (command: Body) => call("setRateSourceState", { body: rateSourceRequest(command) });
+export const setRateSourceState = (command: Body, consoleAuditEventId: string) =>
+  call("setRateSourceState", { body: rateSourceRequest(command, consoleAuditEventId) });
 
 export const ledgerBalances = (networkId: string) => call("listBalances", { query: balancesQuery(networkId) });
 

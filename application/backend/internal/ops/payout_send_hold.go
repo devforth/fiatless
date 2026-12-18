@@ -72,7 +72,7 @@ func SetPayoutSends(ctx context.Context, db *gorm.DB, request PayoutSendHoldRequ
 		if err := tx.Exec(`LOCK TABLE payout_send_holds IN SHARE ROW EXCLUSIVE MODE`).Error; err != nil {
 			return fmt.Errorf("lock the hold on payout sends: %w", err)
 		}
-		person, err := consoleDoorActor(tx, payoutSendsConsoleAction, "every network", door,
+		person, err := ConsoleDoorActor(tx, payoutSendsConsoleAction, "every network", door,
 			map[string]any{"held": request.Held, "reason": door.Reason}, action)
 		if err != nil {
 			return err

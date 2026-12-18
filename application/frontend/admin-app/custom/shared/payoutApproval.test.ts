@@ -54,14 +54,14 @@ test("the settings the door sends are the backend's rules, and the audit row rec
   for (const [what, change, error] of [
     ["an unknown mode", { mode: "sometimes" }, "Pick a mode"],
     ["a tenth of a cent", { install_hour_usd: "1.001" }, "USD an hour: Dollars above 0, with cents at most"],
-    ["zero dollars", { install_day_usd: "0" }, "USD a day (UTC): Dollars above 0, with cents at most"],
+    ["zero dollars", { install_day_usd: "0" }, "USD in 24 hours: Dollars above 0, with cents at most"],
     [
       "10^15 dollars",
       { destination_24h_usd: "1000000000000000" },
       "USD to one address in 24 hours: Dollars above 0, with cents at most",
     ],
     ["no payouts", { install_hour_payouts: 0 }, "Payouts an hour: A whole number from 1"],
-    ["a fraction of a payout", { install_day_payouts: 1.5 }, "Payouts a day (UTC): A whole number from 1"],
+    ["a fraction of a payout", { install_day_payouts: 1.5 }, "Payouts in 24 hours: A whole number from 1"],
     ["no reason", { reason: " " }, "A reason is required"],
   ] as const) {
     const refused = parseApprovalSettings({ ...form, ...change });
@@ -96,10 +96,10 @@ test("a decision names a payout and carries a reason; refusals read as what to d
 });
 
 test("Home's quiet line names what holds every payout first, then unreviewed defaults, else nothing", () => {
-  assert.equal(limitsText(shipped), "10,000 USD an hour, 25,000 USD a day, 5,000 USD to one address in 24 hours");
+  assert.equal(limitsText(shipped), "10,000 USD an hour, 25,000 USD in 24 hours, 5,000 USD to one address in 24 hours");
   assert.equal(
     approvalHomeLine(shipped),
-    "Payout limits: defaults (Auto within limits; 10,000 USD an hour, 25,000 USD a day, 5,000 USD to one address in 24 hours).",
+    "Payout limits: defaults (Auto within limits; 10,000 USD an hour, 25,000 USD in 24 hours, 5,000 USD to one address in 24 hours).",
   );
   assert.equal(approvalHomeLine({ ...shipped, defaults: false }), "");
   assert.equal(

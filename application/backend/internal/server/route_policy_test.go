@@ -24,18 +24,30 @@ func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
 		Config: &config.Config{APIAuth: config.APIAuthConfig{KeysJSON: keysJSON}},
 	}
 	router := newRouter(a, publicapi.NewHandler(nil, testWebhookConfig))
+	registerHealthRoutes(router, nil)
 	seen := make(map[routePolicyKey]int)
+	public := map[string]int{}
 
+	// Every pattern, wherever mounted: a door outside /api/v1 needs its policy as any other.
 	for _, pattern := range router.Patterns {
-		method, path, _ := strings.Cut(pattern, " ")
-		if !strings.HasPrefix(path, "/api/v1") {
+		if publicRoutePatterns[pattern] {
+			public[pattern]++
 			continue
 		}
+		method, path, _ := strings.Cut(pattern, " ")
 		key := routePolicyKey{method: method, path: path}
 		if _, ok := apiRoutePolicies[key]; !ok {
-			t.Fatalf("registered route has no policy: %s %s", method, path)
+			t.Fatalf("registered route has no policy and is not public: %s %s", method, path)
 		}
 		seen[key]++
+	}
+	for pattern := range publicRoutePatterns {
+		if public[pattern] != 1 {
+			t.Errorf("public route %s is mounted %d times, want 1", pattern, public[pattern])
+		}
+	}
+	if len(publicRoutePatterns) != 3 {
+		t.Fatalf("public route count = %d, want 3", len(publicRoutePatterns))
 	}
 
 	if len(apiRoutePolicies) != 63 {

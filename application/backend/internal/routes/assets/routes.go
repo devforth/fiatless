@@ -67,11 +67,14 @@ type DescribeResponse struct {
 	State           *string   `json:"state"`
 }
 
+// A token listed under a coin's code is that coin's money to a merchant, so a person lists it: the console's audit row
+// records the request as sent.
 type AdmitRequest struct {
-	Contract string `json:"contract"`
-	Coin     string `json:"coin"`
-	Decimals *int   `json:"decimals"`
-	Reason   string `json:"reason"`
+	Contract            string    `json:"contract"`
+	Coin                string    `json:"coin"`
+	Decimals            *int      `json:"decimals"`
+	Reason              string    `json:"reason"`
+	ConsoleAuditEventID uuid.UUID `json:"console_audit_event_id"`
 }
 
 type AdmitResponse struct {
@@ -88,6 +91,31 @@ type EnableRequest struct {
 	Withdraw   bool   `json:"withdraw"`
 	VerifiedBy string `json:"verification_source"`
 	Reason     string `json:"reason"`
+	// Set to go live beside another active asset of the coin on the network.
+	ConfirmSameCoin     *bool     `json:"confirm_same_coin"`
+	ConsoleAuditEventID uuid.UUID `json:"console_audit_event_id"`
+}
+
+const (
+	reasonCoinAlreadyActive = "coin_already_active"
+
+	admitAction         = "chain_asset.admit"
+	admitConsoleAction  = "admin_console.assets.admit"
+	enableAction        = "chain_asset.enable"
+	enableConsoleAction = "admin_console.assets.enable"
+)
+
+// The person the console's row names, when the row records this very request, fresh and unused.
+func (h *Handler) person(r *http.Request, consoleAction, target string, door ops.ConsoleDoor, decision map[string]any,
+	doneAction string) (string, error) {
+	if door.ConsoleAuditEventID == uuid.Nil {
+		return "", apperr.E(apperr.Invalid, "console_audit_event_id is required", nil)
+	}
+	person, err := ops.ConsoleDoorActor(h.db.WithContext(r.Context()), consoleAction, target, door, decision, doneAction)
+	if errors.Is(err, ops.ErrInvalidConsoleDoor) {
+		return "", apperr.E(apperr.Invalid, err.Error(), err)
+	}
+	return person, err
 }
 
 type EnableResponse struct {
@@ -166,6 +194,14 @@ func (h *Handler) Admit(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return apperr.E(apperr.Unauthorized, "unauthorized", nil)
 	}
+	door := ops.ConsoleDoor{Operator: "operator:" + principal.KeyID(), Reason: reason,
+		ConsoleAuditEventID: payload.ConsoleAuditEventID}
+	person, err := h.person(r, admitConsoleAction, blockchainID.String(), door, map[string]any{
+		"contract": payload.Contract, "coin": payload.Coin, "decimals": payload.Decimals, "reason": payload.Reason,
+	}, admitAction)
+	if err != nil {
+		return err
+	}
 	chainName, err := h.network(r.Context(), blockchainID)
 	if err != nil {
 		return err
@@ -184,7 +220,7 @@ func (h *Handler) Admit(w http.ResponseWriter, r *http.Request) error {
 		BlockchainID: blockchainID, Standard: description.Standard,
 		Contract: description.Contract, TokenProgram: description.TokenProgram,
 		Decimals: *payload.Decimals, Describer: h.describers[blockchainID], Coin: coin,
-		Operator: "operator:" + principal.KeyID(), Reason: reason,
+		Operator: door.Operator, Reason: reason, Person: person, ConsoleAuditEventID: door.ConsoleAuditEventID,
 	})
 	switch {
 	case errors.Is(err, ops.ErrDecimalsMismatch):
@@ -264,12 +300,27 @@ func (h *Handler) Enable(w http.ResponseWriter, r *http.Request) error {
 	if h == nil || h.db == nil {
 		return apperr.E(apperr.Internal, "asset control plane is unavailable", nil)
 	}
+	door := ops.ConsoleDoor{Operator: "operator:" + principal.KeyID(), Reason: reason,
+		ConsoleAuditEventID: payload.ConsoleAuditEventID}
+	decision := map[string]any{"deposit": payload.Deposit, "withdraw": payload.Withdraw,
+		"verification_source": payload.VerifiedBy, "reason": payload.Reason}
+	if payload.ConfirmSameCoin != nil {
+		decision["confirm_same_coin"] = *payload.ConfirmSameCoin
+	}
+	person, err := h.person(r, enableConsoleAction, chainAssetID.String(), door, decision, enableAction)
+	if err != nil {
+		return err
+	}
 	result, err := ops.EnableAsset(r.Context(), h.db, ops.EnableAssetRequest{
 		BlockchainID: blockchainID, ChainAssetID: chainAssetID,
 		Deposit: payload.Deposit, Withdraw: payload.Withdraw,
-		Operator: "operator:" + principal.KeyID(), Reason: reason, VerificationSource: verifiedBy,
+		Operator: door.Operator, Reason: reason, VerificationSource: verifiedBy,
+		SameCoinConfirmed: payload.ConfirmSameCoin != nil && *payload.ConfirmSameCoin,
+		Person:            person, ConsoleAuditEventID: door.ConsoleAuditEventID,
 	})
 	switch {
+	case errors.Is(err, ops.ErrSameCoinActive):
+		return refuse(w, r, reasonCoinAlreadyActive, err.Error())
 	case errors.Is(err, ops.ErrAssetNotAdmitted):
 		return apperr.E(apperr.NotFound, "asset not found on this network; admit it first", err)
 	case errors.Is(err, ops.ErrAssetAlreadyActive):

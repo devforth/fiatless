@@ -71,6 +71,8 @@ function registerConsoleRoutes(events: string[], auditRows: Array<Record<string,
           return candidate;
         },
       },
+      // A money door asks for a fresh second factor: this plugin takes the request as confirmed.
+      getPluginByClassName: () => ({ verify: async () => ({ ok: true }) }),
       resource(id: string) {
         assert.equal(id, "audit_events");
         return {
@@ -208,7 +210,11 @@ for (const mode of ["testnet", "mainnet"])
       events.push("fetch");
       assert.equal(new URL(String(url)).pathname, `/api/v1/networks/${NETWORK}/confirmation-policy`);
       assert.equal(options?.method, "POST");
-      assert.deepEqual(JSON.parse(String(options?.body)), policyChange);
+      // And the row the door wrote first, which names the person.
+      assert.deepEqual(JSON.parse(String(options?.body)), {
+        ...policyChange,
+        console_audit_event_id: auditRows.at(-1)?.id,
+      });
       return Response.json({ version: 2 }, { status: 201 });
     });
     let statusCode = 200;
@@ -304,7 +310,9 @@ test("a member the backend would read under another name, or of another type, is
     '{"required_confirmation_count": 1, "change_reason": "two epochs", "required_confirmation_count": 30}',
   );
   assert.equal((await send(POLICY, repeated)).statusCode, 201);
-  assert.deepEqual(forwarded, [{ required_confirmation_count: 30, change_reason: "two epochs" }]);
+  assert.deepEqual(forwarded, [
+    { required_confirmation_count: 30, change_reason: "two epochs", console_audit_event_id: auditRows[0].id },
+  ]);
   assert.deepEqual(
     auditRows.map((row) => row.after_state),
     [{ required_confirmation_count: 30, change_reason: "two epochs" }],
@@ -315,7 +323,13 @@ test("a member the backend would read under another name, or of another type, is
     201,
   );
   // The backend names the coin code; the console's own command keeps coin_code.
-  assert.deepEqual(forwarded.at(-1), { code: "btc", provider: "kraken", enabled: null, reason: "r" });
+  assert.deepEqual(forwarded.at(-1), {
+    code: "btc",
+    provider: "kraken",
+    enabled: null,
+    reason: "r",
+    console_audit_event_id: auditRows.at(-1)?.id,
+  });
 });
 
 test("no network list is proxied: the console lists networks itself, and the backend's GET /api/v1/networks is a merchant read", () => {

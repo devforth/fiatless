@@ -1266,3 +1266,13 @@ was requested: the merchant's customer is still waiting.
 console's **Payouts** page on **To approve** (Home's **Needs attention** links
 to it), read why each one waits, and approve or reject it there. The alert
 clears once none waits more than an hour.
+
+## SecurityControlChanged {#securitycontrolchanged}
+
+Someone changed a control that holds money back, in the last hour: the payout
+approval or its limits, a price source, a webhook endpoint, an account or role,
+an AI client's access, or a confirmation or fee policy. The `action` label
+names which. Open the console's **Audit log**, find the change, and check that
+a person you know made it for the reason it gives. If nobody did, sign that
+account out on the **Users** page, reset its second factor, and put the
+control back. The alert clears an hour after the change.

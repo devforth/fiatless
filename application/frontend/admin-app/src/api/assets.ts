@@ -7,6 +7,10 @@ import { isUuid, proxyToFiatless } from "./fiatless.js";
 import { coins, createCoin, send } from "./publicApi.js";
 import { refused, route, type Parsed } from "./route.js";
 import { reasonOf } from "../logSafe.js";
+import { sessionCan } from "../permissions.js";
+
+/** A coin's price sources decide what its payouts count against the limits; creating them takes this key too. */
+export const PRICE_SOURCES_KEY = "custom:coins.price_sources";
 
 // Describing a contract changes nothing, so it writes no audit row.
 
@@ -25,7 +29,14 @@ const isInstrumentMap = (value: unknown) =>
   Object.values(value).every((instrument) => typeof instrument === "string");
 const PRICE_SOURCE_FIELDS = { rate_sources: isInstrumentMap, reason: isText };
 const ADMIT_FIELDS = { contract: isText, coin: isText, decimals: orNull(isWhole), reason: isText };
-const ENABLE_FIELDS = { deposit: isFlag, withdraw: isFlag, verification_source: isText, reason: isText };
+// confirm_same_coin: a person says the asset goes live beside another active asset of its coin on the network.
+const ENABLE_FIELDS = {
+  deposit: isFlag,
+  withdraw: isFlag,
+  verification_source: isText,
+  reason: isText,
+  confirm_same_coin: isFlag,
+};
 
 // What the trail keeps of a body: these names, each of its type, and nothing else it carries.
 const projected = (body: Body, fields: Fields): Body =>
@@ -129,23 +140,39 @@ export function initAssetsApi(app: express.Application, admin: AdminForth, mode:
     handle: async ({ res }) => send(res, await coins()),
   });
 
+  // The backend matches the audit row to the body it is sent, so both hold every field; price sources need their own key.
   route(app, admin, {
     method: "post",
     path: "/coins",
     key: "coins:create",
-    parse: (req) => exactCommand(req.body, COIN_FIELDS),
+    parse: (req) => {
+      const command = exactCommand(req.body, COIN_FIELDS);
+      if (!command.ok) return command;
+      const coin = { code: "", name: "", symbol: "", logo_url: "", rate_sources: {}, ...command.value };
+      return Object.keys(coin.rate_sources as object).length > 0 && !sessionCan(req.adminUser, PRICE_SOURCES_KEY)
+        ? refused(`Your role does not hold ${PRICE_SOURCES_KEY}`, 403)
+        : { ok: true, value: coin };
+    },
+    stepUp: (coin) => Object.keys(coin.rate_sources as object).length > 0,
     audit: (body, req) => coinCreateAudit(req.adminUser, body),
-    handle: async ({ res, value }) => send(res, await createCoin(value)),
+    handle: async ({ res, value, auditEventId }) =>
+      send(res, await createCoin({ ...value, console_audit_event_id: auditEventId })),
   });
 
   route(app, admin, {
     method: "post",
     path: "/coins/:coinId/rate-sources",
-    key: "custom:coins.price_sources",
+    key: PRICE_SOURCES_KEY,
     parse: (req) => commandFor(uuidOf(req.params.coinId, "Not a coin id"), req.body, PRICE_SOURCE_FIELDS),
+    stepUp: true,
     audit: (body, req) => coinPriceSourcesAudit(req.adminUser, String(req.params.coinId), body),
-    handle: ({ req, res, value }) =>
-      proxyToFiatless({ body: value }, res, `/api/v1/coins/${req.params.coinId}/rate-sources`, "POST"),
+    handle: ({ req, res, value, auditEventId }) =>
+      proxyToFiatless(
+        { body: { ...value, console_audit_event_id: auditEventId } },
+        res,
+        `/api/v1/coins/${req.params.coinId}/rate-sources`,
+        "POST",
+      ),
   });
 
   route(app, admin, {
@@ -154,8 +181,13 @@ export function initAssetsApi(app: express.Application, admin: AdminForth, mode:
     key: "custom:blockchains.configure",
     parse: (req) => commandFor(uuidOf(req.params.networkId, "Not a network id"), req.body, ADMIT_FIELDS),
     audit: (body, req) => assetAdmitAudit(req.adminUser, String(req.params.networkId), body),
-    handle: ({ req, res, value }) =>
-      proxyToFiatless({ body: value }, res, `/api/v1/networks/${req.params.networkId}/assets`, "POST"),
+    handle: ({ req, res, value, auditEventId }) =>
+      proxyToFiatless(
+        { body: { ...value, console_audit_event_id: auditEventId } },
+        res,
+        `/api/v1/networks/${req.params.networkId}/assets`,
+        "POST",
+      ),
   });
 
   route(app, admin, {
@@ -167,9 +199,9 @@ export function initAssetsApi(app: express.Application, admin: AdminForth, mode:
       return commandFor(network.ok ? uuidOf(req.params.assetId, "Not an asset id") : network, req.body, ENABLE_FIELDS);
     },
     audit: (body, req) => assetEnableAudit(req.adminUser, String(req.params.assetId), body),
-    handle: ({ req, res, value }) =>
+    handle: ({ req, res, value, auditEventId }) =>
       proxyToFiatless(
-        { body: value },
+        { body: { ...value, console_audit_event_id: auditEventId } },
         res,
         `/api/v1/networks/${req.params.networkId}/assets/${req.params.assetId}/enable`,
         "POST",

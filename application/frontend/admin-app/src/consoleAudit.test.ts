@@ -453,6 +453,8 @@ test("the admin_users hooks refuse to mutate without writing evidence first", as
             },
           };
         },
+        // The person confirms each write's fresh code (twoFactor.test.ts asks for it).
+        getPluginByClassName: () => ({ verify: async () => ({ ok: true }) }),
       } as never,
     };
   };

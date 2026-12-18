@@ -21,18 +21,35 @@ const PayoutApprovalLock = `SELECT pg_advisory_xact_lock(hashtextextended('fiatl
 
 // What the install's payouts that went out with no approval hold now, this one's not counted: a merchant's payouts
 // alone, never a sweep or a gas top-up. now() is the create's own start, a bound idx_withdrawals_payouts_without_approval
-// ranges over; the UTC day lies inside the last 24 hours.
+// ranges over. The day is the last 24 hours, never a calendar day, so no midnight opens a second one.
 const payoutLimitWindowSQL = `
 	SELECT COALESCE(sum(payout.usd_value) FILTER (WHERE payout.destination_address = ?), 0) AS destination_24h_usd,
 	       COALESCE(sum(payout.usd_value) FILTER (WHERE payout.created_at > now() - interval '1 hour'), 0)
 	           AS install_hour_usd,
-	       COALESCE(sum(payout.usd_value) FILTER (WHERE payout.created_at >= date_trunc('day', now(), 'UTC')), 0)
-	           AS install_day_usd,
+	       COALESCE(sum(payout.usd_value), 0) AS install_day_usd,
 	       count(*) FILTER (WHERE payout.created_at > now() - interval '1 hour') AS install_hour_payouts,
-	       count(*) FILTER (WHERE payout.created_at >= date_trunc('day', now(), 'UTC')) AS install_day_payouts
+	       count(*) AS install_day_payouts
 	  FROM withdrawals AS payout
 	 WHERE payout.kind = 'payout' AND payout.approval_reason IS NULL
 	   AND payout.created_at > now() - interval '24 hours'`
+
+// A price may move by this much below its recent prices before Auto stops trusting it: a stablecoin never comes close,
+// and a falling price is the only way a payout is undervalued (a rising one holds sooner).
+const priceDropBound = 25
+
+// Whether the coin's price sources were set in the last 24 hours, and the highest USD rate the install valued the
+// coin's payouts at in them: payouts worth a dollar or more, so the cents a value is rounded to move it 0.5% at most.
+const payoutPriceGuardSQL = `
+	SELECT EXISTS (SELECT 1 FROM audit_events AS change
+	                WHERE change.target_type = 'coin' AND change.target_id = @code
+	                  AND change.action IN ('coin.create', 'coin.rate_sources')
+	                  AND change.occurred_at > now() - interval '24 hours') AS sources_changed,
+	       (SELECT max(payout.usd_value / payout.amount)
+	          FROM withdrawals AS payout
+	          JOIN chain_assets AS asset ON asset.id = payout.chain_asset_id
+	          JOIN coins AS coin ON coin.id = asset.coin_id
+	         WHERE coin.code = @code AND payout.kind = 'payout' AND payout.usd_value >= 1
+	           AND payout.created_at > now() - interval '24 hours') AS highest_rate`
 
 type payoutApproval struct {
 	status   models.WithdrawalStatus
@@ -48,7 +65,7 @@ func decidePayoutApproval(
 	if err := tx.Take(&settings).Error; err != nil {
 		return payoutApproval{}, fmt.Errorf("read the payout approval settings: %w", err)
 	}
-	usd, err := payoutUSDValue(ctx, tx, price, coinCode, amount)
+	rate, usd, err := payoutUSDValue(ctx, tx, price, coinCode, amount)
 	if err != nil {
 		return payoutApproval{}, err
 	}
@@ -64,6 +81,23 @@ func decidePayoutApproval(
 		return hold("every payout needs an operator's approval")
 	case usd == nil:
 		return hold("no fresh USD rate for " + coinCode)
+	}
+	// A price source decides what the limits count, so a new one, or a price far below its recent ones, waits for a
+	// person.
+	var guard struct {
+		SourcesChanged bool             `gorm:"column:sources_changed"`
+		HighestRate    *decimal.Decimal `gorm:"column:highest_rate"`
+	}
+	if err := tx.Raw(payoutPriceGuardSQL, map[string]any{"code": coinCode}).Scan(&guard).Error; err != nil {
+		return payoutApproval{}, fmt.Errorf("read the recent prices of %s: %w", coinCode, err)
+	}
+	switch {
+	case guard.SourcesChanged:
+		return hold("the price sources of " + coinCode + " changed in the last 24 hours")
+	case guard.HighestRate != nil && rate.Mul(decimal.NewFromInt(100)).LessThan(
+		guard.HighestRate.Mul(decimal.NewFromInt(100-priceDropBound))):
+		return hold(fmt.Sprintf("the %s USD rate %s is more than %d%% below %s, its highest in 24 hours", coinCode,
+			rate.String(), priceDropBound, guard.HighestRate.Round(8).String()))
 	}
 	if err := tx.Exec(PayoutApprovalLock).Error; err != nil {
 		return payoutApproval{}, fmt.Errorf("serialize the payout limits: %w", err)
@@ -89,13 +123,14 @@ func decidePayoutApproval(
 			"over the %s USD hourly limit (%s USD in the last hour)",
 			usdText(settings.InstallHourUSD), usdText(held.InstallHourUSD.Add(*usd)))},
 		{held.InstallDayUSD.Add(*usd).GreaterThan(settings.InstallDayUSD), fmt.Sprintf(
-			"over the %s USD daily limit (%s USD today, UTC)",
+			"over the %s USD limit for 24 hours (%s USD in the last 24 hours)",
 			usdText(settings.InstallDayUSD), usdText(held.InstallDayUSD.Add(*usd)))},
 		{held.InstallHourPayouts+1 > settings.InstallHourPayouts, fmt.Sprintf(
 			"over the %d payouts hourly limit (%d in the last hour)", settings.InstallHourPayouts,
 			held.InstallHourPayouts+1)},
 		{held.InstallDayPayouts+1 > settings.InstallDayPayouts, fmt.Sprintf(
-			"over the %d payouts daily limit (%d today, UTC)", settings.InstallDayPayouts, held.InstallDayPayouts+1)},
+			"over the %d payouts limit for 24 hours (%d in the last 24 hours)", settings.InstallDayPayouts,
+			held.InstallDayPayouts+1)},
 	} {
 		if limit.over {
 			return hold(limit.text)
@@ -104,23 +139,23 @@ func decidePayoutApproval(
 	return approval, nil
 }
 
-// The payout's USD value at its coin's fresh rate, to the cent; nil with none, as a confirmation keeps none.
+// The coin's fresh rate and the payout's USD value at it, to the cent; nil with none, as a confirmation keeps none.
 func payoutUSDValue(
 	ctx context.Context, tx *gorm.DB, price USDPrice, coinCode string, amount ledger.ExactAmount,
-) (*decimal.Decimal, error) {
+) (*decimal.Decimal, *decimal.Decimal, error) {
 	if price == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	rate, err := price(ctx, tx, coinCode)
 	if err != nil || rate == nil {
-		return nil, err
+		return nil, nil, err
 	}
 	units, err := decimal.NewFromString(amount.String())
 	if err != nil {
-		return nil, fmt.Errorf("read the payout's amount: %w", err)
+		return nil, nil, fmt.Errorf("read the payout's amount: %w", err)
 	}
 	value := units.Mul(*rate).Round(2)
-	return &value, nil
+	return rate, &value, nil
 }
 
 // 10350.5 reads 10,350.50 and 10000 reads 10,000.

@@ -142,6 +142,10 @@
                     <label class="flex items-center gap-2"
                       ><input v-model="enable.withdraw" type="checkbox" class="h-4 w-4" />Payouts</label
                     >
+                    <label v-if="sameCoin.asked" class="flex items-center gap-2"
+                      ><input v-model="sameCoin.confirmed" type="checkbox" class="h-4 w-4" />Beside the active
+                      {{ asset.symbol }}</label
+                    >
                   </span>
                   <label class="min-w-[12rem] flex-1"
                     ><span class="s-muted mb-1 block">Verified by</span
@@ -178,7 +182,7 @@ import { chainLogoSrc } from "../shared/chainLogo";
 import { CONSOLE_BASE_URL } from "../shared/consoleUrl";
 import { sweepPolicyText } from "../lib/chainStatus";
 import { buildEnableRequest, canEnable } from "../lib/addToken";
-import { consoleGet, consolePost } from "../shared/api";
+import { ConsoleError, consoleGet, consolePost } from "../shared/api";
 import type { CatalogAsset as NetworkAsset } from "../lib/catalogData";
 import { removeSweepPolicy, setSweepPolicy, SweepRefusedError, type SweepAsset } from "../shared/sweeps";
 import type { AssetFigures } from "../lib/networkPage";
@@ -207,6 +211,8 @@ const editing = ref<string | null>(null);
 const enabling = ref<string | null>(null);
 const policy = ref({ minimum: "", retain: "0", reason: "" });
 const enable = ref({ deposit: true, withdraw: false, verification_source: "", reason: "" });
+// Another asset of the coin is active on the network: the door asks a person to say this one goes live beside it.
+const sameCoin = ref({ asked: false, confirmed: false });
 
 // A token's deposits and payouts switch here; the network's own coin pays every fee, so its stay on (the door refuses).
 const CAPABILITIES = [
@@ -275,6 +281,7 @@ function openEnable(asset: NetworkAsset) {
   enabling.value = asset.id;
   editing.value = null;
   enable.value = { deposit: true, withdraw: false, verification_source: "", reason: "" };
+  sameCoin.value = { asked: false, confirmed: false };
   error.value = notice.value = "";
 }
 
@@ -320,10 +327,15 @@ const submitEnable = (asset: NetworkAsset) =>
   change(async () => {
     const built = buildEnableRequest(enable.value);
     if (!built.ok) throw new Error(built.error);
-    await consolePost(
-      `/networks/${encodeURIComponent(props.networkId)}/assets/${encodeURIComponent(asset.id)}/enable`,
-      built.body,
-    );
+    try {
+      await consolePost(
+        `/networks/${encodeURIComponent(props.networkId)}/assets/${encodeURIComponent(asset.id)}/enable`,
+        sameCoin.value.confirmed ? { ...built.body, confirm_same_coin: true } : built.body,
+      );
+    } catch (cause) {
+      if (cause instanceof ConsoleError && cause.code === "coin_already_active") sameCoin.value.asked = true;
+      throw cause;
+    }
     await reload();
   }, `${asset.symbol} enabled`);
 

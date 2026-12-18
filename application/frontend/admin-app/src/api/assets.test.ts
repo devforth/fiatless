@@ -44,6 +44,8 @@ function harness(audit: { ok: boolean; error?: string } = { ok: true }, mode: "t
   };
   const admin = {
     express: { authorize: (handler: Handler) => handler },
+    // A money door asks for a fresh second factor: this plugin takes the request as confirmed.
+    getPluginByClassName: () => ({ verify: async () => ({ ok: true }) }),
     resource: (id: string) => ({
       async create(record: Record<string, unknown>) {
         order.push("audit");
@@ -275,10 +277,12 @@ test("creating a coin through the door is audited as the native hook's action, t
   assert.equal(h.rows[0].actor_id, "ops@example.com");
   assert.equal(h.rows[0].target_type, "coin");
   assert.equal(h.rows[0].target_id, "usdx");
-  assert.deepEqual(h.rows[0].after_state, coinBody);
+  // Every field, so the backend matches the row to the body it is sent; and the row's id, which names the person.
+  const whole = { ...coinBody, logo_url: "" };
+  assert.deepEqual(h.rows[0].after_state, whole);
   assert.ok(h.fetched[0].url.endsWith("/api/v1/coins"), h.fetched[0].url);
   assert.equal(h.fetched[0].method, "POST");
-  assert.deepEqual(JSON.parse(h.fetched[0].body ?? "{}"), coinBody);
+  assert.deepEqual(JSON.parse(h.fetched[0].body ?? "{}"), { ...whole, console_audit_event_id: h.rows[0].id });
   assert.equal(captured.status, 201);
   assert.deepEqual(captured.body, { id: "c1" }, "the new coin's id, copied: its page opens by it");
 
@@ -291,6 +295,29 @@ test("creating a coin through the door is audited as the native hook's action, t
   assert.deepEqual(duplicate.captured.body, {
     error: { code: "resource_conflict", message: 'coin "usdx" already exists' },
   });
+});
+
+// A coin's price sources decide what its payouts count against the limits: naming them on a create takes their own key,
+// refused before anything is recorded or sent; a coin with none needs coins:create alone.
+test("creating a coin with price sources takes custom:coins.price_sources too", async () => {
+  const h = harness();
+  h.answer(201, { id: "c1", code: "usdx", name: "USD X", symbol: "USDX", logo_url: null });
+  const creator = session("operator", [REFERENCE_READ, COIN_CREATE]);
+  const priced = response();
+  await withProxy(h.fetchStub as never, () =>
+    h.routes.get(CREATE_COIN)!(
+      { adminUser: creator, body: { ...coinBody, rate_sources: { kraken: "USDXUSD" } } },
+      priced.res,
+    ),
+  );
+  assert.equal(priced.captured.status, 403);
+  assert.match(JSON.stringify(priced.captured.body), /custom:coins\.price_sources/);
+  assert.deepEqual(h.order, [], "nothing was recorded or sent");
+  const bare = response();
+  await withProxy(h.fetchStub as never, () =>
+    h.routes.get(CREATE_COIN)!({ adminUser: creator, body: coinBody }, bare.res),
+  );
+  assert.equal(bare.captured.status, 201);
 });
 
 test("admitting a token is audited against the network, then forwarded to it with the body intact", async () => {
@@ -320,7 +347,7 @@ test("admitting a token is audited against the network, then forwarded to it wit
   });
   assert.ok(h.fetched[0].url.endsWith(`/api/v1/networks/${NETWORK}/assets`), h.fetched[0].url);
   assert.equal(h.fetched[0].method, "POST");
-  assert.deepEqual(JSON.parse(h.fetched[0].body ?? "{}"), admitBody);
+  assert.deepEqual(JSON.parse(h.fetched[0].body ?? "{}"), { ...admitBody, console_audit_event_id: h.rows[0].id });
   assert.equal(captured.status, 202);
   assert.deepEqual(captured.body, admitted);
 
@@ -370,7 +397,7 @@ test("enabling an asset is audited against the asset, then forwarded under its n
   assert.equal(h.rows[0].target_id, ASSET);
   assert.deepEqual(h.rows[0].after_state, enableBody);
   assert.ok(h.fetched[0].url.endsWith(`/api/v1/networks/${NETWORK}/assets/${ASSET}/enable`), h.fetched[0].url);
-  assert.deepEqual(JSON.parse(h.fetched[0].body ?? "{}"), enableBody);
+  assert.deepEqual(JSON.parse(h.fetched[0].body ?? "{}"), { ...enableBody, console_audit_event_id: h.rows[0].id });
   assert.equal(captured.status, 200);
   assert.deepEqual(captured.body, enabled);
 
@@ -553,7 +580,7 @@ test("a coin's price sources are audited against the coin, then forwarded to it 
   assert.deepEqual(h.rows[0].after_state, pricesBody, "a blank instrument is what removes its provider: it is kept");
   assert.ok(h.fetched[0].url.endsWith(`/api/v1/coins/${COIN}/rate-sources`), h.fetched[0].url);
   assert.equal(h.fetched[0].method, "POST");
-  assert.deepEqual(JSON.parse(h.fetched[0].body ?? "{}"), pricesBody);
+  assert.deepEqual(JSON.parse(h.fetched[0].body ?? "{}"), { ...pricesBody, console_audit_event_id: h.rows[0].id });
   assert.equal(captured.status, 200);
   assert.deepEqual(captured.body, set);
 

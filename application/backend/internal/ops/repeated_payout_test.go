@@ -302,7 +302,7 @@ func TestAPayoutToAnIssuerWaitsOnAnOutflowOfItsCurrency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := EnableAsset(context.Background(), db, EnableAssetRequest{
+	if _, err := EnableAsset(context.Background(), db, EnableAssetRequest{SameCoinConfirmed: true,
 		BlockchainID: network, ChainAssetID: admitted.ChainAssetID, Withdraw: true, Operator: "listing@example.com",
 		Reason: "verified", VerificationSource: "issuer",
 	}); err != nil {

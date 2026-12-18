@@ -52,7 +52,8 @@ func TestTheConfirmationPolicyDoorRecordsTheKeyAndRefusesAnAmbiguousBody(t *test
 	handler := NewHandler(repositories.NewRepositories(runtime), nil, 0, config.ModeMainnet)
 	set := func(body string) error {
 		request := httptest.NewRequest(http.MethodPost, "/api/v1/networks/"+tron.String()+"/confirmation-policy",
-			strings.NewReader(body))
+			strings.NewReader(testutil.ConsoleBoundBody(t, db, "admin_console.confirmation_policy.configure",
+				"blockchain", tron.String(), body)))
 		request.Header.Set("Content-Type", "application/json")
 		request.SetPathValue("network_id", tron.String())
 		return handler.SetConfirmationPolicy(httptest.NewRecorder(), testutil.AsAPIKey(t, request, "policy-key"))
@@ -100,10 +101,10 @@ func TestTheConfirmationPolicyDoorRecordsTheKeyAndRefusesAnAmbiguousBody(t *test
 		t.Fatalf("the policy reads %s, want version 2 at 30 created by operator:policy-key", got)
 	}
 	rows := doorAuditRows(t, db, "confirmation_policy.configure", tron.String())
-	if len(rows) != 1 || rows[0].ActorID != "operator:policy-key" ||
+	if len(rows) != 1 || rows[0].ActorID != "owner@example.test" ||
 		rows[0].Before != `{"version": 1, "required_confirmation_count": 19}` ||
 		rows[0].After != `{"version": 2, "change_reason": "raise Nile to 30", "required_confirmation_count": 30}` {
-		t.Fatalf("audit rows %+v, want one naming operator:policy-key from 19 to 30", rows)
+		t.Fatalf("audit rows %+v, want one naming the console row's person from 19 to 30", rows)
 	}
 	// A refused change rolls back with its row.
 	if err := set(`{"required_confirmation_count": 30, "change_reason": "again"}`); err == nil ||
@@ -144,7 +145,8 @@ func TestAnAPIDoorsAuditRowNamesTheRequestThatMadeTheChange(t *testing.T) {
 	tron := seedPolicyNetwork(t, db, "tron", "0x2b6653dc", string(models.TronTestnetNile), 19)
 	handler := NewHandler(repositories.NewRepositories(db), nil, 0, config.ModeMainnet)
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/networks/"+tron.String()+"/confirmation-policy",
-		strings.NewReader(`{"required_confirmation_count": 25, "change_reason": "raise Nile to 25"}`))
+		strings.NewReader(testutil.ConsoleBoundBody(t, db, "admin_console.confirmation_policy.configure", "blockchain",
+			tron.String(), `{"required_confirmation_count": 25, "change_reason": "raise Nile to 25"}`)))
 	request.Header.Set("Content-Type", "application/json")
 	request.SetPathValue("network_id", tron.String())
 	ctx := reqctx.WithClient(reqctx.WithRequestID(request.Context(), "console-request-1"), "203.0.113.5:41234", "fiatless-console/1.0")

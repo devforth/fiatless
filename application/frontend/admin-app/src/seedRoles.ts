@@ -27,15 +27,13 @@ const READ_ACTIONS: readonly ResourceAction[] = RESOURCE_ACTIONS.filter((action)
 // So is treasury.count: it credits the ledger, and an operator gets it only by an explicit grant.
 // So is webhooks.private_addresses: it opens this server's own network to any URL a key registers.
 // So are withdrawals.approve and payout_limits.configure: they decide what leaves the treasury without a limit.
+// So is coins.price_sources: a coin's price decides what its payouts count against those limits.
 // fee_policy.configure: an operator adds an EVM network with its fee limits, so it changes them too. A migration grants it
 // to the seeded operator of an existing install that nobody saved, as one grants sweeps.interval.
-// coins.price_sources: an operator creates a coin with its price sources, so it edits them too; a migration grants it
-// the same way.
 const OPERATOR_DOORS = [
   "reference.read",
   "balances.read",
   "blockchains.configure",
-  "coins.price_sources",
   "fee_policy.configure",
   "rate_sources.configure",
   "withdrawals.create",

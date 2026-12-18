@@ -53,6 +53,8 @@ function fakeConsole(config: unknown, rows: Row[], options: { auditFails?: boole
       assert.ok(id in tables, `the fake models no resource ${id}`);
       return tables[id];
     },
+    // The person confirms each write's fresh code (twoFactor.test.ts asks for it).
+    getPluginByClassName: () => ({ verify: async () => ({ ok: true }) }),
   };
   return { adminforth, roles, audits, calls, store: consoleRoleStore(adminforth as never) };
 }

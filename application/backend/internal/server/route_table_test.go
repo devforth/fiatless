@@ -261,7 +261,8 @@ func TestRouteTable(t *testing.T) {
 		{method: "POST", path: "/api/v1/coins", secret: allScopes, json: true, body: `null`, status: 400, want: invalid("Invalid request body"), echoesID: true},
 		{method: "POST", path: "/api/v1/coins", secret: allScopes, json: true, body: `{"code":"BTC USD","name":"x","symbol":"X"}`, status: 400, want: invalid("code must be 1-64 lowercase letters, digits, '-' or '_'"), echoesID: true},
 		{method: "POST", path: "/api/v1/coins", secret: allScopes, json: true, body: `{"code":"btc","name":"Bitcoin","symbol":"BTC","rate_sources":{"kraken":"btcusd"}}`, status: 400, want: invalid("rate_sources.kraken: expected an uppercase Kraken pair ending in USD, e.g. XXBTZUSD"), echoesID: true},
-		{method: "POST", path: "/api/v1/coins", secret: allScopes, json: true, body: `{"code":"btc","name":"Bitcoin","symbol":"BTC"}`, status: 500, want: internal, echoesID: true},
+		// A key alone creates no coin: the console's audit row names the person first.
+		{method: "POST", path: "/api/v1/coins", secret: allScopes, json: true, body: `{"code":"btc","name":"Bitcoin","symbol":"BTC"}`, status: 400, want: invalid("console_audit_event_id is required"), echoesID: true},
 		// As the merchant API's bodies: JSON alone, nothing after it, and a name a reader sees as it is.
 		{method: "POST", path: "/api/v1/coins", secret: allScopes, body: `{"code":"btc","name":"Bitcoin","symbol":"BTC"}`, status: 415,
 			want: envelope("unsupported_media_type", "Content-Type must be application/json"), echoesID: true},

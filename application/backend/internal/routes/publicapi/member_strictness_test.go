@@ -27,7 +27,7 @@ func (s *recordingRateStore) SourceStates(context.Context) ([]rates.SourceState,
 	return nil, nil
 }
 func (s *recordingRateStore) SetSourceState(_ context.Context, _, _ string, enabled bool, _, _ string,
-) (rates.SourceState, error) {
+	_ rates.SourceStateBinding) (rates.SourceState, error) {
 	s.enabled, s.calls = enabled, s.calls+1
 	return rates.SourceState{}, nil
 }
@@ -54,7 +54,8 @@ func TestABodyWithACaseVariantOrRepeatedMemberIsRefused(t *testing.T) {
 	}
 	store := &recordingRateStore{}
 	if response := post(NewRatesHandler(store, rates.Policy{}, true).SetRateSource, "/api/v1/admin/rates/sources",
-		`{"code":"btc","provider":"bitstamp","enabled":false,"reason":"weekly review"}`); response.Code !=
+		`{"code":"btc","provider":"bitstamp","enabled":false,"reason":"weekly review",`+
+			`"console_audit_event_id":"`+uuid.NewString()+`"}`); response.Code !=
 		http.StatusOK || store.calls != 1 || store.enabled {
 		t.Fatalf("the exact body = %d with %d writes (enabled=%v), want 200 and one disabling write", response.Code,
 			store.calls, store.enabled)

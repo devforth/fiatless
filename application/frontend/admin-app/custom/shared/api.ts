@@ -1,6 +1,7 @@
 // The console's own routes, from the browser: one base under the session cookie's path, never cached, never waiting
 // forever, and one refusal. Every page calls them here (consoleRoutes.test.ts keeps fetch out of the rest).
 import { CONSOLE_BASE_URL } from "./consoleUrl.js";
+import { STEP_UP_REQUIRED, withStepUp } from "./stepUp.js";
 
 export const CONSOLE_API = `${CONSOLE_BASE_URL}/api`;
 
@@ -47,13 +48,28 @@ export async function consoleReply(
   body?: unknown,
   options: CallOptions = {},
 ): Promise<Reply> {
+  if (method !== "POST") return replyOnce(method, path, body, options, {});
+  // A money change asks for a fresh second-factor code in the two-factor dialog, then goes again with it.
+  return withStepUp(
+    (headers) => replyOnce(method, path, body, options, headers),
+    (reply) => reply.status === 428 && (reply.body as { code?: unknown } | null)?.code === STEP_UP_REQUIRED,
+  );
+}
+
+async function replyOnce(
+  method: "GET" | "POST",
+  path: `/${string}`,
+  body: unknown,
+  options: CallOptions,
+  headers: Record<string, string>,
+): Promise<Reply> {
   const deadline = AbortSignal.timeout(options.timeoutMs ?? TIMEOUT_MS);
   let response: Response;
   try {
     response = await fetch(`${CONSOLE_API}${path}`, {
       method,
       cache: "no-store",
-      headers: method === "POST" ? { "Content-Type": "application/json" } : undefined,
+      headers: method === "POST" ? { "Content-Type": "application/json", ...headers } : undefined,
       body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
       signal: options.signal ? AbortSignal.any([options.signal, deadline]) : deadline,
     });

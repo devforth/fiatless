@@ -49,9 +49,18 @@ func pricedCoin(t *testing.T, db *gorm.DB, code, meta string) uuid.UUID {
 	return id
 }
 
-func setSources(db *gorm.DB, coin uuid.UUID, sources map[string]string) (CoinRateSources, error) {
-	return SetCoinRateSources(context.Background(), db, SetCoinRateSourcesRequest{
-		CoinID: coin, RateSources: sources, Operator: "operator:console", Reason: "the venue renamed its pair",
+// The console's row for these sources on coin, written as the console writes it, and the door naming it.
+func sourcesDoor(t *testing.T, db *gorm.DB, coin uuid.UUID, sources map[string]string, reason string) ConsoleDoor {
+	t.Helper()
+	return consoleDoor(t, db, coinRateSourcesConsoleAction, "coin", coin.String(),
+		map[string]any{"rate_sources": sources, "reason": reason})
+}
+
+// The edit as the console sends it: its row written with db, the call made as run.
+func setSources(t *testing.T, db, run *gorm.DB, coin uuid.UUID, sources map[string]string) (CoinRateSources, error) {
+	t.Helper()
+	return SetCoinRateSources(context.Background(), run, SetCoinRateSourcesRequest{
+		CoinID: coin, RateSources: sources, ConsoleDoor: sourcesDoor(t, db, coin, sources, "the venue renamed its pair"),
 	})
 }
 
@@ -75,7 +84,7 @@ func TestTheNextPollAsksTheEditedInstrument(t *testing.T) {
 			}
 		}
 		poll()
-		if _, err := setSources(runtime, coin, map[string]string{"kraken": "XBTUSD", "bitstamp": "btcusd"}); err != nil {
+		if _, err := setSources(t, db, runtime, coin, map[string]string{"kraken": "XBTUSD", "bitstamp": "btcusd"}); err != nil {
 			t.Fatal(err)
 		}
 		poll()
@@ -90,7 +99,7 @@ func TestTheNextPollAsksTheEditedInstrument(t *testing.T) {
 func TestSettingPriceSourcesReplacesTheMappingAndNothingElse(t *testing.T) {
 	db := testutilDB(t)
 	coin := pricedCoin(t, db, "eth", `{"kraken":"XETHZUSD","gemini":"ethusd"}`)
-	set, err := setSources(db, coin, map[string]string{"kraken": "", "gemini": "ethusd", "btse": "ETH-USD"})
+	set, err := setSources(t, db, db, coin, map[string]string{"kraken": "", "gemini": "ethusd", "btse": "ETH-USD"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,10 +125,12 @@ func TestSettingPriceSourcesReplacesTheMappingAndNothingElse(t *testing.T) {
 	}
 	if err := db.Raw(`SELECT actor_id, target_id, before_state::text AS before, after_state::text AS after,
 		       metadata->>'reason' AS reason
-		  FROM audit_events WHERE id = ? AND action = 'coin.rate_sources'`, set.AuditEventID).Scan(&audit).Error; err != nil {
+		  FROM audit_events WHERE id = ? AND action = 'coin.rate_sources'
+		   AND metadata->>'api_key' = 'operator:console' AND metadata ? 'console_audit_event_id'`,
+		set.AuditEventID).Scan(&audit).Error; err != nil {
 		t.Fatal(err)
 	}
-	if audit.ActorID != "operator:console" || audit.TargetID != "eth" || audit.Reason != "the venue renamed its pair" ||
+	if audit.ActorID != "owner@example.test" || audit.TargetID != "eth" || audit.Reason != "the venue renamed its pair" ||
 		audit.Before != `{"rate_sources": {"gemini": "ethusd", "kraken": "XETHZUSD"}}` ||
 		audit.After != `{"rate_sources": {"btse": "ETH-USD", "gemini": "ethusd"}}` {
 		t.Fatalf("the audit row is %+v", audit)
@@ -127,7 +138,7 @@ func TestSettingPriceSourcesReplacesTheMappingAndNothingElse(t *testing.T) {
 
 	// Every provider empty leaves the coin unquoted, and a mapping that was no object becomes one.
 	bare := pricedCoin(t, db, "bare", `null`)
-	if _, err := setSources(db, bare, map[string]string{"kraken": ""}); err != nil {
+	if _, err := setSources(t, db, db, bare, map[string]string{"kraken": ""}); err != nil {
 		t.Fatal(err)
 	}
 	var meta string
@@ -162,7 +173,7 @@ func TestPriceSourcesTheCollectorCouldNotUseAreRefused(t *testing.T) {
 		{"another coin's instrument", coin, map[string]string{"bitstamp": "trxusd"}, "r", ErrRateSourceTaken, "trx2"},
 	} {
 		_, err := SetCoinRateSources(context.Background(), db, SetCoinRateSourcesRequest{
-			CoinID: tc.coin, RateSources: tc.sources, Operator: "operator:console", Reason: tc.reason,
+			CoinID: tc.coin, RateSources: tc.sources, ConsoleDoor: sourcesDoor(t, db, tc.coin, tc.sources, tc.reason),
 		})
 		if !errors.Is(err, tc.want) || !strings.Contains(err.Error(), tc.says) {
 			t.Errorf("%s: %v, want %v naming %q", tc.name, err, tc.want, tc.says)

@@ -2,6 +2,7 @@
 // schema, connected as fiatless_admin. Outside the npm test glob on purpose: it needs that database.
 import { AdminForthFilterOperators } from "adminforth";
 import { consoleRoleStore, seedConsoleRoles, seedRoleGrants } from "./seedRoles.js";
+import { TWO_FACTOR_SECRET, totpCode } from "./twoFactor.js";
 
 const { admin, CONSOLE_CATALOG_INPUT } = await import("./index.js");
 (admin.config.dataSources[0] as { url: string }).url = process.env.CONSOLE_DATABASE_URL!;
@@ -28,9 +29,15 @@ const first = await boot();
 const operatorAfterFirst = await role("operator");
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
-await admin
-  .resource("admin_users")
-  .create({ id: OWNER, email: "owner@example.com", password_hash: "x", role: "security_admin" } as never);
+// The owner's authenticator: each save in the roles editor asks for a fresh code (src/stepUp.ts).
+const SECRET = "JBSWY3DPEHPK3PXP";
+await admin.resource("admin_users").create({
+  id: OWNER,
+  email: "owner@example.com",
+  password_hash: "x",
+  role: "security_admin",
+  [TWO_FACTOR_SECRET]: SECRET,
+} as never);
 await admin.resource("admin_users").create({
   id: "22222222-2222-4222-8222-222222222222",
   email: "ops@example.com",
@@ -46,6 +53,14 @@ const adminUser = {
   dbUser: { id: OWNER, email: "owner@example.com", role: "security_admin" },
   permissions: ["*"],
 };
+// Each code once: a step after the last one used, and the next one at most.
+const stepOf = (at: number) => Math.floor(at / 30_000);
+let spent = 0;
+const code = async () => {
+  while (spent > stepOf(Date.now())) await new Promise((resolve) => setTimeout(resolve, 1_000));
+  spent = Math.max(stepOf(Date.now()), spent + 1);
+  return JSON.stringify({ mode: "totp", result: totpCode(SECRET, spent) });
+};
 const empty = async (name: string) => {
   const oldRecord = await admin
     .resource("admin_roles")
@@ -56,6 +71,7 @@ const empty = async (name: string) => {
     oldRecord,
     updates: { permissions: [] },
     adminUser,
+    extra: { headers: { "x-step-up": await code() }, cookies: [] },
   } as never);
   return (result as { error?: unknown }).error ?? null;
 };

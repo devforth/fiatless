@@ -11,13 +11,13 @@ import (
 func TestEachSourceStateChangeWritesAnAuditRowNamingItsKey(t *testing.T) {
 	store, owner, _ := rateSuspensionFixture(t)
 	ctx := context.Background()
-	if _, err := store.SetSourceState(ctx, "btc", "kraken", false, "price spike", "operator:rates-key"); err != nil {
+	if _, err := store.SetSourceState(ctx, "btc", "kraken", false, "price spike", "operator:rates-key", nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.SetSourceState(ctx, "btc", "kraken", true, "reviewed", "operator:other-key"); err != nil {
+	if _, err := store.SetSourceState(ctx, "btc", "kraken", true, "reviewed", "operator:other-key", nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.SetSourceState(ctx, "btc", "gemini", false, "unmapped", "operator:rates-key"); !errors.Is(err,
+	if _, err := store.SetSourceState(ctx, "btc", "gemini", false, "unmapped", "operator:rates-key", nil); !errors.Is(err,
 		ErrUnmappedProvider) {
 		t.Fatalf("an unmapped provider = %v", err)
 	}

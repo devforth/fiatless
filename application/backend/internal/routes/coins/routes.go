@@ -58,9 +58,10 @@ func (h *Handler) SetRateSources(w http.ResponseWriter, r *http.Request) error {
 	}
 	set, err := ops.SetCoinRateSources(r.Context(), h.repos.DB, ops.SetCoinRateSourcesRequest{
 		CoinID: id, RateSources: payload.RateSources, Operator: "operator:" + principal.KeyID(), Reason: payload.Reason,
+		ConsoleAuditEventID: payload.ConsoleAuditEventID,
 	})
 	switch {
-	case errors.Is(err, ops.ErrInvalidRateSources):
+	case errors.Is(err, ops.ErrInvalidRateSources), errors.Is(err, ops.ErrInvalidConsoleDoor):
 		return apperr.E(apperr.Invalid, err.Error(), err)
 	case errors.Is(err, ops.ErrCoinNotFound):
 		return apperr.E(apperr.NotFound, "no such coin", err)
@@ -73,6 +74,11 @@ func (h *Handler) SetRateSources(w http.ResponseWriter, r *http.Request) error {
 		"audit_event_id", set.AuditEventID.String(), "request_id", reqctx.RequestID(r.Context()))
 	return jsonresponse.RespondWithJSON(w, http.StatusOK, set)
 }
+
+const (
+	coinCreateAction        = "coin.create"
+	coinCreateConsoleAction = "admin_console.coins.create"
+)
 
 // Code seeds the coin id, so it has the seeds' shape; a logo must be what custom/shared/chainLogo.ts renders.
 var (
@@ -97,16 +103,35 @@ func (h *Handler) CreateCoin(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return apperr.E(apperr.Invalid, err.Error(), nil)
 	}
+	if payload.ConsoleAuditEventID == uuid.Nil {
+		return apperr.E(apperr.Invalid, "console_audit_event_id is required", nil)
+	}
+	// A coin's price sources set what its payouts count against the limits: the console's row records the body as sent.
+	door := ops.ConsoleDoor{Operator: "operator:" + principal.KeyID(), ConsoleAuditEventID: payload.ConsoleAuditEventID}
+	sources := payload.RateSources
+	if sources == nil {
+		sources = map[string]string{}
+	}
+	decision := map[string]any{"code": payload.Code, "name": payload.Name, "symbol": payload.Symbol,
+		"logo_url": payload.LogoURL, "rate_sources": sources}
 	if err := h.repos.DB.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
+		person, err := ops.ConsoleDoorActor(tx, coinCreateConsoleAction, coin.Code, door, decision, coinCreateAction)
+		if err != nil {
+			return err
+		}
 		if err := repositories.NewRepositories(tx).Coin.AddCoin(r.Context(), &coin); err != nil {
 			return err
 		}
-		return repositories.RecordOperatorAudit(tx, "operator:"+principal.KeyID(), "coin.create", "coin", coin.Code,
-			nil, map[string]any{"id": coin.ID, "code": coin.Code, "name": coin.Name, "symbol": coin.Symbol,
+		_, err = ops.RecordConsoleDoorAudit(tx, door, person, coinCreateAction, "coin", coin.Code, nil,
+			map[string]any{"id": coin.ID, "code": coin.Code, "name": coin.Name, "symbol": coin.Symbol,
 				"logo_url": coin.LogoURL, "rate_sources": coin.RateSources})
+		return err
 	}); err != nil {
 		var appErr *apperr.Error
-		if errors.As(err, &appErr) && appErr.Kind == apperr.Conflict {
+		switch {
+		case errors.Is(err, ops.ErrInvalidConsoleDoor):
+			return apperr.E(apperr.Invalid, err.Error(), err)
+		case errors.As(err, &appErr) && appErr.Kind == apperr.Conflict:
 			return apperr.E(apperr.Conflict, fmt.Sprintf("coin %q already exists", coin.Code), err)
 		}
 		return apperr.E(apperr.Internal, "could not create coin", err)

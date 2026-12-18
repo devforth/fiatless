@@ -1285,8 +1285,11 @@ paths:
         rejects it. `manual` holds every payout. Nothing is refused for a
         limit. The limits count the payouts that went out without approval:
         one destination address's USD over the last 24 hours, and the
-        install's USD and count over the last hour and since 00:00 UTC. A sweep
-        or a gas top-up never counts.
+        install's USD and count over the last hour and the last 24 hours. A sweep
+        or a gas top-up never counts. `auto` also holds a payout whose coin's
+        price sources were set in the last 24 hours, and one whose fresh rate
+        is more than 25% below the highest rate the coin's payouts of a dollar
+        or more were valued at in the last 24 hours.
 
         `defaults` is `true` until an operator first saves the settings. With
         `rates_enabled` `false` no USD rate is collected, so `auto` holds every
@@ -2488,8 +2491,10 @@ paths:
 
         Refused with `409` when the token is enabled already
         (`already_active`), is not waiting to be enabled
-        (`asset_not_pending`), or the network has no usable checkpoint yet
-        (`checkpoint_unusable`).
+        (`asset_not_pending`), the network has no usable checkpoint yet
+        (`checkpoint_unusable`), or another asset of the token's coin is
+        active on the network and `confirm_same_coin` is not `true`
+        (`coin_already_active`).
       x-required-scopes: [admin:chains]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -2548,6 +2553,11 @@ paths:
         comes from its `code`. Each `rate_sources` entry maps a rate provider
         to that provider's instrument for the coin.
 
+        A price source decides what a payout counts against the limits, so a
+        person creates a coin: `console_audit_event_id` names the console's
+        audit event, which must record this body as sent, be from the last
+        five minutes and not yet be used, or the call answers `400`.
+
         Refused with `409` when a coin with that `code` exists.
       x-required-scopes: [admin:chains]
       parameters:
@@ -2598,6 +2608,12 @@ paths:
         to that provider's instrument for the coin. A provider left out or
         sent empty has no source. Nothing else on the coin changes. The
         collector asks the new instruments at its next poll, with no restart.
+        Under `auto` the coin's payouts wait for approval for 24 hours after.
+
+        The audit event names the person the console's audit event names
+        (`console_audit_event_id`), which must record this coin and exactly
+        this `rate_sources` and `reason`, be from the last five minutes and not
+        yet be used, or the call answers `400` and changes nothing.
 
         Refused with `400` for a provider the install does not collect from or
         an instrument in another venue's spelling, and with `409` when another
@@ -2850,7 +2866,10 @@ paths:
         instead of numbers nobody observed.
 
         `reason` is required in both directions and is stored as written. The
-        change is attributed to the calling API key, never to `collector`.
+        pair's `by` names the calling API key, never `collector`; the audit
+        event names the person the console's audit event names, which must
+        record this very switch, be from the last five minutes and not yet be
+        used, or the call answers `400` and changes nothing.
 
         An unknown `code` (compared without regard to case), or a `provider`
         that is not one of the five, answers `400` with `error.field`; a
@@ -3283,7 +3302,7 @@ components:
     SetRateSourceStateRequest:
       type: object
       additionalProperties: false
-      required: [code, provider, enabled, reason]
+      required: [code, provider, enabled, reason, console_audit_event_id]
       properties:
         code:
           $ref: '#/components/schemas/RateCoinCode'
@@ -3296,6 +3315,10 @@ components:
           minLength: 1
           maxLength: 200
           description: Why the state is being changed. Required in both directions; stored as written.
+        console_audit_event_id:
+          type: string
+          format: uuid
+          description: The audit event the console recorded for the person, before the call.
 
     ExactAmountString:
       type: string
@@ -4391,7 +4414,7 @@ components:
         install_day_usd:
           allOf:
             - $ref: '#/components/schemas/PositiveExactAmountString'
-          description: The most the install pays out without approval since 00:00 UTC, in USD.
+          description: The most the install pays out without approval over the last 24 hours, in USD.
         install_hour_payouts:
           type: integer
           minimum: 1
@@ -4399,7 +4422,7 @@ components:
         install_day_payouts:
           type: integer
           minimum: 1
-          description: The most payouts the install starts without approval since 00:00 UTC.
+          description: The most payouts the install starts without approval over the last 24 hours.
         defaults:
           type: boolean
           description: Nobody has saved the settings yet, so the shipped mode and limits stand.
@@ -4417,8 +4440,9 @@ components:
       type: string
       enum: ['off', auto, manual]
       description: >-
-        `off` queues every payout; `auto` holds one over a limit or with no fresh USD rate; `manual` holds every
-        payout.
+        `off` queues every payout; `auto` holds one over a limit, with no fresh USD rate, of a coin whose price
+        sources changed in the last 24 hours, or at a rate more than 25% below the coin's recent payouts; `manual`
+        holds every payout.
 
     SetPayoutApprovalRequest:
       type: object
@@ -5231,7 +5255,7 @@ components:
     SetConfirmationPolicyRequest:
       type: object
       additionalProperties: false
-      required: [required_confirmation_count, change_reason]
+      required: [required_confirmation_count, change_reason, console_audit_event_id]
       properties:
         required_confirmation_count:
           type: integer
@@ -5242,6 +5266,8 @@ components:
           minLength: 1
           maxLength: 200
           description: Why; stored with the policy and its audit event.
+        console_audit_event_id:
+          $ref: '#/components/schemas/ConsoleAuditEventID'
 
     ConfirmationPolicyChange:
       type: object
@@ -5301,7 +5327,8 @@ components:
     SetFeePolicyRequest:
       type: object
       additionalProperties: false
-      required: [maximum_gas_limit, maximum_fee_per_gas_atomic, maximum_total_fee_atomic, change_reason]
+      required: [maximum_gas_limit, maximum_fee_per_gas_atomic, maximum_total_fee_atomic, change_reason,
+        console_audit_event_id]
       properties:
         maximum_gas_limit:
           $ref: '#/components/schemas/MaximumGasLimit'
@@ -5324,6 +5351,17 @@ components:
           minLength: 1
           maxLength: 200
           description: Why; stored with the revision and its audit event.
+        console_audit_event_id:
+          $ref: '#/components/schemas/ConsoleAuditEventID'
+
+    ConsoleAuditEventID:
+      type: string
+      format: uuid
+      description: |
+        The audit event the console recorded for the person, before the call.
+        It must record this very request, be from the last five minutes and
+        not yet be used, or the call answers `400` and changes nothing; the
+        change's audit event names that person.
 
     FeePolicyChange:
       type: object
@@ -5395,6 +5433,7 @@ components:
                 - already_active
                 - asset_not_pending
                 - checkpoint_unusable
+                - coin_already_active
             message:
               type: string
               minLength: 1
@@ -5438,7 +5477,7 @@ components:
     AdmitTokenRequest:
       type: object
       additionalProperties: false
-      required: [contract, coin, decimals, reason]
+      required: [contract, coin, decimals, reason, console_audit_event_id]
       properties:
         contract:
           type: string
@@ -5457,6 +5496,8 @@ components:
           minLength: 1
           maxLength: 200
           description: Why; stored with the audit event.
+        console_audit_event_id:
+          $ref: '#/components/schemas/ConsoleAuditEventID'
 
     TokenAdmission:
       type: object
@@ -5485,7 +5526,7 @@ components:
     EnableTokenRequest:
       type: object
       additionalProperties: false
-      required: [verification_source, reason]
+      required: [verification_source, reason, console_audit_event_id]
       properties:
         deposit:
           type: boolean
@@ -5503,6 +5544,13 @@ components:
           minLength: 1
           maxLength: 200
           description: Why; stored with the audit event.
+        confirm_same_coin:
+          type: boolean
+          description: |
+            `true` turns the token on beside another active asset of its coin on
+            the network; without it that answers `409` (`coin_already_active`).
+        console_audit_event_id:
+          $ref: '#/components/schemas/ConsoleAuditEventID'
 
     TokenEnabled:
       type: object
@@ -5543,7 +5591,7 @@ components:
     CreateCoinRequest:
       type: object
       additionalProperties: false
-      required: [code, name, symbol]
+      required: [code, name, symbol, console_audit_event_id]
       properties:
         code:
           type: string
@@ -5567,11 +5615,15 @@ components:
           additionalProperties:
             type: string
           description: Each rate provider's instrument for the coin, by provider, such as `XXBTZUSD` for `kraken`.
+        console_audit_event_id:
+          type: string
+          format: uuid
+          description: The audit event the console recorded for the person, before the call.
 
     SetCoinRateSourcesRequest:
       type: object
       additionalProperties: false
-      required: [rate_sources, reason]
+      required: [rate_sources, reason, console_audit_event_id]
       properties:
         rate_sources:
           type: object
@@ -5587,6 +5639,10 @@ components:
           minLength: 1
           maxLength: 200
           description: Why the sources change, kept in the audit event.
+        console_audit_event_id:
+          type: string
+          format: uuid
+          description: The audit event the console recorded for the person, before the call.
 
     CoinRateSources:
       type: object

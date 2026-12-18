@@ -25,6 +25,7 @@ export function initPayoutApprovalApi(app: express.Application, admin: AdminFort
     path: "/payout-approval",
     key: "custom:payout_limits.configure",
     parse: (req) => parseApprovalSettings(req.body),
+    stepUp: true,
     audit: (settings) => ({
       action: "payout_approval.configure",
       targetType: "payout_approval",
@@ -41,6 +42,7 @@ export function initPayoutApprovalApi(app: express.Application, admin: AdminFort
       path: `/withdrawals/:withdrawalId/${approve ? "approve" : "reject"}`,
       key: "custom:withdrawals.approve",
       parse: (req) => parsePayoutDecision(req.params?.withdrawalId, approve, req.body),
+      stepUp: true,
       audit: (decision) => ({
         action: approve ? "withdrawals.approve" : "withdrawals.reject",
         targetType: "withdrawal",

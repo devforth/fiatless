@@ -358,11 +358,11 @@ groups:
       # Below the payout approval's own limits: the payouts that left without a person, and what people approved.
       # Every replica reads the same database, so each rule takes the largest answer. A sweep or a top-up never counts.
       - alert: PayoutsNearTheDailyLimit
-        expr: max(fiatless_payouts_without_approval_usd_today) > 0.85 * max(fiatless_payout_daily_limit_usd)
+        expr: max(fiatless_payouts_without_approval_usd_24h) > 0.85 * max(fiatless_payout_daily_limit_usd)
         labels:
           severity: ticket
         annotations:
-          summary: "Today's payouts without approval passed 85% of the install's daily USD limit."
+          summary: "The last 24 hours' payouts without approval passed 85% of the install's daily USD limit."
           runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#payoutsnearthedailylimit
 
       - alert: ManyPayoutsWithoutApproval
@@ -404,6 +404,15 @@ groups:
         annotations:
           summary: "A payout has waited more than an hour for an operator's approval."
           runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#payoutwaitsforapproval
+
+      # Any change to what holds money back pages, so a stolen session or key that disarms one is seen at once.
+      - alert: SecurityControlChanged
+        expr: max by (action) (fiatless_security_changes_last_hour) > 0
+        labels:
+          severity: page
+        annotations:
+          summary: "A money control changed in the last hour ({{ $labels.action }})."
+          runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#securitycontrolchanged
 
   - name: fiatless-consolidation
     rules:

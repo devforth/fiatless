@@ -63,12 +63,13 @@ Every rule in [alert-rules.yml](../../../../deploy/alert-rules.yml), linked to t
 | [TreasuryOutflowNotByTheGateway](../alerts/payouts.md#treasuryoutflownotbythegateway) | `page` | `1m` | Money left a treasury in a transaction the gateway did not make (`<kind>`). |
 | [TreasuryIncidentsUnacknowledged](../alerts/payouts.md#treasuryincidentsunacknowledged) | `ticket` | `30m` | A treasury incident (`<kind>`) waits for an operator to acknowledge it. |
 | [LaneItemSetAside](../alerts/payouts.md#laneitemsetaside) | `page` | `5m` | A `<lane>` item failed the same way five times in a row and waits for an operator. |
-| [PayoutsNearTheDailyLimit](../alerts/payouts.md#payoutsnearthedailylimit) | `ticket` |  | Today's payouts without approval passed 85% of the install's daily USD limit. |
+| [PayoutsNearTheDailyLimit](../alerts/payouts.md#payoutsnearthedailylimit) | `ticket` |  | The last 24 hours' payouts without approval passed 85% of the install's daily USD limit. |
 | [ManyPayoutsWithoutApproval](../alerts/payouts.md#manypayoutswithoutapproval) | `ticket` |  | More than 40 payouts left without approval in the last hour. |
 | [ManyPayoutDestinationsToday](../alerts/payouts.md#manypayoutdestinationstoday) | `ticket` |  | Payouts went to more than 200 destination addresses today (UTC). |
 | [ApprovedPayoutsFarOverTheDailyLimit](../alerts/payouts.md#approvedpayoutsfaroverthedailylimit) | `page` |  | Operators approved more than ten times the install's daily USD payout limit today (UTC). |
 | [OnePersonApprovesManyPayouts](../alerts/payouts.md#onepersonapprovesmanypayouts) | `page` |  | One console user approved 5 or more payouts in 10 minutes. |
 | [PayoutWaitsForApproval](../alerts/payouts.md#payoutwaitsforapproval) | `ticket` |  | A payout has waited more than an hour for an operator's approval. |
+| [SecurityControlChanged](../alerts/payouts.md#securitycontrolchanged) | `page` |  | A money control changed in the last hour (`<action>`). |
 
 ## Sweeps
 

@@ -2,6 +2,7 @@ package rates
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -232,7 +233,12 @@ func (s *Store) SourceStates(ctx context.Context) ([]SourceState, error) {
 }
 
 // Clears the collector's evidence in the same statement that flips the flag.
-func (s *Store) SetSourceState(ctx context.Context, coinCode, provider string, enabled bool, reason, changedBy string) (SourceState, error) {
+// Names the person a switch is bound to, on the change's transaction, and the metadata its audit row keeps.
+type SourceStateBinding func(tx *gorm.DB, pair string) (person string, metadata map[string]any, err error)
+
+func (s *Store) SetSourceState(
+	ctx context.Context, coinCode, provider string, enabled bool, reason, changedBy string, bind SourceStateBinding,
+) (SourceState, error) {
 	if !ValidCoinCode(coinCode) {
 		return SourceState{}, ErrUnknownCoin
 	}
@@ -261,6 +267,17 @@ func (s *Store) SetSourceState(ctx context.Context, coinCode, provider string, e
 			return ErrUnmappedProvider
 		}
 		state.CoinCode = target.Code
+		actor, metadata := changedBy, map[string]any{}
+		if bind != nil {
+			var err error
+			if actor, metadata, err = bind(tx, target.Code+":"+provider); err != nil {
+				return err
+			}
+		}
+		recorded, err := json.Marshal(metadata)
+		if err != nil {
+			return err
+		}
 		var stored struct {
 			Enabled        bool
 			Reason         string
@@ -295,13 +312,14 @@ func (s *Store) SetSourceState(ctx context.Context, coinCode, provider string, e
 		requestID, sourceIP, userAgent := reqctx.AuditSource(ctx)
 		return tx.Exec(`
 			INSERT INTO audit_events (
-				id, actor_type, actor_id, action, target_type, target_id, before_state, after_state,
+				id, actor_type, actor_id, action, target_type, target_id, before_state, after_state, metadata,
 				request_id, source_ip, user_agent, occurred_at
 			) VALUES (gen_random_uuid(), 'admin_user', ?, 'rate_source.configure', 'rate_source', ?,
 			          jsonb_build_object('enabled', ?::boolean, 'reason', ?::text),
-			          jsonb_build_object('enabled', ?::boolean, 'reason', ?::text), ?, ?::inet, ?, clock_timestamp())
-		`, changedBy, target.Code+":"+provider, stored.PreviousState, stored.PreviousReason,
-			stored.Enabled, stored.Reason, requestID, sourceIP, userAgent).Error
+			          jsonb_build_object('enabled', ?::boolean, 'reason', ?::text), ?::jsonb, ?, ?::inet, ?,
+			          clock_timestamp())
+		`, actor, target.Code+":"+provider, stored.PreviousState, stored.PreviousReason,
+			stored.Enabled, stored.Reason, string(recorded), requestID, sourceIP, userAgent).Error
 	})
 	if err != nil {
 		if errors.Is(err, ErrUnknownCoin) || errors.Is(err, ErrUnmappedProvider) {

@@ -834,7 +834,7 @@ func TestCollectorSuspendsTheDisagreeingSourceAndAnOperatorRestoresIt(t *testing
 		t.Fatalf("a suspended source reinstated itself by polling: %+v", held)
 	}
 
-	restored, err := store.SetSourceState(ctx, "btc", "bitfinex", true, "operator review", "operator:console")
+	restored, err := store.SetSourceState(ctx, "btc", "bitfinex", true, "operator review", "operator:console", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -884,13 +884,13 @@ func TestSetSourceStateNamesUnknownCoinsAndUnmappedProviders(t *testing.T) {
 		"unknown provider":  {"btc", "binance", ErrUnmappedProvider},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := store.SetSourceState(ctx, test.coin, test.provider, false, "manual", "operator:console"); !errors.Is(err, test.want) {
+			if _, err := store.SetSourceState(ctx, test.coin, test.provider, false, "manual", "operator:console", nil); !errors.Is(err, test.want) {
 				t.Fatalf("error = %v, want %v", err, test.want)
 			}
 		})
 	}
 	// Positive control: a mapped pair writes, so the refusals above are not a broken statement.
-	if _, err := store.SetSourceState(ctx, "btc", "kraken", false, "manual", "operator:console"); err != nil {
+	if _, err := store.SetSourceState(ctx, "btc", "kraken", false, "manual", "operator:console", nil); err != nil {
 		t.Fatalf("a mapped pair was refused: %v", err)
 	}
 }
@@ -1003,7 +1003,7 @@ func TestARestoredSourceSurvivesAnotherProvidersPoll(t *testing.T) {
 	if rateSourceState(t, states, "bitfinex").Enabled {
 		t.Fatal("the outlier was never suspended, so restoring it proves nothing")
 	}
-	if _, err := store.SetSourceState(ctx, "btc", "bitfinex", true, "operator review", "operator:console"); err != nil {
+	if _, err := store.SetSourceState(ctx, "btc", "bitfinex", true, "operator review", "operator:console", nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1043,7 +1043,7 @@ func TestAManualSuspensionIsNeverOverwrittenByTheCollector(t *testing.T) {
 		"kraken": "2.92", "bitstamp": "2.91"}), DefaultPolicy()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.SetSourceState(ctx, "btc", "bitfinex", false, "under review", "operator:console"); err != nil {
+	if _, err := store.SetSourceState(ctx, "btc", "bitfinex", false, "under review", "operator:console", nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Collect(ctx, ratePricedProviders(map[string]string{
@@ -1150,7 +1150,7 @@ func TestAPersonsSuspensionNeverReturnsByItself(t *testing.T) {
 		"kraken": "2.92", "bitstamp": "2.91"}), DefaultPolicy()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.SetSourceState(ctx, "btc", "bitfinex", false, "outlier", "operator:console"); err != nil {
+	if _, err := store.SetSourceState(ctx, "btc", "bitfinex", false, "outlier", "operator:console", nil); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {

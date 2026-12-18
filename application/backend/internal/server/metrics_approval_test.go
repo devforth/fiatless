@@ -1,6 +1,7 @@
 package server
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -35,10 +36,23 @@ func TestThePayoutApprovalGaugesReadMerchantPayoutsAlone(t *testing.T) {
 	payout("500", "0x00000000000000000000000000000000000000d4", held, "bob@example.com")
 	n.sweep(t, n.depositWallet(t), "queued", 0, 0, "", "")
 	n.gasTopUp(t, n.depositWallet(t), "queued", 0, 0)
+	// The daily limit's window: a second before today's 00:00 UTC counts, 24 hours and a minute ago does not.
+	for at, usd := range map[string]string{
+		"date_trunc('day', clock_timestamp(), 'UTC') - interval '1 second'": "400",
+		"clock_timestamp() - interval '24 hours 1 minute'":                  "9000",
+	} {
+		mustSeed(t, db, `
+			INSERT INTO withdrawals (
+				id, blockchain_id, chain_asset_id, amount, destination_type, destination_address, fee_policy,
+				status, next_attempt_at, requested_by, external_id, usd_value, created_at, updated_at)
+			VALUES (?, ?, ?, 1, 'address', '0x00000000000000000000000000000000000000f6', 'normal', 'queued', now(),
+			        'approval gauges', gen_random_uuid()::text, ?::numeric, `+at+`, `+at+`)`,
+			uuid.New(), n.blockchainID, n.assetID, usd)
+	}
 
 	rendered := renderAsRuntime(t, db, nil)
 	for series, want := range map[string]float64{
-		"fiatless_payouts_without_approval_usd_today": 1000,
+		"fiatless_payouts_without_approval_usd_24h":   1400,
 		"fiatless_payouts_without_approval_last_hour": 2,
 		"fiatless_payout_destinations_today":          4,
 		"fiatless_payouts_approved_usd_today":         3500,
@@ -47,6 +61,35 @@ func TestThePayoutApprovalGaugesReadMerchantPayoutsAlone(t *testing.T) {
 		"fiatless_payouts_awaiting_approval":          1,
 	} {
 		requireGauge(t, rendered, series, want, 0)
+	}
+}
+
+// Each money control's changes in the last hour, by action, from the audit log: an older change, an action outside the
+// list and a first start's seeded role count nothing, and a control nobody changed reads 0.
+func TestTheSecurityChangeGaugeCountsTheLastHoursChangesByAction(t *testing.T) {
+	db, _ := evmMoneyNetwork(t)
+	for _, row := range []struct{ action, at string }{
+		{"coin.rate_sources", "clock_timestamp() - interval '5 minutes'"},
+		{"coin.rate_sources", "clock_timestamp() - interval '59 minutes'"},
+		{"coin.rate_sources", "clock_timestamp() - interval '61 minutes'"},
+		{"admin_console.mcp_connections.access", "clock_timestamp()"},
+		{"admin_console.admin_roles.seed", "clock_timestamp()"},
+		{"webhook_endpoint.test", "clock_timestamp()"},
+	} {
+		mustSeed(t, db, `
+			INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
+			VALUES (gen_random_uuid(), 'admin_user', 'owner@example.test', ?, 'test', 'x', `+row.at+`)`, row.action)
+	}
+	rendered := renderAsRuntime(t, db, nil)
+	for action, want := range map[string]float64{
+		"coin.rate_sources": 2, "admin_console.mcp_connections.access": 1, "payout_approval.configured": 0,
+	} {
+		requireGauge(t, rendered, `fiatless_security_changes_last_hour{action="`+action+`"}`, want, 0)
+	}
+	for _, unlisted := range []string{"admin_console.admin_roles.seed", "webhook_endpoint.test"} {
+		if strings.Contains(rendered, `action="`+unlisted+`"`) {
+			t.Fatalf("%s is no security change but has a series", unlisted)
+		}
 	}
 }
 

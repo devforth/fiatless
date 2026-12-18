@@ -4,6 +4,7 @@ import AdminForthMcpPlugin from "@adminforth/mcp";
 import { AUDIT_UNWRITTEN, guardWithAudit, type ConsoleAuditSink } from "./consoleAudit.js";
 import { doorKey, sessionCan } from "./permissions.js";
 import { CLOSED_TOOLS } from "./api/closedRoutes.js";
+import { stepUpConsent } from "./stepUp.js";
 import { CONSOLE_BASE_URL } from "../custom/shared/consoleUrl.js";
 import { reasonOf } from "./logSafe.js";
 
@@ -58,17 +59,19 @@ export const MCP_SETTINGS_PAGE = {
 export const mcpReadOnly = ({ adminUser }: { adminUser: unknown }): boolean => !sessionCan(adminUser, MCP_FULL_KEY);
 
 export function mcpPlugin(publicOrigin: string): AdminForthMcpPlugin {
-  return new AdminForthMcpPlugin({
+  const plugin = new AdminForthMcpPlugin({
     adminPanelOrigin: publicOrigin,
     authSecretResource: { ...MCP_CONNECTIONS },
     // Asked on every request: an account without the key reads only, whatever its connections say.
     readOnly: mcpReadOnly,
-    // It holds only calls a two-factor step-up asks for, and no console write asks for one.
+    // It would hold a client's call that asks for a second factor until a person confirms it: such calls are refused.
     adminPanelConfirmation: false,
     pageSize: { ...MCP_LIMITS.pageSize },
     toolCallsPerRequest: MCP_LIMITS.toolCallsPerRequest,
     toolTimeoutMs: MCP_LIMITS.toolTimeoutMs,
   });
+  stepUpConsent(plugin as unknown as Parameters<typeof stepUpConsent>[0]);
+  return plugin;
 }
 
 export type McpTool = { name: string; annotations?: { readOnlyHint?: boolean } };

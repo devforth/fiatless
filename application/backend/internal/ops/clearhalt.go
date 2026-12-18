@@ -66,7 +66,7 @@ func ClearHalt(ctx context.Context, db *gorm.DB, request ClearHaltRequest) (Clea
 		if found.RowsAffected != 1 {
 			return fmt.Errorf("%w: network %s has no scanner", ErrConsoleDoorNotFound, request.NetworkID)
 		}
-		person, err := consoleDoorActor(tx, clearHaltConsoleAction, request.NetworkID.String(), door,
+		person, err := ConsoleDoorActor(tx, clearHaltConsoleAction, request.NetworkID.String(), door,
 			map[string]any{"reason": door.Reason}, clearHaltAuditAction)
 		if err != nil {
 			return err

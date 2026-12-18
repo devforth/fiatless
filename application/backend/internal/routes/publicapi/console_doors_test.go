@@ -4,12 +4,66 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 
+	"github.com/devforth/fiatless/application/backend/internal/rates"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
+
+// A price source's switch is a person's: no row, a row of the other switch, of another pair or already used is a 400 that
+// changes nothing; the console's own row names the person in the audit event, and the pair keeps the key that called.
+func TestThePriceSourceSwitchTakesThePersonFromTheConsolesRow(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol, rate_sources)
+		VALUES (gen_random_uuid(), 'btcx', 'Bitcoin X', 'BTCX', '{"kraken":"XXBTZUSD","bitstamp":"btcusd"}')`)
+	store, err := rates.NewStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := func(pair string, enabled bool) string {
+		return testutil.ConsoleAuditEvent(t, db, "admin_console.rate_sources.configure", "rate_source", pair,
+			map[string]any{"enabled": enabled, "reason": "stale venue"}).String()
+	}
+	body := func(event string) string {
+		return `{"code":"btcx","provider":"bitstamp","enabled":false,"reason":"stale venue","console_audit_event_id":"` +
+			event + `"}`
+	}
+	for name, event := range map[string]string{
+		"no row":             "00000000-0000-0000-0000-000000000000",
+		"a row not there":    uuid.NewString(),
+		"the other switch":   row("btcx:bitstamp", true),
+		"another pair's row": row("btcx:kraken", false),
+		"another door's row": testutil.ConsoleAuditEvent(t, db, "admin_console.coins.price_sources", "rate_source", "btcx:bitstamp", map[string]any{"enabled": false, "reason": "stale venue"}).String(),
+	} {
+		assertCodedError(t, postRateSource(t, store, body(event)), http.StatusBadRequest, "invalid_request",
+			"public-api-test")
+		var states int64
+		if err := db.Raw(`SELECT count(*) FROM market_rate_source_states`).Scan(&states).Error; err != nil || states != 0 {
+			t.Fatalf("%s changed a switch: %d rows (%v)", name, states, err)
+		}
+	}
+	used := body(row("BTCX:bitstamp", false))
+	if response := postRateSource(t, store, used); response.Code != http.StatusOK {
+		t.Fatalf("the console's own row = %d %s", response.Code, response.Body)
+	}
+	assertCodedError(t, postRateSource(t, store, used), http.StatusBadRequest, "invalid_request", "public-api-test")
+	var audit struct{ ActorID, Key, Event, By string }
+	if err := db.Raw(`
+		SELECT audit.actor_id, audit.metadata->>'api_key' AS key, audit.metadata->>'console_audit_event_id' AS event,
+		       state.changed_by AS by
+		  FROM audit_events AS audit, market_rate_source_states AS state
+		 WHERE audit.action = 'rate_source.configure' AND state.provider = 'bitstamp' AND NOT state.enabled`).
+		Scan(&audit).Error; err != nil {
+		t.Fatal(err)
+	}
+	if audit.ActorID != "owner@example.test" || audit.Key != "operator:public-api-test-key" ||
+		!strings.Contains(used, audit.Event) || audit.Event == "" || audit.By != "operator:public-api-test-key" {
+		t.Fatalf("the switch's audit and state = %+v", audit)
+	}
+}
 
 // One door through HTTP: its answer, a refusal as 409 with its code, a request without the console's row as 400 and an
 // unknown record as 404; the other doors share the mapping.

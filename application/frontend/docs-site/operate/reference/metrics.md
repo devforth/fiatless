@@ -36,14 +36,15 @@ Every metric the api exports at `GET /api/v1/admin/metrics`, with its type, its 
 | `fiatless_outbox_oldest_unpublished_seconds` | gauge |  | Age of the oldest unpublished event; 0 when the outbox is drained. |
 | `fiatless_payout_approval_oldest_wait_seconds` | gauge |  | How long the oldest payout waiting for approval has waited since it was requested; 0 when none waits. |
 | `fiatless_payout_approvals_by_one_person_10m` | gauge |  | The most payouts one console user approved in the last 10 minutes. |
-| `fiatless_payout_daily_limit_usd` | gauge |  | The install's daily payout limit in USD: what a day's payouts may total without approval under Auto. |
+| `fiatless_payout_daily_limit_usd` | gauge |  | The install's daily payout limit in USD: what 24 hours' payouts may total without approval under Auto. |
 | `fiatless_payout_destinations_today` | gauge |  | Distinct destination addresses of the payouts created since 00:00 UTC. |
 | `fiatless_payouts_approved_usd_today` | gauge |  | USD of the payouts operators approved since 00:00 UTC, at the rates they were created with. |
 | `fiatless_payouts_awaiting_approval` | gauge |  | Payouts waiting for an operator's approval. |
 | `fiatless_payouts_without_approval_last_hour` | gauge |  | Payouts created in the last hour that the approval never held. |
-| `fiatless_payouts_without_approval_usd_today` | gauge |  | USD of the payouts created since 00:00 UTC that the approval never held, at the rates they were created with; a payout with no fresh rate counts nothing. |
+| `fiatless_payouts_without_approval_usd_24h` | gauge |  | USD of the payouts created in the last 24 hours that the approval never held, at the rates they were created with; a payout with no fresh rate counts nothing. |
 | `fiatless_ready` | gauge |  | 1 while GET /readyz answers ready; 0 while it answers starting or degraded. |
 | `fiatless_recovery_hold_open` | gauge |  | 1 while a point-in-time recovery holds every payout, sweep and new deposit address until an operator accepts it (fiatless recovery-status); nothing clears it by itself. |
+| `fiatless_security_changes_last_hour` | gauge | `action` | Audit events of this action in the last hour: a change to the payout approval or its limits, a price source, a webhook endpoint, an account or role, an AI client's access, or a confirmation or fee policy. |
 | `fiatless_sweeps_waiting_for_native_funds` | gauge | `network`, `network_id` | Queued sweeps whose fee ceiling the ledger's native balance on the network cannot hold; they wait unclaimed, spending no attempt, until the treasury is funded and counted. |
 | `fiatless_task_consecutive_failures` | gauge | `task` | Failed cycles since the lane last completed two clean cycles in a row; a lane failing every cycle still heart-beats. |
 | `fiatless_task_heartbeat_age_seconds` | gauge | `task` | Seconds since a scheduled task last recorded any outcome. |

@@ -14,7 +14,6 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/jsonresponse"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
-	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/routes"
 
 	"github.com/google/uuid"
@@ -32,6 +31,28 @@ type SetFeePolicyRequest struct {
 	NormalFeeMultiplierBPS *uint64 `json:"normal_fee_multiplier_bps"`
 	FastFeeMultiplierBPS   *uint64 `json:"fast_fee_multiplier_bps"`
 	ChangeReason           string  `json:"change_reason"`
+	// The console's audit row records the request as sent and names the person.
+	ConsoleAuditEventID uuid.UUID `json:"console_audit_event_id"`
+}
+
+const (
+	feePolicyAction        = "fee_policy.configure"
+	feePolicyConsoleAction = "admin_console.fee_policy.configure"
+)
+
+// What the console's row recorded: every field the request carried.
+func (request SetFeePolicyRequest) decision() map[string]any {
+	decision := map[string]any{"maximum_gas_limit": request.MaximumGasLimit,
+		"maximum_fee_per_gas_atomic": request.MaximumFeePerGasAtomic,
+		"maximum_total_fee_atomic":   request.MaximumTotalFeeAtomic, "change_reason": request.ChangeReason}
+	for name, value := range map[string]*uint64{"gas_headroom_bps": request.GasHeadroomBPS,
+		"base_fee_headroom_bps": request.BaseFeeHeadroomBPS, "slow_fee_multiplier_bps": request.SlowFeeMultiplierBPS,
+		"normal_fee_multiplier_bps": request.NormalFeeMultiplierBPS, "fast_fee_multiplier_bps": request.FastFeeMultiplierBPS} {
+		if value != nil {
+			decision[name] = *value
+		}
+	}
+	return decision
 }
 
 type FeePolicyChange struct {
@@ -80,6 +101,10 @@ func (h *FeePolicyHandler) SetFeePolicy(w http.ResponseWriter, r *http.Request) 
 	if h == nil || h.db == nil {
 		return apperr.E(apperr.Internal, "the fee policy store is unavailable", nil)
 	}
+	if request.ConsoleAuditEventID == uuid.Nil {
+		return apperr.E(apperr.Invalid, "console_audit_event_id is required", nil)
+	}
+	door := ops.ConsoleDoor{Operator: operator, Reason: reason, ConsoleAuditEventID: request.ConsoleAuditEventID}
 
 	var response FeePolicyChange
 	err = h.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
@@ -111,6 +136,11 @@ func (h *FeePolicyHandler) SetFeePolicy(w http.ResponseWriter, r *http.Request) 
 		if valid && evmoutbound.SamePolicy(current.Policy, policy) {
 			return apperr.E(apperr.Conflict, fmt.Sprintf("revision %d already sets these limits", latest), nil)
 		}
+		person, err := ops.ConsoleDoorActor(tx, feePolicyConsoleAction, blockchainID.String(), door, request.decision(),
+			feePolicyAction)
+		if err != nil {
+			return apperr.E(apperr.Invalid, err.Error(), err)
+		}
 		revision, err := evmoutbound.WritePolicyRevision(tx, blockchainID, latest, policy, operator, reason)
 		if errors.Is(err, evmoutbound.ErrPolicyRevisionTaken) {
 			return apperr.E(apperr.Conflict, "the fee policy changed meanwhile; read it and try again", err)
@@ -125,7 +155,7 @@ func (h *FeePolicyHandler) SetFeePolicy(w http.ResponseWriter, r *http.Request) 
 		}
 		after := evmoutbound.PolicyAudit(revision, policy)
 		after["change_reason"] = reason
-		if err := repositories.RecordOperatorAudit(tx, operator, "fee_policy.configure", "blockchain",
+		if _, err := ops.RecordConsoleDoorAudit(tx, door, person, feePolicyAction, "blockchain",
 			blockchainID.String(), before, after); err != nil {
 			return apperr.E(apperr.Internal, "could not record the fee policy change", err)
 		}

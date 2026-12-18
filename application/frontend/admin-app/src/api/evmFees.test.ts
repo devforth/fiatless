@@ -37,6 +37,8 @@ function harness(rows: Row[] = []) {
   };
   const admin = {
     express: { authorize: (handler: Handler) => handler },
+    // A money door asks for a fresh second factor: this plugin takes the request as confirmed.
+    getPluginByClassName: () => ({ verify: async () => ({ ok: true }) }),
     resource: (id: string) =>
       id === "audit_events"
         ? {
@@ -152,7 +154,17 @@ test("the person is on record before the service key asks the backend, with what
   assert.equal(h.audited[0].target_id, NETWORK);
   assert.deepEqual(h.audited[0].after_state, limits);
   assert.match(h.fetched[0].url, new RegExp(`/api/v1/networks/${NETWORK}/fee-policy$`));
-  assert.deepEqual(JSON.parse(h.fetched[0].body!), limits);
+  assert.deepEqual(JSON.parse(h.fetched[0].body!), { ...limits, console_audit_event_id: h.audited[0].id });
+});
+
+// The backend takes the estimation's settings only with the console's row, so this door is the only way to them.
+test("the estimation's settings go to the backend as sent, recorded with the ceilings", async () => {
+  const h = harness();
+  const estimation = { ...limits, base_fee_headroom_bps: 15000, fast_fee_multiplier_bps: 13000 };
+  const answer = await h.call("POST", { adminUser: session([FEE_POLICY_DOOR]), body: estimation });
+  assert.equal(answer.status, 200);
+  assert.deepEqual(h.audited[0].after_state, estimation);
+  assert.deepEqual(JSON.parse(h.fetched[0].body!), { ...estimation, console_audit_event_id: h.audited[0].id });
 });
 
 test("a body the backend would read differently, or a network id that is no uuid, never leaves the console", async () => {
@@ -160,7 +172,8 @@ test("a body the backend would read differently, or a network id that is no uuid
   for (const body of [
     { ...limits, maximum_gas_limit: "200000" },
     { ...limits, maximum_fee_per_gas_atomic: 50000000000 },
-    { ...limits, gas_headroom_bps: 15000 },
+    { ...limits, gas_headroom_bps: "15000" },
+    { ...limits, base_fee_headroom_bps: null },
     { ...limits, MAXIMUM_TOTAL_FEE_ATOMIC: "1" },
   ]) {
     const answer = await h.call("POST", { adminUser: session([FEE_POLICY_DOOR]), body });

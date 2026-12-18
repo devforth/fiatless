@@ -14,6 +14,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/rates"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
@@ -141,15 +142,17 @@ func TestAutoHoldsThePayoutThatWouldPassALimitAndNamesIt(t *testing.T) {
 		f.pay(t, "0.01", approvalOther).want(t, "a cent more", "needs_approval",
 			"over the 10,000 USD hourly limit (10,000.01 USD in the last hour)")
 	})
-	t.Run("the install's UTC day", func(t *testing.T) {
+	// A second before today's 00:00 UTC is inside the last 24 hours, so midnight opens no second day; a payout of 24
+	// hours and a minute ago counts nothing.
+	t.Run("the install's 24 hours, across midnight", func(t *testing.T) {
 		t.Parallel()
 		f := seedApprovalFixture(t)
 		setPayoutApproval(t, f.DB, "auto", wide, wide, "25000", 1000, 1000)
-		// Yesterday's, a second before today's 00:00 UTC: inside the last 24 hours, outside the day.
 		f.insertPast(t, "20000", `date_trunc('day', clock_timestamp(), 'UTC') - interval '1 second'`)
-		f.pay(t, "25000", approvalDestination).want(t, "today's limit", "queued", "")
+		f.insertPast(t, "20000", `clock_timestamp() - interval '24 hours 1 minute'`)
+		f.pay(t, "5000", approvalDestination).want(t, "the rest of the 24 hours' limit", "queued", "")
 		f.pay(t, "0.01", approvalDestination).want(t, "a cent over", "needs_approval",
-			"over the 25,000 USD daily limit (25,000.01 USD today, UTC)")
+			"over the 25,000 USD limit for 24 hours (25,000.01 USD in the last 24 hours)")
 	})
 	t.Run("payouts in the install's hour", func(t *testing.T) {
 		t.Parallel()
@@ -160,20 +163,25 @@ func TestAutoHoldsThePayoutThatWouldPassALimitAndNamesIt(t *testing.T) {
 		f.pay(t, "1", approvalDestination).want(t, "the third", "needs_approval",
 			"over the 2 payouts hourly limit (3 in the last hour)")
 	})
-	t.Run("payouts in the install's UTC day", func(t *testing.T) {
+	t.Run("payouts in the install's 24 hours, across midnight", func(t *testing.T) {
 		t.Parallel()
 		f := seedApprovalFixture(t)
 		setPayoutApproval(t, f.DB, "auto", wide, wide, wide, 1000, 2)
 		f.insertPast(t, "1", `date_trunc('day', clock_timestamp(), 'UTC') - interval '1 second'`)
-		f.pay(t, "1", approvalDestination).want(t, "the first today", "queued", "")
-		f.pay(t, "1", approvalDestination).want(t, "the second today", "queued", "")
-		f.pay(t, "1", approvalDestination).want(t, "the third today", "needs_approval",
-			"over the 2 payouts daily limit (3 today, UTC)")
+		f.insertPast(t, "1", `clock_timestamp() - interval '24 hours 1 minute'`)
+		f.pay(t, "1", approvalDestination).want(t, "the second in 24 hours", "queued", "")
+		f.pay(t, "1", approvalDestination).want(t, "the third in 24 hours", "needs_approval",
+			"over the 2 payouts limit for 24 hours (3 in the last 24 hours)")
 	})
 }
 
 // A payout that went out without approval, created at the SQL time given, worth amount USD.
 func (f approvalFixture) insertPast(t *testing.T, amount, at string) {
+	t.Helper()
+	f.insertPastWorth(t, amount, amount, at)
+}
+
+func (f approvalFixture) insertPastWorth(t *testing.T, amount, usd, at string) {
 	t.Helper()
 	testutil.MustExec(t, f.DB, `
 		INSERT INTO withdrawals (
@@ -181,7 +189,81 @@ func (f approvalFixture) insertPast(t *testing.T, amount, at string) {
 			destination_address, fee_policy, status, next_attempt_at, requested_by, usd_value, created_at, updated_at)
 		VALUES (gen_random_uuid(), ?, ?, 'payout', gen_random_uuid()::text, ?::numeric, 'address', ?, 'normal',
 		        'queued', now(), 'approval-test', ?::numeric, `+at+`, `+at+`)`,
-		f.payoutNetwork, f.asset, amount, approvalDestination, amount)
+		f.payoutNetwork, f.asset, amount, approvalDestination, usd)
+}
+
+// The payout asset's coin: its code and id.
+func (f approvalFixture) coin(t *testing.T) (string, uuid.UUID) {
+	t.Helper()
+	var coin struct {
+		Code string
+		ID   uuid.UUID
+	}
+	if err := f.DB.Raw(`SELECT coin.code, coin.id FROM chain_assets AS asset JOIN coins AS coin ON coin.id = asset.coin_id
+	                     WHERE asset.id = ?`, f.asset).Scan(&coin).Error; err != nil {
+		t.Fatal(err)
+	}
+	return coin.Code, coin.ID
+}
+
+// The origin-exposure check's attack: the coin's price sources moved to a market worth nothing, through the console's own
+// door, so its fresh price values the whole treasury at 0.00 USD under the shipped limits. The payout waits instead.
+func TestAPriceSourceRemappedToACheapMarketHoldsThePayouts(t *testing.T) {
+	t.Parallel()
+	f := seedApprovalFixture(t)
+	code, coin := f.coin(t)
+	setPayoutApproval(t, f.DB, "auto", "5000", "10000", "25000", 60, 500)
+	priceAsset(t, f.DB, f.asset, "3000")
+	f.pay(t, "1", approvalDestination).want(t, "a payout at the coin's own price", "queued", "")
+
+	sources, reason := map[string]string{"bitstamp": "shibusd", "gemini": "shibusd"}, "the venue renamed its pair"
+	event := testutil.ConsoleAuditEvent(t, f.DB, "admin_console.coins.price_sources", "coin", coin.String(),
+		map[string]any{"rate_sources": sources, "reason": reason})
+	if _, err := ops.SetCoinRateSources(context.Background(), f.DB, ops.SetCoinRateSourcesRequest{
+		CoinID: coin, RateSources: sources, Operator: "operator:console", Reason: reason, ConsoleAuditEventID: event,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The collector's next polls: the cheap market, fresh and agreeing on both venues.
+	for _, provider := range []string{"bitstamp", "gemini"} {
+		testutil.MustExec(t, f.DB, `
+			INSERT INTO market_rate_provider_polls (provider, fence, next_poll_at, last_attempt_at)
+			VALUES (?, 1, now() + interval '1 minute', now()) ON CONFLICT (provider) DO NOTHING`, provider)
+		testutil.MustExec(t, f.DB, `
+			INSERT INTO market_rate_observations (coin_id, provider, instrument, price, source_updated_at, received_at)
+			VALUES (?, ?, 'shibusd', 0.00001, now() - interval '5 seconds', now() - interval '5 seconds')
+			ON CONFLICT (coin_id, provider) DO UPDATE
+			   SET instrument = EXCLUDED.instrument, price = EXCLUDED.price,
+			       source_updated_at = EXCLUDED.source_updated_at, received_at = EXCLUDED.received_at`, coin, provider)
+	}
+	held := f.pay(t, "100", approvalDestination)
+	held.want(t, "the treasury at the cheap price", "needs_approval",
+		"the price sources of "+code+" changed in the last 24 hours")
+	if held.USDValue == nil || *held.USDValue != "0" {
+		t.Fatalf("100 at 0.00001 USD is worth %v USD, want 0", held.USDValue)
+	}
+}
+
+// With no source changed, a price more than 25% below the highest the coin's payouts were valued at in 24 hours waits;
+// one within that, a payout under a dollar and one older than 24 hours set no bar.
+func TestAPriceFarBelowItsRecentPayoutsWaits(t *testing.T) {
+	t.Parallel()
+	f := seedApprovalFixture(t)
+	code, _ := f.coin(t)
+	const wide = "1000000000"
+	setPayoutApproval(t, f.DB, "auto", wide, wide, wide, 1000, 1000)
+	f.insertPastWorth(t, "1", "9000", `clock_timestamp() - interval '24 hours 1 minute'`)
+	priceAsset(t, f.DB, f.asset, "3000")
+	f.pay(t, "0.0003", approvalDestination).want(t, "a payout of 0.90 USD", "queued", "")
+	priceAsset(t, f.DB, f.asset, "1000")
+	f.pay(t, "1", approvalDestination).want(t, "no payout of a dollar or more in 24 hours", "queued", "")
+	priceAsset(t, f.DB, f.asset, "3000")
+	f.pay(t, "1", approvalDestination).want(t, "the price back up", "queued", "")
+	priceAsset(t, f.DB, f.asset, "2250")
+	f.pay(t, "1", approvalDestination).want(t, "25% below, not more", "queued", "")
+	priceAsset(t, f.DB, f.asset, "2249.99")
+	f.pay(t, "1", approvalDestination).want(t, "more than 25% below", "needs_approval",
+		"the "+code+" USD rate 2249.99 is more than 25% below 3000, its highest in 24 hours")
 }
 
 // Sweeps and gas top-ups share the table, and none of them counts toward a payout limit.

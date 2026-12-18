@@ -449,8 +449,14 @@ type Hooks = Record<
 >;
 const hooks = (connections as unknown as { hooks: Hooks }).hooks;
 
-test("every new connection starts read-only, whatever its maker asked, and each change of one is audited", async () => {
+test("every new connection starts read-only, whatever its maker asked, and each change of one is audited", async (t) => {
   audited.length = 0;
+  // The person confirms a fresh code in the dialog: making a connection and giving it full access ask, revoking does not.
+  const asked: string[] = [];
+  const twoFactor = admin.getPluginByClassName("TwoFactorsAuthPlugin") as unknown as {
+    verifyAuto: (adminUser: unknown, what: string) => Promise<{ ok: boolean }>;
+  };
+  t.mock.method(twoFactor, "verifyAuto", async (_user: unknown, what: string) => (asked.push(what), { ok: true }));
   const record = {
     id: "3c4d5e6f-0000-4000-8000-00000000c0de",
     name: "desk",
@@ -478,6 +484,7 @@ test("every new connection starts read-only, whatever its maker asked, and each 
   );
   assert.deepEqual(audited[1].after_state, { read_only: false });
   assert.ok(!JSON.stringify(audited).includes("f".repeat(64)), "the secret's hash reached the audit log");
+  assert.deepEqual(asked, ["Connect AI client desk", "Give AI client desk full access"]);
 
   refuseAudit = true;
   try {

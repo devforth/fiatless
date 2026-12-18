@@ -5,7 +5,9 @@ import { randomUUID } from "node:crypto";
 import AdminForth, { type AdminUser } from "adminforth";
 import { guardWithAudit, type ConsoleAuditEntry, type ConsoleAuditSink } from "../consoleAudit.js";
 import { sessionCan, type PermissionKey } from "../permissions.js";
+import { cookiesOf, stepUpRefusal } from "../stepUp.js";
 import { CONSOLE_BASE_URL } from "../../custom/shared/consoleUrl.js";
+import { STEP_UP_REQUIRED } from "../../custom/shared/stepUp.js";
 
 // AdminForth's session cookie is Path=<baseUrl>, so a console route outside this prefix gets a silent 401.
 export const CONSOLE_API_BASE = `${CONSOLE_BASE_URL}/api`;
@@ -34,6 +36,9 @@ export type Route<T> = {
   /** Written before the door runs, as auditEventId; null only where this request changes and reveals nothing. A POST's
    *  alone: a GET records nothing. */
   audit?: (value: T, req: ConsoleRequest) => DoorAudit | null;
+  /** A change to what holds money back: a fresh second-factor code (src/stepUp.ts), asked once the request reads and
+   *  before anything is recorded; 428 without one. */
+  stepUp?: boolean | ((value: T) => boolean);
   handle: (door: Door<T>) => Promise<void> | void;
 };
 
@@ -87,6 +92,18 @@ export function route<T = undefined>(app: express.Application, admin: AdminForth
         return;
       }
       value = parsed.value;
+    }
+    if (spec.stepUp === true || (typeof spec.stepUp === "function" && spec.stepUp(value))) {
+      const refusal = await stepUpRefusal(admin, req.adminUser, {
+        headers: req.headers ?? {},
+        cookies: cookiesOf(req.headers?.cookie),
+        // express's setHeader would drop a cookie another hook set; append keeps both.
+        response: { setHeader: (name, value) => void res.append(name, value) },
+      });
+      if (refusal) {
+        res.status(428).json({ error: refusal, code: STEP_UP_REQUIRED });
+        return;
+      }
     }
     const auditEventId = randomUUID();
     const entry = spec.audit ? spec.audit(value, req) : null;

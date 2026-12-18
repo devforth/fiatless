@@ -81,7 +81,7 @@ func (f *fixture) admitIssued(t *testing.T, currency, issuer string) (uuid.UUID,
 	if _, err := ops.EnableAsset(context.Background(), f.db, ops.EnableAssetRequest{
 		BlockchainID: f.blockchainID, ChainAssetID: admitted.ChainAssetID,
 		Withdraw: true, Operator: "test", Reason: "fixture",
-		VerificationSource: "test",
+		VerificationSource: "test", SameCoinConfirmed: true,
 	}); err != nil {
 		t.Fatalf("enable the issued currency for withdrawals: %v", err)
 	}

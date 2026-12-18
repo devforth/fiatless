@@ -207,13 +207,14 @@ const AUDIT = "0b8f7c0e-1f2a-4d3b-9c4d-5e6f7a8b9c0d";
 
 // What the adapter sends on each door, built by the same code the doors run.
 const REQUESTS: Partial<Record<Operation, unknown>> = {
-  // The coin door forwards its checked command, every one of these fields: api/assets.ts COIN_FIELDS.
+  // The coin door forwards its checked command, every one of these fields (api/assets.ts COIN_FIELDS), and its row's id.
   createCoin: {
     code: "usdx",
     name: "USD X",
     symbol: "USDX",
     logo_url: "/static/usdx.svg",
     rate_sources: { kraken: "USDXUSD" },
+    console_audit_event_id: AUDIT,
   },
   // The add-network door forwards its checked command: api/fiatless.ts BLOCKCHAIN_FIELDS.
   addEVMNetwork: {
@@ -231,12 +232,15 @@ const REQUESTS: Partial<Record<Operation, unknown>> = {
     maximum_fee_per_gas_atomic: "1000000000",
     maximum_total_fee_atomic: "2000000000000000",
   },
-  setRateSourceState: rateSourceRequest({
-    coin_code: "btc",
-    provider: "kraken",
-    enabled: true,
-    reason: "back in the band",
-  }),
+  setRateSourceState: rateSourceRequest(
+    {
+      coin_code: "btc",
+      provider: "kraken",
+      enabled: true,
+      reason: "back in the band",
+    },
+    AUDIT,
+  ),
   createPayout: createPayoutRequest({
     submission_id: ID,
     asset_id: ID,

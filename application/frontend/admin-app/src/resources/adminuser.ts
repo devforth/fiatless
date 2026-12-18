@@ -8,6 +8,7 @@ import { allowedFor } from "../permissions.js";
 import { accountNamed, revokeSessionsOf } from "../sessionStore.js";
 import { TWO_FACTOR_RESET, TWO_FACTOR_SECRET } from "../twoFactor.js";
 import { logSafe, reasonOf } from "../logSafe.js";
+import { stepUpHook } from "../stepUp.js";
 
 function auditSink(adminforth: IAdminForth): ConsoleAuditSink {
   return adminforth.resource("audit_events") as unknown as ConsoleAuditSink;
@@ -32,7 +33,7 @@ export default {
         showIn: { list: false, showButton: true },
         customComponent: "@@/components/TwoFactorReset.vue",
         allowed: allowedFor(TWO_FACTOR_RESET),
-        action: async ({ adminforth, adminUser, recordId }) => {
+        action: async ({ adminforth, adminUser, recordId, extra, response }) => {
           const users = adminforth.resource("admin_users");
           const account = await accountNamed(users, recordId);
           if (!account) return { ok: false, error: "No such account." };
@@ -51,6 +52,12 @@ export default {
             `Resetting the two-factor sign-in of ${account.email}`,
           );
           if (outranking) return outranking;
+
+          const confirmed = await stepUpHook(
+            { adminforth, adminUser, extra: { ...extra, response } },
+            `Reset two-factor sign-in of ${account.email}`,
+          );
+          if (!confirmed.ok) return confirmed;
 
           const recorded = await guardWithAudit(auditSink(adminforth), {
             adminUser,
@@ -194,10 +201,12 @@ export default {
         record,
         adminUser,
         adminforth,
+        extra,
       }: {
         record: any;
         adminUser: AdminUser;
         adminforth: IAdminForth;
+        extra?: any;
       }) => {
         // fillOnCreate runs after this hook, so claim the id now or the evidence names "undefined".
         record.id = record.id ?? randomUUID();
@@ -210,6 +219,9 @@ export default {
           `Creating an account in role "${typeof record.role === "string" ? record.role : record.role?.pk}"`,
         );
         if (amplifying) return amplifying;
+
+        const confirmed = await stepUpHook({ adminforth, adminUser, extra }, `Create account ${record.email}`);
+        if (!confirmed.ok) return confirmed;
 
         // Evidence first: an unattributed console account is what an attacker wants.
         const recorded = await guardWithAudit(auditSink(adminforth), {
@@ -233,11 +245,13 @@ export default {
         updates,
         adminUser,
         adminforth,
+        extra,
       }: {
         oldRecord: any;
         updates: any;
         adminUser: AdminUser;
         adminforth: IAdminForth;
+        extra?: any;
       }) => {
         // Never log updates itself: on a password change it holds the plaintext credential.
         console.log(logSafe(`Updating user: ${Object.keys(updates).join(", ")}`));
@@ -268,6 +282,9 @@ export default {
           );
           if (refusal) return refusal;
         }
+
+        const confirmed = await stepUpHook({ adminforth, adminUser, extra }, `Change account ${oldRecord.email}`);
+        if (!confirmed.ok) return confirmed;
 
         // redactSecrets keeps the plaintext password out of the audit values.
         const recorded = await guardWithAudit(auditSink(adminforth), {
@@ -320,10 +337,12 @@ export default {
         record,
         adminUser,
         adminforth,
+        extra,
       }: {
         record: any;
         adminUser: AdminUser;
         adminforth: IAdminForth;
+        extra?: any;
       }) => {
         // Deleting an account that outranks you removes a check on you.
         const outranking = await refuseIfAmplifying(
@@ -340,6 +359,9 @@ export default {
           `Deleting ${record.email}`,
         );
         if (refusal) return refusal;
+
+        const confirmed = await stepUpHook({ adminforth, adminUser, extra }, `Delete account ${record.email}`);
+        if (!confirmed.ok) return confirmed;
 
         return guardWithAudit(auditSink(adminforth), {
           adminUser,

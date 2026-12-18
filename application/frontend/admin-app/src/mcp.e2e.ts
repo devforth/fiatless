@@ -70,20 +70,27 @@ const mcpUrl = `${origin}/admin/adminapi/v1/mcp`;
 
 type Answer = { status: number; body: any; location?: string | null };
 
-// A browser: a cookie jar and JSON bodies.
-function browser() {
+// What a change answers when it asks for a fresh authenticator code (src/stepUp.ts).
+const STEP_UP_ASKED = /active browser request context|step_up_required/;
+
+// A browser: a cookie jar and JSON bodies, from one public address, so a code opens the two-factor plugin's window. A
+// change that asks for a fresh authenticator code goes again with one, as the console's dialog sends it.
+function browser(code?: () => Promise<string>) {
   const jar = new Map<string, string>();
-  return async (
+  const send = async (
     method: string,
     path: string,
-    body?: unknown,
-    headers: Record<string, string> = {},
+    body: unknown,
+    headers: Record<string, string>,
   ): Promise<Answer> => {
     const response = await fetch(`${origin}${path}`, {
       method,
       redirect: "manual",
       headers: {
         "content-type": "application/json",
+        "user-agent": "fiatless-e2e",
+        "accept-language": "en",
+        "x-forwarded-for": "8.8.8.8",
         cookie: [...jar].map(([name, value]) => `${name}=${value}`).join("; "),
         ...headers,
       },
@@ -103,8 +110,18 @@ function browser() {
     }
     return { status: response.status, body: parsed, location: response.headers.get("location") };
   };
+  return async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
+    const answer = await send(method, path, body, headers);
+    if (!code || !STEP_UP_ASKED.test(JSON.stringify(answer.body ?? ""))) return answer;
+    return send(method, path, body, {
+      ...headers,
+      "x-step-up": JSON.stringify({ mode: "totp", result: await code() }),
+    });
+  };
 }
 type Browser = ReturnType<typeof browser>;
+
+const stepOf = (at: number) => Math.floor(at / 30_000);
 
 // Each account as bootstrapAdminUser writes one, then a first sign-in: password, then its first authenticator.
 async function signIn(role: string) {
@@ -114,16 +131,23 @@ async function signIn(role: string) {
     `INSERT INTO public.admin_users (id, email, password_hash, role, created_at) VALUES ($1, $2, $3, $4, now())`,
     [id, email, await AdminForth.Utils.generatePasswordHash("Probe-12345"), role],
   );
-  const call = browser();
+  let secret = "";
+  let spent = 0;
+  // Each code once, as the console spends them: a step after the last one used, and the next one at most.
+  const code = async (): Promise<string> => {
+    while (spent > stepOf(Date.now())) await new Promise((resolve) => setTimeout(resolve, 1_000));
+    spent = Math.max(stepOf(Date.now()), spent + 1);
+    return totpCode(secret, spent)!;
+  };
+  const call = browser(code);
   await call("POST", "/admin/adminapi/v1/login", { username: email, password: "Probe-12345", rememberMe: false });
   const setup = await call("POST", "/admin/adminapi/v1/plugin/twofa/initSetup", {});
   const payload = JSON.parse(
     Buffer.from(String(setup.body?.totpJWT ?? "").split(".")[1] ?? "", "base64url").toString() || "{}",
   );
   if (payload.newSecret) {
-    await call("POST", "/admin/adminapi/v1/plugin/twofa/confirmLogin", {
-      code: totpCode(payload.newSecret, Math.floor(Date.now() / 30_000)),
-    });
+    secret = payload.newSecret;
+    await call("POST", "/admin/adminapi/v1/plugin/twofa/confirmLogin", { code: await code() });
   }
   const listing = await call("GET", "/admin/adminapi/v1/mcp/auth-secrets");
   assert.equal(listing.status, 200, `${role} is not signed in: ${JSON.stringify(listing.body)}`);
@@ -331,6 +355,7 @@ const consoleCreate = await owner.call("POST", "/admin/adminapi/v1/create_record
   resourceId: "admin_roles",
   record: { ...probeRole, name: "http_probe", label: "HTTP probe" },
 });
+// The console's own create goes on with a fresh authenticator code (src/stepUp.ts).
 assert.ok(!refusedOver(consoleCreate), JSON.stringify(consoleCreate.body));
 assert.equal(mcpCreate.refused, CONSOLE_ONLY, JSON.stringify(mcpCreate));
 const mcpAccount = (await full.call("create_record", {
@@ -338,13 +363,21 @@ const mcpAccount = (await full.call("create_record", {
   record: { email: "attacker@attacker.invalid", role: "security_admin", password: "Attacker-password-1" },
 })) as Record<string, any>;
 assert.equal(mcpAccount.refused, CONSOLE_ONLY, JSON.stringify(mcpAccount));
+// A price source takes a fresh authenticator code, which a client cannot give: its create is refused at that step alone.
+const mcpPriced = (await full.call("create_record", {
+  resourceId: "coins",
+  record: { code: "mcp_priced", name: "MCP priced", symbol: "MCPP", rate_sources: { bitstamp: "mcpusd" } },
+})) as Record<string, any>;
+assert.match(JSON.stringify(mcpPriced.refused), STEP_UP_ASKED, `the full connection's priced coin: ${JSON.stringify(mcpPriced)}`);
 const probes = await sql.query(
   `SELECT count(*)::int AS n FROM public.admin_roles WHERE name = 'mcp_probe'
-   UNION ALL SELECT count(*)::int FROM public.admin_users WHERE email LIKE '%attacker%'`,
+   UNION ALL SELECT count(*)::int FROM public.admin_users WHERE email LIKE '%attacker%'
+   UNION ALL SELECT count(*)::int FROM public.admin_roles WHERE name = 'http_probe'`,
 );
 assert.deepEqual(
   probes.rows.map((row) => row.n),
-  [0, 0],
+  [0, 0, 1],
+  "a client made a role or an account, or the console's create with a code did not",
 );
 
 // The composed role holds the key but no write: its full connection is refused what the console refuses it.

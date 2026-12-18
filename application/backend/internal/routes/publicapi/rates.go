@@ -13,7 +13,9 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/rates"
 	"github.com/devforth/fiatless/application/backend/internal/routes"
 
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
 )
 
 const errorCodeRatesUnavailable errorCode = "rates_unavailable"
@@ -25,7 +27,8 @@ type RateStore interface {
 	Quoted(context.Context, []string, rates.Policy) ([]rates.Rate, error)
 	ProviderStatuses(context.Context) ([]rates.ProviderStatus, error)
 	SourceStates(context.Context) ([]rates.SourceState, error)
-	SetSourceState(ctx context.Context, coinCode, provider string, enabled bool, reason, changedBy string) (rates.SourceState, error)
+	SetSourceState(ctx context.Context, coinCode, provider string, enabled bool, reason, changedBy string,
+		bind rates.SourceStateBinding) (rates.SourceState, error)
 }
 
 type RatesHandler struct {
@@ -170,13 +173,20 @@ func orNull(text string) *string {
 }
 
 type setRateSourceRequest struct {
-	Code     string `json:"code"`
-	Provider string `json:"provider"`
-	Enabled  *bool  `json:"enabled"`
-	Reason   string `json:"reason"`
+	Code                string    `json:"code"`
+	Provider            string    `json:"provider"`
+	Enabled             *bool     `json:"enabled"`
+	Reason              string    `json:"reason"`
+	ConsoleAuditEventID uuid.UUID `json:"console_audit_event_id"`
 }
 
-// A person's switch, either way; the collector returns only its own suspensions, after rates.RecoveryCooldown.
+const (
+	rateSourceAction        = "rate_source.configure"
+	rateSourceConsoleAction = "admin_console.rate_sources.configure"
+)
+
+// A person's switch, either way, named by the console's audit row; the collector returns only its own suspensions,
+// after rates.RecoveryCooldown.
 func (h *RatesHandler) SetRateSource(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
 	principal, err := principalFromRequest(r)
@@ -189,6 +199,9 @@ func (h *RatesHandler) SetRateSource(w http.ResponseWriter, r *http.Request) err
 	}
 	if payload.Enabled == nil {
 		return fieldError("enabled", "enabled is required", nil)
+	}
+	if payload.ConsoleAuditEventID == uuid.Nil {
+		return fieldError("console_audit_event_id", "console_audit_event_id is required", nil)
 	}
 	reason := strings.TrimSpace(payload.Reason)
 	if !ops.PrintableText(reason) {
@@ -203,10 +216,21 @@ func (h *RatesHandler) SetRateSource(w http.ResponseWriter, r *http.Request) err
 	if h.store == nil {
 		return apiError(http.StatusServiceUnavailable, errorCodeRatesUnavailable, "rates are unavailable", nil)
 	}
+	door := ops.ConsoleDoor{Operator: "operator:" + principal.KeyID(), Reason: reason,
+		ConsoleAuditEventID: payload.ConsoleAuditEventID}
+	// The console's row records the switch as sent.
+	decision := map[string]any{"enabled": *payload.Enabled, "reason": payload.Reason}
+	bind := func(tx *gorm.DB, pair string) (string, map[string]any, error) {
+		person, err := ops.ConsoleDoorActor(tx, rateSourceConsoleAction, pair, door, decision, rateSourceAction)
+		return person, map[string]any{"reason": reason, "console_audit_event_id": door.ConsoleAuditEventID.String(),
+			"api_key": door.Operator}, err
+	}
 	state, err := h.store.SetSourceState(r.Context(), payload.Code, payload.Provider,
-		*payload.Enabled, reason, "operator:"+principal.KeyID())
+		*payload.Enabled, reason, door.Operator, bind)
 	if err != nil {
 		switch {
+		case errors.Is(err, ops.ErrInvalidConsoleDoor):
+			return fieldError("console_audit_event_id", err.Error(), err)
 		case errors.Is(err, rates.ErrUnknownCoin):
 			return unknownCoin("code", err)
 		case errors.Is(err, rates.ErrUnmappedProvider):

@@ -233,7 +233,7 @@ func TestPublicCapabilityIsAssetExactAndAListingNeedsNoRestart(t *testing.T) {
 		inert.DepositEnabled || inert.WithdrawEnabled || inert.SweepEnabled {
 		t.Fatalf("admission was not inert: %+v", inert)
 	}
-	if _, err := ops.EnableAsset(context.Background(), db, ops.EnableAssetRequest{
+	if _, err := ops.EnableAsset(context.Background(), db, ops.EnableAssetRequest{SameCoinConfirmed: true,
 		BlockchainID: networkID, ChainAssetID: admitted.ChainAssetID,
 		Withdraw: true, Operator: "revision-pin-test", Reason: "fixture",
 		VerificationSource: "test",

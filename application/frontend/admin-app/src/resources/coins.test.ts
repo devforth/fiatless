@@ -17,12 +17,27 @@ const session = (role: unknown, permissions: string[]) => ({
   permissions,
 });
 
-const creator = session("operator", [COIN_CREATE]);
+const PRICE_SOURCES = "custom:coins.price_sources";
+const creator = session("operator", [COIN_CREATE, PRICE_SOURCES]);
 
-function fakeAdminforth(sink: { ok: boolean; error?: string }) {
+// The backend's body: the audit row's, with the row's id, which names the person.
+const sentWith = (options: RequestInit | undefined, rows: Array<Record<string, unknown>>) => {
+  const { console_audit_event_id: event, ...sent } = JSON.parse(String(options?.body));
+  assert.equal(event, rows.at(-1)?.id, "the request names the row the hook wrote");
+  return sent;
+};
+
+// The two-factor plugin as src/stepUp.ts reads it: by default a code already confirmed this browser's change.
+type StepUpPlugin = { verify: (confirmation: unknown) => Promise<object>; verifyAuto?: (...args: any[]) => unknown };
+
+function fakeAdminforth(
+  sink: { ok: boolean; error?: string },
+  plugin: StepUpPlugin = { verify: async () => ({ ok: true }) },
+) {
   const rows: Array<Record<string, unknown>> = [];
   const order: string[] = [];
   const adminforth = {
+    getPluginByClassName: (name: string) => (assert.equal(name, "TwoFactorsAuthPlugin"), plugin),
     resource(id: string) {
       assert.equal(id, "audit_events");
       return {
@@ -114,7 +129,7 @@ for (const mode of ["testnet", "mainnet"])
       assert.equal(new URL(String(url)).pathname, "/api/v1/coins");
       assert.equal(options?.method, "POST");
       assert.equal(new Headers(options?.headers).get("Authorization"), "Bearer coins-test-key");
-      assert.deepEqual(JSON.parse(String(options?.body)), body);
+      assert.deepEqual(sentWith(options, rows), body);
       return new Response(JSON.stringify(upstream.body), {
         status: upstream.status,
         headers: { "content-type": "application/json" },
@@ -131,6 +146,10 @@ for (const mode of ["testnet", "mainnet"])
       assert.equal(outcome.error, `Your role does not hold ${COIN_CREATE}`, label);
     }
     assert.deepEqual(order, [], `${order.join(", ")} happened for a session without ${COIN_CREATE}`);
+    // Price sources decide what a coin's payouts count against the limits: naming them takes their own key.
+    const unpriced = await invoke(session("operator", [COIN_CREATE]));
+    assert.deepEqual(unpriced, { ok: false, error: `Your role does not hold ${PRICE_SOURCES}` });
+    assert.deepEqual(order, [], `${order.join(", ")} happened for a session without ${PRICE_SOURCES}`);
 
     // AdminForth's abort-and-redirect shape: ok false, error null, redirectToRecordId.
     assert.deepEqual(await invoke(creator), { ok: false, error: null, redirectToRecordId: created.id });
@@ -145,10 +164,14 @@ for (const mode of ["testnet", "mainnet"])
     const { rate_sources: _sources, ...withoutSources } = record;
     void _sources;
     fetchMock.mock.mockImplementationOnce(async (...[, options]: Parameters<typeof fetch>) => {
-      assert.deepEqual(JSON.parse(String(options?.body)), { ...body, rate_sources: {} });
+      assert.deepEqual(sentWith(options, rows), { ...body, rate_sources: {} });
       return new Response(JSON.stringify(created), { status: 201 });
     });
-    assert.equal((await invoke(creator, withoutSources)).redirectToRecordId, created.id);
+    assert.equal(
+      (await invoke(session("operator", [COIN_CREATE]), withoutSources)).redirectToRecordId,
+      created.id,
+      "a coin with no price sources needs coins:create alone",
+    );
     upstream = { status: 201, body: { code: "usdx" } };
     assert.deepEqual(await invoke(creator), { ok: false, error: "The backend sent an unexpected answer" });
     upstream = { status: 200, body: created };
@@ -216,3 +239,48 @@ for (const mode of ["testnet", "mainnet"])
     assert.deepEqual(await invoke(creator), { ok: false, error: "Backend API credential is not configured" });
     assert.equal(fetchMock.mock.callCount(), unreachable, "a call went out without a credential");
   });
+
+// Price sources set what a coin's payouts count against the limits, so the create page asks for a fresh second-factor
+// code for them, as the /coins door does, before anything is recorded or sent; a coin with none asks for no code.
+test("creating a coin with price sources asks for a fresh second-factor code first", async (t) => {
+  useBackend({ url: "http://localhost:8080", key: "coins-test-key" });
+  t.after(() => {
+    useBackend(null);
+  });
+  const asked: string[] = [];
+  const plugin = {
+    verify: async (confirmation: unknown) =>
+      (confirmation as { mode?: unknown } | undefined)?.mode === "totp"
+        ? { ok: true }
+        : { error: "Confirmation result is required" },
+    verifyAuto: async (_adminUser: unknown, description: string) => {
+      asked.push(description);
+      return { ok: false, error: "2FA auto verification requires an active browser request context" };
+    },
+    spend: async () => null,
+  };
+  const { rows, order, adminforth } = fakeAdminforth({ ok: true }, plugin);
+  const id = "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11";
+  t.mock.method(globalThis, "fetch", async () => {
+    order.push("fetch");
+    return new Response(JSON.stringify({ id, code: "usdx" }), { status: 201 });
+  });
+  const record = { code: "USDx", name: "USD X", symbol: "USDX", rate_sources: { kraken: "USDXUSD" } };
+  const create = (input: Record<string, unknown>, headers: Record<string, string> = {}) =>
+    hook({ record: { ...input }, adminUser: creator, resource, adminforth, extra: { headers, cookies: [] } });
+
+  assert.deepEqual(await create(record), {
+    ok: false,
+    error: "2FA auto verification requires an active browser request context",
+  });
+  assert.deepEqual(asked, ["Create coin usdx with its price sources"]);
+  assert.deepEqual(order, [], "a coin's price sources were recorded or sent without a code");
+
+  const code = { "x-step-up": JSON.stringify({ mode: "totp", result: "123456" }) };
+  assert.equal((await create(record, code)).redirectToRecordId, id);
+  assert.deepEqual(order, ["audit", "fetch"]);
+  assert.equal(rows.length, 1);
+
+  assert.equal((await create({ ...record, rate_sources: {} })).redirectToRecordId, id, "a coin with no price sources");
+  assert.equal(asked.length, 1, "a coin with no price sources asked for a code");
+});

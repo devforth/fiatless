@@ -78,7 +78,7 @@ func TestAdmitAndEnableMakesATokenUsable(t *testing.T) {
 		t.Fatal("a newly admitted asset must be inert")
 	}
 
-	enabled, err := EnableAsset(ctx, db, EnableAssetRequest{
+	enabled, err := EnableAsset(ctx, db, EnableAssetRequest{SameCoinConfirmed: true,
 		BlockchainID: blockchainID, ChainAssetID: admitted.ChainAssetID,
 		Deposit: true, Withdraw: true,
 		Operator: "listing@example.com", Reason: "verified against Tronscan",
@@ -130,7 +130,7 @@ func TestEnableRefusesAnAssetNobodyAdmitted(t *testing.T) {
 	db := testutilDB(t)
 	blockchainID, _ := tronNetwork(t, db)
 
-	_, err := EnableAsset(context.Background(), db, EnableAssetRequest{
+	_, err := EnableAsset(context.Background(), db, EnableAssetRequest{SameCoinConfirmed: true,
 		BlockchainID: blockchainID, ChainAssetID: uuid.New(),
 		Deposit: true, Operator: "listing@example.com",
 		Reason: "wishful", VerificationSource: "none",
@@ -166,7 +166,7 @@ func TestAdmittingAQuarantinedAssetAgainLeavesItQuarantined(t *testing.T) {
 		Row().Scan(&state); err != nil || state != "quarantined" {
 		t.Fatalf("after admitting it again the asset is %q (%v), want quarantined", state, err)
 	}
-	_, err = EnableAsset(ctx, db, EnableAssetRequest{
+	_, err = EnableAsset(ctx, db, EnableAssetRequest{SameCoinConfirmed: true,
 		BlockchainID: blockchainID, ChainAssetID: admitted.ChainAssetID, Deposit: true,
 		Operator: "listing@example.com", Reason: "back in service", VerificationSource: "tronscan",
 	})
@@ -226,7 +226,7 @@ func TestTheAssetDoorSwitchesAnActiveTokensCapabilities(t *testing.T) {
 	}
 
 	// Payouts alone, as Enable leaves a token whose deposits were not asked for.
-	if _, err := EnableAsset(ctx, db, EnableAssetRequest{
+	if _, err := EnableAsset(ctx, db, EnableAssetRequest{SameCoinConfirmed: true,
 		BlockchainID: blockchainID, ChainAssetID: token, Withdraw: true,
 		Operator: "listing@example.com", Reason: "payouts first", VerificationSource: "tronscan",
 	}); err != nil {
@@ -288,7 +288,7 @@ func TestPayoutsTurnOffOnlyWhileNoneOfItIsBeingSigned(t *testing.T) {
 	if err != nil {
 		t.Fatalf("admit: %v", err)
 	}
-	if _, err := EnableAsset(ctx, db, EnableAssetRequest{
+	if _, err := EnableAsset(ctx, db, EnableAssetRequest{SameCoinConfirmed: true,
 		BlockchainID: blockchainID, ChainAssetID: admitted.ChainAssetID, Withdraw: true,
 		Operator: "listing@example.com", Reason: "payouts", VerificationSource: "tronscan",
 	}); err != nil {
@@ -330,7 +330,7 @@ func TestEnableRefusesWithoutAVerifiableChain(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = EnableAsset(ctx, db, EnableAssetRequest{
+	_, err = EnableAsset(ctx, db, EnableAssetRequest{SameCoinConfirmed: true,
 		BlockchainID: blockchainID, ChainAssetID: admitted.ChainAssetID,
 		Deposit: true, Operator: "listing@example.com",
 		Reason: "in a hurry", VerificationSource: "tronscan",
@@ -401,7 +401,7 @@ func TestAPayoutOfATokenWhosePayoutsAreOffWaitsForAnOperator(t *testing.T) {
 	if err != nil {
 		t.Fatalf("admit: %v", err)
 	}
-	if _, err := EnableAsset(ctx, db, EnableAssetRequest{
+	if _, err := EnableAsset(ctx, db, EnableAssetRequest{SameCoinConfirmed: true,
 		BlockchainID: blockchainID, ChainAssetID: admitted.ChainAssetID, Withdraw: true,
 		Operator: "listing@example.com", Reason: "payouts", VerificationSource: "tronscan",
 	}); err != nil {

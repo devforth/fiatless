@@ -193,7 +193,6 @@ const SEEDED_OPERATOR = [
   ...SEEDED_OBSERVER,
   "coins:create",
   "custom:blockchains.configure",
-  "custom:coins.price_sources",
   "custom:fee_policy.configure",
   "custom:lane_items.return",
   "custom:rate_sources.configure",
@@ -254,7 +253,7 @@ test("the seeded roles grant exactly what the matrix says", async () => {
   assert.deepEqual(seeds[2].permissions, SEEDED_OPERATOR);
   assert.equal(SEEDED_MERCHANT.length, 21, "a merchant grant was added or removed without a decision");
   assert.equal(SEEDED_OBSERVER.length, 50, "an observer read was added or removed without a decision");
-  assert.equal(SEEDED_OPERATOR.length, 75, "an operator grant was added or removed without a decision");
+  assert.equal(SEEDED_OPERATOR.length, 74, "an operator grant was added or removed without a decision");
 });
 
 async function menuFor(permissions: string[]): Promise<string[]> {
@@ -984,6 +983,8 @@ function fakeAdminforth(
         assert.ok(id in tables, `the fake models no resource ${id}`);
         return tables[id];
       },
+      // The person confirms each write's fresh code (twoFactor.test.ts asks for it).
+      getPluginByClassName: () => ({ verify: async () => ({ ok: true }) }),
     },
   };
 }

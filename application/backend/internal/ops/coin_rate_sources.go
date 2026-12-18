@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -22,14 +21,18 @@ var (
 	ErrRateSourceTaken = errors.New("price source already in use")
 )
 
-const coinRateSourcesAction = "coin.rate_sources"
+const (
+	coinRateSourcesAction        = "coin.rate_sources"
+	coinRateSourcesConsoleAction = "admin_console.coins.price_sources"
+)
 
+// A price source decides the USD a payout limit counts, so a person decides it: the console's row records the coin and
+// exactly these sources and reason, and the backend refuses any other.
 type SetCoinRateSourcesRequest struct {
 	CoinID uuid.UUID
 	// The coin's whole mapping, provider to instrument; a provider left out or empty has no source.
 	RateSources map[string]string
-	Operator    string
-	Reason      string
+	ConsoleDoor
 }
 
 type CoinRateSources struct {
@@ -41,12 +44,14 @@ type CoinRateSources struct {
 
 // Replaces one coin's price sources and nothing else on it; the collector asks the new instruments at its next poll.
 func SetCoinRateSources(ctx context.Context, db *gorm.DB, request SetCoinRateSourcesRequest) (CoinRateSources, error) {
-	operator, reason := strings.TrimSpace(request.Operator), strings.TrimSpace(request.Reason)
 	if db == nil || request.CoinID == uuid.Nil {
 		return CoinRateSources{}, fmt.Errorf("%w: a coin is required", ErrInvalidRateSources)
 	}
-	if refusal := auditTextRefusal(operator, reason, 200); refusal != "" {
-		return CoinRateSources{}, fmt.Errorf("%w: %s", ErrInvalidRateSources, refusal)
+	// What the console's row recorded: the body as sent.
+	decision := map[string]any{"rate_sources": request.RateSources, "reason": request.Reason}
+	door, err := request.checked()
+	if err != nil {
+		return CoinRateSources{}, fmt.Errorf("%w: %w", ErrInvalidRateSources, err)
 	}
 	if request.RateSources == nil {
 		return CoinRateSources{}, fmt.Errorf("%w: rate_sources is required", ErrInvalidRateSources)
@@ -90,6 +95,11 @@ func SetCoinRateSources(ctx context.Context, db *gorm.DB, request SetCoinRateSou
 			return ErrCoinNotFound
 		}
 		result.Code = coin[0].Code
+		person, err := ConsoleDoorActor(tx, coinRateSourcesConsoleAction, request.CoinID.String(), door, decision,
+			coinRateSourcesAction)
+		if err != nil {
+			return err
+		}
 		for _, provider := range slices.Sorted(maps.Keys(sources)) {
 			var other []string
 			if err := tx.Raw(`
@@ -112,13 +122,12 @@ func SetCoinRateSources(ctx context.Context, db *gorm.DB, request SetCoinRateSou
 			 WHERE id = ?`, string(encoded), request.CoinID).Error; err != nil {
 			return fmt.Errorf("write the price sources: %w", err)
 		}
-		auditID, err := recordAuditTx(tx, auditEntry{
-			Operator: operator, Action: coinRateSourcesAction, TargetType: "coin", TargetID: result.Code,
-			Before:   map[string]any{"rate_sources": json.RawMessage(coin[0].Before)},
-			After:    map[string]any{"rate_sources": sources},
-			Metadata: map[string]any{"reason": reason},
+		answer, err := recordDoorAudit(tx, door, person, auditEntry{
+			Action: coinRateSourcesAction, TargetType: "coin", TargetID: result.Code,
+			Before: map[string]any{"rate_sources": json.RawMessage(coin[0].Before)},
+			After:  map[string]any{"rate_sources": sources},
 		})
-		result.AuditEventID = auditID
+		result.AuditEventID = answer.AuditEventID
 		return err
 	})
 	if err != nil {

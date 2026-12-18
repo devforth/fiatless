@@ -2,7 +2,7 @@
 
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import Plugin from "@adminforth/two-factors-auth";
-import { RateLimiter } from "adminforth";
+import { RateLimiter, type RateLimitString } from "adminforth";
 import type {
   AdminForthResource,
   AdminForthResourceInput,
@@ -51,13 +51,25 @@ export const REPLAYED_CODE = "This code was already used. Wait for the next one.
 // The plugin's own words for a code it refuses.
 export const WRONG_CODE = "Wrong or expired OTP code";
 
-// The plugin's routes the sign-in uses; any other is dropped. Step-up and passkey routes check codes under the plugin's
-// own 30/1m limit, not the console's 10/15m, and passkeys are off.
+// The plugin's routes the sign-in uses; with the step-up's below, any other is dropped (passkeys are off).
 export const SIGN_IN_PATHS: readonly string[] = [
   CONFIRM_LOGIN_PATH,
   "/plugin/twofa/initSetup",
   "/plugin/twofa/skip-allow",
 ];
+
+// The two reads the plugin's code dialog makes on opening, for a signed-in session: neither checks a code (the money
+// door does, src/stepUp.ts). Dropped, each answered the SPA's page and the dialog opened over an error.
+export const STEP_UP_DIALOG_PATHS: readonly string[] = [
+  "/plugin/twofa/skip-allow-modal",
+  "/plugin/passkeys/getPasskeys",
+];
+
+export const STEP_UP_CODE_PATH = "/plugin/twofa/verify";
+
+// The dialog the plugin opens for an AdminForth write (src/stepUp.ts stepUpWrite): its code check, which spends the code
+// first as at sign-in, and its answer, which takes only that check's token or the window's approval.
+export const STEP_UP_WRITE_PATHS: readonly string[] = [STEP_UP_CODE_PATH, "/plugin/passkeys/resolveVerifyAuto"];
 
 // Atomic, so two requests carrying one code cannot both pass.
 export const SPEND_STEP_SQL = `UPDATE public.admin_users SET twofa_last_step = $2
@@ -122,8 +134,15 @@ export function twoFactorOptions(mode: unknown) {
     customBrandPrefix: `Fiatless ${deploymentModeLabel(resolveDeploymentMode({ mode }))}`,
     // Time to scan the QR code on a first sign-in; the plugin's default is one minute.
     totpSetupValidityPeriod: "5m",
+    // After a code confirms a money change (src/stepUp.ts), five minutes of changes from this browser need none: a
+    // burst of approvals. The plugin binds the window to the session, the client address and the browser.
+    stepUpMfaGracePeriodSeconds: STEP_UP_GRACE_SECONDS,
+    // A code confirming a change is guessed no faster than one signing in.
+    totpRateLimit: [CODE_ATTEMPTS] as RateLimitString[],
   } as const;
 }
+
+export const STEP_UP_GRACE_SECONDS = 300;
 
 type Endpoint = Parameters<IHttpServer["endpoint"]>[0];
 
@@ -199,12 +218,47 @@ class TwoFactorsAuthPlugin extends Plugin {
             },
           } as Endpoint);
 
+    // A code spent here confirms once; a code or passkey sent straight to the answer would skip this fence.
+    const fenced = (endpoint: Endpoint): Endpoint =>
+      ({
+        ...endpoint,
+        handler: async (input: Parameters<Endpoint["handler"]>[0]) => {
+          const handle = endpoint.handler as (input: unknown) => Promise<unknown>;
+          const body = input.body as { code?: unknown; confirmationResult?: { mode?: unknown } } | undefined;
+          if (endpoint.path === STEP_UP_CODE_PATH) {
+            const replayed = await this.spend(String(input.adminUser?.pk), body?.code);
+            if (!replayed) return handle(input);
+            input.response.setStatus(403);
+            return { error: replayed };
+          }
+          const mode = body?.confirmationResult?.mode;
+          return handle(
+            mode === undefined || mode === "verifiedTotp"
+              ? input
+              : { ...input, body: { ...body, confirmationResult: undefined } },
+          );
+        },
+      }) as Endpoint;
+
     super.setupEndpoints({
       endpoint: (endpoint: Endpoint) => {
         if (SIGN_IN_PATHS.includes(endpoint.path)) server.endpoint(wrap(endpoint) as never);
+        if (STEP_UP_DIALOG_PATHS.includes(endpoint.path)) server.endpoint(endpoint as never);
+        if (STEP_UP_WRITE_PATHS.includes(endpoint.path)) server.endpoint(fenced(endpoint) as never);
       },
     } as IHttpServer);
     server.endpoint(firstPasswordEndpoint(this.adminforth, credentialOf));
+  }
+
+  /** Outside sign-in, before the plugin checks a code: REPLAYED_CODE once this account spent the code's step. A code that
+   *  matches no step goes on to the plugin, which refuses and counts it. */
+  async spend(pk: string, code: unknown): Promise<string | null> {
+    const secret = this.userRepository.getSecret(await this.userRepository.getAuthUser(pk));
+    const step = secret ? totpStep(secret, code, this.options.timeStepWindow ?? 1) : null;
+    if (step === null) return null;
+    const client = this.adminforth.resource("admin_users").dataConnector.client;
+    const { rows } = await client.query(SPEND_STEP_SQL, [pk, step]);
+    return rows.length > 0 ? null : REPLAYED_CODE;
   }
 
   // Once per lock, so guessing at an account is visible; a failed write leaves the lock in place.

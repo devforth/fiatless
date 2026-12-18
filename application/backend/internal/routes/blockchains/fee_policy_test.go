@@ -11,8 +11,10 @@ import (
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/apperr"
+	"github.com/devforth/fiatless/application/backend/internal/config"
 	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -34,8 +36,10 @@ func runtimeDB(t *testing.T, owner *gorm.DB) *gorm.DB {
 	return runtime
 }
 
-func setFeePolicy(t *testing.T, db *gorm.DB, networkID, body string) (FeePolicyChange, error) {
+// As the console sends it: its row of the body written with owner first, the call made on db.
+func setFeePolicy(t *testing.T, owner, db *gorm.DB, networkID, body string) (FeePolicyChange, error) {
 	t.Helper()
+	body = testutil.ConsoleBoundBody(t, owner, "admin_console.fee_policy.configure", "blockchain", networkID, body)
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/networks/"+networkID+"/fee-policy", strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	request.SetPathValue("network_id", networkID)
@@ -57,6 +61,67 @@ func requireRefusal(t *testing.T, err error, kind apperr.Kind, fragment string) 
 	}
 }
 
+// The confirmation count and the fee limits decide when money counts and what it may spend, so neither takes a bare key:
+// no console row, a row of another value, of another network, of another door, or one already used is refused, and
+// nothing changes.
+func TestThePolicyDoorsTakeNoBareKey(t *testing.T) {
+	owner := testutil.NewPostgresDB(t)
+	db := runtimeDB(t, owner)
+	sepolia := seedPolicyNetwork(t, owner, "eip155", "11155111", string(models.EthereumTestnetSepolia), 12).String()
+	const fee = `{"maximum_gas_limit":200000,"maximum_fee_per_gas_atomic":"1","maximum_total_fee_atomic":"1",` +
+		`"change_reason":"cap"}`
+	const count = `{"required_confirmation_count":1,"change_reason":"faster"}`
+	handler := NewHandler(repositories.NewRepositories(db), nil, 0, config.ModeMainnet)
+	call := func(door, body string) error {
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/networks/"+sepolia+"/"+door, strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		request.SetPathValue("network_id", sepolia)
+		request = testutil.AsAPIKey(t, request, "leaked-key")
+		if door == "fee-policy" {
+			return NewFeePolicyHandler(db).SetFeePolicy(httptest.NewRecorder(), request)
+		}
+		return handler.SetConfirmationPolicy(httptest.NewRecorder(), request)
+	}
+	row := func(action, target, body string) string {
+		var after map[string]any
+		if err := json.Unmarshal([]byte(body), &after); err != nil {
+			t.Fatal(err)
+		}
+		event := testutil.ConsoleAuditEvent(t, owner, action, "blockchain", target, after)
+		return strings.Replace(body, "{", `{"console_audit_event_id":"`+event.String()+`",`, 1)
+	}
+	for _, door := range []struct{ path, action, body, other string }{
+		{"fee-policy", "admin_console.fee_policy.configure", fee, strings.Replace(fee, `"1",`, `"2",`, 1)},
+		{"confirmation-policy", "admin_console.confirmation_policy.configure", count, strings.Replace(count, "1", "2", 1)},
+	} {
+		for name, body := range map[string]string{
+			"no console row":     door.body,
+			"another value's":    strings.Replace(row(door.action, sepolia, door.other), door.other[1:], door.body[1:], 1),
+			"another network's":  row(door.action, uuid.NewString(), door.body),
+			"another door's row": row("admin_console.blockchains.configure", sepolia, door.body),
+		} {
+			t.Run(door.path+" "+name, func(t *testing.T) {
+				requireRefusal(t, call(door.path, body), apperr.Invalid, "console")
+			})
+		}
+		used := row(door.action, sepolia, door.body)
+		if err := call(door.path, used); err != nil {
+			t.Fatalf("%s with the console's own row: %v", door.path, err)
+		}
+		// Back to the other value, so the first row asks for a change again.
+		if err := call(door.path, row(door.action, sepolia, door.other)); err != nil {
+			t.Fatalf("%s back: %v", door.path, err)
+		}
+		requireRefusal(t, call(door.path, used), apperr.Invalid, "already used")
+	}
+	var changes int64
+	if err := owner.Raw(`SELECT count(*) FROM audit_events WHERE action IN ('fee_policy.configure',
+		'confirmation_policy.configure') AND actor_id = 'owner@example.test'
+		AND metadata->>'api_key' = 'operator:leaked-key'`).Scan(&changes).Error; err != nil || changes != 4 {
+		t.Fatalf("%d changes name the person and the key (%v), want the four the console's rows allowed", changes, err)
+	}
+}
+
 // As the runtime role, the door writes the next revision with its audit event; the newest one is what a start reads.
 func TestTheFeePolicyDoorWritesTheNextRevision(t *testing.T) {
 	owner := testutil.NewPostgresDB(t)
@@ -65,7 +130,7 @@ func TestTheFeePolicyDoorWritesTheNextRevision(t *testing.T) {
 	id := network.String()
 	ceilings := `"maximum_gas_limit":200000,"maximum_fee_per_gas_atomic":"50000000000","maximum_total_fee_atomic":"5000000000000000"`
 
-	first, err := setFeePolicy(t, db, id, `{`+ceilings+`,"base_fee_headroom_bps":15000,"change_reason":"OP-stack overruns"}`)
+	first, err := setFeePolicy(t, owner, db, id, `{`+ceilings+`,"base_fee_headroom_bps":15000,"change_reason":"OP-stack overruns"}`)
 	if err != nil {
 		t.Fatalf("set the first revision: %v", err)
 	}
@@ -74,7 +139,7 @@ func TestTheFeePolicyDoorWritesTheNextRevision(t *testing.T) {
 		t.Fatalf("first revision = %+v, want 1 with the given base fee headroom and the default rest", first)
 	}
 	// Ceilings alone keep the estimation the newest revision tuned.
-	second, err := setFeePolicy(t, db, id, `{"maximum_gas_limit":300000,"maximum_fee_per_gas_atomic":"60000000000",`+
+	second, err := setFeePolicy(t, owner, db, id, `{"maximum_gas_limit":300000,"maximum_fee_per_gas_atomic":"60000000000",`+
 		`"maximum_total_fee_atomic":"9000000000000000","change_reason":"a spike"}`)
 	if err != nil {
 		t.Fatalf("set the second revision: %v", err)
@@ -92,15 +157,15 @@ func TestTheFeePolicyDoorWritesTheNextRevision(t *testing.T) {
 		t.Fatalf("the newest revision reads %+v, want 2", got)
 	}
 	rows := doorAuditRows(t, owner, "fee_policy.configure", id)
-	if len(rows) != 2 || rows[1].ActorID != "operator:fee-key" ||
+	if len(rows) != 2 || rows[1].ActorID != "owner@example.test" ||
 		!strings.Contains(rows[1].Before, `"maximum_total_fee_atomic": "5000000000000000"`) ||
 		!strings.Contains(rows[1].After, `"maximum_total_fee_atomic": "9000000000000000"`) ||
 		!strings.Contains(rows[1].After, `"change_reason": "a spike"`) {
-		t.Fatalf("audit rows %+v, want both changes by operator:fee-key, the second from 5e15 to 9e15", rows)
+		t.Fatalf("audit rows %+v, want both changes by the console row's person, the second from 5e15 to 9e15", rows)
 	}
 
 	// The same limits again change nothing and leave no row.
-	_, err = setFeePolicy(t, db, id, `{"maximum_gas_limit":300000,"maximum_fee_per_gas_atomic":"60000000000",`+
+	_, err = setFeePolicy(t, owner, db, id, `{"maximum_gas_limit":300000,"maximum_fee_per_gas_atomic":"60000000000",`+
 		`"maximum_total_fee_atomic":"9000000000000000","change_reason":"again"}`)
 	requireRefusal(t, err, apperr.Conflict, "revision 2 already sets these limits")
 	if rows := doorAuditRows(t, owner, "fee_policy.configure", id); len(rows) != 2 {
@@ -146,7 +211,7 @@ func TestTheFeePolicyDoorRefusesWhatCannotPrice(t *testing.T) {
 		{"no network", uuid.NewString(), `{` + valid + `,"change_reason":"x"}`, apperr.NotFound, "no EVM network"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := setFeePolicy(t, db, tc.network, tc.body)
+			_, err := setFeePolicy(t, owner, db, tc.network, tc.body)
 			requireRefusal(t, err, tc.kind, tc.want)
 		})
 	}

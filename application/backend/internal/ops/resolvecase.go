@@ -120,7 +120,7 @@ func ResolveCase(ctx context.Context, db *gorm.DB, request ResolveCaseRequest) (
 		person := operator
 		if request.ConsoleAuditEventID != uuid.Nil {
 			var err error
-			if person, err = consoleDoorActor(tx, resolveCaseConsoleAction, current.ID.String(), door,
+			if person, err = ConsoleDoorActor(tx, resolveCaseConsoleAction, current.ID.String(), door,
 				map[string]any{"outcome": request.Outcome, "code": code, "reason": reason}, auditAction); err != nil {
 				return err
 			}

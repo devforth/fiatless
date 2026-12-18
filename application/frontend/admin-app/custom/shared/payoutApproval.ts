@@ -13,7 +13,7 @@ export const APPROVAL_MODES: readonly { value: ApprovalMode; label: string; hint
   {
     value: "auto",
     label: "Auto within limits",
-    hint: "A payout over a limit, or of an asset with no fresh USD price, waits for approval.",
+    hint: "A payout over a limit, or one whose coin's USD price is missing, newly sourced or 25% below its recent payouts, waits for approval.",
   },
   { value: "manual", label: "All manual", hint: "Every payout waits for approval." },
   { value: "off", label: "Off", hint: "Every payout goes out at once; the limits only feed the alerts." },
@@ -49,10 +49,10 @@ const COUNT_LIMIT = 1_000_000_000;
 
 export const LIMIT_FIELDS = [
   { name: "install_hour_usd", label: "USD an hour", kind: "usd" },
-  { name: "install_day_usd", label: "USD a day (UTC)", kind: "usd" },
+  { name: "install_day_usd", label: "USD in 24 hours", kind: "usd" },
   { name: "destination_24h_usd", label: "USD to one address in 24 hours", kind: "usd" },
   { name: "install_hour_payouts", label: "Payouts an hour", kind: "count" },
-  { name: "install_day_payouts", label: "Payouts a day (UTC)", kind: "count" },
+  { name: "install_day_payouts", label: "Payouts in 24 hours", kind: "count" },
 ] as const;
 
 /** One limit as typed: a USD amount or a count; "" when it is fine. */
@@ -145,10 +145,10 @@ const dollars = (value: string) => {
   return `${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${cents ? `.${cents.padEnd(2, "0")}` : ""}`;
 };
 
-/** The limits in one line: "10,000 USD an hour, 25,000 USD a day, 5,000 USD to one address in 24 hours". */
+/** The limits in one line: "10,000 USD an hour, 25,000 USD in 24 hours, 5,000 USD to one address in 24 hours". */
 export function limitsText(settings: ApprovalSettings): string {
   return (
-    `${dollars(settings.install_hour_usd)} USD an hour, ${dollars(settings.install_day_usd)} USD a day, ` +
+    `${dollars(settings.install_hour_usd)} USD an hour, ${dollars(settings.install_day_usd)} USD in 24 hours, ` +
     `${dollars(settings.destination_24h_usd)} USD to one address in 24 hours`
   );
 }

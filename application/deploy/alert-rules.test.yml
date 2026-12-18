@@ -367,9 +367,9 @@ tests:
   # The payout approval's alerts fire below its limits, once for the install however many replicas answer.
   - interval: 1m
     input_series:
-      - series: 'fiatless_payouts_without_approval_usd_today{job="fiatless", instance="api-1"}'
+      - series: 'fiatless_payouts_without_approval_usd_24h{job="fiatless", instance="api-1"}'
         values: '21250x5 21300x5'
-      - series: 'fiatless_payouts_without_approval_usd_today{job="fiatless", instance="api-2"}'
+      - series: 'fiatless_payouts_without_approval_usd_24h{job="fiatless", instance="api-2"}'
         values: '21250x5 21300x5'
       - series: 'fiatless_payout_daily_limit_usd{job="fiatless", instance="api-1"}'
         values: '25000x10'
@@ -383,7 +383,7 @@ tests:
         exp_alerts:
           - exp_labels: {severity: ticket}
             exp_annotations:
-              summary: "Today's payouts without approval passed 85% of the install's daily USD limit."
+              summary: "The last 24 hours' payouts without approval passed 85% of the install's daily USD limit."
               runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#payoutsnearthedailylimit
 
   - interval: 1m
@@ -465,6 +465,26 @@ tests:
             exp_annotations:
               summary: "A payout has waited more than an hour for an operator's approval."
               runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#payoutwaitsforapproval
+
+  # One page per changed control, however many replicas answer; an hour with no change is quiet.
+  - interval: 1m
+    input_series:
+      - series: 'fiatless_security_changes_last_hour{job="fiatless", instance="api-1", action="coin.rate_sources"}'
+        values: '0x2 1x3'
+      - series: 'fiatless_security_changes_last_hour{job="fiatless", instance="api-2", action="coin.rate_sources"}'
+        values: '0x2 1x3'
+      - series: 'fiatless_security_changes_last_hour{job="fiatless", instance="api-1", action="fee_policy.configure"}'
+        values: '0x5'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: SecurityControlChanged
+      - eval_time: 3m
+        alertname: SecurityControlChanged
+        exp_alerts:
+          - exp_labels: {severity: page, action: coin.rate_sources}
+            exp_annotations:
+              summary: "A money control changed in the last hour (coin.rate_sources)."
+              runbook: https://devforth.github.io/fiatless/operate/alerts/payouts#securitycontrolchanged
 
   # A network holding ten windows past the blocks rows name tickets after an hour, and clears once its prune catches up;
   # the blocks rows name never count. While a recovery hold is open the prune waits on purpose, and nothing fires.

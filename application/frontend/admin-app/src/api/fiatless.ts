@@ -119,8 +119,9 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
     path: "/rates/sources",
     key: "custom:rate_sources.configure",
     parse: (req) => exactCommand(req.body, RATE_SOURCE_FIELDS),
+    stepUp: true,
     audit: (command, req) => rateSourceAudit(req.adminUser, command),
-    handle: async ({ res, value }) => send(res, await setRateSourceState(value)),
+    handle: async ({ res, value, auditEventId }) => send(res, await setRateSourceState(value, auditEventId)),
   });
 
   route(app, admin, {
@@ -140,10 +141,12 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
       isUuid(req.params.networkId)
         ? exactCommand(req.body, CONFIRMATION_POLICY_FIELDS)
         : refused("Network id must be a uuid"),
+    stepUp: true,
     audit: (command, req) => confirmationPolicyAudit(req.adminUser, String(req.params.networkId), command),
-    handle: async ({ req, res, value }) =>
+    // The backend takes the person from the row and refuses a count the row does not record.
+    handle: async ({ req, res, value, auditEventId }) =>
       proxyToFiatless(
-        { body: value },
+        { body: { ...value, console_audit_event_id: auditEventId } },
         res,
         `/api/v1/networks/${encodeURIComponent(String(req.params.networkId))}/confirmation-policy`,
         "POST",

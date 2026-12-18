@@ -54,7 +54,7 @@ func (door ConsoleDoor) checked() (ConsoleDoor, error) {
 
 // The console writes this row as fiatless_admin right before it calls: it must record this very decision, fresh, and
 // back one change only (the backend's own row of the change names it).
-func consoleDoorActor(
+func ConsoleDoorActor(
 	tx *gorm.DB, consoleAction, targetID string, door ConsoleDoor, after map[string]any, doneAction string,
 ) (string, error) {
 	recorded, err := json.Marshal(after)
@@ -90,6 +90,15 @@ func consoleDoorActor(
 		return "", fmt.Errorf("%w: console audit event %s was already used", ErrInvalidConsoleDoor, id)
 	}
 	return audit.ActorID, nil
+}
+
+// The change's own audit row, for a door whose change is written outside this package.
+func RecordConsoleDoorAudit(
+	tx *gorm.DB, door ConsoleDoor, person, action, targetType, targetID string, before, after map[string]any,
+) (DoorAnswer, error) {
+	return recordDoorAudit(tx, door, person, auditEntry{
+		Action: action, TargetType: targetType, TargetID: targetID, Before: before, After: after,
+	})
 }
 
 // The change's own audit row: the person as its actor, the key and the console's row in its metadata.

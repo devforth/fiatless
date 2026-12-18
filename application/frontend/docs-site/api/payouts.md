@@ -137,9 +137,11 @@ the token refuses this destination or amount, and
 treasury.
 
 The install's operator may hold payouts for approval: in `auto`, the
-default, a payout over one of the install's USD limits, or of an asset
-with no fresh USD rate, answers `202` with `status` `needs_approval`
-and the limit in `approval_reason`; in `manual` every payout does.
+default, a payout over one of the install's USD limits, of an asset
+with no fresh USD rate, or of a coin whose price sources changed in
+the last 24 hours or whose rate is more than 25% below the highest its
+payouts had in that time, answers `202` with `status` `needs_approval`
+and the reason in `approval_reason`; in `manual` every payout does.
 Nothing is refused for it and nothing is sent until the operator
 approves it, which queues it (`payout.queued`), or rejects it, which
 fails it with `rejected_by_operator` (`payout.failed`).
@@ -225,7 +227,7 @@ JSON
 | `fee_policy` | enum or null | The payout's `fee_policy` on an EVM network; null on every other, where it decides nothing. One of `slow`, `normal`, `fast`. Default `normal`. |
 | `external_id` | string or null | Your reference for the payout, as you sent it. |
 | `status` | enum | The payout's status. While a reorganisation undoes its transaction it reads `reorged`. A payout the install's approval holds waits as `needs_approval`, before `queued`, until the operator approves or rejects it. One of `needs_approval`, `queued`, `signing`, `broadcast`, `confirming`, `confirmed`, `failed`, `reorged`. |
-| `approval_reason` | string or null | Why the install held the payout for an operator's approval, such as `over the 25,000 USD daily limit (25,400 USD today, UTC)`; kept once it is approved or rejected, and null for a payout that never waited. |
+| `approval_reason` | string or null | Why the install held the payout for an operator's approval, such as `over the 25,000 USD limit for 24 hours (25,400 USD in the last 24 hours)`; kept once it is approved or rejected, and null for a payout that never waited. |
 | `waiting_reason` | enum or null | Why a `queued` payout waits; null while nothing holds it, in any other status, and in the `202` of a new payout. One of `treasury_underfunded`, `treasury_busy`, `treasury_nonce_drift`, `network_unavailable`, `reorg_in_progress`, `needs_operator`, `retry_scheduled`. |
 | `tx_hash` | string or null | The transaction hash, once sent. |
 | `transaction` | [Transaction](transactions.md#gettransaction) or null | The linked transaction, as `getTransaction` returns it; its `id` is the transaction's id. |
@@ -309,7 +311,7 @@ curl -sS "$FIATLESS_URL/api/v1/payouts/$PAYOUT_ID" \
 | `fee_policy` | enum or null | The payout's `fee_policy` on an EVM network; null on every other, where it decides nothing. One of `slow`, `normal`, `fast`. Default `normal`. |
 | `external_id` | string or null | Your reference for the payout, as you sent it. |
 | `status` | enum | The payout's status. While a reorganisation undoes its transaction it reads `reorged`. A payout the install's approval holds waits as `needs_approval`, before `queued`, until the operator approves or rejects it. One of `needs_approval`, `queued`, `signing`, `broadcast`, `confirming`, `confirmed`, `failed`, `reorged`. |
-| `approval_reason` | string or null | Why the install held the payout for an operator's approval, such as `over the 25,000 USD daily limit (25,400 USD today, UTC)`; kept once it is approved or rejected, and null for a payout that never waited. |
+| `approval_reason` | string or null | Why the install held the payout for an operator's approval, such as `over the 25,000 USD limit for 24 hours (25,400 USD in the last 24 hours)`; kept once it is approved or rejected, and null for a payout that never waited. |
 | `waiting_reason` | enum or null | Why a `queued` payout waits; null while nothing holds it, in any other status, and in the `202` of a new payout. One of `treasury_underfunded`, `treasury_busy`, `treasury_nonce_drift`, `network_unavailable`, `reorg_in_progress`, `needs_operator`, `retry_scheduled`. |
 | `tx_hash` | string or null | The transaction hash, once sent. |
 | `transaction` | [Transaction](transactions.md#gettransaction) or null | The linked transaction, as `getTransaction` returns it; its `id` is the transaction's id. |

@@ -5,7 +5,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test, { after } from "node:test";
 import express from "express";
-import AdminForth, { AdminForthBaseConnector, AdminForthDataTypes } from "adminforth";
+import AdminForth, { AdminForthBaseConnector, AdminForthDataTypes, runWithRequestContext } from "adminforth";
 import type { AdminForthResource, AdminForthResourceColumn, IAdminForthAndOrFilter, IAdminForthSort } from "adminforth";
 import { bootstrapAdminUser } from "./bootstrapAdmin.js";
 import {
@@ -27,6 +27,10 @@ import {
   SIGN_IN_AGAIN,
   SIGN_IN_PATHS,
   SPEND_STEP_SQL,
+  STEP_UP_CODE_PATH,
+  STEP_UP_DIALOG_PATHS,
+  STEP_UP_GRACE_SECONDS,
+  STEP_UP_WRITE_PATHS,
   TWO_FACTOR_RESET,
   TWO_FACTOR_SECRET,
   WRONG_CODE,
@@ -49,6 +53,8 @@ import {
   firstPasswordExpired,
 } from "./firstPassword.js";
 import { DEVICE_COOKIE, DEVICE_FOR, LOGIN_LIMIT_ACTOR } from "./loginLimit.js";
+import { CONSENT_PATH, stepUpRefusal } from "./stepUp.js";
+import { STEP_UP_PROMPT } from "../custom/shared/stepUp.js";
 import { auditSource, auditSources, trustedProxiesOf } from "./consoleAudit.js";
 import { initLiveUpdates } from "./api/live.js";
 import { TOPIC_DEBOUNCE_MS } from "../custom/shared/liveTopics.js";
@@ -296,12 +302,28 @@ class MemoryConnector extends AdminForthBaseConnector {
     );
     if (row) Object.assign(row, newValues);
   }
+
+  async deleteRecord({ resource, recordId }: { resource: AdminForthResource; recordId: unknown }) {
+    writes.push(`delete ${resource.table} ${String(recordId)}`);
+    const key = this.getPrimaryKey(resource);
+    const rows = rowsOf(resource.table);
+    const at = rows.findIndex((candidate) => String(candidate[key]) === String(recordId));
+    if (at >= 0) rows.splice(at, 1);
+    return true;
+  }
 }
 
 type Endpoint = { path: string; noAuth?: boolean; handler: (input: unknown) => Promise<unknown> };
 
+type Dialog = (adminUser: unknown, description: string) => Promise<{ ok?: boolean; error?: string }>;
+// The plugin's dialog a write asks in (src/stepUp.ts): the person confirms, unless a test opens the real one.
+let realDialog: Dialog | null = null;
+
 async function start() {
   const { admin } = await import("./index.js");
+  const twoFactor = admin.getPluginByClassName("TwoFactorsAuthPlugin") as unknown as { verifyAuto: Dialog };
+  realDialog = twoFactor.verifyAuto.bind(twoFactor);
+  twoFactor.verifyAuto = async () => ({ ok: true });
   const config = admin.config as unknown as {
     databaseConnectors?: Record<string, unknown>;
     customization: { brandNameSlug: string };
@@ -526,7 +548,9 @@ test("no account may skip setting up a factor", async () => {
   // No usersFilterToApply or usersFilterToAllowSkipSetup: nothing exempts an account or offers a skip.
   assert.deepEqual(Object.keys(plugin.options).sort(), [
     "customBrandPrefix",
+    "stepUpMfaGracePeriodSeconds",
     "timeStepWindow",
+    "totpRateLimit",
     "totpSetupValidityPeriod",
     "twoFaSecretFieldName",
   ]);
@@ -714,14 +738,16 @@ test("a completed sign-in writes one Signed in row as its account, by e-mail, id
   );
 });
 
-// Step-up (/verify) and the passkey routes (registrationOptions, deletePasskey) check codes outside the per-account limit,
-// and the passkey sign-in skips the code: none of them is registered.
-test("a signed-in session gets no route that checks codes: the two-factor plugin keeps only the sign-in's steps", async () => {
+// The passkey routes (registrationOptions, deletePasskey) and the passkey sign-in skip the code: none is registered.
+test("a signed-in session checks a code only at the step-up's fence: the plugin keeps the sign-in's steps and the step-up's", async () => {
   const { endpoints } = await harness();
   const registered = [...endpoints.keys()].filter((path) => /^\/plugin\/(twofa|passkeys)\//.test(path));
-  assert.deepEqual(registered.sort(), [...SIGN_IN_PATHS].sort());
+  assert.deepEqual(registered.sort(), [...SIGN_IN_PATHS, ...STEP_UP_DIALOG_PATHS, ...STEP_UP_WRITE_PATHS].sort());
   // Steps of a sign-in in progress, before any session: only the confirm step checks a code, under the account's limit.
-  for (const path of registered) assert.equal(endpoints.get(path)!.noAuth, true, path);
+  for (const path of SIGN_IN_PATHS) assert.equal(endpoints.get(path)!.noAuth, true, path);
+  // The code dialog's reads, its code check and its answer need a session: the check spends each code once.
+  for (const path of [...STEP_UP_DIALOG_PATHS, ...STEP_UP_WRITE_PATHS])
+    assert.notEqual(endpoints.get(path)!.noAuth, true, path);
 });
 
 test("codes are limited per account, whatever client address a request claims", async () => {
@@ -2309,4 +2335,244 @@ test("a foreign-key dropdown lists its target only to a role that may list it, a
 test("the route's password rule is the one the password page's field asks for", () => {
   assert.equal(PASSWORD_MIN_LENGTH, 12);
   assert.equal(PASSWORD_PATTERN.regExp, "^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9]).+$");
+});
+
+// A money change asks for a fresh code even inside a session: none, a wrong one and a used one are refused; a fresh one
+// confirms it and opens the plugin's window, in which the same browser's next changes need none and another's still do.
+test("a money change takes a fresh second-factor code once, and the same browser needs none for five minutes", async () => {
+  const { admin, AUTH } = await harness();
+  const boss = await account("security_admin");
+  const jar = await sessionOf(boss);
+  const adminUser = { pk: boss.id, username: boss.email, dbUser: row(boss.id) } as never;
+  // A public address: the plugin keys its window to the client's, and names none for a private one.
+  const browser = { "x-forwarded-for": "8.8.8.8", "user-agent": "browser-a", "accept-language": "en" };
+  const cookiesOfJar = () => [...jar].map(([key, value]) => ({ key, value }));
+  const ask = async (headers: Record<string, string>, cookies = cookiesOfJar()) => {
+    const set: string[] = [];
+    const refusal = await stepUpRefusal(admin, adminUser, {
+      headers: { ...browser, ...headers },
+      cookies,
+      response: { setHeader: (name, value) => void (name.toLowerCase() === "set-cookie" && set.push(value)) },
+    });
+    return { refusal, set };
+  };
+  const code = (value: string) => ({ "x-step-up": JSON.stringify({ mode: "totp", result: value }) });
+
+  assert.equal((await ask({})).refusal, STEP_UP_PROMPT);
+  assert.equal((await ask(code(wrongCode(boss.secret!)))).refusal, WRONG_CODE);
+  const token = { "x-step-up": JSON.stringify({ mode: "verifiedTotp", result: "x" }) };
+  assert.equal((await ask(token)).refusal, STEP_UP_PROMPT, "a token this console never issues");
+  assert.equal((await ask({ "x-step-up": "not json" })).refusal, STEP_UP_PROMPT);
+  const fresh = totp(boss.secret!);
+  const confirmed = await ask(code(fresh));
+  assert.equal(confirmed.refusal, null);
+  assert.equal((await ask(code(fresh))).refusal, REPLAYED_CODE, "a code confirms once");
+
+  const grace = confirmed.set.find((cookie) => cookie.includes("TempSkip2FA_Modal_JWT"));
+  assert.ok(grace, `the confirmed change opened no window: ${JSON.stringify(confirmed.set)}`);
+  const [pair] = grace.split(";");
+  const at = pair.indexOf("=");
+  const withGrace = [...cookiesOfJar(), { key: pair.slice(0, at), value: pair.slice(at + 1) }];
+  assert.equal((await ask({}, withGrace)).refusal, null, "the window covers the same browser");
+  assert.equal((await ask({ "user-agent": "browser-b" }, withGrace)).refusal, STEP_UP_PROMPT, "another browser");
+  const otherSession = withGrace.filter(({ key }) => key !== AUTH);
+  assert.equal((await ask({}, otherSession)).refusal, STEP_UP_PROMPT, "the window is the session's");
+  assert.equal(twoFactorOptions("testnet").stepUpMfaGracePeriodSeconds, STEP_UP_GRACE_SECONDS);
+  assert.equal(STEP_UP_GRACE_SECONDS, 300);
+});
+
+const until = async (ready: () => boolean) => {
+  for (let tries = 0; !ready(); tries += 1) {
+    assert.ok(tries < 400, "nothing was asked");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+};
+
+// The plugin's own dialog, in the tab that sent the write: its code check spends the code as sign-in does, and its answer
+// takes only that check's token, so a code confirms once. A write from no console tab is refused.
+test("an account write asks for a fresh code in the tab that sent it, and the dialog takes each code once", async (t) => {
+  const { admin, AUTH } = await harness();
+  const twoFactor = admin.getPluginByClassName("TwoFactorsAuthPlugin") as unknown as { verifyAuto: Dialog };
+  t.mock.method(twoFactor, "verifyAuto", realDialog!);
+  const asked: { topic: string; data: { sessionId: string; actionDescription?: string } }[] = [];
+  t.mock.method(admin.websocket, "publish", async (topic: string, data: never) => {
+    if (!topic.endsWith("/resolve")) asked.push({ topic, data });
+    return 1;
+  });
+  const boss = await account("security_admin");
+  const jar = await sessionOf(boss);
+  const member = await account("operator");
+  const edit = (email: string, websocketClientId?: string) =>
+    runWithRequestContext({ websocketClientId, remoteAddress: "127.0.0.1" }, () =>
+      call("/update_record", { jar, body: { resourceId: "admin_users", recordId: member.id, record: { email } } }),
+    );
+  const answer = (sessionId: string, confirmationResult: unknown) =>
+    call("/plugin/passkeys/resolveVerifyAuto", { jar, body: { confirmationResult, sessionsIds: [sessionId] } });
+
+  const away = await edit("away@example.com");
+  assert.match(String(away.body.error), /browser request context/, JSON.stringify(away.body));
+  assert.equal(row(member.id).email, member.email, "a write from no tab went on");
+
+  // A code sent straight to the answer would skip the fence: the dialog closes unconfirmed.
+  const skipping = edit("skip@example.com", "tab-1");
+  await until(() => asked.length === 1);
+  assert.deepEqual(
+    [asked[0].topic, asked[0].data.actionDescription],
+    [`/user2fa/${boss.id}/tab-1`, `Change account ${member.email}`],
+  );
+  await answer(asked[0].data.sessionId, { mode: "totp", result: totp(boss.secret!) });
+  assert.notEqual((await skipping).body.ok, true, "a code that skipped the fence confirmed a write");
+  assert.equal(row(member.id).email, member.email);
+
+  const moving = edit("moved@example.com", "tab-1");
+  await until(() => asked.length === 2);
+  const code = totp(boss.secret!);
+  const checked = await call(STEP_UP_CODE_PATH, { jar, body: { code } });
+  assert.ok(checked.body.verifiedCodeToken, JSON.stringify(checked.body));
+  assert.deepEqual((await call(STEP_UP_CODE_PATH, { jar, body: { code } })).body, { error: REPLAYED_CODE });
+  const token = { mode: "verifiedTotp", result: checked.body.verifiedCodeToken };
+  assert.equal((await answer(asked[1].data.sessionId, token)).body.ok, true);
+  assert.equal((await moving).body.ok, true, "the confirmed write was refused");
+  assert.equal(row(member.id).email, "moved@example.com");
+
+  // The dialog listens on this account's topics only.
+  const subscribe = admin.config.auth!.websocketTopicAuth!;
+  const socket = await admin.auth.verify(jar.get(AUTH)!, "auth");
+  assert.equal(await subscribe(`/user2fa/${boss.id}/tab-1`, socket as never), true);
+  assert.equal(await subscribe(`/user2fa/${member.id}/tab-1`, socket as never), false, "another account's dialog");
+});
+
+// Each door the owner named for accounts, roles, second factors and AI client access: refused without a fresh code
+// before any row or change, and on with one. A code in the request stands in for the dialog, as for an HTTP client.
+test("each account, role, two-factor and AI client access door refuses without a fresh code and goes on with one", async (t) => {
+  const { admin } = await harness();
+  const twoFactor = admin.getPluginByClassName("TwoFactorsAuthPlugin") as unknown as { verifyAuto: Dialog };
+  t.mock.method(twoFactor, "verifyAuto", realDialog!);
+  const action = await resetAction();
+  const connections = admin.resource("mcp_connections") as unknown as {
+    asSystem(options: unknown): {
+      create(record: Row): Promise<{ error?: string }>;
+      update(id: string, updates: Row): Promise<{ error?: string }>;
+    };
+  };
+  type Actor = Awaited<ReturnType<typeof account>>;
+  type Door = { go(actor: Actor, headers: Record<string, string>): Promise<string | null>; changed(): boolean };
+  // A body as each request parses it: AdminForth's hooks write into the one they are given.
+  const through = async (path: string, actor: Actor, headers: Record<string, string>, body: unknown) => {
+    const answer = await call(path, { jar: await sessionOf(actor), headers, body: structuredClone(body) });
+    return answer.body?.ok === true ? null : String(answer.body?.error ?? answer.body?.error_description);
+  };
+  const asSystem = (actor: Actor, headers: Record<string, string>) =>
+    connections.asSystem({ adminUser: { pk: actor.id, dbUser: row(actor.id) }, extra: { headers, cookies: [] } });
+  const connection = (read_only: boolean) => {
+    const id = randomUUID();
+    rowsOf("mcp_connections").push({ id, name: `desk-${id.slice(0, 4)}`, read_only, user_id: randomUUID() });
+    return id;
+  };
+  const doors: Record<string, () => Promise<Door>> = {
+    "create an account": async () => {
+      const email = `door-${randomUUID().slice(0, 8)}@example.com`;
+      const record = { email, role: "observer", password: PASSWORD };
+      return {
+        go: (actor, headers) => through("/create_record", actor, headers, { resourceId: "admin_users", record }),
+        changed: () => rowsOf("admin_users").some((candidate) => candidate.email === email),
+      };
+    },
+    "change an account": async () => {
+      const member = await account("operator");
+      const record = { email: `moved-${member.id.slice(0, 8)}@example.com` };
+      return {
+        go: (actor, headers) =>
+          through("/update_record", actor, headers, { resourceId: "admin_users", recordId: member.id, record }),
+        changed: () => row(member.id).email === record.email,
+      };
+    },
+    "delete an account": async () => {
+      const member = await account("operator");
+      return {
+        go: (actor, headers) =>
+          through("/delete_record", actor, headers, { resourceId: "admin_users", primaryKey: member.id }),
+        changed: () => !rowsOf("admin_users").some((candidate) => candidate.id === member.id),
+      };
+    },
+    "reset an account's second factor": async () => {
+      const member = await account("operator");
+      const body = { resourceId: "admin_users", actionId: action.id, recordId: member.id };
+      return {
+        go: (actor, headers) => through("/start_custom_action", actor, headers, body),
+        changed: () => row(member.id)[TWO_FACTOR_SECRET] !== member.secret,
+      };
+    },
+    "create a role": async () => {
+      const name = `door_${randomUUID().slice(0, 8)}`;
+      const record = { name, label: name, permissions: [] };
+      return {
+        go: (actor, headers) => through("/create_record", actor, headers, { resourceId: "admin_roles", record }),
+        changed: () => rowsOf("admin_roles").some((candidate) => candidate.name === name),
+      };
+    },
+    "change a role": async () => {
+      const name = `door_${randomUUID().slice(0, 8)}`;
+      role(name, []);
+      const body = { resourceId: "admin_roles", recordId: name, record: { label: "Changed" } };
+      return {
+        go: (actor, headers) => through("/update_record", actor, headers, body),
+        changed: () => rowsOf("admin_roles").find((candidate) => candidate.name === name)!.label === "Changed",
+      };
+    },
+    "delete a role": async () => {
+      const name = `door_${randomUUID().slice(0, 8)}`;
+      role(name, []);
+      return {
+        go: (actor, headers) =>
+          through("/delete_record", actor, headers, { resourceId: "admin_roles", primaryKey: name }),
+        changed: () => !rowsOf("admin_roles").some((candidate) => candidate.name === name),
+      };
+    },
+    "connect an AI client": async () => {
+      const id = randomUUID();
+      return {
+        go: async (actor, headers) =>
+          (await asSystem(actor, headers).create({ id, name: "desk", user_id: actor.id, read_only: false })).error ??
+          null,
+        changed: () => rowsOf("mcp_connections").some((candidate) => candidate.id === id),
+      };
+    },
+    "give an AI client full access": async () => {
+      const id = connection(true);
+      return {
+        go: async (actor, headers) => (await asSystem(actor, headers).update(id, { read_only: false })).error ?? null,
+        changed: () => rowsOf("mcp_connections").find((candidate) => candidate.id === id)!.read_only === false,
+      };
+    },
+    "approve an AI client's sign-in": async () => ({
+      // Past the code, the plugin refuses this request as no sign-in it issued: its own answer, not the step-up's.
+      go: async (actor, headers) => {
+        const body = { request: "no-such-request", approved: true, readOnly: true };
+        const answer = await call(CONSENT_PATH, { jar: await sessionOf(actor), headers, body });
+        return answer.status === 403 ? String(answer.body?.error_description) : null;
+      },
+      changed: () => false,
+    }),
+  };
+  for (const [name, make] of Object.entries(doors)) {
+    const door = await make();
+    const actor = await account("security_admin");
+    const audits = rowsOf("audit_events").length;
+    assert.match(String(await door.go(actor, {})), /browser request context/, `${name} went on without a code`);
+    assert.equal(door.changed(), false, `${name} changed something without a code`);
+    assert.equal(rowsOf("audit_events").length, audits, `${name} recorded a row without a code`);
+    const code = { "x-step-up": JSON.stringify({ mode: "totp", result: totp(actor.secret!) }) };
+    assert.equal(await door.go(actor, code), null, `${name} refused a fresh code`);
+    if (name !== "approve an AI client's sign-in") assert.equal(door.changed(), true, `${name} did nothing`);
+    const again = await make();
+    assert.equal(await again.go(actor, code), REPLAYED_CODE, `${name} took a code twice`);
+    assert.equal(again.changed(), false, `${name} went on with a used code`);
+  }
+
+  // Taking access away asks for none, and an OAuth sign-in's connection asked at its consent.
+  const owner = await account("security_admin");
+  assert.equal((await asSystem(owner, {}).update(connection(false), { read_only: true })).error ?? null, null);
+  const grant = { id: randomUUID(), name: "agent", user_id: owner.id, read_only: true, oauth_client_id: "agent" };
+  assert.equal((await asSystem(owner, {}).create(grant)).error ?? null, null);
 });

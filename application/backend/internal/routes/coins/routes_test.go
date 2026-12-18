@@ -14,24 +14,64 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/routes"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
-func newCoinRouter(t *testing.T) (*routes.Router, *gorm.DB) {
+type coinAPI struct {
+	router *routes.Router
+	db     *gorm.DB
+}
+
+func newCoinRouter(t *testing.T) (coinAPI, *gorm.DB) {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
 	router := routes.NewRouter()
 	NewHandler(repositories.NewRepositories(db)).Register(router)
-	return router, db
+	return coinAPI{router: router, db: db}, db
 }
 
-func call(t *testing.T, router http.Handler, method, path, body string) (int, map[string]any) {
+// As the console sends a change: its audit row first, recording the body as sent, then the call naming the row. A body
+// the trail cannot hold (a NUL) is never sent by the console; it reaches the backend's own checks bare.
+func call(t *testing.T, api coinAPI, method, path, body string) (int, map[string]any) {
+	t.Helper()
+	var sent map[string]any
+	if method != http.MethodPost || json.Unmarshal([]byte(body), &sent) != nil || !strings.HasPrefix(body, "{") ||
+		strings.Contains(body, `\u0000`) {
+		return callBare(t, api, method, path, body)
+	}
+	field := func(name string, empty any) any {
+		if value, ok := sent[name]; ok {
+			return value
+		}
+		return empty
+	}
+	var event uuid.UUID
+	if id, ok := strings.CutSuffix(strings.TrimPrefix(path, "/api/v1/coins/"), "/rate-sources"); ok {
+		event = testutil.ConsoleAuditEvent(t, api.db, "admin_console.coins.price_sources", "coin", id,
+			map[string]any{"rate_sources": sent["rate_sources"], "reason": field("reason", "")})
+	} else {
+		// The target as the console names it: the code the backend will keep, "unspecified" for none.
+		code, _ := sent["code"].(string)
+		target := strings.ToLower(strings.TrimSpace(code))
+		if target == "" {
+			target = "unspecified"
+		}
+		event = testutil.ConsoleAuditEvent(t, api.db, "admin_console.coins.create", "coin",
+			target, map[string]any{"code": field("code", ""), "name": field("name", ""),
+				"symbol": field("symbol", ""), "logo_url": field("logo_url", ""),
+				"rate_sources": field("rate_sources", map[string]any{})})
+	}
+	return callBare(t, api, method, path, strings.Replace(body, "{", `{"console_audit_event_id":"`+event.String()+`",`, 1))
+}
+
+func callBare(t *testing.T, api coinAPI, method, path, body string) (int, map[string]any) {
 	t.Helper()
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	request = testutil.AsAPIKey(t, request, "console")
 	response := httptest.NewRecorder()
-	router.ServeHTTP(response, request)
+	api.router.ServeHTTP(response, request)
 	var decoded map[string]any
 	if response.Body.Len() > 0 {
 		if err := json.Unmarshal(response.Body.Bytes(), &decoded); err != nil {
@@ -263,13 +303,14 @@ func TestCreateCoinHoldsItsNameAndSymbolToThePrintableRule(t *testing.T) {
 	}
 }
 
-// The console's row names the person; the backend's names the key, in the transaction that created the coin.
-func TestCreateCoinRecordsTheKeyThatCreatedIt(t *testing.T) {
+// The backend's row names the person the console's row names and the key that called, in the transaction that created
+// the coin.
+func TestCreateCoinRecordsThePersonAndTheKeyThatCreatedIt(t *testing.T) {
 	router, db := newCoinRouter(t)
 	audits := func() []string {
 		var rows []string
-		if err := db.Raw(`SELECT actor_id || ' ' || (after_state->>'id') FROM audit_events
-			WHERE action = 'coin.create' AND target_id = 'usdx'`).Scan(&rows).Error; err != nil {
+		if err := db.Raw(`SELECT actor_id || ' ' || (metadata->>'api_key') || ' ' || (after_state->>'id')
+			FROM audit_events WHERE action = 'coin.create' AND target_id = 'usdx'`).Scan(&rows).Error; err != nil {
 			t.Fatal(err)
 		}
 		return rows
@@ -288,8 +329,66 @@ func TestCreateCoinRecordsTheKeyThatCreatedIt(t *testing.T) {
 	if status, _ := call(t, router, "POST", "/api/v1/coins", `{"code":"usdx","name":"Other","symbol":"OTHER"}`); status != http.StatusConflict {
 		t.Fatalf("a second usdx = %d, want 409", status)
 	}
-	if rows := audits(); len(rows) != 1 || rows[0] != "operator:console "+chainids.DeriveCoinID("usdx").String() {
-		t.Fatalf("coin.create rows %q, want one naming operator:console and the coin", rows)
+	if rows := audits(); len(rows) != 1 ||
+		rows[0] != "owner@example.test operator:console "+chainids.DeriveCoinID("usdx").String() {
+		t.Fatalf("coin.create rows %q, want one naming the person, operator:console and the coin", rows)
+	}
+}
+
+// A price source is a payout limit control, so neither door takes a bare key: no console row, a row recording another
+// decision, another door's row and a row already used are each refused, and nothing changes.
+func TestABareKeyNeitherCreatesACoinNorChangesItsPriceSources(t *testing.T) {
+	api, db := newCoinRouter(t)
+	if status, created := call(t, api, "POST", "/api/v1/coins", `{"code":"usdx","name":"USD X","symbol":"USDX"}`); status != http.StatusCreated {
+		t.Fatalf("create: %d %v", status, created)
+	}
+	coin := chainids.DeriveCoinID("usdx").String()
+	path := "/api/v1/coins/" + coin + "/rate-sources"
+	const sources = `{"rate_sources":{"bitstamp":"shibusd","gemini":"shibusd"},"reason":"fix"}`
+	row := func(action, target string, after map[string]any) string {
+		return testutil.ConsoleAuditEvent(t, db, action, "coin", target, after).String()
+	}
+	asked := map[string]any{"rate_sources": map[string]any{"bitstamp": "shibusd", "gemini": "shibusd"}, "reason": "fix"}
+	bound := func(event string) string {
+		return strings.Replace(sources, "{", `{"console_audit_event_id":"`+event+`",`, 1)
+	}
+	for name, body := range map[string]string{
+		"no console row":          sources,
+		"a row that is not there": bound(uuid.NewString()),
+		"a row of other sources": bound(row("admin_console.coins.price_sources", coin,
+			map[string]any{"rate_sources": map[string]any{"bitstamp": "ethusd"}, "reason": "fix"})),
+		"a row of another coin": bound(row("admin_console.coins.price_sources", uuid.NewString(), asked)),
+		"another door's row":    bound(row("admin_console.coins.create", coin, asked)),
+	} {
+		if status, refused := callBare(t, api, "POST", path, body); status != http.StatusBadRequest {
+			t.Errorf("%s = %d %v, want 400", name, status, refused)
+		}
+	}
+	used := bound(row("admin_console.coins.price_sources", coin, asked))
+	if status, set := callBare(t, api, "POST", path, used); status != http.StatusOK {
+		t.Fatalf("the console's own row = %d %v", status, set)
+	}
+	if status, refused := callBare(t, api, "POST", path, used); status != http.StatusBadRequest ||
+		!strings.Contains(errorText(refused), "already used") {
+		t.Fatalf("the row again = %d %v, want 400 naming it used", status, refused)
+	}
+	var person string
+	if err := db.Raw(`SELECT actor_id FROM audit_events WHERE action = 'coin.rate_sources'`).Scan(&person).Error; err != nil ||
+		person != "owner@example.test" {
+		t.Fatalf("the change names %q (%v), want the console row's person", person, err)
+	}
+	for name, body := range map[string]string{
+		"a bare create": `{"code":"usdy","name":"USD Y","symbol":"USDY"}`,
+		"a create naming another coin's row": strings.Replace(`{"code":"usdy","name":"USD Y","symbol":"USDY"}`, "{",
+			`{"console_audit_event_id":"`+row("admin_console.coins.create", "usdz", map[string]any{"code": "usdy",
+				"name": "USD Y", "symbol": "USDY", "logo_url": "", "rate_sources": map[string]any{}})+`",`, 1),
+	} {
+		if status, refused := callBare(t, api, "POST", "/api/v1/coins", body); status != http.StatusBadRequest {
+			t.Errorf("%s = %d %v, want 400", name, status, refused)
+		}
+	}
+	if n := coinRows(t, db, "usdy"); n != 0 {
+		t.Fatalf("a refused create stored %d coins", n)
 	}
 }
 

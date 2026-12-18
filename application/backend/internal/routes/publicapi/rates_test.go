@@ -15,6 +15,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/rates"
 
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 )
 
@@ -57,7 +58,8 @@ func (s *fakeRateStore) SourceStates(context.Context) ([]rates.SourceState, erro
 	return s.sources, s.sourcesErr
 }
 
-func (s *fakeRateStore) SetSourceState(_ context.Context, coinCode, provider string, enabled bool, reason, changedBy string) (rates.SourceState, error) {
+func (s *fakeRateStore) SetSourceState(_ context.Context, coinCode, provider string, enabled bool, reason,
+	changedBy string, _ rates.SourceStateBinding) (rates.SourceState, error) {
 	s.setCalls = append(s.setCalls, fmt.Sprintf("%s/%s enabled=%t reason=%q by=%s",
 		coinCode, provider, enabled, reason, changedBy))
 	if s.setErr != nil {
@@ -282,8 +284,12 @@ func TestRatesReportEverySourceStateAndItsEvidence(t *testing.T) {
 	}
 }
 
+// The console's row is checked by the store, on its transaction; a body naming none gets one, as the console sends.
 func postRateSource(t *testing.T, store RateStore, body string) *httptest.ResponseRecorder {
 	t.Helper()
+	if !strings.Contains(body, "console_audit_event_id") {
+		body = strings.Replace(body, `{"code":`, `{"console_audit_event_id":"`+uuid.NewString()+`","code":`, 1)
+	}
 	request := withPublicAPIPrincipal(t,
 		httptest.NewRequest(http.MethodPost, "/api/v1/admin/rates/sources", strings.NewReader(body)))
 	request.Header.Set("Content-Type", "application/json")
@@ -356,6 +362,10 @@ func TestSetRateSourceRejectsUnknownCoinsUnmappedProvidersAndMalformedBodies(t *
 			http.StatusBadRequest, "invalid_request", false},
 		"trailing value": {&fakeRateStore{},
 			`{"code":"btc","provider":"gemini","enabled":true,"reason":"x"} []`,
+			http.StatusBadRequest, "invalid_request", false},
+		"no console audit event": {&fakeRateStore{},
+			`{"code":"btc","provider":"gemini","enabled":true,"reason":"x",` +
+				`"console_audit_event_id":"00000000-0000-0000-0000-000000000000"}`,
 			http.StatusBadRequest, "invalid_request", false},
 		"store unavailable": {nil,
 			`{"code":"btc","provider":"gemini","enabled":true,"reason":"x"}`,

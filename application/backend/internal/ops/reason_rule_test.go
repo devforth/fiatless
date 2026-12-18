@@ -259,7 +259,7 @@ func TestARefusalQuotesAtMostAHundredCharactersOfTheRequest(t *testing.T) {
 	_, outcome := ResolveCase(ctx, db, ResolveCaseRequest{CaseID: uuid.New(), Outcome: long, Code: "c",
 		Operator: "operator:console", Reason: "r"})
 	_, provider := SetCoinRateSources(ctx, db, SetCoinRateSourcesRequest{CoinID: uuid.New(),
-		RateSources: map[string]string{long: "X"}, Operator: "operator:console", Reason: "r"})
+		RateSources: map[string]string{long: "X"}, Operator: "operator:console", Reason: "r", ConsoleAuditEventID: uuid.New()})
 	for name, err := range map[string]error{"an unknown coin": coin, "a case outcome": outcome, "a rate provider": provider} {
 		if err == nil || !strings.Contains(err.Error(), `"`+long[:100]+`"`) || len(err.Error()) > 300 {
 			t.Errorf("%s: %.300v, want the value quoted to its first 100 characters", name, err)

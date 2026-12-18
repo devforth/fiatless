@@ -114,7 +114,7 @@ var (
 		// A merchant's (payoutReaders; an external_id names a payout alone, ck_withdrawals_kind_shape) and totals
 		// (kindTotals); the custody check reads the kept payout landings and settlement postings, a payout's alone.
 		"internal/repositories/external_api.go":    5,
-		"internal/repositories/payout_approval.go": 1,
+		"internal/repositories/payout_approval.go": 2,
 		"internal/server/metrics.go":               3,
 		"internal/server/metrics_approval.go":      3,
 		"internal/server/metrics_money.go":         8,
@@ -135,6 +135,8 @@ var (
 		{"internal/server/metrics_money.go", "stalledLanes"},
 		// The payout approval's limits and its alerts: a sweep or a gas top-up never counts.
 		{"internal/repositories/payout_approval.go", "payoutLimitWindowSQL"},
+		// The recent prices a payout of the coin was valued at: a merchant's payouts alone.
+		{"internal/repositories/payout_approval.go", "payoutPriceGuardSQL"},
 		{"internal/server/metrics_approval.go", "payoutApprovalMetricsSQL"},
 		{"internal/server/metrics_approval.go", "payoutApprovalsSQL"},
 		{"internal/server/metrics_approval.go", "payoutsAwaitingApprovalSQL"},

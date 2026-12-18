@@ -193,10 +193,10 @@ func TestAuthorizeAPIFailsClosedForUnclassifiedRoute(t *testing.T) {
 	assertStructuredAuthError(t, res, http.StatusInternalServerError, "internal_error", "policy-test")
 }
 
-func TestAuthorizeAPILeavesNonAPIRoutesPublicAndUnknownPathsUnchanged(t *testing.T) {
+func TestAuthorizeAPILeavesThePublicSetOpenAndUnknownPathsUnchanged(t *testing.T) {
 	verifier := testVerifier(t, "valid-secret", apiauth.ScopeLedgerRead)
 	router := routes.NewRouter(requestID, authorizeAPI(verifier))
-	router.HandleFunc("GET /static/example.txt", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	router.HandleFunc("GET /static/", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 
 	public := httptest.NewRecorder()
 	router.ServeHTTP(public, httptest.NewRequest(http.MethodGet, "/static/example.txt", nil))
@@ -208,6 +208,30 @@ func TestAuthorizeAPILeavesNonAPIRoutesPublicAndUnknownPathsUnchanged(t *testing
 	router.ServeHTTP(unknown, httptest.NewRequest(http.MethodGet, "/does-not-exist", nil))
 	if unknown.Code != http.StatusNotFound {
 		t.Fatalf("unknown status = %d, want 404", unknown.Code)
+	}
+}
+
+// A door mounted outside /api/v1, or a public path under another method or pattern, is refused like an unlisted route.
+func TestAuthorizeAPIFailsClosedForARouteOutsideThePolicyAndThePublicSet(t *testing.T) {
+	verifier := testVerifier(t, "valid-secret", apiauth.ScopeLedgerRead)
+	for _, pattern := range []string{"POST /admin/payouts/{id}/approve", "POST /v2/payouts", "GET /static/{file}",
+		"POST /livez", "GET /readyz/detail"} {
+		t.Run(pattern, func(t *testing.T) {
+			var called atomic.Int32
+			router := routes.NewRouter(requestID, authorizeAPI(verifier))
+			router.HandleFunc(pattern, func(http.ResponseWriter, *http.Request) { called.Add(1) })
+			method, path, _ := strings.Cut(strings.ReplaceAll(pattern, "{id}", "x"), " ")
+			request := httptest.NewRequest(method, strings.ReplaceAll(path, "{file}", "a.svg"), nil)
+			request.Header.Set("X-Request-ID", "outside-test")
+			res := httptest.NewRecorder()
+
+			router.ServeHTTP(res, request)
+
+			if called.Load() != 0 {
+				t.Fatalf("the handler ran with no key: %s", res.Body.String())
+			}
+			assertStructuredAuthError(t, res, http.StatusInternalServerError, "internal_error", "outside-test")
+		})
 	}
 }
 

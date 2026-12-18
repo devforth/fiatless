@@ -62,10 +62,13 @@ func canonicalNetwork(t *testing.T, db *gorm.DB, family networkFamily) (blockcha
 	t.Helper()
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	suffix := blockchainID.String()[:8]
-	coinCode = strings.ToLower(family.symbol) + "-" + suffix
 	testutil.MustExec(t, db, `
 		INSERT INTO coins (id, code, name, symbol)
-		VALUES (?, ?, ?, ?)`, coinID, coinCode, family.chain+" native", family.symbol)
+		VALUES (?, ?, ?, ?)`, coinID, strings.ToLower(family.symbol)+"-"+suffix, family.chain+" native", family.symbol)
+	// The coin a listed token goes under: never the native one, whose asset is active already.
+	coinCode = "token-" + suffix
+	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Listed token', 'TKN')`,
+		uuid.New(), coinCode)
 	testutil.MustExec(t, db, `
 		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
 		VALUES (?, ?, ?, ?, ?, true)`,
@@ -164,7 +167,19 @@ func (h *harness) newRequest(t *testing.T, method, path, body string) *http.Requ
 	return request.WithContext(ctx)
 }
 
+// As the console sends a listing or an enable: its audit row of the body first, named in the body.
 func (h *harness) do(t *testing.T, method, path, body string) (int, map[string]any) {
+	t.Helper()
+	parts := strings.Split(path, "/")
+	if method == http.MethodPost && len(parts) > 4 && parts[len(parts)-1] == "assets" {
+		body = testutil.ConsoleBoundBody(t, h.db, "admin_console.assets.admit", "blockchain", parts[4], body)
+	} else if method == http.MethodPost && len(parts) > 6 && parts[len(parts)-1] == "enable" {
+		body = testutil.ConsoleBoundBody(t, h.db, "admin_console.assets.enable", "chain_asset", parts[6], body)
+	}
+	return h.doBare(t, method, path, body)
+}
+
+func (h *harness) doBare(t *testing.T, method, path, body string) (int, map[string]any) {
 	t.Helper()
 	response := httptest.NewRecorder()
 	h.router.ServeHTTP(response, h.newRequest(t, method, path, body))
@@ -251,7 +266,7 @@ func (h *harness) audits(t *testing.T, action, targetID string) int64 {
 	var count int64
 	if err := h.db.Raw(`
 		SELECT count(*) FROM audit_events
-		 WHERE action = ? AND target_id = ? AND actor_id = 'operator:console'
+		 WHERE action = ? AND target_id = ? AND actor_id = 'owner@example.test' AND metadata->>'api_key' = 'operator:console'
 		   AND metadata->>'reason' = 'merchant requested USDT'`,
 		action, targetID).Scan(&count).Error; err != nil {
 		t.Fatal(err)
@@ -604,7 +619,7 @@ func TestEnableActivatesWithTheRequestedCapabilities(t *testing.T) {
 }
 
 func TestEnableRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
-	enableBody := `{"deposit":true,"verification_source":"tronscan","reason":"verified"}`
+	enableBody := `{"deposit":true,"withdraw":false,"verification_source":"tronscan","reason":"verified"}`
 
 	t.Run("never admitted", func(t *testing.T) {
 		h := newHarness(t, true)
@@ -693,6 +708,56 @@ func TestTheConsoleDoorsRefuseWhatTheAuditRuleRefuses(t *testing.T) {
 }
 
 // The error envelope's code and message; empty when the body is not one.
+// A token listed under a coin's code is that coin's money to a merchant: neither door takes a bare key, and a second
+// active asset of one coin on one network needs a person to say so.
+func TestListingTakesTheConsolesRowAndASecondAssetOfACoinIsConfirmed(t *testing.T) {
+	h := newHarness(t, true)
+	if status, body := h.doBare(t, http.MethodPost, h.admitPath(), h.admitBody(6)); status != http.StatusBadRequest ||
+		!strings.Contains(errorMessage(body), "console_audit_event_id") {
+		t.Fatalf("a bare listing = %d %v, want 400 naming the console's row", status, body)
+	}
+	first := h.admit(t)
+	const enableBody = `{"deposit":true,"withdraw":true,"verification_source":"tronscan","reason":"verified"}`
+	other := testutil.ConsoleBoundBody(t, h.db, "admin_console.assets.enable", "chain_asset", first,
+		strings.Replace(enableBody, `"withdraw":true`, `"withdraw":false`, 1))
+	for name, body := range map[string]string{
+		"no console row":            enableBody,
+		"a row of another decision": strings.Replace(other, `"withdraw":false`, `"withdraw":true`, 1),
+	} {
+		if status, refused := h.doBare(t, http.MethodPost, h.enablePath(first), body); status != http.StatusBadRequest {
+			t.Fatalf("%s = %d %v, want 400", name, status, refused)
+		}
+	}
+	if status, body := h.do(t, http.MethodPost, h.enablePath(first), enableBody); status != http.StatusOK {
+		t.Fatalf("enable the first = %d %v", status, body)
+	}
+
+	h.describer.description.Contract = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+	status, admitted := h.do(t, http.MethodPost, h.admitPath(), strings.Replace(h.admitBody(6), usdtNile,
+		h.describer.description.Contract, 1))
+	if status != http.StatusAccepted {
+		t.Fatalf("admit the second = %d %v", status, admitted)
+	}
+	second := admitted["asset_id"].(string)
+	status, refused := h.do(t, http.MethodPost, h.enablePath(second), enableBody)
+	if status != http.StatusConflict || errorCode(refused) != reasonCoinAlreadyActive ||
+		!strings.Contains(errorMessage(refused), first) {
+		t.Fatalf("a second active asset of the coin = %d %v, want 409 naming the first", status, refused)
+	}
+	if asset := h.asset(t, second); asset.State != "pending_validation" {
+		t.Fatalf("a refused enable moved the asset to %s", asset.State)
+	}
+	confirmed := strings.Replace(enableBody, `"reason"`, `"confirm_same_coin":true,"reason"`, 1)
+	if status, body := h.do(t, http.MethodPost, h.enablePath(second), confirmed); status != http.StatusOK {
+		t.Fatalf("the confirmed second = %d %v", status, body)
+	}
+	var beside bool
+	if err := h.db.Raw(`SELECT (after_state->>'beside_active_asset')::boolean FROM audit_events
+		WHERE action = 'chain_asset.enable' AND target_id = ?`, second).Scan(&beside).Error; err != nil || !beside {
+		t.Fatalf("the enable's audit row says beside an active asset = %v (%v)", beside, err)
+	}
+}
+
 func errorCode(body map[string]any) string {
 	detail, _ := body["error"].(map[string]any)
 	code, _ := detail["code"].(string)

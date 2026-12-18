@@ -11,6 +11,7 @@ import {
 import { accountsViewOf as accountsView, amplification, refuseBeyond, refuseIfLastAdministrator } from "../lockout.js";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 import { seedRoleGrants } from "../seedRoles.js";
+import { stepUpHook } from "../stepUp.js";
 
 export function setPermissionCatalog(catalog: CatalogSection[]): void {
   const column = (resource.columns ?? []).find((candidate) => candidate.name === "permissions");
@@ -142,14 +143,19 @@ const resource = {
         record,
         adminUser,
         adminforth,
+        extra,
       }: {
         record: any;
         adminUser: AdminUser;
         adminforth: IAdminForth;
+        extra?: any;
       }) => {
         const validated = validateGrants(adminforth, record.permissions, adminUser);
         if (!validated.ok) return validated;
         record.permissions = validated.permissions;
+
+        const confirmed = await stepUpHook({ adminforth, adminUser, extra }, `Create role ${record.name}`);
+        if (!confirmed.ok) return confirmed;
 
         const recorded = await guardWithAudit(auditSink(adminforth), {
           adminUser,
@@ -168,11 +174,13 @@ const resource = {
         updates,
         adminUser,
         adminforth,
+        extra,
       }: {
         oldRecord: any;
         updates: any;
         adminUser: AdminUser;
         adminforth: IAdminForth;
+        extra?: any;
       }) => {
         // Both sides: a role holding what you do not is not yours to change, or a delegate strips every stronger role.
         const standing = refuseBeyond(adminUser, grantsOf(oldRecord), `Editing role "${oldRecord.name}"`);
@@ -190,6 +198,9 @@ const resource = {
           if (refusal) return refusal;
         }
 
+        const confirmed = await stepUpHook({ adminforth, adminUser, extra }, `Change role ${oldRecord.name}`);
+        if (!confirmed.ok) return confirmed;
+
         return guardWithAudit(auditSink(adminforth), {
           adminUser,
           action: "admin_roles.edit",
@@ -206,10 +217,12 @@ const resource = {
         record,
         adminUser,
         adminforth,
+        extra,
       }: {
         record: any;
         adminUser: AdminUser;
         adminforth: IAdminForth;
+        extra?: any;
       }) => {
         // The ceiling: the role's own grants, and a deleted seeded role comes back on the next start holding its seed grants.
         const seed = seedRoleGrants(catalogInputFromConfig(adminforth.config as never)).find(
@@ -232,6 +245,9 @@ const resource = {
             error: `${holders.length === 5 ? "At least 5" : holders.length} account(s) hold "${record.name}". Move them to another role first.`,
           };
         }
+
+        const confirmed = await stepUpHook({ adminforth, adminUser, extra }, `Delete role ${record.name}`);
+        if (!confirmed.ok) return confirmed;
 
         return guardWithAudit(auditSink(adminforth), {
           adminUser,

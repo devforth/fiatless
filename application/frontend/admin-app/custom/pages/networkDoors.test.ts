@@ -159,6 +159,42 @@ test("The deposit and payout switches are drawn for an enabled token only with t
   ]);
 });
 
+test("Enabling a second active asset of one coin asks for a tick beside it, then posts the confirmation", async () => {
+  const token = "b5b50000-0000-4000-8000-0000000000a3";
+  const enable = `POST /networks/${NET}/assets/${token}/enable`;
+  const panel = await mountPage("components/AssetsPanel.vue", {
+    keys: ["custom:blockchains.configure"],
+    props: { networkId: NET, adminUser: { permissions: ["custom:blockchains.configure"] }, sweep: null },
+    routes: {
+      [`GET /networks/${NET}/assets`]: {
+        body: { data: [{ id: token, symbol: "USDT", standard: "trc20", state: "pending_validation" }] },
+      },
+      [enable]: refusal("coin_already_active", "another asset of this coin is active on the network"),
+    },
+  });
+  const submit = async () => {
+    await panel.find("form").trigger("submit");
+    await settle();
+  };
+  await button(panel, /^Enable/)!.trigger("click");
+  await settle();
+  const fields = panel.findAll('form input[type="text"]');
+  await fields[0].setValue("tronscan");
+  await fields[1].setValue("a second USDT contract");
+  assert.equal(panel.findAll('form input[type="checkbox"]').length, 2, "no tick before the door asks");
+  await submit();
+  const ticks = panel.findAll('form input[type="checkbox"]');
+  assert.equal(ticks.length, 3);
+  assert.ok(panel.find("form").text().includes("Beside the active USDT"));
+  await ticks[2].setValue(true);
+  await submit();
+  const body = { deposit: true, withdraw: false, verification_source: "tronscan", reason: "a second USDT contract" };
+  assert.deepEqual(posted(), [
+    { route: enable, body },
+    { route: enable, body: { ...body, confirm_same_coin: true } },
+  ]);
+});
+
 test("Count posts the reading it showed with the amount typed back, and only once that amount matches", async () => {
   const asset = {
     asset_id: "b5b50000-0000-4000-8000-0000000000a1",

@@ -13,7 +13,7 @@ import (
 
 const bearerChallenge = `Bearer realm="fiatless"`
 
-// A route missing from the policy table fails closed.
+// A route missing from the policy table and the public set fails closed.
 func authorizeAPI(verifier *apiauth.Verifier) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -25,11 +25,11 @@ func authorizeAPI(verifier *apiauth.Verifier) func(http.Handler) http.Handler {
 
 			scopes, protected := requiredScopes(r.Method, pathTemplate)
 			if !protected {
-				if !strings.HasPrefix(r.URL.Path, "/api/v1") {
+				if publicRoutePatterns[r.Pattern] {
 					next.ServeHTTP(w, r)
 					return
 				}
-				applog.L().Error("registered API route has no authorization policy",
+				applog.L().Error("registered route has no authorization policy",
 					slog.String("request_id", reqctx.RequestID(r.Context())),
 					slog.String("method", r.Method),
 					slog.String("path_template", pathTemplate),

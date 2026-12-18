@@ -1344,8 +1344,11 @@ with the limit in `approval_reason` until an operator approves or
 rejects it. `manual` holds every payout. Nothing is refused for a
 limit. The limits count the payouts that went out without approval:
 one destination address's USD over the last 24 hours, and the
-install's USD and count over the last hour and since 00:00 UTC. A sweep
-or a gas top-up never counts.
+install's USD and count over the last hour and the last 24 hours. A sweep
+or a gas top-up never counts. `auto` also holds a payout whose coin's
+price sources were set in the last 24 hours, and one whose fresh rate
+is more than 25% below the highest rate the coin's payouts of a dollar
+or more were valued at in the last 24 hours.
 
 `defaults` is `true` until an operator first saves the settings. With
 `rates_enabled` `false` no USD rate is collected, so `auto` holds every
@@ -1369,12 +1372,12 @@ curl -sS "$FIATLESS_URL/api/v1/admin/payout-approval" \
 
 | Field | Type | Note |
 |---|---|---|
-| `mode` | enum | `off` queues every payout; `auto` holds one over a limit or with no fresh USD rate; `manual` holds every payout. One of `off`, `auto`, `manual`. |
+| `mode` | enum | `off` queues every payout; `auto` holds one over a limit, with no fresh USD rate, of a coin whose price sources changed in the last 24 hours, or at a rate more than 25% below the coin's recent payouts; `manual` holds every payout. One of `off`, `auto`, `manual`. |
 | `destination_24h_usd` | string | The most one destination address receives without approval over the last 24 hours, in USD. |
 | `install_hour_usd` | string | The most the install pays out without approval over the last hour, in USD. |
-| `install_day_usd` | string | The most the install pays out without approval since 00:00 UTC, in USD. |
+| `install_day_usd` | string | The most the install pays out without approval over the last 24 hours, in USD. |
 | `install_hour_payouts` | integer | The most payouts the install starts without approval over the last hour. |
-| `install_day_payouts` | integer | The most payouts the install starts without approval since 00:00 UTC. |
+| `install_day_payouts` | integer | The most payouts the install starts without approval over the last 24 hours. |
 | `defaults` | boolean | Nobody has saved the settings yet, so the shipped mode and limits stand. |
 | `rates_enabled` | boolean | Whether the install collects USD rates (RATES_ENABLED); without them `auto` holds every payout. |
 | `by` | string or null | The person who last saved the settings; null while the shipped ones stand. |
@@ -1414,7 +1417,7 @@ event sets the settings once.
 
 | Field | Type | Note |
 |---|---|---|
-| `mode` | enum | Required. `off` queues every payout; `auto` holds one over a limit or with no fresh USD rate; `manual` holds every payout. One of `off`, `auto`, `manual`. |
+| `mode` | enum | Required. `off` queues every payout; `auto` holds one over a limit, with no fresh USD rate, of a coin whose price sources changed in the last 24 hours, or at a rate more than 25% below the coin's recent payouts; `manual` holds every payout. One of `off`, `auto`, `manual`. |
 | `destination_24h_usd` | string | Required. USD above 0 and below 10^15, in cents at most. |
 | `install_hour_usd` | string | Required. |
 | `install_day_usd` | string | Required. |
@@ -1455,12 +1458,12 @@ JSON
 
 | Field | Type | Note |
 |---|---|---|
-| `mode` | enum | `off` queues every payout; `auto` holds one over a limit or with no fresh USD rate; `manual` holds every payout. One of `off`, `auto`, `manual`. |
+| `mode` | enum | `off` queues every payout; `auto` holds one over a limit, with no fresh USD rate, of a coin whose price sources changed in the last 24 hours, or at a rate more than 25% below the coin's recent payouts; `manual` holds every payout. One of `off`, `auto`, `manual`. |
 | `destination_24h_usd` | string | The most one destination address receives without approval over the last 24 hours, in USD. |
 | `install_hour_usd` | string | The most the install pays out without approval over the last hour, in USD. |
-| `install_day_usd` | string | The most the install pays out without approval since 00:00 UTC, in USD. |
+| `install_day_usd` | string | The most the install pays out without approval over the last 24 hours, in USD. |
 | `install_hour_payouts` | integer | The most payouts the install starts without approval over the last hour. |
-| `install_day_payouts` | integer | The most payouts the install starts without approval since 00:00 UTC. |
+| `install_day_payouts` | integer | The most payouts the install starts without approval over the last 24 hours. |
 | `defaults` | boolean | Nobody has saved the settings yet, so the shipped mode and limits stand. |
 | `rates_enabled` | boolean | Whether the install collects USD rates (RATES_ENABLED); without them `auto` holds every payout. |
 | `by` | string or null | The person who last saved the settings; null while the shipped ones stand. |
@@ -2558,6 +2561,7 @@ Refused with `409` when the network already needs that count.
 |---|---|---|
 | `required_confirmation_count` | integer | Required. |
 | `change_reason` | string | Required. Why; stored with the policy and its audit event. |
+| `console_audit_event_id` | uuid | Required. The audit event the console recorded for the person, before the call. It must record this very request, be from the last five minutes and not yet be used, or the call answers `400` and changes nothing; the change's audit event names that person. |
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/networks/$NETWORK_ID/confirmation-policy" \
@@ -2565,7 +2569,8 @@ curl -sS "$FIATLESS_URL/api/v1/networks/$NETWORK_ID/confirmation-policy" \
   --json @- <<JSON
 {
   "required_confirmation_count": 1,
-  "change_reason": "$CHANGE_REASON"
+  "change_reason": "$CHANGE_REASON",
+  "console_audit_event_id": "$CONSOLE_AUDIT_EVENT_ID"
 }
 JSON
 ```
@@ -2654,6 +2659,7 @@ was written first.
 | `normal_fee_multiplier_bps` | integer | Optional. Basis points; 10000 is 1x. |
 | `fast_fee_multiplier_bps` | integer | Optional. Basis points; 10000 is 1x. |
 | `change_reason` | string | Required. Why; stored with the revision and its audit event. |
+| `console_audit_event_id` | uuid | Required. The audit event the console recorded for the person, before the call. It must record this very request, be from the last five minutes and not yet be used, or the call answers `400` and changes nothing; the change's audit event names that person. |
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/networks/$NETWORK_ID/fee-policy" \
@@ -2663,7 +2669,8 @@ curl -sS "$FIATLESS_URL/api/v1/networks/$NETWORK_ID/fee-policy" \
   "maximum_gas_limit": 1,
   "maximum_fee_per_gas_atomic": "50000000000",
   "maximum_total_fee_atomic": "50000000000",
-  "change_reason": "$CHANGE_REASON"
+  "change_reason": "$CHANGE_REASON",
+  "console_audit_event_id": "$CONSOLE_AUDIT_EVENT_ID"
 }
 JSON
 ```
@@ -2822,6 +2829,7 @@ admissions on the network won every attempt (`allowlist_raced`).
 | `coin` | string | Required. The `code` of the coin the token is. |
 | `decimals` | integer | Required. The decimals the person expects; the chain's must match. |
 | `reason` | string | Required. Why; stored with the audit event. |
+| `console_audit_event_id` | uuid | Required. The audit event the console recorded for the person, before the call. It must record this very request, be from the last five minutes and not yet be used, or the call answers `400` and changes nothing; the change's audit event names that person. |
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/networks/$NETWORK_ID/assets" \
@@ -2831,7 +2839,8 @@ curl -sS "$FIATLESS_URL/api/v1/networks/$NETWORK_ID/assets" \
   "contract": "$CONTRACT",
   "coin": "$COIN",
   "decimals": 0,
-  "reason": "$REASON"
+  "reason": "$REASON",
+  "console_audit_event_id": "$CONSOLE_AUDIT_EVENT_ID"
 }
 JSON
 ```
@@ -2886,8 +2895,10 @@ the check was made at.
 
 Refused with `409` when the token is enabled already
 (`already_active`), is not waiting to be enabled
-(`asset_not_pending`), or the network has no usable checkpoint yet
-(`checkpoint_unusable`).
+(`asset_not_pending`), the network has no usable checkpoint yet
+(`checkpoint_unusable`), or another asset of the token's coin is
+active on the network and `confirm_same_coin` is not `true`
+(`coin_already_active`).
 
 <p class="fl-label">Path</p>
 
@@ -2904,6 +2915,8 @@ Refused with `409` when the token is enabled already
 | `withdraw` | boolean | Optional. Turn on payouts. |
 | `verification_source` | string | Required. Where a person checked the contract, such as the issuer's page. |
 | `reason` | string | Required. Why; stored with the audit event. |
+| `confirm_same_coin` | boolean | Optional. `true` turns the token on beside another active asset of its coin on the network; without it that answers `409` (`coin_already_active`). |
+| `console_audit_event_id` | uuid | Required. The audit event the console recorded for the person, before the call. It must record this very request, be from the last five minutes and not yet be used, or the call answers `400` and changes nothing; the change's audit event names that person. |
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/networks/$NETWORK_ID/assets/$ASSET_ID/enable" \
@@ -2911,7 +2924,8 @@ curl -sS "$FIATLESS_URL/api/v1/networks/$NETWORK_ID/assets/$ASSET_ID/enable" \
   --json @- <<JSON
 {
   "verification_source": "$VERIFICATION_SOURCE",
-  "reason": "$REASON"
+  "reason": "$REASON",
+  "console_audit_event_id": "$CONSOLE_AUDIT_EVENT_ID"
 }
 JSON
 ```
@@ -2961,6 +2975,11 @@ Creates a coin, with an audit event, exactly as a seed would: its `id`
 comes from its `code`. Each `rate_sources` entry maps a rate provider
 to that provider's instrument for the coin.
 
+A price source decides what a payout counts against the limits, so a
+person creates a coin: `console_audit_event_id` names the console's
+audit event, which must record this body as sent, be from the last
+five minutes and not yet be used, or the call answers `400`.
+
 Refused with `409` when a coin with that `code` exists.
 
 <p class="fl-label">Body</p>
@@ -2972,6 +2991,7 @@ Refused with `409` when a coin with that `code` exists.
 | `symbol` | string | Required. Trimmed. Control, format, line separator and replacement (U+FFFD) characters are refused. |
 | `logo_url` | string | Optional. Empty, or `/static/<name>.svg` or `.png`. |
 | `rate_sources` | object | Optional. Each rate provider's instrument for the coin, by provider, such as `XXBTZUSD` for `kraken`. |
+| `console_audit_event_id` | uuid | Required. The audit event the console recorded for the person, before the call. |
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/coins" \
@@ -2980,7 +3000,8 @@ curl -sS "$FIATLESS_URL/api/v1/coins" \
 {
   "code": "$CODE",
   "name": "$NAME",
-  "symbol": "$SYMBOL"
+  "symbol": "$SYMBOL",
+  "console_audit_event_id": "$CONSOLE_AUDIT_EVENT_ID"
 }
 JSON
 ```
@@ -3028,6 +3049,12 @@ naming the mapping before and after: each entry maps a rate provider
 to that provider's instrument for the coin. A provider left out or
 sent empty has no source. Nothing else on the coin changes. The
 collector asks the new instruments at its next poll, with no restart.
+Under `auto` the coin's payouts wait for approval for 24 hours after.
+
+The audit event names the person the console's audit event names
+(`console_audit_event_id`), which must record this coin and exactly
+this `rate_sources` and `reason`, be from the last five minutes and not
+yet be used, or the call answers `400` and changes nothing.
 
 Refused with `400` for a provider the install does not collect from or
 an instrument in another venue's spelling, and with `409` when another
@@ -3046,6 +3073,7 @@ that provider.
 |---|---|---|
 | `rate_sources` | object | Required. The coin's whole mapping, by provider: `kraken`, `bitfinex`, `bitstamp`, `gemini` or `btse`. An empty instrument removes that provider. |
 | `reason` | string | Required. Why the sources change, kept in the audit event. |
+| `console_audit_event_id` | uuid | Required. The audit event the console recorded for the person, before the call. |
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/coins/$COIN_ID/rate-sources" \
@@ -3057,7 +3085,8 @@ curl -sS "$FIATLESS_URL/api/v1/coins/$COIN_ID/rate-sources" \
     "bitstamp": "btcusd",
     "gemini": ""
   },
-  "reason": "$REASON"
+  "reason": "$REASON",
+  "console_audit_event_id": "$CONSOLE_AUDIT_EVENT_ID"
 }
 JSON
 ```
@@ -3390,7 +3419,10 @@ evidence, and a manual suspension records the operator's `reason`
 instead of numbers nobody observed.
 
 `reason` is required in both directions and is stored as written. The
-change is attributed to the calling API key, never to `collector`.
+pair's `by` names the calling API key, never `collector`; the audit
+event names the person the console's audit event names, which must
+record this very switch, be from the last five minutes and not yet be
+used, or the call answers `400` and changes nothing.
 
 An unknown `code` (compared without regard to case), or a `provider`
 that is not one of the five, answers `400` with `error.field`; a
@@ -3404,6 +3436,7 @@ that is not one of the five, answers `400` with `error.field`; a
 | `provider` | enum | Required. One of `kraken`, `bitfinex`, `bitstamp`, `gemini`, `btse`. |
 | `enabled` | boolean | Required. |
 | `reason` | string | Required. Why the state is being changed. Required in both directions; stored as written. |
+| `console_audit_event_id` | uuid | Required. The audit event the console recorded for the person, before the call. |
 
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/admin/rates/sources" \
@@ -3413,7 +3446,8 @@ curl -sS "$FIATLESS_URL/api/v1/admin/rates/sources" \
   "code": "btc",
   "provider": "kraken",
   "enabled": false,
-  "reason": "$REASON"
+  "reason": "$REASON",
+  "console_audit_event_id": "$CONSOLE_AUDIT_EVENT_ID"
 }
 JSON
 ```
