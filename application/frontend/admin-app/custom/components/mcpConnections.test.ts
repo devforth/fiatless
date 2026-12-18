@@ -45,6 +45,8 @@ test("without custom:mcp.full the page offers no full access, and a full connect
   assert.ok(!warned(view.text()));
   assert.ok(view.text().includes(URL));
   assert.ok(view.text().includes(`claude mcp add --transport http fiatless ${URL}`));
+  // Claude Desktop and Claude on the web reach the console from Anthropic's servers (operate/connect/ai-clients.md).
+  assert.ok(!view.text().includes("Claude Desktop"), "the page gives steps for a client the docs say not to connect");
 });
 
 test("a new auth secret is asked for read-only, and shown once", async () => {

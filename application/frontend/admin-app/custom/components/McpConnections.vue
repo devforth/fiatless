@@ -28,8 +28,6 @@
           </span>
           <p class="m-0 s-muted">Then run /mcp in Claude Code and sign in.</p>
         </dd>
-        <dt class="s-muted">Claude Desktop</dt>
-        <dd class="m-0">Settings, Connectors, Add custom connector: paste the server URL, then sign in.</dd>
         <dt class="s-muted">Other clients</dt>
         <dd class="m-0">
           <button type="button" class="s-btn" aria-haspopup="dialog" @click="openSecret">Create an auth secret…</button>
