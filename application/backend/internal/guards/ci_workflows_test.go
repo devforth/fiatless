@@ -193,7 +193,8 @@ func TestEveryBackendShardRunsUnderItsOwnName(t *testing.T) {
 	}
 }
 
-// The linter and promtool run from their images, by digest and with no network, and gate their jobs.
+// The linters and promtool run from their images, by digest and with no network, and gate their jobs; actionlint
+// reads every workflow from the checkout's root.
 func TestCIRunsItsToolImagesPinnedAndOffline(t *testing.T) {
 	steps := ranSteps(readWorkflow(t, "ci.yml"))
 	for _, tool := range []struct {
@@ -201,6 +202,7 @@ func TestCIRunsItsToolImagesPinnedAndOffline(t *testing.T) {
 		commands   []string
 	}{
 		{"backend-lint", "golangci/golangci-lint", []string{"golangci-lint run ./..."}},
+		{"workflow-lint", "rhysd/actionlint", []string{`-v "$GITHUB_WORKSPACE:/repo:ro" -w /repo "$ACTIONLINT_IMAGE"`}},
 		{"release-contract", "prom/prometheus", []string{"promtool check rules application/deploy/alert-rules.yml",
 			"promtool test rules application/deploy/alert-rules.test.yml"}},
 	} {

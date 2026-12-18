@@ -90,6 +90,22 @@ jobs:
             -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE:ro" -w "$PWD" -v "$(go env GOROOT):/usr/local/go:ro" \
             -v "$(go env GOMODCACHE):/go/pkg/mod:ro" "$GOLANGCI_LINT_IMAGE" golangci-lint run ./...
 
+  # actionlint, with the shellcheck its image ships, over every workflow: from its image, by digest, with no network.
+  workflow-lint:
+    name: Workflow lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Lint the workflows
+        env:
+          ACTIONLINT_IMAGE: ${{ vars.ACTIONLINT_IMAGE || 'rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667' }}
+        run: docker run --rm --network none -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo "$ACTIONLINT_IMAGE" -color
+
   # What a checkout without Docker runs: under -short every test that needs PostgreSQL skips. Docker is stopped first,
   # so a test that still starts a container fails here instead of passing on the runner's daemon.
   backend-short:

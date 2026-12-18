@@ -318,6 +318,83 @@ func TestATransferStormHalvesTheRangeThroughTheJSONRPCClient(t *testing.T) {
 	}
 }
 
+// A JSON-RPC node that answers whatever it was given: its logs whole, and one hash for any block.
+type answeredLogs struct {
+	logs []jsonrpc.Log
+	hash string
+}
+
+func (a answeredLogs) Head(context.Context) (uint64, error) { return 8, nil }
+
+func (a answeredLogs) Logs(context.Context, uint64, uint64, []string, string) ([]jsonrpc.Log, error) {
+	return a.logs, nil
+}
+
+func (a answeredLogs) BlockHash(context.Context, uint64) (string, error) { return a.hash, nil }
+
+// A log or a range end the blocks read do not hold is named by what the check compared, as parsed: a provider's field
+// may hold any text, such as its error page echoing the request's URL and the key in it.
+func TestALogTheBlocksDoNotHoldIsNamedByWhatTheCheckComparedAlone(t *testing.T) {
+	page := "Cannot POST /jsonrpc/SECRETKEY " + strings.Repeat("x", 1<<20)
+	ours, other := hex.EncodeToString(rawHash(8)), hex.EncodeToString(rawHash(0x88))
+	info, paid := tokenPayment(0x31, 7, 7)
+	for _, test := range []struct {
+		name, hash, named string
+		log               func(*jsonrpc.Log) // nil: the answer holds no log
+	}{
+		{"the blocks hold the log", "0x" + ours, "", func(*jsonrpc.Log) {}},
+		{"a page for its block number", "0x" + ours, "a log with an unreadable block number, block hash or transaction id",
+			func(log *jsonrpc.Log) { log.BlockNumber = page }},
+		{"a page for its block hash", "0x" + ours, "a log with an unreadable block number, block hash or transaction id",
+			func(log *jsonrpc.Log) { log.BlockHash = page }},
+		{"a page for its transaction", "0x" + ours, "a log with an unreadable block number, block hash or transaction id",
+			func(log *jsonrpc.Log) { log.TransactionHash = page }},
+		{"a removed log", "0x" + ours, "holds a removed log:", func(log *jsonrpc.Log) { log.Removed = true }},
+		{"a block past the range", "0x" + ours, "holds a log of block 9:", func(log *jsonrpc.Log) { log.BlockNumber = "0x9" }},
+		{"a token not asked for", "0x" + ours, "holds a log of a token it was not asked for:", func(log *jsonrpc.Log) {
+			log.Address = "0x" + hex.EncodeToString(rawAddress(router)[1:])
+		}},
+		{"another fork's block", "0x" + ours, "holds a log of block 7 " + other + ", which the blocks read hold as " +
+			hex.EncodeToString(rawHash(7)) + ":", func(log *jsonrpc.Log) { log.BlockHash = "0x" + other }},
+		{"a transaction the block does not list", "0x" + ours, "holds a log of transaction " +
+			hex.EncodeToString(rawHash(0x32)) + ", which block 7 does not list:",
+			func(log *jsonrpc.Log) { log.TransactionHash = "0x" + hex.EncodeToString(rawHash(0x32)) }},
+		{"a page for the range end's hash", page, "holds block 8 as an unreadable hash, and the blocks read hold " + ours,
+			nil},
+		{"another fork at the range's end", "0x" + other, "holds block 8 as " + other + ", and the blocks read hold " + ours,
+			nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			rpc := &fakeRanges{reserved: map[string]bool{}, fakeTronRPC: &fakeTronRPC{
+				blocks: map[int64]*api.BlockExtention{
+					7: testBlock(7, 7, 6, contractCall(t, 0x31, payer, router, 0, true)), 8: testBlock(8, 8, 7),
+				},
+				infos: map[int64][]*core.TransactionInfo{7: {info}},
+			}}
+			answered := answeredLogs{hash: test.hash}
+			if test.log != nil {
+				log := paid
+				test.log(&log)
+				answered.logs = []jsonrpc.Log{log}
+			}
+			source := logsSource(t, rpc, &javaTronLogs{}, 8)
+			source.cheap.Logs = answered
+			envelope, err := source.Block(context.Background(), 7)
+			if test.named == "" {
+				if err != nil || !creditsCustomer(t, envelope) {
+					t.Fatalf("block 7 read as %v, want the customer's deposit", err)
+				}
+				return
+			}
+			if refusedAs(err) != NodeLogsUnmatched || !strings.Contains(err.Error(), test.named) ||
+				strings.Contains(err.Error(), "SECRETKEY") || len(err.Error()) > 512 {
+				t.Fatalf("block 7 read as %q, %.600v; want %s naming %q and no word of the provider's", refusedAs(err),
+					err, NodeLogsUnmatched, test.named)
+			}
+		})
+	}
+}
+
 // Past the last block a logs answer names, the node's own block at the range's end proves the range. Unread, the range
 // waits named: null, java-tron's answer from a pool's node behind, as logs_behind, and a provider that refuses the
 // method as logs_unmatched, its words kept.

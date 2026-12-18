@@ -1,6 +1,7 @@
 package tron
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -290,21 +291,31 @@ func (s *RPCSource) cheapLogs(
 		number, numberErr := log.Number()
 		blockHash, hashErr := chainhash.Block(chainhash.Tron, log.BlockHash)
 		txID, txErr := chainhash.Transaction(chainhash.Tron, log.TransactionHash)
-		matched := numberErr == nil && hashErr == nil && txErr == nil && !log.Removed &&
-			number >= from && number <= last && asked[strings.ToLower(log.Address)]
-		// A log counts only with the hash of the block read at its number, and in a transaction that block lists.
-		if matched {
-			offset := number - from
-			matched = blockHash == headers[offset].Hash && listed[offset][txID]
+		// A log counts only with the hash of the block read at its number, and in a transaction that block lists. A
+		// refusal names the check that failed, never a field's text: a provider's page may carry the node's key.
+		var unmatched string
+		switch {
+		case numberErr != nil || hashErr != nil || txErr != nil:
+			unmatched = "a log with an unreadable block number, block hash or transaction id"
+		case log.Removed:
+			unmatched = "a removed log"
+		case number < from || number > last:
+			unmatched = fmt.Sprintf("a log of block %d", number)
+		case !asked[strings.ToLower(log.Address)]:
+			unmatched = "a log of a token it was not asked for"
+		case blockHash != headers[number-from].Hash:
+			unmatched = fmt.Sprintf("a log of block %d %s, which the blocks read hold as %s", number, blockHash,
+				headers[number-from].Hash)
+		case !listed[number-from][txID]:
+			unmatched = fmt.Sprintf("a log of transaction %s, which block %d does not list", txID, number)
 		}
-		if !matched {
+		if unmatched != "" {
 			return nil, 0, 0, &scan.ReadFailure{Reason: NodeLogsUnmatched, Err: fmt.Errorf("the Tron JSON-RPC answer "+
-				"for blocks [%d, %d] holds a log of transaction %q in block %q %q that the blocks read do not hold: "+
-				"the logs and the blocks came from different forks or nodes; the scanner reads them again",
-				from, last, log.TransactionHash, log.BlockNumber, log.BlockHash)}
+				"for blocks [%d, %d] holds %s: the logs and the blocks came from different forks or nodes; the "+
+				"scanner reads them again", from, last, unmatched)}
 		}
 		byTransaction[txID] = append(byTransaction[txID], log)
-		reach = max(reach, int64(number)) //nolint:gosec // G115: matched held it within the range
+		reach = max(reach, int64(number)) //nolint:gosec // G115: the check held it within the range
 	}
 	// Logs prove only the blocks they name: past them, the node must hold the block read at the range's end.
 	if reach < int64(last) { //nolint:gosec // G115: cheapRange kept the range within int64
@@ -321,9 +332,9 @@ func (s *RPCSource) cheapLogs(
 		}
 		if held, err := chainhash.Block(chainhash.Tron, named); err != nil || held != headers[last-from].Hash {
 			return nil, 0, 0, &scan.ReadFailure{Reason: NodeLogsUnmatched, Err: fmt.Errorf("the Tron JSON-RPC node "+
-				"holds block %d as %.80q, and the blocks read hold %s: it is on another fork, or %s names another "+
-				"network's node; the scanner reads the range again", last, named, headers[last-from].Hash,
-				s.cheap.LogsSetting)}
+				"holds block %d as %s, and the blocks read hold %s: it is on another fork, or %s names another "+
+				"network's node; the scanner reads the range again", last, cmp.Or(held, "an unreadable hash"),
+				headers[last-from].Hash, s.cheap.LogsSetting)}
 		}
 	}
 	return byTransaction, reach, last, nil
