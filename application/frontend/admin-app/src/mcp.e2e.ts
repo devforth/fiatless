@@ -368,7 +368,11 @@ const mcpPriced = (await full.call("create_record", {
   resourceId: "coins",
   record: { code: "mcp_priced", name: "MCP priced", symbol: "MCPP", rate_sources: { bitstamp: "mcpusd" } },
 })) as Record<string, any>;
-assert.match(JSON.stringify(mcpPriced.refused), STEP_UP_ASKED, `the full connection's priced coin: ${JSON.stringify(mcpPriced)}`);
+assert.match(
+  JSON.stringify(mcpPriced.refused),
+  STEP_UP_ASKED,
+  `the full connection's priced coin: ${JSON.stringify(mcpPriced)}`,
+);
 const probes = await sql.query(
   `SELECT count(*)::int AS n FROM public.admin_roles WHERE name = 'mcp_probe'
    UNION ALL SELECT count(*)::int FROM public.admin_users WHERE email LIKE '%attacker%'

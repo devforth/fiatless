@@ -2347,13 +2347,22 @@ test("a money change takes a fresh second-factor code once, and the same browser
   // A public address: the plugin keys its window to the client's, and names none for a private one.
   const browser = { "x-forwarded-for": "8.8.8.8", "user-agent": "browser-a", "accept-language": "en" };
   const cookiesOfJar = () => [...jar].map(([key, value]) => ({ key, value }));
+  // As a door asks it: inside a request a trusted proxy on this host forwarded, so its address header counts.
   const ask = async (headers: Record<string, string>, cookies = cookiesOfJar()) => {
     const set: string[] = [];
-    const refusal = await stepUpRefusal(admin, adminUser, {
-      headers: { ...browser, ...headers },
-      cookies,
-      response: { setHeader: (name, value) => void (name.toLowerCase() === "set-cookie" && set.push(value)) },
-    });
+    const request = { headers: { ...browser, ...headers }, socket: { remoteAddress: "127.0.0.1" } };
+    const refusal = await new Promise<string | null>((resolve, reject) =>
+      auditSources(undefined, trustedProxiesOf({}))(
+        request as never,
+        { setHeader() {} } as never,
+        () =>
+          void stepUpRefusal(admin, adminUser, {
+            headers: request.headers,
+            cookies,
+            response: { setHeader: (name, value) => void (name.toLowerCase() === "set-cookie" && set.push(value)) },
+          }).then(resolve, reject),
+      ),
+    );
     return { refusal, set };
   };
   const code = (value: string) => ({ "x-step-up": JSON.stringify({ mode: "totp", result: value }) });
