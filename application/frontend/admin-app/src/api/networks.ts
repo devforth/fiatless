@@ -84,32 +84,50 @@ const TREASURY_SQL = `
    WHERE m.blockchain_id = $1
 `;
 
-// A network's confirmed payments in (by block time) and confirmed payouts out (by completion) per UTC day and asset,
-// from day $2 to day $3; a day with neither is absent. Exact sums as text; assets by their coin.
+// A network's confirmed payments in and confirmed payouts out per UTC day and asset, from day $2 to day $3, each by
+// the time its list filters on (a payment's block time, a payout's creation), so a day's bar counts what its list
+// shows; a day with neither is absent. Exact sums as text; assets by their coin. Dollars are each one's own rate as it
+// confirmed, summed over those that have one; the rest are counted unpriced.
 export const FLOW_SQL = `
   SELECT moved.day::text AS day,
          moved.chain_asset_id,
          asset.symbol,
          COALESCE(sum(moved.amount) FILTER (WHERE moved.came_in), 0)::text AS in_amount,
          count(*) FILTER (WHERE moved.came_in)::int AS payments,
+         COALESCE(sum(moved.amount * rate.usd_rate) FILTER (WHERE moved.came_in), 0)::text AS in_usd,
+         count(*) FILTER (WHERE moved.came_in AND rate.usd_rate IS NULL)::int AS payments_unpriced,
          COALESCE(sum(moved.amount) FILTER (WHERE NOT moved.came_in), 0)::text AS out_amount,
-         count(*) FILTER (WHERE NOT moved.came_in)::int AS payouts
+         count(*) FILTER (WHERE NOT moved.came_in)::int AS payouts,
+         COALESCE(sum(moved.amount * rate.usd_rate) FILTER (WHERE NOT moved.came_in), 0)::text AS out_usd,
+         count(*) FILTER (WHERE NOT moved.came_in AND rate.usd_rate IS NULL)::int AS payouts_unpriced
     FROM (
-      SELECT (payment.event_time AT TIME ZONE 'UTC')::date AS day, payment.chain_asset_id, payment.amount, true AS came_in
+      SELECT (payment.event_time AT TIME ZONE 'UTC')::date AS day, payment.chain_asset_id, payment.chain_transaction_id,
+             payment.amount, true AS came_in
         FROM public.customer_payments AS payment
        WHERE payment.blockchain_id = $1::uuid AND payment.state = 'confirmed'
          AND payment.event_time >= $2::date::timestamp AT TIME ZONE 'UTC'
          AND payment.event_time < ($3::date + 1)::timestamp AT TIME ZONE 'UTC'
       UNION ALL
-      SELECT (payout.completed_at AT TIME ZONE 'UTC')::date, payout.chain_asset_id, payout.amount, false
+      SELECT (payout.created_at AT TIME ZONE 'UTC')::date, payout.chain_asset_id, payout.chain_transaction_id,
+             payout.amount, false
         FROM public.withdrawals AS payout
        WHERE payout.blockchain_id = $1::uuid AND payout.kind = 'payout' AND payout.status = 'confirmed'
-         AND payout.completed_at >= $2::date::timestamp AT TIME ZONE 'UTC'
-         AND payout.completed_at < ($3::date + 1)::timestamp AT TIME ZONE 'UTC'
+         AND payout.created_at >= $2::date::timestamp AT TIME ZONE 'UTC'
+         AND payout.created_at < ($3::date + 1)::timestamp AT TIME ZONE 'UTC'
     ) AS moved
     JOIN public.chain_asset_symbols AS asset ON asset.chain_asset_id = moved.chain_asset_id
+    LEFT JOIN public.transaction_usd_rates AS rate
+      ON rate.chain_transaction_id = moved.chain_transaction_id AND rate.chain_asset_id = moved.chain_asset_id
    GROUP BY moved.day, moved.chain_asset_id, asset.symbol
    ORDER BY moved.day, asset.symbol, moved.chain_asset_id
+`;
+
+// Each network's treasury wallet: the Transactions list's treasury scope reads their movements.
+export const TREASURY_WALLETS_SQL = `
+  SELECT meta.blockchain_id AS network_id, treasury.id AS wallet_id
+    FROM public.wallet_meta AS meta
+    JOIN public.wallets AS treasury ON treasury.meta_id = meta.id AND treasury.derivation_index = 0
+   ORDER BY meta.blockchain_id
 `;
 
 export const FLOW_DAYS = { fallback: 30, most: 90 } as const;
@@ -203,6 +221,20 @@ export function initNetworksApi(app: express.Application, admin: AdminForth) {
         res.json({ from, to, flow: rows });
       } catch (error: unknown) {
         unavailable(res, "Money in and out", error);
+      }
+    },
+  });
+
+  route(app, admin, {
+    method: "get",
+    path: "/treasury-wallets",
+    key: "wallet_transactions:list",
+    handle: async ({ res }) => {
+      try {
+        const { rows } = await client().query(TREASURY_WALLETS_SQL);
+        res.json({ wallets: rows });
+      } catch (error: unknown) {
+        unavailable(res, "The treasury wallets", error);
       }
     },
   });

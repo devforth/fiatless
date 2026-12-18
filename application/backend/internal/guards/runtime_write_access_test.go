@@ -133,7 +133,7 @@ var runtimeWithheld = map[string]map[string]string{
 		// The door and a built-in network's first start write the next revision; none changes.
 		"evm_fee_policies":               "a fee policy revision is immutable; the next one replaces it",
 		"chain_signer_binding_revisions": "a re-bind's record is append-only; the door function inserts it",
-		"transaction_usd_rates":          "each confirmation deletes the rates it found and inserts its own; nothing edits one",
+		"transaction_usd_rates":          "each confirmation replaces its rates, a late fill adds only a missing one; nothing edits one",
 		"retired_payout_references":      "a removed payout's reference stays taken; the start-over function inserts it",
 		"withdrawal_refund_codes":        "the refunded codes ship with the schema",
 		// Nothing resolved a conflict; the row is the evidence a halt points to.
@@ -165,7 +165,7 @@ func deleteWithheld() map[string]string {
 		"bitcoin_utxo_ingestion_cursors", "bitcoin_utxo_reservations", "bitcoin_utxos",
 		"deposit_balance_read_failures", "deposit_balance_readings", "deposit_gap_incidents",
 		"evm_nonce_consumption_proofs", "evm_nonce_gap_fills", "evm_nonce_proof_retirements",
-		"market_rate_observations", "market_rate_provider_polls", "market_rate_source_states",
+		"market_rate_daily", "market_rate_observations", "market_rate_provider_polls", "market_rate_source_states",
 		"signed_transaction_intents", "task_health",
 		"treasury_counts", "treasury_custody",
 		"treasury_funding_gates", "treasury_funding_refusals", "treasury_incidents",

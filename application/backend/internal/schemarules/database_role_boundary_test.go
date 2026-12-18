@@ -56,6 +56,10 @@ var databaseRoleAdminReads = append(
 	"customer_payments",
 	"market_rate_observations",
 	"market_rate_provider_polls",
+	// Each coin's daily close, by which the treasury charts value a past day.
+	"market_rate_daily",
+	// Each payment's and payout's USD rate as it confirmed, which the lists and the money charts show.
+	"transaction_usd_rates",
 	// The payout approval's mode and limits: Home's quiet line reads whether they are the shipped ones.
 	"payout_approval_settings",
 	// The console lists open treasury incidents and acknowledges them.

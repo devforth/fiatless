@@ -597,6 +597,13 @@ html.dark .s-name {
   min-width: 0;
   font-weight: 500;
 }
+/* A network row's line: every row on one scale, so a network that held still draws flat. */
+html.dark .s-spark {
+  flex: 0 1 200px;
+  min-width: 40px;
+  height: 28px;
+  margin-left: auto;
+}
 html.dark .s-value {
   text-align: right;
   font-weight: 600;
@@ -820,6 +827,155 @@ html.dark .s-chart-dot {
   background: #e9eef4;
   border: 2px solid #151c23;
 }
+/* A chart's head: its title, its figure and change, its switches at the end. */
+html.dark .s-chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  min-height: 28px;
+}
+html.dark .s-chart-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+html.dark .s-chart-total {
+  margin: 0;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+/* The plot beside its axis, whose two ends are printed; the first and last day under it. */
+html.dark .s-chart-row {
+  display: flex;
+  gap: 8px;
+  margin-top: auto;
+}
+html.dark .s-chart-row > .s-chart {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+}
+html.dark .s-axis {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-end;
+  width: 56px;
+  color: #9aa7b4;
+  font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+html.dark .s-ticks {
+  display: flex;
+  justify-content: space-between;
+  margin: 6px 0 0 64px;
+  color: #9aa7b4;
+  font-size: 12px;
+  line-height: 16px;
+}
+html.dark .s-grid-line {
+  stroke: #212b35;
+  stroke-width: 1;
+}
+/* In and out: each side's total over the bars, and the scale's ends with the line's zero. */
+html.dark .s-flow-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 56px;
+  margin: 12px 0 16px;
+}
+html.dark .s-flow-totals dt {
+  color: #9aa7b4;
+}
+html.dark .s-flow-totals dd {
+  margin: 0;
+}
+html.dark .s-flow-axis {
+  position: relative;
+  display: block;
+}
+html.dark .s-flow-axis > span {
+  position: absolute;
+  right: 0;
+  top: 0;
+}
+html.dark .s-flow-axis > .s-flow-bottom {
+  top: auto;
+  bottom: 0;
+}
+/* A chart's marks over its plot: a column a day, in above out; the ring sits inside its column. */
+html.dark .s-marks {
+  position: absolute;
+  inset: 0;
+  display: flex;
+}
+html.dark .s-marks-col {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+}
+html.dark .s-mark {
+  display: block;
+  min-height: 0;
+  cursor: pointer;
+}
+html.dark .s-mark.s-mark-off {
+  cursor: default;
+}
+html.dark .s-marks .s-mark:focus-visible {
+  outline-offset: -2px;
+}
+/* The hovered day: a hairline and the day's dot. */
+html.dark .s-chart-rule {
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  width: 1px;
+  margin-left: -0.5px;
+  background: #6b7785;
+  pointer-events: none;
+}
+html.dark .s-tip {
+  position: absolute;
+  top: 8px;
+  z-index: 2;
+  padding: 8px 10px;
+  border: 1px solid #2c3742;
+  border-radius: 4px;
+  background: #1c242d;
+  color: #e9eef4;
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+html.dark .s-tip-date,
+html.dark .s-tip-dead {
+  color: #9aa7b4;
+}
+html.dark .s-tip-go,
+html.dark .s-tip-dead {
+  margin-top: 4px;
+}
+html.dark .s-tip-go {
+  color: #6ba6ff;
+}
+html.dark a.s-tip-link {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  text-decoration: none;
+  pointer-events: auto;
+}
 html.dark .s-chip {
   display: inline-flex;
   align-items: center;
@@ -1022,54 +1178,10 @@ html.dark .s-icon-btn:not(:disabled):hover {
   color: #e9eef4;
 }
 
-/* Payouts: the bar (search, status, Filters), the table on seven tracks, a row's strip and the pager. */
-html.dark .payouts-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 16px;
-  padding: 12px 16px;
-}
-html.dark .payouts-search {
-  position: relative;
-  flex: 1 1 240px;
-  min-width: 0;
-  max-width: 360px;
-}
-html.dark .payouts-search svg {
-  position: absolute;
-  left: 12px;
-  top: 14px;
-  color: #9aa7b4;
-}
-html.dark .payouts-search .s-field {
-  padding-left: 36px;
-}
-html.dark .payouts-search .s-field::placeholder,
+/* Payouts: the table on seven tracks, a row's strip and the pager; its filters are the ledger bar. */
 html.dark .payout-form .s-field::placeholder {
   color: #9aa7b4;
   opacity: 1;
-}
-html.dark .payouts-filters {
-  margin-left: auto;
-}
-html.dark .payouts-filter {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 16px;
-  padding: 12px 16px;
-}
-html.dark .payouts-filter + .payouts-filter {
-  border-top: 1px solid #212b35;
-}
-html.dark .payouts-filter-name {
-  margin: 0;
-  min-width: 64px;
-  font-weight: 600;
-}
-html.dark .s-field.payouts-day {
-  width: auto;
 }
 html.dark .payouts-scroll {
   overflow-x: auto;
@@ -1712,6 +1824,38 @@ html.dark .ledger-days {
   align-items: center;
   gap: 8px;
 }
+/* A filter that is set: its value and the 44px button that removes it. */
+html.dark .ledger-pill {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding-left: 12px;
+  border: 1px solid #2c3742;
+  border-radius: 8px;
+  background: #1c242d;
+  color: #e9eef4;
+  font-weight: 600;
+}
+html.dark .ledger-pill-off {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 42px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #9aa7b4;
+  cursor: pointer;
+}
+html.dark .ledger-pill-off:hover {
+  color: #e9eef4;
+}
 html.dark .ledger-day {
   height: 44px;
   padding: 0 12px;
@@ -1884,6 +2028,14 @@ html.dark .ledger-amount-cell {
   font-weight: 600;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+/* A row's dollars under its amount, at its own rate as it confirmed, or "—" without one. */
+html.dark .s-usd {
+  display: block;
+  color: #9aa7b4;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
 }
 html.dark .ledger-chev {
   justify-self: end;

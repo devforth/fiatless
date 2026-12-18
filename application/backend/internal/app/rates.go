@@ -10,19 +10,40 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 	"github.com/devforth/fiatless/application/backend/internal/rates"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
-func buildRatesTasks(store *rates.Store, cfg config.RatesConfig) []tasks.Task {
+func buildRatesTasks(store *rates.Store, cfg config.RatesConfig, db *gorm.DB, networks []uuid.UUID) []tasks.Task {
 	if !cfg.Enabled {
 		return nil
 	}
-	return providerTasks(store, cfg.Policy(), []rates.Provider{
+	return append(providerTasks(store, cfg.Policy(), []rates.Provider{
 		rates.NewKrakenProvider(rateHTTPClient(rates.RequestsPerSecond("kraken"))),
 		rates.NewBitfinexProvider(rateHTTPClient(rates.RequestsPerSecond("bitfinex"))),
 		rates.NewBitstampProvider(rateHTTPClient(rates.RequestsPerSecond("bitstamp"))),
 		rates.NewGeminiProvider(rateHTTPClient(rates.RequestsPerSecond("gemini"))),
 		rates.NewBTSEProvider(rateHTTPClient(rates.RequestsPerSecond("btse"))),
-	})
+	}), closesTask(store, cfg.Policy(), db, networks))
+}
+
+// A coin's day closes on the last fresh aggregate written before midnight UTC, at most this long before it.
+const closeTick = time.Minute
+
+// The fresh rates a pass finds close the day, and price a transaction that confirmed with none in the past day.
+func closesTask(store *rates.Store, policy rates.Policy, db *gorm.DB, networks []uuid.UUID) tasks.Task {
+	tick := closeTick
+	return tasks.Task{
+		Name: "market-rates-closes", Timeout: time.Minute, CycleDelay: &tick, Optional: true,
+		Do: func(ctx context.Context) error {
+			fresh, err := store.KeepDailyCloses(ctx, policy)
+			if err != nil {
+				return err
+			}
+			return confirmationworker.FillLateUSDRates(ctx, db, fresh, networks)
+		},
+	}
 }
 
 // What a confirmed transaction keeps as its USD rates: GET /rates' figures, none while rates are off.

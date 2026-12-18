@@ -67,6 +67,12 @@ export const holding = (amount: string | null | undefined, symbol: string): stri
   return shown.text === "-" ? "—" : `${shown.text}${shown.truncated ? "…" : ""} ${symbol}`;
 };
 
+/** A day's change in an asset's own units, exact and signed ("+12.5 USDT", "−3 USDT"). */
+export function signedHolding(amount: string, previous: string, symbol: string): string {
+  const change = addExactDecimals(amount, multiplyExactDecimals(previous, "-1"));
+  return `${isNonZeroExactDecimal(change) && !isPositiveExactDecimal(change) ? "−" : "+"}${holding(change.replace(/^-/, ""), symbol)}`;
+}
+
 /** note: the mark beside a dollar total that leaves an unpriced coin out or counts a one-source price (Home's totalNote). */
 export type NetworkHero = { total: string; deposits: string; helper: string; note: string; single: boolean };
 

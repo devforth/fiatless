@@ -18,22 +18,19 @@ test("a range is its UTC days ending today, oldest first", () => {
   assert.equal(rangeDays(90).length, 90);
 });
 
-test("every day of the range is drawn, an empty one as zero, and deposits count each transaction once", () => {
+test("every day of the range is drawn, an empty one as zero, with each asset's payments that day", () => {
   const series = dailySeries(
     ["2026-11-30", "2026-12-01", "2026-12-02"],
     [
       { day: "2026-11-30", chain_asset_id: "u", symbol: "USDT", amount: "10.5", deposits: 1 },
       { day: "2026-11-30", chain_asset_id: "t", symbol: "TRX", amount: "3", deposits: 1 },
-      { day: "2026-11-30", chain_asset_id: null, symbol: null, amount: "13.5", deposits: 1 },
       { day: "2026-12-02", chain_asset_id: "u", symbol: "USDT", amount: "1", deposits: 2 },
-      { day: "2026-12-02", chain_asset_id: null, symbol: null, amount: "1", deposits: 2 },
-      { day: "2026-10-01", chain_asset_id: null, symbol: null, amount: "9", deposits: 9 },
+      { day: "2026-10-01", chain_asset_id: "u", symbol: "USDT", amount: "9", deposits: 9 },
     ],
   );
-  assert.deepEqual(series.deposits, [1, 0, 2]);
   assert.deepEqual(series.received, [
-    { chain_asset_id: "t", symbol: "TRX", amounts: ["3", "0", "0"] },
-    { chain_asset_id: "u", symbol: "USDT", amounts: ["10.5", "0", "1"] },
+    { chain_asset_id: "t", symbol: "TRX", amounts: ["3", "0", "0"], payments: [1, 0, 0] },
+    { chain_asset_id: "u", symbol: "USDT", amounts: ["10.5", "0", "1"], payments: [1, 0, 2] },
   ]);
 });
 

@@ -147,7 +147,7 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("compose rates store: %w", err)
 	}
-	a.RatesTasks = buildRatesTasks(a.Rates, cfg.Rates)
+	a.RatesTasks = buildRatesTasks(a.Rates, cfg.Rates, database, chains.EnabledBlockchainIDs(a.Chains))
 	confirmationworker.ReadUSDRatesWith(usdRateReader(a.Rates, cfg.Rates))
 
 	return a, nil

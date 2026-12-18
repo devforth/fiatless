@@ -1,0 +1,70 @@
+import { button, mountPage, settle } from "../standin/mount.js";
+import { adminForthApi, navigations, route } from "../standin/spa.js";
+
+import assert from "node:assert/strict";
+import test from "node:test";
+
+const NILE = "ad16e7b1-48e9-4439-97df-6a0d0d71cfeb";
+const LISTS = {
+  "/get_resource_data": { data: [], total: 0 },
+  "/get_resource_foreign_data": { items: [{ value: NILE, label: "Tron (NILE)" }] },
+};
+const lastFilters = () =>
+  adminForthApi.calls.filter((call) => call.path === "/get_resource_data").at(-1)?.body.filters as unknown[];
+const pillTexts = (page: Awaited<ReturnType<typeof mountPage>>) =>
+  page.findAll(".ledger-pill").map((pill) => pill.text().trim());
+
+test("a list opens on the filters its URL names, shows each as a pill and writes a change back to the URL", async () => {
+  const page = await mountPage("pages/Payments.vue", {
+    keys: ["payments:list"],
+    query: { network: NILE, day: "2026-12-15", status: "confirmed" },
+    adminForth: LISTS,
+  });
+  assert.deepEqual(lastFilters(), [
+    { field: "state", operator: "eq", value: "confirmed" },
+    { field: "blockchain_id", operator: "eq", value: NILE },
+    { field: "event_time", operator: "gte", value: "2026-12-15T00:00:00.000Z" },
+    { field: "event_time", operator: "lt", value: "2026-12-16T00:00:00.000Z" },
+  ]);
+  assert.deepEqual(pillTexts(page), ["Tron Nile", "15 Dec 2026", "Confirmed"]);
+  // A set filter is its pill, not its control as well.
+  assert.equal(page.find("#payments-status").exists(), false);
+
+  await button(page, "Remove the status filter")!.trigger("click");
+  await settle();
+  assert.deepEqual(navigations.at(-1), { query: { network: NILE, day: "2026-12-15" } });
+  assert.ok(lastFilters().every((filter) => (filter as { field?: string }).field !== "state"));
+
+  // Back, or a link to the same list with another day, reads the URL again.
+  Object.assign(route, { query: { network: NILE, day: "2026-12-14" } });
+  await settle();
+  assert.deepEqual(lastFilters().slice(1), [
+    { field: "event_time", operator: "gte", value: "2026-12-14T00:00:00.000Z" },
+    { field: "event_time", operator: "lt", value: "2026-12-15T00:00:00.000Z" },
+  ]);
+});
+
+test("Payouts read a network chart's day, network, status and exact asset from the URL, by creation time", async () => {
+  await mountPage("pages/Payouts.vue", {
+    keys: [],
+    query: { network: NILE, day: "2026-12-15", status: "confirmed", asset_id: "a-1" },
+    adminForth: { "/get_resource_data": { data: [], total: 0 } },
+  });
+  assert.deepEqual(lastFilters(), [
+    { field: "status", operator: "eq", value: "confirmed" },
+    { field: "blockchain_id", operator: "eq", value: NILE },
+    { field: "created_at", operator: "gte", value: "2026-12-15T00:00:00.000Z" },
+    { field: "created_at", operator: "lt", value: "2026-12-16T00:00:00.000Z" },
+    { field: "chain_asset_id", operator: "eq", value: "a-1" },
+  ]);
+});
+
+test("Transactions' treasury scope reads the treasury wallets first, then lists their movements", async () => {
+  await mountPage("pages/Transactions.vue", {
+    keys: ["wallet_transactions:list"],
+    query: { treasury: "1", day: "2026-12-15" },
+    routes: { "GET /treasury-wallets": { body: { wallets: [{ network_id: NILE, wallet_id: "w-t1" }] } } },
+    adminForth: LISTS,
+  });
+  assert.deepEqual(lastFilters().at(-1), { field: "wallet_id", operator: "in", value: ["w-t1"] });
+});

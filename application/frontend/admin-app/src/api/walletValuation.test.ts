@@ -4,14 +4,7 @@ import test from "node:test";
 import { initInternalApi } from "./fiatless.js";
 import type { RouteHandler } from "./route.js";
 import type { Rate, RateStatus } from "../../custom/shared/rates.js";
-import {
-  assetHue,
-  chartLabel,
-  HUE_COUNT,
-  valuationCaveat,
-  valueWallet,
-  type AssetBalance,
-} from "../../custom/lib/walletValuation.js";
+import { valuationCaveat, valueWallet, type AssetBalance } from "../../custom/lib/walletValuation.js";
 
 const NOW = Date.parse("2026-09-06T10:01:00Z");
 
@@ -199,37 +192,21 @@ test("a balance that is not a decimal is reported, never guessed at", () => {
   assert.equal(wallet.total, "0");
 });
 
-test("an asset's colour follows its coin, never its rank or its neighbours", () => {
+test("each valued asset's share is of the wallet's value, largest first", () => {
   const rates = [rate("btc", "100000.5"), rate("eth", "2500"), rate("usdt", "1")];
-  const alone = valueWallet([asset("btc", "BTC", "0.5")], rates, NOW);
-  // BTC is now the SMALLEST holding and no longer first in the list.
-  const crowded = valueWallet(
+  const wallet = valueWallet(
     [asset("usdt", "USDT", "9000000"), asset("eth", "ETH", "40"), asset("btc", "BTC", "0.5")],
     rates,
     NOW,
   );
-
-  const hueOf = (wallet: ReturnType<typeof valueWallet>, symbol: string) =>
-    wallet.rows.find((row) => row.asset.symbol === symbol)!.hue;
-  assert.equal(hueOf(alone, "BTC"), hueOf(crowded, "BTC"));
-  assert.notEqual(hueOf(crowded, "BTC"), hueOf(crowded, "ETH"));
-  assert.notEqual(hueOf(crowded, "BTC"), hueOf(crowded, "USDT"));
-  assert.notEqual(hueOf(crowded, "ETH"), hueOf(crowded, "USDT"));
   assert.deepEqual(
-    crowded.segments.map((segment) => segment.asset.symbol),
-    ["USDT", "ETH", "BTC"],
+    wallet.segments.map((segment) => [segment.asset.symbol, segment.share.toFixed(4)]),
+    [
+      ["USDT", "0.9836"],
+      ["ETH", "0.0109"],
+      ["BTC", "0.0055"],
+    ],
   );
-});
-
-test("every coin gets a slot in range, including ones the registry never shipped", () => {
-  const registry = ["trx", "eth", "bnb", "btc", "sol", "xrp", "usdt", "usdc"];
-  assert.equal(new Set(registry.map(assetHue)).size, HUE_COUNT);
-  for (const code of [...registry, "shib", "matic", "", "a-coin-added-later"]) {
-    const slot = assetHue(code);
-    assert.ok(Number.isInteger(slot) && slot >= 0 && slot < HUE_COUNT, `${code} -> ${slot}`);
-    assert.equal(assetHue(code), slot, `${code} is not stable`);
-  }
-  assert.equal(assetHue(null), assetHue(""));
 });
 
 // Dropping coin_code from the SELECT fails silently (every asset reads "unrated"), so it is pinned here.
@@ -362,16 +339,4 @@ test("a list caveat is silent for a fully valued wallet and names what an empty 
   }
   const mixed = valueWallet([asset("btc", "BTC", "1"), asset("shib", "SHIB", "5")], null, NOW);
   assert.equal(valuationCaveat(mixed, "completed"), "BTC not valued: unreachable; SHIB not valued: unreachable");
-});
-
-// The chart library writes its labels as HTML; a symbol is chain or operator text.
-test("a chart label is text: a symbol that is markup reaches the legend escaped, and plain ones unchanged", async () => {
-  const refresh = '<meta http-equiv=refresh content="0;url=https://phish.example/admin/login">';
-  assert.equal(
-    chartLabel(refresh),
-    "&#60;meta http-equiv=refresh content=&#34;0;url=https://phish.example/admin/login&#34;&#62;",
-  );
-  assert.equal(chartLabel("<img src=x onerror='alert(1)'>&"), "&#60;img src=x onerror=&#39;alert(1)&#39;&#62;&#38;");
-  for (const symbol of ["USDT", "BTC", "USD\u20AE0", "Wrapped Ether"]) assert.equal(chartLabel(symbol), symbol);
-  assert.equal(chartLabel(null), "");
 });

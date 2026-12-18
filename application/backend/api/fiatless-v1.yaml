@@ -2546,8 +2546,9 @@ components:
       description: >-
         The asset's USD reference rate, as `listRates` reported it, read once the
         transaction confirmed: a reference only, never a quote, and never what
-        was credited. Null until it confirms, or when no fresh rate existed
-        then, as while rates are off. The same in every row of the asset.
+        was credited. Null until it confirms. When no fresh rate existed then,
+        as while rates are off, it is the first fresh one within 24 hours after,
+        and null for good if none came. The same in every row of the asset.
 
     TransactionCredit:
       type: object

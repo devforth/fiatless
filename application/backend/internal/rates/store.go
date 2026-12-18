@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/devforth/fiatless/application/backend/internal/reqctx"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 )
 
 type Store struct {
@@ -121,6 +122,39 @@ func (s *Store) List(ctx context.Context, coinCodes []string, policy Policy) ([]
 		}
 	}
 	return result, nil
+}
+
+// Each coin with a fresh aggregate now writes it as its close for today (UTC), replacing an earlier one of the day, so
+// the day's last write stands. A coin with none keeps what it had. Returns the fresh rates it wrote.
+func (s *Store) KeepDailyCloses(ctx context.Context, policy Policy) ([]Rate, error) {
+	listed, err := s.List(ctx, nil, policy)
+	if err != nil {
+		return nil, err
+	}
+	fresh := make([]Rate, 0, len(listed))
+	codes, prices := make([]string, 0, len(listed)), make([]string, 0, len(listed))
+	for _, rate := range listed {
+		if rate.Status == "fresh" && rate.Price != nil {
+			fresh = append(fresh, rate)
+			codes, prices = append(codes, rate.CoinCode), append(prices, rate.Price.String())
+		}
+	}
+	if len(fresh) == 0 {
+		return fresh, nil
+	}
+	if err := s.db.WithContext(ctx).Exec(`
+		WITH stamp AS MATERIALIZED (SELECT clock_timestamp() AS now)
+		INSERT INTO market_rate_daily (coin_id, day, price, observed_at)
+		SELECT coin.id, (stamp.now AT TIME ZONE 'UTC')::date, close.price, stamp.now
+		  FROM unnest(?::text[], ?::numeric[]) AS close (code, price)
+		  JOIN coins AS coin ON coin.code = close.code
+		 CROSS JOIN stamp
+		ON CONFLICT (coin_id, day) DO UPDATE SET price = EXCLUDED.price, observed_at = EXCLUDED.observed_at
+		 WHERE EXCLUDED.observed_at >= market_rate_daily.observed_at
+	`, sqlfrag.TextArray(codes), sqlfrag.TextArray(prices)).Error; err != nil {
+		return nil, fmt.Errorf("keep the daily closes: %w", err)
+	}
+	return fresh, nil
 }
 
 // The API's list: the coins with an asset on a network this install runs, all of them or those codes name in any case;

@@ -80,8 +80,8 @@ func (p *Processor) keepUSDRates(ctx context.Context, transactionID uuid.UUID) {
 			return err
 		}
 		return tx.Exec(`
-			INSERT INTO transaction_usd_rates (chain_transaction_id, chain_asset_id, usd_rate)
-			SELECT ?, asset.id, rate.price
+			INSERT INTO transaction_usd_rates (chain_transaction_id, chain_asset_id, usd_rate, rated_at)
+			SELECT ?, asset.id, rate.price, clock_timestamp()
 			  FROM (SELECT DISTINCT effect.chain_asset_id
 			          FROM (SELECT event.id FROM chain_events AS event
 			                 WHERE event.chain_transaction_id = ? AND event.status <> 'orphaned' OFFSET 0) AS event
@@ -95,4 +95,43 @@ func (p *Processor) keepUSDRates(ctx context.Context, transactionID uuid.UUID) {
 	}); err != nil {
 		applog.L().Warn("a confirmed transaction keeps no USD rate", "transaction", transactionID, "error", err)
 	}
+}
+
+// A transaction that confirmed while no rate was fresh keeps none; the first fresh one within this long after its
+// confirmation is kept in its place, with when it was taken. Past it, its price stays unknown.
+const lateRateWindow = 24 * time.Hour
+
+// shortcut: at most this many rates a pass; a backlog past it fills over the next passes, a minute apart.
+const lateRateBatch = 1000
+
+// Keeps the fresh rates for each confirmed transaction of networks, inside lateRateWindow of its confirmation, that kept
+// none for an asset it moved; never in place of a rate its confirmation kept.
+func FillLateUSDRates(ctx context.Context, db *gorm.DB, fresh []rates.Rate, networks []uuid.UUID) error {
+	var codes, prices []string
+	for _, rate := range fresh {
+		if rate.Status == "fresh" && rate.Price != nil {
+			codes, prices = append(codes, rate.CoinCode), append(prices, rate.Price.String())
+		}
+	}
+	if len(codes) == 0 || len(networks) == 0 {
+		return nil
+	}
+	return db.WithContext(ctx).Exec(`
+		INSERT INTO transaction_usd_rates (chain_transaction_id, chain_asset_id, usd_rate, rated_at)
+		SELECT missing.chain_transaction_id, missing.chain_asset_id, missing.price, clock_timestamp()
+		  FROM (SELECT DISTINCT confirmed.id AS chain_transaction_id, effect.chain_asset_id, rate.price
+		          FROM chain_transactions AS confirmed
+		          JOIN chain_events AS event ON event.chain_transaction_id = confirmed.id AND event.status <> 'orphaned'
+		          JOIN chain_effects AS effect ON effect.event_id = event.id
+		          JOIN chain_assets AS asset ON asset.id = effect.chain_asset_id
+		          JOIN coins AS coin ON coin.id = asset.coin_id
+		          JOIN unnest(?::text[], ?::numeric[]) AS rate (code, price) ON rate.code = coin.code
+		         WHERE confirmed.blockchain_id = ANY (?::uuid[]) AND confirmed.state = 'confirmed'
+		           AND confirmed.confirmed_at > clock_timestamp() - make_interval(secs => ?)
+		           AND NOT EXISTS (SELECT 1 FROM transaction_usd_rates AS kept
+		                            WHERE kept.chain_transaction_id = confirmed.id
+		                              AND kept.chain_asset_id = effect.chain_asset_id)
+		         LIMIT ?) AS missing
+		ON CONFLICT (chain_transaction_id, chain_asset_id) DO NOTHING`,
+		textArray(codes), textArray(prices), skipArray(networks), lateRateWindow.Seconds(), lateRateBatch).Error
 }

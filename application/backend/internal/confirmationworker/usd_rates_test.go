@@ -10,6 +10,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/rates"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
@@ -97,6 +98,135 @@ func TestAConfirmationKeepsTheFreshUSDRateOfWhatItMoved(t *testing.T) {
 		n.check(t, step.through)
 		if got := keptUSDRates(t, n.db, transactionID, n.native); got != step.want {
 			t.Fatalf("%s: the payment keeps and shows %q, want %q", step.name, got, step.want)
+		}
+	}
+}
+
+// A transaction that confirmed while no rate was fresh takes the first fresh one within a day of its confirmation, with
+// when it was taken; a day past it stays unpriced, and neither a rate its confirmation kept nor a late one is replaced.
+func TestALateFreshRatePricesOnlyATransactionConfirmedWithinADayWithoutOne(t *testing.T) {
+	// Not parallel: the rate reader is the process's.
+	n := seedDetectedNetwork(t, detectedFamilies(t)[0], 1)
+	readUSDRatesFor(t, oneUSDRate(n, "stale", time.Minute))
+	recent := n.pay(t, "0x"+strings.Repeat("f1", 32), 100)
+	old := n.pay(t, "0x"+strings.Repeat("f2", 32), 100)
+	n.check(t, 100)
+	readUSDRatesFor(t, oneUSDRate(n, "fresh", time.Minute))
+	kept := n.pay(t, "0x"+strings.Repeat("f3", 32), 101)
+	n.check(t, 101)
+	confirmedAgo := func(id uuid.UUID, hours int) {
+		testutil.WithTriggersDisabled(t, n.db, "chain_transactions", func(tx *gorm.DB) {
+			mustExec(t, tx, `UPDATE chain_transactions
+				SET created_at = now() - make_interval(hours => ? + 1), confirmed_at = now() - make_interval(hours => ?)
+				WHERE id = ?`, hours, hours, id)
+		})
+	}
+	confirmedAgo(recent, 23)
+	confirmedAgo(old, 25)
+	confirmedAgo(kept, 1)
+	rated := func(id uuid.UUID) string {
+		var row string
+		if err := n.db.Raw(`SELECT COALESCE((SELECT trim_scale(usd_rate)::text || ' ' || rated_at::text
+			FROM transaction_usd_rates WHERE chain_transaction_id = ? AND chain_asset_id = ?), '')`, id, n.native).
+			Scan(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	keptBefore := rated(kept)
+	if !strings.HasPrefix(keptBefore, "1234.5 ") || rated(recent) != "" || rated(old) != "" {
+		t.Fatalf("before the fill: kept %q, recent %q, old %q", keptBefore, rated(recent), rated(old))
+	}
+
+	fill := func(price string) {
+		at := decimal.RequireFromString(price)
+		fresh := []rates.Rate{{CoinCode: n.name + "-" + n.blockchainID.String()[:8], Price: &at, Status: "fresh"}}
+		testutil.WithPostgresRole(t, n.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+			if err := FillLateUSDRates(t.Context(), runtime, fresh, []uuid.UUID{n.blockchainID}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	var before, after time.Time
+	if err := n.db.Raw(`SELECT clock_timestamp()`).Scan(&before).Error; err != nil {
+		t.Fatal(err)
+	}
+	fill("2000")
+	if err := n.db.Raw(`SELECT clock_timestamp()`).Scan(&after).Error; err != nil {
+		t.Fatal(err)
+	}
+	var takenAt time.Time
+	if err := n.db.Raw(`SELECT rated_at FROM transaction_usd_rates WHERE chain_transaction_id = ?`, recent).
+		Scan(&takenAt).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := rated(recent); !strings.HasPrefix(got, "2000 ") || takenAt.Before(before) || takenAt.After(after) {
+		t.Errorf("a day-old payment took %q (taken %s), want the fresh 2000 taken between %s and %s", got, takenAt,
+			before, after)
+	}
+	if got := rated(old); got != "" {
+		t.Errorf("a payment confirmed 25 hours ago took %q, want its price unknown", got)
+	}
+	if got := rated(kept); got != keptBefore {
+		t.Errorf("the rate its confirmation kept became %q, want %q", got, keptBefore)
+	}
+	late := rated(recent)
+	fill("3000")
+	if got := rated(recent); got != late {
+		t.Errorf("a later fresh rate replaced the late one: %q, want %q", got, late)
+	}
+}
+
+// A pass writes at most its batch; a backlog fills over the next passes, a minute apart.
+func TestALateUSDRatePassWritesAtMostItsBatch(t *testing.T) {
+	// Not parallel: the rate reader is the process's.
+	n := seedDetectedNetwork(t, detectedFamilies(t)[0], 1)
+	readUSDRatesFor(t, oneUSDRate(n, "stale", time.Minute))
+	seed := n.pay(t, "0x"+strings.Repeat("f4", 32), 100)
+	n.check(t, 100)
+	// A batch more confirmed transactions without a rate, each the outsider's side of the seed's transfer.
+	testutil.WithTriggersDisabled(t, n.db, "chain_transactions", func(tx *gorm.DB) {
+		testutil.WithTriggersDisabled(t, tx, "chain_events", func(tx *gorm.DB) {
+			testutil.WithTriggersDisabled(t, tx, "chain_effects", func(tx *gorm.DB) {
+				mustExec(t, tx, `
+					WITH copied AS (
+					    INSERT INTO chain_transactions
+					    SELECT (jsonb_populate_record(seed, jsonb_build_object('id', gen_random_uuid(),
+					               'tx_hash', '0x' || lpad(to_hex(copy), 64, '0')))).*
+					      FROM chain_transactions AS seed, generate_series(1, ?) AS copy WHERE seed.id = ?
+					    RETURNING id, tx_hash
+					), events AS (
+					    INSERT INTO chain_events
+					    SELECT (jsonb_populate_record(event, jsonb_build_object('id', gen_random_uuid(),
+					               'chain_transaction_id', copied.id, 'event_key', copied.tx_hash || ':0',
+					               'tx_id', copied.tx_hash))).*
+					      FROM copied, chain_events AS event WHERE event.chain_transaction_id = ?
+					    RETURNING id
+					)
+					INSERT INTO chain_effects
+					SELECT (jsonb_populate_record(effect, jsonb_build_object('id', gen_random_uuid(),
+					           'event_id', events.id))).*
+					  FROM events, chain_effects AS effect JOIN chain_events AS seeded ON seeded.id = effect.event_id
+					 WHERE seeded.chain_transaction_id = ? AND effect.effect_index = 1`,
+					lateRateBatch, seed, seed, seed)
+			})
+		})
+	})
+	price := decimal.RequireFromString("2000")
+	fresh := []rates.Rate{{CoinCode: n.name + "-" + n.blockchainID.String()[:8], Price: &price, Status: "fresh"}}
+	for pass, want := range []int64{lateRateBatch, lateRateBatch + 1} {
+		testutil.WithPostgresRole(t, n.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+			if err := FillLateUSDRates(t.Context(), runtime, fresh, []uuid.UUID{n.blockchainID}); err != nil {
+				t.Fatal(err)
+			}
+		})
+		var priced int64
+		if err := n.db.Raw(`SELECT count(*) FROM transaction_usd_rates WHERE chain_asset_id = ?`, n.native).
+			Scan(&priced).Error; err != nil {
+			t.Fatal(err)
+		}
+		if priced != want {
+			t.Fatalf("after pass %d, %d transactions are priced; want %d", pass+1, priced, want)
 		}
 	}
 }

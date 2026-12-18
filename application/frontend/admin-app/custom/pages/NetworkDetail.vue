@@ -89,7 +89,7 @@
         </p>
 
         <section v-if="canBalances" aria-labelledby="network-custody" class="s-tiles">
-          <div class="s-tile flex-[1_1_340px]">
+          <div class="s-tile flex-[1_1_300px]">
             <div class="flex min-h-[28px] items-center justify-between gap-4">
               <h2 id="network-custody" class="s-label">In custody</h2>
               <p v-if="mark" class="m-0">
@@ -108,21 +108,44 @@
             </dl>
           </div>
           <StepChart
-            class="flex-[1_1_340px]"
+            class="flex-[3_1_420px]"
             title-id="network-chart"
-            title="Treasury, past month"
+            title="Treasury"
             :chart="chart"
-            :empty="holdingsError || undefined"
+            :empty="holdingsError || (series && !series.values.length ? 'No daily price yet' : undefined)"
             :show-change="false"
-          />
-          <FlowBars
-            class="flex-[1_1_340px]"
-            title-id="network-flow"
-            title="In and out, past month"
-            :chart="flow"
-            :empty="flowError || undefined"
-          />
+            :total="series?.shown[series.shown.length - 1] ?? ''"
+            :axis-text="axisAmount"
+            :days="series?.days ?? []"
+            :helper="single ? 'UTC days' : 'UTC days · closing prices'"
+            :marks="treasuryMarks"
+            :marks-label="`Treasury per day, past ${series?.days.length ?? 0} days. Left and right arrows move between days, Enter opens the day.`"
+          >
+            <template #controls>
+              <div class="flex flex-wrap gap-2">
+                <Segmented v-model="range" label="Range" :options="RANGE_OPTIONS" />
+                <Segmented v-if="assetChoices.length" v-model="picked" label="Asset" :options="assetChoices" />
+              </div>
+            </template>
+          </StepChart>
         </section>
+        <FlowBars
+          v-if="canBalances"
+          title-id="network-flow"
+          title="In and out"
+          :chart="flow"
+          :empty="flowEmpty"
+          :totals="flowTotals"
+          :axis-text="lens === 'n' ? String : axisAmount"
+          :days="flowDaysRead?.days ?? []"
+          :helper="`UTC days · confirmed only${single || lens === 'n' ? '' : ' · each one at its own rate'}`"
+          :marks="flowMarks"
+          :marks-label="`In and out per day, past ${flowMarks?.length ?? 0} days. Arrows move between days and between in and out, Enter opens the records.`"
+        >
+          <template #controls>
+            <Segmented v-model="lens" label="Bars show" :options="LENS_OPTIONS" />
+          </template>
+        </FlowBars>
 
         <section
           v-if="lines.length || incidents.length || leftBehind.length || planLines.length"
@@ -492,13 +515,23 @@ import {
 import { loadSweepAssets, type SweepState } from "../shared/sweeps";
 import { consoleGet, consolePost } from "../shared/api";
 import { CHECK_PLAN_DOOR, checkPlanPath, readModeLine, readModesOf } from "../shared/readModes";
-import { agoText, homeBalanceRows, treasurySeries, type AssetInfo, type Holding } from "../shared/homeBalances";
+import {
+  agoText,
+  dayCloses,
+  homeBalanceRows,
+  pricedDays,
+  treasuryDays,
+  type AssetInfo,
+  type CloseRow,
+  type Holding,
+} from "../shared/homeBalances";
 import {
   KEY_MISMATCH,
   assetFigures,
   attentionLines,
   confirmationsText,
   holding,
+  signedHolding,
   lastBlock,
   lastSweepText,
   networkHero,
@@ -507,8 +540,11 @@ import {
   sweepingText,
   sweepWaiting,
 } from "../lib/networkPage";
-import { flowChart, flowDays, flowPoints, type FlowRow } from "../lib/flowBars";
+import { flowChart, flowDays, flowPoints, type FlowPoint, type FlowRow } from "../lib/flowBars";
 import { stepChart } from "../lib/stepChart";
+import { countText, dayCounts, dollarChange, dollars, flowColumns, listHref, treasuryColumns } from "../lib/chartMarks";
+import { addExactDecimals } from "../shared/exactDecimal";
+import Segmented from "../components/Segmented.vue";
 import { ASK_TO_TOP_UP, RECEIVE_KEY, type Shortfall } from "../shared/treasuryReceive";
 import { TOP_ACTIONS_ID, TOP_TITLE_ID, claimTitle, onTopBar, topBarReady } from "../lib/topBar";
 import type { Rate } from "../shared/rates";
@@ -554,7 +590,12 @@ const custody = ref<TreasuryNetwork | null>(null);
 const binding = ref<TreasuryBinding | null>(null);
 const rates = ref<Rate[]>([]);
 const catalog = ref<AssetInfo[]>([]);
-const holdings = ref<{ days: string[]; holdings: Holding[] } | null>(null);
+const holdings = ref<{
+  days: string[];
+  holdings: Holding[];
+  closes: CloseRow[];
+  counts: { network_id: string; asset_id: string; day: string; transactions: number }[];
+} | null>(null);
 const flowRows = ref<{ from: string; to: string; flow: FlowRow[] } | null>(null);
 const incidents = ref<Incident[]>([]);
 const shortfalls = ref<Shortfall[]>([]);
@@ -606,42 +647,186 @@ const rows = computed(() =>
 );
 const testnet = computed(() => mode.value === "testnet");
 const hero = computed(() => networkHero(custody.value, rows.value, testnet.value));
-const single = computed(() => (custody.value?.assets.length === 1 ? custody.value.assets[0] : null));
+// The charts' switches: their days, one asset in its own units or all in dollars, and in and out by amount or count.
+const RANGE_OPTIONS = [
+  { id: "7", label: "7 days" },
+  { id: "30", label: "30 days" },
+];
+const LENS_OPTIONS = [
+  { id: "amt", label: "Amount" },
+  { id: "n", label: "Count" },
+];
+const range = ref("30");
+const lens = ref("amt");
+const picked = ref("");
+const assetChoices = computed(() => {
+  const assets = custody.value?.assets ?? [];
+  return assets.length > 1
+    ? [{ id: "", label: "All" }, ...assets.map((asset) => ({ id: asset.asset_id, label: asset.symbol }))]
+    : [];
+});
+const single = computed(() => {
+  const assets = custody.value?.assets ?? [];
+  return assets.length === 1 ? assets[0] : (assets.find((asset) => asset.asset_id === picked.value) ?? null);
+});
+// A scale end in short: "$16.7k", or the asset's units.
+const axisAmount = (value: number) => {
+  const short = value >= 1000 ? `${Number((value / 1000).toPrecision(3))}k` : String(Number(value.toPrecision(3)));
+  return single.value ? short : `$${short}`;
+};
 const amountText = (value: number) =>
   single.value
     ? `${value.toLocaleString("en-US", { maximumFractionDigits: 8 })} ${single.value.symbol}`
     : `about ${Math.round(value).toLocaleString("en-US")} dollars`;
 const scaleText = computed(() =>
-  single.value ? `in ${single.value.symbol}` : testnet.value ? "at today's mainnet prices" : "at today's prices",
+  single.value
+    ? `in ${single.value.symbol}`
+    : testnet.value
+      ? "at each day's mainnet closing price"
+      : "at each day's closing price",
 );
 
-// An unprovable network or an unpriced asset stays off the lines; the hero's mark names what is left out.
+// An unprovable network or an unpriced asset stays off the lines; the hero's mark names what is left out. One asset is
+// charted in its own units, which need no price.
 const series = computed(() => {
-  const own = (holdings.value?.holdings ?? []).filter((entry) => entry.network_id === id.value);
-  if (!holdings.value || !own.length) return null;
+  const read = holdings.value;
+  const own = (read?.holdings ?? []).filter((entry) => entry.network_id === id.value);
+  if (!read || !own.length) return null;
   if (single.value) {
+    const symbol = single.value.symbol;
     const entry = own.find((candidate) => candidate.asset_id === single.value!.asset_id);
-    return entry?.provable && entry.amounts ? entry.amounts.map(Number) : null;
+    const amounts = entry?.provable ? entry.amounts : null;
+    return amounts
+      ? {
+          days: read.days,
+          values: amounts.map(Number),
+          shown: amounts.map((amount) => holding(amount, symbol)),
+          changes: amounts.map((amount, at) => (at ? signedHolding(amount, amounts[at - 1], symbol) : null)),
+          from: amounts.map(() => null),
+        }
+      : null;
   }
-  return treasurySeries(own, rows.value);
+  const priced = pricedDays(read.days, treasuryDays(own, read.days, dayCloses(read.days, read.closes)));
+  return {
+    days: priced.days,
+    values: priced.usd,
+    shown: priced.usd.map(dollars),
+    changes: priced.usd.map((value, at) => (at ? dollarChange(value - priced.usd[at - 1]) : null)),
+    from: priced.from,
+  };
 });
 const chart = computed(() =>
-  series.value && holdings.value && series.value.length
-    ? stepChart(series.value, holdings.value.days, "the treasury", amountText, scaleText.value)
+  series.value?.values.length
+    ? stepChart(series.value.values, series.value.days, "the treasury", amountText, scaleText.value)
     : null,
 );
+const today = () => new Date().toISOString().slice(0, 10);
+// A day's mark opens this treasury's movements that day (of its one asset), as many as it counts.
+const treasuryMarks = computed(() => {
+  const drawn = series.value;
+  if (!drawn?.days.length) return undefined;
+  const asset = single.value?.asset_id;
+  const counts = (holdings.value?.counts ?? [])
+    .filter((row) => row.network_id === id.value && (!asset || row.asset_id === asset))
+    .map((row) => ({ day: row.day, count: row.transactions }));
+  return treasuryColumns({
+    days: drawn.days,
+    today: today(),
+    shown: drawn.shown,
+    changes: drawn.changes,
+    carried: drawn.from,
+    counts: dayCounts(drawn.days, counts),
+    href: can(user.value, "wallet_transactions:list")
+      ? (day) =>
+          listHref(
+            "transactions",
+            { from: day, to: day },
+            { network: id.value, scope: { treasury: "1", ...(asset ? { chain_asset_id: asset } : {}) } },
+          )
+      : null,
+  });
+});
 
-const priceOf = (assetId: string) =>
-  single.value
-    ? assetId === single.value.asset_id
-      ? "1"
-      : null
-    : (rows.value.find((row) => row.key === assetId)?.price ?? null);
-const flow = computed(() => {
+// One asset in its own units; several in dollars at each payment's and payout's own rate.
+const flowDaysRead = computed(() => {
   if (!flowRows.value) return null;
   const days = flowDays(flowRows.value.from, flowRows.value.to);
-  const unit = (exact: string) => (single.value ? holding(exact, single.value.symbol) : amountText(Number(exact)));
-  return flowChart(flowPoints(flowRows.value.flow, days, priceOf), days, unit);
+  return { days, points: flowPoints(flowRows.value.flow, days, single.value?.asset_id ?? null) };
+});
+// By count, each day's bars are how many moved; by amount, what they moved.
+const flowShown = (exact: string) =>
+  lens.value === "n" ? exact : single.value ? holding(exact, single.value.symbol) : dollars(Number(exact));
+const flow = computed(() => {
+  const read = flowDaysRead.value;
+  if (!read) return null;
+  const points =
+    lens.value === "n"
+      ? read.points.map((point) => ({ ...point, in: String(point.payments), out: String(point.payouts) }))
+      : read.points;
+  const unit = (exact: string) =>
+    lens.value === "n" ? exact : single.value ? holding(exact, single.value.symbol) : amountText(Number(exact));
+  return flowChart(points, read.days, unit, today());
+});
+// Dollars with nothing priced, as while rates are off: what moved shows by count.
+const flowEmpty = computed(
+  () =>
+    flowError.value ||
+    (lens.value !== "n" &&
+    !single.value &&
+    flowDaysRead.value?.points.some((point) => point.payments + point.payouts > 0)
+      ? "No prices for these days"
+      : undefined),
+);
+// Each side's total over the bars: what moved and how many; dollars sum only what has a price.
+const flowTotals = computed(() => {
+  const points = flowDaysRead.value?.points ?? [];
+  const sum = (pick: (point: FlowPoint) => number) => points.reduce((total, point) => total + pick(point), 0);
+  const side = (label: string, noun: string, exact: string, count: number, unpriced: number) => ({
+    label,
+    value: lens.value === "n" ? String(count) : flowShown(exact),
+    note:
+      lens.value === "n"
+        ? `${noun}s`
+        : `${countText(count, noun)}${unpriced && !single.value ? `, ${unpriced} without a price` : ""}`,
+  });
+  return [
+    side(
+      "In",
+      "payment",
+      points.reduce((total, point) => addExactDecimals(total, point.in), "0"),
+      sum((point) => point.payments),
+      sum((point) => point.inUnpriced),
+    ),
+    side(
+      "Out",
+      "payout",
+      points.reduce((total, point) => addExactDecimals(total, point.out), "0"),
+      sum((point) => point.payouts),
+      sum((point) => point.outUnpriced),
+    ),
+  ];
+});
+// A day's in opens its confirmed payments, its out its confirmed payouts, each as many as its bar counts.
+const flowMarks = computed(() => {
+  const read = flowDaysRead.value;
+  if (!read || !flow.value) return undefined;
+  const asset = single.value?.asset_id;
+  const shown = (exact: string, count: number) => (lens.value === "n" ? String(count) : flowShown(exact));
+  const scope: Record<string, string> = asset ? { chain_asset_id: asset } : {};
+  const filters = { network: id.value, status: "confirmed", scope };
+  return flowColumns({
+    days: read.days,
+    today: today(),
+    sides: read.points.map((point) => ({
+      in: { shown: shown(point.in, point.payments), count: point.payments, unpriced: point.inUnpriced },
+      out: { shown: shown(point.out, point.payouts), count: point.payouts, unpriced: point.outUnpriced },
+    })),
+    // Each side opens its list only to a viewer who may list it.
+    hrefs: {
+      in: can(user.value, "payments:list") ? (day) => listHref("payments", { from: day, to: day }, filters) : null,
+      out: can(user.value, "withdrawals:list") ? (day) => listHref("payouts", { from: day, to: day }, filters) : null,
+    },
+  });
 });
 
 const lines = computed(() =>
@@ -887,26 +1072,27 @@ async function refresh(part: string) {
   }
 }
 
-// The month's charts are read on their own: one read of every treasury's month, again every 5 minutes.
+// The charts are read on their own, again on a new range and every 5 minutes: every treasury's days, this network's flow.
+watch(range, () => void readCharts());
 async function readCharts() {
   if (!canBalances.value) return;
   await Promise.all([
-    json("/holdings").then(
+    json(`/holdings?days=${range.value}`).then(
       (answer) => {
         holdings.value = answer;
         holdingsError.value = "";
       },
       () => {
-        holdingsError.value = "Could not read the treasury's month";
+        holdingsError.value = "Could not read the treasury's days";
       },
     ),
-    json(`/networks/${encodeURIComponent(id.value)}/flow?days=30`).then(
+    json(`/networks/${encodeURIComponent(id.value)}/flow?days=${range.value}`).then(
       (answer) => {
         flowRows.value = answer;
         flowError.value = "";
       },
       () => {
-        flowError.value = "Could not read the month's flow";
+        flowError.value = "Could not read the money in and out";
       },
     ),
   ]);

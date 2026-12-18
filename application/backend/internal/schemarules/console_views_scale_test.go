@@ -372,6 +372,11 @@ func listsInsideTheirWaits(
 		{"Home's latest treasury", "api/overview.ts", "LATEST_TREASURY_SQL", []any{networks}, -1},
 		{"the deposit toasts' arrivals", "api/receive.ts", "RECEIVE_ARRIVALS_SQL", nil, -1},
 		{"payout symbols", "resources/withdrawals.ts", "SYMBOL_SQL", []any{"{" + f.assetID.String() + "}"}, 1},
+		// The charts' marks: a window holding every airdrop.
+		{"Home's treasury movements per day", "api/holdings.ts", "TREASURY_COUNTS_SQL",
+			[]any{"2000-01-01", "2100-01-01"}, -1},
+		{"a customer's payments per day", "api/customerAssets.ts", "RECEIVED_SQL",
+			[]any{deposit, "2000-01-01T00:00:00Z"}, -1},
 	} {
 		reads = append(reads, consoleRead{read.name, gormPlaceholders(consoleSQL(t, read.file, read.constant)), read.args, read.rows})
 	}

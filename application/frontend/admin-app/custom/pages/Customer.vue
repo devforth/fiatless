@@ -111,23 +111,22 @@
               </button>
             </div>
           </div>
-          <div v-if="depositsChart" class="flex flex-wrap gap-4">
-            <StepChart
-              class="flex-[1_1_340px]"
-              title-id="customer-received"
-              :title="receivedAsset ? `${receivedAsset.symbol} received per day` : 'Received per day'"
-              :chart="receivedChart"
-              :show-change="false"
-            />
-            <StepChart
-              class="flex-[1_1_340px]"
-              title-id="customer-deposits"
-              title="Deposits per day"
-              :chart="depositsChart"
-              :show-change="false"
-            />
-          </div>
-          <p v-else role="status" class="s-muted m-0">No deposits in the last {{ range }} days</p>
+          <FlowBars
+            v-if="received"
+            title-id="customer-received"
+            title="Received"
+            :chart="received.chart"
+            :headline="received.total"
+            :headline-note="countText(received.count, 'payment')"
+            :axis-text="(value: number) => String(Number(value.toPrecision(3)))"
+            :days="received.days"
+            :helper="`UTC ${received.weeks ? 'weeks' : 'days'} · confirmed only`"
+            :marks="received.marks"
+            :marks-label="marksLabel"
+          />
+          <p v-else role="status" class="s-muted m-0">
+            No {{ receivedAsset?.symbol ?? "" }} payments in the last {{ range }} days
+          </p>
         </section>
 
         <section v-if="mayPayments" aria-labelledby="customer-payments" class="s-list">
@@ -266,15 +265,17 @@ import StatusMark from "../components/StatusMark.vue";
 import { can } from "../shared/can";
 import { foreignKeyOf, shortAddress } from "../shared/addressDisplay";
 import { networkTitle } from "../shared/chainHue";
-import { paymentRow } from "../lib/ledgerQuery";
+import { paymentRow, timeText } from "../lib/ledgerQuery";
 import { setPageTitle } from "../lib/pageTitle";
 import { runtimeDocsUrl } from "../shared/runbooks";
 import { CUSTOMER_STATUS, acceptsText, customerDetails, customerStatus, failureLink } from "../shared/walletListState";
-import StepChart from "../components/StepChart.vue";
-import { stepChart } from "../lib/stepChart";
+import FlowBars from "../components/FlowBars.vue";
+import { flowChart } from "../lib/flowBars";
+import { addExactDecimals } from "../shared/exactDecimal";
+import { countText, dayText, daySpans, listHref, seriesColumns } from "../lib/chartMarks";
 import { consoleGet } from "../shared/api";
 
-// Days in UTC; a confirmed payment counts on the day it confirmed (src/api/customerAssets.ts).
+// Days in UTC; a confirmed payment counts on the day of its block, as Payments filters it (src/api/customerAssets.ts).
 const RANGES = [7, 30, 90] as const;
 type Holdings = {
   all_assets: boolean;
@@ -283,8 +284,7 @@ type Holdings = {
   arrivals: { chain_asset_id: string; symbol: string; amount: string }[];
   series: {
     days: string[];
-    deposits: number[];
-    received: { chain_asset_id: string; symbol: string; amounts: string[] }[];
+    received: { chain_asset_id: string; symbol: string; amounts: string[]; payments: number[] }[];
   } | null;
 };
 
@@ -339,24 +339,56 @@ const receivedAsset = computed(
     holdings.value?.series?.received[0] ??
     null,
 );
-const receivedChart = computed(() => {
+// One bar a day, or a week past 30 days; the bars, their headline and each mark count the same confirmed payments, the
+// mark opening them on Payments.
+const marksLabel = computed(() => {
+  const span = range.value > 30 ? "week" : "day";
+  return `${receivedAsset.value?.symbol ?? ""} received per ${span}, past ${range.value} days. Left and right arrows move between ${span}s, Enter opens the ${span}.`;
+});
+const received = computed(() => {
   const series = holdings.value?.series;
   const asset = receivedAsset.value;
-  return series && asset
-    ? stepChart(
-        asset.amounts.map(Number),
-        series.days,
-        `the ${asset.symbol} received`,
-        (value) => `${value} ${asset.symbol}`,
-        "per UTC day",
-      )
-    : null;
-});
-const depositsChart = computed(() => {
-  const series = holdings.value?.series;
-  return series?.deposits.some((count) => count > 0)
-    ? stepChart(series.deposits, series.days, "the deposits confirmed", (value) => `${value}`, "per UTC day")
-    : null;
+  if (!series || !asset || !record.value || !asset.payments.some((count) => count > 0)) return null;
+  const today = new Date().toISOString().slice(0, 10);
+  const spans = daySpans(series.days, range.value > 30 ? 7 : 1);
+  const points = spans.map((span) => ({
+    in: asset.amounts.slice(span.from, span.to + 1).reduce((sum, amount) => addExactDecimals(sum, amount), "0"),
+    out: "0",
+    payments: asset.payments.slice(span.from, span.to + 1).reduce((sum, count) => sum + count, 0),
+    payouts: 0,
+    inUnpriced: 0,
+    outUnpriced: 0,
+  }));
+  const ends = spans.map((span) => series.days[span.to]);
+  const unit = (exact: string) => `${exact} ${asset.symbol}`;
+  const scope = {
+    deposit_wallet_id: id.value,
+    customer: text(record.value.external_id),
+    chain_asset_id: asset.chain_asset_id,
+  };
+  const network = foreignKeyOf(record.value, "blockchain_id") ?? "all";
+  return {
+    weeks: range.value > 30,
+    days: ends,
+    chart: flowChart(points, ends, unit, today),
+    total: unit(points.reduce((sum, point) => addExactDecimals(sum, point.in), "0")),
+    count: points.reduce((sum, point) => sum + point.payments, 0),
+    marks: seriesColumns({
+      spans: spans.map((span) => {
+        const [from, to] = [series.days[span.from], series.days[span.to]];
+        const date =
+          from === to
+            ? dayText(to, today)
+            : `${timeText({ when: "custom", from, to })}${to === today ? ", so far" : ""}`;
+        return { from, to, date };
+      }),
+      shown: points.map((point) => unit(point.in)),
+      counts: points.map((point) => point.payments),
+      noun: "payment",
+      span: range.value > 30 ? "week" : "day",
+      href: (from, to) => listHref("payments", { from, to }, { network, status: "confirmed", scope }),
+    }),
+  };
 });
 
 function pickRange(days: (typeof RANGES)[number]) {

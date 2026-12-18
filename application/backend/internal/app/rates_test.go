@@ -18,26 +18,30 @@ import (
 )
 
 func TestRatesTasksAreOptInOptionalAndOnePerProvider(t *testing.T) {
-	if built := buildRatesTasks(nil, config.RatesConfig{}); built != nil {
+	if built := buildRatesTasks(nil, config.RatesConfig{}, nil, nil); built != nil {
 		t.Fatalf("disabled rate collection scheduled %d tasks", len(built))
 	}
-	built := buildRatesTasks(nil, config.RatesConfig{Enabled: true})
+	built := buildRatesTasks(nil, config.RatesConfig{Enabled: true}, nil, nil)
 	names := map[string]bool{}
 	for _, task := range built {
 		// The tick under the interval: a provider due a moment after a tick waits one tick, not one interval.
-		if !task.Optional || task.CycleDelay == nil || *task.CycleDelay != rates.PollTick || task.Do == nil ||
+		tick := rates.PollTick
+		if task.Name == "market-rates-closes" {
+			tick = closeTick
+		}
+		if !task.Optional || task.CycleDelay == nil || *task.CycleDelay != tick || task.Do == nil ||
 			task.Timeout < time.Minute {
 			t.Fatalf("unexpected rate task: %#v", task)
 		}
 		names[task.Name] = true
 	}
-	for _, provider := range []string{"kraken", "bitfinex", "bitstamp", "gemini", "btse"} {
+	for _, provider := range []string{"kraken", "bitfinex", "bitstamp", "gemini", "btse", "closes"} {
 		if !names["market-rates-"+provider] {
-			t.Fatalf("no task polls %s on its own: %v", provider, names)
+			t.Fatalf("no task runs %s on its own: %v", provider, names)
 		}
 	}
-	if len(built) != len(names) || len(names) != 5 {
-		t.Fatalf("tasks %v, want one per provider", names)
+	if len(built) != len(names) || len(names) != 6 {
+		t.Fatalf("tasks %v, want one per provider and the closes", names)
 	}
 	client := rateHTTPClient(1)
 	if client.Timeout <= 0 || client.Transport == nil || client.CheckRedirect == nil {

@@ -47,104 +47,15 @@
         <span>{{ heldLine }}</span>
       </p>
       <section aria-label="Payouts" class="s-card">
-        <div class="payouts-bar">
-          <div class="payouts-search">
-            <label for="payouts-q" class="sr-only">Search payouts</label>
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-3.8-3.8" />
-            </svg>
-            <input
-              id="payouts-q"
-              v-model="search"
-              type="search"
-              class="s-field"
-              :placeholder="canReadDestination ? 'Reference, address or ID' : 'Reference or ID'"
-              autocomplete="off"
-              spellcheck="false"
-            />
-          </div>
-          <Segmented
-            label="Status"
-            :options="[...STATUS_TABS]"
-            :model-value="query.status"
-            @update:model-value="(status) => pick({ status })"
-          />
-          <button
-            type="button"
-            class="s-btn payouts-filters"
-            :aria-expanded="filtersOpen ? 'true' : 'false'"
-            aria-controls="payouts-filters"
-            @click="filtersOpen = !filtersOpen"
-          >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M4 6h16M7 12h10M10 18h4" />
-            </svg>
-            <span>Filters</span>
-            <span v-if="on" class="s-num">{{ on }}<span class="sr-only"> on</span></span>
-          </button>
-        </div>
-
-        <div v-if="filtersOpen" id="payouts-filters" class="s-rule">
-          <div v-if="networks.length" class="payouts-filter">
-            <p class="payouts-filter-name">Network</p>
-            <Segmented
-              label="Network"
-              :options="[{ id: 'all', label: 'All' }, ...networks]"
-              :model-value="query.network"
-              @update:model-value="(network) => pick({ network })"
-            />
-          </div>
-          <div class="payouts-filter">
-            <p class="payouts-filter-name">Created</p>
-            <div class="flex flex-wrap items-center gap-2">
-              <label for="payouts-from" class="sr-only">Created from</label>
-              <input
-                id="payouts-from"
-                type="date"
-                class="s-field payouts-day"
-                :value="query.from"
-                @change="pick({ from: dayOf($event) })"
-              />
-              <span aria-hidden="true" class="s-muted">to</span>
-              <label for="payouts-to" class="sr-only">Created to</label>
-              <input
-                id="payouts-to"
-                type="date"
-                class="s-field payouts-day"
-                :value="query.to"
-                @change="pick({ to: dayOf($event) })"
-              />
-            </div>
-            <button
-              v-if="on"
-              type="button"
-              class="s-link payouts-clear"
-              @click="pick({ network: 'all', from: '', to: '' })"
-            >
-              Clear
-            </button>
-          </div>
-        </div>
+        <LedgerFilters
+          v-model="query"
+          kind="payouts"
+          :search-label="canReadDestination ? 'Reference, address or ID' : 'Reference or ID'"
+          search-icon
+          :networks="networks"
+          :assets="assets"
+          :asset-names="assetNames"
+        />
 
         <div class="payouts-scroll">
           <div class="payouts-table">
@@ -201,7 +112,10 @@
                       >: {{ row.reason }}</span
                     ></span
                   >
-                  <span class="payouts-amount">{{ row.amount }}</span>
+                  <span class="payouts-amount"
+                    >{{ row.amount
+                    }}<span class="s-usd"><span class="sr-only">In dollars: </span>{{ row.usd }}</span></span
+                  >
                   <span class="payouts-when" :title="row.at">{{ row.ago }}</span>
                   <svg
                     width="16"
@@ -316,34 +230,24 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { useRoute } from "vue-router";
+import { computed, onMounted, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { useCoreStore } from "@/stores/core";
 import { callAdminForthApi } from "@/utils";
 import ChainDot from "../components/ChainDot.vue";
 import CopyValue from "../components/CopyValue.vue";
+import LedgerFilters from "../components/LedgerFilters.vue";
 import LiveUpdates from "../components/LiveUpdates.vue";
 import PageHeader from "../components/PageHeader.vue";
 import PayoutKeyLine from "../components/PayoutKeyLine.vue";
 import ReasonDoor from "../components/ReasonDoor.vue";
-import Segmented from "../components/Segmented.vue";
 import StatusMark from "../components/StatusMark.vue";
 import { can } from "../shared/can";
 import { networkTitle } from "../shared/chainHue";
-import {
-  DEFAULT_SORT,
-  PAGE_SIZE,
-  STATUS_TABS,
-  filtersOn,
-  pageOf,
-  payoutFilters,
-  payoutRow,
-  payoutSort,
-  sortHeads,
-  type ListQuery,
-  type SortField,
-} from "../lib/payoutList";
-import { consoleCatalog } from "../lib/catalogData";
+import { resolveDeploymentMode, runtimeModeMeta } from "../shared/deploymentMode";
+import { DEFAULT_QUERY, assetOptions, ledgerFilters, linkedQuery, listUrl, type LedgerQuery } from "../lib/ledgerQuery";
+import { PAGE_SIZE, pageOf, payoutRow, payoutSort, sortHeads, type SortField } from "../lib/payoutList";
+import { consoleCatalog, type CatalogAsset } from "../lib/catalogData";
 import { HOLD_SENDS_DOOR, type PayoutSends } from "../shared/consoleDoors";
 import { formatConsoleDateTime } from "../shared/consoleDate";
 import { consoleGet, consoleReply } from "../shared/api";
@@ -351,6 +255,7 @@ import { keyCreatesPayouts } from "../shared/payoutKey";
 
 const core = useCoreStore();
 const route = useRoute();
+const router = useRouter();
 // The routes and the resource gates enforce these; here they only decide what is drawn and asked for.
 const mayCreate = computed(() => can(core.adminUser, "custom:withdrawals.create"));
 const mayOpen = computed(() => can(core.adminUser, "withdrawals:show"));
@@ -380,26 +285,32 @@ async function readSends() {
   }
 }
 
-// Home's links open the list on one status (?status=needs_approval).
-const asked = String(route.query.status ?? "");
-const query = ref<ListQuery>({
-  q: "",
-  status: STATUS_TABS.some((tab) => tab.id === asked) ? asked : "all",
-  network: "all",
-  from: "",
-  to: "",
-  sort: DEFAULT_SORT,
-  page: 0,
+// The filters live in the URL, as Home's links, a network's chart or a shared link set them.
+const mode = resolveDeploymentMode(runtimeModeMeta(core.config));
+const query = ref<LedgerQuery>(linkedQuery("payouts", route.query, mode));
+const urlOf = (asked: LedgerQuery) => JSON.stringify(listUrl(asked));
+watch(query, (asked) => {
+  if (urlOf(asked) !== urlOf(linkedQuery("payouts", route.query, mode))) void router.replace({ query: listUrl(asked) });
 });
-const search = ref("");
+watch(
+  () => route.query,
+  (raw) => {
+    const read = linkedQuery("payouts", raw, mode);
+    if (urlOf(read) !== urlOf(query.value)) query.value = { ...read, sort: query.value.sort };
+  },
+);
 const records = ref<Record<string, unknown>[]>([]);
 const total = ref(0);
 const loaded = ref(false);
 const loading = ref(false);
 const error = ref("");
 const opened = ref<string | null>(null);
-const filtersOpen = ref(false);
 const networks = ref<{ id: string; label: string; chain: string }[]>([]);
+const catalogAssets = ref<CatalogAsset[]>([]);
+const assets = computed(() => assetOptions(catalogAssets.value));
+const assetNames = computed(() =>
+  Object.fromEntries(catalogAssets.value.map((asset) => [asset.id, String(asset.symbol ?? "")])),
+);
 const now = ref(Date.now());
 
 const rows = computed(() =>
@@ -407,34 +318,27 @@ const rows = computed(() =>
 );
 const heads = computed(() => sortHeads(query.value.sort, canReadDestination.value));
 const page = computed(() => pageOf(query.value.page, total.value));
-const on = computed(() => filtersOn(query.value));
-const filtered = computed(() => on.value > 0 || query.value.status !== "all" || query.value.q.trim() !== "");
-
-const dayOf = (event: Event) => (event.target as HTMLInputElement).value;
+const filtered = computed(() => urlOf(query.value) !== "{}");
 
 // A new filter, sort or search starts at the first page with every row closed.
-function pick(patch: Partial<ListQuery>) {
-  query.value = { ...query.value, page: 0, ...patch };
-  opened.value = null;
-}
+watch(
+  () => urlOf(query.value),
+  () => {
+    opened.value = null;
+  },
+);
 function sortBy(field: SortField) {
   const same = query.value.sort.field === field;
-  pick({ sort: { field, up: same ? !query.value.sort.up : false } });
+  query.value = { ...query.value, page: 0, sort: { field, up: same ? !query.value.sort.up : false } };
+  opened.value = null;
 }
 function go(step: number) {
   query.value = { ...query.value, page: page.value.page + step };
   opened.value = null;
 }
 function reset() {
-  search.value = "";
-  pick({ q: "", status: "all", network: "all", from: "", to: "" });
+  query.value = { ...DEFAULT_QUERY, scope: {}, sort: query.value.sort };
 }
-
-let typing: ReturnType<typeof setTimeout> | undefined;
-watch(search, (text) => {
-  clearTimeout(typing);
-  typing = setTimeout(() => pick({ q: text }), 300);
-});
 
 let again = false;
 // One page under the filters; a change while a read is out reads once more after it.
@@ -454,8 +358,11 @@ async function load() {
         source: "list",
         limit: PAGE_SIZE,
         offset: Math.max(0, asked.page) * PAGE_SIZE,
-        filters: payoutFilters(query.value, canReadDestination.value),
-        sort: payoutSort(query.value.sort, canReadDestination.value),
+        // A payout names no symbol: an asset picked by its symbol is its assets on every network.
+        filters: ledgerFilters("payouts", asked, { sender: false, recipient: canReadDestination.value }, Date.now(), {
+          assetIds: (symbol) => catalogAssets.value.filter((asset) => asset.symbol === symbol).map((asset) => asset.id),
+        }),
+        sort: payoutSort(asked.sort, canReadDestination.value),
       },
     });
     if (!answer || answer.error || !Array.isArray(answer.data))
@@ -483,7 +390,6 @@ async function load() {
 watch(query, () => void load());
 
 onMounted(async () => {
-  void load();
   void readSends();
   if (mayCreate.value) {
     consoleReply("GET", "/withdrawals/access").then(
@@ -491,14 +397,24 @@ onMounted(async () => {
       () => (createsPayouts.value = true),
     );
   }
-  if (!can(core.adminUser, "custom:reference.read")) return;
-  try {
-    networks.value = (await consoleCatalog(core.adminUser)).networks
-      .map((network) => ({ id: network.id, label: networkTitle(network.name, network.network), chain: network.name }))
-      .sort((a, b) => a.label.localeCompare(b.label));
-  } catch {
-    // Without the catalog the Network filter is left out; status, days and search still work.
-  }
+  // Without the catalog the Network and Asset filters are left out; status, days and search still work.
+  const catalog = can(core.adminUser, "custom:reference.read")
+    ? consoleCatalog(core.adminUser).then(
+        (found) => {
+          networks.value = found.networks
+            .map((network) => ({
+              id: network.id,
+              label: networkTitle(network.name, network.network),
+              chain: network.name,
+            }))
+            .sort((a, b) => a.label.localeCompare(b.label));
+          catalogAssets.value = found.assets;
+        },
+        () => {},
+      )
+    : Promise.resolve();
+  // An asset picked by its symbol is filtered by its assets' ids, which the catalog names.
+  if (query.value.asset !== "all") await catalog;
+  void load();
 });
-onBeforeUnmount(() => clearTimeout(typing));
 </script>

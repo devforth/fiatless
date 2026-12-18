@@ -261,19 +261,69 @@ export function totalNote(hero: Pick<Hero, "unpriced" | "single">, testnet: bool
 }
 
 /** A row of GET /admin/api/holdings: one treasury asset's holding at the end of each day, or null when unprovable. */
-export type Holding = { network_id: string; asset_id: string; provable: boolean; amounts: string[] | null };
+export type Holding = {
+  network_id: string;
+  asset_id: string;
+  // Its coin, whose daily closes value it.
+  coin: string | null;
+  provable: boolean;
+  amounts: string[] | null;
+};
+/** A coin's close as GET /admin/api/holdings lists it: the UTC day and that day's last fresh USD price. */
+export type CloseRow = { coin: string; day: string; price: string };
+/** The close a day is valued at, and the day it is from: the day's own, or the last earlier one carried forward. */
+export type DayClose = { price: string; day: string } | null;
 
-// The treasury's dollars per day at today's prices. A network that cannot prove its history and an asset with no
-// price are left out: the line never mixes in a guess.
-export function treasurySeries(holdings: Holding[], rows: HomeRow[]): number[] {
-  let values: number[] = [];
-  for (const entry of holdings) {
-    const price = rows.find((candidate) => candidate.key === entry.asset_id)?.price;
-    if (!entry.provable || !entry.amounts || !price) continue;
-    const dollars = entry.amounts.map((amount) => Number(multiplyExactDecimals(amount, price)));
-    values = values.length ? values.map((value, day) => value + dollars[day]) : dollars;
+/** Each coin's close for each of days: that day's own, else the last earlier one; null before its first. */
+export function dayCloses(days: string[], rows: CloseRow[]): Map<string, DayClose[]> {
+  const byCoin = new Map<string, CloseRow[]>();
+  for (const row of rows) byCoin.set(row.coin, [...(byCoin.get(row.coin) ?? []), row]);
+  const closes = new Map<string, DayClose[]>();
+  for (const [coin, own] of byCoin) {
+    const sorted = own.slice().sort((a, b) => a.day.localeCompare(b.day));
+    closes.set(
+      coin,
+      days.map((day) => {
+        const last = sorted.filter((close) => close.day <= day).at(-1);
+        return last ? { price: last.price, day: last.day } : null;
+      }),
+    );
   }
-  return values;
+  return closes;
+}
+
+/** A day of the treasury in dollars, and the oldest close it carried forward (null: every close is the day's own). */
+export type TreasuryDay = { usd: number; from: string | null } | null;
+
+// Each day's dollars at that day's close: never today's price for a past day. A network that cannot prove its history
+// and an asset never closed are left out, as the total leaves an unpriced coin out; a day an asset held something before
+// its first close is unknown (null).
+export function treasuryDays(holdings: Holding[], days: string[], closes: Map<string, DayClose[]>): TreasuryDay[] {
+  const valued = holdings.flatMap((entry) => {
+    const coin = entry.coin ? closes.get(entry.coin) : undefined;
+    return entry.provable && entry.amounts && coin?.some(Boolean) ? [{ amounts: entry.amounts, coin }] : [];
+  });
+  // Nothing it holds was ever closed, as while rates are off: its dollars are unknown, never a line at zero.
+  if (!valued.length) return days.map(() => null);
+  return days.map((day, at) => {
+    let usd = 0;
+    let from: string | null = null;
+    for (const { amounts, coin } of valued) {
+      const close = coin[at];
+      if (!isNonZeroExactDecimal(amounts[at])) continue;
+      if (!close) return null;
+      usd += Number(multiplyExactDecimals(amounts[at], close.price));
+      if (close.day !== day && (from === null || close.day < from)) from = close.day;
+    }
+    return { usd, from };
+  });
+}
+
+/** What a chart draws: the days after the last unknown one, each with its dollars and the close it carried. */
+export function pricedDays(days: string[], values: TreasuryDay[]) {
+  const first = values.findLastIndex((value) => value === null) + 1;
+  const known = values.slice(first) as NonNullable<TreasuryDay>[];
+  return { days: days.slice(first), usd: known.map((value) => value.usd), from: known.map((value) => value.from) };
 }
 
 export type NetworkCard = {

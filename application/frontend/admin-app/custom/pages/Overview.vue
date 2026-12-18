@@ -46,10 +46,20 @@
           <StepChart
             class="flex-[2.2_1_420px]"
             title-id="home-chart"
-            title="Treasury, past month"
+            title="Treasury"
             :chart="chart"
-            :empty="holdingsError || 'Nothing to chart yet'"
-          />
+            :empty="holdingsError || chartEmpty"
+            :total="series?.usd.length ? dollars(series.usd[series.usd.length - 1]) : ''"
+            :axis-text="axisDollars"
+            :days="series?.days ?? []"
+            :helper="testnet ? 'UTC days · mainnet closing prices' : 'UTC days · closing prices'"
+            :marks="marks"
+            :marks-label="`Treasury per day, past ${series?.days.length ?? 0} days. Left and right arrows move between days, Enter opens the day.`"
+          >
+            <template #controls>
+              <Segmented v-model="homeRange" label="Range" :options="RANGE_OPTIONS" />
+            </template>
+          </StepChart>
         </section>
         <p v-if="balanceError" role="alert" class="s-bad m-0">{{ balanceError }}</p>
 
@@ -94,6 +104,8 @@
               :word="card.word"
               :tone="card.tone"
               :value="card.value"
+              :spark="sparks[card.id]?.path"
+              :trend="sparks[card.id]?.trend"
               @toggle="openNetwork = openNetwork === card.id ? null : card.id"
             >
               <ul role="list" :aria-label="`${card.name} holds`">
@@ -252,7 +264,11 @@ import {
   latestRows,
   networkCards,
   totalNote,
-  treasurySeries,
+  dayCloses,
+  pricedDays,
+  treasuryDays,
+  type CloseRow,
+  type Holding,
   type ApprovalWait,
   type AssetInfo,
   type AttentionPayout,
@@ -263,6 +279,7 @@ import {
   type TreasuryRow,
 } from "../shared/homeBalances";
 import { stepChart } from "../lib/stepChart";
+import { dayCounts, dollarChange, dollars, listHref, sparklines, treasuryColumns } from "../lib/chartMarks";
 import { ASK_TO_TOP_UP, RECEIVE_KEY, type Shortfall } from "../shared/treasuryReceive";
 import type { Incident } from "../lib/treasuryIncidents";
 import type { SweepRow } from "../shared/sweeps";
@@ -303,7 +320,9 @@ const bindingError = ref("");
 const assets = ref<AssetInfo[]>([]);
 const holdings = ref<{
   days: string[];
-  holdings: { network_id: string; asset_id: string; provable: boolean; amounts: string[] | null }[];
+  holdings: Holding[];
+  closes: CloseRow[];
+  counts: { network_id: string; asset_id: string; day: string; transactions: number }[];
 } | null>(null);
 const latestItems = ref<Record<LatestKind, LatestItem[]>>({ payment: [], payout: [], sweep: [], treasury: [] });
 const sweepsRefused = ref(false);
@@ -340,18 +359,74 @@ const heroNote = computed(() => totalNote(hero.value, testnet.value));
 const cards = computed(() => networkCards(rows.value, checkpoints.value, shortfalls.value));
 // The banner names a network as its card does.
 const networkNames = computed(() => Object.fromEntries(cards.value.map((card) => [card.id, card.name])));
-const series = computed(() => (holdings.value ? treasurySeries(holdings.value.holdings, rows.value) : null));
+const series = computed(() => {
+  const read = holdings.value;
+  return read ? pricedDays(read.days, treasuryDays(read.holdings, read.days, dayCloses(read.days, read.closes))) : null;
+});
 const chart = computed(() =>
-  series.value && holdings.value
+  series.value
     ? stepChart(
-        series.value,
-        holdings.value.days,
+        series.value.usd,
+        series.value.days,
         "the treasury",
         (value) => `about ${Math.round(value).toLocaleString("en-US")} dollars`,
-        testnet.value ? "at today's mainnet prices" : "at today's prices",
+        testnet.value ? "at each day's mainnet closing price" : "at each day's closing price",
       )
     : null,
 );
+// Held, but no day has a price yet: the daily closes start with the first fresh rate.
+const chartEmpty = computed(() =>
+  holdings.value?.holdings.some((entry) => entry.provable) ? "No daily price yet" : "Nothing to chart yet",
+);
+const RANGE_OPTIONS = [
+  { id: "7", label: "7 days" },
+  { id: "30", label: "30 days" },
+];
+const homeRange = ref("30");
+const axisDollars = (value: number) =>
+  `$${value >= 1000 ? `${Number((value / 1000).toPrecision(3))}k` : Number(value.toPrecision(3))}`;
+// Each network's line over the days the chart draws, on the scale every row shares.
+const sparks = computed(() => {
+  const read = holdings.value;
+  const drawn = series.value;
+  if (!read || !drawn?.days.length) return {};
+  const offset = read.days.length - drawn.days.length;
+  const closes = dayCloses(read.days, read.closes);
+  return sparklines(
+    Object.fromEntries(
+      cards.value.map((card) => [
+        card.id,
+        treasuryDays(
+          read.holdings.filter((entry) => entry.network_id === card.id),
+          read.days,
+          closes,
+        )
+          .slice(offset)
+          .map((day) => day?.usd ?? 0),
+      ]),
+    ),
+  );
+});
+// A day's mark opens the treasury's movements that day, as many as it counts, to a viewer who may list them.
+const marks = computed(() => {
+  const drawn = series.value;
+  if (!drawn?.days.length) return undefined;
+  const counts = dayCounts(
+    drawn.days,
+    (holdings.value?.counts ?? []).map((row) => ({ day: row.day, count: row.transactions })),
+  );
+  return treasuryColumns({
+    days: drawn.days,
+    today: new Date().toISOString().slice(0, 10),
+    shown: drawn.usd.map(dollars),
+    changes: drawn.usd.map((value, at) => (at ? dollarChange(value - drawn.usd[at - 1]) : null)),
+    carried: drawn.from,
+    counts,
+    href: can(core.adminUser, "wallet_transactions:list")
+      ? (day) => listHref("transactions", { from: day, to: day }, { scope: { treasury: "1" } })
+      : null,
+  });
+});
 
 const symbolOf = (assetId: string) => assetSymbol(assetId, rows.value, assets.value);
 const lines = computed(() =>
@@ -466,12 +541,13 @@ async function readBalances(read: ReturnType<typeof readJSON>) {
 async function readHoldings() {
   if (!canBalances.value) return;
   try {
-    holdings.value = await readJSON(AbortSignal.timeout(15000))("/holdings");
+    holdings.value = await readJSON(AbortSignal.timeout(15000))(`/holdings?days=${homeRange.value}`);
     holdingsError.value = "";
   } catch {
-    holdingsError.value = "Could not read the treasury's month";
+    holdingsError.value = "Could not read the treasury's days";
   }
 }
+watch(homeRange, () => void readHoldings());
 
 // A network's sweeps are read only while their tab is open: one call per network. A gas top-up is no sweep of its own.
 async function readSweeps() {
@@ -630,7 +706,7 @@ watch(tab, () => {
   void readSweeps();
 });
 
-// Data arrives on change; the clock ages the times, and the month's chart is read again every 5 minutes.
+// Data arrives on change; the clock ages the times, and the treasury chart is read again every 5 minutes.
 onMounted(() => {
   void refresh();
   void refreshLatest();

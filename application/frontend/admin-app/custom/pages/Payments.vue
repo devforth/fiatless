@@ -21,6 +21,7 @@
           search-icon
           :networks="networks"
           :assets="assets"
+          :asset-names="assetNames"
         />
         <div class="ledger-scroll">
           <div role="table" aria-label="Payments" class="ledger-table ledger-pay">
@@ -39,7 +40,10 @@
                 <span role="cell" class="ledger-d"
                   ><StatusMark :tone="row.tone" :icon="row.icon" :word="row.status"
                 /></span>
-                <span role="cell" class="ledger-c ledger-amount-cell">{{ row.amount }}</span>
+                <span role="cell" class="ledger-c ledger-amount-cell"
+                  >{{ row.amount
+                  }}<span class="s-usd"><span class="sr-only">In dollars: </span>{{ row.usd }}</span></span
+                >
                 <svg
                   width="16"
                   height="16"
@@ -69,7 +73,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { useCoreStore } from "@/stores/core";
 import { callAdminForthApi } from "@/utils";
 import ChainDot from "../components/ChainDot.vue";
@@ -88,6 +92,7 @@ import {
   ledgerFilters,
   ledgerSort,
   linkedQuery,
+  listUrl,
   networkOptions,
   paymentRow,
   type LedgerQuery,
@@ -102,8 +107,22 @@ const core = useCoreStore();
 const mayRead = computed(() => can(core.adminUser, "payments:list"));
 
 const mode = resolveDeploymentMode(runtimeModeMeta(core.config));
-// Customer's View all names the customer and the network.
+// The filters live in the URL, as a chart's mark, a customer's View all or a shared link sets them.
 const query = ref<LedgerQuery>(linkedQuery("payments", route.query, mode));
+const router = useRouter();
+const urlOf = (asked: LedgerQuery) => JSON.stringify(listUrl(asked));
+watch(query, (asked) => {
+  if (urlOf(asked) !== urlOf(linkedQuery("payments", route.query, mode)))
+    void router.replace({ query: listUrl(asked) });
+});
+watch(
+  () => route.query,
+  (raw) => {
+    const read = linkedQuery("payments", raw, mode);
+    if (urlOf(read) !== urlOf(query.value)) query.value = { ...read, sort: query.value.sort };
+  },
+);
+const assetNames = ref<Record<string, string>>({});
 const records = ref<Row[]>([]);
 const total = ref(0);
 const loaded = ref(false);
@@ -195,6 +214,7 @@ onMounted(async () => {
     consoleCatalog(core.adminUser).then(
       (found) => {
         assets.value = assetOptions(found.assets);
+        assetNames.value = Object.fromEntries(found.assets.map((asset) => [asset.id, String(asset.symbol ?? "")]));
       },
       () => {},
     );

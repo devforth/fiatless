@@ -11,7 +11,9 @@ import {
   networkCards,
   networksDelayed,
   totalNote,
-  treasurySeries,
+  dayCloses,
+  pricedDays,
+  treasuryDays,
   usdText,
   waited,
   type AttentionPayout,
@@ -531,29 +533,79 @@ test("the treasury's own movement in is a Top-up and one out is Treasury; each r
   );
 });
 
-test("the treasury's month leaves out an unprovable network and an unpriced asset, with no line naming them", () => {
-  const rows = homeBalanceRows(
+test("the treasury's month leaves out an unprovable network and a coin never closed, with no line naming them", () => {
+  const days = ["2026-09-20", "2026-09-21"];
+  const closes = dayCloses(days, [
+    { coin: "c-eth", day: "2026-09-20", price: "2000" },
+    { coin: "c-eth", day: "2026-09-21", price: "2100" },
+    { coin: "c-btc", day: "2026-09-21", price: "90000" },
+  ]);
+  const values = treasuryDays(
     [
-      network([asset(), asset({ asset_id: "xrp", symbol: "XRP" })]),
-      network([asset({ asset_id: "btc", symbol: "BTC" })], { network_id: "btcnet" }),
+      { network_id: NET, asset_id: "eth", coin: "c-eth", provable: true, amounts: ["1", "2"] },
+      { network_id: NET, asset_id: "xrp", coin: "c-xrp", provable: true, amounts: ["0", "5"] },
+      { network_id: "btcnet", asset_id: "btc", coin: "c-btc", provable: false, amounts: null },
     ],
-    [
-      ...named,
-      { blockchain_id: "btcnet", chain_name: "Bitcoin", network: "SIGNET", chain_asset_id: "btc", coin_code: "btc" },
-    ],
-    [],
-    [rate()],
-    NOW,
+    days,
+    closes,
   );
-  const series = treasurySeries(
-    [
-      { network_id: NET, asset_id: "eth", provable: true, amounts: ["1", "2"] },
-      { network_id: NET, asset_id: "xrp", provable: true, amounts: ["0", "5"] },
-      { network_id: "btcnet", asset_id: "btc", provable: false, amounts: null },
-    ],
-    rows,
-  );
-  assert.deepEqual(series, [2000, 4000]);
+  // Each day at its own close: never today's price for yesterday.
+  assert.deepEqual(values, [
+    { usd: 2000, from: null },
+    { usd: 4200, from: null },
+  ]);
+});
+
+test("a treasury none of whose coins was ever closed, as while rates are off, has unknown dollars, never a zero line", () => {
+  const days = ["2026-09-20", "2026-09-21"];
+  const held = [{ network_id: NET, asset_id: "eth", coin: "c-eth", provable: true, amounts: ["1", "2"] }];
+  assert.deepEqual(treasuryDays(held, days, dayCloses(days, [])), [null, null]);
+  assert.deepEqual(pricedDays(days, treasuryDays(held, days, dayCloses(days, []))).days, []);
+  // One coin closed is enough: the rest is left out, as the total leaves an unpriced coin out.
+  const closes = dayCloses(days, [{ coin: "c-xrp", day: "2026-09-20", price: "2" }]);
+  const mixed = [...held, { network_id: NET, asset_id: "xrp", coin: "c-xrp", provable: true, amounts: ["0", "0"] }];
+  assert.deepEqual(treasuryDays(mixed, days, closes), [
+    { usd: 0, from: null },
+    { usd: 0, from: null },
+  ]);
+});
+
+test("a day with no close of its own carries the last earlier one and names its day; before a first close it is unknown", () => {
+  const days = ["2026-09-19", "2026-09-20", "2026-09-21", "2026-09-22"];
+  const closes = dayCloses(days, [
+    // Before the window: the first days carry it.
+    { coin: "c-eth", day: "2026-09-10", price: "1800" },
+    { coin: "c-eth", day: "2026-09-21", price: "2000" },
+    { coin: "c-xrp", day: "2026-09-21", price: "2" },
+  ]);
+  assert.deepEqual(closes.get("c-xrp"), [
+    null,
+    null,
+    { price: "2", day: "2026-09-21" },
+    { price: "2", day: "2026-09-21" },
+  ]);
+  const held = (xrp: string[]) =>
+    treasuryDays(
+      [
+        { network_id: NET, asset_id: "eth", coin: "c-eth", provable: true, amounts: ["1", "1", "1", "1"] },
+        { network_id: NET, asset_id: "xrp", coin: "c-xrp", provable: true, amounts: xrp },
+      ],
+      days,
+      closes,
+    );
+  const values = held(["10", "10", "10", "10"]);
+  assert.deepEqual(values, [null, null, { usd: 2020, from: null }, { usd: 2020, from: "2026-09-21" }]);
+  assert.deepEqual(pricedDays(days, values), {
+    days: ["2026-09-21", "2026-09-22"],
+    usd: [2020, 2020],
+    from: [null, "2026-09-21"],
+  });
+  // Nothing held needs no price: a day it held none is known, the oldest carried close named.
+  const later = held(["0", "10", "10", "10"]);
+  assert.deepEqual(later[0], { usd: 1800, from: "2026-09-10" });
+  // A chart draws after the last unknown day, never across one.
+  assert.deepEqual(pricedDays(days, later).days, ["2026-09-21", "2026-09-22"]);
+  assert.deepEqual(pricedDays(days, [null, null, null, null]), { days: [], usd: [], from: [] });
 });
 
 test("arriving is exact, unknown when unread, and an asset only arriving still gets a row", () => {

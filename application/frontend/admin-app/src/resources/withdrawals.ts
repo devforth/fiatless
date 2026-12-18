@@ -8,6 +8,7 @@ import { displayStatus } from "../../custom/shared/withdrawalState.js";
 import { foreignKeyOf } from "../../custom/shared/addressDisplay.js";
 import { actorColumn, sensitiveColumn } from "../permissions.js";
 import { annotateNetworks } from "./networkFence.js";
+import { annotateUsdRates } from "./usdRates.js";
 import { payoutSends } from "../api/publicApi.js";
 import { reasonOf } from "../logSafe.js";
 
@@ -140,6 +141,7 @@ const annotate: AfterDataSourceResponseFunction = async ({ response, adminforth 
     // DB errors can name columns and roles: log the cause; the operator just gets plain hashes.
     console.error(`payout explorer links unavailable: ${reasonOf(error)}`);
   }
+  await annotateUsdRates(rows, adminforth, "withdrawals");
   return { ok: true };
 };
 

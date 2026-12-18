@@ -10,6 +10,10 @@ Where USD prices come from, and what a stale price changes. Under the shipped
 A price is a market reference, never a quote: it values balances in the console, sizes the approval limits, and is
 kept beside each confirmed payment as its USD value then. It changes no balance, deposit or payout.
 
+Each coin's last fresh price of a UTC day is kept as that day's close (`market_rate_daily`). The console's charts value
+a past day at its close, never at today's price; a payment or payout counts at its own rate, and one without a rate is
+counted apart as without a price ([Rare cases](#late-usd-rate)).
+
 ## Turn it on {#turn-it-on}
 
 Collection is off until you set `RATES_ENABLED=true`; with it off no price is fresh, so under the shipped approval mode
@@ -101,3 +105,17 @@ needs the `custom:coins.price_sources` permission, which the seeded operator rol
 
 The prices are mainnet market prices, whatever the network: a test coin has no USD value. The console labels them so,
 and a coin with no price sources, such as a test token, always waits for approval under the shipped mode.
+
+## Rare cases {#rare-cases}
+
+### A transaction confirmed without a fresh price {#late-usd-rate}
+
+It keeps no USD rate at its confirmation. The first fresh price within 24 hours after it is kept instead, with the time
+it was taken (`transaction_usd_rates.rated_at`). If none comes by then, its USD value stays unknown: the console's lists
+show "—" for it and the charts count it as without a price.
+
+### Days before the first close {#before-first-close}
+
+A treasury chart in USD starts after the last day it held a coin with no close yet, and leaves out a coin that never
+had one, as the total leaves out a coin with no price. With no close at all it says "No daily price yet". A chart in
+one asset's own units needs no price and shows every day.

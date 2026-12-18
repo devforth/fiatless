@@ -53,7 +53,7 @@ A customer address can receive money no payment event reports, such as a transfe
 
 A `transaction.reverted` restates every credit of the `transaction.confirmed` events it takes back, those one `generation` below its own, each with its newest amount, and lists none when you were sent none. The revert takes them back, so the transaction moves nothing, as `getTransaction` shows for a reverted transaction.
 
-Beside each amount and credit, `usd_rate` is the asset's USD reference rate as `listRates` reported it, read once the payment confirmed. It is a reference, never a quote and never what was credited: null until the payment confirms, and when no fresh rate existed then, as while rates are off. Events do not carry it.
+Beside each amount and credit, `usd_rate` is the asset's USD reference rate as `listRates` reported it, read once the payment confirmed. It is a reference, never a quote and never what was credited: null until the payment confirms. When no fresh rate existed then, as while rates are off, it is the first fresh one within 24 hours after, and null for good if none came. Events do not carry it.
 
 ## Find payments
 

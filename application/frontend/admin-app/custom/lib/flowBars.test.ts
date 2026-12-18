@@ -4,20 +4,35 @@ import test from "node:test";
 import { flowChart, flowDays, flowPoints, type FlowPoint, type FlowRow } from "./flowBars.js";
 
 const btc = (exact: string) => `${exact} BTC`;
-const point = (inAmount: string, out: string, payments = 0, payouts = 0): FlowPoint => ({
-  in: inAmount,
-  out,
-  payments,
-  payouts,
-});
-const row = (day: string, asset: string, inAmount: string, out: string, payments = 1, payouts = 0): FlowRow => ({
+const point = (
+  inAmount: string,
+  out: string,
+  payments = 0,
+  payouts = 0,
+  inUnpriced = 0,
+  outUnpriced = 0,
+): FlowPoint => ({ in: inAmount, out, payments, payouts, inUnpriced, outUnpriced });
+const row = (
+  day: string,
+  asset: string,
+  inAmount: string,
+  out: string,
+  payments = 1,
+  payouts = 0,
+  usd: Partial<FlowRow> = {},
+): FlowRow => ({
   day,
   chain_asset_id: asset,
   symbol: asset.toUpperCase(),
   in_amount: inAmount,
   payments,
+  in_usd: "0",
+  payments_unpriced: 0,
   out_amount: out,
   payouts,
+  out_usd: "0",
+  payouts_unpriced: 0,
+  ...usd,
 });
 
 test("payments rise from one line and payouts hang from it, both on one scale", () => {
@@ -26,6 +41,21 @@ test("payments rise from one line and payouts hang from it, both on one scale", 
   assert.equal(drawn.base, 126);
   assert.equal(drawn.inBars, "M240 126 h20 v-102 h-20 Z");
   assert.equal(drawn.outBars, "M740 126 h20 v34 h-20 Z");
+});
+
+test("today is unfinished: its bars are drawn apart, outlined; the scale's ends are the largest day in and out", () => {
+  const drawn = flowChart(
+    [point("3", "0", 1), point("1", "1", 1, 1)],
+    ["2026-11-20", "2026-11-21"],
+    btc,
+    "2026-11-21",
+  )!;
+  assert.equal(drawn.inBars, "M240 126 h20 v-102 h-20 Z");
+  assert.equal(drawn.outBars, "");
+  assert.equal(drawn.open, "M740 126 h20 v-34 h-20 Z M740 126 h20 v34 h-20 Z");
+  assert.deepEqual([drawn.top, drawn.bottom], [3, 1]);
+  // Another day's chart draws no day apart.
+  assert.equal(flowChart([point("3", "0", 1)], ["2026-11-20"], btc, "2026-11-21")!.open, "");
 });
 
 test("a day with nothing has no bar, and thirty days keep a 20 px bar in their slot", () => {
@@ -65,21 +95,26 @@ test("nothing moved, or a broken series, draws nothing", () => {
   assert.equal(flowChart([point("1", "0")], ["2026-11-20", "2026-11-21"], btc), null);
 });
 
-test("each asset's day is its amount times its price, exact; an asset with no price is left out", () => {
+test("in dollars a day sums each one's own rate and counts those without one apart; one asset keeps its units", () => {
   const days = ["2026-11-20", "2026-11-21"];
   const rows = [
-    row("2026-11-21", "eth", "0.5", "0.1", 2, 1),
-    row("2026-11-21", "usdt", "120", "0", 1),
-    row("2026-11-21", "dai", "7", "0", 1),
+    row("2026-11-21", "eth", "0.5", "0.1", 2, 1, { in_usd: "1500.05", out_usd: "300.01" }),
+    row("2026-11-21", "usdt", "120", "0", 3, 0, { in_usd: "100", payments_unpriced: 1 }),
+    row("2026-11-21", "dai", "7", "0", 1, 0, { payments_unpriced: 1 }),
   ];
-  const prices: Record<string, string> = { eth: "3000.10", usdt: "1" };
+  assert.deepEqual(flowPoints(rows, days, null), [point("0", "0"), point("1600.05", "300.01", 6, 1, 2, 0)]);
+  // One asset in its own units: exact, and nothing needs a price.
+  assert.deepEqual(flowPoints(rows, days, "usdt")[1], point("120", "0", 3, 0));
   assert.deepEqual(
-    flowPoints(rows, days, (asset) => prices[asset] ?? null),
-    [point("0", "0"), point("1620.05", "300.01", 3, 1)],
-  );
-  // One asset in its own unit: a price of 1 keeps the amount exact.
-  assert.deepEqual(
-    flowPoints([row("2026-11-20", "btc", "0.00000001", "0")], days, () => "1")[0],
+    flowPoints([row("2026-11-20", "btc", "0.00000001", "0")], days, "btc")[0],
     point("0.00000001", "0", 1),
   );
+});
+
+test("the sentence says how many moved without a price", () => {
+  const usd = (exact: string) => `$${exact}`;
+  const some = flowChart([point("100", "0", 3, 0, 1), point("0", "0", 2, 0, 2)], ["2026-11-20", "2026-11-21"], usd)!;
+  assert.match(some.label, /In: \$100 in 5 payments, 3 of them without a price, the largest \$100 on 20 November\./);
+  const none = flowChart([point("0", "0", 2, 0, 2), point("0", "1", 0, 1)], ["2026-11-20", "2026-11-21"], usd)!;
+  assert.match(none.label, /In: 2 payments, 2 of them without a price\./);
 });

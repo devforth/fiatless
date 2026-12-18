@@ -94,6 +94,17 @@ func TestThePayoutsListAnswersEveryFilterSearchAndSortAtScale(t *testing.T) {
 		{"a reference searched", page(search, newest), []any{"%refund-199999%", "%refund-199999%", "%refund-199999%"}, 1, 0},
 		{"a search, counted", count(search), []any{"%refund-199999%", "%refund-199999%", "%refund-199999%"}, 1, 0},
 		{"an id searched", page(search, newest), []any{"%" + seed.String()[:8] + "%", "%" + seed.String()[:8] + "%", "%" + seed.String()[:8] + "%"}, -1, 0},
+		// The URL's filters and a chart's mark (custom/lib/ledgerQuery.ts): an asset's ids, one asset exactly, a
+		// network's day of one status, the past seven days.
+		{"an asset's", page(`WHERE "chain_asset_id" IN (?)`, newest), []any{f.assetID}, 10, 0},
+		{"an asset's, counted", count(`WHERE "chain_asset_id" IN (?)`), []any{f.assetID}, 1, 0},
+		{"one asset exactly", page(`WHERE "chain_asset_id" = ?`, newest), []any{f.assetID}, 10, 0},
+		{"a network's day of one status", page(`WHERE "status" = ? AND "blockchain_id" = ? AND "created_at" >= ? AND "created_at" < ?`, newest),
+			[]any{"failed", f.blockchainID, day, day.AddDate(0, 0, 1)}, 10, 2000},
+		{"a network's day of one status, counted", count(`WHERE "status" = ? AND "blockchain_id" = ? AND "created_at" >= ? AND "created_at" < ?`),
+			[]any{"failed", f.blockchainID, day, day.AddDate(0, 0, 1)}, 1, 2000},
+		{"the past seven days", page(`WHERE "created_at" >= ?`, newest), []any{time.Now().AddDate(0, 0, -7)}, 10, 100},
+		{"the past seven days, counted", count(`WHERE "created_at" >= ?`), []any{time.Now().AddDate(0, 0, -7)}, 1, 0},
 	}
 	for _, sort := range []string{"external_id", "blockchain_id", "destination_address", "status", "amount", "created_at"} {
 		for _, direction := range []string{"asc", "desc"} {

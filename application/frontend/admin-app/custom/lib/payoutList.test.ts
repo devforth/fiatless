@@ -1,32 +1,28 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { DEFAULT_QUERY, ledgerFilters, type LedgerQuery } from "./ledgerQuery.js";
 import {
   DEFAULT_SORT,
   PAGE_SIZE,
-  filtersOn,
   pageOf,
   payoutDetails,
   payoutFee,
-  payoutFilters,
   payoutRow,
   payoutSort,
   referenceText,
+  rowUsd,
   sortHeads,
   usdOf,
-  type ListQuery,
 } from "./payoutList.js";
 
-const query = (patch: Partial<ListQuery> = {}): ListQuery => ({
-  q: "",
-  status: "all",
-  network: "all",
-  from: "",
-  to: "",
-  sort: DEFAULT_SORT,
-  page: 0,
-  ...patch,
-});
+const WHEN = Date.parse("2026-11-21T12:00:00Z");
+const query = (patch: Partial<LedgerQuery> = {}): LedgerQuery => ({ ...DEFAULT_QUERY, sort: DEFAULT_SORT, ...patch });
+const payoutFilters = (
+  asked: LedgerQuery,
+  canReadDestination: boolean,
+  assetIds = (_symbol: string) => [] as string[],
+) => ledgerFilters("payouts", asked, { sender: false, recipient: canReadDestination }, WHEN, { assetIds });
 
 test("each filter becomes the AdminForth filter the list reads with, and none by default", () => {
   assert.deepEqual(payoutFilters(query(), true), []);
@@ -34,16 +30,16 @@ test("each filter becomes the AdminForth filter the list reads with, and none by
     { field: "status", operator: "eq", value: "broadcast" },
     { field: "blockchain_id", operator: "eq", value: "n-1" },
   ]);
-  // Whole UTC days: from the first day's start up to the end of the last.
-  assert.deepEqual(payoutFilters(query({ from: "2026-11-01", to: "2026-11-21" }), true), [
+  // Whole UTC days of the creation: from the first day's start up to the end of the last.
+  assert.deepEqual(payoutFilters(query({ when: "custom", from: "2026-11-01", to: "2026-11-21" }), true), [
     { field: "created_at", operator: "gte", value: "2026-11-01T00:00:00.000Z" },
     { field: "created_at", operator: "lt", value: "2026-11-22T00:00:00.000Z" },
   ]);
-  assert.deepEqual(payoutFilters(query({ to: "2026-12-31" }), true), [
+  assert.deepEqual(payoutFilters(query({ when: "custom", to: "2026-12-31" }), true), [
     { field: "created_at", operator: "lt", value: "2027-01-01T00:00:00.000Z" },
   ]);
   // A day the browser could not parse is no filter, never an error page.
-  assert.deepEqual(payoutFilters(query({ from: "2026-13-40", to: "soon" }), true), []);
+  assert.deepEqual(payoutFilters(query({ when: "custom", from: "2026-13-40", to: "soon" }), true), []);
   assert.deepEqual(payoutFilters(query({ q: "  refund-2291 " }), true), [
     {
       operator: "or",
@@ -54,8 +50,17 @@ test("each filter becomes the AdminForth filter the list reads with, and none by
       ],
     },
   ]);
-  assert.equal(filtersOn(query({ network: "n-1", from: "2026-11-01", to: "2026-11-21", status: "failed", q: "x" })), 3);
-  assert.equal(filtersOn(query()), 0);
+  // An asset by its symbol is its assets on every network, by id; one exactly, by its id; a symbol no asset has, none.
+  assert.deepEqual(
+    payoutFilters(query({ asset: "USDT" }), true, () => ["a-1", "a-2"]),
+    [{ field: "chain_asset_id", operator: "in", value: ["a-1", "a-2"] }],
+  );
+  assert.deepEqual(payoutFilters(query({ scope: { chain_asset_id: "a-1" } }), true), [
+    { field: "chain_asset_id", operator: "eq", value: "a-1" },
+  ]);
+  assert.deepEqual(payoutFilters(query({ asset: "NONE" }), true), [
+    { field: "chain_asset_id", operator: "in", value: ["00000000-0000-0000-0000-000000000000"] },
+  ]);
 });
 
 test("a search matches its text literally, never as a LIKE pattern", () => {
@@ -75,9 +80,10 @@ test("a viewer without the destination key never filters or sorts by it", () => 
   assert.deepEqual(payoutSort({ field: "destination_address", up: true }, false), payoutSort(DEFAULT_SORT, false));
   assert.equal(sortHeads(DEFAULT_SORT, false).find((head) => head.label === "To")?.sortable, false);
   assert.equal(sortHeads(DEFAULT_SORT, true).find((head) => head.label === "To")?.sortable, true);
-  for (const filters of [payoutFilters(query({ q: "x", status: "queued", network: "n", from: "2026-11-01" }), false)]) {
-    assert.doesNotMatch(JSON.stringify(filters), /destination/);
-  }
+  const everything = query({ q: "x", status: "queued", network: "n", when: "custom", from: "2026-11-01" });
+  assert.doesNotMatch(JSON.stringify(payoutFilters(everything, false)), /destination/);
+  // A sort the list does not have reads newest first.
+  assert.deepEqual(payoutSort({ field: "event_time", up: true }, true), payoutSort(DEFAULT_SORT, true));
 });
 
 test("a sort reads newest first by default and breaks ties by id, so pages never repeat a row", () => {
@@ -154,6 +160,15 @@ test("a row shows money leaving, the network as people say it, and a waiting pay
   // A Bitcoin payout pays its one fee: its stored "normal" is no choice to show.
   assert.equal(row.fee, "—");
   assert.equal(row.href, `/resource/withdrawals/show/${waiting.id}`);
+});
+
+test("a row's dollars are its own rate as it confirmed, and unknown without one, never today's price", () => {
+  assert.equal(payoutRow({ ...waiting, _usd_rate: "90000" }, { canReadDestination: true, now: NOW }).usd, "≈ $765");
+  assert.equal(payoutRow({ ...waiting, _usd_rate: null }, { canReadDestination: true, now: NOW }).usd, "—");
+  assert.equal(payoutRow(waiting, { canReadDestination: true, now: NOW }).usd, "—");
+  assert.equal(rowUsd("-2", "1.5"), "≈ $3");
+  assert.equal(rowUsd("2", "0"), "—");
+  assert.equal(rowUsd("2", "not a number"), "—");
 });
 
 test("a row the viewer may not read the destination of says Withheld and offers no copy", () => {

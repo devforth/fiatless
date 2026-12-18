@@ -11,7 +11,7 @@
 # live in the repository's history, and a comment that names a version below 208 means one of them. A database they
 # migrated is recreated, not upgraded: fiatless migrate refuses a version this binary does not ship.
 #
-# The NEXT repair starts at version 211.
+# The NEXT repair starts at version 212.
 #
 # A new versioned migration takes that version with its .up.sql and .down.sql, adds both lines below and moves the
 # line above, in one commit:
@@ -25,3 +25,5 @@
 4bd7d0b5f9206150791c2ef841bd2e4190109d16bf53caae564cef5eca1c2fba  209_an_address_history_covers_what_it_accepts_and_a_seed_issues_each_index_once.up.sql
 88d35f4f6c9f841f1f1a586e7cedac6ffd1b0b032c6c5358bb534902dd047a90  210_an_ai_client_connects_to_the_console_over_mcp.down.sql
 06c77462bafb5ab4555c9eb67d5ec8d371d8f1ddab615e139bd986d363223500  210_an_ai_client_connects_to_the_console_over_mcp.up.sql
+c06c21b76e66bd49ad888a61c833644c7fc620e9b22394a7d039e2444d13566e  211_a_coin_keeps_its_daily_close_and_a_usd_rate_when_it_was_taken.down.sql
+1de1316d7a225adad58c71b65231353bff66e4a5a4a245c4db3af5f8129f7da8  211_a_coin_keeps_its_daily_close_and_a_usd_rate_when_it_was_taken.up.sql

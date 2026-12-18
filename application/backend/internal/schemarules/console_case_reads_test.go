@@ -251,8 +251,8 @@ func (f *paymentFixture) confirmedPayout(t *testing.T, asset uuid.UUID, amount, 
 	})
 }
 
-// Payments in by their block's UTC day and payouts out by their completion's, per asset and named by its coin; the
-// window's edges, a pending payment and another network's money stay out.
+// Payments in by their block's UTC day and payouts out by their creation's, the times their lists filter on, per asset
+// and named by its coin; the window's edges, a pending payment and another network's money stay out.
 func TestTheConsoleSumsANetworksMoneyInAndOutPerUTCDayAsItsOwnRole(t *testing.T) {
 	f := seedPaymentFixture(t, "tron", "2b6653dc", "TConsoleCaseReadTreasury000000003", "TConsoleCaseReadDeposit0000000004")
 	token := f.tokenCoin(t, "USDT")
@@ -268,8 +268,11 @@ func TestTheConsoleSumsANetworksMoneyInAndOutPerUTCDayAsItsOwnRole(t *testing.T)
 	pending := f.effect(t, "detected", "canonical", "provisional", "balance_delta", f.depositAddress, "3")
 	f.place(t, pending, 100, timeAt(t, "2026-11-21T09:00:00Z"))
 	f.confirmedPayout(t, token, "4.000000000000000001", "2026-11-21T10:00:00Z")
-	f.confirmedPayout(t, f.assetID, "0.5", "2026-11-20T00:00:00Z")
-	f.confirmedPayout(t, f.assetID, "8", "2026-11-22T00:00:00Z") // after the window
+	// Created an hour before it confirmed: the first at the window's start, the second on the 21st though confirmed on the
+	// 22nd, the last after the window.
+	f.confirmedPayout(t, f.assetID, "0.5", "2026-11-20T01:00:00Z")
+	f.confirmedPayout(t, f.assetID, "0.125", "2026-11-22T00:30:00Z")
+	f.confirmedPayout(t, f.assetID, "8", "2026-11-22T01:00:00Z")
 
 	sql := consoleSQL(t, "api/networks.ts", "FLOW_SQL")
 	flow := func(from, to string) []string {
@@ -282,7 +285,7 @@ func TestTheConsoleSumsANetworksMoneyInAndOutPerUTCDayAsItsOwnRole(t *testing.T)
 	}
 	want := []string{
 		"2026-11-20 BVC in 1.5/1 out 0.5/1",
-		"2026-11-21 BVC in 2.25/2 out 0/0",
+		"2026-11-21 BVC in 2.25/2 out 0.125/1",
 		"2026-11-21 USDT in 0/0 out 4.000000000000000001/1",
 	}
 	if got := flow("2026-11-20", "2026-11-21"); !slices.Equal(got, want) {

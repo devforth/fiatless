@@ -40,18 +40,16 @@ export const ARRIVALS_SQL = `
    ORDER BY asked.symbol, incident.chain_asset_id
 `;
 
-// Confirmed payments per UTC day of confirmation from $2 on: per asset, and per day alone (no asset) counting each
-// transaction once. A reverted payment is not confirmed, so it counts nowhere.
+// Confirmed payments per asset and UTC day of their block from $2 on, the time Payments filters on, so a day's bar
+// counts what its list shows. A reverted payment is not confirmed, so it counts nowhere.
 export const RECEIVED_SQL = `
-  SELECT paid.day::text AS day, paid.chain_asset_id, paid.symbol, trim_scale(sum(paid.amount))::text AS amount,
-         count(DISTINCT paid.chain_transaction_id)::int AS deposits
-    FROM (SELECT (payment.confirmed_at AT TIME ZONE 'UTC')::date AS day, payment.chain_asset_id, payment.symbol,
-                 payment.amount, payment.chain_transaction_id
-            FROM public.customer_payments AS payment
-           WHERE payment.deposit_wallet_id = $1::uuid AND payment.state = 'confirmed'
-             AND payment.confirmed_at >= $2::timestamptz) AS paid
-   GROUP BY GROUPING SETS ((paid.day, paid.chain_asset_id, paid.symbol), (paid.day))
-   ORDER BY paid.day, paid.symbol
+  SELECT (payment.event_time AT TIME ZONE 'UTC')::date::text AS day, payment.chain_asset_id, payment.symbol,
+         trim_scale(sum(payment.amount))::text AS amount, count(*)::int AS deposits
+    FROM public.customer_payments AS payment
+   WHERE payment.deposit_wallet_id = $1::uuid AND payment.state = 'confirmed'
+     AND payment.event_time >= $2::timestamptz
+   GROUP BY 1, payment.chain_asset_id, payment.symbol
+   ORDER BY 1, payment.symbol
 `;
 
 export const RANGES = [7, 30, 90] as const;
@@ -64,29 +62,26 @@ export function rangeDays(days: number, now = new Date()): string[] {
   );
 }
 
-type Received = { day: string; chain_asset_id: string | null; symbol: string | null; amount: string; deposits: number };
+type Received = { day: string; chain_asset_id: string; symbol: string | null; amount: string; deposits: number };
 
-/** Each asset's amount per day and the deposits per day, every day of the range present, empty ones as zero. */
+/** Each asset's amount and payments per day, every day of the range present, empty ones as zero. */
 export function dailySeries(days: string[], rows: Received[]) {
   const at = new Map(days.map((day, k) => [day, k]));
-  const deposits = days.map(() => 0);
-  const assets = new Map<string, { chain_asset_id: string; symbol: string; amounts: string[] }>();
+  const assets = new Map<string, { chain_asset_id: string; symbol: string; amounts: string[]; payments: number[] }>();
   for (const row of rows) {
     const k = at.get(row.day);
     if (k === undefined) continue;
-    if (row.chain_asset_id === null) {
-      deposits[k] = Number(row.deposits);
-      continue;
-    }
     const asset = assets.get(row.chain_asset_id) ?? {
       chain_asset_id: row.chain_asset_id,
       symbol: String(row.symbol ?? ""),
       amounts: days.map(() => "0"),
+      payments: days.map(() => 0),
     };
     asset.amounts[k] = row.amount;
+    asset.payments[k] = Number(row.deposits);
     assets.set(row.chain_asset_id, asset);
   }
-  return { days, deposits, received: [...assets.values()].sort((a, b) => a.symbol.localeCompare(b.symbol)) };
+  return { days, received: [...assets.values()].sort((a, b) => a.symbol.localeCompare(b.symbol)) };
 }
 
 /** One customer address's assets now, its arrivals waiting for a decision, and its daily payments. */

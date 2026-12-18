@@ -7,17 +7,22 @@ import {
   DEFAULT_QUERY,
   LEDGER_HEADS,
   assetOptions,
+  dropPill,
   ledgerFilters,
   ledgerSort,
   linkedQuery,
+  listUrl,
   movementRow,
   networkOptions,
   paymentFacts,
   paymentRow,
+  pillsOf,
   recordLinks,
   searchPatch,
+  timeText,
   transactionView,
   windowOf,
+  type LedgerKind,
   type LedgerQuery,
 } from "./ledgerQuery.js";
 
@@ -179,17 +184,22 @@ test("a link's filter__ query opens the list on that network, status and scope; 
     linkedQuery("payments", { customer: "acme-42", network: NILE, filter__wallet_id__eq: raw("w-1") }, "testnet"),
     query({ q: "acme-42", network: NILE }),
   );
-  // View all names its customer exactly: acme-4's list never holds acme-42's payments, whose name contains it.
+  // View all names its customer exactly, as its pill: acme-4's list never holds acme-42's payments.
   const viewAll = linkedQuery("payments", { customer: "acme-4", network: NILE, deposit_wallet: "d-1" }, "testnet");
-  assert.deepEqual(viewAll, query({ q: "acme-4", network: NILE, scope: { deposit_wallet_id: "d-1" } }));
+  assert.deepEqual(viewAll, query({ network: NILE, scope: { deposit_wallet_id: "d-1", customer: "acme-4" } }));
   assert.deepEqual(ledgerFilters("payments", viewAll, NONE, NOW), [
     { field: "blockchain_id", operator: "eq", value: NILE },
-    { field: "customer", operator: "ilike", value: "acme-4" },
     { field: "deposit_wallet_id", operator: "eq", value: "d-1" },
   ]);
   // A new search names another customer, so it drops that exact one; Transactions keeps a wallet page's scope.
-  assert.deepEqual(searchPatch("payments", "globex"), { q: "globex", scope: {} });
-  assert.deepEqual(searchPatch("transactions", "0xef"), { q: "0xef" });
+  assert.deepEqual(
+    searchPatch("payments", "globex", { deposit_wallet_id: "d-1", customer: "acme-4", chain_asset_id: "a" }),
+    {
+      q: "globex",
+      scope: { chain_asset_id: "a" },
+    },
+  );
+  assert.deepEqual(searchPatch("transactions", "0xef", { wallet_id: "w-1" }), { q: "0xef" });
   // Each list reads only its own scope.
   assert.deepEqual(ledgerFilters("transactions", query({ scope: { deposit_wallet_id: "d-1" } }), NONE, NOW), []);
   assert.deepEqual(ledgerFilters("payments", query({ scope: { wallet_id: "w-1" } }), NONE, NOW), []);
@@ -221,6 +231,91 @@ test("a link's filter__ query opens the list on that network, status and scope; 
       { field: "network_mode", operator: "eq", value: "mainnet" },
     ],
   );
+});
+
+test("a list's filters round-trip through its URL, so a shared link or Back opens the same list", () => {
+  const lists: [LedgerKind, LedgerQuery][] = [
+    ["payments", query({ network: NILE, status: "confirmed", when: "custom", from: "2026-12-15", to: "2026-12-15" })],
+    ["payments", query({ scope: { deposit_wallet_id: "d-1", customer: "user_10482", chain_asset_id: "a-1" } })],
+    ["payments", query({ asset: "USDT", when: "custom", from: "2026-12-09", to: "2026-12-15", q: "acme" })],
+    ["transactions", query({ network: NILE, scope: { treasury: "1", chain_asset_id: "a-1" }, when: "7" })],
+    ["transactions", query({ scope: { wallet_id: "w-1", network_mode: "mainnet" }, status: "reverted" })],
+    ["payouts", query({ network: NILE, status: "confirmed", sort: { field: "created_at", up: false }, when: "today" })],
+    ["payouts", query({ asset: "USDT", scope: { chain_asset_id: "a-2" }, sort: { field: "created_at", up: false } })],
+  ];
+  for (const [kind, asked] of lists) {
+    const url = listUrl(asked);
+    assert.deepEqual(linkedQuery(kind, url, "testnet"), asked, `${kind} ${JSON.stringify(url)}`);
+  }
+  // A chart's mark: one day, one network, one status, exactly one asset.
+  assert.deepEqual(listUrl(lists[3][1]), { treasury: "1", network: NILE, asset_id: "a-1", when: "7" });
+  assert.deepEqual(listUrl(lists[0][1]), { network: NILE, day: "2026-12-15", status: "confirmed" });
+  // A scope another list has not is no filter of this one; nor is a day that is no day.
+  assert.deepEqual(linkedQuery("payouts", { treasury: "1", wallet: "w-1", day: "2026-02-30" }, "testnet").scope, {});
+  assert.equal(linkedQuery("payments", { status: "reverted" }, "testnet").status, "all");
+});
+
+test("each filter set is a pill that names it, scope first, status last; removing one drops only it", () => {
+  const names = {
+    network: (id: string) => (id === NILE ? "Tron Nile" : ""),
+    asset: (id: string) => (id === "a-1" ? "USDT" : ""),
+  };
+  const asked = query({
+    network: NILE,
+    status: "confirmed",
+    when: "custom",
+    from: "2026-12-09",
+    to: "2026-12-15",
+    scope: { deposit_wallet_id: "d-1", customer: "user_10482", chain_asset_id: "a-1" },
+  });
+  const pills = pillsOf("payments", asked, names);
+  assert.deepEqual(
+    pills.map((pill) => [pill.key, pill.text]),
+    [
+      ["customer", "user_10482"],
+      ["network", "Tron Nile"],
+      ["assetId", "USDT"],
+      ["time", "9 Dec – 15 Dec 2026"],
+      ["status", "Confirmed"],
+    ],
+  );
+  assert.deepEqual(dropPill(asked, "customer").scope, { chain_asset_id: "a-1" });
+  assert.equal(dropPill(asked, "network").network, "all");
+  assert.deepEqual(
+    [dropPill(asked, "time").when, dropPill(asked, "time").from, dropPill(asked, "time").to],
+    ["any", "", ""],
+  );
+  assert.deepEqual(
+    pillsOf(
+      "transactions",
+      query({ scope: { treasury: "1" }, when: "custom", from: "2026-12-15", to: "2026-12-15" }),
+      names,
+    ).map((pill) => pill.text),
+    ["Treasury", "15 Dec 2026"],
+  );
+  assert.equal(timeText({ when: "custom", from: "2025-12-29", to: "2026-01-04" }), "29 Dec 2025 – 4 Jan 2026");
+  assert.equal(timeText({ when: "custom", from: "", to: "2026-01-04" }), "Until 4 Jan 2026");
+});
+
+test("the treasury scope reads the treasury's wallets, and none while they are unread", () => {
+  const asked = query({
+    network: NILE,
+    scope: { treasury: "1" },
+    when: "custom",
+    from: "2026-12-15",
+    to: "2026-12-15",
+  });
+  assert.deepEqual(ledgerFilters("transactions", asked, NONE, NOW, { treasuryWallets: ["w-t1", "w-t2"] }), [
+    { field: "blockchain_id", operator: "eq", value: NILE },
+    { field: "event_time", operator: "gte", value: "2026-12-15T00:00:00.000Z" },
+    { field: "event_time", operator: "lt", value: "2026-12-16T00:00:00.000Z" },
+    { field: "wallet_id", operator: "in", value: ["w-t1", "w-t2"] },
+  ]);
+  assert.deepEqual(ledgerFilters("transactions", asked, NONE, NOW).at(-1), {
+    field: "wallet_id",
+    operator: "in",
+    value: ["00000000-0000-0000-0000-000000000000"],
+  });
 });
 
 const movement = (patch: Record<string, unknown>) => ({
@@ -324,6 +419,9 @@ test("a payment row is its customer, network, status with counts and its amount 
   );
   // The exact moment, as the S ledger writes every one: in UTC, saying so.
   assert.equal(row.at, "21 Nov 2026, 12:03 UTC");
+  // Its dollars at its own rate as it confirmed; unknown, never zero, without one.
+  assert.equal(row.usd, "—");
+  assert.equal(paymentRow({ amount: "120", _usd_rate: "0.9995" }, NOW).usd, "≈ $119");
 });
 
 test("a payment's facts: From and To with copy only under their keys, and its details as the chain reads them", () => {

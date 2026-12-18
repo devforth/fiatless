@@ -1,24 +1,44 @@
 // The S in-and-out chart: a bar per day, payments above one line and payouts below it on one scale, and its sentence.
-import { addExactDecimals, isPositiveExactDecimal, multiplyExactDecimals } from "../shared/exactDecimal.js";
+import { addExactDecimals, isPositiveExactDecimal } from "../shared/exactDecimal.js";
 
 export const FLOW_WIDTH = 1000;
 export const FLOW_HEIGHT = 184;
 const TOP = 24;
 const BOTTOM = FLOW_HEIGHT - 24;
 
-/** One day's confirmed payments in and payouts out, exact, in the chart's unit. */
-export type FlowPoint = { in: string; out: string; payments: number; payouts: number };
-export type FlowChart = { inBars: string; outBars: string; base: number; label: string };
+/** One day's confirmed payments in and payouts out, exact, in the chart's unit; in dollars, those with no price apart. */
+export type FlowPoint = {
+  in: string;
+  out: string;
+  payments: number;
+  payouts: number;
+  inUnpriced: number;
+  outUnpriced: number;
+};
+/** open: the unfinished day's bars, drawn outlined; top and bottom: the largest day in and out, the scale's ends. */
+export type FlowChart = {
+  inBars: string;
+  outBars: string;
+  open: string;
+  base: number;
+  top: number;
+  bottom: number;
+  label: string;
+};
 
-/** A row of GET /admin/api/networks/:id/flow: one asset's day. */
+/** A row of GET /admin/api/networks/:id/flow: one asset's day, its dollars at each one's own rate. */
 export type FlowRow = {
   day: string;
   chain_asset_id: string;
   symbol: string;
   in_amount: string;
   payments: number;
+  in_usd: string;
+  payments_unpriced: number;
   out_amount: string;
   payouts: number;
+  out_usd: string;
+  payouts_unpriced: number;
 };
 
 /** Every UTC day from `from` to `to`, oldest first. */
@@ -34,23 +54,24 @@ export function flowDays(from: string, to: string): string[] {
   return days;
 }
 
-/** Each day's point, each asset's amount times its price (null: the asset is left out); a day with nothing is zero. */
-export function flowPoints(rows: FlowRow[], days: string[], priceOf: (assetId: string) => string | null): FlowPoint[] {
+/**
+ * Each day's point: one asset's exact amounts, or (asset null) every asset's dollars at each payment's and payout's own
+ * rate, those without one counted apart and never valued at today's price; a day with nothing is zero.
+ */
+export function flowPoints(rows: FlowRow[], days: string[], asset: string | null): FlowPoint[] {
   return days.map((day) =>
     rows
-      .filter((row) => row.day === day)
+      .filter((row) => row.day === day && (asset === null || row.chain_asset_id === asset))
       .reduce(
-        (point, row) => {
-          const price = priceOf(row.chain_asset_id);
-          if (price === null) return point;
-          return {
-            in: addExactDecimals(point.in, multiplyExactDecimals(row.in_amount, price)),
-            out: addExactDecimals(point.out, multiplyExactDecimals(row.out_amount, price)),
-            payments: point.payments + row.payments,
-            payouts: point.payouts + row.payouts,
-          };
-        },
-        { in: "0", out: "0", payments: 0, payouts: 0 },
+        (point, row) => ({
+          in: addExactDecimals(point.in, asset === null ? row.in_usd : row.in_amount),
+          out: addExactDecimals(point.out, asset === null ? row.out_usd : row.out_amount),
+          payments: point.payments + row.payments,
+          payouts: point.payouts + row.payouts,
+          inUnpriced: point.inUnpriced + (asset === null ? row.payments_unpriced : 0),
+          outUnpriced: point.outUnpriced + (asset === null ? row.payouts_unpriced : 0),
+        }),
+        { in: "0", out: "0", payments: 0, payouts: 0, inUnpriced: 0, outUnpriced: 0 },
       ),
   );
 }
@@ -74,17 +95,25 @@ function side(
   noun: [string, string],
 ): string {
   const count = points.reduce((sum, point) => sum + (pick === "in" ? point.payments : point.payouts), 0);
+  const unpriced = points.reduce((sum, point) => sum + (pick === "in" ? point.inUnpriced : point.outUnpriced), 0);
   const total = points.reduce((sum, point) => addExactDecimals(sum, point[pick]), "0");
-  if (!isPositiveExactDecimal(total)) return "nothing";
+  const without = unpriced ? `, ${unpriced} of them without a price` : "";
+  if (!isPositiveExactDecimal(total))
+    return count ? `${count} ${count === 1 ? noun[0] : noun[1]}${without}` : "nothing";
   let top = 0;
   points.forEach((point, at) => {
     if (Number(point[pick]) > Number(points[top][pick])) top = at;
   });
-  return `${unit(total)} in ${count} ${count === 1 ? noun[0] : noun[1]}, the largest ${unit(points[top][pick])} on ${dayText(days[top], false)}`;
+  return `${unit(total)} in ${count} ${count === 1 ? noun[0] : noun[1]}${without}, the largest ${unit(points[top][pick])} on ${dayText(days[top], false)}`;
 }
 
 /** null when nothing moved: there is nothing to draw. */
-export function flowChart(points: FlowPoint[], days: string[], unit: (exact: string) => string): FlowChart | null {
+export function flowChart(
+  points: FlowPoint[],
+  days: string[],
+  unit: (exact: string) => string,
+  today = "",
+): FlowChart | null {
   if (points.length === 0 || points.length !== days.length) return null;
   const ins = points.map((point) => Math.max(Number(point.in), 0));
   const outs = points.map((point) => Math.max(Number(point.out), 0));
@@ -96,15 +125,18 @@ export function flowChart(points: FlowPoint[], days: string[], unit: (exact: str
   const base = round(TOP + highest * scale);
   const slot = FLOW_WIDTH / points.length;
   const width = round(Math.min(20, slot * 0.6));
-  const bars = (values: number[], down: boolean) =>
+  // Today is unfinished: its bars are drawn apart, outlined.
+  const open = days[days.length - 1] === today ? days.length - 1 : -1;
+  const bars = (values: number[], down: boolean, only: (at: number) => boolean) =>
     values
       .map((value, at) => {
-        if (value <= 0) return "";
+        if (value <= 0 || !only(at)) return "";
         const x = round(at * slot + (slot - width) / 2);
         return `M${x} ${base} h${width} v${round((down ? 1 : -1) * value * scale)} h-${width} Z`;
       })
       .filter(Boolean)
       .join(" ");
+  const closed = (at: number) => at !== open;
   const span =
     days.length === 1
       ? dayText(days[0], true)
@@ -112,5 +144,13 @@ export function flowChart(points: FlowPoint[], days: string[], unit: (exact: str
   const label =
     `Bars for each day, ${span}: confirmed payments above the line, payouts below it. ` +
     `In: ${side(points, days, "in", unit, ["payment", "payments"])}. Out: ${side(points, days, "out", unit, ["payout", "payouts"])}.`;
-  return { inBars: bars(ins, false), outBars: bars(outs, true), base, label };
+  return {
+    inBars: bars(ins, false, closed),
+    outBars: bars(outs, true, closed),
+    open: [bars(ins, false, (at) => at === open), bars(outs, true, (at) => at === open)].filter(Boolean).join(" "),
+    base,
+    top: highest,
+    bottom: deepest,
+    label,
+  };
 }

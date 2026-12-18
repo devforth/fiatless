@@ -58,6 +58,29 @@ func ledgerListReads(f *paymentFixture, network, deposit, wallet uuid.UUID, paym
 		{"a wallet's asset's S movements, counted", count("wallet_transactions", `"wallet_id" = ? AND "chain_asset_id" = ? AND `),
 			[]any{wallet, f.assetID, network}, 1},
 	}
+	// What a chart's mark opens, the UTC day of the fixture's blocks: a network's confirmed payments, a customer's asset
+	// and the treasury's movements, on Home and on its network.
+	day, next := "2026-03-26T00:00:00.000Z", "2026-03-27T00:00:00.000Z"
+	for _, mark := range []struct {
+		name, table, columns, where string
+		args                        []any
+		rows                        int
+	}{
+		{"a network's confirmed S payments of a day", "customer_payments", paymentColumns,
+			`"state" = ? AND "blockchain_id" = ? AND "event_time" >= ? AND "event_time" < ? AND `,
+			[]any{"confirmed", network, day, next, network}, 10},
+		{"a customer's S payments of an asset on a day", "customer_payments", paymentColumns,
+			`"state" = ? AND "blockchain_id" = ? AND "event_time" >= ? AND "event_time" < ? AND "deposit_wallet_id" = ? AND "chain_asset_id" = ? AND `,
+			[]any{"confirmed", network, day, next, deposit, f.assetID, network}, 10},
+		{"the treasury's S movements of a day", "wallet_transactions", movementColumns,
+			`"event_time" >= ? AND "event_time" < ? AND "wallet_id" IN (?) AND `, []any{day, next, f.walletID, network}, -1},
+		{"the treasury's S movements of a network's day", "wallet_transactions", movementColumns,
+			`"blockchain_id" = ? AND "event_time" >= ? AND "event_time" < ? AND "wallet_id" IN (?) AND `,
+			[]any{network, day, next, f.walletID, network}, -1},
+	} {
+		reads = append(reads, consoleRead{mark.name, page(mark.table, mark.columns, mark.where, newest, "10"), mark.args, mark.rows},
+			consoleRead{mark.name + ", counted", count(mark.table, mark.where), mark.args, 1})
+	}
 	for _, direction := range []string{"asc", "desc"} {
 		for _, sort := range []string{"customer", "blockchain_id", "state", "event_time"} {
 			order := `"` + sort + `" ` + direction + `, "id" ` + direction

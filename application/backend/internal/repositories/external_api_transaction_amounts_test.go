@@ -156,8 +156,8 @@ func TestExternalAPITransactionAmountsSignCreditsAndDebits(t *testing.T) {
 		}
 	}
 	// Codes beside the ids, and the USD rate kept at confirmation beside each amount of its asset.
-	testutil.MustExec(t, db, `INSERT INTO transaction_usd_rates (chain_transaction_id, chain_asset_id, usd_rate)
-		VALUES (?, ?, 1.0002)`, depositTx, fixture.TokenAssetID)
+	testutil.MustExec(t, db, `INSERT INTO transaction_usd_rates (chain_transaction_id, chain_asset_id, usd_rate, rated_at)
+		VALUES (?, ?, 1.0002, now())`, depositTx, fixture.TokenAssetID)
 	var codes struct{ Network, Asset string }
 	if err := db.Raw(`SELECT chain.code AS network, coin.code AS asset FROM chain_assets AS asset
 		JOIN blockchains AS blockchain ON blockchain.id = asset.blockchain_id JOIN chains AS chain ON chain.id = blockchain.chain_id

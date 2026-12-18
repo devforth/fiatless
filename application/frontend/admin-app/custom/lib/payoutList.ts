@@ -1,4 +1,4 @@
-// The Payouts list: what it asks AdminForth's list for, and each payout as the S list draws it.
+// The Payouts list: its sort, its pages and each payout as the S list draws it; its filters are ledgerQuery.ts's.
 import { shortAddress } from "../shared/addressDisplay.js";
 import { networkTitle } from "../shared/chainHue.js";
 import { formatConsoleDateTime } from "../shared/consoleDate.js";
@@ -25,18 +25,10 @@ export type SortField = "external_id" | "blockchain_id" | "destination_address" 
 export type Sort = { field: SortField; up: boolean };
 export const DEFAULT_SORT: Sort = { field: "created_at", up: false };
 
-export type ListQuery = {
-  q: string;
-  status: string;
-  network: string;
-  from: string;
-  to: string;
-  sort: Sort;
-  page: number;
-};
-
 export type Filter =
-  { field: string; operator: "eq" | "ilike" | "gte" | "lt"; value: string } | { operator: "or"; subFilters: Filter[] };
+  | { field: string; operator: "eq" | "ilike" | "gte" | "lt"; value: string }
+  | { field: string; operator: "in"; value: string[] }
+  | { operator: "or"; subFilters: Filter[] };
 
 const DESTINATION = "destination_address";
 
@@ -52,34 +44,13 @@ export function dayStart(day: string, after = 0): string | null {
   return at.toISOString();
 }
 
-/** AdminForth's filters for the list; a column the viewer may not read is never named (AdminForth refuses it). */
-export function payoutFilters(query: ListQuery, canReadDestination: boolean): Filter[] {
-  const filters: Filter[] = [];
-  if (query.status !== "all") filters.push({ field: "status", operator: "eq", value: query.status });
-  if (query.network !== "all") filters.push({ field: "blockchain_id", operator: "eq", value: query.network });
-  const from = dayStart(query.from);
-  if (from) filters.push({ field: "created_at", operator: "gte", value: from });
-  const until = dayStart(query.to, 1);
-  if (until) filters.push({ field: "created_at", operator: "lt", value: until });
-  const text = query.q.trim();
-  if (text !== "") {
-    const fields = ["external_id", "id", ...(canReadDestination ? [DESTINATION] : [])];
-    filters.push({
-      operator: "or",
-      subFilters: fields.map((field) => ({ field, operator: "ilike", value: literal(text) })),
-    });
-  }
-  return filters;
-}
-
-/** The Filters button's count: network and each day set. */
-export function filtersOn(query: ListQuery): number {
-  return (query.network !== "all" ? 1 : 0) + (query.from ? 1 : 0) + (query.to ? 1 : 0);
-}
-
 /** The sort, with the id after it so equal values keep one order across pages. */
-export function payoutSort(sort: Sort, canReadDestination: boolean): { field: string; direction: "asc" | "desc" }[] {
-  const chosen = sort.field === DESTINATION && !canReadDestination ? DEFAULT_SORT : sort;
+export function payoutSort(
+  sort: { field: string; up: boolean },
+  canReadDestination: boolean,
+): { field: string; direction: "asc" | "desc" }[] {
+  const known = HEADS.some((head) => head.field === sort.field);
+  const chosen = !known || (sort.field === DESTINATION && !canReadDestination) ? DEFAULT_SORT : sort;
   const direction = chosen.up ? "asc" : "desc";
   return [
     { field: chosen.field, direction },
@@ -97,7 +68,7 @@ const HEADS: { field: SortField; label: string; end?: boolean }[] = [
 ];
 
 /** The column heads; To sorts only for a viewer who may read it. */
-export function sortHeads(sort: Sort, canReadDestination: boolean) {
+export function sortHeads(sort: { field: string; up: boolean }, canReadDestination: boolean) {
   return HEADS.map((head) => {
     const on = sort.field === head.field;
     return {
@@ -159,6 +130,16 @@ export function usdOf(amount: string | null, coinCode: string, rates: Rate[], no
   }
 }
 
+/** Dollars at the row's own rate, kept as its transaction confirmed; "—" without one, never today's price. */
+export function rowUsd(amount: unknown, rate: unknown): string {
+  if (typeof amount !== "string" || typeof rate !== "string" || !isPositiveExactDecimal(rate)) return "—";
+  try {
+    return usdText(multiplyExactDecimals(amount.replace(/^-/, ""), rate));
+  } catch {
+    return "—";
+  }
+}
+
 export type PayoutRow = PayoutMark & {
   id: string;
   idShort: string;
@@ -169,6 +150,8 @@ export type PayoutRow = PayoutMark & {
   to: string;
   toFull: string | null;
   amount: string;
+  /** Its dollars at its own rate, or "—". */
+  usd: string;
   ago: string;
   at: string;
   fee: string;
@@ -253,6 +236,7 @@ export function payoutRow(
     to: readable ? shortAddress(destination) : "Withheld",
     toFull: readable ? destination : null,
     amount: `−${amountText(record.amount)} ${symbol}`.trim(),
+    usd: rowUsd(record.amount, record._usd_rate),
     ago: agoText(created, options.now),
     at: formatConsoleDateTime(created),
     fee: payoutFee(record),

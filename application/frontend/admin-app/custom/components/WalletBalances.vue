@@ -1,11 +1,27 @@
 <template>
-  <!-- The injected area defaults to a dim text colour in dark mode, so the panel names its own. -->
+  <!-- The injected area defaults to a dim text colour in dark mode, so the panel names its own. Each asset is a row with
+       its share of the wallet's value, opening its transactions; the rows are the share, as no pie can be a link. -->
   <section
-    class="wallet-usd mt-6 rounded-lg border border-consoleLine bg-consoleSurface p-5 text-consoleText"
+    class="mt-6 rounded-lg border border-consoleLine bg-consoleSurface p-5 text-consoleText"
     aria-labelledby="wallet-balances-heading"
   >
     <LiveUpdates :topics="['balances', 'prices']" @change="reload" />
-    <h2 id="wallet-balances-heading" class="mb-3 text-lg font-semibold text-consoleText">Balances</h2>
+    <div class="mb-3 flex flex-wrap items-baseline justify-between gap-x-3">
+      <h2 id="wallet-balances-heading" class="text-lg font-semibold text-consoleText">Balances</h2>
+      <p
+        v-if="!loading && !error && balances.length"
+        class="tabular-nums text-xl font-semibold"
+        :title="totalUsd.exact"
+      >
+        <span v-if="valuation.segments.length || !valuation.unvalued.length">
+          <span v-if="totalUsd.truncated">≈ </span>{{ totalUsd.text }}
+          <span class="ml-1 text-[13px] font-normal text-consoleTextDim">USD</span>
+        </span>
+        <span v-else class="text-base font-medium text-consoleTextDim">Unknown</span>
+      </p>
+    </div>
+    <p v-if="unvaluedNote" class="mb-1 text-sm leading-6 text-consoleWarning">{{ unvaluedNote }}</p>
+    <p v-if="provisionalNote" class="mb-1 text-sm leading-6 text-consoleWarning">{{ provisionalNote }}</p>
 
     <div v-if="loading" class="space-y-3" aria-busy="true">
       <div v-for="n in 2" :key="n" class="flex items-center gap-3">
@@ -28,7 +44,7 @@
       <li
         v-for="row in valuation.rows"
         :key="`${row.asset.chain_asset_id || row.asset.symbol}-${row.asset.asset_key}`"
-        class="grid grid-cols-[36px_minmax(0,1fr)] gap-x-3 gap-y-2 py-4 sm:grid-cols-[36px_minmax(0,1fr)_minmax(160px,auto)] sm:items-center"
+        class="grid grid-cols-[36px_minmax(0,1fr)] gap-x-3 gap-y-2 py-4 sm:grid-cols-[36px_minmax(0,1fr)_minmax(120px,200px)_minmax(160px,auto)] sm:items-center"
       >
         <img
           v-if="logoOf(row.asset)"
@@ -63,7 +79,18 @@
           </div>
         </div>
 
-        <div class="col-start-2 min-w-0 text-left sm:col-start-3 sm:text-right">
+        <div class="col-start-2 flex min-w-0 items-center gap-3 sm:col-start-3">
+          <template v-if="row.usd !== null && row.share > 0">
+            <span class="wallet-share" aria-hidden="true"
+              ><span class="wallet-share-bar" :style="{ width: percent(row) }"></span
+            ></span>
+            <span class="w-14 flex-none text-right text-sm tabular-nums"
+              >{{ percent(row) }}<span class="sr-only"> of the wallet's value</span></span
+            >
+          </template>
+        </div>
+
+        <div class="col-start-2 min-w-0 text-left sm:col-start-4 sm:text-right">
           <div
             class="break-words font-mono text-lg font-semibold tabular-nums text-consoleText"
             :title="confirmed(row.asset).exact"
@@ -75,7 +102,6 @@
           <div
             class="mt-1 flex flex-wrap items-center justify-start gap-1.5 text-sm tabular-nums text-consoleText sm:justify-end"
           >
-            <span class="h-2.5 w-2.5 shrink-0 rounded-sm" :style="{ background: hueOf(row) }" aria-hidden="true" />
             <template v-if="row.usd !== null">
               <span :title="usdOf(row).exact"><span v-if="usdOf(row).truncated">≈ </span>{{ usdOf(row).text }}</span>
               <span class="text-[13px] font-normal text-consoleTextDim">USD</span>
@@ -96,48 +122,24 @@
       </li>
     </ul>
   </section>
-
-  <!-- Same component on purpose: a second fetch of the balances could disagree about what the wallet holds. -->
-  <section
-    v-if="!loading && !error && balances.length"
-    class="wallet-usd mt-6 rounded-lg border border-consoleLine bg-consoleSurface p-5 text-consoleText"
-    aria-labelledby="wallet-valuation-heading"
-  >
-    <div class="flex flex-wrap items-baseline justify-between gap-x-3">
-      <h2 id="wallet-valuation-heading" class="text-lg font-semibold text-consoleText">
-        Valued in USD<InfoTip text="Confirmed balances at reference prices." />
-      </h2>
-      <p class="tabular-nums text-xl font-semibold text-consoleText" :title="totalUsd.exact">
-        <span v-if="valuation.segments.length || !valuation.unvalued.length">
-          <span v-if="totalUsd.truncated">≈ </span>{{ totalUsd.text }}
-          <span class="ml-1 text-[13px] font-normal text-consoleTextDim">USD</span>
-        </span>
-        <span v-else class="text-base font-medium text-consoleTextDim">Unknown</span>
-      </p>
-    </div>
-
-    <p v-if="unvaluedNote" class="mt-1 text-sm leading-6 text-consoleWarning">{{ unvaluedNote }}</p>
-    <p v-if="provisionalNote" class="mt-1 text-sm leading-6 text-consoleWarning">{{ provisionalNote }}</p>
-
-    <div v-if="valuation.segments.length > 1" ref="chartHost" class="mt-2" role="img" :aria-label="shareLabel">
-      <PieChart :data="pieData" :options="pieOptions" />
-    </div>
-  </section>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { PieChart, Skeleton } from "@/afcl";
+import { Skeleton } from "@/afcl";
+import { callAdminForthApi } from "@/utils";
 
 import InfoTip from "./InfoTip.vue";
 import LiveUpdates from "./LiveUpdates.vue";
+import { useCoreStore } from "@/stores/core";
+import { can } from "../shared/can";
 import { chainLogoSrc } from "../shared/chainLogo";
 import { formatConsoleDateTime } from "../shared/consoleDate";
 import { walletTransactionsHref } from "../shared/consoleUrl";
 import { formatAssetAmount, isNonZeroExactDecimal, USD_DECIMALS } from "../shared/exactDecimal";
 import type { Rate, RatesResponse } from "../shared/rates";
 import { consoleGet, consoleReply, errorMessageOf } from "../shared/api";
-import { type AssetBalance, type AssetValue, chartLabel, valueWallet } from "../lib/walletValuation";
+import { type AssetBalance, type AssetValue, valueWallet } from "../lib/walletValuation";
 
 const props = defineProps<{
   record: Record<string, any>;
@@ -146,9 +148,13 @@ const props = defineProps<{
   meta?: unknown;
 }>();
 
+const core = useCoreStore();
 const balances = ref<AssetBalance[]>([]);
 const loading = ref(true);
 const error = ref("");
+// Each asset's movements as the Transactions list counts them, read from the list itself: a row's count is the
+// list it opens. Unread (no key, or a failed read), the balance's own count shows, and no link.
+const listed = ref<Record<string, number>>({});
 
 const logoOf = (asset: AssetBalance) => chainLogoSrc(asset.logo_url);
 const initialOf = (asset: AssetBalance) =>
@@ -161,11 +167,17 @@ const confirmed = (asset: AssetBalance) =>
 const pending = (asset: AssetBalance) => formatAssetAmount(asset.pending_amount, String(asset.pending_amount).length);
 const hasPending = (asset: AssetBalance) => isNonZeroExactDecimal(asset.pending_amount);
 const activityAt = (asset: AssetBalance) => formatConsoleDateTime(asset.last_activity_at);
+const countOf = (asset: AssetBalance) =>
+  asset.chain_asset_id && asset.chain_asset_id in listed.value
+    ? listed.value[asset.chain_asset_id]
+    : Number(asset.transaction_count);
 const transactionLabel = (asset: AssetBalance) =>
-  `${asset.transaction_count} ${asset.transaction_count === "1" ? "transaction" : "transactions"}`;
-// No chain_asset_id, no link: an unfiltered link would open every wallet's history.
+  `${countOf(asset)} ${countOf(asset) === 1 ? "transaction" : "transactions"}`;
+// No chain_asset_id, no link: an unfiltered link would open every wallet's history; nor one to an empty list.
 const transactionsHref = (asset: AssetBalance) =>
-  asset.chain_asset_id ? walletTransactionsHref(String(props.record?.id), asset.chain_asset_id) : "";
+  asset.chain_asset_id && listed.value[asset.chain_asset_id] > 0
+    ? walletTransactionsHref(String(props.record?.id), asset.chain_asset_id)
+    : "";
 
 // null = the rates request failed ("unreachable"); [] = the service is up but prices nothing ("unrated").
 const rates = ref<Rate[] | null>(null);
@@ -175,7 +187,6 @@ const valuation = computed(() => valueWallet(balances.value, rates.value, now.va
 const totalUsd = computed(() => formatAssetAmount(valuation.value.total, USD_DECIMALS));
 const usdOf = (row: AssetValue) => formatAssetAmount(row.usd, USD_DECIMALS);
 const percent = (row: AssetValue) => `${(row.share * 100).toFixed(1)}%`;
-const hueOf = (row: AssetValue) => (row.usd === null ? "var(--wallet-usd-unknown)" : `var(--wallet-usd-${row.hue})`);
 
 const unvaluedNote = computed(() => {
   const missing = valuation.value.unvalued.length;
@@ -188,54 +199,35 @@ const provisionalNote = computed(() => {
   return names ? `${names}: provisional rate.` : "";
 });
 
-const shareLabel = computed(
-  () =>
-    `Share of the valued total: ${valuation.value.segments
-      .map((segment) => `${segment.asset.symbol} ${percent(segment)}`)
-      .join(", ")}`,
-);
-
-// Apex needs concrete colours, so the palette is read off the DOM; paletteEpoch re-reads it on a theme toggle.
-const chartHost = ref<HTMLElement | null>(null);
-const paletteEpoch = ref(0);
-let themeWatcher: MutationObserver | null = null;
-
-const hueHex = (row: AssetValue) => {
-  void paletteEpoch.value;
-  const host = chartHost.value;
-  const name = row.usd === null ? "--wallet-usd-unknown" : `--wallet-usd-${row.hue}`;
-  const resolved = host ? getComputedStyle(host).getPropertyValue(name).trim() : "";
-  // Before mount: the neutral, not Apex's own palette.
-  return resolved || "#c3c2b7";
-};
-
-const pieData = computed(() =>
-  valuation.value.segments.map((segment) => ({
-    label: chartLabel(segment.asset.symbol),
-    // Geometry only; exact figures never pass through this number.
-    amount: segment.share,
-    color: hueHex(segment),
-    usd: usdOf(segment).text,
-    percent: percent(segment),
-  })),
-);
-
-const pieOptions = computed(() => ({
-  chart: { height: 240, type: "pie" as const },
-  // AdminForth's defaults print the value as "<n>k" in the centre, which turns a share into a false "1k".
-  plotOptions: { pie: { donut: { labels: { show: false } } } },
-  // Never colour alone: the legend, the host's label and the Balances rows all name each slice.
-  legend: { position: "bottom" as const, labels: { colors: ["#9ca3af"] } },
-  stroke: { width: 2, colors: ["transparent"] },
-  tooltip: {
-    y: {
-      formatter: (_value: number, context: { seriesIndex: number }) => {
-        const slice = pieData.value[context?.seriesIndex ?? -1];
-        return slice ? `${slice.usd} USD · ${slice.percent}` : "";
-      },
-    },
-  },
-}));
+// One list read per asset, a row at most: its total is the count.
+async function loadCounts(walletId: string) {
+  if (!can(core.adminUser, "wallet_transactions:list")) return;
+  const counted: Record<string, number> = {};
+  await Promise.all(
+    balances.value
+      .map((asset) => asset.chain_asset_id)
+      .filter((asset): asset is string => typeof asset === "string" && asset !== "")
+      .map(async (asset) => {
+        const answer = await callAdminForthApi({
+          path: "/get_resource_data",
+          method: "POST",
+          body: {
+            resourceId: "wallet_transactions",
+            source: "list",
+            limit: 1,
+            offset: 0,
+            sort: [],
+            filters: [
+              { field: "wallet_id", operator: "eq", value: walletId },
+              { field: "chain_asset_id", operator: "eq", value: asset },
+            ],
+          },
+        }).catch(() => null);
+        if (answer && !answer.error && typeof answer.total === "number") counted[asset] = answer.total;
+      }),
+  );
+  listed.value = counted;
+}
 
 async function loadBalances(walletId: string) {
   // After the first read, a failed one keeps the last on screen.
@@ -284,6 +276,7 @@ async function reload() {
   }
   reading = true;
   await Promise.all([loadBalances(String(walletId)), loadRates()]);
+  await loadCounts(String(walletId));
   reading = false;
   if (again) {
     again = false;
@@ -304,39 +297,27 @@ onMounted(() => {
   clock = setInterval(() => {
     now.value = Date.now();
   }, 60000);
-  // AdminForth toggles the theme via the root's class; the chart holds resolved hexes, so it must be told.
-  themeWatcher = new MutationObserver(() => (paletteEpoch.value += 1));
-  themeWatcher.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
 });
 
 onBeforeUnmount(() => {
   clearInterval(clock);
-  themeWatcher?.disconnect();
 });
 </script>
 
 <style scoped>
-/* Slot order matches walletValuation.ts; some light steps are under 3:1, so no swatch appears without its label. */
-.wallet-usd {
-  --wallet-usd-0: #2a78d6;
-  --wallet-usd-1: #eb6834;
-  --wallet-usd-2: #1baf7a;
-  --wallet-usd-3: #eda100;
-  --wallet-usd-4: #e87ba4;
-  --wallet-usd-5: #008300;
-  --wallet-usd-6: #4a3aa7;
-  --wallet-usd-7: #e34948;
-  --wallet-usd-unknown: #c3c2b7;
+/* A share of the wallet's value: a neutral bar, its percent beside it. */
+.wallet-share {
+  display: block;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 8px;
+  border-radius: 4px;
+  background: #1c242d;
 }
-.dark .wallet-usd {
-  --wallet-usd-0: #3987e5;
-  --wallet-usd-1: #d95926;
-  --wallet-usd-2: #199e70;
-  --wallet-usd-3: #c98500;
-  --wallet-usd-4: #d55181;
-  --wallet-usd-5: #008300;
-  --wallet-usd-6: #9085e9;
-  --wallet-usd-7: #e66767;
-  --wallet-usd-unknown: #52514e;
+.wallet-share-bar {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: #9aa7b4;
 }
 </style>

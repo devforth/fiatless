@@ -20,6 +20,7 @@
           :search-label="keys.sender || keys.recipient ? 'Hash, address or ID' : 'Hash or ID'"
           :networks="networks"
           :assets="assets"
+          :asset-names="assetNames"
         />
         <div class="ledger-scroll">
           <div role="table" aria-label="Transactions" class="ledger-table ledger-tx">
@@ -79,7 +80,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { useCoreStore } from "@/stores/core";
 import { callAdminForthApi } from "@/utils";
 import ChainDot from "../components/ChainDot.vue";
@@ -97,12 +98,14 @@ import {
   ledgerFilters,
   ledgerSort,
   linkedQuery,
+  listUrl,
   movementRow,
   networkOptions,
   type LedgerQuery,
 } from "../lib/ledgerQuery";
 import { PAGE_SIZE, pageOf } from "../lib/payoutList";
 import { consoleCatalog } from "../lib/catalogData";
+import { consoleGet } from "../shared/api";
 
 type Row = Record<string, unknown>;
 const route = useRoute();
@@ -118,6 +121,33 @@ const keys = computed(() => ({
 const mode = resolveDeploymentMode(runtimeModeMeta(core.config));
 // The menu, a network page and a wallet's asset link here pre-filtered (filter__…); Clear drops it.
 const query = ref<LedgerQuery>(linkedQuery("transactions", route.query, mode));
+// The filters live in the URL, as a chart's mark, a wallet's asset or a shared link sets them.
+const router = useRouter();
+const urlOf = (asked: LedgerQuery) => JSON.stringify(listUrl(asked));
+watch(query, (asked) => {
+  if (urlOf(asked) !== urlOf(linkedQuery("transactions", route.query, mode)))
+    void router.replace({ query: listUrl(asked) });
+});
+watch(
+  () => route.query,
+  (raw) => {
+    const read = linkedQuery("transactions", raw, mode);
+    if (urlOf(read) !== urlOf(query.value)) query.value = { ...read, sort: query.value.sort };
+  },
+);
+const assetNames = ref<Record<string, string>>({});
+// The treasury's wallets, read once a link asks for its movements; unread, the scope lists none rather than all.
+let treasury: string[] | null = null;
+async function treasuryWallets(asked: LedgerQuery): Promise<string[]> {
+  if (!asked.scope.treasury || treasury) return treasury ?? [];
+  try {
+    const body = await consoleGet<{ wallets?: { wallet_id: string }[] }>("/treasury-wallets");
+    treasury = (body.wallets ?? []).map((wallet) => wallet.wallet_id);
+  } catch {
+    return [];
+  }
+  return treasury;
+}
 const records = ref<Row[]>([]);
 const total = ref(0);
 const loaded = ref(false);
@@ -157,7 +187,9 @@ async function load() {
         source: "list",
         limit: PAGE_SIZE,
         offset: Math.max(0, asked.page) * PAGE_SIZE,
-        filters: ledgerFilters("transactions", asked, keys.value, Date.now()),
+        filters: ledgerFilters("transactions", asked, keys.value, Date.now(), {
+          treasuryWallets: await treasuryWallets(asked),
+        }),
         sort: ledgerSort(asked.sort),
       },
     });
@@ -202,6 +234,7 @@ onMounted(async () => {
     consoleCatalog(core.adminUser).then(
       (found) => {
         assets.value = assetOptions(found.assets);
+        assetNames.value = Object.fromEntries(found.assets.map((asset) => [asset.id, String(asset.symbol ?? "")]));
       },
       () => {},
     );

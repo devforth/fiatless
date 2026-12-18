@@ -44,14 +44,13 @@ export type UnvaluedReason =
 
 export type AssetValue = {
   asset: AssetBalance;
-  hue: number;
   usd: string | null;
   price: string | null;
   /** Set when `usd` is null, and also beside a provisional `usd` as its caveat. */
   reason: UnvaluedReason | null;
   /** Valued from a degraded rate the backend will not quote on; display only, never a quote. */
   provisional: boolean;
-  /** 0..1 of the drawn (positive) total. Geometry only, never a figure. */
+  /** 0..1 of the drawn (positive) total, its share bar. Geometry only, never a figure. */
   share: number;
 };
 
@@ -63,26 +62,6 @@ export type WalletValuation = {
   /** Inside `total`, so the panel must disclose them. */
   provisional: AssetValue[];
 };
-
-// ApexCharts writes labels into the legend and tooltip as HTML, and no CSP stops a meta refresh there.
-export const chartLabel = (text: unknown): string =>
-  String(text ?? "").replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
-
-// Index = palette slot, so a coin's colour never depends on what else is on screen; other coins hash their code.
-const REGISTRY_COINS = ["trx", "eth", "bnb", "btc", "sol", "xrp", "usdt", "usdc"];
-
-export const HUE_COUNT = REGISTRY_COINS.length;
-
-export function assetHue(coinCode: string | null): number {
-  const code = String(coinCode ?? "");
-  const known = REGISTRY_COINS.indexOf(code);
-  if (known >= 0) return known;
-  let hash = 0;
-  for (let at = 0; at < code.length; at++) {
-    hash = (hash * 31 + code.charCodeAt(at)) % HUE_COUNT;
-  }
-  return hash;
-}
 
 function priceOf(
   asset: AssetBalance,
@@ -110,30 +89,29 @@ function priceOf(
 // An unpriced asset is never dropped, and incomplete history is unknown even when it sums to zero.
 export function valueWallet(balances: AssetBalance[], rates: Rate[] | null, now: number): WalletValuation {
   const rows = balances.map((asset): AssetValue => {
-    const hue = assetHue(asset.coin_code);
     let amount: string;
     try {
       amount = canonicalExactDecimal(asset.confirmed_amount);
     } catch {
-      return { asset, hue, usd: null, price: null, reason: "unreadable", provisional: false, share: 0 };
+      return { asset, usd: null, price: null, reason: "unreadable", provisional: false, share: 0 };
     }
     if (asset.history_complete !== true) {
-      return { asset, hue, usd: null, price: null, reason: "history incomplete", provisional: false, share: 0 };
+      return { asset, usd: null, price: null, reason: "history incomplete", provisional: false, share: 0 };
     }
     // Zero is worth zero at any rate; otherwise every swept wallet would flag a stale rate.
     if (amount === "0") {
-      return { asset, hue, usd: "0", price: null, reason: null, provisional: false, share: 0 };
+      return { asset, usd: "0", price: null, reason: null, provisional: false, share: 0 };
     }
 
     const { price, reason, provisional } = priceOf(asset, rates, now);
     if (price === null) {
-      return { asset, hue, usd: null, price: null, reason, provisional: false, share: 0 };
+      return { asset, usd: null, price: null, reason, provisional: false, share: 0 };
     }
     try {
       const usd = multiplyExactDecimals(amount, price);
-      return { asset, hue, usd, price, reason, provisional, share: 0 };
+      return { asset, usd, price, reason, provisional, share: 0 };
     } catch {
-      return { asset, hue, usd: null, price: null, reason: "unpriced", provisional: false, share: 0 };
+      return { asset, usd: null, price: null, reason: "unpriced", provisional: false, share: 0 };
     }
   });
 
