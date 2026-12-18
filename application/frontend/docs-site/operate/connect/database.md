@@ -19,6 +19,7 @@ to a new major are in [PostgreSQL versions](../install/deploy.md#postgresql-vers
 |---|---|---|
 | PostgreSQL {{ facts.postgres_floor }} or later | Fiatless is built and tested on {{ facts.postgres_floor }}: the image runs it, and so does CI | The refusal above. |
 | The [three roles](#roles), by these names | Each part reaches only what it needs: the api cannot change the schema, and the console changes no money record itself, but asks the api | The api refuses any other user (`DATABASE_USER/DSN user must be "fiatless_runtime"`), the console any but `fiatless_admin`, and the schema is built by `fiatless_schema_owner` alone. |
+| Reachable only from the hosts of the api, the console and `fiatless migrate` | With a role's password, whoever reaches the database writes what that role writes: the api's writes payout rows | A leaked password works from anywhere. Some managed services, Supabase and Neon among them, accept connections from anywhere until you restrict them to your hosts' addresses or a private network. |
 | TLS with `sslmode=verify-full`, except over a unix socket | The database holds every money record, and the console's password hashes and authenticator secrets | The api and the console refuse to start, and `fiatless migrate` to run: `the database connection must use sslmode=verify-full, or a unix socket` ([TLS](#tls)). |
 | Point-in-time recovery, its WAL archived off the database's host | A payout sent or an address handed out after the last backup is gone from the database, though not from the chain | Fiatless runs; a restore loses what came after your last backup ([Backups and recovery](../run/backups-and-recovery.md#requirements) sets the targets). |
 | Room for its [connections](#connections) | Each part keeps a pool of its own | The server refuses new connections (SQLSTATE `53300`) and the parts fail where they connect. |
@@ -100,6 +101,27 @@ built the schema on it, and the runtime and console roles signed in and read. `f
 roles what they need, table by table, as it builds the schema. Generate each password with `openssl rand -hex 32`:
 letters and digits, which no URL or quoting changes.
 
+Fiatless checks each role's name, never its attributes. A role made in a provider's web console can come with more,
+and one later made a superuser or a member of another role keeps working; either breaks the separation between the
+three. Check them once, as the admin:
+
+```sql
+SELECT role.rolname, role.rolsuper, role.rolcreatedb, role.rolcreaterole, role.rolinherit, role.rolreplication,
+       role.rolbypassrls,
+       ARRAY(SELECT granted.rolname FROM pg_auth_members AS membership
+               JOIN pg_roles AS granted ON granted.oid = membership.roleid
+              WHERE membership.member = role.oid) AS member_of,
+       ARRAY(SELECT member.rolname FROM pg_auth_members AS membership
+               JOIN pg_roles AS member ON member.oid = membership.member
+              WHERE membership.roleid = role.oid) AS members
+  FROM pg_roles AS role
+ WHERE role.rolname IN ('fiatless_schema_owner', 'fiatless_runtime', 'fiatless_admin')
+ ORDER BY role.rolname;
+```
+
+Three rows, every flag `f`, and each one a member of nothing (`{}`). The last column is `{}` too, or names only your
+admin where it created the roles by hand: PostgreSQL makes a role's creator a member of it.
+
 ### Connections {#connections}
 
 | Who | Connections |
@@ -158,6 +180,12 @@ SELECT activity.usename, ssl.ssl, ssl.version
 ```
 
 Every row says `t`, with a TLS version.
+
+From a host outside your network, the database answers nothing:
+
+```sh
+nc -z -w 5 <database address> 5432    # fails
+```
 
 ## When it fails {#when-it-fails}
 

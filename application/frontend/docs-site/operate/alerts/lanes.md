@@ -121,7 +121,9 @@ it, below this alert's threshold, and `last_error` keeps the text until another
 failure replaces it. TRX custody is still recorded, from the node's solidified
 account, but on the ±100-block lag bound TRC-20 tokens use: a reading is kept only if the treasury
 did not move within 100 blocks of its reads, which assumes the node answers
-within 100 blocks of its solidified head.
+within 100 blocks of its solidified head. Runs of the same lane that fail while
+a free plan catches up are
+[below](#tron-custody-runs-while-a-free-plan-catches-up).
 
 A `-sweep-withdrawal-` lane is the sweep instance of its family's payout
 lane: what this section says of the `-withdrawal-` lanes holds for it, for
@@ -474,6 +476,15 @@ COMMIT;
 ```
 
 The checks then list none, and the next evaluation settles on the totals.
+
+### Tron custody runs that fail while a free plan catches up {#tron-custody-runs-while-a-free-plan-catches-up}
+
+On a Tron plan read cheaply, while the scanner catches up, `canonical-tron-treasury-custody-<network>` can fail runs
+with `read the Tron solidified head` or `the run ended before the Tron treasury's balances were read`: the head read
+that closes its run waits for credits the scanner is spending. Such a run keeps nothing that minute, and custody
+converges by itself. Three failed runs in a row can raise this alert during a long catch-up, while
+[ScannerBehindHead](scanners.md#scannerbehindhead) already says the plan is too small. Nothing to do here: the cure
+is a plan that serves block infos ([Small plans](../connect/tron.md#small-plans)).
 
 ## LaneRunWedged {#lanerunwedged}
 

@@ -1,6 +1,6 @@
 ---
 title: "Deploy"
-external: [NAME_FILE, FIATLESS_CONTAINER, FIATLESS_ENV_FILE, CAP_DAC_OVERRIDE, psql, pg_dump, pg_restore, pg_upgrade, pg_signal_backend, pg_stat_activity, pg_terminate_backend, pg_cancel_backend]
+external: [NAME_FILE, FIATLESS_CONTAINER, FIATLESS_ENV_FILE, CAP_DAC_OVERRIDE, psql, pg_dump, pg_restore, pg_upgrade, pg_signal_backend, pg_stat_activity, pg_terminate_backend, pg_cancel_backend, host_network]
 ---
 
 # Deploy
@@ -34,7 +34,7 @@ testnet it needs only your seeds and node URLs. Each option is there for a reaso
 | `--restart unless-stopped` | The container starts the console again itself, and the api when it exits to compose a network; any other exit of the api or PostgreSQL ends the container: Docker starts it again. |
 | `--stop-timeout 60` | `docker stop` waits 10 seconds by default; the api drains for up to 27 and PostgreSQL then stops cleanly. Cut short, the data stays safe and the next start replays its log. |
 | `--log-driver local --log-opt ...` | Docker keeps a container's log without bound by default, on the disk the database uses. These keep at most five files of 20 MB, compressed as they rotate; `docker logs` reads them all. |
-| `-p 127.0.0.1:...` | Loopback only: the console on 3500, the API on 8080, both plain HTTP. Reach them through a TLS terminator ([TLS proxy](../connect/tls-proxy.md)). |
+| `-p 127.0.0.1:...` | Loopback only: the console on 3500, the API on 8080, both plain HTTP. Reach them through a TLS terminator ([TLS proxy](../connect/tls-proxy.md)). Never `-P` or `--network host`: each makes both ports reachable on every address of the host. A node on the same host listens on Docker's bridge address, `172.17.0.1` unless you changed it, and is named by that address ([Transport](../connect/nodes.md#transport)). |
 | `-v fiatless-data:/var/lib/fiatless` | The database and the secrets the image generated. Without a volume it refuses to start; two containers on one volume are refused too. |
 | `--env-file` | Your settings. Never pass a secret with `-e`: the host's process list and your shell history keep it. |
 
@@ -108,9 +108,12 @@ the translation.
 2. **No image is built at deploy time.** The image arrives as a digest-pinned input.
 3. **No value has a default.** Every input is `${VAR:?...}`: a missing one fails `docker compose config --quiet`
    before anything starts. A default is how a test credential reaches production.
-4. **Nothing is published off loopback.** Both services bind `127.0.0.1`, so nothing reaches them without your TLS
-   terminator. No service shares the host's network, process or IPC namespace: `network_mode: host` would listen on
-   every interface and drop the binding without a word.
+4. **Only your TLS terminator reaches 8080 and 3500.** Compose binds both to `127.0.0.1`. No service shares the
+   host's network, process or IPC namespace: `network_mode: host` would listen on every interface and drop the
+   binding without a word. On Kubernetes, give each a Service of type ClusterIP, no NodePort, LoadBalancer,
+   `hostPort` or `hostNetwork`, and a NetworkPolicy that lets in only your ingress controller, the console's calls to
+   the api and your monitoring. On Nomad, give each port a `host_network` on the loopback or a private interface: the
+   default one is usually the host's public address.
 5. **Each part runs read-only, in a container of its own,** with every capability dropped and no new privileges. The
    console keeps the image's health check; the api and the migrate job run none (1, 6). The api and the console both
    run as uid 1000; their containers keep them apart ([The host's uids](#host-uids)).

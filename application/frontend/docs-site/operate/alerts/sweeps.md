@@ -219,7 +219,10 @@ verdict in `sweep_verdicts` when it queues nothing. Causes, cheapest first:
    `token_refused` or `token_refuses_the_transfer` (the
    token refuses that address's own transfer, such as the issuer's blacklist:
    settle it with the issuer and the merchant), `token_refuses_the_treasury`
-   (item 6), `source_refuses_the_sweep` (a Solana node would refuse it),
+   (item 6), `source_refuses_the_sweep` (a Solana node would refuse it: such
+   as a few lamports that arrived after the sweep was planned and would stay
+   behind below the rent-exempt minimum; nothing was signed or charged, and the
+   next plan moves them too),
    `deposit_key_mismatch` ([DepositKeyDerivesAnotherAddress](#depositkeyderivesanotheraddress)), or
    `attempts_exhausted` (on XRPL after `deposit_account_not_found`: the node
    shows no deposit account). One the chain included and failed charged its fee
@@ -321,7 +324,9 @@ verdict in `sweep_verdicts` when it queues nothing. Causes, cheapest first:
     quiet period has passed, and the address is swept by itself once the
     issuer thaws the account. Settle the freeze with the issuer and the
     merchant. Until it lifts, this alert stays on for that asset (it reads
-    deposits of the last 7 days), and payouts spend the treasury only, so fund
+    deposits of the last 7 days), so another deposit of the asset that stops
+    being swept raises nothing new: run the query above each day until the
+    frozen deposit leaves those 7 days. Payouts spend the treasury only, so fund
     it from outside and press **Count** if they wait (item 10). A frozen
     treasury token account, or one that is not the treasury's, holds every
     sweep of that mint instead, uncharged: Sweep now answers
@@ -331,7 +336,9 @@ verdict in `sweep_verdicts` when it queues nothing. Causes, cheapest first:
     plans them.
 
 Nothing is swept or credited by the alert. It clears once a sweep of the wallet
-confirms, or the planner finds the wallet empty or below its minimum.
+confirms, or the planner finds the wallet empty or below its minimum. While it
+stays on for an asset, it says nothing new of another deposit of that asset:
+read the query above for those.
 
 ## SweepsWaitingForNativeFunds {#sweepswaitingfornativefunds}
 

@@ -536,7 +536,9 @@ SELECT withdrawal.id, withdrawal.blockchain_id, withdrawal.kind, withdrawal.stat
   absent and claims the payout again, or fails it once its attempts are spent,
   and this alert clears. A payout still here is waiting on that proof: is the
   scanner behind or halted ([ScannerBehindHead](scanners.md#scannerbehindhead), [ScannerHalted](scanners.md#scannerhalted)), or is
-  the payout lane not running?
+  the payout lane not running? On Solana, whose sends carry no priority fee, a congested cluster can expire every
+  attempt: the payout fails as `attempts_exhausted` after about 15 minutes, nothing paid
+  ([When the cluster is congested](../connect/bitcoin-solana-xrpl.md#solana-congestion)).
 * **Bitcoin.** A signed transaction never expires, and nothing sends a version
   the node accepted again. Ask the node for it
   (`bitcoin-cli getmempoolentry <txid>`). If the node dropped it, send the dearest version yourself
@@ -856,7 +858,9 @@ SELECT withdrawal.id, withdrawal.blockchain_id, withdrawal.status, intent.tx_has
 
 What nothing else closes, a Bitcoin payout's case while none of its versions
 lands (no window to prove closed), or the case of a settled Tron payout whose transaction can land no more (above), you end with
-the audited door:
+the audited door. Before you run it on a settled Tron payout, look its transaction up on Tronscan or another explorer
+that is not your node: the door takes your node's word that the transaction is gone, and fails a payout the merchant
+then pays again. If any explorer shows it in a block, it paid: do not run the door, and replace your node.
 
 ```
 fiatless supersede-reorg-case -case <id> -operator <name> -reason "<what you checked>"

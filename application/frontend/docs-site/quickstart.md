@@ -13,6 +13,17 @@ Give a customer an address, take a payment on it, and send a payout. Each step e
 Step 6 needs payouts on for the network's chain family, a switch the install's operator turns on
 ([The switches](./operate/run/money-lanes.md#switches)); an install started with no settings has them off.
 
+### On a machine others use
+
+The commands below put the key on curl's command line, where other accounts of the machine see it in the process list
+while a call runs. There, export the key and have curl 8.3 or later read it by name, as the
+[operator reference](./operate/reference/http.md) does:
+
+```sh
+curl -sS "$FIATLESS_URL/api/v1/networks" \
+  --variable %FIATLESS_KEY --expand-header 'Authorization: Bearer {{FIATLESS_KEY}}'
+```
+
 ## 1. Pick a network and an asset
 
 List the networks, then one network's assets. Pick one whose `capabilities` allow `deposit` and `payout`. A request names a network by its `code`, which stays the same when you move from a testnet install to a mainnet one.

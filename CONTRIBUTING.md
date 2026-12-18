@@ -10,7 +10,7 @@ issue.
 | Tool | Version | For |
 |---|---|---|
 | Go | the one `application/backend/go.mod` names; the `go` command fetches it | the backend |
-| Docker, with Compose v2 | current | the database tests, the image and the demo stack |
+| Docker, with Compose v2 | Engine 28.0.0 and Compose 2.40.3 or later, as the release contract checks | the database tests, the image and the demo stack |
 | Node.js and npm | the ones `.nvmrc` and `packageManager` name in `application/frontend/admin-app` and `application/frontend/docs-site` | the console and the docs site |
 | Python 3 | any supported release | the docs site's Python signature example |
 | bash and jq | | the release contract |
@@ -253,8 +253,9 @@ it back on gets the mails from then on.
 3. Write each commit message as one line in the Conventional Commits form, `type(scope): what changes`, in lower case
    with no period: `fix(payouts): a payout held for approval reserves nothing`. Types: feat, fix, perf, refactor, test,
    docs, build, ci, chore. The type decides the release ([Releases](#releases)): feat, fix and perf release, the others
-   do not. After v1 a breaking change is written `type!:`, as in `feat(api)!: a payout names its network by code`: a
-   one-line commit carries no `BREAKING CHANGE:` footer, so the `!` alone makes it a major version.
+   do not. A dependency bump for a security advisory is a fix, `fix(deps): ...`, so it releases. After v1 a breaking
+   change is written `type!:`, as in `feat(api)!: a payout names its network by code`: a one-line commit carries no
+   `BREAKING CHANGE:` footer, so the `!` alone makes it a major version.
 4. Open a pull request. Every job of `ci.yml` must pass before it merges.
 
 ## Releases

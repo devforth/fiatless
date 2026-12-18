@@ -4,10 +4,10 @@ title: "AI clients"
 
 # AI clients
 
-Your own AI client (Claude Desktop, Claude Code or another MCP client) can connect to the console over MCP. It acts as
-you: it reads what your role may read, and changes nothing unless you give it full access. The model runs in your
-client, under your account with your AI provider; Fiatless holds no provider key for it. For the assistant built into
-the console, see [The assistant](../run/access.md#the-assistant).
+Your own AI client (Claude Code or another MCP client on your people's network) can connect to the console over MCP.
+It acts as you: it reads what your role may read, and changes nothing unless you give it full access. The model runs
+in your client, under your account with your AI provider; Fiatless holds no provider key for it. For the assistant
+built into the console, see [The assistant](../run/access.md#the-assistant).
 
 ## What a client can do {#what-it-can-do}
 
@@ -29,9 +29,9 @@ Unset, it is `http://localhost:3500`, which only the console's own host reaches.
 
 - **Claude Code.** Run `claude mcp add --transport http fiatless <server URL>`, then `/mcp` in Claude Code, choose
   fiatless and sign in. The console asks you to allow the client.
-- **Claude Desktop, or Claude on the web.** Settings, Connectors, Add custom connector: paste the server URL, then sign
-  in. Claude reaches the URL from Anthropic's servers, not from your computer, so the console must be reachable from
-  the internet.
+- **Not Claude Desktop or Claude on the web.** Their custom connectors reach the URL from Anthropic's servers, not from
+  your computer, so they work only with the console open to the internet. Keep it closed, and use Claude Code or
+  another client on your people's network.
 - **Another MCP client.** On the AI clients page, choose Create an auth secret. The client sends
   `Authorization: Bearer <secret>` with every request to the server URL. The secret is shown once; use one secret per
   client.

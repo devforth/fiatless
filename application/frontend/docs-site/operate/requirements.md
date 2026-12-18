@@ -11,7 +11,7 @@ What you need before you start, the rule Fiatless holds for each, and what it co
 
 | You need | Why | Without it |
 |---|---|---|
-| Docker Engine | Fiatless ships as one image | Nothing runs |
+| Docker Engine 28.0.0 or later | Fiatless ships as one image, and both its ports are published on 127.0.0.1 | Nothing runs; before 28.0.0, hosts on the same network segment reach the published ports past your TLS terminator, and the release contract names the old Engine |
 | Docker Compose 2.40.3 or later, and `jq` | The production composition and its release contract | The contract names the tool it misses |
 | A clock synced by NTP | Console sign-in codes, and the 5-minute window your receivers allow a webhook's signature | Sign-ins fail; receivers refuse deliveries |
 | Disk for the database | The volume, or your database server, holds the ledger and the recent blocks of each network ([What it keeps of each chain](connect/database.md#blocks-it-keeps)) | PostgreSQL stops taking writes, and every lane with it |

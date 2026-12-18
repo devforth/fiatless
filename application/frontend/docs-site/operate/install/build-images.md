@@ -75,8 +75,9 @@ scripts/release/verify-production-contract.sh              # check
 scripts/release/verify-production-contract.sh --self-test  # prove it can fail
 ```
 
-Both run offline with no credentials, and need `jq` and Docker Compose 2.40.3 or later; each names a tool that is
-missing or older. The check covers, among the rest: the migration set and its checksums; that each part runs non-root
+Both run offline with no credentials, and need `jq`, Docker Compose 2.40.3 or later and a Docker Engine 28.0.0 or
+later to ask; each names a tool that is missing or older. Run the check against the Engine that runs Fiatless. The
+check covers, among the rest: the migration set and its checksums; that each part runs non-root
 and read-only; that no test or demo credential and no seed phrase reaches a production file; that every secret is an
 input, never a value; that nothing is published off loopback; and that no command on these pages prints the whole
 render of the composition, which would inline every secret. A green run says the contract is intact, not that a

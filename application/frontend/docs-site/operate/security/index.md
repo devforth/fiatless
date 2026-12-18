@@ -14,7 +14,7 @@ checklist.
 |---|---|---|
 | The api | Each network's wallet seed and passphrase, in its environment; the webhook signing key; the digests of the API keys; its database role | Takes every deposit and treasury balance on every network whose seed it holds |
 | The console | Its database role (`fiatless_admin`), its session secret (`ADMINFORTH_SECRET`) and its key to the api (`FIATLESS_API_KEY`). No seed and no node setting | Acts as the console's people may: a role that may send payouts sends them |
-| The database | Every customer address, payment, payout and posting, the audit trail, and the console's accounts with their password hashes and second-factor secrets. No seed | Reads all of it; its backups hold the same |
+| The database | Every customer address, payment, payout and posting, the audit trail, and the console's accounts with their password hashes and second-factor secrets. No seed | Reads all of it, and with a role's password writes what that role writes; its backups hold the same. Keep it off the internet ([Database](../connect/database.md#requirements)) |
 | `fiatless migrate` | The schema owner's role (`fiatless_schema_owner`), which owns every table and may write past every rule the schema keeps | Can rewrite the ledger and the audit trail |
 
 The seeds live in the api process on every network. At every start the api logs one `WARN` per network whose seed it
@@ -54,9 +54,10 @@ its own with an external PostgreSQL, or this image on a host nobody else uses
   ([TLS and the proxy](../connect/tls-proxy.md)).
 - **The console.** It is a payout door: a role that holds `custom:withdrawals.create` sends payouts from the treasury,
   as the seeded `operator` and `merchant` roles do. Give each person their own account and the smallest role.
-- **Health and metrics.** `/livez` and `/readyz` answer without a key. `/readyz` gives each check's name and status,
-  and each check's detail only to a key with `admin:metrics`; `/api/v1/admin/metrics` needs that key. Keep all three
-  off the internet ([Monitoring](../connect/monitoring.md)).
+- **Health and metrics.** `/livez` and `/readyz` answer without a key. `/livez` says only `ok`, so the proxy may serve
+  it to anyone. `/readyz` gives each check's name and status, and each check's detail only to a key with
+  `admin:metrics`; `/api/v1/admin/metrics` needs that key. Keep both to your own network
+  ([Monitoring](../connect/monitoring.md)).
 
 ## Signing in, and TLS {#sign-in-and-tls}
 
@@ -133,7 +134,9 @@ under **Needs attention**, only to someone who opens it. Route the rules to a pa
 - The production composition with an external PostgreSQL that meets the backup requirements, or the one image on a
   host nobody else uses ([Backups and recovery](../run/backups-and-recovery.md#requirements)).
 - TLS at the proxy, `X-Forwarded-Proto` set, the client address header overwritten, request limits per address and
-  route, and `/readyz`, `/livez` and the metrics off the internet ([TLS and the proxy](../connect/tls-proxy.md)).
+  route, and `/readyz` and the metrics off the internet ([TLS and the proxy](../connect/tls-proxy.md)).
+- Nothing but your TLS terminator answers on the host's own addresses, checked from outside your network
+  ([From outside](../connect/tls-proxy.md#from-outside)).
 - One API key per caller with the fewest scopes, and a plan to revoke one
   ([An API key](../incidents/compromise.md#api-key)).
 - Personal console accounts with the smallest roles, and payout approval limits you can afford.

@@ -128,3 +128,9 @@ The `status` of the last event you applied is the payout's status as that event 
 - A reorg case that ends because the send is proven absent, or because an operator closed it, sends no event of its own. The payout shows its own status again, and a settled one keeps the status it settled with, except a confirmed Tron payout whose transaction the reorg removed and that can no longer land: the operator's step fails it. When the same step fails the payout, `payout.failed` is sent as usual: with `attempts_exhausted` when the send is proven absent with every attempt spent, and when an operator fails a payout whose nonce another transaction took, a Bitcoin payout whose coin another transaction spent (its `failure.code` says so), or that confirmed Tron payout (`failed_by_operator`; nothing reached the destination).
 
 So once `getPayout` shows `confirmed` or `failed`, the payout's newest event says the same, unless that event is `payout.reorg_detected`. While the last event you applied is `payout.reorg_detected`, read `getPayout`.
+
+## Rare cases
+
+### A Solana payout on a congested cluster
+
+A Solana payout pays the base fee alone, with no priority part. On a congested cluster a send can expire without being included, and each expiry spends one of the payout's attempts: after about 15 minutes the payout fails with `attempts_exhausted`, nothing paid. Create it again.

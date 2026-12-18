@@ -208,20 +208,33 @@ func TestACheapBlockPastWhatOneReadHoldsIsReadOverReadsThatEachAdvance(t *testin
 	}
 	// The documented volume fits the deposit side's day with the head still read once a range, about every 30 s:
 	// 13,000 transactions where a listed token moves in every block, 10,500 where each range also reads its last block.
-	// Behind the head, after a restart or an outage, the scanner catches up within the time the docs give.
+	// Behind the head, after a restart or an outage, the scanner catches up within the time the docs give. Deposits at
+	// these volumes keep the balance checks busy, which leaves the scanner its own share alone: it is back under the
+	// payouts' 25 confirmations within the docs' time at 10,500 and 8,000, and never at 13,000.
+	const never = -1
 	for _, shape := range []struct {
 		name    string
 		perDay  float64
 		moves   bool
 		behind  int64
+		busy    bool
 		catchUp time.Duration
 	}{
-		{"13,000 transactions a day, a listed token moving in every block", 13_000, true, 0, 0},
-		{"10,500 transactions a day, a listed token moving rarely", 10_500, false, 0, 0},
-		{"13,000 transactions a day, 2,000 blocks behind", 13_000, true, 2_000, 7 * time.Hour},
-		{"10,500 transactions a day, 2,000 blocks behind", 10_500, false, 2_000, 7 * time.Hour},
-		{"13,000 transactions a day, 12 hours behind", 13_000, true, 14_400, 46 * time.Hour},
-		{"10,500 transactions a day, 12 hours behind", 10_500, false, 14_400, 46 * time.Hour},
+		{"13,000 transactions a day, a listed token moving in every block", 13_000, true, 0, false, 0},
+		{"10,500 transactions a day, a listed token moving rarely", 10_500, false, 0, false, 0},
+		{"13,000 transactions a day, 2,000 blocks behind", 13_000, true, 2_000, false, 7 * time.Hour},
+		{"10,500 transactions a day, 2,000 blocks behind", 10_500, false, 2_000, false, 7 * time.Hour},
+		{"13,000 transactions a day, 12 hours behind", 13_000, true, 14_400, false, 46 * time.Hour},
+		{"10,500 transactions a day, 12 hours behind", 10_500, false, 14_400, false, 46 * time.Hour},
+		{"10,500 transactions a day, 2,000 blocks behind, the balance checks busy", 10_500, true, 2_000, true, 9 * time.Hour},
+		{"10,500 transactions a day, 12 hours behind, the balance checks busy", 10_500, true, 14_400, true, 64 * time.Hour},
+		{"8,000 transactions a day, a listed token moving rarely, 2,000 blocks behind, the balance checks busy", 8_000,
+			false, 2_000, true, 7 * time.Hour},
+		{"8,000 transactions a day, a listed token moving rarely, 12 hours behind, the balance checks busy", 8_000, false,
+			14_400, true, 48 * time.Hour},
+		{"13,000 transactions a day, 2,000 blocks behind, the balance checks busy", 13_000, true, 2_000, true, never},
+		{"10,500 transactions a day, a listed token moving rarely, 2,000 blocks behind, the balance checks busy", 10_500,
+			false, 2_000, true, never},
 	} {
 		t.Run(shape.name+", on a virtual clock", func(t *testing.T) {
 			clock, node, source := virtualNetwork(t, 0, true, nil)
@@ -231,13 +244,31 @@ func TestACheapBlockPastWhatOneReadHoldsIsReadOverReadsThatEachAdvance(t *testin
 			node.watched = func(number int64) int {
 				return int(float64(number+1)*shape.perDay*3/86_400) - int(float64(number)*shape.perDay*3/86_400)
 			}
+			// Back at the head: within a range idle, under the confirmations payouts and sweeps wait for when busy.
+			atHead := int64(chaintron.RangeBlocks + 1)
+			checked := 0
+			if shape.busy {
+				atHead = 24
+				// The checks read whenever their share holds a read, so it never fills and spills to the scanner.
+				node.beside = func() {
+					deadline := clock.deadline
+					clock.deadline = clock.now
+					for node.pacer.Wait(credits.BalanceCheck(context.Background()), "/protocol.Wallet/GetAccount") == nil {
+						checked++
+					}
+					clock.deadline = deadline
+				}
+			}
+			hours := max(48*time.Hour, shape.catchUp+12*time.Hour)
 			next, worst, caught, caughtUp := int64(1_000), int64(0), false, time.Duration(0)
-			for clock.now.Sub(start) < 48*time.Hour {
+			for clock.now.Sub(start) < hours {
 				_, err := clock.run(func(ctx context.Context) (scan.BlockEnvelope[chaintron.Observation], error) {
 					heads, err := source.Heads(ctx)
 					for steps := 0; err == nil && steps < 60 && uint64(next) <= heads.Observed.Position; steps++ { //nolint:gosec // G115: positive
 						if _, err = source.Block(ctx, uint64(next)); err == nil { //nolint:gosec // G115: positive
 							next++
+							// As each step of the scanner asks, the source answering from its cache.
+							heads, err = source.Heads(ctx)
 						}
 					}
 					return scan.BlockEnvelope[chaintron.Observation]{}, err
@@ -246,7 +277,7 @@ func TestACheapBlockPastWhatOneReadHoldsIsReadOverReadsThatEachAdvance(t *testin
 					t.Fatal(err)
 				}
 				lag := node.head() - next + 1
-				if !caught && lag <= chaintron.RangeBlocks+1 {
+				if !caught && lag <= atHead {
 					caught, caughtUp = true, clock.now.Sub(start)
 				}
 				if caught {
@@ -254,16 +285,24 @@ func TestACheapBlockPastWhatOneReadHoldsIsReadOverReadsThatEachAdvance(t *testin
 				}
 				clock.now = clock.now.Add(3 * time.Second)
 			}
-			t.Logf("48 h at %.0f a day from %d blocks behind: caught up after %s, then worst %d blocks behind, %d head "+
-				"reads, %d ranges, calls %v", shape.perDay, shape.behind, caughtUp.Round(time.Minute), worst,
-				node.calls[credits.HeadMethod], node.calls[credits.BlockRangeMethod], node.calls)
+			t.Logf("%s at %.0f a day from %d blocks behind: caught up after %s (%t), then worst %d blocks behind, "+
+				"finally %d; %d head reads, %d ranges, %d balance reads, calls %v", hours, shape.perDay, shape.behind,
+				caughtUp.Round(time.Minute), caught, worst, node.head()-next+1, node.calls[credits.HeadMethod],
+				node.calls[credits.BlockRangeMethod], checked, node.calls)
+			if shape.catchUp == never {
+				if caught {
+					t.Fatalf("from %d blocks behind at %.0f a day the scanner caught up after %s; the docs say it never does",
+						shape.behind, shape.perDay, caughtUp)
+				}
+				return
+			}
 			if !caught || shape.behind > 0 && caughtUp > shape.catchUp {
 				t.Fatalf("from %d blocks behind the scanner caught up after %s (%t), want within %s", shape.behind,
 					caughtUp, caught, shape.catchUp)
 			}
-			if worst > chaintron.RangeBlocks+1 {
-				t.Fatalf("the scanner fell %d blocks behind the head at %.0f a day: its head read less than once a range",
-					worst, shape.perDay)
+			if worst > atHead {
+				t.Fatalf("the scanner fell %d blocks behind the head at %.0f a day, past the %d it must keep", worst,
+					shape.perDay, atHead)
 			}
 		})
 	}
@@ -372,6 +411,7 @@ type virtualNode struct {
 	grown    func(*core.TransactionInfo)
 	moves    bool
 	calls    map[string]int
+	beside   func()
 }
 
 const virtualToken byte = 0xaa
@@ -397,6 +437,9 @@ func virtualNetwork(t *testing.T, dayTokens float64, listed bool, watched func(i
 }
 
 func (n *virtualNode) paid(ctx context.Context, method string) error {
+	if n.beside != nil {
+		n.beside()
+	}
 	if err := n.pacer.Wait(ctx, method); err != nil {
 		return err
 	}

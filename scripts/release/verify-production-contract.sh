@@ -200,6 +200,8 @@ require_file() {
 # The docker compose this check is proven with: up to 2.40.2 it refused, with --no-interpolate, a short syntax that
 # holds ${VAR:?message} (the migrate job's former migrations volume) as "too many colons"; the ports hold one too.
 MINIMUM_COMPOSE=2.40.3
+# Before 28.0.0 the Engine let hosts on the same network segment reach a port published on 127.0.0.1.
+MINIMUM_ENGINE=28.0.0
 
 # compose_version V prints V's major.minor.patch as one comparable number; it fails when V does not start with one.
 compose_version() {
@@ -220,6 +222,13 @@ require_tools() {
         fail "$1" "docker compose reports version ${version:-none}, and this check needs $MINIMUM_COMPOSE or later: up to
      2.40.2 it refused, with --no-interpolate, a value that holds \${VAR:?message} beside a colon as \"too many
      colons\". Upgrade the Docker Compose plugin and run this again"
+        return 1
+    fi
+    version=$(docker version --format '{{.Server.Version}}' 2>/dev/null | head -n 1)
+    if ! found=$(compose_version "$version") || ((found < $(compose_version "$MINIMUM_ENGINE"))); then
+        fail "$1" "the Docker Engine reports version ${version:-none}, and Fiatless needs $MINIMUM_ENGINE or later: before
+     28.0.0 a port published on 127.0.0.1 answers hosts on the same network segment, past your TLS terminator. Run
+     this against the Engine that runs Fiatless (DOCKER_HOST), upgraded if older, and run it again"
         return 1
     fi
     if ! command -v jq >/dev/null 2>&1; then
@@ -1653,6 +1662,35 @@ self_test() {
             printf 'ok   PC9  fails naming the version when docker compose reports %s\n' "${reported:-none}"
         else
             printf 'SELF-TEST FAIL: docker compose reporting %s was not named in PC9:\n%s\n' "${reported:-none}" \
+                "$output" >&2
+            bad=$((bad + 1))
+        fi
+    done
+
+    # So is an Engine older than 28.0.0, or none answering.
+    for reported in 27.5.1 9.99.0 '' 28.0.0; do
+        cases=$((cases + 1))
+        sandbox=$(mktemp -d)
+        bin=$(mktemp -d)
+        populate_sandbox "$sandbox"
+        printf '#!/usr/bin/env bash\nif [[ "$*" == "version --format {{.Server.Version}}" ]]; then echo %q; exit 0; fi\nexec %q "$@"\n' \
+            "$reported" "$real_docker" >"$bin/docker"
+        chmod +x "$bin/docker"
+        output=$(PATH=$bin:$PATH FIATLESS_CONTRACT_ROOT=$sandbox "$SELF" 2>&1)
+        status=$?
+        rm -rf "$sandbox" "$bin"
+        if [[ $reported == 28.0.0 ]]; then
+            if [[ $status -eq 0 ]]; then
+                printf 'ok   PASS passes when the Docker Engine reports %s\n' "$reported"
+            else
+                printf 'SELF-TEST FAIL: the Docker Engine reporting %s failed the verifier:\n%s\n' "$reported" "$output" >&2
+                bad=$((bad + 1))
+            fi
+        elif [[ $status -ne 0 &&
+            $output == *"FAIL PC9  the Docker Engine reports version ${reported:-none}, and Fiatless needs $MINIMUM_ENGINE"* ]]; then
+            printf 'ok   PC9  fails naming the version when the Docker Engine reports %s\n' "${reported:-none}"
+        else
+            printf 'SELF-TEST FAIL: the Docker Engine reporting %s was not named in PC9:\n%s\n' "${reported:-none}" \
                 "$output" >&2
             bad=$((bad + 1))
         fi

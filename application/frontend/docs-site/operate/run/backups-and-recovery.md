@@ -38,17 +38,9 @@ measured against:
 | Full database | ≤ 5 minutes | 4 hours |
 | Operator and admin state | ≤ 5 minutes | 4 hours |
 
-Only continuous WAL archiving reaches an RPO of zero committed transactions. A
-dump on any schedule reaches its own interval at best: a test stack dumped
-only before deploys had gaps of 17 minutes to 4.5 days. Scanner catch-up, not the restore, sets the RTO. In the drill of
-2026-11-17, `pg_restore` of a 646 MB dump (a 5.8 GB database, 7.1 million
-`chain_blocks` rows) took 7 minutes 12 seconds, and the RTO to the last
-acceptance check was 41 minutes: BSC testnet started 6,253 blocks behind and
-was the last scanner to catch up. Estimate each network's catch-up
-as the blocks made since the recovery point divided by the rate its scanner
-reaches on your node. The recovery is accepted 5 minutes of block time after
-it opens at the soonest
-([Recovering after a restore](#recovering-after-a-restore), step 4).
+Only continuous WAL archiving reaches an RPO of zero committed transactions; a
+dump reaches its own interval at best. Scanner catch-up, not the restore, sets
+the RTO ([What sets the restore time](#restore-time)).
 
 ## Recommended options {#options}
 
@@ -136,17 +128,15 @@ The service or tool restores a database. What Fiatless needs around it:
    back with their passwords. For a dump, run `bootstrap-db-roles.sh` against
    the new instance first, as a superuser, with the passwords your secret store
    holds for the three roles (the api's, admin's and migrate job's DSNs use
-   them). Its guard keeps it to the demo stack unless you set
-   `FIATLESS_ALLOW_LOCAL_ROLE_BOOTSTRAP=true`; setting it says you mean to
+   them), and `FIATLESS_ALLOW_LOCAL_ROLE_BOOTSTRAP=true`, which says you mean to
    create these roles here. It creates what is missing, sets the three
    passwords and creates the empty `fiatless` database, owned by
-   `fiatless_schema_owner`, that the dump restores into. On a managed service
-   whose admin role is not a superuser it can stop at a statement only a
-   superuser runs, such as its `ALTER ROLE` lines: create the roles and the
-   database there by hand, with the attributes, owner and grants the script
-   shows. Then, with the libpq variables (`PGHOST`, `PGPORT`, `PGSSLMODE`, a
-   password file) naming the new instance, restore as `fiatless_schema_owner`,
-   which owns every object, and vacuum and analyze before the api starts:
+   `fiatless_schema_owner`, that the dump restores into
+   ([A managed service's admin](#managed-service-admin)). Then, with the libpq
+   variables (`PGHOST`, `PGPORT`, `PGSSLMODE`, a password file) naming the new
+   instance, restore as `fiatless_schema_owner`, which owns every object,
+   single-threaded, and vacuum and analyze before the api starts
+   ([The vacuum after a dump](#vacuum)):
 
    ```sh
    # A plain dump, such as a dump scheduler's .sql.gz:
@@ -157,20 +147,6 @@ The service or tool restores a database. What Fiatless needs around it:
    PGUSER=fiatless_schema_owner psql -X -q -d fiatless -c 'VACUUM (ANALYZE)'
    ```
 
-   A dump carries no planner statistics, and a restored table has no
-   visibility map. `ANALYZE` alone leaves the first `VACUUM` of `chain_blocks`
-   to autovacuum once the api runs: in the 2026-11-17 drill it took about 2.5
-   minutes of WAL writes (with the data checksums PostgreSQL turns on by
-   default since 18, setting hint bits writes WAL) while the scanners' commits waited,
-   just when catch-up sets the RTO. Count the `VACUUM` in the measured RTO.
-   Run it as the owner, as above: a role that owns neither the table nor the
-   database, and holds no `MAINTAIN` on it, skips it with a `WARNING` and
-   still exits 0.
-
-   Both were checked in a drill: the restored schema equals the source's apart
-   from how PostgreSQL re-prints some `IN (...)` lists, and `fiatless_runtime`
-   logs in and reads. Restore single-threaded: `chain_blocks`
-   holds nearly all the rows, so `pg_restore -j` is slower, not faster.
 3. **The schema check.** `/readyz`'s `schema` check compares the database's
    migration version with the one the image expects; its detail, as every
    check's, needs a key that holds `admin:metrics`
@@ -180,13 +156,13 @@ The service or tool restores a database. What Fiatless needs around it:
    deploy does ([Deploy steps](../install/deploy.md#deploy-steps)), or start the image that ran at
    the recovery point. `migration
    stream is dirty` means the point fell inside a migrate job: restore to a
-   point before the job started or after it finished. It also compares the
-   functions, views and triggers `fiatless migrate` recorded with the ones the
-   image ships: one missing or of another text answers 503 naming it, and the
-   api refuses to start on it, until the image's own `fiatless migrate` has
-   run.
-4. **Declare the restore before the api starts, after every restore.** With
-   the image's own environment, and the time the restore tool restored to:
+   point before the job started or after it finished. A function, view or
+   trigger it names is under [A definition the image does not match](#schema-definitions).
+4. **Declare the restore before the api starts, after every restore.** First
+   check that the database server's clock is synchronized (NTP): the recovery
+   counts its wait from its opening by that clock
+   ([What recovery-accept waits for](#what-recovery-accept-waits-for)). Then,
+   with the image's own environment, and the time the restore tool restored to:
 
    ```sh
    fiatless recovery-begin -recovery-point 2026-10-27T09:30:00Z \
@@ -199,35 +175,17 @@ The service or tool restores a database. What Fiatless needs around it:
    start time.
 
    Until `recovery-accept` no payout, sweep or new deposit address goes out;
-   scanning, crediting and the API run. The api opens a recovery by itself
-   only when it starts on a database that is not the cluster it recorded at
-   its last start (a point-in-time restore's new timeline, a dump's new
-   cluster, a failover), reaching back to that start; declaring it names the
-   real point. Other restores hold nothing by themselves, so `recovery-begin`
-   is mandatory after every restore: a restore from a snapshot of the
-   database's disk or volume, a storage clone, or a copy of the stopped data
-   directory started on another instance keeps both the cluster's system
-   identifier and its timeline (measured on PostgreSQL 18; a managed
-   service's snapshot restore is not checked here); a database that does not
-   say which cluster it is holds nothing either (the api logs `the database
-   does not say which cluster it is` at every start).
+   scanning, crediting and the API run. Declare every restore, even one the
+   api would notice by itself
+   ([Restores that hold nothing by themselves](#restores-that-open-no-recovery)).
 5. **The scanners catch up.** Start the api with its lanes on, as before the
    restore: the recovery holds them, and the EVM payout lane must run to check
    each treasury's nonce, the Bitcoin one to read its node's mempool. Each
-   network's scanner resumes from its
-   checkpoint at the recovery point and reads every block since, so deposits
-   made after the point are credited again as their blocks are read, if the
-   node still serves those blocks: a pruned node may not, and `/readyz`'s
-   `money_lanes` check then names the network as waiting on a node that cannot
-   serve its next block. A restore whose environment lost
-   a network's settings runs no scanner for it; `/readyz` then answers
-   `degraded` and names it
-   ([A network nothing runs](../install/deploy.md#a-network-nothing-runs)).
-   While the recovery is open `/readyz` stays `ready` and `money_lanes` names
-   it. Lane health is restored with the rest: opening the recovery, at the
-   api's start or by `recovery-begin`, clears the failure streaks the old
-   process recorded (the opening's audit row counts them), so `tasks` names
-   only a lane that fails here, after three cycles.
+   network's scanner resumes from its checkpoint at the recovery point and
+   reads every block since, so deposits made after the point are credited
+   again as their blocks are read. While the recovery is open `/readyz` stays
+   `ready` and `money_lanes` names it
+   ([A scanner that cannot catch up](#scanner-after-restore)).
 6. **Reconcile, then accept**, as
    [Recovering after a restore](#recovering-after-a-restore) says.
 
@@ -273,12 +231,9 @@ not a dump.
 `fiatless recovery-status` shows the open recovery, what the restored database
 did not know and the command for each step. Every door below records an
 `audit_events` row and takes `-operator <you> -reason "<what you checked>"`.
-Run them with the newest image (see step 2). `recovery-status`,
-`recovery-accept` and the console's Fail payout read every transaction the scanners stored
-since the point: a million took under half a minute each on a test server,
-whatever the planner's statistics. If one runs for minutes, refresh the
-statistics as the schema owner
-(`ANALYZE chain_transactions, chain_events, chain_effects`) and run it again.
+Run them with the newest image
+([When Fail payout refuses](#fail-payout-refusals)); one that runs for minutes
+is under [A slow recovery command](#slow-recovery-commands).
 
 1. **Each treasury transfer the restored database did not know**, once its
    network confirms it, is one of two things:
@@ -287,100 +242,29 @@ statistics as the schema owner
      payout the transfer pays exactly (asset, amount and destination, from the
      treasury). The payout settles on that transfer as its lane would have
      (holds, postings, `payout.confirmed` to the merchant) and is never
-     sent again, on every network: the principal, the fee the chain shows and,
-     on Solana, the rent of the token account the transfer opened. The door
-     settles only a transfer that moved from the treasury exactly that, which
-     a lane of ours always does: on Bitcoin one that spent the treasury's
-     coins alone, on XRPL a validated transaction of the treasury's account,
-     which used up the sequence the old database signed it at, on Solana the
-     signature that landed before its blockhash expired. It refuses:
-     - `payout_holds_its_own_send`: a Bitcoin payout queued between sends
-       holds coins its own versions spend, and one may still land. Its lane
-       settles it when one does; when a confirmed transaction that is none of
-       its versions spent one of its coins and paid it, settle it with
-       `settle-spent-payout`
-       ([OutboundReconciliationNeedsAnOperator](../alerts/payouts.md#outboundreconciliationneedsanoperator)),
-       which also takes that transaction off this list.
-     - `transfer_moves_more_than_the_payout`: the transfer paid something more
-       from the treasury, or, on Bitcoin, also spent coins that were not the
-       treasury's (the refusal names their address): a payment by hand.
-       Record it with `recovery-record-outflow
-       -pays-no-restored-payout`, then fail the payout with Fail payout on
-       its console page and tell the merchant it was paid by hand.
-     - `transfer_already_posted`: the ledger posted the treasury's side of
-       the transfer already (a recovery declared after the api read it); the
-       credit of a customer address of yours that it paid posts anyway and
-       does not count. This keeps the recovery open for an engineer: do not
-       fail such a payout, since Fail payout tells the merchant nothing was
-       sent.
-     - `scanner_not_current`: the payout's network's scanner was more than
-       its confirmation count behind its node at that moment, or reported an
-       error, and settling takes the same holds a payout's claim takes, which
-       wait for it (on XRPL with a count of 1 this happens for part of every
-       ledger). Nothing was written: run the same command again a few seconds
-       later. If it keeps refusing, the scanner is falling behind or failing:
-       its checkpoint's `scanner_lag` and `last_error` say which.
+     sent again, on every network. A refusal says what is left
+     ([When recovery-match-payout refuses](#match-refusals)), and a payout
+     settled this way opens no reorg case
+     ([A matched transfer a deep reorg removes](#matched-transfer-reorged)).
    - **Anything else**: a payout requested after the point, a top-up, a send
      by hand. `recovery-record-outflow -network <uuid> -tx <hash>` records it as
      a treasury incident. When it pays a restored payout exactly and you
-     checked that it paid another, add `-pays-no-restored-payout`. It asks
-     for that flag too when the transfer pays exactly a payout that failed
-     after the point the recovery reaches back to, and status names that
-     payout's failure and when it failed: if the transfer did pay it, the
-     merchant was told it failed and has its amount back, so it was paid
-     twice. Keep the recovery open and call an engineer. A recovery the api
-     opened by itself (`database_identity_changed`) reaches back to the api's
-     last start, before the point you restored to, so it also names a payout
-     that failed between that start and the recovery's opening, and marks it
-     so: compare its failure time with the point you restored to. One that
-     failed before that point was failed by the old database, which pays no
-     failed payout, so the transfer paid another one (a merchant's new
-     request with the same destination and amount, say): record it with the
-     flag. One that failed after that point was failed here, and the transfer
-     paid it twice: keep the recovery open and call an engineer. It
-     refuses `treasury_wallet_not_recorded`, recording nothing, while no
-     `wallets` row at index 0 holds the network's treasury address: start
-     the api with that network configured, which records it, then repeat.
+     checked that it paid another, add `-pays-no-restored-payout`
+     ([A transfer that pays a failed payout](#transfer-pays-a-failed-payout)).
 
    Status also lists, as information, each confirmed transaction that spent
-   from a deposit address and that no sweep here names: a sweep or
-   consolidation the old instance sent after the point. Nothing decides it:
-   the deposit addresses' side posts once its network confirms it, and the
-   treasury's credit posts through the treasury branch once the recovery is
-   accepted, where the network's treasury is counted. Where it is not, the
-   books stay short by that credit: count the treasury with **Count** on
-   Home.
+   from a deposit address and that no sweep here names
+   ([Sweeps the old instance sent](#sweeps-after-the-point)).
 2. **The payouts not yet sent here.** Status lists the restored payouts the
    lanes pay once the recovery is accepted. Check each against the old
    instance or the merchant; Fail payout fails one that must not go out (an
    hour after its request), but only once the recovery shows the old database
    did not pay it. Fail a restored payout only after every scanner has caught
    up and step 1 lists no transfer, and never one that step 1 offers to
-   match. The door enforces it for the payout's network: it refuses
-   `transfer_pays_this_payout`, naming
-   `recovery-match-payout -withdrawal <uuid> -tx <hash>`, for a payout a listed transfer pays exactly, and
-   `recovery_not_settled` while that network's scanner has not read the
-   recovery's first 5 minutes (and on Solana 151 blocks, on XRPL 21 ledgers,
-   made after them) or
-   does not run, while a transfer listed there is undecided, on an EVM or
-   Bitcoin network until its payout lane has read that no send of the old
-   database is still pending, on EVM also while that lane sees a treasury
-   transaction pending since the recovery opened that has not landed
-   (`TreasuryNonceDrift`, step 4), or while the
-   database changed and no recovery is open yet (an api start or
-   `recovery-begin` opens one). A Bitcoin version a node dropped can still be
-   mined from another's: check such a payout against the old instance too.
-   These checks are the image's. With a recovery open, finish a rolling
-   update, or roll forward, before you fail a restored payout: the console's
-   Fail payout reaches whichever `api` replica answers
-   ([Rollback](../install/deploy.md#rollback)).
-   No lane fails one as unsent while the recovery is
-   open, so one whose last attempt was paid after the point is still matched;
-   the database refuses such a failure too (`withdrawal <id> keeps its last
-   attempt while a point-in-time recovery is open`). One marked `every attempt
-   spent: never claimed again` is not paid after the accept: unless a transfer
-   matched it, it fails as unsent then, or, a Bitcoin payout that signed,
-   waits for an operator.
+   match: the door enforces it
+   ([When Fail payout refuses](#fail-payout-refusals)). Check each restored
+   Bitcoin payout against the old instance as well: a version one node dropped
+   can still be mined from another's.
 3. **A deposit index floor on every network**:
    `recovery-index-floor -network <uuid> -index <n>`, where `n` is the highest
    index handed out before the failure: the old instance's
@@ -392,56 +276,16 @@ statistics as the schema owner
    one address at an index and keep one counter, so a floor on one is the
    floor of each, and `n` is the highest index any of them handed out.
 4. **`recovery-accept`.** It refuses, naming what is left, until every scanner
-   has read the blocks of the first 5 minutes after the recovery opened, and
-   the database's clock has passed them too (a node's block times may run
-   ahead of it), past
-   a Tron payout's validity window of 60 seconds: every scanner of a chain
-   family that is on, and of a network that holds a payout not yet final
-   whatever its family's state, where at least one must run. A Solana
-   blockhash lives 150 blocks and an XRPL send 20 ledgers, counted in height,
-   not time, so a Solana scanner must also hold 151 blocks, and an XRPL
-   scanner 21 ledgers, made after those 5 minutes and stored by the database
-   after them by its own clock: a network that halted keeps the recovery open
-   until it has made them, however late its clock is. A
-   Tron sweep or gas top-up signs for the same 60 seconds as a payout, so Tron
-   waits for nothing more. Every count starts at the
-   opening by the database server's clock: keep it synchronized (NTP), since
-   one more than 5 minutes slow against the chains' block times would start
-   them early, possibly before the old database's last send. Every
-   listed transfer is decided; every
-   network has a
-   floor; and, on each EVM network with a payout not yet sent (one whose
-   every attempt is spent included, since it fails as unsent after the
-   accept), the EVM payout lane has checked the treasury's nonce with no
-   transaction of the old database pending. An EVM send never expires, so
-   only that check shows none is still coming. The lane adopts the nonces the
-   old database used once a block below the followed reorg depth shows them
-   taken, and each EVM deposit address's next sweep does the same for a sweep
-   the old database sent after the point, once the scanner holds that sweep
-   too, so no nonce cursor needs repair by hand. While the recovery is open
-   the lane reads the treasury nonce of every EVM network whose scanner is
-   current, at every cycle, payout or not, and a treasury transaction it sees
-   pending that has not landed
-   keeps the recovery open (`TreasuryNonceDrift`) wherever it was seen: it may
-   be the old database's send of a payout requested after the point, which
-   the restored database does not hold. Once it lands, step 1 lists it: decide
-   it. If the nodes drop it, the lane's next reading clears the drift. A sent
-   transaction that landed holds nothing more while its nonce is not yet
-   below the followed reorg depth. With `EVM_OUTBOUND_ENABLED` off, or the
-   network's node unanswered, the drift last seen stays and keeps the
-   recovery open. Where no payout waits to be sent, the accept does not wait
-   for a reading: with the lane off, or its node unanswered, since the
-   opening, a send of the old database still pending there is never seen.
-   The same holds on Bitcoin (below), whose lane records no drift: a reading
-   it does not record while a transaction of the old database spends a
-   treasury coin in the mempool is all that shows one. Before you accept,
-   list the EVM and Bitcoin networks of a family that is on that their payout
-   lane has neither read clean nor, on EVM, seen a drift on since the
-   opening, and run the lanes until none is listed. A Bitcoin network that
-   stays listed while its lane runs and its node answers holds such a
-   transaction (the api logs its txid at every cycle), or a treasury history
-   still owed: wait until it confirms and decide it in step 1, or finish the
-   walk, as below.
+   has read the blocks of the first 5 minutes after the recovery opened, every
+   listed transfer is decided, every network has a floor, and the EVM and
+   Bitcoin payout lanes have read that no send of the old database is still
+   pending ([What recovery-accept waits for](#what-recovery-accept-waits-for)).
+   Keep `EVM_OUTBOUND_ENABLED` and `BITCOIN_OUTBOUND_ENABLED` on, and switch
+   no chain family off
+   ([A chain family off, or a network retired](#families-off-during-recovery)).
+   Before you accept, list the EVM and Bitcoin networks of a family that is on
+   that their payout lane has neither read clean nor, on EVM, seen a drift on
+   since the opening, and run the lanes until none is listed:
 
    ```sql
    SELECT network.name, runtime.namespace
@@ -457,85 +301,6 @@ statistics as the schema owner
     ORDER BY 1;
    ```
 
-   One sent from a
-   deposit address holds only that
-   address's sweeps until it lands
-   ([DepositsNotSwept](../alerts/sweeps.md#depositsnotswept), item 8). A
-   Bitcoin send never expires either: on each Bitcoin network with a payout
-   not yet sent, the Bitcoin payout lane (`BITCOIN_OUTBOUND_ENABLED` on) must
-   have asked its node, once its scanner has read past the recovery's first 5
-   minutes and the UTXO ingester holds every transaction of the network's
-   addresses mined before then (a block the database stored before then
-   counts, whatever time its miner stamped), whether a mempool transaction
-   spends any of the treasury's coins, and found none that the restored
-   database did not sign. A
-   quiet network, where nothing of the install's was mined meanwhile, needs no
-   ingester run: the reading runs once the scanner is past those minutes. One
-   that stays unread with the scanner past them waits on a transaction of the
-   install's mined before then that is not yet confirmed or not yet in the coin
-   set: it confirms and is read by itself, and a UTXO run that stops moving is
-   [A Bitcoin UTXO ingestion run cut by its deadline](../alerts/lanes.md#a-bitcoin-utxo-ingestion-run-cut-by-its-deadline).
-   It asks with
-   `gettxspendingprevout`, which needs Bitcoin Core 24 or later and, where the
-   RPC user has an `rpcwhitelist`, that method in it; until the node answers,
-   the api logs `the Bitcoin node's mempool was not read for the open
-   recovery` with the node's error at every cycle and the recovery waits. It
-   also waits while the treasury's history still owes coins, since a coin the
-   history finds may be one the old database spent: until the network's
-   treasury history walk has completed (at the network's first start, or a
-   walk run again) and the UTXO ingester has replayed every page it imported.
-   `recovery-status` names that wait. A walk that is pending or running ends
-   by itself (`fiatless history` shows it); a failed one waits for you: fix
-   its cause, then run `history-resume -wallet <id>` with the id status
-   prints. A replay that stops moving is
-   [A Bitcoin UTXO ingestion run cut by its deadline](../alerts/lanes.md#a-bitcoin-utxo-ingestion-run-cut-by-its-deadline).
-   A walk that completes while the reading runs sends it back to the first
-   coin. The
-   reading takes at most a quarter of the lane's 2-minute cycle, and never more
-   than half of what is left of it, and the next cycle resumes it where it
-   stopped (an api restart reads from the first coin again), so a slow node or
-   a treasury of dust delays it without failing the cycle; meanwhile the api
-   logs `the Bitcoin node's mempool reading for the open recovery used its
-   share of the cycle` at INFO, with the coins read so far and
-   `outpoints_per_call`. When a cycle's first call alone outlasts that share,
-   the next cycle asks half as many outpoints a call, down to one; a node that
-   cannot answer one outpoint within it never advances the reading
-   (`coins_read` stops growing at `outpoints_per_call=1`): fix or replace the
-   node. A
-   payout the old database sent still waiting there would otherwise land
-   beside the same payout paid again over other coins. Such a transaction
-   keeps the recovery open until it confirms; the api logs its txid at every
-   cycle (`a transaction the restored database did not sign spends a treasury
-   coin in the Bitcoin node's mempool`), and once it confirms, decide it in
-   step 1. One the old database signed below the fee the network now clears
-   can wait two weeks, until the nodes drop it (Bitcoin Core's
-   `-mempoolexpiry`, 336 hours), and every network's payouts, sweeps and new
-   addresses wait with the recovery: the restored database holds no bytes to
-   bump it.
-   The node sees only its own mempool: a version it dropped (a full mempool
-   evicts the cheapest, and any leaves after two weeks) can still be mined
-   from another node's, so check each restored Bitcoin payout against the old
-   instance in step 2 as well. With `BITCOIN_OUTBOUND_ENABLED` (or, on EVM,
-   `EVM_OUTBOUND_ENABLED`) off nothing reads it, and Fail payout waits for
-   that reading too: turn it on (it claims no payout while the recovery is
-   open). A
-   scanner that cannot catch up keeps the recovery open: fix its node. Switch
-   no chain family off, and retire no network, while a recovery is open: a
-   scanner runs only while the api runs its network. Where a family is off,
-   now or at the point, and its network holds a payout not yet final, run the
-   network until its scanner catches up: configure it and recreate the api,
-   which turns the family on; its payouts stay held until the accept. A
-   console-added EVM network has a family of its own (code `evm-<chain id>`)
-   that a start does not turn on: set `chains.is_active` back to `true` for
-   that code first, as
-   [A network nothing runs](../install/deploy.md#a-network-nothing-runs)
-   says, then recreate the api. A
-   network nothing runs is not read at all: a transfer its old instance sent
-   after the point is listed only once it runs again, after the accept, as an
-   outside outflow. Retire one only when the old instance shows it sent
-   nothing there after the point, checked on an explorer, and it holds no
-   payout not yet final; then re-check the list of networks in
-   [Accepting a recovery](#accepting-a-recovery).
 5. **Tell your merchants** a recovery happened and from which time: they
    receive some events again, a matched payout's lifecycle under new event
    ids (key on the payout's id and status, not on the event's id), a payment
@@ -546,17 +311,9 @@ statistics as the schema owner
    send of the old database may still land, and to request again only a
    payout you found no incident for.
 
-`RecoveryHoldOpen` pages while a recovery is open. A failover to a promoted
-standby opens one too, since its timeline changes, and so does a move to
-another server by dump and restore; a major-version upgrade can, where it
-builds a new cluster. A move that copies the data directory, or a snapshot
-of its disk, opens none, since the cluster keeps its identity: where the copy
-is older than the database's last write it is a restore, so run
-`recovery-begin` (step 4 above).
-Where nothing was lost (a synchronous standby, a move, an upgrade) each floor
-is the network's current index, and the recovery is accepted once the
-scanners are past the window. Check once that a plain restart of your
-database opens none: `recovery-status` must say no recovery is open.
+`RecoveryHoldOpen` pages while a recovery is open. Check once that a plain
+restart of your database opens none: `recovery-status` must say no recovery is
+open ([Recoveries the api opens by itself](#recoveries-the-api-opens)).
 
 ### Accepting a recovery {#accepting-a-recovery}
 
@@ -731,4 +488,321 @@ stack's own override files and `--env-file`, and `fiatless` for the stack's
 
 4. **Start the rest** with `dc up -d`, and follow
    [Recovering after a restore](#recovering-after-a-restore). Retire no
-   network while the recovery is open (its step 4 says why).
+   network while the recovery is open
+   ([A chain family off, or a network retired](#families-off-during-recovery)).
+
+## Rare cases {#rare-cases}
+
+### What sets the restore time {#restore-time}
+
+A dump on any schedule reaches its own interval at best: a test stack dumped
+only before deploys had gaps of 17 minutes to 4.5 days. Scanner catch-up, not
+the restore, sets the RTO. In the drill of 2026-11-17, `pg_restore` of a 646 MB
+dump (a 5.8 GB database, 7.1 million `chain_blocks` rows) took 7 minutes 12
+seconds, and the RTO to the last acceptance check was 41 minutes: BSC testnet
+started 6,253 blocks behind and was the last scanner to catch up. Estimate each
+network's catch-up as the blocks made since the recovery point divided by the
+rate its scanner reaches on your node. The recovery is accepted 5 minutes of
+block time after it opens at the soonest
+([What recovery-accept waits for](#what-recovery-accept-waits-for)).
+
+### A managed service's admin {#managed-service-admin}
+
+`bootstrap-db-roles.sh` keeps to the demo stack unless you set
+`FIATLESS_ALLOW_LOCAL_ROLE_BOOTSTRAP=true`. On a managed service whose admin
+role is not a superuser it can stop at a statement only a superuser runs, such
+as its `ALTER ROLE` lines: create the roles and the database there by hand,
+with the attributes, owner and grants the script shows
+([Roles and grants](../connect/database.md#roles) has the statements).
+
+### The vacuum after a dump {#vacuum}
+
+A dump carries no planner statistics, and a restored table has no visibility
+map. `ANALYZE` alone leaves the first `VACUUM` of `chain_blocks` to autovacuum
+once the api runs: in the 2026-11-17 drill it took about 2.5 minutes of WAL
+writes (with the data checksums PostgreSQL turns on by default since 18,
+setting hint bits writes WAL) while the scanners' commits waited, just when
+catch-up sets the RTO. Count the `VACUUM` in the measured RTO. Run it as the
+owner, as step 2 does: a role that owns neither the table nor the database,
+and holds no `MAINTAIN` on it, skips it with a `WARNING` and still exits 0.
+
+Both were checked in a drill: the restored schema equals the source's apart
+from how PostgreSQL re-prints some `IN (...)` lists, and `fiatless_runtime`
+logs in and reads. Restore single-threaded: `chain_blocks` holds nearly all the
+rows, so `pg_restore -j` is slower, not faster.
+
+### A definition the image does not match {#schema-definitions}
+
+The `schema` check also compares the functions, views and triggers
+`fiatless migrate` recorded with the ones the image ships: one missing or of
+another text answers 503 naming it, and the api refuses to start on it, until
+the image's own `fiatless migrate` has run.
+
+### Restores that hold nothing by themselves {#restores-that-open-no-recovery}
+
+The api opens a recovery by itself only when it starts on a database that is
+not the cluster it recorded at its last start (a point-in-time restore's new
+timeline, a dump's new cluster, a failover), reaching back to that start;
+declaring it names the real point. Other restores hold nothing by themselves,
+so `recovery-begin` is mandatory after every restore: a restore from a snapshot
+of the database's disk or volume, a storage clone, or a copy of the stopped
+data directory started on another instance keeps both the cluster's system
+identifier and its timeline (measured on PostgreSQL 18; a managed service's
+snapshot restore is not checked here); a database that does not say which
+cluster it is holds nothing either (the api logs `the database does not say
+which cluster it is` at every start).
+
+### A scanner that cannot catch up {#scanner-after-restore}
+
+A scanner credits the deposits made after the point only if its node still
+serves those blocks: a pruned node may not, and `/readyz`'s `money_lanes` check
+then names the network as waiting on a node that cannot serve its next block.
+A restore whose environment lost a network's settings runs no scanner for it;
+`/readyz` then answers `degraded` and names it
+([A network nothing runs](../install/deploy.md#a-network-nothing-runs)). Lane
+health is restored with the rest: opening the recovery, at the api's start or
+by `recovery-begin`, clears the failure streaks the old process recorded (the
+opening's audit row counts them), so `tasks` names only a lane that fails here,
+after three cycles. A scanner that cannot catch up keeps the recovery open:
+fix its node.
+
+### A slow recovery command {#slow-recovery-commands}
+
+`recovery-status`, `recovery-accept` and the console's Fail payout read every
+transaction the scanners stored since the point: a million took under half a
+minute each on a test server, whatever the planner's statistics. If one runs
+for minutes, refresh the statistics as the schema owner
+(`ANALYZE chain_transactions, chain_events, chain_effects`) and run it again.
+
+### When recovery-match-payout refuses {#match-refusals}
+
+The door settles a payout on every network: the principal, the fee the chain
+shows and, on Solana, the rent of the token account the transfer opened. It
+settles only a transfer that moved from the treasury exactly that, which a lane
+of ours always does: on Bitcoin one that spent the treasury's coins alone, on
+XRPL a validated transaction of the treasury's account, which used up the
+sequence the old database signed it at, on Solana the signature that landed
+before its blockhash expired. It refuses:
+
+- `payout_holds_its_own_send`: a Bitcoin payout queued between sends holds
+  coins its own versions spend, and one may still land. Its lane settles it
+  when one does; when a confirmed transaction that is none of its versions
+  spent one of its coins and paid it, settle it with `settle-spent-payout`
+  ([OutboundReconciliationNeedsAnOperator](../alerts/payouts.md#outboundreconciliationneedsanoperator)),
+  which also takes that transaction off this list.
+- `transfer_moves_more_than_the_payout`: the transfer paid something more from
+  the treasury, or, on Bitcoin, also spent coins that were not the treasury's
+  (the refusal names their address): a payment by hand. Record it with
+  `recovery-record-outflow -pays-no-restored-payout`, then fail the payout with
+  Fail payout on its console page and tell the merchant it was paid by hand.
+- `transfer_already_posted`: the ledger posted the treasury's side of the
+  transfer already (a recovery declared after the api read it); the credit of a
+  customer address of yours that it paid posts anyway and does not count. This
+  keeps the recovery open for an engineer: do not fail such a payout, since
+  Fail payout tells the merchant nothing was sent.
+- `scanner_not_current`: the payout's network's scanner was more than its
+  confirmation count behind its node at that moment, or reported an error, and
+  settling takes the same holds a payout's claim takes, which wait for it (on
+  XRPL with a count of 1 this happens for part of every ledger). Nothing was
+  written: run the same command again a few seconds later. If it keeps
+  refusing, the scanner is falling behind or failing: its checkpoint's
+  `scanner_lag` and `last_error` say which.
+
+### A transfer that pays a failed payout {#transfer-pays-a-failed-payout}
+
+`recovery-record-outflow` asks for `-pays-no-restored-payout` too when the
+transfer pays exactly a payout that failed after the point the recovery reaches
+back to, and status names that payout's failure and when it failed: if the
+transfer did pay it, the merchant was told it failed and has its amount back,
+so it was paid twice. Keep the recovery open and call an engineer. A recovery
+the api opened by itself (`database_identity_changed`) reaches back to the
+api's last start, before the point you restored to, so it also names a payout
+that failed between that start and the recovery's opening, and marks it so:
+compare its failure time with the point you restored to. One that failed before
+that point was failed by the old database, which pays no failed payout, so the
+transfer paid another one (a merchant's new request with the same destination
+and amount, say): record it with the flag. One that failed after that point was
+failed here, and the transfer paid it twice: keep the recovery open and call an
+engineer.
+
+The door refuses `treasury_wallet_not_recorded`, recording nothing, while no
+`wallets` row at index 0 holds the network's treasury address: start the api
+with that network configured, which records it, then repeat.
+
+### Sweeps the old instance sent {#sweeps-after-the-point}
+
+The confirmed transactions status lists that spent from a deposit address, and
+that no sweep here names, are sweeps or consolidations the old instance sent
+after the point. Nothing decides them: the deposit addresses' side posts once
+its network confirms it, and the treasury's credit posts through the treasury
+branch once the recovery is accepted, where the network's treasury is counted.
+Where it is not, the books stay short by that credit: count the treasury with
+**Count** on Home.
+
+### When Fail payout refuses {#fail-payout-refusals}
+
+For a restored payout's network, Fail payout refuses
+`transfer_pays_this_payout`, naming
+`recovery-match-payout -withdrawal <uuid> -tx <hash>`, for a payout a listed
+transfer pays exactly, and `recovery_not_settled` while that network's scanner
+has not read the recovery's first 5 minutes (and on Solana 151 blocks, on XRPL
+21 ledgers, made after them) or does not run, while a transfer listed there is
+undecided, on an EVM or Bitcoin network until its payout lane has read that no
+send of the old database is still pending, on EVM also while that lane sees a
+treasury transaction pending since the recovery opened that has not landed
+(`TreasuryNonceDrift`, step 4), or while the database changed and no recovery
+is open yet (an api start or `recovery-begin` opens one).
+
+These checks are the image's. With a recovery open, finish a rolling update, or
+roll forward, before you fail a restored payout: the console's Fail payout
+reaches whichever `api` replica answers
+([Rollback](../install/deploy.md#rollback)). No lane fails one as unsent while
+the recovery is open, so one whose last attempt was paid after the point is
+still matched; the database refuses such a failure too (`withdrawal <id> keeps
+its last attempt while a point-in-time recovery is open`). One marked `every
+attempt spent: never claimed again` is not paid after the accept: unless a
+transfer matched it, it fails as unsent then, or, a Bitcoin payout that signed,
+waits for an operator.
+
+### A matched transfer a deep reorg removes {#matched-transfer-reorged}
+
+A payout settled by `recovery-match-payout` opens no reorg case: no signing
+record of this database names its transfer. If a reorg deeper than the
+network's confirmation count later removes that transfer, the payout stays
+confirmed and nothing tells you. On the default counts that takes a consensus
+failure; treat a matched transfer that an explorer shows reverted as an
+incident.
+
+### What recovery-accept waits for {#what-recovery-accept-waits-for}
+
+`recovery-accept` waits until every scanner has read the blocks of the first 5
+minutes after the recovery opened, and the database's clock has passed them too
+(a node's block times may run ahead of it), past a Tron payout's validity
+window of 60 seconds: every scanner of a chain family that is on, and of a
+network that holds a payout not yet final whatever its family's state, where at
+least one must run. A Solana blockhash lives 150 blocks and an XRPL send 20
+ledgers, counted in height, not time, so a Solana scanner must also hold 151
+blocks, and an XRPL scanner 21 ledgers, made after those 5 minutes and stored
+by the database after them by its own clock: a network that halted keeps the
+recovery open until it has made them, however late its clock is. A Tron sweep
+or gas top-up signs for the same 60 seconds as a payout, so Tron waits for
+nothing more. Every count starts at the opening by the database server's clock:
+keep it synchronized (NTP), since one more than 5 minutes slow against the
+chains' block times would start them early, possibly before the old database's
+last send.
+
+On each EVM network with a payout not yet sent (one whose every attempt is
+spent included, since it fails as unsent after the accept), the EVM payout lane
+must have checked the treasury's nonce with no transaction of the old database
+pending. An EVM send never expires, so only that check shows none is still
+coming. The lane adopts the nonces the old database used once a block below the
+followed reorg depth shows them taken, and each EVM deposit address's next
+sweep does the same for a sweep the old database sent after the point, once the
+scanner holds that sweep too, so no nonce cursor needs repair by hand. While
+the recovery is open the lane reads the treasury nonce of every EVM network
+whose scanner is current, at every cycle, payout or not, and a treasury
+transaction it sees pending that has not landed keeps the recovery open
+(`TreasuryNonceDrift`) wherever it was seen: it may be the old database's send
+of a payout requested after the point, which the restored database does not
+hold. Once it lands, step 1 lists it: decide it. If the nodes drop it, the
+lane's next reading clears the drift. A sent transaction that landed holds
+nothing more while its nonce is not yet below the followed reorg depth. With
+`EVM_OUTBOUND_ENABLED` off, or the network's node unanswered, the drift last
+seen stays and keeps the recovery open. Where no payout waits to be sent, the
+accept does not wait for a reading: with the lane off, or its node unanswered,
+since the opening, a send of the old database still pending there is never
+seen. The same holds on Bitcoin, whose lane records no drift: a reading it does
+not record while a transaction of the old database spends a treasury coin in
+the mempool is all that shows one. That is why step 4 lists the networks no
+reading covers. A Bitcoin network that stays listed while its lane runs and its
+node answers holds such a transaction (the api logs its txid at every cycle),
+or a treasury history still owed: wait until it confirms and decide it in step
+1, or finish the walk ([The Bitcoin mempool reading](#bitcoin-mempool-reading)).
+One sent from a deposit address holds only that address's sweeps until it lands
+([DepositsNotSwept](../alerts/sweeps.md#depositsnotswept), item 8).
+
+### The Bitcoin mempool reading {#bitcoin-mempool-reading}
+
+A Bitcoin send never expires either: on each Bitcoin network with a payout not
+yet sent, the Bitcoin payout lane (`BITCOIN_OUTBOUND_ENABLED` on) must have
+asked its node, once its scanner has read past the recovery's first 5 minutes
+and the UTXO ingester holds every transaction of the network's addresses mined
+before then (a block the database stored before then counts, whatever time its
+miner stamped), whether a mempool transaction spends any of the treasury's
+coins, and found none that the restored database did not sign. A quiet network,
+where nothing of the install's was mined meanwhile, needs no ingester run: the
+reading runs once the scanner is past those minutes. One that stays unread with
+the scanner past them waits on a transaction of the install's mined before then
+that is not yet confirmed or not yet in the coin set: it confirms and is read by
+itself, and a UTXO run that stops moving is
+[A Bitcoin UTXO ingestion run cut by its deadline](../alerts/lanes.md#a-bitcoin-utxo-ingestion-run-cut-by-its-deadline).
+It asks with `gettxspendingprevout`, which needs Bitcoin Core 24 or later and,
+where the RPC user has an `rpcwhitelist`, that method in it; until the node
+answers, the api logs `the Bitcoin node's mempool was not read for the open
+recovery` with the node's error at every cycle and the recovery waits. It also
+waits while the treasury's history still owes coins, since a coin the history
+finds may be one the old database spent: until the network's treasury history
+walk has completed (at the network's first start, or a walk run again) and the
+UTXO ingester has replayed every page it imported. `recovery-status` names that
+wait. A walk that is pending or running ends by itself (`fiatless history`
+shows it); a failed one waits for you: fix its cause, then run
+`history-resume -wallet <id>` with the id status prints. A replay that stops
+moving is
+[A Bitcoin UTXO ingestion run cut by its deadline](../alerts/lanes.md#a-bitcoin-utxo-ingestion-run-cut-by-its-deadline).
+A walk that completes while the reading runs sends it back to the first coin.
+
+The reading takes at most a quarter of the lane's 2-minute cycle, and never
+more than half of what is left of it, and the next cycle resumes it where it
+stopped (an api restart reads from the first coin again), so a slow node or a
+treasury of dust delays it without failing the cycle; meanwhile the api logs
+`the Bitcoin node's mempool reading for the open recovery used its share of the
+cycle` at INFO, with the coins read so far and `outpoints_per_call`. When a
+cycle's first call alone outlasts that share, the next cycle asks half as many
+outpoints a call, down to one; a node that cannot answer one outpoint within it
+never advances the reading (`coins_read` stops growing at
+`outpoints_per_call=1`): fix or replace the node.
+
+A payout the old database sent still waiting there would otherwise land beside
+the same payout paid again over other coins. Such a transaction keeps the
+recovery open until it confirms; the api logs its txid at every cycle (`a
+transaction the restored database did not sign spends a treasury coin in the
+Bitcoin node's mempool`), and once it confirms, decide it in step 1. One the old
+database signed below the fee the network now clears can wait two weeks, until
+the nodes drop it (Bitcoin Core's `-mempoolexpiry`, 336 hours), and every
+network's payouts, sweeps and new addresses wait with the recovery: the
+restored database holds no bytes to bump it. The node sees only its own
+mempool: a version it dropped (a full mempool evicts the cheapest, and any
+leaves after two weeks) can still be mined from another node's, so check each
+restored Bitcoin payout against the old instance in step 2 as well. With
+`BITCOIN_OUTBOUND_ENABLED` (or, on EVM, `EVM_OUTBOUND_ENABLED`) off nothing
+reads it, and Fail payout waits for that reading too: turn it on (it claims no
+payout while the recovery is open).
+
+### A chain family off, or a network retired {#families-off-during-recovery}
+
+Switch no chain family off, and retire no network, while a recovery is open: a
+scanner runs only while the api runs its network. Where a family is off, now or
+at the point, and its network holds a payout not yet final, run the network
+until its scanner catches up: configure it and recreate the api, which turns
+the family on; its payouts stay held until the accept. A console-added EVM
+network has a family of its own (code `evm-<chain id>`) that a start does not
+turn on: set `chains.is_active` back to `true` for that code first, as
+[A network nothing runs](../install/deploy.md#a-network-nothing-runs) says, then
+recreate the api. A network nothing runs is not read at all: a transfer its old
+instance sent after the point is listed only once it runs again, after the
+accept, as an outside outflow. Retire one only when the old instance shows it
+sent nothing there after the point, checked on an explorer, and it holds no
+payout not yet final; then re-check the list of networks in
+[Accepting a recovery](#accepting-a-recovery).
+
+### Recoveries the api opens by itself {#recoveries-the-api-opens}
+
+A failover to a promoted standby opens a recovery too, since its timeline
+changes, and so does a move to another server by dump and restore; a
+major-version upgrade can, where it builds a new cluster. A move that copies the
+data directory, or a snapshot of its disk, opens none, since the cluster keeps
+its identity: where the copy is older than the database's last write it is a
+restore, so run `recovery-begin` ([Restoring Fiatless](#restoring-fiatless),
+step 4). Where nothing was lost (a synchronous standby, a move, an upgrade) each
+floor is the network's current index, and the recovery is accepted once the
+scanners are past the window.

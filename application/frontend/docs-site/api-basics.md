@@ -6,6 +6,8 @@ Send your API key as a bearer token, an `Idempotency-Key` on `createWallet`, and
 
 Send `Authorization: Bearer <key>` with every call. A missing or unknown key gets `401` with `authentication_required`; a key without the call's scope gets `403` with `permission_denied`.
 
+Call the API from your backend only. A key in a browser, a mobile app or a page's source belongs to whoever looks, with every scope it holds, and the install's operator may let only your backend's addresses reach the API.
+
 | Scope | Allows |
 |---|---|
 | `ledger:read` | Reading networks, assets, rates, customer addresses, balances, payments and payouts |

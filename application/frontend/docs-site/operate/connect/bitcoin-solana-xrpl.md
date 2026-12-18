@@ -94,6 +94,13 @@ SOLANA_NODE_URL_FILE=/run/secrets/fiatless_api/solana-node-url
 SOLANA_RPS=5.8
 ```
 
+### When the cluster is congested {#solana-congestion}
+
+Solana payouts and sweeps pay the base fee alone, 5,000 lamports a signature, with no priority fee. On a congested
+cluster a send can expire without being included, and each expiry spends one of the payout's 10 attempts. After about
+15 minutes of that the payout fails as `attempts_exhausted`, nothing paid, and the merchant creates it again; a sweep
+is planned again by itself.
+
 ### Solana history {#solana-history}
 
 The history lane walks an address's signatures with `getSignaturesForAddress`, and reads the blocks they name through

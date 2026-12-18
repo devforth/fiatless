@@ -235,6 +235,12 @@ Before you take traffic, all of these must hold:
 - `GET /api/v1/assets` lists the five tokens with deposits and payouts on.
 - The Ethereum and BSC pages offer neither **Count…** nor **Start counting…** beside a treasury asset.
 - `fiatless-cli history` shows Tron with `RETRYING` 0 and `FAILED` 0 once the treasury's first walk has run.
+- From outside your network, nothing but your TLS terminator answers on the host's own addresses
+  ([From outside](../connect/tls-proxy.md#from-outside)).
+- On your own database, the three roles are ordinary ones: no flag set and a member of no role
+  ([Roles and grants](../connect/database.md#roles)).
+- No account or service on the host holds uid 1000, 1001 or 70, or Docker's user namespace remapping is on
+  ([The host's uids](deploy.md#host-uids)).
 
 Keep, without credentials or seed material: the image digest and the release contract's output; each treasury's
 derivation check and who checked it; each token's contract check; the `/readyz` answer above; the funded cycles of your

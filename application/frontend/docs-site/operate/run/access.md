@@ -123,6 +123,13 @@ edits accounts needs `admin_roles:list` to choose a role, and a choice of payout
 gas top-ups. A linked record's label, such as the asker's email on an assistant session or the customer id on a
 deposit gap, shows to any role that may read the row that links to it.
 
+Under Roles, **Sensitive fields** are the columns a role sees only with their own key: the addresses of customers,
+wallets, payments, payouts and transactions, a payout's destination tag, and what an audit row recorded. The seeded
+`operator` holds them all, `merchant` those of customers, payments and payouts, and `observer` none. Such a key hides a
+column and nothing more: a transaction's hash shows to every role that may read its row, and on a public chain the
+hash, like the amount and time beside it, leads to the transaction's addresses. A role that must not learn addresses
+gets no read that shows a transaction: none of payments, payouts, transactions or cases, and not **Balances**.
+
 Whatever the role, one read of a list returns at most 1000 rows, and its filters take at most 1000 values and 16384
 characters in all. The console's own pages stay well below that; a larger read, from a script or the assistant, is
 refused with the bound named, so read page by page.
