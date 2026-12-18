@@ -71,11 +71,13 @@ test("the console's own automatic rows are filed under Automation, and one row f
   const { CODE_LIMIT_ACTOR } = await import("../../src/twoFactor.js");
   const { CONSOLE_STARTUP_ACTOR } = await import("../../src/seedRoles.js");
   const { LOGIN_LIMIT_ACTOR } = await import("../../src/loginLimit.js");
+  const { MCP_EXPIRY_ACTOR } = await import("../../src/mcp.js");
   const rows = [
     { actor_type: "admin_user", actor_id: "owner@example.com", person: true },
     { actor_type: "admin_user", actor_id: CODE_LIMIT_ACTOR, person: false },
     { actor_type: "admin_user", actor_id: LOGIN_LIMIT_ACTOR, person: false },
     { actor_type: "admin_user", actor_id: CONSOLE_STARTUP_ACTOR, person: false },
+    { actor_type: "admin_user", actor_id: MCP_EXPIRY_ACTOR, person: false },
     { actor_type: "operator", actor_id: "cli-operator", person: true },
     { actor_type: "worker", actor_id: "confirmation-worker", person: false },
     { actor_type: "system", actor_id: "fiatless", person: false },

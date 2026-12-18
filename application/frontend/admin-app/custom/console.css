@@ -2945,10 +2945,6 @@ html.dark .console-record-heading ~ .flex.flex-col.gap-4 pre {
   }
 }
 
-/* The assistant's answers: anything they position stays inside the message, never over the page. */
-.af-md {
-  contain: paint;
-}
 /* A link the chat's markup profile took the href from is text: no link colour, underline or external-link mark. */
 html.dark .af-md a:not([href]) {
   color: inherit;

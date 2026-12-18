@@ -98,6 +98,7 @@ Every setting in [production.env.reference](../../../../deploy/production/produc
 | <span id="fiatless_api_key"></span>`FIATLESS_API_KEY` |  |  |
 | <span id="console_docs_url"></span>`CONSOLE_DOCS_URL` |  |  |
 | <span id="console_public_origin"></span>`CONSOLE_PUBLIC_ORIGIN` |  |  |
+| <span id="console_trusted_proxies"></span>`CONSOLE_TRUSTED_PROXIES` |  |  |
 | <span id="console_assistant_enabled"></span>`CONSOLE_ASSISTANT_ENABLED` |  |  |
 | <span id="console_assistant_provider"></span>`CONSOLE_ASSISTANT_PROVIDER` |  |  |
 | <span id="console_assistant_model"></span>`CONSOLE_ASSISTANT_MODEL` |  |  |

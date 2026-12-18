@@ -49,7 +49,7 @@ import {
   firstPasswordExpired,
 } from "./firstPassword.js";
 import { DEVICE_COOKIE, DEVICE_FOR, LOGIN_LIMIT_ACTOR } from "./loginLimit.js";
-import { auditSources } from "./consoleAudit.js";
+import { auditSource, auditSources, trustedProxiesOf } from "./consoleAudit.js";
 import { initLiveUpdates } from "./api/live.js";
 import { TOPIC_DEBOUNCE_MS } from "../custom/shared/liveTopics.js";
 
@@ -338,8 +338,20 @@ interface Reply {
   cookies: Jar;
 }
 
+// A terminator on this host forwards each request, unless a test opens the request's context itself.
+function call(path: string, options: Parameters<typeof direct>[1] = {}): Promise<Reply> {
+  if (auditSource()) return direct(path, options);
+  return new Promise((resolve, reject) =>
+    auditSources(undefined, trustedProxiesOf({}))(
+      { headers: options.headers ?? {}, socket: { remoteAddress: "127.0.0.1" } } as never,
+      { setHeader() {} } as never,
+      () => void direct(path, options).then(resolve, reject),
+    ),
+  );
+}
+
 // What AdminForth's express wrapper does around a handler, minus the socket.
-async function call(
+async function direct(
   path: string,
   { body = {}, jar = new Map(), headers = {} }: { body?: unknown; jar?: Jar; headers?: Record<string, string> } = {},
 ): Promise<Reply> {
@@ -651,7 +663,7 @@ test("the second step answers only after the session is recorded, with the reque
 });
 
 // An account that only looks around, a stolen one included, leaves a trace too.
-test("a completed sign-in writes one Signed in row as its account, by e-mail and id; a password or a refused code writes none", async (t) => {
+test("a completed sign-in writes one Signed in row as its account, by e-mail, id and role; a password or a refused code writes none", async (t) => {
   const { AUTH, DEVICE } = await harness();
   const user = await account("operator");
   const signIns = () =>
@@ -672,7 +684,7 @@ test("a completed sign-in writes one Signed in row as its account, by e-mail and
   assert.equal(passed.body.allowedLogin, true, JSON.stringify(passed.body));
   assert.deepEqual(
     signIns().map((event) => [event.actor_type, event.actor_id, event.target_type, event.metadata]),
-    [["admin_user", user.email, "admin_user", { actor_role: null, actor_account_id: user.id }]],
+    [["admin_user", user.email, "admin_user", { actor_role: "operator", actor_account_id: user.id }]],
   );
   assert.deepEqual(
     signIns().map((event) => [event.source_ip, event.user_agent, typeof event.request_id]),
@@ -817,6 +829,23 @@ test("passwords: an address that fails five times at an account waits, and the r
   assert.equal(held.body.error, "Too many failed sign-ins. Try again in 15 min.");
   assert.equal(held.cookies.size, 0, "a held try started a second step");
   assert.equal((await secondStep(user, from("9.9.9.9"))).redirectTo, "/confirm2fa");
+});
+
+test("passwords: from a peer that is no trusted proxy, the address a client writes is ignored and spreads no guesses", async () => {
+  const user = await account("operator");
+  const untrusted = (claimed: string, password: string) =>
+    new Promise<Reply>((resolve, reject) =>
+      auditSources(undefined, trustedProxiesOf({}))(
+        { headers: {}, socket: { remoteAddress: "198.51.100.9" } } as never,
+        { setHeader() {} } as never,
+        () => void signIn(user.email, password, claimed).then(resolve, reject),
+      ),
+    );
+  for (let failure = 1; failure <= 5; failure += 1) {
+    assert.equal((await untrusted(`8.8.5.${failure}`, "Wrong-Guess-0002")).status, 401, `failure ${failure}`);
+  }
+  const held = await untrusted("8.8.5.6", PASSWORD);
+  assert.equal(held.body.error, "Too many failed sign-ins. Try again in 15 min.");
 });
 
 test("passwords: ten failures from anywhere hold every browser but one that completed a sign-in, and each hold is audited without the password", async (t) => {

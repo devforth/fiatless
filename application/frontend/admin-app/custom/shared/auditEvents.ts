@@ -70,8 +70,9 @@ export const ACTION_GROUPS: Record<string, { label: string; patterns: string[] }
   },
 };
 const PEOPLE = ["admin_user", "operator", "user"];
-// The console's own automatic writers (seedRoles.ts, twoFactor.ts, loginLimit.ts): their rows carry a people actor type.
-export const CONSOLE_ACTORS = ["console-startup", "console-code-limit", "console-login-limit"];
+// The console's own automatic writers (seedRoles.ts, twoFactor.ts, loginLimit.ts, mcp.ts): their rows carry a people
+// actor type.
+export const CONSOLE_ACTORS = ["console-startup", "console-code-limit", "console-login-limit", "console-mcp-expiry"];
 
 // Rolling windows, except Today, which starts at the viewer's midnight.
 const DAYS_BACK: Record<string, number> = { "7": 7, "30": 30 };

@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
+  DROP_EXPIRED_FIRST_SQL,
   bootstrapAdminUser,
   describeGeneratedCredential,
   generateBootstrapPassword,
@@ -292,13 +293,17 @@ test("a printed password that expired unused is printed anew at the next start; 
     if (printed) {
       assert.equal(records[0].password_hash, `hashed:${shown.lines[0].match(/password: ([0-9a-f]{48})/)![1]}`);
       assert.ok(Date.parse(String(records[0].first_password_expires_at)) > Date.now());
-      // The removed account has no row of its own: the new one's says it replaced it.
+      // The new account's row says it replaced one; the drop wrote the removed one's (DROP_EXPIRED_FIRST_SQL).
       assert.deepEqual(
         audits.map((entry) => entry.metadata),
         [{ replaced_expired_first_account: true }],
       );
     } else assert.deepEqual(audits, [], label);
   }
+  // Its row names the console's start, as every row the start writes (Go: ...DropsOnlyAnExpiredPrintedFirstAccount).
+  assert.ok(
+    DROP_EXPIRED_FIRST_SQL.includes(`'admin_user', '${CONSOLE_STARTUP_ACTOR}', 'admin_console.admin_users.delete'`),
+  );
 });
 
 test("the email alone is the operator's: the minted password goes with it", async () => {

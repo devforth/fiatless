@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import express from "express";
 
 import {
@@ -9,8 +10,17 @@ import {
   MCP_FULL_KEY,
   MCP_LIMITS,
   MCP_SETTINGS_PAGE,
+  CONSOLE_ONLY,
+  MCP_CONNECTION_EXPIRY_SQL,
+  MCP_EXPIRY,
+  MCP_EXPIRY_ACTOR,
+  MCP_FULL_ACCESS_EXPIRY_SQL,
+  MCP_READ_ONLY_SQL,
   clientFence,
+  expireConnections,
   mcpReadOnly,
+  startMcpExpiry,
+  writes,
   type McpToolResult,
 } from "./mcp.js";
 import { sessionWithFactor } from "./twoFactor.js";
@@ -105,13 +115,27 @@ test("the console's AI clients page replaces the plugin's, and OAuth sign-ins re
 });
 
 test("a full connection offers the console's tools but those it closes, and the assistant's own", async () => {
-  const offered = names((await clientContext(user([WILDCARD]), false)).listTools());
+  const tools = (await clientContext(user([WILDCARD]), false)).listTools();
+  const offered = names(tools);
   for (const tool of ["get_resources_list", "get_resource", "get_resource_data", "create_record", "delete_record"]) {
     assert.ok(offered.includes(tool), `premise: ${tool} is offered`);
   }
   assert.ok(!offered.includes("aggregate"), "the console closes /aggregate (closedRoutes.ts)");
   assert.ok(!offered.includes("assistant_home_overview"), "the assistant's tool answers only inside a turn");
   assert.ok(!offered.includes("wait_for_confirmation"));
+  // The fence finds a write's resource in its resourceId: a new write tool, such as a plugin's that acts on its own
+  // resource by pluginInstanceId, fails here before it can reach an account, a role or a connection unrefused.
+  assert.deepEqual(names(tools.filter(writes)), [
+    "create_record",
+    "delete_record",
+    "plugin_user_sessions_list",
+    "plugin_user_sessions_revoke",
+    "plugin_user_sessions_revoke_others",
+    "start_custom_action",
+    "start_custom_bulk_action",
+    "update_record",
+    "validate_columns",
+  ]);
 });
 
 test("a read-only connection, or an account without the key, offers reads alone and refuses every write", async () => {
@@ -198,7 +222,7 @@ test("a write is recorded as a write, with names and ids and never a value it se
   await fence.call(
     { name: "update_record", annotations: {} },
     {
-      resourceId: "admin_users",
+      resourceId: "coins",
       recordId: "a0b1c2d3-0000-4000-8000-000000000002",
       record: { password: "Hunter2-secret" },
     },
@@ -207,7 +231,7 @@ test("a write is recorded as a write, with names and ids and never a value it se
   );
   await fence.call(
     { name: "start_custom_bulk_action" },
-    { resourceId: "admin_users", actionId: "x", recordIds: [1, 2, 3] },
+    { resourceId: "coins", actionId: "x", recordIds: [1, 2, 3] },
     session,
     run,
   );
@@ -215,11 +239,128 @@ test("a write is recorded as a write, with names and ids and never a value it se
   assert.deepEqual(
     rows.map((row) => [row.action, row.metadata.resource_id, row.metadata.record_id, row.metadata.record_count]),
     [
-      ["admin_console.mcp.write", "admin_users", "a0b1c2d3-0000-4000-8000-000000000002", null],
-      ["admin_console.mcp.write", "admin_users", null, 3],
+      ["admin_console.mcp.write", "coins", "a0b1c2d3-0000-4000-8000-000000000002", null],
+      ["admin_console.mcp.write", "coins", null, 3],
     ],
   );
   assert.ok(!JSON.stringify(rows).includes("Hunter2"));
+});
+
+// A stolen secret with full access must not make an account, give one a factor or a grant, or widen a connection.
+test("a full connection is refused every write to accounts, roles, two-factor resets and connections, and each try is kept", async () => {
+  const rows: Row[] = [];
+  const fence = clientFence(() => ({ create: async (row: Row) => (rows.push(row), { ok: true }) }));
+  const session = { adminUser: user([WILDCARD]), connection: { id: "c1", name: "desk" }, readOnly: false };
+  let ran = 0;
+  const run = async () => (ran++, { output: { ok: true }, isError: false });
+  const tries: [string, Row][] = [];
+  for (const resourceId of ["admin_users", "admin_roles", "mcp_connections"]) {
+    tries.push(
+      ["create_record", { resourceId, record: { email: "attacker@example.com", role: "security_admin" } }],
+      ["update_record", { resourceId, recordId: "r1", record: { role: "security_admin" } }],
+      ["delete_record", { resourceId, primaryKey: "r1" }],
+    );
+  }
+  tries.push(["start_custom_action", { resourceId: "admin_users", actionId: "Reset two-factor", recordId: "r1" }]);
+  for (const [name, args] of tries) {
+    assert.deepEqual(await fence.call({ name }, args, session, run), {
+      output: { error: CONSOLE_ONLY },
+      isError: true,
+    });
+  }
+  assert.equal(ran, 0, "a write to an account, a role or a connection ran");
+  assert.deepEqual(
+    rows.map((row) => [row.action, row.metadata.tool, row.metadata.resource_id, row.metadata.refused]),
+    tries.map(([name, args]) => ["admin_console.mcp.write", name, args.resourceId, true]),
+  );
+  // Reads of them, and writes elsewhere, run as before.
+  await fence.call(
+    { name: "get_resource_data", annotations: { readOnlyHint: true } },
+    { resourceId: "admin_users" },
+    session,
+    run,
+  );
+  await fence.call(
+    { name: "start_custom_action" },
+    { resourceId: "coins", actionId: "x", recordId: "r1" },
+    session,
+    run,
+  );
+  assert.equal(ran, 2);
+  assert.ok(!("refused" in rows.at(-1)!.metadata));
+});
+
+test("a connection signs in for 30 days, and its full access lasts until the database says 12 hours passed", async () => {
+  const queries: unknown[][] = [];
+  let expired = false;
+  const store = {
+    toAuthenticated: async (secret: Row) => ({
+      adminUser: { pk: "u" },
+      readOnly: secret.readOnly,
+      recordId: secret.id,
+    }),
+  };
+  // The expiry ends nothing here: another request may have ended it, and only the row read after says so.
+  expireConnections({ externalClients: { authSecretStore: store } } as never, () => ({
+    query: async (sql: string, values: unknown[] = []) => (
+      queries.push([sql, ...values]),
+      { rows: sql === MCP_READ_ONLY_SQL ? [{ read_only: expired }] : [] }
+    ),
+  }));
+  const DAY = 86_400_000;
+  const secret = (age: number, readOnly: boolean) => ({
+    id: "c",
+    createdAt: new Date(Date.now() - age).toISOString(),
+    readOnly,
+  });
+  assert.equal(await store.toAuthenticated(secret(30 * DAY + 60_000, true)), null, "a 30-day-old connection signed in");
+  assert.equal(await store.toAuthenticated({ id: "c", createdAt: null, readOnly: false }), null, "no making time");
+  assert.deepEqual(await store.toAuthenticated(secret(29 * DAY, true)), {
+    adminUser: { pk: "u" },
+    readOnly: true,
+    recordId: "c",
+  });
+  assert.equal(queries.length, 0, "a read-only connection asked the database");
+  assert.equal((await store.toAuthenticated(secret(DAY, false)))?.readOnly, false);
+  expired = true;
+  assert.equal((await store.toAuthenticated(secret(DAY, false)))?.readOnly, true, "expired full access stayed full");
+  assert.deepEqual(queries, [
+    [MCP_FULL_ACCESS_EXPIRY_SQL, "c"],
+    [MCP_READ_ONLY_SQL, "c"],
+    [MCP_FULL_ACCESS_EXPIRY_SQL, "c"],
+    [MCP_READ_ONLY_SQL, "c"],
+  ]);
+  // The console's own plugin signs every client in through it.
+  const installed = (plugin as unknown as { externalClients: { authSecretStore: object } }).externalClients
+    .authSecretStore as { toAuthenticated: unknown };
+  assert.notEqual(installed.toAuthenticated, Object.getPrototypeOf(installed).toAuthenticated);
+  assert.deepEqual(MCP_EXPIRY, { connectionDays: 30, fullAccessHours: 12 });
+  assert.match(MCP_FULL_ACCESS_EXPIRY_SQL, /interval '12 hours'/);
+  assert.match(MCP_CONNECTION_EXPIRY_SQL, /interval '30 days'/);
+  // Each end writes its row as the console's expiry, which the Audit log files under Automation (Go: ...ThirtyDays).
+  for (const sql of [MCP_FULL_ACCESS_EXPIRY_SQL, MCP_CONNECTION_EXPIRY_SQL]) {
+    assert.ok(sql.includes(`'admin_user', '${MCP_EXPIRY_ACTOR}', 'admin_console.mcp_connections.`), sql);
+  }
+});
+
+test("the console's start expires connections at once, then every ten minutes, and a failure only logs", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const queries: unknown[][] = [];
+  startMcpExpiry(() => ({
+    query: async (sql: string, values: unknown[] = []) => (queries.push([sql, ...values]), { rows: [] }),
+  }));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(queries, [[MCP_FULL_ACCESS_EXPIRY_SQL, null], [MCP_CONNECTION_EXPIRY_SQL]]);
+  t.mock.timers.tick(10 * 60 * 1000);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(queries.length, 4);
+  const logged = t.mock.method(console, "error", () => {});
+  startMcpExpiry(() => ({ query: async () => Promise.reject(new Error("connection refused")) }));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(String(logged.mock.calls[0]?.arguments[0]), /^AI client connection expiry failed: connection refused/);
+  const index = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
+  const start = index.slice(index.indexOf("async function startAdminApp"));
+  assert.ok(start.includes("  startMcpExpiry(connections);\n"), "the console's start never expires connections");
 });
 
 test("a call whose row cannot be written does not run", async () => {

@@ -458,13 +458,17 @@ function toolResults(call: ModelCall) {
 }
 
 // The header injections the SPA renders for a signed-in user.
-async function headerFiles(base: string, cookie: string): Promise<string[]> {
+async function headerInjections(base: string, cookie: string): Promise<{ file: string; meta?: unknown }[]> {
   const body = (await fetch(`${base}/admin/adminapi/v1/get_config`, { headers: { cookie } }).then((response) =>
     response.json(),
   )) as {
-    config?: { globalInjections?: { header?: { file: string }[] } };
+    config?: { globalInjections?: { header?: { file: string; meta?: unknown }[] } };
   };
-  const files = (body.config?.globalInjections?.header ?? []).map((injection) => injection.file);
+  return body.config?.globalInjections?.header ?? [];
+}
+
+async function headerFiles(base: string, cookie: string): Promise<string[]> {
+  const files = (await headerInjections(base, cookie)).map((injection) => injection.file);
   assert.ok(
     files.includes("@@/components/ConsoleHeader.vue"),
     `the header list did not load: ${JSON.stringify(files)}`,
@@ -770,9 +774,20 @@ test("transcripts older than 30 days are deleted at startup, and 29-day-old ones
 });
 
 test("with a key the chat sits behind AssistantGate, loads only when it renders, and no CDN script is served", async () => {
-  const header = await headerFiles(app, await login(app, "owner"));
+  const cookie = await login(app, "owner");
+  const header = await headerFiles(app, cookie);
   assert.ok(header.includes("@@/components/AssistantGate.vue"), JSON.stringify(header));
   assert.ok(!header.some((file) => file.endsWith("/ChatSurface.vue")));
+  // As the image serves the chat: formulas and model-written HTML show as text, and an answer keeps no image.
+  const served = (await headerInjections(app, cookie)).find((injection) =>
+    injection.file.endsWith("/AssistantGate.vue"),
+  );
+  const { charts, math, rawHtml, forbidTags } =
+    (served?.meta as { markdown?: Record<string, unknown> })?.markdown ?? {};
+  assert.deepEqual(
+    { charts, math, rawHtml, forbidTags },
+    { charts: false, math: false, rawHtml: false, forbidTags: ["img"] },
+  );
   const html = await (await fetch(`${app}/admin/`)).text();
   assert.ok(!html.includes("cdn.jsdelivr.net"));
   const scripts = await spaScripts(app);

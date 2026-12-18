@@ -59,11 +59,18 @@ export interface AdminBootstrapUsers {
 
 export const FIRST_PASSWORD_HOURS = 24;
 
-// The only account, while its printed password expired unused: one statement, so an account made meanwhile keeps it.
-export const DROP_EXPIRED_FIRST_SQL = `DELETE FROM public.admin_users AS account
- WHERE account.password_change_required AND account.first_password_expires_at <= now()
-   AND (SELECT count(*) FROM public.admin_users) = 1
-RETURNING account.id`;
+// The only account, while its printed password expired unused, and its audit row as the start (CONSOLE_STARTUP_ACTOR):
+// one statement, so an account made meanwhile keeps it and the drop is never unrecorded.
+export const DROP_EXPIRED_FIRST_SQL = `WITH dropped AS (
+  DELETE FROM public.admin_users AS account
+   WHERE account.password_change_required AND account.first_password_expires_at <= now()
+     AND (SELECT count(*) FROM public.admin_users) = 1
+  RETURNING account.id, account.email, account.role)
+INSERT INTO public.audit_events (id, actor_type, actor_id, action, target_type, target_id, before_state, metadata)
+SELECT gen_random_uuid(), 'admin_user', 'console-startup', 'admin_console.admin_users.delete', 'admin_user',
+       dropped.id::text, jsonb_build_object('email', dropped.email, 'role', dropped.role),
+       jsonb_build_object('actor_role', NULL, 'first_password_expired', true)
+  FROM dropped RETURNING target_id`;
 
 export interface BootstrapAdminOptions {
   users: AdminBootstrapUsers;
@@ -202,7 +209,7 @@ export async function bootstrapAdminUser({
     targetType: "admin_user",
     targetId: record.id,
     after: { email, role: record.role },
-    // The expired first account this start removed has no row of its own.
+    // This start removed an expired first account, whose own row its drop wrote.
     metadata: { replaced_expired_first_account: userCount === 1 },
   });
 

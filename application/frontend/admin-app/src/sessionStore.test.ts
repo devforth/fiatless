@@ -19,6 +19,7 @@ import {
 } from "./sessionStore.js";
 import { DOORS, WILDCARD, can } from "./permissions.js";
 import { seedRoleGrants } from "./seedRoles.js";
+import { auditSources, trustedProxiesOf } from "./consoleAudit.js";
 
 // AdminForth reads it once, when index.js builds the console; nothing imports index.js before this line runs.
 process.env.ADMINFORTH_CLIENT_IP_HEADER = " X-Console-Client ";
@@ -314,17 +315,32 @@ test("the console keeps sessions in Postgres, reads the client address from its 
   assert.equal(plugin.options.countryHeader, "");
   assert.equal(live.admin.config.auth!.clientIpHeader, "X-Console-Client");
 
-  const owner = live.session("operator");
-  await live.signIn(owner, {
+  const headers = {
     "x-console-client": "1.1.1.1",
     "x-forwarded-for": "9.9.9.9",
     "cf-ipcountry": "NL",
     "user-agent": "console-test",
-  });
+  };
+  // Through auditSources, as index.ts mounts it: from loopback, a trusted proxy by default.
+  const from = (peer: string, who: Session) =>
+    new Promise<void>((resolve, reject) =>
+      auditSources("X-Console-Client", trustedProxiesOf({}))(
+        { headers, socket: { remoteAddress: peer } } as never,
+        { setHeader() {} } as never,
+        () => void live.signIn(who, headers).then(resolve, reject),
+      ),
+    );
+  const owner = live.session("operator");
+  await from("127.0.0.1", owner);
   const stored = JSON.parse(live.table.rows.get(`${SESSION_COLLECTION}:${owner.pk}:${owner.sessionId}`)!.value);
   assert.equal(stored.ip, "1.1.1.1");
   assert.equal(stored.country, null);
   assert.equal(stored.user_agent, "console-test");
+  // From any other peer the headers are its own claim, and no address it names is kept.
+  const other = live.session("operator");
+  await from("198.51.100.7", other);
+  const claimed = JSON.parse(live.table.rows.get(`${SESSION_COLLECTION}:${other.pk}:${other.sessionId}`)!.value);
+  assert.ok(!["1.1.1.1", "9.9.9.9"].includes(claimed.ip), claimed.ip);
 });
 
 test("a stored session answers 200; once revoked it answers 401 and its socket subscribes to nothing", async (t) => {
@@ -341,6 +357,30 @@ test("a stored session answers 200; once revoked it answers 401 and its socket s
   });
   assert.equal(await live.status(owner.cookie), 401);
   assert.equal(await subscribe("/showPage/withdrawals/1", await live.socketUser(owner)), false);
+});
+
+test("a sign-in's row names the account's role; an account read that fails leaves out the role, never the sign-in", async (t) => {
+  const live = await liveConsole(t);
+  const owner = live.session("operator");
+  await live.signIn(owner);
+  const logged = t.mock.method(console, "error", () => {});
+  live.state.accountError = new Error("connection reset");
+  const other = live.session("security_admin");
+  await live.signIn(other);
+  delete live.state.accountError;
+  assert.equal(await live.status(other.cookie), 200);
+  assert.deepEqual(
+    live.audits
+      .filter((row) => row.action === "admin_console.admin_users.sign_in")
+      .map((row) => [row.target_id, (row.metadata as Row).actor_role]),
+    [
+      [owner.pk, "operator"],
+      [other.pk, null],
+    ],
+  );
+  assert.ok(
+    logged.mock.calls.some((call) => String(call.arguments[0]).startsWith(`the role of ${other.pk} was not read`)),
+  );
 });
 
 test("a token whose session was never stored answers 401, and so does one with no session id", async (t) => {
@@ -622,6 +662,8 @@ test("without the grant, any id is refused before an account is read, unknown an
   const bystander = live.session("operator");
   for (const who of [operator, bystander]) await live.signIn(who);
   live.table.log.length = 0;
+  // Each sign-in's own row reads its account's role.
+  live.accountReads.length = 0;
 
   const refused = { status: 403, output: { error: "Not allowed to manage sessions of this user" } };
   for (const userPk of [

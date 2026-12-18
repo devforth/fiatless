@@ -192,57 +192,10 @@ export function withOwnSteer(server: IHttpServer, admin: () => IAdminForth): IHt
 
 const ID = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 
-// Stricter than the plugin's own rules for an answer's markup: no styles, forms, buttons, popovers, hidden text or
-// media, and nothing that fetches by itself (a table background, an SVG paint server or a reference to another file).
+// Model-written HTML and formulas show as text (rawHtml and math below), so an answer's markup is markdown's own; of
+// that, a console path's image would still load by itself.
 export const CHAT_SANITIZE = {
-  forbidTags: [
-    "style",
-    "form",
-    "input",
-    "textarea",
-    "select",
-    "iframe",
-    "object",
-    "embed",
-    "dialog",
-    "button",
-    "img",
-    "image",
-    "picture",
-    "source",
-    "video",
-    "audio",
-    "track",
-    "feImage",
-    "filter",
-    "pattern",
-    "linearGradient",
-    "radialGradient",
-    "textPath",
-    "mpath",
-    "tref",
-    "altGlyph",
-    "glyphRef",
-    "animateColor",
-    "animateMotion",
-    "animateTransform",
-    "mglyph",
-  ],
-  forbidAttributes: [
-    "style",
-    "class",
-    "action",
-    "formaction",
-    "srcset",
-    "data-af-md-vega",
-    "hidden",
-    "popover",
-    "popovertarget",
-    "popovertargetaction",
-    "command",
-    "commandfor",
-    "background",
-  ],
+  forbidTags: ["img"],
   // Matched against a same-origin URL's path, query and fragment as the browser resolves it: console paths without a
   // query, which can prefill a create form (?values=); Receive's coin and network ids only choose what it shows.
   allowedUrlPattern: new RegExp(`^(?:\\/[^?]*|\\/admin\\/receive\\?(?:coin=${ID}(?:&network=${ID})?|network=${ID}))$`),
@@ -262,6 +215,9 @@ export function assistantPlugins(env: AssistantEnvironment): AdminForthPlugin[] 
     maxModelCallsPerTurn: MAX_MODEL_CALLS,
     systemPrompt: SYSTEM_PROMPT,
     charts: CHAT_CHARTS,
+    // Formulas and HTML bypass or outwit the sanitizer and can hide text a selection still copies.
+    math: false,
+    rawHtml: false,
     chatSanitize: CHAT_SANITIZE,
     sessionResource: SESSIONS,
     turnResource: TURNS,

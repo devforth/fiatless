@@ -12,6 +12,8 @@ import {
   recordConsoleAudit,
   redactSecrets,
   sourceIpOf,
+  throughTrustedProxy,
+  trustedProxiesOf,
 } from "./consoleAudit.js";
 import { blockchainConfigurationAudit } from "./api/fiatless.js";
 
@@ -255,27 +257,77 @@ test("a mutation is refused when its evidence cannot be written, in fixed words,
   assert.match(String(unattributed.error), /unattributed console action/);
 });
 
-// The terminator's header when the deployment names one; a list's last entry is what the terminator itself added.
-test("an audit row's source address is the named header's or the peer's, and only ever an address", () => {
+// The terminator's header when the deployment names one and a trusted proxy sent it; a list's last entry is what the
+// terminator itself added.
+test("an audit row's source address is the named header's from a trusted proxy, else the peer's, and only an address", () => {
   const req = (headers: Record<string, string>, remoteAddress?: string) =>
     ({ headers, socket: { remoteAddress } }) as never;
+  const proxies = trustedProxiesOf({ CONSOLE_TRUSTED_PROXIES: "10.0.0.0/24" });
   assert.equal(sourceIpOf(req({}, "::ffff:10.0.0.5")), "10.0.0.5");
   assert.equal(sourceIpOf(req({}, "2001:db8::1")), "2001:db8::1");
   assert.equal(
-    sourceIpOf(req({ "x-forwarded-for": "203.0.113.9" }, "10.0.0.5")),
+    sourceIpOf(req({ "x-forwarded-for": "203.0.113.9" }, "10.0.0.5"), undefined, proxies),
     "10.0.0.5",
     "an unnamed header is a claim",
   );
-  assert.equal(sourceIpOf(req({ "x-real-ip": "203.0.113.9" }, "10.0.0.5"), "X-Real-IP"), "203.0.113.9");
+  assert.equal(sourceIpOf(req({ "x-real-ip": "203.0.113.9" }, "10.0.0.5"), "X-Real-IP", proxies), "203.0.113.9");
+  assert.equal(sourceIpOf(req({ "x-real-ip": "203.0.113.9" }, "::ffff:10.0.0.5"), "X-Real-IP", proxies), "203.0.113.9");
   assert.equal(
-    sourceIpOf(req({ "x-forwarded-for": "198.51.100.1, 203.0.113.9" }, "10.0.0.5"), "X-Forwarded-For"),
+    sourceIpOf(req({ "x-forwarded-for": "198.51.100.1, 203.0.113.9" }, "10.0.0.5"), "X-Forwarded-For", proxies),
     "203.0.113.9",
   );
+  // From any other peer the header is that peer's own claim: the row names the peer.
+  for (const peer of ["10.0.1.5", "198.51.100.7", "::1"]) {
+    assert.equal(sourceIpOf(req({ "x-real-ip": "203.0.113.9" }, peer), "X-Real-IP", proxies), peer, peer);
+  }
+  assert.equal(sourceIpOf(req({ "x-real-ip": "203.0.113.9" }, "10.0.0.5"), "X-Real-IP"), "10.0.0.5", "no proxy set");
   // inet would refuse anything else, and the door with it: no address is written instead.
   for (const header of ["", "not an address", "203.0.113.9; DROP", "unknown"]) {
-    assert.equal(sourceIpOf(req({ "x-real-ip": header }, "10.0.0.5"), "X-Real-IP"), null, header);
+    assert.equal(sourceIpOf(req({ "x-real-ip": header }, "10.0.0.5"), "X-Real-IP", proxies), null, header);
   }
   assert.equal(sourceIpOf(req({}, undefined)), null);
+});
+
+test("the trusted proxies are loopback and the console's own networks, unless the setting names others", () => {
+  const entry = (cidr: string, internal = false) => ({ cidr, internal }) as never;
+  const own = { lo: [entry("127.0.0.1/8", true)], eth0: [entry("172.20.0.5/16"), entry("fd00:20::5/64")] };
+  const holds = (list: ReturnType<typeof trustedProxiesOf>, address: string) =>
+    list.check(address, address.includes(":") ? "ipv6" : "ipv4");
+  const unset = trustedProxiesOf({}, own);
+  for (const address of ["127.0.0.1", "127.9.9.9", "::1", "172.20.0.1", "172.20.255.9", "fd00:20::1"]) {
+    assert.ok(holds(unset, address), address);
+  }
+  for (const address of ["172.21.0.1", "10.0.0.1", "192.168.1.1", "203.0.113.9", "fd00:21::1"]) {
+    assert.ok(!holds(unset, address), address);
+  }
+  // Named: exactly those, loopback no longer among them.
+  const named = trustedProxiesOf({ CONSOLE_TRUSTED_PROXIES: " 10.42.0.0/16 , 2001:db8::7 " }, own);
+  for (const address of ["10.42.3.4", "2001:db8::7"]) assert.ok(holds(named, address), address);
+  for (const address of ["127.0.0.1", "172.20.0.1", "10.43.0.1", "2001:db8::8"]) {
+    assert.ok(!holds(named, address), address);
+  }
+  for (const value of ["10.0.0.0/33", "proxy.example", "10.0.0.0/8,", "10.0.0.0/8/1", "::/129", "10.0.0.1 /24"]) {
+    assert.throws(
+      () => trustedProxiesOf({ CONSOLE_TRUSTED_PROXIES: value }, own),
+      /^Error: CONSOLE_TRUSTED_PROXIES must list IP addresses or CIDR ranges, separated by commas\.$/,
+      value,
+    );
+  }
+});
+
+test("a request through a trusted proxy is marked so; any other, and none at all, is not", async () => {
+  const proxies = trustedProxiesOf({ CONSOLE_TRUSTED_PROXIES: "192.0.2.0/24" });
+  const through = (remoteAddress: string) =>
+    new Promise<boolean>((resolve) =>
+      auditSources("X-Real-IP", proxies)(
+        { headers: {}, socket: { remoteAddress } } as never,
+        { setHeader() {} } as never,
+        () => resolve(throughTrustedProxy()),
+      ),
+    );
+  assert.equal(await through("192.0.2.4"), true);
+  assert.equal(await through("198.51.100.4"), false);
+  assert.equal(throughTrustedProxy(), false);
 });
 
 test("a row written outside a request names no source; inside one it names the request's", async () => {

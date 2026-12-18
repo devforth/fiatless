@@ -12,7 +12,8 @@ import type {
   IAdminForth,
 } from "adminforth";
 import { guardWithAudit, type ConsoleAuditSink } from "./consoleAudit.js";
-import { logSafe } from "./logSafe.js";
+import { logSafe, reasonOf } from "./logSafe.js";
+import { accountNamed } from "./sessionStore.js";
 
 // The audit row's actor when a limit holds sign-ins back, as twoFactor.ts's code limit names itself.
 export const LOGIN_LIMIT_ACTOR = "console-login-limit";
@@ -219,8 +220,15 @@ export function loginLimitHooks(limit: LoginLimit) {
   // Sessions start only after the code (twoFactor.ts), so this browser completed a full sign-in.
   const afterSessionCreated: AfterSessionCreatedFunction = async ({ pk, username, adminforth, extra }) => {
     // Best effort, as the held-back row: a sign-in changes nothing, and must still work to see why the trail is not.
+    const role = await accountNamed(adminforth.resource("admin_users"), pk).then(
+      (account) => account?.role ?? null,
+      (error: unknown) => {
+        console.error(`the role of ${pk} was not read for its sign-in row: ${reasonOf(error)}`);
+        return null;
+      },
+    );
     const recorded = await guardWithAudit(adminforth.resource("audit_events") as unknown as ConsoleAuditSink, {
-      adminUser: { pk, dbUser: { id: pk, email: username } },
+      adminUser: { pk, dbUser: { id: pk, email: username, role } },
       action: "admin_users.sign_in",
       targetType: "admin_user",
       targetId: pk ?? "",

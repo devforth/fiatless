@@ -58,7 +58,8 @@ func TestTheConsoleAccessRunbookDoorsWorkAsTheConsoleRole(t *testing.T) {
 	connect(owner, "laptop", "a")
 	connect(other, "desk", "b")
 
-	vars := map[string]string{"operator": "o'brien", "email": "owner@example.com", "hash": "0454c393:23e9f411"}
+	// The e-mail as an operator may type it: the console keeps it in lower case, and the doors match it so.
+	vars := map[string]string{"operator": "o'brien", "email": "Owner@Example.COM", "hash": "0454c393:23e9f411"}
 	testutil.WithPostgresRole(t, db, testutil.PostgresAdminRole, func(console *gorm.DB) {
 		for _, marker := range []string{"-- restore full access", "-- reset a second factor", "-- set a password"} {
 			if marker == "-- set a password" {
@@ -68,12 +69,16 @@ func TestTheConsoleAccessRunbookDoorsWorkAsTheConsoleRole(t *testing.T) {
 				connect(owner, "phone", "c")
 			}
 			testutil.MustExec(t, console, consoleAccessSQL(t, marker, vars))
-			var kept int64
+			var kept, signedIn int64
 			if err := db.Raw(`SELECT count(*) FROM mcp_connections WHERE user_id = ?`, owner).Scan(&kept).Error; err != nil {
 				t.Fatal(err)
 			}
-			if marker != "-- restore full access" && kept != 0 {
-				t.Errorf("the door %q left %d of the account's AI client connections", marker, kept)
+			if err := db.Raw(`SELECT count(*) FROM admin_console_sessions WHERE starts_with(key, ?) AND revoked_at IS NULL`,
+				"session:"+owner.String()+":").Scan(&signedIn).Error; err != nil {
+				t.Fatal(err)
+			}
+			if marker != "-- restore full access" && (kept != 0 || signedIn != 0) {
+				t.Errorf("the door %q left %d of the account's AI client connections and %d of its sessions", marker, kept, signedIn)
 			}
 		}
 	})

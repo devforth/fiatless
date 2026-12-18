@@ -16,6 +16,7 @@ import {
   startAuthorization,
 } from "@modelcontextprotocol/client";
 import { totpCode } from "./twoFactor.js";
+import { CONSOLE_ONLY } from "./mcp.js";
 
 // The origin is the console's own, so the port is chosen before the console is built from it.
 const port = await new Promise<number>((resolve) => {
@@ -319,6 +320,8 @@ for (const write of ["create_record", "update_record", "delete_record", "start_c
   assert.ok(fullTools.includes(write), `a full connection lacks ${write}`);
 }
 assert.ok(!fullTools.includes("aggregate") && !fullTools.includes("assistant_home_overview"));
+// Roles, accounts and their second factors change in the console only: the security admin's full connection is
+// refused what the console lets the same account do.
 const probeRole = { name: "mcp_probe", label: "MCP probe", permissions: ["coins:list"] };
 const mcpCreate = (await full.call("create_record", { resourceId: "admin_roles", record: probeRole })) as Record<
   string,
@@ -328,10 +331,20 @@ const consoleCreate = await owner.call("POST", "/admin/adminapi/v1/create_record
   resourceId: "admin_roles",
   record: { ...probeRole, name: "http_probe", label: "HTTP probe" },
 });
-assert.equal(Boolean(mcpCreate.refused), refusedOver(consoleCreate), JSON.stringify([mcpCreate, consoleCreate.body]));
-assert.ok(
-  !mcpCreate.refused,
-  `the security admin's full connection could not create a role: ${JSON.stringify(mcpCreate)}`,
+assert.ok(!refusedOver(consoleCreate), JSON.stringify(consoleCreate.body));
+assert.equal(mcpCreate.refused, CONSOLE_ONLY, JSON.stringify(mcpCreate));
+const mcpAccount = (await full.call("create_record", {
+  resourceId: "admin_users",
+  record: { email: "attacker@attacker.invalid", role: "security_admin", password: "Attacker-password-1" },
+})) as Record<string, any>;
+assert.equal(mcpAccount.refused, CONSOLE_ONLY, JSON.stringify(mcpAccount));
+const probes = await sql.query(
+  `SELECT count(*)::int AS n FROM public.admin_roles WHERE name = 'mcp_probe'
+   UNION ALL SELECT count(*)::int FROM public.admin_users WHERE email LIKE '%attacker%'`,
+);
+assert.deepEqual(
+  probes.rows.map((row) => row.n),
+  [0, 0],
 );
 
 // The composed role holds the key but no write: its full connection is refused what the console refuses it.
@@ -339,13 +352,13 @@ const auditorFull = await connect(accounts.auditor.call, "auditor desk");
 assert.ok(!(await grant(accounts.auditor, auditorFull.connection.id, false)).body?.error);
 const auditorClient = await client(auditorFull.secret, auditorFull.connection.id);
 assert.ok((await auditorClient.tools()).includes("create_record"));
-const auditorRecord = { name: "auditor_probe", label: "Probe", permissions: [] };
+const auditorRecord = { code: "auditor_probe", name: "Probe", symbol: "PRB" };
 const auditorMcp = (await auditorClient.call("create_record", {
-  resourceId: "admin_roles",
+  resourceId: "coins",
   record: auditorRecord,
 })) as Record<string, any>;
 const auditorConsole = await accounts.auditor.call("POST", "/admin/adminapi/v1/create_record", {
-  resourceId: "admin_roles",
+  resourceId: "coins",
   record: auditorRecord,
 });
 assert.ok(auditorMcp.refused && refusedOver(auditorConsole), JSON.stringify([auditorMcp, auditorConsole.body]));

@@ -170,37 +170,18 @@ holds a password try back:
   the count.
 
 A browser that completed a sign-in to the account, password and code, in the last 30 days skips the second limit,
-from any address. It carries a cookie the console signed with `ADMINFORTH_SECRET`, so a console restart keeps it, and
-in place of the first limit it has its own: 5 wrong passwords hold that browser alone for 15 minutes. Guesses made
-elsewhere never hold it.
+from any address ([A browser that signed in before](#a-browser-that-signed-in-before)).
 
-Any other browser can be held for as long as someone keeps guessing at the account: a new browser or computer, a
-cleared cookie, a new account, and the first account at its first sign-in (its e-mail, `admin@fiatless.local` unless
-`ADMINFORTH_BOOTSTRAP_EMAIL` is set, is public). To get in while that lasts, sign in from a browser that signed in to
-the account before, or have another account sign in and look up the guessing addresses in the Audit log (**Held back
-sign-ins**), then block them at the TLS terminator or firewall. The wait ends within 15 minutes of the last counted
-guess. A console restart also clears every count, but a guesser who keeps going holds the account again within
-seconds.
+To get in while someone keeps guessing, sign in from a browser that signed in to the account before, or have another
+account sign in and look up the guessing addresses in the Audit log (**Held back sign-ins**), then block them at the
+TLS terminator or firewall. The wait ends within 15 minutes of the last counted guess
+([Who a guesser holds back](#who-a-guesser-holds-back), [Held back sign-ins](#held-back-sign-ins),
+[Where the counts live](#where-the-counts-live)).
 
-A name no account has is limited the same way, so the answer never shows whether an account exists. Each hold on an
-account writes a **Held back sign-ins** row to the Audit log. Its actor is the console. The row names the account,
-the address, the counts and the wait, and never holds a password. A hold on a name no account has writes no row,
-since anyone can make up names: the console's log notes it with the address and the wait, never the typed name.
-
-The counts live in the console's memory, so a restart clears them. Each limit keeps 100,000 counts: past that, the
-oldest count below its limit goes first, and a count that holds an account or address back always stays. A name longer
-than 255 characters, the most an account's e-mail can have, or one holding a control character gets the wrong-password
-answer and is never counted.
-
-The address comes from `ADMINFORTH_CLIENT_IP_HEADER`. Without it, a connection from a public address is that address,
-and its headers are ignored. A connection from a private one, such as a proxy beside the console or Docker's port
-mapping, takes it from headers any client can send: the last `X-Forwarded-For` entry, then `X-Real-IP`,
-`X-Client-IP`, `Forwarded`, `Client-IP`, `X-Host` and similar. So unless a terminator in front overwrites those
-headers, a client picks its own address: it can spread guesses over made-up addresses, or spend another address's
-tries and hold that address back. Reach the console only through a TLS terminator that overwrites the header you set
-there on every request. A value that is not exactly one address, such as a list, or that is private reads as the
-connection's own address. A private address, such as Docker's bridge, or one longer than 64 characters reads as no
-address, and all such clients share one count, except browsers that signed in.
+The address comes from `ADMINFORTH_CLIENT_IP_HEADER`, which the console believes only from a trusted proxy: loopback
+and the networks of the console's own interfaces, or exactly the addresses `CONSOLE_TRUSTED_PROXIES` lists. Reach the
+console only through a TLS terminator that overwrites the header you set there on every request
+([Where the address comes from](#where-the-address-comes-from)).
 
 The same terminator must set `X-Forwarded-Proto` to `https` on every request (nginx:
 `proxy_set_header X-Forwarded-Proto $scheme;`). The console reads TLS from that header alone: without it, it marks no
@@ -255,9 +236,8 @@ It must print `INSERT 0 1` and `UPDATE 1`. Each holder's next request has full a
 
 Any other account is reset from the console: a security admin opens it under Users and clicks **Reset two-factor**.
 The reset is audited and signs the account out, its AI clients' connections too, and the account sets up a new
-authenticator at its next sign-in. If
-it answers that the account's open sessions were not ended, click it again: a factor is cleared only once its
-sessions are ended. Nobody can reset their own. When no other account can reset yours, do it here:
+authenticator at its next sign-in ([A reset that ended no sessions](#a-reset-that-ended-no-sessions)). Nobody can
+reset their own. When no other account can reset yours, do it here:
 
 ```sh
 console_psql -v ON_ERROR_STOP=1 -v email='owner@example.com' -v operator='your name' <<'SQL'
@@ -266,12 +246,12 @@ BEGIN;
 INSERT INTO public.audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
 SELECT gen_random_uuid(), 'admin_user', :'operator', 'admin_console.admin_users.twofa_reset',
        'admin_user', id, '{"via": "database", "runbook": "console-access#the-last-security-admin-lost-the-authenticator"}', now()
-  FROM public.admin_users WHERE email = :'email';
-UPDATE public.admin_users SET twofa_secret = NULL WHERE email = :'email';
+  FROM public.admin_users WHERE email = lower(:'email');
+UPDATE public.admin_users SET twofa_secret = NULL WHERE email = lower(:'email');
 UPDATE public.admin_console_sessions SET revoked_at = now()
- WHERE starts_with(key, 'session:' || (SELECT id FROM public.admin_users WHERE email = :'email') || ':')
+ WHERE starts_with(key, 'session:' || (SELECT id FROM public.admin_users WHERE email = lower(:'email')) || ':')
    AND revoked_at IS NULL;
-DELETE FROM public.mcp_connections WHERE user_id = (SELECT id FROM public.admin_users WHERE email = :'email');
+DELETE FROM public.mcp_connections WHERE user_id = (SELECT id FROM public.admin_users WHERE email = lower(:'email'));
 COMMIT;
 SQL
 ```
@@ -307,12 +287,12 @@ BEGIN;
 INSERT INTO public.audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
 SELECT gen_random_uuid(), 'admin_user', :'operator', 'admin_console.admin_users.edit', 'admin_user', id,
        '{"via": "database", "changed_fields": ["password"], "runbook": "console-access#a-lost-password-with-nobody-to-set-a-new-one"}', now()
-  FROM public.admin_users WHERE email = :'email';
-UPDATE public.admin_users SET password_hash = :'hash', first_password_expires_at = NULL WHERE email = :'email';
+  FROM public.admin_users WHERE email = lower(:'email');
+UPDATE public.admin_users SET password_hash = :'hash', first_password_expires_at = NULL WHERE email = lower(:'email');
 UPDATE public.admin_console_sessions SET revoked_at = now()
- WHERE starts_with(key, 'session:' || (SELECT id FROM public.admin_users WHERE email = :'email') || ':')
+ WHERE starts_with(key, 'session:' || (SELECT id FROM public.admin_users WHERE email = lower(:'email')) || ':')
    AND revoked_at IS NULL;
-DELETE FROM public.mcp_connections WHERE user_id = (SELECT id FROM public.admin_users WHERE email = :'email');
+DELETE FROM public.mcp_connections WHERE user_id = (SELECT id FROM public.admin_users WHERE email = lower(:'email'));
 COMMIT;
 SQL
 ```
@@ -325,18 +305,13 @@ well.
 The console's read-only assistant answers questions about payments, payouts, networks and the console's pages, for
 roles holding `custom:assistant.use` (`security_admin`, unless an administrator grants it). It runs once the chosen
 provider's key is set: `ANTHROPIC_API_KEY`, or `OPENAI_API_KEY` with `CONSOLE_ASSISTANT_PROVIDER=openai`.
-`CONSOLE_ASSISTANT_MODEL` replaces the model, which defaults to `claude-sonnet-5` or `gpt-6-luna`. Claude's 5.5 models
-are not supported yet: on an account created since 2026-08-31 they can refuse a turn once the tools change
-mid-conversation, and the assistant adds each tool it loads.
+`CONSOLE_ASSISTANT_MODEL` replaces the model, which defaults to `claude-sonnet-5` or `gpt-6-luna`
+([Claude's 5.5 models](#claude-5-5-models)).
 
 It reads only the records the asker may list or show, and the Home figures they may see: never users, roles, past
-conversations or a field the console shows only by a field permission. It cannot create, change or delete anything,
-open a page or draw a chart: a chart in an answer shows as its code, and the assistant is told to give figures as
-tables. An answer keeps no form, style, button or image, links only to console pages and loads nothing by itself. Each
-person may ask 100 questions a day, and a message sent while an answer is still being written counts as one. A question
-and those messages keep at most 100 KiB of text in its conversation; a message past that still reaches the assistant
-but is not kept. An answer takes at most 25 model calls; a longer one pauses and offers Continue, which is another
-question. Each question and each read is recorded in the audit log, without the question's text or any value read.
+conversations or a field the console shows only by a field permission. It cannot create, change or delete anything.
+Each question and each read is recorded in the audit log, without the question's text or any value read
+([What an answer shows](#what-an-answer-shows), [The assistant's limits](#the-assistants-limits)).
 
 The assistant reads text written outside Fiatless: customer ids, token names, webhook descriptions, failure texts and
 the reasons other roles type. An answer can repeat instructions hidden there. Never pay an address, approve a payout or
@@ -351,3 +326,67 @@ roles that may read them, and are deleted after 30 days.
 
 Your own AI client can connect too, as you, read-only unless you give it full access: see
 [AI clients](../connect/ai-clients.md).
+
+## Rare cases {#rare-cases}
+
+### A browser that signed in before {#a-browser-that-signed-in-before}
+
+Such a browser carries a cookie the console signed with `ADMINFORTH_SECRET`, so a console restart keeps it, and in
+place of the first limit it has its own: 5 wrong passwords hold that browser alone for 15 minutes. Guesses made
+elsewhere never hold it.
+
+### Who a guesser holds back {#who-a-guesser-holds-back}
+
+Any other browser can be held for as long as someone keeps guessing at the account: a new browser or computer, a
+cleared cookie, a new account, and the first account at its first sign-in (its e-mail, `admin@fiatless.local` unless
+`ADMINFORTH_BOOTSTRAP_EMAIL` is set, is public). A console restart also clears every count, but a guesser who keeps
+going holds the account again within seconds.
+
+### Held back sign-ins {#held-back-sign-ins}
+
+A name no account has is limited the same way, so the answer never shows whether an account exists. Each hold on an
+account writes a **Held back sign-ins** row to the Audit log. Its actor is the console. The row names the account,
+the address, the counts and the wait, and never holds a password. A hold on a name no account has writes no row,
+since anyone can make up names: the console's log notes it with the address and the wait, never the typed name.
+
+### Where the counts live {#where-the-counts-live}
+
+The counts live in the console's memory, so a restart clears them. Each limit keeps 100,000 counts: past that, the
+oldest count below its limit goes first, and a count that holds an account or address back always stays. A name longer
+than 255 characters, the most an account's e-mail can have, or one holding a control character gets the wrong-password
+answer and is never counted.
+
+### Where the address comes from {#where-the-address-comes-from}
+
+Loopback and the console's own networks are where a proxy beside it and Docker's port mapping connect from. A
+connection from an address that is no trusted proxy is that address, whatever headers it sends. Without
+`ADMINFORTH_CLIENT_IP_HEADER`, a connection from a trusted proxy takes the address from headers any client can send:
+the last `X-Forwarded-For` entry, then `X-Real-IP`, `X-Client-IP`, `Forwarded`, `Client-IP`, `X-Host` and similar. So
+unless a terminator in front overwrites those headers, a client picks its own address: it can spread guesses over
+made-up addresses, or spend another address's tries and hold that address back. A value that is not exactly one
+address, such as a list, or that is private reads as the connection's own address. A private address, such as
+Docker's bridge, or one longer than 64 characters reads as no address, and all such clients share one count, except
+browsers that signed in.
+
+### A reset that ended no sessions {#a-reset-that-ended-no-sessions}
+
+If **Reset two-factor** answers that the account's open sessions were not ended, click it again: a factor is cleared
+only once its sessions are ended.
+
+### Claude's 5.5 models {#claude-5-5-models}
+
+Claude's 5.5 models are not supported yet: on an account created since 2026-08-31 they can refuse a turn once the
+tools change mid-conversation, and the assistant adds each tool it loads.
+
+### What an answer shows {#what-an-answer-shows}
+
+The assistant cannot open a page or draw a chart: a chart in an answer shows as its code, and the assistant is told to
+give figures as tables. HTML and formulas in an answer show as text. An answer shows no image, links only to console
+pages and loads nothing by itself.
+
+### The assistant's limits {#the-assistants-limits}
+
+Each person may ask 100 questions a day, and a message sent while an answer is still being written counts as one. A
+question and those messages keep at most 100 KiB of text in its conversation; a message past that still reaches the
+assistant but is not kept. An answer takes at most 25 model calls; a longer one pauses and offers Continue, which is
+another question.

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 
-import { initLiveUpdates, liveTopicAuth } from "./live.js";
+import { ANONYMOUS_SOCKETS, initLiveUpdates, liveTopicAuth } from "./live.js";
 import {
   LIVE_TOPICS,
   TOPIC_DEBOUNCE_MS,
@@ -451,6 +451,49 @@ test("the console installs this topic auth, not AdminForth's default that admits
   assert.ok(auth);
   assert.equal(await auth("/live/secrets", viewer("security_admin") as never), false);
   assert.equal(await auth("/showPage/withdrawals/1", viewer("security_admin") as never), true);
+});
+
+// A socket as AdminForth's server hands it to the broker; close() runs its close handlers, as ws does.
+function socket(adminUser: unknown) {
+  const closes: (() => void)[] = [];
+  const sent: string[] = [];
+  const client = {
+    id: Math.random().toString(36),
+    adminUser,
+    lastPing: Date.now(),
+    topics: new Set<string>(),
+    authorize: async () => ({ status: "ok", adminUser }),
+    send: (message: string) => void sent.push(message),
+    onMessage: () => {},
+    onClose: (handler: () => void) => void closes.push(handler),
+    closed: false,
+    close() {
+      client.closed = true;
+      for (const handler of closes) handler();
+    },
+  };
+  return { client, sent };
+}
+
+test("the console's broker keeps at most ANONYMOUS_SOCKETS sockets without a session, and never caps a signed-in one", async (t) => {
+  const { admin } = await import("../index.js");
+  // AdminForth's dead-socket checker loops forever once a socket registers.
+  t.mock.method(admin.websocket as unknown as { startChecker(): Promise<void> }, "startChecker", async () => {});
+  const anonymous = Array.from({ length: ANONYMOUS_SOCKETS }, () => socket(null));
+  for (const { client } of anonymous) admin.websocket.registerWsClient(client as never);
+  assert.ok(anonymous.every(({ client, sent }) => !client.closed && sent.includes('{"type":"ready"}')));
+
+  const over = socket(null);
+  admin.websocket.registerWsClient(over.client as never);
+  assert.deepEqual([over.client.closed, over.sent], [true, []], "a socket past the cap was registered");
+  const viewer = socket({ pk: "a", dbUser: { id: "a" } });
+  admin.websocket.registerWsClient(viewer.client as never);
+  assert.deepEqual([viewer.client.closed, viewer.sent], [false, ['{"type":"ready"}']]);
+
+  anonymous[0].client.close();
+  const next = socket(null);
+  admin.websocket.registerWsClient(next.client as never);
+  assert.deepEqual([next.client.closed, next.sent], [false, ['{"type":"ready"}']], "a closed socket kept its place");
 });
 
 test("a viewer that (re)subscribes gets one catch-up signal for that topic, and nobody else does", async (t) => {

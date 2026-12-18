@@ -1,4 +1,4 @@
-import type { IAdminForth, KeyValueAdapter } from "adminforth";
+import type { IAdminForth, IWebSocketBroker, IWebSocketClient, KeyValueAdapter } from "adminforth";
 import {
   LIVE_CHANNEL,
   LIVE_TOPICS,
@@ -131,6 +131,23 @@ function tableOf(payload: string | undefined): string {
   } catch {
     return "";
   }
+}
+
+// Anyone may open /admin/afws, and a socket with no session stays while it pings, each holding up to 1,000 topics:
+// past this many such sockets a new one is closed, which the SPA retries after 2 s, not at once.
+export const ANONYMOUS_SOCKETS = 500;
+
+export function capAnonymousSockets(broker: Pick<IWebSocketBroker, "registerWsClient">, cap = ANONYMOUS_SOCKETS): void {
+  const open = new Set<IWebSocketClient>();
+  const register = broker.registerWsClient.bind(broker);
+  broker.registerWsClient = (client) => {
+    if (!client.adminUser) {
+      if (open.size >= cap) return client.close();
+      open.add(client);
+      client.onClose(() => open.delete(client));
+    }
+    register(client);
+  };
 }
 
 // The socket's user is up to 10 s old (AdminForth re-authorizes it on that beat): read the account and its grants now, uncached.

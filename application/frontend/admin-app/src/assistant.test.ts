@@ -711,7 +711,7 @@ test("with a key the plugin is installed, its chat behind AssistantGate and its 
   for (const item of head) assert.equal(item.attributes.src, undefined, JSON.stringify(item));
 });
 
-test("the chat page gets our markup profile and no charts, and the model is told to give figures as a table", async () => {
+test("the chat shows formulas and model-written html as text, keeps no image, draws no charts and is told to give tables", async () => {
   const { admin } = await consoleWithAssistant();
   const agent = admin.activatedPlugins.find((plugin) => plugin.constructor.name === "AdminForthAgentPlugin");
   assert.equal((agent as unknown as { options: { systemPrompt?: string } }).options.systemPrompt, SYSTEM_PROMPT);
@@ -723,16 +723,12 @@ test("the chat page gets our markup profile and no charts, and the model is told
   assert.equal(CHAT_CHARTS, false);
   assert.deepEqual((gate?.meta as { markdown?: unknown })?.markdown, {
     charts: false,
-    forbidTags: CHAT_SANITIZE.forbidTags,
-    forbidAttributes: CHAT_SANITIZE.forbidAttributes,
+    math: false,
+    rawHtml: false,
+    forbidTags: ["img"],
+    forbidAttributes: [],
     allowedUrlPattern: { source: CHAT_SANITIZE.allowedUrlPattern.source, flags: "" },
   });
-  for (const tag of ["style", "form", "input", "button", "img", "video", "feImage", "pattern", "mglyph"]) {
-    assert.ok(CHAT_SANITIZE.forbidTags.includes(tag), tag);
-  }
-  for (const attribute of ["style", "class", "background", "hidden", "popover", "srcset", "formaction"]) {
-    assert.ok(CHAT_SANITIZE.forbidAttributes.includes(attribute), attribute);
-  }
 });
 
 test("an answer takes at most the model calls the docs state, set here and not left to the plugin's default", async () => {

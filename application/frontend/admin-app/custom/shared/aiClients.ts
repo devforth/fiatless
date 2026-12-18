@@ -2,7 +2,8 @@
 
 /** Shown before full access is given, and beside every connection that holds it. */
 export const FULL_ACCESS_WARNING: readonly string[] = [
-  "It can change what you can change in Fiatless's records: users and roles, two-factor resets, sign-outs, new coins. It cannot press a money door itself (payouts, approvals, sweeps, the treasury), but an account or a role it makes can.",
+  "It can change what you can change in Fiatless's records, such as sign-outs and new coins, but never a user, a role, a two-factor sign-in or an AI client's access. It cannot press a money door itself: payouts, approvals, sweeps, the treasury.",
+  "Full access lasts 12 hours, then the connection reads only until you give it again.",
   "Text in Fiatless data can steer it to act: customer ids, webhook descriptions, token names, memos, reasons other people typed.",
   "Give full access only to a client that asks you before every action, never to one running shell or browser tools unattended.",
   "What it reads goes to your AI provider under your account.",

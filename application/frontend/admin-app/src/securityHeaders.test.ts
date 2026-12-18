@@ -346,15 +346,13 @@ test("the report budget refills after a minute", () => {
 
 test("index.ts installs the headers before any route, and keeps the vendor routes closed", () => {
   const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
-  const start = source.slice(source.indexOf("async function startAdminApp"));
-  const install = start.indexOf("initSecurityHeaders(app, admin);");
+  const start = source.indexOf("async function startAdminApp");
+  const routes = source.slice(source.indexOf("export function routeConsole"), start);
+  const install = routes.indexOf("initSecurityHeaders(app, admin);");
   assert.ok(install > 0, "index.ts never installs the security headers");
-  for (const later of [
-    "closeApiDocs(app, CONSOLE_BASE_URL);",
-    "app.use(",
-    "initConsoleApi(",
-    "admin.express.serve(app);",
-  ]) {
-    assert.ok(start.indexOf(later) > install, `${later} must come after the security headers`);
+  for (const later of ["closeApiDocs(app, CONSOLE_BASE_URL);", "app.use(", "initConsoleApi("]) {
+    assert.ok(routes.indexOf(later) > install, `${later} must come after the security headers`);
   }
+  const routed = source.indexOf("  routeConsole(app);\n", start);
+  assert.ok(routed > start && source.indexOf("admin.express.serve(app);", start) > routed, "AdminForth's come first");
 });

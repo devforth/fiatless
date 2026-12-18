@@ -14,9 +14,10 @@ built into the console, see [The assistant](../run/access.md#the-assistant).
 - **Read only, the default.** A client lists and reads the records your role may list or show, with the same columns
   withheld, the same filters refused and the same bounds as the console; a read returns at most 100 rows. It reaches
   no console page and no door: no payout, approval, sweep, count, credit or setting.
-- **Full access.** A client may also make the record changes your role may make: users and roles, two-factor resets,
-  sign-outs, new coins. Full access needs the `custom:mcp.full` permission, which only `security_admin` holds unless
-  an administrator grants it, and it is given one connection at a time, after the warning below.
+- **Full access.** A client may also make the record changes your role may make, such as sign-outs and new coins, but
+  never a user, a role, a two-factor sign-in or an AI client's access: those change in the console only. Full access
+  needs the `custom:mcp.full` permission, which only `security_admin` holds unless an administrator grants it, and it
+  is given one connection at a time, after the warning below. It lasts 12 hours.
 
 Every connection reads only when it is made, a sign-in or a secret alike.
 
@@ -52,7 +53,8 @@ Desktop and Claude on the web, which connect from Anthropic's servers, do not.
 
 The AI clients page shows this before it gives a connection full access, and beside every connection that holds it:
 
-- It can change what you can change in Fiatless's records: users and roles, two-factor resets, sign-outs, new coins. It cannot press a money door itself (payouts, approvals, sweeps, the treasury), but an account or a role it makes can.
+- It can change what you can change in Fiatless's records, such as sign-outs and new coins, but never a user, a role, a two-factor sign-in or an AI client's access. It cannot press a money door itself: payouts, approvals, sweeps, the treasury.
+- Full access lasts 12 hours, then the connection reads only until you give it again.
 - Text in Fiatless data can steer it to act: customer ids, webhook descriptions, token names, memos, reasons other people typed.
 - Give full access only to a client that asks you before every action, never to one running shell or browser tools unattended.
 - What it reads goes to your AI provider under your account.
@@ -66,6 +68,8 @@ The AI clients page shows this before it gives a connection full access, and bes
 | Calls a client is told to make for one request before it asks you to go on | 10 |
 | One call's time | 15 seconds; a change it started may still complete after |
 | Calls one connection may make in a minute | 30; past that each call is refused until the minute frees. Each console process keeps its own count, which a restart clears |
+| Full access | 12 hours from when you give it; then the connection reads only until you give it again |
+| A connection | Signs in for 30 days from when it was made; then make a new one |
 
 ## Revoke a connection {#revoke}
 
@@ -81,4 +85,6 @@ The AI clients page shows this before it gives a connection full access, and bes
 Each call writes a row as its account before it runs: `admin_console.mcp.read` or `admin_console.mcp.write`, naming
 the connection, the tool and the record it names, never a value it read or sent. A call the limit refuses writes none.
 Making a connection, changing its access and revoking it are recorded too, as `admin_console.mcp_connections.create`,
-`admin_console.mcp_connections.access` and `admin_console.mcp_connections.revoke`.
+`admin_console.mcp_connections.access` and `admin_console.mcp_connections.revoke`. The console records the end of full
+access after 12 hours as `admin_console.mcp_connections.access_expired`, and the end of a connection after 30 days as
+`admin_console.mcp_connections.expired`.

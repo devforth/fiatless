@@ -25,7 +25,15 @@ import agentSessionsResource from "./resources/agent_sessions.js";
 import agentTurnsResource from "./resources/agent_turns.js";
 import mcpConnectionsResource from "./resources/mcp_connections.js";
 import { assistantFence, assistantPlugins, closeAssistant, installAssistant, startAssistant } from "./assistant.js";
-import { MCP_SETTINGS_PAGE, clientFence, fenceMcp, mcpPlugin, readOnlySignIns } from "./mcp.js";
+import {
+  MCP_SETTINGS_PAGE,
+  clientFence,
+  expireConnections,
+  fenceMcp,
+  mcpPlugin,
+  readOnlySignIns,
+  startMcpExpiry,
+} from "./mcp.js";
 import type { ConsoleAuditSink } from "./consoleAudit.js";
 import { fileURLToPath } from "url";
 import path from "path";
@@ -35,9 +43,9 @@ import { CONSOLE_STYLES } from "./theme.js";
 import { useBackend } from "./api/fiatless.js";
 import { initConsoleApi } from "./api/routes.js";
 import { sameOriginWrites } from "./api/route.js";
-import { auditSources, guardWithAudit } from "./consoleAudit.js";
+import { auditSources, guardWithAudit, throughTrustedProxy, trustedProxiesOf } from "./consoleAudit.js";
 import { registerAssistantHomeTool } from "./api/assistantHome.js";
-import { initLiveUpdates, liveTopicAuth, type LiveRelay } from "./api/live.js";
+import { capAnonymousSockets, initLiveUpdates, liveTopicAuth, type LiveRelay } from "./api/live.js";
 import { randomBytes } from "node:crypto";
 import { inspect } from "node:util";
 import { DROP_EXPIRED_FIRST_SQL, bootstrapAdminUser, generateBootstrapPassword } from "./bootstrapAdmin.js";
@@ -83,6 +91,8 @@ const runtimeConfig = isDirectRun
 const appMode = runtimeConfig.mode;
 // One reader of the terminator's header: AdminForth's sign-in limits and every audit row's source.
 const clientIpHeader = clientIpHeaderOf(process.env);
+// The peers that header is believed from; anyone else is its own address.
+const trustedProxies = trustedProxiesOf(process.env);
 // The image bundles both plugin sets (Dockerfile): CONSOLE_SPA=assistant bundles the assistant's with a key never sent.
 const assistant = assistantPlugins(
   isDirectRun || process.env.CONSOLE_SPA !== "assistant" ? process.env : { ANTHROPIC_API_KEY: "bundle-only" },
@@ -399,9 +409,15 @@ export const admin: AdminForth = new AdminForth({
   globalPlugins: [consoleSessionsPlugin(consoleSessions, () => admin), mcp, ...assistant],
 });
 const auditEvents = () => admin.resource("audit_events") as unknown as ConsoleAuditSink;
+// AdminForth believes forwarding headers from any peer: only a request through a trusted proxy keeps them.
+const clientIpOf = admin.auth.getClientIp.bind(admin.auth);
+admin.auth.getClientIp = (headers) => clientIpOf(throughTrustedProxy() ? headers : {});
 fenceMcp(mcp, { inProcess: assistantFence(auditEvents), client: clientFence(auditEvents) });
 readOnlySignIns(mcp);
+const connections = () => admin.resource("mcp_connections").dataConnector.client;
+expireConnections(mcp, connections);
 gateBeforeLookup(admin);
+capAnonymousSockets(admin.websocket);
 installAssistant(admin, CONSOLE_CATALOG_INPUT);
 if (assistant.length > 0) registerAssistantHomeTool(admin);
 // AdminForth 4's "Delete checked" deletes every record whose hook passes and reports only the first refusal.
@@ -433,18 +449,22 @@ export function answerFailures(app: express.Express): void {
   });
 }
 
-async function startAdminApp(): Promise<void> {
-  const app = express();
+// The console's own routes, ahead of AdminForth's (admin.express.serve); publicRoutes.test.ts serves both.
+export function routeConsole(app: express.Express): void {
   initSecurityHeaders(app, admin);
   closeApiDocs(app, CONSOLE_BASE_URL);
   if (assistant.length === 0) closeAssistant(app, CONSOLE_BASE_URL);
   // Before every route and AdminForth's own: each audit row written while a request runs names where it came from.
-  app.use(auditSources(clientIpHeader));
+  app.use(auditSources(clientIpHeader, trustedProxies));
   sameOriginWrites(app);
   parseJsonBodies(app);
-
-  useBackend(runtimeConfig.backend);
   initConsoleApi(app, admin, appMode);
+}
+
+async function startAdminApp(): Promise<void> {
+  const app = express();
+  useBackend(runtimeConfig.backend);
+  routeConsole(app);
 
   const port = runtimeConfig.port;
 
@@ -486,6 +506,7 @@ async function startAdminApp(): Promise<void> {
   admin.express.serve(app);
   answerFailures(app);
   startAssistant(admin);
+  startMcpExpiry(connections);
   // Last, so a failed startup still exits: the listener holds a connection and retries forever.
   liveRelay = initLiveUpdates(admin);
   admin.express.listen(port, () => {

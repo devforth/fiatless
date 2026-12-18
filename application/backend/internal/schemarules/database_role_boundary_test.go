@@ -680,7 +680,8 @@ func TestDatabaseRoleBoundaryLetsTheConsoleReplaceOnlyAFirstPassword(t *testing.
 }
 
 // The console's start drop (bootstrapAdmin.ts DROP_EXPIRED_FIRST_SQL), as its own login: it removes the
-// only account while that account's printed password expired unused, and nothing else, so the start makes it again.
+// only account while that account's printed password expired unused, and nothing else, so the start makes it again;
+// the drop writes its own audit row in the same statement, and a row the trail refuses keeps the account.
 func TestDatabaseRoleBoundaryDropsOnlyAnExpiredPrintedFirstAccount(t *testing.T) {
 	t.Parallel()
 	source, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "admin-app", "src", "bootstrapAdmin.ts"))
@@ -703,31 +704,44 @@ func TestDatabaseRoleBoundaryDropsOnlyAnExpiredPrintedFirstAccount(t *testing.T)
 	for _, test := range []struct {
 		name     string
 		accounts []string // password_change_required/deadline of each account, the first one asked about
+		refused  bool     // the console may not write audit rows
 		dropped  bool
 	}{
-		{"the only account, its printed password expired", []string{"true/-1 second"}, true},
-		{"the only account, its printed password inside its day", []string{"true/1 hour"}, false},
-		{"the only account, a password nobody printed", []string{"true/"}, false},
-		{"the only account, its own password", []string{"false/-1 second"}, false},
-		{"beside another account", []string{"true/-1 second", "false/"}, false},
+		{"the only account, its printed password expired", []string{"true/-1 second"}, false, true},
+		{"the only account, its printed password inside its day", []string{"true/1 hour"}, false, false},
+		{"the only account, a password nobody printed", []string{"true/"}, false, false},
+		{"the only account, its own password", []string{"false/-1 second"}, false, false},
+		{"beside another account", []string{"true/-1 second", "false/"}, false, false},
+		{"its audit row refused", []string{"true/-1 second"}, true, false},
 	} {
 		testutil.MustExec(t, db, `DELETE FROM admin_users`)
-		for _, spec := range test.accounts {
-			required, deadline, _ := strings.Cut(spec, "/")
-			testutil.MustExec(t, db, `INSERT INTO admin_users (id, email, password_hash, role, password_change_required,
-				first_password_expires_at) VALUES (gen_random_uuid(), gen_random_uuid()::text || '@example.com', 'hash',
-				'security_admin', ?, now() + nullif(?, '')::interval)`, required == "true", deadline)
+		if test.refused {
+			testutil.MustExec(t, db, `REVOKE INSERT ON audit_events FROM `+testutil.PostgresAdminRole)
 		}
-		rows, err := console.Query(ctx, string(statement[1]))
-		if err != nil {
-			t.Fatal(err)
+		var first string
+		for i, spec := range test.accounts {
+			required, deadline, _ := strings.Cut(spec, "/")
+			id := uuid.NewString()
+			if i == 0 {
+				first = id
+			}
+			testutil.MustExec(t, db, `INSERT INTO admin_users (id, email, password_hash, role, password_change_required,
+				first_password_expires_at) VALUES (?, ? || '@example.com', 'hash', 'security_admin', ?,
+				now() + nullif(?, '')::interval)`, id, id, required == "true", deadline)
 		}
 		removed := 0
-		for rows.Next() {
-			removed++
+		rows, err := console.Query(ctx, string(statement[1]))
+		if err == nil {
+			for rows.Next() {
+				removed++
+			}
+			rows.Close()
+			err = rows.Err()
 		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
+		if test.refused {
+			testutil.MustExec(t, db, `GRANT INSERT ON audit_events TO `+testutil.PostgresAdminRole)
+		}
+		if (err != nil) != test.refused {
 			t.Fatalf("%s: %v", test.name, err)
 		}
 		var left int
@@ -736,6 +750,17 @@ func TestDatabaseRoleBoundaryDropsOnlyAnExpiredPrintedFirstAccount(t *testing.T)
 		}
 		if want := map[bool]int{true: 1, false: 0}[test.dropped]; removed != want || left != len(test.accounts)-want {
 			t.Fatalf("%s: removed %d, %d left, want %d removed", test.name, removed, left, want)
+		}
+		var recorded int
+		if err := db.Raw(`SELECT count(*) FROM audit_events WHERE target_id = ? AND actor_type = 'admin_user'
+			AND actor_id = 'console-startup' AND action = 'admin_console.admin_users.delete' AND target_type = 'admin_user'
+			AND before_state = jsonb_build_object('email', ? || '@example.com', 'role', 'security_admin')
+			AND metadata = '{"actor_role": null, "first_password_expired": true}'`, first, first).
+			Scan(&recorded).Error; err != nil {
+			t.Fatal(err)
+		}
+		if want := map[bool]int{true: 1, false: 0}[test.dropped]; recorded != want {
+			t.Fatalf("%s: %d audit rows of the drop, want %d", test.name, recorded, want)
 		}
 	}
 }

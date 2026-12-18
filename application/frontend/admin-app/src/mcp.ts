@@ -5,6 +5,7 @@ import { AUDIT_UNWRITTEN, guardWithAudit, type ConsoleAuditSink } from "./consol
 import { doorKey, sessionCan } from "./permissions.js";
 import { CLOSED_TOOLS } from "./api/closedRoutes.js";
 import { CONSOLE_BASE_URL } from "../custom/shared/consoleUrl.js";
+import { reasonOf } from "./logSafe.js";
 
 export const MCP_FULL_KEY = doorKey("mcp.full");
 
@@ -169,6 +170,87 @@ const safe = (value: unknown) =>
 export const writes = (tool: McpTool): boolean =>
   tool.annotations?.readOnlyHint !== true && tool.name !== "fetch_skill";
 
+// Accounts, roles, their second factors (Reset two-factor is an admin_users action) and AI client access change in the
+// console only: a client's secret, full access or not, must not make an account or give one a factor or a grant.
+export const CONSOLE_ONLY_RESOURCES: readonly string[] = ["admin_users", "admin_roles", "mcp_connections"];
+export const CONSOLE_ONLY = "Accounts, roles, two-factor sign-in and AI client access change in the console only.";
+
+// A connection signs in for 30 days from its making; full access lasts 12 hours from its giving, then it reads only.
+export const MCP_EXPIRY = { connectionDays: 30, fullAccessHours: 12 } as const;
+
+// The expiry's audit rows name it, as the console's own writer (custom/shared/auditEvents.ts CONSOLE_ACTORS).
+export const MCP_EXPIRY_ACTOR = "console-mcp-expiry";
+
+// Full access given over 12 hours ago, by the connection's latest access row, ends: the AI clients page records each
+// change there, on the database's clock. $1 names one connection, or null for all; it returns those it ended. Each end
+// writes its own row in the same statement, so an expiry is never unrecorded, and never reads as a person's change.
+export const MCP_FULL_ACCESS_EXPIRY_SQL = `WITH ended AS (
+  UPDATE public.mcp_connections AS connection SET read_only = true
+   WHERE NOT connection.read_only AND ($1::uuid IS NULL OR connection.id = $1::uuid) AND NOT EXISTS (
+     SELECT FROM (SELECT access.after_state, access.occurred_at FROM public.audit_events AS access
+                   WHERE access.target_type = 'mcp_connection' AND access.target_id = connection.id::text
+                     AND access.action = 'admin_console.mcp_connections.access'
+                   ORDER BY access.occurred_at DESC LIMIT 1) AS latest
+      WHERE latest.after_state -> 'read_only' = 'false' AND latest.occurred_at > now() - interval '12 hours')
+  RETURNING connection.id, connection.name)
+INSERT INTO public.audit_events (id, actor_type, actor_id, action, target_type, target_id, before_state, after_state,
+                                 metadata)
+SELECT gen_random_uuid(), 'admin_user', 'console-mcp-expiry', 'admin_console.mcp_connections.access_expired',
+       'mcp_connection', ended.id::text, jsonb_build_object('name', ended.name, 'read_only', false), '{"read_only": true}',
+       '{"actor_role": null, "full_access_hours": 12}'
+  FROM ended RETURNING target_id`;
+
+// Connections made over 30 days ago no longer sign in; this takes them off the AI clients page, each with its row in
+// the same statement.
+export const MCP_CONNECTION_EXPIRY_SQL = `WITH gone AS (
+  DELETE FROM public.mcp_connections WHERE created_at <= now() - interval '30 days'
+  RETURNING id, name, read_only, oauth_client_id)
+INSERT INTO public.audit_events (id, actor_type, actor_id, action, target_type, target_id, before_state, metadata)
+SELECT gen_random_uuid(), 'admin_user', 'console-mcp-expiry', 'admin_console.mcp_connections.expired', 'mcp_connection',
+       gone.id::text, jsonb_build_object('name', gone.name, 'read_only', gone.read_only, 'oauth_client_id',
+       gone.oauth_client_id), '{"actor_role": null, "connection_days": 30}'
+  FROM gone RETURNING target_id`;
+
+// Read after the expiry, not from its RETURNING: a request racing another's expiry of the same connection gets no row.
+export const MCP_READ_ONLY_SQL = `SELECT read_only FROM public.mcp_connections WHERE id = $1::uuid`;
+
+type SqlClient = { query(sql: string, values?: unknown[]): Promise<{ rows: Record<string, unknown>[] }> };
+type Secret = { id: string; createdAt: unknown; readOnly: boolean };
+type Store = { toAuthenticated(secret: Secret): Promise<{ readOnly: boolean } | null> };
+
+// Every sign-in of a client, a secret or an OAuth grant alike, passes here (the plugin's toAuthenticated).
+export function expireConnections(plugin: AdminForthMcpPlugin, sql: () => SqlClient): void {
+  const store = (plugin as unknown as { externalClients?: { authSecretStore?: Store } }).externalClients
+    ?.authSecretStore;
+  if (!store || typeof store.toAuthenticated !== "function") {
+    throw new Error("@adminforth/mcp has no auth secret store to expire: check src/mcp.ts against this release");
+  }
+  const toAuthenticated = store.toAuthenticated.bind(store);
+  store.toAuthenticated = async (secret) => {
+    const age = Date.now() - new Date(secret.createdAt as string).getTime();
+    if (!(age < MCP_EXPIRY.connectionDays * 86_400_000)) return null;
+    const signedIn = await toAuthenticated(secret);
+    if (!signedIn || secret.readOnly) return signedIn;
+    await sql().query(MCP_FULL_ACCESS_EXPIRY_SQL, [secret.id]);
+    const { rows } = await sql().query(MCP_READ_ONLY_SQL, [secret.id]);
+    return rows[0]?.read_only === false ? signedIn : { ...signedIn, readOnly: true };
+  };
+}
+
+// The AI clients page shows each connection as stored: expired ones are made so every ten minutes.
+export function startMcpExpiry(sql: () => SqlClient): void {
+  const expire = async () => {
+    try {
+      await sql().query(MCP_FULL_ACCESS_EXPIRY_SQL, [null]);
+      await sql().query(MCP_CONNECTION_EXPIRY_SQL);
+    } catch (error: unknown) {
+      console.error(`AI client connection expiry failed: ${reasonOf(error)}`);
+    }
+  };
+  void expire();
+  setInterval(expire, 10 * 60 * 1000).unref();
+}
+
 // A client's connection: the console's tools but those it closes, each call counted, then recorded before it runs.
 // Names and ids only: every console user may read the audit log, and a write's values can hold a password.
 export function clientFence(audit: () => ConsoleAuditSink, rate = new CallRate(MCP_LIMITS.callsPerMinute)): ToolFence {
@@ -179,7 +261,8 @@ export function clientFence(audit: () => ConsoleAuditSink, rate = new CallRate(M
       if (!rate.take(session.connection.id, Date.now())) {
         return refusal(`This connection made ${MCP_LIMITS.callsPerMinute} calls in the last minute: wait, then go on.`);
       }
-      // guardWithAudit logs why a row was not written; nothing runs unrecorded.
+      const consoleOnly = writes(tool) && CONSOLE_ONLY_RESOURCES.includes(String(args.resourceId));
+      // guardWithAudit logs why a row was not written; nothing runs unrecorded, and a refused write is kept too.
       const recorded = await guardWithAudit(audit(), {
         adminUser: session.adminUser as never,
         action: writes(tool) ? "mcp.write" : "mcp.read",
@@ -194,9 +277,11 @@ export function clientFence(audit: () => ConsoleAuditSink, rate = new CallRate(M
           record_id: safe(args.recordId ?? args.primaryKey),
           action_id: safe(args.actionId),
           record_count: Array.isArray(args.recordIds) ? args.recordIds.length : null,
+          ...(consoleOnly ? { refused: true } : {}),
         },
       });
-      return recorded.ok ? run() : refusal(recorded.error ?? AUDIT_UNWRITTEN);
+      if (!recorded.ok) return refusal(recorded.error ?? AUDIT_UNWRITTEN);
+      return consoleOnly ? refusal(CONSOLE_ONLY) : run();
     },
   };
 }

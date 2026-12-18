@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { isIP } from "node:net";
+import { BlockList, isIP } from "node:net";
+import { networkInterfaces } from "node:os";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { logSafe } from "./logSafe.js";
 
@@ -53,32 +54,68 @@ export const AUDIT_UNWRITTEN = "This change could not be recorded, so it was not
 /** Where a console write came from, kept on its audit row: audit_events.request_id, source_ip and user_agent. */
 export type AuditSource = { request_id: string; source_ip: string | null; user_agent: string | null };
 
-const sources = new AsyncLocalStorage<AuditSource>();
+// And whether the request's peer is a trusted proxy, whose forwarding headers the console believes.
+const sources = new AsyncLocalStorage<{ source: AuditSource; proxied: boolean }>();
 
-// The terminator's client-address header when the deployment names one (ADMINFORTH_CLIENT_IP_HEADER), else the peer;
-// the last entry of a list is the one the terminator added. Not an address (inet would refuse the row): none.
-export function sourceIpOf(req: Pick<IncomingMessage, "headers" | "socket">, clientIpHeader?: string): string | null {
-  const named = clientIpHeader ? req.headers[clientIpHeader.toLowerCase()] : undefined;
-  const raw = clientIpHeader ? (typeof named === "string" ? named.split(",").at(-1) : "") : req.socket?.remoteAddress;
-  const address = (raw ?? "").trim().replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/, "");
+const unmapped = (address: string | undefined) => (address ?? "").trim().replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/, "");
+
+/** The peers a client-address header is believed from: CONSOLE_TRUSTED_PROXIES, else loopback and the networks of the
+ * console's own interfaces, such as its compose network, which a terminator on the same host connects from. */
+export function trustedProxiesOf(
+  environment: Readonly<Record<string, string | undefined>>,
+  interfaces: ReturnType<typeof networkInterfaces> = networkInterfaces(),
+): BlockList {
+  const configured = environment.CONSOLE_TRUSTED_PROXIES?.trim();
+  const own = Object.values(interfaces).flatMap((entries) =>
+    (entries ?? []).flatMap((entry) => (entry.cidr && !entry.internal ? [entry.cidr] : [])),
+  );
+  const trusted = new BlockList();
+  for (const entry of configured ? configured.split(",") : ["127.0.0.0/8", "::1/128", ...own]) {
+    const [, address = "", bits] = /^([^/]+)(?:\/(\d{1,3}))?$/.exec(entry.trim()) ?? [];
+    const family = isIP(address);
+    const prefix = bits === undefined ? (family === 6 ? 128 : 32) : Number(bits);
+    if (family === 0 || prefix > (family === 6 ? 128 : 32)) {
+      throw new Error("CONSOLE_TRUSTED_PROXIES must list IP addresses or CIDR ranges, separated by commas.");
+    }
+    trusted.addSubnet(address, prefix, family === 6 ? "ipv6" : "ipv4");
+  }
+  return trusted;
+}
+
+const isProxy = (peer: string, trusted?: BlockList) =>
+  isIP(peer) !== 0 && trusted?.check(peer, isIP(peer) === 6 ? "ipv6" : "ipv4") === true;
+
+// The terminator's client-address header (ADMINFORTH_CLIENT_IP_HEADER) from a trusted proxy, else the peer; the last
+// entry of a list is the one the terminator added. Not an address (inet would refuse the row): none.
+export function sourceIpOf(
+  req: Pick<IncomingMessage, "headers" | "socket">,
+  clientIpHeader?: string,
+  trusted?: BlockList,
+): string | null {
+  const peer = unmapped(req.socket?.remoteAddress);
+  const named = clientIpHeader && isProxy(peer, trusted) ? req.headers[clientIpHeader.toLowerCase()] : peer;
+  const address = unmapped(typeof named === "string" ? named.split(",").at(-1) : "");
   return isIP(address) ? address : null;
 }
 
 /** Each request's source, read by every audit row written while it runs; its id goes back as X-Request-ID. */
-export function auditSources(clientIpHeader?: string) {
+export function auditSources(clientIpHeader?: string, trusted?: BlockList) {
   return (req: IncomingMessage, res: ServerResponse, next: () => void): void => {
     const source: AuditSource = {
       request_id: randomUUID(),
-      source_ip: sourceIpOf(req, clientIpHeader),
+      source_ip: sourceIpOf(req, clientIpHeader, trusted),
       user_agent: req.headers["user-agent"]?.slice(0, 512) || null,
     };
     res.setHeader("X-Request-ID", source.request_id);
-    sources.run(source, next);
+    sources.run({ source, proxied: isProxy(unmapped(req.socket?.remoteAddress), trusted) }, next);
   };
 }
 
 /** The running request's source; null at startup and in background work. */
-export const auditSource = (): AuditSource | null => sources.getStore() ?? null;
+export const auditSource = (): AuditSource | null => sources.getStore()?.source ?? null;
+
+/** Whether the running request came through a trusted proxy; false outside a request, a websocket's included. */
+export const throughTrustedProxy = (): boolean => sources.getStore()?.proxied ?? false;
 
 // No fallback to "system" or the service key: an unattributed row defeats the audit.
 export function actorOf(adminUser: ConsoleAuditEntry["adminUser"]): string {

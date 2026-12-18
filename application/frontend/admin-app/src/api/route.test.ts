@@ -202,14 +202,20 @@ test("a console write takes JSON from the console's own pages: a form, plain tex
   assert.deepEqual([ran, rows.length], [2, 2]);
   assert.equal((await fetch(`${base}/things`, { headers: { "sec-fetch-site": "cross-site" } })).status, 200);
 
-  // index.ts refuses them ahead of the JSON parser and every door.
+  // index.ts refuses them ahead of the JSON parser and every door, its own and AdminForth's.
   const index = readFileSync(new URL("../index.ts", import.meta.url), "utf8");
-  const start = index.slice(index.indexOf("async function startAdminApp"));
-  const mounted = start.indexOf("  sameOriginWrites(app);\n");
+  const start = index.indexOf("async function startAdminApp");
+  const routes = index.slice(index.indexOf("export function routeConsole"), start);
+  const mounted = routes.indexOf("  sameOriginWrites(app);\n");
   assert.ok(mounted > 0, "index.ts never mounts sameOriginWrites");
-  for (const later of ["parseJsonBodies(app);", "initConsoleApi(", "admin.express.serve(app);"]) {
-    assert.ok(start.indexOf(later) > mounted, `${later} comes before sameOriginWrites`);
+  for (const later of ["parseJsonBodies(app);", "initConsoleApi("]) {
+    assert.ok(routes.indexOf(later) > mounted, `${later} comes before sameOriginWrites`);
   }
+  const routed = index.indexOf("  routeConsole(app);\n", start);
+  assert.ok(
+    routed > start && index.indexOf("admin.express.serve(app);", start) > routed,
+    "AdminForth's routes come first",
+  );
 });
 
 // The console's request names where a change came from on its row, and the api's rows by the same id.
