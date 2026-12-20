@@ -198,7 +198,7 @@ func (w *Worker) readSweepSource(ctx context.Context, sweep dueSweep) (treasuryN
 				"or none at the confirmed block",
 			"next_step", "none if it clears; if it persists, look the address up on an explorer: a transaction you did "+
 				"not send is an incident, since the deposit key signed it "+
-				"(https://devforth.github.io/fiatless/operate/alerts/sweeps#depositsnotswept)")
+				"(https://fiatless.devforth.io/operate/alerts/sweeps#depositsnotswept)")
 		return treasuryNonce{}, false, w.store.holdQueuedSweep(ctx, sweep.WithdrawalID, w.retryDelay, sweepNonceHeldCode)
 	}
 	native, token, err := w.readSweepBalances(ctx, network, sweep)

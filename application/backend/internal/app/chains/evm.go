@@ -868,7 +868,7 @@ func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
 		}
 		return fmt.Errorf("derive %s main wallet: %w: %s is not a valid seed phrase; restore %s and recreate the api "+
 			"with the new environment; "+
-			"see https://devforth.github.io/fiatless/operate/install/launch-checklist#seeds-and-keys", spec.name, err, spec.seed.setting, reviewed)
+			"see https://fiatless.devforth.io/operate/install/launch-checklist#seeds-and-keys", spec.name, err, spec.seed.setting, reviewed)
 	}
 	err = admitBuiltinEVMSignerBinding(d.Context, d.DB, spec.blockchainID, spec.signerProfile,
 		mainWallet.GetAddress().String(), generator.GetDerivationPath(utils.EthereumCoinType, 0, 0, 0))

@@ -102,7 +102,7 @@ func (i *Ingester) RunOnce(ctx context.Context) (IngestResult, error) {
 }
 
 // The docs section a cut run names.
-const runCutDoc = "https://devforth.github.io/fiatless/operate/alerts/lanes#a-bitcoin-utxo-ingestion-run-cut-by-its-deadline"
+const runCutDoc = "https://fiatless.devforth.io/operate/alerts/lanes#a-bitcoin-utxo-ingestion-run-cut-by-its-deadline"
 
 // Past this with no committed run, whatever holds the cursor is no run of ours, and a cut fails the cycle again.
 const cursorHeldGrace = 5 * time.Minute

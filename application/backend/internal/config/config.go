@@ -330,7 +330,7 @@ func refuseReferencePlaceholders(environ []string) error {
 	return fmt.Errorf("no process starts while a setting still holds production.env.reference's %s placeholder: %s; "+
 		"set each to your own value, or empty the settings of a network you do not run, and recreate the api with "+
 		"the new environment "+
-		"(https://devforth.github.io/fiatless/operate/install/configuration#placeholders)", referencePlaceholder, strings.Join(held, ", "))
+		"(https://fiatless.devforth.io/operate/install/configuration#placeholders)", referencePlaceholder, strings.Join(held, ", "))
 }
 
 // An unknown MODE must never fall back to testnet behaviour.

@@ -26,7 +26,7 @@ test("Payouts offers New payout only when the console's key may create payouts, 
   assert.ok(!newPayout(cannot), "New payout for a key that cannot create payouts");
   assert.ok(cannot.text().includes(LINE));
   const docs = cannot.findAll("a").find((link) => link.text() === "The console's key");
-  assert.equal(docs?.attributes("href"), "https://devforth.github.io/fiatless/operate/run/access#console-key");
+  assert.equal(docs?.attributes("href"), "https://fiatless.devforth.io/operate/run/access#console-key");
   cannot.unmount();
 
   // A read that fails leaves New payout: the create's own 403 still says why.

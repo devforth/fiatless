@@ -164,7 +164,7 @@ test("a payout handed back with its attempt refunded reads as waiting, never as 
     assert.equal(view.reason, reason, code);
     assert.match(view.why, /No attempt was spent and nothing was charged\./, code);
     // It names its alert section on the docs site, as readModes.test.ts opens its link.
-    const section = /https:\/\/devforth\.github\.io\/fiatless\/(operate\/alerts\/[a-z]+)#([a-z]+)\)/.exec(view.why);
+    const section = /https:\/\/fiatless\.devforth\.io\/(operate\/alerts\/[a-z]+)#([a-z]+)\)/.exec(view.why);
     assert.ok(section, `${code}: no docs section named`);
     const page = readFileSync(new URL(`../../../docs-site/${section[1]}.md`, import.meta.url), "utf8");
     assert.match(

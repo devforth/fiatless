@@ -99,7 +99,7 @@ func TestAPlanThatRefusesABlocksInfosForTheirCostStartsTronCheap(t *testing.T) {
 		t.Fatalf("stored modes = %+v", rows)
 	}
 	requireGaps(t, chain, "Tron reads in cheap mode: the node's plan allows 300 credits a second")
-	requireGaps(t, chain, "https://devforth.github.io/fiatless/operate/connect/tron#small-plans")
+	requireGaps(t, chain, "https://fiatless.devforth.io/operate/connect/tron#small-plans")
 	requireTask(t, taskNames(chain), "tron-read-mode-")
 }
 

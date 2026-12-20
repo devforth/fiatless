@@ -1,7 +1,8 @@
 name: Docs
 
-# Publishes the docs site to GitHub Pages (https://devforth.github.io/fiatless/). Pages must be on with
-# "GitHub Actions" as its source; a private repository skips this workflow.
+# Publishes the docs site to GitHub Pages (https://fiatless.devforth.io/). Pages must be on with
+# "GitHub Actions" as its source and fiatless.devforth.io as its custom domain; a private
+# repository skips this workflow.
 on:
   push:
     branches: [main]
@@ -43,7 +44,7 @@ jobs:
         run: npm run build
         env:
           NODE_ENV: production
-          DOCS_BASE: /fiatless/
+          DOCS_BASE: /
 
       - name: Upload the site
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0

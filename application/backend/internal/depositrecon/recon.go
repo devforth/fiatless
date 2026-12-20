@@ -87,7 +87,7 @@ func Task(db *gorm.DB, networkID uuid.UUID, read Reader) tasks.Task {
 }
 
 // The docs section a cut pass names.
-const raiseCutDoc = "https://devforth.github.io/fiatless/operate/alerts/deposits#unrequestedarrivalsopen"
+const raiseCutDoc = "https://fiatless.devforth.io/operate/alerts/deposits#unrequestedarrivalsopen"
 
 // Raises every unrequested arrival left without an incident, then reads the wallets due, records each reading against
 // the one before it, and compares every pair the scanner covers.

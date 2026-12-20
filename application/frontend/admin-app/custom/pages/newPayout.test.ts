@@ -67,7 +67,7 @@ test("a console whose key cannot create payouts shows that line and no form, and
   assert.ok(page.text().includes(LINE));
   assert.equal(page.find("#payout-amount").exists(), false, "the form shows for a key that cannot create payouts");
   const docs = page.findAll("a").find((link) => link.text() === "The console's key");
-  assert.equal(docs?.attributes("href"), "https://devforth.github.io/fiatless/operate/run/access#console-key");
+  assert.equal(docs?.attributes("href"), "https://fiatless.devforth.io/operate/run/access#console-key");
   assert.deepEqual(
     sent.map((request) => request.route),
     ["GET /withdrawals/access"],

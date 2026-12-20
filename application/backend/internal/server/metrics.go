@@ -331,7 +331,7 @@ func (c *metricsCollector) collect(ctx context.Context) ([]metricsSample, error)
 	}
 	samples = append(samples, metricsSample{
 		name: "fiatless_chain_sync_checkpoints_halted", kind: "gauge", value: halted,
-		help: "Scanner streams frozen by a halt; each one needs https://devforth.github.io/fiatless/operate/incidents/halted-scanner.",
+		help: "Scanner streams frozen by a halt; each one needs https://fiatless.devforth.io/operate/incidents/halted-scanner.",
 	})
 
 	var recovery float64

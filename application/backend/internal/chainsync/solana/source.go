@@ -578,7 +578,7 @@ func (s *RPCSource) recoverRead(
 			}
 			err = settled{&scan.ReadFailure{Reason: TransactionUnreadable, Err: fmt.Errorf(
 				"Solana slot %d block %s transaction %d: reading it panicked: %v (see "+
-					"https://devforth.github.io/fiatless/operate/incidents/halted-scanner#a-solana-transaction-the-scanner-cannot-read)",
+					"https://fiatless.devforth.io/operate/incidents/halted-scanner#a-solana-transaction-the-scanner-cannot-read)",
 				at.position, at.blockhash, index, recovered)}}
 		}
 	}()
@@ -627,7 +627,7 @@ func (s *RPCSource) decodeTransaction(raw json.RawMessage, at blockRef, index in
 		}
 		return Observation{}, false, settled{&scan.ReadFailure{Reason: TransactionUnreadable,
 			Err: fmt.Errorf("Solana slot %d block %s transaction %d %s: %w (see "+
-				"https://devforth.github.io/fiatless/operate/incidents/halted-scanner#a-solana-transaction-the-scanner-cannot-read)",
+				"https://fiatless.devforth.io/operate/incidents/halted-scanner#a-solana-transaction-the-scanner-cannot-read)",
 				at.position, at.blockhash, index,
 				signatureOrNone(signature), err)}}
 	}
@@ -812,7 +812,7 @@ func (s *RPCSource) unavailable(ctx context.Context, position uint64, err error)
 			"Solana node lists slot %d as the next block after slot %d, but block %d names slot %d as its "+
 				"parent: the node does not hold every block from slot %d on (it was pruned, or restarted from a "+
 				"snapshot), so the scanner waits on slot %d; if this lasts, point SOLANA_NODE_URL at a node that "+
-				"keeps them (https://devforth.github.io/fiatless/operate/alerts/scanners#scannerbehindhead)",
+				"keeps them (https://fiatless.devforth.io/operate/alerts/scanners#scannerbehindhead)",
 			next, position, next, later.ParentSlot, position, position))}
 	}
 	return fmt.Errorf("%w: slot %d", ErrSlotSkipped, position)
@@ -887,7 +887,7 @@ func HeightFollowsParent(parent json.RawMessage, child scan.BlockHeader) error {
 		"read Solana slot %d: the node gives block %s height %s, but its parent %s is at height %d and each "+
 			"produced block adds exactly one, so the node or a proxy in front of it is broken; the scanner reads the "+
 			"slot again every cycle; point SOLANA_NODE_URL at another node "+
-			"(https://devforth.github.io/fiatless/operate/alerts/scanners#scannerbehindhead)", child.Position, child.Hash, given, child.ParentHash,
+			"(https://fiatless.devforth.io/operate/alerts/scanners#scannerbehindhead)", child.Position, child.Hash, given, child.ParentHash,
 		*stored.Height)}
 }
 

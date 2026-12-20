@@ -263,7 +263,7 @@ func (s *Scanner[O]) decodeBlock(ctx context.Context, position uint64, budget in
 				return &ReadFailure{Reason: s.config.ForegroundRefusal, Err: fmt.Errorf("block %d holds more than %d "+
 					"transactions and effects, more than any valid block of its network does, so its node or a proxy in "+
 					"front of it is broken; the scanner reads the block again every cycle and never skips it "+
-					"(https://devforth.github.io/fiatless/operate/alerts/scanners#scannerbehindhead)", position, budget)}
+					"(https://fiatless.devforth.io/operate/alerts/scanners#scannerbehindhead)", position, budget)}
 			}
 			return errOverPrefetchBudget
 		}

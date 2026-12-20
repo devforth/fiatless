@@ -127,7 +127,7 @@ func (s *Store) namePayoutSendHold(ctx context.Context) {
 		return
 	}
 	applog.L().Info("a payout waits for an operator's hold on payout sends; switching Hold sends off on the "+
-		"console's Payouts page ends it (https://devforth.github.io/fiatless/operate/run/backups-and-recovery#holding-payout-sends-for-a-planned-backup)",
+		"console's Payouts page ends it (https://fiatless.devforth.io/operate/run/backups-and-recovery#holding-payout-sends-for-a-planned-backup)",
 		"lane", "evm")
 }
 

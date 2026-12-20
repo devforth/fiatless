@@ -139,13 +139,13 @@ func logSequenceHold(withdrawalID uuid.UUID) {
 		"code", sequenceUsedUnseenCode, "next_step", "find that account's transaction at that sequence on an explorer "+
 			"and close the withdrawal's case with Resolve in the console's Cases once it is not this one's; "+
 			"if it is, leave the case open: the node dropped it from its ledger "+
-			"(https://devforth.github.io/fiatless/operate/alerts/payouts#outboundreconciliationneedsanoperator)")
+			"(https://fiatless.devforth.io/operate/alerts/payouts#outboundreconciliationneedsanoperator)")
 }
 
 func logScannerWait(networkIDs []uuid.UUID, err error) {
 	applog.L().Warn("an XRPL payout waits, uncharged, for the scanner to read up to its node's validated ledger",
 		"network_ids", networkIDs, "error", err,
-		"next_step", "it goes out once the scanner catches up (https://devforth.github.io/fiatless/operate/alerts/scanners#scannerbehindhead); "+
+		"next_step", "it goes out once the scanner catches up (https://fiatless.devforth.io/operate/alerts/scanners#scannerbehindhead); "+
 			"if the scanner is at the network's head, XRPL_NODE_URL serves a ledger the network does not have: "+
 			"point it at a node you trust")
 }
@@ -160,7 +160,7 @@ func (w *Worker) waitOutFeeFloor(ctx context.Context, floor uint64) error {
 			"uncharged", "network_ids", w.config.NetworkIDs, "fee_drops", w.config.FeeDrops, "floor_drops", floor,
 			"next_step", "they go out once the network's load falls; to send meanwhile, raise XRPL_OUTBOUND_FEE_DROPS "+
 				"to at least the floor and recreate the api with the new environment "+
-				"(https://devforth.github.io/fiatless/operate/alerts/payouts#withdrawalsnotleavingthequeue)")
+				"(https://fiatless.devforth.io/operate/alerts/payouts#withdrawalsnotleavingthequeue)")
 	}
 	return nil
 }

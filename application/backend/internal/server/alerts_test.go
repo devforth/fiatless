@@ -22,7 +22,7 @@ import (
 const (
 	alertRulesPath = "../../../deploy/alert-rules.yml"
 	// The docs site, as an annotation or a runtime text cites it, and its pages in this repository.
-	docsSiteURL   = "https://devforth.github.io/fiatless/"
+	docsSiteURL   = "https://fiatless.devforth.io/"
 	docsSitePages = "../../../frontend/docs-site"
 )
 

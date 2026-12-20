@@ -191,7 +191,7 @@ func ResolvePaymentArrivals(
 			return &UnrequestedArrivalRefusal{Code: ArrivalsExceedConsole, Message: fmt.Sprintf(
 				"accepting names the %d arrivals at these %d addresses, more than the console names in one decision "+
 					"(%d); nothing changed: keep the incidents open for the engineers "+
-					"(https://devforth.github.io/fiatless/operate/alerts/deposits#unrequestedarrivalsopen)",
+					"(https://fiatless.devforth.io/operate/alerts/deposits#unrequestedarrivalsopen)",
 				arrivals, len(incidents), bound)}
 		}
 		wallets := make([]uuid.UUID, len(incidents))
@@ -317,7 +317,7 @@ func ResolvePaymentArrivals(
 		return ResolvedPaymentArrivals{}, false, &UnrequestedArrivalRefusal{Code: ArrivalsExceedLockTable,
 			Message: fmt.Sprintf("deciding these %d incidents ran out of the database's lock table, which every "+
 				"session shares: find who holds the locks and raise max_locks_per_transaction "+
-				"(https://devforth.github.io/fiatless/operate/troubleshooting#out-of-shared-memory), then decide again; "+
+				"(https://fiatless.devforth.io/operate/troubleshooting#out-of-shared-memory), then decide again; "+
 				"nothing changed", request.ExpectedIncidents)}
 	}
 	if err != nil {

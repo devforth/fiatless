@@ -443,7 +443,7 @@ func TestBuiltinSignerBindingRejectsCustodyDrift(t *testing.T) {
 				t.Fatalf("%s: %v, want a halt bound %q derived %q", test.name, err, binding.MainAddress, address)
 			}
 			for _, text := range []string{strings.ReplaceAll(test.names, derived, address),
-				"https://devforth.github.io/fiatless/operate/install/launch-checklist#bind-treasuries"} {
+				"https://fiatless.devforth.io/operate/install/launch-checklist#bind-treasuries"} {
 				if !strings.Contains(err.Error(), text) {
 					t.Fatalf("refusal %q does not say %q", err, text)
 				}
@@ -506,7 +506,7 @@ func TestAPostLaunchSecretMistakeNamesItsSettingAndTheBoundTreasury(t *testing.T
 			`main address "` + bound + `" != derived "` + derived + `"`,
 			"from ETHEREUM_WALLET_MNEMONIC and ETHEREUM_WALLET_PASSPHRASE",
 			"recreate the api with the seed and passphrase that derive it",
-			"https://devforth.github.io/fiatless/operate/install/launch-checklist#bind-treasuries",
+			"https://fiatless.devforth.io/operate/install/launch-checklist#bind-treasuries",
 		}},
 		"a misspelled word": {misspelled, reviewed, []string{
 			"ETHEREUM_WALLET_MNEMONIC is not a BIP39 seed phrase", "check the value in your secret manager",
@@ -656,7 +656,7 @@ func TestDynamicSignerBindingsAreAtomicAndRejectWalletNamespaceDrift(t *testing.
 		`derived under main address "0x9999999999999999999999999999999999999999"`,
 		`signer profile "evm-hot-b" derives "0x4444444444444444444444444444444444444444"`,
 		"recreate the api with the seed and passphrase that derive the stored one",
-		"https://devforth.github.io/fiatless/operate/install/launch-checklist#bind-treasuries",
+		"https://fiatless.devforth.io/operate/install/launch-checklist#bind-treasuries",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("refusal %q does not say %q", err, want)

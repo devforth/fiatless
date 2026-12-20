@@ -32,7 +32,7 @@ test("a network on a small node plan reads as one plain warning that links the d
 
 // The link opens the Tron Connect page's section on the two modes (clean URLs).
 test("the warning's link opens the docs section on small plans", () => {
-  const match = /^https:\/\/devforth\.github\.io\/fiatless\/([a-z/-]+)#([a-z-]+)$/.exec(PLAN_MODES_DOC);
+  const match = /^https:\/\/fiatless\.devforth\.io\/([a-z/-]+)#([a-z-]+)$/.exec(PLAN_MODES_DOC);
   assert.ok(match, PLAN_MODES_DOC);
   const page = readFileSync(new URL(`../../../docs-site/${match[1]}.md`, import.meta.url), "utf8");
   assert.match(page, new RegExp(`^## .+ \\{#${match[2]}\\}$`, "m"), `no ${match[1]}.md heading has the id ${match[2]}`);

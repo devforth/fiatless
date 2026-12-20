@@ -23,7 +23,7 @@ import (
 const (
 	tronHTTPSetting = "TRON_NODE_HTTP_URL"
 	// The docs site's section on the two modes, which /readyz and the console point at.
-	tronPlansDoc = "https://devforth.github.io/fiatless/operate/connect/tron#small-plans"
+	tronPlansDoc = "https://fiatless.devforth.io/operate/connect/tron#small-plans"
 	// How often a replica reads the stored mode and a console door's request to check the plan.
 	tronPlanPoll = 15 * time.Second
 )

@@ -246,7 +246,7 @@ func (c *tronChain) Provision(ctx context.Context) error {
 		if errors.Is(err, provisioning.ErrSignerBindingMismatch) {
 			return fmt.Errorf("provision canonical Tron runtime from TRON_WALLET_MNEMONIC and TRON_WALLET_PASSPHRASE: "+
 				"%w; recreate the api with the seed and passphrase that derive the stored one; see "+
-				"https://devforth.github.io/fiatless/operate/install/launch-checklist#bind-treasuries", err)
+				"https://fiatless.devforth.io/operate/install/launch-checklist#bind-treasuries", err)
 		}
 		if errors.Is(err, tronruntime.ErrNetworkMismatch) {
 			return fmt.Errorf("the node at TRON_NODE_ADDRESS is on another network: %w; point TRON_NODE_ADDRESS at "+
