@@ -2,6 +2,7 @@ package scan
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"math"
@@ -28,6 +29,8 @@ const (
 	retentionMargin = 30 * time.Second
 	retentionBatch  = 5000
 	retentionPause  = 100 * time.Millisecond
+	// Batches of the kept blocks a run reads again: a block whose row went away goes within a round of them.
+	retentionSweep = 20
 )
 
 // Twice the deepest rewind the scanner follows plus the confirmations its policy counts: a rewind right after a
@@ -46,7 +49,7 @@ var namedByHash = []struct{ table, position, hash string }{
 
 // Deletes a network's blocks below its window that no stored row names, oldest first and a batch at a time. The
 // window's blocks, those from the safe and finalized tags up, and the network's oldest block (nodeLostTheChain's
-// witness) stay.
+// witness) stay. Each run goes on from where the last stopped (chain_blocks_retention_cursors).
 type Retention struct {
 	db            *gorm.DB
 	blockchainID  uuid.UUID
@@ -54,11 +57,12 @@ type Retention struct {
 	maxReorgDepth uint64
 	batch         int
 	pause         time.Duration
+	sweep         int
 }
 
 func NewRetention(db *gorm.DB, blockchainID uuid.UUID, stream string, maxReorgDepth uint64) *Retention {
 	return &Retention{db: db, blockchainID: blockchainID, stream: stream, maxReorgDepth: maxReorgDepth,
-		batch: retentionBatch, pause: retentionPause}
+		batch: retentionBatch, pause: retentionPause, sweep: retentionSweep}
 }
 
 type Pruned struct {
@@ -66,7 +70,7 @@ type Pruned struct {
 	// The lowest position kept whole; zero while the network holds no more than its window.
 	Floor   int64
 	Deleted int64
-	// Blocks below the floor a stored row names, as far as the run read.
+	// Blocks the prune read and kept because a stored row named them, as it last counted them.
 	Referenced int64
 	Held       int64
 	// The run stopped short of the floor; the next one goes on at once.
@@ -132,6 +136,11 @@ func (r *Retention) Prune(ctx context.Context) (Pruned, error) {
 		r.blockchainID, state.NextPosition, pruned.Window-1, r.blockchainID).Scan(&bounds).Error; err != nil {
 		return Pruned{}, fmt.Errorf("find the network's window: %w", err)
 	}
+	// -1: the network holds no canonical block.
+	oldest := int64(-1)
+	if bounds.Oldest != nil {
+		oldest = *bounds.Oldest
+	}
 	if bounds.Floor != nil && bounds.Oldest != nil {
 		pruned.Floor = *bounds.Floor
 		for _, tag := range []*int64{state.Safe, state.Finalized} {
@@ -139,80 +148,157 @@ func (r *Retention) Prune(ctx context.Context) (Pruned, error) {
 				pruned.Floor = min(pruned.Floor, *tag)
 			}
 		}
-		if err := r.deleteBelow(ctx, *bounds.Oldest, &pruned); err != nil {
+		// The lowest key is computed here: PostgreSQL types a parameter plus one as an integer.
+		args := []any{sql.Named("network", r.blockchainID), sql.Named("oldest", oldest), sql.Named("lowest", oldest+1),
+			sql.Named("limit", r.batch), sql.Named("floor", pruned.Floor)}
+		if err := r.deleteBelow(ctx, args, &pruned); err != nil {
 			return pruned, err
 		}
 	}
-	if err := r.db.WithContext(ctx).Raw(`
-		SELECT count(*) FROM chain_blocks WHERE blockchain_id = ? AND block_hash IS NOT NULL`, r.blockchainID).
-		Scan(&pruned.Held).Error; err != nil {
+	if err := r.count(ctx, oldest, &pruned); err != nil {
 		return pruned, fmt.Errorf("count the network's blocks: %w", err)
 	}
 	retained.Store(r.blockchainID, RetainedBlocks{Window: pruned.Window, Held: pruned.Held, Referenced: pruned.Referenced})
 	return pruned, nil
 }
 
-// By (position, block_hash), uq_chain_blocks_hashed_identity's order, from just above the oldest block to the floor.
-func (r *Retention) deleteBelow(ctx context.Context, oldest int64, pruned *Pruned) error {
+// The blocks the prune read and kept, those after where it stopped and the oldest, in one snapshot. The key is bound:
+// read from the row inside the count, it planned as a third of the network, a seq scan on fresh statistics.
+func (r *Retention) count(ctx context.Context, oldest int64, pruned *Pruned) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var stored struct {
+			Kept     int64  `gorm:"column:kept"`
+			Position int64  `gorm:"column:examined_position"`
+			Hash     string `gorm:"column:examined_hash"`
+		}
+		if err := tx.Raw(`SELECT kept, examined_position, examined_hash FROM chain_blocks_retention_cursors
+			WHERE blockchain_id = ?`, r.blockchainID).Scan(&stored).Error; err != nil {
+			return err
+		}
+		// Nothing read above the oldest block: every block above it comes after the key.
+		if stored.Position <= oldest {
+			stored.Position, stored.Hash = oldest+1, ""
+		}
+		var unread int64
+		if err := tx.Raw(retentionUnread, sql.Named("network", r.blockchainID), sql.Named("position", stored.Position),
+			sql.Named("hash", stored.Hash), sql.Named("oldest", oldest)).Scan(&unread).Error; err != nil {
+			return err
+		}
+		pruned.Referenced, pruned.Held = stored.Kept, stored.Kept+unread
+		return nil
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+}
+
+const retentionUnread = `
+	SELECT (SELECT count(*) FROM chain_blocks AS block
+	         WHERE block.blockchain_id = @network AND block.block_hash IS NOT NULL
+	           AND (block.position, block.block_hash) > (@position, @hash))
+	     + (SELECT count(*) FROM chain_blocks AS block
+	         WHERE block.blockchain_id = @network AND block.block_hash IS NOT NULL AND block.position <= @oldest)`
+
+// The blocks that crossed the floor since the last run, then a slice of those it kept, read again from where the last
+// slice stopped, so a block whose row went away, or that a page held, goes within a round.
+func (r *Retention) deleteBelow(ctx context.Context, args []any, pruned *Pruned) error {
 	keep, err := r.keepArms(ctx)
 	if err != nil {
 		return err
 	}
-	statement := `
-		WITH candidate AS (
-		    SELECT id, position, block_hash FROM chain_blocks
-		     WHERE blockchain_id = ? AND block_hash IS NOT NULL AND position > ? AND position < ?
-		       AND (position, block_hash) > (?, ?)
-		     ORDER BY position, block_hash
-		     LIMIT ?
-		       FOR UPDATE SKIP LOCKED
-		), gone AS (
-		    -- By id, so the batch is found by index whatever the planner thinks of the table's size.
-		    DELETE FROM chain_blocks AS block
-		     WHERE block.id = ANY (ARRAY(SELECT id FROM candidate)) AND ` + strings.Join(keep, " AND ") + `
-		    RETURNING block.id
-		), last AS (
-		    SELECT position, block_hash FROM candidate ORDER BY position DESC, block_hash DESC LIMIT 1
-		)
-		SELECT (SELECT count(*) FROM candidate) AS scanned, (SELECT count(*) FROM gone) AS deleted,
-		       COALESCE((SELECT position FROM last), 0) AS position, COALESCE((SELECT block_hash FROM last), '') AS block_hash`
-	position, hash := oldest, ""
-	for {
+	if err := r.db.WithContext(ctx).Exec(`INSERT INTO chain_blocks_retention_cursors (blockchain_id) VALUES (?)
+		ON CONFLICT (blockchain_id) DO NOTHING`, r.blockchainID).Error; err != nil {
+		return fmt.Errorf("keep where the network's prune stops: %w", err)
+	}
+	cut, err := r.pass(ctx, batchStatement(false, keep), args, 0, pruned)
+	if err != nil {
+		return err
+	}
+	pruned.More = cut
+	_, err = r.pass(ctx, batchStatement(true, keep), args, r.sweep, pruned)
+	return err
+}
+
+// Batches until one comes back short, most of them (0: no limit), or the run's margin; true when time cut it short.
+func (r *Retention) pass(ctx context.Context, statement string, args []any, most int, pruned *Pruned) (bool, error) {
+	for batches := 0; most == 0 || batches < most; batches++ {
+		if batches > 0 {
+			select {
+			case <-ctx.Done():
+				return true, nil
+			case <-time.After(r.pause):
+			}
+		}
 		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < retentionMargin {
-			pruned.More = true
-			return nil
+			return true, nil
 		}
-		var batch struct {
-			Scanned, Deleted int64
-			Position         int64  `gorm:"column:position"`
-			Hash             string `gorm:"column:block_hash"`
-		}
-		run := func() error {
-			return r.db.WithContext(ctx).Raw(statement, r.blockchainID, oldest, pruned.Floor, position, hash,
-				r.batch).Scan(&batch).Error
-		}
+		var batch struct{ Scanned, Deleted int64 }
+		run := func() error { return r.db.WithContext(ctx).Raw(statement, args...).Scan(&batch).Error }
 		err := run()
 		var database *pgconn.PgError
-		// A row that named a candidate after this batch read its keys: the next read sees it and keeps the block.
-		if errors.As(err, &database) && database.Code == "23503" {
+		// A row that named a candidate after this batch read its keys, refused by a NO ACTION (23503) or RESTRICT
+		// (23001) key: the next read sees it and keeps the block.
+		if errors.As(err, &database) && (database.Code == "23503" || database.Code == "23001") {
 			err = run()
 		}
 		if err != nil {
-			return fmt.Errorf("delete the network's blocks below position %d: %w", pruned.Floor, err)
+			return false, fmt.Errorf("delete the network's blocks below position %d: %w", pruned.Floor, err)
 		}
 		pruned.Deleted += batch.Deleted
-		pruned.Referenced += batch.Scanned - batch.Deleted
 		if batch.Scanned < int64(r.batch) {
-			return nil
-		}
-		position, hash = batch.Position, batch.Hash
-		select {
-		case <-ctx.Done():
-			pruned.More = true
-			return nil
-		case <-time.After(r.pause):
+			return false, nil
 		}
 	}
+	return false, nil
+}
+
+// One batch by (position, block_hash), uq_chain_blocks_hashed_identity's order, after the network's stored key. The
+// row comparison alone bounds the scan from below: beside a scalar bound the scan seeks on that and filters this, so
+// each batch would read again from the oldest block. The network's row is locked first: two replicas take turns.
+func batchStatement(sweep bool, keep []string) string {
+	key, upper, floor := "examined", "AND block.position < @floor", ""
+	moved := `examined_position = last.position, examined_hash = last.block_hash,
+	           kept = retention.kept + counted.scanned - counted.deleted
+	      FROM counted JOIN last ON true`
+	if sweep {
+		// Up to where the frontier stopped, deleting only below the floor: a tag bound lower since keeps its blocks.
+		key, floor = "swept", "block.position < @floor AND "
+		upper = `AND (block.position, block.block_hash) <= ((SELECT examined_position FROM state),
+	                                                         (SELECT examined_hash FROM state))`
+		// A short batch ends the round: the next starts at the oldest block, and kept takes the round's count.
+		moved = `swept_position = CASE WHEN counted.scanned < @limit THEN 0 ELSE last.position END,
+	           swept_hash = CASE WHEN counted.scanned < @limit THEN '' ELSE last.block_hash END,
+	           sweep_kept = CASE WHEN counted.scanned < @limit THEN 0
+	                             ELSE retention.sweep_kept + counted.scanned - counted.deleted END,
+	           kept = CASE WHEN counted.scanned < @limit THEN retention.sweep_kept + counted.scanned - counted.deleted
+	                       ELSE retention.kept END
+	      FROM counted LEFT JOIN last ON true`
+	}
+	return `
+	WITH state AS (
+	    SELECT CASE WHEN ` + key + `_position > @oldest THEN ` + key + `_position ELSE @lowest END AS position,
+	           CASE WHEN ` + key + `_position > @oldest THEN ` + key + `_hash ELSE '' END AS block_hash,
+	           examined_position, examined_hash
+	      FROM chain_blocks_retention_cursors WHERE blockchain_id = @network FOR UPDATE
+	), candidate AS (
+	    SELECT block.id, block.position, block.block_hash FROM chain_blocks AS block
+	     WHERE block.blockchain_id = @network AND block.block_hash IS NOT NULL
+	       AND (block.position, block.block_hash) > ((SELECT position FROM state), (SELECT block_hash FROM state))
+	       ` + upper + `
+	     ORDER BY block.position, block.block_hash
+	     LIMIT @limit
+	       FOR UPDATE OF block SKIP LOCKED
+	), gone AS (
+	    -- By id, so the batch is found by index whatever the planner thinks of the table's size.
+	    DELETE FROM chain_blocks AS block
+	     WHERE block.id = ANY (ARRAY(SELECT id FROM candidate)) AND ` + floor + strings.Join(keep, " AND ") + `
+	    RETURNING block.id
+	), last AS (
+	    SELECT position, block_hash FROM candidate ORDER BY position DESC, block_hash DESC LIMIT 1
+	), counted AS (
+	    SELECT (SELECT count(*) FROM candidate) AS scanned, (SELECT count(*) FROM gone) AS deleted
+	), moved AS (
+	    UPDATE chain_blocks_retention_cursors AS retention SET ` + moved + `
+	     WHERE retention.blockchain_id = @network
+	)
+	SELECT scanned, deleted FROM counted`
 }
 
 // One NOT EXISTS per foreign key to chain_blocks, read from the catalog each run, so a table a later migration adds

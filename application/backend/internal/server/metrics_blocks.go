@@ -14,8 +14,8 @@ func collectRetainedBlocks() []metricsSample {
 				"older ones a stored row names.",
 		}, metricsSample{
 			name: "fiatless_chain_blocks_referenced", kind: "gauge", value: float64(blocks.Referenced), labels: label(),
-			help: "Blocks below the network's window kept because a stored row names them, as far as the last " +
-				"prune read.",
+			help: "Blocks below the network's window kept because a stored row names them, as the prune last " +
+				"counted them.",
 		}, metricsSample{
 			name: "fiatless_chain_blocks_window", kind: "gauge", value: float64(blocks.Window), labels: label(),
 			help: "The newest blocks the network keeps whatever names them: twice its deepest rewind plus its " +

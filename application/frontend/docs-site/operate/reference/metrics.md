@@ -11,7 +11,7 @@ Every metric the api exports at `GET /api/v1/admin/metrics`, with its type, its 
 | `fiatless_bitcoin_sweep_runs` | gauge | `status` | Bitcoin consolidation runs by status; withdrawals spend the treasury, so a stalled run blocks payouts. |
 | `fiatless_build_info` | gauge | `commit`, `version` | Always 1; its labels name the release and the commit this replica runs. |
 | `fiatless_chain_blocks` | gauge | `network`, `network_id` | Blocks the network holds: its window, the blocks from its safe and finalized tags up, and the older ones a stored row names. |
-| `fiatless_chain_blocks_referenced` | gauge | `network`, `network_id` | Blocks below the network's window kept because a stored row names them, as far as the last prune read. |
+| `fiatless_chain_blocks_referenced` | gauge | `network`, `network_id` | Blocks below the network's window kept because a stored row names them, as the prune last counted them. |
 | `fiatless_chain_blocks_window` | gauge | `network`, `network_id` | The newest blocks the network keeps whatever names them: twice its deepest rewind plus its confirmations, at least 256. |
 | `fiatless_chain_sync_checkpoint_age_seconds` | gauge | `network`, `network_id`, `stream` | Seconds since a scanner stream last completed a step against its node; a step at the head with no new block counts. |
 | `fiatless_chain_sync_checkpoint_position` | gauge | `network`, `network_id`, `stream` | Next block position each scanner stream will read. |

@@ -214,7 +214,9 @@ The scanner stores every block it reads, and keeps it only while something may n
 - each older block a stored transaction, event, coin, payout proof or balance reading names.
 
 A task per network deletes the other blocks every 10 minutes, 5,000 a statement with a pause between, so the first
-run on a database that kept every block holds no long lock. Nothing is deleted while a recovery hold is open.
+run on a database that kept every block holds no long lock. Each run goes on from where the last one stopped and reads
+again 100,000 of the blocks it kept, so one that nothing names any more goes within about 1 h 40 min per million kept
+blocks. Nothing is deleted while a recovery hold is open.
 `fiatless_chain_blocks`, `fiatless_chain_blocks_referenced` and `fiatless_chain_blocks_window` show what each network
 holds. PostgreSQL reuses the space the deleted blocks leave; `VACUUM (FULL) chain_blocks` in a maintenance window gives
 it back to the disk, and locks the table while it runs.

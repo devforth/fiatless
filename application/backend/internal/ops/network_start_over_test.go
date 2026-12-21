@@ -120,6 +120,9 @@ func seedStartOverNetwork(t *testing.T, db *gorm.DB) startOverNetwork {
 		INSERT INTO deposit_balance_readings (deposit_wallet_id, chain_asset_id, blockchain_id, from_position, to_position,
 			block_hash, balance, read_at)
 		VALUES (?, ?, ?, 5, 5, ?, 5, now())`, n.deposit, asset, id, hash(5))
+	// Where the block prune stopped goes with the blocks: the next prune walks from the oldest again.
+	exec(`INSERT INTO chain_blocks_retention_cursors (blockchain_id, examined_position, examined_hash, kept)
+		VALUES (?, 5, ?, 1)`, id, hash(5))
 	// A job and its asset snapshot land together.
 	job := uuid.New()
 	if err := db.Transaction(func(tx *gorm.DB) error {

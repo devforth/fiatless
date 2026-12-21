@@ -11,7 +11,7 @@
 # live in the repository's history, and a comment that names a version below 208 means one of them. A database they
 # migrated is recreated, not upgraded: fiatless migrate refuses a version this binary does not ship.
 #
-# The NEXT repair starts at version 215.
+# The NEXT repair starts at version 216.
 #
 # A new versioned migration takes that version with its .up.sql and .down.sql, adds both lines below and moves the
 # line above, in one commit:
@@ -33,3 +33,5 @@ c06c21b76e66bd49ad888a61c833644c7fc620e9b22394a7d039e2444d13566e  211_a_coin_kee
 bcb6989093794d4366c72aaa649e3778ae7e59c3c8aadeecb2f5782fc52b3ecf  213_a_pending_payments_own_spend_verdicts_are_kept.up.sql
 af132c8ecd6451871d7b219a3e2483c7598723042e05d2a7f20a5b3a516e0987  214_a_treasury_short_of_a_token_is_recorded_once_per_token.down.sql
 18a451975649e1b858c6916b39cc37d1fec9864c1248aa7b222cf3f812944e66  214_a_treasury_short_of_a_token_is_recorded_once_per_token.up.sql
+4ef6f4ba8f0168d9955ac31f44a89b67a39a4d1e0172b4016fc30a2a10226e44  215_a_network_keeps_where_its_block_prune_stopped.down.sql
+dac89b7b905d8c2c61697f3dffb4ac3c633388c322ac941876d6c6cbecce65dd  215_a_network_keeps_where_its_block_prune_stopped.up.sql
