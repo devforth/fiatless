@@ -396,10 +396,9 @@ func (n *verdictNetwork) confirm(t *testing.T, transaction uuid.UUID) {
 // B in the token (event e2); Q with no sender, the second stranger's debit crediting customer A; H sent by our hot
 // wallet. All kept before each change.
 type hookPayments struct {
-	p, q, h          uuid.UUID
-	e1, e2, f1       uuid.UUID
-	debit, credit    uuid.UUID
-	freshAddressSeed string
+	p, q, h       uuid.UUID
+	e1, e2, f1    uuid.UUID
+	debit, credit uuid.UUID
 }
 
 func (n *verdictNetwork) hookPayments(t *testing.T) hookPayments {
