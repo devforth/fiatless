@@ -3,7 +3,6 @@ package schemarules
 import (
 	"bytes"
 	"context"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -23,41 +22,31 @@ import (
 func TestAnUpgradeStartsEachSeedsNetworksFromItsHighestCounter(t *testing.T) {
 	t.Parallel()
 	dsn := testutil.NewEmptyPostgresDatabase(t)
-	baseline := t.TempDir()
-	if err := os.CopyFS(baseline, os.DirFS(testutil.MigrationsDir(t))); err != nil {
-		t.Fatal(err)
-	}
-	// The baseline alone: every versioned migration after 208 goes.
-	steps, err := filepath.Glob(filepath.Join(baseline, "[0-9]*_*.sql"))
+	steps, err := filepath.Glob(filepath.Join(testutil.MigrationsDir(t), "[0-9]*_*.up.sql"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	removed := 0
+	after := 0
 	for _, file := range steps {
 		prefix, _, _ := strings.Cut(filepath.Base(file), "_")
 		if version, err := strconv.Atoi(prefix); err == nil && version > 208 {
-			if err := os.Remove(file); err != nil {
-				t.Fatal(err)
-			}
-			removed++
+			after++
 		}
 	}
-	if removed < 2 {
-		t.Fatalf("removed %d migration files after the baseline, want at least 209's two", removed)
+	if after < 1 {
+		t.Fatalf("found %d migrations after the baseline, want at least 209", after)
 	}
-	// This tree's definitions may name a table the baseline lacks; a baseline database had its own.
-	if err := os.RemoveAll(filepath.Join(baseline, "definitions")); err != nil {
-		t.Fatal(err)
-	}
-	run := func(dir string) {
+	run := func(command ...string) {
 		t.Helper()
 		var out bytes.Buffer
-		if err := migrate.Main(context.Background(), nil, &out,
-			[]string{"-database", testutil.PostgresVerifiedDSN(t, dsn), "-path", dir}); err != nil {
-			t.Fatalf("fiatless migrate: %v\n%s", err, out.String())
+		if err := migrate.Main(context.Background(), nil, &out, append([]string{"-database",
+			testutil.PostgresVerifiedDSN(t, dsn), "-path", testutil.MigrationsDir(t)}, command...)); err != nil {
+			t.Fatalf("fiatless migrate %v: %v\n%s", command, err, out.String())
 		}
 	}
-	run(baseline)
+	// The baseline: every migration after 208 rolled back, so a definition on a later table goes with its table.
+	run()
+	run("down", strconv.Itoa(after))
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
@@ -90,7 +79,6 @@ func TestAnUpgradeStartsEachSeedsNetworksFromItsHighestCounter(t *testing.T) {
 	base := network("Base SEPOLIA", "0x2D23690a2960674D90E421DC123ed6FF022d5102", evmPath, 7)
 	tron := network("TRON NILE", "TEYN11aTrR9Vyuzzxra8fJbxotkGUFmq9o", "m/44'/195'/0'/0/0", 15)
 
-	run(testutil.MigrationsDir(t))
 	counters := func() []int64 {
 		var indexes []int64
 		for _, id := range []uuid.UUID{sepolia, bsc, base, tron} {
@@ -102,6 +90,10 @@ func TestAnUpgradeStartsEachSeedsNetworksFromItsHighestCounter(t *testing.T) {
 		}
 		return indexes
 	}
+	if got := counters(); got[0] != 5 || got[1] != 3 || got[2] != 7 || got[3] != 15 {
+		t.Fatalf("on the baseline the counters are %v, want each network's own [5 3 7 15]", got)
+	}
+	run()
 	if got := counters(); got[0] != 5 || got[1] != 5 || got[2] != 7 || got[3] != 15 {
 		t.Fatalf("after the upgrade the counters are %v, want [5 5 7 15]: the seed's networks at its highest", got)
 	}

@@ -1312,7 +1312,8 @@ var withdrawalWaitingReason = `CASE WHEN withdrawal.status = 'queued' THEN CASE
 	THEN 'network_unavailable'
 	WHEN EXISTS (SELECT 1 FROM evm_treasury_nonce_drifts AS drift WHERE drift.blockchain_id = withdrawal.blockchain_id)
 	THEN 'treasury_nonce_drift'
-	WHEN withdrawal.last_error = ANY(?::text[])
+	-- A Tron or EVM lane names it once per asset, the others on the payout.
+	WHEN withdrawal.last_error = ANY(?::text[]) OR ` + sqlfrag.TreasuryShort("withdrawal") + `
 	THEN 'treasury_underfunded'
 	-- An EVM treasury sends one transaction at a time: another payout's, or a sweep's top-up.
 	WHEN EXISTS (

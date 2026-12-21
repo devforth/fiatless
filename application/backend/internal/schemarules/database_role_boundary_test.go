@@ -90,6 +90,8 @@ var databaseRoleAdminReads = append(
 	"lane_item_quarantine",
 	// A held Tron token's one hold row (ids and a time), so the Payouts page says why its payouts wait.
 	"outbound_fee_limit_holds",
+	// What a Tron or EVM lane last read its treasury can fund, per asset: the Payouts page and Home say who waits.
+	"treasury_payout_headroom",
 	// Each network's auto sweep switch, which the network pages show.
 	"chain_sweep_switches",
 	// The Cases page: undecided arrivals per payment, counted for its badge.

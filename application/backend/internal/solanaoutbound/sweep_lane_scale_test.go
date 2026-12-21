@@ -1,6 +1,7 @@
 package solanaoutbound
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -65,5 +66,81 @@ func TestTenThousandSweepsWaitingOnTheFeePayerStayInsideTheCycle(t *testing.T) {
 	t.Logf("the first cycle %s, the next %s over %d waiting sweeps", first, again, scaleSweeps)
 	if first > 10*time.Second || again > 10*time.Second {
 		t.Fatalf("the cycles took %s and %s, budget 10s each inside the 15s poll", first, again)
+	}
+}
+
+// Every table and index as if never analyzed.
+const clearStatistics = `
+	DO $$
+	DECLARE
+	    relation record;
+	BEGIN
+	    FOR relation IN
+	        SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+	         WHERE n.nspname = 'public' AND c.relkind IN ('r', 'i')
+	    LOOP
+	        PERFORM pg_clear_relation_stats('public', relation.relname);
+	    END LOOP;
+	    FOR relation IN
+	        SELECT c.relname, a.attname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+	          JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+	         WHERE n.nspname = 'public' AND c.relkind = 'r'
+	    LOOP
+	        PERFORM pg_clear_attribute_stats('public', relation.relname, relation.attname, false);
+	    END LOOP;
+	END $$`
+
+// 200,000 queued native sweeps the fee payer cannot carry, behind 2,000 payouts in flight holding 4,000 holds: the
+// claim reads the held lamports once per statement. The first idle cycle names every sweep waiting inside its run; each
+// later one writes nothing and stays well inside it, in every statistics state.
+func TestAnIdleSolanaSweepCycleBehindTwoHundredThousandSweepsAndFourThousandHoldsStaysInsideItsRun(t *testing.T) {
+	testutil.Budget(t)
+	const queued, holders = 200_000, 2_000
+	run := LeaseDuration
+	s := newSweepFixture(t)
+	for _, table := range []string{"withdrawals", "withdrawal_reservations"} {
+		mustExec(t, s.db, `ANALYZE `+table)
+	}
+	// manyQueuedSweeps turns it off on withdrawals.
+	mustExec(t, s.db, `ALTER TABLE withdrawal_reservations SET (autovacuum_enabled = false)`)
+	s.manyQueuedSweeps(t, queued)
+	s.copies(t, s.seedWithdrawal(t, s.nativeAssetID, destinationPubkey), holders, "0.000001")
+	s.node.treasury.Lamports = treasuryRentExemptLamports + sweepFee - 1
+	cycle := func(label string, bound time.Duration) {
+		t.Helper()
+		s.withWorker(t, func(worker *SweepWorker) {
+			ctx, cancel := context.WithTimeout(context.Background(), run)
+			defer cancel()
+			began := time.Now()
+			err := worker.ProcessNext(ctx)
+			took := time.Since(began)
+			t.Logf("%s took %s of its %s run", label, took.Round(time.Millisecond), run)
+			if err != nil {
+				t.Fatalf("%s after %s: %v", label, took.Round(time.Millisecond), err)
+			}
+			if took > bound {
+				t.Errorf("%s took %s, past %s", label, took.Round(time.Millisecond), bound)
+			}
+		})
+	}
+	cycle("the first idle cycle, naming every sweep", run)
+	for _, state := range []struct{ label, sql, analyze string }{
+		{"statistics from before the queue", "", ""},
+		{"no statistics but the withdrawals'", clearStatistics, "withdrawals"},
+		{"no statistics but the holds'", clearStatistics, "withdrawal_reservations"},
+		{"no statistics", clearStatistics, ""},
+		{"fresh statistics", "VACUUM ANALYZE", ""},
+	} {
+		if state.sql != "" {
+			mustExec(t, s.db, state.sql)
+		}
+		if state.analyze != "" {
+			mustExec(t, s.db, `ANALYZE `+state.analyze)
+		}
+		cycle("an idle cycle on "+state.label, run/16)
+	}
+	if named := s.scalar(t, `SELECT count(*)::text FROM withdrawals WHERE kind = 'sweep' AND status = 'queued'
+		   AND attempt_count = 0 AND last_error = ?`, treasuryHeldBackCode); named != "200000" {
+		t.Fatalf("%s of %d sweeps wait unclaimed and named for the fee payer", named, queued)
 	}
 }

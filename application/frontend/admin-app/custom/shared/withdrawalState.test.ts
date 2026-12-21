@@ -203,6 +203,33 @@ test("a held token's other payouts wait for the fee, though the lane wrote nothi
   );
 });
 
+test("a Tron or EVM payout the treasury cannot fund waits for funds, though its lane wrote nothing on it", () => {
+  const view = withdrawalView({ status: "queued", last_error: null, _treasury_short: true });
+  assert.equal(view.reason, "Waiting for treasury funds");
+  assert.notEqual(view.tone, "negative");
+  // Read live, as the fee-limit hold is: a code the payout recorded before is older, the hold outranks it.
+  for (const code of ["rpc_estimate_failed", "signing_interrupted", "a node error"]) {
+    assert.equal(
+      withdrawalView({ status: "queued", last_error: code, _treasury_short: true }).reason,
+      "Waiting for treasury funds",
+      code,
+    );
+  }
+  assert.equal(
+    withdrawalView({ status: "queued", _treasury_short: true, _fee_limit_held: true }).reason,
+    "Waiting for the network fee to fall",
+  );
+  assert.equal(withdrawalView({ status: "queued", _treasury_short: false }).reason, "");
+  for (const status of ["signing", "broadcast", "confirming"]) {
+    assert.equal(withdrawalView({ status, _treasury_short: true }).reason, "", `a ${status} payout`);
+    assert.equal(
+      withdrawalView({ status, last_error: "rpc: reset", _treasury_short: true }).reason,
+      "An attempt recorded an error",
+      `a ${status} payout's own error`,
+    );
+  }
+});
+
 test("a payout claimed after waiting no longer reads as waiting", () => {
   // The claim keeps last_error, so the code outlives the wait.
   for (const status of ["signing", "broadcast", "confirming"]) {

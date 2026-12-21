@@ -53,7 +53,7 @@ var (
 		"internal/evmoutbound/nonce_drift.go":               1,
 		"internal/evmoutbound/store.go":                     9,
 		"internal/evmoutbound/sweep.go":                     3,
-		"internal/evmoutbound/treasury.go":                  5,
+		"internal/evmoutbound/treasury.go":                  4,
 		"internal/ops/sweep_reads.go":                       2, // the sweep list and the last sweep: internal moves alone
 		"internal/outbound/claim.go":                        6,
 		"internal/outbound/gas_top_up.go":                   2, // a sweep's own top-up, and the sweep that waits on one
@@ -65,7 +65,7 @@ var (
 		"internal/sweeps/enrol.go":                          2,
 		"internal/sweeps/planner.go":                        3,
 		"internal/tronoutbound/sweep.go":                    1,
-		"internal/tronoutbound/treasury.go":                 4,
+		"internal/tronoutbound/treasury.go":                 3,
 		"internal/treasurycustody/overview.go":              1, // the holds the treasury pays, by payer (treasuryPaysHold)
 		"internal/xrploutbound/sweep_lane.go":               1, // a due sweep of the instance's own kinds
 
@@ -169,7 +169,7 @@ var (
 		"api/overview.ts":          5, // and LATEST_TREASURY_SQL: no send of ours, of any kind, is an outside one
 		"api/withdrawals.ts":       1,
 		"menuBadges.ts":            1,
-		"resources/withdrawals.ts": 4, // the resource reads payouts alone (payoutsOnly), MOVE_KIND_SQL internal moves
+		"resources/withdrawals.ts": 5, // the resource reads payouts alone (payoutsOnly), MOVE_KIND_SQL internal moves
 	}
 
 	consolePayoutReaders = []struct{ file, constant string }{
@@ -182,6 +182,7 @@ var (
 		{"menuBadges.ts", "FAILED_PAYOUTS_SQL"},
 		{"resources/withdrawals.ts", "EVIDENCE_SQL"},
 		{"resources/withdrawals.ts", "HELD_SQL"},
+		{"resources/withdrawals.ts", "TREASURY_SHORT_SQL"},
 	}
 )
 

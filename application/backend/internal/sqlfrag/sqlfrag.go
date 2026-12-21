@@ -72,6 +72,20 @@ func NoRepeatHold(payout string) string {
 const FeeLimitHoldActive = `(held.held_until > clock_timestamp()
 	AND (SELECT holder.status FROM withdrawals AS holder WHERE holder.id = held.withdrawal_id) IN ('queued', 'signing'))`
 
+// How long a payout lane's treasury_payout_headroom row names waits: past every lane's run, and a payout it holds back
+// stays due, so its lane writes the row again first; a lane that stopped reading names nothing.
+const TreasuryHeadroomFresh = "5 minutes"
+
+// The payout or gas top-up (alias) waits for treasury funds as its Tron or EVM lane last read them: above what the
+// treasury can fund, within what the ledger covers.
+func TreasuryShort(payout string) string {
+	return `EXISTS (SELECT 1 FROM treasury_payout_headroom AS headroom
+	 WHERE headroom.blockchain_id = ` + payout + `.blockchain_id AND headroom.chain_asset_id = ` + payout + `.chain_asset_id
+	   AND ` + payout + `.kind <> 'sweep'
+	   AND ` + payout + `.amount > headroom.fundable AND ` + payout + `.amount <= headroom.covered
+	   AND headroom.read_at > clock_timestamp() - interval '` + TreasuryHeadroomFresh + `')`
+}
+
 // Every attempt spent, outside a recovery: during one the last may have paid after the point, so its match door decides.
 const WithdrawalExhausted = `(withdrawal.attempt_count >= withdrawal.max_attempts AND ` + NoRecoveryHold + `)`
 

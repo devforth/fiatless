@@ -76,14 +76,6 @@ func treasuryValues(reading TreasuryReading) string {
 	return strings.Join(append([]string{"(NULL::uuid, NULL::numeric)"}, rows...), ", ")
 }
 
-func (reading TreasuryReading) assetIDs() []uuid.UUID {
-	ids := make([]uuid.UUID, 0, len(reading.Balances))
-	for assetID := range reading.Balances {
-		ids = append(ids, assetID)
-	}
-	return ids
-}
-
 // A gate, not a spend: the claim spends an attempt, so a payout the treasury cannot fund waits unclaimed.
 func (s *Store) claimFundable(
 	ctx context.Context, owner string, networkIDs []uuid.UUID, leaseDuration time.Duration,
@@ -109,20 +101,14 @@ func checkTreasury(tx *gorm.DB, lease Lease, reading TreasuryReading, maximumFee
 	return nil
 }
 
-// Names why a payout waits: an unclaimed row records nothing on its own. Only assets this reading saw.
-func (s *Store) markTreasuryHeldBack(
-	ctx context.Context, networkIDs []uuid.UUID, reading TreasuryReading, maximumFeeSun *big.Int,
-) error {
-	if err := s.db.WithContext(ctx).Exec(`
-		UPDATE withdrawals AS candidate
-		   SET last_error = ?, last_error_at = clock_timestamp(), updated_at = clock_timestamp()
-		 WHERE candidate.blockchain_id IN ?
-		   AND candidate.chain_asset_id IN ?
-		   AND candidate.status = 'queued' AND candidate.kind <> 'sweep'
-		   AND candidate.last_error IS DISTINCT FROM ?
-		   AND `+treasuryHeldBack(reading, maximumFeeSun),
-		treasuryHeldBackCode, networkIDs, reading.assetIDs(), treasuryHeldBackCode).Error; err != nil {
-		return fmt.Errorf("record the Tron payouts waiting on the treasury: %w", err)
+// Names why a payout waits, once per asset this reading saw: an unclaimed row records nothing on its own.
+func (s *Store) recordTreasuryHeadroom(ctx context.Context, reading TreasuryReading, maximumFeeSun *big.Int) error {
+	read := make([]outbound.TreasuryRead, 0, len(reading.Balances))
+	for assetID, atomic := range reading.Balances {
+		read = append(read, outbound.TreasuryRead{AssetID: assetID, Atomic: atomic, Fee: maximumFeeSun})
+	}
+	if err := outbound.RecordTreasuryHeadroom(ctx, s.db, read, &treasuryPaidHolds, maximumFeeSun); err != nil {
+		return fmt.Errorf("record what the Tron treasury can fund: %w", err)
 	}
 	return nil
 }

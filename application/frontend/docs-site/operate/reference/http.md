@@ -1929,7 +1929,7 @@ curl -sS "$FIATLESS_URL/api/v1/sweeps?network_id=$NETWORK_ID" \
 | `sweeps[].status` | string | `queued`, `signing`, `broadcast`, `confirming`, `confirmed` or `failed`; a consolidation is never `confirming`. |
 | `sweeps[].tx_hash` | string or null |  |
 | `sweeps[].failure_code` | string or null | Why a `failed` one ended. |
-| `sweeps[].waiting_code` | string or null | What a `queued` one waits on: `gas_top_up` while its gas top-up has not confirmed, else the last wait or retry its lane recorded, as a code. |
+| `sweeps[].waiting_code` | string or null | What a `queued` one waits on: `gas_top_up` while its gas top-up has not confirmed, `treasury_funds_insufficient` for a Tron or EVM gas top-up the treasury cannot fund as its lane last read it, else the last wait or retry its lane recorded, as a code. |
 | `sweeps[].after_withdrawal_id` | uuid or null | The gas top-up a token sweep waits on. |
 | `sweeps[].created_at` | date-time |  |
 | `sweeps[].completed_at` | date-time or null |  |

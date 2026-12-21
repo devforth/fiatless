@@ -28,10 +28,12 @@ without the `v`, and its entry names the schema version it brings.
 `210_an_ai_client_connects_to_the_console_over_mcp` (the console's table of AI client connections),
 `211_a_coin_keeps_its_daily_close_and_a_usd_rate_when_it_was_taken` (each coin's daily USD close, which the treasury
 charts value a past day with), `212_a_wallet_keeps_its_last_activity` (each wallet's last activity, which the Wallets
-list sorts by) and `213_a_pending_payments_own_spend_verdicts_are_kept` (each pending transaction's own-spend
-verdicts, which the console's Payments read by key, and an index on pending senders): schema version 213. A new install
-applies all six at its first start, then every definition. A database from a build before the baseline is not
-upgraded: `fiatless migrate` refuses a version this binary does not ship. Such an install starts on a new database
+list sorts by), `213_a_pending_payments_own_spend_verdicts_are_kept` (each pending transaction's own-spend verdicts,
+which the console's Payments read by key, and an index on pending senders) and
+`214_a_treasury_short_of_a_token_is_recorded_once_per_token` (what a Tron or EVM payout lane last read its treasury can
+fund, one row per asset, from which a payout's wait for funds is named): schema version 214. A new install applies all
+seven at its first start, then every definition. A database from a build before the baseline is not upgraded:
+`fiatless migrate` refuses a version this binary does not ship. Such an install starts on a new database
 ([A new database](../install/deploy.md#new-database)).
 
 **Database.** PostgreSQL {{ facts.postgres_floor }} or later ([PostgreSQL versions](../install/deploy.md#postgresql-versions)).

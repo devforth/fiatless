@@ -359,14 +359,18 @@ func LedgerCovers(feeAtomic *big.Int) string {
 }
 
 // Mirrors validate_new_withdrawal_reservation: posted to the active account minus its holds but the payout's own.
-// The posted total by key: summed here, every queued payout read the asset's every posting.
 func ledgerAvailable(asset string) string {
+	return ledgerPostedLess(asset, ledgerHolds.HeldByOthers(asset))
+}
+
+// The posted total by key, less held: summed here, every queued payout read the asset's every posting.
+func ledgerPostedLess(asset, held string) string {
 	return `(COALESCE((
 	    SELECT sum(balance.posted)
 	      FROM ledger_accounts AS account
 	      JOIN ledger_account_balances AS balance ON balance.ledger_account_id = account.id
 	     WHERE account.chain_asset_id = ` + asset + ` AND account.status = 'active'), 0)
-	  - ` + ledgerHolds.HeldByOthers(asset) + `)`
+	  - ` + held + `)`
 }
 
 var ledgerHolds = Holds{

@@ -320,7 +320,8 @@ test("a short treasury names the exact shortfall per network and asset, and who 
     h.fetched.map((url) => new URL(url).pathname),
     ["/api/v1/admin/treasury"],
   );
-  assert.match(ATTENTION_SQL, /failure_code, last_error, tx_hash/);
+  // A Tron or EVM payout the treasury cannot fund reads as the code the other lanes write on the payout.
+  assert.match(ATTENTION_SQL, /THEN 'treasury_funds_insufficient' ELSE last_error END AS last_error,\s+tx_hash/);
   // Receive names the one waiting payout by its reference.
   assert.match(ATTENTION_SQL, /amount::text AS amount, external_id,/);
 
@@ -371,8 +372,11 @@ test("the funds codes are exactly the queue's waits for treasury funds", () => {
   );
   assert.deepEqual([...TREASURY_FUNDS_CODES].sort(), funds.sort());
   assert.match(QUEUED_SQL, /status = 'queued'/);
-  assert.match(QUEUED_SQL, /HAVING bool_or\(last_error = ANY \(\$1::text\[\]\)\)/);
-  assert.match(QUEUED_SQL, /sum\(amount\)::text/);
+  assert.match(
+    QUEUED_SQL,
+    /HAVING bool_or\(payout\.last_error = ANY \(\$1::text\[\]\)\s+OR \(payout\.amount > headroom\.fundable AND payout\.amount <= headroom\.covered\)\)/,
+  );
+  assert.match(QUEUED_SQL, /sum\(payout\.amount\)::text/);
 });
 
 test("a shortfall offers Top up to a holder of the key and names who to ask otherwise", () => {
@@ -472,7 +476,7 @@ test("Latest answers each kind to its own list key, newest six, on this mode's n
     ],
   );
   for (const sql of [LATEST_PAYMENTS_SQL, LATEST_PAYOUTS_SQL]) {
-    const select = sql.slice(0, sql.indexOf("FROM"));
+    const select = sql.slice(0, sql.lastIndexOf("FROM"));
     assert.doesNotMatch(select, /address|hash|destination|sender|recipient|memo|tag/);
     assert.match(sql, /LIMIT 6/);
   }

@@ -77,15 +77,24 @@ const RESERVES_SQL = `
 
 // A retry is not a state change: age comes from the recorded event time. Failures stay listed for a week. The unit is
 // the asset's coin, for any viewer and any asset (Home's own symbols need the balances key and a held or catalogued asset).
+// A Tron or EVM lane names a payout the treasury cannot fund on its asset's headroom row (resources/withdrawals.ts).
 export const ATTENTION_SQL = `
   SELECT pending.*, chain.name AS chain_name, chain.network, asset.symbol
     FROM (
-      SELECT id, blockchain_id, chain_asset_id, status, failure_code, last_error, tx_hash, amount::text AS amount, external_id,
+      SELECT id, blockchain_id, chain_asset_id, status, failure_code,
+             CASE WHEN status = 'queued' AND EXISTS (
+                    SELECT 1 FROM public.treasury_payout_headroom AS headroom
+                     WHERE headroom.blockchain_id = payout.blockchain_id
+                       AND headroom.chain_asset_id = payout.chain_asset_id
+                       AND payout.amount > headroom.fundable AND payout.amount <= headroom.covered
+                       AND headroom.read_at > clock_timestamp() - interval '5 minutes')
+                  THEN 'treasury_funds_insufficient' ELSE last_error END AS last_error,
+             tx_hash, amount::text AS amount, external_id,
              CASE WHEN status IN ('broadcast', 'confirming') THEN broadcast_at
                   WHEN status = 'signing' THEN lease_acquired_at
                   WHEN status = 'failed' THEN updated_at
                   ELSE created_at END AS waiting_since
-        FROM public.withdrawals
+        FROM public.withdrawals AS payout
        WHERE kind = 'payout' AND status IN ('queued', 'signing', 'broadcast', 'confirming', 'failed')
     ) AS pending
     JOIN public.blockchains AS chain ON chain.id = pending.blockchain_id
@@ -111,11 +120,15 @@ export const TREASURY_FUNDS_CODES = [
 
 // Every queued payout of an asset some of whose payouts wait for treasury funds: the whole queue draws on it.
 export const QUEUED_SQL = `
-  SELECT blockchain_id, chain_asset_id, count(*)::int AS queued_count, sum(amount)::text AS queued
-    FROM public.withdrawals
-   WHERE kind = 'payout' AND status = 'queued'
+  SELECT payout.blockchain_id, payout.chain_asset_id, count(*)::int AS queued_count, sum(payout.amount)::text AS queued
+    FROM public.withdrawals AS payout
+    LEFT JOIN public.treasury_payout_headroom AS headroom
+      ON headroom.blockchain_id = payout.blockchain_id AND headroom.chain_asset_id = payout.chain_asset_id
+     AND headroom.read_at > clock_timestamp() - interval '5 minutes'
+   WHERE payout.kind = 'payout' AND payout.status = 'queued'
    GROUP BY 1, 2
-  HAVING bool_or(last_error = ANY ($1::text[]))
+  HAVING bool_or(payout.last_error = ANY ($1::text[])
+                 OR (payout.amount > headroom.fundable AND payout.amount <= headroom.covered))
 `;
 
 // Home's Latest: the newest six of each kind on this mode's networks ($1; a console-added EVM network is always this
@@ -134,8 +147,16 @@ export const LATEST_PAYMENTS_SQL = `
 
 // In idx_withdrawals_listing's order (created_at DESC, id DESC, payouts alone), so the newest six come off the index.
 export const LATEST_PAYOUTS_SQL = `
-  SELECT id, blockchain_id, chain_asset_id, status, amount::text AS amount, last_error, created_at AS at
-    FROM public.withdrawals
+  SELECT id, blockchain_id, chain_asset_id, status, amount::text AS amount,
+         CASE WHEN status = 'queued' AND EXISTS (
+                SELECT 1 FROM public.treasury_payout_headroom AS headroom
+                 WHERE headroom.blockchain_id = payout.blockchain_id
+                   AND headroom.chain_asset_id = payout.chain_asset_id
+                   AND payout.amount > headroom.fundable AND payout.amount <= headroom.covered
+                   AND headroom.read_at > clock_timestamp() - interval '5 minutes')
+              THEN 'treasury_funds_insufficient' ELSE last_error END AS last_error,
+         created_at AS at
+    FROM public.withdrawals AS payout
    WHERE kind = 'payout' AND blockchain_id = ANY ($1::uuid[])
    ORDER BY created_at DESC, id DESC
    LIMIT 6

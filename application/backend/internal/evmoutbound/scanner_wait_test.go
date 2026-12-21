@@ -114,7 +114,7 @@ func TestAPayoutHeldBackByTheTreasuryDoesNotWaitForAHealthyScanner(t *testing.T)
 		took = time.Since(began)
 	})
 	// The wait would take its 5 s budget; 3 s leaves a loaded host room.
-	if got := payoutState(t, fixture, payout); got != "queued/0/"+treasuryHeldBackCode+"/0/0" ||
+	if got := waitState(t, fixture, payout); got != "queued/0/treasury_short/0/0" ||
 		took > 3*time.Second || strings.Contains(logs.String(), "waits for the scanner") {
 		t.Fatalf("the payout is %s after %s, want held back by the treasury at once, no wait:\n%s", got, took,
 			logs.String())

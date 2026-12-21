@@ -28,7 +28,7 @@ type startOverNetwork struct {
 
 // A Tron network with a row in most of what a running network writes: its root and wallets, a customer address and
 // the deposit credited to it, the ledger's account and posting, a failed payout, a history walk, the treasury's
-// reading and an idempotency key.
+// readings and an idempotency key.
 func seedStartOverNetwork(t *testing.T, db *gorm.DB) startOverNetwork {
 	t.Helper()
 	id, asset := seedTronNetwork(t, db)
@@ -114,6 +114,8 @@ func seedStartOverNetwork(t *testing.T, db *gorm.DB) startOverNetwork {
 	exec(`
 		INSERT INTO treasury_custody (blockchain_id, chain_asset_id, position, source, treasury_balance)
 		VALUES (?, ?, 7, 'node', 100)`, id, asset)
+	exec(`INSERT INTO treasury_payout_headroom (blockchain_id, chain_asset_id, fundable, covered) VALUES (?, ?, 1, 2)`,
+		id, asset)
 	exec(`
 		INSERT INTO deposit_balance_readings (deposit_wallet_id, chain_asset_id, blockchain_id, from_position, to_position,
 			block_hash, balance, read_at)

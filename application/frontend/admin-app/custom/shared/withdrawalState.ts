@@ -360,9 +360,10 @@ export function withdrawalView(record: Record<string, unknown>): WithdrawalView 
   // A hash exists before any node accepts it; only confirming or confirmed prove inclusion.
   const hash = text(record?.tx_hash);
   const lastError = text(record?.last_error);
-  // A claim keeps last_error, so past the queue a waiting code is stale and says nothing. A held token's hold is read
-  // live, so it outranks a code its payout recorded earlier (src/resources/withdrawals.ts), and the backend's own
-  // reason, where the page read one (_waiting_reason), outranks both.
+  // A claim keeps last_error, so past the queue a waiting code is stale and says nothing. A held token's hold and a
+  // Tron or EVM treasury's shortfall are read live, so they outrank a code its payout recorded earlier
+  // (src/resources/withdrawals.ts), and the backend's own reason, where the page read one (_waiting_reason), outranks
+  // all.
   const answered = text(record?._waiting_reason);
   const waiting =
     record?._sends_held === true
@@ -371,9 +372,11 @@ export function withdrawalView(record: Record<string, unknown>): WithdrawalView 
         ? WAITING_REASONS[answered]
         : record?._fee_limit_held === true
           ? WAITING.network_fee_above_limit
-          : Object.hasOwn(WAITING, lastError)
-            ? WAITING[lastError]
-            : undefined;
+          : record?._treasury_short === true && status === "queued"
+            ? WAITING.treasury_funds_insufficient
+            : Object.hasOwn(WAITING, lastError)
+              ? WAITING[lastError]
+              : undefined;
 
   let chainProof = status === "failed" ? "No chain outcome recorded" : "";
   if (hash && status !== "confirmed" && status !== "confirming") {

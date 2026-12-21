@@ -256,6 +256,32 @@ func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 	handBack("signing_failed", "0 seconds")
 	requireWaiting("an attempt that failed, due again", nil)
 
+	// A Tron or EVM lane names the wait once per asset: above what the treasury funds, within what the ledger covers,
+	// from a reading under 5 minutes old.
+	headroom := func(fundable, covered, age string) {
+		t.Helper()
+		testutil.MustExec(t, owner, `
+			INSERT INTO treasury_payout_headroom (blockchain_id, chain_asset_id, fundable, covered, read_at)
+			VALUES (?, ?, ?::numeric, ?::numeric, clock_timestamp() - ?::interval)
+			ON CONFLICT (blockchain_id, chain_asset_id) DO UPDATE
+			   SET fundable = EXCLUDED.fundable, covered = EXCLUDED.covered, read_at = EXCLUDED.read_at`,
+			network, assetID, fundable, covered, age)
+	}
+	for _, read := range []struct {
+		stage, fundable, covered, age string
+		want                          any
+	}{
+		{"a treasury one satoshi short", "0.09999999", "0.1", "0 seconds", "treasury_underfunded"},
+		{"a treasury that funds it exactly", "0.1", "1", "0 seconds", nil},
+		{"a ledger one satoshi short", "0", "0.09999999", "0 seconds", nil},
+		{"a reading almost 5 minutes old", "0", "1", "4 minutes 50 seconds", "treasury_underfunded"},
+		{"a reading over 5 minutes old", "0", "1", "5 minutes 1 second", nil},
+		{"a fresh reading", "0", "1", "0 seconds", "treasury_underfunded"},
+	} {
+		headroom(read.fundable, read.covered, read.age)
+		requireWaiting(read.stage, read.want)
+	}
+
 	// What stops the claim now outranks what the lane last recorded.
 	handBack(models.WithdrawalHeldBackFunds, "0 seconds")
 	for _, unhealthy := range testutil.UnhealthyCheckpoints {

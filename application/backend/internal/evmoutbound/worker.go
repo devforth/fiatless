@@ -158,7 +158,9 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	if len(reading) == 0 {
 		return err
 	}
-	return errors.Join(err, w.processFundable(ctx, reading, rollup, nonces))
+	// Every cycle, a busy one too, so a wait is named while the treasury is busy and ends after a refill.
+	return errors.Join(err, w.store.recordTreasuryHeadroom(ctx, reading),
+		w.processFundable(ctx, reading, rollup, nonces))
 }
 
 // Before the claim too: an OP-stack network whose L1 fee cannot be held claims nothing.
@@ -212,7 +214,7 @@ func (w *Worker) processFundable(
 	}
 	if errors.Is(err, ErrNoWithdrawal) {
 		w.store.namePayoutSendHold(ctx)
-		return w.store.markTreasuryHeldBack(ctx, reading)
+		return nil
 	}
 	if err != nil {
 		return err

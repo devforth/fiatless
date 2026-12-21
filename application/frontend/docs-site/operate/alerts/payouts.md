@@ -35,7 +35,13 @@ treasury's nonce, and the payouts queue behind it ([SweepNotOnChain](sweeps.md#s
    take `custom:payouts.release_repeated`. The incident of a failed payout whose
    own send landed never asks: that transfer is a payout.
 2. Is the treasury funded? Payouts spend the treasury only, so sweeps that
-   stall starve them — see [DepositsNotSwept](sweeps.md#depositsnotswept). A Solana payout that waits with
+   stall starve them — see [DepositsNotSwept](sweeps.md#depositsnotswept). A Tron or EVM payout the
+   treasury cannot fund waits with no `last_error`: each cycle its lane writes, per asset, the most the
+   treasury can fund and the most the ledger covers (`treasury_payout_headroom`: `fundable`, `covered`,
+   `read_at`), and the API (`treasury_underfunded`), the Payouts page and Home name every queued payout
+   above `fundable` and within `covered` while that row is under 5 minutes old. A refill ends the wait at
+   the lane's next cycle; a payout its own last check found short keeps `last_error`
+   `treasury_funds_insufficient` until its next turn. A Solana payout that waits with
    `last_error` `treasury_rent_exempt_minimum_insufficient` needs the
    treasury's SOL to cover the payout and its fee and still keep its
    rent-exempt minimum as the node answers it (0.0003296 SOL on mainnet and
@@ -399,8 +405,8 @@ transfer costs more, the row is deleted and its payouts are claimed again,
 oldest first. If the claimed one leaves the queue (failed by its own check, by
 the door below or by the reaper), the row holds nothing and the token's next
 payout is priced at its next cycle. A payout with every attempt spent
-stays due, so the reaper fails it, and one waiting on the treasury
-(`treasury_funds_insufficient`) keeps that reason. The merchant sees
+stays due, so the reaper fails it, and one its own last check found short of
+treasury funds (`treasury_funds_insufficient`) keeps that reason. The merchant sees
 `waiting_reason` `network_unavailable`, and the console's Payouts page says
 "Waiting for the network fee to fall" on each of the token's queued payouts. The log
 says once per token, at WARN, "a Tron token payout needs a fee limit above what

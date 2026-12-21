@@ -195,7 +195,10 @@ verdict in `sweep_verdicts` when it queues nothing. Causes, cheapest first:
    gas top-up to confirm: the top-up is the treasury's withdrawal to the
    address (on EVM a due payout goes before it), at most 8 are live per
    network, and one whose address already holds the gas ends unsent as
-   `gas_already_there`. `network_fee_above_limit`: a token sweep waits a fee
+   `gas_already_there`. A Tron or EVM top-up the treasury cannot fund records
+   nothing on its row: the network page says `treasury_funds_insufficient`
+   from what its lane last read of the treasury
+   ([WithdrawalsNotLeavingTheQueue](payouts.md#withdrawalsnotleavingthequeue), item 2). `network_fee_above_limit`: a token sweep waits a fee
    spike out. On EVM `deposit_nonce_unproven` (item 8). On Solana
    `treasury_rent_exempt_minimum_insufficient` (item 7),
    `treasury_token_account_unusable` (the treasury's token account for the mint
@@ -302,8 +305,8 @@ verdict in `sweep_verdicts` when it queues nothing. Causes, cheapest first:
     ([How fast the lanes go](../run/money-lanes.md#lane-pace)). Payouts spend
     the treasury only, so while the backlog drains, fund
     the treasury from outside and press **Count** for it on the console's Home
-    page (door `treasury.count`) if payouts wait as
-    `treasury_funds_insufficient`.
+    page (door `treasury.count`) if payouts wait for treasury funds (the API's
+    `treasury_underfunded`; [WithdrawalsNotLeavingTheQueue](payouts.md#withdrawalsnotleavingthequeue), item 2).
 
     ```sql
     SELECT kind, status, count(*), min(created_at)

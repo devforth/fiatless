@@ -13,6 +13,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	api "github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
 	core "github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/devforth/fiatless/application/backend/internal/withdrawalreaper"
 
@@ -254,16 +255,25 @@ func (f adoptionFixture) setLedger(t *testing.T, assetID uuid.UUID, amount strin
 		 WHERE account.chain_asset_id = ?`, amount, auditID, assetID)
 }
 
+// Unclaimed and named as waiting for treasury funds, as the merchant API and the console read it.
 func (f adoptionFixture) assertWaiting(t *testing.T, withdrawalID uuid.UUID) {
 	t.Helper()
 	if got, want := f.text(t, `
-		SELECT status || '/' || attempt_count || '/' || COALESCE(last_error, '-') || '/' ||
+		SELECT status || '/' || attempt_count || '/' ||
+		       CASE WHEN `+sqlfrag.TreasuryShort("w")+` THEN 'treasury_short' ELSE COALESCE(last_error, '-') END || '/' ||
 		       (SELECT count(*) FROM signed_transaction_intents WHERE withdrawal_id = w.id) || '/' ||
 		       (SELECT count(*) FROM withdrawal_reservations WHERE withdrawal_id = w.id)
 		  FROM withdrawals AS w WHERE id = ?`, withdrawalID),
-		"queued/0/"+treasuryHeldBackCode+"/0/0"; got != want {
-		t.Fatalf("status/attempts/last_error/intents/holds = %s, want %s", got, want)
+		"queued/0/treasury_short/0/0"; got != want {
+		t.Fatalf("status/attempts/wait/intents/holds = %s, want %s", got, want)
 	}
+}
+
+// Whether the merchant API and the console read the payout as waiting for treasury funds from its asset's headroom.
+func (f adoptionFixture) short(t *testing.T, withdrawalID uuid.UUID) bool {
+	t.Helper()
+	return f.scalar(t, `SELECT count(*) FROM withdrawals AS w WHERE w.id = ? AND `+sqlfrag.TreasuryShort("w"),
+		withdrawalID) == 1
 }
 
 func (f adoptionFixture) assertPaid(t *testing.T, withdrawalID uuid.UUID, node *treasuryNode) {

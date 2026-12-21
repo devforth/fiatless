@@ -131,19 +131,14 @@ func (s *Store) namePayoutSendHold(ctx context.Context) {
 		"lane", "evm")
 }
 
-// Names why a payout waits: an unclaimed row records nothing on its own. Only assets this reading saw.
-func (s *Store) markTreasuryHeldBack(ctx context.Context, reading treasuryReading) error {
-	networkIDs, assetIDs := reading.ids()
-	if err := s.db.WithContext(ctx).Exec(`
-		UPDATE withdrawals AS candidate
-		   SET last_error = ?, last_error_at = clock_timestamp(), updated_at = clock_timestamp()
-		 WHERE candidate.blockchain_id IN ?
-		   AND candidate.chain_asset_id IN ?
-		   AND candidate.status = 'queued' AND candidate.kind <> 'sweep'
-		   AND candidate.last_error IS DISTINCT FROM ?
-		   AND `+treasuryHeldBack(reading),
-		treasuryHeldBackCode, networkIDs, assetIDs, treasuryHeldBackCode).Error; err != nil {
-		return fmt.Errorf("record the EVM payouts waiting on the treasury: %w", err)
+// Names why a payout waits, once per asset this reading saw: an unclaimed row records nothing on its own.
+func (s *Store) recordTreasuryHeadroom(ctx context.Context, reading treasuryReading) error {
+	read := make([]outbound.TreasuryRead, 0, len(reading))
+	for assetID, balance := range reading {
+		read = append(read, outbound.TreasuryRead{AssetID: assetID, Atomic: balance.atomic, Fee: balance.maximumFee})
+	}
+	if err := outbound.RecordTreasuryHeadroom(ctx, s.db, read, nil, ledgerFee); err != nil {
+		return fmt.Errorf("record what the EVM treasury can fund: %w", err)
 	}
 	return nil
 }

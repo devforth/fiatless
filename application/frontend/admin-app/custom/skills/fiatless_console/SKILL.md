@@ -140,6 +140,7 @@ A queued payout that waits says why in `last_error`:
 - `node_rejected`: the node refused its last send and that attempt was spent; it is sent again until its attempts run out. A Bitcoin payout keeps the coins it signed, as those bytes may still be mined.
 
 Some holds write nothing on the payout, so a queued payout can wait with no `last_error`:
+- a Tron or EVM treasury cannot fund it (`_treasury_short` is true; the lane records what its treasury can fund once per asset): it goes out once the treasury holds enough;
 - an operator holds every payout send (Hold sends on Payouts, until it is switched back), or a restored database waits for its `recovery-accept`;
 - a treasury incident's transaction already moved this payout's asset and amount to its destination: it is set aside, and an operator decides with Fail payout or Send anyway on its page, or answers No to Was this a payout? on the incident;
 - its asset's payouts are turned off on the network's page: it waits for an operator to turn them on again or fail it;

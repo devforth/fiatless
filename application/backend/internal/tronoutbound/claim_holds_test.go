@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -68,8 +69,8 @@ func (f adoptionFixture) inFlight(t *testing.T, template uuid.UUID, count int) {
 	})
 }
 
-// The gate reads each hold once per statement, not once per payout it walks: the claim and the mark naming why
-// the payouts wait read no more holds behind 220 USDT payouts the treasury cannot fund than behind 20.
+// The gate reads each hold once per statement, not once per payout it walks: the claim reads no more holds behind
+// 220 USDT payouts the treasury cannot fund than behind 20.
 func TestTheTronGateReadsTheHoldsOncePerStatementWhateverTheQueue(t *testing.T) {
 	t.Parallel()
 	const holders, small, large = 50, 20, 220
@@ -84,7 +85,6 @@ func TestTheTronGateReadsTheHoldsOncePerStatementWhateverTheQueue(t *testing.T) 
 	fee := big.NewInt(treasuryMaximumFeeSun)
 	reads := func(queued int) int64 {
 		var read int64
-		// Rolled back, so each queue is marked from scratch.
 		_ = f.db.Transaction(func(tx *gorm.DB) error {
 			store, err := NewStore(tx)
 			if err != nil {
@@ -95,18 +95,10 @@ func TestTheTronGateReadsTheHoldsOncePerStatementWhateverTheQueue(t *testing.T) 
 				fee); !errors.Is(err, ErrNoWork) {
 				t.Fatalf("the claim behind %d USDT payouts the treasury cannot fund = %v, want no work", queued, err)
 			}
-			if err := store.markTreasuryHeldBack(context.Background(), f.networks(), reading, fee); err != nil {
-				t.Fatalf("mark the payouts waiting: %v", err)
-			}
 			read = holdReads(t, tx) - before
-			var marked int
-			if err := tx.Raw(`SELECT count(*) FROM withdrawals WHERE chain_asset_id = ? AND last_error = ?`,
-				token.assetID, treasuryHeldBackCode).Scan(&marked).Error; err != nil || marked != queued {
-				t.Fatalf("%d of %d payouts named as waiting on the treasury (%v)", marked, queued, err)
-			}
 			return errors.New("rolled back")
 		})
-		t.Logf("the claim and the mark behind %d payouts read %d holds", queued, read)
+		t.Logf("the claim behind %d payouts read %d holds", queued, read)
 		return read
 	}
 	behindSmall := reads(small)
@@ -218,16 +210,57 @@ func TestATronPayoutsOwnHoldsNeverComeOffItsOwnHeadroom(t *testing.T) {
 	}
 }
 
-// 30,000 USDT payouts the treasury cannot fund (it holds no USDT; the ledger covers each) wait while 2,000 payouts in
-// flight each hold a principal and a fee, on statistics from before them all. A TRX payout the treasury can fund,
-// queued behind them, goes out in the first cycle; the second, with nothing left to fund, names all 30,000 as waiting;
-// each well inside its run. Summed per payout, the gate read every hold for each payout it walked: the first cycle
-// took 2 min 19 s and the idle one was cut at its 2 min 45 s.
-func TestAPayoutTheTreasuryCanFundGoesOutBehindThirtyThousandItCannotAndTwoThousandHolds(t *testing.T) {
+// Every table and index as if never analyzed.
+const clearStatistics = `
+	DO $$
+	DECLARE
+	    relation record;
+	BEGIN
+	    FOR relation IN
+	        SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+	         WHERE n.nspname = 'public' AND c.relkind IN ('r', 'i')
+	    LOOP
+	        PERFORM pg_clear_relation_stats('public', relation.relname);
+	    END LOOP;
+	    FOR relation IN
+	        SELECT c.relname, a.attname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+	          JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+	         WHERE n.nspname = 'public' AND c.relkind = 'r'
+	    LOOP
+	        PERFORM pg_clear_attribute_stats('public', relation.relname, relation.attname, false);
+	    END LOOP;
+	END $$`
+
+// The statistics a scale test runs under in turn: from before its rows, none but one table's (autovacuum's first
+// analyze after a clear takes one), none, and fresh.
+func statisticsStates(t *testing.T, db *gorm.DB, run func(state string)) {
+	t.Helper()
+	for _, state := range []struct{ label, sql, analyze string }{
+		{"statistics from before the queue", "", ""},
+		{"no statistics but the withdrawals'", clearStatistics, "withdrawals"},
+		{"no statistics but the holds'", clearStatistics, "withdrawal_reservations"},
+		{"no statistics", clearStatistics, ""},
+		{"fresh statistics", "VACUUM ANALYZE", ""},
+	} {
+		if state.sql != "" {
+			mustExec(t, db, state.sql)
+		}
+		if state.analyze != "" {
+			mustExec(t, db, `ANALYZE `+state.analyze)
+		}
+		run(state.label)
+	}
+}
+
+// 200,000 USDT payouts the treasury cannot fund (it holds no USDT; the ledger covers each) wait while 2,000 payouts in
+// flight each hold a principal and a fee. A TRX payout the treasury can fund, queued behind them, goes out in the first
+// cycle on statistics from before them all; then in every statistics state an idle cycle, and the record alone, stay
+// well inside the run. Each waiting payout is named, and none is written.
+func TestAPayoutTheTreasuryCanFundGoesOutBehindTwoHundredThousandItCannotAndTwoThousandHolds(t *testing.T) {
 	testutil.Budget(t)
-	const queued, holders = 30_000, 2_000
+	const queued, holders = 200_000, 2_000
 	run := LeaseDuration + broadcastTimeout
-	bound := run / 8
+	bound := run / 16
 	f := newAdoptionFixture(t)
 	prices := pricedAt(100)
 	token, node := f.usdtPayout(t, &prices)
@@ -239,28 +272,128 @@ func TestAPayoutTheTreasuryCanFundGoesOutBehindThirtyThousandItCannotAndTwoThous
 	f.queueLike(t, token.withdrawalID, queued-1)
 	f.inFlight(t, token.withdrawalID, holders)
 	fundable := f.seedPayout(t, f.assetID, "2.5")
-	f.shippedWorker(t, node, func(worker *Worker) {
-		for _, cycle := range []string{"the first cycle", "the idle cycle"} {
-			ctx, cancel := context.WithTimeout(context.Background(), run)
-			began := time.Now()
-			err := worker.ProcessNext(ctx)
-			took := time.Since(began)
-			cancel()
-			t.Logf("%s took %s of its %s run", cycle, took.Round(time.Millisecond), run)
-			if err != nil {
-				t.Fatalf("%s after %s: %v", cycle, took.Round(time.Millisecond), err)
-			}
-			if took > bound {
-				t.Errorf("%s took %s, past its %s", cycle, took.Round(time.Millisecond), bound)
-			}
+	reading := TreasuryReading{Balances: map[uuid.UUID]*big.Int{
+		f.assetID: big.NewInt(plentySun), token.assetID: big.NewInt(0),
+	}}
+	cycle := func(worker *Worker, label string) {
+		ctx, cancel := context.WithTimeout(context.Background(), run)
+		defer cancel()
+		began := time.Now()
+		err := worker.ProcessNext(ctx)
+		took := time.Since(began)
+		t.Logf("%s took %s of its %s run", label, took.Round(time.Millisecond), run)
+		if err != nil {
+			t.Fatalf("%s after %s: %v", label, took.Round(time.Millisecond), err)
 		}
+		if took > bound {
+			t.Errorf("%s took %s, past its %s", label, took.Round(time.Millisecond), bound)
+		}
+	}
+	f.shippedWorker(t, node, func(worker *Worker) {
+		cycle(worker, "the first cycle")
+		statisticsStates(t, f.db, func(state string) {
+			cycle(worker, "an idle cycle on "+state)
+			began := time.Now()
+			if err := f.store.recordTreasuryHeadroom(context.Background(), reading,
+				big.NewInt(treasuryMaximumFeeSun)); err != nil {
+				t.Fatalf("the record on %s: %v", state, err)
+			}
+			took := time.Since(began)
+			t.Logf("the record alone on %s took %s", state, took.Round(time.Millisecond))
+			if took > time.Second {
+				t.Errorf("the record alone on %s took %s, past 1s", state, took.Round(time.Millisecond))
+			}
+		})
 	})
 	if got := f.text(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
 		fundable); got != "broadcast/1" || node.sent != 1 {
 		t.Fatalf("the TRX payout behind them is %s and sent %d times, want broadcast/1 and once", got, node.sent)
 	}
-	if got := f.scalar(t, `SELECT count(*) FROM withdrawals WHERE chain_asset_id = ? AND status = 'queued'
-		AND attempt_count = 0 AND last_error = ?`, token.assetID, treasuryHeldBackCode); got != queued {
+	if got := f.scalar(t, `SELECT count(*) FROM withdrawals AS w WHERE w.chain_asset_id = ? AND w.status = 'queued'
+		AND w.attempt_count = 0 AND w.last_error IS NULL AND `+sqlfrag.TreasuryShort("w"), token.assetID); got != queued {
 		t.Fatalf("%d USDT payouts wait named and unspent, want %d", got, queued)
+	}
+}
+
+// 20,000 payouts in flight beside 200,000 the treasury cannot fund: the record reads each kind of hold a fixed number
+// of times per statement, so it stays inside a second in every statistics state; the claim beside it is measured.
+func TestTheTronHeadroomRecordStaysInsideASecondBesideTwentyThousandInFlight(t *testing.T) {
+	testutil.Budget(t)
+	const queued, holders = 200_000, 20_000
+	f := newAdoptionFixture(t)
+	prices := pricedAt(100)
+	token, _ := f.usdtPayout(t, &prices)
+	for _, table := range []string{"withdrawals", "withdrawal_reservations"} {
+		mustExec(t, f.db, `ANALYZE `+table)
+		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
+	}
+	f.queueLike(t, token.withdrawalID, queued-1)
+	f.inFlight(t, token.withdrawalID, holders)
+	reading := TreasuryReading{Balances: map[uuid.UUID]*big.Int{
+		f.assetID: big.NewInt(plentySun), token.assetID: big.NewInt(0),
+	}}
+	fee := big.NewInt(treasuryMaximumFeeSun)
+	statisticsStates(t, f.db, func(state string) {
+		began := time.Now()
+		if err := f.store.recordTreasuryHeadroom(context.Background(), reading, fee); err != nil {
+			t.Fatalf("the record on %s: %v", state, err)
+		}
+		took := time.Since(began)
+		began = time.Now()
+		_, err := f.store.claimFundable(context.Background(), "scale-probe", f.networks(), time.Minute, reading, fee)
+		claimed := time.Since(began)
+		t.Logf("on %s: the record took %s, the idle claim %s", state, took.Round(time.Millisecond),
+			claimed.Round(time.Millisecond))
+		if !errors.Is(err, ErrNoWork) {
+			t.Fatalf("the claim on %s = %v, want no work", state, err)
+		}
+		if took > time.Second {
+			t.Errorf("the record on %s took %s, past 1s", state, took.Round(time.Millisecond))
+		}
+	})
+	if got := f.scalar(t, `SELECT count(*) FROM withdrawals AS w WHERE w.chain_asset_id = ? AND w.status = 'queued'
+		AND `+sqlfrag.TreasuryShort("w"), token.assetID); got != queued {
+		t.Fatalf("%d USDT payouts named, want %d", got, queued)
+	}
+}
+
+// 200,000 queued native sweeps, each capped above what the native ledger can still hold, behind 2,000 payouts in flight
+// holding 4,000 holds on that account: an idle sweep cycle reads the holdable once per statement, so it stays well
+// inside its run in every statistics state.
+func TestAnIdleTronSweepCycleBehindTwoHundredThousandSweepsAndFourThousandHoldsStaysInsideItsRun(t *testing.T) {
+	testutil.Budget(t)
+	const queued, holders = 200_000, 2_000
+	run := LeaseDuration + broadcastTimeout
+	bound := run / 16
+	f := newSweepFixture(t)
+	wallet, deposit := f.depositWallet(t, 8)
+	template := f.sweep(t, f.db, sweepRow{asset: f.assetID, wallet: wallet, address: deposit, amount: "4.68",
+		maxFee: nativeSweepCapSun})
+	f.setLedger(t, f.assetID, "0.319999")
+	for _, table := range []string{"withdrawals", "withdrawal_reservations"} {
+		mustExec(t, f.db, `ANALYZE `+table)
+		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
+	}
+	f.sweepsLike(t, template, queued-1)
+	f.inFlight(t, f.withdrawalID, holders)
+	f.sweepAsRuntime(t, &sweepNode{}, func(worker *SweepWorker) {
+		statisticsStates(t, f.db, func(state string) {
+			ctx, cancel := context.WithTimeout(context.Background(), run)
+			defer cancel()
+			began := time.Now()
+			err := worker.ProcessNext(ctx)
+			took := time.Since(began)
+			t.Logf("an idle sweep cycle on %s took %s of its %s run", state, took.Round(time.Millisecond), run)
+			if err != nil {
+				t.Fatalf("the sweep cycle on %s after %s: %v", state, took.Round(time.Millisecond), err)
+			}
+			if took > bound {
+				t.Errorf("the sweep cycle on %s took %s, past %s", state, took.Round(time.Millisecond), bound)
+			}
+		})
+	})
+	if got := f.scalar(t, `SELECT count(*) FROM withdrawals WHERE kind = 'sweep' AND status = 'queued'
+		AND attempt_count = 0`); got != queued {
+		t.Fatalf("%d sweeps wait unclaimed, want %d", got, queued)
 	}
 }

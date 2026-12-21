@@ -458,8 +458,10 @@ func TestTheTreasuryInstanceLeavesSweepsToTheirOwnInstance(t *testing.T) {
 	mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = clock_timestamp() WHERE id = ?`, f.withdrawalID)
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) { f.cycle(t, worker, 1) })
 	f.assertWaiting(t, f.withdrawalID)
-	if got, want := f.text(t, sweepState, sweep), "queued - - attempts=0 intents=0 holds=-"; got != want {
-		t.Fatalf("the sweep beside a held-back payout = %q, want %q", got, want)
+	if got, want := f.text(t, sweepState, sweep), "queued - - attempts=0 intents=0 holds=-"; got != want ||
+		f.short(t, sweep) {
+		t.Fatalf("the sweep beside a held-back payout = %q (named %v), want %q and never named", got,
+			f.short(t, sweep), want)
 	}
 }
 

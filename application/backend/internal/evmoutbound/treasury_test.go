@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/devforth/fiatless/application/backend/internal/withdrawalreaper"
 
@@ -66,6 +67,21 @@ func payoutState(t *testing.T, fixture preparationFixture, withdrawalID uuid.UUI
 	var state string
 	if err := fixture.db.Raw(`
 		SELECT status || '/' || attempt_count || '/' || COALESCE(last_error, '-') || '/' ||
+		       (SELECT count(*) FROM signed_transaction_intents WHERE withdrawal_id = w.id) || '/' ||
+		       (SELECT count(*) FROM withdrawal_reservations WHERE withdrawal_id = w.id)
+		  FROM withdrawals AS w WHERE id = ?`, withdrawalID).Scan(&state).Error; err != nil {
+		t.Fatal(err)
+	}
+	return state
+}
+
+// payoutState with a wait for treasury funds named first, as the merchant API and the console read it.
+func waitState(t *testing.T, fixture preparationFixture, withdrawalID uuid.UUID) string {
+	t.Helper()
+	var state string
+	if err := fixture.db.Raw(`
+		SELECT status || '/' || attempt_count || '/' ||
+		       CASE WHEN `+sqlfrag.TreasuryShort("w")+` THEN 'treasury_short' ELSE COALESCE(last_error, '-') END || '/' ||
 		       (SELECT count(*) FROM signed_transaction_intents WHERE withdrawal_id = w.id) || '/' ||
 		       (SELECT count(*) FROM withdrawal_reservations WHERE withdrawal_id = w.id)
 		  FROM withdrawals AS w WHERE id = ?`, withdrawalID).Scan(&state).Error; err != nil {
@@ -135,7 +151,7 @@ func TestAnUnfundablePayoutBehindAnotherInFlightWaitsOnTheTreasury(t *testing.T)
 	if got := payoutState(t, fixture, first); !strings.HasPrefix(got, "broadcast/1/") {
 		t.Fatalf("the first payout is %s, want broadcast", got)
 	}
-	if got := payoutState(t, fixture, second); got != "queued/0/"+treasuryHeldBackCode+"/0/0" {
+	if got := waitState(t, fixture, second); got != "queued/0/treasury_short/0/0" {
 		t.Fatalf("the second payout is %s, want held back unclaimed", got)
 	}
 	if reason := apiWaitingReason(t, fixture.db, fixture.blockchainID, second); reason != "treasury_underfunded" {
@@ -145,9 +161,8 @@ func TestAnUnfundablePayoutBehindAnotherInFlightWaitsOnTheTreasury(t *testing.T)
 
 func assertWaiting(t *testing.T, fixture preparationFixture, withdrawalID uuid.UUID) {
 	t.Helper()
-	if got, want := payoutState(t, fixture, withdrawalID),
-		"queued/0/"+treasuryHeldBackCode+"/0/0"; got != want {
-		t.Fatalf("status/attempts/last_error/intents/holds = %s, want %s", got, want)
+	if got, want := waitState(t, fixture, withdrawalID), "queued/0/treasury_short/0/0"; got != want {
+		t.Fatalf("status/attempts/wait/intents/holds = %s, want %s", got, want)
 	}
 }
 

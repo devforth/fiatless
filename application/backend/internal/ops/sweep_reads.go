@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -79,8 +81,9 @@ func OpenConsolidations(ctx context.Context, db *gorm.DB, networkID uuid.UUID) (
 // The network's newest sweeps and gas top-ups, newest first.
 func ReadSweeps(ctx context.Context, db *gorm.DB, networkID uuid.UUID, limit int) ([]Sweep, error) {
 	sweeps := make([]Sweep, 0)
-	// A queued sweep waits on its gas top-up while its lane's claim does (outbound.ToppedUp), else on its last
-	// recorded wait, a code. The page's rows only, each landed transaction and top-up read by its key.
+	// A queued sweep waits on its gas top-up while its lane's claim does (outbound.ToppedUp), a Tron or EVM top-up on
+	// the treasury's funds as its lane last read them, else on its last recorded wait, a code. The page's rows only,
+	// each landed transaction and top-up read by its key.
 	err := db.WithContext(ctx).Raw(`
 		SELECT move.id, move.blockchain_id, move.kind, move.chain_asset_id, asset.asset_key,
 		       COALESCE(coin.symbol, '') AS symbol, move.source_address, move.destination_address,
@@ -89,7 +92,9 @@ func ReadSweeps(ctx context.Context, db *gorm.DB, networkID uuid.UUID, limit int
 		           AS fee,
 		       move.status, move.tx_hash, move.failure_code,
 		       CASE WHEN move.status = 'queued' THEN
-		            CASE WHEN NOT `+outbound.ToppedUp("move")+` THEN 'gas_top_up' ELSE move.last_error END
+		            CASE WHEN NOT `+outbound.ToppedUp("move")+` THEN 'gas_top_up'
+		                 WHEN `+sqlfrag.TreasuryShort("move")+` THEN '`+models.WithdrawalHeldBackFunds+`'
+		                 ELSE move.last_error END
 		       END AS waiting_code,
 		       move.after_withdrawal_id, move.created_at, move.completed_at
 		  FROM (SELECT * FROM withdrawals

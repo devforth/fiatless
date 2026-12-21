@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"os"
 	"regexp"
 	"slices"
@@ -16,6 +17,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
@@ -483,6 +485,16 @@ func liveTables(f *liveFixture) []liveTable {
 				f.blockchainID, f.assetID, position, balance)
 		}}
 	}
+	// RecordTreasuryHeadroom's upsert, as a Tron or EVM payout lane writes it every cycle.
+	headroom := func(what string, sun int64) liveWrite {
+		return liveWrite{what, runtime, func(t *testing.T, tx *gorm.DB) {
+			fee := big.NewInt(1_100_000)
+			if err := outbound.RecordTreasuryHeadroom(context.Background(), tx, []outbound.TreasuryRead{
+				{AssetID: f.assetID, Atomic: big.NewInt(sun), Fee: fee}}, nil, fee); err != nil {
+				t.Fatalf("record what the treasury can fund: %v", err)
+			}
+		}}
+	}
 	evaluate := func(tx *gorm.DB, t *testing.T) {
 		write(t, tx, 1, `
 			UPDATE treasury_custody
@@ -909,6 +921,14 @@ func liveTables(f *liveFixture) []liveTable {
 						f.blockchainID, f.assetID, countPostingID, countAuditID, countConsoleAuditID)
 				}},
 			},
+		},
+		{
+			table: "treasury_payout_headroom",
+			changes: []liveWrite{
+				headroom("a payout lane records what its treasury can fund", 3_000_000),
+				headroom("the treasury is refilled", 9_000_000),
+			},
+			bookkeeping: &liveWrite{"the same reading, recorded again", runtime, headroom("", 9_000_000).apply},
 		},
 		{
 			// The Cases badge's arrivals: one stays open for the follow that changes nothing.

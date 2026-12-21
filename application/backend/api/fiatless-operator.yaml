@@ -4915,8 +4915,9 @@ components:
           type: [string, 'null']
           description: |
             What a `queued` one waits on: `gas_top_up` while its gas top-up
-            has not confirmed, else the last wait or retry its lane recorded,
-            as a code.
+            has not confirmed, `treasury_funds_insufficient` for a Tron or EVM
+            gas top-up the treasury cannot fund as its lane last read it, else
+            the last wait or retry its lane recorded, as a code.
         after_withdrawal_id:
           type: [string, 'null']
           format: uuid

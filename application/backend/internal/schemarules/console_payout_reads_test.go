@@ -214,3 +214,130 @@ func withdrawalsWalked(t *testing.T, plan string) int64 {
 	walk(nodes[0]["Plan"].(map[string]any))
 	return int64(walked)
 }
+
+// A Tron or EVM lane names a queued payout the treasury cannot fund on its asset's headroom row, not on the payout: the
+// Payouts list, Home's attention, latest and shortfall read it as the merchant API does (sqlfrag.TreasuryShort), as the
+// console's role runs them, and never for a sweep, a gas top-up or a payout no longer queued.
+func TestTheConsoleNamesAPayoutTheTreasuryCannotFundFromItsAssetsHeadroom(t *testing.T) {
+	f := seedPaymentFixture(t, "tron", "2b6653dc", "TConsoleHeadroomReadsTreasury0001",
+		"TConsoleHeadroomReadsDeposit00001")
+	of := map[string]string{}
+	for _, kind := range []string{"payout", "sweep", "gas_top_up"} {
+		of[kind] = f.withdrawalOf(t, kind, "queued", time.Hour, "").String()
+	}
+	failed := f.withdrawalOf(t, "payout", "failed", 2*time.Hour, "").String()
+	ids := "{" + strings.Join([]string{of["payout"], of["sweep"], of["gas_top_up"], failed}, ",") + "}"
+	network := "{" + f.blockchainID.String() + "}"
+	codes := "{" + strings.Join(consoleStrings(t, "api/overview.ts", "TREASURY_FUNDS_CODES"), ",") + "}"
+	waitOf := func(rows []map[string]any, id string) any {
+		for _, row := range rows {
+			if fmt.Sprint(row["id"]) == id {
+				return row["last_error"]
+			}
+		}
+		t.Fatalf("%s is not listed", id)
+		return nil
+	}
+	for _, read := range []struct {
+		name, fundable, covered, age string
+		named                        bool
+	}{
+		// Every payout of the fixture is 1.
+		{"a treasury one unit short", "0.999999", "1", "0 seconds", true},
+		{"a treasury that funds it exactly", "1", "5", "0 seconds", false},
+		{"a ledger one unit short", "0", "0.999999", "0 seconds", false},
+		{"a reading over 5 minutes old", "0", "5", "5 minutes 1 second", false},
+	} {
+		mustExec(t, f.db, `
+			INSERT INTO treasury_payout_headroom (blockchain_id, chain_asset_id, fundable, covered, read_at)
+			VALUES (?, ?, ?::numeric, ?::numeric, clock_timestamp() - ?::interval)
+			ON CONFLICT (blockchain_id, chain_asset_id) DO UPDATE
+			   SET fundable = EXCLUDED.fundable, covered = EXCLUDED.covered, read_at = EXCLUDED.read_at`,
+			f.blockchainID, f.assetID, read.fundable, read.covered, read.age)
+		var wantShort, wantQueued []string
+		var wantWait any
+		if read.named {
+			wantShort, wantQueued, wantWait = []string{of["payout"]}, []string{"1"}, "treasury_funds_insufficient"
+		}
+		short := readIDs(caseRead(t, f.db, consoleSQL(t, "resources/withdrawals.ts", "TREASURY_SHORT_SQL"), ids),
+			"withdrawal_id")
+		queued := readIDs(caseRead(t, f.db, consoleSQL(t, "api/overview.ts", "QUEUED_SQL"), codes), "queued_count")
+		attention := caseRead(t, f.db, consoleSQL(t, "api/overview.ts", "ATTENTION_SQL"))
+		latest := caseRead(t, f.db, consoleSQL(t, "api/overview.ts", "LATEST_PAYOUTS_SQL"), network)
+		if !slices.Equal(short, wantShort) || !slices.Equal(queued, wantQueued) ||
+			waitOf(attention, of["payout"]) != wantWait || waitOf(latest, of["payout"]) != wantWait ||
+			waitOf(attention, failed) != nil || waitOf(latest, failed) != nil {
+			t.Fatalf("%s: the list names %v, the shortfall counts %v, Home's attention and latest wait for %v and %v "+
+				"(the failed one %v and %v); want %v, %v and %v", read.name, short, queued,
+				waitOf(attention, of["payout"]), waitOf(latest, of["payout"]), waitOf(attention, failed),
+				waitOf(latest, failed), wantShort, wantQueued, wantWait)
+		}
+	}
+}
+
+// 200,000 queued payouts, every one above what the treasury funds, read through their asset's one headroom row: the
+// Payouts list's page, Home's attention, latest and shortfall answer inside 5 s each as the console's role, on
+// statistics from before the payouts, none but one table's, none and fresh ones.
+func TestTheConsoleNamesTwoHundredThousandPayoutsWaitingForFundsInsideItsWaits(t *testing.T) {
+	testutil.Budget(t)
+	const payouts, bound = 200_000, 5 * time.Second
+	f := seedPaymentFixture(t, "tron", "2b6653dc", "TConsoleHeadroomScaleTreasury0001",
+		"TConsoleHeadroomScaleDeposit00001")
+	seed := f.withdrawalOf(t, "payout", "queued", 2*time.Hour, "")
+	for _, table := range []string{"withdrawals", "treasury_payout_headroom"} {
+		mustExec(t, f.db, `ANALYZE `+table)
+		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
+	}
+	mustExec(t, f.db, `
+		INSERT INTO withdrawals (
+			id, blockchain_id, chain_asset_id, amount, destination_type, destination_address, fee_policy, status,
+			next_attempt_at, requested_by, external_id, created_at, updated_at)
+		SELECT gen_random_uuid(), blockchain_id, chain_asset_id, amount, destination_type, destination_address,
+		       fee_policy, 'queued', clock_timestamp(), 'console-headroom-scale', 'headroom-' || g,
+		       clock_timestamp() - interval '1 hour', clock_timestamp()
+		  FROM withdrawals, generate_series(1, ?) AS g WHERE id = ?`, payouts-1, seed)
+	mustExec(t, f.db, `INSERT INTO treasury_payout_headroom (blockchain_id, chain_asset_id, fundable, covered)
+		VALUES (?, ?, 0, 1000000)`, f.blockchainID, f.assetID)
+	var page []string
+	if err := f.db.Raw(`SELECT id::text FROM withdrawals WHERE kind = 'payout' ORDER BY created_at DESC, id DESC
+		LIMIT 50`).Scan(&page).Error; err != nil {
+		t.Fatal(err)
+	}
+	codes := "{" + strings.Join(consoleStrings(t, "api/overview.ts", "TREASURY_FUNDS_CODES"), ",") + "}"
+	reads := []struct {
+		name, file, constant string
+		args                 []any
+		rows                 int
+	}{
+		{"the Payouts page", "resources/withdrawals.ts", "TREASURY_SHORT_SQL", []any{"{" + strings.Join(page, ",") + "}"}, 50},
+		{"the shortfall", "api/overview.ts", "QUEUED_SQL", []any{codes}, 1},
+		{"Home's attention", "api/overview.ts", "ATTENTION_SQL", nil, payouts},
+		{"Home's latest", "api/overview.ts", "LATEST_PAYOUTS_SQL", []any{"{" + f.blockchainID.String() + "}"}, 6},
+	}
+	for _, state := range []struct{ label, sql, analyze string }{
+		{"statistics from before the payouts", "", ""},
+		{"no statistics but the payouts'", clearStatistics, "withdrawals"},
+		{"no statistics but the headroom's", clearStatistics, "treasury_payout_headroom"},
+		{"no statistics", clearStatistics, ""},
+		{"fresh statistics", "VACUUM ANALYZE", ""},
+	} {
+		if state.sql != "" {
+			mustExec(t, f.db, state.sql)
+		}
+		if state.analyze != "" {
+			mustExec(t, f.db, `ANALYZE `+state.analyze)
+		}
+		for _, read := range reads {
+			began := time.Now()
+			rows := caseRead(t, f.db, consoleSQL(t, read.file, read.constant), read.args...)
+			took := time.Since(began)
+			t.Logf("%s on %s: %d rows in %s", read.name, state.label, len(rows), took.Round(time.Millisecond))
+			if len(rows) != read.rows {
+				t.Fatalf("%s on %s read %d rows, want %d", read.name, state.label, len(rows), read.rows)
+			}
+			if took > bound {
+				t.Errorf("%s on %s took %s, past %s", read.name, state.label, took.Round(time.Millisecond), bound)
+			}
+		}
+	}
+}

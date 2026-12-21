@@ -21,7 +21,8 @@ func TestAPayoutQueuedBeforeATokenAdmissionIsStillPaid(t *testing.T) {
 	f := newAdoptionFixture(t)
 	node := &treasuryNode{trx: 0, tokens: plentySun}
 	f.asRuntime(t, node, func(_ *Store, worker *Worker) { f.cycle(t, worker, 1) })
-	if got := f.text(t, withdrawalState, f.withdrawalID); !strings.HasPrefix(got, "queued - treasury_funds_insufficient attempts=0") {
+	if got := f.text(t, withdrawalState, f.withdrawalID); !strings.HasPrefix(got, "queued - - attempts=0") ||
+		!f.short(t, f.withdrawalID) {
 		t.Fatalf("the payout before the admission is %q, want it waiting on the treasury", got)
 	}
 

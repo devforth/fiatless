@@ -132,14 +132,16 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	if len(treasury.Balances) == 0 {
 		return fmt.Errorf("read the Tron treasury: %w", err)
 	}
-	return errors.Join(err, w.processFundable(ctx, treasury))
+	// Every cycle, a busy one too, so a wait is named while smaller payouts go out and ends after a refill.
+	return errors.Join(err, w.store.recordTreasuryHeadroom(ctx, treasury, w.config.MaximumFeeSun),
+		w.processFundable(ctx, treasury))
 }
 
 func (w *Worker) processFundable(ctx context.Context, treasury TreasuryReading) error {
 	execution, err := w.store.claimFundable(ctx, w.config.Owner, w.config.NetworkIDs,
 		w.config.LeaseDuration, treasury, w.config.MaximumFeeSun)
 	if errors.Is(err, ErrNoWork) {
-		return w.store.markTreasuryHeldBack(ctx, w.config.NetworkIDs, treasury, w.config.MaximumFeeSun)
+		return nil
 	}
 	if err != nil {
 		return err

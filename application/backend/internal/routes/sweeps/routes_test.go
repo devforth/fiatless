@@ -457,6 +457,10 @@ func TestTheSweepListShowsEachMoveAndWhatItWaitsOn(t *testing.T) {
 		       'TSweepRouteTestPayoutDestination12', 'normal', 'queued', clock_timestamp(), 'merchant', 'refund-1',
 		       clock_timestamp(), clock_timestamp()
 		  FROM chain_assets WHERE id = ?`, n.native)
+	// The payout lane's last reading: the treasury funds 1 TRX and the ledger covers 5. A top-up of 2 waits for
+	// funds; a sweep of 4 leaves a customer's address and never does.
+	testutil.MustExec(t, db, `INSERT INTO treasury_payout_headroom (blockchain_id, chain_asset_id, fundable, covered)
+		VALUES (?, ?, 1, 5)`, n.id, n.native)
 
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		handler := sweeps.NewHandler(runtime, nil, nil)
@@ -481,8 +485,8 @@ func TestTheSweepListShowsEachMoveAndWhatItWaitsOn(t *testing.T) {
 				"waiting_code": nil, "tx_hash": nil},
 			gasSweep: {"kind": "sweep", "status": "queued", "waiting_code": "gas_top_up",
 				"after_withdrawal_id": gasTopUp.String(), "source_address": n.deposits[2].address, "amount": "8"},
-			gasTopUp: {"kind": "gas_top_up", "status": "queued", "waiting_code": nil, "source_address": nil,
-				"destination_address": n.deposits[2].address},
+			gasTopUp: {"kind": "gas_top_up", "status": "queued", "waiting_code": "treasury_funds_insufficient",
+				"source_address": nil, "destination_address": n.deposits[2].address},
 			readySweep: {"status": "queued", "waiting_code": "treasury_requires_destination_tag",
 				"after_withdrawal_id": readyTopUp.String()},
 			stale: {"status": "failed", "failure_code": "sweep_stale", "waiting_code": nil, "fee": nil, "tx_hash": nil},

@@ -422,6 +422,31 @@ COMMENT ON TRIGGER treasury_incidents_console_notify ON public.treasury_incident
     ' INSERT or UPDATE row trigger running notify_console_change. Without it: the console would show stale payouts,'
     ' balances and cases until reloaded.';
 
+-- Rule: an insert of treasury_payout_headroom reaches the console's live view.
+-- Mechanism: console: AFTER INSERT row trigger running notify_console_change.
+-- Without it: the console would show stale payouts, balances and cases until reloaded.
+CREATE OR REPLACE TRIGGER treasury_payout_headroom_console_notify AFTER INSERT ON public.treasury_payout_headroom FOR EACH ROW EXECUTE FUNCTION public.notify_console_change();
+COMMENT ON TRIGGER treasury_payout_headroom_console_notify ON public.treasury_payout_headroom IS
+    'Rule: an insert of treasury_payout_headroom reaches the console''s live view. Mechanism: console: AFTER INSERT '
+    'row trigger running notify_console_change. Without it: the console would show stale payouts, balances and '
+    'cases until reloaded.';
+
+-- Rule: an update of treasury_payout_headroom reaches the console's live view.
+-- Mechanism: console: AFTER UPDATE OF fundable, covered row trigger, when ((OLD.fundable, OLD.covered) IS DISTINCT
+--   FROM (NEW.fundable, NEW.covered)), running notify_console_change.
+-- Without it: the console would show stale payouts, balances and cases until reloaded.
+CREATE OR REPLACE TRIGGER treasury_payout_headroom_console_notify_update
+    AFTER UPDATE OF fundable, covered
+    ON public.treasury_payout_headroom
+    FOR EACH ROW
+    WHEN ((OLD.fundable, OLD.covered) IS DISTINCT FROM (NEW.fundable, NEW.covered))
+    EXECUTE FUNCTION public.notify_console_change();
+COMMENT ON TRIGGER treasury_payout_headroom_console_notify_update ON public.treasury_payout_headroom IS
+    'Rule: an update of treasury_payout_headroom reaches the console''s live view. Mechanism: console: AFTER UPDATE '
+    'OF fundable, covered row trigger, when ((OLD.fundable, OLD.covered) IS DISTINCT FROM (NEW.fundable, '
+    'NEW.covered)), running notify_console_change. Without it: the console would show stale payouts, balances and '
+    'cases until reloaded.';
+
 -- Rule: an insert of unrequested_arrival_incidents reaches the console's live view.
 -- Mechanism: console: AFTER INSERT row trigger running notify_console_change.
 -- Without it: the console would show stale payouts, balances and cases until reloaded.
