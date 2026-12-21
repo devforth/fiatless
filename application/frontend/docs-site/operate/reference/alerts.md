@@ -97,6 +97,7 @@ Every rule in [alert-rules.yml](../../../../deploy/alert-rules.yml), linked to t
 | Alert | Severity | For | Summary |
 |---|---|---|---|
 | [KeptTotalDrifted](../alerts/ledger.md#kepttotaldrifted) | `page` | `5m` | The kept `<kept>` of network `<network>` differs from the history it sums. |
+| [WalletActivityDrifted](../alerts/ledger.md#walletactivitydrifted) | `ticket` | `30m` | The Wallets list's last activity on network `<network>` differs from the wallets' movements. |
 | [KeptTotalsUnchecked](../alerts/ledger.md#kepttotalsunchecked) | `ticket` | `30m` | No pass has compared every kept total with its history for over an hour. |
 
 ## Webhooks

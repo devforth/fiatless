@@ -544,14 +544,26 @@ groups:
     rules:
       - alert: KeptTotalDrifted
         # A total the payout gates, Home or the treasury page read is not the sum of its history: something wrote
-        # past the schema's triggers. Every replica compares, so one series per table and network pages.
-        expr: max by (kept, network, network_id) (fiatless_kept_totals_drifted) > 0
+        # past the schema's triggers. Every replica compares, so one series per table and network pages. The Wallets
+        # list's dates are no such total: WalletActivityDrifted.
+        expr: max by (kept, network, network_id) (fiatless_kept_totals_drifted{kept!="wallet_activity"}) > 0
         for: 5m
         labels:
           severity: page
         annotations:
           summary: "The kept {{ $labels.kept }} of network {{ $labels.network }} differs from the history it sums."
           runbook: https://devforth.github.io/fiatless/operate/alerts/ledger#kepttotaldrifted
+
+      - alert: WalletActivityDrifted
+        # A list date, not a money total: the Wallets list sorts wallets by a last activity their movements no longer
+        # have. No gate, balance or Home figure reads it.
+        expr: max by (network, network_id) (fiatless_kept_totals_drifted{kept="wallet_activity"}) > 0
+        for: 30m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "The Wallets list's last activity on network {{ $labels.network }} differs from the wallets' movements."
+          runbook: https://devforth.github.io/fiatless/operate/alerts/ledger#walletactivitydrifted
 
       - alert: KeptTotalsUnchecked
         # A pass runs every 15 minutes; one that cannot finish leaves a drift unseen. -1 is a replica that never
