@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -254,7 +255,11 @@ func (n node) verifyGenesis(ctx context.Context) error {
 	}
 	hash = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(hash), "0x"))
 	if len(hash) != 64 || !strings.HasPrefix(hash, n.reference) {
-		return fmt.Errorf("%w: node genesis %q is not %q", ErrNetworkMismatch, hash, n.reference)
+		// A hash, or what it is not: other text there can quote the request's keyed path.
+		if _, err := hex.DecodeString(hash); err != nil || len(hash) != 64 {
+			hash = "no 64-character hash"
+		}
+		return fmt.Errorf("%w: node genesis %s is not %q", ErrNetworkMismatch, hash, n.reference)
 	}
 	return nil
 }

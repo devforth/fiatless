@@ -1,6 +1,7 @@
 package treasuryreaders
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/hex"
@@ -182,8 +183,11 @@ func (n *TronSolidity) TRC20Balance(ctx context.Context, contract, holder string
 		return nil, err
 	}
 	// A reverted call still returns data, and anything but one word would invent a balance.
-	if !out.GetResult().GetResult() || len(out.GetConstantResult()) != 1 || len(out.GetConstantResult()[0]) != 32 {
-		return nil, fmt.Errorf("the TRC-20 balanceOf call gave no balance: %q", out.GetResult().GetMessage())
+	words := out.GetConstantResult()
+	if !out.GetResult().GetResult() || len(words) != 1 || len(words[0]) != 32 {
+		// Its shape alone: the call's message is the node's text.
+		return nil, fmt.Errorf("the TRC-20 balanceOf call gave no balance: succeeded %t, %d result(s), %d bytes",
+			out.GetResult().GetResult(), len(words), len(bytes.Join(words, nil)))
 	}
-	return new(big.Int).SetBytes(out.GetConstantResult()[0]), nil
+	return new(big.Int).SetBytes(words[0]), nil
 }

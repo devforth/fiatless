@@ -32,10 +32,12 @@ func TestAnUnreadableBlockWaitsWithoutSpendingAnAttempt(t *testing.T) {
 	}
 }
 
-// The live scanner's waits on a cheap plan's reads, a plan's refusal and an answer from another fork clear by
-// themselves: a history read reaching one waits by name, spending no attempt.
+// The live scanner's waits on a cheap plan's reads, a plan's refusal, a block whose lists its root does not carry and an
+// answer from another fork clear without the job: a history read reaching one waits by name, spending no attempt.
 func TestANodeWaitOfTheLiveScannerSpendsNoHistoryAttempt(t *testing.T) {
 	for code, err := range map[string]error{
+		"history_tron_node_info_unlisted":     &scan.ReadFailure{Reason: chaintron.NodeInfoUnlisted, Err: errors.New("info")},
+		"history_tron_node_list_unrooted":     &scan.ReadFailure{Reason: chaintron.NodeListUnrooted, Err: errors.New("root")},
 		"history_tron_node_logs_behind":       &scan.ReadFailure{Reason: chaintron.NodeLogsBehind, Err: errors.New("behind")},
 		"history_tron_node_logs_unmatched":    &scan.ReadFailure{Reason: chaintron.NodeLogsUnmatched, Err: errors.New("fork")},
 		"history_tron_node_logs_too_many":     &scan.ReadFailure{Reason: chaintron.NodeLogsTooMany, Err: errors.New("many")},

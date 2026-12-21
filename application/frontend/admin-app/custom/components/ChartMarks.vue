@@ -1,7 +1,7 @@
 <template>
   <!-- One Tab stop over the plot: arrows walk the marks, Enter opens one, Escape puts the tooltip away. -->
   <div ref="group" role="group" :aria-label="label" class="s-marks" @mouseleave="hide" @focusout="blur" @keydown="keys">
-    <div v-for="(column, c) in columns" :key="c" class="s-marks-col">
+    <div v-for="(column, c) in columns" :key="c" class="s-marks-col" :style="{ flex: `${column.span ?? 1} 1 0px` }">
       <template v-for="(mark, r) in column.marks" :key="r">
         <a
           v-if="mark.href"
@@ -49,10 +49,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { CONSOLE_BASE_URL } from "../shared/consoleUrl";
-import { moveCell, tipPlace, type Cell, type Column } from "../lib/chartMarks";
+import { drawnBy, drawnRange, moveCell, tipPlace, type Cell, type Column } from "../lib/chartMarks";
 
 const props = withDefaults(
   defineProps<{
@@ -63,7 +63,7 @@ const props = withDefaults(
   }>(),
   { split: () => [1] },
 );
-const emit = defineEmits<{ (e: "hover", column: number | null): void }>();
+const emit = defineEmits<{ (e: "hover", column: number | null): void; (e: "width", width: number): void }>();
 
 const router = useRouter();
 const group = ref<HTMLElement | null>(null);
@@ -80,6 +80,14 @@ watch(
     if (active.value) hide();
   },
 );
+// The plot's width decides how many days a mark takes (markGroups), so its owner hears each change.
+let watcher: ResizeObserver | undefined;
+onMounted(() => {
+  if (typeof ResizeObserver === "undefined" || !group.value) return;
+  watcher = new ResizeObserver(([entry]) => emit("width", entry.contentRect.width));
+  watcher.observe(group.value);
+});
+onBeforeUnmount(() => watcher?.disconnect());
 const tabOf = (column: number, row: number) => (column === at.value.column && row === at.value.row ? 0 : -1);
 const rowFlex = (row: number) => `${props.split[row] ?? 1} 1 0px`;
 
@@ -132,6 +140,13 @@ const tip = computed(() => {
   const column = cell ? props.columns[cell.column] : undefined;
   const mark = cell ? column?.marks[cell.row] : undefined;
   if (!cell || !column || !mark) return null;
-  return { ...tipPlace(cell.column, props.columns.length), ...column, hint: mark.hint, href: mark.href };
+  // The mark's middle among the drawn days or bars, as the plot draws them.
+  const { first, last } = drawnRange(props.columns, cell.column);
+  return {
+    ...tipPlace((first + last) / 2, drawnBy(props.columns)),
+    ...column,
+    hint: mark.hint,
+    href: mark.href,
+  };
 });
 </script>

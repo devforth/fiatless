@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -242,7 +243,7 @@ func (s *Source) readLedger(body io.Reader, position uint64, visit func(Observat
 	}
 	tree := result.Ledger.TransactionHash
 	if raw, err := hex.DecodeString(tree); err != nil || len(raw) != 32 {
-		return scan.BlockHeader{}, incomplete(position, fmt.Sprintf("names no transaction tree (%q)", tree))
+		return scan.BlockHeader{}, incomplete(position, "names no transaction tree")
 	}
 	if (count == 0) != (tree == emptyTransactionTree) {
 		return scan.BlockHeader{}, incomplete(position, fmt.Sprintf(
@@ -298,9 +299,8 @@ func (s *Source) NetworkID(ctx context.Context) (uint32, error) {
 		return 0, err
 	}
 	if result.Info.NetworkID == nil {
-		return 0, fmt.Errorf("%w (node build %q): rippled names its network only when rippled.cfg sets "+
-			"[network_id]; set it to main or testnet, the network the node follows, and restart the node",
-			ErrNetworkIDUnavailable, result.Info.BuildVersion)
+		return 0, fmt.Errorf("%w: rippled names its network only when rippled.cfg sets [network_id]; set it to main "+
+			"or testnet, the network the node follows, and restart the node", ErrNetworkIDUnavailable)
 	}
 	return *result.Info.NetworkID, nil
 }
@@ -405,11 +405,17 @@ func (n *nodeStatus) read(stream *httpclient.JSONStream, key string) error {
 }
 
 func (n nodeStatus) refused(method string) error {
-	if n.Error != "" || n.Status == "error" {
+	if n.Error == "" && n.Status != "error" {
+		return nil
+	}
+	// The code alone, while it is one word: other text there may be a page quoting the request's keyed path.
+	if rippledCode.MatchString(n.Error) {
 		return fmt.Errorf("XRPL node rejected the %s request: %q", method, n.Error)
 	}
-	return nil
+	return fmt.Errorf("XRPL node rejected the %s request with no rippled error code", method)
 }
+
+var rippledCode = regexp.MustCompile(`^[A-Za-z][A-Za-z_]{0,39}$`)
 
 // Refuse, never truncate: a cut body decodes as malformed JSON and hides the reason.
 type boundedReader struct {
@@ -432,8 +438,7 @@ func (b *boundedReader) Read(p []byte) (int, error) {
 type serverInfoResult struct {
 	Info struct {
 		// A pointer: an omitted network_id would decode to 0, Mainnet's id.
-		NetworkID    *uint32 `json:"network_id"`
-		BuildVersion string  `json:"build_version"`
+		NetworkID *uint32 `json:"network_id"`
 	} `json:"info"`
 }
 
@@ -479,7 +484,8 @@ func (l *ledgerIndex) UnmarshalJSON(data []byte) error {
 	text := strings.Trim(string(data), `"`)
 	value, err := strconv.ParseUint(text, 10, 64)
 	if err != nil {
-		return fmt.Errorf("XRPL ledger index %q is not an unsigned integer", text)
+		// Its reason alone: a NumError quotes the whole text.
+		return fmt.Errorf("XRPL ledger index is no unsigned integer: %w", errors.Unwrap(err))
 	}
 	*l = ledgerIndex(value)
 	return nil

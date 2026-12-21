@@ -11,7 +11,8 @@ export const FEE_POLICY_DOOR = "custom:fee_policy.configure";
 export const FEE_POLICY_SQL = `
   SELECT revision::text AS revision, maximum_gas_limit::text AS maximum_gas_limit,
          maximum_fee_per_gas_atomic::text AS maximum_fee_per_gas_atomic,
-         maximum_total_fee_atomic::text AS maximum_total_fee_atomic, created_at
+         maximum_total_fee_atomic::text AS maximum_total_fee_atomic, gas_headroom_bps, base_fee_headroom_bps,
+         slow_fee_multiplier_bps, normal_fee_multiplier_bps, fast_fee_multiplier_bps, created_at
     FROM public.evm_fee_policies
    WHERE blockchain_id = $1
    ORDER BY revision DESC

@@ -349,3 +349,51 @@ test("Fee limits holds its reason to the 200 characters the door takes", async (
   await settle();
   assert.equal(openDialog().findAll('input[type="text"]').at(-1)!.attributes("maxlength"), "200");
 });
+
+test("Fee limits starts from the newest estimation and sends a changed percent in basis points", async () => {
+  const policy = {
+    revision: "3",
+    maximum_gas_limit: "200000",
+    maximum_fee_per_gas_atomic: "50000000000",
+    maximum_total_fee_atomic: "5000000000000000",
+    gas_headroom_bps: 12000,
+    base_fee_headroom_bps: 20000,
+    slow_fee_multiplier_bps: 10000,
+    normal_fee_multiplier_bps: 12000,
+    fast_fee_multiplier_bps: 15000,
+    created_at: "2026-11-25T00:00:00Z",
+  };
+  const route = `POST /networks/${NET}/fee-policy`;
+  const limits = await mountPage("components/FeeLimits.vue", {
+    keys: [],
+    props: { networkId: NET, symbol: "ETH", policy, adminUser: { permissions: ["custom:fee_policy.configure"] } },
+    routes: { [route]: { body: { revision: 4 } } },
+  });
+  await button(limits, "Change")!.trigger("click");
+  await settle();
+  const fields = openDialog().findAll('input[type="text"]');
+  assert.deepEqual(
+    fields.map((field) => (field.element as HTMLInputElement).value),
+    ["200000", "50", "0.005", "120", "200", "100", "120", "150", ""],
+  );
+  await fields[4].setValue("250");
+  await fields.at(-1)!.setValue("base fees jump on this chain");
+  await button(openDialog(), "Save")!.trigger("click");
+  await settle();
+  assert.deepEqual(posted(), [
+    {
+      route,
+      body: {
+        maximum_gas_limit: 200000,
+        maximum_fee_per_gas_atomic: "50000000000",
+        maximum_total_fee_atomic: "5000000000000000",
+        gas_headroom_bps: 12000,
+        base_fee_headroom_bps: 25000,
+        slow_fee_multiplier_bps: 10000,
+        normal_fee_multiplier_bps: 12000,
+        fast_fee_multiplier_bps: 15000,
+        change_reason: "base fees jump on this chain",
+      },
+    },
+  ]);
+});

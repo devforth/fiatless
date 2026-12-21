@@ -54,6 +54,21 @@ export function flowDays(from: string, to: string): string[] {
   return days;
 }
 
+/** Several days' points as one: what moved in them all, exactly. */
+export function sumPoints(points: FlowPoint[]): FlowPoint {
+  return points.reduce(
+    (sum, point) => ({
+      in: addExactDecimals(sum.in, point.in),
+      out: addExactDecimals(sum.out, point.out),
+      payments: sum.payments + point.payments,
+      payouts: sum.payouts + point.payouts,
+      inUnpriced: sum.inUnpriced + point.inUnpriced,
+      outUnpriced: sum.outUnpriced + point.outUnpriced,
+    }),
+    { in: "0", out: "0", payments: 0, payouts: 0, inUnpriced: 0, outUnpriced: 0 },
+  );
+}
+
 /**
  * Each day's point: one asset's exact amounts, or (asset null) every asset's dollars at each payment's and payout's own
  * rate, those without one counted apart and never valued at today's price; a day with nothing is zero.

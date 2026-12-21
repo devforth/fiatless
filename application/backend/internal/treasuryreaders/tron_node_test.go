@@ -335,14 +335,17 @@ func TestTronSolidityRefusesAnswersThatAreNoReading(t *testing.T) {
 	}
 	for name, call := range map[string]*api.TransactionExtention{
 		"a reverted call": {Result: &api.Return{Message: []byte("REVERT")}, ConstantResult: balanceWord(5)},
-		"no status":       {ConstantResult: balanceWord(5)},
-		"two words":       {Result: &api.Return{Result: true}, ConstantResult: append(balanceWord(5), balanceWord(6)...)},
-		"a short word":    {Result: &api.Return{Result: true}, ConstantResult: [][]byte{make([]byte, 31)}},
+		// A message is the node's text, which a proxy's page can fill with the request's keyed path.
+		"a page for its message": {Result: &api.Return{Message: []byte("Cannot POST /wallet/SECRETKEY " +
+			strings.Repeat("x", 4096))}, ConstantResult: balanceWord(5)},
+		"no status":    {ConstantResult: balanceWord(5)},
+		"two words":    {Result: &api.Return{Result: true}, ConstantResult: append(balanceWord(5), balanceWord(6)...)},
+		"a short word": {Result: &api.Return{Result: true}, ConstantResult: [][]byte{make([]byte, 31)}},
 	} {
 		node := &TronSolidity{client: &soliditySpy{call: call}}
 		balance, err := node.TRC20Balance(context.Background(), tronFamily.token, tronFamily.treasury)
-		if err == nil || !strings.Contains(err.Error(), "gave no balance") {
-			t.Fatalf("%s: read as balance %s, %v", name, balance, err)
+		if err == nil || !strings.Contains(err.Error(), "gave no balance") || strings.Contains(err.Error(), "SECRETKEY") {
+			t.Fatalf("%s: read as balance %s, %.200v", name, balance, err)
 		}
 	}
 }

@@ -8,12 +8,17 @@ const GWEI_PLACES = 9;
 const NATIVE_PLACES = 18;
 const UINT256 = 2n ** 256n;
 
-/** GET /admin/api/networks/:id/fee-policy: the newest revision, in wei as text. */
+/** GET /admin/api/networks/:id/fee-policy: the newest revision, in wei as text, and its estimation in basis points. */
 export type FeePolicy = {
   revision: string;
   maximum_gas_limit: string;
   maximum_fee_per_gas_atomic: string;
   maximum_total_fee_atomic: string;
+  gas_headroom_bps: number;
+  base_fee_headroom_bps: number;
+  slow_fee_multiplier_bps: number;
+  normal_fee_multiplier_bps: number;
+  fast_fee_multiplier_bps: number;
   created_at: string;
 };
 
@@ -71,4 +76,53 @@ export function feeLimitsPayload(
   return {
     payload: { maximum_gas_limit: Number(gas), maximum_fee_per_gas_atomic: perGas, maximum_total_fee_atomic: total },
   };
+}
+
+/** The estimation's five settings as the form shows them: each a percent of what it scales. */
+export type EstimationInput = { gas: string; base: string; slow: string; normal: string; fast: string };
+
+const ESTIMATION = {
+  gas: "gas_headroom_bps",
+  base: "base_fee_headroom_bps",
+  slow: "slow_fee_multiplier_bps",
+  normal: "normal_fee_multiplier_bps",
+  fast: "fast_fee_multiplier_bps",
+} as const;
+
+export type EstimationPayload = Partial<Record<(typeof ESTIMATION)[keyof typeof ESTIMATION], number>>;
+
+// A basis point is a hundredth of a percent; null for anything but a percent with at most two decimals.
+export function toBasisPoints(text: string): number | null {
+  const match = /^(\d{1,4})(?:\.(\d{1,2}))?$/.exec(text.trim());
+  return match ? Number(match[1]) * 100 + Number((match[2] ?? "").padEnd(2, "0")) : null;
+}
+
+/** The newest revision's; blank with none, so the backend keeps its defaults. */
+export function estimationInput(policy: FeePolicy | null): EstimationInput {
+  const percent = (bps: number | undefined) => (bps === undefined ? "" : fromWei(String(bps), 2));
+  return {
+    gas: percent(policy?.gas_headroom_bps),
+    base: percent(policy?.base_fee_headroom_bps),
+    slow: percent(policy?.slow_fee_multiplier_bps),
+    normal: percent(policy?.normal_fee_multiplier_bps),
+    fast: percent(policy?.fast_fee_multiplier_bps),
+  };
+}
+
+/** What the backend's policy check refuses, named first; a blank field keeps the newest revision's. */
+export function estimationPayload(input: EstimationInput): { payload: EstimationPayload } | { error: string } {
+  const payload: EstimationPayload = {};
+  for (const [field, key] of Object.entries(ESTIMATION) as [keyof EstimationInput, keyof EstimationPayload][]) {
+    if (input[field].trim() === "") continue;
+    const bps = toBasisPoints(input[field]);
+    if (bps === null || bps < 10_000 || bps > 100_000) {
+      return { error: "Each estimation percent is 100 to 1000, with at most 2 decimals." };
+    }
+    payload[key] = bps;
+  }
+  const { slow_fee_multiplier_bps: slow, normal_fee_multiplier_bps: normal, fast_fee_multiplier_bps: fast } = payload;
+  if (slow !== undefined && normal !== undefined && fast !== undefined && (slow > normal || normal > fast)) {
+    return { error: "Priority fees: slow at most normal, normal at most fast." };
+  }
+  return { payload };
 }

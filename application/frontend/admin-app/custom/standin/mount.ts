@@ -163,3 +163,14 @@ export const refusalShown = () => openDialog().find('[role="alert"]').text();
 
 /** The writes the page sent: route and body. */
 export const posted = () => sent.filter((request) => request.route.startsWith("POST "));
+
+/** A ResizeObserver that reports this width once it observes: a chart's plot as a browser lays it out. */
+export const narrowPlot = (width: number) =>
+  class {
+    constructor(private readonly report: (entries: { contentRect: { width: number } }[]) => void) {}
+    observe() {
+      this.report([{ contentRect: { width } }]);
+    }
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;

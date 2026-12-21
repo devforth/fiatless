@@ -108,6 +108,16 @@ test("the door reads and sets one network's limits under the console prefix, wit
   assert.equal(FEE_POLICY_DOOR, DIALOG_DOOR);
   assert.match(FEE_POLICY_SQL, /FROM public\.evm_fee_policies/);
   assert.match(FEE_POLICY_SQL, /ORDER BY revision DESC/);
+  // The form starts from the estimation the newest revision holds.
+  for (const column of [
+    "gas_headroom",
+    "base_fee_headroom",
+    "slow_fee_multiplier",
+    "normal_fee_multiplier",
+    "fast_fee_multiplier",
+  ]) {
+    assert.match(FEE_POLICY_SQL, new RegExp(`\\b${column}_bps\\b`), column);
+  }
 });
 
 test("the newest revision is read in wei as text, and a role without the network page reads nothing", async () => {

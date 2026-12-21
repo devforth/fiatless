@@ -119,7 +119,8 @@
             :days="series?.days ?? []"
             :helper="single ? 'UTC days' : 'UTC days · closing prices'"
             :marks="treasuryMarks"
-            :marks-label="`Treasury per day, past ${series?.days.length ?? 0} days. Left and right arrows move between days, Enter opens the day.`"
+            :marks-label="`Treasury per ${unitOf(treasuryGroups, series?.days.length ?? 0)}, past ${series?.days.length ?? 0} days. Left and right arrows move between ${unitOf(treasuryGroups, series?.days.length ?? 0)}s, Enter opens the ${unitOf(treasuryGroups, series?.days.length ?? 0)}.`"
+            @plot-width="treasuryPlot = $event"
           >
             <template #controls>
               <div class="flex flex-wrap gap-2">
@@ -140,7 +141,8 @@
           :days="flowDaysRead?.days ?? []"
           :helper="`UTC days · confirmed only${single || lens === 'n' ? '' : ' · each one at its own rate'}`"
           :marks="flowMarks"
-          :marks-label="`In and out per day, past ${flowMarks?.length ?? 0} days. Arrows move between days and between in and out, Enter opens the records.`"
+          :marks-label="`In and out per ${unitOf(flowGroups, flowDaysRead?.days.length ?? 0)}, past ${flowDaysRead?.days.length ?? 0} days. Arrows move between ${unitOf(flowGroups, flowDaysRead?.days.length ?? 0)}s and between in and out, Enter opens the records.`"
+          @plot-width="flowPlot = $event"
         >
           <template #controls>
             <Segmented v-model="lens" label="Bars show" :options="LENS_OPTIONS" />
@@ -540,9 +542,19 @@ import {
   sweepingText,
   sweepWaiting,
 } from "../lib/networkPage";
-import { flowChart, flowDays, flowPoints, type FlowPoint, type FlowRow } from "../lib/flowBars";
+import { flowChart, flowDays, flowPoints, sumPoints, type FlowPoint, type FlowRow } from "../lib/flowBars";
 import { stepChart } from "../lib/stepChart";
-import { countText, dayCounts, dollarChange, dollars, flowColumns, listHref, treasuryColumns } from "../lib/chartMarks";
+import {
+  countText,
+  dayCounts,
+  dollarChange,
+  dollars,
+  flowColumns,
+  listHref,
+  markGroups,
+  treasuryColumns,
+  type Group,
+} from "../lib/chartMarks";
 import { addExactDecimals } from "../shared/exactDecimal";
 import Segmented from "../components/Segmented.vue";
 import { ASK_TO_TOP_UP, RECEIVE_KEY, type Shortfall } from "../shared/treasuryReceive";
@@ -701,7 +713,7 @@ const series = computed(() => {
           days: read.days,
           values: amounts.map(Number),
           shown: amounts.map((amount) => holding(amount, symbol)),
-          changes: amounts.map((amount, at) => (at ? signedHolding(amount, amounts[at - 1], symbol) : null)),
+          change: (from: number, to: number) => (from ? signedHolding(amounts[to], amounts[from - 1], symbol) : null),
           from: amounts.map(() => null),
         }
       : null;
@@ -711,7 +723,7 @@ const series = computed(() => {
     days: priced.days,
     values: priced.usd,
     shown: priced.usd.map(dollars),
-    changes: priced.usd.map((value, at) => (at ? dollarChange(value - priced.usd[at - 1]) : null)),
+    change: (from: number, to: number) => (from ? dollarChange(priced.usd[to] - priced.usd[from - 1]) : null),
     from: priced.from,
   };
 });
@@ -721,7 +733,13 @@ const chart = computed(() =>
     : null,
 );
 const today = () => new Date().toISOString().slice(0, 10);
-// A day's mark opens this treasury's movements that day (of its one asset), as many as it counts.
+// Each chart's plot width, and a mark a day where each gets 44 px, else a week.
+const treasuryPlot = ref(0);
+const flowPlot = ref(0);
+const treasuryGroups = computed(() => markGroups(series.value?.days.length ?? 0, treasuryPlot.value));
+const flowGroups = computed(() => markGroups(flowDaysRead.value?.days.length ?? 0, flowPlot.value));
+const unitOf = (groups: Group[], days: number) => (groups.length < days ? "week" : "day");
+// A mark opens this treasury's movements in its days (of its one asset), as many as it counts.
 const treasuryMarks = computed(() => {
   const drawn = series.value;
   if (!drawn?.days.length) return undefined;
@@ -733,17 +751,18 @@ const treasuryMarks = computed(() => {
     days: drawn.days,
     today: today(),
     shown: drawn.shown,
-    changes: drawn.changes,
+    change: drawn.change,
     carried: drawn.from,
     counts: dayCounts(drawn.days, counts),
     href: can(user.value, "wallet_transactions:list")
-      ? (day) =>
+      ? (from, to) =>
           listHref(
             "transactions",
-            { from: day, to: day },
+            { from, to },
             { network: id.value, scope: { treasury: "1", ...(asset ? { chain_asset_id: asset } : {}) } },
           )
       : null,
+    groups: treasuryGroups.value,
   });
 });
 
@@ -806,7 +825,7 @@ const flowTotals = computed(() => {
     ),
   ];
 });
-// A day's in opens its confirmed payments, its out its confirmed payouts, each as many as its bar counts.
+// A mark's in opens its days' confirmed payments, its out their confirmed payouts, each as many as its bars count.
 const flowMarks = computed(() => {
   const read = flowDaysRead.value;
   if (!read || !flow.value) return undefined;
@@ -817,15 +836,19 @@ const flowMarks = computed(() => {
   return flowColumns({
     days: read.days,
     today: today(),
-    sides: read.points.map((point) => ({
-      in: { shown: shown(point.in, point.payments), count: point.payments, unpriced: point.inUnpriced },
-      out: { shown: shown(point.out, point.payouts), count: point.payouts, unpriced: point.outUnpriced },
-    })),
+    side: (from, to) => {
+      const point = sumPoints(read.points.slice(from, to + 1));
+      return {
+        in: { shown: shown(point.in, point.payments), count: point.payments, unpriced: point.inUnpriced },
+        out: { shown: shown(point.out, point.payouts), count: point.payouts, unpriced: point.outUnpriced },
+      };
+    },
     // Each side opens its list only to a viewer who may list it.
     hrefs: {
-      in: can(user.value, "payments:list") ? (day) => listHref("payments", { from: day, to: day }, filters) : null,
-      out: can(user.value, "withdrawals:list") ? (day) => listHref("payouts", { from: day, to: day }, filters) : null,
+      in: can(user.value, "payments:list") ? (from, to) => listHref("payments", { from, to }, filters) : null,
+      out: can(user.value, "withdrawals:list") ? (from, to) => listHref("payouts", { from, to }, filters) : null,
     },
+    groups: flowGroups.value,
   });
 });
 

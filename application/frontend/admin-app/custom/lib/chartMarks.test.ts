@@ -2,15 +2,20 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  MARK_TARGET,
   dayCounts,
   daySpans,
   dayText,
   dollarChange,
   dollars,
+  drawnBy,
+  drawnRange,
   flowColumns,
   listHref,
+  markGroups,
   moveCell,
   seriesColumns,
+  spanOf,
   sparklines,
   tipPlace,
   treasuryColumns,
@@ -83,10 +88,10 @@ test("a mark with nothing behind it is no link, and says so", () => {
     days: ["2026-12-14", DAY],
     today: DAY,
     shown: ["≈ $16,000", "≈ $16,728"],
-    changes: [null, "+$728"],
+    change: (from) => (from ? "+$728" : null),
     carried: [null, "2026-12-14"],
     counts: [0, 9],
-    href: (when) => `/list?day=${when}`,
+    href: (from, to) => `/list?from=${from}&to=${to}`,
   });
   assert.deepEqual(columns[0].marks[0], {
     label: "Mon 14 Dec 2026: ≈ $16,000, no transactions",
@@ -99,10 +104,11 @@ test("a mark with nothing behind it is no link, and says so", () => {
     marks: [
       {
         label: "Tue 15 Dec 2026, so far: ≈ $16,728. Open 9 transactions",
-        href: `/list?day=${DAY}`,
+        href: `/list?from=${DAY}&to=${DAY}`,
         hint: "Open 9 transactions",
       },
     ],
+    span: 1,
   });
 });
 
@@ -111,7 +117,7 @@ test("to a viewer who may not open a mark's list it says how many, and is no lin
     days: [DAY],
     today: DAY,
     shown: ["≈ $16,728"],
-    changes: [null],
+    change: () => null,
     carried: [null],
     counts: [9],
     href: null,
@@ -124,7 +130,7 @@ test("to a viewer who may not open a mark's list it says how many, and is no lin
   const [column] = flowColumns({
     days: [DAY],
     today: DAY,
-    sides: [{ in: { shown: "≈ $1,850", count: 9, unpriced: 0 }, out: { shown: "≈ $90", count: 1, unpriced: 0 } }],
+    side: () => ({ in: { shown: "≈ $1,850", count: 9, unpriced: 0 }, out: { shown: "≈ $90", count: 1, unpriced: 0 } }),
     hrefs: { in: () => "/payments", out: null },
   });
   assert.deepEqual(
@@ -140,7 +146,7 @@ test("a day of in and out is two marks, each its own list, with what moved witho
   const [column] = flowColumns({
     days: [DAY],
     today: "2026-12-17",
-    sides: [{ in: { shown: "≈ $1,850", count: 9, unpriced: 2 }, out: { shown: "≈ $0", count: 0, unpriced: 0 } }],
+    side: () => ({ in: { shown: "≈ $1,850", count: 9, unpriced: 2 }, out: { shown: "≈ $0", count: 0, unpriced: 0 } }),
     hrefs: { in: () => "/payments", out: () => "/payouts" },
   });
   assert.deepEqual(column.lines, ["In ≈ $1,850", "+2 payments without a price", "Out ≈ $0"]);
@@ -153,11 +159,10 @@ test("a day of in and out is two marks, each its own list, with what moved witho
   );
   assert.equal(column.marks[0].label, "Tue 15 Dec 2026: in ≈ $1,850. Open 9 payments");
   const [week] = seriesColumns({
-    spans: [{ from: "2026-12-09", to: DAY, date: "9 Dec – 15 Dec 2026" }],
+    spans: [{ from: "2026-12-09", to: DAY, date: "9 Dec – 15 Dec 2026", bars: 1 }],
     shown: ["12 USDT"],
     counts: [1],
     noun: "payment",
-    span: "week",
     href: (from, to) => `/payments?from=${from}&to=${to}`,
   });
   assert.deepEqual(week.marks[0], {
@@ -235,4 +240,94 @@ test("the tooltip sits beside its day, flipping left past the middle; numbers re
     [0, 5],
   );
   assert.equal(dayText(DAY, "2026-12-17"), "Tue 15 Dec 2026");
+});
+
+// Where a day's column would be under 44 px, as Home's 30 days are on a phone, a mark takes a week of days, counted back
+// from today; an oldest piece too narrow for 44 px joins the week after it.
+test("every mark is at least 44 px wide: a day where it fits, else a week, the oldest piece joining the next", () => {
+  for (const days of [1, 7, 16, 30, 90]) {
+    for (const width of [44, 120, 263, 330, 592, 630, 1110, 1320]) {
+      for (const unit of [1, 7]) {
+        const groups = markGroups(days, width, unit);
+        assert.equal(groups[0].from, 0, `${days} days at ${width} px`);
+        assert.equal(groups.at(-1)!.to, days - 1, `${days} days at ${width} px`);
+        for (const [at, group] of groups.entries()) {
+          if (at) assert.equal(group.from, groups[at - 1].to + 1, `${days} days at ${width} px`);
+          const size = ((group.to - group.from + 1) * width) / days;
+          assert.ok(size >= MARK_TARGET, `${days} days at ${width} px: a mark of ${size} px`);
+        }
+      }
+    }
+  }
+  // Seven days on a desktop plot: a mark a day.
+  assert.deepEqual(markGroups(7, 592), daySpans(Array.from({ length: 7 }), 1));
+  // Sixteen on a phone's 263 px: two whole weeks ending today, and the two days before them joined to the first.
+  assert.deepEqual(markGroups(16, 263), [
+    { from: 0, to: 8 },
+    { from: 9, to: 15 },
+  ]);
+  // Thirteen weekly bars on 280 px: three bars a mark, the oldest bar joined to its neighbours.
+  assert.deepEqual(markGroups(13, 280, 1), [
+    { from: 0, to: 3 },
+    { from: 4, to: 6 },
+    { from: 7, to: 9 },
+    { from: 10, to: 12 },
+  ]);
+  // A plot not measured yet keeps a mark a day.
+  assert.equal(markGroups(30, 0).length, 30);
+});
+
+test("a week's mark sums its days and opens their list, its holding the last day's and its change the week's", () => {
+  const days = ["2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14", DAY];
+  const usd = [100, 110, 120, 130, 140, 150, 160, 170];
+  const columns = treasuryColumns({
+    days,
+    today: DAY,
+    shown: usd.map(dollars),
+    change: (from, to) => (from ? dollarChange(usd[to] - usd[from - 1]) : null),
+    carried: [null, null, null, null, null, null, "2026-12-12", "2026-12-14"],
+    counts: [1, 0, 2, 0, 0, 3, 1, 4],
+    href: (from, to) => `/list?from=${from}&to=${to}`,
+    groups: [
+      { from: 0, to: 0 },
+      { from: 1, to: 7 },
+    ],
+  });
+  assert.deepEqual(columns[1], {
+    date: "9 Dec – 15 Dec 2026, so far",
+    lines: ["≈ $170", "+$70 that week", "Price from 14 Dec"],
+    marks: [
+      {
+        label: "9 Dec – 15 Dec 2026, so far: ≈ $170. Open 10 transactions",
+        href: "/list?from=2026-12-09&to=2026-12-15",
+        hint: "Open 10 transactions",
+      },
+    ],
+    span: 7,
+  });
+  const [, rest] = flowColumns({
+    days,
+    today: "2026-12-17",
+    side: (from, to) => ({
+      in: { shown: `${to - from + 1} days in`, count: 5, unpriced: 0 },
+      out: { shown: "≈ $0", count: 0, unpriced: 0 },
+    }),
+    hrefs: { in: (from, to) => `/payments?from=${from}&to=${to}`, out: () => "/payouts" },
+    groups: [
+      { from: 0, to: 1 },
+      { from: 2, to: 7 },
+    ],
+  });
+  assert.deepEqual(
+    rest.marks.map((mark) => [mark.href, mark.hint]),
+    [
+      ["/payments?from=2026-12-10&to=2026-12-15", "Open 5 payments"],
+      ["", "No payouts those days"],
+    ],
+  );
+  assert.deepEqual([rest.lines[0], rest.span], ["In 6 days in", 6]);
+  assert.equal(spanOf("2026-12-09", DAY), "week");
+  // The tooltip sits over a mark's middle among the drawn days.
+  assert.deepEqual(drawnRange(columns, 1), { first: 1, last: 7 });
+  assert.equal(drawnBy(columns), 8);
 });

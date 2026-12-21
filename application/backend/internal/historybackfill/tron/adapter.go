@@ -387,6 +387,8 @@ func advanceCursor(state cursor, page DiscoveryPage, contracts, pageSize int) (c
 // none spends an attempt.
 var nodeWaits = map[string]string{
 	chaintron.ContractUnreadable:   "history_tron_contract_unreadable",
+	chaintron.NodeInfoUnlisted:     "history_tron_node_info_unlisted",
+	chaintron.NodeListUnrooted:     "history_tron_node_list_unrooted",
 	chaintron.NodePlanLimited:      "history_tron_node_plan_limited",
 	chaintron.NodeLogsUnconfigured: "history_tron_node_logs_unconfigured",
 	chaintron.NodeLogsUnmatched:    "history_tron_node_logs_unmatched",

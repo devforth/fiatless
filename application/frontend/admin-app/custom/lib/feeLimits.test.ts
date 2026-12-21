@@ -1,7 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { feeLimitsInput, feeLimitsPayload, feeLimitsText, fromWei, toWei, type FeePolicy } from "./feeLimits.js";
+import {
+  estimationInput,
+  estimationPayload,
+  feeLimitsInput,
+  feeLimitsPayload,
+  feeLimitsText,
+  fromWei,
+  toBasisPoints,
+  toWei,
+  type FeePolicy,
+} from "./feeLimits.js";
 
 // Ethereum's compiled default: 200,000 gas, 50 gwei, 0.005 ETH.
 const ethereum: FeePolicy = {
@@ -9,6 +19,11 @@ const ethereum: FeePolicy = {
   maximum_gas_limit: "200000",
   maximum_fee_per_gas_atomic: "50000000000",
   maximum_total_fee_atomic: "5000000000000000",
+  gas_headroom_bps: 12000,
+  base_fee_headroom_bps: 20000,
+  slow_fee_multiplier_bps: 10000,
+  normal_fee_multiplier_bps: 12000,
+  fast_fee_multiplier_bps: 15000,
   created_at: "2026-11-25T00:00:00Z",
 };
 
@@ -58,4 +73,42 @@ test("a limit the backend would refuse is named before anything is sent", () => 
   ] as const) {
     assert.deepEqual(feeLimitsPayload(input, "BNB"), { error }, JSON.stringify(input));
   }
+});
+
+// The backend's policy check: each of the five is 10000 to 100000 basis points, and slow <= normal <= fast.
+test("the estimation shows as percents and goes to the backend in basis points, each in the backend's range", () => {
+  assert.deepEqual(estimationInput(ethereum), { gas: "120", base: "200", slow: "100", normal: "120", fast: "150" });
+  assert.deepEqual(estimationPayload({ gas: "120", base: "250.5", slow: "100", normal: "120.25", fast: "1000" }), {
+    payload: {
+      gas_headroom_bps: 12000,
+      base_fee_headroom_bps: 25050,
+      slow_fee_multiplier_bps: 10000,
+      normal_fee_multiplier_bps: 12025,
+      fast_fee_multiplier_bps: 100000,
+    },
+  });
+  // A network with none, or a field left blank: the backend keeps its own.
+  assert.deepEqual(estimationInput(null), { gas: "", base: "", slow: "", normal: "", fast: "" });
+  assert.deepEqual(estimationPayload({ ...estimationInput(null), base: "300" }), {
+    payload: { base_fee_headroom_bps: 30000 },
+  });
+  for (const percent of ["99.99", "1000.01", "1.5e2", "120.005", "-120", "abc"]) {
+    assert.deepEqual(
+      estimationPayload({ ...estimationInput(ethereum), gas: percent }),
+      { error: "Each estimation percent is 100 to 1000, with at most 2 decimals." },
+      percent,
+    );
+  }
+  for (const speeds of [
+    { slow: "130", normal: "120", fast: "150" },
+    { slow: "100", normal: "160", fast: "150" },
+  ]) {
+    assert.deepEqual(
+      estimationPayload({ ...estimationInput(ethereum), ...speeds }),
+      { error: "Priority fees: slow at most normal, normal at most fast." },
+      JSON.stringify(speeds),
+    );
+  }
+  assert.equal(toBasisPoints(" 120.5 "), 12050);
+  assert.equal(toBasisPoints("100"), 10000);
 });

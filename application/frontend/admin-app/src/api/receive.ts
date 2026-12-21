@@ -34,7 +34,9 @@ export const RECEIVE_ADDRESS_SQL = `
 
 // The deposit toasts' read (balances.read): treasury top-ups in a block, and those confirmed in the last 30 minutes with
 // whether their network counts them by itself. A transaction any wallet of ours pays into is our own (a sweep, a
-// payout's change), not a top-up. No hash or sender: either leads to the address, which only an audited reveal shows.
+// payout's change), not a top-up. No hash or sender, yet a sensitive field's key hides its column only: on a public
+// chain an amount with its time leads to the address too, so a role that must not learn addresses gets no
+// balances.read (operate/run/access.md#roles).
 export const RECEIVE_ARRIVALS_SQL = `
   SELECT pending.id AS chain_transaction_id, pending.blockchain_id, chain.name AS chain_name, chain.network,
          movement.chain_asset_id, movement.symbol, movement.wallet_amount::text AS amount, pending.state, status.counted

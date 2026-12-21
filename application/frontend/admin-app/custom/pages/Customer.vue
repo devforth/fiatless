@@ -123,6 +123,7 @@
             :helper="`UTC ${received.weeks ? 'weeks' : 'days'} · confirmed only`"
             :marks="received.marks"
             :marks-label="marksLabel"
+            @plot-width="plot = $event"
           />
           <p v-else role="status" class="s-muted m-0">
             No {{ receivedAsset?.symbol ?? "" }} payments in the last {{ range }} days
@@ -265,14 +266,14 @@ import StatusMark from "../components/StatusMark.vue";
 import { can } from "../shared/can";
 import { foreignKeyOf, shortAddress } from "../shared/addressDisplay";
 import { networkTitle } from "../shared/chainHue";
-import { paymentRow, timeText } from "../lib/ledgerQuery";
+import { paymentRow } from "../lib/ledgerQuery";
 import { setPageTitle } from "../lib/pageTitle";
 import { runtimeDocsUrl } from "../shared/runbooks";
 import { CUSTOMER_STATUS, acceptsText, customerDetails, customerStatus, failureLink } from "../shared/walletListState";
 import FlowBars from "../components/FlowBars.vue";
-import { flowChart } from "../lib/flowBars";
+import { flowChart, sumPoints } from "../lib/flowBars";
 import { addExactDecimals } from "../shared/exactDecimal";
-import { countText, dayText, daySpans, listHref, seriesColumns } from "../lib/chartMarks";
+import { countText, daySpans, listHref, markGroups, seriesColumns, spanText } from "../lib/chartMarks";
 import { consoleGet } from "../shared/api";
 
 // Days in UTC; a confirmed payment counts on the day of its block, as Payments filters it (src/api/customerAssets.ts).
@@ -340,9 +341,10 @@ const receivedAsset = computed(
     null,
 );
 // One bar a day, or a week past 30 days; the bars, their headline and each mark count the same confirmed payments, the
-// mark opening them on Payments.
+// mark opening them on Payments. A mark takes several bars where one would be under 44 px.
+const plot = ref(0);
 const marksLabel = computed(() => {
-  const span = range.value > 30 ? "week" : "day";
+  const span = range.value > 30 || received.value?.grouped ? "week" : "day";
   return `${receivedAsset.value?.symbol ?? ""} received per ${span}, past ${range.value} days. Left and right arrows move between ${span}s, Enter opens the ${span}.`;
 });
 const received = computed(() => {
@@ -360,6 +362,8 @@ const received = computed(() => {
     outUnpriced: 0,
   }));
   const ends = spans.map((span) => series.days[span.to]);
+  const groups = markGroups(spans.length, plot.value, range.value > 30 ? 1 : 7);
+  const grouped = groups.map((group) => sumPoints(points.slice(group.from, group.to + 1)));
   const unit = (exact: string) => `${exact} ${asset.symbol}`;
   const scope = {
     deposit_wallet_id: id.value,
@@ -373,19 +377,15 @@ const received = computed(() => {
     chart: flowChart(points, ends, unit, today),
     total: unit(points.reduce((sum, point) => addExactDecimals(sum, point.in), "0")),
     count: points.reduce((sum, point) => sum + point.payments, 0),
+    grouped: groups.length < spans.length,
     marks: seriesColumns({
-      spans: spans.map((span) => {
-        const [from, to] = [series.days[span.from], series.days[span.to]];
-        const date =
-          from === to
-            ? dayText(to, today)
-            : `${timeText({ when: "custom", from, to })}${to === today ? ", so far" : ""}`;
-        return { from, to, date };
+      spans: groups.map((group) => {
+        const [from, to] = [series.days[spans[group.from].from], series.days[spans[group.to].to]];
+        return { from, to, date: spanText(from, to, today), bars: group.to - group.from + 1 };
       }),
-      shown: points.map((point) => unit(point.in)),
-      counts: points.map((point) => point.payments),
+      shown: grouped.map((point) => unit(point.in)),
+      counts: grouped.map((point) => point.payments),
       noun: "payment",
-      span: range.value > 30 ? "week" : "day",
       href: (from, to) => listHref("payments", { from, to }, { network, status: "confirmed", scope }),
     }),
   };

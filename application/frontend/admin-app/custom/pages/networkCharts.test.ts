@@ -1,7 +1,9 @@
-import { button, mountPage } from "../standin/mount.js";
+import { button, mountPage, narrowPlot } from "../standin/mount.js";
 
 import assert from "node:assert/strict";
 import test from "node:test";
+
+import { listHref } from "../lib/chartMarks.js";
 
 const NET = "b5b50000-0000-4000-8000-0000000000e1";
 
@@ -115,4 +117,60 @@ test("a network's charts open each list only to a viewer who may list it", async
   const [held] = page.find('[aria-labelledby="network-chart"]').findAll("[data-cell]");
   assert.equal(held.element.tagName, "SPAN", "no treasury movements to open");
   assert.match(held.attributes("aria-label")!, /, 4 transactions$/);
+});
+
+// On a narrow plot a mark of in and out takes a week: its bars count the week's payments and payouts, and its in opens
+// them all.
+test("a network's in and out marks sum a week where a day would be narrower than 44 px", async () => {
+  const today = Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate());
+  const days = Array.from({ length: 30 }, (_, at) =>
+    new Date(today - (29 - at) * 86_400_000).toISOString().slice(0, 10),
+  );
+  const row = (day: string, payments: number, payouts: number) => ({
+    day,
+    chain_asset_id: "a-1",
+    symbol: "USDT",
+    in_amount: String(payments * 5),
+    payments,
+    in_usd: String(payments * 5),
+    payments_unpriced: 0,
+    out_amount: String(payouts),
+    payouts,
+    out_usd: String(payouts),
+    payouts_unpriced: 0,
+  });
+  const observer = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = narrowPlot(270);
+  try {
+    const page = await mountPage("pages/NetworkDetail.vue", {
+      keys: ["blockchains:list", "custom:balances.read", "payments:list"],
+      params: { id: NET },
+      adminForth: { "/get_resource_data": { data: [{ id: NET, name: "tron", network: "nile", symbol: "TRX" }] } },
+      routes: {
+        [`GET /networks/${NET}/flow?days=30`]: {
+          body: { from: days[0], to: days[29], flow: [row(days[24], 2, 0), row(days[27], 1, 0), row(days[29], 0, 1)] },
+        },
+      },
+    });
+    const flow = page.find('[aria-labelledby="network-flow"]');
+    const cells = flow.findAll("[data-cell]");
+    assert.equal(cells.length, 8, "four weeks of in and out");
+    const [came, left] = cells.slice(6);
+    assert.equal(
+      came.attributes("href"),
+      `/admin${listHref("payments", { from: days[23], to: days[29] }, { network: NET, status: "confirmed", scope: {} })}`,
+    );
+    assert.match(came.attributes("aria-label")!, /: in ≈ \$15\. Open 3 payments$/);
+    assert.match(left.attributes("aria-label")!, /: out ≈ \$1, 1 payout$/);
+    assert.match(flow.find(".s-marks").attributes("aria-label")!, /^In and out per week, past 30 days/);
+    // Hovering the week lights its seven day bars.
+    await came.trigger("mouseenter");
+    const lit = flow.find("svg rect");
+    assert.deepEqual(
+      [Number(lit.attributes("x")).toFixed(2), Number(lit.attributes("width")).toFixed(2)],
+      [((23 * 1000) / 30).toFixed(2), ((7 * 1000) / 30).toFixed(2)],
+    );
+  } finally {
+    globalThis.ResizeObserver = observer;
+  }
 });

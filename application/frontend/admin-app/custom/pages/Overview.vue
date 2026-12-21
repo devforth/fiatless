@@ -54,7 +54,8 @@
             :days="series?.days ?? []"
             :helper="testnet ? 'UTC days · mainnet closing prices' : 'UTC days · closing prices'"
             :marks="marks"
-            :marks-label="`Treasury per day, past ${series?.days.length ?? 0} days. Left and right arrows move between days, Enter opens the day.`"
+            :marks-label="`Treasury per ${homeUnit}, past ${series?.days.length ?? 0} days. Left and right arrows move between ${homeUnit}s, Enter opens the ${homeUnit}.`"
+            @plot-width="homePlot = $event"
           >
             <template #controls>
               <Segmented v-model="homeRange" label="Range" :options="RANGE_OPTIONS" />
@@ -279,7 +280,7 @@ import {
   type TreasuryRow,
 } from "../shared/homeBalances";
 import { stepChart } from "../lib/stepChart";
-import { dayCounts, dollarChange, dollars, listHref, sparklines, treasuryColumns } from "../lib/chartMarks";
+import { dayCounts, dollarChange, dollars, listHref, markGroups, sparklines, treasuryColumns } from "../lib/chartMarks";
 import { ASK_TO_TOP_UP, RECEIVE_KEY, type Shortfall } from "../shared/treasuryReceive";
 import type { Incident } from "../lib/treasuryIncidents";
 import type { SweepRow } from "../shared/sweeps";
@@ -407,7 +408,11 @@ const sparks = computed(() => {
     ),
   );
 });
-// A day's mark opens the treasury's movements that day, as many as it counts, to a viewer who may list them.
+// The plot's width, and a mark a day where each gets 44 px, else a week.
+const homePlot = ref(0);
+const homeGroups = computed(() => markGroups(series.value?.days.length ?? 0, homePlot.value));
+const homeUnit = computed(() => (homeGroups.value.length < (series.value?.days.length ?? 0) ? "week" : "day"));
+// A mark opens the treasury's movements in its days, as many as it counts, to a viewer who may list them.
 const marks = computed(() => {
   const drawn = series.value;
   if (!drawn?.days.length) return undefined;
@@ -419,12 +424,13 @@ const marks = computed(() => {
     days: drawn.days,
     today: new Date().toISOString().slice(0, 10),
     shown: drawn.usd.map(dollars),
-    changes: drawn.usd.map((value, at) => (at ? dollarChange(value - drawn.usd[at - 1]) : null)),
+    change: (from, to) => (from ? dollarChange(drawn.usd[to] - drawn.usd[from - 1]) : null),
     carried: drawn.from,
     counts,
     href: can(core.adminUser, "wallet_transactions:list")
-      ? (day) => listHref("transactions", { from: day, to: day }, { scope: { treasury: "1" } })
+      ? (from, to) => listHref("transactions", { from, to }, { scope: { treasury: "1" } })
       : null,
+    groups: homeGroups.value,
   });
 });
 

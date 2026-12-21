@@ -38,9 +38,9 @@
           >
             <rect
               v-if="shown !== null && marks"
-              :x="(shown * FLOW_WIDTH) / marks.length"
+              :x="(drawnRange(marks, shown).first * FLOW_WIDTH) / drawnBy(marks)"
               y="0"
-              :width="FLOW_WIDTH / marks.length"
+              :width="((marks[shown].span ?? 1) * FLOW_WIDTH) / drawnBy(marks)"
               :height="FLOW_HEIGHT"
               fill="#1C242D"
             />
@@ -70,6 +70,7 @@
             :columns="marks"
             :split="split"
             @hover="shown = $event"
+            @width="emit('plot-width', $event)"
           />
         </div>
       </div>
@@ -86,7 +87,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import ChartMarks from "./ChartMarks.vue";
-import type { Column } from "../lib/chartMarks";
+import { drawnBy, drawnRange, type Column } from "../lib/chartMarks";
 import { FLOW_HEIGHT, FLOW_WIDTH, type FlowChart } from "../lib/flowBars";
 
 const props = withDefaults(
@@ -105,7 +106,7 @@ const props = withDefaults(
     axisText?: (value: number) => string;
     /** The days drawn, oldest first: the first and last are printed under the bars. */
     days?: string[];
-    /** A mark a day for each side, each opening its own list. */
+    /** A mark a day, or a group of days, for each side, each opening its own list. */
     marks?: Column[];
     marksLabel?: string;
   }>(),
@@ -122,6 +123,9 @@ const props = withDefaults(
   },
 );
 
+const emit = defineEmits<{ (e: "plot-width", width: number): void }>();
+
+// The mark a pointer or the keyboard shows: its days or bars are lit.
 const shown = ref<number | null>(null);
 // The line splits in from out; either half keeps a 44px target while both sides have bars.
 const split = computed(() => {

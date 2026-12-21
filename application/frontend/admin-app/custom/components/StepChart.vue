@@ -62,10 +62,11 @@
           </template>
           <span v-else class="s-chart-dot" :style="{ top: `${chart.dotTop}px` }" aria-hidden="true"></span>
           <ChartMarks
-            v-if="marks?.length === chart.ys.length"
+            v-if="marks && drawnBy(marks) === chart.ys.length"
             :label="marksLabel"
             :columns="marks"
-            @hover="shown = $event"
+            @hover="shown = $event === null ? null : drawnRange(marks, $event).last"
+            @width="emit('plot-width', $event)"
           />
         </div>
       </div>
@@ -82,7 +83,7 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import ChartMarks from "./ChartMarks.vue";
-import type { Column } from "../lib/chartMarks";
+import { drawnBy, drawnRange, type Column } from "../lib/chartMarks";
 import { CHART_HEIGHT, CHART_WIDTH, type StepChart } from "../lib/stepChart";
 
 const props = withDefaults(
@@ -99,7 +100,7 @@ const props = withDefaults(
     axisText?: (value: number) => string;
     /** The days drawn, oldest first: the first and last are printed under the plot. */
     days?: string[];
-    /** A mark a day, each opening its list: the one rule of every chart. */
+    /** A mark a day or a group of days, each opening its list: the one rule of every chart. */
     marks?: Column[];
     marksLabel?: string;
   }>(),
@@ -115,7 +116,9 @@ const props = withDefaults(
   },
 );
 
-// The day a pointer or the keyboard shows: its hairline and dot.
+const emit = defineEmits<{ (e: "plot-width", width: number): void }>();
+
+// The day a pointer or the keyboard shows, a mark's last: its hairline and dot.
 const shown = ref<number | null>(null);
 const middle = (day: number) => `${(((day + 0.5) / (props.chart?.ys.length || 1)) * 100).toFixed(2)}%`;
 const tickText = (day: string) =>

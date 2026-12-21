@@ -148,7 +148,8 @@ func (c *Client) TipHeight(ctx context.Context) (int64, error) {
 	}
 	var height int64
 	if _, err := fmt.Sscanf(strings.TrimSpace(string(body)), "%d", &height); err != nil {
-		return 0, fmt.Errorf("esplora tip height: malformed response %q", string(body))
+		// Its size alone: the provider's text can quote the request's keyed path.
+		return 0, fmt.Errorf("esplora tip height: an answer of %d bytes is no block height", len(body))
 	}
 	if height < 0 {
 		return 0, fmt.Errorf("esplora tip height: negative height %d", height)

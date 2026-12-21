@@ -70,10 +70,12 @@ COPY --from=admin-builder /usr/local/bin/node /usr/local/bin/node
 # the libraries the rest links, found as the postgres image finds them. No home: /app, /code and everything in them
 # are root's, so no service can replace its own code. fiatless runs the api, and each part where it has a container of
 # its own; in the one container the console runs as fiatless-console and PostgreSQL as postgres (omnibus/start.sh).
+# busybox from the repository: 3.25.0's 1.38.0-r9 carries CVE-2026-124747 (wget's FTP resume), fixed in r12.
 RUN rm -rf /usr/local/bin/gosu /usr/local/bin/docker-* /usr/local/lib/postgresql/llvmjit* \
         /usr/local/lib/postgresql/bitcode /usr/local/lib/postgresql/*plperl* /usr/local/lib/postgresql/*plpython* \
         /usr/local/lib/postgresql/pltcl* /usr/local/share/postgresql/extension/*plperl* \
         /usr/local/share/postgresql/extension/*plpython* /usr/local/share/postgresql/extension/pltcl* \
+    && apk upgrade --no-cache busybox busybox-binsh ssl_client \
     && apk add --no-cache --virtual .scan scanelf \
     && apk add --no-cache bash ca-certificates libgcc libstdc++ su-exec tini tzdata \
         $(scanelf --needed --nobanner --format '%n#p' --recursive /usr/local | tr ',' '\n' | sort -u \

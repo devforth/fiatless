@@ -105,7 +105,7 @@ test("the policy keeps scripts, images, connections and framing to this origin",
     assert.equal(scripts[0], "'self'");
     for (const source of scripts.slice(1))
       assert.match(source, /^'sha256-[A-Za-z0-9+/]+=*'$/, `script-src allows ${source}`);
-    // The one exception: ApexCharts injects its own <style> at render.
+    // The one exception: every page carries inline <style>, the page fill in index.html and AdminForth's medium-zoom.
     assert.deepEqual(policy.get("style-src"), ["'self'", "'unsafe-inline'"]);
     // The design's adversarial check: an injected image or chart URL toward another host has nowhere to go.
     for (const name of ["img-src", "font-src", "connect-src", "script-src", "default-src"]) {

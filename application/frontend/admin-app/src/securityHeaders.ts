@@ -21,7 +21,7 @@ export function inlineScriptHashes(html: string): string[] {
     .map(([, , body]) => `'sha256-${createHash("sha256").update(body, "utf8").digest("base64")}'`);
 }
 
-// Inline styles stay allowed: ApexCharts injects its stylesheet at render. CSS still cannot fetch off-origin.
+// Inline <style> stays (index.html's page fill, AdminForth's medium-zoom, chat charts); CSS fetches nothing off-origin.
 function contentSecurityPolicy(scriptHashes: readonly string[], websocket: string | null): string {
   return [
     "default-src 'self'",

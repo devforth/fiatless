@@ -2,7 +2,9 @@ package guards
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -199,10 +201,13 @@ func TestCIRunsItsToolImagesPinnedAndOffline(t *testing.T) {
 	steps := ranSteps(readWorkflow(t, "ci.yml"))
 	for _, tool := range []struct {
 		job, image string
-		commands   []string
+		// Each a whole line of the step: an added -ignore, -shellcheck= or path would narrow the check unseen.
+		commands []string
 	}{
-		{"backend-lint", "golangci/golangci-lint", []string{"golangci-lint run ./..."}},
-		{"workflow-lint", "rhysd/actionlint", []string{`-v "$GITHUB_WORKSPACE:/repo:ro" -w /repo "$ACTIONLINT_IMAGE"`}},
+		{"backend-lint", "golangci/golangci-lint",
+			[]string{`-v "$(go env GOMODCACHE):/go/pkg/mod:ro" "$GOLANGCI_LINT_IMAGE" golangci-lint run ./...`}},
+		{"workflow-lint", "rhysd/actionlint", []string{
+			`docker run --rm --network none -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo "$ACTIONLINT_IMAGE" -color`}},
 		{"release-contract", "prom/prometheus", []string{"promtool check rules application/deploy/alert-rules.yml",
 			"promtool test rules application/deploy/alert-rules.test.yml"}},
 	} {
@@ -211,12 +216,18 @@ func TestCIRunsItsToolImagesPinnedAndOffline(t *testing.T) {
 			runs := step.job == tool.job && step.gates && pinned.MatchString(step.text) &&
 				strings.Contains(step.text, "docker run --rm --network none ")
 			for _, command := range tool.commands {
-				runs = runs && strings.Contains(step.text, command)
+				runs = runs && regexp.MustCompile(`(?m)^[ \t]*`+regexp.QuoteMeta(command)+`[ \t]*$`).MatchString(step.text)
 			}
 			return runs
 		}) {
 			t.Errorf("ci.yml's %s job has no gating step that runs %q from %s by digest with --network none",
 				tool.job, tool.commands, tool.image)
+		}
+	}
+	// actionlint reads .github/actionlint.yaml or .yml by itself, and its paths' ignore lists drop errors unseen.
+	for _, name := range []string{"actionlint.yaml", "actionlint.yml"} {
+		if _, err := os.Stat(filepath.Join(repositoryRoot, ".github", name)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf(".github/%s is there (%v): actionlint would read its ignore lists", name, err)
 		}
 	}
 }

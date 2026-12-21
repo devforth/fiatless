@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import {
   ACTION_GROUPS,
@@ -98,113 +99,121 @@ test("the console's own automatic rows are filed under Automation, and one row f
 const like = (pattern: string, value: string) =>
   new RegExp(`^${pattern.replace(/\./g, "\\.").replace(/%/g, ".*").replace(/_/g, ".")}$`).test(value);
 
-test("every action a writer records falls in exactly one filter group", () => {
-  const written = [
-    // The console's doors and hooks.
+// Every action the console's own writers record, read from their source rather than listed: a door, a hook or a job
+// added without a label or a filter group fails below. The key registries and door keys name permissions, not actions.
+function consoleActions(): string[] {
+  const src = new URL("../../src/", import.meta.url);
+  const notActions = ["endpoint.test", "entity.parse.failed", "entity.too.large", "index.html"];
+  const actions = new Set<string>();
+  for (const name of readdirSync(src, { recursive: true, encoding: "utf8" })) {
+    if (!name.endsWith(".ts") || /\.(test|e2e)\.ts$/.test(name) || /^(permissions|seedRoles)\.ts$/.test(name)) continue;
+    const text = readFileSync(new URL(name, src), "utf8").replace(/doorKey\("[^"]*"\)/g, "");
+    for (const [, quote, action] of text.matchAll(
+      /(["'])((?:admin_console\.)?[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+)\1/g,
+    )) {
+      if (notActions.includes(action)) continue;
+      // SQL names a whole action; a TypeScript string is the suffix consoleAudit.ts prefixes.
+      actions.add(quote === "'" || action.startsWith("admin_console.") ? action : `admin_console.${action}`);
+    }
+  }
+  return [...actions];
+}
+
+// The backend's writers, by hand.
+const BACKEND_ACTIONS = [
+  "withdrawal.canonical_reorg_detected",
+  "withdrawal.canonical_reorg_resolved",
+  "withdrawal.canonical_reorg_superseded",
+  "withdrawal.canonical_reorg_settlement_restored",
+  "withdrawal.failed_by_operator",
+  "withdrawal.failed_on_consumed_nonce",
+  "withdrawal.failed_on_coins_spent_elsewhere",
+  "withdrawal.failed_after_reorg",
+  "withdrawal.confirmed_on_the_transaction_that_paid_it",
+  "withdrawal.nonce_gap_fill_requested",
+  "withdrawal.recovery_matched",
+  "withdrawal.repeated_payout_released",
+  "withdrawal.settlement_ruled",
+  "withdrawal.attempts_exhausted",
+  "withdrawal.approved",
+  "withdrawal.rejected",
+  "payout_approval.configured",
+  "outbound_reconciliation_case.confirmed",
+  "outbound_reconciliation_case.adopted_landed_transaction",
+  "payout_sends.held",
+  "payout_sends.released",
+  "chain_asset.admit",
+  "chain_asset.enable",
+  "chain_asset.capability",
+  "chain_asset.sweep_policy",
+  "chain_asset.sweep_policy_removed",
+  "chain_asset.enable_withdraw",
+  "chain_asset.xrpl_issuer.approve",
+  "blockchain.stage",
+  "blockchain.sweep_switch",
+  "blockchain.sweep_interval",
+  "sweep.canonical_reorg_timed_out",
+  "coin.create",
+  "coin.rate_sources",
+  "chain_sync_checkpoint.clear_halt",
+  "chain_sync_checkpoint.reanchor",
+  "chain_sync_checkpoint.pass_untraceable",
+  "chain_signer_binding.bind",
+  "chain_signer_binding.start_over",
+  "deposit_index.recovery_floor",
+  "deposit_index.raise",
+  "ledger.chain_effects.reversed",
+  "ledger.chain_effects.reapplied",
+  "ledger.adjustment",
+  "history.resume",
+  "confirmation_policy.configure",
+  "rate_source.configure",
+  "rate_source.recover",
+  "treasury.count",
+  "treasury.recovery_outflow_recorded",
+  "recovery.opened",
+  "recovery.accepted",
+  "recovery.widened",
+  "deposit_gap.credit",
+  "deposit_gap.credit_reversed",
+  "deposit_gap.superseded",
+  "unrequested_arrival.dismissed",
+  "unrequested_arrival.payment_accepted",
+  "unrequested_arrival.payment_dismissed",
+  "fee_policy.configure",
+  "api.recompose_restart",
+  "webhook_endpoint.register",
+  "webhook_endpoint.update",
+  "webhook_endpoint.rotate_secret",
+  "webhook_endpoint.disable",
+  "webhook_endpoint.test",
+  "webhook_delivery.replay",
+  "webhook_private_addresses.configure",
+];
+
+test("every action a writer records has a label and falls in exactly one filter group", () => {
+  const written = consoleActions();
+  // One of each way a writer names its action: a door's audit, a hook's helper, a map, a tuple, a constant and SQL.
+  for (const shape of [
     "admin_console.withdrawals.create",
-    "admin_console.withdrawals.fail",
-    "admin_console.withdrawals.fail_consumed_nonce",
-    "admin_console.coins.create",
-    "admin_console.coins.price_sources",
     "admin_console.assets.admit",
-    "admin_console.assets.enable",
-    "admin_console.sweeps.run",
-    "admin_console.sweeps.policy",
-    "admin_console.sweeps.switch",
-    "admin_console.sweeps.interval",
-    "admin_console.blockchains.configure",
-    "admin_console.blockchains.check_plan",
-    "admin_console.confirmation_policy.configure",
-    "admin_console.lane_items.return",
-    "admin_console.rate_sources.configure",
-    "admin_console.admin_users.create",
-    "admin_console.admin_users.edit",
-    "admin_console.admin_users.delete",
-    "admin_console.admin_users.twofa_reset",
-    "admin_console.admin_users.twofa_locked",
-    "admin_console.admin_users.twofa_enrolled",
-    "admin_console.admin_users.login_throttled",
-    "admin_console.admin_users.sign_in",
-    "admin_console.admin_users.bootstrap_created",
     "admin_console.admin_users.revoke_session",
-    "admin_console.admin_users.revoke_other_sessions",
-    "admin_console.admin_roles.create",
-    "admin_console.admin_roles.edit",
-    "admin_console.admin_roles.delete",
-    "admin_console.admin_roles.seed",
-    "admin_console.treasury_incidents.acknowledge",
-    "admin_console.treasury.count",
-    "admin_console.treasury.receive",
-    "admin_console.treasury.start_over",
-    "admin_console.deposit_gaps.credit",
-    "admin_console.unrequested_arrivals.decide",
-    "admin_console.fee_policy.configure",
-    "admin_console.webhook_endpoint.register",
-    "admin_console.webhook_endpoint.update",
     "admin_console.webhook_endpoint.rotate_secret",
-    "admin_console.webhook_endpoint.disable",
-    "admin_console.webhook_delivery.replay",
-    "admin_console.webhook_private_addresses.configure",
-    // The backend's writers.
-    "withdrawal.canonical_reorg_detected",
-    "withdrawal.failed_by_operator",
-    "withdrawal.settlement_ruled",
-    "withdrawal.attempts_exhausted",
-    "outbound_reconciliation_case.confirmed",
-    "outbound_reconciliation_case.adopted_landed_transaction",
-    "payout_sends.held",
-    "chain_asset.sweep_policy",
-    "chain_asset.enable_withdraw",
-    "chain_asset.xrpl_issuer.approve",
-    "blockchain.sweep_switch",
-    "blockchain.sweep_interval",
-    "sweep.canonical_reorg_timed_out",
-    "coin.create",
-    "coin.rate_sources",
-    "chain_sync_checkpoint.clear_halt",
-    "chain_sync_checkpoint.reanchor",
-    "chain_signer_binding.bind",
-    "chain_signer_binding.start_over",
-    "deposit_index.recovery_floor",
-    "deposit_index.raise",
-    "ledger.chain_effects.reversed",
-    "ledger.adjustment",
-    "history.resume",
-    "confirmation_policy.configure",
-    "rate_source.configure",
-    "rate_source.recover",
-    "treasury.count",
-    "treasury.recovery_outflow_recorded",
-    "recovery.opened",
-    "deposit_gap.credit",
-    "deposit_gap.credit_reversed",
-    "deposit_gap.superseded",
-    "unrequested_arrival.dismissed",
-    "unrequested_arrival.payment_accepted",
-    "fee_policy.configure",
-    "api.recompose_restart",
-    "webhook_endpoint.register",
-    "webhook_endpoint.update",
-    "webhook_endpoint.rotate_secret",
-    "webhook_endpoint.disable",
-    "webhook_endpoint.test",
-    "webhook_delivery.replay",
-    "webhook_private_addresses.configure",
-  ];
-  for (const action of written) {
+    "admin_console.assistant.ask",
+    "admin_console.mcp_connections.expired",
+  ]) {
+    assert.ok(written.includes(shape), `the console's writers were not read: ${shape} is missing`);
+  }
+  for (const action of [...written, ...BACKEND_ACTIONS]) {
+    assert.notEqual(actionLabel(action), "Recorded an event", `${action} has no label`);
+    // Every label starts with its verb, so the sentence after its actor reads ("An operator read data ...").
+    assert.doesNotMatch(actionLabel(action), /^(The|A|An) /, action);
+    // A read or a change through the assistant or an AI client can touch any record, so no one group holds it.
+    if (/^admin_console\.(assistant|mcp)\./.test(action)) continue;
     const groups = Object.entries(ACTION_GROUPS).filter(([, group]) =>
       group.patterns.some((pattern) => like(pattern, action)),
     );
     assert.equal(groups.length, 1, `${action} is in ${groups.map(([id]) => id).join(", ") || "no group"}`);
-  }
-  // Every label starts with its verb, so the sentence after its actor reads ("An operator read data ...").
-  for (const action of [
-    ...written,
-    "admin_console.assistant.read",
-    "admin_console.assistant.ask",
-    "webhook_endpoint.register",
-  ]) {
-    assert.doesNotMatch(actionLabel(action), /^(The|A|An) /, action);
   }
   // C27: a gap credited, reversed by its owner or superseded by the chain is one kind of event.
   for (const action of ["deposit_gap.credit", "deposit_gap.credit_reversed", "deposit_gap.superseded"]) {
