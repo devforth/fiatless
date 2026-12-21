@@ -37,7 +37,7 @@ func TestTheWalletsListAnswersEverySortSearchAndCountAtScale(t *testing.T) {
 			t.Fatalf("FIATLESS_WALLETS_LIST_WALLETS=%q is no count of %d or more", value, customers)
 		}
 	}
-	f, payment, _, _ := seedAirdrops(t, customers, 1, 10)
+	f, payment, _, _ := seedAirdrops(t, customers, 1, 1, 10)
 	other := f.tokenCoin(t, "WLO")
 	// Movements of transactions the database never saw: only a search reads them, and they date nothing.
 	testutil.WithTriggersDisabled(t, f.db, "wallet_movements", func(tx *gorm.DB) {

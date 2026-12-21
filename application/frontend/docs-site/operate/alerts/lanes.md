@@ -518,6 +518,174 @@ COMMIT;
 
 The checks then list none, and the next evaluation settles on the totals.
 
+The console's Payments read a pending payment's own-spend verdicts (whether one of our wallets sent it) from
+`pending_own_spend_verdicts`, kept by the batch that writes the transaction and dropped by the statements that
+change its effects, events, sender or state, or a wallet at an address it names. A payment with no kept row is
+judged from its effects, which is slower and as right. This check lists every kept row that differs from what its
+transaction gives now, or whose transaction is no longer pending:
+
+```sql
+-- Pending payments whose kept own-spend verdicts are not their rule
+SELECT kept.chain_transaction_id, kept.verdicts AS kept, judged.verdicts AS rule
+  FROM public.pending_own_spend_verdicts AS kept
+  LEFT JOIN LATERAL (
+       SELECT jsonb_object_agg(moved.chain_asset_id::text, ((EXISTS (
+            SELECT 1 FROM public.wallets AS own JOIN public.wallet_meta AS meta ON meta.id = own.meta_id
+             WHERE meta.blockchain_id = payment.blockchain_id
+               AND own.address = payment.sender_address)
+        OR (EXISTS (
+            SELECT 1 FROM public.chain_runtime_identities AS runtime
+             WHERE runtime.blockchain_id = payment.blockchain_id AND runtime.namespace = 'eip155')
+        AND EXISTS (
+            SELECT 1 FROM public.wallets AS own JOIN public.wallet_meta AS meta ON meta.id = own.meta_id
+             WHERE meta.blockchain_id = payment.blockchain_id
+               AND lower(own.address) = lower(payment.sender_address))))
+        OR (payment.sender_address IS NULL AND EXISTS (
+            SELECT 1 FROM public.chain_events AS spent_event
+             CROSS JOIN LATERAL (
+                   SELECT spent.address, spent.amount, spent.blockchain_id FROM public.chain_effects AS spent
+                    WHERE spent.event_id = spent_event.id
+                   OFFSET 0) AS spent
+             WHERE spent_event.chain_transaction_id = payment.id
+               AND spent.blockchain_id = spent_event.blockchain_id AND spent.amount < 0
+               AND (EXISTS (
+            SELECT 1 FROM public.wallets AS own JOIN public.wallet_meta AS meta ON meta.id = own.meta_id
+             WHERE meta.blockchain_id = payment.blockchain_id
+               AND own.address = spent.address)
+        OR (EXISTS (
+            SELECT 1 FROM public.chain_runtime_identities AS runtime
+             WHERE runtime.blockchain_id = payment.blockchain_id AND runtime.namespace = 'eip155')
+        AND EXISTS (
+            SELECT 1 FROM public.wallets AS own JOIN public.wallet_meta AS meta ON meta.id = own.meta_id
+             WHERE meta.blockchain_id = payment.blockchain_id
+               AND lower(own.address) = lower(spent.address))))))
+        OR EXISTS (
+            SELECT 1 FROM (
+                   SELECT spent.address FROM public.chain_events AS spent_event
+                    CROSS JOIN LATERAL (
+                          SELECT spent.address, spent.amount, spent.blockchain_id, spent.chain_asset_id
+                            FROM public.chain_effects AS spent
+                           WHERE spent.event_id = spent_event.id
+                          OFFSET 0) AS spent
+                    WHERE spent_event.chain_transaction_id = payment.id
+                      AND spent.blockchain_id = spent_event.blockchain_id AND spent.chain_asset_id = moved.chain_asset_id
+                      AND spent_event.status <> 'orphaned'
+                    GROUP BY spent.address
+                   HAVING sum(spent.amount) < 0) AS spender
+             WHERE (EXISTS (
+            SELECT 1 FROM public.wallets AS own JOIN public.wallet_meta AS meta ON meta.id = own.meta_id
+             WHERE meta.blockchain_id = payment.blockchain_id
+               AND own.address = spender.address)
+        OR (EXISTS (
+            SELECT 1 FROM public.chain_runtime_identities AS runtime
+             WHERE runtime.blockchain_id = payment.blockchain_id AND runtime.namespace = 'eip155')
+        AND EXISTS (
+            SELECT 1 FROM public.wallets AS own JOIN public.wallet_meta AS meta ON meta.id = own.meta_id
+             WHERE meta.blockchain_id = payment.blockchain_id
+               AND lower(own.address) = lower(spender.address))))))) AS verdicts
+         FROM public.chain_transactions AS payment
+        CROSS JOIN LATERAL (
+              SELECT DISTINCT effect.chain_asset_id
+                FROM public.chain_events AS event
+                JOIN public.chain_effects AS effect ON effect.event_id = event.id
+               WHERE event.chain_transaction_id = payment.id) AS moved
+        WHERE payment.id = kept.chain_transaction_id AND payment.state IN ('detected', 'confirming')) AS judged ON true
+ WHERE kept.verdicts IS DISTINCT FROM judged.verdicts;
+```
+
+A wallet created at an address a payment names, while a batch writes that payment for the first time or again after
+a rewind, can leave one such row until the payment confirms. Any other row is a defect: save the output and report
+it. Deleting kept rows is always safe (`DELETE FROM public.pending_own_spend_verdicts`): the console judges those
+payments from their effects. To keep them again, as the schema owner; it holds every pending transaction's row until
+it commits:
+
+```sql
+BEGIN;
+SELECT public.forget_pending_own_spends(ARRAY(
+    SELECT payment.id FROM public.chain_transactions AS payment WHERE payment.state IN ('detected', 'confirming')
+    UNION
+    SELECT kept.chain_transaction_id FROM public.pending_own_spend_verdicts AS kept));
+WITH judged AS (
+    SELECT payment.id AS chain_transaction_id, moved.chain_asset_id,
+           (WITH spent_event AS MATERIALIZED (
+                 SELECT event.id, event.blockchain_id, event.chain_transaction_id, event.status
+                   FROM public.chain_events AS event WHERE event.chain_transaction_id = payment.id)
+            SELECT ((EXISTS (
+            SELECT 1 FROM public.wallets AS own JOIN public.wallet_meta AS meta ON meta.id = own.meta_id
+             WHERE meta.blockchain_id = payment.blockchain_id
+               AND own.address = payment.sender_address)
+        OR (EXISTS (
+            SELECT 1 FROM public.chain_runtime_identities AS runtime
+             WHERE runtime.blockchain_id = payment.blockchain_id AND runtime.namespace = 'eip155')
+        AND EXISTS (
+            SELECT 1 FROM public.wallets AS own JOIN public.wallet_meta AS meta ON meta.id = own.meta_id
+             WHERE meta.blockchain_id = payment.blockchain_id
+               AND lower(own.address) = lower(payment.sender_address))))
+        OR (payment.sender_address IS NULL AND EXISTS (
+            SELECT 1 FROM spent_event AS spent_event
+             CROSS JOIN LATERAL (
+                   SELECT spent.address, spent.amount, spent.blockchain_id FROM public.chain_effects AS spent
+                    WHERE spent.event_id = spent_event.id
+                   OFFSET 0) AS spent
+             WHERE spent_event.chain_transaction_id = payment.id
+               AND spent.blockchain_id = spent_event.blockchain_id AND spent.amount < 0
+               AND (EXISTS (
+            SELECT 1 FROM public.wallets AS own JOIN public.wallet_meta AS meta ON meta.id = own.meta_id
+             WHERE meta.blockchain_id = payment.blockchain_id
+               AND own.address = spent.address)
+        OR (EXISTS (
+            SELECT 1 FROM public.chain_runtime_identities AS runtime
+             WHERE runtime.blockchain_id = payment.blockchain_id AND runtime.namespace = 'eip155')
+        AND EXISTS (
+            SELECT 1 FROM public.wallets AS own JOIN public.wallet_meta AS meta ON meta.id = own.meta_id
+             WHERE meta.blockchain_id = payment.blockchain_id
+               AND lower(own.address) = lower(spent.address))))))
+        OR EXISTS (
+            SELECT 1 FROM (
+                   SELECT spent.address FROM spent_event AS spent_event
+                    CROSS JOIN LATERAL (
+                          SELECT spent.address, spent.amount, spent.blockchain_id, spent.chain_asset_id
+                            FROM public.chain_effects AS spent
+                           WHERE spent.event_id = spent_event.id
+                          OFFSET 0) AS spent
+                    WHERE spent_event.chain_transaction_id = payment.id
+                      AND spent.blockchain_id = spent_event.blockchain_id AND spent.chain_asset_id = moved.chain_asset_id
+                      AND spent_event.status <> 'orphaned'
+                    GROUP BY spent.address
+                   HAVING sum(spent.amount) < 0) AS spender
+             WHERE (EXISTS (
+            SELECT 1 FROM public.wallets AS own JOIN public.wallet_meta AS meta ON meta.id = own.meta_id
+             WHERE meta.blockchain_id = payment.blockchain_id
+               AND own.address = spender.address)
+        OR (EXISTS (
+            SELECT 1 FROM public.chain_runtime_identities AS runtime
+             WHERE runtime.blockchain_id = payment.blockchain_id AND runtime.namespace = 'eip155')
+        AND EXISTS (
+            SELECT 1 FROM public.wallets AS own JOIN public.wallet_meta AS meta ON meta.id = own.meta_id
+             WHERE meta.blockchain_id = payment.blockchain_id
+               AND lower(own.address) = lower(spender.address))))))) AS own
+      FROM (SELECT DISTINCT wanted.id FROM unnest(ARRAY(SELECT payment.id FROM public.chain_transactions AS payment WHERE payment.state IN ('detected', 'confirming'))::uuid[]) AS wanted (id)) AS wanted
+     CROSS JOIN LATERAL (
+           SELECT payment.id, payment.blockchain_id, payment.state, payment.sender_address
+             FROM public.chain_transactions AS payment WHERE payment.id = wanted.id
+           OFFSET 0) AS payment
+     CROSS JOIN LATERAL unnest(ARRAY(
+           SELECT DISTINCT effect.chain_asset_id
+             FROM public.chain_events AS event
+            CROSS JOIN LATERAL (
+                  SELECT effect.chain_asset_id FROM public.chain_effects AS effect WHERE effect.event_id = event.id
+                  OFFSET 0) AS effect
+            WHERE event.chain_transaction_id = payment.id)) AS moved (chain_asset_id)
+     WHERE payment.state IN ('detected', 'confirming') AND NOT EXISTS (
+           SELECT 1 FROM public.pending_own_spend_verdicts AS kept WHERE kept.chain_transaction_id = payment.id
+           OFFSET 0)
+)
+INSERT INTO public.pending_own_spend_verdicts (chain_transaction_id, verdicts)
+SELECT chain_transaction_id, jsonb_object_agg(chain_asset_id::text, own) FROM judged GROUP BY chain_transaction_id
+ON CONFLICT (chain_transaction_id) DO NOTHING;
+COMMIT;
+```
+
 ### Tron custody runs that fail while a free plan catches up {#tron-custody-runs-while-a-free-plan-catches-up}
 
 On a Tron plan read cheaply, while the scanner catches up, `canonical-tron-treasury-custody-<network>` can fail runs

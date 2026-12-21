@@ -86,21 +86,25 @@ none, since a `SET` clause stops the planner inlining it, and calls only built-i
 
 ## Planner settings
 
-Eleven tables are kept totals: `chain_address_balances`, `ledger_account_balances`, `treasury_posted_balances`,
+Twelve tables are kept totals: `chain_address_balances`, `ledger_account_balances`, `treasury_posted_balances`,
 `wallet_movements`, `wallet_activity`, `unswept_deposit_credits`, `unsettled_payout_landings`,
-`unlinked_sweep_landings`, `late_work_transactions`, `late_work_addresses` and `webhook_delivery_totals`. Their triggers write them in the
-transaction that writes the rows they sum, so a reader takes a balance or a queue by key instead of summing the
-history, and the console, the custody checks and the sweep planner stay fast at airdrop scale.
+`unlinked_sweep_landings`, `late_work_transactions`, `late_work_addresses`, `webhook_delivery_totals` and
+`pending_own_spend_verdicts`. Their triggers write them in the transaction that writes the rows they sum, so a reader
+takes a balance or a queue by key instead of summing the history, and the console, the custody checks and the sweep
+planner stay fast at airdrop scale. `pending_own_spend_verdicts` alone is written from Go: the canonical writer's last
+statement of a batch keeps each pending transaction's verdicts, and five functions (`forget_pending_own_spends` and the
+four trigger functions that call it) drop a row whose inputs change. A missing row costs `customer_payments` time,
+never a wrong row.
 
 Those triggers, and the readers that take kept rows by key, run inside the statements that write a block's
 thousands of rows, and three planner behaviours made them slow without the settings they carry:
 
-- **JIT off** (48 functions). On a block's thousands of rows the planner compiled each statement's plan, on every
+- **JIT off** (53 functions). On a block's thousands of rows the planner compiled each statement's plan, on every
   statement, which cost more than the statement.
-- **Sequential scans off** (40 functions, each also with JIT off). A session keeps a statement's first plan. Made
+- **Sequential scans off** (45 functions, each also with JIT off). A session keeps a statement's first plan. Made
   while a table was small, that plan scanned the whole table once per row as it grew: an airdrop of 10,000
   payments went from 7 s to 65 s. With sequential scans off, the first plan reads by key.
-- **`OFFSET 0` fences** (21 function bodies and 6 views). On stale statistics, a lookup joined to its network
+- **`OFFSET 0` fences** (23 function bodies and 6 views). On stale statistics, a lookup joined to its network
   picked an index that leads with the network and read every row of the network once per row looked up. The fence
   makes the subquery look up by its own key first.
 
@@ -123,7 +127,7 @@ it. A function whose header says it runs with JIT or sequential scans off points
   reservation that signed bytes is released only once they can no longer land
   (`reject_release_of_signed_bitcoin_reservation`), and both lanes' landed transactions meet in one queue
   (`refresh_landings`). Merging them needs a withdrawal with many sources.
-- **Kept totals are kept by about 44 functions on 49 triggers.** A writer cannot skip them, and after every
+- **Kept totals are kept by about 49 functions on 59 triggers.** A writer cannot skip them, and after every
   database test the suite checks each kept total against the sum of its history (`testutil.CheckCustodyTotals`).
   Replacing the mechanism, rather than tuning its plans, is debt.
 - **Large functions.** `protect_outbound_canonical_reorg_case` (about 190 lines),

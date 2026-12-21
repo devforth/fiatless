@@ -222,17 +222,44 @@ func OwnSpendAmong(transaction, asset, events string) string {
 		` + SentByOwnWalletAmong(transaction, asset, events) + `)`
 }
 
+// OwnSpend led by the verdict kept while the transaction is pending (KeepPendingOwnSpends), read by key.
+func PendingOwnSpend(transaction, asset string) string {
+	return `COALESCE((
+		SELECT (kept.verdicts ->> ` + asset + `::text)::boolean FROM pending_own_spend_verdicts AS kept
+		 WHERE kept.chain_transaction_id = ` + transaction + `.id
+		   AND ` + transaction + `.state IN ('detected', 'confirming')),
+		` + OwnSpend(transaction, asset) + `)`
+}
+
 // Stores SentByOwnWallet's verdict on each asset the transactions filter picks (alias payment) move. The assets come
 // as an array, which the planner counts as a few: a default estimate of hundreds read every wallet to hash them. The
 // payment's events come from a CTE: on stale statistics the test's EXISTS read every event of the network.
 func JudgeOwnSpends(filter string) string {
+	return judgedOwnSpends("chain_transactions AS payment", filter) + StoreOwnSpends("judged")
+}
+
+// One ? (a uuid[]): keeps, one row a transaction, SentByOwnWallet's verdict on each asset moved by each pending one
+// among them that has none kept. A kept row is current: forget_pending_own_spends drops one whose inputs changed. Read
+// by key from the array: beside the state, a key array walked every pending transaction.
+var KeepPendingOwnSpends = judgedOwnSpends(`(SELECT DISTINCT wanted.id FROM unnest(?::uuid[]) AS wanted (id)) AS wanted
+     CROSS JOIN LATERAL (
+           SELECT payment.id, payment.blockchain_id, payment.state, payment.sender_address
+             FROM chain_transactions AS payment WHERE payment.id = wanted.id
+           OFFSET 0) AS payment`, `payment.state IN ('detected', 'confirming') AND NOT EXISTS (
+           SELECT 1 FROM pending_own_spend_verdicts AS kept WHERE kept.chain_transaction_id = payment.id
+           OFFSET 0)`) + `INSERT INTO pending_own_spend_verdicts (chain_transaction_id, verdicts)
+SELECT chain_transaction_id, jsonb_object_agg(chain_asset_id::text, own) FROM judged GROUP BY chain_transaction_id
+ON CONFLICT (chain_transaction_id) DO NOTHING`
+
+// The judged CTE: SentByOwnWallet's verdict on each asset each payment (from payments) the filter picks moves.
+func judgedOwnSpends(payments, filter string) string {
 	return `WITH judged AS (
     SELECT payment.id AS chain_transaction_id, moved.chain_asset_id,
            (WITH spent_event AS MATERIALIZED (
                  SELECT event.id, event.blockchain_id, event.chain_transaction_id, event.status
                    FROM chain_events AS event WHERE event.chain_transaction_id = payment.id)
             SELECT ` + SentByOwnWalletAmong("payment", "moved.chain_asset_id", "spent_event") + `) AS own
-      FROM chain_transactions AS payment
+      FROM ` + payments + `
      CROSS JOIN LATERAL unnest(ARRAY(
            SELECT DISTINCT effect.chain_asset_id
              FROM chain_events AS event
@@ -242,7 +269,7 @@ func JudgeOwnSpends(filter string) string {
             WHERE event.chain_transaction_id = payment.id)) AS moved (chain_asset_id)
      WHERE ` + filter + `
 )
-` + StoreOwnSpends("judged")
+`
 }
 
 // Stores the verdicts a relation holds (chain_transaction_id, chain_asset_id, own), replacing a different one.

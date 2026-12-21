@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/applog"
 	"github.com/devforth/fiatless/application/backend/internal/dbclock"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
@@ -425,7 +426,33 @@ func (w *Writer) writePrepared(ctx context.Context, tx *gorm.DB, batch preparedB
 	if err := w.ensureEvents(ctx, tx, batch, stored, now, &result); err != nil {
 		return Result{}, err
 	}
+	if err := keepPendingOwnSpends(tx, stored); err != nil {
+		return Result{}, err
+	}
 	return result, nil
+}
+
+// For customer_payments, which reads a pending payment's verdicts by key. Under a savepoint: a keep that fails costs
+// those payments a slower read, never the batch.
+func keepPendingOwnSpends(tx *gorm.DB, stored []models.ChainTransaction) error {
+	ids := make([]string, len(stored))
+	for index := range stored {
+		ids[index] = stored[index].ID.String()
+	}
+	if err := tx.SavePoint("keep_pending_own_spends").Error; err != nil {
+		return fmt.Errorf("mark the pending own-spend keep: %w", err)
+	}
+	for chunk := range slices.Chunk(ids, insertChunk) {
+		if err := tx.Exec(sqlfrag.KeepPendingOwnSpends, "{"+strings.Join(chunk, ",")+"}").Error; err != nil {
+			applog.L().Warn("the pending payments' own-spend verdicts were not kept: the console reads them the slow way",
+				"error", err)
+			if err := tx.RollbackTo("keep_pending_own_spends").Error; err != nil {
+				return fmt.Errorf("undo the pending own-spend keep: %w", err)
+			}
+			return nil
+		}
+	}
+	return nil
 }
 
 // Rows per INSERT: a statement binds at most 65535 parameters, and chain_transactions has 32 columns.

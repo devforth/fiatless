@@ -25,7 +25,7 @@ func TestTheCaseReadsAnswerAtAirdropScaleInsideTheirWaits(t *testing.T) {
 	// 2.2 million rows: a server of its own on disk, never a server's memory.
 	testutil.StartOwnDiskPostgres(t)
 	const customers, airdrops, history = 10000, 20, 1000000
-	f, _, _, deposit := seedAirdrops(t, customers, airdrops, history)
+	f, _, _, deposit := seedAirdrops(t, customers, airdrops, airdrops, history)
 	token := f.tokenCoin(t, "USDC")
 
 	audit := uuid.New()

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -56,15 +57,16 @@ const clearStatistics = `
 
 // Twenty settled and twenty pending airdrops of 10,000 transfers to the same 10,000 customers, beside a 1,000,000-
 // transfer history of the asset at a stranger's address: every console list and count over the payment, movement and
-// balance views, and the merchant API's transaction lists, answer inside their waits (the console's 60 s; a merchant
-// API page 100 µs per customer it can name) on statistics from before the airdrops, on none but one table's, on none and
-// on fresh ones. Pending airdrops carry no stored verdict.
+// balance views, and the merchant API's transaction lists, answer inside their waits (the console's 60 s, 1 s for a
+// payment or a customer's; a merchant API page 100 µs per customer it can name) on statistics from before the airdrops,
+// on none but one table's, on none and on fresh ones. Pending airdrops carry the verdicts their batch kept, so no
+// payments read reads an effect.
 func TestTheConsoleAndTheMerchantAPIListTwentyAirdropsInsideTheirWaits(t *testing.T) {
 	testutil.Budget(t)
 	// 2.2 million rows: a server of its own on disk, never a server's memory.
 	testutil.StartOwnDiskPostgres(t)
 	const customers, airdrops, history = 10000, 20, 1000000
-	f, payment, pending, deposit := seedAirdrops(t, customers, airdrops, history)
+	f, payment, pending, deposit := seedAirdrops(t, customers, airdrops, airdrops, history)
 
 	// Judging one more payment reads a wallet per address it asks about: estimated as hundreds of assets, the planner
 	// hashed every wallet of the install once per payment.
@@ -95,8 +97,7 @@ func TestTheConsoleAndTheMerchantAPIListTwentyAirdropsInsideTheirWaits(t *testin
 		if state.analyze != "" {
 			mustExec(t, f.db, `ANALYZE `+state.analyze)
 		}
-		listsInsideTheirWaits(t, f, state.label, payment, pending, deposit, customers*airdrops, customers*airdrops,
-			2*airdrops)
+		listsInsideTheirWaits(t, f, state.label, payment, pending, deposit, customers, airdrops, airdrops, false)
 		if t.Failed() {
 			// Each further state would wait out every cut read again.
 			t.FailNow()
@@ -106,10 +107,11 @@ func TestTheConsoleAndTheMerchantAPIListTwentyAirdropsInsideTheirWaits(t *testin
 
 const airdropStranger = "TConsoleScaleStranger0000000000001"
 
-// Airdrops settled and as many pending, of a transfer to each of the same customers, and the asset's history at the
-// stranger's address, on statistics analyzed with the customers only. Returns the first airdrop, the first pending one
-// and the first customer.
-func seedAirdrops(t *testing.T, customers, airdrops, history int) (*paymentFixture, uuid.UUID, uuid.UUID, uuid.UUID) {
+// Airdrops settled and pending, of a transfer to each of the same customers, and the asset's history at the stranger's
+// address, on statistics analyzed with the customers only; each pending one's verdicts kept as its batch keeps them.
+// Returns the first airdrop, the first pending one and the first customer.
+func seedAirdrops(t *testing.T, customers, airdrops, pendingAirdrops, history int) (*paymentFixture, uuid.UUID, uuid.UUID,
+	uuid.UUID) {
 	t.Helper()
 	const stranger = airdropStranger
 	f := seedPaymentFixture(t, "tron", "2b6653dc", "TConsoleScaleTreasury0000000000001", "TConsoleScaleDeposit00000000000001")
@@ -138,11 +140,11 @@ func seedAirdrops(t *testing.T, customers, airdrops, history int) (*paymentFixtu
 	mustExec(t, f.db, `ANALYZE`)
 	for _, table := range []string{"wallets", "deposit_wallets", "deposit_wallet_requested_assets", "chain_effects",
 		"chain_events", "chain_transactions", "own_spend_verdicts", "ledger_chain_transaction_roles", "wallet_movements",
-		"wallet_activity"} {
+		"wallet_activity", "pending_own_spend_verdicts"} {
 		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
 	}
 	var payment, pending uuid.UUID
-	for index := range 2 * airdrops {
+	for index := range airdrops + pendingAirdrops {
 		settled := index < airdrops
 		state := map[bool]string{true: "confirmed", false: "detected"}[settled]
 		seeded := f.effect(t, state, "canonical", map[bool]string{true: "confirmed", false: "provisional"}[settled],
@@ -182,6 +184,8 @@ func seedAirdrops(t *testing.T, customers, airdrops, history int) (*paymentFixtu
 		if settled {
 			// As the confirmation worker stores it when the payment confirms.
 			mustExec(t, f.db, sqlfrag.JudgeOwnSpends("payment.id = ?"), seeded.transactionID)
+		} else {
+			mustExec(t, f.db, sqlfrag.KeepPendingOwnSpends, "{"+seeded.transactionID.String()+"}")
 		}
 	}
 	// The asset's history at the stranger's address, a transfer per event, ten to a confirmed transaction: one event of
@@ -245,25 +249,26 @@ type consoleRead struct {
 }
 
 // Every console list and count over the payment, movement and balance views, as the console's role, and the merchant
-// API's transaction lists, inside their waits; no console read reads the asset's history at the stranger's address.
+// API's transaction lists, inside their waits; no console read reads the asset's history at the stranger's address,
+// and no payments read reads an effect. paymentsOnly: the payments reads alone.
 func listsInsideTheirWaits(
 	t *testing.T, f *paymentFixture, label string, payment, pendingPayment, deposit uuid.UUID,
-	settled, pending, transactions int,
+	customers, settledAirdrops, pendingAirdrops int, paymentsOnly bool,
 ) {
 	t.Helper()
+	settled, pending := customers*settledAirdrops, customers*pendingAirdrops
 	var wallet uuid.UUID
 	if err := f.db.Raw(`SELECT wallet_id FROM deposit_wallets WHERE id = ?`, deposit).Row().Scan(&wallet); err != nil {
 		t.Fatal(err)
 	}
 	network, row := f.blockchainID, wallet.String()+":"+f.assetID.String()+":"+payment.String()
 	pendingRow := wallet.String() + ":" + f.assetID.String() + ":" + pendingPayment.String()
-	// One airdrop's transfers: what a read of one payment or one transaction may read, its effects about four times
-	// (a pending payment's verdict and amounts are asked of them).
-	airdrop := int64(settled / (transactions / 2))
+	// One airdrop's transfers: what a read of one transaction may read.
+	airdrop := int64(customers)
 	// For each read by key, the most effects and kept movements it may read: what its key names, never the network's
 	// movements or history.
 	bounds := map[string][2]int64{
-		"a payment": {0, 1}, "a pending payment": {4 * 2 * airdrop, 2 * airdrop},
+		"a payment": {0, 1}, "a pending payment": {0, 2 * airdrop},
 		"a transaction's movements count": {0, 2 * airdrop}, "a transaction's movements": {0, 2 * airdrop},
 		"a movement": {0, 1}, "a treasury incident's symbol": {0, 1},
 	}
@@ -373,10 +378,17 @@ func listsInsideTheirWaits(
 	} {
 		reads = append(reads, consoleRead{read.name, gormPlaceholders(consoleSQL(t, read.file, read.constant)), read.args, read.rows})
 	}
-	// The S lists' shapes, on the oldest statistics and the freshest: each payments read computes the pending arm whole.
+	// The S lists' shapes, on the oldest statistics and the freshest.
 	if label == "statistics from before the airdrops" || label == "fresh statistics" {
 		reads = append(reads, ledgerListReads(f, network, deposit, wallet, paymentColumns, movementColumns)...)
 	}
+	if paymentsOnly {
+		reads = slices.DeleteFunc(reads, func(read consoleRead) bool { return !strings.Contains(read.sql, "customer_payments") })
+	}
+	// Read by key, a payment's or a customer's, so a pending payment's verdicts are read by key too.
+	byKey := map[string]bool{"a payment": true, "a pending payment": true, "a customer's payments": true,
+		"a customer's payments count": true, "a customer's newest S payments": true,
+		"a customer's S payments, all of them": true, "a customer's S payments, all of them, counted": true}
 	console, err := gorm.Open(postgres.Open(testutil.PostgresRoleDSN(t, f.db, testutil.PostgresAdminRole)), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
@@ -388,6 +400,7 @@ func listsInsideTheirWaits(
 	}()
 	for _, read := range reads {
 		var effects, movements int64
+		var took time.Duration
 		started := time.Now()
 		count := 0
 		err := console.Transaction(func(tx *gorm.DB) error {
@@ -419,8 +432,9 @@ func listsInsideTheirWaits(
 			effects, movements = effectReads(t, tx)-before, tableReads(t, tx, "wallet_movements")-movementsBefore
 			return nil
 		})
+		took = time.Since(started)
 		t.Logf("%s: %s took %s, %d rows, reading %d effects and %d movements", label, read.name,
-			time.Since(started).Round(time.Millisecond), count, effects, movements)
+			took.Round(time.Millisecond), count, effects, movements)
 		switch {
 		case err != nil:
 			t.Errorf("%s: %s: %v", label, read.name, err)
@@ -429,7 +443,14 @@ func listsInsideTheirWaits(
 		case bounds[read.name] != [2]int64{} && (effects > bounds[read.name][0] || movements > bounds[read.name][1]):
 			t.Errorf("%s: %s read %d effects and %d movements, past the %d and %d its key names", label, read.name,
 				effects, movements, bounds[read.name][0], bounds[read.name][1])
+		case strings.Contains(read.sql, "customer_payments") && effects != 0:
+			t.Errorf("%s: %s read %d effects, want none: every payment's verdict is kept", label, read.name, effects)
+		case byKey[read.name] && took > time.Second:
+			t.Errorf("%s: %s took %s, past the 1 s of a read by key", label, read.name, took.Round(time.Millisecond))
 		}
+	}
+	if paymentsOnly {
+		return
 	}
 
 	runtime, err := gorm.Open(postgres.Open(testutil.PostgresRoleDSN(t, f.db, testutil.PostgresRuntimeRole)),
@@ -447,8 +468,8 @@ func listsInsideTheirWaits(
 	// events. The API states no wait and names every customer each transaction paid, so a page gets 100 µs per name it
 	// can hold, 21 s (one transaction of 10,000 names took 10 s): 3.6-6 s alone, 10 s beside a loaded suite.
 	const page = 20
-	customers := int64(settled / (transactions / 2))
-	wait := time.Duration((page+1)*customers) * 100 * time.Microsecond
+	transactions := settledAirdrops + pendingAirdrops
+	wait := time.Duration((page+1)*airdrop) * 100 * time.Microsecond
 	for _, list := range []struct {
 		name  string
 		query repositories.TransactionListQuery
@@ -495,7 +516,7 @@ func listsInsideTheirWaits(
 			t.Errorf("%s: the merchant API listed %s %d transactions, want %d", label, list.name, listed, transactions)
 		}
 		// Measured 2 per own transfer (820,861 effects, 410,861 events); the asset's history adds 1,000,000 of each.
-		if effects, events := 3*(page+1)*2*customers, 3*(page+1)*customers; widest > effects || eventsRead > events {
+		if effects, events := 3*(page+1)*2*airdrop, 3*(page+1)*airdrop; widest > effects || eventsRead > events {
 			t.Errorf("%s: a page of %s transactions read %d effects and %d events, past the %d and %d of its own "+
 				"transfers", label, list.name, widest, eventsRead, effects, events)
 		}

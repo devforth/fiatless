@@ -123,8 +123,8 @@ func TestAnEffectsForeignKeyReadsItsEventByKey(t *testing.T) {
 			  FROM generate_series(1, ?) AS i`, f.blockchainID, f.assetID, f.network.treasury, effects)
 		_, after := effectAndEventReads(t, tx)
 		t.Logf("%d effects' foreign keys read %d of the network's %d events", effects, after-before, events+1)
-		// The foreign key and the custody totals' and wallet movements' triggers once each.
-		if after-before > 3*effects {
+		// The foreign key and the custody totals', wallet movements' and pending verdicts' triggers once each.
+		if after-before > 4*effects {
 			t.Errorf("%d effects' foreign keys read %d of the network's %d events, want one per reader", effects,
 				after-before, events+1)
 		}

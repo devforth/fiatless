@@ -105,6 +105,31 @@ func (f *balanceFixture) effect(
 ) seededEffect {
 	t.Helper()
 
+	seeded := seededEffect{transactionID: f.chainTransaction(t, txState), eventID: uuid.New()}
+	key := fmt.Sprintf("bvc:%d", f.seq)
+
+	// Block time grows with the sequence, so the last effect seeded is the latest.
+	if err := f.db.Raw(`
+		INSERT INTO chain_events (
+			id, blockchain_id, chain_transaction_id, event_key, tx_id, event_kind,
+			source, status, finality, allowlist_revision, event_time
+		) VALUES (?, ?, ?, ?, ?, 'transfer', 'indexer', ?, ?, ?,
+		          timestamptz '`+balanceViewBlockTime+`' + make_interval(secs => ?))
+		RETURNING event_time::text`,
+		seeded.eventID, f.blockchainID, seeded.transactionID, key, key,
+		eventStatus, finality, f.revision, f.seq,
+	).Row().Scan(&seeded.blockTime); err != nil {
+		t.Fatalf("insert chain_events: %v", err)
+	}
+
+	f.effectOn(t, seeded, 0, kind, address, amount)
+	return seeded
+}
+
+// A transaction in txState with no events, its snapshot columns as the state's CHECKs pin them.
+func (f *balanceFixture) chainTransaction(t *testing.T, txState string) uuid.UUID {
+	t.Helper()
+
 	var current, remaining, progress int64
 	inclusion, required := "NULL", "NULL"
 	confirmedAt, revertedAt := "NULL", "NULL"
@@ -126,8 +151,7 @@ func (f *balanceFixture) effect(
 	}
 
 	f.seq++
-	key := fmt.Sprintf("bvc:%d", f.seq)
-	seeded := seededEffect{transactionID: uuid.New(), eventID: uuid.New()}
+	id := uuid.New()
 	mustExec(t, f.db, fmt.Sprintf(`
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_position, state,
@@ -137,26 +161,10 @@ func (f *balanceFixture) effect(
 			confirmed_at, reverted_at, confirmation_calculated_at, scanner_stale
 		) VALUES (?, ?, ?, %s, ?, ?, ?, %d, ?, ?, ?, %s, %s, %s, now(), false)`,
 		inclusion, requiredConfirmations, required, confirmedAt, revertedAt),
-		seeded.transactionID, f.blockchainID,
+		id, f.blockchainID,
 		fmt.Sprintf("0x%s%02d", strings.Repeat("a", 62), f.seq), txState,
 		f.policyID, f.policyVersion, current, remaining, progress)
-
-	// Block time grows with the sequence, so the last effect seeded is the latest.
-	if err := f.db.Raw(`
-		INSERT INTO chain_events (
-			id, blockchain_id, chain_transaction_id, event_key, tx_id, event_kind,
-			source, status, finality, allowlist_revision, event_time
-		) VALUES (?, ?, ?, ?, ?, 'transfer', 'indexer', ?, ?, ?,
-		          timestamptz '`+balanceViewBlockTime+`' + make_interval(secs => ?))
-		RETURNING event_time::text`,
-		seeded.eventID, f.blockchainID, seeded.transactionID, key, key,
-		eventStatus, finality, f.revision, f.seq,
-	).Row().Scan(&seeded.blockTime); err != nil {
-		t.Fatalf("insert chain_events: %v", err)
-	}
-
-	f.effectOn(t, seeded, 0, kind, address, amount)
-	return seeded
+	return id
 }
 
 // A second effect on one transaction: what tells a transaction count from an effect-row count.

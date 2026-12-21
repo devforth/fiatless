@@ -21,7 +21,7 @@ func TestALateUSDRatePassOverTwentyAirdropsFitsItsBudget(t *testing.T) {
 	testutil.Budget(t)
 	// 2.2 million rows: a server of its own on disk, never a server's memory.
 	testutil.StartOwnDiskPostgres(t)
-	f, _, _, _ := seedAirdrops(t, 10000, 20, 1000000)
+	f, _, _, _ := seedAirdrops(t, 10000, 20, 20, 1000000)
 	for _, state := range []struct{ label, sql string }{
 		{"statistics from before the airdrops", ""}, {"no statistics", clearStatistics},
 	} {

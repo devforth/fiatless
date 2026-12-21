@@ -25,9 +25,15 @@ type paymentFixture struct {
 
 func seedPaymentFixture(t *testing.T, namespace, reference, treasury, depositAddress string) *paymentFixture {
 	t.Helper()
+	return seedPaymentFixtureOn(t, testutil.NewPostgresDB(t), namespace, reference, treasury, depositAddress)
+}
+
+// A network of its own on db, beside any it holds.
+func seedPaymentFixtureOn(t *testing.T, db *gorm.DB, namespace, reference, treasury, depositAddress string) *paymentFixture {
+	t.Helper()
 
 	f := &paymentFixture{
-		balanceFixture: seedBalanceFixture(t, namespace, reference, treasury),
+		balanceFixture: seedBalanceNetwork(t, db, namespace, reference, treasury),
 		// Distinct ids, so a view joining deposit_wallets.id to the wallet id lists nothing.
 		depositID:       uuid.New(),
 		depositWalletID: uuid.New(),
@@ -198,7 +204,7 @@ func viewFile(t *testing.T, view string) string {
 func TestCustomerPaymentsApplySentByOwnWalletVerbatim(t *testing.T) {
 	view := viewFile(t, "customer_payments")
 	for _, rule := range []string{
-		"SELECT " + strings.Join(strings.Fields(sqlfrag.OwnSpend("payment", "asset.id")), " ") +
+		"SELECT " + strings.Join(strings.Fields(sqlfrag.PendingOwnSpend("payment", "asset.id")), " ") +
 			" AS own OFFSET 0) AS judged",
 		"AND NOT judged.own UNION ALL",
 		"SELECT moved.chain_asset_id, " + strings.Join(strings.Fields(sqlfrag.SentByOwnWallet("payment",

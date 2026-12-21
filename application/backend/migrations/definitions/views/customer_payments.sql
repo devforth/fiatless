@@ -1,6 +1,7 @@
 -- Rule: lists each payment to a customer's deposit address in an asset it accepts, with its transaction's
 --   confirmations and sender, and whether one of our own wallets sent it.
--- Mechanism: read only: the console and the merchant API list payments from it.
+-- Mechanism: read only: the console lists payments from it; a pending payment's verdicts are read by key from
+--   pending_own_spend_verdicts, and one with none kept is judged from its effects.
 -- Without it: a merchant could be shown an internal move, or a payment in an asset the address refused, as a
 --   payment.
 CREATE OR REPLACE VIEW public.customer_payments AS
@@ -33,9 +34,15 @@ SELECT movement.wallet_id::text || ':' || movement.chain_asset_id::text || ':' |
               payment.scanner_stale,
               payment.sender_address, payment.confirmed_at
          FROM public.chain_transactions AS payment WHERE payment.id = movement.chain_transaction_id
+          AND (payment.state NOT IN ('detected', 'confirming') OR EXISTS (
+               SELECT 1 FROM public.pending_own_spend_verdicts AS kept WHERE kept.chain_transaction_id = payment.id))
        OFFSET 0) AS payment
  CROSS JOIN LATERAL (
        SELECT COALESCE((
+		SELECT (kept.verdicts ->> asset.id::text)::boolean FROM public.pending_own_spend_verdicts AS kept
+		 WHERE kept.chain_transaction_id = payment.id
+		   AND payment.state IN ('detected', 'confirming')),
+		COALESCE((
 		SELECT verdict.sent_by_own_wallet FROM public.own_spend_verdicts AS verdict
 		 WHERE verdict.chain_transaction_id = payment.id AND verdict.chain_asset_id = asset.id
 		   AND payment.state = 'confirmed'),
@@ -92,11 +99,11 @@ SELECT movement.wallet_id::text || ':' || movement.chain_asset_id::text || ':' |
 		AND EXISTS (
 			SELECT 1 FROM public.wallets AS own JOIN public.wallet_meta AS meta ON meta.id = own.meta_id
 			 WHERE meta.blockchain_id = payment.blockchain_id
-			   AND lower(own.address) = lower(spender.address))))))) AS own
+			   AND lower(own.address) = lower(spender.address)))))))) AS own
        OFFSET 0) AS judged
   LEFT JOIN public.coins  AS coin  ON coin.id  = asset.coin_id
  WHERE movement.amount > 0 AND requested.blockchain_id = deposit.blockchain_id
-   AND payment.state NOT IN ('detected', 'confirming') AND NOT judged.own
+   AND NOT judged.own
 UNION ALL
 SELECT deposit.wallet_id::text || ':' || asset.id::text || ':' || payment.id::text,
        deposit.id, deposit.external_id, deposit.address,
@@ -200,12 +207,16 @@ SELECT deposit.wallet_id::text || ':' || asset.id::text || ':' || payment.id::te
        HAVING COALESCE(sum(effect.amount) FILTER (WHERE event.status <> 'orphaned'), 0) > 0) AS paid
   JOIN public.deposit_wallets AS deposit ON deposit.id = paid.deposit_wallet_id
   LEFT JOIN public.coins  AS coin  ON coin.id  = asset.coin_id
- WHERE payment.state IN ('detected', 'confirming');
+ WHERE payment.state IN ('detected', 'confirming')
+   AND NOT EXISTS (
+       SELECT 1 FROM public.pending_own_spend_verdicts AS kept WHERE kept.chain_transaction_id = payment.id
+       OFFSET 0);
 
 COMMENT ON VIEW public.customer_payments IS
     'Rule: lists each payment to a customer''s deposit address in an asset it accepts, with its transaction''s '
-    'confirmations and sender, and whether one of our own wallets sent it. Mechanism: read only: the console and '
-    'the merchant API list payments from it. Without it: a merchant could be shown an internal move, or a payment '
-    'in an asset the address refused, as a payment.';
+    'confirmations and sender, and whether one of our own wallets sent it. Mechanism: read only: the console lists '
+    'payments from it; a pending payment''s verdicts are read by key from pending_own_spend_verdicts, and one with '
+    'none kept is judged from its effects. Without it: a merchant could be shown an internal move, or a payment in '
+    'an asset the address refused, as a payment.';
 
 GRANT SELECT ON TABLE public.customer_payments TO fiatless_admin;
