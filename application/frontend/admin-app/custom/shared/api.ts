@@ -36,7 +36,8 @@ export class ConsoleError extends Error {
   }
 }
 
-export type CallOptions = { timeoutMs?: number; signal?: AbortSignal };
+/** what: the sentence a code's dialog shows of what the change does, where the change asks for one. */
+export type CallOptions = { timeoutMs?: number; signal?: AbortSignal; what?: string };
 
 export type Reply = { ok: boolean; status: number; body: unknown };
 
@@ -53,6 +54,8 @@ export async function consoleReply(
   return withStepUp(
     (headers) => replyOnce(method, path, body, options, headers),
     (reply) => reply.status === 428 && (reply.body as { code?: unknown } | null)?.code === STEP_UP_REQUIRED,
+    undefined,
+    options.what,
   );
 }
 

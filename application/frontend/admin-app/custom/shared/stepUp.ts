@@ -14,24 +14,28 @@ type Modal = {
   get2FaConfirmationResult(
     title?: string,
     verifying?: (code: string) => Promise<boolean> | boolean,
+    content?: { items?: string[] },
   ): Promise<{ mode?: string; result?: unknown }>;
 };
 
 /** Sends a change; when it is asked for a fresh code, asks in the dialog and sends it again with each code typed until
- *  one is taken. Cancelling the dialog, or a page without it, answers the refusal. */
+ *  one is taken. Cancelling the dialog, or a page without it, answers the refusal. The dialog lists what, a sentence of
+ *  what the change does, under "You are approving". */
 export async function withStepUp<R>(
   send: (headers: Record<string, string>) => Promise<R>,
   asked: (reply: R) => boolean,
   modal: Modal | undefined = (globalThis as { adminforthTwoFaModal?: Modal }).adminforthTwoFaModal,
+  what?: string,
 ): Promise<R> {
   let reply = await send({});
   if (!asked(reply) || !modal) return reply;
   try {
     // The dialog stays open while the server refuses the code, and says so.
-    await modal.get2FaConfirmationResult(undefined, async (code) => {
+    const verify = async (code: string) => {
       reply = await send({ [STEP_UP_HEADER]: JSON.stringify({ mode: "totp", result: code }) });
       return !asked(reply);
-    });
+    };
+    await modal.get2FaConfirmationResult(undefined, verify, what ? { items: [what] } : undefined);
   } catch {
     // Cancelled: the last refusal stands.
   }

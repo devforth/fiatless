@@ -99,9 +99,9 @@ never a wrong row.
 Those triggers, and the readers that take kept rows by key, run inside the statements that write a block's
 thousands of rows, and three planner behaviours made them slow without the settings they carry:
 
-- **JIT off** (53 functions). On a block's thousands of rows the planner compiled each statement's plan, on every
+- **JIT off** (54 functions). On a block's thousands of rows the planner compiled each statement's plan, on every
   statement, which cost more than the statement.
-- **Sequential scans off** (45 functions, each also with JIT off). A session keeps a statement's first plan. Made
+- **Sequential scans off** (46 functions, each also with JIT off). A session keeps a statement's first plan. Made
   while a table was small, that plan scanned the whole table once per row as it grew: an airdrop of 10,000
   payments went from 7 s to 65 s. With sequential scans off, the first plan reads by key.
 - **`OFFSET 0` fences** (23 function bodies and 6 views). On stale statistics, a lookup joined to its network

@@ -36,13 +36,14 @@ export function initPayoutApprovalApi(app: express.Application, admin: AdminFort
       send(res, await setPayoutApproval(toApprovalSettingsRequest(value, auditEventId))),
   });
 
+  // An approval sends money and asks a fresh code; a rejection sends nothing and asks none.
   for (const approve of [true, false]) {
     route(app, admin, {
       method: "post",
       path: `/withdrawals/:withdrawalId/${approve ? "approve" : "reject"}`,
       key: "custom:withdrawals.approve",
       parse: (req) => parsePayoutDecision(req.params?.withdrawalId, approve, req.body),
-      stepUp: true,
+      stepUp: approve,
       audit: (decision) => ({
         action: approve ? "withdrawals.approve" : "withdrawals.reject",
         targetType: "withdrawal",

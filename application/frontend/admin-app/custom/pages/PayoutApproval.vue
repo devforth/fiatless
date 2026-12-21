@@ -37,7 +37,10 @@
 
         <fieldset class="approval-limits" :disabled="form.mode === 'manual'">
           <legend class="mb-2 font-semibold">Limits</legend>
-          <p class="s-muted m-0 mb-2">What may leave without approval. A sweep never counts.</p>
+          <p class="s-muted m-0 mb-2">
+            What may leave without approval. A sweep never counts. An address is new until you approve a payout to it,
+            or a payout to it confirmed the days set below.
+          </p>
           <div v-for="field in LIMIT_FIELDS" :key="field.name" class="approval-field">
             <label :for="`limit-${field.name}`">{{ field.label }}</label>
             <input
@@ -121,6 +124,8 @@ const form = reactive<Record<LimitName | "mode" | "reason", string>>({
   install_day_usd: "",
   install_hour_payouts: "",
   install_day_payouts: "",
+  new_destinations_24h_usd: "",
+  known_after_days: "",
   reason: "",
 });
 const touched = reactive<Record<string, boolean>>({});
@@ -163,6 +168,7 @@ async function save() {
     ...form,
     install_hour_payouts: Number(form.install_hour_payouts),
     install_day_payouts: Number(form.install_day_payouts),
+    known_after_days: Number(form.known_after_days),
   };
   const checked = parseApprovalSettings(submission);
   if (!checked.ok) {

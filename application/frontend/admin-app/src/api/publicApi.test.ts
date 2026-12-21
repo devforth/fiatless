@@ -262,6 +262,8 @@ const REQUESTS: Partial<Record<Operation, unknown>> = {
       install_day_usd: "25000",
       install_hour_payouts: 60,
       install_day_payouts: 500,
+      new_destinations_24h_usd: "1000",
+      known_after_days: 3,
       reason: "reviewed the shipped limits",
     },
     AUDIT,

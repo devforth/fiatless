@@ -956,9 +956,11 @@ paths:
         treasury.
 
         The install's operator may hold payouts for approval: in `auto`, the
-        default, a payout over one of the install's USD limits, of an asset
-        with no fresh USD rate, or of a coin whose price sources changed in
-        the last 24 hours or whose rate is more than 25% below the highest its
+        default, a payout over one of the install's USD limits, to an address
+        the install has not paid before once the last 24 hours' payouts to
+        such addresses pass the operator's budget for them, of an asset with
+        no fresh USD rate, or of a coin whose price sources changed in the
+        last 24 hours or whose rate is more than 25% below the highest its
         payouts had in that time, answers `202` with `status` `needs_approval`
         and the reason in `approval_reason`; in `manual` every payout does.
         Nothing is refused for it and nothing is sent until the operator
@@ -2956,10 +2958,12 @@ components:
           type: [string, 'null']
           description: >-
             Why the install held the payout for an operator's approval, such as
-            `over the 25,000 USD limit for 24 hours (25,400 USD in the last 24 hours)`; kept once
+            `over the 25,000 USD limit for 24 hours (25,400 USD in the last 24 hours)`, or for an
+            address the install has not paid before, a reason that starts `new address`; kept once
             it is approved or rejected, and null for a payout that never waited.
           examples:
             - over the 10,000 USD hourly limit (10,350 USD in the last hour)
+            - new address, over the 1,000 USD limit for new addresses (1,250 USD to them in 24 hours)
         waiting_reason:
           oneOf:
             - $ref: '#/components/schemas/PayoutWaitingReason'

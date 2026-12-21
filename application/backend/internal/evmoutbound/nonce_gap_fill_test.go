@@ -240,7 +240,7 @@ func TestTheGapFillDoorLeavesADepositAddresssGapToAnOperator(t *testing.T) {
 	testutil.WithTriggersDisabled(t, fixture.db, "withdrawals", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
 			UPDATE withdrawals SET kind = 'sweep', source_wallet_id = wallet.id, source_address = wallet.address,
-			       max_fee_atomic = 21000, external_id = NULL
+			       max_fee_atomic = 21000, external_id = NULL, new_destination = NULL
 			  FROM deposit_wallets AS wallet
 			 WHERE wallet.id = ? AND withdrawals.id = ?`, wallet, prepared.WithdrawalID)
 	})

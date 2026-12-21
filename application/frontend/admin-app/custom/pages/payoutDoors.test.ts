@@ -62,6 +62,46 @@ test("Approve posts the reason to the payout's approve route, Reject to its reje
   assert.equal(refusalShown(), "Nothing changed: this payout no longer waits for approval. Reload the page.");
 });
 
+// Approve asks for a fresh code, and the code's dialog says what is approved: the amount, the asset and the whole
+// destination. Reject asks none: a rejection sends nothing.
+test("Approve's code dialog names the amount, the asset and the destination; Reject asks for no code", async () => {
+  const destination = "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq";
+  const listed: unknown[] = [];
+  const modal = globalThis as { adminforthTwoFaModal?: unknown };
+  modal.adminforthTwoFaModal = {
+    async get2FaConfirmationResult(_title?: string, _verify?: unknown, content?: { items?: string[] }) {
+      listed.push(content?.items);
+      throw "Cancel";
+    },
+  };
+  try {
+    const keys = [SHOW, "custom:withdrawals.approve", "field:withdrawals.destination_address"];
+    const waiting = payout({ status: "needs_approval", destination_address: destination });
+    const asked = { status: 428, body: { error: "Enter the code", code: "step_up_required" } };
+    const approve = await mountPage("pages/WithdrawalDetail.vue", {
+      keys,
+      params: { id: ID },
+      adminForth: waiting,
+      routes: { [`POST /withdrawals/${ID}/approve`]: asked },
+    });
+    await decide(approve, "Approve", "finance checked the customer");
+    assert.deepEqual(listed, [[`Send 0.0085 BTC to ${destination}`]]);
+    // The cancelled code leaves Approve's dialog open with its refusal.
+    approve.unmount();
+
+    const reject = await mountPage("pages/WithdrawalDetail.vue", {
+      keys,
+      params: { id: ID },
+      adminForth: waiting,
+      routes: { [`POST /withdrawals/${ID}/reject`]: { body: {} } },
+    });
+    await decide(reject, "Reject", "the customer asked to cancel");
+    assert.equal(listed.length, 1, "Reject opened the code's dialog");
+  } finally {
+    delete modal.adminforthTwoFaModal;
+  }
+});
+
 test("Send anyway is drawn only beside the transfer that holds the payout, and only with its key", async () => {
   const queued = payout({ status: "queued", created_at: new Date().toISOString() });
   const keys = [SHOW, "custom:payouts.release_repeated"];

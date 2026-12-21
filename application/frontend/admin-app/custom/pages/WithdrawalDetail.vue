@@ -50,6 +50,7 @@
               approve
               :amount="`${amount.exact} ${symbol}`.trim()"
               :held="heldFor"
+              :destination="approvalDestination"
               @decided="load"
               @changed="load"
             />
@@ -228,6 +229,18 @@ const mayFail = computed(() => can(core.adminUser, FAIL_PAYOUT_DOOR));
 const mayApprove = computed(() => can(core.adminUser, APPROVE_PAYOUT_DOOR));
 const awaitsApproval = computed(() => record.value?.status === "needs_approval");
 const heldFor = computed(() => (typeof record.value?.approval_reason === "string" ? record.value.approval_reason : ""));
+// What Approve's code dialog names as the destination: the whole address, with an XRPL tag, as the viewer may read them.
+const approvalDestination = computed(() => {
+  const address = canReadDestination.value ? String(record.value?.destination_address ?? "") : "";
+  const tag = record.value?.destination_tag;
+  const tagged =
+    record.value?._chain_code === "xrpl" &&
+    can(core.adminUser, "field:withdrawals.destination_tag") &&
+    tag !== null &&
+    tag !== undefined &&
+    tag !== "";
+  return address && tagged ? `${address} (tag ${String(tag)})` : address;
+});
 const record = ref<Row | null>(null);
 const loading = ref(false);
 const error = ref("");

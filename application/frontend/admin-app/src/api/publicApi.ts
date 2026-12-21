@@ -387,6 +387,8 @@ export function payoutApprovalOf(body: Json): ApprovalSettings {
     install_day_usd: String(body.install_day_usd),
     install_hour_payouts: Number(body.install_hour_payouts),
     install_day_payouts: Number(body.install_day_payouts),
+    new_destinations_24h_usd: String(body.new_destinations_24h_usd),
+    known_after_days: Number(body.known_after_days),
     defaults: body.defaults === true,
     rates_enabled: body.rates_enabled === true,
     by: textOrNull(body.by),

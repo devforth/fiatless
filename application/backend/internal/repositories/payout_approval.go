@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
@@ -19,19 +21,12 @@ type USDPrice func(ctx context.Context, tx *gorm.DB, coinCode string) (*decimal.
 // One lock for the whole install, held to the create's commit: two payouts under Auto never pass a limit together.
 const PayoutApprovalLock = `SELECT pg_advisory_xact_lock(hashtextextended('fiatless:payout-approval', 0))`
 
-// What the install's payouts that went out with no approval hold now, this one's not counted: a merchant's payouts
-// alone, never a sweep or a gas top-up. now() is the create's own start, a bound idx_withdrawals_payouts_without_approval
-// ranges over. The day is the last 24 hours, never a calendar day, so no midnight opens a second one.
+// What the install's payouts that went out with no approval hold now, this one's not counted, and whether the install
+// knows this destination: the database's own answers, which its approval guard (validate_payout_approval) reads again
+// at the insert.
 const payoutLimitWindowSQL = `
-	SELECT COALESCE(sum(payout.usd_value) FILTER (WHERE payout.destination_address = ?), 0) AS destination_24h_usd,
-	       COALESCE(sum(payout.usd_value) FILTER (WHERE payout.created_at > now() - interval '1 hour'), 0)
-	           AS install_hour_usd,
-	       COALESCE(sum(payout.usd_value), 0) AS install_day_usd,
-	       count(*) FILTER (WHERE payout.created_at > now() - interval '1 hour') AS install_hour_payouts,
-	       count(*) AS install_day_payouts
-	  FROM withdrawals AS payout
-	 WHERE payout.kind = 'payout' AND payout.approval_reason IS NULL
-	   AND payout.created_at > now() - interval '24 hours'`
+	SELECT held.*, public.payout_destination_known(@network, @destination, @tag) AS destination_known
+	  FROM public.payout_limit_window(@destination) AS held`
 
 // A price may move by this much below its recent prices before Auto stops trusting it: a stablecoin never comes close,
 // and a falling price is the only way a payout is undervalued (a rising one holds sooner).
@@ -59,10 +54,12 @@ type payoutApproval struct {
 
 // How the install starts a payout: queued, or held as needs_approval with the first limit it passes. Nothing refuses it.
 func decidePayoutApproval(
-	ctx context.Context, tx *gorm.DB, price USDPrice, coinCode, destination string, amount ledger.ExactAmount,
+	ctx context.Context, tx *gorm.DB, price USDPrice, coinCode string, network uuid.UUID, destination string,
+	tag *int64, amount ledger.ExactAmount,
 ) (payoutApproval, error) {
 	var settings models.PayoutApprovalSettings
-	if err := tx.Take(&settings).Error; err != nil {
+	// Shared to the commit: the approval guard reads the same settings at the insert.
+	if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Take(&settings).Error; err != nil {
 		return payoutApproval{}, fmt.Errorf("read the payout approval settings: %w", err)
 	}
 	rate, usd, err := payoutUSDValue(ctx, tx, price, coinCode, amount)
@@ -108,8 +105,11 @@ func decidePayoutApproval(
 		InstallDayUSD      decimal.Decimal `gorm:"column:install_day_usd"`
 		InstallHourPayouts int64           `gorm:"column:install_hour_payouts"`
 		InstallDayPayouts  int64           `gorm:"column:install_day_payouts"`
+		NewDestinationsUSD decimal.Decimal `gorm:"column:new_destinations_24h_usd"`
+		DestinationKnown   bool            `gorm:"column:destination_known"`
 	}
-	if err := tx.Raw(payoutLimitWindowSQL, destination).Scan(&held).Error; err != nil {
+	if err := tx.Raw(payoutLimitWindowSQL, map[string]any{"network": network, "destination": destination, "tag": tag}).
+		Scan(&held).Error; err != nil {
 		return payoutApproval{}, fmt.Errorf("read what the payout limits hold: %w", err)
 	}
 	for _, limit := range []struct {
@@ -119,6 +119,10 @@ func decidePayoutApproval(
 		{held.Destination24hUSD.Add(*usd).GreaterThan(settings.Destination24hUSD), fmt.Sprintf(
 			"over the %s USD limit for one destination (%s USD to it in 24 hours)",
 			usdText(settings.Destination24hUSD), usdText(held.Destination24hUSD.Add(*usd)))},
+		// A few small payouts cannot make an address known: only a person's approval, or days after one confirmed.
+		{!held.DestinationKnown && held.NewDestinationsUSD.Add(*usd).GreaterThan(settings.NewDestinations24hUSD),
+			fmt.Sprintf("new address, over the %s USD limit for new addresses (%s USD to them in 24 hours)",
+				usdText(settings.NewDestinations24hUSD), usdText(held.NewDestinationsUSD.Add(*usd)))},
 		{held.InstallHourUSD.Add(*usd).GreaterThan(settings.InstallHourUSD), fmt.Sprintf(
 			"over the %s USD hourly limit (%s USD in the last hour)",
 			usdText(settings.InstallHourUSD), usdText(held.InstallHourUSD.Add(*usd)))},

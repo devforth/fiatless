@@ -40,12 +40,16 @@ func approvalConsoleRow(t *testing.T, db *gorm.DB, action, target string, after 
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := uuid.New()
+	id, targetType := uuid.New(), "withdrawal"
+	if action == payoutApprovalConsoleAction {
+		targetType = "payout_approval"
+	}
 	insert := func(writer *gorm.DB) {
 		testutil.MustExec(t, writer, `
 			INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, after_state, occurred_at)
-			VALUES (?, 'admin_user', 'owner@example.test', ?, 'withdrawal', ?, ?::jsonb,
-			        clock_timestamp() - make_interval(secs => ?))`, id, action, target, string(recorded), age.Seconds())
+			VALUES (?, 'admin_user', 'owner@example.test', ?, ?, ?, ?::jsonb,
+			        clock_timestamp() - make_interval(secs => ?))`,
+			id, action, targetType, target, string(recorded), age.Seconds())
 	}
 	if age != 0 {
 		insert(db)
@@ -209,13 +213,15 @@ func TestTheApprovalSettingsChangeOncePerConsoleDecision(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	request := PayoutApprovalSettingsRequest{
 		Mode: "manual", Destination24hUSD: "2500", InstallHourUSD: "7500.5", InstallDayUSD: "20000",
-		InstallHourPayouts: 30, InstallDayPayouts: 250, Reason: "a new treasury policy", Operator: "operator:console",
+		InstallHourPayouts: 30, InstallDayPayouts: 250, NewDestinations24hUSD: "1500.25", KnownAfterDays: 5,
+		Reason: "a new treasury policy", Operator: "operator:console",
 	}
 	recorded := func(r PayoutApprovalSettingsRequest) map[string]any {
 		return map[string]any{
 			"mode": r.Mode, "destination_24h_usd": r.Destination24hUSD, "install_hour_usd": r.InstallHourUSD,
 			"install_day_usd": r.InstallDayUSD, "install_hour_payouts": r.InstallHourPayouts,
-			"install_day_payouts": r.InstallDayPayouts, "reason": r.Reason,
+			"install_day_payouts": r.InstallDayPayouts, "new_destinations_24h_usd": r.NewDestinations24hUSD,
+			"known_after_days": r.KnownAfterDays, "reason": r.Reason,
 		}
 	}
 	set := func(r PayoutApprovalSettingsRequest) error {
@@ -226,15 +232,18 @@ func TestTheApprovalSettingsChangeOncePerConsoleDecision(t *testing.T) {
 		return err
 	}
 	for name, change := range map[string]func(*PayoutApprovalSettingsRequest){
-		"an unknown mode":     func(r *PayoutApprovalSettingsRequest) { r.Mode = "sometimes" },
-		"a zero limit":        func(r *PayoutApprovalSettingsRequest) { r.InstallDayUSD = "0" },
-		"a tenth of a cent":   func(r *PayoutApprovalSettingsRequest) { r.InstallHourUSD = "1.001" },
-		"no count":            func(r *PayoutApprovalSettingsRequest) { r.InstallHourPayouts = 0 },
-		"no reason":           func(r *PayoutApprovalSettingsRequest) { r.Reason = " " },
-		"not a USD amount":    func(r *PayoutApprovalSettingsRequest) { r.Destination24hUSD = "lots" },
-		"a ceiling of 10^15":  func(r *PayoutApprovalSettingsRequest) { r.InstallDayUSD = "1000000000000000" },
-		"a negative limit":    func(r *PayoutApprovalSettingsRequest) { r.Destination24hUSD = "-1" },
-		"a day count too big": func(r *PayoutApprovalSettingsRequest) { r.InstallDayPayouts = 2_000_000_000 },
+		"an unknown mode":       func(r *PayoutApprovalSettingsRequest) { r.Mode = "sometimes" },
+		"a zero limit":          func(r *PayoutApprovalSettingsRequest) { r.InstallDayUSD = "0" },
+		"a tenth of a cent":     func(r *PayoutApprovalSettingsRequest) { r.InstallHourUSD = "1.001" },
+		"no count":              func(r *PayoutApprovalSettingsRequest) { r.InstallHourPayouts = 0 },
+		"no reason":             func(r *PayoutApprovalSettingsRequest) { r.Reason = " " },
+		"not a USD amount":      func(r *PayoutApprovalSettingsRequest) { r.Destination24hUSD = "lots" },
+		"a ceiling of 10^15":    func(r *PayoutApprovalSettingsRequest) { r.InstallDayUSD = "1000000000000000" },
+		"a negative limit":      func(r *PayoutApprovalSettingsRequest) { r.Destination24hUSD = "-1" },
+		"a day count too big":   func(r *PayoutApprovalSettingsRequest) { r.InstallDayPayouts = 2_000_000_000 },
+		"no new-address budget": func(r *PayoutApprovalSettingsRequest) { r.NewDestinations24hUSD = "0" },
+		"no days to be known":   func(r *PayoutApprovalSettingsRequest) { r.KnownAfterDays = 0 },
+		"a year and a day":      func(r *PayoutApprovalSettingsRequest) { r.KnownAfterDays = 366 },
 	} {
 		bad := request
 		change(&bad)
@@ -258,6 +267,7 @@ func TestTheApprovalSettingsChangeOncePerConsoleDecision(t *testing.T) {
 	if err != nil || saved.Mode != "manual" || saved.Destination24hUSD.String() != "2500" ||
 		saved.InstallHourUSD.String() != "7500.5" || saved.InstallDayUSD.String() != "20000" ||
 		saved.InstallHourPayouts != 30 || saved.InstallDayPayouts != 250 ||
+		saved.NewDestinations24hUSD.String() != "1500.25" || saved.KnownAfterDays != 5 ||
 		saved.ChangedBy == nil || *saved.ChangedBy != "owner@example.test" || saved.ChangedAt == nil {
 		t.Fatalf("the saved settings: %+v, %v", saved, err)
 	}
@@ -269,5 +279,55 @@ func TestTheApprovalSettingsChangeOncePerConsoleDecision(t *testing.T) {
 	}
 	if err := set(request); !errors.Is(err, ErrInvalidPayoutApproval) || !strings.Contains(err.Error(), "already used") {
 		t.Fatalf("one console decision set twice: %v", err)
+	}
+}
+
+// The runtime's password alone cannot turn the approval off or raise a limit: the runtime changes the settings only to
+// what a person's console decision of the last few minutes records, newer than their last change, naming that person.
+func TestTheRuntimeChangesTheApprovalOnlyAsAPersonDecided(t *testing.T) {
+	t.Parallel()
+	db := testutil.NewPostgresDB(t)
+	decided := func(mode string, age time.Duration) {
+		approvalConsoleRow(t, db, payoutApprovalConsoleAction, "install", map[string]any{
+			"mode": mode, "destination_24h_usd": "5000", "install_hour_usd": "10000.00", "install_day_usd": "25000",
+			"install_hour_payouts": 60, "install_day_payouts": 500, "new_destinations_24h_usd": "1000",
+			"known_after_days": 3, "reason": "a new treasury policy",
+		}, age)
+	}
+	// A change dated long ago: the database dates it itself, or a later replay would find it newer.
+	set := func(mode, by string) (err error) {
+		testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+			err = runtime.Exec(`UPDATE payout_approval_settings SET mode = ?, changed_by = ?, changed_at = '2001-01-01Z'`,
+				mode, by).Error
+		})
+		return err
+	}
+	const refusal = "the payout approval changes only as a person's console decision of the last few minutes records it"
+	testutil.RequireRefusal(t, set("manual", "owner@example.test"), "42501", refusal, "a change no person decided")
+	decided("auto", 0)
+	testutil.RequireRefusal(t, set("manual", "owner@example.test"), "42501", refusal, "a change to another mode")
+	decided("manual", 10*time.Minute)
+	testutil.RequireRefusal(t, set("manual", "owner@example.test"), "42501", refusal, "a decision of 10 minutes ago")
+	decided("manual", 0)
+	testutil.RequireRefusal(t, set("manual", "someone@example.test"), "42501", refusal, "a change naming another")
+	// Each value as the decision recorded it: a limit raised past it is no decision of the person's.
+	for _, raised := range []string{
+		"destination_24h_usd = 5001", "install_hour_usd = 10001", "install_day_usd = 25001",
+		"install_hour_payouts = 61", "install_day_payouts = 501", "new_destinations_24h_usd = 1001", "known_after_days = 4",
+	} {
+		testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+			testutil.RequireRefusal(t, runtime.Exec(`
+				UPDATE payout_approval_settings SET mode = 'manual', changed_by = 'owner@example.test', `+raised).Error,
+				"42501", refusal, "a change of "+raised)
+		})
+	}
+	if err := set("manual", "owner@example.test"); err != nil {
+		t.Fatalf("the change the console recorded: %v", err)
+	}
+	testutil.RequireRefusal(t, set("auto", "owner@example.test"), "42501", refusal, "an older decision replayed")
+	var recent bool
+	if err := db.Raw(`SELECT changed_at > clock_timestamp() - interval '1 minute' FROM payout_approval_settings`).
+		Scan(&recent).Error; err != nil || !recent {
+		t.Fatalf("the change kept the time its writer gave (%v)", err)
 	}
 }

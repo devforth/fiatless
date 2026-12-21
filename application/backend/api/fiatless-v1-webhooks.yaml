@@ -166,7 +166,7 @@ webhooks:
   payout.needs_approval:
     post:
       summary: Payout waits for approval
-      description: The install's payout approval held the payout, and approval_reason says why. Nothing is sent until the operator approves it, and payout.queued follows, or rejects it, and payout.failed follows with rejected_by_operator.
+      description: The install's payout approval held the payout, and approval_reason says why; one that starts with new address waits because the payouts to addresses the install has not paid before passed the operator's budget for them in the last 24 hours. Nothing is sent until the operator approves it, and payout.queued follows, or rejects it, and payout.failed follows with rejected_by_operator.
       requestBody:
         required: true
         content:
@@ -788,7 +788,7 @@ components:
         approval_reason:
           type: string
           minLength: 1
-          description: Why the install held the payout for approval, as getPayout says; in every event of a payout that waited.
+          description: Why the install held the payout for approval, as getPayout says, such as a limit it would pass or a new address; in every event of a payout that waited.
         transaction_id:
           type: string
           format: uuid

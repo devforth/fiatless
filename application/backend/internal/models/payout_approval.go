@@ -9,8 +9,8 @@ import (
 // A payout the install's approval held: no lane claims it until an operator approves or rejects it.
 const WithdrawalStatusNeedsApproval WithdrawalStatus = "needs_approval"
 
-// How the install starts a payout: Off queues every one, Auto holds one over a limit or with no fresh USD rate,
-// Manual holds every one.
+// How the install starts a payout: Off queues every one, Auto holds one over a limit (a new address's among them) or
+// with no fresh USD rate, Manual holds every one.
 type PayoutApprovalMode string
 
 const (
@@ -31,8 +31,12 @@ type PayoutApprovalSettings struct {
 	InstallDayUSD      decimal.Decimal    `gorm:"column:install_day_usd"`
 	InstallHourPayouts int64              `gorm:"column:install_hour_payouts"`
 	InstallDayPayouts  int64              `gorm:"column:install_day_payouts"`
-	ChangedBy          *string            `gorm:"column:changed_by"`
-	ChangedAt          *time.Time         `gorm:"column:changed_at"`
+	// What the payouts to addresses new to the install may total over 24 hours, and how old an address's first
+	// confirmed payout is before it is known.
+	NewDestinations24hUSD decimal.Decimal `gorm:"column:new_destinations_24h_usd"`
+	KnownAfterDays        int64           `gorm:"column:known_after_days"`
+	ChangedBy             *string         `gorm:"column:changed_by"`
+	ChangedAt             *time.Time      `gorm:"column:changed_at"`
 }
 
 func (PayoutApprovalSettings) TableName() string { return "payout_approval_settings" }

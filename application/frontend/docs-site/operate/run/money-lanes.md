@@ -45,17 +45,31 @@ payouts that went out without approval. Sweeps and gas top-ups never count.
 | One destination address over the last 24 hours | 5,000 USD |
 | The install over the last hour | 10,000 USD and 60 payouts |
 | The install over the last 24 hours | 25,000 USD and 500 payouts |
+| Addresses the install has not paid before, over the last 24 hours | 1,000 USD |
+
+An address is new until a person approved a payout to it, or until a payout to it confirmed 3 days ago (the days are
+a setting on the page too), so a few small payouts cannot make an address known for a large one. A payout this holds
+waits with a reason that starts `new address`; a payout to a known address never waits for it.
 
 Each create under Auto takes one lock for the whole install, so payouts that arrive together are counted one after
 another: five payouts of 4,000 USD under the 10,000 USD hour send two and hold three.
+
+The database decides each payout again as it is written, under that lock and by the same count, so the api's own
+database password alone cannot queue a payout under All manual, one with no USD value, or one past a limit at the USD
+value it is written with. That value is the one the api writes, so against that password only the counts of payouts an
+hour and in 24 hours are sure to bind. Only a person's **Approve** queues a held payout, and only a person's save on this
+page changes the mode or the limits: the database looks for the console's audit row of that decision, which only the
+console can write.
 
 A held payout shows **To approve** on the Payouts page and in the Payouts badge, and its page says which limit held it.
 **Approve** sends it like any other payout; **Reject** fails it with `rejected_by_operator`. Nothing is reserved or sent
 while it waits, and the merchant hears `payout.needs_approval`, then `payout.queued` or `payout.failed`. Both doors need
 the `custom:withdrawals.approve` permission and the page needs `custom:payout_limits.configure`; only security_admin
-holds them until a role is granted them. Each approval, rejection and save asks for a code from your authenticator app
-([A code for each change](access.md#a-code-for-each-change)). Every change is in the audit log with the person and the
-reason. While a restored database's recovery is open, no payout is approved or rejected.
+holds them until a role is granted them. Each approval and save asks for a code from your authenticator app, and for
+an approval the code's dialog names the amount, the asset and the address
+([A code for each change](access.md#a-code-for-each-change)); a rejection asks none, since it sends nothing. Every
+change is in the audit log with the person and the reason. While a restored database's recovery is open, no payout is
+approved or rejected.
 
 USD prices come from the rate collector (`RATES_ENABLED`, see [Rates](../connect/rates.md)). With it off no price is
 fresh, so under Auto every payout waits for approval; Home says so. A coin with no price sources, such as a test token,

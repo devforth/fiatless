@@ -149,9 +149,10 @@ A role that does not exist is refused too. Ask an account that holds what the re
 
 ### A code for each change {#a-code-for-each-change}
 
-Some changes ask for a code from your authenticator app even when you are signed in: approving or rejecting a payout,
-the payout approval mode and limits, a coin's price sources and a price source's switch, a network's confirmations and
-fee limits, and changes to accounts, roles, two-factor sign-in and AI clients' access. A code works once. After one,
+Some changes ask for a code from your authenticator app even when you are signed in: approving a payout (the code's
+dialog names the amount, the asset and the address it sends to), the payout approval mode and limits, a coin's price
+sources and a price source's switch, a network's confirmations and fee limits, and changes to accounts, roles,
+two-factor sign-in and AI clients' access. Rejecting a payout asks none: it sends nothing. A code works once. After one,
 the same browser asks for none for five minutes ([From a private address](#a-code-for-each-change-private-address)).
 An AI client cannot give a code, so it cannot make these changes.
 

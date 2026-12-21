@@ -41,3 +41,21 @@ test("a change nobody asks a code for opens no dialog; a cancelled dialog, or no
   assert.equal(opened, 1);
   assert.deepEqual(await withStepUp(async () => ({ status: 428 }), asked, undefined), { status: 428 });
 });
+
+// The dialog says what the change does, a sentence the page gives, under the plugin's "You are approving".
+test("the code's dialog lists what the change does, where the page says it", async () => {
+  const shown: unknown[] = [];
+  const modal = {
+    async get2FaConfirmationResult(
+      _title?: string,
+      _verifying?: (code: string) => Promise<boolean> | boolean,
+      content?: { items?: string[] },
+    ): Promise<{ mode?: string }> {
+      shown.push(content);
+      throw "Cancel";
+    },
+  };
+  await withStepUp(async () => ({ status: 428 }), asked, modal, "Send 0.5 BTC to bc1qexample");
+  await withStepUp(async () => ({ status: 428 }), asked, modal);
+  assert.deepEqual(shown, [{ items: ["Send 0.5 BTC to bc1qexample"] }, undefined]);
+});

@@ -171,8 +171,11 @@ type PayoutApprovalSettingsRequest struct {
 	InstallDayUSD      string
 	InstallHourPayouts int64
 	InstallDayPayouts  int64
-	Reason             string
-	Operator           string
+	// The budget of the payouts to addresses new to the install, and the days a paid address takes to be known.
+	NewDestinations24hUSD string
+	KnownAfterDays        int64
+	Reason                string
+	Operator              string
 	// The console's audit row records the person and every value; the backend refuses any other.
 	ConsoleAuditEventID uuid.UUID
 }
@@ -201,6 +204,7 @@ func SetPayoutApprovalSettings(
 		Mode:               models.PayoutApprovalMode(request.Mode),
 		InstallHourPayouts: request.InstallHourPayouts,
 		InstallDayPayouts:  request.InstallDayPayouts,
+		KnownAfterDays:     request.KnownAfterDays,
 	}
 	if !wanted.Mode.Valid() {
 		return models.PayoutApprovalSettings{}, fmt.Errorf("%w: mode is off, auto or manual", ErrInvalidPayoutApproval)
@@ -213,6 +217,7 @@ func SetPayoutApprovalSettings(
 		{"destination_24h_usd", request.Destination24hUSD, &wanted.Destination24hUSD},
 		{"install_hour_usd", request.InstallHourUSD, &wanted.InstallHourUSD},
 		{"install_day_usd", request.InstallDayUSD, &wanted.InstallDayUSD},
+		{"new_destinations_24h_usd", request.NewDestinations24hUSD, &wanted.NewDestinations24hUSD},
 	} {
 		value, err := decimal.NewFromString(limit.text)
 		if err != nil || !value.IsPositive() || value.Exponent() < -2 || !value.LessThan(decimal.New(1, 15)) {
@@ -229,6 +234,10 @@ func SetPayoutApprovalSettings(
 				ErrInvalidPayoutApproval, field)
 		}
 	}
+	if request.KnownAfterDays < 1 || request.KnownAfterDays > 365 {
+		return models.PayoutApprovalSettings{}, fmt.Errorf("%w: known_after_days is a count of days from 1 to 365",
+			ErrInvalidPayoutApproval)
+	}
 	var saved models.PayoutApprovalSettings
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		person, err := approvalConsoleActor(tx, payoutApprovalConsoleAction, "install", request.ConsoleAuditEventID,
@@ -236,6 +245,7 @@ func SetPayoutApprovalSettings(
 				"mode": request.Mode, "destination_24h_usd": request.Destination24hUSD,
 				"install_hour_usd": request.InstallHourUSD, "install_day_usd": request.InstallDayUSD,
 				"install_hour_payouts": request.InstallHourPayouts, "install_day_payouts": request.InstallDayPayouts,
+				"new_destinations_24h_usd": request.NewDestinations24hUSD, "known_after_days": request.KnownAfterDays,
 				"reason": reason,
 			}, true)
 		if err != nil {
@@ -257,9 +267,11 @@ func SetPayoutApprovalSettings(
 		updated := tx.Raw(`
 			UPDATE payout_approval_settings
 			   SET mode = ?, destination_24h_usd = ?, install_hour_usd = ?, install_day_usd = ?,
-			       install_hour_payouts = ?, install_day_payouts = ?, changed_by = ?, changed_at = clock_timestamp()
+			       install_hour_payouts = ?, install_day_payouts = ?, new_destinations_24h_usd = ?,
+			       known_after_days = ?, changed_by = ?, changed_at = clock_timestamp()
 			RETURNING *`, wanted.Mode, wanted.Destination24hUSD, wanted.InstallHourUSD, wanted.InstallDayUSD,
-			wanted.InstallHourPayouts, wanted.InstallDayPayouts, person).Scan(&saved)
+			wanted.InstallHourPayouts, wanted.InstallDayPayouts, wanted.NewDestinations24hUSD, wanted.KnownAfterDays,
+			person).Scan(&saved)
 		if updated.Error != nil {
 			return fmt.Errorf("set the payout approval settings: %w", updated.Error)
 		}
@@ -279,6 +291,7 @@ func settingsAudit(settings models.PayoutApprovalSettings) map[string]any {
 		"mode": settings.Mode, "destination_24h_usd": settings.Destination24hUSD.String(),
 		"install_hour_usd": settings.InstallHourUSD.String(), "install_day_usd": settings.InstallDayUSD.String(),
 		"install_hour_payouts": settings.InstallHourPayouts, "install_day_payouts": settings.InstallDayPayouts,
+		"new_destinations_24h_usd": settings.NewDestinations24hUSD.String(), "known_after_days": settings.KnownAfterDays,
 	}
 }
 

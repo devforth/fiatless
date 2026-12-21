@@ -2,6 +2,7 @@ package repositories_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,12 +66,19 @@ func priceAsset(t *testing.T, db *gorm.DB, assetID uuid.UUID, price string) {
 	}
 }
 
+// The limits a test names, and a new-address budget no test of another limit reaches (setNewAddressBudget sets one).
 func setPayoutApproval(t *testing.T, db *gorm.DB, mode, destination, hour, day string, hourly, daily int) {
 	t.Helper()
 	testutil.MustExec(t, db, `
 		UPDATE payout_approval_settings
 		   SET mode = ?, destination_24h_usd = ?::numeric, install_hour_usd = ?::numeric, install_day_usd = ?::numeric,
-		       install_hour_payouts = ?, install_day_payouts = ?`, mode, destination, hour, day, hourly, daily)
+		       install_hour_payouts = ?, install_day_payouts = ?, new_destinations_24h_usd = 1000000000`,
+		mode, destination, hour, day, hourly, daily)
+}
+
+func setNewAddressBudget(t *testing.T, db *gorm.DB, usd string) {
+	t.Helper()
+	testutil.MustExec(t, db, `UPDATE payout_approval_settings SET new_destinations_24h_usd = ?::numeric`, usd)
 }
 
 type approvalOutcome struct {
@@ -147,9 +155,9 @@ func TestAutoHoldsThePayoutThatWouldPassALimitAndNamesIt(t *testing.T) {
 	t.Run("the install's 24 hours, across midnight", func(t *testing.T) {
 		t.Parallel()
 		f := seedApprovalFixture(t)
-		setPayoutApproval(t, f.DB, "auto", wide, wide, "25000", 1000, 1000)
 		f.insertPast(t, "20000", `date_trunc('day', clock_timestamp(), 'UTC') - interval '1 second'`)
 		f.insertPast(t, "20000", `clock_timestamp() - interval '24 hours 1 minute'`)
+		setPayoutApproval(t, f.DB, "auto", wide, wide, "25000", 1000, 1000)
 		f.pay(t, "5000", approvalDestination).want(t, "the rest of the 24 hours' limit", "queued", "")
 		f.pay(t, "0.01", approvalDestination).want(t, "a cent over", "needs_approval",
 			"over the 25,000 USD limit for 24 hours (25,000.01 USD in the last 24 hours)")
@@ -166,16 +174,17 @@ func TestAutoHoldsThePayoutThatWouldPassALimitAndNamesIt(t *testing.T) {
 	t.Run("payouts in the install's 24 hours, across midnight", func(t *testing.T) {
 		t.Parallel()
 		f := seedApprovalFixture(t)
-		setPayoutApproval(t, f.DB, "auto", wide, wide, wide, 1000, 2)
 		f.insertPast(t, "1", `date_trunc('day', clock_timestamp(), 'UTC') - interval '1 second'`)
 		f.insertPast(t, "1", `clock_timestamp() - interval '24 hours 1 minute'`)
+		setPayoutApproval(t, f.DB, "auto", wide, wide, wide, 1000, 2)
 		f.pay(t, "1", approvalDestination).want(t, "the second in 24 hours", "queued", "")
 		f.pay(t, "1", approvalDestination).want(t, "the third in 24 hours", "needs_approval",
 			"over the 2 payouts limit for 24 hours (3 in the last 24 hours)")
 	})
 }
 
-// A payout that went out without approval, created at the SQL time given, worth amount USD.
+// A payout that went out without approval, created at the SQL time given, worth amount USD: before a test sets Auto,
+// whose approval guard queues a payout only as it is created.
 func (f approvalFixture) insertPast(t *testing.T, amount, at string) {
 	t.Helper()
 	f.insertPastWorth(t, amount, amount, at)
@@ -251,8 +260,8 @@ func TestAPriceFarBelowItsRecentPayoutsWaits(t *testing.T) {
 	f := seedApprovalFixture(t)
 	code, _ := f.coin(t)
 	const wide = "1000000000"
-	setPayoutApproval(t, f.DB, "auto", wide, wide, wide, 1000, 1000)
 	f.insertPastWorth(t, "1", "9000", `clock_timestamp() - interval '24 hours 1 minute'`)
+	setPayoutApproval(t, f.DB, "auto", wide, wide, wide, 1000, 1000)
 	priceAsset(t, f.DB, f.asset, "3000")
 	f.pay(t, "0.0003", approvalDestination).want(t, "a payout of 0.90 USD", "queued", "")
 	priceAsset(t, f.DB, f.asset, "1000")
@@ -478,10 +487,17 @@ func TestTheSchemaKeepsAHeldPayoutHeld(t *testing.T) {
 		VALUES (gen_random_uuid(), ?, ?, 'payout', gen_random_uuid()::text, 1, 'address', ?, 'normal',
 		        'needs_approval', 'approval-test')`, "ck_withdrawals_approval",
 		f.payoutNetwork, f.asset, approvalDestination)
-	testutil.MustExec(t, f.DB, `
-		UPDATE withdrawals SET status = 'queued', approved_by = 'operator@example.com', approved_at = clock_timestamp(),
+	approve := `
+		UPDATE withdrawals SET status = 'queued', approved_by = ?, approved_at = clock_timestamp(),
 		       next_attempt_at = clock_timestamp(), updated_at = clock_timestamp()
-		 WHERE id = ?`, id)
+		 WHERE id = ?`
+	refused("an approval no console row records", approve, "only an approval queues a payout that waits for one",
+		"owner@example.test", id)
+	testutil.ConsoleAuditEvent(t, f.DB, "admin_console.withdrawals.approve", "withdrawal", id,
+		map[string]any{"reason": "finance checked the customer"})
+	refused("an approval by another than the console's person", approve,
+		"only an approval queues a payout that waits for one", "someone@example.test", id)
+	testutil.MustExec(t, f.DB, approve, "owner@example.test", id)
 	refused("a second approval", `UPDATE withdrawals SET approved_by = 'another' WHERE id = ?`,
 		"a payout's approval record is set once", id)
 }
@@ -496,15 +512,22 @@ func TestTheMigrationShipsAutoWithinTheLimits(t *testing.T) {
 	}
 	if settings.ChangedBy != nil || settings.Destination24hUSD.String() != "5000" ||
 		settings.InstallHourUSD.String() != "10000" || settings.InstallDayUSD.String() != "25000" ||
-		settings.InstallHourPayouts != 60 || settings.InstallDayPayouts != 500 {
+		settings.InstallHourPayouts != 60 || settings.InstallDayPayouts != 500 ||
+		settings.NewDestinations24hUSD.String() != "1000" || settings.KnownAfterDays != 3 {
 		t.Fatalf("the shipped limits: %+v", settings)
 	}
 	shipped := migrationUpText(t, "_baseline")
 	if !strings.Contains(shipped, "VALUES ('auto', 5000, 10000, 25000, 60, 500)") {
 		t.Fatal("the baseline no longer ships Auto with 5,000, 10,000, 25,000, 60 and 500")
 	}
+	budget := migrationUpText(t, "_waits_past_a_daily_budget")
+	if !strings.Contains(budget, "new_destinations_24h_usd numeric NOT NULL DEFAULT 1000,") ||
+		!strings.Contains(budget, "known_after_days integer NOT NULL DEFAULT 3,") {
+		t.Fatal("the new-address budget no longer ships 1,000 USD and 3 days")
+	}
 	if err := db.Exec(`INSERT INTO payout_approval_settings (id, mode, destination_24h_usd, install_hour_usd,
-	                   install_day_usd, install_hour_payouts, install_day_payouts) VALUES (false, 'auto', 1, 1, 1, 1, 1)`).
+	                   install_day_usd, install_hour_payouts, install_day_payouts, new_destinations_24h_usd,
+	                   known_after_days) VALUES (false, 'auto', 1, 1, 1, 1, 1, 1, 1)`).
 		Error; err == nil || !strings.Contains(err.Error(), "ck_payout_approval_settings_one_row") {
 		t.Fatalf("a second settings row: %v", err)
 	}
@@ -541,4 +564,342 @@ func migrationUpText(t *testing.T, slug string) string {
 		t.Fatal(err)
 	}
 	return string(text)
+}
+
+// The origin-exposure check's C-4: the api decides the approval, and the database decides it again, so the runtime's
+// password alone queues no payout the approval would hold: past a limit at the USD value it is written with, under
+// Manual, unpriced, created before its insert to leave the windows, approved at its insert, or past the queue. Held for
+// approval, any payout goes in.
+func TestTheRuntimesPasswordAloneQueuesNoPayoutTheApprovalWouldHold(t *testing.T) {
+	t.Parallel()
+	f := seedApprovalFixture(t)
+	setPayoutApproval(t, f.DB, "auto", "5000", "10000", "25000", 60, 500)
+	asRuntime := func(run func(insert func(status string, usd any, at string, reason any) error)) {
+		testutil.WithPostgresRole(t, f.DB, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+			run(func(status string, usd any, at string, reason any) error {
+				return runtime.Exec(`
+					INSERT INTO withdrawals (
+						id, blockchain_id, chain_asset_id, kind, external_id, amount, destination_type,
+						destination_address, fee_policy, status, next_attempt_at, requested_by, usd_value,
+						approval_reason, created_at, updated_at)
+					VALUES (gen_random_uuid(), ?, ?, 'payout', gen_random_uuid()::text, 1, 'address', ?, 'normal', ?,
+					        CASE WHEN ? = 'queued' THEN now() END, 'runtime', ?::numeric, ?, `+at+`, `+at+`)`,
+					f.payoutNetwork, f.asset, approvalDestination, status, status, usd, reason).Error
+			})
+		})
+	}
+	asRuntime(func(insert func(string, any, string, any) error) {
+		if err := insert("queued", "4000", "now()", nil); err != nil {
+			t.Fatalf("a priced payout within the limits: %v", err)
+		}
+		for _, refused := range []struct {
+			what, status string
+			usd          any
+			at           string
+			reason       any
+			fence        string
+		}{
+			{"past the destination's limit", "queued", "1000.01", "now()", nil, "payout_within_the_approval_limits"},
+			{"with no USD value", "queued", nil, "now()", nil, "payout_waits_for_approval"},
+			{"created a day before its insert", "queued", "1", "now() - interval '25 hours'", nil,
+				"payout_waits_for_approval"},
+			{"approved at its insert", "queued", "1", "now()", "a reason no approval gave", "payout_waits_for_approval"},
+			{"signing at its insert", "signing", "1", "now()", nil, "payout_waits_for_approval"},
+		} {
+			testutil.RequireRefusal(t, insert(refused.status, refused.usd, refused.at, refused.reason), "23514",
+				refused.fence, "a payout "+refused.what)
+		}
+		if err := insert("needs_approval", "1000000", "now()", "held by hand"); err != nil {
+			t.Fatalf("a held payout: %v", err)
+		}
+	})
+	// Each limit refuses on its own, the others wide: the queued 4,000 USD fills the one under test.
+	const wide = "1000000000"
+	for _, limit := range []struct {
+		what          string
+		hour, day     string
+		hourly, daily int
+	}{
+		{"the install's USD in an hour", "4000", wide, 1000, 1000},
+		{"the install's USD in 24 hours", wide, "4000", 1000, 1000},
+		{"the install's payouts in an hour", wide, wide, 1, 1000},
+		{"the install's payouts in 24 hours", wide, wide, 1000, 1},
+	} {
+		setPayoutApproval(t, f.DB, "auto", wide, limit.hour, limit.day, limit.hourly, limit.daily)
+		asRuntime(func(insert func(string, any, string, any) error) {
+			testutil.RequireRefusal(t, insert("queued", "0.01", "now()", nil), "23514",
+				"payout_within_the_approval_limits", "a payout past "+limit.what)
+		})
+	}
+	setPayoutApproval(t, f.DB, "manual", "5000", "10000", "25000", 60, 500)
+	asRuntime(func(insert func(string, any, string, any) error) {
+		testutil.RequireRefusal(t, insert("queued", "1", "now()", nil), "23514", "payout_waits_for_approval",
+			"a queued payout under Manual")
+	})
+	setPayoutApproval(t, f.DB, "off", "5000", "10000", "25000", 60, 500)
+	asRuntime(func(insert func(string, any, string, any) error) {
+		if err := insert("queued", nil, "now()", nil); err != nil {
+			t.Fatalf("a payout under Off: %v", err)
+		}
+	})
+}
+
+// A writer that skips the api counts under the install's lock too: its insert behind an uncommitted payout waits for
+// it, then counts it.
+func TestAnInsertUnderAutoWaitsForTheInstallsLock(t *testing.T) {
+	t.Parallel()
+	f := seedApprovalFixture(t)
+	setPayoutApproval(t, f.DB, "auto", "1000000", "10000", "1000000", 1000, 1000)
+	insert := func(writer *gorm.DB, usd string) error {
+		return writer.Exec(`
+			INSERT INTO withdrawals (
+				id, blockchain_id, chain_asset_id, kind, external_id, amount, destination_type,
+				destination_address, fee_policy, status, next_attempt_at, requested_by, usd_value)
+			VALUES (gen_random_uuid(), ?, ?, 'payout', gen_random_uuid()::text, 1, 'address', ?, 'normal',
+			        'queued', now(), 'approval-writer', ?::numeric)`,
+			f.payoutNetwork, f.asset, approvalDestination, usd).Error
+	}
+	winner := f.DB.Begin()
+	defer winner.Rollback()
+	if err := insert(winner, "8000"); err != nil {
+		t.Fatal(err)
+	}
+	behind := make(chan error, 1)
+	go func() { behind <- insert(f.DB, "4000") }()
+	waitForAdvisoryWaiters(t, f.DB, 1)
+	if err := winner.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+	testutil.RequireRefusal(t, <-behind, "23514", "payout_within_the_approval_limits",
+		"an insert behind an uncommitted 8,000 USD under a 10,000 USD hour")
+}
+
+// A held payout leaves for the queue only by a person's approval in the console: the runtime's password alone, naming
+// any approver, cannot queue it, nor can a console row of rejecting it or of approving another payout.
+func TestOnlyAPersonsConsoleApprovalQueuesAHeldPayout(t *testing.T) {
+	t.Parallel()
+	f := seedApprovalFixture(t)
+	setPayoutApproval(t, f.DB, "manual", "5000", "10000", "25000", 60, 500)
+	f.pay(t, "1", approvalDestination).want(t, "a payout under Manual", "needs_approval",
+		"every payout needs an operator's approval")
+	var id string
+	if err := f.DB.Raw(`SELECT id::text FROM withdrawals WHERE status = 'needs_approval'`).Scan(&id).Error; err != nil {
+		t.Fatal(err)
+	}
+	approve := func(approver string) (err error) {
+		testutil.WithPostgresRole(t, f.DB, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+			err = runtime.Exec(`
+				UPDATE withdrawals SET status = 'queued', approved_by = ?, approved_at = clock_timestamp(),
+				       next_attempt_at = clock_timestamp(), updated_at = clock_timestamp()
+				 WHERE id = ?`, approver, id).Error
+		})
+		return err
+	}
+	const refusal = "only an approval queues a payout that waits for one"
+	testutil.RequireRefusal(t, approve("owner@example.test"), "23514", refusal, "an approval no person made")
+	reason := map[string]any{"reason": "finance checked the customer"}
+	testutil.ConsoleAuditEvent(t, f.DB, "admin_console.withdrawals.reject", "withdrawal", id, reason)
+	testutil.ConsoleAuditEvent(t, f.DB, "admin_console.withdrawals.approve", "withdrawal", uuid.NewString(), reason)
+	testutil.RequireRefusal(t, approve("owner@example.test"), "23514", refusal, "an approval of another payout")
+	testutil.ConsoleAuditEvent(t, f.DB, "admin_console.withdrawals.approve", "withdrawal", id, reason)
+	testutil.RequireRefusal(t, approve("someone@example.test"), "23514", refusal, "an approval by another person")
+	if err := approve("owner@example.test"); err != nil {
+		t.Fatalf("the approval the console recorded: %v", err)
+	}
+}
+
+// A create reads the settings shared to its commit, so a change made meanwhile waits for it, and the approval guard
+// judges the payout under the settings the create decided by.
+func TestASettingsChangeWaitsForACreateThatReadThem(t *testing.T) {
+	t.Parallel()
+	f := seedApprovalFixture(t)
+	setPayoutApproval(t, f.DB, "auto", "5000", "10000", "25000", 60, 500)
+	gate := f.DB.Begin()
+	defer gate.Rollback()
+	if err := gate.Exec(repositories.PayoutApprovalLock).Error; err != nil {
+		t.Fatal(err)
+	}
+	created := make(chan error, 1)
+	go func() {
+		_, err := f.store.CreateQueuedWithdrawal(context.Background(), repositoriestest.ExternalClaim("read-"+uuid.NewString()),
+			repositories.CreateWithdrawalParams{
+				ExternalID: testutil.NewExternalID(), AssetID: f.asset, Amount: testutil.MustParseExactAmount("1"),
+				DestinationAddress: approvalDestination, FeePolicy: "normal", RequestedBy: "approval-reader",
+			})
+		created <- err
+	}()
+	waitForAdvisoryWaiters(t, f.DB, 1)
+	change := f.DB.Begin()
+	err := change.Exec(`SET LOCAL lock_timeout = '300ms'`).Error
+	if err == nil {
+		err = change.Exec(`UPDATE payout_approval_settings SET mode = 'manual'`).Error
+	}
+	change.Rollback()
+	testutil.RequireRefusal(t, err, "55P03", "lock timeout", "a settings change beside a create that read them")
+	gate.Rollback()
+	if err := <-created; err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	if err := f.DB.Raw(`SELECT status FROM withdrawals WHERE requested_by = 'approval-reader'`).Scan(&status).Error; err != nil ||
+		status != "queued" {
+		t.Fatalf("the create the change waited for: %q %v, want queued", status, err)
+	}
+}
+
+// A fresh address for each payout of the new-address tests.
+func freshDestination(n int) string { return fmt.Sprintf("0x%040d", 900000+n) }
+
+// The owner's warm-up attack: small payouts to fresh addresses, then to one of them again and again, each within every
+// other limit, then a large one to it. The payouts to addresses the install has not paid share one budget over 24
+// hours, so the large one waits, named a new address; so does the next cent to any new address.
+func TestAWarmedUpAddressStillWaitsAsANewAddress(t *testing.T) {
+	t.Parallel()
+	f := seedApprovalFixture(t)
+	const wide = "1000000"
+	setPayoutApproval(t, f.DB, "auto", wide, wide, wide, 1000, 1000)
+	setNewAddressBudget(t, f.DB, "1000")
+	for n := range 9 {
+		f.pay(t, "100", freshDestination(n)).want(t, "a small payout to a fresh address", "queued", "")
+	}
+	warmed := freshDestination(100)
+	f.pay(t, "50", warmed).want(t, "the first payout to the warmed address", "queued", "")
+	f.pay(t, "50", warmed).want(t, "its second, at the budget", "queued", "")
+	f.pay(t, "4000", warmed).want(t, "the large one", "needs_approval",
+		"new address, over the 1,000 USD limit for new addresses (5,000 USD to them in 24 hours)")
+	f.pay(t, "0.01", freshDestination(200)).want(t, "a cent to another new address", "needs_approval",
+		"new address, over the 1,000 USD limit for new addresses (1,000.01 USD to them in 24 hours)")
+}
+
+// An address a person approved a payout to is known: its payouts never wait as a new address's, and count in no new
+// address's budget, which stays whole for the next new address.
+func TestAKnownAddressIsNeverHeldAsANewOne(t *testing.T) {
+	t.Parallel()
+	f := seedApprovalFixture(t)
+	known := freshDestination(1)
+	setPayoutApproval(t, f.DB, "manual", "5000", "10000", "25000", 60, 500)
+	f.pay(t, "1", known).want(t, "a payout under Manual", "needs_approval", "every payout needs an operator's approval")
+	var held string
+	if err := f.DB.Raw(`SELECT id::text FROM withdrawals WHERE status = 'needs_approval'`).Scan(&held).Error; err != nil {
+		t.Fatal(err)
+	}
+	testutil.ConsoleAuditEvent(t, f.DB, "admin_console.withdrawals.approve", "withdrawal", held,
+		map[string]any{"reason": "finance called the customer"})
+	testutil.MustExec(t, f.DB, `
+		UPDATE withdrawals SET status = 'queued', approved_by = 'owner@example.test', approved_at = clock_timestamp(),
+		       next_attempt_at = clock_timestamp(), updated_at = clock_timestamp()
+		 WHERE id = ?`, held)
+
+	const wide = "1000000"
+	setPayoutApproval(t, f.DB, "auto", wide, wide, wide, 1000, 1000)
+	setNewAddressBudget(t, f.DB, "1000")
+	f.pay(t, "4000", known).want(t, "4,000 USD to the known address", "queued", "")
+	f.pay(t, "999", freshDestination(2)).want(t, "999 USD to a new address", "queued", "")
+	f.pay(t, "4000", known).want(t, "another 4,000 USD to the known address", "queued", "")
+	f.pay(t, "1.01", freshDestination(3)).want(t, "past the budget, to a new address", "needs_approval",
+		"new address, over the 1,000 USD limit for new addresses (1,000.01 USD to them in 24 hours)")
+}
+
+// The budget is the last 24 hours, never a calendar day: a new address's payout of 23 hours and 59 minutes ago counts,
+// one of 24 hours and a minute ago does not.
+func TestTheNewAddressBudgetIsTheLast24Hours(t *testing.T) {
+	t.Parallel()
+	f := seedApprovalFixture(t)
+	f.insertPast(t, "900", `clock_timestamp() - interval '24 hours 1 minute'`)
+	f.insertPast(t, "900", `clock_timestamp() - interval '23 hours 59 minutes'`)
+	const wide = "1000000"
+	setPayoutApproval(t, f.DB, "auto", wide, wide, wide, 1000, 1000)
+	setNewAddressBudget(t, f.DB, "1000")
+	f.pay(t, "100", freshDestination(1)).want(t, "the rest of the budget", "queued", "")
+	f.pay(t, "0.01", freshDestination(2)).want(t, "a cent past it", "needs_approval",
+		"new address, over the 1,000 USD limit for new addresses (1,000.01 USD to them in 24 hours)")
+}
+
+// The database stamps each payout with whether its destination was new, whatever its writer says, and keeps the
+// stamp: the runtime's password alone can neither free the budget by clearing it nor queue a payout past it.
+func TestTheRuntimeCannotSpendPastTheNewAddressBudget(t *testing.T) {
+	t.Parallel()
+	f := seedApprovalFixture(t)
+	const wide = "1000000"
+	setPayoutApproval(t, f.DB, "auto", wide, wide, wide, 1000, 1000)
+	setNewAddressBudget(t, f.DB, "1000")
+	testutil.WithPostgresRole(t, f.DB, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		insert := func(destination, usd string) error {
+			return runtime.Exec(`
+				INSERT INTO withdrawals (
+					id, blockchain_id, chain_asset_id, kind, external_id, amount, destination_type, destination_address,
+					fee_policy, status, next_attempt_at, requested_by, usd_value, new_destination)
+				VALUES (gen_random_uuid(), ?, ?, 'payout', gen_random_uuid()::text, 1, 'address', ?, 'normal',
+				        'queued', now(), 'runtime', ?::numeric, false)`,
+				f.payoutNetwork, f.asset, destination, usd).Error
+		}
+		if err := insert(freshDestination(1), "1000"); err != nil {
+			t.Fatalf("a payout at the budget: %v", err)
+		}
+		testutil.RequireRefusal(t, insert(freshDestination(2), "0.01"), "23514", "payout_within_the_approval_limits",
+			"a cent past the new-address budget")
+		testutil.RequireRefusal(t, runtime.Exec(`UPDATE withdrawals SET new_destination = false WHERE new_destination`).Error,
+			"55000", "a payout's approval record is set once", "a cleared stamp")
+	})
+	var stamped bool
+	if err := f.DB.Raw(`SELECT new_destination FROM withdrawals WHERE destination_address = ?`, freshDestination(1)).
+		Scan(&stamped).Error; err != nil || !stamped {
+		t.Fatalf("a payout to a fresh address its writer called known is stamped new = %v (%v)", stamped, err)
+	}
+}
+
+// What makes an address known is its own network's, its tag's too: a person's approval of a payout to an XRPL tag
+// leaves another tag of the address, and the address with none, new.
+func TestAnAddressIsKnownByItsOwnTag(t *testing.T) {
+	t.Parallel()
+	f := seedApprovalFixture(t)
+	address := freshDestination(1)
+	testutil.MustExec(t, f.DB, `
+		INSERT INTO withdrawals (
+			id, blockchain_id, chain_asset_id, kind, external_id, amount, destination_type, destination_address,
+			destination_tag, fee_policy, status, next_attempt_at, requested_by, usd_value, approval_reason, approved_by,
+			approved_at)
+		VALUES (gen_random_uuid(), ?, ?, 'payout', gen_random_uuid()::text, 1, 'address', ?, 7, 'normal', 'queued', now(),
+		        'approval-test', 1, 'every payout needs an operator''s approval', 'owner@example.test', now())`,
+		f.payoutNetwork, f.asset, address)
+	for _, probe := range []struct {
+		tag  any
+		want bool
+	}{{7, true}, {8, false}, {nil, false}} {
+		var known bool
+		if err := f.DB.Raw(`SELECT public.payout_destination_known(?, ?, ?::bigint)`, f.payoutNetwork, address,
+			probe.tag).Scan(&known).Error; err != nil || known != probe.want {
+			t.Fatalf("the address with tag %v known = %v (%v), want %v", probe.tag, known, err, probe.want)
+		}
+	}
+	var otherNetwork bool
+	if err := f.DB.Raw(`SELECT public.payout_destination_known(?, ?, 7)`, f.Network.BlockchainID, address).Scan(&otherNetwork).
+		Error; err != nil || otherNetwork {
+		t.Fatalf("the address with its tag is known on another network: %v (%v)", otherNetwork, err)
+	}
+}
+
+// The approval guard probes each payout's address by key: a plan made while the payouts were few would scan them once
+// for every payout a statement writes, so a bulk insert would grow as its square.
+func TestTheApprovalGuardProbesAnAddressByKeyOnAFewPayoutsStatistics(t *testing.T) {
+	t.Parallel()
+	f := seedApprovalFixture(t)
+	testutil.MustExec(t, f.DB, `ANALYZE withdrawals`)
+	var scans int64
+	if err := f.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`
+			INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount, destination_type, destination_address,
+			                         fee_policy, status, next_attempt_at, requested_by, external_id)
+			SELECT gen_random_uuid(), ?, ?, 1, 'address', ?, 'normal', 'queued', now(), 'approval-bulk',
+			       gen_random_uuid()::text
+			  FROM generate_series(1, 500)`, f.payoutNetwork, f.asset, approvalDestination).Error; err != nil {
+			return err
+		}
+		return tx.Raw(`SELECT seq_scan FROM pg_stat_xact_user_tables WHERE relname = 'withdrawals'`).Scan(&scans).Error
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if scans != 0 {
+		t.Fatalf("an insert of 500 payouts read the payouts by %d sequential scans, want none", scans)
+	}
 }

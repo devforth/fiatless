@@ -20,7 +20,7 @@ Every `payout.*` event: the fields its `data` can carry, then each event with an
 | `asset` | string | The asset's code, such as usdt. Two assets of one network can share a code; asset_id names the one. |
 | `amount` | string | The payout's amount, a decimal string in the asset's own units. |
 | `status` | enum | The payout's status after this event. No event announces signing. One of `needs_approval`, `queued`, `broadcast`, `confirming`, `confirmed`, `failed`, `reorged`. |
-| `approval_reason` | string | Optional. Why the install held the payout for approval, as getPayout says; in every event of a payout that waited. |
+| `approval_reason` | string | Optional. Why the install held the payout for approval, as getPayout says, such as a limit it would pass or a new address; in every event of a payout that waited. |
 | `transaction_id` | uuid | Optional. The id of the payout's transaction, once linked. |
 | `tx_hash` | string | Optional. The payout's transaction hash, once broadcast. |
 | `failure` | object | Optional. Why the payout failed, while it is failed, and under reorged for a payout that had failed. |
@@ -29,7 +29,7 @@ Every `payout.*` event: the fields its `data` can carry, then each event with an
 
 ## payout.needs_approval {#payout.needs_approval}
 
-The install's payout approval held the payout, and approval_reason says why. Nothing is sent until the operator approves it, and payout.queued follows, or rejects it, and payout.failed follows with rejected_by_operator.
+The install's payout approval held the payout, and approval_reason says why; one that starts with new address waits because the payouts to addresses the install has not paid before passed the operator's budget for them in the last 24 hours. Nothing is sent until the operator approves it, and payout.queued follows, or rejects it, and payout.failed follows with rejected_by_operator.
 
 <p class="fl-caption">Example · from the catalog</p>
 

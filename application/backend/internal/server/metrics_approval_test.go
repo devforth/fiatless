@@ -36,10 +36,12 @@ func TestThePayoutApprovalGaugesReadMerchantPayoutsAlone(t *testing.T) {
 	payout("500", "0x00000000000000000000000000000000000000d4", held, "bob@example.com")
 	n.sweep(t, n.depositWallet(t), "queued", 0, 0, "", "")
 	n.gasTopUp(t, n.depositWallet(t), "queued", 0, 0)
-	// The daily limit's window: a second before today's 00:00 UTC counts, 24 hours and a minute ago does not.
+	// The daily limit's window: before today's 00:00 UTC counts, 24 hours and a minute ago does not. In the first hour
+	// of a UTC day a second before midnight is in the last hour too, so the row goes an hour and a minute back then.
 	for at, usd := range map[string]string{
-		"date_trunc('day', clock_timestamp(), 'UTC') - interval '1 second'": "400",
-		"clock_timestamp() - interval '24 hours 1 minute'":                  "9000",
+		"LEAST(date_trunc('day', clock_timestamp(), 'UTC') - interval '1 second', " +
+			"clock_timestamp() - interval '61 minutes')": "400",
+		"clock_timestamp() - interval '24 hours 1 minute'": "9000",
 	} {
 		mustSeed(t, db, `
 			INSERT INTO withdrawals (

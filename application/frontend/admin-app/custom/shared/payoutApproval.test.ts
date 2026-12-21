@@ -26,6 +26,8 @@ const shipped: ApprovalSettings = {
   install_day_usd: "25000",
   install_hour_payouts: 60,
   install_day_payouts: 500,
+  new_destinations_24h_usd: "1000",
+  known_after_days: 3,
   defaults: true,
   rates_enabled: true,
   by: null,
@@ -39,6 +41,8 @@ const form = {
   install_day_usd: "25000",
   install_hour_payouts: 60,
   install_day_payouts: 500,
+  new_destinations_24h_usd: "1000",
+  known_after_days: 3,
   reason: " a new treasury policy ",
 };
 
@@ -62,6 +66,16 @@ test("the settings the door sends are the backend's rules, and the audit row rec
     ],
     ["no payouts", { install_hour_payouts: 0 }, "Payouts an hour: A whole number from 1"],
     ["a fraction of a payout", { install_day_payouts: 1.5 }, "Payouts in 24 hours: A whole number from 1"],
+    [
+      "no budget for new addresses",
+      { new_destinations_24h_usd: "0" },
+      "USD to new addresses in 24 hours: Dollars above 0, with cents at most",
+    ],
+    [
+      "a year and a day",
+      { known_after_days: 366 },
+      "Days after a confirmed payout until an address is known: Days from 1 to 365",
+    ],
     ["no reason", { reason: " " }, "A reason is required"],
   ] as const) {
     const refused = parseApprovalSettings({ ...form, ...change });
@@ -74,6 +88,9 @@ test("a limit field says what is wrong with it, and nothing for a right one", ()
   assert.equal(limitError("usd", "-1"), "Dollars above 0, with cents at most");
   assert.equal(limitError("count", "60"), "");
   assert.equal(limitError("count", "1000000001"), "A whole number from 1");
+  assert.equal(limitError("days", "3"), "");
+  assert.equal(limitError("days", "0"), "Days from 1 to 365");
+  assert.equal(limitError("days", "1000"), "Days from 1 to 365");
 });
 
 test("a decision names a payout and carries a reason; refusals read as what to do next", () => {

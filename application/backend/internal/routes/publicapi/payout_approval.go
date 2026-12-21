@@ -38,6 +38,8 @@ type payoutApprovalSettings struct {
 	InstallDayUSD      string                    `json:"install_day_usd"`
 	InstallHourPayouts int64                     `json:"install_hour_payouts"`
 	InstallDayPayouts  int64                     `json:"install_day_payouts"`
+	NewDestinations24h string                    `json:"new_destinations_24h_usd"`
+	KnownAfterDays     int64                     `json:"known_after_days"`
 	// The shipped limits stand: nobody has saved the settings yet.
 	Defaults     bool       `json:"defaults"`
 	RatesEnabled bool       `json:"rates_enabled"`
@@ -52,6 +54,8 @@ type setPayoutApprovalRequest struct {
 	InstallDayUSD       string    `json:"install_day_usd"`
 	InstallHourPayouts  int64     `json:"install_hour_payouts"`
 	InstallDayPayouts   int64     `json:"install_day_payouts"`
+	NewDestinations24h  string    `json:"new_destinations_24h_usd"`
+	KnownAfterDays      int64     `json:"known_after_days"`
 	Reason              string    `json:"reason"`
 	ConsoleAuditEventID uuid.UUID `json:"console_audit_event_id"`
 }
@@ -71,6 +75,7 @@ func (h *PayoutApprovalHandler) answer(w http.ResponseWriter, settings models.Pa
 		Mode: settings.Mode, Destination24hUSD: settings.Destination24hUSD.String(),
 		InstallHourUSD: settings.InstallHourUSD.String(), InstallDayUSD: settings.InstallDayUSD.String(),
 		InstallHourPayouts: settings.InstallHourPayouts, InstallDayPayouts: settings.InstallDayPayouts,
+		NewDestinations24h: settings.NewDestinations24hUSD.String(), KnownAfterDays: settings.KnownAfterDays,
 		Defaults: settings.ChangedBy == nil, RatesEnabled: h.ratesEnabled, By: settings.ChangedBy, At: at,
 	})
 }
@@ -109,7 +114,8 @@ func (h *PayoutApprovalHandler) SetSettings(w http.ResponseWriter, r *http.Reque
 	saved, err := ops.SetPayoutApprovalSettings(r.Context(), h.db, ops.PayoutApprovalSettingsRequest{
 		Mode: payload.Mode, Destination24hUSD: payload.Destination24hUSD, InstallHourUSD: payload.InstallHourUSD,
 		InstallDayUSD: payload.InstallDayUSD, InstallHourPayouts: payload.InstallHourPayouts,
-		InstallDayPayouts: payload.InstallDayPayouts, Reason: payload.Reason,
+		InstallDayPayouts: payload.InstallDayPayouts, NewDestinations24hUSD: payload.NewDestinations24h,
+		KnownAfterDays: payload.KnownAfterDays, Reason: payload.Reason,
 		Operator: "operator:" + principal.KeyID(), ConsoleAuditEventID: payload.ConsoleAuditEventID,
 	})
 	switch {

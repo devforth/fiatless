@@ -17,6 +17,10 @@
             ><dt class="s-muted">Amount</dt>
             <dd class="m-0 tabular-nums">{{ amount }}</dd></template
           >
+          <template v-if="destination"
+            ><dt class="s-muted">To</dt>
+            <dd class="m-0 [overflow-wrap:anywhere]">{{ destination }}</dd></template
+          >
           <template v-if="held"
             ><dt class="s-muted">Held</dt>
             <dd class="m-0">{{ held }}</dd></template
@@ -47,7 +51,13 @@ import { checkCountReason } from "../shared/treasuryCount";
 import { parsePayoutDecision, payoutDecisionRefusal } from "../shared/payoutApproval";
 import { consoleReply } from "../shared/api";
 
-const props = defineProps<{ withdrawalId: string; approve: boolean; amount?: string; held?: string }>();
+const props = defineProps<{
+  withdrawalId: string;
+  approve: boolean;
+  amount?: string;
+  held?: string;
+  destination?: string;
+}>();
 // decided: approved or rejected; changed: refused, and the payout may have moved.
 const emit = defineEmits<{ (e: "decided"): void; (e: "changed"): void }>();
 
@@ -56,6 +66,12 @@ const sending = ref(false);
 const failure = ref("");
 
 const check = computed(() => parsePayoutDecision(props.withdrawalId, props.approve, { reason: reason.value }));
+// What the code's dialog says an approval does; a rejection asks no code.
+const approving = computed(() =>
+  props.approve
+    ? `Send ${props.amount || "this payout"}${props.destination ? ` to ${props.destination}` : ""}`
+    : undefined,
+);
 const reasonError = computed(() => {
   if (reason.value.trim() === "") return "";
   const result = checkCountReason(reason.value);
@@ -76,6 +92,7 @@ async function submit(dialog: { hide: () => void }) {
       "POST",
       `/withdrawals/${encodeURIComponent(props.withdrawalId)}/${props.approve ? "approve" : "reject"}`,
       { reason: reason.value },
+      { what: approving.value },
     );
     if (reply.ok) {
       sending.value = false;

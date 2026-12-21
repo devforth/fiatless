@@ -1343,12 +1343,16 @@ limit, or whose asset has no fresh USD rate, waits as `needs_approval`
 with the limit in `approval_reason` until an operator approves or
 rejects it. `manual` holds every payout. Nothing is refused for a
 limit. The limits count the payouts that went out without approval:
-one destination address's USD over the last 24 hours, and the
-install's USD and count over the last hour and the last 24 hours. A sweep
-or a gas top-up never counts. `auto` also holds a payout whose coin's
-price sources were set in the last 24 hours, and one whose fresh rate
-is more than 25% below the highest rate the coin's payouts of a dollar
-or more were valued at in the last 24 hours.
+one destination address's USD over the last 24 hours, the install's
+USD and count over the last hour and the last 24 hours, and the USD of
+the payouts to addresses new to the install over the last 24 hours. A
+sweep or a gas top-up never counts. An address is new until an
+operator approved a payout to it, or until a payout to it confirmed
+`known_after_days` ago; one held for that waits with an
+`approval_reason` that starts `new address`. `auto` also holds a payout
+whose coin's price sources were set in the last 24 hours, and one
+whose fresh rate is more than 25% below the highest rate the coin's
+payouts of a dollar or more were valued at in the last 24 hours.
 
 `defaults` is `true` until an operator first saves the settings. With
 `rates_enabled` `false` no USD rate is collected, so `auto` holds every
@@ -1372,12 +1376,14 @@ curl -sS "$FIATLESS_URL/api/v1/admin/payout-approval" \
 
 | Field | Type | Note |
 |---|---|---|
-| `mode` | enum | `off` queues every payout; `auto` holds one over a limit, with no fresh USD rate, of a coin whose price sources changed in the last 24 hours, or at a rate more than 25% below the coin's recent payouts; `manual` holds every payout. One of `off`, `auto`, `manual`. |
+| `mode` | enum | `off` queues every payout; `auto` holds one over a limit (the budget of addresses new to the install among them), with no fresh USD rate, of a coin whose price sources changed in the last 24 hours, or at a rate more than 25% below the coin's recent payouts; `manual` holds every payout. One of `off`, `auto`, `manual`. |
 | `destination_24h_usd` | string | The most one destination address receives without approval over the last 24 hours, in USD. |
 | `install_hour_usd` | string | The most the install pays out without approval over the last hour, in USD. |
 | `install_day_usd` | string | The most the install pays out without approval over the last 24 hours, in USD. |
 | `install_hour_payouts` | integer | The most payouts the install starts without approval over the last hour. |
 | `install_day_payouts` | integer | The most payouts the install starts without approval over the last 24 hours. |
+| `new_destinations_24h_usd` | string | The most the install pays without approval to addresses new to it over the last 24 hours, in USD, so small payouts cannot make an address known. |
+| `known_after_days` | integer | The days after a payout to an address confirmed before the address is known; an operator's approval of a payout to it makes it known at once. |
 | `defaults` | boolean | Nobody has saved the settings yet, so the shipped mode and limits stand. |
 | `rates_enabled` | boolean | Whether the install collects USD rates (RATES_ENABLED); without them `auto` holds every payout. |
 | `by` | string or null | The person who last saved the settings; null while the shipped ones stand. |
@@ -1393,6 +1399,8 @@ curl -sS "$FIATLESS_URL/api/v1/admin/payout-approval" \
   "install_day_usd": "25000",
   "install_hour_payouts": 60,
   "install_day_payouts": 500,
+  "new_destinations_24h_usd": "1000",
+  "known_after_days": 3,
   "defaults": true,
   "rates_enabled": true,
   "by": null,
@@ -1417,12 +1425,14 @@ event sets the settings once.
 
 | Field | Type | Note |
 |---|---|---|
-| `mode` | enum | Required. `off` queues every payout; `auto` holds one over a limit, with no fresh USD rate, of a coin whose price sources changed in the last 24 hours, or at a rate more than 25% below the coin's recent payouts; `manual` holds every payout. One of `off`, `auto`, `manual`. |
+| `mode` | enum | Required. `off` queues every payout; `auto` holds one over a limit (the budget of addresses new to the install among them), with no fresh USD rate, of a coin whose price sources changed in the last 24 hours, or at a rate more than 25% below the coin's recent payouts; `manual` holds every payout. One of `off`, `auto`, `manual`. |
 | `destination_24h_usd` | string | Required. USD above 0 and below 10^15, in cents at most. |
 | `install_hour_usd` | string | Required. |
 | `install_day_usd` | string | Required. |
 | `install_hour_payouts` | integer | Required. |
 | `install_day_payouts` | integer | Required. |
+| `new_destinations_24h_usd` | string | Required. |
+| `known_after_days` | integer | Required. |
 | `reason` | string | Required. |
 | `console_audit_event_id` | uuid | Required. The audit event the console recorded for the person, with these values, before the call. |
 
@@ -1437,6 +1447,8 @@ curl -sS "$FIATLESS_URL/api/v1/admin/payout-approval" \
   "install_day_usd": "$INSTALL_DAY_USD",
   "install_hour_payouts": 1,
   "install_day_payouts": 1,
+  "new_destinations_24h_usd": "$NEW_DESTINATIONS_24H_USD",
+  "known_after_days": 1,
   "reason": "$REASON",
   "console_audit_event_id": "$CONSOLE_AUDIT_EVENT_ID"
 }
@@ -1458,12 +1470,14 @@ JSON
 
 | Field | Type | Note |
 |---|---|---|
-| `mode` | enum | `off` queues every payout; `auto` holds one over a limit, with no fresh USD rate, of a coin whose price sources changed in the last 24 hours, or at a rate more than 25% below the coin's recent payouts; `manual` holds every payout. One of `off`, `auto`, `manual`. |
+| `mode` | enum | `off` queues every payout; `auto` holds one over a limit (the budget of addresses new to the install among them), with no fresh USD rate, of a coin whose price sources changed in the last 24 hours, or at a rate more than 25% below the coin's recent payouts; `manual` holds every payout. One of `off`, `auto`, `manual`. |
 | `destination_24h_usd` | string | The most one destination address receives without approval over the last 24 hours, in USD. |
 | `install_hour_usd` | string | The most the install pays out without approval over the last hour, in USD. |
 | `install_day_usd` | string | The most the install pays out without approval over the last 24 hours, in USD. |
 | `install_hour_payouts` | integer | The most payouts the install starts without approval over the last hour. |
 | `install_day_payouts` | integer | The most payouts the install starts without approval over the last 24 hours. |
+| `new_destinations_24h_usd` | string | The most the install pays without approval to addresses new to it over the last 24 hours, in USD, so small payouts cannot make an address known. |
+| `known_after_days` | integer | The days after a payout to an address confirmed before the address is known; an operator's approval of a payout to it makes it known at once. |
 | `defaults` | boolean | Nobody has saved the settings yet, so the shipped mode and limits stand. |
 | `rates_enabled` | boolean | Whether the install collects USD rates (RATES_ENABLED); without them `auto` holds every payout. |
 | `by` | string or null | The person who last saved the settings; null while the shipped ones stand. |
@@ -1479,6 +1493,8 @@ JSON
   "install_day_usd": "25000",
   "install_hour_payouts": 60,
   "install_day_payouts": 500,
+  "new_destinations_24h_usd": "1000",
+  "known_after_days": 3,
   "defaults": false,
   "rates_enabled": true,
   "by": "owner@example.test",

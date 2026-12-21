@@ -13,7 +13,7 @@ export const APPROVAL_MODES: readonly { value: ApprovalMode; label: string; hint
   {
     value: "auto",
     label: "Auto within limits",
-    hint: "A payout over a limit, or one whose coin's USD price is missing, newly sourced or 25% below its recent payouts, waits for approval.",
+    hint: "A payout over a limit, to a new address past its budget, or one whose coin's USD price is missing, newly sourced or 25% below its recent payouts, waits for approval.",
   },
   { value: "manual", label: "All manual", hint: "Every payout waits for approval." },
   { value: "off", label: "Off", hint: "Every payout goes out at once; the limits only feed the alerts." },
@@ -27,6 +27,8 @@ export type ApprovalSettings = {
   install_day_usd: string;
   install_hour_payouts: number;
   install_day_payouts: number;
+  new_destinations_24h_usd: string;
+  known_after_days: number;
   defaults: boolean;
   rates_enabled: boolean;
   by: string | null;
@@ -41,11 +43,14 @@ export type ApprovalSettingsSubmission = Pick<
   | "install_day_usd"
   | "install_hour_payouts"
   | "install_day_payouts"
+  | "new_destinations_24h_usd"
+  | "known_after_days"
 > & { reason: string };
 
 // SetPayoutApprovalRequest's pattern: dollars and cents below 10^15, above zero.
 const USD = /^(?:0|[1-9][0-9]{0,14})(?:\.[0-9]{1,2})?$/;
 const COUNT_LIMIT = 1_000_000_000;
+const DAYS_LIMIT = 365;
 
 export const LIMIT_FIELDS = [
   { name: "install_hour_usd", label: "USD an hour", kind: "usd" },
@@ -53,16 +58,19 @@ export const LIMIT_FIELDS = [
   { name: "destination_24h_usd", label: "USD to one address in 24 hours", kind: "usd" },
   { name: "install_hour_payouts", label: "Payouts an hour", kind: "count" },
   { name: "install_day_payouts", label: "Payouts in 24 hours", kind: "count" },
+  { name: "new_destinations_24h_usd", label: "USD to new addresses in 24 hours", kind: "usd" },
+  { name: "known_after_days", label: "Days after a confirmed payout until an address is known", kind: "days" },
 ] as const;
 
-/** One limit as typed: a USD amount or a count; "" when it is fine. */
-export function limitError(kind: "usd" | "count", value: unknown): string {
+/** One limit as typed: a USD amount, a count or a number of days; "" when it is fine. */
+export function limitError(kind: "usd" | "count" | "days", value: unknown): string {
   if (kind === "usd") {
     const text = typeof value === "string" ? value.trim() : typeof value === "number" ? String(value) : "";
     return USD.test(text) && Number(text) > 0 ? "" : "Dollars above 0, with cents at most";
   }
   const count =
     typeof value === "number" ? value : typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value) : NaN;
+  if (kind === "days") return Number.isInteger(count) && count >= 1 && count <= DAYS_LIMIT ? "" : "Days from 1 to 365";
   return Number.isInteger(count) && count >= 1 && count <= COUNT_LIMIT ? "" : "A whole number from 1";
 }
 
@@ -88,6 +96,8 @@ export function parseApprovalSettings(body: unknown): Validation<ApprovalSetting
       install_day_usd: usd("install_day_usd"),
       install_hour_payouts: count("install_hour_payouts"),
       install_day_payouts: count("install_day_payouts"),
+      new_destinations_24h_usd: usd("new_destinations_24h_usd"),
+      known_after_days: count("known_after_days"),
       reason: reason.value,
     },
   };
@@ -177,6 +187,8 @@ export function approvalSettingsOf(body: unknown): ApprovalSettings | null {
     install_day_usd: String(read.install_day_usd ?? ""),
     install_hour_payouts: Number(read.install_hour_payouts),
     install_day_payouts: Number(read.install_day_payouts),
+    new_destinations_24h_usd: String(read.new_destinations_24h_usd ?? ""),
+    known_after_days: Number(read.known_after_days),
     defaults: read.defaults === true,
     rates_enabled: read.rates_enabled === true,
     by: typeof read.by === "string" ? read.by : null,

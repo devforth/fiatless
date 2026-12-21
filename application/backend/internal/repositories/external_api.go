@@ -1840,8 +1840,8 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, claim 
 			return err
 		}
 		// Last before the insert: under Auto it holds the install's lock to the commit.
-		approval, err := decidePayoutApproval(ctx, tx, s.usdPrice, asset.AssetCode, params.DestinationAddress,
-			params.Amount)
+		approval, err := decidePayoutApproval(ctx, tx, s.usdPrice, asset.AssetCode, asset.NetworkID,
+			params.DestinationAddress, params.DestinationTag, params.Amount)
 		if err != nil {
 			return err
 		}
