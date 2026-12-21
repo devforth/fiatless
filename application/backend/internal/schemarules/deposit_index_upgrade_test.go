@@ -45,6 +45,10 @@ func TestAnUpgradeStartsEachSeedsNetworksFromItsHighestCounter(t *testing.T) {
 	if removed < 2 {
 		t.Fatalf("removed %d migration files after the baseline, want at least 209's two", removed)
 	}
+	// This tree's definitions may name a table the baseline lacks; a baseline database had its own.
+	if err := os.RemoveAll(filepath.Join(baseline, "definitions")); err != nil {
+		t.Fatal(err)
+	}
 	run := func(dir string) {
 		t.Helper()
 		var out bytes.Buffer

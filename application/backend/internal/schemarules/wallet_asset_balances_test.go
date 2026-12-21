@@ -37,8 +37,13 @@ const balanceViewBlockTime = "2026-03-26 06:27:15+00"
 
 func seedBalanceFixture(t *testing.T, namespace, reference, walletAddress string) *balanceFixture {
 	t.Helper()
+	return seedBalanceNetwork(t, testutil.NewPostgresDB(t), namespace, reference, walletAddress)
+}
 
-	db := testutil.NewPostgresDB(t)
+// Another network of the fixture's kind on db, with its treasury.
+func seedBalanceNetwork(t *testing.T, db *gorm.DB, namespace, reference, walletAddress string) *balanceFixture {
+	t.Helper()
+
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	suffix := blockchainID.String()[:8]
 	coinCode := "bvc-" + suffix

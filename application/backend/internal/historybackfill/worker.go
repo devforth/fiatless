@@ -190,6 +190,14 @@ func commitPageFailure(err error) *SafeError {
 			Cause:         err,
 		}
 	}
+	// Another writer of the same kept rows won a deadlock or serialization race: the page rolled back whole and
+	// commits on its retry, so it spends no attempt.
+	if databaseError, ok := errors.AsType[*pgconn.PgError](err); ok &&
+		(databaseError.Code == "40P01" || databaseError.Code == "40001") {
+		lost := BackPressure("history_page_lost_lock_race", err)
+		lost.Diagnostic = safeCommitDiagnostic(err)
+		return lost
+	}
 	return &SafeError{
 		Code:          "history_page_commit_failed",
 		PublicMessage: "Wallet history synchronization could not save progress and will be retried.",

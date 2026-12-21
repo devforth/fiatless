@@ -86,18 +86,18 @@ none, since a `SET` clause stops the planner inlining it, and calls only built-i
 
 ## Planner settings
 
-Ten tables are kept totals: `chain_address_balances`, `ledger_account_balances`, `treasury_posted_balances`,
-`wallet_movements`, `unswept_deposit_credits`, `unsettled_payout_landings`, `unlinked_sweep_landings`,
-`late_work_transactions`, `late_work_addresses` and `webhook_delivery_totals`. Their triggers write them in the
+Eleven tables are kept totals: `chain_address_balances`, `ledger_account_balances`, `treasury_posted_balances`,
+`wallet_movements`, `wallet_activity`, `unswept_deposit_credits`, `unsettled_payout_landings`,
+`unlinked_sweep_landings`, `late_work_transactions`, `late_work_addresses` and `webhook_delivery_totals`. Their triggers write them in the
 transaction that writes the rows they sum, so a reader takes a balance or a queue by key instead of summing the
 history, and the console, the custody checks and the sweep planner stay fast at airdrop scale.
 
 Those triggers, and the readers that take kept rows by key, run inside the statements that write a block's
 thousands of rows, and three planner behaviours made them slow without the settings they carry:
 
-- **JIT off** (45 functions). On a block's thousands of rows the planner compiled each statement's plan, on every
+- **JIT off** (48 functions). On a block's thousands of rows the planner compiled each statement's plan, on every
   statement, which cost more than the statement.
-- **Sequential scans off** (38 functions, each also with JIT off). A session keeps a statement's first plan. Made
+- **Sequential scans off** (40 functions, each also with JIT off). A session keeps a statement's first plan. Made
   while a table was small, that plan scanned the whole table once per row as it grew: an airdrop of 10,000
   payments went from 7 s to 65 s. With sequential scans off, the first plan reads by key.
 - **`OFFSET 0` fences** (21 function bodies and 6 views). On stale statistics, a lookup joined to its network

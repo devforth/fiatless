@@ -16,6 +16,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type fakeAdapter struct {
@@ -526,6 +527,8 @@ func TestCommitFailureTransitionsAreBoundedAndDeterministic(t *testing.T) {
 		commitErr error
 		wantCall  string
 		wantCode  string
+		// A retry that spends no attempt.
+		wantBackPressure bool
 	}{
 		{
 			name: "canonical content conflict",
@@ -568,6 +571,24 @@ func TestCommitFailureTransitionsAreBoundedAndDeterministic(t *testing.T) {
 			wantCall:  "retry",
 			wantCode:  "history_page_commit_failed",
 		},
+		{
+			name: "a deadlock with another writer of the same kept rows",
+			commitErr: fmt.Errorf("commit the page: %w", &pgconn.PgError{
+				Code: "40P01", Message: "deadlock detected; DSN contained secret material"}),
+			wantCall: "retry", wantCode: "history_page_lost_lock_race", wantBackPressure: true,
+		},
+		{
+			name: "a serialization failure",
+			commitErr: fmt.Errorf("commit the page: %w", &pgconn.PgError{
+				Code: "40001", Message: "could not serialize access; secret material"}),
+			wantCall: "retry", wantCode: "history_page_lost_lock_race", wantBackPressure: true,
+		},
+		{
+			name: "a lock wait that ran out",
+			commitErr: fmt.Errorf("commit the page: %w", &pgconn.PgError{
+				Code: "55P03", Message: "lock not available; secret material"}),
+			wantCall: "retry", wantCode: "history_page_commit_failed",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -584,8 +605,10 @@ func TestCommitFailureTransitionsAreBoundedAndDeterministic(t *testing.T) {
 				return &job, nil
 			}
 			assertFailure := func(_ context.Context, _ Job, failure SafeError) error {
-				if failure.Code != test.wantCode || failure.Retryable != (test.wantCall == "retry") {
-					t.Fatalf("commit failure = %#v, want code %q via %s", failure, test.wantCode, test.wantCall)
+				if failure.Code != test.wantCode || failure.Retryable != (test.wantCall == "retry") ||
+					failure.BackPressure != test.wantBackPressure {
+					t.Fatalf("commit failure = %#v, want code %q via %s, back-pressure %v", failure, test.wantCode,
+						test.wantCall, test.wantBackPressure)
 				}
 				if failure.Cause != nil || strings.Contains(failure.PublicMessage, "secret") {
 					t.Fatalf("persisted commit failure was not redacted: %#v", failure)
@@ -601,7 +624,8 @@ func TestCommitFailureTransitionsAreBoundedAndDeterministic(t *testing.T) {
 			}
 
 			handled, err := worker.RunOnce(context.Background())
-			if !handled || err == nil || strings.Contains(err.Error(), "secret") {
+			// Back-pressure clears by itself, so it fails no task cycle.
+			if !handled || (err == nil) != test.wantBackPressure || (err != nil && strings.Contains(err.Error(), "secret")) {
 				t.Fatalf("commit failure RunOnce = (%v, %v)", handled, err)
 			}
 			calls := store.snapshotCalls()

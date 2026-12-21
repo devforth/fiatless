@@ -120,6 +120,18 @@ SELECT count(*)
    AND kept.chain_transaction_id = summed.chain_transaction_id
  WHERE (summed.wallet_id, summed.amount::text, summed.event_time, summed.block_position)
        IS DISTINCT FROM (kept.wallet_id, kept.amount::text, kept.event_time, kept.block_position)`},
+	// A list date, not a money total: the Wallets list's sort, which no gate reads, so its drift is a ticket of its own.
+	{"wallet_activity", `
+SELECT count(*)
+  FROM (SELECT movement.wallet_id,
+               max(movement.event_time) FILTER (WHERE chain_tx.state <> 'reverted') AS last_activity_at
+          FROM wallet_movements AS movement
+          JOIN chain_transactions AS chain_tx ON chain_tx.id = movement.chain_transaction_id
+         WHERE movement.blockchain_id = @network
+         GROUP BY 1) AS summed
+  FULL JOIN (SELECT wallet_id, last_activity_at FROM wallet_activity WHERE blockchain_id = @network) AS kept
+    ON kept.wallet_id = summed.wallet_id
+ WHERE summed.last_activity_at IS DISTINCT FROM kept.last_activity_at`},
 	// Only the exact direction: a credit a sweep's planning could not see yet may stay kept after its verdict. Each
 	// credit's event and transaction by its id alone: on stale statistics a network's index rescanned it per credit.
 	{"unswept_deposit_credits", `
@@ -192,7 +204,8 @@ func (c *metricsCollector) keptTotalsDrift() []metricsSample {
 		samples = append(samples, metricsSample{
 			name: "fiatless_kept_totals_drifted", kind: "gauge", value: float64(reads.drifted[key]),
 			help: "Rows of a kept total that differ from the history they sum, by kept table and network; any is a " +
-				"write past the schema's triggers, and the payout gates and Home read the wrong figure.",
+				"write past the schema's triggers, and the payout gates and Home read the wrong figure (for " +
+				"wallet_activity, the Wallets list a wrong date).",
 			labels: map[string]string{"kept": key[0], "network_id": key[1]},
 		})
 	}

@@ -68,6 +68,11 @@ test("wallet catalogue batches balances, preserves exact amounts, and gates addr
   assert.match(h.queries[2].sql, /CASE WHEN \$3::boolean THEN w.address END/);
   assert.match(h.queries[2].sql, /ORDER BY b.name ASC/);
   assert.doesNotMatch(h.queries[2].sql, /DROP TABLE/);
+  // The page's ids are cut first, then ordered again: their join keeps no order.
+  assert.match(
+    h.queries[2].sql,
+    /ORDER BY b\.name ASC NULLS LAST, w\.id LIMIT \$4 OFFSET \$5\) page\s+JOIN public\.wallets w ON w\.id = page\.id [^]*ORDER BY b\.name ASC NULLS LAST, w\.id$/,
+  );
 });
 
 test("list permission alone cannot read or search balances or last activity", async () => {
@@ -79,7 +84,7 @@ test("list permission alone cannot read or search balances or last activity", as
   assert.equal(h.result().body.balances_visible, false);
   assert.equal(h.result().body.rows[0].balances, undefined);
   assert.equal(h.queries.length, 3);
-  assert.ok(h.queries.every(({ sql }) => !sql.includes("wallet_asset_balances")));
+  assert.ok(h.queries.every(({ sql }) => !/wallet_asset_balances|wallet_assets|wallet_activity/.test(sql)));
 });
 
 test("customer catalogue filters by status, counts customers and restricts the address", async () => {

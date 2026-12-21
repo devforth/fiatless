@@ -52,6 +52,10 @@ var databaseRoleAdminReads = append(
 	"wallet_asset_balances",
 	// Also no AdminForth resource; same boundary as wallet_asset_balances.
 	"wallet_transactions",
+	// Each wallet's last activity, which the Wallets list sorts by: a date, no amount.
+	"wallet_activity",
+	// The assets each wallet moved or a credited gap counts for it, which the Wallets list searches: no amount.
+	"wallet_assets",
 	// The payments resource; a view, so the console still cannot read chain_effects.
 	"customer_payments",
 	"market_rate_observations",

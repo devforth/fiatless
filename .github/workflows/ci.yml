@@ -260,7 +260,7 @@ jobs:
       - name: Race-test repository serialization boundaries
         run: >-
           go test -race -count=1 -p=1
-          -run '^(TestCanonicalWriterConvergesEVMTokenHistoryAndNodeInEitherOrder|TestOutboundReservationsSerializeConcurrentSpend|TestAnAdmissionNeverMakesTheScannerWait|TestAdmissionsLandBesideBackToBackWalletActivations|TestAPayoutHoldingTheCheckpointNeverWaitsOnAnAdmission|TestAnAdmissionThatBeganBeforeAnotherPublishedAdmitsOnTopOfIt|TestAnAdmissionThatLosesEveryAttemptBacksOffAndSaysSo|TestTwoWritersAtOnceKeepEachCustodyTotal|TestTwoWritersAtOnceKeepEachWalletMovement|TestTwoCreatesOfOneReferenceQueueOnePayout|TestTwoCreatesOfOneReferenceWithoutAKeyQueueOnePayout|TestTwoNetworksOnOneSeedNeverIssueOneIndexAtOnce)$'
+          -run '^(TestCanonicalWriterConvergesEVMTokenHistoryAndNodeInEitherOrder|TestOutboundReservationsSerializeConcurrentSpend|TestAnAdmissionNeverMakesTheScannerWait|TestAdmissionsLandBesideBackToBackWalletActivations|TestAPayoutHoldingTheCheckpointNeverWaitsOnAnAdmission|TestAnAdmissionThatBeganBeforeAnotherPublishedAdmitsOnTopOfIt|TestAnAdmissionThatLosesEveryAttemptBacksOffAndSaysSo|TestTwoWritersAtOnceKeepEachCustodyTotal|TestTwoWritersAtOnceKeepEachWalletMovement|TestTwoWritersAtOnceKeepEachWalletsLastActivity|TestTwoFirstMovementsOfAWalletAtOnceMakeOneRow|TestTwoWritersOfTwoWalletsInOppositeOrdersLoseOneToADeadlock|TestTwoCreatesOfOneReferenceQueueOnePayout|TestTwoCreatesOfOneReferenceWithoutAKeyQueueOnePayout|TestTwoNetworksOnOneSeedNeverIssueOneIndexAtOnce)$'
           ./internal/repositories ./internal/schemarules ./internal/chainsync/provisioning ./internal/chainsync/canonical
 
       # The one custody test that races a reading against a re-bind; the package's scale tests stay in the suite.

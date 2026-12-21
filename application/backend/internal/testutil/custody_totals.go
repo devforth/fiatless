@@ -31,6 +31,9 @@ var totalsTriggers = []string{
 	"wallets_count_wallet_movements", "wallets_forget_wallet_movements", "wallets_recount_moved_wallet_movements",
 	"wallet_meta_recount_wallet_movements",
 	"chain_runtime_identities_recount_wallet_movements", "chain_runtime_identities_recount_moved_wallet_movements",
+	// Each wallet's kept last activity.
+	"wallet_movements_recount_wallet_activity", "wallet_movements_recount_changed_wallet_activity",
+	"wallet_movements_recount_deleted_wallet_activity", "chain_transactions_recount_wallet_activity",
 	"chain_transactions_queue_landings", "chain_transactions_requeue_landings", "chain_transactions_forget_landings",
 	"signed_transaction_intents_queue_landings", "bitcoin_sweep_intents_queue_landings",
 	"ledger_postings_settle_landings", "bitcoin_sweep_transaction_links_settle_landings",
@@ -57,6 +60,8 @@ var keptRowChecks = []struct {
 		"ledger_chain_transaction_roles", "chain_transactions"}},
 	{"-- Movements whose kept row", []string{"wallet_movements", "wallets", "wallet_meta", "chain_runtime_identities",
 		"chain_effects", "chain_events", "chain_transactions"}},
+	{"-- Wallets whose kept last activity", []string{"wallet_activity", "wallet_movements", "chain_transactions",
+		"wallets", "wallet_meta"}},
 }
 
 func tablesPresent(ctx context.Context, db *gorm.DB, tables []string) (bool, error) {
@@ -132,7 +137,7 @@ SELECT credit.id
 // Runs after every DB test: every address's and treasury's kept total is the sum of its history (the runbook's checks),
 // and every credit the unswept gauge owed from history is one it reads. A credit a sweep's planning could not see while
 // its confirmation was still writing may stay owed after that sweep's verdict, so only that direction is exact.
-// The kept landings and movements are each exactly their history.
+// The kept landings, movements and last activities are each exactly their history.
 func CheckCustodyTotals(tb testing.TB, db *gorm.DB) {
 	tb.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)

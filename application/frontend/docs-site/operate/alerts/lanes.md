@@ -412,6 +412,29 @@ SELECT COALESCE(summed.wallet_id, kept.wallet_id) AS wallet_id,
        IS DISTINCT FROM (kept.wallet_id, kept.blockchain_id, kept.amount::text, kept.event_time, kept.block_position);
 ```
 
+The Wallets list sorts by each wallet's last activity, kept in
+`wallet_activity` by the statements that write movements and revert
+transactions. A stale date there moves no money and no payout gate reads it.
+This check lists every wallet whose kept date differs from its movements, or
+whose row names another network than the wallet's:
+
+```sql
+-- Wallets whose kept last activity is not their movements'
+SELECT COALESCE(summed.wallet_id, kept.wallet_id) AS wallet_id, kept.last_activity_at AS kept,
+       summed.last_activity_at AS movements
+  FROM (SELECT movement.wallet_id,
+               max(movement.event_time) FILTER (WHERE chain_tx.state <> 'reverted') AS last_activity_at
+          FROM public.wallet_movements AS movement
+          JOIN public.chain_transactions AS chain_tx ON chain_tx.id = movement.chain_transaction_id
+         GROUP BY 1) AS summed
+  FULL JOIN (SELECT kept.wallet_id, kept.blockchain_id, kept.last_activity_at, meta.blockchain_id AS network
+               FROM public.wallet_activity AS kept
+               JOIN public.wallets AS ours ON ours.id = kept.wallet_id
+               JOIN public.wallet_meta AS meta ON meta.id = ours.meta_id) AS kept
+    ON kept.wallet_id = summed.wallet_id
+ WHERE summed.last_activity_at IS DISTINCT FROM kept.last_activity_at OR kept.blockchain_id <> kept.network;
+```
+
 A row is a defect: save the output and report it. Then rebuild the totals from
 the history as the schema owner (the role migrations run as). It holds every
 effect, event and posting write until it commits, about as long as summing the
@@ -439,8 +462,8 @@ ALTER TABLE public.chain_address_balances ENABLE TRIGGER chain_address_balances_
 COMMIT;
 ```
 
-A row from the landing or movement checks is rebuilt the same way, as the
-schema owner. It holds every transaction, intent, posting, link, effect, event
+A row from the landing, movement or last activity checks is rebuilt the same
+way, as the schema owner. It holds every transaction, intent, posting, link, effect, event
 and wallet write until it commits, again about as long as summing the history
 takes:
 
@@ -455,6 +478,10 @@ LOCK TABLE public.bitcoin_sweep_intents, public.bitcoin_sweep_transaction_links,
 ALTER TABLE public.unsettled_payout_landings DISABLE TRIGGER unsettled_payout_landings_follow_landings;
 ALTER TABLE public.unlinked_sweep_landings DISABLE TRIGGER unlinked_sweep_landings_follow_landings;
 ALTER TABLE public.wallet_movements DISABLE TRIGGER wallet_movements_follow_effects;
+ALTER TABLE public.wallet_movements DISABLE TRIGGER wallet_movements_recount_wallet_activity;
+ALTER TABLE public.wallet_movements DISABLE TRIGGER wallet_movements_recount_changed_wallet_activity;
+ALTER TABLE public.wallet_movements DISABLE TRIGGER wallet_movements_recount_deleted_wallet_activity;
+ALTER TABLE public.wallet_activity DISABLE TRIGGER wallet_activity_follow_movements;
 DELETE FROM public.unsettled_payout_landings;
 DELETE FROM public.unlinked_sweep_landings;
 SELECT public.refresh_landings(ARRAY(
@@ -469,6 +496,20 @@ SELECT public.refresh_landings(ARRAY(
         ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.txid));
 DELETE FROM public.wallet_movements;
 SELECT public.recount_wallet_movements_of_wallets(ARRAY(SELECT id FROM public.wallets));
+DELETE FROM public.wallet_activity;
+INSERT INTO public.wallet_activity (wallet_id, blockchain_id, last_activity_at)
+SELECT ours.id, meta.blockchain_id,
+       (SELECT movement.event_time FROM public.wallet_movements AS movement
+         WHERE movement.wallet_id = ours.id AND movement.event_time IS NOT NULL
+           AND EXISTS (SELECT 1 FROM public.chain_transactions AS chain_tx
+                        WHERE chain_tx.id = movement.chain_transaction_id AND chain_tx.state <> 'reverted')
+         ORDER BY movement.event_time DESC LIMIT 1)
+  FROM public.wallets AS ours JOIN public.wallet_meta AS meta ON meta.id = ours.meta_id
+ WHERE EXISTS (SELECT 1 FROM public.wallet_movements AS moved WHERE moved.wallet_id = ours.id);
+ALTER TABLE public.wallet_activity ENABLE TRIGGER wallet_activity_follow_movements;
+ALTER TABLE public.wallet_movements ENABLE TRIGGER wallet_movements_recount_deleted_wallet_activity;
+ALTER TABLE public.wallet_movements ENABLE TRIGGER wallet_movements_recount_changed_wallet_activity;
+ALTER TABLE public.wallet_movements ENABLE TRIGGER wallet_movements_recount_wallet_activity;
 ALTER TABLE public.wallet_movements ENABLE TRIGGER wallet_movements_follow_effects;
 ALTER TABLE public.unlinked_sweep_landings ENABLE TRIGGER unlinked_sweep_landings_follow_landings;
 ALTER TABLE public.unsettled_payout_landings ENABLE TRIGGER unsettled_payout_landings_follow_landings;

@@ -27,7 +27,7 @@ Every metric the api exports at `GET /api/v1/admin/metrics`, with its type, its 
 | `fiatless_history_backfill_attempts_exhausted` | gauge | `network_id` | Customer addresses and treasuries whose history failed after its job spent every attempt, by network; history-resume enrolls one again. |
 | `fiatless_history_backfill_jobs` | gauge | `status` | Wallet history backfill jobs by status. |
 | `fiatless_kept_totals_checked_seconds` | gauge |  | Seconds since a pass last compared every kept total of every network with its history; -1 before the first pass finishes. |
-| `fiatless_kept_totals_drifted` | gauge | `kept`, `network`, `network_id` | Rows of a kept total that differ from the history they sum, by kept table and network; any is a write past the schema's triggers, and the payout gates and Home read the wrong figure. |
+| `fiatless_kept_totals_drifted` | gauge | `kept`, `network`, `network_id` | Rows of a kept total that differ from the history they sum, by kept table and network; any is a write past the schema's triggers, and the payout gates and Home read the wrong figure (for wallet_activity, the Wallets list a wrong date). |
 | `fiatless_lane_items_quarantined` | gauge | `lane` | Lane items set aside for an operator after failing the same way five times in a row, by lane. |
 | `fiatless_lane_stalled_seconds` | gauge | `lane`, `network`, `network_id` | Seconds a lane has owed work on a network without finishing any; absent while it owes nothing. |
 | `fiatless_outbound_reconciliation_cases` | gauge | `status` | Outbound reconciliation cases by status; anything not resolved is operator work. |

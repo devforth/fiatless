@@ -194,6 +194,7 @@ func deleteWithheld() map[string]string {
 	// A kept total follows its history through triggers; a row is set to zero, never removed.
 	withheld["chain_address_balances"] = "a kept custody total; only its triggers write it"
 	withheld["treasury_posted_balances"] = "a kept treasury count; only its triggers write it"
+	withheld["wallet_activity"] = "a kept list date; only its triggers write it, and a row goes with its wallet"
 	withheld["audit_events"] = "the trail is append-only; the runtime inserts and nothing erases"
 	withheld["chain_ingest_conflicts"] = "an ingest conflict is evidence; the writer inserts it and nothing erases"
 	return withheld

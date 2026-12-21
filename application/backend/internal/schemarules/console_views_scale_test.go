@@ -137,7 +137,8 @@ func seedAirdrops(t *testing.T, customers, airdrops, history int) (*paymentFixtu
 	// Statistics from before the airdrops: the customers analyzed, nothing written since.
 	mustExec(t, f.db, `ANALYZE`)
 	for _, table := range []string{"wallets", "deposit_wallets", "deposit_wallet_requested_assets", "chain_effects",
-		"chain_events", "chain_transactions", "own_spend_verdicts", "ledger_chain_transaction_roles", "wallet_movements"} {
+		"chain_events", "chain_transactions", "own_spend_verdicts", "ledger_chain_transaction_roles", "wallet_movements",
+		"wallet_activity"} {
 		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
 	}
 	var payment, pending uuid.UUID
@@ -333,18 +334,10 @@ func listsInsideTheirWaits(
 		{"a wallet's balances", `SELECT chain_asset_id, confirmed_amount::text, pending_amount::text,
 			transaction_count::text, last_activity_at FROM public.wallet_asset_balances WHERE wallet_id = ?
 			ORDER BY (standard <> 'native'), confirmed_amount DESC, symbol`, []any{wallet}, 1},
-		{"wallets found by asset", `SELECT count(*)::int FROM public.wallets w
-			JOIN public.wallet_meta m ON m.id = w.meta_id JOIN public.blockchains b ON b.id = m.blockchain_id
-			WHERE b.id = ? AND (w.address ILIKE ? OR EXISTS (
-			  SELECT 1 FROM public.wallet_asset_balances asset
-			   WHERE asset.wallet_id = w.id AND (asset.symbol ILIKE ? OR asset.asset_name ILIKE ?)))`,
-			[]any{network, "%none%", "%none%", "%none%"}, 1},
-		{"wallets by activity", `SELECT w.id, activity.last_activity_at FROM public.wallets w
-			JOIN public.wallet_meta m ON m.id = w.meta_id JOIN public.blockchains b ON b.id = m.blockchain_id
-			LEFT JOIN (SELECT wallet_id, max(last_activity_at) AS last_activity_at FROM public.wallet_asset_balances
-			           GROUP BY wallet_id) activity ON activity.wallet_id = w.id
-			WHERE b.id = ? ORDER BY activity.last_activity_at DESC NULLS LAST, w.id LIMIT 25 OFFSET 0`,
-			[]any{network}, 25},
+		walletsListConsoleRead(t, "wallets found by asset", "wallets balances address shown count", 1,
+			network, "%none%", true),
+		walletsListConsoleRead(t, "wallets by activity", "wallets balances address hidden rows by activity DESC", 25,
+			network, nil, false, 25, 0),
 		{"a page's balances", `SELECT wallet_id, chain_asset_id, confirmed_amount::text FROM public.wallet_asset_balances
 			WHERE wallet_id = ANY (ARRAY(SELECT id FROM public.wallets ORDER BY address LIMIT 25))
 			ORDER BY (standard <> 'native'), symbol`, nil, -1},
@@ -552,4 +545,11 @@ func tableReads(t *testing.T, tx *gorm.DB, table string) int64 {
 		t.Fatalf("count the transaction's reads: %v", err)
 	}
 	return reads
+}
+
+// A statement of the Wallets list (api/wallets.sql.json) as a console read.
+func walletsListConsoleRead(t *testing.T, name, statement string, rows int, args ...any) consoleRead {
+	t.Helper()
+	sql, bound := positional(walletsListStatements(t)[statement], args...)
+	return consoleRead{name, sql, bound, rows}
 }

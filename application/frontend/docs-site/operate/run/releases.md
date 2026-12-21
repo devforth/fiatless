@@ -25,10 +25,10 @@ without the `v`, and its entry names the schema version it brings.
 ## The first release {#first-release}
 
 **Schema.** The v1 baseline, `208_baseline`, then `209_an_address_history_covers_what_it_accepts_and_a_seed_issues_each_index_once`,
-`210_an_ai_client_connects_to_the_console_over_mcp` (the console's table of AI client connections) and
+`210_an_ai_client_connects_to_the_console_over_mcp` (the console's table of AI client connections),
 `211_a_coin_keeps_its_daily_close_and_a_usd_rate_when_it_was_taken` (each coin's daily USD close, which the treasury
-charts value a past day with): schema version 211. A new install applies all four at its first start, then every
-definition. A database from a build before the baseline is not upgraded: `fiatless migrate` refuses a version this
+charts value a past day with) and `212_a_wallet_keeps_its_last_activity` (each wallet's last activity, which the Wallets
+list sorts by): schema version 212. A new install applies all five at its first start, then every definition. A database from a build before the baseline is not upgraded: `fiatless migrate` refuses a version this
 binary does not ship. Such an install starts on a new database ([A new database](../install/deploy.md#new-database)).
 
 **Database.** PostgreSQL {{ facts.postgres_floor }} or later ([PostgreSQL versions](../install/deploy.md#postgresql-versions)).
