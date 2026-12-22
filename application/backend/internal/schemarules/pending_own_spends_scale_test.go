@@ -80,6 +80,10 @@ func (f *paymentFixture) bulkPayments(t *testing.T, state, prefix string, count 
 func TestEachVerdictStatementReadsOnlyTheTransactionsItNamesBesideSeventyFiveThousandPending(t *testing.T) {
 	testutil.Budget(t)
 	f := seedPaymentFixture(t, "tron", "2b6653dc", "TVerdictScaleTreasury000000000001", "TVerdictScaleDeposit00000000000001")
+	// Autovacuum would analyze the block before the first state reads it.
+	for _, table := range []string{"chain_transactions", "chain_events", "chain_effects", "pending_own_spend_verdicts"} {
+		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
+	}
 	f.bulkPayments(t, "confirmed", "settled:", 100000)
 	// As each confirmation stores them.
 	mustExec(t, f.db, sqlfrag.JudgeOwnSpends("payment.tx_hash LIKE 'settled:%'"))
