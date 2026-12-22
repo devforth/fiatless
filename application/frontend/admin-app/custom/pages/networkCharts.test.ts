@@ -1,4 +1,4 @@
-import { button, mountPage, narrowPlot } from "../standin/mount.js";
+import { button, mountPage, narrowPlot, settle } from "../standin/mount.js";
 
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -119,9 +119,8 @@ test("a network's charts open each list only to a viewer who may list it", async
   assert.match(held.attributes("aria-label")!, /, 4 transactions$/);
 });
 
-// On a narrow plot a mark of in and out takes a week: its bars count the week's payments and payouts, and its in opens
-// them all.
-test("a network's in and out marks sum a week where a day would be narrower than 44 px", async () => {
+// A month of in and out: 2 payments 5 days ago, 1 two days ago, 1 payout today.
+async function mountMonth(): Promise<{ page: Awaited<ReturnType<typeof mountPage>>; days: string[] }> {
   const today = Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate());
   const days = Array.from({ length: 30 }, (_, at) =>
     new Date(today - (29 - at) * 86_400_000).toISOString().slice(0, 10),
@@ -139,19 +138,26 @@ test("a network's in and out marks sum a week where a day would be narrower than
     out_usd: String(payouts),
     payouts_unpriced: 0,
   });
+  const page = await mountPage("pages/NetworkDetail.vue", {
+    keys: ["blockchains:list", "custom:balances.read", "payments:list"],
+    params: { id: NET },
+    adminForth: { "/get_resource_data": { data: [{ id: NET, name: "tron", network: "nile", symbol: "TRX" }] } },
+    routes: {
+      [`GET /networks/${NET}/flow?days=30`]: {
+        body: { from: days[0], to: days[29], flow: [row(days[24], 2, 0), row(days[27], 1, 0), row(days[29], 0, 1)] },
+      },
+    },
+  });
+  return { page, days };
+}
+
+// On a narrow plot a mark of in and out takes a week: its bars count the week's payments and payouts, and its in opens
+// them all.
+test("a network's in and out marks sum a week where a day would be narrower than 44 px", async () => {
   const observer = globalThis.ResizeObserver;
   globalThis.ResizeObserver = narrowPlot(270);
   try {
-    const page = await mountPage("pages/NetworkDetail.vue", {
-      keys: ["blockchains:list", "custom:balances.read", "payments:list"],
-      params: { id: NET },
-      adminForth: { "/get_resource_data": { data: [{ id: NET, name: "tron", network: "nile", symbol: "TRX" }] } },
-      routes: {
-        [`GET /networks/${NET}/flow?days=30`]: {
-          body: { from: days[0], to: days[29], flow: [row(days[24], 2, 0), row(days[27], 1, 0), row(days[29], 0, 1)] },
-        },
-      },
-    });
+    const { page, days } = await mountMonth();
     const flow = page.find('[aria-labelledby="network-flow"]');
     const cells = flow.findAll("[data-cell]");
     assert.equal(cells.length, 8, "four weeks of in and out");
@@ -170,6 +176,38 @@ test("a network's in and out marks sum a week where a day would be narrower than
       [Number(lit.attributes("x")).toFixed(2), Number(lit.attributes("width")).toFixed(2)],
       [((23 * 1000) / 30).toFixed(2), ((7 * 1000) / 30).toFixed(2)],
     );
+  } finally {
+    globalThis.ResizeObserver = observer;
+  }
+});
+
+// The plot is measured after it is drawn, so a pointer resting there (as after Back from a mark's list) has already lit a
+// day when the marks become weeks: the chart must redraw, not break on a mark that is gone.
+test("a network's in and out chart redraws when its days become weeks under the pointer", async () => {
+  const measures: (() => void)[] = [];
+  const observer = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class {
+    constructor(report: (entries: { contentRect: { width: number } }[]) => void) {
+      measures.push(() => report([{ contentRect: { width: 270 } }]));
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+  try {
+    const { page } = await mountMonth();
+    const flow = () => page.find('[aria-labelledby="network-flow"]');
+    const cells = () => flow().findAll("[data-cell]");
+    assert.equal(cells().length, 60, "unmeasured: thirty days of in and out");
+    await cells().at(-1)!.trigger("mouseenter");
+    assert.ok(flow().find("svg rect").exists(), "the day is lit");
+    for (const measure of measures) measure();
+    await settle();
+    assert.equal(cells().length, 8, "measured: four weeks of in and out");
+    assert.equal(flow().find("svg rect").exists(), false, "the day's mark is gone, so nothing is lit");
+    await button(page, "Count")!.trigger("click");
+    assert.match(flow().find(".s-marks").attributes("aria-label")!, /^In and out per week/);
+    assert.equal(button(page, "Count")!.attributes("aria-pressed"), "true", "its switch still works");
   } finally {
     globalThis.ResizeObserver = observer;
   }

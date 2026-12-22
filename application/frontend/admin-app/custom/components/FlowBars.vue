@@ -37,7 +37,7 @@
             class="block"
           >
             <rect
-              v-if="shown !== null && marks"
+              v-if="shown !== null && marks?.[shown]"
               :x="(drawnRange(marks, shown).first * FLOW_WIDTH) / drawnBy(marks)"
               y="0"
               :width="((marks[shown].span ?? 1) * FLOW_WIDTH) / drawnBy(marks)"
@@ -125,7 +125,8 @@ const props = withDefaults(
 
 const emit = defineEmits<{ (e: "plot-width", width: number): void }>();
 
-// The mark a pointer or the keyboard shows: its days or bars are lit.
+// The mark a pointer or the keyboard shows: its days or bars are lit. It may outlive its mark by a render, when the plot's
+// width turns days into weeks.
 const shown = ref<number | null>(null);
 // The line splits in from out; either half keeps a 44px target while both sides have bars.
 const split = computed(() => {
