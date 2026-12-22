@@ -23,6 +23,8 @@ func TestTheConsoleListsTwoHundredPendingAirdropsInsideItsWaits(t *testing.T) {
 	testutil.StartOwnDiskPostgres(t)
 	const customers, settled, pending, history = 10000, 20, 200, 1000000
 	f, payment, pendingPayment, deposit := seedAirdrops(t, customers, settled, pending, history)
+	// On no statistics the closing kept-row checks pair every credit with every confirmed transaction of the network.
+	t.Cleanup(func() { mustExec(t, f.db, `ANALYZE`) })
 	for _, state := range []struct{ label, sql string }{
 		{"statistics from before the airdrops", ""}, {"no statistics", clearStatistics},
 	} {
