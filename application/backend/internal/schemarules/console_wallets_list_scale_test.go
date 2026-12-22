@@ -21,8 +21,8 @@ import (
 // statement of api/wallets.sql.json, as the console's role with its 60 s and JIT off, on statistics from before the
 // airdrops, on none but one table's, on none and on fresh ones. No read touches the effects or events; unsearched none
 // reads the movements, and the chain and address orders read the kept dates of their page's rows alone; a search scans
-// the movements once or probes each wallet's by the asset's key, never by their time through its every movement, and
-// reads the gaps once. Each answers within 3 s.
+// the movements once or probes each wallet's by the asset's key, never by their time through its every movement, on
+// fresh statistics by the key alone, and reads the gaps once. Each answers within 3 s.
 // FIATLESS_WALLETS_LIST_WALLETS raises the wallets, each further one with a movement written past the guard, and the
 // wait is then only logged.
 func TestTheWalletsListAnswersEverySortSearchAndCountAtScale(t *testing.T) {
@@ -147,6 +147,8 @@ func TestTheWalletsListAnswersEverySortSearchAndCountAtScale(t *testing.T) {
 							read.events)
 					case search == nil && read.movements > 0:
 						t.Errorf("%s read %d movements unsearched", label, read.movements)
+					case state.label == "fresh statistics" && read.movements > 0:
+						t.Errorf("%s scanned %d movements, not looked up by the asset's key", label, read.movements)
 					case read.probe > 2:
 						t.Errorf("%s read %.0f movements per wallet it probed, past two: each wallet's movements by "+
 							"their time, not the asset's key\n%s", label, read.probe, read.plan)
