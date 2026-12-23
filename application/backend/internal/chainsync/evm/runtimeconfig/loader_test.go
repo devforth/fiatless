@@ -129,6 +129,17 @@ func TestLoadEVMRuntimeSnapshotRequiresAssetsAndActivePolicy(t *testing.T) {
 	}
 }
 
+// The head names a version, not only a policy: an earlier version under the same id is not the network's count.
+func TestLoadEVMRuntimeSnapshotReadsTheVersionTheHeadNames(t *testing.T) {
+	fixture := newNetworkFixture(t)
+	fixture.addPolicy(t, new(int64(19)), time.Now().UTC())
+	version := testutil.NextVersionOfThePolicy(t, fixture.db, fixture.blockchainID, 7)
+	snapshot, err := runtimeconfig.LoadEVMRuntimeSnapshot(context.Background(), fixture.db, fixture.blockchainID)
+	if err != nil || snapshot.Policy.Version != version || *snapshot.Policy.RequiredConfirmationCount != 7 {
+		t.Fatalf("policy = %+v (%v), want version %d's count of 7", snapshot.Policy, err, version)
+	}
+}
+
 func TestLoadEVMRuntimeSnapshotHonorsCancelledContext(t *testing.T) {
 	fixture := newNetworkFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())

@@ -20,6 +20,13 @@ type AdoptionResult struct {
 	CheckpointsMoved int
 }
 
+// NewestAllowlistRevision is zero for a network that has none; under LockAdmissionNetwork none is published after it.
+func NewestAllowlistRevision(tx *gorm.DB, blockchainID uuid.UUID) (newest int64, err error) {
+	err = tx.Raw(`SELECT COALESCE(max(revision), 0) FROM asset_allowlist_revisions WHERE blockchain_id = ?`,
+		blockchainID).Scan(&newest).Error
+	return newest, err
+}
+
 // Callers hold the network lock and publish in the same transaction: the scanner decodes at its checkpoint's
 // revision, so a published revision no checkpoint adopted would go unread until a restart.
 func adoptWithinTransaction(
@@ -27,10 +34,8 @@ func adoptWithinTransaction(
 	blockchainID uuid.UUID,
 	now time.Time,
 ) (AdoptionResult, error) {
-	var target int64
-	if err := tx.Raw(`
-		SELECT COALESCE(max(revision), 0) FROM asset_allowlist_revisions WHERE blockchain_id = ?
-	`, blockchainID).Scan(&target).Error; err != nil {
+	target, err := NewestAllowlistRevision(tx, blockchainID)
+	if err != nil {
 		return AdoptionResult{}, fmt.Errorf("read newest revision: %w", err)
 	}
 	if target <= 0 {

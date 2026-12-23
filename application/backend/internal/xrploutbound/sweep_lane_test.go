@@ -816,8 +816,7 @@ func TestTheTreasuryInstanceLeavesSweepsAlone(t *testing.T) {
 func TestASweepLeavesTheTreasurysRefusalAsItFoundIt(t *testing.T) {
 	t.Parallel()
 	s := newSweepFixture(t)
-	if err := treasurycustody.RecordTransferRefusal(context.Background(), s.db, s.blockchainID, s.assetID,
-		true); err != nil {
+	if err := treasurycustody.RecordTransferRefusal(context.Background(), s.db, s.blockchainID, s.assetID); err != nil {
 		t.Fatal(err)
 	}
 	refusedAt := s.scalar(t, `SELECT refused_at::text FROM treasury_transfer_refusals WHERE chain_asset_id = ?`,

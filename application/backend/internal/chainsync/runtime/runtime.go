@@ -299,7 +299,8 @@ func (b *Bundle[O]) Tasks() []tasks.Task {
 						"its node cannot deliver the next block in time; the scanner reads it again every cycle "+
 						"(https://devforth.github.io/fiatless/operate/alerts/scanners#scannerbehindhead): %w",
 						b.spec.SlowerThanLease, b.config.ScannerLeaseDuration, err),
-						b.nameSlowerThanLease(ctx, time.Since(started)))
+						scan.NameCutRun(ctx, b.db, networkID, b.spec.Stream, b.spec.SlowerThanLease, nil,
+							time.Since(started)))
 				}
 				return err
 			},
@@ -319,22 +320,6 @@ func (b *Bundle[O]) Tasks() []tasks.Task {
 		scan.NewRetention(b.db, networkID, b.spec.Stream, b.config.MaxReorgDepth).Task(
 			prefix + "retention-" + networkID.String()),
 	}
-}
-
-// A cut step marks nothing (scan.Scanner.fail), so the wait is named here; a step that succeeds clears it. Only on a
-// checkpoint the cut step left as it was: no other name on it, no replica holding it since.
-func (b *Bundle[O]) nameSlowerThanLease(ctx context.Context, run time.Duration) error {
-	write, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	if err := b.db.WithContext(write).Exec(`
-		UPDATE chain_sync_checkpoints SET last_error = ?, updated_at = CURRENT_TIMESTAMP
-		 WHERE blockchain_id = ? AND stream = ? AND halted_at IS NULL AND last_error IS NULL AND lease_owner IS NULL
-		   AND (last_successful_scan_at IS NULL OR
-		        last_successful_scan_at < CURRENT_TIMESTAMP - ? * INTERVAL '1 microsecond')`,
-		b.spec.SlowerThanLease, b.network.BlockchainID, b.spec.Stream, run.Microseconds()).Error; err != nil {
-		return fmt.Errorf("name the slow node on the checkpoint: %w", err)
-	}
-	return nil
 }
 
 // Also enrolls pre-cutover wallets, or every older address would stay 'pending' forever.

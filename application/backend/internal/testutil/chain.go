@@ -100,3 +100,21 @@ func SetCheckpoint(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, stream, se
 		UPDATE chain_sync_checkpoints SET `+set+`, updated_at = clock_timestamp()
 		 WHERE blockchain_id = ? AND stream = ?`, blockchainID, stream)
 }
+
+// Another replica claims the scanner's checkpoint the moment a step returns its lease.
+func ReplicaClaimsReturnedLease(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	MustExec(t, db, `
+		CREATE FUNCTION public.another_replica_claims() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+		    UPDATE public.chain_sync_checkpoints
+		       SET lease_owner = 'replica-b', lease_acquired_at = clock_timestamp(),
+		           lease_expires_at = clock_timestamp() + interval '1 minute'
+		     WHERE id = NEW.id;
+		    RETURN NULL;
+		END $$`)
+	MustExec(t, db, `
+		CREATE TRIGGER another_replica_claims AFTER UPDATE OF lease_owner ON public.chain_sync_checkpoints
+		FOR EACH ROW WHEN (OLD.lease_owner IS NOT NULL AND NEW.lease_owner IS NULL)
+		EXECUTE FUNCTION public.another_replica_claims()`)
+}

@@ -430,3 +430,41 @@ func TestCanonicalWriterWriteTxParticipatesInOuterRollback(t *testing.T) {
 		t.Fatalf("WriteTx committed independently: %d events", count)
 	}
 }
+
+// A batch confirms under the version the head names, and holds it: a policy change waits until the batch commits.
+func TestABatchWritesUnderThePolicyVersionInForceAndHoldsIt(t *testing.T) {
+	t.Parallel()
+	db := testutil.NewPostgresDB(t)
+	network := canonicaltest.NewNetwork(t, db, "writer-policy")
+	to := "0x" + strings.Repeat("aa", 20)
+	network.SeedWallet(t, to, true)
+	version := testutil.NextVersionOfThePolicy(t, db, network.BlockchainID, 21)
+	writer, err := canonical.NewWriter(db, canonical.WithAddressMode(network.BlockchainID, canonical.AddressCaseInsensitive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch := network.TransferBatch(t, "12", 7, "0x"+strings.Repeat("bb", 20), to, "1000000000000000000")
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		if _, err := writer.WriteTx(context.Background(), tx, batch); err != nil {
+			return err
+		}
+		for _, held := range []string{
+			`SELECT 1 FROM confirmation_policy_heads WHERE blockchain_id = ? FOR NO KEY UPDATE NOWAIT`,
+			`SELECT 1 FROM confirmation_policies WHERE blockchain_id = ? FOR NO KEY UPDATE NOWAIT`,
+		} {
+			testutil.RequireRefusal(t, db.Exec(held, network.BlockchainID).Error, "55P03", "could not obtain lock",
+				"a policy change beside the batch that read it")
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("write canonical batch: %v", err)
+	}
+	var transaction models.ChainTransaction
+	if err := db.First(&transaction, "blockchain_id = ?", network.BlockchainID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if transaction.EffectivePolicyVersion != version || *transaction.RequiredConfirmationCount != 21 {
+		t.Fatalf("confirmation snapshot = version %d count %d, want version %d's 21", transaction.EffectivePolicyVersion,
+			*transaction.RequiredConfirmationCount, version)
+	}
+}

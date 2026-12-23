@@ -40,6 +40,8 @@ type pagedRippled struct {
 	// simulate's engine result; empty answers unknownCmd, as a node before rippled 2.4 does, and "error:<code>" that error.
 	simulateResult string
 	simulated      []map[string]any
+	// What another worker does while the node runs it.
+	meanwhile func()
 }
 
 func (r *pagedRippled) serve(w http.ResponseWriter, req *http.Request) {
@@ -114,6 +116,9 @@ func (r *pagedRippled) serve(w http.ResponseWriter, req *http.Request) {
 		}
 		payment, _ := params["tx_json"].(map[string]any)
 		r.simulated = append(r.simulated, payment)
+		if r.meanwhile != nil {
+			r.meanwhile()
+		}
 		result = map[string]any{"engine_result": r.simulateResult, "applied": false, "status": "success"}
 	default:
 		result = map[string]any{"status": "error", "error": "unknownCmd"}

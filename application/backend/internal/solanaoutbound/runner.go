@@ -1,6 +1,7 @@
 package solanaoutbound
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/applog"
 	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
+	"github.com/devforth/fiatless/application/backend/internal/dbclock"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
@@ -199,6 +201,7 @@ func (w *Worker) dryRun(ctx context.Context, execution Execution, request Signin
 	if err != nil {
 		return false, errors.Join(err, w.release(ctx, execution.Lease, "signing_failed"))
 	}
+	seen, clockErr := dbclock.Wall(w.store.db.WithContext(ctx))
 	failure, err := w.node.Simulate(ctx, wire)
 	if errors.Is(err, errNoDryRun) {
 		applog.L().Warn("the Solana node will not run the dry run; the payout goes to the send unchecked", "error", err)
@@ -218,8 +221,9 @@ func (w *Worker) dryRun(ctx context.Context, execution Execution, request Signin
 	}
 	switch judgeDryRun(failure, tokenTransfer) {
 	case dryRunPasses:
-		if err := treasurycustody.RecordTransferRefusal(ctx, w.store.db, execution.Lease.BlockchainID,
-			execution.Lease.ChainAssetID, false); err != nil {
+		_, err := treasurycustody.LiftTransferRefusal(ctx, w.store.db, execution.Lease.BlockchainID,
+			execution.Lease.ChainAssetID, seen)
+		if err := cmp.Or(clockErr, err); err != nil {
 			applog.L().Warn("the Solana asset's cleared refusal was not recorded; payouts continue", "error", err)
 		}
 		return true, nil

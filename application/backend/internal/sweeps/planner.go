@@ -478,7 +478,7 @@ func (p *Planner) treasuryRefuses(
 	case err != nil:
 		return false, err
 	case refused && !recorded:
-		return true, treasurycustody.RecordTransferRefusal(ctx, p.db, network.ID, asset.ID, true)
+		return true, treasurycustody.RecordTransferRefusal(ctx, p.db, network.ID, asset.ID)
 	case !refused && recorded:
 		lifted, err := treasurycustody.LiftTransferRefusal(ctx, p.db, network.ID, asset.ID, *asset.RefusedAt)
 		if lifted {

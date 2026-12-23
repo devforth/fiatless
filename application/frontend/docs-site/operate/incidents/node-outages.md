@@ -77,9 +77,19 @@ Point the host at resolvers you control ([Your own resolvers](../connect/nodes.m
 
 - **The database's disk.** PostgreSQL refuses writes once its disk is full: every lane that writes fails, on every
   network at once, [LaneFailingEveryCycle](../alerts/lanes.md#lanefailingeverycycle) pages and `/readyz` turns
-  `degraded`. Grow the volume or free space; each lane retries by itself. Each network keeps its blocks only for a
-  window ([What it keeps of each chain](../connect/database.md#blocks-it-keeps)); watch the disk before it fills.
+  `degraded`. Grow the volume or free space; each lane retries by itself, unless the disk stayed full for longer than
+  [the node keeps its blocks](#full-disk-past-retention). Each network keeps its blocks only for a window
+  ([What it keeps of each chain](../connect/database.md#blocks-it-keeps)); watch the disk before it fills.
 - **The node's disk.** A node that runs out of disk stops following its chain. The scanner stalls
   ([ScannerStreamStalled](../alerts/scanners.md#scannerstreamstalled)) or, on a node that keeps serving its last head,
   sees nothing wrong: when payouts stop landing ([PayoutNotOnChain](../alerts/payouts.md#payoutnotonchain)), compare
   the checkpoint's `observed_position` with a public explorer.
+
+### Rare cases {#full-disk-rare-cases}
+
+#### The database's disk stayed full for longer than the node keeps its blocks {#full-disk-past-retention}
+
+A scanner that cannot write stays on its block, and an EVM node keeps a block's receipts and state only for a while.
+Once the disk has room, that network does not catch up by itself: its scanner waits as
+`evm_node_history_unavailable` or `evm_node_state_unavailable`, and its payouts and sweeps wait with it. The way out is
+that of [a gap longer than the node keeps](#gap-past-retention), which names the other chains' waits too.

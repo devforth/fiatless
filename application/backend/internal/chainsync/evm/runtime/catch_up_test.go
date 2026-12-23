@@ -296,6 +296,53 @@ func TestARunCutBesideAStepCommittedDuringItNamesNothing(t *testing.T) {
 	}
 }
 
+// A cut run's name lands only on a checkpoint left as the cut found it. It overwrote the reorg fence's name, and the
+// reason a wedged network's block is gone from its node, which fiatless reanchor then refused; it also landed on the
+// lease another replica had claimed since.
+func TestACutRunKeepsTheNameAndTheLeaseItFinds(t *testing.T) {
+	slow := func(network *evmruntime.Network, config *evmruntime.Config) {
+		config.Schedule.ScannerDrainTimeout = time.Second
+		network.Node = &slowBlockNode{blockLogNode: network.Node.(*blockLogNode), slow: 34, cost: 2 * time.Second}
+	}
+	for _, held := range []string{"reorg_projection_pending", "decode_failed", chainevm.NodeStateUnavailable,
+		chainevm.NodeHistoryUnavailable, chainevm.NodeResponseTooLarge} {
+		t.Run(held, func(t *testing.T) {
+			bundle, _, blockchainID, db := provisionCatchUpRuntime(t, slow)
+			testutil.MustExec(t, db, `UPDATE chain_sync_checkpoints SET last_error = ?, scanner_stale = true
+				WHERE blockchain_id = ?`, held, blockchainID)
+			if err := runLiveTask(liveTaskOf(t, bundle, blockchainID)); !errors.Is(err, scan.ErrStepInterrupted) {
+				t.Fatalf("a block slower than its run: %v", err)
+			}
+			if got := loadRuntimeCheckpoint(t, db, blockchainID).LastError; got == nil || *got != held {
+				t.Fatalf("last_error %v after a cut run, want %s kept", got, held)
+			}
+		})
+	}
+	t.Run("a replica holding the checkpoint", func(t *testing.T) {
+		bundle, _, blockchainID, db := provisionCatchUpRuntime(t, slow)
+		testutil.ReplicaClaimsReturnedLease(t, db)
+		if err := runLiveTask(liveTaskOf(t, bundle, blockchainID)); !errors.Is(err, scan.ErrStepInterrupted) {
+			t.Fatalf("a block slower than its run: %v", err)
+		}
+		checkpoint := loadRuntimeCheckpoint(t, db, blockchainID)
+		if checkpoint.LeaseOwner == nil || *checkpoint.LeaseOwner != "replica-b" || checkpoint.LastError != nil {
+			t.Fatalf("lease owner %v and last_error %v, want replica-b's checkpoint left alone",
+				checkpoint.LeaseOwner, checkpoint.LastError)
+		}
+	})
+	t.Run("the lane's own name", func(t *testing.T) {
+		bundle, _, blockchainID, db := provisionCatchUpRuntime(t, slow)
+		testutil.MustExec(t, db, `UPDATE chain_sync_checkpoints SET last_error = ?, scanner_stale = true
+			WHERE blockchain_id = ?`, chainevm.NodeTraceFailed, blockchainID)
+		if err := runLiveTask(liveTaskOf(t, bundle, blockchainID)); !errors.Is(err, scan.ErrStepInterrupted) {
+			t.Fatalf("a block slower than its run: %v", err)
+		}
+		if got := loadRuntimeCheckpoint(t, db, blockchainID).LastError; got == nil || *got != chainevm.NodeSlowerThanRun {
+			t.Fatalf("last_error %v after a cut run, want the trace's name replaced by %s", got, chainevm.NodeSlowerThanRun)
+		}
+	})
+}
+
 // A run a shutdown cut is not a slow node: nothing is named, and its error claims no budget.
 func TestARunCutByAShutdownNamesNothing(t *testing.T) {
 	bundle, _, blockchainID, db := provisionCatchUpRuntime(t, func(network *evmruntime.Network, _ *evmruntime.Config) {

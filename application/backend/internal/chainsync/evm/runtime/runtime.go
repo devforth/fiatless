@@ -429,21 +429,8 @@ func (b *Bundle) EnqueueExistingWallets(
 	return b.activation.EnqueueExistingWallets(ctx, b.db, b.networkIDs, limit)
 }
 
-// Named on the checkpoint, where readiness reads node waits, unless a step committed during the run (an elapsed time,
-// so no clock is compared); the next committed step clears it.
-func (b *Bundle) nameCutRun(ctx context.Context, blockchainID uuid.UUID, run time.Duration, reason string) error {
-	write, cancel := context.WithTimeout(context.WithoutCancel(ctx), b.schedule.ScannerCleanupTimeout)
-	defer cancel()
-	if err := b.db.WithContext(write).Exec(`
-		UPDATE chain_sync_checkpoints SET last_error = ?, updated_at = CURRENT_TIMESTAMP
-		 WHERE blockchain_id = ? AND stream = ? AND halted_at IS NULL AND last_error IS DISTINCT FROM ?
-		   AND (last_successful_scan_at IS NULL OR
-		        last_successful_scan_at < CURRENT_TIMESTAMP - ? * INTERVAL '1 microsecond')`,
-		reason, blockchainID, chainevm.Stream, reason, run.Microseconds()).Error; err != nil {
-		return fmt.Errorf("name the slow node on the checkpoint: %w", err)
-	}
-	return nil
-}
+// The waits a cut run names on the checkpoint, each of which the next cut may replace with the other.
+var cutRunNames = []string{chainevm.NodeTraceFailed, chainevm.NodeSlowerThanRun}
 
 // The status spelled out, so even a generic plan reads uq_chain_blocks_canonical_position. Bounds from scalar
 // subqueries, never a joined checkpoint: those PostgreSQL prices at a ninth of the network's blocks and scans
@@ -539,7 +526,8 @@ func (b *Bundle) Tasks() []tasks.Task {
 						"inside the live scanner's %s run, and is asked again %s (see "+
 						"https://devforth.github.io/fiatless/operate/connect/evm-nodes#untraceable-block): %w",
 						network.chainID, b.schedule.ScannerDrainTimeout, again, err),
-						b.nameCutRun(ctx, network.id, time.Since(started), chainevm.NodeTraceFailed))
+						scan.NameCutRun(ctx, b.db, network.id, chainevm.Stream, chainevm.NodeTraceFailed, cutRunNames,
+							time.Since(started)))
 				}
 				if outOfTime {
 					pace := ""
@@ -550,7 +538,8 @@ func (b *Bundle) Tasks() []tasks.Task {
 						"eip155:%d: its node must answer a block, its receipts and its trace together well inside "+
 						"that%s (see https://devforth.github.io/fiatless/operate/connect/evm-nodes#waiting-on-the-node): %w",
 						b.schedule.ScannerDrainTimeout, network.chainID, pace, err),
-						b.nameCutRun(ctx, network.id, time.Since(started), chainevm.NodeSlowerThanRun))
+						scan.NameCutRun(ctx, b.db, network.id, chainevm.Stream, chainevm.NodeSlowerThanRun, cutRunNames,
+							time.Since(started)))
 				}
 				return err
 			},

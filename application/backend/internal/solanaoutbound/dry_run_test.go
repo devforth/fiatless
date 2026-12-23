@@ -129,6 +129,35 @@ func TestTheNodesDryRunDecidesEverySolanaPayoutBeforeItIsSigned(t *testing.T) {
 	}
 }
 
+// A passing dry run lifts a refusal recorded before it, never one another worker recorded while it ran.
+func TestAPassingSolanaDryRunLiftsOnlyARefusalRecordedBeforeIt(t *testing.T) {
+	for _, during := range []bool{false, true} {
+		t.Run(fmt.Sprintf("recorded during it %t", during), func(t *testing.T) {
+			f := newFixture(t)
+			refuse := func() {
+				if err := treasurycustody.RecordTransferRefusal(context.Background(), f.db, f.blockchainID,
+					f.assetID); err != nil {
+					t.Error(err)
+				}
+			}
+			refuse()
+			node := &treasuryNode{treasury: fundedTreasury}
+			if during {
+				node.meanwhile = refuse
+			}
+			var cycleErr error
+			f.asRuntime(t, node, func(_ *Store, worker *Worker) { cycleErr = worker.ProcessNext(context.Background()) })
+			if got := f.dryRunOutcome(t, f.withdrawalID, node); got != "broadcast/1/-/1/1" || len(node.dryRuns) != 1 {
+				t.Fatalf("premise: payout %s after %d dry run(s) (the cycle answered %v), want sent after one", got,
+					len(node.dryRuns), cycleErr)
+			}
+			if f.refused(t, f.assetID) != during {
+				t.Fatalf("asset marked refused %t after a passing dry run, want %t", !during, during)
+			}
+		})
+	}
+}
+
 // What Home's "Ready to pay out" shows for the asset, read as the runtime role.
 func (f *fixture) payableOf(t *testing.T, assetID uuid.UUID) string {
 	t.Helper()

@@ -35,6 +35,8 @@ type dryRunNode struct {
 	// Another connection, which at each dry run reads whether the bytes, their coins and their holds had committed.
 	reader *gorm.DB
 	unheld int
+	// What another worker does while the node runs the bytes.
+	meanwhile func()
 }
 
 func (n *dryRunNode) TestMempoolAccept(ctx context.Context, wire []byte) (string, error) {
@@ -55,6 +57,9 @@ func (n *dryRunNode) TestMempoolAccept(ctx context.Context, wire []byte) (string
 			wire).Row().Scan(&held); err != nil || !held {
 			n.unheld++
 		}
+	}
+	if n.meanwhile != nil {
+		n.meanwhile()
 	}
 	return n.reason, n.err
 }
@@ -150,6 +155,35 @@ func TestTheNodesDryRunDecidesEveryBitcoinSendOfCommittedBytes(t *testing.T) {
 				SELECT (next_attempt_at > clock_timestamp() + interval '5 minutes')::text
 				  FROM withdrawals WHERE id = ?`, f.withdrawalID) != "true" {
 				t.Fatal("a payout the node takes only later is due again before a block")
+			}
+		})
+	}
+}
+
+// A passing dry run lifts a refusal recorded before it, never one another worker recorded while it ran.
+func TestAPassingBitcoinDryRunLiftsOnlyARefusalRecordedBeforeIt(t *testing.T) {
+	t.Parallel()
+	for _, during := range []bool{false, true} {
+		t.Run(fmt.Sprintf("recorded during it %t", during), func(t *testing.T) {
+			f := newOutboundFixture(t)
+			f.fund(t, nonPalindromicTxID, 0, 900_000)
+			refuse := func() {
+				if err := treasurycustody.RecordTransferRefusal(context.Background(), f.db, f.blockchainID,
+					f.assetID); err != nil {
+					t.Error(err)
+				}
+			}
+			refuse()
+			node := &dryRunNode{}
+			if during {
+				node.meanwhile = refuse
+			}
+			f.asRuntime(t, node, &stubFees{rate: 10}, func(worker *Worker) { f.cycles(t, worker, 1) })
+			if got := f.outcome(t); got != "broadcast/1/-/-/2/1/1" || len(node.dryRuns) != 1 {
+				t.Fatalf("premise: payout %s after %d dry run(s), want sent after one", got, len(node.dryRuns))
+			}
+			if f.refused(t) != during {
+				t.Fatalf("asset marked refused %t after a passing dry run, want %t", f.refused(t), during)
 			}
 		})
 	}

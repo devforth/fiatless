@@ -167,9 +167,9 @@ pages name is one this build exports.
 | Lane run time | `max by (task) (fiatless_task_running_seconds)` | A sawtooth is normal; a ramp that never resets is a wedged run. |
 | Lane progress | `max by (lane, network_id) (fiatless_lane_stalled_seconds)` | Absent while a lane owes nothing; a sawtooth is a lane finishing its work, a ramp is one finishing none. |
 | Readiness | `min by (instance) (fiatless_ready)` | 1 for every replica `/readyz` calls ready. |
-| Scanner freshness | `max by (network_id, stream) (fiatless_chain_sync_checkpoint_age_seconds)` | Seconds since each stream last completed a step against its node; a sawtooth under the poll interval is healthy, on a chain with no new blocks too. |
+| Scanner freshness | `max by (network_id, stream) (fiatless_chain_sync_checkpoint_age_seconds)` | Seconds since each stream last completed a step against its node; a sawtooth under the poll interval is healthy, on a chain with no new blocks too. A ramp is how far behind a stuck stream is. |
 | Scanner progress | `max by (network_id, stream) (fiatless_chain_sync_checkpoint_position)` | Should rise monotonically; flat means stalled. |
-| Scanner lag | `max by (network_id, stream) (fiatless_chain_sync_lag_blocks)` and `max by (network_id, stream) (fiatless_chain_sync_lag_seconds)` | Blocks behind the node's head, and the age of the newest block scanned while behind; 0 at the head. |
+| Scanner lag | `max by (network_id, stream) (fiatless_chain_sync_lag_blocks)` and `max by (network_id, stream) (fiatless_chain_sync_lag_seconds)` | Blocks behind the node's head, and the age of the newest block scanned while behind; 0 at the head. The blocks stand still while the node's head cannot be read: for a stuck stream read Scanner freshness. |
 | Halted scanners | `fiatless_chain_sync_checkpoints_halted` | Any non-zero value is human work. |
 | Recovery hold | `fiatless_recovery_hold_open` | 1 while a point-in-time recovery holds payouts, sweeps and new addresses; human work. |
 | Treasury binding | `fiatless_treasury_binding_halted` | 1 per network whose seed derives another treasury than the bound one; human work ([TreasuryBindingHalted](recovery.md#treasurybindinghalted)). |

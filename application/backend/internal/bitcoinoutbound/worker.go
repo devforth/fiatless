@@ -1,6 +1,7 @@
 package bitcoinoutbound
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
 	"github.com/devforth/fiatless/application/backend/internal/blockchains/bitcoin/txsize"
 	chainbitcoin "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
+	"github.com/devforth/fiatless/application/backend/internal/dbclock"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
@@ -340,6 +342,7 @@ const dryRunTimeout = 20 * time.Second
 func (w *Worker) dryRun(ctx context.Context, lease Lease, reservationID uuid.UUID, wire []byte) error {
 	checked, cancel := context.WithTimeout(ctx, dryRunTimeout)
 	defer cancel()
+	seen, clockErr := dbclock.Wall(w.store.db.WithContext(ctx))
 	reason, err := w.node.TestMempoolAccept(checked, wire)
 	var refusal *chainbitcoin.RPCError
 	switch {
@@ -355,8 +358,8 @@ func (w *Worker) dryRun(ctx context.Context, lease Lease, reservationID uuid.UUI
 		return notNow{code: sweepNodeNotReady, reason: err}
 	case reason == "" || slices.ContainsFunc(heldReasons, func(held string) bool { return strings.Contains(reason, held) }):
 		// A version the node would take clears its asset's refusal.
-		if err := treasurycustody.RecordTransferRefusal(
-			ctx, w.store.db, lease.BlockchainID, lease.ChainAssetID, false); err != nil {
+		_, err := treasurycustody.LiftTransferRefusal(ctx, w.store.db, lease.BlockchainID, lease.ChainAssetID, seen)
+		if err := cmp.Or(clockErr, err); err != nil {
 			applog.L().Warn("the Bitcoin payout's cleared refusal was not recorded; payouts continue", "error", err)
 		}
 		return nil
@@ -382,7 +385,7 @@ func (w *Worker) refused(ctx context.Context, lease Lease, answer string) error 
 	applog.L().Warn("the Bitcoin node refuses a payout's signed bytes; it keeps its coins and spends an attempt",
 		"withdrawal_id", lease.WithdrawalID, "network_id", lease.BlockchainID, "answer", answer)
 	if err := treasurycustody.RecordTransferRefusal(
-		ctx, w.store.db, lease.BlockchainID, lease.ChainAssetID, true); err != nil {
+		ctx, w.store.db, lease.BlockchainID, lease.ChainAssetID); err != nil {
 		applog.L().Warn("the Bitcoin asset's refusal was not recorded; the payout still waits", "error", err)
 	}
 	return nodeRefused(answer)

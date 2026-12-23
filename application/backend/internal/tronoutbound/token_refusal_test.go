@@ -162,6 +162,48 @@ func TestAPayoutToADestinationTheTokenRefusesFailsUnsignedAndKeepsPayable(t *tes
 	}
 }
 
+// The treasury's transfer that passes, in the payout itself or after its destination's was refused, lifts a refusal
+// recorded before the payout was simulated, never one another worker recorded since at a newer head.
+func TestAPassingTronTransferLiftsOnlyARefusalRecordedBeforeIt(t *testing.T) {
+	t.Parallel()
+	for _, refusesDestination := range []bool{false, true} {
+		for _, during := range []bool{false, true} {
+			t.Run(fmt.Sprintf("destination refused %t, recorded during it %t", refusesDestination, during), func(t *testing.T) {
+				f := newAdoptionFixture(t)
+				token, destination := f.refusalFixture(t)
+				refuse := func() {
+					if err := treasurycustody.RecordTransferRefusal(context.Background(), f.db, f.blockchainID,
+						token.assetID); err != nil {
+						t.Error(err)
+					}
+				}
+				refuse()
+				node := &treasuryNode{trx: plentySun, tokens: plentySun, simulate: func(recipient string) error {
+					if during {
+						refuse()
+					}
+					if refusesDestination && recipient == destination {
+						return errTokenRevert
+					}
+					return nil
+				}}
+				f.runShipped(t, node, 1)
+				want := "broadcast/-/1"
+				if refusesDestination {
+					want = "failed/" + treasurycustody.TokenRefusesTransfer + "/1"
+				}
+				if got := f.text(t, refusedPayout, token.withdrawalID); !strings.HasPrefix(got, want+"/") {
+					t.Fatalf("premise: the payout is %s, want %s", got, want)
+				}
+				if got := f.scalar(t, `SELECT count(*) FROM treasury_transfer_refusals WHERE chain_asset_id = ?`,
+					token.assetID); (got == 1) != during {
+					t.Fatalf("%d refusal(s) stand after the treasury's transfer passed, want one kept: %t", got, during)
+				}
+			})
+		}
+	}
+}
+
 // The gate's reading predates a spend from the treasury: the head refuses the amount while the treasury's own transfer
 // passes. The treasury is short, the destination is not refused, so the payout waits refunded and pays once funded.
 func TestATRC20PayoutTheTreasuryNoLongerFundsAtTheHeadWaitsWithoutSpendingAnAttempt(t *testing.T) {

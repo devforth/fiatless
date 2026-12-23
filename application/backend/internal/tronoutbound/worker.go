@@ -1,10 +1,12 @@
 package tronoutbound
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/dbclock"
 	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
@@ -349,6 +351,7 @@ func (w *Worker) simulateTokenTransfer(
 		}
 		return false, nil
 	}
+	seen, clockErr := dbclock.Wall(w.store.db.WithContext(ctx))
 	energy, refused := w.node.SimulateTRC20Transfer(ctx, execution.SourceAddress, *execution.ContractAddress, data)
 	if errors.Is(refused, ErrTransferRefused) {
 		if waits, err := short(); waits {
@@ -358,8 +361,9 @@ func (w *Worker) simulateTokenTransfer(
 		energy, refused = w.node.SimulateTRC20Transfer(ctx, execution.SourceAddress, *execution.ContractAddress, data)
 	}
 	if refused == nil {
-		if err := treasurycustody.RecordTransferRefusal(ctx, w.store.db, execution.Lease.BlockchainID,
-			execution.Lease.ChainAssetID, false); err != nil {
+		_, err := treasurycustody.LiftTransferRefusal(ctx, w.store.db, execution.Lease.BlockchainID,
+			execution.Lease.ChainAssetID, seen)
+		if err := cmp.Or(clockErr, err); err != nil {
 			applog.L().Warn("the Tron token's cleared refusal was not recorded; payouts continue", "error", err)
 		}
 		return energy, true, nil
@@ -383,8 +387,8 @@ func (w *Worker) simulateTokenTransfer(
 		}
 	}
 	code, message, err := treasurycustody.TokenRefusal(ctx, w.store.db, execution.Lease.BlockchainID,
-		execution.Lease.ChainAssetID, probe != nil)
-	return Energy{}, false, errors.Join(err, w.store.FailUnsignedClaim(ctx, execution.Lease, code, message))
+		execution.Lease.ChainAssetID, probe != nil, seen)
+	return Energy{}, false, errors.Join(clockErr, err, w.store.FailUnsignedClaim(ctx, execution.Lease, code, message))
 }
 
 // At once: recovery requeues an unsigned claim only once its lease has expired.

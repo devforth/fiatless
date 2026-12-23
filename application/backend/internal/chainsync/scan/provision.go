@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 
 	"github.com/google/uuid"
@@ -388,12 +389,11 @@ func (p preparedProvision) persist(tx *gorm.DB) (Result, error) {
 
 // Under admission's network lock: an admission committed first is read here, a later one adopts this checkpoint.
 func lockProvisionAllowlist(tx *gorm.DB, identity provisionIdentity) (int64, error) {
-	if err := tx.Exec(`SELECT 1 FROM blockchains WHERE id = ? FOR NO KEY UPDATE`, identity.blockchainID).Error; err != nil {
+	if _, err := provisioning.LockAdmissionNetwork(tx, identity.blockchainID); err != nil {
 		return 0, fmt.Errorf("lock the network against admission: %w", err)
 	}
-	var newest int64
-	if err := tx.Raw(`SELECT COALESCE(max(revision), 0) FROM asset_allowlist_revisions WHERE blockchain_id = ?`,
-		identity.blockchainID).Scan(&newest).Error; err != nil {
+	newest, err := provisioning.NewestAllowlistRevision(tx, identity.blockchainID)
+	if err != nil {
 		return 0, fmt.Errorf("read the newest allowlist revision: %w", err)
 	}
 	if newest < identity.allowlistRevision {

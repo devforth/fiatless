@@ -102,15 +102,16 @@ const (
 )
 
 // Names the failure; treasuryRefused when the treasury's transfer to itself reverted too, which payable then reads.
+// One that passed lifts the refusal instead, by LiftTransferRefusal's seen.
 func TokenRefusal(
-	ctx context.Context, db *gorm.DB, blockchainID, assetID uuid.UUID, treasuryRefused bool,
+	ctx context.Context, db *gorm.DB, blockchainID, assetID uuid.UUID, treasuryRefused bool, seen time.Time,
 ) (code, message string, err error) {
-	code, message = TokenRefusesTransfer, "the token refuses this transfer, though the treasury may send"
 	if treasuryRefused {
-		code, message = TokenRefusesTreasury,
-			"the token refuses every transfer from the treasury, as under its issuer's freeze or pause"
+		return TokenRefusesTreasury, "the token refuses every transfer from the treasury, as under its issuer's freeze or pause",
+			RecordTransferRefusal(ctx, db, blockchainID, assetID)
 	}
-	return code, message, RecordTransferRefusal(ctx, db, blockchainID, assetID, treasuryRefused)
+	_, err = LiftTransferRefusal(ctx, db, blockchainID, assetID, seen)
+	return TokenRefusesTransfer, "the token refuses this transfer, though the treasury may send", err
 }
 
 // How a payout the node's own dry run refuses fails, before signing (Solana, XRPL, Bitcoin).
@@ -125,25 +126,24 @@ func NodeRefusal(
 ) (code, message string, err error) {
 	applog.L().Warn("the node refuses a payout; it fails unsigned",
 		"withdrawal_id", withdrawalID, "network_id", blockchainID, "asset_id", assetID, "answer", answer)
-	return NodeRefusesTransfer, NodeRefusesTransferMessage, RecordTransferRefusal(ctx, db, blockchainID, assetID, true)
+	return NodeRefusesTransfer, NodeRefusesTransferMessage, RecordTransferRefusal(ctx, db, blockchainID, assetID)
 }
 
 // A token refusing the treasury's own transfer (its issuer's freeze or pause) pays nothing; a passing simulation clears it.
 // A refusal seen again moves refused_at forward, so a sweep probe at a block from before it cannot lift the row.
-func RecordTransferRefusal(ctx context.Context, db *gorm.DB, blockchainID, assetID uuid.UUID, refused bool) error {
-	statement := `DELETE FROM treasury_transfer_refusals WHERE blockchain_id = ? AND chain_asset_id = ?`
-	if refused {
-		statement = `INSERT INTO treasury_transfer_refusals (blockchain_id, chain_asset_id) VALUES (?, ?)
-			ON CONFLICT (blockchain_id, chain_asset_id) DO UPDATE
-			   SET refused_at = GREATEST(treasury_transfer_refusals.refused_at, EXCLUDED.refused_at)`
-	}
-	if err := db.WithContext(ctx).Exec(statement, blockchainID, assetID).Error; err != nil {
-		return fmt.Errorf("record whether the asset's transfers are refused: %w", err)
+func RecordTransferRefusal(ctx context.Context, db *gorm.DB, blockchainID, assetID uuid.UUID) error {
+	if err := db.WithContext(ctx).Exec(`
+		INSERT INTO treasury_transfer_refusals (blockchain_id, chain_asset_id) VALUES (?, ?)
+		ON CONFLICT (blockchain_id, chain_asset_id) DO UPDATE
+		   SET refused_at = GREATEST(treasury_transfer_refusals.refused_at, EXCLUDED.refused_at)`,
+		blockchainID, assetID).Error; err != nil {
+		return fmt.Errorf("record that the asset's transfers are refused: %w", err)
 	}
 	return nil
 }
 
-// Lifts the refusal only if it was recorded no later than seen, so one recorded since stands; whether it did.
+// The one way a refusal goes: only if it was recorded no later than seen, the database's clock from before the evidence
+// that lifts it was read, so one recorded since stands; whether it did.
 func LiftTransferRefusal(ctx context.Context, db *gorm.DB, blockchainID, assetID uuid.UUID, seen time.Time) (bool, error) {
 	result := db.WithContext(ctx).Exec(`
 		DELETE FROM treasury_transfer_refusals

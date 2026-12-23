@@ -167,6 +167,36 @@ func TestAnAssetTheNodeRefusedIsPayableAgainOnceAPayoutOfItPasses(t *testing.T) 
 	}
 }
 
+// A passing dry run lifts a refusal recorded before it, never one another worker recorded while it ran.
+func TestAPassingXRPLDryRunLiftsOnlyARefusalRecordedBeforeIt(t *testing.T) {
+	t.Parallel()
+	for _, during := range []bool{false, true} {
+		t.Run(fmt.Sprintf("recorded during it %t", during), func(t *testing.T) {
+			f := newFixture(t)
+			refuse := func() {
+				if err := treasurycustody.RecordTransferRefusal(context.Background(), f.db, f.blockchainID,
+					f.assetID); err != nil {
+					t.Error(err)
+				}
+			}
+			refuse()
+			fake, node := startPagedRippled(t)
+			fake.simulateResult = "tesSUCCESS"
+			if during {
+				fake.meanwhile = refuse
+			}
+			if err := f.runOnce(t, node); err != nil || fake.sent() != 1 || len(fake.simulated) != 1 {
+				t.Fatalf("premise: %d submit(s) after %d dry run(s), the cycle answered %v; want one of each",
+					fake.sent(), len(fake.simulated), err)
+			}
+			if refused := f.scalar(t, `SELECT EXISTS (SELECT 1 FROM treasury_transfer_refusals
+				 WHERE blockchain_id = ? AND chain_asset_id = ?)::text`, f.blockchainID, f.assetID); refused != fmt.Sprint(during) {
+				t.Fatalf("XRP marked refused %s after a passing dry run, want %t", refused, during)
+			}
+		})
+	}
+}
+
 // The node runs the payment the lane signs, less what a dry run must leave to the node.
 func TestTheNodeRunsThePaymentTheLaneSigns(t *testing.T) {
 	t.Parallel()

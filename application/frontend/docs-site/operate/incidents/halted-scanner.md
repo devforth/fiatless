@@ -63,7 +63,7 @@ wall at best, and past a real inconsistency at worst. Work out which happened:
 | `halt_reason` | What to establish before clearing |
 |---|---|
 | head validation failure | The node is healthy and serving the right network — check `chain_runtime_identities` against what the node reports. A node that switched networks must be replaced, not cleared past. |
-| reorg deeper than policy | Which blocks were reorged out, and whether any `chain_transactions` on the orphaned branch were already credited. Reconcile those before clearing. On Solana a node pruned, or restarted from a snapshot, past the scanner does not halt it: the scanner waits on it as `solana_node_history_unavailable` ([ScannerBehindHead](../alerts/scanners.md#scannerbehindhead)). |
+| reorg deeper than the depth (`reorg_depth_exceeded`) | Which blocks were reorged out, and whether any `chain_transactions` on the orphaned branch were already credited. Reconcile those before clearing. A clear alone halts again: raise the confirmation count, then the depth, first ([A reorg deeper than the depth](#reorg-past-depth)). On Solana a node pruned, or restarted from a snapshot, past the scanner does not halt it: the scanner waits on it as `solana_node_history_unavailable` ([ScannerBehindHead](../alerts/scanners.md#scannerbehindhead)). |
 | ingestion conflict | Read `chain_ingest_conflicts` for the disagreeing observations. Two sources disagreeing about one position is a data-integrity question, not a restart question. A reorg that re-includes a transaction in another block is not a conflict: the transaction takes that block's fee and outcome, and the events they decide. A conflict means two observations of the same block disagree, a re-inclusion names another sender or recipient, or a block names a transaction whose inclusion elsewhere still stands. The conflict row stays as the record of that refusal. |
 | lease/ownership error | Confirm no second replica is running with the same owner id. |
 | `node_head_below_checkpoint` | The node's head is further below the checkpoint than any rewind the scanner follows, and the block it names there is not the one this network committed: the node holds another chain, such as a testnet that restarted from its genesis, or it lost this one and is syncing from scratch. Nothing moves on the network, and the halt stays until you clear it. Point the network's node setting at a node that holds this network's chain, or wait until a syncing node's head is past `next_position` again, then clear. The halt drops the stored finalized tag when it is above the node's head, and the tag binds again only at a block the scanner [still keeps](../connect/database.md#blocks-it-keeps): where finality trails the head by more than that (an OP-stack network or Arbitrum at the default `EVM_MAX_REORG_DEPTH`) it never does, and the network's treasury custody reading and deposit balance checks wait for it. There, before you clear, raise `EVM_MAX_REORG_DEPTH` until the blocks kept reach back past finality and recreate the api, then set it back once `chain_sync_checkpoints.finalized_position` is set again; or, on a test network, start it over from its banner instead of clearing. A testnet that restarted cannot continue on its old rows: its old addresses, payments and balances belong to the chain that is gone. Do not clear it: a security_admin starts it over from the red banner on the network's page, which removes the network's rows and keeps its treasury bound ([Start the network over](../security/custody.md#start-the-network-over-with-the-current-seed)). A restart before you decide keeps it halted. |
@@ -89,6 +89,44 @@ The clear and its audit row (`chain_sync_checkpoint.clear_halt`) commit in one
 transaction, so evidence cannot be lost while the effect survives. The
 console's own row (`admin_console.scanners.clear_halt`), written before the
 clear, names you.
+
+### Rare cases {#clear-rare-cases}
+
+#### A reorg deeper than the depth {#reorg-past-depth}
+
+`reorg_depth_exceeded` means the scanner walked back as many blocks as its
+depth setting allows and the node agreed with none of them. After a clear it
+walks the same way and halts again, until the depth reaches past the replaced
+blocks. Count them: compare these with a public explorer, newest first, until
+a hash agrees.
+
+```sql
+SELECT position, block_hash FROM chain_blocks
+ WHERE blockchain_id = '<network id>' AND status = 'canonical'
+ ORDER BY position DESC LIMIT 200;
+```
+
+1. Raise the network's confirmation count above that number
+   ([Changing a depth](../run/confirmation-depths.md#rotate-a-policy)): a
+   network that replaces so many blocks takes back payments confirmed at fewer.
+2. Set the depth to at least that number and below the count, in
+   `BITCOIN_CANONICAL_MAX_REORG_DEPTH` or `EVM_MAX_REORG_DEPTH`, and recreate
+   the api:
+   `docker compose --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api`.
+3. Clear the halt. The scanner takes the replaced blocks back and reads the
+   ones that stand. A payout failed on a proof from the replaced blocks may
+   land after all: watch
+   [FailedPayoutLanded](../alerts/payouts.md#failedpayoutlanded).
+
+A start leaves Bitcoin out while the depth reaches the count, or a count that a
+transaction still waiting was detected under
+([Before anything else](../alerts/index.md#before-anything-else)). A halted
+scanner confirms nothing, so that second refusal does not clear by itself: set
+the depth back, leave the halt and report it.
+
+Tron and Solana take no depth above their defaults (64 and 32), and XRPL has no
+setting. Point such a network at another node and clear. If that node agrees
+with the replaced blocks too, leave the halt and report it.
 
 ## 4. Verify recovery {#verify}
 

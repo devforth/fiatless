@@ -308,7 +308,7 @@ func TestFailureCleanupSurvivesCanceledTaskContext(t *testing.T) {
 	cancel()
 	cause := errors.New("injected task failure")
 
-	err = fixture.scanner.fail(ctx, lease, "injected_failure", cause)
+	err = fixture.scanner.fail(ctx, lease, Heads{}, "injected_failure", cause)
 	if !errors.Is(err, cause) || !errors.Is(err, ErrStepInterrupted) {
 		t.Fatalf("persist canceled-task failure: %v", err)
 	}

@@ -339,12 +339,12 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 		return Result{}, err
 	}
 	if err := validateCheckpoint(lease); err != nil {
-		return Result{}, s.fail(ctx, lease, "invalid_checkpoint", err)
+		return Result{}, s.fail(ctx, lease, Heads{}, "invalid_checkpoint", err)
 	}
 
 	heads, err := s.stepHeads(ctx, lease.NextPosition)
 	if err != nil {
-		return Result{}, s.fail(ctx, lease, "read_heads_failed", err)
+		return Result{}, s.fail(ctx, lease, Heads{}, "read_heads_failed", err)
 	}
 	if err := validateHeads(heads); err != nil {
 		return Result{}, s.halt(ctx, lease, heads, "invalid_node_heads", err)
@@ -357,7 +357,7 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 	if observedPosition < lastPosition {
 		lost, err := s.nodeLostTheChain(ctx, lastPosition, heads.Observed)
 		if err != nil {
-			return Result{}, s.fail(ctx, lease, "node_head_behind_checkpoint", err)
+			return Result{}, s.fail(ctx, lease, heads, "node_head_behind_checkpoint", err)
 		}
 		if lost {
 			return Result{}, s.halt(ctx, lease, heads, NodeHeadBelowCheckpoint, fmt.Errorf("the node's head %d is more "+
@@ -365,7 +365,7 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 				"there: the node holds another chain, such as a testnet that restarted, or has lost this one",
 				heads.Observed.Position, s.config.MaxReorgDepth, lastPosition))
 		}
-		return Result{}, s.fail(ctx, lease, "node_head_behind_checkpoint", errors.New("node observed head is behind the durable checkpoint"))
+		return Result{}, s.fail(ctx, lease, heads, "node_head_behind_checkpoint", errors.New("node observed head is behind the durable checkpoint"))
 	}
 	if observedPosition == lastPosition {
 		if lease.LastBlockHash == nil || heads.Observed.Hash != *lease.LastBlockHash {
@@ -386,7 +386,7 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 		return s.commitSkippedPosition(ctx, lease, heads, position)
 	}
 	if err != nil {
-		return Result{}, s.fail(ctx, lease, readFailureCode(err), err)
+		return Result{}, s.fail(ctx, lease, heads, readFailureCode(err), err)
 	}
 	header := block.header
 	if header.Position != uint64(position) { //nolint:gosec // G115: validateCheckpoint held it above 0
@@ -396,14 +396,14 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 		return s.handleReorg(ctx, lease, heads, header.ParentHash)
 	}
 	if err := s.followsParent(ctx, lease, header); err != nil {
-		return Result{}, s.fail(ctx, lease, readFailureCode(err), err)
+		return Result{}, s.fail(ctx, lease, heads, readFailureCode(err), err)
 	}
 	if header.Position == heads.Observed.Position && header.Hash != heads.Observed.Hash {
 		// An RPC pool answers Heads and Block a block apart: a stale tip, not a fork. Retry.
-		return Result{}, s.fail(ctx, lease, "node_head_hash_mismatch", errors.New("node block hash differs from observed head hash"))
+		return Result{}, s.fail(ctx, lease, heads, "node_head_hash_mismatch", errors.New("node block hash differs from observed head hash"))
 	}
 	if block.decodeErr != nil {
-		return Result{}, s.fail(ctx, lease, "decode_failed", block.decodeErr)
+		return Result{}, s.fail(ctx, lease, heads, "decode_failed", block.decodeErr)
 	}
 
 	blockID := uuid.New()
@@ -415,7 +415,7 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 			decoded, &blockID, &eventTime, s.config.Provider+":block:"+header.Hash,
 		)
 		if canonicalErr != nil {
-			return Result{}, s.fail(ctx, lease, "canonical_mapping_failed", canonicalErr)
+			return Result{}, s.fail(ctx, lease, heads, "canonical_mapping_failed", canonicalErr)
 		}
 		transactions = append(transactions, transaction)
 		rows++
@@ -430,7 +430,7 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 	leased := s.writeLease(rows, 0)
 	writeCtx, cancelWrite, err := s.writeContext(ctx, lease, leased)
 	if err != nil {
-		return Result{}, s.fail(context.WithoutCancel(ctx), lease, "commit_failed", err)
+		return Result{}, s.fail(context.WithoutCancel(ctx), lease, heads, "commit_failed", err)
 	}
 	defer cancelWrite()
 	result, conflict, err := s.commitBlock(writeCtx, lease, heads, header, blockID, transactions)
@@ -451,7 +451,7 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 				"(database load or lock waits, not the node); the next run writes it again under a %s lease: %w",
 				ErrWriteInterrupted, position, leased, s.cutWrite(leased), err)
 		}
-		return Result{}, s.fail(writeCtx, lease, "commit_failed", err)
+		return Result{}, s.fail(writeCtx, lease, heads, "commit_failed", err)
 	}
 	s.cuts.Store(0)
 	return result, nil
@@ -836,11 +836,11 @@ func (s *Scanner[O]) handleReorg(
 ) (Result, error) {
 	// Fence spends before investigating ancestry; only a successful rewind clears it.
 	if err := s.markReorgPending(ctx, lease); err != nil {
-		return Result{}, s.fail(ctx, lease, "reorg_fence_failed", err)
+		return Result{}, s.fail(ctx, lease, heads, "reorg_fence_failed", err)
 	}
 	ancestor, depth, haltReason, err := s.findCommonAncestor(ctx, lease, nodeHashAtTip)
 	if err != nil {
-		return Result{}, s.fail(ctx, lease, "read_reorg_ancestor_failed", err)
+		return Result{}, s.fail(ctx, lease, heads, "read_reorg_ancestor_failed", err)
 	}
 	if haltReason != "" {
 		return Result{Outcome: OutcomeHalted, NextPosition: lease.NextPosition}, s.halt(ctx, lease, heads, haltReason, errors.New(haltReason))
@@ -864,12 +864,12 @@ func (s *Scanner[O]) handleReorg(
 		 WHERE block.blockchain_id = ? AND block.position > ? AND block.position < ? AND block.status = 'canonical'`,
 		s.config.BlockchainID, ancestor.Position, lease.NextPosition).
 		Scan(&orphaned).Error; err != nil {
-		return Result{}, s.fail(ctx, lease, "reorg_rewind_failed", fmt.Errorf("count the events to orphan: %w", err))
+		return Result{}, s.fail(ctx, lease, heads, "reorg_rewind_failed", fmt.Errorf("count the events to orphan: %w", err))
 	}
 	leased := s.writeLease(orphaned.Rows, orphaned.Transactions)
 	writeCtx, cancelWrite, err := s.writeContext(ctx, lease, leased)
 	if err != nil {
-		return Result{}, s.fail(context.WithoutCancel(ctx), lease, "reorg_rewind_failed", err)
+		return Result{}, s.fail(context.WithoutCancel(ctx), lease, heads, "reorg_rewind_failed", err)
 	}
 	defer cancelWrite()
 	// A rewind signals a fatal halt by error, not by outcome.
@@ -881,14 +881,14 @@ func (s *Scanner[O]) handleReorg(
 					"(database load or lock waits, not the node); the next run rewinds again under a %s lease: %w",
 					ErrWriteInterrupted, ancestor.Position, leased, s.cutWrite(leased), err)
 			}
-			return Result{}, s.fail(writeCtx, lease, "reorg_rewind_failed", err)
+			return Result{}, s.fail(writeCtx, lease, heads, "reorg_rewind_failed", err)
 		}
 		var fatal *fatalReorgError
 		// Losing a lock race with a concurrent case resolution is retried by the next step, never a halt.
 		if errors.As(err, &fatal) && !lostLockRace(err) {
 			return Result{Outcome: OutcomeHalted, NextPosition: lease.NextPosition}, s.halt(ctx, lease, heads, fatal.reason, fatal)
 		}
-		return Result{}, s.fail(writeCtx, lease, "reorg_rewind_failed", err)
+		return Result{}, s.fail(writeCtx, lease, heads, "reorg_rewind_failed", err)
 	}
 	s.cuts.Store(0)
 	return Result{Outcome: OutcomeRewound, Position: &ancestor.Position, NextPosition: ancestor.Position + 1, ReorgDepth: depth}, nil
@@ -1153,9 +1153,11 @@ func (s *Scanner[O]) finishNoWork(ctx context.Context, lease models.ChainSyncChe
 	})
 }
 
-// A step cut short by its own context returns the lease but marks nothing: the checkpoint is as
-// the last good step left it. Any other failure marks it stale until the next successful step.
-func (s *Scanner[O]) fail(ctx context.Context, lease models.ChainSyncCheckpoint, code string, cause error) error {
+// Any failure marks the checkpoint stale until the next successful step; a step cut short by its own context does not.
+// Both store the head the step read (zero heads: none), so a wedge shows how far behind it is.
+func (s *Scanner[O]) fail(
+	ctx context.Context, lease models.ChainSyncCheckpoint, heads Heads, code string, cause error,
+) error {
 	cleanupCtx, cancel := s.cleanupContext(ctx)
 	defer cancel()
 	var mark *string
@@ -1165,14 +1167,27 @@ func (s *Scanner[O]) fail(ctx context.Context, lease models.ChainSyncCheckpoint,
 	} else {
 		mark = &code
 	}
+	// Never a head below the stored one, which another node of a pool answers: the checkpoint and the stored safe and
+	// finalized tags sit at or under it.
+	var head *int64
+	var hash *string
+	if observed, err := persistentPosition(heads.Observed.Position); err == nil && heads.Observed.Hash != "" &&
+		lease.ObservedPosition != nil && observed >= *lease.ObservedPosition {
+		head, hash = &observed, &heads.Observed.Hash
+	}
+	// A reorg's fence cleared the lag: only the rewind sets it again.
 	result := s.db.WithContext(cleanupCtx).Exec(`
 		UPDATE chain_sync_checkpoints
 		   SET lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+		       observed_position = COALESCE(?::bigint, observed_position),
+		       observed_hash = COALESCE(?::text, observed_hash),
+		       node_heads_observed_at = CASE WHEN ?::bigint IS NULL THEN node_heads_observed_at ELSE CURRENT_TIMESTAMP END,
+		       scanner_lag = CASE WHEN scanner_lag IS NOT NULL THEN COALESCE(?::bigint - next_position + 1, scanner_lag) END,
 		       scanner_stale = scanner_stale OR ?::text IS NOT NULL,
 		       last_error = COALESCE(?::text, last_error), updated_at = CURRENT_TIMESTAMP
 		 WHERE id = ? AND lease_owner = ? AND lease_acquired_at = ?
 		   AND lease_expires_at > CURRENT_TIMESTAMP
-	`, mark, mark, lease.ID, s.config.Owner, lease.LeaseAcquiredAt)
+	`, head, hash, head, head, mark, mark, lease.ID, s.config.Owner, lease.LeaseAcquiredAt)
 	if result.Error != nil {
 		return errors.Join(outcome, fmt.Errorf("persist the scanner failure: %w", result.Error))
 	}

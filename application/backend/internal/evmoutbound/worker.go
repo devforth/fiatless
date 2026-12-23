@@ -698,7 +698,7 @@ func (w *Worker) failRefusedToken(ctx, cleanupContext context.Context, network N
 		return w.store.DeferPreBroadcast(cleanupContext, execution.Lease, w.retryDelay, wait)
 	}
 	code, message, err := treasurycustody.TokenRefusal(cleanupContext, w.store.db, execution.BlockchainID,
-		execution.ChainAssetID, probe != nil)
+		execution.ChainAssetID, probe != nil, execution.Lease.AcquiredAt)
 	return errors.Join(err, w.store.FailPreBroadcast(cleanupContext, execution.Lease, code, message))
 }
 

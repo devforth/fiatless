@@ -1,6 +1,7 @@
 package evmoutbound
 
 import (
+	"fmt"
 	"math/big"
 	"strings"
 	"testing"
@@ -142,8 +143,8 @@ func TestAPassingEVMPayoutEstimateKeepsARefusalRecordedAfterItsClaim(t *testing.
 	t.Parallel()
 	fixture := seedTokenRefusal(t)
 	refuse := func() {
-		if _, _, err := treasurycustody.TokenRefusal(t.Context(), fixture.db, fixture.blockchainID,
-			fixture.tokenAssetID, true); err != nil {
+		if err := treasurycustody.RecordTransferRefusal(t.Context(), fixture.db, fixture.blockchainID,
+			fixture.tokenAssetID); err != nil {
 			t.Error(err)
 		}
 	}
@@ -192,6 +193,42 @@ func TestAnEVMPayoutToADestinationTheTokenRefusesFailsAtOnceAndKeepsPayable(t *t
 	askedAtTheHead(t, node, 2)
 	if got := tokenPayable(t, fixture); got != "100" {
 		t.Fatalf("payable = %s, want the treasury's 100: the token refused the destination, not the treasury", got)
+	}
+}
+
+// The destination refused and the treasury's own transfer passing lifts a refusal recorded before the payout's claim,
+// never one another worker recorded since at a newer head.
+func TestADestinationsRefusalKeepsTheTreasurysRecordedAfterTheClaim(t *testing.T) {
+	t.Parallel()
+	for _, during := range []bool{false, true} {
+		t.Run(fmt.Sprintf("recorded after the claim %t", during), func(t *testing.T) {
+			fixture := seedTokenRefusal(t)
+			refuse := func() {
+				if err := treasurycustody.RecordTransferRefusal(t.Context(), fixture.db, fixture.blockchainID,
+					fixture.tokenAssetID); err != nil {
+					t.Error(err)
+				}
+			}
+			refuse()
+			withdrawalID := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "40")
+			node := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000), refuse: func(call ethereum.CallMsg) error {
+				if transferRecipient(call) != common.HexToAddress(storeDestination) {
+					return nil
+				}
+				if during {
+					refuse()
+				}
+				return testutil.RecordedEthCallError(t, usdcBlacklisted)
+			}}
+			asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node},
+				func(worker *Worker) { cycle(t, worker, 1) })
+			if got := failure(t, fixture, withdrawalID); got != "failed/"+treasurycustody.TokenRefusesTransfer+"/1/0" {
+				t.Fatalf("premise: the payout is %s, want failed by its destination's refusal", got)
+			}
+			if got := tokenPayable(t, fixture); (got == "0") != during {
+				t.Fatalf("payable = %s after the treasury's own transfer passed, want 0 kept: %t", got, during)
+			}
+		})
 	}
 }
 

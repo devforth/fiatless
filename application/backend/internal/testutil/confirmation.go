@@ -92,6 +92,23 @@ func CreateConfirmationPolicy(
 	return policy
 }
 
+// NextVersionOfThePolicy moves the head to a next version under the policy's own id, which its key allows, so a read
+// joined by id alone finds two; returns the version.
+func NextVersionOfThePolicy(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, count int64) (version int64) {
+	t.Helper()
+	MustExec(t, db, `
+		INSERT INTO confirmation_policies (id, blockchain_id, version, required_confirmation_count, created_by,
+			change_reason, activated_at)
+		SELECT policy_id, blockchain_id, policy_version + 1, ?, 'operator-console', 'a new count', now()
+		  FROM confirmation_policy_heads WHERE blockchain_id = ?`, count, blockchainID)
+	if err := db.Raw(`
+		UPDATE confirmation_policy_heads SET policy_version = policy_version + 1 WHERE blockchain_id = ?
+		RETURNING policy_version`, blockchainID).Row().Scan(&version); err != nil {
+		t.Fatalf("move the policy head: %v", err)
+	}
+	return version
+}
+
 func NewDetectedCountTransaction(
 	blockchainID, policyID uuid.UUID,
 	version, required int64,

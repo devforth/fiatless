@@ -83,8 +83,12 @@ func AdmitCanonicalAsset(
 	var result AdmissionResult
 	admit := func(tx *gorm.DB) error {
 		// Without the lock a concurrent loser fails on the primary key instead of retrying cleanly.
-		if err := lockAdmissionNetwork(tx, normalized.BlockchainID); err != nil {
-			return err
+		known, err := LockAdmissionNetwork(tx, normalized.BlockchainID)
+		if err != nil {
+			return fmt.Errorf("lock network for admission: %w", err)
+		}
+		if !known {
+			return fmt.Errorf("%w: unknown network %s", ErrInvalidAdmission, normalized.BlockchainID)
 		}
 
 		head, err := liveAllowlistHead(tx, normalized.BlockchainID)
@@ -342,20 +346,12 @@ func admittedDecimals(asset AdmitAsset) *int {
 	return &decimals
 }
 
-// NO KEY UPDATE: serializes admissions without blocking a foreign key check on the network row.
-func lockAdmissionNetwork(tx *gorm.DB, blockchainID uuid.UUID) error {
-	var locked struct {
-		ID uuid.UUID `gorm:"column:id"`
-	}
-	result := tx.Raw(`SELECT id FROM blockchains WHERE id = ? FOR NO KEY UPDATE`, blockchainID).
-		Scan(&locked)
-	if result.Error != nil {
-		return fmt.Errorf("lock network for admission: %w", result.Error)
-	}
-	if result.RowsAffected != 1 || locked.ID != blockchainID {
-		return fmt.Errorf("%w: unknown network %s", ErrInvalidAdmission, blockchainID)
-	}
-	return nil
+// LockAdmissionNetwork is the mutex of admissions and first checkpoints; false for an unknown network. NO KEY UPDATE:
+// a foreign key check on the network row never waits on it.
+func LockAdmissionNetwork(tx *gorm.DB, blockchainID uuid.UUID) (bool, error) {
+	var known bool
+	err := tx.Raw(`SELECT true FROM blockchains WHERE id = ? FOR NO KEY UPDATE`, blockchainID).Scan(&known).Error
+	return known, err
 }
 
 func normalizeAdmission(asset AdmitAsset) (AdmitAsset, error) {

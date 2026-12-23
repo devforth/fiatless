@@ -134,7 +134,7 @@ func TestASweepNeverClearsTheTreasurysRefusal(t *testing.T) {
 	source := f.source(t, 12)
 	sweepID := f.sweep(t, f.db, source, f.tokenAssetID, "100", roomyFee, nil)
 	node := sweepNode(ether("1"), big.NewInt(1_000_000_000))
-	if err := treasurycustody.RecordTransferRefusal(t.Context(), f.db, f.blockchainID, f.tokenAssetID, true); err != nil {
+	if err := treasurycustody.RecordTransferRefusal(t.Context(), f.db, f.blockchainID, f.tokenAssetID); err != nil {
 		t.Fatal(err)
 	}
 	f.asSweeper(t, node, func(worker *Worker) { cycle(t, worker, 1) })
@@ -142,9 +142,7 @@ func TestASweepNeverClearsTheTreasurysRefusal(t *testing.T) {
 		t.Fatalf("a token the treasury cannot send was swept: %s, %d sent", state, len(node.sent))
 	}
 
-	if err := treasurycustody.RecordTransferRefusal(t.Context(), f.db, f.blockchainID, f.tokenAssetID, false); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustExec(t, f.db, `DELETE FROM treasury_transfer_refusals WHERE chain_asset_id = ?`, f.tokenAssetID)
 	// Recorded while the sweep is priced, dated before its claim: the treasury's own lift would take it.
 	node.refuse = func(ethereum.CallMsg) error {
 		testutil.MustExec(t, f.db, `

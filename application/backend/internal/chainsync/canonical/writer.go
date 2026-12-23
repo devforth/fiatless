@@ -388,7 +388,8 @@ type assetSpec struct {
 	Allowed     bool
 }
 
-type policySnapshot struct {
+// PolicySnapshot is a network's active confirmation policy.
+type PolicySnapshot struct {
 	ID                        uuid.UUID
 	Version                   int64
 	RequiredConfirmationCount *int64
@@ -402,9 +403,12 @@ func (w *Writer) writePrepared(ctx context.Context, tx *gorm.DB, batch preparedB
 	if err := validateExactEffects(batch.Transactions, assetSpecs); err != nil {
 		return Result{}, err
 	}
-	policy, err := loadPolicySnapshot(tx, batch.BlockchainID)
+	policy, err := LoadActivePolicy(tx, batch.BlockchainID)
 	if err != nil {
-		return Result{}, err
+		return Result{}, fmt.Errorf("load active confirmation policy: %w", err)
+	}
+	if policy.ID == uuid.Nil {
+		return Result{}, fmt.Errorf("%w: blockchain %s has no active confirmation policy", ErrInvalidBatch, batch.BlockchainID)
 	}
 	if len(batch.Transactions) == 0 {
 		return Result{}, nil
@@ -502,7 +506,7 @@ func insertFresh[T any](tx *gorm.DB, records []T, id func(*T) uuid.UUID, conflic
 
 // New transactions go in together; one already stored is reconciled on its own.
 func (w *Writer) ensureTransactions(
-	tx *gorm.DB, batch preparedBatch, policy policySnapshot, now time.Time, result *Result,
+	tx *gorm.DB, batch preparedBatch, policy PolicySnapshot, now time.Time, result *Result,
 ) ([]models.ChainTransaction, error) {
 	records := make([]models.ChainTransaction, len(batch.Transactions))
 	for index := range batch.Transactions {
@@ -1026,9 +1030,11 @@ func validateExactEffects(transactions []Transaction, specs map[uuid.UUID]assetS
 	return nil
 }
 
-func loadPolicySnapshot(tx *gorm.DB, blockchainID uuid.UUID) (policySnapshot, error) {
-	var snapshot policySnapshot
-	result := tx.Raw(`
+// LoadActivePolicy reads the policy the network's head names, or one with no ID when it names none. Both rows stay
+// locked FOR SHARE until tx ends, so a policy change waits for its reader.
+func LoadActivePolicy(tx *gorm.DB, blockchainID uuid.UUID) (PolicySnapshot, error) {
+	var snapshot PolicySnapshot
+	err := tx.Raw(`
 		SELECT policy.id,
 		       policy.version,
 		       policy.required_confirmation_count
@@ -1039,18 +1045,12 @@ func loadPolicySnapshot(tx *gorm.DB, blockchainID uuid.UUID) (policySnapshot, er
 		   AND policy.blockchain_id = head.blockchain_id
 		 WHERE head.blockchain_id = ?
 		 FOR SHARE OF head, policy
-	`, blockchainID).Scan(&snapshot)
-	if result.Error != nil {
-		return policySnapshot{}, fmt.Errorf("load active confirmation policy: %w", result.Error)
-	}
-	if result.RowsAffected != 1 || snapshot.ID == uuid.Nil {
-		return policySnapshot{}, fmt.Errorf("%w: blockchain %s has no active confirmation policy", ErrInvalidBatch, blockchainID)
-	}
-	return snapshot, nil
+	`, blockchainID).Scan(&snapshot).Error
+	return snapshot, err
 }
 
 func newTransactionRecord(
-	batch preparedBatch, policy policySnapshot, incoming *Transaction, now time.Time,
+	batch preparedBatch, policy PolicySnapshot, incoming *Transaction, now time.Time,
 ) (models.ChainTransaction, error) {
 	position := incoming.Block.Position
 	blockHash := incoming.Block.Hash
@@ -1095,7 +1095,7 @@ func newTransactionRecord(
 func (w *Writer) ensureTransaction(
 	tx *gorm.DB,
 	batch preparedBatch,
-	policy policySnapshot,
+	policy PolicySnapshot,
 	incoming *Transaction,
 	now time.Time,
 ) (models.ChainTransaction, bool, *ContentConflictError, error) {

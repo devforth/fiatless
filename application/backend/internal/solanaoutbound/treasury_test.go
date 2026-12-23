@@ -48,10 +48,15 @@ type treasuryNode struct {
 	dryRun    any
 	dryRunErr error
 	dryRuns   [][]byte
+	// What another worker does while the node runs it.
+	meanwhile func()
 }
 
 func (n *treasuryNode) Simulate(_ context.Context, transaction []byte) (any, error) {
 	n.dryRuns = append(n.dryRuns, transaction)
+	if n.meanwhile != nil {
+		n.meanwhile()
+	}
 	return n.dryRun, n.dryRunErr
 }
 

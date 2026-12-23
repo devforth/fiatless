@@ -1,10 +1,12 @@
 package xrploutbound
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/dbclock"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 	"strings"
@@ -272,22 +274,21 @@ func (w *Worker) checkPayment(ctx context.Context, execution Execution) (bool, e
 		return true, nil
 	}
 	if len(lines) == 2 && lines[0].IssuerNoRipple && lines[1].IssuerNoRipple {
-		return false, errors.Join(w.markRefused(ctx, execution, true), w.store.FailUnsignedClaim(ctx, execution.Lease,
-			RefusalNoRipple, "the issuer set NoRipple on both the treasury's and the destination's trust line, "+
+		return false, errors.Join(treasurycustody.RecordTransferRefusal(ctx, w.store.db, execution.Lease.BlockchainID,
+			execution.Lease.ChainAssetID), w.store.FailUnsignedClaim(ctx, execution.Lease, RefusalNoRipple,
+			"the issuer set NoRipple on both the treasury's and the destination's trust line, "+
 				"so the payment cannot pass through it"))
 	}
+	seen, clockErr := dbclock.Wall(db)
 	passed, err := w.simulate(ctx, execution)
 	if passed {
-		if err := w.markRefused(ctx, execution, false); err != nil {
+		_, err := treasurycustody.LiftTransferRefusal(ctx, w.store.db, execution.Lease.BlockchainID,
+			execution.Lease.ChainAssetID, seen)
+		if err := cmp.Or(clockErr, err); err != nil {
 			applog.L().Warn("the XRPL asset's cleared refusal was not recorded; payouts continue", "error", err)
 		}
 	}
 	return passed, err
-}
-
-func (w *Worker) markRefused(ctx context.Context, execution Execution, refused bool) error {
-	return treasurycustody.RecordTransferRefusal(ctx, w.store.db, execution.Lease.BlockchainID,
-		execution.Lease.ChainAssetID, refused)
 }
 
 func (w *Worker) observeIssued(ctx context.Context, execution Execution) ([]TrustLine, error) {

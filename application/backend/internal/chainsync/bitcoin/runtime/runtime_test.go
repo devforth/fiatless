@@ -559,6 +559,32 @@ func TestARestartWaitsForARevertedTransactionDetectedUnderALowerCount(t *testing
 	}
 }
 
+// The head names a version, not only a policy: an earlier version under the same id does not decide the depth.
+func TestTheDepthIsHeldBelowTheVersionThePolicyHeadNames(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	blockchainID := seedNetwork(t, db)
+	network := bitcoinruntime.Network{
+		BlockchainID: blockchainID, Reference: bitcoinruntime.SignetReference, TestBlocksWithoutProof: true,
+	}
+	node := newFakeNode()
+	first, err := bitcoinruntime.New(db, node, network, testConfig("bitcoin-depth-test"))
+	if err != nil {
+		t.Fatalf("compose Bitcoin runtime: %v", err)
+	}
+	if err := first.Provision(context.Background()); err != nil {
+		t.Fatalf("provision Bitcoin runtime: %v", err)
+	}
+	testutil.NextVersionOfThePolicy(t, db, blockchainID, 6)
+	if err := restartAt(t, db, node, network, 5); err != nil {
+		t.Fatalf("a depth of 5 below the version in force, 6, is refused: %v", err)
+	}
+	testutil.NextVersionOfThePolicy(t, db, blockchainID, 3)
+	want := "BITCOIN_CANONICAL_MAX_REORG_DEPTH 5 must be below the 3 confirmations"
+	if err := restartAt(t, db, node, network, 5); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("a depth of 5 over the version in force, 3 = %v, want %q", err, want)
+	}
+}
+
 // No depth is below a count of 1, which the console door set before it compared counts with the depth: once the door
 // raises the count, the transactions detected under 1 must not leave Bitcoin out for good.
 func TestTransactionsDetectedUnderACountOfOneNeverLeaveBitcoinOut(t *testing.T) {

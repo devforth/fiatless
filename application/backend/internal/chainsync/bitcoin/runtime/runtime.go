@@ -147,13 +147,11 @@ func ConfiguredMaxReorgDepth(ctx context.Context) (uint64, error) {
 // A reorg as deep as the count takes back a confirmed coin, which may be spent by then; the stored policy governs,
 // and BITCOIN_CANONICAL_CONFIRMATIONS seeds only a new network's.
 func requireCountAboveDepth(db *gorm.DB, blockchainID uuid.UUID, config Config) error {
-	var stored sql.NullInt64
-	err := db.Raw(`
-		SELECT policy.required_confirmation_count
-		  FROM confirmation_policy_heads AS head
-		  JOIN confirmation_policies AS policy ON policy.id = head.policy_id
-		 WHERE head.blockchain_id = ?`, blockchainID).Row().Scan(&stored)
-	if errors.Is(err, sql.ErrNoRows) {
+	policy, err := canonical.LoadActivePolicy(db, blockchainID)
+	if err != nil {
+		return fmt.Errorf("read the Bitcoin network's confirmation policy: %w", err)
+	}
+	if policy.ID == uuid.Nil {
 		if config.MaxReorgDepth >= uint64(config.RequiredConfirmations) { //nolint:gosec // G115: New held it to 1..10000
 			return fmt.Errorf(
 				"BITCOIN_CANONICAL_MAX_REORG_DEPTH %d must be below BITCOIN_CANONICAL_CONFIRMATIONS %d: lower the "+
@@ -162,15 +160,13 @@ func requireCountAboveDepth(db *gorm.DB, blockchainID uuid.UUID, config Config) 
 		}
 		return nil
 	}
-	if err != nil {
-		return fmt.Errorf("read the Bitcoin network's confirmation policy: %w", err)
-	}
-	if int64(config.MaxReorgDepth) >= stored.Int64 { //nolint:gosec // G115: New held it to 1..100000
+	stored := *policy.RequiredConfirmationCount
+	if int64(config.MaxReorgDepth) >= stored { //nolint:gosec // G115: New held it to 1..100000
 		return fmt.Errorf(
 			"BITCOIN_CANONICAL_MAX_REORG_DEPTH %d must be below the %d confirmations the network's confirmation "+
 				"policy requires (BITCOIN_CANONICAL_CONFIRMATIONS seeds only a new network's policy): lower the depth, "+
 				"or raise the count above it on the console's Confirmation Policies page",
-			config.MaxReorgDepth, stored.Int64)
+			config.MaxReorgDepth, stored)
 	}
 	// A transaction keeps the count it was detected under, and lands again under it once reverted. Depth is from the
 	// node's head, which a rewind does not lower. A count of 1 has no depth below it, so it never refuses.

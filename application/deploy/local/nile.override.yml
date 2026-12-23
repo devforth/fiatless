@@ -66,10 +66,9 @@ services:
       SOLANA_HISTORY_FLOOR_SLOT: "116113408"
       # Bitcoin signet: the bitcoind service below for blocks, a public Esplora
       # for the address index Core does not keep, the same mnemonic as Tron.
-      # Two confirmations, and a reorg depth under them: a signet block takes
-      # about ten minutes. The address type belongs to the deployment, the
-      # treasury's and every deposit address's: a start that changes it is
-      # refused.
+      # The product's own confirmations and reorg depth: signet replaces blocks
+      # two deep. The address type belongs to the deployment, the treasury's and
+      # every deposit address's: a start that changes it is refused.
       BITCOIN_WALLET_MNEMONIC: ${BITCOIN_WALLET_MNEMONIC:-${TRON_WALLET_MNEMONIC}}
       BITCOIN_WALLET_ADDRESS_TYPE: "p2tr"
       BITCOIN_NODE_URL: "http://bitcoind:38332"
@@ -77,8 +76,6 @@ services:
       BITCOIN_NODE_PASSWORD: ${BITCOIN_NODE_PASSWORD:-fiatless-bitcoin-local}
       BITCOIN_HISTORY_INDEX_URL: "https://mempool.space/signet/api"
       BITCOIN_HISTORY_INDEX_RPS: "2"
-      BITCOIN_CANONICAL_CONFIRMATIONS: "2"
-      BITCOIN_CANONICAL_MAX_REORG_DEPTH: "1"
       BITCOIN_OUTBOUND_ENABLED: "true"
       # Signet prices the default target 6 above BITCOIN_OUTBOUND_MAX_FEE_RATE: payouts would wait as network_fee_above_limit.
       BITCOIN_OUTBOUND_CONFIRMATION_TARGET: "144"

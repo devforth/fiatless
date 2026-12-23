@@ -6,8 +6,14 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
+
+const nameCutRunTimeout = 5 * time.Second
 
 var ErrInvalidDrainConfiguration = errors.New("invalid canonical live drain configuration")
 
@@ -101,4 +107,23 @@ func outOfTime(result DrainResult, err error) (DrainResult, error) {
 	}
 	result.Disposition = DrainOutOfTime
 	return result, nil
+}
+
+// Names a node wait on the checkpoint of a run its own time cut, whose step marked nothing (Scanner.fail); the next
+// committed step clears it. Only on a checkpoint the cut left as it was: no replica holds it since, no step committed
+// during the run (an elapsed time, so no clock is compared), and it carries no name but one of own, the caller's.
+func NameCutRun(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID, stream, reason string, own []string,
+	run time.Duration) error {
+	write, cancel := context.WithTimeout(context.WithoutCancel(ctx), nameCutRunTimeout)
+	defer cancel()
+	if err := db.WithContext(write).Exec(`
+		UPDATE chain_sync_checkpoints SET last_error = ?, updated_at = CURRENT_TIMESTAMP
+		 WHERE blockchain_id = ? AND stream = ? AND halted_at IS NULL AND lease_owner IS NULL
+		   AND (last_error IS NULL OR last_error = ANY (?::text[])) AND last_error IS DISTINCT FROM ?
+		   AND (last_successful_scan_at IS NULL OR
+		        last_successful_scan_at < CURRENT_TIMESTAMP - ? * INTERVAL '1 microsecond')`,
+		reason, blockchainID, stream, sqlfrag.TextArray(own), reason, run.Microseconds()).Error; err != nil {
+		return fmt.Errorf("name the slow node on the checkpoint: %w", err)
+	}
+	return nil
 }

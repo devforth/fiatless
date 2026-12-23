@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -119,7 +120,7 @@ func (c *NodeClient) StreamBlock(ctx context.Context, hash string, read func(*ht
 				return err
 			}
 			if token != json.Delim('{') {
-				return fmt.Errorf("getblock answered %v, not a block", token)
+				return fmt.Errorf("getblock answered a %T, not a block", token)
 			}
 			served = true
 			return read(stream)
@@ -185,8 +186,19 @@ type RPCError struct {
 	Message string `json:"message"`
 }
 
+// Longer than any reason Core gives with its detail.
+const maxReasonBytes = 512
+
+var pathWord = regexp.MustCompile(`\S*/\S*`)
+
+// Stored and logged, so bounded: Core puts its reason first. A word with a slash is left out: a proxy's text there can
+// quote the request's keyed path, and Core's only one is a fee rate's unit.
 func (e *RPCError) Error() string {
-	return fmt.Sprintf("Bitcoin node error %d: %s", e.Code, e.Message)
+	reason := e.Message
+	if len(reason) > maxReasonBytes {
+		reason = strings.ToValidUTF8(reason[:maxReasonBytes], "") + "… (truncated)"
+	}
+	return fmt.Sprintf("Bitcoin node error %d: %s", e.Code, pathWord.ReplaceAllString(reason, "…"))
 }
 
 func (c *NodeClient) Call(

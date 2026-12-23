@@ -11,6 +11,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
+
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 )
 
 // Keys in Core's order and BTC as a JSON decimal: a map or float64 round trip changes the bytes.
@@ -106,6 +109,47 @@ func TestNodeClientReportsNodeErrorsBehindAn500(t *testing.T) {
 	if !strings.Contains(err.Error(), "Block height out of range") ||
 		!strings.Contains(err.Error(), "-8") {
 		t.Fatalf("error = %v, want the node's own code and message", err)
+	}
+}
+
+// The scanner, the payouts and the sweeps store and log what a call returns: Core's reasons reach it whole, a proxy's
+// page in the error's message or in place of the block is cut short and never quotes the request's keyed path.
+func TestANodesErrorTextIsBoundedAndNamesNoPath(t *testing.T) {
+	refusal := func(message string) error {
+		client := newTestNode(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+			fmt.Fprintf(w, `{"result":null,"error":{"code":-26,"message":%q},"id":1}`, message)
+		})
+		_, err := client.Call(context.Background(), "sendrawtransaction", "00")
+		return err
+	}
+	for _, reason := range []string{
+		"txn-mempool-conflict", "min relay fee not met, 100 < 141", "Block not available (pruned data)",
+		"mempool-script-verify-flag-failed (Witness program hash mismatch), input 0 of " + strings.Repeat("a", 64) +
+			" (wtxid " + strings.Repeat("b", 64) + "), spending " + strings.Repeat("c", 64) + ":0",
+	} {
+		if err := refusal(reason); err == nil || !strings.HasSuffix(err.Error(), "Bitcoin node error -26: "+reason) {
+			t.Errorf("Core's %q reads %v, want it whole", reason, err)
+		}
+	}
+	// Payouts read a fee refusal by these words.
+	if err := refusal("insufficient fee, rejecting replacement " + strings.Repeat("a", 64) +
+		"; new feerate 0.00001000 BTC/kvB <= old feerate 0.00001000 BTC/kvB"); !strings.Contains(err.Error(), "insufficient fee") {
+		t.Errorf("a cheap replacement reads %v", err)
+	}
+
+	page := "Cannot POST /v1/SECRETKEY at https://node.example/v1/SECRETKEY or node.example/v1/SECRETKEY " +
+		strings.Repeat("ї ", 1<<12)
+	block := newTestNode(t, func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintf(w, `{"result":%q,"error":null,"id":1}`, page)
+	})
+	for name, err := range map[string]error{
+		"error message": refusal(page),
+		"block":         block.StreamBlock(context.Background(), "ab", func(*httpclient.JSONStream) error { return nil }),
+	} {
+		if err == nil || strings.Contains(err.Error(), "SECRETKEY") || len(err.Error()) > 1024 || !utf8.ValidString(err.Error()) {
+			t.Errorf("%s: %.300v, want it short and without the path", name, err)
+		}
 	}
 }
 

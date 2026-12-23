@@ -322,8 +322,8 @@ func TestASweepLeavesTheTreasurysRefusalAndThePayoutsFeeLimitHoldInPlace(t *test
 	node.onSimulate = func() {
 		if !recorded {
 			recorded = true
-			if err := treasurycustody.RecordTransferRefusal(context.Background(), f.db, f.blockchainID, token.assetID,
-				true); err != nil {
+			if err := treasurycustody.RecordTransferRefusal(context.Background(), f.db, f.blockchainID,
+				token.assetID); err != nil {
 				t.Errorf("record the payout lane's refusal: %v", err)
 			}
 		}

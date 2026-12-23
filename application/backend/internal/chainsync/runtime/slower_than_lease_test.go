@@ -112,23 +112,19 @@ func TestOnlyABlockReadCutAtTheLeaseIsNamedSlowerThanIt(t *testing.T) {
 			t.Fatalf("last_error %q, want the fence's own name kept", lastError.String)
 		}
 	})
+	t.Run("a step committed during the run", func(t *testing.T) {
+		bundle, db, blockchainID := composeLeasedStub(t, slowSource{took: 10 * time.Second}, 500*time.Millisecond,
+			0, 2*time.Second, reason)
+		testutil.MustExec(t, db, `UPDATE chain_sync_checkpoints
+			SET last_successful_scan_at = CURRENT_TIMESTAMP + interval '1 hour' WHERE blockchain_id = ?`, blockchainID)
+		if lastError, _ := cutRun(t, bundle, db, blockchainID); lastError.Valid {
+			t.Fatalf("last_error %q beside a step newer than the run, want nothing named", lastError.String)
+		}
+	})
 	t.Run("a replica holding the checkpoint", func(t *testing.T) {
 		bundle, db, blockchainID := composeLeasedStub(t, slowSource{took: 10 * time.Second}, 500*time.Millisecond,
 			0, 2*time.Second, reason)
-		// Another replica claims the lease the moment the cut step returns it.
-		testutil.MustExec(t, db, `
-			CREATE FUNCTION public.another_replica_claims() RETURNS trigger LANGUAGE plpgsql AS $$
-			BEGIN
-			    UPDATE public.chain_sync_checkpoints
-			       SET lease_owner = 'replica-b', lease_acquired_at = clock_timestamp(),
-			           lease_expires_at = clock_timestamp() + interval '1 minute'
-			     WHERE id = NEW.id;
-			    RETURN NULL;
-			END $$`)
-		testutil.MustExec(t, db, `
-			CREATE TRIGGER another_replica_claims AFTER UPDATE OF lease_owner ON public.chain_sync_checkpoints
-			FOR EACH ROW WHEN (OLD.lease_owner IS NOT NULL AND NEW.lease_owner IS NULL)
-			EXECUTE FUNCTION public.another_replica_claims()`)
+		testutil.ReplicaClaimsReturnedLease(t, db)
 		if lastError, _ := cutRun(t, bundle, db, blockchainID); lastError.Valid {
 			t.Fatalf("last_error %q on a checkpoint another replica holds, want it left alone", lastError.String)
 		}

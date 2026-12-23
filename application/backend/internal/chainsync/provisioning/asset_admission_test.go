@@ -248,6 +248,13 @@ func TestAdmissionRefusesWhatCannotBeCorrected(t *testing.T) {
 		})
 	}
 
+	// The network lock finds no row: refused by name, before anything is read for it.
+	unknown := valid
+	unknown.BlockchainID = uuid.New()
+	if _, err := provisioning.AdmitCanonicalAsset(context.Background(), fixture.db, unknown, admissionERC20Binding()); !errors.Is(err, provisioning.ErrInvalidAdmission) || !strings.Contains(err.Error(), "unknown network") {
+		t.Fatalf("an unknown network's admission = %v, want it refused by name", err)
+	}
+
 	// No binding for the standard: the runtime cannot load this manifest, so admission must roll back.
 	if _, err := provisioning.AdmitCanonicalAsset(
 		context.Background(), fixture.db, valid,
