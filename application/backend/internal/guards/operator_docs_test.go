@@ -180,7 +180,8 @@ func realOperatorNames(t *testing.T) operatorNames {
 				return err
 			}
 			if entry.IsDir() {
-				if entry.Name() == "node_modules" || entry.Name() == "testdata" || entry.Name() == "testutil" {
+				// .adminforth and .spa are the console's ignored build output: a stale one would keep a deleted name real.
+				if slices.Contains([]string{"node_modules", "testdata", "testutil", ".adminforth", ".spa"}, entry.Name()) {
 					return filepath.SkipDir
 				}
 				return nil
