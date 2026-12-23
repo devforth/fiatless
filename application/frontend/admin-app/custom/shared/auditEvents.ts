@@ -55,8 +55,9 @@ export const ACTION_GROUPS: Record<string, { label: string; patterns: string[] }
   prices: { label: "Prices", patterns: ["rate_source.%", "admin_console.rate_sources.%"] },
   accounts: {
     label: "Users and roles",
-    patterns: ["admin_console.admin_roles.%", "admin_console.admin_users.%", "admin_console.mcp_connections.%"],
+    patterns: ["admin_console.admin_roles.%", "admin_console.admin_users.%"],
   },
+  clients: { label: "AI clients", patterns: ["admin_console.mcp.%", "admin_console.mcp_connections.%"] },
   treasury: {
     label: "Treasury",
     patterns: ["treasury.%", "recovery.%", "admin_console.treasury_incidents.%", "admin_console.treasury.%"],

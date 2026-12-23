@@ -71,7 +71,7 @@ test("each chart's mark opens its list on the very rows it counts: the day by th
   const customer = listHref(
     "payments",
     { from: DAY, to: "2026-12-21" },
-    { network: NET, status: "confirmed", scope: { deposit_wallet_id: "d-1", customer: "user_10482", ...asset } },
+    { network: NET, status: "confirmed", scope: { deposit_wallet_id: "d-1", ...asset } },
   );
   assert.deepEqual(listFilters("payments", customer), [
     { field: "state", operator: "eq", value: "confirmed" },

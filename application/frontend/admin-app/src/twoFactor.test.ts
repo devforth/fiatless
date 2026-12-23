@@ -1134,7 +1134,7 @@ test("a body that is not JSON answers 400, one over the limit 413, and nothing o
 });
 
 // PostgreSQL quotes a value it cannot read as a uuid, and any signed-in role can send one to AdminForth's record read.
-test("a request that fails answers 500 without detail, and its error reaches the log escaped, on one line, bidi controls too", async (t) => {
+test("a request with a value PostgreSQL cannot read answers 400 without detail, and its error reaches the log escaped, on one line, bidi controls too", async (t) => {
   const printed = t.mock.method(console, "error", () => {});
   const jar = await sessionOf(await account("security_admin"));
   const forged =
@@ -1151,7 +1151,7 @@ test("a request that fails answers 500 without detail, and its error reaches the
     }),
     { cookie: [...jar].map(([name, value]) => `${name}=${value}`).join("; ") },
   );
-  assert.deepEqual([status, body], [500, { error: "The request failed." }]);
+  assert.deepEqual([status, body], [400, { error: "A value in the request is not the id or the date it should be." }]);
   const lines = printed.mock.calls.map((call) => call.arguments.join(" "));
   assert.equal(lines.length, 1, lines.join("\n---\n"));
   assert.match(lines[0], /^request failed: .*invalid input syntax for type uuid/);
@@ -1161,6 +1161,27 @@ test("a request that fails answers 500 without detail, and its error reaches the
     /[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u,
     "a control, bidi or line-separator character from the request reached the log raw",
   );
+});
+
+test("only a value PostgreSQL cannot read is the request's fault: any other failure answers 500, without detail", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const { answerFailures } = await import("./index.js");
+  const app = express();
+  app.get("/:code", (req) => {
+    throw Object.assign(new Error('relation "secret" does not exist'), { code: req.params.code });
+  });
+  answerFailures(app);
+  const failing = app.listen(0, "127.0.0.1");
+  t.after(() => failing.close());
+  await once(failing, "listening");
+  const answers: Record<string, number> = {};
+  for (const code of ["22P02", "22007", "22008", "22009", "42P01", "08006", "22012"]) {
+    const reply = await fetch(`http://127.0.0.1:${(failing.address() as AddressInfo).port}/${code}`);
+    answers[code] = reply.status;
+    assert.ok(!(await reply.text()).includes("secret"), code);
+  }
+  const refused = { "22P02": 400, "22007": 400, "22008": 400, "22009": 400 };
+  assert.deepEqual(answers, { ...refused, "42P01": 500, "08006": 500, "22012": 500 });
 });
 
 // The field names come from the request body: AdminForth refuses one no column has only after the hooks.
@@ -2432,6 +2453,17 @@ test("an account write asks for a fresh code in the tab that sent it, and the di
   await answer(asked[0].data.sessionId, { mode: "totp", result: totp(boss.secret!) });
   assert.notEqual((await skipping).body.ok, true, "a code that skipped the fence confirmed a write");
   assert.equal(row(member.id).email, member.email);
+
+  // A new account's dialog names its role, which a link could have filled in.
+  const record = { email: "planted@example.com", role: "security_admin", password: PASSWORD };
+  const planting = runWithRequestContext({ websocketClientId: "tab-1", remoteAddress: "127.0.0.1" }, () =>
+    call("/create_record", { jar, body: { resourceId: "admin_users", record } }),
+  );
+  await until(() => asked.length === 2);
+  const planted = asked.pop()!.data;
+  assert.equal(planted.actionDescription, "Create security_admin account planted@example.com");
+  await answer(planted.sessionId, { mode: "totp", result: totp(boss.secret!) });
+  assert.notEqual((await planting).body.ok, true);
 
   const moving = edit("moved@example.com", "tab-1");
   await until(() => asked.length === 2);

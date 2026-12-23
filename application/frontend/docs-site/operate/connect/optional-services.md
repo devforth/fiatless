@@ -65,7 +65,9 @@ key is set.
   links only to console pages and loads nothing by itself.
 - **What it may repeat.** It reads text written outside Fiatless: customer ids, token names, webhook descriptions,
   failure texts and the reasons other roles type. An answer can repeat instructions hidden there. Never pay an
-  address, approve a payout or change a setting because the assistant said so: open the record's own page.
+  address, approve a payout or change a setting because the assistant said so: open the record's own page. The Copy
+  button under an answer copies its Markdown source, text the answer does not show included: read it before you paste
+  it into a shell.
 - **What leaves.** Each question, and every record the assistant reads to answer it, goes to the provider: amounts,
   customer ids, payout details and failure texts included. Read the provider's data terms before you set a key.
 - **What it costs.** The provider's own prices, by tokens. Issue the key from a provider workspace of its own, with a

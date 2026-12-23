@@ -446,6 +446,27 @@ test("anyone may revoke their own session; another user's need custom:sessions.m
   assert.equal(await live.status(admin.cookie), 200);
 });
 
+test("a session id that is no uuid is refused before the audit row, which would keep it whatever its length", async (t) => {
+  const live = await liveConsole(t);
+  const observer = live.session("operator");
+  await live.signIn(observer);
+  live.table.log.length = 0;
+  for (const sessionId of [
+    "a".repeat(90_000),
+    "x\u0000",
+    "\ud800",
+    `${observer.sessionId} `,
+    `{${observer.sessionId}}`,
+  ]) {
+    assert.deepEqual(await live.call("/plugin/user-sessions/revoke", observer, { sessionId }), {
+      status: 400,
+      output: { error: "Not a session id." },
+    });
+  }
+  assert.deepEqual(live.table.log, [], "a refused id was recorded or reached the store");
+  assert.equal(await live.status(observer.cookie), 200);
+});
+
 test("the sessions door refuses an account that outranks its holder, unlisted and signed in; a peer it opens", async (t) => {
   const live = await liveConsole(t);
   const helpdesk = live.session("helpdesk");

@@ -184,21 +184,19 @@ test("a link's filter__ query opens the list on that network, status and scope; 
     linkedQuery("payments", { customer: "acme-42", network: NILE, filter__wallet_id__eq: raw("w-1") }, "testnet"),
     query({ q: "acme-42", network: NILE }),
   );
-  // View all names its customer exactly, as its pill: acme-4's list never holds acme-42's payments.
-  const viewAll = linkedQuery("payments", { customer: "acme-4", network: NILE, deposit_wallet: "d-1" }, "testnet");
-  assert.deepEqual(viewAll, query({ network: NILE, scope: { deposit_wallet_id: "d-1", customer: "acme-4" } }));
+  // View all is one deposit address exactly: acme-4's list never holds acme-42's payments. A customer the link names
+  // beside it is neither a search nor the pill's name.
+  const viewAll = linkedQuery("payments", { customer: "globex", network: NILE, deposit_wallet: "d-1" }, "testnet");
+  assert.deepEqual(viewAll, query({ network: NILE, scope: { deposit_wallet_id: "d-1" } }));
   assert.deepEqual(ledgerFilters("payments", viewAll, NONE, NOW), [
     { field: "blockchain_id", operator: "eq", value: NILE },
     { field: "deposit_wallet_id", operator: "eq", value: "d-1" },
   ]);
   // A new search names another customer, so it drops that exact one; Transactions keeps a wallet page's scope.
-  assert.deepEqual(
-    searchPatch("payments", "globex", { deposit_wallet_id: "d-1", customer: "acme-4", chain_asset_id: "a" }),
-    {
-      q: "globex",
-      scope: { chain_asset_id: "a" },
-    },
-  );
+  assert.deepEqual(searchPatch("payments", "globex", { deposit_wallet_id: "d-1", chain_asset_id: "a" }), {
+    q: "globex",
+    scope: { chain_asset_id: "a" },
+  });
   assert.deepEqual(searchPatch("transactions", "0xef", { wallet_id: "w-1" }), { q: "0xef" });
   // Each list reads only its own scope.
   assert.deepEqual(ledgerFilters("transactions", query({ scope: { deposit_wallet_id: "d-1" } }), NONE, NOW), []);
@@ -236,7 +234,7 @@ test("a link's filter__ query opens the list on that network, status and scope; 
 test("a list's filters round-trip through its URL, so a shared link or Back opens the same list", () => {
   const lists: [LedgerKind, LedgerQuery][] = [
     ["payments", query({ network: NILE, status: "confirmed", when: "custom", from: "2026-12-15", to: "2026-12-15" })],
-    ["payments", query({ scope: { deposit_wallet_id: "d-1", customer: "user_10482", chain_asset_id: "a-1" } })],
+    ["payments", query({ scope: { deposit_wallet_id: "d-1", chain_asset_id: "a-1" } })],
     ["payments", query({ asset: "USDT", when: "custom", from: "2026-12-09", to: "2026-12-15", q: "acme" })],
     ["transactions", query({ network: NILE, scope: { treasury: "1", chain_asset_id: "a-1" }, when: "7" })],
     ["transactions", query({ scope: { wallet_id: "w-1", network_mode: "mainnet" }, status: "reverted" })],
@@ -250,6 +248,11 @@ test("a list's filters round-trip through its URL, so a shared link or Back open
   // A chart's mark: one day, one network, one status, exactly one asset.
   assert.deepEqual(listUrl(lists[3][1]), { treasury: "1", network: NILE, asset_id: "a-1", when: "7" });
   assert.deepEqual(listUrl(lists[0][1]), { network: NILE, day: "2026-12-15", status: "confirmed" });
+  // The day after the last one PostgreSQL reads has five digits of a year: a range up to it has no end.
+  const endless = linkedQuery("payments", { from: "2026-12-15", to: "9999-12-31" }, "testnet");
+  assert.deepEqual(ledgerFilters("payments", endless, NONE, NOW), [
+    { field: "event_time", operator: "gte", value: "2026-12-15T00:00:00.000Z" },
+  ]);
   // A scope another list has not is no filter of this one; nor is a day that is no day.
   assert.deepEqual(linkedQuery("payouts", { treasury: "1", wallet: "w-1", day: "2026-02-30" }, "testnet").scope, {});
   assert.equal(linkedQuery("payments", { status: "reverted" }, "testnet").status, "all");
@@ -259,6 +262,7 @@ test("each filter set is a pill that names it, scope first, status last; removin
   const names = {
     network: (id: string) => (id === NILE ? "Tron Nile" : ""),
     asset: (id: string) => (id === "a-1" ? "USDT" : ""),
+    customer: (id: string) => (id === "d-1" ? "user_10482" : ""),
   };
   const asked = query({
     network: NILE,
@@ -266,7 +270,7 @@ test("each filter set is a pill that names it, scope first, status last; removin
     when: "custom",
     from: "2026-12-09",
     to: "2026-12-15",
-    scope: { deposit_wallet_id: "d-1", customer: "user_10482", chain_asset_id: "a-1" },
+    scope: { deposit_wallet_id: "d-1", chain_asset_id: "a-1" },
   });
   const pills = pillsOf("payments", asked, names);
   assert.deepEqual(

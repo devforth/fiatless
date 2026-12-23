@@ -202,9 +202,10 @@ async function load() {
     // The list shrank under this page (a live refresh): show its last page instead.
     const bounded = pageOf(asked.page, total.value).page;
     if (bounded !== asked.page && query.value === asked) query.value = { ...asked, page: bounded };
-  } catch {
+  } catch (failure) {
     // A failed re-read keeps the rows on screen and says so.
-    error.value = "Transactions could not be read";
+    const why = failure instanceof Error ? failure.message : "";
+    error.value = `Transactions could not be read${why && `. ${why}`}`;
   } finally {
     loading.value = false;
   }

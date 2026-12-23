@@ -183,7 +183,7 @@ export function ledgerFilters(
 /** A new search; on Payments it names another customer, so it drops the one a link named exactly. */
 export function searchPatch(kind: LedgerKind, q: string, scope: Record<string, string>): Partial<LedgerQuery> {
   if (kind !== "payments") return { q };
-  const { deposit_wallet_id: _named, customer: _name, ...kept } = scope;
+  const { deposit_wallet_id: _named, ...kept } = scope;
   return { q, scope: kept };
 }
 
@@ -237,9 +237,9 @@ export function linkedQuery(kind: LedgerKind, raw: Record<string, unknown>, mode
     if (value && SCOPE_FIELDS[kind].includes(field)) query.scope[field] = value;
   };
   scope("deposit_wallet_id", text("deposit_wallet"));
-  // A customer named exactly is a pill of its own; named alone, it is a search, by substring.
-  if (query.scope.deposit_wallet_id) query.scope.customer = text("customer");
-  else if (kind === "payments" && text("customer")) query.q = text("customer");
+  // A customer in the link is a search, by substring. Beside a deposit address it is left out: the payments name whose
+  // that is, and a link could name another.
+  if (kind === "payments" && !query.scope.deposit_wallet_id && text("customer")) query.q = text("customer");
   scope("wallet_id", text("wallet") || legacy("wallet_id"));
   scope("chain_asset_id", text("asset_id") || legacy("chain_asset_id"));
   const other = text("mode") || legacy("network_mode");
@@ -252,10 +252,7 @@ export function linkedQuery(kind: LedgerKind, raw: Record<string, unknown>, mode
 export function listUrl(query: LedgerQuery): Record<string, string> {
   const url: Record<string, string> = {};
   const scope = query.scope;
-  if (scope.deposit_wallet_id) {
-    url.deposit_wallet = scope.deposit_wallet_id;
-    if (scope.customer) url.customer = scope.customer;
-  }
+  if (scope.deposit_wallet_id) url.deposit_wallet = scope.deposit_wallet_id;
   if (scope.treasury) url.treasury = "1";
   if (scope.wallet_id) url.wallet = scope.wallet_id;
   if (query.network !== "all") url.network = query.network;
@@ -276,8 +273,8 @@ export function listUrl(query: LedgerQuery): Record<string, string> {
 
 export type PillKey = "customer" | "treasury" | "wallet" | "network" | "asset" | "assetId" | "time" | "status" | "mode";
 export type Pill = { key: PillKey; text: string; what: string };
-/** How a pill names what a link narrowed to: a network by its id, an asset by its id. */
-export type PillNames = { network: (id: string) => string; asset: (id: string) => string };
+/** How a pill names what a link narrowed to, each by its id: a customer by the deposit address's. */
+export type PillNames = Record<"network" | "asset" | "customer", (id: string) => string>;
 
 const dateText = (day: string, withYear = true) =>
   new Intl.DateTimeFormat("en-GB", {
@@ -302,7 +299,7 @@ export function pillsOf(kind: LedgerKind, query: LedgerQuery, names: PillNames):
   const pills: Pill[] = [];
   const add = (key: PillKey, text: string, what: string) => text && pills.push({ key, text, what });
   const scope = query.scope;
-  if (scope.deposit_wallet_id) add("customer", scope.customer || "One customer", "customer");
+  if (scope.deposit_wallet_id) add("customer", names.customer(scope.deposit_wallet_id) || "One customer", "customer");
   if (scope.treasury) add("treasury", "Treasury", "treasury");
   if (scope.wallet_id) add("wallet", `Wallet ${scope.wallet_id.slice(0, 8)}`, "wallet");
   if (query.network !== "all") add("network", names.network(query.network) || "One network", "network");
@@ -319,10 +316,7 @@ export function pillsOf(kind: LedgerKind, query: LedgerQuery, names: PillNames):
 export function dropPill(query: LedgerQuery, key: PillKey): LedgerQuery {
   const scope = { ...query.scope };
   const next: LedgerQuery = { ...query, scope, page: 0 };
-  if (key === "customer") {
-    delete scope.deposit_wallet_id;
-    delete scope.customer;
-  }
+  if (key === "customer") delete scope.deposit_wallet_id;
   if (key === "treasury") delete scope.treasury;
   if (key === "wallet") delete scope.wallet_id;
   if (key === "assetId") delete scope.chain_asset_id;

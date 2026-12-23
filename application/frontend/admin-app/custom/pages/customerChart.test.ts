@@ -59,7 +59,7 @@ test("a customer's received marks sum a week where a day would be narrower than 
         {
           network: NET,
           status: "confirmed",
-          scope: { deposit_wallet_id: CUSTOMER, customer: "user-50914", chain_asset_id: "a-1" },
+          scope: { deposit_wallet_id: CUSTOMER, chain_asset_id: "a-1" },
         },
       )}`,
     );

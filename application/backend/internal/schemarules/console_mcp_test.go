@@ -20,7 +20,8 @@ import (
 // An AI client over MCP against the console on a real schema as fiatless_admin: each seeded role and a composed one
 // with an auth secret, its tools and answers compared with what the console's own API answers the same account
 // (mcp.e2e.ts asserts each one), full access only with custom:mcp.full, one audit row per call, then a revoked
-// connection, a two-factor reset and a deleted account each ending theirs, and a local client's OAuth sign-in.
+// connection, a new password, ended sessions, a two-factor reset and a deleted account each ending theirs, which no
+// OAuth code made before brings back, and a local client's OAuth sign-in.
 func TestAnAIClientAnswersEachRoleAsTheConsoleDoes(t *testing.T) {
 	consoleNodeBin(t)
 	f := seedLiveFixture(t)
@@ -76,7 +77,7 @@ func TestAnAIClientAnswersEachRoleAsTheConsoleDoes(t *testing.T) {
 	if result.Audit.Connections < len(roles) || result.Audit.Writes < 1 || result.Audit.Rows < result.Audit.Writes {
 		t.Errorf("audit = %+v, want a row per call on every connection and at least one write", result.Audit)
 	}
-	for _, how := range []string{"revoked", "sessions_ended", "twofa_reset", "deleted"} {
+	for _, how := range []string{"revoked", "sessions_ended", "new_password", "twofa_reset", "deleted"} {
 		if !strings.Contains(strings.ToLower(result.Ended[how]), "401") &&
 			!strings.Contains(strings.ToLower(result.Ended[how]), "unauthorized") {
 			t.Errorf("%s: the next call answered %q, want it refused for its credentials", how, result.Ended[how])

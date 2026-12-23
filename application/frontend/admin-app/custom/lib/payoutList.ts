@@ -41,7 +41,8 @@ export function dayStart(day: string, after = 0): string | null {
   const at = new Date(`${day}T00:00:00.000Z`);
   if (Number.isNaN(at.getTime()) || at.toISOString().slice(0, 10) !== day) return null;
   at.setUTCDate(at.getUTCDate() + after);
-  return at.toISOString();
+  // The day after 9999-12-31, which JavaScript writes with a sign and PostgreSQL does not read.
+  return at.getUTCFullYear() > 9999 ? null : at.toISOString();
 }
 
 /** The sort, with the id after it so equal values keep one order across pages. */

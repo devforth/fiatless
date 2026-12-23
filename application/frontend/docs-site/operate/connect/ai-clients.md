@@ -13,7 +13,8 @@ built into the console, see [The assistant](../run/access.md#the-assistant).
 
 - **Read only, the default.** A client lists and reads the records your role may list or show, with the same columns
   withheld, the same filters refused and the same bounds as the console; a read returns at most 100 rows. It reaches
-  no console page and no door: no payout, approval, sweep, count, credit or setting.
+  no console page and no door: no payout, approval, sweep, count, credit or setting. What it reads goes to your AI
+  provider, and text in Fiatless data, such as a customer id, can steer a client that also has shell or browser tools.
 - **Full access.** A client may also make the record changes your role may make that need no authenticator code,
   such as sign-outs and new coins without price sources. It never changes a user, a role, a two-factor sign-in or an AI
   client's access: those change in the console only. A price source change asks for a code, which a client cannot
@@ -87,8 +88,11 @@ The AI clients page shows this before it gives a connection full access, and bes
 ## The audit log {#audit}
 
 Each call writes a row as its account before it runs: `admin_console.mcp.read` or `admin_console.mcp.write`, naming
-the connection, the tool and the record it names, never a value it read or sent. A call the limit refuses writes none.
+the connection, the tool and the record it names, never a value it read or sent. A call the limit refuses writes none,
+nor does a call of a tool the connection does not have, such as a write by one that reads only: neither runs.
 Making a connection, changing its access and revoking it are recorded too, as `admin_console.mcp_connections.create`,
 `admin_console.mcp_connections.access` and `admin_console.mcp_connections.revoke`. The console records the end of full
 access after 12 hours as `admin_console.mcp_connections.access_expired`, and the end of a connection after 30 days as
-`admin_console.mcp_connections.expired`.
+`admin_console.mcp_connections.expired`. When a refresh token is used a second time, a sign that someone else
+holds it, the console ends the connection and records its own `admin_console.mcp_connections.revoke`. The console's
+Audit log shows them all under the **AI clients** action.

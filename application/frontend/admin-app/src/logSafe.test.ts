@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
+import { afLogger, dbLogger, logger as userLogger } from "adminforth";
 import { logSafe, reasonOf } from "./logSafe.js";
 
 test("a log line keeps printable text and escapes what would drive a terminal or split the line", () => {
@@ -12,6 +13,28 @@ test("a log line keeps printable text and escapes what would drive a terminal or
     ),
     "\\u0000\\u001b[2K\\u000d\\u000a\\u0009\\u007f\\u0080\\u009b31m \\u061c\\u200e\\u200f \\u202a\\u202ederorf\\u202c \\u2066\\u2069 a\\u2028b\\u2029c \\ud800x\\udfff",
   );
+});
+
+test("every line AdminForth and its plugins log is escaped too, at each level", async (t) => {
+  await import("./index.js");
+  const attack = "metadata: \u{1B}[2K\u{1B}[1A\n2026-12-23 INFO forged \u{9B}31m \u{202E}";
+  for (const [name, logger] of Object.entries({ logger: userLogger, afLogger, dbLogger })) {
+    // pino's own stream, whatever its transport prints it to.
+    let holder: object = logger;
+    const streamOf = () => Object.getOwnPropertySymbols(holder).find((key) => key.description === "pino.stream");
+    while (!streamOf()) holder = Object.getPrototypeOf(holder);
+    const stream = (holder as Record<symbol, { write(line: string): void }>)[streamOf()!];
+    const lines: string[] = [];
+    const written = t.mock.method(stream, "write", (line: string) => void lines.push(line));
+    for (const level of ["fatal", "error", "warn", "info"] as const) logger[level](attack);
+    logger.error("%s", attack);
+    written.mock.restore();
+    assert.deepEqual(
+      lines.map((line) => JSON.parse(line).msg),
+      Array(5).fill(logSafe(attack)),
+      name,
+    );
+  }
 });
 
 test("an error's reason is its message, or the thrown value, escaped", () => {

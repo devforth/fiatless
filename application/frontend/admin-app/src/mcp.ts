@@ -1,11 +1,14 @@
 // MCP for the operator's own AI client: @adminforth/mcp over HTTP. A connection acts as its account and reads only,
 // unless the account holds custom:mcp.full and chose full access for it; every call is rate-limited and audited first.
 import AdminForthMcpPlugin from "@adminforth/mcp";
+import { OAuthError } from "@adminforth/mcp/dist/oauth/errors.js";
 import { AUDIT_UNWRITTEN, guardWithAudit, type ConsoleAuditSink } from "./consoleAudit.js";
 import { doorKey, sessionCan } from "./permissions.js";
 import { CLOSED_TOOLS } from "./api/closedRoutes.js";
 import { stepUpConsent } from "./stepUp.js";
 import { CONSOLE_BASE_URL } from "../custom/shared/consoleUrl.js";
+import { STEP_UP_HEADER } from "../custom/shared/stepUp.js";
+import { isUuid } from "../custom/shared/withdrawalForm.js";
 import { reasonOf } from "./logSafe.js";
 
 export const MCP_FULL_KEY = doorKey("mcp.full");
@@ -115,8 +118,11 @@ export function fenceMcp(plugin: AdminForthMcpPlugin, fences: { inProcess: ToolF
   internals.openConnection = (session) => open({ ...session, [IN_PROCESS]: true });
   const contextOf = internals.sessionContext.bind(plugin);
   internals.sessionContext = async (session) => {
-    const fence = (session as { [IN_PROCESS]?: boolean })[IN_PROCESS] ? fences.inProcess : fences.client;
-    const context = await contextOf(session);
+    const { headers, [IN_PROCESS]: inProcess } = session as { headers: object; [IN_PROCESS]?: boolean };
+    const fence = inProcess ? fences.inProcess : fences.client;
+    // A client's own code confirms nothing, and a wrong one would count against its account's codes.
+    const heard = { ...headers, [STEP_UP_HEADER.toLowerCase()]: undefined };
+    const context = await contextOf(inProcess ? session : { ...session, headers: heard });
     const tools = () => context.listTools().filter((tool) => fence.allows(tool));
     return {
       ...context,
@@ -125,7 +131,13 @@ export function fenceMcp(plugin: AdminForthMcpPlugin, fences: { inProcess: ToolF
         const tool = tools().find((offered) => offered.name === name);
         if (!tool) return refusal(`Unknown tool: ${name}`);
         const input = args && typeof args === "object" ? (args as Record<string, unknown>) : {};
-        return fence.call(tool, input, session as McpSession, () => context.callTool(name, args, signal));
+        try {
+          return await fence.call(tool, input, session as McpSession, () => context.callTool(name, args, signal));
+        } catch (error: unknown) {
+          // As answerFailures (src/index.ts) for the console's own requests: a driver's text stays in the log.
+          console.error(`MCP call of ${name} failed: ${reasonOf(error)}`);
+          return refusal("The request failed.");
+        }
       },
     };
   };
@@ -181,7 +193,8 @@ export const CONSOLE_ONLY = "Accounts, roles, two-factor sign-in and AI client a
 // A connection signs in for 30 days from its making; full access lasts 12 hours from its giving, then it reads only.
 export const MCP_EXPIRY = { connectionDays: 30, fullAccessHours: 12 } as const;
 
-// The expiry's audit rows name it, as the console's own writer (custom/shared/auditEvents.ts CONSOLE_ACTORS).
+// The audit rows of an end no person asked for name it, as the console's own writer (custom/shared/auditEvents.ts
+// CONSOLE_ACTORS).
 export const MCP_EXPIRY_ACTOR = "console-mcp-expiry";
 
 // Full access given over 12 hours ago, by the connection's latest access row, ends: the AI clients page records each
@@ -240,6 +253,86 @@ export function expireConnections(plugin: AdminForthMcpPlugin, sql: () => SqlCli
   };
 }
 
+type Change = (id: unknown, ...rest: unknown[]) => Promise<{ error?: string }>;
+
+// An id that is no uuid names no connection. PostgreSQL refuses to read one, which answered 500, not the plugin's 404.
+export function connectionsByUuid(plugin: AdminForthMcpPlugin): void {
+  const store = (
+    plugin as unknown as { externalClients: { authSecretStore: Record<"revoke" | "setReadOnly", Change> } }
+  ).externalClients.authSecretStore;
+  for (const change of ["revoke", "setReadOnly"] as const) {
+    const run = store[change].bind(store);
+    store[change] = async (id, ...rest) => (isUuid(id) ? run(id, ...rest) : { error: "MCP auth secret not found" });
+  }
+}
+
+// An OAuth code already spent, or issued before its account's connections last ended. $1 is its id, the connection's,
+// whose create row outlives the connection; $2 its account and $3 its age: End sessions, a two-factor reset and a new
+// password each write their row on that account first.
+export const MCP_SPENT_CODE_SQL = `SELECT id FROM public.audit_events
+ WHERE target_type = 'mcp_connection' AND target_id = $1 AND action = 'admin_console.mcp_connections.create'
+UNION ALL
+SELECT id FROM public.audit_events
+ WHERE target_type = 'admin_user' AND target_id = $2 AND occurred_at >= now() - make_interval(secs => $3)
+   AND (action IN ('admin_console.admin_users.revoke_other_sessions', 'admin_console.admin_users.twofa_reset')
+        OR metadata -> 'changed_fields' @> '"password"')
+ LIMIT 1`;
+
+type Grant = { name: string; readOnly: boolean; oauthClientId: string | null };
+type Grants = { findById(id: string): Promise<Grant | null>; deleteById(id: string): Promise<void> };
+
+// A rotated refresh token used again, a sign of theft, ends its connection in the plugin and past the delete hook: its
+// row is written here, with the request that sent the token. The connection ends even when the row cannot be written.
+export function auditReusedTokens(plugin: AdminForthMcpPlugin, audit: () => ConsoleAuditSink): void {
+  const grants = (plugin as unknown as { externalClients?: { authSecretStore?: { repository?: Grants } } })
+    .externalClients?.authSecretStore?.repository;
+  if (!grants || typeof grants.deleteById !== "function") {
+    throw new Error("@adminforth/mcp ends no OAuth connection to record: check src/mcp.ts against this release");
+  }
+  const end = grants.deleteById.bind(grants);
+  grants.deleteById = async (id) => {
+    const grant = await grants.findById(id);
+    await guardWithAudit(audit(), {
+      adminUser: { pk: MCP_EXPIRY_ACTOR },
+      action: "mcp_connections.revoke",
+      targetType: "mcp_connection",
+      targetId: id,
+      before: grant && { name: grant.name, read_only: grant.readOnly, oauth_client_id: grant.oauthClientId },
+      metadata: { refresh_token_reused: true },
+    });
+    await end(id);
+  };
+}
+
+type OAuthCodes = {
+  adminforth: { auth: { verify(token: string, type: string, decodeUser: false): Promise<Code | null> } };
+  redeemAuthorizationCode(body: { code?: unknown }): Promise<unknown>;
+};
+type Code = { jti: string; pk: unknown; iat: number };
+
+// The plugin knows a spent code by its connection alone, so a revoke let the same code make that connection again.
+export function spendCodesOnce(plugin: AdminForthMcpPlugin, sql: () => SqlClient): void {
+  const oauth = (plugin as unknown as { externalClients?: { oauth?: OAuthCodes } }).externalClients?.oauth;
+  if (!oauth || typeof oauth.redeemAuthorizationCode !== "function") {
+    throw new Error("@adminforth/mcp redeems no OAuth code to check: check src/mcp.ts against this release");
+  }
+  const redeem = oauth.redeemAuthorizationCode.bind(oauth);
+  oauth.redeemAuthorizationCode = async (body) => {
+    const code =
+      typeof body.code === "string" ? await oauth.adminforth.auth.verify(body.code, "mcp-oauth-code", false) : null;
+    if (code) {
+      // A second more, for a code approved while an end was under way. An age, so the two clocks are never compared.
+      const age = Date.now() / 1000 - code.iat + 1;
+      const { rows } = await sql().query(MCP_SPENT_CODE_SQL, [code.jti, String(code.pk), age]);
+      if (rows.length > 0) {
+        const spent = "Authorization code was already used, or its account's connections were ended";
+        throw new OAuthError("invalid_grant", spent);
+      }
+    }
+    return redeem(body);
+  };
+}
+
 // The AI clients page shows each connection as stored: expired ones are made so every ten minutes.
 export function startMcpExpiry(sql: () => SqlClient): void {
   const expire = async () => {
@@ -264,6 +357,9 @@ export function clientFence(audit: () => ConsoleAuditSink, rate = new CallRate(M
       if (!rate.take(session.connection.id, Date.now())) {
         return refusal(`This connection made ${MCP_LIMITS.callsPerMinute} calls in the last minute: wait, then go on.`);
       }
+      // The plugin caps a list alone: a dropdown's options are cut to the same page.
+      const { max } = MCP_LIMITS.pageSize;
+      if (tool.name === "get_resource_foreign_data" && Number(args.limit) > max) args.limit = max;
       const consoleOnly = writes(tool) && CONSOLE_ONLY_RESOURCES.includes(String(args.resourceId));
       // guardWithAudit logs why a row was not written; nothing runs unrecorded, and a refused write is kept too.
       const recorded = await guardWithAudit(audit(), {
@@ -284,7 +380,11 @@ export function clientFence(audit: () => ConsoleAuditSink, rate = new CallRate(M
         },
       });
       if (!recorded.ok) return refusal(recorded.error ?? AUDIT_UNWRITTEN);
-      return consoleOnly ? refusal(CONSOLE_ONLY) : run();
+      if (consoleOnly) return refusal(CONSOLE_ONLY);
+      const result = await run();
+      // A coin its hook made through the api comes back as AdminForth's "aborted by hook", which a client may retry.
+      const made = (result.output as { redirectToRecordId?: unknown } | null)?.redirectToRecordId;
+      return made ? { output: { ok: true, newRecordId: made }, isError: false } : result;
     },
   };
 }

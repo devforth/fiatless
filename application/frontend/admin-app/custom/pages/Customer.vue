@@ -367,7 +367,6 @@ const received = computed(() => {
   const unit = (exact: string) => `${exact} ${asset.symbol}`;
   const scope = {
     deposit_wallet_id: id.value,
-    customer: text(record.value.external_id),
     chain_asset_id: asset.chain_asset_id,
   };
   const network = foreignKeyOf(record.value, "blockchain_id") ?? "all";
@@ -406,10 +405,7 @@ async function loadHoldings() {
   }
 }
 const viewAll = computed(() => {
-  const query = new URLSearchParams({
-    customer: text(record.value?.external_id),
-    deposit_wallet: text(record.value?.id),
-  });
+  const query = new URLSearchParams({ deposit_wallet: text(record.value?.id) });
   const blockchain = foreignKeyOf(record.value, "blockchain_id");
   if (blockchain) query.set("network", blockchain);
   return `/resource/payments?${query}`;

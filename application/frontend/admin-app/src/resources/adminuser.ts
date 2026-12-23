@@ -211,16 +211,17 @@ export default {
         // fillOnCreate runs after this hook, so claim the id now or the evidence names "undefined".
         record.id = record.id ?? randomUUID();
 
+        const role = typeof record.role === "string" ? record.role : record.role?.pk;
         // Otherwise admin_users:create alone could mint a security_admin and log in as it.
         const amplifying = await refuseIfAmplifying(
           accountsView(adminforth),
           adminUser,
           record.role,
-          `Creating an account in role "${typeof record.role === "string" ? record.role : record.role?.pk}"`,
+          `Creating an account in role "${role}"`,
         );
         if (amplifying) return amplifying;
 
-        const confirmed = await stepUpHook({ adminforth, adminUser, extra }, `Create account ${record.email}`);
+        const confirmed = await stepUpHook({ adminforth, adminUser, extra }, `Create ${role} account ${record.email}`);
         if (!confirmed.ok) return confirmed;
 
         // Evidence first: an unattributed console account is what an attacker wants.

@@ -16,9 +16,13 @@ import {
   MCP_EXPIRY_ACTOR,
   MCP_FULL_ACCESS_EXPIRY_SQL,
   MCP_READ_ONLY_SQL,
+  MCP_SPENT_CODE_SQL,
+  auditReusedTokens,
   clientFence,
+  connectionsByUuid,
   expireConnections,
   mcpReadOnly,
+  spendCodesOnce,
   startMcpExpiry,
   writes,
   type McpToolResult,
@@ -62,12 +66,17 @@ const user = (permissions: string[], email = "ops@example.com") => ({
 });
 
 // A client's connection as the plugin opens one for an HTTP request (its handleMcpRequest).
-function clientContext(adminUser: object, readOnly: boolean, id = "6f1e2d3c-0000-4000-8000-00000000c0de") {
+function clientContext(
+  adminUser: object,
+  readOnly: boolean,
+  id = "6f1e2d3c-0000-4000-8000-00000000c0de",
+  headers: Record<string, string> = {},
+) {
   return plugin.sessionContext({
     adminUser: { ...adminUser, executedBy: "claude-code@2.1 | laptop" },
     connection: { id, name: "laptop" },
     readOnly,
-    headers: {},
+    headers,
     requestUrl: "/admin/adminapi/v1/mcp",
     adminPanelOrigin: "http://localhost:3500",
   });
@@ -343,6 +352,87 @@ test("a connection signs in for 30 days, and its full access lasts until the dat
   }
 });
 
+// A right code sent this way is refused on a real schema in mcp.e2e.ts.
+test("a client's own X-Step-Up header reaches no tool: its code confirms nothing and spends no try", async (t) => {
+  const heard: Row[] = [];
+  const apiTools = (plugin as unknown as { apiTools: { call(params: Row): Promise<McpToolResult> } }).apiTools;
+  t.mock.method(apiTools, "call", async (params: Row) => (heard.push(params.headers), { output: {}, isError: false }));
+  const context = await clientContext(user([WILDCARD]), false, "4d5e6f70-0000-4000-8000-00000000c0de", {
+    "x-step-up": JSON.stringify({ mode: "totp", result: "123456" }),
+    "accept-language": "uk",
+  });
+  await context.callTool("create_record", { resourceId: "coins", record: {} }, signal());
+  assert.equal(heard.length, 1);
+  assert.equal(heard[0]["x-step-up"], undefined);
+  assert.equal(heard[0]["accept-language"], "uk");
+});
+
+// Each way a connection ends is replayed on a real schema in mcp.e2e.ts.
+test("a spent OAuth code is refused before the plugin redeems it, its age counted from its issue and a second more", async () => {
+  let spent = true;
+  const queries: unknown[][] = [];
+  const redeemed: unknown[] = [];
+  const oauth = {
+    adminforth: {
+      auth: {
+        verify: async (token: string, type: string) =>
+          token === "signed" && type === "mcp-oauth-code"
+            ? { jti: "code-1", pk: "account-1", iat: Math.floor(Date.now() / 1000) - 60 }
+            : null,
+      },
+    },
+    redeemAuthorizationCode: async (body: Row) => (redeemed.push(body.code), "tokens"),
+  };
+  spendCodesOnce({ externalClients: { oauth } } as never, () => ({
+    query: async (sql: string, values: unknown[] = []) => (
+      queries.push([sql, ...values]),
+      { rows: spent ? [{ id: "row" }] : [] }
+    ),
+  }));
+  await assert.rejects(
+    oauth.redeemAuthorizationCode({ code: "signed" }),
+    (error: any) => error.toResponseObject().error === "invalid_grant" && /already used/.test(error.message),
+  );
+  assert.deepEqual(redeemed, []);
+  const [sql, id, account, age] = queries[0];
+  assert.deepEqual([sql, id, account], [MCP_SPENT_CODE_SQL, "code-1", "account-1"]);
+  assert.ok((age as number) >= 61 && (age as number) < 63, `a minute-old code's age is ${String(age)} seconds`);
+  spent = false;
+  assert.equal(await oauth.redeemAuthorizationCode({ code: "signed" }), "tokens");
+  // One the console never signed is the plugin's to refuse, and asks the database nothing.
+  await oauth.redeemAuthorizationCode({ code: "made up" });
+  await oauth.redeemAuthorizationCode({});
+  assert.deepEqual(redeemed, ["signed", "made up", undefined]);
+  assert.equal(queries.length, 2);
+});
+
+test("a connection a reused refresh token ends leaves the console's row, and ends even when the row cannot be written", async () => {
+  const rows: Row[] = [];
+  const ended: string[] = [];
+  let written = true;
+  const grant = { id: "g1", name: "laptop", readOnly: true, oauthClientId: "https://client.example", secretHash: "h" };
+  const repository = { findById: async () => grant, deleteById: async (id: string) => void ended.push(id) };
+  auditReusedTokens({ externalClients: { authSecretStore: { repository } } } as never, () => ({
+    create: async (row: Row) => (rows.push(row), { ok: written, error: "refused" }),
+  }));
+  await repository.deleteById("g1");
+  const row = rows[0];
+  assert.deepEqual(
+    [row.actor_id, row.action, row.target_type, row.target_id, row.before_state, row.metadata.refresh_token_reused],
+    [
+      MCP_EXPIRY_ACTOR,
+      "admin_console.mcp_connections.revoke",
+      "mcp_connection",
+      "g1",
+      { name: "laptop", read_only: true, oauth_client_id: "https://client.example" },
+      true,
+    ],
+  );
+  written = false;
+  await repository.deleteById("g2");
+  assert.deepEqual(ended, ["g1", "g2"]);
+});
+
 test("the console's start expires connections at once, then every ten minutes, and a failure only logs", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
   const queries: unknown[][] = [];
@@ -361,6 +451,50 @@ test("the console's start expires connections at once, then every ten minutes, a
   const index = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
   const start = index.slice(index.indexOf("async function startAdminApp"));
   assert.ok(start.includes("  startMcpExpiry(connections);\n"), "the console's start never expires connections");
+});
+
+test("a record a hook made itself is answered as made, with its id; any other answer stays as it came", async () => {
+  const fence = clientFence(() => ({ create: async () => ({ ok: true }) }));
+  const session = { adminUser: user([WILDCARD]), connection: { id: "c2", name: "desk" }, readOnly: false };
+  const answer = (output: unknown, isError: boolean) =>
+    fence.call({ name: "create_record" }, { resourceId: "coins" }, session, async () => ({ output, isError }));
+  const byHook = { error: "Operation aborted by hook", ok: false, newRecordId: "c0", redirectToRecordId: "c0" };
+  assert.deepEqual(await answer(byHook, false), { output: { ok: true, newRecordId: "c0" }, isError: false });
+  for (const refused of [{ error: "code is taken", ok: false }, "Too many requests", null]) {
+    assert.deepEqual(await answer(refused, true), { output: refused, isError: true });
+  }
+});
+
+test("a call that throws answers that it failed, and only the log says why", async (t) => {
+  const apiTools = (plugin as unknown as { apiTools: { call(params: Row): Promise<McpToolResult> } }).apiTools;
+  t.mock.method(apiTools, "call", async () =>
+    Promise.reject(new Error('invalid input syntax for type uuid: "x\u001b[2K"')),
+  );
+  const logged = t.mock.method(console, "error", () => {});
+  const context = await clientContext(user([WILDCARD]), true, "6f708192-0000-4000-8000-00000000c0de");
+  const failed = { output: { error: "The request failed." }, isError: true };
+  assert.deepEqual(await context.callTool("get_resource_data", { resourceId: "coins" }, signal()), failed);
+  // Thrown before the call runs: an id that has no text.
+  assert.deepEqual(await context.callTool("get_resource", { resourceId: { toString: 1 } }, signal()), failed);
+  assert.match(
+    String(logged.mock.calls[0].arguments[0]),
+    /^MCP call of get_resource_data failed: invalid input syntax/,
+  );
+  assert.ok(!String(logged.mock.calls[0].arguments[0]).includes("\u001b"), "the log took the error's own bytes");
+});
+
+test("a dropdown read asks for at most 100 rows, as a list does", async (t) => {
+  const asked: unknown[] = [];
+  const apiTools = (plugin as unknown as { apiTools: { call(params: Row): Promise<McpToolResult> } }).apiTools;
+  t.mock.method(apiTools, "call", async (params: Row) => {
+    asked.push(params.arguments.limit);
+    return { output: {}, isError: false };
+  });
+  const context = await clientContext(user([WILDCARD]), true, "5e6f7081-0000-4000-8000-00000000c0de");
+  for (const limit of [1000, 101, "1000", 100, 7]) {
+    await context.callTool("get_resource_foreign_data", { resourceId: "payments", limit }, signal());
+  }
+  assert.deepEqual(asked, [100, 100, 100, 100, 7]);
 });
 
 test("a call whose row cannot be written does not run", async () => {
@@ -448,6 +582,65 @@ type Hooks = Record<
   { beforeSave: (input: Record<string, unknown>) => Promise<{ ok: boolean; error?: string }> }
 >;
 const hooks = (connections as unknown as { hooks: Hooks }).hooks;
+
+test("a connection's name is 1 to 255 printable characters, a secret's and an OAuth client's alike", async (t) => {
+  audited.length = 0;
+  const asked: unknown[] = [];
+  const twoFactor = admin.getPluginByClassName("TwoFactorsAuthPlugin") as unknown as {
+    verifyAuto: (adminUser: unknown, what: string) => Promise<{ ok: boolean }>;
+  };
+  t.mock.method(twoFactor, "verifyAuto", async (_user: unknown, what: string) => (asked.push(what), { ok: true }));
+  const create = (name: unknown, oauth_client_id: string | null) =>
+    hooks.create.beforeSave({
+      record: { id: "5e6f7081-0000-4000-8000-00000000c0de", name, oauth_client_id },
+      adminUser: user([WILDCARD]),
+      adminforth: admin,
+    });
+  const refused = { ok: false, error: "A connection's name is 1 to 255 printable characters." };
+  for (const client of [null, "https://client.example/metadata.json"]) {
+    for (const name of [
+      "",
+      " ",
+      null,
+      "desk\u202egnp",
+      "\u001b[2Kdesk",
+      "a\nb",
+      "a\u0000",
+      "\ud800",
+      "x".repeat(256),
+    ]) {
+      assert.deepEqual(await create(name, client), refused, JSON.stringify(name));
+    }
+  }
+  assert.deepEqual([asked, audited], [[], []], "a refused name asked for a code or was recorded");
+  // An OAuth client's name comes cut at 100 characters, which can end on a space.
+  assert.deepEqual(await create("Claude ", "https://client.example/metadata.json"), { ok: true });
+  assert.equal(audited[0].after_state.name, "Claude");
+  for (const name of ["Claude Code on Олена's laptop", "\u{1f4bb}".repeat(255)]) {
+    assert.deepEqual(await create(name, null), { ok: true });
+  }
+});
+
+test("a connection id that is no uuid is not found, and never reaches the database", async () => {
+  const reached: unknown[][] = [];
+  const store = {
+    revoke: async (...args: unknown[]) => (reached.push(args), {}),
+    setReadOnly: async (...args: unknown[]) => (reached.push(args), {}),
+  };
+  connectionsByUuid({ externalClients: { authSecretStore: store } } as never);
+  for (const id of ["nope", "", "6f708192-0000-4000-8000-00000000c0de "]) {
+    assert.deepEqual(await store.revoke(id, "account", {}), { error: "MCP auth secret not found" });
+    assert.deepEqual(await store.setReadOnly(id, true, "account", {}), { error: "MCP auth secret not found" });
+  }
+  assert.deepEqual(reached, []);
+  const id = "6f708192-0000-4000-8000-00000000c0de";
+  assert.deepEqual(await store.revoke(id, "account", {}), {});
+  assert.deepEqual(await store.setReadOnly(id, true, "account", {}), {});
+  assert.deepEqual(reached, [
+    [id, "account", {}],
+    [id, true, "account", {}],
+  ]);
+});
 
 test("every new connection starts read-only, whatever its maker asked, and each change of one is audited", async (t) => {
   audited.length = 0;

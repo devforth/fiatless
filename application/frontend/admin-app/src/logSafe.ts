@@ -7,3 +7,15 @@ export const logSafe = (text: string): string =>
 
 /** An error's message for a log line: a driver or the api can quote the value a request sent. */
 export const reasonOf = (error: unknown): string => logSafe(error instanceof Error ? error.message : String(error));
+
+type Log = Record<string, (...values: unknown[]) => void>;
+
+/** AdminForth and its plugins print their own lines through these, and quote a client's or a provider's text in them. */
+export function escapeLogs(loggers: readonly object[]): void {
+  for (const log of loggers as Log[]) {
+    for (const level of ["fatal", "error", "warn", "info", "debug", "trace"]) {
+      const print = log[level].bind(log);
+      log[level] = (...values) => print(...values.map((value) => (typeof value === "string" ? logSafe(value) : value)));
+    }
+  }
+}

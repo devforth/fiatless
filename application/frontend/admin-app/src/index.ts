@@ -1,7 +1,7 @@
 // First: every NAME_FILE becomes NAME before any module reads the environment.
 import "./secretFiles.js";
 import express from "express";
-import AdminForth, { AdminForthFilterOperators } from "adminforth";
+import AdminForth, { AdminForthFilterOperators, afLogger, dbLogger, logger } from "adminforth";
 import type { AdminForthConfigMenuItem } from "adminforth";
 import type { CatalogSection, RoleStore } from "./permissions.js";
 import usersResource from "./resources/adminuser.js";
@@ -27,11 +27,14 @@ import mcpConnectionsResource from "./resources/mcp_connections.js";
 import { assistantFence, assistantPlugins, closeAssistant, installAssistant, startAssistant } from "./assistant.js";
 import {
   MCP_SETTINGS_PAGE,
+  auditReusedTokens,
   clientFence,
+  connectionsByUuid,
   expireConnections,
   fenceMcp,
   mcpPlugin,
   readOnlySignIns,
+  spendCodesOnce,
   startMcpExpiry,
 } from "./mcp.js";
 import type { ConsoleAuditSink } from "./consoleAudit.js";
@@ -73,9 +76,10 @@ import { PgKeyValueAdapter, SESSION_HOURS, clientIpHeaderOf, consoleSessionsPlug
 import { CONSOLE_BASE_URL } from "../custom/shared/consoleUrl.js";
 import { withTwoFactor } from "./twoFactor.js";
 import { LoginLimit, loginLimitHooks } from "./loginLimit.js";
-import { logSafe, reasonOf } from "./logSafe.js";
+import { escapeLogs, logSafe, reasonOf } from "./logSafe.js";
 import { bundleConsole } from "./spaBundle.js";
 
+escapeLogs([logger, afLogger, dbLogger]);
 const isDirectRun = fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
 // AdminForth imports this module to bundle the SPA; the placeholder URL and backend are never used to connect.
 const runtimeConfig = isDirectRun
@@ -416,7 +420,12 @@ fenceMcp(mcp, { inProcess: assistantFence(auditEvents), client: clientFence(audi
 readOnlySignIns(mcp);
 const connections = () => admin.resource("mcp_connections").dataConnector.client;
 expireConnections(mcp, connections);
+connectionsByUuid(mcp);
+spendCodesOnce(mcp, connections);
+auditReusedTokens(mcp, auditEvents);
 gateBeforeLookup(admin);
+// A request's body is refused on its first fault: listing each of 45,000 held the console for 8 seconds.
+(admin.openApi as unknown as { ajv: { opts: { allErrors: boolean } } }).ajv.opts.allErrors = false;
 capAnonymousSockets(admin.websocket);
 installAssistant(admin, CONSOLE_CATALOG_INPUT);
 if (assistant.length > 0) registerAssistantHomeTool(admin);
@@ -438,14 +447,20 @@ export function parseJsonBodies(app: express.Express): void {
   );
 }
 
+// PostgreSQL's refusals of a value a request sent: no uuid, no date, a date past its range, a year of five digits.
+const UNREADABLE: ReadonlySet<unknown> = new Set(["22P02", "22007", "22008", "22009"]);
+
 // After every route: Express's own handler prints an error as thrown, and a driver's error quotes the value it refused.
 export function answerFailures(app: express.Express): void {
   app.use((error: unknown, req: express.Request, res: express.Response, _next: express.NextFunction) => {
     const thrown = error instanceof Error ? (error.stack ?? error.message) : error;
     console.error(`request failed: ${logSafe(inspect(thrown, { breakLength: Infinity }))}`);
-    const status = Number((error as { status?: unknown } | null)?.status);
+    const { status: asked, code } = (error ?? {}) as { status?: unknown; code?: unknown };
+    const status = Number(asked);
     if (res.headersSent) req.socket.destroy();
-    else res.status(status >= 400 && status < 600 ? status : 500).json({ error: "The request failed." });
+    else if (UNREADABLE.has(code)) {
+      res.status(400).json({ error: "A value in the request is not the id or the date it should be." });
+    } else res.status(status >= 400 && status < 600 ? status : 500).json({ error: "The request failed." });
   });
 }
 

@@ -1633,6 +1633,30 @@ test("a role cannot be given permissions the actor does not hold", async () => {
   assert.equal(validateGrants(adminforth, ["wallets:list"]).ok, true);
 });
 
+// AdminForth checks a request's body against its route's schema before any hook. Listing every fault took a list of
+// 45,000 wrong filters 8 seconds, the console answering nobody, and answered 18 MB.
+test("a body that breaks its route's schema is refused on its first fault", async () => {
+  const { admin } = await import("./index.js");
+  admin.express.serve(express());
+  const body = {
+    resourceId: "wallets",
+    source: "list",
+    limit: 10,
+    offset: 0,
+    sort: [],
+    filters: Array(45_000).fill(1),
+  };
+  assert.ok(JSON.stringify(body).length > 90_000 && JSON.stringify(body).length < 100_000, "premise: express reads it");
+  const route = (path: string) =>
+    admin.openApi.registeredSchemas.find((schema) => schema.path === `${admin.config.baseUrl}/adminapi/v1${path}`)!;
+  assert.equal(admin.openApi.validateRequestSchema(route("/get_resource_data"), { ...body, filters: [] }).valid, true);
+  for (const path of ["/get_resource_data", "/get_resource_foreign_data"]) {
+    const answer = admin.openApi.validateRequestSchema(route(path), body) as { valid: boolean; errors?: unknown[] };
+    assert.equal(answer.valid, false, path);
+    assert.ok(answer.errors!.length < 20, `${path} listed ${answer.errors!.length} faults`);
+  }
+});
+
 // AdminForth answered "not found" for a missing id and "not allowed" for an existing one: an existence oracle.
 test("update and delete refuse a role without the key alike for a record that exists and one that does not", async (t) => {
   const { admin } = await import("./index.js");

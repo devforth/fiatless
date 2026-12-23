@@ -44,6 +44,35 @@ test("a list opens on the filters its URL names, shows each as a pill and writes
   ]);
 });
 
+test("a customer's pill is named by their payments, never by the link", async () => {
+  const query = { deposit_wallet: "d-1", customer: "globex-7" };
+  const paid = { data: [{ id: "p-1", customer: "acme-42" }], total: 1 };
+  const page = await mountPage("pages/Payments.vue", {
+    keys: ["payments:list"],
+    query,
+    adminForth: { ...LISTS, "/get_resource_data": paid },
+  });
+  assert.deepEqual(pillTexts(page), ["acme-42"]);
+  // Nothing read names them: the link's word is not shown.
+  const empty = await mountPage("pages/Payments.vue", { keys: ["payments:list"], query, adminForth: LISTS });
+  assert.deepEqual(pillTexts(empty), ["One customer"]);
+});
+
+test("a list the console refuses to read says why", async () => {
+  const refusal = "A value in the request is not the id or the date it should be.";
+  for (const [file, key, list] of [
+    ["pages/Payments.vue", "payments:list", "Payments"],
+    ["pages/Transactions.vue", "wallet_transactions:list", "Transactions"],
+  ]) {
+    const page = await mountPage(file, {
+      keys: [key],
+      query: { network: "nope" },
+      adminForth: { ...LISTS, "/get_resource_data": { error: refusal } },
+    });
+    assert.equal(page.find(".ledger-failed").text(), `Error: ${list} could not be read. ${refusal}Try again`);
+  }
+});
+
 test("Payouts read a network chart's day, network, status and exact asset from the URL, by creation time", async () => {
   await mountPage("pages/Payouts.vue", {
     keys: [],

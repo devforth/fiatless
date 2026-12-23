@@ -12,6 +12,7 @@ import { guardWithAudit, type ConsoleAuditEntry, type ConsoleAuditSink } from ".
 import { accountsViewOf, refuseIfAmplifying } from "./lockout.js";
 import { doorKey, sessionCan } from "./permissions.js";
 import { reasonOf } from "./logSafe.js";
+import { isUuid } from "../custom/shared/withdrawalForm.js";
 
 /** The part of pg's Pool the store uses; the connector's pool is untyped. */
 export interface SqlClient {
@@ -116,11 +117,12 @@ export const SESSIONS_DOOR = doorKey("sessions.manage");
 
 const SESSIONS_PLUGIN_PATHS = "/plugin/user-sessions/";
 
+const REVOKE_ONE = "/plugin/user-sessions/revoke";
 const REVOKE_OTHERS = "/plugin/user-sessions/revoke-others";
 
 // Under admin_users, so the audit log's "Users and roles" filter finds them; actions allow no hyphen.
 const REVOKES: Readonly<Record<string, string>> = {
-  "/plugin/user-sessions/revoke": "admin_users.revoke_session",
+  [REVOKE_ONE]: "admin_users.revoke_session",
   [REVOKE_OTHERS]: "admin_users.revoke_other_sessions",
 };
 
@@ -153,6 +155,11 @@ function withSessionsDoor(server: IHttpServer, adminforth: () => IAdminForth): I
       ...options,
       handler: async (input) => {
         const { adminUser, body, response } = input;
+        // The audit row keeps the id as it came, and nobody can delete a row.
+        if (options.path === REVOKE_ONE && !isUuid(body?.sessionId)) {
+          response.setStatus(400);
+          return { error: "Not a session id." };
+        }
         let named = input;
         if (body?.userPk !== undefined && body.userPk !== adminUser.pk) {
           if (!(await mayManageOthers(adminUser))) {

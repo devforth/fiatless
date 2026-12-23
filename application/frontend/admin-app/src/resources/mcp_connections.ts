@@ -2,6 +2,7 @@ import { AdminForthDataTypes } from "adminforth";
 import type { AdminForthResourceInput, AdminUser, IAdminForth } from "adminforth";
 import { guardWithAudit, type ConsoleAuditSink } from "../consoleAudit.js";
 import { stepUpHook } from "../stepUp.js";
+import { readableText } from "../../custom/shared/treasuryCount.js";
 
 const auditSink = (adminforth: IAdminForth) => adminforth.resource("audit_events") as unknown as ConsoleAuditSink;
 
@@ -48,6 +49,11 @@ export default {
       beforeSave: async ({ record, adminUser, adminforth, extra }: Hook) => {
         // Every connection starts read-only, a secret or a sign-in alike: full access is given on the AI clients page.
         record.read_only = true;
+        // The audit log and a full-access change name the connection by it (the backend's PlainValue rule).
+        record.name = String(record.name ?? "").trim();
+        if ([...record.name].length > 255 || !readableText(record.name)) {
+          return { ok: false, error: "A connection's name is 1 to 255 printable characters." };
+        }
         // An OAuth sign-in's connection comes on the client's own call: its consent asked (stepUpConsent).
         if (!record.oauth_client_id) {
           const confirmed = await stepUpHook({ adminforth, adminUser, extra }, `Connect AI client ${record.name}`);

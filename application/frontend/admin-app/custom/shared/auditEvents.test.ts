@@ -208,8 +208,8 @@ test("every action a writer records has a label and falls in exactly one filter 
     assert.notEqual(actionLabel(action), "Recorded an event", `${action} has no label`);
     // Every label starts with its verb, so the sentence after its actor reads ("An operator read data ...").
     assert.doesNotMatch(actionLabel(action), /^(The|A|An) /, action);
-    // A read or a change through the assistant or an AI client can touch any record, so no one group holds it.
-    if (/^admin_console\.(assistant|mcp)\./.test(action)) continue;
+    // The assistant's questions and reads can touch any record, so no one group holds them.
+    if (action.startsWith("admin_console.assistant.")) continue;
     const groups = Object.entries(ACTION_GROUPS).filter(([, group]) =>
       group.patterns.some((pattern) => like(pattern, action)),
     );

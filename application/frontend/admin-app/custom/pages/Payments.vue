@@ -22,6 +22,7 @@
           :networks="networks"
           :assets="assets"
           :asset-names="assetNames"
+          :customer-names="customerNames"
         />
         <div class="ledger-scroll">
           <div role="table" aria-label="Payments" class="ledger-table ledger-pay">
@@ -123,6 +124,7 @@ watch(
   },
 );
 const assetNames = ref<Record<string, string>>({});
+const customerNames = ref<Record<string, string>>({});
 const records = ref<Row[]>([]);
 const total = ref(0);
 const loaded = ref(false);
@@ -173,6 +175,9 @@ async function load() {
     if (!answer || answer.error || !Array.isArray(answer.data)) throw new Error(answer?.error);
     now.value = Date.now();
     records.value = answer.data;
+    // One deposit address is one customer's, whom its payments name.
+    const address = asked.scope.deposit_wallet_id;
+    if (address && answer.data.length > 0) customerNames.value[address] = String(answer.data[0].customer ?? "");
     total.value = typeof answer.total === "number" ? answer.total : answer.data.length;
     error.value = "";
     loaded.value = true;
@@ -182,9 +187,10 @@ async function load() {
     // The list shrank under this page (a live refresh): show its last page instead.
     const bounded = pageOf(asked.page, total.value).page;
     if (bounded !== asked.page && query.value === asked) query.value = { ...asked, page: bounded };
-  } catch {
+  } catch (failure) {
     // A failed re-read keeps the rows on screen and says so.
-    error.value = "Payments could not be read";
+    const why = failure instanceof Error ? failure.message : "";
+    error.value = `Payments could not be read${why && `. ${why}`}`;
   } finally {
     loading.value = false;
   }

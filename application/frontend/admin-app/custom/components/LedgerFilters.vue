@@ -124,8 +124,10 @@ const props = withDefaults(
     assets?: string[];
     /** Each asset's symbol by its id, for an exact asset's pill. */
     assetNames?: Record<string, string>;
+    /** Each customer by a deposit address of theirs, as the payments read name them. */
+    customerNames?: Record<string, string>;
   }>(),
-  { searchIcon: false, networks: () => [], assets: () => [], assetNames: () => ({}) },
+  { searchIcon: false, networks: () => [], assets: () => [], assetNames: () => ({}), customerNames: () => ({}) },
 );
 const emit = defineEmits<{ (e: "update:modelValue", value: LedgerQuery): void }>();
 
@@ -138,6 +140,7 @@ const pills = computed(() =>
   pillsOf(props.kind, props.modelValue, {
     network: (id) => props.networks.find((network) => network.id === id)?.label ?? "",
     asset: (id) => props.assetNames[id] ?? "",
+    customer: (id) => props.customerNames[id] ?? "",
   }),
 );
 // Custom with no day yet keeps its select, to pick another; a day set shows as the time pill.
