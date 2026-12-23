@@ -466,9 +466,8 @@ a network whose node falls behind into heights a newer release pruned.
 
 ### Schema rollback {#schema-rollback}
 
-None in production. `fiatless migrate down` exists for proofs and development, and the v1 baseline's down refuses a
-database that holds any row but its seeded configuration. Never treat a downgrade as a way to undo a change: restore the pre-upgrade dump
-instead, and follow [Backups and recovery](../run/backups-and-recovery.md).
+The schema only goes forward. To go back, restore the backup you took before the upgrade, as
+[Backups and recovery](../run/backups-and-recovery.md) says.
 
 ### A refused rollback {#a-refused-rollback}
 

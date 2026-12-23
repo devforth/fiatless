@@ -37,10 +37,9 @@ type Set struct {
 }
 
 type Step struct {
-	Version  int64
-	Name     string // the file name before .up.sql
-	Up, Down string
-	HasDown  bool
+	Version int64
+	Name    string // the file name before .up.sql
+	Up      string
 }
 
 type Definition struct {
@@ -61,54 +60,41 @@ const nilVersion int64 = -1
 var kinds = []string{"functions", "views"}
 
 var (
-	stepFile   = regexp.MustCompile(`^([0-9]+)_(.+)\.(up|down)\.sql$`)
+	stepFile   = regexp.MustCompile(`^(([0-9]+)_.+)\.up\.sql$`)
 	objectName = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 	trigger    = regexp.MustCompile(`(?ms)^CREATE (?:OR REPLACE )?(?:CONSTRAINT )?TRIGGER ([a-z_][a-z0-9_]*)\s.*?` +
 		`\bON public\.([a-z_][a-z0-9_]*)\s`)
 	relation = regexp.MustCompile(`\bpublic\.([a-z_][a-z0-9_]*)`)
 )
 
-// Load reads a migrations directory: <version>_<name>.up.sql and .down.sql, and definitions/.
+// Load reads a migrations directory: <version>_<name>.up.sql, and definitions/. A schema only goes forward.
 func Load(fsys fs.FS) (Set, error) {
 	entries, err := fs.ReadDir(fsys, ".")
 	if err != nil {
 		return Set{}, fmt.Errorf("read the migrations: %w", err)
 	}
 	var set Set
-	byVersion := map[int64]*Step{}
-	ups := map[int64]bool{}
 	for _, entry := range entries {
-		match := stepFile.FindStringSubmatch(entry.Name())
-		if entry.IsDir() || match == nil {
+		if entry.IsDir() || path.Ext(entry.Name()) != ".sql" {
 			continue
 		}
-		version, err := strconv.ParseInt(match[1], 10, 64)
+		match := stepFile.FindStringSubmatch(entry.Name())
+		if match == nil {
+			return Set{}, fmt.Errorf("migration %s: want <version>_<name>.up.sql", entry.Name())
+		}
+		name := match[1]
+		version, err := strconv.ParseInt(match[2], 10, 64)
 		if err != nil {
 			return Set{}, fmt.Errorf("migration %s: %w", entry.Name(), err)
+		}
+		if i := set.index(version); i >= 0 {
+			return Set{}, fmt.Errorf("migrations %s and %s share version %d", set.Steps[i].Name, name, version)
 		}
 		body, err := fs.ReadFile(fsys, entry.Name())
 		if err != nil {
 			return Set{}, err
 		}
-		name := match[1] + "_" + match[2]
-		step := byVersion[version]
-		if step == nil {
-			step = &Step{Version: version, Name: name}
-			byVersion[version] = step
-		} else if step.Name != name {
-			return Set{}, fmt.Errorf("migrations %s and %s share version %d", step.Name, name, version)
-		}
-		if match[3] == "up" {
-			step.Up, ups[version] = string(body), true
-		} else {
-			step.Down, step.HasDown = string(body), true
-		}
-	}
-	for version, step := range byVersion {
-		if !ups[version] {
-			return Set{}, fmt.Errorf("migration %s has a down file and no up file", step.Name)
-		}
-		set.Steps = append(set.Steps, *step)
+		set.Steps = append(set.Steps, Step{Version: version, Name: name, Up: string(body)})
 	}
 	slices.SortFunc(set.Steps, func(a, b Step) int { return cmp.Compare(a.Version, b.Version) })
 
@@ -356,16 +342,12 @@ const definitionsTable = `CREATE TABLE IF NOT EXISTS public.schema_definitions (
 	applied_at timestamptz NOT NULL DEFAULT now()
 )`
 
-// The statements that drop each object of a kind named $1 in public; none when there is none. triggers/ is the layout
-// before each trigger moved into its function's file, which a database upgraded from it still records.
+// The statements that drop each object of a kind named $1 in public; none when there is none.
 var dropStatements = map[string]string{
 	"functions": `SELECT format('DROP FUNCTION public.%I(%s)', p.proname, pg_get_function_identity_arguments(p.oid))
 	                FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname = $1`,
 	"views": `SELECT format('DROP VIEW public.%I', c.relname)
 	            FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'v' AND c.relname = $1`,
-	"triggers": `SELECT format('DROP TRIGGER %I ON public.%I', t.tgname, c.relname)
-	               FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
-	              WHERE c.relnamespace = 'public'::regnamespace AND NOT t.tgisinternal AND t.tgname = $1`,
 }
 
 // The triggers that run a function of public named $1, and whether this transaction wrote each.
@@ -435,15 +417,13 @@ func (r *runner) applyDefinitions(ctx context.Context, definitions []Definition)
 	}); err != nil {
 		return false, fmt.Errorf("read the functions, views and triggers: %w", err)
 	}
-	// The file each shipped trigger is made by, keyed <table>.<name>, and by its name, which a trigger file of the
-	// earlier layout records alone.
-	makes := map[string]string{}
+	makes := map[Trigger]bool{}
 	var pending []Definition
 	for _, definition := range definitions {
 		// A migration may drop what a definition made: a view it rebuilds, a trigger on a table it recreates.
 		missing := !present[definition.Kind+"/"+definition.Object]
 		for _, trigger := range definition.Triggers {
-			makes[trigger.Table+"."+trigger.Name], makes[trigger.Name] = definition.Path, definition.Path
+			makes[trigger] = true
 			missing = missing || !present["triggers/"+trigger.Table+"."+trigger.Name]
 		}
 		if recorded[definition.Path] != definition.Checksum || missing {
@@ -462,30 +442,13 @@ func (r *runner) applyDefinitions(ctx context.Context, definitions []Definition)
 		shipped[definition.Path] = true
 	}
 	var gone []Definition
-	var moved []string
 	for name := range recorded {
 		if shipped[name] {
 			continue
 		}
 		kind, file, _ := strings.Cut(name, "/")
 		object := strings.TrimSuffix(file, ".sql")
-		// Its trigger lives on, in a shipped function's file that replaced it in place: never dropped for the move.
-		if kind == "triggers" && makes[object] != "" {
-			moved = append(moved, name)
-			continue
-		}
 		gone = append(gone, Definition{Path: name, Kind: kind, Object: object})
-	}
-	if len(moved) > 0 {
-		if _, err := r.conn.Exec(ctx, `DELETE FROM public.schema_definitions WHERE name = ANY($1)`, moved); err != nil {
-			return changed, fmt.Errorf("forget the trigger files whose triggers moved: %w", err)
-		}
-		slices.Sort(moved)
-		for _, name := range moved {
-			object := strings.TrimSuffix(strings.TrimPrefix(name, "triggers/"), ".sql")
-			fmt.Fprintf(r.out, "moved definition %s to %s\n", name, makes[object])
-		}
-		changed = true
 	}
 	slices.SortFunc(gone, func(a, b Definition) int { return applyOrder(b, a) })
 	if gone, err = r.readersFirst(ctx, gone); err != nil {
@@ -605,8 +568,8 @@ func (r *runner) recordedDefinitions(ctx context.Context) (map[string]string, er
 	return recorded, nil
 }
 
-// makes names the file that makes each shipped trigger.
-func (r *runner) applyDefinition(ctx context.Context, definition Definition, makes map[string]string) error {
+// makes holds every trigger the shipped files make.
+func (r *runner) applyDefinition(ctx context.Context, definition Definition, makes map[Trigger]bool) error {
 	return pgx.BeginFunc(ctx, r.conn, func(tx pgx.Tx) error {
 		// As pg_restore does: a SQL function may name a view that is applied after it.
 		if _, err := tx.Exec(ctx, `SET LOCAL check_function_bodies = off`); err != nil {
@@ -643,7 +606,7 @@ func (r *runner) applyDefinition(ctx context.Context, definition Definition, mak
 		// A function's file is the home of every trigger that runs it: one no shipped file makes any more goes.
 		for i, trigger := range running {
 			switch {
-			case makes[trigger.Table+"."+trigger.Name] != "":
+			case makes[trigger]:
 			case written[i]:
 				return fmt.Errorf("definitions/%s makes trigger %s on public.%s in a form fiatless migrate does not "+
 					"read: write CREATE OR REPLACE TRIGGER %s ... ON public.%s", definition.Path, trigger.Name,
@@ -694,7 +657,7 @@ func (r *runner) dropDefinition(ctx context.Context, definition Definition) erro
 func drop(ctx context.Context, tx pgx.Tx, definition Definition) error {
 	query, known := dropStatements[definition.Kind]
 	if !known {
-		return fmt.Errorf("schema_definitions records %s, which is no function, view or trigger", definition.Path)
+		return fmt.Errorf("schema_definitions records %s, which is no function or view", definition.Path)
 	}
 	if definition.Kind == "functions" {
 		// Its triggers went with its file.
@@ -723,72 +686,6 @@ func each(ctx context.Context, tx pgx.Tx, query, object string) error {
 	}
 	for _, statement := range statements {
 		if _, err := tx.Exec(ctx, statement); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// Down rolls back count migrations, every one when count is 0, for proofs and development: production moves forward.
-func (r *runner) down(ctx context.Context, set Set, count int) error {
-	unlock, err := r.lock(ctx)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	if err := r.ensureVersionTable(ctx); err != nil {
-		return fmt.Errorf("create schema_migrations: %w", err)
-	}
-	current, dirty, err := r.version(ctx)
-	if err != nil {
-		return err
-	}
-	if dirty {
-		return dirtyError(current)
-	}
-	if current == nilVersion {
-		fmt.Fprintln(r.out, "no migration is applied: nothing to roll back")
-		return nil
-	}
-	at := set.index(current)
-	if at < 0 {
-		return fmt.Errorf("the schema is at version %d, which this binary does not ship: roll it back with the "+
-			"binary that applied it", current)
-	}
-	if count == 0 {
-		count = at + 1
-	}
-	if count > at+1 {
-		return fmt.Errorf("down %d asks for more than the %d migrations applied", count, at+1)
-	}
-	for _, step := range set.Steps[at+1-count : at+1] {
-		if !step.HasDown {
-			return fmt.Errorf("migration %s has no down file", step.Name)
-		}
-	}
-	for i := at; i > at-count; i-- {
-		step, target := set.Steps[i], nilVersion
-		if i > 0 {
-			target = set.Steps[i-1].Version
-		}
-		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("stopped before rolling back %s: %w", step.Name, context.Cause(ctx))
-		}
-		started, whole := time.Now(), context.WithoutCancel(ctx)
-		if err := r.setVersion(whole, target, true); err != nil {
-			return fmt.Errorf("record version %d as dirty: %w", target, err)
-		}
-		if err := r.run(whole, step.Name+".down.sql", step.Down); err != nil {
-			return fmt.Errorf("%w; version %d stays dirty", err, target)
-		}
-		if err := r.setVersion(whole, target, false); err != nil {
-			return fmt.Errorf("record version %d as clean: %w", target, err)
-		}
-		fmt.Fprintf(r.out, "rolled back %s (%s)\n", step.Name, time.Since(started).Round(time.Millisecond))
-	}
-	// Back to nothing: the definitions the downs left go after them, so a down that refuses leaves every rule in place.
-	if count == at+1 {
-		if _, err := r.applyDefinitions(context.WithoutCancel(ctx), nil); err != nil {
 			return err
 		}
 	}

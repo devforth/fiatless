@@ -2,9 +2,9 @@
 #
 # An applied version is immutable: `fiatless migrate up` never re-runs a version it has recorded, so an edited
 # migration gives an upgraded database a different schema from a fresh one under the same version number.
-# TestMigrationChecksumsAreFrozen in internal/guards, and the release contract's PC1, fail when a listed file changes
-# and when a versioned migration has no line here. The files under definitions/ are not listed: fiatless migrate
-# applies a function, view or trigger again whenever its file changes.
+# TestMigrationChecksumsAreFrozen in internal/guards fails when a listed file changes and when a versioned migration
+# has no line here. The files under definitions/ are not listed: fiatless migrate applies a function, view or trigger
+# again whenever its file changes.
 #
 # Version 208 is the v1 baseline: the end state of the pre-v1 versions 1-207, built from pg_catalog on PostgreSQL 19
 # and proven to give the same catalog once their renames, constraint names and types are applied. Those versions
@@ -13,33 +13,21 @@
 #
 # The NEXT repair starts at version 220.
 #
-# A new versioned migration takes that version with its .up.sql and .down.sql, adds both lines below and moves the
-# line above, in one commit:
+# A new versioned migration is one .up.sql at that version: a schema only goes forward. It adds its line below and
+# moves the line above, in one commit:
 #
 #   cd application/backend/migrations && sha256sum $(ls *.sql | sort -t_ -k1 -n)
 #
 # The format is plain sha256sum output, so `sha256sum -c CHECKSUMS.txt` also works.
-664929b9b676be4721da61d25527ad95540c0c2d5d1c4aaf03f1e33b9c40c447  208_baseline.down.sql
 58e75c98f517112dacf65f2ad3e2390ff20d0bfd55f5e0465b728302c97205f5  208_baseline.up.sql
-6462a28863f07daaa2b0b2888e69068bf1143beafd28428f39e0ddc47ed3c26f  209_an_address_history_covers_what_it_accepts_and_a_seed_issues_each_index_once.down.sql
 4bd7d0b5f9206150791c2ef841bd2e4190109d16bf53caae564cef5eca1c2fba  209_an_address_history_covers_what_it_accepts_and_a_seed_issues_each_index_once.up.sql
-88d35f4f6c9f841f1f1a586e7cedac6ffd1b0b032c6c5358bb534902dd047a90  210_an_ai_client_connects_to_the_console_over_mcp.down.sql
 06c77462bafb5ab4555c9eb67d5ec8d371d8f1ddab615e139bd986d363223500  210_an_ai_client_connects_to_the_console_over_mcp.up.sql
-c06c21b76e66bd49ad888a61c833644c7fc620e9b22394a7d039e2444d13566e  211_a_coin_keeps_its_daily_close_and_a_usd_rate_when_it_was_taken.down.sql
 1de1316d7a225adad58c71b65231353bff66e4a5a4a245c4db3af5f8129f7da8  211_a_coin_keeps_its_daily_close_and_a_usd_rate_when_it_was_taken.up.sql
-3018610765a02d270969dbda97216974e7702a83feec5d1cd213d24335014d90  212_a_wallet_keeps_its_last_activity.down.sql
 30691527b0cfd9cf7de2605f0212b1540cd4bc98f1b05541210eb293de584b67  212_a_wallet_keeps_its_last_activity.up.sql
-50ebc1dec487034186cc8bfdc9b2a9b560461be3f64ee6f08706183bd4702a82  213_a_pending_payments_own_spend_verdicts_are_kept.down.sql
 bcb6989093794d4366c72aaa649e3778ae7e59c3c8aadeecb2f5782fc52b3ecf  213_a_pending_payments_own_spend_verdicts_are_kept.up.sql
-af132c8ecd6451871d7b219a3e2483c7598723042e05d2a7f20a5b3a516e0987  214_a_treasury_short_of_a_token_is_recorded_once_per_token.down.sql
 18a451975649e1b858c6916b39cc37d1fec9864c1248aa7b222cf3f812944e66  214_a_treasury_short_of_a_token_is_recorded_once_per_token.up.sql
-4ef6f4ba8f0168d9955ac31f44a89b67a39a4d1e0172b4016fc30a2a10226e44  215_a_network_keeps_where_its_block_prune_stopped.down.sql
 dac89b7b905d8c2c61697f3dffb4ac3c633388c322ac941876d6c6cbecce65dd  215_a_network_keeps_where_its_block_prune_stopped.up.sql
-cf54fce9001a49941118f89290c5c5eba448acfbe4706ddec551a5508a0eb1dd  216_a_payout_to_an_address_the_install_has_not_paid_waits_past_a_daily_budget.down.sql
 bc5a5d14224bd7a6d223fea3a5ebe358505eafbdeb51b337e32e29bd6631d5ab  216_a_payout_to_an_address_the_install_has_not_paid_waits_past_a_daily_budget.up.sql
-387655dc2fc9bdf603f296cf5006e704daaa78e4ed4708df90a137322c3637de  217_the_api_deletes_only_where_its_code_does.down.sql
 0130946e1e40fbd5493df1564d6ef18703ea98c85ad9759ad4c312f9bc3ed663  217_the_api_deletes_only_where_its_code_does.up.sql
-aeb29d603358fdf5066a8466885c3dcef8a8710c953aca7882b45f3c9e433c81  218_the_transactions_list_reads_its_page_by_an_index.down.sql
 4d4816673bc7fecfb62f59151697621a95ee812fd14d684040ed4ff2773a8d6f  218_the_transactions_list_reads_its_page_by_an_index.up.sql
-37dec1e5c7fa585e33119feb71957da56e846ef67d0bd6011b06470f606dce27  219_a_new_tag_at_a_paid_address_is_found_by_the_index.down.sql
 b942b2bf8669fe8ba7cb1c6fb7147e3aa93d986ba9c4a10a9dd5d613c255db21  219_a_new_tag_at_a_paid_address_is_found_by_the_index.up.sql

@@ -186,8 +186,8 @@ func realOperatorNames(t *testing.T) operatorNames {
 				}
 				return nil
 			}
-			if !pattern.MatchString(path) || strings.HasSuffix(path, "_test.go") || strings.Contains(path, ".down.sql") ||
-				strings.HasSuffix(path, ".test.ts") || strings.HasSuffix(path, ".e2e.ts") {
+			if !pattern.MatchString(path) || strings.HasSuffix(path, "_test.go") || strings.HasSuffix(path, ".test.ts") ||
+				strings.HasSuffix(path, ".e2e.ts") {
 				return nil
 			}
 			text, err := os.ReadFile(path)

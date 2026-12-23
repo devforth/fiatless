@@ -95,7 +95,7 @@ const versionRows = `SELECT coalesce(string_agg(version || ' ' || dirty, ','), '
 func TestLoadReadsTheMigrationsAndTheDefinitionsInTheirOrder(t *testing.T) {
 	set, err := migrate.Load(files(
 		"2_b.up.sql", "CREATE TABLE b ();",
-		"1_a.up.sql", "CREATE TABLE a ();", "1_a.down.sql", "DROP TABLE a;",
+		"1_a.up.sql", "CREATE TABLE a ();",
 		"CHECKSUMS.txt", "not a migration",
 		"definitions/functions/stamp.sql", "-- f\nCREATE OR REPLACE TRIGGER a_stamp BEFORE INSERT ON public.a FOR EACH ROW "+
 			"EXECUTE FUNCTION public.stamp();\nDROP TRIGGER IF EXISTS b_stamp ON public.b;\nCREATE CONSTRAINT TRIGGER b_stamp\n"+
@@ -111,9 +111,8 @@ func TestLoadReadsTheMigrationsAndTheDefinitionsInTheirOrder(t *testing.T) {
 	for _, step := range set.Steps {
 		steps = append(steps, step.Name)
 	}
-	if !slices.Equal(steps, []string{"1_a", "2_b"}) || !set.Steps[0].HasDown || set.Steps[1].HasDown {
-		t.Fatalf("steps = %v (downs %v %v), want 1_a with its down, then 2_b", steps, set.Steps[0].HasDown,
-			set.Steps[1].HasDown)
+	if !slices.Equal(steps, []string{"1_a", "2_b"}) {
+		t.Fatalf("steps = %v, want 1_a, then 2_b", steps)
 	}
 	var paths []string
 	for _, definition := range set.Definitions {
@@ -146,7 +145,9 @@ func TestLoadRefusesWhatItCouldNotApplyOrDrop(t *testing.T) {
 		"a nested definition":    {files("definitions/functions/ledger/answer.sql", "--"), layout},
 		"a loose definition":     {files("definitions/answer.sql", "--"), layout},
 		"two names, one version": {files("5_a.up.sql", "--", "5_b.up.sql", "--"), "share version 5"},
-		"a down with no up":      {files("7_a.down.sql", "--"), "has a down file and no up file"},
+		"a down file": {files("7_a.up.sql", "--", "7_a.down.sql", "--"),
+			"migration 7_a.down.sql: want <version>_<name>.up.sql"},
+		"a migration with no version": {files("a.up.sql", "--"), "migration a.up.sql: want <version>_<name>.up.sql"},
 	} {
 		if _, err := migrate.Load(c.set); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want a refusal saying %q", name, err, c.want)
@@ -162,14 +163,13 @@ func TestTheLockIsTheOneGolangMigrateTakes(t *testing.T) {
 }
 
 func TestTheCommandWordsParse(t *testing.T) {
-	for _, words := range [][]string{nil, {"up"}, {"version"}, {"down", "2"}, {"down", "-all"}, {"force", "-1"},
-		{"force", "171"}} {
+	for _, words := range [][]string{nil, {"up"}, {"version"}, {"force", "-1"}, {"force", "171"}} {
 		if _, err := migrate.ParseCommand(words); err != nil {
 			t.Errorf("%q: %v", words, err)
 		}
 	}
-	for words, want := range map[string]string{"down": "unknown migrate command", "down 0": "down takes a count",
-		"down all": "down takes a count", "force -2": "force takes a version", "force": "unknown migrate command",
+	for words, want := range map[string]string{"down 1": "unknown migrate command", "down -all": "unknown migrate command",
+		"force -2": "force takes a version", "force": "unknown migrate command",
 		"goto 3": "unknown migrate command", "up 2": "unknown migrate command"} {
 		if _, err := migrate.ParseCommand(strings.Fields(words)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v, want a refusal saying %q", words, err, want)
@@ -282,8 +282,8 @@ func TestTheBinaryShipsEveryMigrationOnDisk(t *testing.T) {
 }
 
 var twoTables = files(
-	"1_a.up.sql", "CREATE TABLE public.a (id int);", "1_a.down.sql", "DROP TABLE public.a;",
-	"2_b.up.sql", "CREATE TABLE public.b (id int);", "2_b.down.sql", "DROP TABLE public.b;",
+	"1_a.up.sql", "CREATE TABLE public.a (id int);",
+	"2_b.up.sql", "CREATE TABLE public.b (id int);",
 )
 
 func TestUpAppliesEachMigrationOnceAndRecordsItAsGolangMigrateDoes(t *testing.T) {
@@ -323,9 +323,6 @@ func TestAFailedMigrationStaysDirtyAndEveryRunRefusesUntilForced(t *testing.T) {
 	if _, err := migrateOn(t, dsn, twoTables); err == nil || !strings.Contains(err.Error(), "dirty") {
 		t.Fatalf("up on a dirty version = %v, want a refusal", err)
 	}
-	if _, err := migrateOn(t, dsn, twoTables, "down", "1"); err == nil || !strings.Contains(err.Error(), "dirty") {
-		t.Fatalf("down on a dirty version = %v, want a refusal", err)
-	}
 	mustMigrate(t, dsn, twoTables, "force", "1")
 	if got := mustMigrate(t, dsn, twoTables, "version"); got != "1\n" {
 		t.Fatalf("version after force printed %q", got)
@@ -352,7 +349,7 @@ func TestAnOlderBinaryLeavesANewerSchemaAsItIs(t *testing.T) {
 	t.Parallel()
 	dsn := testutil.NewEmptyPostgresDatabase(t)
 	mustMigrate(t, dsn, withDefinitions)
-	older := files("1_a.up.sql", "CREATE TABLE public.a (id int);", "1_a.down.sql", "DROP TABLE public.a;")
+	older := files("1_a.up.sql", "CREATE TABLE public.a (id int);")
 	if out := mustMigrate(t, dsn, older); !strings.Contains(out, "newer than this binary's 1: nothing applied") {
 		t.Fatalf("an older binary's up said %q", out)
 	}
@@ -361,9 +358,6 @@ func TestAnOlderBinaryLeavesANewerSchemaAsItIs(t *testing.T) {
 	}
 	if !value[bool](t, dsn, `SELECT to_regclass('public.a_ids') IS NOT NULL`) {
 		t.Fatal("the older binary dropped a definition of the newer release")
-	}
-	if _, err := migrateOn(t, dsn, older, "down", "1"); err == nil || !strings.Contains(err.Error(), "does not ship") {
-		t.Fatalf("an older binary's down = %v, want a refusal of the migration it does not ship", err)
 	}
 }
 
@@ -374,34 +368,6 @@ func TestAVersionThisBinaryDoesNotShipIsRefused(t *testing.T) {
 	mustMigrate(t, dsn, gap, "force", "2")
 	if _, err := migrateOn(t, dsn, gap); err == nil || !strings.Contains(err.Error(), "version 2, which this binary does not ship") {
 		t.Fatalf("up from an unshipped version = %v", err)
-	}
-}
-
-func TestDownRollsBackToEachEarlierVersionAndToNothing(t *testing.T) {
-	t.Parallel()
-	dsn := testutil.NewEmptyPostgresDatabase(t)
-	mustMigrate(t, dsn, twoTables)
-	if _, err := migrateOn(t, dsn, twoTables, "down", "3"); err == nil ||
-		!strings.Contains(err.Error(), "asks for more than the 2 migrations applied") {
-		t.Fatalf("down 3 with two migrations applied = %v", err)
-	}
-	noDown := with(twoTables)
-	delete(noDown, "2_b.down.sql")
-	if _, err := migrateOn(t, dsn, noDown, "down", "1"); err == nil || !strings.Contains(err.Error(), "no down file") {
-		t.Fatalf("down without a down file = %v", err)
-	}
-	mustMigrate(t, dsn, twoTables, "down", "1")
-	if got := value[string](t, dsn, versionRows); got != "1 false" ||
-		value[bool](t, dsn, `SELECT to_regclass('public.b') IS NOT NULL`) {
-		t.Fatalf("after down 1: schema_migrations = %q, or b is still there", got)
-	}
-	mustMigrate(t, dsn, twoTables, "down", "-all")
-	if got := value[string](t, dsn, versionRows); got != "" ||
-		value[bool](t, dsn, `SELECT to_regclass('public.a') IS NOT NULL`) {
-		t.Fatalf("after down -all: schema_migrations = %q, or a is still there", got)
-	}
-	if out := mustMigrate(t, dsn, twoTables, "down", "-all"); !strings.Contains(out, "nothing to roll back") {
-		t.Fatalf("a second down -all said %q", out)
 	}
 }
 
@@ -521,7 +487,7 @@ func TestATriggerMovedToAnotherFunctionsFileIsNeverMissing(t *testing.T) {
 		moved := with(withDefinitions, "definitions/functions/stamp.sql", stampFunction+"\n",
 			"definitions/functions/"+function+".sql",
 			strings.ReplaceAll(stampFunction+"\n"+stampTrigger, "public.stamp()", "public."+function+"()"))
-		watch := watchTriggers(t, dsn, 1)
+		watch := watchTriggers(t, dsn)
 		if err := migrateTo(t, dsn, moved, watch); err != nil {
 			t.Fatalf("move to %s: %v\n%s", function, err, watch.out.String())
 		}
@@ -569,41 +535,6 @@ func TestATriggerTheRunnerCannotReadIsRefusedNotDropped(t *testing.T) {
 	}
 	if got := value[int](t, dsn, `SELECT count(*) FROM pg_trigger WHERE tgname = 'a_stamp'`); got != 1 {
 		t.Fatalf("%d triggers named a_stamp after the refused upgrade, want the one in place", got)
-	}
-}
-
-// Before triggers moved into their functions' files each had its own, recorded as triggers/<name>.sql. An upgrade
-// forgets that record and drops nothing: each step leaves the trigger in place and it stays the same row.
-func TestATriggerFileOfTheEarlierLayoutMovesWithoutADrop(t *testing.T) {
-	t.Parallel()
-	dsn := testutil.NewEmptyPostgresDatabase(t)
-	// As the earlier release left it: the function's file without the trigger, and the trigger's file recorded.
-	mustMigrate(t, dsn, with(withDefinitions, "definitions/functions/stamp.sql", stampFunction))
-	exec(t, dsn, strings.Replace(stampTrigger, "CREATE OR REPLACE", "CREATE", 1))
-	exec(t, dsn, `INSERT INTO public.schema_definitions (name, checksum) VALUES ('triggers/a_stamp.sql', 'earlier')`)
-	before := value[string](t, dsn, stampRow)
-	watch := watchTriggers(t, dsn, 1)
-	if err := migrateTo(t, dsn, withDefinitions, watch); err != nil {
-		t.Fatalf("up: %v\n%s", err, watch.out.String())
-	}
-	watch.check(t)
-	if out := watch.out.String(); !strings.Contains(out, "applied definition functions/stamp.sql") ||
-		!strings.Contains(out, "moved definition triggers/a_stamp.sql to functions/stamp.sql") ||
-		strings.Contains(out, "dropped") {
-		t.Fatalf("the upgrade said %q", out)
-	}
-	if oid, _, _ := strings.Cut(before, " "); !strings.HasPrefix(value[string](t, dsn, stampRow), oid+" ") {
-		t.Fatal("the moved trigger was dropped and made again")
-	}
-	if got := value[string](t, dsn, `SELECT string_agg(name, ',' ORDER BY name) FROM public.schema_definitions`); got != "functions/stamp.sql,views/a_ids.sql" {
-		t.Fatalf("schema_definitions records %s, want the shipped files alone", got)
-	}
-	// A trigger file whose trigger no shipped file makes is a trigger that went: dropped, as before.
-	exec(t, dsn, `CREATE TRIGGER b_gone BEFORE INSERT ON public.b FOR EACH ROW EXECUTE FUNCTION public.stamp()`)
-	exec(t, dsn, `INSERT INTO public.schema_definitions (name, checksum) VALUES ('triggers/b_gone.sql', 'earlier')`)
-	if out := mustMigrate(t, dsn, withDefinitions); !strings.Contains(out, "dropped definition triggers/b_gone.sql") ||
-		value[int](t, dsn, `SELECT count(*) FROM pg_trigger WHERE tgname = 'b_gone'`) != 0 {
-		t.Fatalf("a trigger file no shipped file took over: %q", out)
 	}
 }
 
@@ -673,19 +604,18 @@ func TestAFunctionsFileThatDeadlocksWithAWriterRunsAgain(t *testing.T) {
 // Reads pg_trigger each time the runner reports a step, which it does between its transactions.
 type triggerWatch struct {
 	conn  *pgx.Conn
-	want  int
 	out   bytes.Buffer
 	short []string
 }
 
-func watchTriggers(t *testing.T, dsn string, want int) *triggerWatch {
+func watchTriggers(t *testing.T, dsn string) *triggerWatch {
 	t.Helper()
 	conn, err := pgx.Connect(context.Background(), dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close(context.Background()) })
-	return &triggerWatch{conn: conn, want: want}
+	return &triggerWatch{conn: conn}
 }
 
 func (w *triggerWatch) Write(line []byte) (int, error) {
@@ -694,8 +624,8 @@ func (w *triggerWatch) Write(line []byte) (int, error) {
 		WHERE c.relnamespace = 'public'::regnamespace AND NOT t.tgisinternal`).Scan(&count); err != nil {
 		return 0, err
 	}
-	if count < w.want {
-		w.short = append(w.short, fmt.Sprintf("%d triggers at %q", count, line))
+	if count == 0 {
+		w.short = append(w.short, fmt.Sprintf("no trigger at %q", line))
 	}
 	return w.out.Write(line)
 }
@@ -703,7 +633,7 @@ func (w *triggerWatch) Write(line []byte) (int, error) {
 func (w *triggerWatch) check(t *testing.T) {
 	t.Helper()
 	if w.out.Len() == 0 || len(w.short) > 0 {
-		t.Fatalf("want %d triggers at every step: %v\n%s", w.want, w.short, w.out.String())
+		t.Fatalf("want a trigger at every step: %v\n%s", w.short, w.out.String())
 	}
 }
 
@@ -719,40 +649,6 @@ func TestADefinitionMustMakeWhatItsPathNames(t *testing.T) {
 	if value[int](t, dsn, `SELECT count(*) FROM pg_proc WHERE proname = 'other'`) != 0 ||
 		value[int](t, dsn, `SELECT count(*) FROM public.schema_definitions`) != 0 {
 		t.Fatal("the refused definition left part of itself")
-	}
-}
-
-// Back to nothing, the definitions a down leaves go after the downs: one that refuses, as the baseline's evidence
-// guard does, leaves every rule in place.
-func TestDownToNothingDropsTheDefinitionsAfterTheDowns(t *testing.T) {
-	t.Parallel()
-	dsn := testutil.NewEmptyPostgresDatabase(t)
-	refusing := with(withDefinitions, "1_a.down.sql",
-		"DO $$ BEGIN RAISE EXCEPTION 'public.a still holds rows' USING ERRCODE = '55000'; END $$;")
-	delete(refusing, "2_b.up.sql")
-	delete(refusing, "2_b.down.sql")
-	mustMigrate(t, dsn, refusing)
-	if _, err := migrateOn(t, dsn, refusing, "down", "-all"); err == nil || !strings.Contains(err.Error(), "still holds rows") {
-		t.Fatalf("down -all past a refusing down = %v", err)
-	}
-	if got := value[int](t, dsn, `SELECT count(*) FROM public.schema_definitions`); got != 2 ||
-		!value[bool](t, dsn, `SELECT to_regclass('public.a_ids') IS NOT NULL`) ||
-		value[int](t, dsn, `SELECT count(*) FROM pg_trigger WHERE tgname = 'a_stamp'`) != 1 {
-		t.Fatalf("a refused down left %d of the 2 definitions recorded, or dropped one of them", got)
-	}
-	mustMigrate(t, dsn, refusing, "force", "1")
-	// A down drops what reads its tables, as the baseline's DROP TABLE ... CASCADE does; the functions go after it.
-	cascading := with(refusing, "1_a.down.sql", "DROP TABLE public.a CASCADE;")
-	mustMigrate(t, dsn, cascading, "down", "-all")
-	if got := value[int](t, dsn, `SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace
-		AND relname NOT IN ('schema_migrations', 'schema_migrations_pkey', 'schema_definitions', 'schema_definitions_pkey')`) +
-		value[int](t, dsn, `SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace`) +
-		value[int](t, dsn, `SELECT count(*) FROM public.schema_definitions`); got != 0 {
-		t.Fatalf("down -all left %d relations, functions and recorded definitions", got)
-	}
-	mustMigrate(t, dsn, cascading)
-	if !value[bool](t, dsn, `SELECT to_regclass('public.a_ids') IS NOT NULL`) {
-		t.Fatal("up after down -all did not apply the definitions again")
 	}
 }
 
@@ -903,70 +799,6 @@ func TestTheRunnerAppliesTheShippedMigrationsToAnEmptyDatabase(t *testing.T) {
 	}
 	if drift := checked(t, dsn, set); drift.Refuses() || drift.String() != "" {
 		t.Fatalf("a fresh install's definitions differ from the shipped ones: %s", drift)
-	}
-	// The baseline's evidence guard passes the seeded role, the shipped settings and the runner's own records.
-	mustMigrate(t, dsn, schemahead.Migrations, "down", "-all")
-	if got := value[int](t, dsn, `SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind IN
-		('r', 'v') AND relname NOT IN ('schema_migrations', 'schema_definitions')`) +
-		value[int](t, dsn, `SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace`); got != 0 {
-		t.Fatalf("down -all left %d tables, views and functions", got)
-	}
-	mustMigrate(t, dsn, schemahead.Migrations)
-	if got := value[int](t, dsn, `SELECT count(*) FROM public.schema_definitions`); got != len(set.Definitions) {
-		t.Fatalf("up after down -all recorded %d definitions, want the %d shipped", got, len(set.Definitions))
-	}
-}
-
-// The shipped schema as the release before the move left it: each trigger recorded as its own triggers/<name>.sql,
-// each function's file of another text. The upgrade replaces each trigger with its function in one transaction, the
-// same row unless PostgreSQL cannot replace it (a constraint trigger), and no step leaves one missing.
-func TestAnUpgradeFromAFilePerTriggerKeepsEveryTrigger(t *testing.T) {
-	t.Parallel()
-	dsn := testutil.NewEmptyPostgresDatabase(t)
-	mustMigrate(t, dsn, schemahead.Migrations)
-	set, err := migrate.Load(schemahead.Migrations)
-	if err != nil {
-		t.Fatal(err)
-	}
-	homes, triggers := 0, 0
-	for _, definition := range set.Definitions {
-		if len(definition.Triggers) > 0 {
-			homes, triggers = homes+1, triggers+len(definition.Triggers)
-		}
-	}
-	const each = ` FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_proc p ON p.oid = t.tgfoid
-		WHERE c.relnamespace = 'public'::regnamespace AND NOT t.tgisinternal`
-	if got := value[int](t, dsn, `SELECT count(*)`+each); got != triggers || triggers < 200 {
-		t.Fatalf("a fresh install holds %d triggers, the files make %d", got, triggers)
-	}
-	exec(t, dsn, `UPDATE public.schema_definitions SET checksum = 'earlier'
-		WHERE name IN (SELECT 'functions/' || p.proname || '.sql'`+each+`)`)
-	exec(t, dsn, `INSERT INTO public.schema_definitions (name, checksum) SELECT 'triggers/' || t.tgname || '.sql', 'earlier'`+each)
-	const rows = `SELECT string_agg(c.relname || '.' || t.tgname || ' ' || t.oid, ',' ORDER BY c.relname, t.tgname)` + each +
-		` AND t.tgconstraint = 0`
-	before := value[string](t, dsn, rows)
-
-	watch := watchTriggers(t, dsn, triggers)
-	if err := migrateTo(t, dsn, schemahead.Migrations, watch); err != nil {
-		t.Fatalf("up: %v\n%s", err, watch.out.String())
-	}
-	watch.check(t)
-	out := watch.out.String()
-	if strings.Count(out, "applied definition functions/") != homes ||
-		strings.Count(out, "moved definition triggers/") != triggers || strings.Contains(out, "dropped") {
-		t.Fatalf("the upgrade said\n%s\nwant %d function files applied and %d trigger files moved", out, homes, triggers)
-	}
-	if value[string](t, dsn, rows) != before {
-		t.Fatal("a trigger PostgreSQL can replace was dropped and made again")
-	}
-	if got := value[int](t, dsn, `SELECT count(*)`+each+` AND t.xmin::text <> p.xmin::text`); got != 0 {
-		t.Fatalf("%d triggers were written in another transaction than their function", got)
-	}
-	if drift := checked(t, dsn, set); drift.String() != "" {
-		t.Fatalf("after the upgrade the definitions differ from the shipped ones: %s", drift)
-	}
-	if out := mustMigrate(t, dsn, schemahead.Migrations); !strings.Contains(out, "no change") {
-		t.Fatalf("a second up said %q", out)
 	}
 }
 

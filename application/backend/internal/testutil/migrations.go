@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -34,31 +32,6 @@ func applyMigrations(db *gorm.DB, dsn string) error {
 		return fmt.Errorf("fiatless migrate: %w\n%s", err, out.String())
 	}
 	return db.Exec(`TRUNCATE public.schema_migrations; DROP TABLE IF EXISTS public.schema_definitions`).Error
-}
-
-func sortMigrationNames(names []string) error {
-	versions := make(map[string]uint64, len(names))
-	seen := make(map[uint64]string, len(names))
-	for _, name := range names {
-		prefix, _, ok := strings.Cut(name, "_")
-		if !ok || prefix == "" {
-			return fmt.Errorf("migration %q must start with a numeric version followed by underscore", name)
-		}
-		version, err := strconv.ParseUint(prefix, 10, 64)
-		if err != nil {
-			return fmt.Errorf("migration %q has invalid numeric version: %w", name, err)
-		}
-		if previous, exists := seen[version]; exists {
-			return fmt.Errorf("migrations %q and %q use duplicate version %d", previous, name, version)
-		}
-		versions[name] = version
-		seen[version] = name
-	}
-
-	sort.Slice(names, func(i, j int) bool {
-		return versions[names[i]] < versions[names[j]]
-	})
-	return nil
 }
 
 const MigrationsDirEnv = "FIATLESS_MIGRATIONS_DIR"

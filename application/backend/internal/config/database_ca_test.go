@@ -358,10 +358,7 @@ func TestTheMigrateJobTakesItsPasswordAndDatabaseCAFromItsSecretsDirectory(t *te
 	}
 	dsn := strings.NewReplacer("<host>:5432", pg.host+":"+pg.port, string(caDir[1]), secrets+"/").
 		Replace(string(documented[1]))
-	probe := fstest.MapFS{
-		"1_probe.up.sql":   {Data: []byte("CREATE TABLE probe (id int);\n")},
-		"1_probe.down.sql": {Data: []byte("DROP TABLE probe;\n")},
-	}
+	probe := fstest.MapFS{"1_probe.up.sql": {Data: []byte("CREATE TABLE probe (id int);\n")}}
 	run := func(database string) (string, error) {
 		var out bytes.Buffer
 		err := migrate.Main(context.Background(), probe, &out, []string{"-database", database})

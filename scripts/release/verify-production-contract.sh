@@ -1385,7 +1385,7 @@ self_test() {
         "PC3|a fresh seed is a numbered list in capitals in a runbook|test -f application/frontend/docs-site/operate/install/deploy.md && { printf 'Our seed, hunter2:\n'; fresh_seed 12 | tr 'a-z ' 'A-Z\n' | nl -s '. '; } >> application/frontend/docs-site/operate/install/deploy.md"
         "PC3|the BIP39 wordlist is edited|grep -qx abandon scripts/release/bip39-english.txt && sed -i 's/^abandon\$/hunter/' scripts/release/bip39-english.txt"
         "PC3|a fresh seed hides in a namesake of this script|test -d .github && printf '# %s hunter2\n' \"\$(fresh_seed 12)\" > .github/verify-production-contract.sh"
-        "PC3|a public test seed phrase glued to a word hides in a namesake of this script|test -d scripts/migrations && printf '# Xtest test test test test test test test test test test junk\n' > scripts/migrations/verify-production-contract.sh"
+        "PC3|a public test seed phrase glued to a word hides in a namesake of this script|test -d .github && printf '# Xtest test test test test test test test test test test junk\n' > .github/verify-production-contract.sh"
         "PC3|a demo secret hides in a namesake of this script|test -d .github && printf 'ADMINFORTH_SECRET=local-development-secret-change-me hunter2\n' > .github/verify-production-contract.sh"
         "PC3|a demo secret reaches an operator page|mkdir -p application/frontend/docs-site/operate && printf 'ADMINFORTH_SECRET=local-development-secret-change-me hunter2\n' > application/frontend/docs-site/operate/zz-secret.md"
         "PC3|a public test seed phrase reaches an operator page|mkdir -p application/frontend/docs-site/operate && printf -- '- %s\n' test test test test test test test test test test test junk > application/frontend/docs-site/operate/zz-phrase.md"

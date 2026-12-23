@@ -17,11 +17,11 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/db"
 )
 
-const usage = `usage: fiatless migrate [-database <url>] [-path <dir>] [up | down <n> | down -all | force <version> | version]
+const usage = `usage: fiatless migrate [-database <url>] [-path <dir>] [up | force <version> | version]
 
 up, the default, applies each migration the database lacks, then each definition whose file changed or whose object
-is gone, and drops a definition no longer shipped. down rolls migrations back, for proofs and development: production
-moves forward. force records a version as clean and runs nothing. version prints the recorded one.
+is gone, and drops a definition no longer shipped. force records a version as clean and runs nothing. version prints
+the recorded one.
 
 With -database left out, the URL is FIATLESS_MIGRATION_DATABASE_URL, or the file FIATLESS_MIGRATION_DATABASE_URL_FILE
 names: every account on the host reads a process's arguments.
@@ -135,14 +135,6 @@ func parseCommand(words []string) (action, error) {
 		return func(ctx context.Context, r *runner, set Set) error { return r.up(ctx, set) }, nil
 	case len(words) == 1 && words[0] == "version":
 		return func(ctx context.Context, r *runner, _ Set) error { return r.printVersion(ctx) }, nil
-	case len(words) == 2 && words[0] == "down" && words[1] == "-all":
-		return func(ctx context.Context, r *runner, set Set) error { return r.down(ctx, set, 0) }, nil
-	case len(words) == 2 && words[0] == "down":
-		count, err := strconv.Atoi(words[1])
-		if err != nil || count < 1 {
-			return nil, fmt.Errorf("down takes a count of migrations from 1, or -all: %q", words[1])
-		}
-		return func(ctx context.Context, r *runner, set Set) error { return r.down(ctx, set, count) }, nil
 	case len(words) == 2 && words[0] == "force":
 		version, err := strconv.ParseInt(words[1], 10, 64)
 		if err != nil || version < nilVersion {
