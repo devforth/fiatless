@@ -343,6 +343,7 @@ jobs:
           ./internal/rates
           ./internal/routes/assets
           ./internal/routes/blockchains
+          ./internal/routes/publicapi
           ./internal/services/esplora
           ./internal/treasuryreaders
           ./internal/wallets/core

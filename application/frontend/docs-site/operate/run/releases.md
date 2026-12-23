@@ -35,13 +35,15 @@ fund, one row per asset, from which a payout's wait for funds is named),
 `215_a_network_keeps_where_its_block_prune_stopped` (where each network's block prune stopped, so a run no longer reads
 every block it kept), `216_a_payout_to_an_address_the_install_has_not_paid_waits_past_a_daily_budget` (the payout
 approval's budget for addresses the install has not paid, and the mark each payout keeps of whether its address was
-new) and `217_the_api_deletes_only_where_its_code_does` (the api's role may no longer delete payouts, ledger rows and
-the other money records no part of the api deletes): schema version 217. A new install applies all ten at its first
-start, then every definition. A database from a build before the baseline is not upgraded: `fiatless migrate` refuses a
-version this binary does not ship. Such an install starts on a new database
-([A new database](../install/deploy.md#new-database)). Replicas of a build before `215` may run beside one after it
-while it deploys: their prune ignores the table, and the counts it keeps settle at the end of the next round of kept
-blocks.
+new), `217_the_api_deletes_only_where_its_code_does` (the api's role may no longer delete payouts, ledger rows and
+the other money records no part of the api deletes), `218_the_transactions_list_reads_its_page_by_an_index` (the index
+the merchant API's transactions list reads newest first) and
+`219_a_new_tag_at_a_paid_address_is_found_by_the_index` (the index that finds the payouts to one destination tag):
+schema version 219. A new install applies all twelve at its first start, then every definition. A database from a build
+before the baseline is not upgraded: `fiatless migrate` refuses a version this binary does not ship. Such an install
+starts on a new database ([A new database](../install/deploy.md#new-database)). Replicas of a build before `215` may
+run beside one after it while it deploys: their prune ignores the table, and the counts it keeps settle at the end of
+the next round of kept blocks.
 
 **Database.** PostgreSQL {{ facts.postgres_floor }} or later ([PostgreSQL versions](../install/deploy.md#postgresql-versions)).
 

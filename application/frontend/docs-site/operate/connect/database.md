@@ -130,6 +130,9 @@ admin where it created the roles by hand: PostgreSQL makes a role's creator a me
 | The console | Up to 10, one of them held open for live updates |
 | `fiatless migrate` | One, holding a lock while it runs, so a second run waits for the first |
 
+The merchant API's reads use at most ten of an api's 25, so a slow one never keeps payments and payouts from the
+database; a read that waits or runs past 15 seconds answers `503`.
+
 PostgreSQL allows 100 by default. Connect directly: no pooler is needed at these numbers. Behind one, pool by
 session: the console's live updates and the migrate job's lock live in a session, which transaction pooling does not
 keep. The console asks for JIT off when it connects, and the role carries it too, since a pooler can drop that request

@@ -143,6 +143,49 @@ func TestTheApprovalCountsAtScaleInsideItsBudget(t *testing.T) {
 	}
 }
 
+// An exchange's one address, paid under thousands of tags: whether a tag is known reads that tag's payouts alone, on the
+// plan made for the question and on the kept one that follows it, and a payout without a tag is a destination of its own.
+func TestWhetherATagIsKnownReadsThatTagAlone(t *testing.T) {
+	const tags = 3000
+	f := seedApprovalFixture(t)
+	testutil.WithTriggersDisabled(t, f.DB, "withdrawals", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			INSERT INTO withdrawals (
+				id, blockchain_id, chain_asset_id, kind, external_id, amount, destination_type, destination_address,
+				destination_tag, fee_policy, status, next_attempt_at, requested_by, usd_value, approval_reason, approved_by,
+				approved_at, created_at, updated_at)
+			SELECT gen_random_uuid(), ?, ?, 'payout', 'tag-' || tag, 1, 'address', '0xexchange', tag, 'normal', 'queued',
+			       now(), 'approval-scale', 1, 'every payout needs an operator''s approval', 'owner@example.test', now(),
+			       now(), now()
+			  FROM generate_series(0, ?::int - 1) AS tag`, f.payoutNetwork, f.asset, tags)
+	})
+	testutil.MustExec(t, f.DB, `ANALYZE withdrawals`)
+	for name, plans := range map[string]string{"planned for the question": "force_custom_plan", "kept": "force_generic_plan"} {
+		if err := f.DB.Transaction(func(tx *gorm.DB) error {
+			testutil.MustExec(t, tx, `SET LOCAL plan_cache_mode = `+plans)
+			for _, ask := range []struct {
+				tag  any
+				want bool
+			}{{nil, false}, {0, true}, {tags - 1, true}, {tags, false}} {
+				before := testutil.RowsRead(t, tx, "withdrawals")
+				var known bool
+				if err := tx.Raw(`SELECT public.payout_destination_known(?, '0xexchange', ?::bigint)`, f.payoutNetwork, ask.tag).
+					Row().Scan(&known); err != nil {
+					return err
+				}
+				// Its one payout: an index entry and a row.
+				if read := testutil.RowsRead(t, tx, "withdrawals") - before; known != ask.want || read > 2 {
+					t.Errorf("%s: tag %v is known = %t, want %t, reading %d payouts and index entries of %d, want 2 at most",
+						name, ask.tag, known, ask.want, read, tags)
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // An address of the seed: its number as 40 digits, as the seed spells them.
 func fmtAddress(n int) string {
 	digits := []byte("0000000000000000000000000000000000000000")

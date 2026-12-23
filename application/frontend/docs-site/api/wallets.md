@@ -35,6 +35,7 @@ curl -sS "$FIATLESS_URL/api/v1/wallets" \
 | `401` | No API key, or one the install does not know. The code is `authentication_required`. Headers: `WWW-Authenticate`. |
 | `403` | The key lacks the scope this call needs. The code is `permission_denied`. |
 | `500` | The install failed; the details stay in its logs. The code is `internal_error`. |
+| `503` | The read took more than 15 seconds and was stopped; ask again with a narrower filter or a smaller `limit`. The code is `service_unavailable`. |
 
 <p class="fl-label">200 OK</p>
 
@@ -192,6 +193,7 @@ curl -sS "$FIATLESS_URL/api/v1/wallets/$WALLET_ID" \
 | `403` | The key lacks the scope this call needs. The code is `permission_denied`. |
 | `404` | The resource does not exist. The code is `resource_not_found`. |
 | `500` | The install failed; the details stay in its logs. The code is `internal_error`. |
+| `503` | The read took more than 15 seconds and was stopped; ask again with a narrower filter or a smaller `limit`. The code is `service_unavailable`. |
 
 <p class="fl-label">200 OK</p>
 

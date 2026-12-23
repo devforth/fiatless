@@ -1239,7 +1239,8 @@ func TestATickWithNothingDueIsAHeartbeatNotACleanCycle(t *testing.T) {
 	if err := store.Collect(ctx, []Provider{failing}, DefaultPolicy()); !errors.As(err, &providerErr) {
 		t.Fatalf("a failed poll = %v, want its provider error", err)
 	}
-	if err := store.Collect(ctx, []Provider{failing}, DefaultPolicy()); !errors.Is(err, tasks.ErrContended) {
-		t.Fatalf("a tick before the provider is due again = %v, want a heartbeat", err)
+	// ErrNotDue is an ErrContended: the heartbeat, its line at DEBUG.
+	if err := store.Collect(ctx, []Provider{failing}, DefaultPolicy()); !errors.Is(err, tasks.ErrNotDue) {
+		t.Fatalf("a tick before the provider is due again = %v, want a heartbeat of no due poll", err)
 	}
 }

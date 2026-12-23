@@ -909,51 +909,41 @@ func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, query Transa
 		return nil, err
 	}
 
+	// A payout's and a sweep's type is its role, asked with the role every listed transaction holds; before the dearer
+	// filters, as a join (no OFFSET 0) it came after them.
+	role := map[string]models.LedgerTransactionSource{
+		"payout": models.LedgerTransactionSourceWithdrawal, "sweep": models.LedgerTransactionSourceSweep,
+	}[query.Type]
 	dbQuery := externalTransactionQuery(s.db.WithContext(ctx)).
 		Where(`EXISTS (
 			SELECT 1
 			FROM ledger_chain_transaction_roles AS ledger_visibility
 			WHERE ledger_visibility.chain_transaction_id = chain_tx.id
 			  AND ledger_visibility.blockchain_id = chain_tx.blockchain_id
-		)`)
+			  AND ? IN ('', ledger_visibility.role)
+			OFFSET 0)`, role)
 	if query.NetworkID != nil {
 		dbQuery = dbQuery.Where("chain_tx.blockchain_id = ?", *query.NetworkID)
 	}
-	customerFilter := `EXISTS (
-			SELECT 1
-			FROM deposit_wallets filtered_wallet
-			JOIN chain_events filtered_event
-			  ON filtered_event.chain_transaction_id = chain_tx.id
-			 AND filtered_event.blockchain_id = chain_tx.blockchain_id
-			JOIN chain_effects filtered_effect
-			  ON filtered_effect.event_id = filtered_event.id
-			 AND filtered_effect.blockchain_id = filtered_event.blockchain_id
-			WHERE %s
-			  AND filtered_effect.wallet_id = filtered_wallet.wallet_id
-		)`
-	if query.WalletID != nil {
-		dbQuery = dbQuery.Where(fmt.Sprintf(customerFilter, "filtered_wallet.id = ?"), *query.WalletID)
-	}
-	if query.ExternalID != "" {
-		dbQuery = dbQuery.Where(fmt.Sprintf(customerFilter,
-			"filtered_wallet.external_id = ? AND filtered_wallet.blockchain_id = chain_tx.blockchain_id"), query.ExternalID)
-	}
-	// Each transaction's events by key and each event's effects by event alone (OFFSET 0): joined by the network or the
-	// asset, stale statistics read every event of the network and the asset's whole history once per transaction.
-	if query.AssetID != nil {
-		dbQuery = dbQuery.Where(`EXISTS (
-			SELECT 1
-			  FROM (SELECT filtered_event.id, filtered_event.blockchain_id FROM chain_events filtered_event
-			         WHERE filtered_event.chain_transaction_id = chain_tx.id
-			        OFFSET 0) AS filtered_event
-			 CROSS JOIN LATERAL (
-			       SELECT filtered_effect.blockchain_id, filtered_effect.chain_asset_id FROM chain_effects filtered_effect
-			        WHERE filtered_effect.event_id = filtered_event.id
-			       OFFSET 0) AS filtered_effect
-			 WHERE filtered_event.blockchain_id = chain_tx.blockchain_id
-			   AND filtered_effect.blockchain_id = filtered_event.blockchain_id
-			   AND filtered_effect.chain_asset_id = ?
-		)`, *query.AssetID)
+	for _, filter := range []struct {
+		moves string
+		id    any
+		set   bool
+	}{
+		{"filtered_effect.wallet_id = ANY (ARRAY(SELECT wallet_id FROM deposit_wallets WHERE id = ?))",
+			query.WalletID, query.WalletID != nil},
+		{"filtered_effect.wallet_id = ANY (ARRAY(SELECT wallet_id FROM deposit_wallets WHERE external_id = ?))",
+			query.ExternalID, query.ExternalID != ""},
+		{"filtered_effect.chain_asset_id = ?", query.AssetID, query.AssetID != nil},
+	} {
+		if !filter.set {
+			continue
+		}
+		condition, err := s.transactionsWhoseEffects(ctx, filter.moves, filter.id)
+		if err != nil {
+			return nil, err
+		}
+		dbQuery = dbQuery.Where(condition, filter.id)
 	}
 	if states != nil {
 		dbQuery = dbQuery.Where("chain_tx.state IN ?", states)
@@ -966,8 +956,7 @@ func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, query Transa
 		}
 		dbQuery = dbQuery.Where("chain_tx.tx_hash IN ?", spellings)
 	}
-	switch query.Type {
-	case "payment":
+	if query.Type == "payment" {
 		// hydrateTypes' rule: one transaction.* events announced, or one whose credits (loadTransactionAmounts' first arm
 		// and own-spend rule) name a customer, which its confirmation announces.
 		dbQuery = dbQuery.Where(`(` + announcedTransaction + ` OR EXISTS (
@@ -991,17 +980,6 @@ func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, query Transa
 			   AND effect.kind <> 'fee'
 			 GROUP BY wallet.id, effect.chain_asset_id
 			HAVING SUM(effect.amount) > 0 AND NOT ` + sqlfrag.OwnSpend("chain_tx", "effect.chain_asset_id") + `))`)
-	case "payout", "sweep":
-		role := map[string]models.LedgerTransactionSource{
-			"payout": models.LedgerTransactionSourceWithdrawal, "sweep": models.LedgerTransactionSourceSweep,
-		}[query.Type]
-		dbQuery = dbQuery.Where(`EXISTS (
-			SELECT 1
-			FROM ledger_chain_transaction_roles AS type_visibility
-			WHERE type_visibility.chain_transaction_id = chain_tx.id
-			  AND type_visibility.blockchain_id = chain_tx.blockchain_id
-			  AND type_visibility.role = ?
-		)`, role)
 	}
 	if query.CreatedFrom != nil {
 		dbQuery = dbQuery.Where("chain_tx.created_at >= ?", *query.CreatedFrom)
@@ -1028,6 +1006,43 @@ func (s *SQLExternalAPIStore) ListTransactions(ctx context.Context, query Transa
 		return nil, fmt.Errorf("list external transactions: %w", err)
 	}
 	return records, nil
+}
+
+// Up to this many, a customer's or an asset's transactions are read from its own effects; past it, the list's newest
+// transactions fill a page sooner.
+const fewEffects = 10_000
+
+// The condition that a listed transaction holds an effect the filter picks. Asked of each transaction, a filter that
+// picks less than a page has every transaction of the install read. Either way each event and effect is read by its key
+// alone (OFFSET 0): on stale statistics a join read a network's every event or an asset's whole history per transaction.
+func (s *SQLExternalAPIStore) transactionsWhoseEffects(ctx context.Context, picks string, id any) (string, error) {
+	var effects int
+	if err := s.db.WithContext(ctx).Raw(`SELECT count(*) FROM (
+			SELECT 1 FROM chain_effects AS filtered_effect WHERE `+picks+` LIMIT ?) AS picked`, id, fewEffects+1).
+		Scan(&effects).Error; err != nil {
+		return "", fmt.Errorf("count the effects a transaction filter picks: %w", err)
+	}
+	if effects <= fewEffects {
+		return `chain_tx.id = ANY (ARRAY(
+			SELECT filtered_event.chain_transaction_id
+			  FROM (SELECT filtered_effect.event_id FROM chain_effects AS filtered_effect
+			         WHERE ` + picks + `
+			        OFFSET 0) AS filtered_effect
+			 CROSS JOIN LATERAL (
+			       SELECT filtered_event.chain_transaction_id FROM chain_events AS filtered_event
+			        WHERE filtered_event.id = filtered_effect.event_id
+			       OFFSET 0) AS filtered_event))`, nil
+	}
+	return `EXISTS (
+			SELECT 1
+			  FROM (SELECT filtered_event.id FROM chain_events AS filtered_event
+			         WHERE filtered_event.chain_transaction_id = chain_tx.id
+			        OFFSET 0) AS filtered_event
+			 CROSS JOIN LATERAL (
+			       SELECT filtered_effect.wallet_id, filtered_effect.chain_asset_id FROM chain_effects AS filtered_effect
+			        WHERE filtered_effect.event_id = filtered_event.id
+			       OFFSET 0) AS filtered_effect
+			 WHERE ` + picks + `)`, nil
 }
 
 // Ownership arms must mirror confirmationworker.ownedConfirmedEffectsQuery,

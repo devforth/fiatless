@@ -15,12 +15,12 @@ BEGIN
         chain_effect_id, chain_asset_id, deposit_wallet_id, confirmed_at, credited_at)
     SELECT credit.id, credit.chain_asset_id, deposit.id, chain_tx.confirmed_at, credit.created_at
       FROM unnest(effect_ids) AS owed(id)
+     -- By its id alone: beside its other conditions, a plan made while the table was small read the deposit credits'
+     -- partial index, every credit of a payment once per credit.
      CROSS JOIN LATERAL (
            SELECT credit.id, credit.blockchain_id, credit.chain_asset_id, credit.wallet_id, credit.event_id,
-                  credit.created_at
-             FROM public.chain_effects AS credit
-            WHERE credit.id = owed.id AND credit.wallet_id IS NOT NULL AND credit.kind = 'balance_delta'
-              AND credit.amount > 0
+                  credit.kind, credit.amount, credit.created_at
+             FROM public.chain_effects AS credit WHERE credit.id = owed.id
            OFFSET 0) AS credit
      CROSS JOIN LATERAL (
            SELECT deposit.id FROM public.deposit_wallets AS deposit WHERE deposit.wallet_id = credit.wallet_id
@@ -35,7 +35,8 @@ BEGIN
            SELECT chain_tx.blockchain_id, chain_tx.state, chain_tx.confirmed_at
              FROM public.chain_transactions AS chain_tx WHERE chain_tx.id = event.chain_transaction_id
            OFFSET 0) AS chain_tx
-     WHERE event.blockchain_id = credit.blockchain_id
+     WHERE credit.wallet_id IS NOT NULL AND credit.kind = 'balance_delta' AND credit.amount > 0
+       AND event.blockchain_id = credit.blockchain_id
        AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
        AND chain_tx.blockchain_id = event.blockchain_id AND chain_tx.state = 'confirmed'
        AND EXISTS (SELECT 1 FROM public.chain_sweep_policies AS policy

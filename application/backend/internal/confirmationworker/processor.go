@@ -549,6 +549,11 @@ func (p *Processor) advanceTx(
 	if transaction.InclusionPosition == nil || *transaction.InclusionPosition < 0 {
 		return false, errors.New("included chain transaction has no valid inclusion position")
 	}
+	// A decision's statements read by key and run once per transaction. Autovacuum can leave the plan cache planning each
+	// anew for good, which cost more than running them (TestADecisionsStatementsKeepTheirPlans).
+	if err := tx.Exec("SET LOCAL plan_cache_mode = force_generic_plan").Error; err != nil {
+		return false, fmt.Errorf("keep the decision's plans: %w", err)
+	}
 	updates, confirmed, err := confirmationUpdates(transaction, checkpoint, continuousPosition, now)
 	if err != nil {
 		return false, err
@@ -1229,10 +1234,15 @@ func paymentStatement(tx *gorm.DB, transactionID uuid.UUID, events string, store
 		     SELECT deposit.id AS wallet_id, deposit.external_id, owned.chain_asset_id, owned.chain_transaction_id,
 		            SUM(owned.amount::numeric) AS amount
 		       FROM (%s) AS owned
-		       JOIN chain_effects AS effect ON effect.id = owned.effect_id
-		       JOIN deposit_wallets AS deposit
-		         ON deposit.wallet_id = effect.wallet_id AND deposit.blockchain_id = effect.blockchain_id
-		      WHERE owned.kind <> 'fee'
+		      CROSS JOIN LATERAL (
+		            SELECT effect.wallet_id, effect.blockchain_id FROM chain_effects AS effect
+		             WHERE effect.id = owned.effect_id
+		            OFFSET 0) AS effect
+		      CROSS JOIN LATERAL (
+		            SELECT deposit.id, deposit.external_id, deposit.blockchain_id FROM deposit_wallets AS deposit
+		             WHERE deposit.wallet_id = effect.wallet_id
+		            OFFSET 0) AS deposit
+		      WHERE owned.kind <> 'fee' AND deposit.blockchain_id = effect.blockchain_id
 		      GROUP BY deposit.id, deposit.external_id, owned.chain_asset_id, owned.chain_transaction_id
 		     HAVING SUM(owned.amount::numeric) > 0
 		), judged AS MATERIALIZED (
@@ -1241,7 +1251,10 @@ func paymentStatement(tx *gorm.DB, transactionID uuid.UUID, events string, store
 		             UNION
 		             SELECT chain_asset_id, chain_transaction_id FROM own_spend_verdicts
 		              WHERE chain_transaction_id = ?) AS paid
-		       JOIN chain_transactions AS payment ON payment.id = paid.chain_transaction_id
+		      CROSS JOIN LATERAL (
+		            SELECT payment.id, payment.blockchain_id, payment.sender_address FROM chain_transactions AS payment
+		             WHERE payment.id = paid.chain_transaction_id
+		            OFFSET 0) AS payment
 		), kept AS (
 		     %s
 		)

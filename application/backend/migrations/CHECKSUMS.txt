@@ -11,7 +11,7 @@
 # live in the repository's history, and a comment that names a version below 208 means one of them. A database they
 # migrated is recreated, not upgraded: fiatless migrate refuses a version this binary does not ship.
 #
-# The NEXT repair starts at version 218.
+# The NEXT repair starts at version 220.
 #
 # A new versioned migration takes that version with its .up.sql and .down.sql, adds both lines below and moves the
 # line above, in one commit:
@@ -39,3 +39,7 @@ cf54fce9001a49941118f89290c5c5eba448acfbe4706ddec551a5508a0eb1dd  216_a_payout_t
 bc5a5d14224bd7a6d223fea3a5ebe358505eafbdeb51b337e32e29bd6631d5ab  216_a_payout_to_an_address_the_install_has_not_paid_waits_past_a_daily_budget.up.sql
 387655dc2fc9bdf603f296cf5006e704daaa78e4ed4708df90a137322c3637de  217_the_api_deletes_only_where_its_code_does.down.sql
 0130946e1e40fbd5493df1564d6ef18703ea98c85ad9759ad4c312f9bc3ed663  217_the_api_deletes_only_where_its_code_does.up.sql
+aeb29d603358fdf5066a8466885c3dcef8a8710c953aca7882b45f3c9e433c81  218_the_transactions_list_reads_its_page_by_an_index.down.sql
+4d4816673bc7fecfb62f59151697621a95ee812fd14d684040ed4ff2773a8d6f  218_the_transactions_list_reads_its_page_by_an_index.up.sql
+37dec1e5c7fa585e33119feb71957da56e846ef67d0bd6011b06470f606dce27  219_a_new_tag_at_a_paid_address_is_found_by_the_index.down.sql
+b942b2bf8669fe8ba7cb1c6fb7147e3aa93d986ba9c4a10a9dd5d613c255db21  219_a_new_tag_at_a_paid_address_is_found_by_the_index.up.sql

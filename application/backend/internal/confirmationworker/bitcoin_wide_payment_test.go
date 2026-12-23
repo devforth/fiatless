@@ -3,7 +3,6 @@ package confirmationworker
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -36,14 +35,11 @@ const (
 // One transaction paying a customer address in each of the most outputs a block allows: the writer stores one
 // transaction of 32,000 effects in one commit, and the confirmation lane confirms it in one decision. Statistics
 // are absent and every statement runs its generic plan, as a cached statement may after five runs; the network
-// holds 60,000 more wallets, so a read keyed by the network shows. FIATLESS_BITCOIN_PROTOCOL_MAX=1 pays every
-// output; by default an eighth.
+// holds 60,000 more wallets, so a read keyed by the network shows. Always at full size: an eighth of it hid a read of
+// every credit per credit.
 func TestABitcoinTransactionPayingTheMostCustomerOutputsCommitsAndConfirmsInsideItsLanes(t *testing.T) {
 	testutil.Budget(t)
-	outputs := dustCount(bitcoinWidestPayment / 8)
-	if os.Getenv("FIATLESS_BITCOIN_PROTOCOL_MAX") == "1" {
-		outputs = bitcoinWidestPayment
-	}
+	outputs := dustCount(bitcoinWidestPayment)
 	db := testutil.NewPostgresDB(t)
 	blockchainID, chainID, coinID, metaID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	suffix := blockchainID.String()[:8]

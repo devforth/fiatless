@@ -66,6 +66,8 @@ type Handler struct {
 	store         Store
 	now           func() time.Time
 	webhookSigner *webhooks.Signer
+	// The merchant API's reads now running (read).
+	reads chan struct{}
 }
 
 func (Handler) String() string   { return "publicapi.Handler{redacted}" }
@@ -84,30 +86,30 @@ func NewHandler(
 	if err != nil {
 		panic(fmt.Errorf("initialize webhook signer: %w", err))
 	}
-	return &Handler{store: store, now: time.Now, webhookSigner: signer}
+	return &Handler{store: store, now: time.Now, webhookSigner: signer, reads: make(chan struct{}, readsAtOnce)}
 }
 
 // Authorization and scopes are the server middleware's job, not this router's.
 func (h *Handler) Register(router *routes.Router) {
-	router.Handle("GET /api/v1/networks", adaptError(h.ListNetworks))
-	router.Handle("GET /api/v1/assets", adaptError(h.ListAssets))
+	router.Handle("GET /api/v1/networks", h.read(h.ListNetworks))
+	router.Handle("GET /api/v1/assets", h.read(h.ListAssets))
 	router.Handle("POST /api/v1/wallets", adaptError(h.CreateWallet))
-	router.Handle("GET /api/v1/wallets", adaptError(h.ListWallets))
-	router.Handle("GET /api/v1/wallets/{id}", adaptError(h.GetWallet))
-	router.Handle("GET /api/v1/balances", adaptError(h.ListBalances))
-	router.Handle("GET /api/v1/transactions", adaptError(h.ListTransactions))
-	router.Handle("GET /api/v1/transactions/{id}", adaptError(h.GetTransaction))
+	router.Handle("GET /api/v1/wallets", h.read(h.ListWallets))
+	router.Handle("GET /api/v1/wallets/{id}", h.read(h.GetWallet))
+	router.Handle("GET /api/v1/balances", h.read(h.ListBalances))
+	router.Handle("GET /api/v1/transactions", h.read(h.ListTransactions))
+	router.Handle("GET /api/v1/transactions/{id}", h.read(h.GetTransaction))
 	router.Handle("POST /api/v1/payouts", adaptError(h.CreateWithdrawal))
-	router.Handle("GET /api/v1/payouts", adaptError(h.ListWithdrawals))
-	router.Handle("GET /api/v1/payouts/{id}", adaptError(h.GetWithdrawal))
+	router.Handle("GET /api/v1/payouts", h.read(h.ListWithdrawals))
+	router.Handle("GET /api/v1/payouts/{id}", h.read(h.GetWithdrawal))
 	router.Handle("POST /api/v1/webhook-endpoints", adaptError(h.RegisterWebhookEndpoint))
-	router.Handle("GET /api/v1/webhook-endpoints", adaptError(h.ListWebhookEndpoints))
+	router.Handle("GET /api/v1/webhook-endpoints", h.read(h.ListWebhookEndpoints))
 	router.Handle("POST /api/v1/webhook-endpoints/{id}", adaptError(h.UpdateWebhookEndpoint))
 	router.Handle("POST /api/v1/webhook-endpoints/{id}/disable", adaptError(h.DisableWebhookEndpoint))
 	router.Handle("POST /api/v1/webhook-endpoints/{id}/rotate-secret", adaptError(h.RotateWebhookEndpointSecret))
 	router.Handle("POST /api/v1/webhook-endpoints/{id}/test", adaptError(h.SendWebhookTestEvent))
-	router.Handle("GET /api/v1/webhook-deliveries", adaptError(h.ListWebhookDeliveries))
-	router.Handle("GET /api/v1/webhook-deliveries/{id}", adaptError(h.GetWebhookDelivery))
+	router.Handle("GET /api/v1/webhook-deliveries", h.read(h.ListWebhookDeliveries))
+	router.Handle("GET /api/v1/webhook-deliveries/{id}", h.read(h.GetWebhookDelivery))
 	router.Handle("POST /api/v1/webhook-deliveries/{id}/replay", adaptError(h.ReplayWebhookDelivery))
 }
 

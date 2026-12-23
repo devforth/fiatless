@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-// The api logs at INFO: a clean run adds no line, which its heartbeat row records anyway; a failed one keeps its line,
-// and a DEBUG logger still shows every run.
+// The api logs at INFO: a clean run, or a tick with nothing due, adds no line, which its heartbeat row records
+// anyway; a failed or contended one keeps its line, and a DEBUG logger still shows every run.
 func TestAtInfoOnlyARunThatWentWrongIsLogged(t *testing.T) {
 	var logs bytes.Buffer
 	previous := slog.Default()
@@ -25,6 +25,15 @@ func TestAtInfoOnlyARunThatWentWrongIsLogged(t *testing.T) {
 	}
 	if logged := run(slog.LevelInfo, nil); logged != "" {
 		t.Fatalf("a clean run logged at INFO:\n%s", logged)
+	}
+	if logged := run(slog.LevelInfo, ErrNotDue); logged != "" {
+		t.Fatalf("a tick with nothing due logged at INFO:\n%s", logged)
+	}
+	if logged := run(slog.LevelDebug, ErrNotDue); !strings.Contains(logged, `level=DEBUG msg="task not due"`) {
+		t.Fatalf("a tick with nothing due at DEBUG:\n%s", logged)
+	}
+	if logged := run(slog.LevelInfo, ErrContended); !strings.Contains(logged, `level=INFO msg="task contended"`) {
+		t.Fatalf("a run whose lane another holds at INFO:\n%s", logged)
 	}
 	failed := run(slog.LevelInfo, errors.New("node refused"))
 	if !strings.Contains(failed, `level=ERROR msg="task failed"`) || strings.Contains(failed, "task starting") {

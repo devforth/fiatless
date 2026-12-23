@@ -16,7 +16,7 @@ CREATE OR REPLACE FUNCTION public.payout_destination_known(p_blockchain_id uuid,
           FROM public.withdrawals AS paid
          WHERE paid.kind = 'payout' AND paid.blockchain_id = p_blockchain_id
            AND paid.destination_address = p_destination_address
-           AND paid.destination_tag IS NOT DISTINCT FROM p_destination_tag
+           AND COALESCE(paid.destination_tag, -1) = COALESCE(p_destination_tag, -1)
            AND (paid.approved_by IS NOT NULL OR (
                 paid.status = 'confirmed' AND paid.completed_at < now() - make_interval(days => (
                     SELECT settings.known_after_days FROM public.payout_approval_settings AS settings)))))

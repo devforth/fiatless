@@ -93,6 +93,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ReadTimedOut'
 
   /assets:
     get:
@@ -185,6 +187,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ReadTimedOut'
 
   /rates:
     get:
@@ -405,6 +409,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ReadTimedOut'
     post:
       operationId: createWallet
       tags: [Wallets]
@@ -539,6 +545,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ReadTimedOut'
 
   /balances:
     get:
@@ -601,6 +609,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ReadTimedOut'
 
   /transactions:
     get:
@@ -739,6 +749,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ReadTimedOut'
 
   /transactions/{id}:
     get:
@@ -802,6 +814,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ReadTimedOut'
 
   /payouts:
     get:
@@ -899,6 +913,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ReadTimedOut'
     post:
       operationId: createPayout
       tags: [Payouts]
@@ -1122,6 +1138,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ReadTimedOut'
 
   /webhook-endpoints:
     post:
@@ -1262,6 +1280,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ReadTimedOut'
 
   /webhook-endpoints/{id}:
     post:
@@ -1597,6 +1617,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ReadTimedOut'
 
   /webhook-deliveries/{id}:
     get:
@@ -1651,6 +1673,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ReadTimedOut'
 
   /webhook-deliveries/{id}/replay:
     post:
@@ -2002,6 +2026,18 @@ components:
       description: |
         The network's node did not answer, or what the call reads is
         unavailable; try again later. The code is `service_unavailable`.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/XRequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    ReadTimedOut:
+      description: |
+        The read took more than 15 seconds and was stopped; ask again with
+        a narrower filter or a smaller `limit`. The code is
+        `service_unavailable`.
       headers:
         X-Request-ID:
           $ref: '#/components/headers/XRequestID'

@@ -23,6 +23,9 @@ type TaskFunc func(ctx context.Context) error
 // cycle nor a failure.
 var ErrContended = errors.New("another replica or task holds this lane")
 
+// A tick with no work due yet: a contended run's heartbeat, without its INFO line on every tick.
+var ErrNotDue = fmt.Errorf("nothing is due yet: %w", ErrContended)
+
 // A run that waited out its lane's pause before asking again what failed: a heartbeat too.
 var ErrBackingOff = errors.New("the lane waits out its pause")
 
@@ -122,7 +125,11 @@ func runOnce(parent context.Context, heartbeats *gorm.DB, task Task) (succeeded 
 	recordTaskStarted(ctx, heartbeats, task)
 	if err := task.Do(ctx); err != nil {
 		if errors.Is(err, ErrContended) {
-			logger.Info("task contended", slog.Any("err", err))
+			if errors.Is(err, ErrNotDue) {
+				logger.Debug("task not due")
+			} else {
+				logger.Info("task contended", slog.Any("err", err))
+			}
 			recordTaskFinished(ctx, heartbeats, task, err)
 			return false
 		}

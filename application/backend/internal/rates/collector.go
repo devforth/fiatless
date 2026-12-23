@@ -220,7 +220,7 @@ func (s *Store) Collect(ctx context.Context, providers []Provider, policy Policy
 		return err
 	}
 	// Nothing due here, or another replica polling: a heartbeat, so a provider that fails every poll stays failing.
-	return tasks.ErrContended
+	return tasks.ErrNotDue
 }
 
 // Commits valid partial data even on a provider failure; only a newer source timestamp replaces timestamped data.

@@ -94,6 +94,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ReadTimedOut"
   /assets:
     get:
       operationId: listAssets
@@ -187,6 +189,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ReadTimedOut"
   /rates:
     get:
       operationId: listRates
@@ -412,6 +416,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ReadTimedOut"
     post:
       operationId: createWallet
       tags:
@@ -549,6 +555,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ReadTimedOut"
   /balances:
     get:
       operationId: listBalances
@@ -612,6 +620,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ReadTimedOut"
   /transactions:
     get:
       operationId: listTransactions
@@ -749,6 +759,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ReadTimedOut"
   /transactions/{id}:
     get:
       operationId: getTransaction
@@ -813,6 +825,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ReadTimedOut"
   /payouts:
     get:
       operationId: listPayouts
@@ -911,6 +925,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ReadTimedOut"
     post:
       operationId: createPayout
       tags:
@@ -1137,6 +1153,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ReadTimedOut"
   /webhook-endpoints:
     post:
       operationId: registerWebhookEndpoint
@@ -1280,6 +1298,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ReadTimedOut"
   /webhook-endpoints/{id}:
     post:
       operationId: updateWebhookEndpoint
@@ -1620,6 +1640,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ReadTimedOut"
   /webhook-deliveries/{id}:
     get:
       operationId: getWebhookDelivery
@@ -1675,6 +1697,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ReadTimedOut"
   /webhook-deliveries/{id}/replay:
     post:
       operationId: replayWebhookDelivery
@@ -2024,6 +2048,18 @@ components:
       description: |
         The network's node did not answer, or what the call reads is
         unavailable; try again later. The code is `service_unavailable`.
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/XRequestID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    ReadTimedOut:
+      description: |
+        The read took more than 15 seconds and was stopped; ask again with
+        a narrower filter or a smaller `limit`. The code is
+        `service_unavailable`.
       headers:
         X-Request-ID:
           $ref: "#/components/headers/XRequestID"
