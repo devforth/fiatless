@@ -544,3 +544,43 @@ tests:
     alert_rule_test:
       - eval_time: 90m
         alertname: ChainBlocksPastTheirWindow
+
+  # A node that serves its last head for good pages once that block is an hour old, three hours on Bitcoin, though its
+  # stream is at the head; a stream behind its node, or one that halted and reports no lag, pages elsewhere.
+  - interval: 1m
+    input_series:
+      - series: 'fiatless_chain_sync_block_age_seconds{network_id="b5b50000-0000-4000-8000-000000000007", network="tron", stream="live:tron:canonical:v1", job="fiatless", instance="api-1"}'
+        values: '0+60x240'
+      - series: 'fiatless_chain_sync_lag_seconds{network_id="b5b50000-0000-4000-8000-000000000007", network="tron", stream="live:tron:canonical:v1", job="fiatless", instance="api-1"}'
+        values: '0x240'
+      - series: 'fiatless_chain_sync_block_age_seconds{network_id="b5b50000-0000-4000-8000-000000000008", network="bitcoin", stream="live:bitcoin:canonical:v1", job="fiatless", instance="api-1"}'
+        values: '0+60x240'
+      - series: 'fiatless_chain_sync_lag_seconds{network_id="b5b50000-0000-4000-8000-000000000008", network="bitcoin", stream="live:bitcoin:canonical:v1", job="fiatless", instance="api-1"}'
+        values: '0x240'
+      - series: 'fiatless_chain_sync_block_age_seconds{network_id="b5b50000-0000-4000-8000-000000000009", network="bsc", stream="live:evm:canonical:v1", job="fiatless", instance="api-1"}'
+        values: '0+60x240'
+      - series: 'fiatless_chain_sync_lag_seconds{network_id="b5b50000-0000-4000-8000-000000000009", network="bsc", stream="live:evm:canonical:v1", job="fiatless", instance="api-1"}'
+        values: '0+60x240'
+      - series: 'fiatless_chain_sync_block_age_seconds{network_id="b5b50000-0000-4000-8000-00000000000a", network="solana", stream="live:solana:canonical:v1", job="fiatless", instance="api-1"}'
+        values: '0+60x240'
+    alert_rule_test:
+      - eval_time: 65m
+        alertname: ScannerHeadFrozen
+      - eval_time: 80m
+        alertname: ScannerHeadFrozen
+        exp_alerts:
+          - exp_labels: {network_id: b5b50000-0000-4000-8000-000000000007, network: tron, stream: "live:tron:canonical:v1", job: fiatless, instance: api-1, severity: page}
+            exp_annotations:
+              summary: "The tron scanner (stream live:tron:canonical:v1) is at its node's head, but that block is over an hour old (three on Bitcoin)."
+              runbook: https://fiatless.devforth.io/operate/alerts/scanners#scannerheadfrozen
+      - eval_time: 200m
+        alertname: ScannerHeadFrozen
+        exp_alerts:
+          - exp_labels: {network_id: b5b50000-0000-4000-8000-000000000007, network: tron, stream: "live:tron:canonical:v1", job: fiatless, instance: api-1, severity: page}
+            exp_annotations:
+              summary: "The tron scanner (stream live:tron:canonical:v1) is at its node's head, but that block is over an hour old (three on Bitcoin)."
+              runbook: https://fiatless.devforth.io/operate/alerts/scanners#scannerheadfrozen
+          - exp_labels: {network_id: b5b50000-0000-4000-8000-000000000008, network: bitcoin, stream: "live:bitcoin:canonical:v1", job: fiatless, instance: api-1, severity: page}
+            exp_annotations:
+              summary: "The bitcoin scanner (stream live:bitcoin:canonical:v1) is at its node's head, but that block is over an hour old (three on Bitcoin)."
+              runbook: https://fiatless.devforth.io/operate/alerts/scanners#scannerheadfrozen

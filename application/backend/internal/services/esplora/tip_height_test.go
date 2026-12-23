@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // The tip height a page took the place of is named by the answer's size alone: the page can quote the keyed path.
@@ -30,5 +32,15 @@ func TestAPageForTheTipHeightNeverReachesTheError(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "SECRETKEY") {
 			t.Errorf("a page read as %d, %.200v, want %q without the page", height, err, want)
 		}
+	}
+}
+
+// A refusal is named by its code: its status text is the index's own, of any size, and can quote the keyed path.
+func TestAStatusTextNeverReachesTheError(t *testing.T) {
+	server := httptest.NewServer(testutil.AnswerStatusText("see /api/SECRETKEY/ " + strings.Repeat("x", 1<<12)))
+	defer server.Close()
+	_, err := NewClient(server.URL, 0, nil).TipHeight(context.Background())
+	if err == nil || !strings.HasSuffix(err.Error(), "HTTP 503") {
+		t.Fatalf("TipHeight = %.300v, want the code without its text", err)
 	}
 }

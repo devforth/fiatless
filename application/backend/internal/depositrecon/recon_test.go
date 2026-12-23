@@ -647,6 +647,51 @@ func TestAReadingFarPastTheScannerIsRefusedAndTheNextHonestOneApplies(t *testing
 	}
 }
 
+// A reading already stored past its reader's bound, which no chain reached, is replaced by the next honest one, and the
+// pair starts anew, whatever balance it held; one within the bound is not, and neither is any from a reader that bounds none.
+func TestAStoredReadingFarPastTheScannerGivesWayToAnHonestOne(t *testing.T) {
+	const lead = 20
+	for name, testCase := range map[string]struct {
+		stored, lead int64
+		want         string
+	}{
+		"past the bound": {6 + lead + 1, lead, "5/8/-"},
+		"at the bound":   {6 + lead, lead, "26/8/7"},
+		"no bound":       {1 << 40, 0, "1099511627776/8/7"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := seed(t)
+			f.scanThrough(t, 6)
+			testutil.MustExec(t, f.db, `
+				INSERT INTO deposit_balance_readings (deposit_wallet_id, chain_asset_id, blockchain_id, from_position,
+				       to_position, balance, earlier_from_position, earlier_to_position, earlier_balance, read_at)
+				VALUES (?, ?, ?, 0, ?, 8, 0, 7, 8, now() - interval '25 hours')`, f.deposit, f.native, f.network,
+				testCase.stored)
+			honest := at(5, map[uuid.UUID]string{f.native: "8"})
+			err := f.runReader(t, func(ctx context.Context, wallets []Wallet) ([]Reading, error) {
+				readings, err := honest.read(ctx, wallets)
+				for i := range readings {
+					readings[i].MaxLead = testCase.lead
+				}
+				return readings, err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stands string
+			if err := f.db.Raw(`
+				SELECT to_position || '/' || trim_scale(balance) || '/' || COALESCE(earlier_to_position::text, '-')
+				  FROM deposit_balance_readings WHERE deposit_wallet_id = ? AND chain_asset_id = ?`,
+				f.deposit, f.native).Row().Scan(&stands); err != nil {
+				t.Fatal(err)
+			}
+			if stands != testCase.want {
+				t.Fatalf("the reading stands at %s, want %s", stands, testCase.want)
+			}
+		})
+	}
+}
+
 // The comparison takes the wallet's lock before it reads the ledger: a credit the door holds uncommitted is compared
 // once it commits, never left out.
 func TestAComparisonWaitsForALedgerChangeHeldUnderTheWalletLock(t *testing.T) {

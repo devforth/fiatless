@@ -132,7 +132,9 @@ func (n *TronSolidity) Account(ctx context.Context, address string, at scan.Head
 	since, err := chainhash.Block(chainhash.Tron, hex.EncodeToString(named.GetHash()))
 	sinceNumber := named.GetNumber()
 	if err != nil || sinceNumber < 0 {
-		return TronAccount{}, fmt.Errorf("the Tron balance at block %d names no block: %v", at.Position, named)
+		// Their shape alone: the id is the node's bytes, of any size.
+		return TronAccount{}, fmt.Errorf("the Tron balance at block %d names no block: number %d, an id of %d bytes",
+			at.Position, sinceNumber, len(named.GetHash()))
 	}
 	if answer.GetBalance() != account.GetBalance() {
 		mismatch := fmt.Errorf("the Tron balance at block %d is %d sun, the solidified account's %d sun",

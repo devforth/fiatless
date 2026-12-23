@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/devforth/fiatless/application/backend/internal/apiauth"
 	"github.com/devforth/fiatless/application/backend/internal/apperr"
@@ -212,12 +214,25 @@ func canonicalExplorerURL(raw string) (string, error) {
 	if raw == "" {
 		return "", nil
 	}
+	if routes.PlainValue(raw, 2048) != nil {
+		return "", errors.New("explorer URL must be at most 2048 characters, none a control, format, separator or " +
+			"replacement character")
+	}
 	if !strings.Contains(raw, "{{tx_id}}") {
 		raw = strings.TrimRight(raw, "/") + "/tx/{{tx_id}}"
 	}
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" {
 		return "", errors.New("explorer URL must be empty or an absolute credential-free HTTPS URL")
+	}
+	// As a webhook URL's: a look-alike letter names another site to whoever reads the link.
+	if strings.ContainsFunc(parsed.Hostname(), func(r rune) bool { return r > unicode.MaxASCII }) {
+		return "", errors.New("explorer URL host must be ASCII; write an internationalized name in its xn-- form")
+	}
+	if port := parsed.Port(); port != "" {
+		if number, err := strconv.ParseUint(port, 10, 16); err != nil || number == 0 {
+			return "", errors.New("explorer URL port must be 1 to 65535")
+		}
 	}
 	return raw, nil
 }

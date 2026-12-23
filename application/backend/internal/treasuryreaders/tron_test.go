@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/depositrecon"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
@@ -207,6 +208,36 @@ func TestTronWaitsForTheScannerToHoldTheWindow(t *testing.T) {
 	f.requireCustody(t, f.token, 126, f.family.hash(126), "7.25")
 	if node.calls != 8 {
 		t.Fatalf("the node was asked %d times, want the one pair kept", node.calls)
+	}
+}
+
+// A pair whose closing head is more than a day of blocks past the scanner is dropped by name, and the next ticks read
+// again; at a day it waits, and so it does under a halt, which leaves no position to measure from.
+func TestTronDropsAPairWhoseHeadTheScannerCannotReach(t *testing.T) {
+	f := seedNetwork(t, tronFamily)
+	const scanned = 150
+	f.scanThrough(t, scanned, nil)
+	halt := func(at, reason any) {
+		testutil.MustExec(t, f.db, `
+			UPDATE chain_sync_checkpoints SET halted_at = ?::timestamptz, halt_reason = ? WHERE blockchain_id = ?`,
+			at, reason, f.networkID)
+	}
+	node := tronHistory()
+	node.heads = []int64{100, 102, 125, scanned + TronMaxLead + 1, 126, 127, 128, scanned + TronMaxLead, 129}
+	reader := f.tronReader(t, node)
+	f.runTronTicks(t, reader, 1)
+	halt("now", "test_halt")
+	f.runTronTicks(t, reader, 2)
+	if len(node.heads) != 5 {
+		t.Fatalf("%d heads left, want 5: a halted scanner takes no new read", len(node.heads))
+	}
+	halt(nil, nil)
+	if err := f.runTron(t, reader); !errors.Is(err, depositrecon.ErrReadingAheadOfScanner) {
+		t.Fatalf("a head a day and a block past the scanner = %v, want the pair dropped by name", err)
+	}
+	f.runTronTicks(t, reader, 3)
+	if len(node.heads) != 1 {
+		t.Fatalf("%d heads left, want 1: the next pair, a day ahead, waits", len(node.heads))
 	}
 }
 

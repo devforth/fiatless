@@ -162,11 +162,11 @@ func statusError(path string, resp *http.Response) error {
 	switch {
 	case resp.StatusCode == http.StatusTooManyRequests,
 		resp.StatusCode == http.StatusForbidden:
-		return fmt.Errorf("%w (%s, HTTP %s)", ErrRateLimited, path, resp.Status)
+		return fmt.Errorf("%w (%s, HTTP %d)", ErrRateLimited, path, resp.StatusCode)
 	case resp.StatusCode == http.StatusNotFound:
 		return fmt.Errorf("%w (%s)", ErrNotFound, path)
 	case resp.StatusCode != http.StatusOK:
-		return fmt.Errorf("esplora %s: HTTP %s", path, resp.Status)
+		return fmt.Errorf("esplora %s: HTTP %d", path, resp.StatusCode)
 	}
 	return nil
 }

@@ -174,6 +174,31 @@ func TestCreateCoinDuplicateCodeIsA409NamingIt(t *testing.T) {
 	}
 }
 
+// The price edit's own answer: the collector drops both coins of a shared instrument, so the create would unprice the
+// first.
+func TestCreateCoinOnAnotherCoinsPriceSourceIsTheEditsConflict(t *testing.T) {
+	router, db := newCoinRouter(t)
+	for _, body := range []string{
+		`{"code":"usdx","name":"USD X","symbol":"USDX","rate_sources":` + validSources + `}`,
+		`{"code":"bare","name":"Bare","symbol":"BARE"}`,
+	} {
+		if status, created := call(t, router, "POST", "/api/v1/coins", body); status != http.StatusCreated {
+			t.Fatalf("create: status %d body %v", status, created)
+		}
+	}
+	const sources = `"rate_sources":{"btse":"USDX-USD"}`
+	status, refused := call(t, router, "POST", "/api/v1/coins", `{"code":"usdx2","name":"USD X","symbol":"USDX",`+sources+`}`)
+	editStatus, edit := call(t, router, "POST", "/api/v1/coins/"+chainids.DeriveCoinID("bare").String()+"/rate-sources",
+		`{`+sources+`,"reason":"r"}`)
+	if status != http.StatusConflict || editStatus != http.StatusConflict || errorText(refused) != errorText(edit) ||
+		!strings.Contains(errorText(refused), "USDX-USD already prices the coin usdx") {
+		t.Fatalf("create = %d %v, edit = %d %v; want one 409 naming usdx", status, refused, editStatus, edit)
+	}
+	if n := coinRows(t, db, "usdx2"); n != 0 {
+		t.Fatalf("a refused coin was stored: %d rows", n)
+	}
+}
+
 func TestCreateCoinRefusesEachMappingTheCollectorCouldNotFetch(t *testing.T) {
 	router, db := newCoinRouter(t)
 	for _, wrong := range []struct{ provider, instrument, why string }{

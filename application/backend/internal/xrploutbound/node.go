@@ -419,7 +419,7 @@ func (n *NodeRPC) call(ctx context.Context, method string, params map[string]any
 		return fmt.Errorf("read XRPL %s response: %w", method, err)
 	}
 	if response.StatusCode != http.StatusOK {
-		failed := fmt.Errorf("XRPL %s returned HTTP %s", method, response.Status)
+		failed := fmt.Errorf("XRPL %s returned HTTP %d", method, response.StatusCode)
 		if response.StatusCode == http.StatusForbidden {
 			return fmt.Errorf("%w: %w", errWithheld, failed)
 		}

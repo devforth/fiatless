@@ -132,6 +132,33 @@ func TestPrepareDynamicEVMCreateRejectsUnsafeExplorerSchemes(t *testing.T) {
 	}
 }
 
+// Merchants get the template and the console links to it: the text rule of the network's name, the host and port rules of
+// a webhook URL.
+func TestAnExplorerURLIsPlainTextOnAnASCIIHost(t *testing.T) {
+	padding := strings.Repeat("a", 2048-len("https://scan.example/"))
+	for name, tc := range map[string]struct{ raw, want, refusal string }{
+		"a bidi override in the path": {raw: "https://scan.example/\u202ext/{{tx_id}}", refusal: "none a control, format"},
+		"a zero-width space":          {raw: "https://scan.example/a\u200bb/{{tx_id}}", refusal: "none a control, format"},
+		"a replacement character":     {raw: "https://scan.example/\ufffd/{{tx_id}}", refusal: "replacement character"},
+		"2049 characters":             {raw: "https://scan.example/" + padding + "a", refusal: "at most 2048 characters"},
+		"2048 characters":             {raw: "https://scan.example/" + padding, want: "https://scan.example/" + padding + "/tx/{{tx_id}}"},
+		"a Cyrillic look-alike host":  {raw: "https://\u0435therscan.io/tx/{{tx_id}}", refusal: "host must be ASCII"},
+		"the same host escaped":       {raw: "https://%D0%B5therscan.io/tx/{{tx_id}}", refusal: "host must be ASCII"},
+		"its xn-- form":               {raw: "https://xn--therscan-2nf.io/tx/{{tx_id}}", want: "https://xn--therscan-2nf.io/tx/{{tx_id}}"},
+		"port 0":                      {raw: "https://scan.example:0/tx/{{tx_id}}", refusal: "port must be 1 to 65535"},
+		"port 65536":                  {raw: "https://scan.example:65536/tx/{{tx_id}}", refusal: "port must be 1 to 65535"},
+		"port 65535":                  {raw: "https://scan.example:65535/", want: "https://scan.example:65535/tx/{{tx_id}}"},
+	} {
+		got, err := canonicalExplorerURL(tc.raw)
+		if tc.refusal == "" && (err != nil || got != tc.want) {
+			t.Errorf("%s = %.80q, %v; want %.80q", name, got, err, tc.want)
+		}
+		if tc.refusal != "" && (err == nil || !strings.Contains(err.Error(), tc.refusal)) {
+			t.Errorf("%s = %.80q, %v; want a refusal naming %q", name, got, err, tc.refusal)
+		}
+	}
+}
+
 func TestPrepareDynamicEVMCreateRejectsInvalidAndIncompatibleProfiles(t *testing.T) {
 	catalog := dynamicProfileCatalog(t, 137, "https://rpc.example.com/private-credential")
 	tests := []struct {

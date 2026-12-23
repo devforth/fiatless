@@ -82,8 +82,8 @@ Point the host at resolvers you control ([Your own resolvers](../connect/nodes.m
   ([What it keeps of each chain](../connect/database.md#blocks-it-keeps)); watch the disk before it fills.
 - **The node's disk.** A node that runs out of disk stops following its chain. The scanner stalls
   ([ScannerStreamStalled](../alerts/scanners.md#scannerstreamstalled)) or, on a node that keeps serving its last head,
-  sees nothing wrong: when payouts stop landing ([PayoutNotOnChain](../alerts/payouts.md#payoutnotonchain)), compare
-  the checkpoint's `observed_position` with a public explorer.
+  stays at that head: [ScannerHeadFrozen](../alerts/scanners.md#scannerheadfrozen) pages once its block is an hour old,
+  three on Bitcoin.
 
 ### Rare cases {#full-disk-rare-cases}
 

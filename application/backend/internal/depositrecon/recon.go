@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -61,7 +62,7 @@ type Reading struct {
 	BlockHash                     string
 	Balance                       ledger.ExactAmount
 	// How far past the scanner's last position its reader may answer; 0 bounds nothing. A reading only moves forward,
-	// so one a node placed past this would hold the wallet's comparison there.
+	// so one a node placed past this would hold the wallet's comparison there; one already stored there gives way.
 	MaxLead int64
 }
 
@@ -169,7 +170,7 @@ func reconcile(ctx context.Context, db *gorm.DB, networkID uuid.UUID, read Reade
 				reading.DepositWalletID, reading.From, reading.To, reading.Balance))
 			return true
 		})
-		if err := record(ctx, db, networkID, readings); err != nil {
+		if err := record(ctx, db, networkID, readings, scanned); err != nil {
 			return errors.Join(readErr, err)
 		}
 		if errors.Is(readErr, ErrNotRead) {
@@ -318,24 +319,30 @@ func scannedThrough(ctx context.Context, db *gorm.DB, networkID uuid.UUID) (int6
 	return scanned, nil
 }
 
-// The reading before becomes the pair's earlier half; one at an older position than the last is dropped.
-func record(ctx context.Context, db *gorm.DB, networkID uuid.UUID, readings []Reading) error {
+// The reading before becomes the pair's earlier half; one at an older position than the last is dropped, unless the
+// last stands past the reader's bound: it is replaced, and the pair starts anew.
+func record(ctx context.Context, db *gorm.DB, networkID uuid.UUID, readings []Reading, scanned int64) error {
 	for _, reading := range readings {
+		furthest := int64(math.MaxInt64)
+		if reading.MaxLead > 0 {
+			furthest = scanned + reading.MaxLead
+		}
 		if err := db.WithContext(ctx).Exec(`
 			INSERT INTO deposit_balance_readings (
 				deposit_wallet_id, chain_asset_id, blockchain_id, from_position, to_position, block_hash, balance
 			) VALUES (?, ?, ?, ?, ?, NULLIF(?, ''), ?::numeric)
 			ON CONFLICT (deposit_wallet_id, chain_asset_id) DO UPDATE
-			   SET earlier_from_position = deposit_balance_readings.from_position,
-			       earlier_to_position = deposit_balance_readings.to_position,
-			       earlier_block_hash = deposit_balance_readings.block_hash,
-			       earlier_balance = deposit_balance_readings.balance,
+			   SET (earlier_from_position, earlier_to_position, earlier_block_hash, earlier_balance) = (
+			           SELECT deposit_balance_readings.from_position, deposit_balance_readings.to_position,
+			                  deposit_balance_readings.block_hash, deposit_balance_readings.balance
+			            WHERE EXCLUDED.to_position >= deposit_balance_readings.to_position),
 			       from_position = EXCLUDED.from_position, to_position = EXCLUDED.to_position,
 			       block_hash = EXCLUDED.block_hash, balance = EXCLUDED.balance,
 			       read_at = clock_timestamp(), compared_at = NULL
-			 WHERE EXCLUDED.to_position >= deposit_balance_readings.to_position`,
+			 WHERE EXCLUDED.to_position >= deposit_balance_readings.to_position
+			    OR deposit_balance_readings.to_position > ?`,
 			reading.DepositWalletID, reading.ChainAssetID, networkID, reading.From, reading.To, reading.BlockHash,
-			reading.Balance.String()).Error; err != nil {
+			reading.Balance.String(), furthest).Error; err != nil {
 			return fmt.Errorf("record the reading of wallet %s: %w", reading.DepositWalletID, err)
 		}
 	}

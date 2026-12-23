@@ -4,7 +4,11 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"strings"
 	"testing"
+
+	"github.com/devforth/fiatless/application/backend/internal/depositrecon"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/gagliardetto/solana-go"
 	"github.com/gagliardetto/solana-go/rpc"
@@ -166,4 +170,40 @@ func TestSolanaRecordsNothingAnAnswerWithoutASlotGives(t *testing.T) {
 	}
 	f.requireNoCustody(t, f.native)
 	f.requireNoCustody(t, f.token)
+}
+
+// A slot more than a day past the scanner is refused by name, whatever its balance; a row already standing there gives
+// way to the next honest reading, and no other row goes back, by the reader or by hand.
+func TestASolanaSlotADayPastTheScannerNeverHoldsTheCustody(t *testing.T) {
+	const scanned, day = 300, 216_000
+	f := seedNetwork(t, solanaFamily)
+	f.scanThrough(t, scanned, nil)
+	honest := &solanaNode{slot: 299, tokenSlot: 300, lamports: 2_500_000_000}
+	if err := f.readSolana(t, honest); err != nil {
+		t.Fatal(err)
+	}
+	for _, lamports := range []uint64{2_500_000_000, 5_000_000_000} {
+		err := f.readSolana(t, &solanaNode{slot: scanned + day + 1, tokenSlot: 301, lamports: lamports})
+		if !errors.Is(err, depositrecon.ErrReadingAheadOfScanner) {
+			t.Fatalf("a slot a day and one past the scanner = %v, want it refused by name", err)
+		}
+	}
+	f.requireCustody(t, f.native, 299, "", "2.5")
+
+	if err := f.readSolana(t, &solanaNode{slot: scanned + day, tokenSlot: 301, lamports: 5_000_000_000}); err != nil {
+		t.Fatalf("a slot a day past the scanner = %v, want it read", err)
+	}
+	if err := f.readSolana(t, honest); err != nil {
+		t.Fatal(err)
+	}
+	f.requireCustody(t, f.native, scanned+day, "", "5")
+	err := f.db.Exec(`UPDATE treasury_custody SET position = 299 WHERE chain_asset_id = ?`, f.native).Error
+	if err == nil || !strings.Contains(err.Error(), "treasury custody moves forward only") {
+		t.Fatalf("a row within the bound taken back by hand = %v, want it refused", err)
+	}
+	testutil.MustExec(t, f.db, `UPDATE treasury_custody SET position = ? WHERE chain_asset_id = ?`, int64(1)<<40, f.native)
+	if err := f.readSolana(t, honest); err != nil {
+		t.Fatal(err)
+	}
+	f.requireCustody(t, f.native, 299, "", "2.5")
 }

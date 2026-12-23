@@ -7,6 +7,7 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/depositrecon"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
 	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
@@ -27,8 +28,18 @@ func task(name string, run tasks.TaskFunc) tasks.Task {
 }
 
 // While nothing moved at our addresses, a balance keeps its unpinned reading's position: custody reads the same
-// there, and a Count on it never meets reading_moved.
+// there, and a Count on it never meets reading_moved. A position past treasurycustody.MaxLead is refused by name.
 func Record(ctx context.Context, db *gorm.DB, reading treasurycustody.Reading) error {
+	var scanned *int64
+	if err := db.WithContext(ctx).Raw(`
+		SELECT max(checkpoint.next_position) - 1 FROM chain_sync_checkpoints AS checkpoint
+		 WHERE checkpoint.blockchain_id = ? AND `+liveStream, reading.BlockchainID).Row().Scan(&scanned); err != nil {
+		return fmt.Errorf("read the scanner's last position: %w", err)
+	}
+	if scanned != nil && reading.Position > *scanned+treasurycustody.MaxLead {
+		return fmt.Errorf("%w: the treasury read at %d, the scanner's last is %d",
+			depositrecon.ErrReadingAheadOfScanner, reading.Position, *scanned)
+	}
 	var held []struct {
 		Position  int64   `gorm:"column:position"`
 		BlockHash *string `gorm:"column:block_hash"`

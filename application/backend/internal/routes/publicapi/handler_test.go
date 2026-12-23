@@ -1275,6 +1275,25 @@ func TestASingleReadRefusesAnyQuery(t *testing.T) {
 	}
 }
 
+// The key is the caller's text: at most 100 characters of it come back, in the message and in the field, a bidi override
+// as its escape.
+func TestAnUnknownQueryParameterIsQuotedCut(t *testing.T) {
+	for key, want := range map[string]string{
+		"colour":                      "colour",
+		strings.Repeat("k", 60_000):   strings.Repeat("k", 100),
+		"a%E2%80%AEb":                 `a\\u202eb`,
+		strings.Repeat("%D1%97", 101): strings.Repeat("ї", 100),
+	} {
+		store := &fakePublicAPIStore{}
+		response := execute(t, newTestHandler(store).ListWallets,
+			withPublicAPIPrincipal(t, httptest.NewRequest(http.MethodGet, "/api/v1/wallets?"+key+"=1", nil)))
+		body := assertFieldError(t, "listWallets", response, http.StatusBadRequest, "invalid_request", want)
+		if !strings.Contains(body, `"message":"unsupported query parameter: \"`+want+`\""`) || len(store.calls) != 0 {
+			t.Errorf("%.20s... = %.300s with store calls %v, want the key quoted as %.120s", key, body, store.calls, want)
+		}
+	}
+}
+
 // The two answers that carry a signing secret are never stored by a cache on the way.
 func TestAnAnswerWithTheSigningSecretIsNotStored(t *testing.T) {
 	endpointID := uuid.MustParse("50000000-0000-0000-0000-000000000005")

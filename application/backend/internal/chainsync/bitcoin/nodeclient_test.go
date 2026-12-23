@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/devforth/fiatless/application/backend/internal/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // Keys in Core's order and BTC as a JSON decimal: a map or float64 round trip changes the bytes.
@@ -143,8 +144,10 @@ func TestANodesErrorTextIsBoundedAndNamesNoPath(t *testing.T) {
 	block := newTestNode(t, func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprintf(w, `{"result":%q,"error":null,"id":1}`, page)
 	})
+	_, status := newTestNode(t, testutil.AnswerStatusText(page)).Call(context.Background(), "getblockcount")
 	for name, err := range map[string]error{
 		"error message": refusal(page),
+		"status text":   status,
 		"block":         block.StreamBlock(context.Background(), "ab", func(*httpclient.JSONStream) error { return nil }),
 	} {
 		if err == nil || strings.Contains(err.Error(), "SECRETKEY") || len(err.Error()) > 1024 || !utf8.ValidString(err.Error()) {

@@ -42,6 +42,31 @@ type CoinRateSources struct {
 	AuditEventID uuid.UUID         `json:"audit_event_id"`
 }
 
+// For the transaction that writes the coin's sources, before it does: ErrRateSourceTaken when another coin has one. One
+// such transaction at a time, so two coins cannot both take one instrument.
+func RefuseTakenRateSources(tx *gorm.DB, coinID uuid.UUID, sources map[string]string) error {
+	if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('fiatless:coin-rate-sources', 0))`).
+		Error; err != nil {
+		return fmt.Errorf("lock price source edits: %w", err)
+	}
+	for _, provider := range slices.Sorted(maps.Keys(sources)) {
+		var other []string
+		if err := tx.Raw(`
+			SELECT code FROM coins
+			 WHERE id <> ? AND jsonb_typeof(rate_sources->?::text) = 'string'
+			   AND rate_sources->>?::text = ?
+			 ORDER BY code LIMIT 1`, coinID, provider, provider, sources[provider]).
+			Scan(&other).Error; err != nil {
+			return fmt.Errorf("read the other coins' price sources: %w", err)
+		}
+		if len(other) > 0 {
+			return fmt.Errorf("%w: rate_sources.%s: %s already prices the coin %s", ErrRateSourceTaken, provider,
+				sources[provider], other[0])
+		}
+	}
+	return nil
+}
+
 // Replaces one coin's price sources and nothing else on it; the collector asks the new instruments at its next poll.
 func SetCoinRateSources(ctx context.Context, db *gorm.DB, request SetCoinRateSourcesRequest) (CoinRateSources, error) {
 	if db == nil || request.CoinID == uuid.Nil {
@@ -77,11 +102,6 @@ func SetCoinRateSources(ctx context.Context, db *gorm.DB, request SetCoinRateSou
 	}
 	result := CoinRateSources{ID: request.CoinID, RateSources: sources}
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// One edit at a time, so two coins cannot both take one instrument.
-		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('fiatless:coin-rate-sources', 0))`).
-			Error; err != nil {
-			return fmt.Errorf("lock price source edits: %w", err)
-		}
 		var coin []struct {
 			Code   string
 			Before string
@@ -100,20 +120,8 @@ func SetCoinRateSources(ctx context.Context, db *gorm.DB, request SetCoinRateSou
 		if err != nil {
 			return err
 		}
-		for _, provider := range slices.Sorted(maps.Keys(sources)) {
-			var other []string
-			if err := tx.Raw(`
-				SELECT code FROM coins
-				 WHERE id <> ? AND jsonb_typeof(rate_sources->?::text) = 'string'
-				   AND rate_sources->>?::text = ?
-				 ORDER BY code LIMIT 1`, request.CoinID, provider, provider, sources[provider]).
-				Scan(&other).Error; err != nil {
-				return fmt.Errorf("read the other coins' price sources: %w", err)
-			}
-			if len(other) > 0 {
-				return fmt.Errorf("%w: rate_sources.%s: %s already prices the coin %s", ErrRateSourceTaken, provider,
-					sources[provider], other[0])
-			}
+		if err := RefuseTakenRateSources(tx, request.CoinID, sources); err != nil {
+			return err
 		}
 		if err := tx.Exec(`
 			UPDATE coins

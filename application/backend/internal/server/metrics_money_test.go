@@ -408,6 +408,9 @@ func TestTheScannerLagAndReadinessGauges(t *testing.T) {
 			(20 * time.Minute).Seconds(), ageSlack)
 		requireGauge(t, rendered, lagSeries("fiatless_chain_sync_lag_blocks", n, atHead), 0, 0)
 		requireGauge(t, rendered, lagSeries("fiatless_chain_sync_lag_seconds", n, atHead), 0, 0)
+		// The one sign of a node that serves a frozen head: every step at it succeeds.
+		requireGauge(t, rendered, lagSeries("fiatless_chain_sync_block_age_seconds", n, atHead),
+			(20 * time.Minute).Seconds(), ageSlack)
 		// A halt pages as ScannerHalted; its lag would page twice.
 		for _, silent := range []moneyCheckpoint{halted, unobserved} {
 			requireNoGauge(t, rendered, lagSeries("fiatless_chain_sync_lag_blocks", n, silent))

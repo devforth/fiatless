@@ -163,6 +163,7 @@ pages name is one this build exports.
 | Scanner freshness | `max by (network_id, stream) (fiatless_chain_sync_checkpoint_age_seconds)` | Seconds since each stream last completed a step against its node; a sawtooth under the poll interval is healthy, on a chain with no new blocks too. A ramp is how far behind a stuck stream is. |
 | Scanner progress | `max by (network_id, stream) (fiatless_chain_sync_checkpoint_position)` | Should rise monotonically; flat means stalled. |
 | Scanner lag | `max by (network_id, stream) (fiatless_chain_sync_lag_blocks)` and `max by (network_id, stream) (fiatless_chain_sync_lag_seconds)` | Blocks behind the node's head, and the age of the newest block scanned while behind; 0 at the head. The blocks stand still while the node's head cannot be read: for a stuck stream read Scanner freshness. |
+| Newest block | `max by (network_id, stream) (fiatless_chain_sync_block_age_seconds)` | The age of the newest block scanned, by its own time: near the chain's block time while the node follows its chain, a ramp when it serves a frozen head. |
 | Halted scanners | `fiatless_chain_sync_checkpoints_halted` | Any non-zero value is human work. |
 | Recovery hold | `fiatless_recovery_hold_open` | 1 while a point-in-time recovery holds payouts, sweeps and new addresses; human work. |
 | Treasury binding | `fiatless_treasury_binding_halted` | 1 per network whose seed derives another treasury than the bound one; human work ([TreasuryBindingHalted](recovery.md#treasurybindinghalted)). |

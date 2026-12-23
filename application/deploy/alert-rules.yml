@@ -92,6 +92,18 @@ groups:
           summary: "The {{ $labels.network }} scanner (stream {{ $labels.stream }}) is more than 15 minutes behind the node's head."
           runbook: https://fiatless.devforth.io/operate/alerts/scanners#scannerbehindhead
 
+      - alert: ScannerHeadFrozen
+        # A node that stopped following its chain and still serves its last head: every step at it succeeds, so the
+        # stream reads fresh and at the head. An hour of no block on EVM, Tron, XRPL and Solana, which make one every
+        # few seconds; three on Bitcoin, where an hour's gap comes every few days. Behind its node is ScannerBehindHead.
+        expr: (fiatless_chain_sync_block_age_seconds{stream!~"live:bitcoin:.*"} > 3600 or fiatless_chain_sync_block_age_seconds{stream=~"live:bitcoin:.*"} > 10800) and fiatless_chain_sync_lag_seconds == 0
+        for: 10m
+        labels:
+          severity: page
+        annotations:
+          summary: "The {{ $labels.network }} scanner (stream {{ $labels.stream }}) is at its node's head, but that block is over an hour old (three on Bitcoin)."
+          runbook: https://fiatless.devforth.io/operate/alerts/scanners#scannerheadfrozen
+
       - alert: ScannerHalted
         # A halt is deliberate and needs a human; it is NOT the same condition
         # as being behind, and it has its own recovery procedure.

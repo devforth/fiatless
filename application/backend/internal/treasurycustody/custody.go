@@ -24,6 +24,10 @@ const (
 
 var ErrInvalidReading = errors.New("invalid treasury custody reading")
 
+// A day of Solana's slots, the one chain whose treasury is read where the node alone says: how far past the scanner's
+// last position a reading may stand. protect_treasury_custody_reading holds the same number.
+const MaxLead = 216_000
+
 // BlockHash is in the family's stored spelling, or empty when the reader has none.
 type Reading struct {
 	BlockchainID, ChainAssetID uuid.UUID
@@ -37,7 +41,8 @@ type Reading struct {
 	Treasury string
 }
 
-// Forward-only upsert: an older position is dropped without error, and a new reading clears the evaluation.
+// Forward-only upsert: an older position is dropped without error, and a new reading clears the evaluation. A row
+// further than MaxLead past the scanner gives way: no chain was there.
 func Record(ctx context.Context, db *gorm.DB, r Reading) error {
 	if db == nil || r.BlockchainID == uuid.Nil || r.ChainAssetID == uuid.Nil || r.Position < 0 ||
 		(r.Source != SourceNode && r.Source != SourceRecorded) {
@@ -87,9 +92,13 @@ func Record(ctx context.Context, db *gorm.DB, r Reading) error {
 		   SET position = EXCLUDED.position, block_hash = EXCLUDED.block_hash, source = EXCLUDED.source,
 		       treasury_balance = EXCLUDED.treasury_balance, staked_balance = EXCLUDED.staked_balance,
 		       read_at = clock_timestamp()
-		 WHERE EXCLUDED.position >= treasury_custody.position`,
+		 WHERE EXCLUDED.position >= treasury_custody.position
+		    OR treasury_custody.position - ? >= (
+		       SELECT max(checkpoint.next_position) FROM chain_sync_checkpoints AS checkpoint
+		        WHERE checkpoint.blockchain_id = treasury_custody.blockchain_id
+		          AND checkpoint.stream ~ '^live:[a-z0-9-]+:canonical:v1$')`,
 		r.BlockchainID, r.Treasury, r.BlockchainID, r.ChainAssetID, r.Position, r.BlockHash,
-		r.Source, balance.String(), staked, r.Treasury).Error; err != nil {
+		r.Source, balance.String(), staked, r.Treasury, MaxLead).Error; err != nil {
 		return fmt.Errorf("record the treasury custody reading: %w", err)
 	}
 	return nil

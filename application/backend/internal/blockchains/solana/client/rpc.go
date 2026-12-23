@@ -195,13 +195,21 @@ func compactDumps(text string) string {
 	})
 }
 
+// Past any honest refusal's dump, a failed transaction's 10,000 bytes of logs included: over the megabytes a node may
+// send, the patterns take seconds.
+const maxErrorBytes = 32 << 10
+
 // Keeps the error chain; every URL in the text is cut to scheme and host.
 func redact(err error) error {
 	if err == nil {
 		return nil
 	}
 	text := err.Error()
-	redacted := httpclient.RedactURLs(compactDumps(text))
+	shown := text
+	if len(shown) > maxErrorBytes {
+		shown = strings.ToValidUTF8(shown[:maxErrorBytes], "") + "… (truncated)"
+	}
+	redacted := httpclient.RedactURLs(compactDumps(shown))
 	if redacted == text {
 		return err
 	}

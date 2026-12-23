@@ -94,7 +94,7 @@ func (n *NodeRPC) TestMempoolAccept(ctx context.Context, wire []byte) (string, e
 	case results[0].Reason == "":
 		return "refused without a reason", nil
 	}
-	return results[0].Reason, nil
+	return chainbitcoin.Reason(results[0].Reason), nil
 }
 
 // What a payout's send records; only codeNodeRejected, or no answer to a version its claim signed, spends the attempt.

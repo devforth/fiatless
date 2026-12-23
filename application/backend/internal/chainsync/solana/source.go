@@ -356,7 +356,7 @@ func (s *RPCSource) readAnswer(
 				return err
 			}
 			if token != json.Delim('{') {
-				return fmt.Errorf("getBlock answered %v, not a block", token)
+				return fmt.Errorf("getBlock answered a %T, not a block", token)
 			}
 			read, err := s.readBlock(stream, position, visit)
 			header = &read

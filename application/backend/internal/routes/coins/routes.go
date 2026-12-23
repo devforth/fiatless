@@ -119,6 +119,9 @@ func (h *Handler) CreateCoin(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		if err := ops.RefuseTakenRateSources(tx, coin.ID, payload.RateSources); err != nil {
+			return err
+		}
 		if err := repositories.NewRepositories(tx).Coin.AddCoin(r.Context(), &coin); err != nil {
 			return err
 		}
@@ -133,6 +136,8 @@ func (h *Handler) CreateCoin(w http.ResponseWriter, r *http.Request) error {
 			return apperr.E(apperr.Invalid, err.Error(), err)
 		case errors.As(err, &appErr) && appErr.Kind == apperr.Conflict:
 			return apperr.E(apperr.Conflict, fmt.Sprintf("coin %q already exists", coin.Code), err)
+		case errors.Is(err, ops.ErrRateSourceTaken):
+			return apperr.E(apperr.Conflict, err.Error(), err)
 		}
 		return apperr.E(apperr.Internal, "could not create coin", err)
 	}
@@ -155,7 +160,7 @@ func prepareCoin(req CreateCoinRequestBody) (models.Coin, error) {
 	case req.LogoURL != "" && !coinLogoPattern.MatchString(req.LogoURL):
 		return models.Coin{}, errors.New("logo_url must be empty or /static/<file>.svg")
 	}
-	// Shape only: two coins mapped to one (provider, instrument) are both dropped by the collector.
+	// Shape only: whether another coin has an instrument is for the transaction that writes the coin.
 	sources := map[string]string{}
 	for provider, instrument := range req.RateSources {
 		if !rates.SupportedProvider(provider) {

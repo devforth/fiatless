@@ -2492,7 +2492,7 @@ or the most networks a restart admits are staged.
 | `name` | string | Required. Trimmed. Control, format, line separator and replacement (U+FFFD) characters are refused. |
 | `symbol` | string | Required. Trimmed. Control, format, line separator and replacement (U+FFFD) characters are refused. |
 | `chain_id` | integer | Required. Not a built-in Ethereum or BSC chain id. |
-| `explorer_url` | string | Optional. Empty, or a credential-free `https` URL; one without `{{tx_id}}` gets `/tx/{{tx_id}}` appended. |
+| `explorer_url` | string | Optional. Empty, or a credential-free `https` URL with an ASCII host name, an internationalized one in its `xn--` form; one without `{{tx_id}}` gets `/tx/{{tx_id}}` appended. Control, format, line separator and replacement (U+FFFD) characters are refused. |
 | `native_name` | string | Required. Trimmed. Control, format, line separator and replacement (U+FFFD) characters are refused. |
 | `native_symbol` | string | Required. Trimmed. Control, format, line separator and replacement (U+FFFD) characters are refused. |
 | `native_decimals` | integer | Required. Always `18`. |
@@ -2998,7 +2998,9 @@ person creates a coin: `console_audit_event_id` names the console's
 audit event, which must record this body as sent, be from the last
 five minutes and not yet be used, or the call answers `400`.
 
-Refused with `409` when a coin with that `code` exists.
+Refused with `409` when a coin with that `code` exists, or when another
+coin already has one of the instruments, as
+`POST /coins/{id}/rate-sources` refuses it.
 
 <p class="fl-label">Body</p>
 

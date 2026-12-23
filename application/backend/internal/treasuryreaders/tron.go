@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/depositrecon"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
 
 	"github.com/google/uuid"
@@ -35,6 +36,10 @@ type TronAccount struct {
 
 // A token balance names no block: the backend that answered may lag or lead the heads by this much.
 const TronBackendLagBlocks = 100
+
+// A day of blocks: how far past the scanner's last position a node's head is believed. An honest one is further only
+// while the scanner is a day behind, and nothing read there could be compared yet.
+const TronMaxLead = 28_800
 
 var errNoBalance = errors.New("the Tron node returned no balance")
 
@@ -123,6 +128,12 @@ func (r *Tron) Run(ctx context.Context) error {
 	covered, err := coveredThrough(ctx, r.db, r.networkID)
 	if err != nil {
 		return errors.Join(readErr, err)
+	}
+	// Waiting for a head the scanner cannot reach would read nothing more; a halted scanner names no position.
+	if head := int64(r.second.to.Position); covered >= 0 && head > covered+TronMaxLead { //nolint:gosec // G115: a Tron block number, a non-negative int64
+		r.first, r.second = nil, nil
+		return errors.Join(readErr, fmt.Errorf("%w: the Tron solidified head is %d, the scanner's last is %d",
+			depositrecon.ErrReadingAheadOfScanner, head, covered))
 	}
 	if covered < int64(r.second.to.Position)+TronBackendLagBlocks { //nolint:gosec // G115: a Tron block number, a non-negative int64
 		return readErr

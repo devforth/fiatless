@@ -30,6 +30,7 @@ const (
 var requiredAlertDomains = map[string]string{
 	"scanner":          "fiatless_chain_sync_checkpoint_age_seconds",
 	"scanner lag":      "fiatless_chain_sync_lag_seconds",
+	"frozen head":      "fiatless_chain_sync_block_age_seconds",
 	"lane failures":    "fiatless_task_consecutive_failures",
 	"history":          "fiatless_wallet_history_sync",
 	"outbound":         "fiatless_withdrawals",

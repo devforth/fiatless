@@ -318,6 +318,10 @@ func TestTronSolidityRefusesAnswersThatAreNoReading(t *testing.T) {
 		"a negative block number": {
 			at: head, answer: balanceSince(t, 2_061_889_039, -1, lastMovedID), refusal: "names no block",
 		},
+		"a megabyte for the id": {
+			at: head, answer: balanceSince(t, 2_061_889_039, 7, strings.Repeat("ab", 1<<20)),
+			refusal: "names no block: number 7, an id of 1048576 bytes",
+		},
 		"a block with no id to ask at": {
 			at:      scan.Head{Position: head.Position, Hash: "not-hex"},
 			answer:  balanceSince(t, 2_061_889_039, 70_963_813, lastMovedID),
@@ -329,8 +333,8 @@ func TestTronSolidityRefusesAnswersThatAreNoReading(t *testing.T) {
 			wallet: &walletSpy{answer: tc.answer},
 		}
 		if got, err := node.Account(context.Background(), tronFamily.treasury, tc.at); err == nil ||
-			!strings.Contains(err.Error(), tc.refusal) {
-			t.Fatalf("%s: read as %+v, %v; want %q", name, got, err, tc.refusal)
+			!strings.Contains(err.Error(), tc.refusal) || len(err.Error()) > 256 {
+			t.Fatalf("%s: read as %+v, %.300v; want %q", name, got, err, tc.refusal)
 		}
 	}
 	for name, call := range map[string]*api.TransactionExtention{

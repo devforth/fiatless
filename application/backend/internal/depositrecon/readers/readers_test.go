@@ -470,3 +470,65 @@ func TestXRPLReadsAtTheValidatedLedgerAndAnUnfundedAccountAsEmpty(t *testing.T) 
 		t.Fatalf("read %v, %v; want the unfunded account left unread and the failure named", readings, err)
 	}
 }
+
+type solanaAt struct{ slot uint64 }
+
+func (n *solanaAt) GetBalance(
+	context.Context, solana.PublicKey, rpc.CommitmentType,
+) (*rpc.GetBalanceResult, error) {
+	return &rpc.GetBalanceResult{Context: rpc.Context{Slot: n.slot}}, nil
+}
+
+func (n *solanaAt) GetTokenAccountsByOwner(
+	context.Context, solana.PublicKey, *rpc.GetTokenAccountsConfig, *rpc.GetTokenAccountsOpts,
+) (*rpc.GetTokenAccountsResult, error) {
+	return nil, errors.New("no token is asked")
+}
+
+// One head or slot more than a day of blocks past the scanner is refused by name and stores nothing, so the wallet's
+// honest readings, a day ahead included, still apply.
+func TestAHeadADayPastTheScannerIsRefusedByName(t *testing.T) {
+	const scanned = 10
+	for name, family := range map[string]struct {
+		day    int64
+		reader func(head int64) depositrecon.Reader
+		stored int64
+	}{
+		"tron": {28_800, func(head int64) depositrecon.Reader { return Tron(&tronNode{heads: []int64{9, head}}) },
+			scanned + 28_800 + treasuryreaders.TronBackendLagBlocks},
+		"bitcoin": {144, func(head int64) depositrecon.Reader { return Bitcoin(&esplora{tips: []int64{9, head}}) },
+			scanned + 144 + bitcoinIndexLagBlocks},
+		"solana": {216_000, func(head int64) depositrecon.Reader {
+			inner := Solana(&solanaAt{slot: uint64(head)})
+			return func(ctx context.Context, wallets []depositrecon.Wallet) ([]depositrecon.Reading, error) {
+				for i := range wallets {
+					wallets[i].Address = "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T"
+				}
+				return inner(ctx, wallets)
+			}
+		}, scanned + 216_000},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db, network := seedDueWallets(t, 1, 0)
+			run := func(head int64) (err error) {
+				testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+					err = depositrecon.Run(context.Background(), runtime, network, family.reader(head))
+				})
+				return err
+			}
+			position := func() (at int64) {
+				if err := db.Raw(`SELECT COALESCE(max(to_position), -1) FROM deposit_balance_readings`).Row().Scan(&at); err != nil {
+					t.Fatal(err)
+				}
+				return at
+			}
+			if err := run(scanned + family.day + 1); !errors.Is(err, depositrecon.ErrReadingAheadOfScanner) || position() != -1 {
+				t.Fatalf("a head a day and a block ahead: %v, stored at %d; want it refused by name", err, position())
+			}
+			testutil.MustExec(t, db, `UPDATE deposit_balance_read_failures SET failed_at = now() - interval '1 hour'`)
+			if err := run(scanned + family.day); err != nil || position() != family.stored {
+				t.Fatalf("a head a day ahead: %v, stored at %d; want %d", err, position(), family.stored)
+			}
+		})
+	}
+}

@@ -191,14 +191,17 @@ const maxReasonBytes = 512
 
 var pathWord = regexp.MustCompile(`\S*/\S*`)
 
-// Stored and logged, so bounded: Core puts its reason first. A word with a slash is left out: a proxy's text there can
-// quote the request's keyed path, and Core's only one is a fee rate's unit.
-func (e *RPCError) Error() string {
-	reason := e.Message
-	if len(reason) > maxReasonBytes {
-		reason = strings.ToValidUTF8(reason[:maxReasonBytes], "") + "… (truncated)"
+// Reason is a node's own text as it is stored and logged, so bounded: Core puts its reason first. A word with a slash
+// is left out: a proxy's text there can quote the request's keyed path, and Core's only one is a fee rate's unit.
+func Reason(text string) string {
+	if len(text) > maxReasonBytes {
+		text = strings.ToValidUTF8(text[:maxReasonBytes], "") + "… (truncated)"
 	}
-	return fmt.Sprintf("Bitcoin node error %d: %s", e.Code, pathWord.ReplaceAllString(reason, "…"))
+	return pathWord.ReplaceAllString(text, "…")
+}
+
+func (e *RPCError) Error() string {
+	return fmt.Sprintf("Bitcoin node error %d: %s", e.Code, Reason(e.Message))
 }
 
 func (c *NodeClient) Call(
@@ -263,7 +266,8 @@ func (c *NodeClient) decodeAnswer(method string, response *http.Response) (json.
 			return decoded.Result, nil
 		}
 	}
-	return nil, fmt.Errorf("call %s: node returned HTTP %s", method, response.Status)
+	// The code alone, here and in the other clients: the status text is the node's, as long as it likes.
+	return nil, fmt.Errorf("call %s: node returned HTTP %d", method, response.StatusCode)
 }
 
 type ChainInfo struct {

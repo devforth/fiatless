@@ -94,3 +94,19 @@ func TestAnAnswerCarryingMoreAfterItsBlockIsRefusedNotRetried(t *testing.T) {
 		})
 	}
 }
+
+// A page in the block's place is named by its type: it is the node's text, of any size, and can quote the keyed path.
+func TestAnAnswerThatIsNoBlockIsNamedByItsType(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":"see /v1/SECRETKEY `+strings.Repeat("x", 1<<16)+`"}`)
+	}))
+	defer server.Close()
+	source, err := NewRPCSource(solanaclient.NewRPC(server.URL, 0), RPCSourceConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = source.Block(context.Background(), 100, func(Observation) error { return nil })
+	if err == nil || !strings.Contains(err.Error(), "getBlock answered a string, not a block") || len(err.Error()) > 4096 {
+		t.Fatalf("Block = %.300v, want the answer named by its type", err)
+	}
+}

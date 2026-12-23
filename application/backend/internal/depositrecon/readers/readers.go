@@ -11,6 +11,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/depositrecon"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 	"github.com/devforth/fiatless/application/backend/internal/treasuryreaders"
 	"github.com/devforth/fiatless/application/backend/internal/xrploutbound"
 
@@ -107,7 +108,7 @@ func Tron(node TronNode) depositrecon.Reader {
 	return windowed(func(ctx context.Context) (int64, error) {
 		head, err := node.SolidifiedHead(ctx)
 		return int64(head.Position), err //nolint:gosec // G115: a Tron block number, a non-negative int64
-	}, treasuryreaders.TronBackendLagBlocks,
+	}, treasuryreaders.TronBackendLagBlocks, treasuryreaders.TronMaxLead,
 		func(ctx context.Context, wallet depositrecon.Wallet, asset depositrecon.Asset) (*big.Int, error) {
 			if asset.Native {
 				return node.SolidifiedBalance(ctx, wallet.Address)
@@ -124,16 +125,20 @@ type BitcoinNode interface {
 
 const bitcoinIndexLagBlocks = 1
 
+// A day of blocks, as treasuryreaders.TronMaxLead.
+const bitcoinMaxLead = 144
+
 func Bitcoin(node BitcoinNode) depositrecon.Reader {
-	return windowed(node.TipHeight, bitcoinIndexLagBlocks,
+	return windowed(node.TipHeight, bitcoinIndexLagBlocks, bitcoinMaxLead,
 		func(ctx context.Context, wallet depositrecon.Wallet, _ depositrecon.Asset) (*big.Int, error) {
 			sats, err := node.ConfirmedBalance(ctx, wallet.Address)
 			return big.NewInt(sats), err
 		})
 }
 
+// No head counts further than lead past the scanner.
 func windowed(
-	head func(context.Context) (int64, error), lag int64,
+	head func(context.Context) (int64, error), lag, lead int64,
 	balance func(context.Context, depositrecon.Wallet, depositrecon.Asset) (*big.Int, error),
 ) depositrecon.Reader {
 	return func(ctx context.Context, wallets []depositrecon.Wallet) ([]depositrecon.Reading, error) {
@@ -185,6 +190,7 @@ func windowed(
 				failed = append(failed, err)
 				continue
 			}
+			reading.MaxLead = lead + lag
 			readings = append(readings, reading)
 		}
 		if len(unreached) > 0 {
@@ -212,6 +218,7 @@ func Solana(node treasuryreaders.SolanaNode) depositrecon.Reader {
 					failed = append(failed, err)
 					continue
 				}
+				reading.MaxLead = treasurycustody.MaxLead
 				readings = append(readings, reading)
 			}
 		}

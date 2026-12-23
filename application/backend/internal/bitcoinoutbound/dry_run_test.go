@@ -102,7 +102,7 @@ func TestTheNodesDryRunDecidesEveryBitcoinSendOfCommittedBytes(t *testing.T) {
 		{name: "a node without the method", err: &chainbitcoin.RPCError{Code: -32601, Message: "Method not found"},
 			want: "broadcast/1/-/-/2/1/1"},
 		{name: "a method the node's whitelist withholds",
-			err: errors.New("call testmempoolaccept: node returned HTTP 403 Forbidden"), want: "broadcast/1/-/-/2/1/1"},
+			err: errors.New("call testmempoolaccept: node returned HTTP 403"), want: "broadcast/1/-/-/2/1/1"},
 		{name: "a parameter value the node will not take",
 			err: &chainbitcoin.RPCError{Code: -8, Message: "Invalid parameter"}, want: "broadcast/1/-/-/2/1/1"},
 		{name: "a parameter type the node will not take",
@@ -616,6 +616,11 @@ func TestTheBitcoinDryRunAsksTheNodesMempoolOfTheSignedBytes(t *testing.T) {
 		{name: "it refuses them", status: 200,
 			reply:  `{"result":[{"txid":"aa","wtxid":"bb","allowed":false,"reject-reason":"dust","reject-details":"dust"}],"error":null,"id":1}`,
 			reason: "dust"},
+		// Stored on the payout's attempt and logged, as an error's message is.
+		{name: "it refuses them with a page", status: 200,
+			reply: `{"result":[{"txid":"aa","allowed":false,"reject-reason":"see /v1/SECRETKEY ` +
+				strings.Repeat("x", 1<<20) + `"}],"error":null,"id":1}`,
+			reason: "see … " + strings.Repeat("x", 512-len("see /v1/SECRETKEY ")) + "… (truncated)"},
 		{name: "it refuses them without a reason", status: 200,
 			reply: `{"result":[{"txid":"aa","allowed":false}],"error":null,"id":1}`, reason: "refused without a reason"},
 		{name: "it will not read them", status: 500,

@@ -162,7 +162,9 @@ func validateQuery(values map[string][]string, allowed ...string) error {
 	}
 	for key, entries := range values {
 		if _, ok := allowedSet[key]; !ok {
-			return fieldError(key, "unsupported query parameter: "+key, nil)
+			// The caller's own text: cut, and escaped where a reader could not see it.
+			quoted := fmt.Sprintf("%.100q", key)
+			return fieldError(quoted[1:len(quoted)-1], "unsupported query parameter: "+quoted, nil)
 		}
 		if len(entries) != 1 || entries[0] == "" {
 			return fieldError(key, "query parameter must have one non-empty value: "+key, nil)

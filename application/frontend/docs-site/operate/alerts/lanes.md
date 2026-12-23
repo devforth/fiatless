@@ -62,6 +62,15 @@ lease records a heartbeat, not a clean cycle (see [Before anything else](index.m
 so a node that fails whichever replica holds the lease still adds one failure
 per held cycle.
 
+**`the node answered for a position further past the scanner than its reader
+allows`.** A balance check (`deposit-reconciliation-…`) or a treasury reading
+(`canonical-…-treasury-custody-…`) refused an answer: the node, or on Bitcoin
+the Esplora index, named a block more than a day past the last one the scanner
+read, on XRPL more than 20 ledgers. If the scanner is that far behind
+([ScannerBehindHead](scanners.md#scannerbehindhead)), the readings pass again
+as it catches up. If it is not, the node names blocks the chain does not have:
+point the network at another one. Nothing it said was kept.
+
 **Every node call times out while the node answers from elsewhere.** Several
 lanes fail together on timeouts (EVM `ethereum restricted RPC request failed`,
 Tron `DeadlineExceeded` or `keepalive ping failed`, rates `rate provider:

@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	solanago "github.com/gagliardetto/solana-go"
 	solana_rpc "github.com/gagliardetto/solana-go/rpc"
@@ -215,6 +216,26 @@ func TestANodeRefusalKeepsItsDataWhenTheNodeSentAny(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "\n") {
 		t.Fatalf("data brought the newlines back:\n%s", err.Error())
+	}
+}
+
+// Cut before any pattern runs over it: 16 MiB took them seconds. The dump stays a dump, since only patterns that read it
+// to its end can fold it. A refusal with a failed transaction's longest logs is folded and kept whole.
+func TestANodesMegabytesOfErrorAreCutBeforeTheyAreRead(t *testing.T) {
+	t.Parallel()
+	text := redact(&jsonrpc.RPCError{Code: -32000, Message: strings.Repeat("ї", 1<<20)}).Error()
+	if len(text) > maxErrorBytes+64 || !strings.Contains(text, "Code: (int) -32000") || !utf8.ValidString(text) {
+		t.Errorf("a 2 MiB refusal reads as %d bytes, %.200s; want the start of its dump", len(text), text)
+	}
+
+	var logs []string
+	for range 100 {
+		logs = append(logs, "Program log: "+strings.Repeat("l", 87))
+	}
+	text = redact(&jsonrpc.RPCError{Code: -32002, Message: "Transaction simulation failed",
+		Data: map[string]any{"logs": logs, "err": "BlockhashNotFound"}}).Error()
+	if strings.Contains(text, "truncated") || strings.Contains(text, "\n") || !strings.HasPrefix(text, "rpc error -32002") {
+		t.Errorf("a failed transaction with 10,000 bytes of logs reads as %d bytes: %.300s", len(text), text)
 	}
 }
 

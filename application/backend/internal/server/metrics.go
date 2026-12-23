@@ -540,6 +540,7 @@ func (c *metricsCollector) collectCheckpointAges(ctx context.Context) ([]metrics
 		Next       float64  `gorm:"column:next_position"`
 		LagBlocks  *float64 `gorm:"column:lag_blocks"`
 		LagSeconds *float64 `gorm:"column:lag_seconds"`
+		BlockAge   *float64 `gorm:"column:block_age"`
 	}
 	var rows []checkpointRow
 	// Lag is read against the head the scanner last observed; a halted stream reports none, ScannerHalted owns it.
@@ -557,7 +558,8 @@ func (c *metricsCollector) collectCheckpointAges(ctx context.Context) ([]metrics
 		            WHEN checkpoint.observed_position < checkpoint.next_position THEN 0
 		            WHEN block.block_time IS NULL THEN NULL
 		            ELSE greatest(extract(epoch FROM (clock_timestamp() - block.block_time)), 0)
-		       END AS lag_seconds
+		       END AS lag_seconds,
+		       extract(epoch FROM (clock_timestamp() - block.block_time)) AS block_age
 		  FROM chain_sync_checkpoints AS checkpoint
 		  LEFT JOIN chain_blocks AS block
 		    ON block.id = checkpoint.last_block_id AND block.blockchain_id = checkpoint.blockchain_id
@@ -566,7 +568,7 @@ func (c *metricsCollector) collectCheckpointAges(ctx context.Context) ([]metrics
 	`, metricsMaxSeries)).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("collect chain sync checkpoints: %w", err)
 	}
-	samples := make([]metricsSample, 0, 4*len(rows))
+	samples := make([]metricsSample, 0, 5*len(rows))
 	for _, row := range rows {
 		labels := map[string]string{"network_id": row.Network, "stream": row.Stream}
 		samples = append(samples,
@@ -595,6 +597,13 @@ func (c *metricsCollector) collectCheckpointAges(ctx context.Context) ([]metrics
 				help: "While a stream is behind the node's head, the age of the newest block it has scanned; " +
 					"0 at the head.",
 				labels: labels, value: *row.LagSeconds,
+			})
+		}
+		if row.BlockAge != nil {
+			samples = append(samples, metricsSample{
+				name: "fiatless_chain_sync_block_age_seconds", kind: "gauge",
+				help:   "Age of the newest block a scanner stream has scanned, by the block's own time, at the head too.",
+				labels: labels, value: *row.BlockAge,
 			})
 		}
 	}

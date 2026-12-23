@@ -21,6 +21,7 @@ Every rule in [alert-rules.yml](../../../../deploy/alert-rules.yml), linked to t
 |---|---|---|---|
 | [ScannerStreamStalled](../alerts/scanners.md#scannerstreamstalled) | `page` | `10m` | The `<network>` scanner (stream `<stream>`) has not completed a step against its node in 15 minutes. |
 | [ScannerBehindHead](../alerts/scanners.md#scannerbehindhead) | `page` | `10m` | The `<network>` scanner (stream `<stream>`) is more than 15 minutes behind the node's head. |
+| [ScannerHeadFrozen](../alerts/scanners.md#scannerheadfrozen) | `page` | `10m` | The `<network>` scanner (stream `<stream>`) is at its node's head, but that block is over an hour old (three on Bitcoin). |
 | [ScannerHalted](../alerts/scanners.md#scannerhalted) | `page` | `1m` | A scanner stream is halted and will not resume on its own. |
 | [ChainBlocksPastTheirWindow](../alerts/scanners.md#chainblockspasttheirwindow) | `ticket` | `1h` | The `<network>` network holds more than ten times the blocks its window keeps. |
 
