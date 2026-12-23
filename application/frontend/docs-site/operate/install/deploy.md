@@ -261,10 +261,10 @@ Page on `/readyz`, but route merchant traffic on `/livez`, never on `/readyz` or
 waiting on its node takes `/readyz` to 503 while the API still serves every merchant call: a proxy that routes on
 readiness drops the whole API for it.
 
-Read the console's start log too. Each start creates a missing seeded role (`merchant`, `observer`, `operator`) with
-its seed permissions, and never changes one that exists, edited or emptied. So a seeded role you delete (only a role
-no account holds can be) comes back at the next start with its seed permissions, `custom:withdrawals.create` among
-them for `operator` and `merchant`: to retire one, empty it under Roles instead.
+Read the console's start log too. Each start creates a missing seeded role (`merchant`, `observer`, `operator`,
+`approver`) with its seed permissions, and never changes one that exists, edited or emptied. So a seeded role you
+delete (only a role no account holds can be) comes back at the next start with its seed permissions,
+`custom:withdrawals.create` among them for `operator` and `merchant`: to retire one, empty it under Roles instead.
 `Could not seed the <role> role: <reason>` means a start could not create a missing one: its permissions failed the
 check, or its audit row or the role could not be written. The console runs without that role, and the next start
 tries again.
@@ -404,8 +404,7 @@ address at an index and keep one counter, so raising one raises each of them
 
 A v1 install starts at the v1 baseline. Each later release may add versioned migrations, which change tables, and
 definitions, the functions, views and triggers the schema runs; `fiatless migrate` applies both, the migrations in
-order, then each definition whose text changed. Read the release's notes first ([Releases](../run/releases.md)): they
-name its migrations and anything to do before or after.
+order, then each definition whose text changed. Read the release's notes first ([Releases](../run/releases.md)).
 
 - **The one image:** stop the container, keep a copy of the volume
   ([The one image's database](../run/backups-and-recovery.md#the-one-images-database)), then run the new image on the
@@ -422,8 +421,7 @@ name its migrations and anything to do before or after.
   reads it.
 
 An image newer than the schema runs only after its migrate job. The previous release's binary keeps serving beside a
-changed definition until the deploy ends, so replicas of two releases may overlap unless a release's notes say
-otherwise.
+changed definition until the deploy ends, so replicas of two releases may overlap.
 
 ## Rollback {#rollback}
 
@@ -440,9 +438,9 @@ is missing in between; where the schema is newer than its migrations, it applies
 Roll the composition back with the image: each release's `compose.yml` and release contract are written for its own
 image and inputs, and a newer one can run or refuse an older image in a shape that image does not know. Check out
 the previous release's tag, `application/deploy/production` and `scripts/release` together, and set
-`FIATLESS_IMAGE` in `operator.env` to the previous digest; if the newer release's notes named an input change, go
-back to the settings files and secrets directories you kept from the previous release too. Then run the deploy steps
-0 to 4 from that checkout, step 4 recreating both:
+`FIATLESS_IMAGE` in `operator.env` to the previous digest; if you changed the settings files or the secrets
+directories for the newer release, go back to the ones you kept from the previous release too. Then run the deploy
+steps 0 to 4 from that checkout, step 4 recreating both:
 
 ```sh
 docker compose --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api admin
@@ -474,10 +472,10 @@ The schema only goes forward. To go back, restore the backup you took before the
 A migration job that stopped part way leaves the schema's version marked dirty: every later job refuses, naming the
 version, and `/readyz` fails its `schema` check. Do not clear the flag to unblock a deploy: it exists because the
 database is in a state no version describes. Read the job's output, decide whether the partial change is safe, and
-keep the applications on their previous image until it is resolved. Where the job applied nothing, as its output or
-the release notes say, set the version back as below. In the one image a migration that fails stops the container,
-its log naming the migration: stop it from restarting with `docker stop fiatless`, and restore the volume copy you
-kept before the upgrade.
+keep the applications on their previous image until it is resolved. Where the job applied nothing, as its output
+says, set the version back as below. In the one image a migration that fails stops the container, its log naming the
+migration: stop it from restarting with `docker stop fiatless`, and restore the volume copy you kept before the
+upgrade.
 
 #### Forcing the recorded version {#forcing-the-recorded-version}
 
@@ -493,11 +491,10 @@ docker compose --env-file /path/to/operator.env -f compose.yml run --rm migrate 
 
 #### A stopped index build {#a-stopped-index-build}
 
-A migration whose notes say it builds an index without blocking writes (`CREATE INDEX CONCURRENTLY`, alone in its
-file) does not stop when its job is stopped: the database goes on with the build, waiting for every transaction older
-than it, and may finish it and leave the index valid. A `DROP INDEX CONCURRENTLY` waits for the same transactions, and
-for the build. So end them first, with a role that may signal other sessions (`pg_signal_backend`, such as your
-database's administrator):
+A migration that builds an index without blocking writes (`CREATE INDEX CONCURRENTLY`, alone in its file) does not
+stop when its job is stopped: the database goes on with the build, waiting for every transaction older than it, and may
+finish it and leave the index valid. A `DROP INDEX CONCURRENTLY` waits for the same transactions, and for the build. So
+end them first, with a role that may signal other sessions (`pg_signal_backend`, such as your database's administrator):
 
 1. List the transactions older than the job, the build among them. A dump in progress holds one for as long as it
    runs. The build's query can show its file's first comment rather than its statement, so the last column says which

@@ -67,8 +67,8 @@ A held payout shows **To approve** on the Payouts page and in the Payouts badge,
 **Approve** sends it like any other payout; **Reject** fails it with `rejected_by_operator`. Nothing is reserved or sent
 while it waits, and the merchant hears `payout.needs_approval`, then `payout.queued` or `payout.failed`. Both doors need
 the `custom:withdrawals.approve` permission, which security_admin and approver hold. The page needs
-`custom:payout_limits.configure`, which only security_admin holds. Each approval and save asks for a code from your authenticator app, and for
-an approval the code's dialog names the amount, the asset and the address
+`custom:payout_limits.configure`, which only security_admin holds. Each approval and save asks for a code from your
+authenticator app, and for an approval the code's dialog names the amount, the asset and the address
 ([A code for each change](access.md#a-code-for-each-change)); a rejection asks none, since it sends nothing. Every
 change is in the audit log with the person and the reason. While a restored database's recovery is open, no payout is
 approved or rejected.
