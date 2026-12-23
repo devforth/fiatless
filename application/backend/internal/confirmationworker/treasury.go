@@ -157,7 +157,8 @@ const treasuryGateOpen = `AND EXISTS (
 		       SELECT 1 FROM treasury_funding_gates gate
 		        WHERE gate.blockchain_id = effect.blockchain_id AND gate.chain_asset_id = effect.chain_asset_id)`
 
-// Cheap, so a transaction that cannot touch an open treasury never plans the branch (~25 ms per plan).
+// Cheap, so a transaction that cannot touch an open treasury never plans the branch (~25 ms per plan). The fences read
+// the one transaction by its keys on any statistics, and keep a plan made for each confirmation short.
 // A recovery holds the branch: a transfer the restored database never signed may be a payout recovery-match-payout
 // settles; the late claim posts the rest once the recovery is accepted.
 func treasuryMayPost(tx *gorm.DB, transactionID uuid.UUID) (bool, error) {
@@ -166,11 +167,13 @@ func treasuryMayPost(tx *gorm.DB, transactionID uuid.UUID) (bool, error) {
 		SELECT `+sqlfrag.NoRecoveryHold+` AND EXISTS (
 			SELECT 1
 			  FROM chain_events event
-			  JOIN chain_effects effect ON effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
-			  JOIN treasury_funding_networks treasury
-			    ON treasury.blockchain_id = effect.blockchain_id AND treasury.address = effect.address
-			 WHERE event.chain_transaction_id = ?
-			   AND EXISTS (SELECT 1 FROM treasury_funding_gates gate WHERE gate.blockchain_id = treasury.blockchain_id))`,
+			 CROSS JOIN LATERAL (
+			       SELECT blockchain_id, address FROM chain_effects WHERE event_id = event.id OFFSET 0) AS effect
+			 WHERE event.chain_transaction_id = ? AND effect.blockchain_id = event.blockchain_id
+			   AND EXISTS (SELECT 1 FROM treasury_funding_gates gate WHERE gate.blockchain_id = effect.blockchain_id)
+			   AND EXISTS (SELECT 1 FROM treasury_funding_networks treasury
+			                WHERE treasury.blockchain_id = effect.blockchain_id AND treasury.address = effect.address
+			                OFFSET 0))`,
 		transactionID).Scan(&touched).Error; err != nil {
 		return false, fmt.Errorf("check the treasury gate: %w", err)
 	}
