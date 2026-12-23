@@ -1,104 +1,84 @@
 <template>
-  <main class="console-page">
-    <PageHeader title="Deliveries" kind="Webhook" />
-    <div class="console-stack">
-      <p role="status" class="sr-only">{{ live }}</p>
-      <p v-if="!mayRead" class="s-muted m-0">Ask an administrator for access.</p>
-      <section v-else aria-label="Webhook deliveries" class="s-card">
-        <div role="group" aria-label="Filters" class="deliveries-filters">
-          <Segmented v-model="filter" label="Status" :options="DELIVERY_FILTERS" />
-          <label for="deliveries-event" class="sr-only">Event</label>
-          <select id="deliveries-event" v-model="event" class="deliveries-pick">
-            <option value="">All events</option>
-            <option v-for="type in catalog?.event_types ?? []" :key="type" :value="type">{{ type }}</option>
-            <option value="endpoint.test">endpoint.test</option>
-          </select>
-          <button v-if="filter !== 'all' || event" type="button" class="deliveries-clear" @click="clear">Clear</button>
+  <section aria-label="Webhook deliveries" class="s-card">
+    <p role="status" class="sr-only">{{ live }}</p>
+    <div role="group" aria-label="Filters" class="deliveries-filters">
+      <Segmented v-model="filter" label="Status" :options="DELIVERY_FILTERS" />
+      <label for="deliveries-event" class="sr-only">Event</label>
+      <select id="deliveries-event" v-model="event" class="deliveries-pick">
+        <option value="">All events</option>
+        <option v-for="type in catalog.event_types" :key="type" :value="type">{{ type }}</option>
+        <option value="endpoint.test">endpoint.test</option>
+      </select>
+      <button v-if="filter !== 'all' || event" type="button" class="deliveries-clear" @click="clear">Clear</button>
+    </div>
+    <p v-if="state === 'loading'" role="status" class="deliveries-state s-muted">Loading…</p>
+    <div v-else-if="state === 'error'" role="alert" class="deliveries-state">
+      <p class="deliveries-error">
+        <svg
+          width="20"
+          height="20"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="#FF8A80"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path :d="ICONS.failed" /></svg
+        ><span><span class="sr-only">Error: </span>Deliveries could not be read</span>
+      </p>
+      <button type="button" class="s-btn" @click="read()">Try again</button>
+    </div>
+    <p v-else-if="rows.length === 0" role="status" class="deliveries-state deliveries-empty s-muted">
+      No deliveries match
+    </p>
+    <div v-else class="deliveries-scroll">
+      <div role="table" aria-label="Webhook deliveries" class="deliveries-table">
+        <div role="rowgroup">
+          <div role="row" class="deliveries-grid deliveries-head">
+            <span role="columnheader">Event</span>
+            <span role="columnheader">Endpoint</span>
+            <span role="columnheader">Status</span>
+            <span role="columnheader" class="s-end">Attempts</span>
+            <span role="columnheader" class="s-end">Last code</span>
+            <span role="columnheader" class="s-end">When</span>
+            <span role="columnheader"><span class="sr-only">Action</span></span>
+            <span aria-hidden="true"></span>
+          </div>
         </div>
-        <p v-if="state === 'loading'" role="status" class="deliveries-state s-muted">Loading…</p>
-        <div v-else-if="state === 'error'" role="alert" class="deliveries-state">
-          <p class="deliveries-error">
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="#FF8A80"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path :d="ICONS.failed" /></svg
-            ><span><span class="sr-only">Error: </span>Deliveries could not be read</span>
-          </p>
-          <button type="button" class="s-btn" @click="read()">Try again</button>
-        </div>
-        <p v-else-if="rows.length === 0" role="status" class="deliveries-state deliveries-empty s-muted">
-          No deliveries match
-        </p>
-        <div v-else class="deliveries-scroll">
-          <div role="table" aria-label="Webhook deliveries" class="deliveries-table">
-            <div role="rowgroup">
-              <div role="row" class="deliveries-grid deliveries-head">
-                <span role="columnheader">Event</span>
-                <span role="columnheader">Endpoint</span>
-                <span role="columnheader">Status</span>
-                <span role="columnheader" class="s-end">Attempts</span>
-                <span role="columnheader" class="s-end">Last code</span>
-                <span role="columnheader" class="s-end">When</span>
-                <span role="columnheader"><span class="sr-only">Action</span></span>
-                <span aria-hidden="true"></span>
-              </div>
-            </div>
-            <div role="rowgroup">
-              <template v-for="row in rows" :key="row.id">
-                <div role="row" class="deliveries-grid deliveries-row">
-                  <span role="rowheader" class="deliveries-event">
-                    <button
-                      type="button"
-                      class="deliveries-go"
-                      :aria-expanded="open === row.id ? 'true' : 'false'"
-                      :aria-controls="`delivery-${row.id}`"
-                      @click="open = open === row.id ? null : row.id"
-                    >
-                      <span class="deliveries-clip">{{ row.event.type }}</span>
-                    </button>
-                  </span>
-                  <span role="cell" class="deliveries-ep deliveries-clip">{{ row.host }}</span>
-                  <span role="cell" class="deliveries-st flex items-center"><StatusMark v-bind="row.mark" /></span>
-                  <span role="cell" class="deliveries-num s-end s-num">{{ row.attempts }}</span>
-                  <span role="cell" class="deliveries-num s-end s-num">{{ row.code }}</span>
-                  <span role="cell" class="deliveries-when" :title="row.at">{{ row.ago }}</span>
-                  <span role="cell" class="deliveries-act">
-                    <button
-                      v-if="row.again"
-                      type="button"
-                      class="s-btn deliveries-again"
-                      :disabled="busy !== null"
-                      :aria-busy="busy === row.id"
-                      @click="sendAgain(row, $event)"
-                    >
-                      Send again<span class="sr-only">: {{ row.event.type }} to {{ row.host }}</span>
-                    </button>
-                    <span v-else-if="sent.has(row.id)" class="deliveries-sent s-muted"
-                      ><svg
-                        width="16"
-                        height="16"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        aria-hidden="true"
-                      >
-                        <path :d="ICONS.check" /></svg
-                      >Sent again</span
-                    >
-                  </span>
-                  <svg
-                    class="s-chevron"
+        <div role="rowgroup">
+          <template v-for="row in rows" :key="row.id">
+            <div role="row" class="deliveries-grid deliveries-row">
+              <span role="rowheader" class="deliveries-event">
+                <button
+                  type="button"
+                  class="deliveries-go"
+                  :aria-expanded="open === row.id ? 'true' : 'false'"
+                  :aria-controls="`delivery-${row.id}`"
+                  @click="open = open === row.id ? null : row.id"
+                >
+                  <span class="deliveries-clip">{{ row.event.type }}</span>
+                </button>
+              </span>
+              <span role="cell" class="deliveries-ep deliveries-clip">{{ row.host }}</span>
+              <span role="cell" class="deliveries-st flex items-center"><StatusMark v-bind="row.mark" /></span>
+              <span role="cell" class="deliveries-num s-end s-num">{{ row.attempts }}</span>
+              <span role="cell" class="deliveries-num s-end s-num">{{ row.code }}</span>
+              <span role="cell" class="deliveries-when" :title="row.at">{{ row.ago }}</span>
+              <span role="cell" class="deliveries-act">
+                <button
+                  v-if="row.again"
+                  type="button"
+                  class="s-btn deliveries-again"
+                  :disabled="busy !== null"
+                  :aria-busy="busy === row.id"
+                  @click="sendAgain(row, $event)"
+                >
+                  Send again<span class="sr-only">: {{ row.event.type }} to {{ row.host }}</span>
+                </button>
+                <span v-else-if="sent.has(row.id)" class="deliveries-sent s-muted"
+                  ><svg
                     width="16"
                     height="16"
                     viewBox="0 0 24 24"
@@ -109,88 +89,101 @@
                     stroke-linejoin="round"
                     aria-hidden="true"
                   >
-                    <path :d="open === row.id ? ICONS.up : ICONS.down" />
-                  </svg>
-                </div>
-                <div v-if="open === row.id" role="row">
-                  <div :id="`delivery-${row.id}`" role="cell" class="deliveries-strip">
-                    <dl class="deliveries-facts">
-                      <div
-                        v-for="fact in row.facts"
-                        :key="fact.k"
-                        class="deliveries-fact"
-                        :class="{ 'deliveries-wide': fact.wide }"
-                      >
-                        <dt class="s-muted">{{ fact.k }}</dt>
-                        <dd :class="fact.v === 'None' ? 's-muted' : 'font-semibold'">{{ fact.v }}</dd>
-                      </div>
-                    </dl>
-                  </div>
-                </div>
-              </template>
+                    <path :d="ICONS.check" /></svg
+                  >Sent again</span
+                >
+              </span>
+              <svg
+                class="s-chevron"
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path :d="open === row.id ? ICONS.up : ICONS.down" />
+              </svg>
             </div>
-          </div>
+            <div v-if="open === row.id" role="row">
+              <div :id="`delivery-${row.id}`" role="cell" class="deliveries-strip">
+                <dl class="deliveries-facts">
+                  <div
+                    v-for="fact in row.facts"
+                    :key="fact.k"
+                    class="deliveries-fact"
+                    :class="{ 'deliveries-wide': fact.wide }"
+                  >
+                    <dt class="s-muted">{{ fact.k }}</dt>
+                    <dd :class="fact.v === 'None' ? 's-muted' : 'font-semibold'">{{ fact.v }}</dd>
+                  </div>
+                </dl>
+              </div>
+            </div>
+          </template>
         </div>
-        <p v-if="failure" role="alert" class="deliveries-alert deliveries-pad s-bad">{{ failure }}</p>
-        <div class="deliveries-pager">
-          <p role="status" class="s-muted s-num m-0">{{ range }}</p>
-          <div class="flex items-center gap-1">
-            <button
-              type="button"
-              class="s-icon-btn"
-              aria-label="Previous page"
-              :disabled="cursors.length < 2 || state !== 'ready'"
-              @click="turn(-1)"
-            >
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path :d="ICONS.back" />
-              </svg>
-            </button>
-            <button
-              type="button"
-              class="s-icon-btn"
-              aria-label="Next page"
-              :disabled="next === null || state !== 'ready'"
-              @click="turn(1)"
-            >
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path :d="ICONS.chevron" />
-              </svg>
-            </button>
-          </div>
-        </div>
-      </section>
+      </div>
     </div>
-  </main>
+    <p v-if="failure" role="alert" class="deliveries-alert deliveries-pad s-bad">{{ failure }}</p>
+    <div class="deliveries-pager">
+      <p role="status" class="s-muted s-num m-0">{{ range }}</p>
+      <div class="flex items-center gap-1">
+        <button
+          type="button"
+          class="s-icon-btn"
+          aria-label="Previous page"
+          :disabled="cursors.length < 2 || state !== 'ready'"
+          @click="turn(-1)"
+        >
+          <svg
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path :d="ICONS.back" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          class="s-icon-btn"
+          aria-label="Next page"
+          :disabled="next === null || state !== 'ready'"
+          @click="turn(1)"
+        >
+          <svg
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path :d="ICONS.chevron" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </section>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { useCoreStore } from "@/stores/core";
-import PageHeader from "../components/PageHeader.vue";
-import Segmented from "../components/Segmented.vue";
-import StatusMark from "../components/StatusMark.vue";
-import { can, canAny } from "../shared/can";
+import Segmented from "./Segmented.vue";
+import StatusMark from "./StatusMark.vue";
+import { can } from "../shared/can";
 import { chainAge } from "../lib/chainStatus";
 import { formatConsoleUtc } from "../shared/consoleDate";
 import { consoleGet, consoleReply, errorMessageOf } from "../shared/api";
@@ -217,14 +210,14 @@ const ICONS = {
 };
 const PAGE = 10;
 
-// A routed page gets no adminUser prop, so read the store; this only decides rendering, the routes enforce the keys.
+// What Webhooks read: the endpoints name each delivery's host, the catalog lists the event filter.
+const props = defineProps<{ endpoints: WebhookEndpoint[]; catalog: WebhookCatalog }>();
+
+// This only decides rendering, the routes enforce the keys.
 const core = useCoreStore();
-const mayRead = computed(() => canAny(core.adminUser, Object.values(WEBHOOK_DOORS)));
 const mayManage = computed(() => can(core.adminUser, WEBHOOK_DOORS.manage));
 
 const state = ref<"loading" | "error" | "ready">("loading");
-const catalog = ref<WebhookCatalog | null>(null);
-const endpoints = ref<WebhookEndpoint[]>([]);
 const deliveries = ref<WebhookDelivery[]>([]);
 const filter = ref<DeliveryFilter>("all");
 const event = ref("");
@@ -240,7 +233,7 @@ const now = ref(Date.now());
 
 const rows = computed(() =>
   deliveries.value.map((delivery) => {
-    const endpoint = endpoints.value.find((candidate) => candidate.id === delivery.endpoint_id);
+    const endpoint = props.endpoints.find((candidate) => candidate.id === delivery.endpoint_id);
     const code = delivery.last_code === null ? "—" : String(delivery.last_code);
     const nextAttempt =
       delivery.next_attempt_at && ["pending", "delivering"].includes(delivery.status)
@@ -256,7 +249,7 @@ const rows = computed(() =>
       again: mayManage.value && !sent.value.has(delivery.id) && sendsAgain(delivery, endpoint?.status === "active"),
       facts: [
         { k: "URL", v: endpoint?.url ?? delivery.endpoint_id, wide: true },
-        { k: "Attempts", v: `${delivery.attempts} of ${catalog.value?.max_attempts ?? "—"}`, wide: false },
+        { k: "Attempts", v: `${delivery.attempts} of ${props.catalog.max_attempts}`, wide: false },
         { k: "Last code", v: delivery.last_code === null ? "None" : code, wide: false },
         { k: "Next attempt", v: nextAttempt, wide: false },
         { k: "Created", v: formatConsoleUtc(delivery.created_at), wide: false },
@@ -270,25 +263,14 @@ const range = computed(() => {
   return rows.value.length === 0 ? "None" : `${first}–${first + rows.value.length - 1}`;
 });
 
-const get = <T,>(path: string): Promise<T> => consoleGet<T>(`/${path}`);
-
-// The endpoints name each delivery's host; read once, with the catalog the event filter lists.
-async function readEndpoints() {
-  const answer = await get<{ endpoints: WebhookEndpoint[]; catalog: WebhookCatalog }>("webhooks");
-  endpoints.value = answer.endpoints;
-  catalog.value = answer.catalog;
-}
-
 async function read() {
-  if (!mayRead.value) return;
   const query = new URLSearchParams({
     filter: filter.value,
     event: event.value,
     cursor: cursors.value[cursors.value.length - 1],
   });
   try {
-    if (!catalog.value) await readEndpoints();
-    const page = await get<Page<WebhookDelivery>>(`webhooks/deliveries?${query}`);
+    const page = await consoleGet<Page<WebhookDelivery>>(`/webhooks/deliveries?${query}`);
     deliveries.value = page.rows;
     next.value = page.next;
     state.value = "ready";

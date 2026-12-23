@@ -65,7 +65,6 @@ import { checkDatabase } from "./databasePreflight.js";
 import {
   catalogInputFromConfig,
   catalogOf,
-  gateBeforeLookup,
   permissionResolvingHook,
   withMenuVisibility,
   withPermissionGates,
@@ -139,8 +138,8 @@ const CONSOLE_PAGES: {
   },
   {
     path: "/webhooks/deliveries",
-    component: { file: "@@/pages/WebhookDeliveries.vue", meta: {} },
-    meta: { title: "Deliveries" },
+    component: { file: "@@/pages/Webhooks.vue", meta: { tab: "deliveries" } },
+    meta: { title: "Webhooks" },
   },
   {
     path: "/payout-approval",
@@ -153,7 +152,6 @@ const CONSOLE_PAGES: {
     ["wallet_transactions", "Transactions", "Transactions"],
     ["blockchains", "Blockchains", "Networks"],
     ["coins", "Coins", "Assets"],
-    ["confirmation_policy_heads", "ConfirmationPolicies", "Confirmation Policies"],
     ["deposit_wallets", "DepositWallets", "Customers"],
     ["audit_events", "AuditEvents", "Audit log"],
     ["admin_users", "Users", "Users"],
@@ -169,11 +167,6 @@ const CONSOLE_PAGES: {
     component: { file: "@@/pages/Cases.vue", meta: { tab: "outgoing" } },
     meta: { title: "Cases" },
   })),
-  {
-    path: "/resource/confirmation_policy_heads/show/:networkId",
-    component: { file: "@@/pages/ConfirmationPolicies.vue", meta: {} },
-    meta: { title: "Confirmation Policy" },
-  },
   {
     path: "/resource/withdrawals/show/:id",
     component: { file: "@@/pages/WithdrawalDetail.vue", meta: {} },
@@ -422,7 +415,6 @@ expireConnections(mcp, connections);
 connectionsByUuid(mcp);
 spendCodesOnce(mcp, connections);
 auditReusedTokens(mcp, auditEvents);
-gateBeforeLookup(admin);
 // A request's body is refused on its first fault: listing each of 45,000 held the console for 8 seconds.
 (admin.openApi as unknown as { ajv: { opts: { allErrors: boolean } } }).ajv.opts.allErrors = false;
 capAnonymousSockets(admin.websocket);

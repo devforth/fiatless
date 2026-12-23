@@ -92,8 +92,9 @@ policy, so raising it with the depth changes nothing. Either lower the depth
 below the stored count and recreate the `api` (`docker compose --env-file
 /path/to/operator.env -f compose.yml up -d --force-recreate api`; a `restart`
 keeps the old environment file), or raise the count above the depth on the
-console's Confirmation Policies page (which refuses a Bitcoin count at or
-below the depth): the next composition attempt then composes Bitcoin. A
+network's page in the console, **Confirmations**, **Change** (which refuses a
+Bitcoin count at or below the depth): the next composition attempt then
+composes Bitcoin. A
 depth lowered below the reorgs the network makes halts the scanner at the next
 deeper one ([Halted scanner](../incidents/halted-scanner.md)): prefer raising the count.
 A raise reaches the transactions still confirming too, so the depth can follow

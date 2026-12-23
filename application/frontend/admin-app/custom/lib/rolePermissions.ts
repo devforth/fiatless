@@ -182,7 +182,7 @@ const LAYOUT: readonly { id: string; label: string; rows: readonly RowSpec[] }[]
       one("Reference data", "custom:reference.read", "Networks, coins and rates every page reads"),
       one("Switch price sources", "custom:rate_sources.configure", "Turns a price provider on or off"),
       one("Set payout approval", "custom:payout_limits.configure", "Decides which payouts wait for a person"),
-      one("Webhooks", "custom:webhooks.read", "Opens the Webhooks and Deliveries pages"),
+      one("Webhooks", "custom:webhooks.read", "Opens the Webhooks page"),
       one("Manage webhooks", "custom:webhooks.manage", "Adds endpoints, rotates secrets, sends again"),
       one(
         "Private webhook addresses",

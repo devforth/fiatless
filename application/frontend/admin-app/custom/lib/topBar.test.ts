@@ -32,10 +32,7 @@ test("the console's own pages: Home stands alone, Receive sits under Home", () =
   assert.deepEqual(heading("/cases"), { title: "Cases", parent: null });
   assert.deepEqual(heading("/rates"), { title: "Prices", parent: null });
   assert.deepEqual(heading("/webhooks"), { title: "Webhooks", parent: null });
-  assert.deepEqual(heading("/webhooks/deliveries"), {
-    title: "Deliveries",
-    parent: { label: "Webhooks", to: "/webhooks" },
-  });
+  assert.deepEqual(heading("/webhooks/deliveries"), { title: "Webhooks", parent: null });
 });
 
 test("a list is named after its list page, and a record leads back to that list", () => {

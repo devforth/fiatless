@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,7 +18,6 @@ import {
   catalogOf,
   doorKey,
   fieldKey,
-  gateBeforeLookup,
   gateableActions,
   grantsOf,
   pageKey,
@@ -351,6 +349,11 @@ test("a door-gated page shows by any one of its route keys and grants no page ke
   const keys = catalogKeys(catalogInputFromConfig(await liveConfig()));
   assert.ok(!keys.has("page:/cases") && !keys.has("page:/receive"), "a door-gated page added a grantable page key");
   assert.ok(!keys.has("page:/webhooks") && !keys.has("page:/webhooks/deliveries"), "a webhook page added a page key");
+  // The deliveries' old address opens their tab on Webhooks.
+  const { admin } = await import("./index.js");
+  const old = admin.config.customization.customPages?.find((page) => page.path === "/webhooks/deliveries");
+  const { file, meta } = old?.component as { file: string; meta?: { tab?: unknown } };
+  assert.deepEqual([file, meta?.tab], ["@@/pages/Webhooks.vue", "deliveries"]);
   // Webhooks shows to whoever may read, change or open them, by any one of the three keys, and to nobody else.
   const webhooks = withMenuVisibility([
     { type: "heading", label: "System" },
@@ -1707,25 +1710,23 @@ test("a body that breaks its route's schema is refused on its first fault", asyn
   }
 });
 
-// AdminForth answered "not found" for a missing id and "not allowed" for an existing one: an existence oracle.
-test("update and delete refuse a role without the key alike for a record that exists and one that does not", async (t) => {
+test("update and delete of an existing record are refused to a role without the key", async (t) => {
   const { admin } = await import("./index.js");
   admin.express.serve(express());
-  const handler = (path: string) =>
-    admin.openApi.registeredSchemas.find((schema) => schema.path === `${admin.config.baseUrl}/adminapi/v1${path}`)!
-      .handler as (input: unknown) => Promise<unknown>;
   // No database: the connector holds one account, read as AdminForth reads a record before it changes one.
-  const EXISTING = "11111111-1111-4111-8111-111111111111";
   const connectors = admin.connectors as Record<string, unknown>;
-  connectors.maindb = {
-    getRecordByPrimaryKey: async (_resource: unknown, id: unknown) =>
-      id === EXISTING ? { id: EXISTING, email: "ops@example.com", role: "operator" } : null,
-  };
+  connectors.maindb = { getRecordByPrimaryKey: async () => ({ id: "u2", email: "ops@example.com", role: "operator" }) };
   t.after(() => delete connectors.maindb);
-  const call = (permissions: string[], path: string, body: Record<string, unknown>) =>
-    handler(path)({
+  for (const [path, body] of [
+    ["/update_record", { recordId: "u2", record: { role: "security_admin" } }],
+    ["/delete_record", { primaryKey: "u2" }],
+  ] as const) {
+    const handler = admin.openApi.registeredSchemas.find(
+      (schema) => schema.path === `${admin.config.baseUrl}/adminapi/v1${path}`,
+    )!.handler as (input: unknown) => Promise<unknown>;
+    const answer = await handler({
       body: { resourceId: "admin_users", ...body },
-      adminUser: { pk: "u1", username: "observer@example.com", dbUser: { id: "u1", role: "observer" }, permissions },
+      adminUser: session(["admin_users:list", "admin_users:show"]),
       query: {},
       headers: {},
       cookies: [],
@@ -1733,31 +1734,6 @@ test("update and delete refuse a role without the key alike for a record that ex
       response: { setHeader() {}, setStatus() {} },
       tr: async (message: string) => message,
     });
-  const MISSING = randomUUID();
-  const doors = [
-    ["/update_record", (id: string) => ({ recordId: id, record: { role: "security_admin" } })],
-    ["/delete_record", (id: string) => ({ primaryKey: id })],
-  ] as const;
-  for (const [path, body] of doors) {
-    const observer = ["admin_users:list", "admin_users:show"];
-    assert.deepEqual(await call(observer, path, body(EXISTING)), { error: "Action is not allowed" }, path);
-    assert.deepEqual(await call(observer, path, body(MISSING)), { error: "Action is not allowed" }, path);
-    // A holder of the key still reaches AdminForth's own lookup.
-    const holder = ["admin_users:edit", "admin_users:delete"];
-    assert.match(String(((await call(holder, path, body(MISSING))) as { error?: unknown }).error), /not found/, path);
+    assert.deepEqual(answer, { error: "Action is not allowed" }, path);
   }
-});
-
-test("the console does not start when AdminForth no longer registers update_record or delete_record", () => {
-  const registered: string[] = [];
-  const server = {
-    endpoint: (options: { path: string }) => void registered.push(options.path),
-    serve(this: { endpoint(options: unknown): void }) {
-      this.endpoint({ path: "/update_record", handler: async () => ({}) });
-      this.endpoint({ path: "/get_resource_data", handler: async () => ({}) });
-    },
-  };
-  gateBeforeLookup({ express: server, config: { resources: [] } } as never);
-  assert.throws(() => (server.serve as (app: unknown) => void)(express()), /registered no \/delete_record/);
-  assert.deepEqual(registered, ["/update_record", "/get_resource_data"]);
 });

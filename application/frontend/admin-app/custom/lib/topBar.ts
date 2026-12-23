@@ -13,7 +13,7 @@ const PAGES: Readonly<Record<string, Heading>> = {
   "/cases": { title: "Cases", parent: null },
   "/rates": { title: "Prices", parent: null },
   "/webhooks": { title: "Webhooks", parent: null },
-  "/webhooks/deliveries": { title: "Deliveries", parent: { label: "Webhooks", to: "/webhooks" } },
+  "/webhooks/deliveries": { title: "Webhooks", parent: null },
 };
 
 // Pages with no menu entry of their own: their parent's entry is current.

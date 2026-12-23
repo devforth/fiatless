@@ -68,8 +68,10 @@ const router = {
   async push(to: unknown) {
     navigations.push(to);
   },
-  async replace(to: unknown) {
+  // A new query stays on the page and reaches it, as vue-router's does.
+  async replace(to: any) {
     navigations.push(to);
+    if (to?.query) route.query = to.query;
   },
   resolve(to: string | { path?: string; name?: string }) {
     const path = typeof to === "string" ? to : (to.path ?? "/");

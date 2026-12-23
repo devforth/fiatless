@@ -1,7 +1,7 @@
 <template>
   <main class="console-page">
     <PageHeader title="Webhooks">
-      <template v-if="mayManage && state === 'ready'" #actions>
+      <template v-if="mayManage && state === 'ready' && tab === 'endpoints'" #actions>
         <button type="button" class="s-btn webhooks-add-btn" aria-haspopup="dialog" @click="ask('add')">
           <svg
             width="16"
@@ -43,28 +43,14 @@
         <button type="button" class="s-btn" @click="read()">Try again</button>
       </div>
       <template v-else>
-        <section aria-labelledby="webhooks-endpoints" class="s-list">
+        <Segmented v-model="tab" label="Show" :options="TABS" class="self-start" />
+        <WebhookDeliveries v-if="tab === 'deliveries'" :endpoints="page.endpoints" :catalog="page.catalog" />
+        <section v-show="tab === 'endpoints'" aria-labelledby="webhooks-endpoints" class="s-list">
           <div class="s-list-head">
             <div class="webhooks-titles">
               <h2 id="webhooks-endpoints" class="s-list-title">Endpoints</h2>
               <p class="s-muted s-num m-0">{{ active }} of {{ page.catalog.endpoint_limit }} active</p>
             </div>
-            <a class="s-link" :href="`${CONSOLE_BASE_URL}/webhooks/deliveries`">
-              Deliveries
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path :d="ICONS.chevron" />
-              </svg>
-            </a>
           </div>
           <p v-if="rows.length === 0" class="webhooks-empty s-muted">No endpoints yet</p>
           <div v-else class="webhooks-scroll">
@@ -185,7 +171,7 @@
           <p v-if="page.more_disabled" class="webhooks-empty s-muted">Older disabled endpoints are not listed</p>
         </section>
 
-        <section aria-labelledby="webhooks-private" class="s-card">
+        <section v-show="tab === 'endpoints'" aria-labelledby="webhooks-private" class="s-card">
           <h2 id="webhooks-private" class="s-list-title">Private addresses</h2>
           <div class="webhooks-line">
             <p id="webhooks-block" class="m-0 font-medium">Block private addresses</p>
@@ -401,13 +387,15 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { useCoreStore } from "@/stores/core";
 import CopyValue from "../components/CopyValue.vue";
 import PageHeader from "../components/PageHeader.vue";
+import Segmented from "../components/Segmented.vue";
 import StatusMark from "../components/StatusMark.vue";
+import WebhookDeliveries from "../components/WebhookDeliveries.vue";
 import WebhookEvents from "../components/WebhookEvents.vue";
 import { can, canAny } from "../shared/can";
-import { CONSOLE_BASE_URL } from "../shared/consoleUrl";
 import { consoleReply, errorMessageOf } from "../shared/api";
 import {
   WEBHOOK_DOORS,
@@ -432,7 +420,6 @@ import {
 const ICONS = {
   plus: "M12 5v14M5 12h14",
   failed: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9l6 6M15 9l-6 6",
-  chevron: "M9.5 6l6 6-6 6",
   down: "M6 9.5l6 6 6-6",
   up: "M6 14.5l6-6 6 6",
   lock: "M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z",
@@ -461,6 +448,18 @@ const core = useCoreStore();
 const mayRead = computed(() => canAny(core.adminUser, Object.values(WEBHOOK_DOORS)));
 const mayManage = computed(() => can(core.adminUser, WEBHOOK_DOORS.manage));
 const mayConfigure = computed(() => can(core.adminUser, WEBHOOK_DOORS.privateAddresses));
+
+const TABS = [
+  { id: "endpoints", label: "Endpoints" },
+  { id: "deliveries", label: "Deliveries" },
+];
+const route = useRoute();
+const router = useRouter();
+// The address holds the tab: ?tab=, or the deliveries' old path, whose entry names it in its meta.
+const tab = computed<string>({
+  get: () => ((route.query.tab ?? route.meta.tab) === "deliveries" ? "deliveries" : "endpoints"),
+  set: (value) => void router.replace({ query: { ...route.query, tab: value } }),
+});
 
 type Answer = {
   endpoints: WebhookEndpoint[];

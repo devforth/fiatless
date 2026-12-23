@@ -1,4 +1,5 @@
 import { button, decide, drawn, mountPage, openDialog, posted, refusalShown, settle } from "../standin/mount.js";
+import { adminForthApi } from "../standin/spa.js";
 
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -282,41 +283,22 @@ test("Auto sweep is switched only with the run key, and posts the switch with it
 });
 
 test("Change confirmations is offered only with its key, warns before it lowers the bar, and posts the count and reason", async () => {
-  const catalog = {
-    "GET /catalog": {
-      body: {
-        assets: [],
-        networks: [
-          {
-            id: NET,
-            name: "Tron",
-            network: "NILE",
-            chain_code: "tron",
-            explorer_url: null,
-            confirmation: { version: 3, required_confirmation_count: 20 },
-          },
-        ],
+  const change = (keys: string[], routes = {}) =>
+    mountPage("components/ConfirmationRule.vue", {
+      keys,
+      props: {
+        networkId: NET,
+        rule: { version: 3, required_confirmation_count: 20 },
+        adminUser: { permissions: keys },
       },
-    },
-  };
-  const policies = (keys: string[], routes = {}) =>
-    mountPage("pages/ConfirmationPolicies.vue", {
-      keys: ["custom:reference.read", ...keys],
-      params: { networkId: NET },
-      routes: { ...catalog, ...routes },
+      routes,
     });
-  const without = await policies([]);
-  assert.ok(without.text().includes("confirmations required"));
-  // The name listNetworks gives, as every other screen shows it.
-  assert.equal(without.find("main p").text(), "Tron Nile");
-  assert.equal(drawn(without, "Change"), false);
+  assert.equal(drawn(await change(["confirmation_policy_heads:show"]), "Change"), false);
 
   const route = `POST /networks/${NET}/confirmation-policy`;
-  const page = await policies(["custom:confirmation_policy.configure"], {
+  const page = await change(["custom:confirmation_policy.configure"], {
     [route]: refusal("policy_changed", "Another version was activated meanwhile."),
   });
-  // The S secondary button, not the vendor's 17 % edge.
-  assert.deepEqual(button(page, "Change")!.classes(), ["s-btn"]);
   await button(page, "Change")!.trigger("click");
   await settle();
   const [count, reason] = openDialog().findAll("input");
@@ -338,6 +320,89 @@ test("Change confirmations is offered only with its key, warns before it lowers 
       "Another version was activated meanwhile. (policy_changed)",
     ],
   );
+  assert.equal(page.emitted("changed"), undefined, "a refused change was announced");
+});
+
+test("A network's page shows its confirmations with who set them and why, and reads both again after a change", async () => {
+  let current = { version: 3, count: 20, by: "ops@example.invalid", reason: "the first policy" };
+  const head = () => ({
+    policy_id: "b5b50000-0000-4000-8000-0000000000f1",
+    policy_version: current.version,
+    created_by: current.by,
+    activated_at: "2026-12-01T10:00:00Z",
+    change_reason: current.reason,
+  });
+  const catalog = () => ({
+    body: {
+      assets: [],
+      networks: [{ id: NET, confirmation: { version: current.version, required_confirmation_count: current.count } }],
+    },
+  });
+  const routes: Record<string, unknown> = {
+    "GET /catalog": catalog(),
+    [`POST /networks/${NET}/confirmation-policy`]: { body: { version: 4 } },
+  };
+  const open = async (keys: string[]) => {
+    const page = await mountPage("pages/NetworkDetail.vue", {
+      keys: ["custom:reference.read", ...keys],
+      params: { id: NET },
+      adminForth: ({ body }) =>
+        body.resourceId === "confirmation_policy_heads" ? { data: [head()] } : network["/get_resource_data"],
+      routes: routes as never,
+    });
+    await button(page, "Details")!.trigger("click");
+    await button(page, "Technical")!.trigger("click");
+    return page;
+  };
+  const row = (page: Awaited<ReturnType<typeof open>>, label: string) =>
+    page.findAll("dl > div").find((found) => found.find("dt").text() === label);
+  const headReads = () => adminForthApi.calls.filter(({ body }) => body.resourceId === "confirmation_policy_heads");
+
+  const without = await open([]);
+  assert.equal(row(without, "Confirmations")!.find("dd").text(), "20");
+  assert.equal(row(without, "Activated by"), undefined);
+  assert.equal(headReads().length, 0, "the history is read without its key");
+
+  const page = await open(["confirmation_policy_heads:show", "custom:confirmation_policy.configure"]);
+  assert.deepEqual(headReads()[0].body.filters, [{ field: "blockchain_id", operator: "eq", value: NET }]);
+  const history = () => ["Version", "Activated by", "Reason"].map((label) => row(page, label)!.find("dd").text());
+  assert.deepEqual(history(), ["3", "ops@example.invalid", "the first policy"]);
+  assert.equal(row(page, "Policy ID")!.find("dd").text(), head().policy_id);
+  assert.notEqual(row(page, "Activated at")!.find("dd").text(), "—");
+
+  await button(page, "Change")!.trigger("click");
+  await settle();
+  const [count, reason] = openDialog().findAll("input");
+  await count.setValue("30");
+  await reason.setValue("deeper reorgs seen");
+  assert.equal(openDialog().find('[role="alert"]').exists(), false, "raising the bar warned");
+  current = { version: 4, count: 30, by: "admin@example.invalid", reason: "deeper reorgs seen" };
+  routes["GET /catalog"] = catalog();
+  await button(openDialog(), "Activate version 4")!.trigger("click");
+  await settle();
+  assert.equal(openDialog().exists(), false, "the dialog stayed open");
+  assert.ok(row(page, "Confirmations")!.find("dd").text().startsWith("30"));
+  assert.equal(row(page, "Confirmations")!.find('[role="status"]').text(), "Version 4 activated.");
+  assert.deepEqual(history(), ["4", "admin@example.invalid", "deeper reorgs seen"]);
+
+  await button(page, "Change")!.trigger("click");
+  await settle();
+  assert.equal(row(page, "Confirmations")!.find('[role="status"]').text(), "", "the last change's notice stayed");
+});
+
+test("A network with no rule says its deposits cannot be credited; one whose rule was not read does not", async () => {
+  const open = async (catalog: unknown) => {
+    const found = await page(["custom:reference.read", "custom:confirmation_policy.configure"], {
+      "GET /catalog": catalog,
+    });
+    await button(found, "Details")!.trigger("click");
+    return found;
+  };
+  const NO_RULE = "No rule: deposits on this network cannot be credited.";
+  const none = await open({ body: { assets: [], networks: [{ id: NET, confirmation: null }] } });
+  assert.ok(none.text().includes(NO_RULE));
+  assert.equal(drawn(none, "Change"), false);
+  assert.equal((await open({ status: 500 })).text().includes(NO_RULE), false);
 });
 
 test("Fee limits holds its reason to the 200 characters the door takes", async () => {

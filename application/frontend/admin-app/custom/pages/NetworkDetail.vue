@@ -261,14 +261,18 @@
               </div>
               <div>
                 <dt>Confirmations</dt>
-                <dd>
-                  {{ confirmationsText(rule)
-                  }}<a
-                    v-if="mayChangeRule"
-                    :href="`${CONSOLE_BASE_URL}/resource/confirmation_policy_heads/show/${encodeURIComponent(id)}`"
-                    class="s-link ml-2"
-                    >Change</a
-                  >
+                <dd class="network-wrap">
+                  {{ rule === null ? "No rule: deposits on this network cannot be credited." : confirmationsText(rule)
+                  }}<ConfirmationRule
+                    v-if="rule"
+                    :network-id="id"
+                    :rule="rule"
+                    :admin-user="user"
+                    @changed="
+                      refresh('rule');
+                      refresh('ruleHead');
+                    "
+                  />
                 </dd>
               </div>
               <div v-if="fees.read && (fees.policy || network.network === 'EVM')">
@@ -380,6 +384,32 @@
                 </div>
               </dl>
 
+              <template v-if="ruleHead">
+                <h4 class="network-sub">Confirmations</h4>
+                <dl class="network-grid">
+                  <div>
+                    <dt>Version</dt>
+                    <dd>{{ ruleHead.policy_version }}</dd>
+                  </div>
+                  <div>
+                    <dt>Activated by</dt>
+                    <dd class="break-words">{{ ruleHead.created_by || "—" }}</dd>
+                  </div>
+                  <div>
+                    <dt>Activated at</dt>
+                    <dd>{{ formatConsoleDateTime(ruleHead.activated_at) || "—" }}</dd>
+                  </div>
+                  <div>
+                    <dt>Reason</dt>
+                    <dd class="whitespace-pre-wrap break-words py-3">{{ ruleHead.change_reason || "—" }}</dd>
+                  </div>
+                  <div>
+                    <dt>Policy ID</dt>
+                    <dd class="break-all">{{ ruleHead.policy_id }}</dd>
+                  </div>
+                </dl>
+              </template>
+
               <h4 class="network-sub">Identifiers</h4>
               <dl class="network-grid">
                 <div>
@@ -481,6 +511,7 @@ import AutoSweep from "../components/AutoSweep.vue";
 import LiveUpdates from "../components/LiveUpdates.vue";
 import TreasuryIncidents from "../components/TreasuryIncidents.vue";
 import TreasuryCount from "../components/TreasuryCount.vue";
+import ConfirmationRule from "../components/ConfirmationRule.vue";
 import FeeLimits from "../components/FeeLimits.vue";
 import { taskFailure } from "../shared/taskFailure";
 import TreasuryBindingBanner from "../components/TreasuryBindingBanner.vue";
@@ -503,7 +534,7 @@ import { gapLine, lastCountText, refusalLine, stakedText, type TreasuryNetwork }
 import { shortAddress, foreignKeyOf } from "../shared/addressDisplay";
 import { networkTitle } from "../shared/chainHue";
 import { blockchainExplorer } from "../lib/blockchainExplorer";
-import { consoleCatalog } from "../lib/catalogData";
+import { consoleCatalog, type CatalogNetwork } from "../lib/catalogData";
 import {
   chainPosition,
   explorerAddressUrl,
@@ -512,7 +543,6 @@ import {
   networkStatus,
   treasuryHistoryFailure,
   type ChainRow,
-  type ConfirmationRule,
 } from "../lib/chainStatus";
 import { loadSweepAssets, type SweepState } from "../shared/sweeps";
 import { consoleGet, consolePost } from "../shared/api";
@@ -594,7 +624,16 @@ const status = ref<Status | null>(null);
 // An EVM network's newest fee policy revision; a network the console added may have none yet.
 const fees = ref<{ read: boolean; policy: FeePolicy | null }>({ read: false, policy: null });
 const symbol = computed(() => String(network.value?.symbol ?? ""));
-const rule = ref<ConfirmationRule | null>(null);
+// null: the network has no rule; undefined: it was not read.
+const rule = ref<CatalogNetwork["confirmation"]>();
+// Who activated the rule, when and why.
+const ruleHead = ref<{
+  policy_id: string;
+  policy_version: number;
+  created_by: string | null;
+  activated_at: string | null;
+  change_reason: string | null;
+} | null>(null);
 const sweep = ref<SweepState | null>(null);
 const treasury = ref<Treasury | null>(null);
 const custody = ref<TreasuryNetwork | null>(null);
@@ -645,12 +684,6 @@ const mark = computed(() =>
   ),
 );
 const scanner = computed(() => (status.value ? scannerText(checkpoint.value, now.value) : "—"));
-const mayChangeRule = computed(
-  () =>
-    rule.value !== null &&
-    can(user.value, "confirmation_policy_heads:show") &&
-    can(user.value, "custom:confirmation_policy.configure"),
-);
 
 // Dollars come from the same rows Home builds; one asset's network keeps its own units.
 const rows = computed(() =>
@@ -997,7 +1030,24 @@ const parts: Record<string, () => unknown> = {
   rule: () =>
     can(user.value, "custom:reference.read") &&
     consoleCatalog(user.value).then((found) => {
-      rule.value = found.networks.find((row) => row.id === id.value)?.confirmation ?? null;
+      rule.value = found.networks.find((row) => row.id === id.value)?.confirmation;
+    }),
+  ruleHead: () =>
+    can(user.value, "confirmation_policy_heads:show") &&
+    callAdminForthApi({
+      path: "/get_resource_data",
+      method: "POST",
+      body: {
+        source: "show",
+        resourceId: "confirmation_policy_heads",
+        limit: 1,
+        offset: 0,
+        sort: [],
+        filters: [{ field: "blockchain_id", operator: "eq", value: id.value }],
+      },
+    }).then((answer) => {
+      if (!answer || answer.error || !Array.isArray(answer.data)) throw new Error("confirmation_policy_heads");
+      ruleHead.value = answer.data[0] ?? null;
     }),
   sweep: () =>
     can(user.value, "blockchains:show") &&
@@ -1073,6 +1123,7 @@ const parts: Record<string, () => unknown> = {
 const WORDS: Record<string, string> = {
   status: "Could not read the scanner.",
   rule: "Could not read the confirmations.",
+  ruleHead: "Could not read who set the confirmations.",
   sweep: "Could not read sweeping.",
   fees: "Could not read the fee limits.",
   treasury: "Could not read the treasury.",

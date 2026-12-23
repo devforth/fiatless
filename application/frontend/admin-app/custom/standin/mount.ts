@@ -87,6 +87,8 @@ export type PageSetup = {
   props?: Record<string, unknown>;
   params?: Record<string, string>;
   query?: Record<string, string>;
+  /** The route entry's own meta, as index.ts gives it. */
+  meta?: Record<string, unknown>;
   /** The console routes' answers, by "METHOD /path" under /admin/api. */
   routes?: Record<string, Answer>;
   /** AdminForth's own API (callAdminForthApi): answers by path, or one function for every call. */
@@ -97,7 +99,7 @@ export type PageSetup = {
 export async function mountPage(file: string, setup: PageSetup) {
   const component = (await import(pathToFileURL(path.join(CUSTOM, file)).href)).default;
   core.adminUser = { pk: "1", username: "viewer@example.invalid", dbUser: {}, permissions: setup.keys };
-  Object.assign(route, { params: setup.params ?? {}, query: setup.query ?? {} });
+  Object.assign(route, { params: setup.params ?? {}, query: setup.query ?? {}, meta: setup.meta ?? {} });
   answers = setup.routes ?? {};
   sent.length = 0;
   alerts.length = 0;
