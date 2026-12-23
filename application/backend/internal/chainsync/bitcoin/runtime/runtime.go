@@ -149,7 +149,7 @@ func requireCountAboveDepth(db *gorm.DB, blockchainID uuid.UUID, config Config) 
 		return fmt.Errorf(
 			"BITCOIN_CANONICAL_MAX_REORG_DEPTH %d must be below the %d confirmations the network's confirmation "+
 				"policy requires (BITCOIN_CANONICAL_CONFIRMATIONS seeds only a new network's policy): lower the depth, "+
-				"or raise the count above it on the console's Confirmation Policies page",
+				"or raise the count above it on the network's page in the console, Confirmations, Change",
 			config.MaxReorgDepth, stored)
 	}
 	return nil
